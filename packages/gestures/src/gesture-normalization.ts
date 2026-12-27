@@ -1,6 +1,7 @@
 import type { Point } from '@agent-device/kernel/snapshot';
 import { AppError } from '@agent-device/kernel/errors';
 import type { GESTURE_KINDS, GesturePayload } from '@agent-device/contracts/gesture-input';
+import { readOptionalInteger } from '@agent-device/contracts/input-validation';
 import { readGesturePayload } from './gesture-payload-reader.ts';
 import type {
   GestureCommandInput,
@@ -48,6 +49,7 @@ export const GESTURE_FLAGS_BY_KIND = {
   rotate: [],
   transform: [],
   drag: [],
+  path: [],
 } as const satisfies Record<(typeof GESTURE_KINDS)[number], readonly GestureFlagKey[]>;
 
 /** The `.ad` refusal for a gesture line that carries a flag its kind does not read. */
@@ -126,7 +128,7 @@ const PUBLIC_GESTURE_SYNTAX: Record<GestureSyntaxKey, PublicGestureSyntax> = {
   },
   'gesture pinch': {
     max: 3,
-    usage: 'gesture pinch accepts at most 3 arguments: scale [x] [y]',
+    usage: 'gesture pinch accepts at most 3 arguments: scale [x y | element]',
   },
   'gesture rotate': {
     max: 3,
@@ -145,6 +147,11 @@ const PUBLIC_GESTURE_SYNTAX: Record<GestureSyntaxKey, PublicGestureSyntax> = {
     max: 10,
     pairs: true,
     usage: 'gesture tap accepts 4 to 10 arguments: x1 y1 x2 y2 [x3 y3 [x4 y4 [x5 y5]]]',
+  },
+  'gesture path': {
+    max: 1,
+    min: 1,
+    usage: 'gesture path accepts 1 argument: a JSON object with durationMs and samples',
   },
   'gesture drag': {
     max: 5,
@@ -286,6 +293,21 @@ export function gesturePayloadFromPositionals(
   const kind = positionals[0];
   const args = positionals.slice(1);
   switch (kind) {
+    case 'path': {
+      assertGestureArity('gesture path', args);
+      let payload: unknown;
+      try {
+        payload = JSON.parse(args[0]!);
+      } catch {
+        throw new AppError('INVALID_ARGS', 'gesture path expects a JSON object', {
+          hint: `Example: gesture path '{"durationMs":500,"samples":[{"offsetMs":0,"point":{"x":100,"y":200}},{"offsetMs":500,"point":{"x":100,"y":400}}]}'`,
+        });
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new AppError('INVALID_ARGS', 'gesture path expects a JSON object');
+      }
+      return readGesturePayload({ ...payload, kind });
+    }
     case 'pan': {
       assertGestureArity('gesture pan', args);
       const { origin, delta } = readOriginDelta(args);
@@ -300,12 +322,16 @@ export function gesturePayloadFromPositionals(
     }
     case 'fling': {
       assertGestureArity('gesture fling', args);
-      return readGesturePayload({
+      const fling = {
         kind,
         direction: args[0],
         origin: { x: Number(args[1]), y: Number(args[2]) },
         distance: optionalPositionNumber(args[3]),
-      });
+      };
+      // Positional input is native, so its distance is whole pixels; only a structured dp request
+      // may send a fraction, which the daemon rounds after converting it.
+      readOptionalInteger(fling, 'distance', { min: 0 });
+      return readGesturePayload(fling);
     }
     case 'swipe': {
       assertGestureArity('gesture swipe', args);
@@ -316,10 +342,11 @@ export function gesturePayloadFromPositionals(
     }
     case 'pinch': {
       assertGestureArity('gesture pinch', args);
+      const element = pinchElementArgument(args);
       return readGesturePayload({
         kind,
         scale: Number(args[0]),
-        origin: optionalOrigin(args[1], args[2]),
+        ...(element === undefined ? { origin: optionalOrigin(args[1], args[2]) } : { element }),
       });
     }
     case 'rotate': {
@@ -377,9 +404,17 @@ export function dragGesturePayloadFromPositionals(
   return payload.kind === 'drag' ? payload : undefined;
 }
 
+/** Reads the element a recorded `gesture pinch <scale> <element>` line targets, if any. */
+export function pinchElementFromPositionals(positionals: readonly string[]): string | undefined {
+  if (positionals[0] !== 'pinch') return undefined;
+  return pinchElementArgument(positionals.slice(1));
+}
+
 /** Serializes structured gesture input for `.ad` recordings. */
 export function gesturePayloadToPositionals(input: GesturePayload): string[] {
   switch (input.kind) {
+    case 'path':
+      return [input.kind, JSON.stringify({ durationMs: input.durationMs, samples: input.samples })];
     case 'pan':
       return compact([
         input.kind,
@@ -394,7 +429,9 @@ export function gesturePayloadToPositionals(input: GesturePayload): string[] {
     case 'swipe':
       return [input.kind, input.preset];
     case 'pinch':
-      return compact([input.kind, input.scale, input.origin?.x, input.origin?.y]);
+      return input.element === undefined
+        ? compact([input.kind, input.scale, input.origin?.x, input.origin?.y])
+        : [input.kind, String(input.scale), input.element];
     case 'rotate':
       return input.origin
         ? compact([input.kind, input.degrees, input.origin.x, input.origin.y])
@@ -445,6 +482,10 @@ export function swipePayloadFromPositionals(
 /** The only public gesture interpretation point. */
 export function normalizePublicGesture(input: GesturePayload): NormalizedPublicGesture {
   switch (input.kind) {
+    case 'path':
+      return {
+        gesture: { intent: 'path', durationMs: input.durationMs, samples: input.samples },
+      };
     case 'pan':
       return {
         gesture: {
@@ -468,6 +509,12 @@ export function normalizePublicGesture(input: GesturePayload): NormalizedPublicG
     case 'swipe':
       return { gesture: { intent: 'fling', preset: input.preset } };
     case 'pinch':
+      if (input.element !== undefined) {
+        throw new AppError(
+          'INVALID_ARGS',
+          'gesture pinch elements must be resolved before coordinate normalization',
+        );
+      }
       return {
         gesture: { intent: 'pinch', origin: input.origin, scale: input.scale },
       };
@@ -504,6 +551,9 @@ export function normalizePublicGesture(input: GesturePayload): NormalizedPublicG
 
 /** Converts every public gesture payload into the runtime's semantic command shape. */
 export function normalizeGestureCommandInput(input: GesturePayload): GestureCommandInput {
+  if (input.kind === 'pinch' && input.element !== undefined) {
+    return { intent: 'pinch', element: input.element, scale: input.scale };
+  }
   if (input.kind !== 'drag') return normalizePublicGesture(input).gesture;
   return {
     intent: 'drag',
@@ -534,6 +584,19 @@ function readPositionalPoints(args: readonly string[]): Point[] {
 
 function optionalPositionNumber(value: string | undefined): number | undefined {
   return value === undefined ? undefined : Number(value);
+}
+
+/** `gesture pinch <scale> <element>`: one non-numeric argument after the scale names a @ref or selector. */
+function pinchElementArgument(args: readonly string[]): string | undefined {
+  const candidate = args[1];
+  if (candidate === undefined || Number.isFinite(Number(candidate))) return undefined;
+  if (args.length > 2) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'gesture pinch takes x y or one element after the scale, not both',
+    );
+  }
+  return candidate;
 }
 
 function optionalOrigin(x: string | undefined, y: string | undefined): Point | undefined {

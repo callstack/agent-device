@@ -8,6 +8,8 @@ static NSString *const RunnerAXSnapshotOkKey = @"ok";
 static NSString *const RunnerAXSnapshotErrorKey = @"error";
 static NSString *const RunnerAXSnapshotRootKey = @"root";
 static NSString *const RunnerAXSnapshotTruncatedKey = @"truncated";
+// The native element reference of a node, present only until dropRepeatedChildrenOfNode: runs.
+static NSString *const RunnerAXSnapshotElementKey = @"element";
 
 NSString *const RunnerAXSnapshotDeepExtensionKey = @"deepExtension";
 NSString *const RunnerAXSnapshotDeepExtensionCallsKey = @"calls";
@@ -29,6 +31,12 @@ static NSString *const RunnerAXCustomActionsAttribute = @"XC_kAXXCAttributeCusto
 // swallow the whole capture's budget and starve every remaining candidate.
 static const NSTimeInterval RunnerAXCustomActionReadTimeout = 1.0;
 static const NSTimeInterval RunnerAXElementAtPointTimeout = 1.0;
+// Bounds the whole touch receiver walk: the hit test and every read of every element it visits.
+static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
+// The walk visits the hit element and at most this many ancestors in all.
+static const NSUInteger RunnerAXTouchReceiverMaxElements = 128;
+// Points by which an element's frame may miss the target's and still hold it.
+static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 
 // The AX call is a synchronous XPC round trip that cannot be cancelled once issued, so the
 // timeout above only frees the caller — the call keeps running. Containment needs both parts:
@@ -152,7 +160,8 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
                                                       nodeCount:&nodeCount
                                                       truncated:&truncated
                                                       frontiers:candidates
-                                                    mergedLeaves:merged];
+                                                    mergedLeaves:merged
+                                                 inheritedRemote:NO];
     if (nil == rootNode) {
       return [self failure:@"AX snapshot root could not be serialized"];
     }
@@ -181,6 +190,8 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
                                                                       limit:customActionLimit
                                                                   rootFrame:rootFrame
                                                                    deadline:deadline];
+    // Frontier extension and action reads add published facts to nodes, so nodes compare only now.
+    [self dropRepeatedChildrenOfNode:rootNode];
 
     NSMutableDictionary *response = [NSMutableDictionary dictionaryWithDictionary:@{
       RunnerAXSnapshotOkKey: @YES,
@@ -197,6 +208,30 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
   } @catch (NSException *exception) {
     return [self failure:exception.reason ?: exception.name ?: @"AX snapshot bridge exception"];
   }
+}
+
+// An app can list one element twice under one parent. Only equal element references prove that:
+// distinct controls can share every published fact. A child is dropped when it equals the last kept
+// sibling with its reference, descendants included.
++ (void)dropRepeatedChildrenOfNode:(NSMutableDictionary *)node
+{
+  [node removeObjectForKey:RunnerAXSnapshotElementKey];
+  NSArray<NSMutableDictionary *> *children = node[@"children"];
+  NSMutableArray<NSMutableDictionary *> *kept = [NSMutableArray arrayWithCapacity:children.count];
+  NSMapTable<id, NSMutableDictionary *> *keptByElement =
+      children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
+  for (NSMutableDictionary *child in children) {
+    id element = child[RunnerAXSnapshotElementKey];
+    [self dropRepeatedChildrenOfNode:child];
+    if (nil != element) {
+      if ([[keptByElement objectForKey:element] isEqual:child]) {
+        continue;
+      }
+      [keptByElement setObject:child forKey:element];
+    }
+    [kept addObject:child];
+  }
+  node[@"children"] = kept;
 }
 
 // Chains element-rooted snapshot requests from depth-capped frontier nodes. The AX server's depth
@@ -256,6 +291,7 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
     NSInteger before = *nodeCount;
     NSMutableArray<RunnerAXSnapshotFrontier *> *subCandidates = [NSMutableArray array];
     NSMutableArray *children = [NSMutableArray array];
+    BOOL inheritedRemote = [frontier.node[@"isRemote"] boolValue];
     for (id child in [self childrenForSnapshot:subRoot]) {
       NSMutableDictionary *childNode = [self dictionaryForSnapshot:child
                                                              depth:1
@@ -264,7 +300,8 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
                                                          nodeCount:nodeCount
                                                          truncated:truncated
                                                          frontiers:subCandidates
-                                                      mergedLeaves:mergedLeaves];
+                                                      mergedLeaves:mergedLeaves
+                                                   inheritedRemote:inheritedRemote];
       if (nil != childNode) {
         [children addObject:childNode];
       }
@@ -831,36 +868,217 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
 
 + (NSInteger)processIdentifierOfElementAtPoint:(CGPoint)point
 {
-  // The AX client's own hit test is macOS-only; on iOS the runner daemon session asks testmanagerd.
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXElementAtPointTimeout];
+  id element = [self elementAtPoint:point before:deadline];
+  return nil == element ? 0 : [self integerFrom:element selectorName:@"processIdentifier"];
+}
+
+// Sends one request to testmanagerd through the runner daemon session and waits for its reply until
+// `deadline`. The session replies on its own queue, so the wait blocks only the caller. On timeout
+// the box is never read, so a late reply cannot race this thread. Nil on timeout, when the session
+// lacks `selector`, when the send raises, or when the reply carries nothing.
++ (nullable id)daemonSessionReplyTo:(SEL)selector
+                             before:(NSDate *)deadline
+                               send:(void (^)(id session, void (^reply)(id _Nullable value)))send
+{
   Class sessionClass = NSClassFromString(@"XCTRunnerDaemonSession");
   id session = [self objectFrom:sessionClass selectorName:@"sharedSession"];
-  SEL selector = NSSelectorFromString(@"requestElementAtPoint:reply:");
   if (nil == session || ![session respondsToSelector:selector]) {
-    return 0;
+    return nil;
   }
-  // The reply is asynchronous, so the wait is bounded. On timeout the box is never read, so a late
-  // reply cannot race this thread.
   NSMutableArray *box = [NSMutableArray array];
   dispatch_semaphore_t finished = dispatch_semaphore_create(0);
-  typedef void (*RunnerAXElementAtPointMsgSend)(id, SEL, CGPoint, void (^)(id, NSError *));
-  RunnerAXElementAtPointMsgSend send = (RunnerAXElementAtPointMsgSend)objc_msgSend;
   @try {
-    send(session, selector, point, ^(id element, NSError *error) {
-      if (nil != element) {
-        [box addObject:element];
+    send(session, ^(id value) {
+      if (nil != value) {
+        [box addObject:value];
       }
       dispatch_semaphore_signal(finished);
     });
   } @catch (NSException *exception) {
-    return 0;
+    return nil;
   }
+  NSTimeInterval remaining = MAX(0, deadline.timeIntervalSinceNow);
   long waited = dispatch_semaphore_wait(
-    finished,
-    dispatch_time(DISPATCH_TIME_NOW, (int64_t)(RunnerAXElementAtPointTimeout * NSEC_PER_SEC)));
-  if (waited != 0 || nil == box.firstObject) {
-    return 0;
+    finished, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC)));
+  return waited == 0 ? box.firstObject : nil;
+}
+
+// The AX client's own hit test is macOS-only; on iOS the runner daemon session asks testmanagerd,
+// which answers on a physical device too.
++ (nullable id)elementAtPoint:(CGPoint)point before:(NSDate *)deadline
+{
+  SEL selector = NSSelectorFromString(@"requestElementAtPoint:reply:");
+  return [self daemonSessionReplyTo:selector
+                             before:deadline
+                               send:^(id session, void (^reply)(id)) {
+    typedef void (*RunnerAXElementAtPointMsgSend)(id, SEL, CGPoint, void (^)(id, NSError *));
+    ((RunnerAXElementAtPointMsgSend)objc_msgSend)(session, selector, point, ^(id element, NSError *error) {
+      reply(element);
+    });
+  }];
+}
+
+// The AX client's synchronous read waits on this request for the AX IPC timeout (60 seconds by
+// default) with no shorter bound, so the walk sends it directly and bounds the wait itself.
++ (nullable NSDictionary *)attributes:(NSArray<NSString *> *)attributes
+                            ofElement:(id)element
+                               before:(NSDate *)deadline
+{
+  SEL selector = NSSelectorFromString(@"fetchAttributes:forElement:reply:");
+  id values = [self daemonSessionReplyTo:selector
+                                  before:deadline
+                                    send:^(id session, void (^reply)(id)) {
+    typedef void (*RunnerAXFetchAttributesMsgSend)(id, SEL, id, id, void (^)(id, NSError *));
+    ((RunnerAXFetchAttributesMsgSend)objc_msgSend)(session, selector, attributes, element, ^(id result, NSError *error) {
+      reply(result);
+    });
+  }];
+  return [values isKindOfClass:NSDictionary.class] ? values : nil;
+}
+
++ (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
+                                                                    targetFrame:(CGRect)targetFrame
+                                                                   appProcessID:(NSInteger)appProcessID
+{
+  NSString *identifierKey = @"XC_kAXXCAttributeIdentifier";
+  NSString *labelKey = @"XC_kAXXCAttributeLabel";
+  NSString *frameKey = @"XC_kAXXCAttributeFrame";
+  NSString *parentKey = @"XC_kAXXCAttributeParent";
+  NSString *elementTypeKey = @"XC_kAXXCAttributeElementType";
+  NSString *automationTypeKey = @"XC_kAXXCAttributeAutomationType";
+  NSString *elementBaseTypeKey = @"XC_kAXXCAttributeElementBaseType";
+  NSArray *attributes = @[
+    identifierKey,
+    labelKey,
+    frameKey,
+    parentKey,
+    elementTypeKey,
+    automationTypeKey,
+  ];
+  // One deadline bounds the hit test and every read of the walk.
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
+  NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
+  NSString *stage = @"limit";
+  BOOL seenRemote = NO;
+  id current = [self elementAtPoint:point before:deadline];
+  if (nil == current) {
+    stage = @"hit-test";
   }
-  return [self integerFrom:box.firstObject selectorName:@"processIdentifier"];
+  while (nil != current && chain.count < RunnerAXTouchReceiverMaxElements) {
+    NSDictionary *values = [self attributes:attributes ofElement:current before:deadline];
+    CGRect frame = CGRectNull;
+    if (nil == values || ![self readFrame:values[frameKey] into:&frame]) {
+      stage = deadline.timeIntervalSinceNow <= 0 ? @"timeout" : @"read";
+      break;
+    }
+    NSInteger elementProcessID = [self integerFrom:current selectorName:@"processIdentifier"];
+    BOOL isRemote = appProcessID > 0 && elementProcessID > 0 && elementProcessID != appProcessID;
+    seenRemote = seenRemote || isRemote;
+    NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
+    entry[@"rect"] = @{
+      @"x": @(CGRectGetMinX(frame)),
+      @"y": @(CGRectGetMinY(frame)),
+      @"width": @(CGRectGetWidth(frame)),
+      @"height": @(CGRectGetHeight(frame)),
+    };
+    id identifier = values[identifierKey];
+    if ([identifier isKindOfClass:NSString.class] && [identifier length] > 0) {
+      entry[@"identifier"] = identifier;
+    }
+    id label = values[labelKey];
+    if ([label isKindOfClass:NSString.class] && [label length] > 0) {
+      entry[@"label"] = label;
+    }
+    id parent = values[parentKey];
+    id elementType = values[elementTypeKey];
+    id automationType = values[automationTypeKey];
+    if ([automationType isKindOfClass:NSNumber.class]) {
+      entry[@"automationType"] = automationType;
+    }
+    if (isRemote) {
+      entry[@"isRemote"] = @YES;
+    }
+    // Metal-backed virtual accessibility trees (such as PHPickerViewController's grid canvas)
+    // hit-test to an unnamed MTKView whose AX parent is the identified UIAccessibilityElement
+    // container holding the virtual targets. Record that container so admission can confirm
+    // the hit canvas backs the target without admitting unnamed UIView covers (#5715).
+    if (chain.count == 0 && nil == entry[@"identifier"] && nil == entry[@"label"] &&
+        [elementType isKindOfClass:NSString.class] &&
+        [(NSString *)elementType isEqualToString:@"MTKView"] &&
+        nil != parent && ![parent isKindOfClass:NSNull.class]) {
+      NSDictionary *parentValues = [self attributes:@[ identifierKey, frameKey, elementBaseTypeKey ]
+                                          ofElement:parent
+                                             before:deadline];
+      id parentBaseType = parentValues[elementBaseTypeKey];
+      id parentIdentifier = parentValues[identifierKey];
+      CGRect parentFrame = CGRectNull;
+      if ([parentBaseType isKindOfClass:NSString.class] &&
+          [(NSString *)parentBaseType isEqualToString:@"UIAccessibilityElement"] &&
+          [parentIdentifier isKindOfClass:NSString.class] &&
+          [parentIdentifier length] > 0 &&
+          [self readFrame:parentValues[frameKey] into:&parentFrame] &&
+          (isRemote ||
+           CGRectContainsRect(
+             CGRectInset(parentFrame, -RunnerAXTouchReceiverFrameTolerance,
+                         -RunnerAXTouchReceiverFrameTolerance),
+             targetFrame))) {
+        entry[@"virtualContainer"] = @{
+          @"identifier": parentIdentifier,
+          @"rect": @{
+            @"x": @(CGRectGetMinX(parentFrame)),
+            @"y": @(CGRectGetMinY(parentFrame)),
+            @"width": @(CGRectGetWidth(parentFrame)),
+            @"height": @(CGRectGetHeight(parentFrame)),
+          },
+        };
+      }
+    }
+    [chain addObject:entry];
+    // While no remote element has been seen, stop at the first element larger than `targetFrame`
+    // that holds it. Once a remote element is seen, keep walking up through in-process ancestors
+    // so the snapshot rule sees any non-fullscreen host behind a full-screen bridge.
+    if ((!seenRemote && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) || nil == parent ||
+        [parent isKindOfClass:NSNull.class]) {
+      return chain;
+    }
+    current = parent;
+  }
+  NSLog(@"AGENT_DEVICE_RUNNER_TOUCH_RECEIVER_FAILED stage=%@ read=%lu", stage,
+        (unsigned long)chain.count);
+  return nil;
+}
+
++ (BOOL)readFrame:(id)value into:(CGRect *)frame
+{
+  CGRect read = CGRectNull;
+  if ([value isKindOfClass:NSValue.class] && strcmp([(NSValue *)value objCType], @encode(CGRect)) == 0) {
+    [(NSValue *)value getValue:&read];
+  } else if ([value isKindOfClass:NSDictionary.class]) {
+    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)value, &read)) {
+      return NO;
+    }
+  } else {
+    return NO;
+  }
+  if (CGRectIsNull(read) || CGRectIsInfinite(read)) {
+    return NO;
+  }
+  *frame = read;
+  return YES;
+}
+
++ (BOOL)frame:(CGRect)frame holdsLargerThanTargetFrame:(CGRect)target
+{
+  CGFloat tolerance = RunnerAXTouchReceiverFrameTolerance;
+  CGRect grown = CGRectInset(frame, -tolerance, -tolerance);
+  if (!CGRectContainsRect(grown, target)) {
+    return NO;
+  }
+  return fabs(CGRectGetMinX(frame) - CGRectGetMinX(target)) > tolerance ||
+      fabs(CGRectGetMinY(frame) - CGRectGetMinY(target)) > tolerance ||
+      fabs(CGRectGetMaxX(frame) - CGRectGetMaxX(target)) > tolerance ||
+      fabs(CGRectGetMaxY(frame) - CGRectGetMaxY(target)) > tolerance;
 }
 
 + (id)accessibilityApplicationForApplication:(XCUIApplication *)application axClient:(id)axClient
@@ -888,6 +1106,7 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
                                               truncated:(BOOL *)truncated
                                               frontiers:(NSMutableArray<RunnerAXSnapshotFrontier *> *)frontiers
                                            mergedLeaves:(NSMutableArray<RunnerAXSnapshotFrontier *> *)mergedLeaves
+                                        inheritedRemote:(BOOL)inheritedRemote
 {
   if (nil == snapshot || *nodeCount >= maxNodes) {
     *truncated = YES;
@@ -896,6 +1115,7 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
 
   *nodeCount += 1;
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  result[RunnerAXSnapshotElementKey] = [self accessibilityElementForSnapshot:snapshot];
   result[@"type"] = [self numberValueForKey:@"elementType" snapshot:snapshot] ?: @0;
   result[@"identifier"] = [self stringValueForKey:@"identifier" snapshot:snapshot] ?: @"";
   result[@"label"] = [self stringValueForKey:@"label" snapshot:snapshot] ?: @"";
@@ -907,6 +1127,11 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
   BOOL keyboardFocused = [[self boolNumberForKey:@"hasKeyboardFocus" snapshot:snapshot defaultValue:NO] boolValue];
   BOOL engineFocused = [[self boolNumberForKey:@"hasFocus" snapshot:snapshot defaultValue:NO] boolValue];
   result[@"focused"] = @(keyboardFocused || engineFocused);
+  BOOL isRemote = inheritedRemote
+      || [[self boolNumberForKey:@"isRemote" snapshot:snapshot defaultValue:NO] boolValue];
+  if (isRemote) {
+    result[@"isRemote"] = @YES;
+  }
 
   NSMutableArray *children = [NSMutableArray array];
   if (depth < maxDepth) {
@@ -918,7 +1143,8 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
                                                          nodeCount:nodeCount
                                                          truncated:truncated
                                                          frontiers:frontiers
-                                                      mergedLeaves:mergedLeaves];
+                                                      mergedLeaves:mergedLeaves
+                                                   inheritedRemote:isRemote];
       if (nil != childNode) {
         [children addObject:childNode];
       }
@@ -976,6 +1202,9 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
   return [value isKindOfClass:NSNumber.class] ? value : nil;
 }
 
+/// The snapshot's string attribute. The value is copied verbatim (#5641), the way the simulator
+/// AX bridge reports it; every other key keeps the trimmed reading, including the modal scope's
+/// label and identifier.
 + (nullable NSString *)stringValueForKey:(NSString *)key snapshot:(id)snapshot
 {
   id value = nil;
@@ -987,10 +1216,11 @@ typedef id (*RunnerAXHitTestMsgSend)(id, SEL, id, CGPoint, NSError **);
   if (nil == value || value == NSNull.null) {
     return nil;
   }
-  if ([value isKindOfClass:NSString.class]) {
-    return [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSString *text = [value isKindOfClass:NSString.class] ? value : [value description];
+  if ([key isEqualToString:@"value"]) {
+    return text;
   }
-  return [[value description] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
 + (NSNumber *)boolNumberForKey:(NSString *)key snapshot:(id)snapshot defaultValue:(BOOL)defaultValue

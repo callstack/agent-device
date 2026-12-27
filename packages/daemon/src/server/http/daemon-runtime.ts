@@ -1,20 +1,20 @@
+import type { ExpiryProviderSettlement } from '../lease-session-end.ts';
 import type { ComposeDaemonRuntimeDeps } from './daemon-runtime-deps.ts';
-import { recoverAppLogResourcesAfterDaemonLock } from '@agent-device/capture-kit/app-log-resource-recovery';
-import { resolveSessionRequestLogPath } from '@agent-device/daemon-contracts/session-artifact-paths';
 import {
+  resolveAppLogSessionArtifacts,
+  resolveSessionRequestLogPath,
+} from '@agent-device/daemon-contracts/session-artifact-paths';
+import {
+  createClaimRecoveryDisposalTracker,
   createOwnerScopedDeviceClaimReconciler,
   createRecoveryPlatformScope,
 } from '@agent-device/daemon-contracts/device-claim-recovery';
 import crypto from 'node:crypto';
-import {
-  asAppError,
-  AppError,
-  normalizeError,
-  type ReasonTable,
-} from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { SessionStore } from '../../core/session-store.ts';
 import {
   DAEMON_CAPABILITIES,
+  DAEMON_LIFECYCLE_REASONS,
   admitDaemonStateRoot,
   resolveDaemonPaths,
   resolveDaemonServerMode,
@@ -35,18 +35,16 @@ import {
   leaseReleaseDiagnosticEvent,
 } from '../provider-lease-expiry.ts';
 import { createRequestHandler } from '../request-router.ts';
-import {
-  createLeaseSessionEnd,
-  getLeaseRegistryExecutionLocks,
-} from '../request-execution-scope.ts';
+import { getLeaseRegistryExecutionLocks } from '../request-execution-scope.ts';
 import type { LeaseEndReason } from '../../sessions/lease-lifecycle.ts';
-import { teardownSessionResources } from '../../sessions/session-teardown.ts';
+import { settleExpiredSession } from '../../sessions/session-teardown.ts';
 import { resolveDaemonSessionTeardownTimeoutMs } from '../../sessions/session-teardown-budget.ts';
 import { finalizeDaemonSessionApplicationLifecycle } from '../application-lifecycle-recovery.ts';
-import { runtimeHintValues } from '../../sessions/session-runtime.ts';
+import { runtimeHintsClearInput } from '../../sessions/session-runtime.ts';
 import {
   closeDaemonServers,
   teardownDaemonSessionForShutdown,
+  teardownDaemonSessions,
   type WritableOutput,
   createPluginClose,
   createStartupRollback,
@@ -75,7 +73,7 @@ import {
   type RuntimeStateHandle,
 } from '@agent-device/host-kit/runtime-slots';
 import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-signature';
+import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   readCurrentOwnerIdentity,
@@ -86,25 +84,19 @@ import { isEnvTruthy } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   parseIntegerEnv,
+  publishedMacOsAppBackend,
   readVersion,
-  resolveDaemonCodeOrigin,
-  resolveDaemonCodeSignature,
+  resolveRunningDaemonCodeIdentity,
 } from './server-lifecycle.ts';
-import {
-  tryAcquireDaemonRegistration,
-  DAEMON_STARTUP_EXIT_CODES,
-  type DaemonRegistrationOwner,
-} from '@agent-device/daemon-contracts/daemon-registration-owner';
+import type { DaemonRegistrationOwner } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import type { DaemonStartupProgress } from '@agent-device/daemon-contracts/daemon-startup-phases';
 import { retainPngWorker } from '@agent-device/capture-kit/png-worker-client';
 import { openWebSessionNames } from '../../sessions/web-session-names.ts';
 import { createAppLogAdmissionLedger } from '../../resources/app-log-admission-ledger.ts';
-
-const DAEMON_REGISTRATION_REASONS = {
-  // Another daemon holds this state directory, or its registration could not be proven free, so
-  // this daemon did not start; `details.status` says which.
-  refused: { reason: 'daemon_registration_refused' },
-} as const satisfies ReasonTable<'daemon lifecycle'>;
+import type {
+  HostedAttachmentBinding,
+  HostedAttachmentScope,
+} from '../hosted-attachment-admission.ts';
 
 const DAEMON_LEASE_RELEASE_TIMEOUT_MS = 1_000;
 const LEASE_EXPIRY_SWEEP_INTERVAL_MS = 1_000;
@@ -135,9 +127,11 @@ export type DaemonRuntimeOptions = {
    */
   ownership?: DaemonRuntimeOwnership;
   /** The daemon code an embedder loaded; its process entry belongs to the host application. */
-  codeIdentity?: { origin: DaemonCodeOrigin; codeSignature?: string };
+  codeIdentity?: DaemonCodeIdentity;
   /** Receives each startup phase; the detached daemon entry passes its launch channel here. */
   startupProgress?: DaemonStartupProgress;
+  /** A detached attachment reads its scoped credential only after acquiring daemon ownership. */
+  bindAttachment?: (stateDir: string) => Promise<HostedAttachmentBinding>;
 };
 
 export type DaemonRuntimeController = {
@@ -158,15 +152,6 @@ export type DaemonRuntimeController = {
 };
 
 /**
- * Thrown by {@link startDaemonRuntime} when the daemon must not run: its policy is unusable or
- * another daemon owns the state dir. `details.exitCode` is the code the executable exits with.
- */
-export function daemonStartupExitCode(error: unknown): number {
-  const exitCode = asAppError(error).details?.exitCode;
-  return typeof exitCode === 'number' ? exitCode : 1;
-}
-
-/**
  * Starts one daemon runtime: the single entered runtime-state store, the command host, then the
  * composition and servers built inside both. Every read of per-runtime state (requests, close,
  * timers the startup spawns) runs within this handle, so two runtimes in one process never share
@@ -177,10 +162,7 @@ export async function startDaemonRuntime(
 ): Promise<DaemonRuntimeController> {
   const runtimeOptions = {
     ...options,
-    codeIdentity: options.codeIdentity ?? {
-      origin: resolveDaemonCodeOrigin(),
-      codeSignature: resolveDaemonCodeSignature(),
-    },
+    codeIdentity: options.codeIdentity ?? (await resolveRunningDaemonCodeIdentity()),
   };
   const runtimeState = createRuntimeStateHandle();
   return await runtimeState.run(
@@ -188,14 +170,44 @@ export async function startDaemonRuntime(
       await withCommandHost({ host: options.host, requestEnv: undefined }, async () => {
         const rollback = createStartupRollback();
         rollback.onRollback(() => runtimeState.dispose());
+        let recovered!: () => void;
+        let failRecovery!: (error: AppError) => void;
+        const startupRecovered = new Promise<void>((resolve, reject) => {
+          recovered = resolve;
+          failRecovery = reject;
+        });
+        void startupRecovered.catch(() => {});
+
         try {
-          return await startDaemonRuntimeOnHost(runtimeOptions, rollback, runtimeState);
+          const runtime = await startDaemonRuntimeOnHost(
+            runtimeOptions,
+            rollback,
+            runtimeState,
+            startupRecovered,
+          );
+          recovered();
+          return runtime;
         } catch (error) {
+          failRecovery(
+            new AppError('COMMAND_FAILED', 'Daemon startup failed.', {
+              reason: DAEMON_LIFECYCLE_REASONS.startupFailed.reason,
+            }),
+          );
           await rollback.run();
           throw error;
         }
       }),
   );
+}
+
+async function resolveHostedAttachmentAdmission(attachment?: HostedAttachmentScope) {
+  if (!attachment) return {};
+  const { hostedAttachmentAdmission, hostedAuxiliaryAdmission } =
+    await import('../hosted-attachment-admission.ts');
+  return {
+    admitAttachment: hostedAttachmentAdmission(attachment),
+    admitAuxiliary: hostedAuxiliaryAdmission(attachment),
+  };
 }
 
 async function startDaemonRuntimeOnHost(
@@ -204,9 +216,9 @@ async function startDaemonRuntimeOnHost(
   },
   rollback: StartupRollback,
   runtimeState: RuntimeStateHandle,
+  startupRecovered: Promise<void>,
 ): Promise<DaemonRuntimeController> {
-  const { host } = options;
-  const { env } = host;
+  const initialHost = options.host;
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
   // Function-scoped import: these helpers stay out of the daemon entry's eager closure (ADR 0019).
@@ -215,11 +227,24 @@ async function startDaemonRuntimeOnHost(
     emitDaemonDiagnostic,
     finishDaemonRegistration,
     flushDaemonStartupDiagnostics,
+    reportPluginStartupFailures,
   } = await import('./daemon-startup-diagnostics.ts');
-  const daemonPaths = resolveDaemonPaths(env.AGENT_DEVICE_STATE_DIR, { env, cwd: host.cwd });
+  const daemonPaths = resolveDaemonPaths(initialHost.env.AGENT_DEVICE_STATE_DIR, initialHost);
   const { baseDir, infoPath, logPath, sessionsDir } = daemonPaths;
   // A daemon from another build, or embedded, reaches the root without the launcher's admission.
   admitDaemonStateRoot({ paths: daemonPaths, mode: 'establish' });
+  const acquireRegistration = async () =>
+    (await import('./daemon-startup-registration.ts')).acquireDaemonStartupRegistration({
+      paths: daemonPaths,
+      rollback,
+      progress: options.startupProgress,
+      requireProcessIdentity: options.bindAttachment !== undefined,
+    });
+  const attachmentRegistration = options.bindAttachment ? await acquireRegistration() : undefined;
+  const attachment = await options.bindAttachment?.(baseDir);
+  const host = attachment?.host ?? initialHost;
+  const { env } = host;
+  const { admitAttachment, admitAuxiliary } = await resolveHostedAttachmentAdmission(attachment);
   const daemonServerMode = resolveDaemonServerMode(env.AGENT_DEVICE_DAEMON_SERVER_MODE);
   const retainArtifacts = isEnvTruthy(env.AGENT_DEVICE_RETAIN_ARTIFACTS);
   // ADR 0029: a policy that cannot be read or validated stops startup; the daemon never runs
@@ -235,17 +260,23 @@ async function startDaemonRuntimeOnHost(
   const sessionStore = new SessionStore(sessionsDir, host);
   const deps = await options.composeDeps({
     host,
+    hostedAttachment: attachment?.hostedAttachment,
     baseDir,
     sessionsDir,
     assertShutdownAllowed,
     resolveSessionDir: (sessionId) => sessionStore.resolveSessionDir(sessionId),
-    resolveSessionArtifacts: (sessionId) => ({
-      outputPath: sessionStore.resolveAppLogPath(sessionId),
-      pidPath: sessionStore.resolveAppLogPidPath(sessionId),
-    }),
+    resolveSessionArtifacts: (sessionId, lifetimeId) =>
+      resolveAppLogSessionArtifacts(sessionsDir, sessionId, lifetimeId),
     openWebSessionNames: () => openWebSessionNames(sessionStore),
   });
-  const appLogAdmissionLedger = createAppLogAdmissionLedger();
+  // The host path of a record that refuses `logs start` goes to daemon.log only: the refusal and
+  // this request's fetchable diagnostics record stay generic for remote callers (#1801).
+  const appLogAdmissionLedger = createAppLogAdmissionLedger({
+    onUnreadableStartRecord: (resourcePath) =>
+      void emitDaemonDiagnostic(logPath, 'app_log_start_preflight_record_unreattachable', {
+        resourcePath,
+      }).catch(() => undefined),
+  });
   const audioProbeAdmissionLedger = createAudioProbeAdmissionLedger();
   const perfCaptureAdmissionLedger = createPerfCaptureAdmissionLedger();
   const screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger();
@@ -275,47 +306,79 @@ async function startDaemonRuntimeOnHost(
   }
   installProviderDeviceAdmission(deps.providerDeviceAdmission);
   installInteractorResolution(deps.interactorResolution);
+  const { createLeaseSessionEnd } = await import('../lease-session-end.ts');
+  const { createProviderRentalJournal } =
+    await import('../../resources/provider-rental-journal.ts');
+  const providerRentals = createProviderRentalJournal(baseDir, deps.providerRentalPolicy);
   const expiredProviderLeaseReleaser = createExpiredProviderLeaseReleaser({
     leaseLifecycleProvider: deps.leaseLifecycleProvider,
     providerRuntimeIds: deps.providerRuntimeIds,
     recoverExpiredLease: deps.recoverExpiredLease,
     stateDir: baseDir,
+    providerRentals,
     recoverableProviderIds: deps.recoverableProviderIds,
+    onRecovered: (lease) =>
+      leaseRegistry.beginLeaseEnd(lease, { sessionsSettled: true, providerRelease: 'pending' }),
+    needsProviderRelease: (lease) => leaseRegistry.needsProviderRelease(lease.leaseId),
+    onReleaseUnknown: (lease, reason) =>
+      leaseRegistry.markLeaseReleaseUnknown(lease.leaseId, reason),
+    onReleased: (lease) => {
+      if (leaseRegistry.confirmLeaseEnd(lease.leaseId, 'providerReleased'))
+        leaseSessionEnd.forgetClosing(lease.leaseId);
+      return !leaseRegistry.isProviderRentalRetirementPending(lease.leaseId);
+    },
     withinDiagnosticsScope: async (run) => await withDaemonDiagnosticsScope({ logPath }, run),
   });
   rollback.onRollback(() => expiredProviderLeaseReleaser.shutdown());
   const leaseRegistry = new LeaseRegistry({
+    providerRentals,
     maxActiveSimulatorLeases: parseIntegerEnv(env.AGENT_DEVICE_MAX_SIMULATOR_LEASES),
     defaultLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_TTL_MS),
     minLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_MIN_TTL_MS),
     maxLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_MAX_TTL_MS),
     onLeaseExpired: (lease, reason) => {
-      void expiredProviderLeaseReleaser.release(lease).then(
-        (outcome) => {
-          // A lease can expire after shutdown closed the releaser, and the sweep runs outside any
-          // request, so this report goes to the daemon log rather than a request scope.
-          const event = leaseReleaseDiagnosticEvent(lease, outcome);
-          if (event) {
-            void emitDaemonDiagnostic(logPath, event.phase, event.data, event.level).catch(
-              () => undefined,
-            );
-          }
-        },
-        (error: unknown) => {
-          void emitDaemonDiagnostic(logPath, 'provider_lease_release_outcome_failed', {
-            leaseId: lease.leaseId,
-            error: error instanceof Error ? error.message : String(error),
-          }).catch(() => undefined);
-        },
-      );
-      if (!reason) void endSessionsForLease(lease.leaseId, 'LEASE_EXPIRED');
+      let finishProvider!: () => void;
+      const providerEnd = new Promise<void>((resolve) => {
+        finishProvider = resolve;
+      });
+      let allowRelease!: () => void;
+      const sessionsEnd = new Promise<void>((resolve) => {
+        allowRelease = resolve;
+      });
+      void endSessionsForLease(lease.leaseId, reason ?? 'LEASE_EXPIRED', {
+        done: providerEnd,
+        allowRelease,
+      });
+      void expiredProviderLeaseReleaser
+        .release(
+          lease,
+          sessionsEnd.then(() => leaseRegistry.awaitDeviceMutations(lease)),
+        )
+        .then(
+          (outcome) => {
+            // A lease can expire after shutdown closed the releaser, and the sweep runs outside any
+            // request, so this report goes to the daemon log rather than a request scope.
+            const event = leaseReleaseDiagnosticEvent(lease, outcome);
+            if (event) {
+              void emitDaemonDiagnostic(logPath, event.phase, event.data, event.level).catch(
+                () => undefined,
+              );
+            }
+          },
+          (error: unknown) => {
+            leaseRegistry.markLeaseReleaseUnknown(lease.leaseId, 'provider-release-unconfirmed');
+            void emitDaemonDiagnostic(logPath, 'provider_lease_release_outcome_failed', {
+              leaseId: lease.leaseId,
+              error: error instanceof Error ? error.message : String(error),
+            }).catch(() => undefined);
+          },
+        )
+        .finally(finishProvider);
     },
+    onProviderReleaseConfirmed: expiredProviderLeaseReleaser.confirmRelease,
     onProviderLeasesChanged: (leases) => expiredProviderLeaseReleaser.recordLiveLeases(leases),
   });
-  // The registry only notices an expired lease when something calls it; this sweep ends an
-  // abandoned lease (and, through `onLeaseExpired`, its session and claim) without a later request.
   const leaseExpirySweep = setInterval(() => {
-    // The sweep runs outside any request, so the releases it starts report into a daemon scope.
     void withDaemonDiagnosticsScope({ logPath }, () => {
       try {
         leaseRegistry.consumeExpiredLeases();
@@ -331,6 +394,7 @@ async function startDaemonRuntimeOnHost(
   }, LEASE_EXPIRY_SWEEP_INTERVAL_MS);
   leaseExpirySweep.unref();
   rollback.onRollback(() => clearInterval(leaseExpirySweep));
+  const claimRecoveryDisposals = createClaimRecoveryDisposalTracker();
   const dispatchRequest = createRequestHandler({
     host,
     logPath,
@@ -339,6 +403,10 @@ async function startDaemonRuntimeOnHost(
     leaseRegistry,
     endSessionsForLease: async (leaseId, reason) =>
       await endSessionsForLease(leaseId, reason ?? 'LEASE_RELEASED'),
+    leaseSessionEnd: {
+      closingAt: (address) => leaseSessionEnd.closingAt(address),
+      settlementFor: (lifetime) => leaseSessionEnd.settlementFor(lifetime),
+    },
     appLogAdmissionLedger,
     audioProbeAdmissionLedger,
     perfCaptureAdmissionLedger,
@@ -349,11 +417,13 @@ async function startDaemonRuntimeOnHost(
     // The facts the deps declare at the top level, offered to the router from that one place.
     deviceRuntimeGateway,
     claimRecoveryGateway: deps.claimRecoveryGateway,
+    trackClaimRecoveryDisposal: claimRecoveryDisposals.track,
     platformResourceCleanup: deps.platformResourceCleanup,
     leaseLifecycleProvider: deps.leaseLifecycleProvider,
     providerRuntimeIds: deps.providerRuntimeIds,
-    failedPlugins: deps.pluginInventory.filter(({ state }) => state === 'failed'),
+    pluginInventory: deps.pluginInventory,
     ...deps.requestRouter,
+    admitAttachment,
   });
 
   let stopMetadataLossWatch: () => void = () => {};
@@ -372,14 +442,17 @@ async function startDaemonRuntimeOnHost(
 
   const shutdownClaimLedger = createDaemonShutdownClaimLedger(env);
 
-  const teardownDaemonSession = async (ref: SessionRef): Promise<boolean> => {
+  const teardownDaemonSession = async (ref: SessionRef) => {
     const session = sessionStore.resolveCurrent(ref) ?? ref.session;
+    const failedSteps: string[] = [];
     try {
-      return await teardownDaemonSessionForShutdown({
+      const closed = await teardownDaemonSessionForShutdown({
         ref,
         sessionStore,
         stderr,
         platformCleanup: deps.platformResourceCleanup,
+        providerInstanceEnded: () =>
+          leaseRegistry.providerInstanceEnded(session.lease?.leaseId ?? ''),
         finalizeApplicationLifecycle: async (sessionToFinalize, runtimeHints) =>
           await finalizeDaemonSessionApplicationLifecycle({
             gateway: deviceRuntimeGateway,
@@ -388,21 +461,17 @@ async function startDaemonRuntimeOnHost(
             stateDir: baseDir,
             runtimeHints,
           }),
-        afterSuccessfulTeardown: shutdownClaimLedger.releaseClaim,
+        onFailedSteps: (steps) => {
+          failedSteps.push(...steps);
+        },
+        afterSuccessfulTeardown: async (current) => {
+          if (!(await shutdownClaimLedger.releaseClaim(current))) failedSteps.push('device_claim');
+        },
       });
+      return { closed, failedSteps };
     } finally {
       shutdownClaimLedger.finalize(session);
     }
-  };
-
-  const teardownDaemonSessions = async (): Promise<ShutdownReport['sessions']> => {
-    sessionStore.closeAdmission();
-    const sessionsToStop = sessionStore.listRefs();
-    const outcomes = await Promise.all(
-      sessionsToStop.map(async (ref) => await teardownDaemonSession(ref).catch(() => false)),
-    );
-    const closedCount = outcomes.filter(Boolean).length;
-    return { closed: closedCount, failed: outcomes.length - closedCount };
   };
 
   // #2833: settles the resources of a session this daemon expires for idleness. Deliberately NOT
@@ -416,23 +485,32 @@ async function startDaemonRuntimeOnHost(
   const settleIdleExpiredSession = async (ref: SessionRef): Promise<void> => {
     const session = sessionStore.resolveCurrent(ref) ?? ref.session;
     const sessionName = ref.address;
-    const runtimeHints = runtimeHintValues(sessionStore.getRuntimeHints(sessionName));
-    await teardownSessionResources({
+    const runtimeHints = runtimeHintsClearInput(
+      sessionStore.getRuntimeHints(sessionName),
+      session.appBundleId,
+    );
+    await settleExpiredSession({
       appLog: 'run',
       ref,
       sessionStore,
       platformCleanup: deps.platformResourceCleanup,
-    });
-    await finalizeDaemonSessionApplicationLifecycle({
-      gateway: deviceRuntimeGateway,
-      scope: createRecoveryPlatformScope(),
-      session,
-      stateDir: baseDir,
-      runtimeHints,
-      // The one caller that must say so: this daemon is staying alive, so there is no shutdown
-      // phase a healthy runner could be deferred to. Taking the ordinary-close path stops the
-      // runner and releases its lease instead of parking it until process exit.
-      daemonLeaving: false,
+      providerInstanceEnded: () =>
+        leaseRegistry.providerInstanceEnded(session.lease?.leaseId ?? ''),
+      finalizeApplication: async () =>
+        await finalizeDaemonSessionApplicationLifecycle({
+          gateway: deviceRuntimeGateway,
+          scope: createRecoveryPlatformScope(),
+          session,
+          stateDir: baseDir,
+          runtimeHints,
+          onRuntimeHintsCleared: () => {
+            if (sessionStore.resolveCurrent(ref)) sessionStore.clearRuntimeHints(ref);
+          },
+          // The one caller that must say so: this daemon is staying alive, so there is no shutdown
+          // phase a healthy runner could be deferred to. Taking the ordinary-close path stops the
+          // runner and releases its lease instead of parking it until process exit.
+          daemonLeaving: false,
+        }),
     });
     // ADR 0012 R7 binds this teardown too — the healed `.ad` is committed by
     // `SessionStore.finalizeRepairTeardown` — but NOT from in here. That call publishes the script
@@ -448,10 +526,17 @@ async function startDaemonRuntimeOnHost(
     teardownSession: settleIdleExpiredSession,
     cleanupSessionlessExecutionHost: deps.platformResourceCleanup.cleanupSessionlessExecutionHost,
     withinDiagnosticsScope: async (run) => await withDaemonDiagnosticsScope({ logPath }, run),
+    onClaimReleaseUnconfirmed: (leaseId) =>
+      leaseRegistry.markLeaseReleaseUnknown(leaseId, 'device-claim-release-unconfirmed'),
+    confirmExpiredSessions: (leaseId) => leaseRegistry.confirmLeaseEnd(leaseId, 'sessionsSettled'),
   });
 
-  const endSessionsForLease = async (leaseId: string, reason: LeaseEndReason): Promise<void> => {
-    await leaseSessionEnd.end(leaseId, reason);
+  const endSessionsForLease = async (
+    leaseId: string,
+    reason: LeaseEndReason,
+    providerEnd?: ExpiryProviderSettlement,
+  ): Promise<void> => {
+    await leaseSessionEnd.end(leaseId, reason, providerEnd);
     idleReap.noteActivity();
   };
 
@@ -475,8 +560,6 @@ async function startDaemonRuntimeOnHost(
 
   // Reaps this daemon process when it sits fully idle (no open sessions, no
   // in-flight requests, no active recording) past AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS.
-  // `close` is defined below but only invoked asynchronously by the timer,
-  // well after this closure captures it.
   const inFlightRequests = new Set<ReturnType<DaemonInvokeFn>>();
   // Who owns this process decides what it publishes and which lifecycle request it answers. A host
   // that starts the runtime passes `embedded`; the daemon executable leaves it detached.
@@ -498,9 +581,7 @@ async function startDaemonRuntimeOnHost(
     leaseSessionEnd.cancel();
   });
 
-  // Quiesce is answered before dispatch and never joins `inFlightRequests`, so the
-  // count it reads needs no allowance for it. The servers listen and `daemon.json` is published
-  // before `close` exists, and a daemon answers `draining` only once it has a drain path to run.
+  // Quiesce runs before dispatch. It may drain once startup installs the close path.
   let startingUp = true;
   const lifecycleAdmission = createDaemonLifecycleAdmission({
     token,
@@ -509,6 +590,7 @@ async function startDaemonRuntimeOnHost(
     leaseRegistry,
     inFlightRequestCount: () => inFlightRequests.size,
     startingUp: () => startingUp,
+    startupRecovered,
     drain: () => {
       void close();
     },
@@ -532,44 +614,37 @@ async function startDaemonRuntimeOnHost(
     }
   });
 
+  const httpInstanceId = crypto.randomUUID();
   const publishDaemonInfo = (socketPort: number | undefined, httpPort: number | undefined) => {
+    attachment?.assertCurrent();
     registration.publish({
+      localSocket,
       socketPort,
       httpPort,
+      httpInstanceId: httpPort ? httpInstanceId : undefined,
       token,
       version,
       codeOrigin: codeIdentity.origin,
       codeSignature: codeIdentity.codeSignature,
       policyDigest: daemonPolicy?.digest,
+      macOsAppBackend: publishedMacOsAppBackend(host.env, process.platform),
       capabilities: DAEMON_CAPABILITIES,
       plugins: deps.pluginInventory,
       ownership,
+      hostedAttachment: attachment && {
+        session: attachment.session,
+        generation: attachment.generation,
+      },
     });
     if (socketPort) stdout.write(`AGENT_DEVICE_DAEMON_PORT=${socketPort}\n`);
     if (httpPort) stdout.write(`AGENT_DEVICE_DAEMON_HTTP_PORT=${httpPort}\n`);
   };
 
-  const acquisition = await tryAcquireDaemonRegistration(daemonPaths);
-  if (acquisition.status !== 'acquired') {
-    throw new AppError('COMMAND_FAILED', `Daemon registration ${acquisition.status}.`, {
-      reason: DAEMON_REGISTRATION_REASONS.refused.reason,
-      status: acquisition.status,
-      exitCode: DAEMON_STARTUP_EXIT_CODES[acquisition.status],
-    });
-  }
-  const registration = acquisition.owner;
-  rollback.onRollback(async () => {
-    await deps.ownerLifecycle.clearDaemonLockConfiguration();
+  rollback.onRollback(() => deps.ownerLifecycle.clearDaemonLockConfiguration());
+  const registration = attachmentRegistration ?? (await acquireRegistration());
+  rollback.onRollback(() => {
+    expiredProviderLeaseReleaser.finishPersistence({ retainRegistration: false });
   });
-  rollback.onRollback(async () => {
-    await finishDaemonRegistration({
-      registration,
-      infoPath,
-      logPath,
-      close: { retainRegistration: false },
-    });
-  });
-  options.startupProgress?.report('lock-acquired');
 
   rollback.onRollback(() => {
     stopMetadataLossWatch();
@@ -580,46 +655,27 @@ async function startDaemonRuntimeOnHost(
     hasDeviceClaimAuthority: (device) => processOwnsActiveDeviceClaim(device, env),
     onDiagnostic: (diagnostic) => startupDiagnostics.push(diagnostic),
   });
-  const legacyMarkerRecovery = await deps.ownerLifecycle.recoverLegacyAppLogMarkers(sessionsDir);
-  appLogAdmissionLedger.retainLegacyMarkers(legacyMarkerRecovery.retained);
-  for (const markerPath of legacyMarkerRecovery.recovered) {
-    startupDiagnostics.push({
-      phase: 'app_log_legacy_marker_recovered',
-      resourcePath: markerPath,
-      data: {},
-    });
-  }
-  for (const retained of legacyMarkerRecovery.retained) {
-    startupDiagnostics.push({
-      phase: 'app_log_legacy_marker_retained',
-      resourcePath: retained.markerPath,
-      data: {
-        reason: retained.reason,
-        ...(retained.message === undefined ? {} : { message: retained.message }),
-      },
-    });
-  }
-  await recoverAppLogResourcesAfterDaemonLock({
+  const { recoverAppLogSessionsAtStartup } = await import('./daemon-startup-app-log-recovery.ts');
+  await recoverAppLogSessionsAtStartup({
     sessionsDir,
+    ownerLifecycle: deps.ownerLifecycle,
     gateway: deviceRuntimeGateway,
-    scope: createRecoveryPlatformScope(),
-    onDiagnostic: (diagnostic) => startupDiagnostics.push(diagnostic),
+    appLogAdmissionLedger,
+    startupDiagnostics,
   });
-  // Only the registered daemon may read the state directory's lease records and act on them. Loading and
-  // adoption run before the first await, so their report reaches this startup's diagnostics.
-  void withDaemonDiagnosticsScope({ logPath }, async () => {
+  providerRentals.restore();
+  const providerRecovery = withDaemonDiagnosticsScope({ logPath }, async () => {
     await expiredProviderLeaseReleaser.recoverInherited((diagnostic) =>
       startupDiagnostics.push(diagnostic),
     );
   }).catch((error) => {
-    // Startup has no request scope, so the failure goes to the daemon log directly.
     void emitDaemonDiagnostic(logPath, 'provider_lease_startup_recovery_failed', {
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => undefined);
   });
   await reapOwnedProcessRecordsAtStartup(deps.ownedProcessRecords, {
     openWebSessionNames: openWebSessionNames(sessionStore),
-    purposes: ['simctl-screen-recording'],
+    purposes: ['simctl-screen-recording', 'ios-usb-capture-recording'],
     termTimeoutMs: DAEMON_RECORDING_REAP_TERM_TIMEOUT_MS,
   });
   await deps.cleanupManagedWebOrphans({
@@ -627,35 +683,34 @@ async function startDaemonRuntimeOnHost(
     openWebSessionNames: openWebSessionNames(sessionStore),
     ownedProcessRecords: deps.ownedProcessRecords,
   });
-  // Marker-gated lifecycle recovery owns test-IME orphan repair. Its implementation remains
-  // lazy until the marker exists, so a normal daemon startup does not load or probe adb.
   void applicationLifecycle.recoverStartupResources({ stateDir: baseDir }).catch((error) => {
     void emitDaemonDiagnostic(logPath, 'daemon_lifecycle_startup_recovery_failed', {
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => undefined);
   });
-  options.startupProgress?.report('recovery-finished');
   const { openDaemonServers, reconcileDeviceClaimsForDaemonStartup } =
     await import('./server-startup.ts');
-  const { servers, socketPort, httpPort } = await openDaemonServers(
+  const { sweepReservedOutputs } = await import('./daemon-startup-output-sweep.ts');
+  registration.assertHeld();
+  sweepReservedOutputs(daemonPaths, (diagnostic) => startupDiagnostics.push(diagnostic));
+  options.startupProgress?.report('recovery-finished');
+  const { servers, socketPort, httpPort, localSocket } = await openDaemonServers(
     daemonServerMode,
     {
       handleRequest,
+      instanceId: httpInstanceId,
+      startupRecovered,
+      hostAdminEnabled: !attachment,
+      admitAuxiliary,
+      leaseLifecycleProvider: deps.leaseLifecycleProvider,
       leaseRegistry,
       endSessionsForLease: async (leaseId) => await endSessionsForLease(leaseId, 'LEASE_RELEASED'),
       token,
       retainArtifacts,
       env,
       cwd: host.cwd,
-      // A `/rpc` flow can reject after its own catches failed to answer, leaving this server's
-      // refusal as the only record the failure gets. It has no request scope — that opens later,
-      // inside the handler — so it reports through the pair every other out-of-request daemon
-      // event uses: a diagnostic scoped to the daemon log, and the runtime's error stream.
       onUnownedRequestFailure: (failure) => {
-        // The record goes first: an injected stream that throws on write must not cost `daemon.log`
-        // the event. The throw itself reaches the server's guard, which is the answer's owner.
-        // `.catch` because a detached diagnostic has nowhere to report its own failure — the same
-        // shape as the metadata-loss watch above.
+        // Log before writing to the injected stream, which can throw.
         void emitDaemonDiagnostic(logPath, 'daemon_rpc_request_flow_failed', {
           code: failure.code,
           message: failure.message,
@@ -666,51 +721,37 @@ async function startDaemonRuntimeOnHost(
       // locator so a remote caller can fetch what it cannot read by path.
       resolveRequestDiagnosticsPath: daemonPolicy?.requiredLeaseBackend
         ? undefined
-        : (ref) =>
+        : (ref, directory) =>
             resolveSessionRequestLogPath(
               sessionStore.resolveSessionDir(ref.session),
               ref.requestId,
+              directory,
             ),
     },
     rollback,
+    baseDir,
   );
   options.startupProgress?.report('listening');
   publishDaemonInfo(socketPort, httpPort);
   options.startupProgress?.report('registered');
   options.startupProgress?.close();
   await flushDaemonStartupDiagnostics(logPath, startupDiagnostics);
-  for (const plugin of deps.pluginInventory.filter(({ state }) => state === 'failed')) {
-    await emitDaemonDiagnostic(logPath, 'provider_plugin_failed', {
-      provider: plugin.provider,
-      package: plugin.package,
-      source: plugin.source,
-      code: plugin.error?.code,
-      reason: plugin.error?.reason,
-      message: plugin.error?.message,
-      hint: plugin.error?.hint,
-    });
-  }
-  // After publication: publishDaemonInfo truncates daemon.log, so anything
-  // written before it is lost — including reconciliation diagnostics.
+  await reportPluginStartupFailures(logPath, deps.pluginInventory);
+  // Publication truncates the log. Recover claims afterward to retain their diagnostics.
   await reconcileDeviceClaimsForDaemonStartup(
     logPath,
     createOwnerScopedDeviceClaimReconciler({
       scope: createRecoveryPlatformScope(),
       composeGateway: deps.claimRecoveryGateway,
+      trackDisposal: claimRecoveryDisposals.track,
     }),
     baseDir,
     env,
   );
-  // Arms the initial idle-reap timer: a daemon that starts and never
-  // receives a request must still be able to reap itself.
+  await settleWithin(() => providerRecovery, 5_000);
   idleReap.noteActivity();
-  // The #2833 deadline needs no equivalent arm: the store is empty until a request puts a session
-  // in it, and that request's own completion re-arms the reaper.
 
-  // Spawn the PNG worker ahead of the first screenshot request so its
-  // cold-start cost is not paid on a user-visible call. Best effort: when it
-  // cannot start or later stops, PNG processing falls back to the in-process sync path and the
-  // daemon log records why, once, outside any request.
+  // Warm the PNG worker before the first screenshot request.
   const releasePngWorker = retainPngWorker((reason) => {
     void emitDaemonDiagnostic(logPath, 'png_worker_unavailable', {
       reason: reason.kind,
@@ -747,20 +788,13 @@ async function startDaemonRuntimeOnHost(
     leaseSessionEnd.cancel();
     clearInterval(leaseExpirySweep);
     stopMetadataLossWatch();
-    // Cancellation and the listener close run together: a connection held by a request that ignores
-    // cancellation is force-closed at the same budget the drain gives it.
+    // Close uncooperative connections within the request drain budget.
     const serversClosed = closeDaemonServers(servers, requestDrainTimeoutMs);
     if (closeOptions.cause) await emitFatalDiagnostic(closeOptions.cause);
     const requests = await drainInFlightRequests();
     await serversClosed;
     await leaseSessionEnd.drain();
-    // Hand healthy runners off before durable session teardown. The lifecycle gateway later
-    // terminates only still-owned generations once all resources have finalized.
-    //
-    // The scope is what makes this step observable: a SIGTERM shutdown has no request, and therefore
-    // no diagnostics scope, so `emitDiagnostic` would drop every detach reason. Daemon debug level is
-    // forced on here because the declines are the point of the record — a handoff that silently
-    // skipped is indistinguishable from a rebuild (#2681).
+    // Hand runners off before session teardown. Force debug for detach refusals during SIGTERM (#2681).
     let handedOffRunners: readonly string[] = [];
     try {
       await withDaemonDiagnosticsScope({ logPath }, async () => {
@@ -770,15 +804,19 @@ async function startDaemonRuntimeOnHost(
     expiredProviderLeaseReleaser.beginShutdown();
     // Session teardown, lease finalization and the release drain run outside any request, so they
     // share one daemon scope; without it every claim, lease and drain diagnostic here is dropped.
-    const { sessions, providerReleaseDrain } = await withDaemonDiagnosticsScope(
-      { logPath },
-      async () => {
-        const tornDown = await teardownDaemonSessions();
+    const { sessions, providerReleaseDrain, leaseCleanupFailures } =
+      await withDaemonDiagnosticsScope({ logPath }, async () => {
+        const tornDown = await teardownDaemonSessions(sessionStore, teardownDaemonSession);
         const leaseFinalization = await finalizeDaemonLeases({
           leaseRegistry,
           expiredProviderLeaseReleaser,
           timeoutMs: DAEMON_LEASE_RELEASE_TIMEOUT_MS,
+          failedLeases: tornDown.failedLeases,
         });
+        await leaseSessionEnd.finishShutdown(
+          tornDown.failedLeases,
+          DAEMON_LEASE_RELEASE_TIMEOUT_MS,
+        );
         try {
           await deps.ownerLifecycle.resetAndroidSnapshotHelper();
         } catch (error) {
@@ -797,41 +835,55 @@ async function startDaemonRuntimeOnHost(
           data: {
             releasedLeaseIds: drain.released.map((lease) => lease.leaseId),
             pendingLeaseIds: drain.pending.map((lease) => lease.leaseId),
-            // The drain only sees work it still holds, so the refusals the finalizer was given are
-            // reported here as well: they are leases this daemon will not end, and this is the
-            // shutdown's one summary.
+            // Include releases that the finalizer could not hand to the drain.
             refusedLeaseIds: [...leaseFinalization.refused],
             releasedDeviceKeys: shutdownClaimLedger.claims.released.map((claim) => claim.deviceKey),
             orphanedDeviceKeys: shutdownClaimLedger.claims.orphaned.map((claim) => claim.deviceKey),
           },
         });
-        return { sessions: tornDown, providerReleaseDrain: drain };
-      },
-    );
-    expiredProviderLeaseReleaser.shutdown();
-    try {
-      const ownerClose = await settleWithin(
-        () => withDaemonDiagnosticsScope({ logPath }, () => deviceRuntimeGateway.shutdown()),
-        options.shutdownBudgets?.ownerMs ?? DAEMON_PLATFORM_OWNER_SHUTDOWN_TIMEOUT_MS,
-      );
-      platformOwners = ownerClose.kind === 'deadline' ? 'pending' : 'closed';
-    } catch (error) {
-      platformOwners = 'failed';
-      await emitDaemonDiagnostic(logPath, 'daemon_shutdown_platform_owner_failed', {
-        error: normalizeError(error),
+        const failures = Array.from(tornDown.failedLeases, ([leaseId, failedSteps]) => ({
+          leaseId,
+          failedSteps,
+        }));
+        return {
+          sessions: tornDown.sessions,
+          providerReleaseDrain: drain,
+          leaseCleanupFailures: failures,
+        };
       });
-    }
+    expiredProviderLeaseReleaser.shutdown();
+    let gatewayShutdownFailed = false;
+    const ownerClose = await settleWithin(
+      () =>
+        withDaemonDiagnosticsScope({ logPath }, async () => {
+          await Promise.resolve()
+            .then(async () => await deviceRuntimeGateway.shutdown())
+            .catch(async (error: unknown) => {
+              gatewayShutdownFailed = true;
+              await emitDaemonDiagnostic(logPath, 'daemon_shutdown_platform_owner_failed', {
+                error: normalizeError(error),
+              });
+            });
+          await claimRecoveryDisposals.drain();
+        }),
+      options.shutdownBudgets?.ownerMs ?? DAEMON_PLATFORM_OWNER_SHUTDOWN_TIMEOUT_MS,
+    );
+    platformOwners =
+      ownerClose.kind === 'deadline' ? 'pending' : gatewayShutdownFailed ? 'failed' : 'closed';
     const plugins = await pluginClose.close();
     for (const failure of plugins.failed) {
       await emitDaemonDiagnostic(logPath, 'provider_plugin_cleanup_failed', {
         provider: failure.provider,
+        backend: failure.backend,
         source: failure.source,
         [failure.step]: failure.error,
       });
     }
     const stoppedRunners = await applicationLifecycle.finalizeDaemonShutdown();
     const unknownLeaseIds = new Set(providerReleaseDrain.unknown.map((lease) => lease.leaseId));
+    const cleanupFailures = leaseCleanupFailures.length ? { leaseCleanupFailures } : {};
     const report: ShutdownReport = {
+      ...cleanupFailures,
       providerReleases: {
         completed: providerReleaseDrain.released.map((lease) => lease.leaseId),
         pending: providerReleaseDrain.pending
@@ -846,6 +898,7 @@ async function startDaemonRuntimeOnHost(
       plugins,
     };
     shutdownOutcome = {
+      ...cleanupFailures,
       providerReleases: providerReleaseDrain,
       claims: shutdownClaimLedger.claims,
     };
@@ -858,9 +911,16 @@ async function startDaemonRuntimeOnHost(
       report = await closeSteps(closeOptions);
       return report;
     } finally {
+      expiredProviderLeaseReleaser.shutdown();
       await Promise.allSettled([
         settleWithin(async () => await releasePngWorker(), DAEMON_PNG_WORKER_TERMINATE_TIMEOUT_MS),
         Promise.resolve().then(() => pluginClose.close()),
+      ]);
+      const retainRegistration = hasUnfinishedWork();
+      await Promise.allSettled([
+        withDaemonDiagnosticsScope({ logPath }, async () => {
+          expiredProviderLeaseReleaser.finishPersistence({ retainRegistration });
+        }),
       ]);
       await Promise.allSettled([
         finishDaemonRegistration({
@@ -869,11 +929,11 @@ async function startDaemonRuntimeOnHost(
           logPath,
           outcome: shutdownOutcome,
           close: {
-            retainRegistration: hasUnfinishedWork(),
+            retainRegistration,
           },
         }),
       ]);
-      if (!hasUnfinishedWork()) {
+      if (!retainRegistration) {
         try {
           await deps.ownerLifecycle.clearDaemonLockConfiguration();
         } catch {}
@@ -882,8 +942,6 @@ async function startDaemonRuntimeOnHost(
     }
   };
 
-  // Idle reap, external callers and the executable's signal handlers all close through here, and
-  // none of them runs inside the startup scope, so the close re-enters it.
   let closing: Promise<ShutdownReport> | undefined;
   let settleClosed: { resolve(report: ShutdownReport): void; reject(error: unknown): void };
   const closed = new Promise<ShutdownReport>((resolve, reject) => {
@@ -905,9 +963,6 @@ async function startDaemonRuntimeOnHost(
     return closing;
   };
 
-  // Armed once `close` exists: the watch calls it.
-  // A detached daemon without its registration is one no new client can find, and a successor settles
-  // the device claims it held, so it leaves. An embedded runtime still serves its host.
   stopMetadataLossWatch = armDaemonMetadataLossWatch(
     baseDir,
     infoPath,

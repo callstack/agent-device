@@ -216,6 +216,30 @@ test('a write-only refusal still admits the read', async () => {
   expect(read.ok).toBe(true);
 });
 
+// #2685: on Android the read's route is the test IME, so a device without it refuses the read on
+// the read cell's own fact — the write cell's shell verdict says nothing about that route.
+test("an Android read-route refusal keeps the write cell's verdict out of the read answer", async () => {
+  const readUnavailable = Object.freeze({
+    available: false,
+    reason: 'android_clipboard_read_route_unavailable' as const,
+    hint: "The agent-device test IME is not this device's active input method.",
+  });
+  const spies = harness({ read: readUnavailable, write: available });
+
+  const read = await handleSessionClipboardCommand({
+    ...request(['read']),
+    ...spies,
+    platformServices: daemonPlatformServicesFixture(),
+  });
+  expect(read.ok).toBe(false);
+  if (!read.ok) {
+    expect(read.error.code).toBe('UNSUPPORTED_OPERATION');
+    expect(read.error.details?.reason).toBe(readUnavailable.reason);
+    expect(read.error.hint).toBe(readUnavailable.hint);
+  }
+  expect(spies.readClipboard).not.toHaveBeenCalled();
+});
+
 test('an unknown subcommand fails before any device is resolved', async () => {
   const spies = harness({ read: available, write: available });
   const response = await handleSessionClipboardCommand({

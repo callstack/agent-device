@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'vitest';
+import { withCommandHost } from '@agent-device/host-kit/command';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import {
   createLocalAppleToolProvider,
   readApplePlistJson,
@@ -173,57 +177,44 @@ test('scoped Apple tool provider handles non-xcrun tool execution', async () => 
   assert.deepEqual(calls, [['open', ['-a', 'Simulator']]]);
 });
 
-test('local Apple tool provider exposes macOS host operations as semantic methods', async () => {
-  const calls: Array<[string, string[], string | undefined]> = [];
-  const provider = createLocalAppleToolProvider({
-    runCommand: async (cmd, args, options) => {
-      // The bundle open's LaunchServices registration probe is the seam's own read, asserted in
-      // launch-services-registration.test.ts; this routing test only reports it as listing the bundle.
-      if (cmd === '/usr/bin/lsappinfo') {
-        return { exitCode: 0, stdout: 'ASN:0x0-0x1234-"Demo":\n', stderr: '' };
-      }
-      if (cmd === 'ps') {
-        return { exitCode: 0, stdout: '    1     0 /sbin/launchd\n', stderr: '' };
-      }
-      calls.push([cmd, args, typeof options?.stdin === 'string' ? options.stdin : undefined]);
-      if (cmd === 'pbpaste') {
-        return { exitCode: 0, stdout: 'copied\r\n', stderr: '' };
-      }
-      if (cmd === 'osascript' && args.join(' ').includes('get dark mode')) {
-        return { exitCode: 0, stdout: 'false\n', stderr: '' };
-      }
-      return { exitCode: 0, stdout: '', stderr: '' };
-    },
-  });
-  const host = provider.macosHost;
-  assert.ok(host);
+async function runFakeSimctl(script: string, maxStdoutChars: number) {
+  const bin = mkdtempForTestSync('agent-device-fake-xcrun-');
+  try {
+    fs.writeFileSync(path.join(bin, 'xcrun'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const host = { env: { PATH: `${bin}:${process.env.PATH ?? ''}` }, cwd: bin };
+    return await withCommandHost({ host, requestEnv: undefined }, async () => {
+      const options = { allowFailure: true, maxStdoutChars };
+      return await createLocalAppleToolProvider().simctl.run(
+        scopeSimctlArgsForDevice(IOS_SIMULATOR, ['launch', 'sim-1']),
+        options,
+      );
+    });
+  } finally {
+    fs.rmSync(bin, { recursive: true, force: true });
+  }
+}
 
-  await host.openBundle('com.example.demo', 'demo://open');
-  await host.openTarget('https://example.test');
-  await host.writeClipboard('secret');
-  const clipboard = await host.readClipboard();
-  const darkMode = await host.readDarkMode();
-  await host.setDarkMode(true);
+// 200 lines of 10 characters each: "line-0001\n" ... "line-0200\n".
+const TEN_CHAR_LINES = String.raw`for n in $(seq 1 200); do printf 'line-%04d\n' $n; done`;
 
-  assert.equal(clipboard, 'copied');
-  assert.equal(darkMode, false);
-  assert.deepEqual(calls, [
-    ['open', ['-b', 'com.example.demo', 'demo://open'], undefined],
-    ['open', ['https://example.test'], undefined],
-    ['pbcopy', [], 'secret'],
-    ['pbpaste', [], undefined],
-    [
-      'osascript',
-      ['-e', 'tell application "System Events" to tell appearance preferences to get dark mode'],
-      undefined,
-    ],
-    [
-      'osascript',
-      [
-        '-e',
-        'tell application "System Events" to tell appearance preferences to set dark mode to true',
-      ],
-      undefined,
-    ],
-  ]);
+test('local simctl returns only whole lines when the cap cuts inside a line', async () => {
+  const result = await runFakeSimctl(`${TEN_CHAR_LINES}\necho warned >&2\nexit 3`, 35);
+
+  assert.equal(result.stdout, 'line-0198\nline-0199\nline-0200\n');
+  assert.equal(result.stderr, '');
+  assert.equal(result.exitCode, 3);
+});
+
+test('local simctl keeps the first line when the cap cuts exactly on a line boundary', async () => {
+  const result = await runFakeSimctl(TEN_CHAR_LINES, 30);
+
+  assert.equal(result.stdout, 'line-0198\nline-0199\nline-0200\n');
+});
+
+test('local simctl returns nothing when one line outgrows the cap, and all when it fits', async () => {
+  assert.equal(
+    (await runFakeSimctl("printf 'a-very-long-single-line-without-newline'", 10)).stdout,
+    '',
+  );
+  assert.equal((await runFakeSimctl(String.raw`printf 'short\n'`, 10)).stdout, 'short\n');
 });

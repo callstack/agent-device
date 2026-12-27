@@ -56,13 +56,16 @@ export function findSnapshotScopeRange(
 
 /** Re-roots a document-order slice: fresh indexes, remapped parents, depth rebased by `depthOffset`. */
 export function reindexSnapshotNodes<
-  T extends { index: number; depth?: number; parentIndex?: number },
+  T extends { index: number; depth?: number; parentIndex?: number; policyCoverIndex?: number },
 >(nodes: readonly T[], depthOffset = 0): T[] {
   const indexMap = new Map<number, number>();
   for (const [index, node] of nodes.entries()) indexMap.set(node.index, index);
   return nodes.map((node, index) => ({
     ...node,
     index,
+    ...(node.policyCoverIndex !== undefined
+      ? { policyCoverIndex: indexMap.get(node.policyCoverIndex) }
+      : {}),
     depth: Math.max(0, (node.depth ?? 0) - depthOffset),
     parentIndex: typeof node.parentIndex === 'number' ? indexMap.get(node.parentIndex) : undefined,
   }));

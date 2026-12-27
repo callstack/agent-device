@@ -117,6 +117,8 @@ test('replay inherits the flow command testIme onto a dispatched open step', asy
   });
 
   expect(dispatchedFlags?.testIme).toBe(true);
+  // Replay discards the open result, so the open composes no snapshot.
+  expect(dispatchedFlags?.snapshot).toBe(false);
 });
 
 test('replay keeps an authored open step testIme over the flow command opt-out', async () => {
@@ -176,6 +178,35 @@ test('a scroll step carries its parsed --until flag onto the dispatch', async ()
   expect(response.ok).toBe(true);
   expect(dispatched?.positionals).toEqual(['down']);
   expect(dispatched?.flags?.until).toBe('label="Checkout"');
+});
+
+test('a scroll step carries its parsed --pixels flag onto the dispatch', async () => {
+  const action: SessionAction = {
+    ts: 0,
+    command: 'scroll',
+    positionals: ['down'],
+    flags: { pixels: 316 },
+  };
+  let dispatched: { positionals?: string[]; flags?: Record<string, unknown> } | undefined;
+  const response = await invokeReplayAction({
+    req: REPLAY_REQUEST,
+    sessionName: 'default',
+    action,
+    resolved: action,
+    filePath: 'flow.ad',
+    line: 1,
+    step: 1,
+    resolvedSessionScope: undefined,
+    dependencies: replayDaemonDependencies,
+    invoke: async (request) => {
+      dispatched = request;
+      return { ok: true, data: {} };
+    },
+  });
+
+  expect(response.ok).toBe(true);
+  expect(dispatched?.positionals).toEqual(['down']);
+  expect(dispatched?.flags?.pixels).toBe(316);
 });
 
 test('a gesture line whose kind came from a variable still refuses a flag the kind does not read', async () => {

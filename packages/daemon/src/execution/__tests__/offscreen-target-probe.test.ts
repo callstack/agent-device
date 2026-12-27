@@ -146,8 +146,10 @@ test('confirmIosOffscreenTargetVisible: exactSelector probes that exact key with
     exactSelector: { key: 'label', value: 'Explore' },
   });
   assert.deepEqual(rescued, { x: 20, y: 240, width: 300, height: 50 });
-  assert.deepEqual(uniqueQuery.mock.calls[0]?.[0]?.selector, { key: 'label', value: 'Explore' });
-  assert.equal(uniqueQuery.mock.calls[0]?.[0]?.probe, 'hittability');
+  const rescueRead = uniqueQuery.mock.calls[0]?.[0];
+  assert.ok(rescueRead && 'selector' in rescueRead);
+  assert.deepEqual(rescueRead.selector, { key: 'label', value: 'Explore' });
+  assert.equal(rescueRead.probe, 'hittability');
 
   const duplicate = await confirmIosOffscreenTargetVisible({
     session: makeSession(),

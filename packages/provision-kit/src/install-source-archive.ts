@@ -6,6 +6,7 @@ import {
   extractArchiveSafely,
   archiveTypeFromPath,
   ArchiveBudget,
+  type ArchiveManifestEntry,
 } from '@agent-device/host-kit/archive';
 
 const MAX_INSTALL_SOURCE_SEARCH_DEPTH = 5;
@@ -42,6 +43,7 @@ export async function resolveInstallableCandidate(
     archivePath: string | undefined;
     containingArchivePath?: string;
     isInstallablePath: InstallableMatcher;
+    selectZipEntry?: (entry: Readonly<ArchiveManifestEntry>) => boolean;
     installableLabel: string;
     registerCleanup: (cleanup: () => Promise<void>) => void;
     budget: ArchiveBudget;
@@ -101,6 +103,7 @@ async function resolveExtractedArchive(
     params.budget,
     params.archiveDepth + 1,
     params.signal,
+    params.selectZipEntry,
   );
   params.onArchiveAccepted?.(params.archiveDepth + 1);
   params.registerCleanup(extracted.cleanup);
@@ -117,6 +120,7 @@ async function extractArchive(
   budget: ArchiveBudget,
   depth: number,
   signal?: AbortSignal,
+  selectZipEntry?: (entry: Readonly<ArchiveManifestEntry>) => boolean,
 ): Promise<{ outputPath: string; cleanup: () => Promise<void> }> {
   const type = archiveTypeFromPath(archivePath);
   if (!type) throw new AppError('INVALID_ARGS', `Unsupported archive: ${archivePath}`);
@@ -127,6 +131,7 @@ async function extractArchive(
       archivePath,
       outputRoot: outputPath,
       type,
+      selectZipEntry: type === 'zip' ? selectZipEntry : undefined,
       budget,
       depth,
       signal,

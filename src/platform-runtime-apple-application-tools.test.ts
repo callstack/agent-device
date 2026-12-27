@@ -1,16 +1,25 @@
 import { expect, test, vi } from 'vitest';
+import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { resolveFrontmostMacOsApp } from '@agent-device/platform-apple/macos';
+import { runtimeModule } from '@agent-device/platform-apple';
+import { macOsDesktop } from '@agent-device/platform-apple/macos-desktop';
 import {
   prepareIosRunner,
+  prewarmAppleRunnerCache,
   prewarmIosRunnerSession,
 } from '@agent-device/platform-apple/runner/operations';
+import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+import {
+  clearRequestAbortRegistration,
+  registerRequestAbort,
+} from '@agent-device/host-kit/request';
 import { createAppleApplicationTools } from './platform-runtime-apple-application-tools.ts';
+import { createAppleAutomationKeepHotHost } from './platform-runtime-apple-automation-keep-hot.ts';
 
-vi.mock('@agent-device/platform-apple/macos', () => ({
-  resolveFrontmostMacOsApp: vi.fn(),
-  runMacOsAlertAction: vi.fn(),
-}));
+vi.mock('@agent-device/platform-apple/macos-desktop', () => {
+  const operations = { frontmostApp: vi.fn(), runAlertAction: vi.fn() };
+  return { macOsDesktop: async () => operations };
+});
 vi.mock('@agent-device/platform-apple/runner/operations', () => ({
   prepareIosRunner: vi.fn(async () => ({
     runner: { currentUptimeMs: 42 },
@@ -18,9 +27,10 @@ vi.mock('@agent-device/platform-apple/runner/operations', () => ({
     healthCheckMs: 3,
   })),
   prewarmIosRunnerSession: vi.fn(async () => {}),
+  prewarmAppleRunnerCache: vi.fn(async () => {}),
 }));
 
-const mockResolveFrontmostMacOsApp = vi.mocked(resolveFrontmostMacOsApp);
+const mockResolveFrontmostMacOsApp = vi.mocked((await macOsDesktop()).frontmostApp);
 const mockPrepareIosRunner = vi.mocked(prepareIosRunner);
 const mockPrewarmIosRunnerSession = vi.mocked(prewarmIosRunnerSession);
 
@@ -63,6 +73,48 @@ test('the runner session prewarm forwards the request execution, signal, and err
       signal,
     }),
   );
+});
+
+test('a boot and every prewarm build for the request that scheduled them and in its runner log', async () => {
+  mockPrewarmIosRunnerSession.mockClear();
+  const registration = registerRequestAbort('open-1')!;
+  const buildRequest = registration.controller.signal;
+  const logPath = '/tmp/runner.log';
+  const execution = { requestId: 'open-1', logPath };
+  const tools = createAppleApplicationTools(process.env);
+
+  await withDiagnosticsScope(
+    { session: 'default', requestId: 'open-1', command: 'boot', runnerLogPath: logPath },
+    async () => {
+      const keepHotHost = createAppleAutomationKeepHotHost();
+      const appleAutomation = { ...keepHotHost, wasRecentlyObservedBooted: async () => true };
+      const host = {
+        deviceReadiness: { appleAutomation },
+        screenRecording: { apple: { availability: async () => ({ available: true }) } },
+        localInteractors: {},
+        audioProbe: {},
+      };
+      const runtime = await runtimeModule.loadRuntime(host as unknown as PlatformRuntimeHost);
+      const { operations } = await runtime.bind({
+        device: iosSimulator,
+        intent: { kind: 'ordinary' },
+        scope: { signal: buildRequest } as never,
+      });
+      await operations.bootTarget?.({});
+    },
+  );
+  const prewarms = [
+    tools.prewarmRunnerCache(iosSimulator, execution, buildRequest),
+    tools.prewarmRunnerSession(iosSimulator, execution, buildRequest, false),
+  ];
+  clearRequestAbortRegistration(registration);
+  await Promise.all(prewarms);
+
+  const scheduled = expect.objectContaining({ buildRequest, logPath });
+  await vi.waitFor(() => expect(prewarmAppleRunnerCache).toHaveBeenCalledTimes(2));
+  expect(prewarmAppleRunnerCache).toHaveBeenNthCalledWith(1, iosSimulator, scheduled);
+  expect(prewarmAppleRunnerCache).toHaveBeenNthCalledWith(2, iosSimulator, scheduled);
+  expect(mockPrewarmIosRunnerSession).toHaveBeenCalledExactlyOnceWith(iosSimulator, scheduled);
 });
 
 test('preparing the runner spends the requested budget on stale-bundle cleanup, build, health, and startup', async () => {

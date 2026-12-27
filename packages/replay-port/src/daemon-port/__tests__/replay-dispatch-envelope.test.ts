@@ -64,3 +64,26 @@ test('replayInvokeOverDispatch sends no private half when neither side carries o
   await invoke({ token: 'token', session: 'default', command: 'snapshot', positionals: [] });
   expect(invoked[0]).not.toHaveProperty('internal');
 });
+
+test('a replayed step drops the caller coordinate unit and keeps the rest of its metadata', async () => {
+  const invoked: TestRequest[] = [];
+  const invoke = replayInvokeOverDispatch(
+    async (request) => {
+      invoked.push(request);
+      return { ok: true, data: {} };
+    },
+    { token: 'token', session: 'default', command: 'replay', positionals: [] },
+  );
+  await invoke({
+    token: 'token',
+    session: 'default',
+    command: 'press',
+    positionals: ['540', '1200'],
+    meta: { coordinateUnit: 'dp', responseLevel: 'digest', requestId: 'r-1' },
+  });
+  await invoke({ token: 'token', session: 'default', command: 'snapshot', positionals: [] });
+
+  expect(invoked[0]).toMatchObject({ positionals: ['540', '1200'] });
+  expect(invoked[0]?.meta).toEqual({ responseLevel: 'digest', requestId: 'r-1' });
+  expect(invoked[1]).not.toHaveProperty('meta');
+});

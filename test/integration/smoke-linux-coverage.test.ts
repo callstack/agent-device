@@ -124,6 +124,7 @@ test('Linux accepted-gap rows are exactly the pinned command list', () => {
     'install',
     'install-from-source',
     'logs',
+    'pull',
     'push',
     'record',
     'reinstall',

@@ -12,6 +12,7 @@ import {
 import { readVersion } from '@agent-device/host-kit/version';
 import {
   beginStderrCapture,
+  createTestHostEnvironment,
   closeLoopbackServer,
   mkdtempForTestSync,
   startHttpDaemonFixture,
@@ -27,9 +28,18 @@ import {
   resolveDaemonPaths,
   type DaemonPaths,
 } from '@agent-device/daemon-contracts/daemon-resolution';
-import { ensureProxyUpstreamDaemon, sendToDaemon } from '../index.ts';
+import {
+  createEnsuredDaemonTransport,
+  ensureProxyUpstreamDaemon,
+  sendToDaemon as attachToDaemon,
+} from '../index.ts';
 import * as lifecycle from '../daemon-client-lifecycle.ts';
 import { DAEMON_STARTUP_EXIT_CODES } from '@agent-device/daemon-contracts/daemon-registration-owner';
+
+// The startup machinery's owner since 0.22 is the explicit ensure: the CLI and MCP transport ensures
+// the shared daemon once and attaches every request to it. Driving it here keeps these startup rows
+// on the seam that still starts a daemon; a plain client request only attaches.
+const sendToDaemon = createEnsuredDaemonTransport();
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
@@ -203,6 +213,45 @@ test('a synchronous private startup failure removes its never-started owned dire
   assert.equal(spawn.mock.calls.length, 1);
 });
 
+test.for(['shared', 'private'])(
+  'a refused process table ends a %s start at once and leaves no daemon',
+  async (scope) => {
+    const refusal = new AppError('COMMAND_FAILED', 'refused', { reason: 'process-table-refused' });
+    let launched: { exited: Promise<ExecDetachedExit> } | undefined;
+    let stateDir = '';
+    spawn.mockImplementation(
+      planRegisteredDaemonLaunches([
+        (options) => {
+          stateDir = String(options?.env?.AGENT_DEVICE_STATE_DIR);
+          return {
+            kind: 'registered',
+            paths: resolveDaemonPaths(stateDir),
+            fields: fields(1),
+            observe(child) {
+              launched = child;
+            },
+          };
+        },
+      ]),
+    );
+    vi.mocked(readProcessStartTime).mockImplementation((_pid, throwRefusal) => {
+      if (throwRefusal) throw refusal;
+      return null;
+    });
+    const shared = resolveDaemonPaths(mkdtempForTestSync('daemon-start-refused-'));
+    const input =
+      scope === 'shared'
+        ? request(shared)
+        : { session: 'default', command: 'test', positionals: [], flags: {} };
+    await assert.rejects(sendToDaemon(input), refusal).finally(() => {
+      vi.mocked(readProcessStartTime).mockReset();
+    });
+    assert.equal(spawn.mock.calls.length, 1);
+    assert.equal((await launched!.exited).signal, 'SIGKILL');
+    assert.equal(fs.existsSync(stateDir), scope === 'shared');
+  },
+);
+
 test.for(['early exit', 'timeout'] as const)(
   'a private startup $0 retires its owned directory after joining the child',
   async (failure) => {
@@ -229,11 +278,14 @@ test.for(['early exit', 'timeout'] as const)(
       ]),
     );
     pause.mockImplementation(async (ms) => {
+      assert.ok(paths && child);
       if (advanced) {
+        // Past the deadline, every wait is the teardown's wait for this child to leave. The fake
+        // clock moves only after the exit lands, or a SIGKILL budget elapses before delivery.
+        await child.exited;
         now += ms;
         return;
       }
-      assert.ok(paths && child);
       await awaitFile(path.join(paths.baseDir, 'registration-held'));
       if (failure === 'early exit') {
         process.kill(child.pid, 'SIGTERM');
@@ -375,6 +427,49 @@ test('a client-held claim is waited out before a fresh daemon attempt', async (t
     if (!released) await claim.acquisition.release();
     await closeLoopbackServer(http.server);
   }
+});
+
+async function hintBesideStandingGuard(
+  launch: Parameters<typeof planRegisteredDaemonLaunches>[0][number],
+): Promise<string> {
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-standing-guard-'));
+  fs.writeFileSync(path.join(paths.baseDir, 'daemon.reclaim.lock'), '');
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  pause.mockImplementation(async () => {
+    now += 10_000;
+  });
+  spawn.mockImplementation(planRegisteredDaemonLaunches([launch]));
+  let hint = '';
+  await assert.rejects(sendToDaemon(request(paths)), (error: unknown) => {
+    if (!(error instanceof AppError)) return false;
+    hint = String(error.details?.hint);
+    return error.details?.reason === 'startup-exited';
+  });
+  return hint;
+}
+
+test.each([
+  { launch: 'its guard refused', exitCode: DAEMON_STARTUP_EXIT_CODES.busy, named: true },
+  { launch: 'a live owner refused', exitCode: DAEMON_STARTUP_EXIT_CODES.busy, named: false },
+  { launch: 'that never registered', exitCode: 1, named: false },
+])('a launch $launch names the standing reclaim guard: $named', async (row) => {
+  const hint = await hintBesideStandingGuard({
+    kind: 'exit',
+    exit: { pid: 999_998, exitCode: row.exitCode },
+    startupMessage: row.named
+      ? { type: 'daemon-startup-phase', phase: 'guard-refused' }
+      : undefined,
+  });
+  assert.match(hint, row.named ? /standing daemon\.reclaim\.lock/ : /^Daemon startup did not/);
+});
+
+test('a launch that throws beside a standing reclaim guard keeps the generic hint', async () => {
+  const hint = await hintBesideStandingGuard({
+    kind: 'refuse',
+    error: new Error('spawn refused'),
+  });
+  assert.match(hint, /^Daemon startup did not/);
 });
 
 for (const exit of [
@@ -635,7 +730,12 @@ test.for([
   });
   const stderrCapture = beginStderrCapture();
   try {
-    const pending = sendToDaemon(request(paths));
+    const host = createTestHostEnvironment();
+    const settings = {
+      ...lifecycle.resolveClientSettings(request(paths), undefined, host),
+      retireIncompatibleContender: true,
+    };
+    const pending = lifecycle.ensureStartedDaemon(settings);
     if (expected.alive)
       await assert.rejects(pending, (error: unknown) => {
         assert.ok(error instanceof AppError);
@@ -645,12 +745,14 @@ test.for([
         return true;
       });
     else {
-      assert.equal((await pending).ok, true);
+      assert.equal((await pending).startedByClient, true);
       await winner.exited;
     }
     assert.equal(joined, true);
     assert.equal(isProcessAlive(winner.pid), expected.alive);
     assert.equal(spawn.mock.calls.length, expected.launches);
+    assert.equal(http.rpcRequests.length, 0, 'ensuring never dispatches the request');
+    if (!expected.alive) assert.equal((await attachToDaemon(request(paths))).ok, true);
     assert.equal(http.rpcRequests.length, expected.rpcs);
     assert.equal(
       stderrCapture.read().includes(`Replacing daemon (pid ${winner.pid}, v0.0.1)`),
@@ -691,7 +793,10 @@ test('a failed own transport probe retires and joins the private startup before 
         session: 'default',
         command: 'test',
         positionals: [],
-        flags: { daemonTransport: 'socket', daemonServerMode: 'http' },
+        // No `daemonServerMode`: a socket client asking for an http-only server mode is refused
+        // before any launch. The record this launch publishes names only an HTTP port, which is what
+        // makes the client's own socket probe fail and drives the join this test is about.
+        flags: { daemonTransport: 'socket' },
       }),
       (error: unknown) => {
         assert.ok(error instanceof AppError);
@@ -725,7 +830,7 @@ test.for(['default', 'private replay'] as const)(
     if (await skipWhenLoopbackUnavailable(t)) return;
     const http = await startHttpDaemonFixture({ devices: [], sessionActive: false });
     const defaultPaths = resolveDaemonPaths(mkdtempForTestSync('daemon-missed-birth-'));
-    const ensure = vi.spyOn(lifecycle, 'ensureManagedDaemon');
+    const ensure = vi.spyOn(lifecycle, 'ensureStartedDaemon');
     let paths: DaemonPaths | undefined;
     let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
     let now = Date.now();
@@ -763,8 +868,7 @@ test.for(['default', 'private replay'] as const)(
           : { session: 'default', command: 'replay', positionals: [], flags: {} },
       );
       assert.equal(response.ok, true);
-      assert.equal(ensure.mock.calls.length, 1);
-      assert.equal((await ensure.mock.results[0]!.value).startedByClient, true);
+      assert.equal(ensure.mock.calls.length, route === 'private replay' ? 1 : 0);
       assert.equal(spawn.mock.calls.length, 1);
       assert.equal(http.rpcRequests.length, 1);
       assert.ok(paths && child);
@@ -832,6 +936,63 @@ test('a proxy upstream takeover goes to its onTakeover callback, not stderr', as
     assert.equal(stderrCapture.read().includes('Replacing daemon'), false);
   } finally {
     stderrCapture.restore();
+    await closeLoopbackServer(http.server);
+  }
+});
+
+test.for(['dead', 'recycled'])(
+  'proxy recovery replaces a %s registration even when its HTTP port still answers',
+  async (kind, t) => {
+    if (await skipWhenLoopbackUnavailable(t)) return;
+    const paths = resolveDaemonPaths(mkdtempForTestSync('proxy-dead-owner-'));
+    const previous = await startHttpDaemonFixture({ devices: [] });
+    const replacement = await startHttpDaemonFixture({ devices: [] });
+    try {
+      fs.writeFileSync(
+        paths.infoPath,
+        JSON.stringify({
+          ...fields(previous.port),
+          pid: kind === 'dead' ? 999_999_999 : process.pid,
+          processStartTime:
+            process.platform === 'win32'
+              ? '000000000000000000001'
+              : observationIdentity.startTime?.startsWith('linux:')
+                ? 'linux:1'
+                : 'posix:1000',
+        }),
+      );
+      spawn.mockImplementation(
+        planRegisteredDaemonLaunches([
+          { kind: 'registered', paths, fields: fields(replacement.port) },
+        ]),
+      );
+      pause.mockImplementation(async () => await actualRetry.sleep(10));
+      const result = await ensureProxyUpstreamDaemon({
+        stateDir: paths.baseDir,
+        host: createTestHostEnvironment(),
+      });
+      assert.equal(result.httpPort, replacement.port);
+      assert.equal(spawn.mock.calls.length, 1);
+    } finally {
+      await closeLoopbackServer(previous.server);
+      await closeLoopbackServer(replacement.server);
+    }
+  },
+);
+
+test('a responsive proxy candidate with an unknown lifetime is refused without a launch', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const paths = resolveDaemonPaths(mkdtempForTestSync('proxy-unproven-'));
+  const http = await startHttpDaemonFixture({ devices: [] });
+  try {
+    fs.writeFileSync(paths.infoPath, JSON.stringify({ ...fields(http.port), pid: process.pid }));
+    await assert.rejects(
+      ensureProxyUpstreamDaemon({ stateDir: paths.baseDir, host: createTestHostEnvironment() }),
+      (error: unknown) =>
+        error instanceof AppError && error.details?.reason === 'daemon_registration_unproven',
+    );
+    assert.equal(spawn.mock.calls.length, 0);
+  } finally {
     await closeLoopbackServer(http.server);
   }
 });

@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
-import { verifyAndroidFilledTextInHierarchy } from './fill-verification.ts';
 import type { AndroidFillVerificationNode } from './fill-diagnostics.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
+import { verifyFilledXml } from './__tests__/ui-hierarchy-fixtures.ts';
+
 const metadata: AndroidSnapshotBackendMetadata = {
   backend: 'android-helper',
   rootPresent: true,
@@ -31,7 +32,7 @@ function verify(
   before: AndroidFillVerificationNode = target,
   captureMetadata: AndroidSnapshotBackendMetadata | undefined = metadata,
 ) {
-  return verifyAndroidFilledTextInHierarchy(
+  return verifyFilledXml(
     `<hierarchy>${nodes}</hierarchy>`,
     50,
     20,
@@ -53,6 +54,12 @@ test('does not recover an empty target with a duplicated identity', () => {
         field('app:id/target', '', 350, false),
     ).ok,
   ).toBe(false);
+});
+test('a different class sharing the resource id also prevents empty-field recovery', () => {
+  const duplicate =
+    '<node class="android.widget.TextView" resource-id="app:id/target" package="app" bounds="[350,0][450,40]"/>';
+  const nodes = field('app:id/decoy', 'D', 0, false) + field('app:id/target', '', 200, true);
+  expect(verify(nodes + duplicate).ok).toBe(false);
 });
 test('does not recover an empty target from another package', () => {
   expect(
@@ -94,7 +101,7 @@ test('requires the captured target identity before confirming a moved empty fiel
     field('app:id/decoy', 'D', 0, false) +
     field('app:id/target', '', 200, true) +
     '</hierarchy>';
-  expect(verifyAndroidFilledTextInHierarchy(xml, 50, 20, '').ok).toBe(false);
+  expect(verifyFilledXml(xml, 50, 20, '').ok).toBe(false);
 });
 
 test('does not confirm a moved empty field without an identified pre-action target', () => {
@@ -135,7 +142,7 @@ test('does not corroborate a moved empty field without a unique pre-action ident
     field('app:id/target', '', 200, true) +
     '</hierarchy>';
   expect(
-    verifyAndroidFilledTextInHierarchy(
+    verifyFilledXml(
       xml,
       50,
       20,

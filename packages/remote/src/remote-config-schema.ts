@@ -1,4 +1,5 @@
 import {
+  DAEMON_RPC_MODES,
   PROVIDER_DEVICE_ORIENTATIONS,
   PROVIDER_DEVICE_TYPES,
   type RemoteConfigProfile,
@@ -13,7 +14,7 @@ import { PLATFORM_SELECTORS } from '@agent-device/kernel/device';
 export type RemoteConfigProfileOptions = {
   configPath: string;
   cwd: string;
-  env?: Record<string, string | undefined>;
+  env: Record<string, string | undefined>;
 };
 
 export type ResolvedRemoteConfigProfile = {
@@ -23,7 +24,7 @@ export type ResolvedRemoteConfigProfile = {
 
 export type RemoteConfigFieldSpec = {
   key: keyof RemoteConfigProfile;
-  type: 'string' | 'int' | 'boolean' | 'enum';
+  type: 'string' | 'stringList' | 'int' | 'boolean' | 'enum';
   enumValues?: readonly string[];
   min?: number;
   max?: number;
@@ -52,6 +53,7 @@ export const REMOTE_CONFIG_FIELD_SPECS = [
   { key: 'imageTag', type: 'string', env: false },
   { key: 'deviceMode', type: 'string', env: false },
   { key: 'deviceBaseline', type: 'string', env: false },
+  { key: 'deviceNeeds', type: 'stringList', env: false },
   { key: 'physical', type: 'boolean', env: false },
   {
     key: 'iosSimulatorDeviceSet',
@@ -82,6 +84,7 @@ export const REMOTE_CONFIG_FIELD_SPECS = [
   { key: 'providerNoResignApp', type: 'boolean' },
   { key: 'providerNetworkLogs', type: 'boolean' },
   { key: 'providerNetworkHosts', type: 'string' },
+  { key: 'providerEgressHosts', type: 'string' },
   { key: 'awsProjectArn', type: 'string' },
   { key: 'awsDeviceArn', type: 'string' },
   { key: 'awsAppArn', type: 'string' },
@@ -113,9 +116,21 @@ const REMOTE_CONFIG_LEASE_FIELD_SPECS = [
   { key: 'clientId', type: 'string', env: false },
 ] as const satisfies readonly RemoteConfigFieldSpec[];
 
+/**
+ * Profile-only: no flag or environment variable sets it. `connect` checks the remote serves checked
+ * RPC before it records the mode in the connection, and commands read it from there.
+ */
+const REMOTE_CONFIG_DAEMON_RPC_FIELD_SPEC = {
+  key: 'daemonRpc',
+  type: 'enum',
+  enumValues: DAEMON_RPC_MODES,
+  env: false,
+} as const satisfies RemoteConfigFieldSpec;
+
 export const REMOTE_CONFIG_PROFILE_FIELD_SPECS = [
   ...REMOTE_CONFIG_FIELD_SPECS,
   ...REMOTE_CONFIG_LEASE_FIELD_SPECS,
+  REMOTE_CONFIG_DAEMON_RPC_FIELD_SPEC,
 ] as const satisfies readonly RemoteConfigFieldSpec[];
 
 const remoteConfigFieldSpecByKey = new Map(

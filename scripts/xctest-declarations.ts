@@ -144,6 +144,28 @@ function checkedTestName(
   return `${enclosing.name}/${name}`;
 }
 
+// Runner features can depend on Swift 6.4. Test selection must work on both toolchains.
+function testSource(target: string, source: SwiftSource, platform: Platform): string {
+  const text = activeSource(source.text, platform, source.file, true);
+  if (source.text.includes('compiler')) {
+    const older = activeSource(source.text, platform, source.file, false);
+    const declarations = (text: string) =>
+      parseDeclaredTests(target, [{ file: source.file, text }]);
+    const newerTests = declarations(text);
+    const olderTests = declarations(older);
+    const newerOnly = newerTests.filter((id) => !olderTests.includes(id));
+    const olderOnly = olderTests.filter((id) => !newerTests.includes(id));
+    if (newerOnly.length > 0 || olderOnly.length > 0) {
+      throw new Error(
+        `${source.file} (${platform}): XCTest declarations depend on the Swift compiler version.\n` +
+          `Swift 6.4+ only: ${newerOnly.join(', ') || '(none)'}\n` +
+          `Older Swift only: ${olderOnly.join(', ') || '(none)'}`,
+      );
+    }
+  }
+  return text;
+}
+
 /** The declared identifiers, each with the platforms whose unit-test build compiles it. */
 export function parseDeclaredTestsByPlatform(
   target: string,
@@ -157,7 +179,7 @@ export function parseDeclaredTestsByPlatform(
           target,
           sources.map((source) => ({
             file: source.file,
-            text: activeSource(source.text, platform, source.file),
+            text: testSource(target, source, platform),
           })),
         ),
       ),

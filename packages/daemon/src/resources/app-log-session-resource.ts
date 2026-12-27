@@ -1,5 +1,5 @@
 import { appLogDurableResource } from '@agent-device/capture-kit/app-log-durable-resource';
-import type { LogBackend } from '@agent-device/contracts/observability';
+import type { AppLogState, LogBackend } from '@agent-device/contracts/observability';
 import type { AppLogCompletion, AppLogLiveHandle } from '@agent-device/contracts/app-log-runtime';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import type { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
@@ -18,20 +18,29 @@ import { bindSessionCapture } from '../core/session-capture-binding.ts';
 
 export type AppLogSessionSnapshot = Readonly<{
   active: boolean;
-  state: 'active' | 'recovering' | 'ended' | 'failed' | 'inactive';
+  state: AppLogState;
   backend?: LogBackend;
   startedAt?: number;
   failureCode?: string;
+  /** The typed reason of a stream that failed on its own, such as `owner-unavailable`. */
+  failureReason?: string;
   failureMessage?: string;
   hint?: string;
 }>;
 
 export function inspectSessionAppLog(session: SessionState): AppLogSessionSnapshot {
   if (session.appLog) {
-    const snapshot = session.appLog.handle.inspect();
+    const { failure, ...snapshot } = session.appLog.handle.inspect();
     return {
       active: snapshot.state === 'active' || snapshot.state === 'recovering',
       ...snapshot,
+      ...(failure
+        ? {
+            failureCode: failure.code,
+            ...(failure.reason === undefined ? {} : { failureReason: failure.reason }),
+            failureMessage: failure.message,
+          }
+        : {}),
     };
   }
   if (session.appLogFailure) {
@@ -122,7 +131,7 @@ export function clearStoppedSessionAppLog(params: { ref: SessionRef; sessionStor
       'logs clear requires logs to be stopped first; run logs stop',
     );
   }
-  const cleared = clearAppLogFiles(params.sessionStore.resolveAppLogPath(params.ref.address));
+  const cleared = clearAppLogFiles(params.sessionStore.resolveAppLogPath(params.ref));
   params.sessionStore.update(params.ref, { appLogFailure: undefined });
   return cleared;
 }

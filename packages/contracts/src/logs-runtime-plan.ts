@@ -29,6 +29,13 @@ export type LogsRuntimePlan =
       requiresAppSession: false;
       use: typeof appLogInspectUse;
     }>
+  | Readonly<{
+      kind: 'read';
+      limit?: string;
+      cursor?: string;
+      requiresAppSession: false;
+      use: typeof appLogInspectUse;
+    }>
   | Readonly<{ kind: 'clear'; requiresAppSession: false; use: typeof appLogInspectUse }>
   | Readonly<{ kind: 'clear-restart'; requiresAppSession: true; use: typeof appLogStartUse }>;
 
@@ -36,6 +43,8 @@ export type LogsRuntimePlanInput = Readonly<{
   action?: string;
   restart?: boolean;
   marker?: string;
+  limit?: string;
+  cursor?: string;
 }>;
 
 export function resolveLogsRuntimePlan(input: LogsRuntimePlanInput): LogsRuntimePlan {
@@ -59,6 +68,14 @@ export function resolveLogsRuntimePlan(input: LogsRuntimePlanInput): LogsRuntime
         requiresAppSession: false,
         use: appLogInspectUse,
       });
+    case 'read':
+      return Object.freeze({
+        kind: 'read',
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+        requiresAppSession: false,
+        use: appLogInspectUse,
+      });
     case 'clear':
       return input.restart
         ? Object.freeze({
@@ -68,6 +85,9 @@ export function resolveLogsRuntimePlan(input: LogsRuntimePlanInput): LogsRuntime
           })
         : Object.freeze({ kind: 'clear', requiresAppSession: false, use: appLogInspectUse });
     default:
-      throw new AppError('INVALID_ARGS', 'logs requires path, start, stop, doctor, mark, or clear');
+      throw new AppError(
+        'INVALID_ARGS',
+        'logs requires path, start, stop, doctor, mark, clear, or read',
+      );
   }
 }

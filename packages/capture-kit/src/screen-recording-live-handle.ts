@@ -24,8 +24,12 @@ export type ScreenRecordingLiveHandleImplementation = Readonly<{
   finish(
     snapshot: ScreenRecordingLiveSnapshot,
     progress?: DurableCaptureProgress,
+    signal?: AbortSignal,
   ): Promise<FinishOutcome<ScreenRecordingCompletion>>;
-  forceCleanup(snapshot: ScreenRecordingLiveSnapshot): Promise<CleanupOutcome>;
+  forceCleanup(
+    snapshot: ScreenRecordingLiveSnapshot,
+    signal?: AbortSignal,
+  ): Promise<CleanupOutcome>;
 }>;
 
 /** Owns mutable recording telemetry without leaking it into daemon session state. */
@@ -38,26 +42,33 @@ export function createScreenRecordingLiveHandle(
   let terminalRequested = false;
   // Once a finish or a cleanup has been asked for, the recording no longer accepts telemetry.
   const terminal = (): boolean => terminalRequested;
-  const finishRecording = (progress?: DurableCaptureProgress) => {
+  const finishRecording = (progress?: DurableCaptureProgress, signal?: AbortSignal) => {
     // Only a finished recording stays memoized. A finish the host refused has to be re-driven
     // by the next `record stop`, which is how a recording recovers without a daemon restart.
     terminalRequested = true;
-    finish ??= implementation.finish(snapshot, progress).catch((error: unknown) => {
-      finish = undefined;
-      throw error;
-    });
+    finish ??= implementation.finish(snapshot, progress, signal).then(
+      (outcome) => {
+        if (outcome.status === 'cleanup-pending') finish = undefined;
+        return outcome;
+      },
+      (error: unknown) => {
+        finish = undefined;
+        throw error;
+      },
+    );
     return finish;
   };
-  const clean = () =>
+  const clean = (signal?: AbortSignal) =>
     finish
       ? finish.then(
+          // A completed or ended finish already settled the native recording.
           async (outcome) =>
-            outcome.status === 'completed'
-              ? ({ status: 'cleaned' } as const)
-              : await implementation.forceCleanup(snapshot),
-          async () => await implementation.forceCleanup(snapshot),
+            outcome.status === 'cleanup-pending'
+              ? await implementation.forceCleanup(snapshot, signal)
+              : ({ status: 'cleaned' } as const),
+          async () => await implementation.forceCleanup(snapshot, signal),
         )
-      : implementation.forceCleanup(snapshot);
+      : implementation.forceCleanup(snapshot, signal);
   return Object.freeze({
     inspect: () => snapshot,
     appendGestureEvents: (events: readonly RecordingGestureEvent[]) => {
@@ -82,10 +93,14 @@ export function createScreenRecordingLiveHandle(
       if (terminal() || snapshot.invalidatedReason) return;
       snapshot = freezeSnapshot({ ...snapshot, invalidatedReason });
     },
+    skipOverlay: () => {
+      if (terminal() || snapshot.overlaySkipped) return;
+      snapshot = freezeSnapshot({ ...snapshot, overlaySkipped: true });
+    },
     finish: finishRecording,
-    ...createRetryableCleanup(() => {
+    ...createRetryableCleanup((signal) => {
       terminalRequested = true;
-      return clean();
+      return clean(signal);
     }, assertConfirmedCleanup),
   });
 }

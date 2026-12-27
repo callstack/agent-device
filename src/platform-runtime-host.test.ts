@@ -2,9 +2,11 @@ import { expect, test, vi } from 'vitest';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createLiveTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
-import { inventoryModule } from '@agent-device/platform-vega';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import { createPlatformDeviceInventoryGateways } from './platform-runtime.ts';
+import { vegaSelectionFixture } from './platform-runtime-vega-provider.fixtures.ts';
+import { macOsLeafSelectionFixture } from './platform-runtime-macos-leaf.fixtures.ts';
+import { bindPlatformLeaves, composePlatformPlugins } from './platform-runtime/platform-plugins.ts';
 
 const toolchains = vi.hoisted(() => ({
   appleEvaluations: 0,
@@ -74,8 +76,8 @@ test('vega inventory resolves the CLI from the host home, not the process home',
   // The rule: every Vega executable lookup in one runtime resolves from that runtime host's
   // PATH and home. This host's HOME differs from the process HOME and names a default-install
   // vega the process home does not have, so `devices --platform vega` must list the device
-  // instead of TOOL_MISSING (#3794). Reverting `homeDirectory` to `os.homedir()` in
-  // createDeviceInventoryHost makes the lookup miss and this test go red.
+  // instead of TOOL_MISSING (#3794). The plugin reads them through the PlatformHost its `setup`
+  // received, so the fixture hands the same environment to `setup` and nothing to `loadInventory`.
   const scratch = mkdtempForTestSync('vega-inventory-host-home-');
   const hostHome = path.join(scratch, 'host-home');
   mkdirSync(path.join(hostHome, 'vega', 'bin'), { recursive: true });
@@ -83,17 +85,19 @@ test('vega inventory resolves the CLI from the host home, not the process home',
   writeFileSync(vega, '#!/bin/sh\necho "VirtualDevice : running"\n');
   chmodSync(vega, 0o755);
 
-  const inventoryHost = createDeviceInventoryHost({
-    env: { PATH: path.join(scratch, 'empty-path'), HOME: hostHome },
-    cwd: scratch,
-  });
   const scope: PlatformRequestScope = Object.freeze({
     signal: new AbortController().signal,
     diagnostics: Object.freeze({ emit: () => {} }),
     progress: Object.freeze({ report: () => {} }),
   });
 
-  const inventory = await inventoryModule.loadInventory(inventoryHost);
+  // Vega is a platform plugin, so the scenario supplies it: the assertion is about which home
+  // the plugin's inventory reads, not about the builtin family set.
+  const selection = vegaSelectionFixture({
+    env: { PATH: path.join(scratch, 'empty-path'), HOME: hostHome },
+    cwd: scratch,
+  });
+  const inventory = await selection.active!.inventoryModule.loadInventory();
   const devices = await inventory.discover({ platform: 'vega', target: 'tv' }, scope);
 
   expect(devices).toEqual([
@@ -115,10 +119,24 @@ test('a host env with no home still inventories every family through the gateway
   // the gateways load the one host for all of them. Reverting the refusal makes both assertions
   // below red: the Apple host-Mac route fails with COMMAND_FAILED, and Vega fails with
   // COMMAND_FAILED instead of the honest TOOL_MISSING its PATH-only answer yields.
-  const gateways = await createPlatformDeviceInventoryGateways({
-    env: {},
-    cwd: process.cwd(),
-  });
+  const platforms = composePlatformPlugins(
+    [vegaSelectionFixture({ env: {}, cwd: process.cwd() }).get()],
+    [],
+    undefined,
+    [macOsLeafSelectionFixture({ env: {}, cwd: process.cwd() }).get()],
+  );
+  bindPlatformLeaves(platforms);
+  const gateways = await createPlatformDeviceInventoryGateways(
+    {
+      env: {},
+      cwd: process.cwd(),
+    },
+    undefined,
+    // Vega is a platform plugin and macOS a leaf of the Apple family, so the scenario supplies
+    // both: the assertions cover what their inventories answer when the host env names no home,
+    // not the builtin family set.
+    platforms,
+  );
   const scope: PlatformRequestScope = Object.freeze({
     signal: new AbortController().signal,
     diagnostics: Object.freeze({ emit: () => {} }),

@@ -33,6 +33,11 @@ test('mark records a route-comparable baseline only from a comparison-safe snaps
 
   assert.equal(session.androidSnapshotFreshness?.routeComparable, true);
   assert.equal(session.androidSnapshotFreshness?.baselineSignatures?.length, 20);
+  // The drop check judges against the SAME tree the count carries (#4105).
+  assert.deepEqual(
+    session.androidSnapshotFreshness?.baselineContent,
+    Array.from({ length: 20 }, (_, index) => `item-${index}`),
+  );
 });
 
 test('mark keeps a pruned baseline usable for count comparison but not route comparison', () => {

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createAgentDeviceClient } from '@agent-device/client';
+import { createServer } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
-import { test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { assertRpcError, assertRpcOk } from './assertions.ts';
 import { androidSettingsXml, createAndroidSettingsWorld } from './android-world.ts';
 import { withProviderScenarioResource } from './harness.ts';
@@ -358,10 +360,13 @@ test('parameterized fill publishes only ${VAR} and replay resolves it immediatel
         assertRpcOk(replay);
         assert.equal(world.textInjectionCalls.at(-1)?.text, secret);
         assert.ok(opened.sessionStateDir);
-        const requestLog = fs.readFileSync(
-          path.join(opened.sessionStateDir, 'requests', 'parameterized-replay-diagnostics.ndjson'),
-          'utf8',
-        );
+        // The daemon names the record. The request id is in each line of it.
+        const requestsDir = path.join(opened.sessionStateDir, 'request-records');
+        const requestLog = fs
+          .readdirSync(requestsDir)
+          .map((name) => fs.readFileSync(path.join(requestsDir, name), 'utf8'))
+          .filter((log) => log.includes('"requestId":"parameterized-replay-diagnostics"'))
+          .join('');
         assert.match(requestLog, /provider_text_echo_regression/);
         assert.match(requestLog, /\[REDACTED\]/);
         assert.equal(requestLog.includes(secret), false);
@@ -496,3 +501,80 @@ test('#1398: a read-only wait recorded after a parameterized fill never re-seria
     },
   );
 }, 20_000);
+
+test('ordinary open/close recording works with no replay plugin and replay refuses before another device call', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'core-recording-no-plugin-'));
+  vi.stubEnv('AGENT_DEVICE_HOME', path.join(root, 'empty-plugin-home'));
+  try {
+    await withProviderScenarioResource(createAndroidSettingsWorld, async (world) => {
+      const scriptPath = path.join(root, 'recorded.ad');
+      const client = world.daemon.client();
+      await client.apps.open({ app: 'settings', saveScript: scriptPath, ...world.selection });
+      await client.command.wait({ selector: 'label="Search"', ...world.selection });
+      await client.sessions.close();
+      assert.match(fs.readFileSync(scriptPath, 'utf8'), /agent-device:target-v1/);
+      const deviceCalls = world.adbCalls.length;
+      await assert.rejects(
+        client.replay.run({ path: scriptPath, ...world.selection }),
+        (error: unknown) => {
+          assert.equal(
+            (error as { details?: { reason?: string } }).details?.reason,
+            'plugin-not-installed',
+          );
+          return true;
+        },
+      );
+      assert.equal(world.adbCalls.length, deviceCalls);
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('unnamed SDK open, batch and replay share a session while Metro checks the client directory', async () => {
+  await withProviderScenarioResource(createAndroidSettingsWorld, async (world) => {
+    const { daemon, selection } = world;
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'metro-sdk-'));
+    const client = createAgentDeviceClient(
+      { stateDir: daemon.stateDir, daemonTransport: 'http', daemonAuthToken: daemon.token },
+      { host: { cwd, env: process.env } },
+    );
+    const pathName = path.join(cwd, 'open.ad');
+    const server = createServer((_req, res) => {
+      res.setHeader('X-React-Native-Project-Root', process.cwd());
+      res.end('packager-status:running');
+    });
+    await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
+    try {
+      const address = server.address();
+      assert(address && typeof address !== 'string');
+      await expect(
+        client.batch.run({
+          steps: [
+            { command: 'open', input: { ...selection, app: 'settings', metroPort: address.port } },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: { reason: 'metro_project_unverified', projectRoot: cwd },
+      });
+      assert.equal(await daemon.hasSession(), false);
+      await client.apps.open({ ...selection, app: 'settings', snapshot: false });
+      const batch = await client.batch.run({
+        steps: [{ command: 'press', input: { x: 10, y: 20 } }],
+      });
+      assert.equal(batch.executed, 1);
+      fs.writeFileSync(pathName, 'snapshot -i\n');
+      assert.equal((await client.replay.run({ ...selection, path: pathName })).session, 'default');
+      await client.sessions.close();
+      fs.writeFileSync(pathName, 'open "settings"\n');
+      assert.equal((await client.replay.run({ ...selection, path: pathName })).session, 'default');
+      assert.ok((await client.capture.snapshot({ interactiveOnly: true })).nodes.length);
+      await client.sessions.close();
+      assert.equal(await daemon.hasSession(), false);
+    } finally {
+      server.close();
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+}, 20000);

@@ -6,12 +6,15 @@ import type {
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import { APP_LOG_RESOURCE_KIND } from '@agent-device/contracts/app-log-runtime';
 import { createDurableResourceEnvelope, encodeDurableDescriptor } from '@agent-device/capture-kit';
+import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 
 export type AppleAppLogDescriptor = Readonly<{
   transport: 'apple-log-stream' | 'coredevice-console';
   backend: 'ios-simulator' | 'ios-device' | 'macos';
   outputPath: string;
   pidPath?: string;
+  /** Absent on a descriptor written before app logs were scoped to a session lifetime. */
+  lifetimeId?: string;
 }>;
 
 type AppleAppLogDescriptorDecode = DurableDescriptorCodec<
@@ -24,6 +27,8 @@ const decodeAppleAppLogDescriptor: AppleAppLogDescriptorDecode = (body) => {
   if (!isAppleLogBackend(body.backend)) return invalidAppleAppLogDescriptor();
   if (!isNonEmptyString(body.outputPath)) return invalidAppleAppLogDescriptor();
   if (!isOptionalNonEmptyString(body.pidPath)) return invalidAppleAppLogDescriptor();
+  const lifetime = decodeAppLogLifetimeId(body.lifetimeId);
+  if (!lifetime) return invalidAppleAppLogDescriptor();
   if (!transportSupportsBackend(body.transport, body.backend)) {
     return invalidAppleAppLogDescriptor();
   }
@@ -34,6 +39,7 @@ const decodeAppleAppLogDescriptor: AppleAppLogDescriptorDecode = (body) => {
       backend: body.backend,
       outputPath: body.outputPath,
       ...(body.pidPath === undefined ? {} : { pidPath: body.pidPath }),
+      ...lifetime,
     }),
   };
 };

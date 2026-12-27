@@ -5,6 +5,7 @@ import type {
   BackCommandOptions,
   FoldCommandOptions,
   HomeCommandOptions,
+  LockScreenCommandOptions,
   OrientationCommandOptions,
   ShakeCommandOptions,
   TelephonyCommandOptions,
@@ -20,6 +21,7 @@ import { clipboardCliReader, clipboardDaemonWriter } from './clipboard.ts';
 import { foldCliReader, foldDaemonWriter } from './fold.ts';
 import { hardwareButtonCliReader, hardwareButtonDaemonWriter } from './hardware-button.ts';
 import { keyboardCliReader, keyboardDaemonWriter } from './keyboard.ts';
+import { lockScreenCliReader, lockScreenDaemonWriter } from './lock-screen.ts';
 import { orientationCliReader, orientationDaemonWriter } from './orientation.ts';
 import { telephonyCliReader, telephonyDaemonWriter } from './telephony.ts';
 import { tvRemoteCliReader, tvRemoteDaemonWriter } from './tv-remote.ts';
@@ -63,6 +65,9 @@ describe('system command interface', () => {
     >();
     expectTypeOf<AgentDeviceCommandClient['tvRemote']>().toEqualTypeOf<
       (options: TvRemoteCommandOptions) => Promise<CommandResult<'tv-remote'>>
+    >();
+    expectTypeOf<AgentDeviceCommandClient['lockScreen']>().toEqualTypeOf<
+      (options: LockScreenCommandOptions) => Promise<CommandResult<'lock-screen'>>
     >();
   });
 
@@ -165,6 +170,35 @@ describe('system command interface', () => {
       'at most one action argument',
     );
     expectInvalidArgs(() => keyboardCliReader(['wiggle'], flags()), 'keyboard action must be');
+  });
+
+  test('keyboard press parses one key and projects normalized modifiers', () => {
+    const input = keyboardCliReader(['press', 'z'], { ...flags(), modifiers: 'Command, shift' });
+    expect(input).toMatchObject({ action: 'press', key: 'z', modifiers: 'command,shift' });
+    expect(keyboardDaemonWriter(input)).toMatchObject({
+      positionals: ['press', 'z'],
+      options: { modifiers: 'command,shift' },
+    });
+    expect(keyboardCliReader(['press', 'Escape'], flags())).toMatchObject({
+      action: 'press',
+      key: 'escape',
+    });
+  });
+
+  test('keyboard press rejects missing keys and invalid modifier combinations', () => {
+    expectInvalidArgs(() => keyboardCliReader(['press'], flags()), 'requires one printable ASCII');
+    expectInvalidArgs(
+      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,alt' }),
+      'supported modifiers are command, shift, control, option',
+    );
+    expectInvalidArgs(
+      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,Command' }),
+      'modifiers must be distinct',
+    );
+    expectInvalidArgs(
+      () => keyboardCliReader(['status'], { ...flags(), modifiers: 'shift' }),
+      '--modifiers requires keyboard press',
+    );
   });
 
   test('keyboard writer forwards action when present', () => {
@@ -300,6 +334,27 @@ describe('system command interface', () => {
     expect(
       hardwareButtonDaemonWriter({ button: 'sleep' } as Record<string, unknown>).positionals,
     ).toEqual(['sleep']);
+  });
+
+  test('lock-screen reader and writer take exactly one lock, unlock, or status action', () => {
+    expect(lockScreenCliReader(['lock'], flags({ platform: 'android' }))).toEqual({
+      platform: 'android',
+      action: 'lock',
+    });
+    expect(lockScreenCliReader(['Unlock'], flags())).toEqual({ action: 'unlock' });
+    expect(lockScreenCliReader(['status'], flags())).toEqual({ action: 'status' });
+    expect(
+      lockScreenDaemonWriter({ action: 'status' } as Record<string, unknown>).positionals,
+    ).toEqual(['status']);
+    expect(
+      lockScreenDaemonWriter({ action: 'unlock' } as Record<string, unknown>).positionals,
+    ).toEqual(['unlock']);
+    for (const positionals of [[], ['lock', 'unlock'], ['locked'], ['sleep']]) {
+      expectInvalidArgs(
+        () => lockScreenCliReader(positionals, flags()),
+        'lock-screen requires exactly one action',
+      );
+    }
   });
 });
 

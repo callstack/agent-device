@@ -130,7 +130,12 @@ test('command help keeps scroll and gesture planning guidance', async () => {
 test('usageForCommand documents prepare ios-runner', async () => {
   const help = await usageForCommand('prepare');
   if (help === null) throw new Error('Expected prepare help text');
-  assert.match(help, /Usage:\s+agent-device prepare ios-runner --platform ios\|macos/);
+  assert.ok(
+    help.includes(
+      'agent-device prepare ios-runner (--platform ios|macos | --build-only [--platform ios])',
+    ),
+  );
+  assert.match(help, /--build-only/);
   assert.match(help, /Prepare platform helper infrastructure/);
   assert.match(help, /--timeout <ms>/);
   assert.match(help, /XCTest runner/);
@@ -162,10 +167,11 @@ test('workflow help keeps common copyable command forms', async () => {
   assert.match(help, /help remote/);
 });
 
-test('debug command help stays scoped to symbolication', async () => {
+test('debug command help stays scoped to symbolication and crash reports', async () => {
   const help = await usageForCommand('debug');
   if (help === null) throw new Error('Expected debug help text');
   assert.match(help, /debug symbols --artifact/);
+  assert.match(help, /debug crashes/);
   assert.doesNotMatch(help, /agent-device debug perf/);
   assert.doesNotMatch(help, /agent-device debug logs/);
 });
@@ -185,13 +191,14 @@ test('proxy command help describes tunnel usage', async () => {
   assert.doesNotMatch(help, /agent-device-proxy/);
 });
 
-test('takeover command help documents lease-bound foreground and host API flows', async () => {
+test('takeover command help documents lease-bound foreground and hold flows', async () => {
   const help = await usageForCommand('takeover');
   if (help === null) throw new Error('Expected command help text');
   assert.match(help, /Usage:\s+agent-device takeover/);
   assert.match(help, /foreground command pauses state-changing agent commands/);
   assert.match(help, /until Ctrl\+C/);
-  assert.match(help, /\/admin\/human-control\/holds/);
+  assert.match(help, /device identity only from the admitted lease/);
+  assert.match(help, /device mutations served by that lease refuse with DEVICE_IN_USE/);
   assert.match(help, /active remote lease device/);
   assert.match(help, /do not survive daemon restart/);
 });
@@ -327,7 +334,8 @@ test('back command usage documents explicit mode flags', async () => {
 test('open command usage documents surface and console log flags', async () => {
   const help = await usageForCommand('open');
   if (help === null) throw new Error('Expected command help text');
-  assert.match(help, /--surface app\|frontmost-app\|desktop\|menubar/);
+  assert.match(help, /--surface app\|frontmost-app\|springboard\|desktop\|menubar/);
+  assert.match(help, /iOS supports --surface app\|springboard/);
   assert.match(help, /macOS also supports --surface/);
   assert.match(help, /--launch-console <path>/);
   assert.match(help, /iOS simulator launch console/);
@@ -407,6 +415,8 @@ test('keyboard command usage is documented', async () => {
   const help = await usageForCommand('keyboard');
   if (help === null) throw new Error('Expected command help text');
   assert.match(help, /keyboard \[status\|get\|dismiss\|enter\|return\]/);
+  assert.match(help, /keyboard press <key>/);
+  assert.match(help, /--modifiers <command,shift,control,option>/);
 });
 
 test('orientation command usage is documented', async () => {
@@ -439,8 +449,9 @@ test('settings usage documents canonical faceid states', async () => {
   assert.match(help, /match\|nonmatch\|enroll\|unenroll/);
   assert.match(
     help,
-    /camera\|microphone\|photos\|contacts\|contacts-limited\|notifications\|calendar\|location\|location-always\|media-library\|motion\|reminders\|siri/,
+    /camera\|microphone\|contacts\|contacts-limited\|notifications\|calendar\|location\|location-always\|media-library\|motion\|reminders\|siri>/,
   );
+  assert.match(help, /permission <grant\|deny\|reset> photos \[full\|limited\]/);
   assert.doesNotMatch(help, /validate\|unvalidate/);
 });
 

@@ -15,3 +15,5 @@ self.onmessage = (event: MessageEvent<Message>) => {
   else if (m.type === 'size') runs.get(m.id)?.setSize(m.width, m.height);
   else runs.get(m.id)?.setVisible(m.on);
 };
+
+self.postMessage('ready');

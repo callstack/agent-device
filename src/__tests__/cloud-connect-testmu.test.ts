@@ -2,7 +2,6 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runCliCapture } from './cli-capture.ts';
 import {
   readActiveConnectionState,
   type RemoteConnectionState,
@@ -16,11 +15,13 @@ import {
   mkdtempForTestSync,
   pluginHome,
   selectPlugin,
+  pluginSource,
   bindTestCommandHost,
 } from '@agent-device/test-kit';
 import manifest from '@agent-device/testmu/package.json' with { type: 'json' };
 import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection';
 import { connectWithGeneratedProviderProfile } from './test-utils/connect-command.ts';
+import { declaredConnectionCapabilities } from './test-utils/plugin-declaration.fixtures.ts';
 
 bindTestCommandHost();
 
@@ -50,20 +51,16 @@ const mockedVerifyWebDriverConnection = vi.mocked(verifyTestMuConnection);
 
 beforeEach(() => {
   const { home } = pluginHome();
-  selectPlugin(home, manifest.name, 'testmu', 'export default () => {};');
-  const { installation } = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'))
-    .plugins[manifest.name];
-  const manifestPath = path.join(
+  // The store declares the plugin installed with TestMu's capabilities; the mocked loader above
+  // supplies the workspace factory those assertions exercise.
+  selectPlugin(
     home,
-    'plugins',
-    installation,
-    'node_modules',
     manifest.name,
-    'package.json',
+    pluginSource('testmu', {
+      extra: `connection: { capabilities: ${JSON.stringify(declaredConnectionCapabilities(testmu()))}, resolve() {}, verify() {} },`,
+      credentials: '{ variables: ["LT_USERNAME", "LT_ACCESS_KEY"] }',
+    }),
   );
-  const declared = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  declared.agentDevicePlugin.connection = manifest.agentDevicePlugin.connection;
-  fs.writeFileSync(manifestPath, JSON.stringify(declared));
   vi.stubEnv('AGENT_DEVICE_HOME', home);
   mockedVerifyWebDriverConnection.mockImplementation(async (options) => {
     assert.equal(options.provider, 'testmu');
@@ -129,17 +126,12 @@ test('connect testmu generates a local provider profile and verifies the virtual
 test('connect canonicalizes an upper-case app scheme and refuses an empty app id', async () => {
   const tempRoot = mkdtempForTestSync('agent-device-connect-app-scheme-');
   const base = { json: false, help: false, version: false, platform: 'ios' as const };
-  const connect = async (provider: 'testmu' | 'browserstack', providerApp: string) =>
+  const connect = async (provider: 'testmu', providerApp: string) =>
     await resolveConnectProviderProfile({
       provider,
       stateDir: path.join(tempRoot, `.state-${provider}`),
       cwd: tempRoot,
-      env: {
-        LT_USERNAME: 'u',
-        LT_ACCESS_KEY: 'k',
-        BROWSERSTACK_USERNAME: 'u',
-        BROWSERSTACK_ACCESS_KEY: 'k',
-      },
+      env: { LT_USERNAME: 'u', LT_ACCESS_KEY: 'k' },
       flags: { ...base, device: 'iPhone 16', providerOsVersion: '18.0', providerApp },
     });
 
@@ -148,22 +140,17 @@ test('connect canonicalizes an upper-case app scheme and refuses an empty app id
     assert.equal(readGeneratedConfig(upperCase.remoteConfigPath).providerApp, 'lt://APP1');
     // Connect verification reads these flags, so they must carry the canonical reference too.
     assert.equal(upperCase.flags.providerApp, 'lt://APP1');
-    assert.equal(
-      readGeneratedConfig((await connect('browserstack', 'Bs://abc')).remoteConfigPath).providerApp,
-      'bs://abc',
-    );
     for (const [provider, app] of [
       ['testmu', 'lt://'],
       ['testmu', 'lt://a b'],
       ['testmu', 'LT://a/b'],
-      ['browserstack', 'bs://'],
     ] as const) {
       await assert.rejects(
         connect(provider, app),
         (error: unknown) =>
           error instanceof AppError &&
           error.code === 'INVALID_ARGS' &&
-          /valid lt:\/\/ app reference|is not a bs:\/\/ app id/.test(error.message),
+          /valid lt:\/\/ app reference/.test(error.message),
       );
     }
   } finally {
@@ -284,77 +271,6 @@ test('connect testmu stores and verifies the real-device pool', async () => {
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
-});
-
-test('providers other than TestMu refuse --provider-device-type before saving a profile', async () => {
-  const tempRoot = mkdtempForTestSync('agent-device-connect-device-type-reject-');
-  const base = { json: false, help: false, version: false, platform: 'android' as const };
-
-  try {
-    for (const [provider, flags, env] of [
-      [
-        'browserstack',
-        {
-          ...base,
-          device: 'Google Pixel 8',
-          providerOsVersion: '14.0',
-          providerApp: 'bs://app-id',
-        },
-        { BROWSERSTACK_USERNAME: 'u', BROWSERSTACK_ACCESS_KEY: 'k' },
-      ],
-      [
-        'aws-device-farm',
-        {
-          ...base,
-          awsProjectArn: 'arn:aws:devicefarm:us-west-2:123:project/p',
-          awsDeviceArn: 'arn:aws:devicefarm:us-west-2::device/d',
-        },
-        {},
-      ],
-    ] as const) {
-      await assert.rejects(
-        resolveConnectProviderProfile({
-          provider,
-          stateDir: path.join(tempRoot, '.state'),
-          cwd: tempRoot,
-          env,
-          flags: { ...flags, providerDeviceType: 'real' },
-        }),
-        (error: unknown) => {
-          assert.ok(error instanceof AppError);
-          assert.equal(error.code, 'INVALID_ARGS');
-          assert.match(error.message, /^--provider-device-type is not supported by /);
-          assert.equal(error.details?.provider, provider);
-          return true;
-        },
-      );
-    }
-    assert.equal(fs.existsSync(path.join(tempRoot, '.state')), false);
-  } finally {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-  }
-});
-
-test('connect limrun refuses the device type', async () => {
-  const result = await runCliCapture(
-    [
-      'connect',
-      'limrun',
-      '--session',
-      'ci',
-      '--platform',
-      'ios',
-      '--provider-device-type',
-      'real',
-      '--json',
-    ],
-    {
-      env: { LIMRUN_API_KEY: 'lim_test_key' },
-      stateDirPrefix: 'agent-device-connect-limrun-device-type-',
-    },
-  );
-  assert.equal(result.code, 1);
-  assert.match(result.stdout, /--provider-device-type is not supported by Limrun/);
 });
 
 function readGeneratedConfig(configPath: string): {

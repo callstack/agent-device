@@ -4,9 +4,11 @@ import {
   type DeviceBindingRequest,
   type DeviceRuntimeGateway,
   type RuntimeOwnerRef,
+  type RuntimeOperationKey,
   providerRuntimeOwner,
   runtimeOwnerKey,
   sameRuntimeOwner,
+  PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import type {
   PlatformRuntimeHost,
@@ -21,6 +23,7 @@ import {
   createUnavailablePlatformRuntimeFacts,
 } from '@agent-device/contracts/platform-runtime-unavailable';
 import { runStartupRecoveryFence } from '@agent-device/contracts/startup-recovery-fence';
+import type { PlatformModuleRegistry } from '@agent-device/contracts/platform-module';
 import {
   deviceIdentity,
   deviceShape,
@@ -32,8 +35,9 @@ import {
 import {
   AppError,
   normalizeError,
-  type ReasonTable,
   DURABLE_RESOURCE_REASONS,
+  RUNTIME_CONTRACT_REASONS,
+  type ReasonTable,
 } from '@agent-device/kernel/errors';
 
 export type PlatformRuntimeProviderRegistration = Readonly<{
@@ -50,7 +54,8 @@ const PLATFORM_RUNTIME_GATEWAY_REASONS = {
 } as const satisfies ReasonTable<'platform runtime'>;
 
 export function createComposedPlatformRuntimeGateway(options: {
-  modules: ReadonlyMap<Platform, PlatformRuntimeModule>;
+  /** The composed family modules: the one authority on which families this runtime has. */
+  modules: PlatformModuleRegistry<PlatformRuntimeModule>;
   loadHost: () => Promise<PlatformRuntimeHost>;
   providerRuntimes?: readonly ProviderDeviceRuntime[];
   providerModules?: readonly PlatformRuntimeProviderRegistration[];
@@ -129,13 +134,10 @@ export function createComposedPlatformRuntimeGateway(options: {
     ensureOpen();
     const existing = localLoads.get(family);
     if (existing) return await existing;
+    // The module registry is the one authority on which families this runtime has (ADR 0034): an
+    // absent optional family raises the typed plugin-not-installed outcome here, before any host
+    // load, and a composition cannot be built without a required family at all.
     const module = options.modules.get(family);
-    if (!module) throw runtimeContractError(`Missing platform runtime module for ${family}`);
-    if (module.family !== family) {
-      throw runtimeContractError(
-        `Platform runtime module registered for ${family} declares ${module.family}`,
-      );
-    }
     const pending = loadHost().then(async (host) => {
       const owner = await module.loadRuntime(host);
       if (owner.owner.kind !== 'local-family' || owner.owner.family !== family) {
@@ -177,7 +179,7 @@ export function createComposedPlatformRuntimeGateway(options: {
 
   return Object.freeze({
     applicationLifecycle,
-    inspectFacts: async (device) => {
+    inspectFacts: async (device, requested) => {
       ensureOpen();
       const provider = selectOrdinaryProvider(options.providerRuntimes, device);
       let owner: PlatformRuntimeOwner;
@@ -189,7 +191,7 @@ export function createComposedPlatformRuntimeGateway(options: {
         owner = await loadLocal(device.platform);
       }
       ensureOpen();
-      return await inspectAndValidate(owner, device);
+      return await inspectAndValidate(owner, device, requested);
     },
     bind: async (request) => {
       ensureOpen();
@@ -266,8 +268,12 @@ function selectOrdinaryProvider(
   return matching[0];
 }
 
-async function inspectAndValidate(owner: PlatformRuntimeOwner, device: DeviceInfo) {
-  const facts = await owner.inspectFacts(device);
+async function inspectAndValidate(
+  owner: PlatformRuntimeOwner,
+  device: DeviceInfo,
+  requested?: readonly RuntimeOperationKey<PlatformRuntimeOperations>[],
+) {
+  const facts = await owner.inspectFacts(device, requested);
   if (!factsMatchDeviceOwner(device, owner.owner, facts)) {
     throw runtimeContractError('Platform runtime facts do not match the selected device and owner');
   }
@@ -364,7 +370,7 @@ async function selectExactOwner(
 /** Missing provider modules must fail closed per operation, never via a shared lifecycle bucket. */
 const UNSUPPORTED_PROVIDER_MODE = Object.freeze({
   available: false,
-  reason: 'unsupported-provider-mode',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
 } as const);
 
 function unavailableProviderBinding(
@@ -396,7 +402,7 @@ function ownerUnavailable(owner: RuntimeOwnerRef): AppError {
 
 function runtimeContractError(message: string, cleanupError?: string): AppError {
   return new AppError('COMMAND_FAILED', message, {
-    reason: 'runtime-contract-invalid',
+    reason: RUNTIME_CONTRACT_REASONS.invalid.reason,
     ...(cleanupError ? { cleanupError } : {}),
   });
 }

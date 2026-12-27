@@ -9,6 +9,7 @@ import type {
   HardwareButtonName,
   OrientationRequest,
   SetFoldPoseInput,
+  LockScreenAction,
 } from './device-rotation.ts';
 import type { TelephonyEventInput } from './telephony-input.ts';
 import type { TvRemoteButton } from './tv-remote.ts';
@@ -80,6 +81,7 @@ export type WaitCommandOptions = DeviceCommandBaseOptions & WaitCommandTarget;
 export type AlertCommandOptions = DeviceCommandBaseOptions & {
   action?: AlertAction;
   timeoutMs?: number;
+  label?: string;
 };
 
 export type AppStateCommandOptions = DeviceCommandBaseOptions;
@@ -113,11 +115,17 @@ export type HardwareButtonCommandOptions = DeviceCommandBaseOptions & {
   button: HardwareButtonName;
 };
 
+export type LockScreenCommandOptions = DeviceCommandBaseOptions & {
+  action: LockScreenAction;
+};
+
 export type TelephonyCommandOptions = DeviceCommandBaseOptions & TelephonyEventInput;
 
-export type KeyboardCommandOptions = DeviceCommandBaseOptions & {
-  action?: 'status' | 'dismiss' | 'enter' | 'return';
-};
+export type KeyboardCommandOptions = DeviceCommandBaseOptions &
+  (
+    | { action?: 'status' | 'dismiss' | 'enter' | 'return'; key?: never; modifiers?: never }
+    | { action: 'press'; key: string; modifiers?: string }
+  );
 
 export type ClipboardCommandOptions =
   | (DeviceCommandBaseOptions & {
@@ -128,6 +136,8 @@ export type ClipboardCommandOptions =
       text: string;
     });
 
+export type VoiceOverCommandOptions = DeviceCommandBaseOptions;
+
 export type ReactNativeCommandOptions = DeviceCommandBaseOptions & {
   action: 'dismiss-overlay';
 };
@@ -135,6 +145,12 @@ export type ReactNativeCommandOptions = DeviceCommandBaseOptions & {
 export type PrepareCommandOptions = DeviceCommandBaseOptions & {
   action: 'ios-runner';
   timeoutMs?: number;
+  /**
+   * Build or reuse the iOS simulator runner cache and stop, without resolving, booting, or claiming
+   * a device. Refuses an active session, an explicit device selector, a platform other than
+   * iOS, or a target other than mobile. The build is awaited (#5510).
+   */
+  prepareBuildOnly?: boolean;
 };
 
 export type DoctorCommandOptions = DeviceCommandBaseOptions & {

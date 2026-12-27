@@ -10,7 +10,6 @@ import { AppError } from '@agent-device/kernel/errors';
 import {
   cleanupUploadedArtifact,
   prepareUploadedArtifact,
-  trackDownloadableArtifact,
 } from '../../resources/artifact-tracking.ts';
 import {
   DAEMON_REQUEST_MAX_BYTES,
@@ -30,6 +29,7 @@ import {
   mkdtempForTestSync,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
+import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 /** The host facts every scenario server runs with: the live process env and cwd (#3753). */
 const scenarioHost = createLiveTestHostEnvironment();
@@ -113,6 +113,14 @@ test('Provider-backed integration daemon HTTP server maps RPC methods, auth, and
     assert.equal(healthPayload.service, 'agent-device-daemon');
     assert.equal(typeof healthPayload.version, 'string');
     assert.equal(healthPayload.rpcProtocolVersion, DAEMON_RPC_PROTOCOL_VERSION);
+    // A remote client skips its lease heartbeat only for a daemon that says admission checks leases.
+    assert.deepEqual(healthPayload.capabilities, [
+      'script-artifacts',
+      'checked-rpc',
+      'lease-admission',
+      'android-dp-coordinates',
+      'session-lease-id',
+    ]);
 
     const command = await callRpc(port, {
       jsonrpc: '2.0',
@@ -465,7 +473,7 @@ test('Provider-backed integration daemon HTTP server accepts uploads and streams
   const root = mkdtempForTestSync('agent-device-http-server-');
   const downloadablePath = path.join(root, 'screen.png');
   fs.writeFileSync(downloadablePath, 'png-binary');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath: downloadablePath,
     artifactType: 'screenshot',
     fileName: 'screen.png',

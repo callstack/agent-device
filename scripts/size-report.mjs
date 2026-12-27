@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
@@ -9,6 +10,7 @@ import { formatBytes, formatDiff, formatMaybeBytes } from './size-report-format.
 import { collectNpmPack } from './size-report-package.mjs';
 import { measureCleanInstalledPackage } from './size-report-install.mjs';
 import { preparePublishAssets } from './prepare-publish-assets.mjs';
+import { formatPluginSizes, measurePluginSizes } from './size-report-plugins.mjs';
 
 const COMMENT_MARKER = '<!-- agent-device-size-report -->';
 const GITHUB_REQUEST_ATTEMPTS = 4;
@@ -23,6 +25,7 @@ const VALUE_ARGS = new Map([
   ['--post-comment', 'postComment'],
   ['--pr', 'pr'],
   ['--startup-runs', 'startupRuns'],
+  ['--plugins', 'plugins'],
 ]);
 
 const STARTUP_BENCHMARKS = [
@@ -43,9 +46,10 @@ async function run() {
     return;
   }
 
-  const report = collectReport(cwd, {
+  const report = await collectReport(cwd, {
     startupRuns: parseNonNegativeInteger(args.startupRuns ?? '0', '--startup-runs'),
   });
+  if (args.plugins) report.plugins = measurePluginSizes(cwd, args.plugins);
   const baseReport = args.compare ? JSON.parse(fs.readFileSync(args.compare, 'utf8')) : null;
 
   if (args.json) {
@@ -96,6 +100,7 @@ Options:
   --markdown <path>        Write the markdown report.
   --compare <path>         Compare against a previously written JSON report.
   --startup-runs <count>   Measure startup medians for side-effect-free CLI commands.
+  --plugins <path>        Measure the plugin packages selected in this JSON plan.
   --post-comment <path>    Post or update the markdown report on the current PR.
   --pr <number>            Pull request number for --post-comment.
 `);
@@ -118,7 +123,7 @@ function parseNonNegativeInteger(value, flag) {
   return parsed;
 }
 
-function collectReport(root, options) {
+async function collectReport(root, options) {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const jsFiles = walk(path.join(root, 'dist', 'src')).filter((file) => file.endsWith('.js'));
   if (jsFiles.length === 0) {
@@ -133,9 +138,7 @@ function collectReport(root, options) {
     bundled.gzipBytes += gzipSync(buffer, { level: 9 }).byteLength;
   }
 
-  const npmPackWithArchive = collectNpmPack(root);
-  const { tarballPath, ...npmPack } = npmPackWithArchive;
-  const cleanInstalled = measureCleanInstalledPackage(tarballPath, packageJson.name);
+  const { npmPack, cleanInstalled } = await measureNpmPackage(root, packageJson.name);
 
   return {
     packageName: packageJson.name,
@@ -148,6 +151,16 @@ function collectReport(root, options) {
       ? { startup: collectStartupBenchmarks(root, options.startupRuns) }
       : {}),
   };
+}
+
+async function measureNpmPackage(root, packageName) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-size-pack-'));
+  try {
+    const { tarballPath, ...npmPack } = await collectNpmPack(root, scratch);
+    return { npmPack, cleanInstalled: measureCleanInstalledPackage(tarballPath, packageName) };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 function collectStartupBenchmarks(root, runs) {
@@ -203,6 +216,8 @@ function walk(root) {
 }
 
 function formatMarkdown(report, baseReport) {
+  const pluginSizes =
+    report.plugins === undefined ? '' : formatPluginSizes(report.plugins, baseReport?.plugins);
   const rows = [
     metricRow(
       'Installed (including dependencies)',
@@ -223,7 +238,7 @@ function formatMarkdown(report, baseReport) {
 |---|---:|---:|---:|
 ${rows.join('\n')}
 
-${formatStartupBenchmarks(report.startup, baseReport?.startup)}`;
+${formatStartupBenchmarks(report.startup, baseReport?.startup)}${pluginSizes}`;
 }
 
 function metricRow(label, base, current) {

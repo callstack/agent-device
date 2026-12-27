@@ -11,7 +11,9 @@ import {
   harmonyRecordingHost as harmonyHost,
   harmonyRecordingInput as input,
 } from './runtime.fixtures.ts';
-import { mkdtempForTestSync } from '../__tests__/tmp-dir.ts';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { createHarmonyHdcRunnerStub } from '../toolbox.fixtures.ts';
+import { createHarmonyScreenRecorder } from './recorder.ts';
 
 test('runs whole-screen capture and finalizes through the closed Harmony host', async () => {
   const operations = createHarmonyScreenRecordingOperations({
@@ -126,7 +128,7 @@ test('stop failure keeps Harmony cleanup pending', async () => {
 
   await expect(started.pendingHandle.transfer().forceCleanup()).resolves.toMatchObject({
     status: 'cleanup-pending',
-    reason: 'transport-failed',
+    reason: 'cleanup-unconfirmed',
   });
 });
 
@@ -150,10 +152,33 @@ test.each([
 
     await expect(started.pendingHandle.transfer().forceCleanup()).resolves.toMatchObject({
       status: 'cleanup-pending',
-      reason: 'transport-failed',
+      reason: 'cleanup-unconfirmed',
     });
   },
 );
+
+test('retries a failed media lookup without toggling the stopped recorder again', async () => {
+  const findMedia = vi.fn(async () => 'file://media/video');
+  findMedia.mockRejectedValueOnce(new Error('HDC disconnected'));
+  const stop = vi.fn(async () => success());
+  const removeMedia = vi.fn(async () => true);
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({ findMedia, stop, removeMedia }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  const handle = started.pendingHandle.transfer();
+
+  await expect(handle.forceCleanup()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
+  });
+  await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledWith(device, 'file://media/video');
+});
 
 test('retries zero-byte Harmony staging and retains media when finalization fails', async () => {
   let sizeReads = 0;
@@ -181,11 +206,16 @@ test('retries zero-byte Harmony staging and retains media when finalization fail
 });
 
 test('reports unconfirmed completed-artifact cleanup without clobbering finalizer warnings', async () => {
+  const complete = vi.fn(async () => ({ warning: 'finalizer warning.' }));
+  const removeMedia = vi.fn(async () => false);
+  const remove = vi.fn(async () => true);
+  const stop = vi.fn(async () => success());
   const operations = createHarmonyScreenRecordingOperations({
     host: harmonyHost({
-      remove: async () => false,
-      removeMedia: async () => false,
-      complete: async () => ({ warning: 'finalizer warning.' }),
+      remove,
+      removeMedia,
+      complete,
+      stop,
     }),
     device,
     owner: localRuntimeOwner('harmonyos'),
@@ -193,17 +223,20 @@ test('reports unconfirmed completed-artifact cleanup without clobbering finalize
   });
   const started = await operations.screenRecordingStart(input());
 
-  await expect(started.pendingHandle.transfer().finish()).resolves.toMatchObject({
-    status: 'completed',
-    result: {
-      stopObservation: { recorder: 'confirmed' },
-      // The recorder confirmed, so the two artifacts the device refused to remove are owed a
-      // disposal rather than forbidden from one.
-      nativePathDisposition: 'retirable',
-      warning:
-        'finalizer warning. HarmonyOS recording completed, but cleanup was not confirmed for the staging artifact and media-library artifact.',
-    },
+  const handle = started.pendingHandle.transfer();
+  await expect(handle.finish()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'cleanup-unconfirmed',
   });
+  remove.mockClear();
+  removeMedia.mockResolvedValueOnce(true);
+  await expect(handle.finish()).resolves.toMatchObject({
+    result: { nativePathDisposition: 'retired', warning: 'finalizer warning.' },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(complete).toHaveBeenCalledOnce();
+  expect(removeMedia).toHaveBeenCalledTimes(2);
 });
 
 test('compensates finalizer failure without stopping the native recorder twice', async () => {
@@ -253,23 +286,30 @@ test('cancellation after Harmony acquisition stops the recorder and preserves it
   expect(stop).toHaveBeenCalledOnce();
 });
 
-test('Harmony start rejection after cancellation preserves the exact reason', async () => {
-  const controller = new AbortController();
-  const reason = new Error('cancelled during HDC start');
-  const operations = createHarmonyScreenRecordingOperations({
-    host: harmonyHost({
-      start: async () => {
-        controller.abort(reason);
-        throw new Error('different transport rejection');
-      },
-    }),
-    device,
-    owner: localRuntimeOwner('harmonyos'),
-    signal: controller.signal,
-  });
+test.each(['rejected', 'refused'])(
+  'cancellation during a %s Harmony start does not toggle an unacknowledged recorder',
+  async (failure) => {
+    const controller = new AbortController();
+    const reason = new Error('cancelled during HDC start');
+    const stop = vi.fn(async () => success());
+    const operations = createHarmonyScreenRecordingOperations({
+      host: harmonyHost({
+        start: async () => {
+          controller.abort(reason);
+          if (failure === 'rejected') throw new Error('different transport rejection');
+          return { stdout: '', stderr: 'refused', exitCode: 1 };
+        },
+        stop,
+      }),
+      device,
+      owner: localRuntimeOwner('harmonyos'),
+      signal: controller.signal,
+    });
 
-  await expect(operations.screenRecordingStart(input())).rejects.toBe(reason);
-});
+    await expect(operations.screenRecordingStart(input())).rejects.toBe(reason);
+    expect(stop).not.toHaveBeenCalled();
+  },
+);
 
 test('invalid Harmony options leave an existing output untouched', async () => {
   const root = mkdtempForTestSync('agent-device-harmony-output-');
@@ -288,4 +328,32 @@ test('invalid Harmony options leave an existing output untouched', async () => {
   ).rejects.toThrow('HarmonyOS recordings do not support --fps');
   expect(prepare).not.toHaveBeenCalled();
   expect(fs.readFileSync(outputPath, 'utf8')).toBe('keep me');
+});
+
+test('keeps cleanup pending after the recorder target disconnects', async () => {
+  const hdc = createHarmonyHdcRunnerStub([success()]);
+  const operations = createHarmonyScreenRecordingOperations({
+    host: { ...harmonyHost(), recorder: createHarmonyScreenRecorder(hdc) },
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const handle = (await operations.screenRecordingStart(input())).pendingHandle.transfer();
+  const lost = { stdout: '[Fail]Not match target founded, check connect-key please' };
+  hdc.answer(success());
+  hdc.answer(lost);
+  hdc.answer(lost);
+  await expect(handle.finish()).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+
+  hdc.answer({});
+  hdc.answer({ stderr: '[Fail]Device not connected' });
+  hdc.answer(lost);
+  await expect(handle.forceCleanup()).resolves.toMatchObject({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+  });
+
+  hdc.answer({});
+  hdc.answer({ stdout: 'find 0 result' });
+  await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
 });

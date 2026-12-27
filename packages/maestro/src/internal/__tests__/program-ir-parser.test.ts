@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import { parseMaestroProgram } from '../program-ir-parser.ts';
 import type { MaestroCommand } from '../program-ir.ts';
 
@@ -583,6 +584,23 @@ describe('parseMaestroProgram', () => {
       /evalScript expects a scalar value/i,
     );
   });
+
+  test.each([...Object.getOwnPropertyNames(Object.prototype), 'unknownCommand'])(
+    'rejects unregistered command %s in scalar and map syntax',
+    (name) => {
+      for (const command of [`- ${name}`, `- ${name}: null`]) {
+        assert.throws(
+          () => parseMaestroProgram(`---\n${command}\n`, { sourcePath: '/flows/unknown.yaml' }),
+          (error: unknown) => {
+            assert.ok(error instanceof AppError);
+            assert.equal(error.code, 'INVALID_ARGS');
+            assert.ok(error.message.includes('/flows/unknown.yaml:line 2'));
+            return true;
+          },
+        );
+      }
+    },
+  );
 
   test('reports source lines for unsupported and invalid command shapes', () => {
     assert.throws(

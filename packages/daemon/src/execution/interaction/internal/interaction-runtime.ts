@@ -1,7 +1,7 @@
 import { buildCoordinateTapTextInputEvidence } from './coordinate-tap-text-input-evidence.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { bindInteractionSession } from './interaction-session.ts';
-import { publicPlatformString } from '@agent-device/kernel/device';
+import { isHandheldAppleDevice, publicPlatformString } from '@agent-device/kernel/device';
 import { AppError as KernelAppError } from '@agent-device/kernel/errors';
 import type {
   AgentDeviceBackend,
@@ -14,7 +14,7 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { DaemonCommandContext } from '../../../core/context.ts';
 import { createDaemonRuntimePolicy } from '../../runtime-policy.ts';
 import { recordCaptureProof } from '../../../core/capture-disclosure.ts';
-import { probeIosTargetHittability } from '../../hittable-target-probe.ts';
+import { probeIosTouchReceiver } from '../../touch-receiver-probe.ts';
 import { confirmIosOffscreenTargetVisible } from '../../offscreen-target-probe.ts';
 import { runtimeExecutionFromContext } from '../../../core/snapshot-runtime-capture-input.ts';
 import { createDaemonRuntimeSessionStore } from '../../../core/runtime-session.ts';
@@ -31,7 +31,7 @@ import { markDeferredInteractionOutcome } from '../../../core/deferred-interacti
 import { isSessionRecording } from '../../../core/session-script-publication-capability.ts';
 import { recordTouchVisualizationEvent } from '../../../core/recording-gestures.ts';
 import type { SessionStore } from '../../../core/session-store.ts';
-import type { SessionRef } from '../../../core/session-state.ts';
+import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import type { BoundTouchExecutor } from '../../../core/touch-runtime.ts';
 import type { BoundGestureExecutor } from '../../../core/gesture-runtime.ts';
 import type { BoundSnapshotCapture } from '../../../core/snapshot-runtime-binding.ts';
@@ -87,6 +87,20 @@ export async function createInteractionRuntimeForRoute(
         setSessionSnapshot(current!, record.snapshot);
       },
     }),
+    currentAndroidTraversalTime: (observation) => {
+      const snapshot = params.consumedCapture?.state;
+      if (
+        snapshot?.producer !== 'android-uiautomator' ||
+        !snapshot.freshTraversal ||
+        snapshot.systemSurface ||
+        snapshot.postGestureOutcome ||
+        snapshot.nodes !== observation.nodes ||
+        isOutdatedObservation(snapshot) ||
+        snapshot !== params.sessionStore.requireCurrent(ref).snapshot
+      )
+        return undefined;
+      return snapshot.createdAt;
+    },
     // Exclusion evidence comes only from the observation that measured the tap point, and only
     // while that observation is still the session's current one.
     coordinateTapTextInputEvidence: (point, pointObservation) => {
@@ -103,7 +117,7 @@ export async function createInteractionRuntimeForRoute(
     // the verdict it may overturn come from one admission (ADR 0019 §2). A session whose owner did
     // not advertise the read keeps the bulk-tree verdict unchanged.
     confirmOffscreenTargetVisible: readOffscreenTargetRescue(params, session),
-    probeTargetHittability: readTargetHittabilityProbe(params, session),
+    probeTouchReceiver: readTouchReceiverProbe(params, session),
     pairedGestureViewport: params.pairedGestureViewport,
     touchExecutor: params.touchExecutor,
     gestures: params.gestures,
@@ -120,12 +134,23 @@ export async function createInteractionRuntimeForRoute(
  * the macOS desktop, and every other platform never hold the hook — their guard refuses on the
  * bulk-tree verdict unchanged.
  */
+function sessionContextWithSurface(
+  contextFromFlags: InteractionRouteInput['contextFromFlags'],
+  flags: InteractionRuntimeInput['flags'],
+  session: InteractionRuntimeInput['session'],
+): DaemonCommandContext {
+  return {
+    ...contextFromFlags(flags, session.appBundleId, session.trace?.outPath),
+    ...(session.surface === undefined ? {} : { surface: session.surface }),
+  };
+}
+
 function readOffscreenTargetRescue(
   params: InteractionRouteInput & {
     touchExecutor?: BoundTouchExecutor;
     gestures?: BoundGestureExecutor;
   },
-  session: Parameters<typeof confirmIosOffscreenTargetVisible>[0]['session'],
+  session: SessionState,
 ): InteractionRuntimeInput['confirmOffscreenTargetVisible'] {
   const querySelector = params.touchExecutor?.querySelector ?? params.gestures?.querySelector;
   if (!querySelector) return undefined;
@@ -136,33 +161,33 @@ function readOffscreenTargetRescue(
       rootViewport,
       querySelector,
       execution: runtimeExecutionFromContext(
-        params.contextFromFlags(params.req.flags, session.appBundleId, session.trace?.outPath),
+        sessionContextWithSurface(params.contextFromFlags, params.req.flags, session),
       ),
     });
 }
 
 /**
- * The pre-dispatch hittability probe over the same conditional live selector read as the rescue
- * above, installed under the same admission. Only the local Apple owner on iOS-family leaves
- * declares the read, so no other platform or provider-owned device holds the hook.
+ * The pre-dispatch touch receiver read over the same conditional live read as the rescue above,
+ * installed under the same admission and only for an iPhone or iPad. Only the local Apple owner on
+ * iOS-family leaves declares the read, so no other platform or provider-owned device holds the hook.
  */
-function readTargetHittabilityProbe(
+function readTouchReceiverProbe(
   params: InteractionRouteInput & {
     touchExecutor?: BoundTouchExecutor;
     gestures?: BoundGestureExecutor;
   },
-  session: Parameters<typeof probeIosTargetHittability>[0]['session'],
-): InteractionRuntimeInput['probeTargetHittability'] {
+  session: Parameters<typeof probeIosTouchReceiver>[0]['session'],
+): InteractionRuntimeInput['probeTouchReceiver'] {
   const querySelector = params.touchExecutor?.querySelector ?? params.gestures?.querySelector;
-  if (!querySelector) return undefined;
-  return async (node, signal) =>
-    await probeIosTargetHittability({
+  if (!querySelector || !isHandheldAppleDevice(session.device)) return undefined;
+  return async (target, signal) =>
+    await probeIosTouchReceiver({
       session,
-      node,
+      target,
       signal,
       querySelector,
       execution: runtimeExecutionFromContext(
-        params.contextFromFlags(params.req.flags, session.appBundleId, session.trace?.outPath),
+        sessionContextWithSurface(params.contextFromFlags, params.req.flags, session),
       ),
     });
 }
@@ -221,8 +246,7 @@ function createInteractionAgentDevice(params: InteractionRuntimeInput) {
 
 function createInteractionBackend(params: InteractionRuntimeInput): AgentDeviceBackend {
   const { flags, session } = params;
-  const gestureContext = () =>
-    params.contextFromFlags(flags, session.appBundleId, session.trace?.outPath);
+  const gestureContext = () => sessionContextWithSurface(params.contextFromFlags, flags, session);
   return {
     platform: publicPlatformString(session.device),
     captureSnapshot: async (context, options): Promise<BackendSnapshotResult> => ({
@@ -234,6 +258,7 @@ function createInteractionBackend(params: InteractionRuntimeInput): AgentDeviceB
         boundCapture: params.boundCapture,
       }),
     }),
+    currentAndroidTraversalTime: params.currentAndroidTraversalTime,
     ...gestureBackendMembers(params, gestureContext),
     ...(params.confirmOffscreenTargetVisible
       ? {
@@ -241,10 +266,10 @@ function createInteractionBackend(params: InteractionRuntimeInput): AgentDeviceB
             await params.confirmOffscreenTargetVisible!(node, rootViewport),
         }
       : {}),
-    ...(params.probeTargetHittability
+    ...(params.probeTouchReceiver
       ? {
-          probeTargetHittability: async (context, node) =>
-            await params.probeTargetHittability!(node, context.signal),
+          probeTouchReceiver: async (context, target) =>
+            await params.probeTouchReceiver!(target, context.signal),
         }
       : {}),
     ...touchBackendMembers(

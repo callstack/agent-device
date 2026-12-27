@@ -1,4 +1,4 @@
-const KEYBOARD_ACTIONS = ['status', 'get', 'dismiss', 'enter', 'return'] as const;
+const KEYBOARD_ACTIONS = ['status', 'get', 'dismiss', 'enter', 'return', 'press'] as const;
 
 export type KeyboardAction = (typeof KEYBOARD_ACTIONS)[number];
 

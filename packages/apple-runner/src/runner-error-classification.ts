@@ -736,7 +736,9 @@ export function isStructuredRunnerFailure(error: unknown): error is AppError {
 }
 
 /**
- * True when usbmuxd answered and the device is simply not attached by cable.
+ * True when usbmuxd answered and the device is simply not attached by cable, or was listed only
+ * through its Wi-Fi sync entry — which the runner refuses, so the usbmux transport does not dial it
+ * for a device that owns a CoreDevice tunnel (#4107).
  * A CoreDevice-backed device falls back to its network tunnel; an XCTest-backed
  * device has no second route, so this verdict is terminal rather than retryable.
  *
@@ -778,8 +780,7 @@ export function shouldRebuildCachedRunnerArtifact(error: unknown): boolean {
 /**
  * Session-fatal classification for a runner response error: when defined, the
  * cached runner session must be invalidated with this reason instead of being
- * reused (see ADR 0005 and docs/agents/selector-capture.md's
- * runnerFatal rule).
+ * reused (see ADR 0005).
  */
 export function resolveRunnerFatalErrorReason(error: unknown): string | undefined {
   return runnerErrorVerdict(error, 'sessionFatalReason');
@@ -905,6 +906,7 @@ export type IosRunnerDeviceStates = Readonly<{
   developerDiskImage: IosDeveloperDiskImageState;
   /** The remedy for an unavailable image, worded by `core/devicectl.ts` and read, not rewritten. */
   developerDiskImageHint: string;
+  passcodeRequired?: boolean;
 }>;
 
 /**
@@ -929,26 +931,27 @@ export function enrichRunnerStartupFailureWithDeviceStates(
   states: IosRunnerDeviceStates | undefined,
 ): unknown {
   if (!states || !(error instanceof AppError)) return error;
-  const speaks =
-    claimedStartupFailureReason(error) === undefined &&
+  const details: AppErrorDetails = {
+    ...(error.details ?? {}),
+    developerDiskImage: states.developerDiskImage,
+  };
+  if (states.passcodeRequired !== undefined) details.passcodeRequired = states.passcodeRequired;
+  const unclaimed = claimedStartupFailureReason(error) === undefined;
+  if (
+    unclaimed &&
     states.developerDiskImage === 'unavailable' &&
     !startupFailureRuleMatched(error) &&
-    !startupFailureHostDeadlineHit(error);
-  return new AppError(
-    error.code,
-    error.message,
-    {
-      ...(error.details ?? {}),
-      ...(speaks
-        ? {
-            reason: RUNNER_STARTUP_FAILURE_REASONS.deviceDeveloperDiskImageUnavailable.reason,
-            hint: states.developerDiskImageHint,
-          }
-        : {}),
-      developerDiskImage: states.developerDiskImage,
-    },
-    error.cause,
-  );
+    !startupFailureHostDeadlineHit(error)
+  ) {
+    details.reason = RUNNER_STARTUP_FAILURE_REASONS.deviceDeveloperDiskImageUnavailable.reason;
+    details.hint = states.developerDiskImageHint;
+  } else if (
+    states.passcodeRequired === true &&
+    (unclaimed || typeof error.details?.runnerConnectFailureReason === 'string')
+  ) {
+    details.hint = 'Unlock the device and retry.';
+  }
+  return new AppError(error.code, error.message, details, error.cause);
 }
 
 /**

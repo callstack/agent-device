@@ -19,7 +19,12 @@ export function createAppleToolHost(): AppleToolHost {
         async () => await import('@agent-device/platform-apple/tool-provider'),
         signal,
       );
-      const options = { allowFailure: request.allowFailure, signal, timeoutMs: request.timeoutMs };
+      const options = {
+        allowFailure: request.allowFailure,
+        signal,
+        timeoutMs: request.timeoutMs,
+        maxStdoutChars: request.maxStdoutChars,
+      };
       const result = await awaitPreservingAbortReason(
         async () =>
           request.tool === 'simctl'

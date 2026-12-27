@@ -1,3 +1,4 @@
+import type { KeyboardPress } from './keyboard.ts';
 import type { InteractorOperationDefinition } from './interactor-operation-binding.ts';
 import type {
   Interactor,
@@ -12,10 +13,7 @@ import type { SnapshotRuntimeExecution } from './snapshot-runtime.ts';
 export type { KeyboardDismissResult, KeyboardEnterResult, KeyboardStatusResult };
 
 /**
- * Neutral intent for one keyboard probe/action. Every keyboard operation takes the same shape —
- * runner metadata only, no arguments — so one input type covers all three; the action itself is
- * which operation the caller invokes, decided by the daemon's action-selected bind (ADR 0019 §9),
- * never by an argument threaded through here.
+ * Runner metadata that all keyboard operations use to resolve the app and command context.
  */
 export type KeyboardActionInput = Readonly<{
   options?: Readonly<{ appBundleId?: string }>;
@@ -33,14 +31,20 @@ export type KeyboardEnterRuntimeOperations = Readonly<{
   keyboardEnter(input: KeyboardActionInput): Promise<KeyboardEnterResult>;
 }>;
 
+export type KeyboardPressRuntimeOperations = Readonly<{
+  keyboardPress(input: KeyboardActionInput & KeyboardPress): Promise<void>;
+}>;
+
 export type KeyboardRuntimeOperations = KeyboardStatusRuntimeOperations &
   KeyboardDismissRuntimeOperations &
-  KeyboardEnterRuntimeOperations;
+  KeyboardEnterRuntimeOperations &
+  KeyboardPressRuntimeOperations;
 
 export type KeyboardRuntimeOperationFacts = Readonly<{
   keyboardStatus: RuntimeOperationFact;
   keyboardDismiss: RuntimeOperationFact;
   keyboardEnter: RuntimeOperationFact;
+  keyboardPress: RuntimeOperationFact;
 }>;
 
 /**
@@ -61,6 +65,7 @@ export type KeyboardRuntimeOperationFactsInput = Readonly<{
   status?: RuntimeOperationFact;
   dismiss?: RuntimeOperationFact;
   enter?: RuntimeOperationFact;
+  press?: RuntimeOperationFact;
 }>;
 
 export function keyboardRuntimeOperationFacts(
@@ -72,13 +77,14 @@ export function keyboardRuntimeOperationFacts(
     keyboardStatus: declared(input.status),
     keyboardDismiss: declared(input.dismiss),
     keyboardEnter: declared(input.enter),
+    keyboardPress: declared(input.press),
   });
 }
 
 /**
  * Captures one selected owner's interactor authority for the lifetime of a request binding. The
  * owner is already chosen by the time a binder is called, so each entry point supplies its own
- * resolution and this holds only what all three actions share: the runner context resolution.
+ * resolution and this holds only what the actions share: the runner context resolution.
  */
 async function resolveKeyboardInteractor(
   signal: AbortSignal,
@@ -97,6 +103,7 @@ const KEYBOARD_ACTION_LABELS = {
   keyboardStatus: 'keyboard status',
   keyboardDismiss: 'keyboard dismiss',
   keyboardEnter: 'keyboard enter',
+  keyboardPress: 'keyboard press',
 } as const satisfies Record<keyof KeyboardRuntimeOperations, string>;
 
 /**
@@ -104,7 +111,9 @@ const KEYBOARD_ACTION_LABELS = {
  * differ only by which `Interactor` method they call and what it returns — both read off `key`
  * itself, so one generic body replaces three copies that differed by nothing else.
  */
-export function bindKeyboardAction<Key extends keyof KeyboardRuntimeOperations>(
+export function bindKeyboardAction<
+  Key extends Exclude<keyof KeyboardRuntimeOperations, 'keyboardPress'>,
+>(
   key: Key,
   signal: AbortSignal,
   resolveInteractor: (runner: RunnerContext) => Promise<Interactor>,
@@ -119,6 +128,23 @@ export function bindKeyboardAction<Key extends keyof KeyboardRuntimeOperations>(
     return await (method as () => Promise<unknown>).call(interactor);
   };
   return Object.freeze({ [key]: action }) as Pick<KeyboardRuntimeOperations, Key>;
+}
+
+function bindKeyboardPress(
+  signal: AbortSignal,
+  resolveInteractor: (runner: RunnerContext) => Promise<Interactor>,
+): KeyboardPressRuntimeOperations {
+  return Object.freeze({
+    keyboardPress: async (input: KeyboardActionInput & KeyboardPress) => {
+      const interactor = await resolveKeyboardInteractor(signal, resolveInteractor, input);
+      const { requireInteractorMethod } = await import('./interactor-operation-binding.ts');
+      const press = requireInteractorMethod(
+        interactor.keyboardPress,
+        KEYBOARD_ACTION_LABELS.keyboardPress,
+      );
+      await press.call(interactor, { key: input.key, modifiers: input.modifiers });
+    },
+  });
 }
 
 /** The family's rows for the interactor-operation adapters: one fact, one bind call. */
@@ -137,5 +163,10 @@ export const KEYBOARD_INTERACTOR_OPERATIONS = [
     operation: 'keyboardEnter',
     label: KEYBOARD_ACTION_LABELS.keyboardEnter,
     bind: (signal, resolve) => bindKeyboardAction('keyboardEnter', signal, resolve),
+  },
+  {
+    operation: 'keyboardPress',
+    label: KEYBOARD_ACTION_LABELS.keyboardPress,
+    bind: bindKeyboardPress,
   },
 ] as const satisfies readonly InteractorOperationDefinition<KeyboardRuntimeOperations>[];

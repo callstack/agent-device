@@ -10,9 +10,12 @@ import type {
   KeyboardStatusResult,
 } from '@agent-device/contracts/interactor-types';
 import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
+import type { ScrollExecutionOptions } from '@agent-device/contracts/scroll-command';
 import {
   type ScrollDirection,
   buildScrollGesturePlan,
+  isSplitViewContactOrigin,
+  splitViewUnavailableError,
 } from '@agent-device/contracts/scroll-gesture';
 import type { TvRemoteButton } from '@agent-device/contracts/tv-remote';
 import type { SettingOptions } from '@agent-device/contracts/settings';
@@ -103,6 +106,9 @@ export type WebDriverInteractorOptions = {
 
 /** The Android keyevents for the system buttons, as the local Android owner sends them. */
 const ANDROID_SYSTEM_BUTTON_KEYCODES = { home: 3, appSwitcher: 187 } as const;
+
+/** `mobile: deviceInfo` answers in well under a second; this bounds a hub that stalls. */
+const DISPLAY_DENSITY_READ_BUDGET_MS = 5_000;
 
 export function createWebDriverInteractor(options: WebDriverInteractorOptions): Interactor {
   return new WebDriverInteractor(
@@ -244,7 +250,7 @@ class WebDriverInteractor implements Interactor {
 
   async scroll(
     direction: ScrollDirection,
-    options?: { amount?: number; pixels?: number; durationMs?: number },
+    options?: ScrollExecutionOptions,
   ): Promise<Record<string, unknown>> {
     this.requireSupport('scroll');
     const durationMs = options?.durationMs ?? 350;
@@ -256,29 +262,41 @@ class WebDriverInteractor implements Interactor {
       pixels: options?.pixels,
       referenceWidth: rect.width,
       referenceHeight: rect.height,
+      referenceOrigin: { x: rect.x, y: rect.y },
+      ...(options?.containerRect === undefined ? {} : { container: options.containerRect }),
     });
-    const absolutePlan = {
-      ...plan,
-      x1: plan.x1 + rect.x,
-      y1: plan.y1 + rect.y,
-      x2: plan.x2 + rect.x,
-      y2: plan.y2 + rect.y,
-    };
-    await this.swipe(
-      absolutePlan.x1,
-      absolutePlan.y1,
-      absolutePlan.x2,
-      absolutePlan.y2,
-      durationMs,
-    );
-    return { backend: 'webdriver', ...absolutePlan, distance: plan.pixels, durationMs };
+    await this.swipe(plan.x1, plan.y1, plan.x2, plan.y2, durationMs);
+    return { backend: 'webdriver', ...plan, distance: plan.pixels, durationMs };
   }
 
   async gestureViewport(): Promise<WebDriverWindowRect> {
     return await this.scrollGestureFrame();
   }
 
+  /**
+   * UiAutomator2's `mobile: deviceInfo` reports the display density in dpi (`displayDensity`), and
+   * Android defines one dp as one pixel at 160 dpi. A hub that answers without it has none.
+   */
+  async readDisplayDensity(options?: { signal?: AbortSignal }): Promise<number | undefined> {
+    if (this.capabilities.platform !== 'android') return undefined;
+    // One budget for the whole read, resends included, so a stalled hub cannot hold the request.
+    const budget = AbortSignal.timeout(DISPLAY_DENSITY_READ_BUDGET_MS);
+    const signal = options?.signal ? AbortSignal.any([options.signal, budget]) : budget;
+    const info = await this.client.executeReadScript('mobile: deviceInfo', [{}], {
+      signal,
+      timeoutMs: DISPLAY_DENSITY_READ_BUDGET_MS,
+    });
+    const dpi =
+      typeof info === 'object' && info !== null && 'displayDensity' in info
+        ? Number(info.displayDensity)
+        : Number.NaN;
+    return Number.isFinite(dpi) && dpi > 0 ? dpi / 160 : undefined;
+  }
+
   async performGesture(plan: GesturePlan): Promise<Record<string, unknown>> {
+    if (plan.topology === 'single' && isSplitViewContactOrigin(plan.contactOrigin)) {
+      throw splitViewUnavailableError('WebDriver providers do not support Split View');
+    }
     this.requireSupport(webDriverOperationForGesture(plan));
     await this.client.performActions(
       plan.pointers.map((pointer) =>

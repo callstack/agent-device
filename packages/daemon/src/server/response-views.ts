@@ -1,4 +1,4 @@
-import { isDeviceRotation } from '@agent-device/contracts/device';
+import { readScreenshotCaptureFacts } from '@agent-device/contracts/capture';
 import type { DaemonResponseData, ResponseLevel } from '@agent-device/kernel/contracts';
 import type { ScreenshotOverlayRef, SnapshotNode } from '@agent-device/kernel/snapshot';
 
@@ -73,7 +73,7 @@ const SCREENSHOT_DIGEST_NUMBER_FIELDS = [
  * `{ ref, label }`. The per-overlay geometry (`rect`/`overlayRect`/`center`) —
  * the token sink that `--overlay-refs` emits when many nodes are annotated — is
  * dropped and the list is capped. `artifacts` (the client's image-retrieval
- * handle, grafted on by request finalization) is preserved when present so the
+ * handle) is preserved when present so the
  * screenshot stays fetchable. `full` returns today's shape unchanged (nothing
  * richer is computed yet).
  */
@@ -95,9 +95,10 @@ function screenshotView(data: DaemonResponseData, level: ResponseLevel): DaemonR
 }
 
 function pickScreenshotDigestMetadata(data: DaemonResponseData): DaemonResponseData {
-  const metadata: DaemonResponseData = {};
-  if (typeof data.path === 'string') metadata.path = data.path;
-  if (isDeviceRotation(data.displayRotation)) metadata.displayRotation = data.displayRotation;
+  const metadata: DaemonResponseData = {
+    ...(typeof data.path === 'string' ? { path: data.path } : {}),
+    ...readScreenshotCaptureFacts(data),
+  };
   for (const field of SCREENSHOT_DIGEST_NUMBER_FIELDS) {
     if (typeof data[field] === 'number') metadata[field] = data[field];
   }

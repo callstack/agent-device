@@ -13,10 +13,13 @@ export type {
   DeviceSelector,
   WebSessionIdentity,
 } from './device-types.ts';
-import type { DeviceIdentity } from './device-identity.ts';
 import type { EnvMap } from './source-value.ts';
+import { PLATFORMS, isPlatform, type DeviceIdentity, type Platform } from './device-identity.ts';
 
 export {
+  PLATFORMS,
+  isPlatform,
+  type Platform,
   deviceIdentity,
   deviceIdentityKey,
   deviceShape,
@@ -35,8 +38,6 @@ const APPLE_OS_VALUES = ['ios', 'ipados', 'tvos', 'watchos', 'visionos', 'macos'
 export type AppleOS = (typeof APPLE_OS_VALUES)[number];
 // Internal device platforms. Apple OSes collapse to a single `apple` platform; the
 // `appleOs` field on DeviceInfo is the sole OS discriminant.
-export const PLATFORMS = ['apple', 'android', 'harmonyos', 'vega', 'linux', 'web'] as const;
-export type Platform = (typeof PLATFORMS)[number];
 // The PUBLIC leaf platform strings the daemon emits and clients parse (approach b:
 // output never changes). Equals the pre-collapse `Platform` set.
 export const PUBLIC_PLATFORMS = [
@@ -57,6 +58,16 @@ export const DEVICE_KINDS = ['simulator', 'emulator', 'device'] as const;
 export type DeviceKind = (typeof DEVICE_KINDS)[number];
 export const DEVICE_TARGETS = ['mobile', 'tv', 'desktop'] as const;
 export type DeviceTarget = (typeof DEVICE_TARGETS)[number];
+
+export function isApksimSerial(serial?: string): boolean {
+  return !!serial && /^apksim:(?![0-9]+$)/.test(serial.trim());
+}
+
+export function isAndroidAppSimulator(
+  device: Pick<DeviceInfo, 'platform' | 'kind' | 'id'>,
+): boolean {
+  return device.platform === 'android' && device.kind === 'simulator' && isApksimSerial(device.id);
+}
 
 const HOST_APP_DEVICE_ID_INFIX = ':app:';
 const WEB_SESSION_DEVICE_ID_INFIX = ':session:';
@@ -362,10 +373,6 @@ export function resolveDeviceAppleOs(
 /**
  * @internal Type guard exposed for unit tests.
  */
-export function isPlatform(value: unknown): value is Platform {
-  // Internal device-platform membership derived from the canonical PLATFORMS tuple.
-  return (PLATFORMS as readonly unknown[]).includes(value);
-}
 
 export function isPublicPlatform(value: unknown): value is PublicPlatform {
   // The PUBLIC leaf strings a daemon response carries (approach b). Used by the client
@@ -802,9 +809,18 @@ function preferVirtualCandidates(candidates: DeviceInfo[]): DeviceInfo[] {
   return virtual.length > 0 ? virtual : candidates;
 }
 
+/**
+ * Each kind's iPhones and iPads share a tier. Its only booted member wins, because booting one says
+ * which handheld is meant; with none or several booted, an iPhone still ranks above an iPad.
+ */
 function candidatesWithBestAppleRank(candidates: DeviceInfo[]): DeviceInfo[] {
-  const bestRank = Math.min(...candidates.map((device) => appleDeviceSelectionRank(device)));
-  return candidates.filter((device) => appleDeviceSelectionRank(device) === bestRank);
+  const tierRank = (device: DeviceInfo) => appleDeviceSelectionRank(device, true);
+  const bestTierRank = Math.min(...candidates.map(tierRank));
+  const tier = candidates.filter((device) => tierRank(device) === bestTierRank);
+  const booted = tier.filter((device) => device.booted);
+  if (booted.length === 1) return booted;
+  const bestRank = Math.min(...tier.map((device) => appleDeviceSelectionRank(device)));
+  return tier.filter((device) => appleDeviceSelectionRank(device) === bestRank);
 }
 
 /** Tie-break policies `boot --pick` accepts. */
@@ -894,12 +910,12 @@ function serialDeviceNotFoundMessage(selector: DeviceSelector): string {
     return `No Android device with serial ${selector.serial}`;
   }
   if (selector.platform === 'vega') {
-    return `No Vega VVD with serial ${selector.serial}`;
+    return `No Vega device with serial ${selector.serial}`;
   }
   if (selector.platform === 'harmonyos') {
     return `No HarmonyOS device with serial ${selector.serial}`;
   }
-  return `No Android, HarmonyOS device, or Vega VVD with serial ${selector.serial}`;
+  return `No Android, HarmonyOS, or Vega device with serial ${selector.serial}`;
 }
 
 function throwNoDevicesFound(selector: DeviceSelector, context: DeviceSelectionContext): never {
@@ -943,12 +959,14 @@ function compareAppleDevicesForSelection<TDevice extends DeviceInfo>(
   );
 }
 
-function appleDeviceSelectionRank(device: DeviceInfo): number {
+/** With `ipadAsIphone`, each kind's iPads share its iPhones' rank (the handheld tier). */
+function appleDeviceSelectionRank(device: DeviceInfo, ipadAsIphone = false): number {
   // A watch answers `--platform ios` only when no other Apple device can.
   if (device.appleOs === 'watchos') return 15;
-  if (device.kind === 'simulator') return appleTargetSelectionRank(device, 0, 1, 2, 3);
+  const ipadStep = ipadAsIphone ? 0 : 1;
+  if (device.kind === 'simulator') return appleTargetSelectionRank(device, 0, ipadStep, 2, 3);
   if (device.kind === 'device' && isApplePlatform(device.platform) && !isMacOs(device))
-    return appleTargetSelectionRank(device, 10, 11, 12, 13);
+    return appleTargetSelectionRank(device, 10, 10 + ipadStep, 12, 13);
   return 14;
 }
 

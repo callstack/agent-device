@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { LOCK_SCREEN_REASONS } from '@agent-device/contracts/device';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import {
   COMMAND_ALREADY_FINISHED_RUNNER_CODE,
@@ -198,6 +199,25 @@ test('a keyboard dismiss refused for having no dismiss key keeps its code and pu
   assert.equal(dispatched.details.dispatched, 'unknown');
 });
 
+test('a keyboard press distinguishes an unavailable app from unknown delivery', () => {
+  assert.deepEqual(classifyRunnerReportedError('KEYBOARD_PRESS_APP_UNAVAILABLE'), {
+    code: 'COMMAND_FAILED',
+    details: {
+      runnerErrorCode: 'KEYBOARD_PRESS_APP_UNAVAILABLE',
+      reason: 'keyboard_press_app_unavailable',
+      dispatched: 'no',
+    },
+  });
+  assert.deepEqual(classifyRunnerReportedError('KEYBOARD_PRESS_UNVERIFIED'), {
+    code: 'COMMAND_FAILED',
+    details: {
+      runnerErrorCode: 'KEYBOARD_PRESS_UNVERIFIED',
+      reason: 'keyboard_press_unverified',
+      dispatched: 'unknown',
+    },
+  });
+});
+
 // Three more refusals a caller could only tell apart by reading `message`. Each keeps the code its
 // command already refused with, so only `details.reason` is added; the two that provably pressed
 // nothing disclose `no`, and `keyboard enter` cannot, because its sole-field route taps the field
@@ -214,6 +234,27 @@ test('the hardware-control refusal keeps UNSUPPORTED_OPERATION and says nothing 
   // `reason` cannot mistake prose for the typed refusal.
   const untyped = commandFailed('actionButton requires a device model with an Action Button');
   assert.equal(untyped.details?.reason, undefined);
+});
+
+// The two lock-screen outcomes the runner reports after its dispatch publish the reasons the
+// Android owner raises for the same outcomes, so a caller branches on one vocabulary.
+test('the lock-screen runner outcomes publish the shared lock-screen reasons', () => {
+  assert.deepEqual(classifyRunnerReportedError('LOCK_SCREEN_UNVERIFIED'), {
+    code: 'COMMAND_FAILED',
+    details: {
+      runnerErrorCode: 'LOCK_SCREEN_UNVERIFIED',
+      reason: LOCK_SCREEN_REASONS.stateUnverified.reason,
+      dispatched: 'unknown',
+    },
+  });
+  assert.deepEqual(classifyRunnerReportedError('LOCK_SCREEN_SECURE'), {
+    code: 'UNSUPPORTED_OPERATION',
+    details: {
+      runnerErrorCode: 'LOCK_SCREEN_SECURE',
+      reason: LOCK_SCREEN_REASONS.secureLock.reason,
+      dispatched: 'unknown',
+    },
+  });
 });
 
 test('the keyboard-return refusal keeps UNSUPPORTED_OPERATION and reports an unknown dispatch', () => {

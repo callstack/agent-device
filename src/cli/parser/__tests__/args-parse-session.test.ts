@@ -19,6 +19,16 @@ test('parseArgs recognizes command-specific flag combinations', async () => {
       },
     },
     {
+      label: 'connect adc --platform android --target tv',
+      argv: ['connect', 'adc', '--platform', 'android', '--target', 'tv'],
+      strictFlags: true,
+      assertParsed: (parsed) => {
+        assert.equal(parsed.command, 'connect');
+        assert.equal(parsed.flags.platform, 'android');
+        assert.equal(parsed.flags.target, 'tv');
+      },
+    },
+    {
       label: 'open --platform ios --target tv',
       argv: ['open', 'Settings', '--platform', 'ios', '--target', 'tv'],
       strictFlags: true,
@@ -736,7 +746,7 @@ test('parseArgs rejects an orientation the provider cannot start a session in', 
       parseArgs(['connect', 'browserstack', '--provider-device-orientation', 'landscape-left'], {
         strictFlags: true,
       }),
-    /Invalid provider-device-orientation: landscape-left/,
+    /Invalid provider-device-orientation\. Expected one of: portrait, landscape\./,
   );
 });
 
@@ -829,11 +839,11 @@ test('parseArgs recognizes session lock policy flag', () => {
 test('parseArgs rejects removed session lock aliases with a pointer to --session-lock', () => {
   assert.throws(
     () => parseArgs(['snapshot', '--session-locked'], { strictFlags: true }),
-    /Unknown flag: --session-locked\. Use --session-lock reject\|strip instead\./,
+    /Unknown flag\. Use --session-lock reject\|strip instead\./,
   );
   assert.throws(
     () => parseArgs(['snapshot', '--session-lock-conflicts', 'strip'], { strictFlags: true }),
-    /Unknown flag: --session-lock-conflicts\. Use --session-lock reject\|strip instead\./,
+    /Unknown flag\. Use --session-lock reject\|strip instead\./,
   );
 });
 
@@ -852,7 +862,7 @@ test('batch requires exactly one step source', () => {
   assert.equal(inline.flags.steps, '[]');
   assert.throws(
     () => parseArgs(['batch', '--steps', '[]', '--on-error', 'continue'], { strictFlags: true }),
-    /Invalid on-error: continue/,
+    /Invalid on-error\. Expected one of: stop\./,
   );
 });
 
@@ -913,7 +923,7 @@ test('apps defaults to user-installed filter and allows overrides', () => {
 
   assert.throws(
     () => parseArgs(['apps', '--user-installed'], { strictFlags: true }),
-    /Unknown flag: --user-installed/,
+    /Unknown flag\./,
   );
 });
 
@@ -963,4 +973,14 @@ test('relaunch passes non-command args through to open validation untouched', ()
   assert.equal(parsed.command, 'open');
   assert.deepEqual(parsed.positionals, ['rne://url']);
   assert.equal(parsed.flags.relaunch, true);
+});
+
+test('parseArgs reads --max-usd as text for connect cloud only', () => {
+  const parsed = parseArgs(['connect', 'cloud', '--platform', 'android', '--max-usd', '0.50'], {
+    strictFlags: true,
+  });
+  assert.equal(parsed.flags.maxUsd, '0.50');
+  assert.throws(() => parseArgs(['snapshot', '--max-usd', '0.50'], { strictFlags: true }), {
+    code: 'INVALID_ARGS',
+  });
 });

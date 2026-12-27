@@ -33,6 +33,15 @@ export async function installAndroidArtifact(
   return installed.length === 1 ? installed[0] : undefined;
 }
 
+export async function isAndroidPackageInstalled(
+  host: PlatformRuntimeHost,
+  device: DeviceInfo,
+  packageName: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  return (await listInstalledPackages(host, device, signal)).has(packageName);
+}
+
 export async function uninstallAndroidPackage(
   host: PlatformRuntimeHost,
   device: DeviceInfo,

@@ -164,7 +164,9 @@ describe('the real tree', () => {
     // must therefore stay inside that vocabulary, or the check goes red on the new guard.
     for (const entry of realSources()) {
       for (const platform of PLATFORMS) {
-        expect(() => activeSource(entry.text, platform, entry.file)).not.toThrow();
+        for (const swift64 of [false, true]) {
+          expect(() => activeSource(entry.text, platform, entry.file, swift64)).not.toThrow();
+        }
       }
     }
   });
@@ -266,39 +268,45 @@ describe('a planted typo', () => {
     expect(buildReport(TARGET, source(ENTRY_SOURCE), laneWorkflows()).reach.pr.has(id)).toBe(false);
   });
 
-  test.each(['os(iOS)', 'canImport(UIKit)', 'targetEnvironment(simulator)'])(
-    'a shared method with an in-body %s branch enters the generated PR selection',
+  test.each([
+    'os(iOS)',
+    'canImport(UIKit)',
+    'targetEnvironment(simulator)',
+    'os(iOS) && compiler(>=6.4)',
+    'os(iOS) && !compiler(>=6.4)',
+  ])('a shared method with an in-body %s branch enters the generated PR selection', (condition) => {
+    const report = buildReport(
+      TARGET,
+      source(
+        `${ENTRY_SOURCE}extension RunnerTests {\n  func testSharedBranch() {\n#if ${condition}\n    XCTAssertTrue(true)\n#else\n    XCTAssertFalse(true)\n#endif\n  }\n}\n`,
+      ),
+      laneWorkflows(),
+    );
+    const id = `${TARGET}/RunnerTests/testSharedBranch`;
+    expect(report.declaredTests.find((test) => test.identifier === id)?.platforms).toEqual([
+      'iOS',
+      'macOS',
+      'tvOS',
+    ]);
+    expect(report.sharedPlatformBranchIds).toEqual([id]);
+    expect(report.reach.pr.has(id)).toBe(true);
+    expect(reportFailures(report)).toEqual([]);
+  });
+
+  test.each(['DEBUG', 'compiler(>=6.4)'])(
+    'a platform-neutral in-body %s branch does not duplicate a host test',
     (condition) => {
       const report = buildReport(
         TARGET,
         source(
-          `${ENTRY_SOURCE}extension RunnerTests {\n  func testSharedBranch() {\n#if ${condition}\n    XCTAssertTrue(true)\n#else\n    XCTAssertFalse(true)\n#endif\n  }\n}\n`,
+          `${ENTRY_SOURCE}extension RunnerTests {\n  func testSharedFlag() {\n#if ${condition}\n    XCTAssertTrue(true)\n#endif\n  }\n}\n`,
         ),
         laneWorkflows(),
       );
-      const id = `${TARGET}/RunnerTests/testSharedBranch`;
-      expect(report.declaredTests.find((test) => test.identifier === id)?.platforms).toEqual([
-        'iOS',
-        'macOS',
-        'tvOS',
-      ]);
-      expect(report.sharedPlatformBranchIds).toEqual([id]);
-      expect(report.reach.pr.has(id)).toBe(true);
-      expect(reportFailures(report)).toEqual([]);
+      expect(report.sharedPlatformBranchIds).toEqual([]);
+      expect(report.reach.pr.has(`${TARGET}/RunnerTests/testSharedFlag`)).toBe(false);
     },
   );
-
-  test('a platform-neutral in-body compile flag does not duplicate a host test', () => {
-    const report = buildReport(
-      TARGET,
-      source(
-        `${ENTRY_SOURCE}extension RunnerTests {\n  func testSharedDebug() {\n#if DEBUG\n    XCTAssertTrue(true)\n#endif\n  }\n}\n`,
-      ),
-      laneWorkflows(),
-    );
-    expect(report.sharedPlatformBranchIds).toEqual([]);
-    expect(report.reach.pr.has(`${TARGET}/RunnerTests/testSharedDebug`)).toBe(false);
-  });
 
   test('ambiguous shared method names fail closed instead of losing platform branches', () => {
     const report = buildReport(

@@ -69,6 +69,7 @@ type ScrollGestureFixture = {
     defaultIosScrollDurationMs: number;
     defaultScrollAmount: number;
     defaultEdgePaddingFraction: number;
+    defaultSwipeStartBandFraction: number;
     ordinaryScrollReleaseBehavior: 'controlled';
     edgeScrollReleaseBehavior: 'inertial';
   };
@@ -130,6 +131,32 @@ test('buildScrollGesturePlan uses the parity table default amount and edge paddi
   assert.equal(defaulted.pixels, 1000 * constants.defaultScrollAmount);
   const saturated = buildScrollGesturePlan({ direction: 'down', amount: 10, ...frame });
   assert.equal(saturated.pixels, 1000 - 2 * 1000 * constants.defaultEdgePaddingFraction);
+});
+
+test('buildScrollGesturePlan shifts a long swipe out of the parity table start band', () => {
+  const { constants } = readScrollGestureFixture();
+  // On a 1000px axis a 0.7 swipe is centred at 150..850; the band moves its start to 800 and the
+  // edge padding allows exactly that shift, so the start lands on the band edge.
+  const plan = buildScrollGesturePlan({
+    direction: 'down',
+    amount: 0.7,
+    referenceWidth: 1000,
+    referenceHeight: 1000,
+  });
+  assert.equal(plan.y1, 1000 - 1000 * constants.defaultSwipeStartBandFraction);
+  assert.equal(plan.y1 - plan.y2, 700);
+});
+
+test('a default iOS scroll down on an 874pt iPhone never starts in the bottom 160pt', () => {
+  // Bottom bars live there: an app's composer pill spans y=714-770 on an iPhone 17 Pro.
+  const plan = buildScrollGesturePlan({
+    direction: 'down',
+    amount: DEFAULT_IOS_SCROLL_AMOUNT,
+    referenceWidth: 402,
+    referenceHeight: 874,
+  });
+  assert.ok(plan.y1 < 874 - 160, `scroll down started at y=${plan.y1}`);
+  assert.equal(plan.pixels, Math.round(874 * DEFAULT_IOS_SCROLL_AMOUNT));
 });
 
 test('mobile scroll duration agrees with the cross-platform parity table', () => {

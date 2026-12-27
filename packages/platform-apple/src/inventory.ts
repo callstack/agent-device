@@ -7,7 +7,8 @@ import type {
 import type { DeviceInventorySource } from '@agent-device/contracts/platform-module';
 import { sortAppleDevicesForSelection, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { listPhysicalAppleDevices } from './physical-inventory.ts';
+import { isMacOsLeafInstalled, requireMacOsLeaf } from './macos-leaf.ts';
+import { listPhysicalAppleDevices, mergeAppleDevices } from './physical-inventory.ts';
 import { listAppleSimulators } from './simulator-inventory.ts';
 
 export function createAppleInventorySource(
@@ -24,6 +25,9 @@ async function discoverAppleDevices(
   scope: PlatformRequestScope,
 ): Promise<DeviceInfo[]> {
   if (isMacOnlyRequest(request)) {
+    // A request that names macOS needs the leaf: an absent package answers `plugin-not-installed`
+    // with its install command, before any device is listed.
+    requireMacOsLeaf();
     return [hostMacDevice(host)];
   }
   if (host.hostOs !== 'darwin') {
@@ -38,7 +42,7 @@ async function discoverAppleDevices(
 
   if (request.iosSimulatorSetPath || request.udid) {
     const simulators = await simulatorDiscovery;
-    const withHost = [...simulators, hostMacDevice(host)];
+    const withHost = [...simulators, ...installedHostMacDevice(host)];
     if (request.iosSimulatorSetPath || simulators.some((device) => device.id === request.udid)) {
       return sortAppleDevicesForSelection(withHost);
     }
@@ -50,7 +54,7 @@ async function discoverAppleDevices(
     simulatorDiscovery,
     listPhysicalAppleDevices(host, scope),
   ]);
-  const withHost = [...simulators, hostMacDevice(host)];
+  const withHost = [...simulators, ...installedHostMacDevice(host)];
   return sortAppleDevicesForSelection(mergeAppleDevices(withHost, physical));
 }
 
@@ -87,6 +91,11 @@ function appleHostUnsupportedError(hostOs: HostOperatingSystem): AppError {
   });
 }
 
+/** Unfiltered discovery lists this Mac only when a package serves macOS desktop automation. */
+function installedHostMacDevice(host: DeviceInventoryHostFor<'apple'>): DeviceInfo[] {
+  return isMacOsLeafInstalled() ? [hostMacDevice(host)] : [];
+}
+
 function hostMacDevice(host: DeviceInventoryHostFor<'apple'>): DeviceInfo {
   return {
     platform: 'apple',
@@ -97,16 +106,4 @@ function hostMacDevice(host: DeviceInventoryHostFor<'apple'>): DeviceInfo {
     appleOs: 'macos',
     booted: true,
   };
-}
-
-function mergeAppleDevices(primary: DeviceInfo[], supplemental: DeviceInfo[]): DeviceInfo[] {
-  const ids = new Set(primary.map((device) => device.id));
-  return [
-    ...primary,
-    ...supplemental.filter((device) => {
-      if (ids.has(device.id)) return false;
-      ids.add(device.id);
-      return true;
-    }),
-  ];
 }

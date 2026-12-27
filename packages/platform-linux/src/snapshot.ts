@@ -1,28 +1,32 @@
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { captureAccessibilityTree, type SnapshotSurface } from './atspi-bridge.ts';
+import type { LinuxToolProvider } from './tool-provider-types.ts';
 import type { SessionSurface } from '@agent-device/contracts/session';
-import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { AppError } from '@agent-device/kernel/errors';
 
 /**
  * Map the session-level surface to an AT-SPI2 surface.
  * Linux supports 'desktop' and 'frontmost-app'. The 'app' surface
  * (used for in-app XCTest sessions) is treated as 'frontmost-app' on Linux.
- * The 'menubar' surface is not yet supported; it falls back to 'desktop'.
+ * `open` refuses 'menubar' on Linux, so a session never carries it here.
  */
-function resolveLinuxSurface(surface: SessionSurface | undefined): SnapshotSurface {
-  if (surface === 'desktop') return 'desktop';
-  if (surface === 'frontmost-app' || surface === 'app') return 'frontmost-app';
-  if (surface === 'menubar') {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'linux_snapshot',
-      data: { message: 'menubar surface is not supported on Linux, falling back to desktop' },
-    });
+function resolveLinuxSurface(surface: SessionSurface | undefined): 'desktop' | 'frontmost-app' {
+  switch (surface) {
+    case undefined:
+    case 'desktop':
+      return 'desktop';
+    case 'frontmost-app':
+    case 'app':
+      return 'frontmost-app';
+    case 'menubar':
+    case 'springboard':
+      throw new AppError('INVALID_ARGS', `Linux does not support --surface ${surface}`);
+    default:
+      return surface satisfies never;
   }
-  return 'desktop';
 }
 
 export async function snapshotLinux(
+  provider: LinuxToolProvider,
   surface: SessionSurface | undefined,
   signal?: AbortSignal,
 ): Promise<{
@@ -30,20 +34,21 @@ export async function snapshotLinux(
   truncated?: boolean;
 }> {
   const linuxSurface = resolveLinuxSurface(surface);
-  const result = await captureAccessibilityTree(linuxSurface, { signal });
+  const result = await provider.accessibility.captureTree(linuxSurface, { signal });
 
   return {
-    nodes: result.nodes,
+    nodes: [...result.nodes],
     truncated: result.truncated,
   };
 }
 
 export async function readLinuxTextAtPoint(
+  provider: LinuxToolProvider,
   x: number,
   y: number,
   surface: SessionSurface | undefined,
 ): Promise<string> {
-  const { nodes } = await snapshotLinux(surface);
+  const { nodes } = await snapshotLinux(provider, surface);
   const matches = nodes
     .filter((node) => {
       const rect = node.rect;

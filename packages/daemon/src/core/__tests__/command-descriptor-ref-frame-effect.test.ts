@@ -56,6 +56,10 @@ test('app-switcher classifies its device mutation (ADR 0014 command effects)', (
   assert.equal(resolveRefFrameEffect(makeRequest('app-switcher')), 'may-invalidate');
 });
 
+test('VoiceOver reads preserve snapshot references', () => {
+  assert.equal(resolveRefFrameEffect(makeRequest('voiceover', [])), 'preserve');
+});
+
 test('resolver commands classify per selected subaction', () => {
   // keyboard: status/get probes preserve; dismiss/enter/return mutate. enter and
   // return dispatch a real return key, so they must NOT be preserve.
@@ -65,6 +69,12 @@ test('resolver commands classify per selected subaction', () => {
   assert.equal(resolveRefFrameEffect(makeRequest('keyboard', ['dismiss'])), 'may-invalidate');
   assert.equal(resolveRefFrameEffect(makeRequest('keyboard', ['enter'])), 'may-invalidate');
   assert.equal(resolveRefFrameEffect(makeRequest('keyboard', ['return'])), 'may-invalidate');
+  // lock-screen: status reads the lock state; lock and unlock change it.
+  assert.equal(resolveRefFrameEffect(makeRequest('lock-screen', ['status'])), 'preserve');
+  assert.equal(resolveRefFrameEffect(makeRequest('lock-screen', ['STATUS'])), 'preserve');
+  assert.equal(resolveRefFrameEffect(makeRequest('lock-screen', ['lock'])), 'may-invalidate');
+  assert.equal(resolveRefFrameEffect(makeRequest('lock-screen', ['unlock'])), 'may-invalidate');
+  assert.equal(resolveRefFrameEffect(makeRequest('lock-screen')), 'may-invalidate');
   // alert: get/wait read, accept/dismiss mutate.
   assert.equal(resolveRefFrameEffect(makeRequest('alert')), 'preserve');
   assert.equal(resolveRefFrameEffect(makeRequest('alert', ['get'])), 'preserve');

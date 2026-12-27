@@ -95,8 +95,6 @@ extension RunnerTests {
           inputAtRefreshPoint: reached.input,
           postFocusRead: reached.read
         )
-      case .xctestFallback:
-        break
       case .refused(_, let refusal):
         return refusalResponse(refusal)
       }
@@ -106,6 +104,7 @@ extension RunnerTests {
     let treeContext: SynthesizedCoordinateContext? = nil
     let resolvedCoordinateTarget: TextEntryTarget? = nil
 #endif
+    var keyboardUpAtFocus = false
     if let resolvedCoordinateTarget {
       target = resolvedCoordinateTarget
     } else {
@@ -114,7 +113,8 @@ extension RunnerTests {
         x: command.x,
         y: command.y,
         reusingFocusedInput: textEntryMode == .replacement,
-        tapContext: treeContext
+        tapContext: treeContext,
+        onSoftwareKeyboard: { keyboardUpAtFocus = true }
       )
     }
     NSLog(
@@ -142,6 +142,16 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(message: message))
       }
     }
+#if os(iOS) && targetEnvironment(simulator)
+    let observeKeyboard = !xCTestUnavailable && Self.textEntryKeyboardSettleApplies(
+      repairMode: textEntryMode, text: text
+    )
+    let keyboardBaseline = observeKeyboard ? textEntryKeyboardFrame(app: activeApp) : nil
+    // A cold focus tap can expose a keyboard before XCTest can read its frame.
+    if observeKeyboard && keyboardBaseline == nil && !keyboardUpAtFocus {
+      keyboardUpAtFocus = keyboardElementExists(app: activeApp)
+    }
+#endif
     let textResult = try typeTextReliably(
       app: activeApp,
       target: target,
@@ -162,11 +172,21 @@ extension RunnerTests {
           code: RunnerPassThroughErrorCode.textEntryMismatch,
           message: "text entry read-back did not match the requested text",
           hint: textEntryMode == .replacement
-            ? "The app may have formatted, filtered, or consumed the entry. Inspect the field or resulting screen before retrying. If it needs correction, retry fill with the full text and --delay-ms \(TextEntryTiming.recoveryDelayMilliseconds)."
+            ? Self.replacementMismatchHint(observedText: textResult.observedText)
             : nil
         )
       )
     }
+#if os(iOS) && targetEnvironment(simulator)
+    if observeKeyboard {
+      settleTextEntryKeyboard(
+        app: activeApp,
+        baseline: keyboardBaseline,
+        keyboardUpAtFocus: keyboardUpAtFocus,
+        commandId: command.commandId
+      )
+    }
+#endif
     let point = target.refreshPoint
     let frame: CGRect
     if let resolvedCoordinateContext {
@@ -201,6 +221,16 @@ extension RunnerTests {
       )
     }
     return Response(ok: true, data: data)
+  }
+
+  /// A field that reads back empty after the text was typed never received it. The usual cause is
+  /// an overlay, such as a sheet or a development menu, that took the focus tap and the typing.
+  static func replacementMismatchHint(observedText: String?) -> String {
+    let retry = "If it needs correction, retry fill with the full text and --delay-ms \(TextEntryTiming.recoveryDelayMilliseconds)."
+    if observedText?.isEmpty == true {
+      return "The field read back empty, so the tap may have landed on an overlay above it, such as a sheet or a development menu. Run snapshot -i and close the overlay before retrying. \(retry)"
+    }
+    return "The app may have formatted, filtered, or consumed the entry. Inspect the field or resulting screen before retrying. \(retry)"
   }
 
   /// The refusal of a coordinate `fill` whose point identified no text input, answered before the

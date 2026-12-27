@@ -6,6 +6,7 @@ import { AppError } from '@agent-device/kernel/errors';
 
 const native = vi.hoisted(() => ({
   installAndroidArtifact: vi.fn(),
+  isAndroidPackageInstalled: vi.fn(async () => true),
   uninstallAndroidPackage: vi.fn(),
   pushAndroidNotification: vi.fn(),
   inferAndroidAppName: vi.fn((packageName: string) => packageName.split('.').at(-1) ?? packageName),
@@ -51,7 +52,9 @@ test.each([
 ] as const)(
   'classifies Android deployment facts for the %s denominator cell',
   (_name, runtimeDevice, available) => {
-    for (const fact of Object.values(androidAppDeploymentFacts(runtimeDevice))) {
+    const { pullAppGroupFile, ...androidFacts } = androidAppDeploymentFacts(runtimeDevice);
+    expect(pullAppGroupFile.available).toBe(false);
+    for (const fact of Object.values(androidFacts)) {
       expect(fact.available).toBe(available);
       if (!available) expect(fact).toMatchObject({ reason: 'unsupported-device-kind' });
     }
@@ -222,6 +225,31 @@ test('cleans the prepared artifact when the reinstall uninstall fails', async ()
 
   expect(native.installAndroidArtifact).not.toHaveBeenCalled();
   expect(cleanup).toHaveBeenCalledOnce();
+});
+
+test('reinstall installs without an uninstall when the package was never installed', async () => {
+  native.isAndroidPackageInstalled.mockResolvedValueOnce(false);
+  const signal = new AbortController().signal;
+  const host = hostFixture({
+    prepareArtifact: async () => ({ installablePath: '/tmp/new.apk', cleanup: async () => {} }),
+  });
+
+  await expect(
+    createAndroidAppDeploymentOperations({ host, device, signal }).deployApp?.({
+      app: 'com.example.fresh',
+      appPath: '/tmp/new.apk',
+      replaceExisting: true,
+    }),
+  ).resolves.toEqual({ packageName: 'com.example.fresh', launchTarget: 'com.example.fresh' });
+
+  expect(native.isAndroidPackageInstalled).toHaveBeenCalledWith(
+    host,
+    device,
+    'com.example.fresh',
+    signal,
+  );
+  expect(native.uninstallAndroidPackage).not.toHaveBeenCalled();
+  expect(native.installAndroidArtifact).toHaveBeenCalledOnce();
 });
 
 test('keeps ordinary Android install successful when identity is unavailable', async () => {

@@ -20,14 +20,18 @@ import {
   ANDROID_HOVER_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_INSTALL_SOURCE_CONTRACT_EVIDENCE,
   ANDROID_LIFECYCLE_CONTRACT_EVIDENCE,
+  ANDROID_LOCK_SCREEN_CONTRACT_EVIDENCE,
+  ANDROID_PULL_CONTRACT_EVIDENCE,
   ANDROID_SHAKE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_UNINSTALL_CONTRACT_EVIDENCE,
   ANDROID_VIEWPORT_RUNTIME_CONTRACT_EVIDENCE,
+  ANDROID_VOICEOVER_CONTRACT_EVIDENCE,
   APPLE_ACTION_BUTTON_FACT_EVIDENCE,
   APPLE_HARDWARE_BUTTON_FACT_EVIDENCE,
   APPLE_HOVER_DENIAL_EVIDENCE,
+  APPLE_LOCK_SCREEN_FACT_EVIDENCE,
   APPLE_NAVIGATION_FACTS_EVIDENCE,
   APPLE_SHAKE_FACT_EVIDENCE,
   LINUX_HOVER_DENIAL_EVIDENCE,
@@ -444,8 +448,39 @@ const COMMAND_COVERAGE_DECLARATIONS = {
     ),
     linux: linux.contract(
       'packages/platform-linux/src/__tests__/clipboard.test.ts',
-      'writeLinuxClipboard uses xclip with stdin on X11',
+      'writeLinuxClipboard pipes the text to xclip on X11',
       'Linux clipboard writes through the supported X11 host-tool seam',
+    ),
+  },
+  [C.voiceover]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_VOICEOVER_CONTRACT_EVIDENCE,
+      'Android does not expose VoiceOver',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'packages/platform-apple/src/__tests__/interactor-runner-provider.test.ts',
+      'VoiceOver returns the enabled state and observed speech',
+      'the iOS runner reports the VoiceOver setting and latest speech',
+    ),
+    macos: macos.contract(
+      APPLE_NAVIGATION_FACTS_EVIDENCE.path,
+      APPLE_NAVIGATION_FACTS_EVIDENCE.test,
+      'macOS does not expose the iOS VoiceOver operation',
+    ),
+    tvos: tvos.contract(
+      APPLE_NAVIGATION_FACTS_EVIDENCE.path,
+      APPLE_NAVIGATION_FACTS_EVIDENCE.test,
+      'tvOS does not expose the iOS VoiceOver operation',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'back/home/orientation/tv-remote/keyboard never carried a web capability bucket',
+      'the web runtime refuses the native VoiceOver operation',
+    ),
+    linux: linux.contract(
+      LINUX_RUNTIME_EVIDENCE.path,
+      LINUX_RUNTIME_EVIDENCE.test,
+      'Linux does not bind VoiceOver',
     ),
   },
   [C.keyboard]: {
@@ -953,7 +988,7 @@ const COMMAND_COVERAGE_DECLARATIONS = {
     // Promoted from command-contract to live: the desktop replay now clicks a resolved digit
     // button on real Linux hardware and the downstream wait only passes if the click landed
     // (formerly missed — AT-SPI extents were computed screen-absolute-wrong under GTK4; see
-    // linux/atspi-dump.py).
+    // packages/platform-linux/linux/atspi-dump.py).
     linux: linux.replayLive('the Linux desktop replay clicks a resolved calculator digit button'),
   },
   [C.fill]: {
@@ -1070,7 +1105,8 @@ const COMMAND_COVERAGE_DECLARATIONS = {
     ),
     // Promoted from command-contract to live: GTK4 gnome-calculator's entry previously exposed no
     // Text-interface content to selectors (a PyGObject binding call-pattern bug — see
-    // linux/atspi-dump.py), so no tree-level assertion could hold. Fixed, so the desktop replay's
+    // packages/platform-linux/linux/atspi-dump.py), so no tree-level assertion could hold. Fixed,
+    // so the desktop replay's
     // typed calculation now has a real wait assertion on the computed result.
     linux: linux.replayLive(
       'the Linux desktop replay types a calculation and its result is selectable',
@@ -1493,6 +1529,37 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'the exact-owner runtime fact refuses a hardware-button press on every Linux leaf',
     ),
   },
+  [C.lockScreen]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_LOCK_SCREEN_CONTRACT_EVIDENCE,
+      'the Android emulator locks with KEYCODE_SLEEP, unlocks with KEYCODE_WAKEUP and wm dismiss-keyguard, and refuses a PIN lock before sending anything',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'test/integration/provider-scenarios/ios-lock-screen.test.ts',
+      'Provider-backed integration iOS lock-screen sends lockScreen and unlockScreen to the runner and reads status on the host, without activating the app',
+      'the iOS simulator leaf sends the lock and unlock runner commands and reads status with notifyutil on the host, without activating the session app',
+    ),
+    macos: macos.contract(
+      APPLE_LOCK_SCREEN_FACT_EVIDENCE.path,
+      APPLE_LOCK_SCREEN_FACT_EVIDENCE.test,
+      'the exact-owner runtime fact refuses lock-screen on the macOS host leaf',
+    ),
+    tvos: tvos.contract(
+      APPLE_LOCK_SCREEN_FACT_EVIDENCE.path,
+      APPLE_LOCK_SCREEN_FACT_EVIDENCE.test,
+      'the exact-owner runtime fact refuses lock-screen on the tvOS leaf',
+    ),
+    web: web.contract(
+      WEB_SYSTEM_SURFACE_DENIAL_EVIDENCE.path,
+      WEB_SYSTEM_SURFACE_DENIAL_EVIDENCE.test,
+      'the exact-owner runtime fact refuses lock-screen on the web target',
+    ),
+    linux: linux.contract(
+      LINUX_RUNTIME_EVIDENCE.path,
+      LINUX_RUNTIME_EVIDENCE.test,
+      'the exact-owner runtime fact refuses lock-screen on the Linux desktop',
+    ),
+  },
   [C.fold]: {
     androidEmulator: androidEmulator.contract(
       ANDROID_FOLD_RUNTIME_CONTRACT_EVIDENCE,
@@ -1553,6 +1620,36 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       LINUX_RUNTIME_EVIDENCE.path,
       LINUX_RUNTIME_EVIDENCE.test,
       'the exact-owner runtime fact refuses a simulated call or SMS on the Linux desktop',
+    ),
+  },
+  [C.pull]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_PULL_CONTRACT_EVIDENCE,
+      'Android deployment facts refuse iOS App Group container pulls',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'test/integration/provider-scenarios/ios-lifecycle.test.ts',
+      'Provider-backed integration iOS Settings flow uses scripted simctl and runner providers',
+      'provider scenario verifies daemon-routed iOS simulator App Group file pull via simctl container lookup',
+    ),
+    macos: macos.contract(
+      'packages/platform-apple/src/deployment/runtime.test.ts',
+      'classifies deployment facts for the %s denominator cell',
+      'Apple deployment facts close App Group pulls on the macOS host',
+    ),
+    tvos: tvos.contract(
+      'packages/platform-apple/src/deployment/runtime.test.ts',
+      'classifies deployment facts for the %s denominator cell',
+      'shared Apple deployment facts admit App Group file pulls for tvOS simulators',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'push reports the runtime-owned unavailable readiness and push facts',
+      'the web runtime fact rejects iOS App Group container pulls',
+    ),
+    linux: linux.accepted(
+      'No Linux-specific App Group pull evidence exists',
+      'The Linux runtime declares App Group container pull unavailable (unsupported-platform-leaf): Linux has no iOS App Group container, so the command refuses at admission.',
     ),
   },
   [C.installFromSource]: {

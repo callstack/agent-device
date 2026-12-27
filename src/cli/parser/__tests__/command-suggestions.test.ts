@@ -30,17 +30,21 @@ test('every curated alias suggestion target resolves to a registered command', (
 });
 
 // Guards the full example shapes, not just the leading command token: every
-// example must parse as a valid invocation (placeholders substituted), so a
-// renamed flag (e.g. open --relaunch) or a dropped subcommand fails here.
+// example and alternative must parse as a valid invocation (placeholders
+// substituted), so a renamed flag (e.g. open --relaunch) or a dropped
+// subcommand fails here.
 test('every curated alias suggestion example parses as a valid invocation', () => {
   for (const [guess, suggestion] of listCommandAliasSuggestionEntries()) {
-    const tokens = suggestion.example
-      .split(' ')
-      .map((token) => (token.startsWith('<') ? 'com.example.app' : token));
-    assert.doesNotThrow(
-      () => parseArgs(tokens, { strictFlags: true }),
-      `alias suggestion example for "${guess}" ("${suggestion.example}") no longer parses`,
-    );
+    for (const shape of [suggestion.example, suggestion.alternative]) {
+      if (shape === undefined) continue;
+      const tokens = shape
+        .split(' ')
+        .map((token) => (token.startsWith('<') ? 'com.example.app' : token));
+      assert.doesNotThrow(
+        () => parseArgs(tokens, { strictFlags: true }),
+        `alias suggestion for "${guess}" ("${shape}") no longer parses`,
+      );
+    }
   }
 });
 
@@ -66,7 +70,43 @@ for (const guess of ['start', 'restart']) {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message.includes('Did you mean open <app> --relaunch?'),
+        error.message.includes('Did you mean open <app> --relaunch'),
+    );
+  });
+}
+
+// `reload` and `restart` are the names an agent reaches for when the app must
+// restart or pick up new JavaScript. Both intents are printed in one short hint,
+// and `reload` must never fall through to the nearest-name `record` suggestion.
+for (const guess of ['reload', 'restart']) {
+  test(`${guess} names open --relaunch and metro reload, never an unrelated command`, () => {
+    assert.throws(
+      () => parseArgs([guess]),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'INVALID_ARGS' &&
+        error.message === `Unknown command. Did you mean open <app> --relaunch (or metro reload)?`,
+    );
+  });
+}
+
+test('a curated two-shape suggestion stays shorter than a help read', () => {
+  const suggestion = suggestCommandFor('reload');
+  assert.ok(suggestion);
+  assert.ok(
+    Buffer.byteLength(`Unknown command. Did you mean ${suggestion}?`) <= 400,
+    `suggestion message must stay under 400 bytes, got ${Buffer.byteLength(suggestion!)}`,
+  );
+  assert.doesNotMatch(suggestion!, /record/);
+});
+
+for (const guess of ['pinch', 'zoom']) {
+  test(`${guess} suggests gesture pinch on an element`, () => {
+    assert.throws(
+      () => parseArgs([guess, '2', '@e17']),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.message === `Unknown command. Did you mean gesture pinch <scale> <@ref|selector>?`,
     );
   });
 }
@@ -77,7 +117,7 @@ test('touch suggests press', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: touch. Did you mean press?',
+      error.message === 'Unknown command. Did you mean press?',
   );
 });
 
@@ -87,7 +127,7 @@ test('dismiss suggests keyboard dismiss', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: dismiss. Did you mean keyboard dismiss?',
+      error.message === 'Unknown command. Did you mean keyboard dismiss?',
   );
 });
 
@@ -98,7 +138,7 @@ test('input and settext suggest fill', () => {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message === `Unknown command: ${guess}. Did you mean fill?`,
+        error.message === `Unknown command. Did you mean fill?`,
     );
   }
 });
@@ -110,7 +150,7 @@ test('get-text, gettext, and get_text suggest get text', () => {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message === `Unknown command: ${guess}. Did you mean get text?`,
+        error.message === `Unknown command. Did you mean get text?`,
     );
   }
 });
@@ -121,7 +161,7 @@ test('open-url suggests open <url>', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: open-url. Did you mean open <url>?',
+      error.message === 'Unknown command. Did you mean open <url>?',
   );
 });
 
@@ -131,7 +171,7 @@ test('close-session suggests close', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: close-session. Did you mean close?',
+      error.message === 'Unknown command. Did you mean close?',
   );
 });
 
@@ -142,14 +182,14 @@ test('screencap and capture suggest screenshot', () => {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message === `Unknown command: ${guess}. Did you mean screenshot?`,
+        error.message === `Unknown command. Did you mean screenshot?`,
     );
   }
 });
 
 test('curated suggestions are case-insensitive', () => {
-  assert.equal(suggestCommandFor('RESTART'), 'open <app> --relaunch');
-  assert.equal(suggestCommandFor('Restart'), 'open <app> --relaunch');
+  assert.equal(suggestCommandFor('RESTART'), 'open <app> --relaunch (or metro reload)');
+  assert.equal(suggestCommandFor('Restart'), 'open <app> --relaunch (or metro reload)');
   assert.equal(suggestCommandFor('Touch'), 'press');
   assert.equal(suggestCommandFor('DISMISS'), 'keyboard dismiss');
 });
@@ -165,7 +205,7 @@ test('nonsense command names fall back to nearest-name suggestion or a plain err
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: frobnicate',
+      error.message === 'Unknown command.',
   );
 });
 
@@ -175,7 +215,7 @@ test('near-miss typos of real commands are suggested via edit distance', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: presss. Did you mean press?',
+      error.message === 'Unknown command. Did you mean press?',
   );
 });
 
@@ -186,7 +226,7 @@ test('a prefix match wins outright instead of bundling weaker edit-distance ties
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: clos. Did you mean close?',
+      error.message === 'Unknown command. Did you mean close?',
   );
 });
 
@@ -197,7 +237,7 @@ test('1-2 character tokens never get a nearest-name suggestion', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown command: ls',
+      error.message === 'Unknown command.',
   );
 });
 
@@ -215,7 +255,7 @@ test('unknown flag that looks like an app/bundle id hints at the open positional
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
       error.message ===
-        'Unknown flag: --bundle-id. The app or bundle id is a positional argument, e.g. open <app> --relaunch.',
+        'Unknown flag. The app or bundle id is a positional argument, e.g. open <app> --relaunch.',
   );
 });
 
@@ -225,7 +265,7 @@ test('unrelated unknown flags are unaffected', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --not-a-real-flag',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -250,7 +290,7 @@ for (const guess of ['--output', '--path', '--Output']) {
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message === `Unknown flag: ${guess}. Did you mean --out?`,
+        error.message === 'Unknown flag. Did you mean --out?',
     );
   });
 }
@@ -264,7 +304,7 @@ test('a guessed flag the command does not accept is not pushed at it', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --path',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -276,7 +316,7 @@ test('a mistyped flag the command accepts is suggested by nearest name', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --pixel-densityy. Did you mean --pixel-density?',
+      error.message === 'Unknown flag. Did you mean --pixel-density?',
   );
 });
 

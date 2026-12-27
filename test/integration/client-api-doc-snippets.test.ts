@@ -18,7 +18,7 @@ import { runCmdSync } from '@agent-device/host-kit/command';
 //
 // Lives in the Node integration lane, not vitest's unit-core: it spawns a real
 // tsc Program over a chunk of src/, which comfortably exceeds the unit suite's
-// 2.5s slow-test budget (see docs/agents/testing.md).
+// 2.5s slow-test budget (scripts/vitest-slow-test-reporter.ts).
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Pages left out: ai-sdk.md and eve.md import third-party packages the repo does not install;
@@ -87,6 +87,11 @@ const KNOWN_FREE_NAME_STUB_TYPES: Record<string, string> = {
 function writeSnippetProgram(snippets: string[]): string {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'client-api-doc-snippets-'));
   fs.writeFileSync(path.join(tmpDir, 'package.json'), '{"type":"module"}\n');
+  fs.symlinkSync(
+    path.join(repoRoot, 'node_modules'),
+    path.join(tmpDir, 'node_modules'),
+    'junction',
+  );
   fs.writeFileSync(
     path.join(tmpDir, 'tsconfig.json'),
     JSON.stringify({

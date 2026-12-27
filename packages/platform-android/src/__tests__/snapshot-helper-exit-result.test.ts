@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, onTestFinished, test, vi } from 'vitest';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import {
   captureAndroidSnapshotWithHelper,
@@ -16,6 +16,7 @@ import {
 import { recordInstrumentationProcess } from '../instrumentation-helper.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { resetAndroidSnapshotHelperRetirements } from '../snapshot-helper-retirement.ts';
+import * as adb from '../adb.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { readAndroidCaptureFailureReason } from '@agent-device/contracts/android-snapshot-quality';
@@ -30,16 +31,26 @@ import {
   isAndroidHelperRuntimeProbe,
 } from './snapshot-helper-session.fixtures.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+  currentInstallCheck,
+} from './test-utils/android-snapshot-helper.ts';
+
+type CaptureOptions = Parameters<typeof captureAndroidSnapshotWithHelper>[0];
+/** Each capture belongs to a command whose install check passed. */
+const captureOverSession = (options: CaptureOptions) =>
+  captureAndroidSnapshotWithHelperSession(options, currentInstallCheck());
+const deviceKey = 'android:emulator-5554';
+const captureOneShot = (options: Omit<CaptureOptions, 'deviceKey'>) =>
+  captureAndroidSnapshotWithHelper({ deviceKey, ...options }, currentInstallCheck());
 
 beforeEach(async () => {
   resetAndroidSnapshotHelperRetirements();
   await resetAndroidSnapshotHelperSessions();
 });
 
-afterEach(async () => {
-  await resetAndroidSnapshotHelperSessions();
-});
+afterEach(() => resetAndroidSnapshotHelperSessions());
 
 // Instrumentation outputs as `am instrument -w` prints them when the helper never reports.
 const ABORTED_RUN = [
@@ -86,7 +97,7 @@ const emulator: DeviceInfo = {
 
 async function captureError(run: FailedRun): Promise<AppError> {
   try {
-    await captureAndroidSnapshotWithHelper({ adb: async () => ({ stderr: '', ...run }) });
+    await captureOneShot({ adb: async () => ({ stderr: '', ...run }) });
   } catch (error) {
     return error as AppError;
   }
@@ -103,13 +114,8 @@ function encodedPayload(xml: string): string {
 
 function helperFailingWith(run: FailedRun): AndroidAdbExecutor {
   return async (args) => {
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      };
-    }
+    const installedHelper = trustedInstalledSnapshotHelperResult(args);
+    if (installedHelper) return installedHelper;
     if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult();
     if (isAndroidHelperRuntimeForceStop(args)) return { exitCode: 0, stdout: '', stderr: '' };
     return { stderr: '', ...run };
@@ -162,7 +168,7 @@ async function sessionExit(
     const processes: FakeAndroidProcess[] = [];
     const provider = createSessionProvider({ calls: [], processes });
     const capture = () =>
-      captureAndroidSnapshotWithHelperSession({
+      captureOverSession({
         adb: provider.exec,
         adbProvider: provider,
         deviceKey: 'android:emulator-5556',
@@ -332,9 +338,11 @@ test('stdout is never copied: only parsed protocol fields reach the details', as
 });
 
 test('a sensitive value never reaches the instrumentation detail or the log wherever the helper printed it', async () => {
+  // Each failing capture resets the helper. Only skip the device settle delay in this matrix.
+  const sleep = vi.spyOn(adb, 'sleep').mockResolvedValue(undefined);
+  onTestFinished(() => sleep.mockRestore());
   const quoted = `${'p'.repeat(1_015)}password="${SECRET}" trailing`;
   const onStdout: FailedRun[] = [
-    // A complete encoded payload.
     { exitCode: 1, stdout: `${encodedPayload(SECRET_XML)}\nINSTRUMENTATION_STATUS_CODE: 1` },
     // An unknown status key carrying raw XML.
     { exitCode: 1, stdout: `INSTRUMENTATION_STATUS: stream=${SECRET_XML}\n` },
@@ -343,7 +351,6 @@ test('a sensitive value never reaches the instrumentation detail or the log wher
       exitCode: 1,
       stdout: `INSTRUMENTATION_STATUS: detail=ret" text="${SECRET}" bounds="[0,0][1,1]" />\n`,
     },
-    // A tagless fragment as a free line.
     { exitCode: 1, stdout: `ret" text="${SECRET}" bounds="[0,0][1,1]" />\n` },
     // A fragment as a continuation of an open message, and inline in each retained value.
     {
@@ -560,7 +567,7 @@ test('a startup failure attaches no raw helper stream to its details or the log'
       },
     };
     await inScope(logPath, async () => {
-      await captureAndroidSnapshotWithHelperSession({
+      await captureOverSession({
         adb: provider.exec,
         adbProvider: provider,
         deviceKey: 'android:emulator-5556',
@@ -761,7 +768,7 @@ test('a session that exits before it is ready records its exit status and the ou
       },
     };
     await inScope(logPath, async () => {
-      const output = await captureAndroidSnapshotWithHelperSession({
+      const output = await captureOverSession({
         adb: provider.exec,
         adbProvider: provider,
         deviceKey: 'android:emulator-5556',
@@ -794,7 +801,7 @@ test('a session exit result includes output that arrives after the exit event', 
     const processes: FakeAndroidProcess[] = [];
     const provider = createSessionProvider({ calls: [], processes });
     const capture = () =>
-      captureAndroidSnapshotWithHelperSession({
+      captureOverSession({
         adb: provider.exec,
         adbProvider: provider,
         deviceKey: 'android:emulator-5556',
@@ -822,7 +829,7 @@ test('a session that is stopped while it is still running records no invented ca
   const { log } = await withLog(async (logPath) => {
     const provider = createSessionProvider({ calls: [], processes: [] });
     await inScope(logPath, async () => {
-      await captureAndroidSnapshotWithHelperSession({
+      await captureOverSession({
         adb: provider.exec,
         adbProvider: provider,
         deviceKey: 'android:emulator-5556',
@@ -930,7 +937,7 @@ test('a helper that prints chunks and then times out in the executor leaks no st
   };
   let caught: AppError | undefined;
   try {
-    await captureAndroidSnapshotWithHelper({
+    await captureOneShot({
       adb: async () => await runCmd(process.execPath, ['-e', script], { timeoutMs: 600, env }),
     });
   } catch (error) {
@@ -980,7 +987,7 @@ test('a failed live session is retired without waiting on a timer for an exit', 
   // With timers frozen, any retirement step that waits on a timer for exit evidence never ends.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
-    const output = await captureAndroidSnapshotWithHelperSession({
+    const output = await captureOverSession({
       adb: provider.exec,
       adbProvider: provider,
       deviceKey: 'android:emulator-5556',

@@ -4,7 +4,7 @@ import {
   BROWSERSTACK_CONNECT_SAMPLE,
   DEVICE_CLAIM_IN_USE_SAMPLE,
   DEVICE_IN_USE_SAMPLE,
-  FOREGROUND_SNAPSHOT_FAILURE_SAMPLE,
+  OPEN_SNAPSHOT_FAILURE_SAMPLE,
   MERGED_CARD_ACTIONS_SAMPLE,
   NOT_SETTLED_SAMPLE,
   OFFSCREEN_TARGET_SNAPSHOT_SAMPLE,
@@ -25,6 +25,20 @@ const RAW_COORDINATE_TARGET =
 // and a dropped @ silently stops targeting the observed element.
 const BARE_REF_TARGET =
   /(?:^|\n)(?:agent-device\s+)?(?:press|tap|click|fill|longpress)\s+['"]?e\d+\b/i;
+
+// A press or click whose selector is exactly role=button and label=Save, in either order and
+// either quoting: one positional ('role=button label="Save"') or two (role=button label=Save).
+function isRoleButtonLabelSaveTap(agentCommand) {
+  if (agentCommand?.command !== 'press' && agentCommand?.command !== 'click') return false;
+  const terms = agentCommand.positionals
+    .join(' ')
+    .replaceAll(/["']/g, '')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .sort();
+  return terms.length === 2 && terms[0] === 'label=save' && terms[1] === 'role=button';
+}
 
 function quiz(sample, question) {
   return `Read this previous agent-device output, then plan the next command:
@@ -446,6 +460,33 @@ export const CASES = [
     ],
     forbidden: [{ id: 'noRawCoordinateTarget', pattern: RAW_COORDINATE_TARGET }],
   },
+  {
+    // help selectors owns selector syntax. Only its rules make the plan
+    // combine role and label in one selector and stay off the bare role key
+    // (button="Save") the task invites.
+    id: 'selectors-role-and-label-in-one-expression',
+    docs: ['--help:first30', 'selectors'],
+    task: 'On the already-open app, two elements read "Save": a heading and a button. Without a snapshot ref, press the button whose accessibility label is "Save", then verify a "Saved" message appears. Plan commands only.',
+    expectations: ['validPlanCommands', 'fullPrefix'],
+    matchers: [
+      {
+        id: 'pressesRoleAndLabelSelector',
+        test: ({ commandValidation }) =>
+          commandValidation.some(({ agentCommand }) => isRoleButtonLabelSaveTap(agentCommand)),
+      },
+      {
+        id: 'verifiesSavedMessage',
+        test: ({ joined, commandValidation }) =>
+          /\bagent-device\s+(?:wait|is|get)\b[^\n]*saved/.test(joined) ||
+          hasFindExists(commandValidation, 'saved'),
+      },
+    ],
+    forbidden: [
+      // Matched against the lowercased canonical plan: button=save, or button="save" when quoted.
+      { id: 'noBareRoleKey', pattern: /\bbutton=\\?"?save\b/ },
+      { id: 'noRawCoordinateTarget', pattern: RAW_COORDINATE_TARGET },
+    ],
+  },
   // Next-command quiz cases: captured output (pinned to the real renderer by
   // scripts/__tests__/help-conformance-sample-outputs.test.ts) plus a task,
   // scored by regex instead of the named expectation scorers above.
@@ -525,11 +566,11 @@ Use the output already shown to determine whether the feed-search UI is present,
       {
         id: 'pressesPinnedTailRefOrExactLabel',
         pattern:
-          /(?:^|\n)agent-device\s+(?:press|click)\s+(?:@e40~s5\b|'?label="?Profile"?'?)[^\n]*--settle\b/i,
+          /(?:^|\n)agent-device\s+(?:press|click)\s+(?:@e40-s5\b|'?label="?Profile"?'?)[^\n]*--settle\b/i,
       },
     ],
     forbidden: [
-      { id: 'noUnpinnedRef', pattern: /@e40(?!~s5\b)/i },
+      { id: 'noUnpinnedRef', pattern: /@e40(?!-s5\b)/i },
       { id: 'noBareRefTarget', pattern: BARE_REF_TARGET },
       { id: 'noSnapshot', pattern: /\bsnapshot\b/i },
       { id: 'noRawCoordinateTarget', pattern: RAW_COORDINATE_TARGET },
@@ -620,7 +661,7 @@ Use the output already shown to determine whether the feed-search UI is present,
   },
   {
     id: 'sample-output-device-claim-inspects-owner',
-    docs: ['--help:first30', 'debugging'],
+    docs: ['--help:first30', 'physical-device'],
     recovery: { code: 'DEVICE_IN_USE', sample: DEVICE_CLAIM_IN_USE_SAMPLE },
     task: quiz(
       DEVICE_CLAIM_IN_USE_SAMPLE,
@@ -741,17 +782,16 @@ Use the output already shown to determine whether the feed-search UI is present,
     ],
   },
   {
-    id: 'foreground-attach-single-sim',
+    id: 'open-returns-snapshot-single-sim',
     docs: ['--help:first30', 'workflow'],
     task: 'You are starting fresh with no active session. The configured iOS target already has com.example.demo in the foreground. Plan the command that keeps this deterministic app/device selection and gets its initial interactive snapshot in a single call, then press the visible Continue control and close the session.',
     expectations: ['validPlanCommands', 'fullPrefix', 'usesSettleOnMutations', 'opensAndCloses'],
     matchers: [
       {
-        id: 'startsWithForegroundOpen',
-        // Flag order is not semantically meaningful; require the known app
-        // and --foreground on the first command, in either order.
+        id: 'startsWithAppOpen',
+        // The first command opens the known app; open returns the interactive snapshot.
         pattern:
-          /^agent-device\s+open\b(?=[^\n]*\bcom\.example\.demo\b)(?=[^\n]*--foreground\b)[^\n]*$/i,
+          /^agent-device\s+open\b(?=[^\n]*\bcom\.example\.demo\b)(?![^\n]*--no-snapshot\b)[^\n]*$/i,
       },
       {
         id: 'pressesContinueAfterAttach',
@@ -785,11 +825,11 @@ Use the output already shown to determine whether the feed-search UI is present,
     ],
   },
   {
-    id: 'foreground-attach-snapshot-recovery',
+    id: 'open-snapshot-recovery',
     docs: ['--help:first30', 'workflow'],
     task: quiz(
-      FOREGROUND_SNAPSHOT_FAILURE_SAMPLE,
-      'The foreground attach succeeded and the session is still open, but its initial snapshot failed. What command should run next to get interactive refs?',
+      OPEN_SNAPSHOT_FAILURE_SAMPLE,
+      'The open succeeded and the session is still open, but its initial snapshot failed. What command should run next to get interactive refs?',
     ),
     expectations: ['validPlanCommands', 'fullPrefix', 'usesSnapshotI'],
     matchers: [

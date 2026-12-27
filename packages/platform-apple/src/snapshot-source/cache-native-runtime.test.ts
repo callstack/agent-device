@@ -51,6 +51,13 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'stable',
     'full-screen',
     'windowed',
+    'proof-full-screen',
+    'proof-unmeasured',
+    'proof-geometry-lost',
+    'wide-proof-windowed-continuation',
+    'proof-dimming',
+    'owner-lost-failed-read',
+    'owner-lost-before-dimming',
     'identity',
     'request-budget',
     'runtime-budget',
@@ -61,8 +68,18 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'api-depth-128',
     'rejected',
     'wide-nodes',
+    'wide-exact',
+    'wide-tree-children',
     'wide-continuation',
     'zero-depth',
+    'siblings-same-element',
+    'siblings-distinct-elements',
+    'siblings-no-element',
+    'siblings-null-element',
+    'siblings-changed-content',
+    'siblings-changed-and-back',
+    'siblings-changed-descendants',
+    'siblings-two-parents',
     'covered',
     'changed',
     'missing',
@@ -70,6 +87,7 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'depth-recovery',
     'depth-wrapper',
     'depth-missing-element',
+    'depth-null-element',
     'depth-missing-count',
     'depth-invalid-count',
     'depth-fractional-count',
@@ -103,7 +121,7 @@ const recoveryFixture = JSON.parse(readFileSync(recoveryFixturePath, 'utf8')) as
 // -Werror appended, so a warning fails here instead of nowhere.
 describe.skipIf(process.platform !== 'darwin')('bridge warning gate', () => {
   // The compile runs in beforeAll, not in the test body: it is a real clang invocation (see the
-  // unit slow-test budget in docs/agents/testing.md), and this file's other describe blocks
+  // unit slow-test budget in scripts/vitest-slow-test-reporter.ts), and this file's other describe blocks
   // already keep their compiles out of test-case wall time the same way.
   let compiled: { exitCode: number; stderr: string };
   beforeAll(async () => {

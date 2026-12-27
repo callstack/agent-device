@@ -10,8 +10,9 @@ export const PERF_KIND_VALUES = [
   'perfetto',
   'android-hprof',
   'memgraph',
+  'memory-report',
 ] as const;
-const PERF_MEMORY_KIND_VALUES = ['android-hprof', 'memgraph'] as const;
+const PERF_MEMORY_KIND_VALUES = ['android-hprof', 'memgraph', 'memory-report'] as const;
 const PERF_AREAS = defineStringEnum(PERF_AREA_VALUES);
 const PERF_ACTIONS = defineStringEnum(PERF_ACTION_VALUES);
 const PERF_SUBJECTS = defineStringEnum(PERF_SUBJECT_VALUES);
@@ -30,7 +31,7 @@ export const PERF_AGGREGATE_REMOVED_ERROR_MESSAGE =
   'Aggregate perf was removed. Use perf frames, perf memory sample, perf cpu profile start|stop|report, or perf trace start|stop.';
 export const PERF_SUBJECT_ERROR_MESSAGE = 'perf cpu requires profile';
 export const PERF_KIND_ERROR_MESSAGE =
-  'perf --kind must be xctrace, simpleperf, perfetto, android-hprof, or memgraph';
+  'perf --kind must be xctrace, simpleperf, perfetto, android-hprof, memgraph, or memory-report';
 
 export const isPerfArea = PERF_AREAS.is;
 

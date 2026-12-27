@@ -1,3 +1,4 @@
+import type { RuntimeUseStep } from './command-platform-execution.ts';
 import type { AccessibilityAuditRuntimeOperations } from './audit.ts';
 import type { AppLogRuntimeHost, AppLogRuntimeOperations } from './app-log-runtime.ts';
 import type { AppInventoryRuntimeOperations } from './app-inventory-runtime.ts';
@@ -16,7 +17,7 @@ import type { SnapshotRuntimeHost, SnapshotRuntimeOperations } from './snapshot-
 import type { SelectorObservationRuntimeOperations } from './selector-observation-runtime.ts';
 import type { ViewportRuntimeOperations } from './viewport-runtime.ts';
 import type { FocusRuntimeOperations } from './focus-runtime.ts';
-import type { GestureCommandInput, GestureSemanticInput } from './gesture-plan-types.ts';
+import type { GestureCommandInput } from './gesture-plan-types.ts';
 import type { GestureRuntimeTier } from './gesture-tier.ts';
 import type { GestureRuntimeOperations } from './gesture-runtime.ts';
 import type { ScrollRuntimeOperations } from './scroll-runtime.ts';
@@ -28,12 +29,17 @@ import type { FoldRuntimeOperations } from './fold-runtime.ts';
 import type { TelephonyRuntimeOperations } from './telephony-runtime.ts';
 import type { TvRemoteRuntimeOperations } from './tv-remote-runtime.ts';
 import type { KeyboardRuntimeOperations } from './keyboard-runtime.ts';
+import type { VoiceOverRuntimeOperations } from './voiceover-runtime.ts';
 import type { ClipboardRuntimeOperations } from './clipboard-runtime.ts';
-import type { SystemButtonRuntimeOperations } from './system-button-runtime.ts';
+import type {
+  LockScreenStatusRuntimeOperations,
+  SystemButtonRuntimeOperations,
+} from './system-button-runtime.ts';
 import type { AppEventRuntimeOperations } from './app-event-runtime.ts';
 import type { ReadableSetting } from './settings-catalog.ts';
 import type { SettingsRuntimeOperations } from './settings-runtime.ts';
 import type { AlertRuntimeOperations } from './alert-runtime.ts';
+import type { DebugCrashesRuntimeOperations } from './debug-crashes.ts';
 import type { AudioProbeRuntimeOperations } from './audio-probe-runtime.ts';
 import type { AudioProbeRuntimeHost } from './audio-probe-runtime-host.ts';
 import type { PerfRuntimeOperations } from './perf-runtime.ts';
@@ -84,13 +90,16 @@ export type PlatformRuntimeOperations = AccessibilityAuditRuntimeOperations &
   TelephonyRuntimeOperations &
   TvRemoteRuntimeOperations &
   KeyboardRuntimeOperations &
+  VoiceOverRuntimeOperations &
   ClipboardRuntimeOperations &
   SystemButtonRuntimeOperations &
+  LockScreenStatusRuntimeOperations &
   AppEventRuntimeOperations &
   SettingsRuntimeOperations &
   AlertRuntimeOperations &
   AudioProbeRuntimeOperations &
   PerfRuntimeOperations &
+  DebugCrashesRuntimeOperations &
   TouchRuntimeOperations &
   DeviceReadinessRuntimeOperations &
   DeviceShutdownRuntimeOperations &
@@ -110,12 +119,26 @@ export const bootTargetHeadlessUse = defineUse({
   required: ['bootTargetHeadless'],
 });
 export const appsRuntimeUse = defineUse({ required: ['ensureReady', 'listApps'] });
-export const captureSnapshotUse = defineUse({ required: ['captureSnapshot'] });
+/**
+ * `keyboardEnter` and `keyboardDismiss` are CONDITIONAL on every `snapshot`/`diff` capture use
+ * (ADR 0019 §2): a text snapshot may fold the software keyboard into one notice only when its owner
+ * serves the routes that notice names. Otherwise every key line stays, Return included, as the only
+ * way to submit.
+ */
+export const captureSnapshotUse = defineUse({
+  required: ['captureSnapshot'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
+});
 export const viewportRuntimeUse = defineUse({ required: ['setViewport'] });
 export const focusRuntimeUse = defineUse({ required: ['focusPoint'] });
 export const typeTextRuntimeUse = defineUse({ required: ['typeText'] });
 export const backRuntimeUse = defineUse({ required: ['back'] });
 export const homeRuntimeUse = defineUse({ required: ['home'] });
+export function orientationPositionals(step: RuntimeUseStep): readonly string[] {
+  const value = step.positionals?.[0] ?? step.input?.['orientation'];
+  return typeof value === 'string' ? [value] : [];
+}
+
 export const orientationRuntimeUse = defineUse({ required: ['setOrientation'] });
 export const orientationUnlockRuntimeUse = defineUse({ required: ['unlockOrientation'] });
 export const orientationRuntimePlanUses = Object.freeze([
@@ -125,12 +148,23 @@ export const orientationRuntimePlanUses = Object.freeze([
 export const foldRuntimeUse = defineUse({ required: ['setFoldPose'] });
 export const telephonyRuntimeUse = defineUse({ required: ['sendTelephonyEvent'] });
 export const tvRemoteRuntimeUse = defineUse({ required: ['tvRemote'] });
+export const voiceOverRuntimeUse = defineUse({ required: ['voiceOver'] });
 export const keyboardStatusUse = defineUse({ required: ['keyboardStatus'] });
 export const keyboardDismissUse = defineUse({ required: ['keyboardDismiss'] });
 export const keyboardEnterUse = defineUse({ required: ['keyboardEnter'] });
+export const keyboardPressUse = defineUse({ required: ['keyboardPress'] });
 export const appSwitcherRuntimeUse = defineUse({ required: ['appSwitcher'] });
 export const actionButtonRuntimeUse = defineUse({ required: ['actionButton'] });
 export const shakeRuntimeUse = defineUse({ required: ['shake'] });
+// `lock-screen`'s cells: the parsed action names exactly one of them, as a hardware-button name does.
+export const lockScreenRuntimeUse = defineUse({ required: ['lockScreen'] });
+export const unlockScreenRuntimeUse = defineUse({ required: ['unlockScreen'] });
+export const lockScreenStatusRuntimeUse = defineUse({ required: ['lockScreenStatus'] });
+export const lockScreenRuntimePlanUses = Object.freeze([
+  lockScreenRuntimeUse,
+  unlockScreenRuntimeUse,
+  lockScreenStatusRuntimeUse,
+] as const);
 // `hardware-button`'s cells (ADR 0019 §9): the daemon admits and binds exactly the one the parsed
 // positional names, never all of them (#3848).
 export const volumeUpRuntimeUse = defineUse({ required: ['volumeUp'] });
@@ -174,6 +208,7 @@ export const perfNativeCaptureRecoveryUse = defineUse({
   required: ['perfNativeCaptureReattach', 'perfNativeCaptureCleanup'],
 });
 export const perfProfileReportUse = defineUse({ required: ['perfProfileReport'] });
+export const debugCrashesRuntimeUse = defineUse({ required: ['pullDebugCrashes'] });
 export const perfRuntimePlanUses = Object.freeze([
   perfFramesUse,
   perfMemorySampleUse,
@@ -303,6 +338,9 @@ const gestureTargetAuthoredDragUse = defineUse({
  */
 export const gestureViewportRuntimeUse = defineUse({ required: ['gestureViewport'] });
 
+/** The owner's own display density read, for converting dp at the coordinate boundary. */
+export const displayDensityRuntimeUse = defineUse({ required: ['readDisplayDensity'] });
+
 /**
  * `scroll <direction>` executes one pass, and the capture that lets it answer with the movement it
  * observed (#2714) is CONDITIONAL — not `preferred`, not `required` (ADR 0019 §2). Not preferred:
@@ -368,7 +406,7 @@ export type GestureRuntimePlan = {
 
 /** Selects the one owner-fact-backed gesture plan a normalized gesture input needs. */
 /** Pinch, rotate, transform, an explicit two-pointer pan, and a multi-finger tap hold several contacts. */
-function isMultiTouchGesture(input: GestureSemanticInput): boolean {
+function isMultiTouchGesture(input: Exclude<GestureCommandInput, { intent: 'drag' }>): boolean {
   if (input.intent === 'pan') return ('pointerCount' in input ? input.pointerCount : 1) === 2;
   return (
     input.intent === 'pinch' ||
@@ -385,6 +423,8 @@ function gestureRuntimeTier(input: GestureCommandInput): GestureRuntimeTier {
   // drops them, so admit it through the tier whose fact promises hold-preserving execution and let
   // backends without that fact refuse before dispatch.
   if (input.intent === 'pan' && (input.holdMs ?? 0) > 0) return 'target-authored-drag';
+  // An authored path lives in its intermediate samples for the same reason.
+  if (input.intent === 'path') return 'target-authored-drag';
   if (isMultiTouchGesture(input)) return 'multi-touch';
   // A direction-authored fling carries speed semantics a coordinate fling does not, which is the
   // one thing the Linux drag primitive cannot reproduce.
@@ -450,9 +490,11 @@ export function resolveScrollRuntimePlan(
 }
 const captureSnapshotWithCustomActionsUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithCustomActions'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 const captureSnapshotWithoutActiveAppUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithoutActiveApp'],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 const captureSnapshotWithCustomActionsWithoutActiveAppUse = defineUse({
   required: [
@@ -460,6 +502,7 @@ const captureSnapshotWithCustomActionsWithoutActiveAppUse = defineUse({
     'captureSnapshotWithCustomActions',
     'captureSnapshotWithoutActiveApp',
   ],
+  conditional: ['keyboardEnter', 'keyboardDismiss'],
 });
 
 const selectorCaptureUse = defineUse({
@@ -859,7 +902,7 @@ export const settingsRuntimePlanUses = Object.freeze([settingsRuntimeUse, settin
  * because the CLI's eager command-registry closure evaluates this module and not the catalog; the
  * `Record` key type makes a readable setting missing here, or an extra one, a compile error.
  */
-const READABLE_SETTING_SET: Record<ReadableSetting, true> = { 'text-size': true };
+const READABLE_SETTING_SET: Record<ReadableSetting, true> = { 'text-size': true, dnd: true };
 export const READABLE_SETTINGS = Object.keys(READABLE_SETTING_SET) as readonly ReadableSetting[];
 
 /** The leg one `settings` request is on, and the owner fact that leg admits. */
@@ -906,27 +949,20 @@ export const alertRuntimePlanUses = Object.freeze([
 ] as const);
 
 /**
- * `keyboard`'s action-selected uses (ADR 0019 §9: one bind per handler). `status` reads the
- * keyboard, `dismiss` and `enter` press it; the three legs differ in what they do to the device, so
- * the daemon's `keyboard-runtime.ts` admits and binds exactly one of the three exported uses per
- * request, keyed by the parsed action — never all three. Which legs one owner serves is the owner's
- * own facts to say, and no owner serves the same set: Android and the Apple runner serve all three
- * (the Apple runner on iOS and iPadOS only), HarmonyOS serves `dismiss` and `enter`, and WebDriver
- * serves all three on Android but only `dismiss` on iOS, whose probe has no `status` result shape.
+ * The parsed keyboard action selects one use per request (ADR 0019 §9).
+ * The runtime owner declares support for status, dismiss, enter, and press separately.
  */
 export const keyboardRuntimePlanUses = Object.freeze([
   keyboardStatusUse,
   keyboardDismissUse,
   keyboardEnterUse,
+  keyboardPressUse,
 ] as const);
 
 export type PlatformRuntimeHost = AppLogRuntimeHost &
   NetworkRuntimeHost &
   Readonly<{
-    /**
-     * The host this runtime's entry point captured. Owners read configuration from it; it is the
-     * same object the runtime's deps carry, never a re-capture.
-     */
+    /** The host this runtime's entry point captured; owners read configuration from it. */
     hostEnvironment: HostEnvironment;
     /** Focused native ports; deployment semantics remain in the owning family packages. */
     appleDeployment: AppleAppDeploymentExecutor;

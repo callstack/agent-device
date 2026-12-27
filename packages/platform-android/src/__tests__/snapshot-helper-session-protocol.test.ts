@@ -194,8 +194,10 @@ test('helper timeout diagnostics omit encoded text input', async () => {
   const { sendAndroidSnapshotHelperSessionCommand } =
     await import('../snapshot-helper-session-protocol.ts');
   const sockets = new Set<import('node:net').Socket>();
+  const received: string[] = [];
   const server = net.createServer((socket) => {
     sockets.add(socket);
+    socket.on('data', (chunk) => received.push(chunk.toString('utf8')));
     socket.on('close', () => sockets.delete(socket));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -203,19 +205,22 @@ test('helper timeout diagnostics omit encoded text input', async () => {
   assert(address && typeof address !== 'string');
   const encoded = Buffer.from(JSON.stringify({ text: 'private fill value' })).toString('base64');
   try {
-    await assert.rejects(
-      sendAndroidSnapshotHelperSessionCommand(
-        { port: address.port, secret: Buffer.alloc(32) },
-        `input request-1 ${encoded}`,
-        20,
-      ),
-      (error) => {
-        assert(error instanceof AppError);
-        assert(!JSON.stringify(error).includes(encoded));
-        assert.equal(error.details?.command, 'input');
-        return true;
-      },
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
+      { port: address.port, secret: Buffer.alloc(32) },
+      `input request-1 ${encoded}`,
+      20,
     );
+    // The listener never proved the secret, so the timed-out command never left the host.
+    assert.equal(outcome.kind, 'notSent');
+    const error = outcome.kind === 'notSent' ? outcome.error : undefined;
+    assert(error instanceof AppError);
+    assert(!error.message.includes(encoded));
+    assert(!JSON.stringify(error).includes(encoded));
+    assert.equal(error.details?.command, 'input');
+    assert.equal(error.details?.reason, 'android_snapshot_helper_session_request_timeout');
+    assert.equal(error.details?.dispatched, 'no');
+    // Only the client nonce reached the listener: no proof and no command.
+    assert.match(received.join(''), /^[0-9a-f]{64}\n$/);
   } finally {
     for (const socket of sockets) socket.destroy();
     await new Promise((resolve) => server.close(resolve));

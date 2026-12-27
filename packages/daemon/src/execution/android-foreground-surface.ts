@@ -14,6 +14,8 @@ export type AndroidEscapeSurface = {
 export async function detectAndroidEscapeSurface(
   session: SessionState,
   observation?: AndroidObservationAdapter,
+  /** `skipAppFocusRead`: read foreground state directly when the shared focus sample may be stale. */
+  options: { skipAppFocusRead?: boolean; signal?: AbortSignal } = {},
 ): Promise<AndroidEscapeSurface | null> {
   if (
     session.device.platform !== 'android' ||
@@ -31,8 +33,13 @@ export async function detectAndroidEscapeSurface(
     );
   }
 
-  if (await observation.readAppFocus(session.device, session.appBundleId)) return null;
-  const foreground = await observation.readAppState(session.device);
+  if (
+    !options.skipAppFocusRead &&
+    (await observation.readAppFocus(session.device, session.appBundleId))
+  ) {
+    return null;
+  }
+  const foreground = await observation.readAppState(session.device, options.signal);
   const foregroundPackage = foreground.package?.trim();
   if (!foregroundPackage || foregroundPackage === session.appBundleId) return null;
   const permissionDialog = await observation.isPermissionPackage(foregroundPackage);
@@ -61,7 +68,7 @@ function buildAndroidEscapeHint(permissionDialog: boolean): string {
   return 'Use screenshot as visual truth, then take a fresh snapshot -i before retrying.';
 }
 
-function looksLikeAndroidEscapeSurface(packageName: string): boolean {
+export function looksLikeAndroidEscapeSurface(packageName: string): boolean {
   return (
     packageName === 'com.android.settings' ||
     packageName === 'com.android.systemui' ||

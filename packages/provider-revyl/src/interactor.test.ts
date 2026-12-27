@@ -7,7 +7,6 @@ import { PNG } from '@agent-device/capture-kit/png';
 import { readPngSize } from '@agent-device/capture-kit/png-size';
 import { AppError } from '@agent-device/kernel/errors';
 import { captureRevylSnapshot, type RevylSnapshotReader } from './snapshot.ts';
-import { bindRevylApplicationLifecycle } from './lifecycle.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   revylLease,
@@ -15,6 +14,8 @@ import {
   type RevylFixtureBackend,
 } from './revyl-backend.fixtures.ts';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
+import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import { REVYL_IOS_HIERARCHY } from './revyl-ios-hierarchy.fixtures.ts';
 
 const ANDROID_HIERARCHY =
@@ -356,6 +357,75 @@ test('a scroll that names a duration is refused rather than run at another speed
     fixture.paths().some((request) => request.endsWith('/drag')),
     false,
     'the refused scroll sends no gesture',
+  );
+});
+
+const FLING_LEFT: GesturePlan = {
+  topology: 'single',
+  intent: 'fling',
+  executionProfile: 'endpoint-hold',
+  durationMs: 100,
+  viewport: { x: 0, y: 0, width: 390, height: 844 },
+  pointers: [
+    {
+      pointerId: 0,
+      samples: [
+        { offsetMs: 0, point: { x: 300.4, y: 400.6 } },
+        { offsetMs: 100, point: { x: 120, y: 400.6 } },
+      ],
+    },
+  ],
+};
+
+test('a fling is one drag of its path over its duration on a worker that times drags', async () => {
+  const { fixture, interactor } = await liveInteractor('android', { dragDuration: true });
+  const report = await interactor.performGesture?.(FLING_LEFT);
+
+  assert.equal(fixture.paths().filter((request) => request.endsWith('/drag')).length, 1);
+  assert.deepEqual(fixture.bodyFor('drag'), {
+    start_x: 300,
+    start_y: 401,
+    end_x: 120,
+    end_y: 401,
+    duration_ms: 100,
+  });
+  assert.equal((report as Record<string, unknown>).durationMs, 100);
+});
+
+test('a fling is refused rather than run at the speed a worker that cannot time drags picks', async () => {
+  const { fixture, interactor } = await liveInteractor('android');
+
+  await assert.rejects(
+    () => interactor.performGesture!(FLING_LEFT),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'UNSUPPORTED_OPERATION' &&
+      error.details?.reason === 'unsupported-provider-mode',
+  );
+  assert.equal(
+    fixture.paths().some((request) => request.endsWith('/drag')),
+    false,
+  );
+});
+
+test('a Split View swipe is refused before any drag, since a straight drag cannot reach Split View', async () => {
+  const { fixture, interactor } = await liveInteractor('ios', { dragDuration: true });
+  const plan = buildGesturePlan(
+    { intent: 'fling', preset: 'split-view-left' },
+    { x: 0, y: 0, width: 390, height: 844 },
+    'ios',
+  );
+
+  await assert.rejects(
+    () => interactor.performGesture!(plan),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'UNSUPPORTED_OPERATION' &&
+      error.details?.reason === 'split_view_unavailable',
+  );
+  assert.equal(
+    fixture.paths().some((request) => request.endsWith('/drag')),
+    false,
   );
 });
 
@@ -742,97 +812,6 @@ test('a close that names an app before any launch is refused instead of ending t
   assert.deepEqual(fixture.paths().at(-1), 'POST /api/v1/execution/device-proxy/run-1/kill_app');
 });
 
-function relaunchInput(app: string) {
-  return {
-    target: app,
-    positionals: [app],
-    appBundleId: app,
-    surface: 'app' as const,
-    hasExistingSession: true,
-    relaunch: true,
-    prewarmRunnerBeforeOpen: false,
-    enableTestIme: false,
-    stateDir: '/tmp',
-    execution: { requestId: 'request-1' },
-  };
-}
-
-/**
- * This drives the real lifecycle binding rather than the interactor alone: the relaunch ends the
- * running app itself, so the `close <app>` guard never sees an app the session did not launch.
- */
-test('a relaunch open into another app ends the running app, then launches', async () => {
-  const { fixture, runtime, device } = await liveInteractor('ios');
-  const launched = runtime.getInteractor(device);
-  if (!launched) throw new Error('Expected a live session interactor.');
-  await launched.open('com.example.app');
-  const before = fixture.paths().length;
-
-  const lifecycle = bindRevylApplicationLifecycle({
-    device,
-    signal: new AbortController().signal,
-    getInteractor: (target, runner) => runtime.getInteractor(target, runner),
-  });
-
-  await lifecycle.openApplication(relaunchInput('com.other.app'));
-
-  const actions = fixture
-    .paths()
-    .slice(before)
-    .map((request) => request.split('/').at(-1)!);
-  assert.deepEqual(actions, ['kill_app', 'launch']);
-  assert.deepEqual(fixture.bodyFor('launch'), { bundle_id: 'com.other.app' });
-});
-
-test('a relaunch on a fresh session needs no earlier launch', async () => {
-  const { fixture, runtime, device } = await liveInteractor('ios');
-  const lifecycle = bindRevylApplicationLifecycle({
-    device,
-    signal: new AbortController().signal,
-    getInteractor: (target, runner) => runtime.getInteractor(target, runner),
-  });
-
-  const before = fixture.paths().length;
-
-  await lifecycle.openApplication(relaunchInput('com.example.app'));
-
-  assert.deepEqual(
-    fixture
-      .paths()
-      .slice(before)
-      .map((request) => request.split('/').at(-1)),
-    ['kill_app', 'launch'],
-  );
-});
-
-test('the lifecycle refuses a close naming another app, even when the command resolves to it', async () => {
-  const { fixture, runtime, device } = await liveInteractor('ios');
-  const launched = runtime.getInteractor(device);
-  if (!launched) throw new Error('Expected a live session interactor.');
-  await launched.open('com.example.app');
-
-  const lifecycle = bindRevylApplicationLifecycle({
-    device,
-    signal: new AbortController().signal,
-    getInteractor: (target, runner) => runtime.getInteractor(target, runner),
-  });
-  await assert.rejects(
-    () =>
-      lifecycle.closeApplication({
-        positionals: ['com.unrelated.app'],
-        appBundleId: 'com.unrelated.app',
-        surface: 'app',
-        execution: { requestId: 'request-2' },
-      }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'unsupported-provider-mode',
-  );
-  assert.equal(
-    fixture.paths().some((request) => request.endsWith('/kill_app')),
-    false,
-  );
-});
-
 test('a deep link opens through the URL action without launching an app', async () => {
   const { fixture, interactor } = await liveInteractor('ios');
   await interactor.open('myapp://checkout/42');
@@ -850,16 +829,49 @@ test('home rides the only system button the worker answers', async () => {
   assert.deepEqual(fixture.paths().at(-1), 'POST /api/v1/execution/device-proxy/run-1/go_home');
 });
 
-test('launch arguments are refused with the deep-link hint', async () => {
+test('the interactor leaves launch argument admission to the openApplication fact', async () => {
   const { fixture, interactor } = await liveInteractor('ios');
-  await assert.rejects(
-    interactor.open('com.example.app', { launchArgs: ['--seed', '1'] }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'unsupported-provider-mode',
+  await interactor.open('com.example.app', { launchArgs: ['--seed', '1'] });
+  assert.deepEqual(fixture.bodyFor('launch'), { bundle_id: 'com.example.app' });
+});
+
+test('an app plus URL launches again after clear-app-state ended the app', async () => {
+  const { fixture, interactor } = await liveInteractor('ios');
+  await interactor.open('com.example.app');
+  await interactor.setSetting?.('clear-app-state', 'on', 'com.example.app');
+  const before = fixture.paths().length;
+  await interactor.open('com.example.app', { url: 'myapp://checkout/42' });
+  assert.deepEqual(
+    fixture
+      .paths()
+      .slice(before)
+      .map((request) => request.split('/').at(-1)),
+    ['launch', 'open_url'],
   );
-  assert.equal(
-    fixture.paths().some((request) => request.endsWith('/launch')),
-    false,
+});
+
+test('an app plus URL addresses an app this session launched with the URL alone', async () => {
+  const { fixture, interactor } = await liveInteractor('ios');
+  await interactor.open('com.example.app');
+  const before = fixture.paths().length;
+  await interactor.open('com.example.app', { url: 'myapp://checkout/42' });
+  assert.deepEqual(
+    fixture
+      .paths()
+      .slice(before)
+      .map((request) => request.split('/').at(-1)),
+    ['open_url'],
+  );
+  // A close ends the app, so the next app plus URL launches it again.
+  await interactor.close('');
+  const afterClose = fixture.paths().length;
+  await interactor.open('com.example.app', { url: 'myapp://checkout/42' });
+  assert.deepEqual(
+    fixture
+      .paths()
+      .slice(afterClose)
+      .map((request) => request.split('/').at(-1)),
+    ['launch', 'open_url'],
   );
 });
 

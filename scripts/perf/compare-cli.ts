@@ -14,11 +14,18 @@ import {
   type NightlySource,
   type WorkflowRun,
 } from './nightly-artifacts.ts';
+import {
+  compareOperationCounts,
+  operationCountWarnings,
+  renderOperationCounts,
+  type OperationCountComparison,
+} from './operation-counts.ts';
 import type { PerfSummary, Platform } from './types.ts';
 
 const USAGE = `Usage: pnpm perf:compare [--platform ios|android] [--to <ref>] [--from <ref>|<ref>..<ref>] [--nights <n>] [options]
 
-Compares one perf run with earlier runs and prints a Markdown verdict per step.
+Compares one perf run with earlier runs and prints a Markdown verdict per step, followed by the
+per-request operation counts.
 
 A <ref> is latest, a workflow run id, a YYYY-MM-DD date (the newest run that UTC day), or a local
 path to a summary.json or a \`pnpm perf\` output directory.
@@ -35,7 +42,8 @@ path to a summary.json or a \`pnpm perf\` output directory.
   --cache-dir <dir>     Download cache (default: .tmp/perf-nightly).
   --exclude-run <id>    Never use this run as baseline (repeatable).
   --out <dir>           Also write comparison.json and comparison.md there.
-  --github              Append the Markdown to $GITHUB_STEP_SUMMARY and annotate flagged steps.`;
+  --github              Append the Markdown to $GITHUB_STEP_SUMMARY and annotate flagged steps
+                        and changed operation counts.`;
 
 type Options = {
   platform: Platform;
@@ -179,10 +187,11 @@ function main(): void {
   }
 
   const comparison = compareRuns(target, baseline);
-  const markdown = renderComparison(comparison);
+  const counts = compareOperationCounts(target, baseline);
+  const markdown = `${renderComparison(comparison)}\n${renderOperationCounts(counts)}`;
   process.stdout.write(`${markdown}\n`);
   if (options.out) writeComparison(comparison, markdown, options.out);
-  if (options.github) publishToGitHub(comparison, markdown);
+  if (options.github) publishToGitHub(comparison, counts, markdown);
 }
 
 function writeComparison(comparison: Comparison, markdown: string, dir: string): void {
@@ -191,7 +200,11 @@ function writeComparison(comparison: Comparison, markdown: string, dir: string):
   fs.writeFileSync(path.join(dir, 'comparison.md'), markdown);
 }
 
-function publishToGitHub(comparison: Comparison, markdown: string): void {
+function publishToGitHub(
+  comparison: Comparison,
+  counts: OperationCountComparison,
+  markdown: string,
+): void {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (summaryPath) fs.appendFileSync(summaryPath, `${markdown}\n`);
   for (const row of comparison.rows) {
@@ -205,6 +218,9 @@ function publishToGitHub(comparison: Comparison, markdown: string): void {
         `::warning title=perf ${row.failures}::${row.id}: ${row.target?.failures}/${row.target?.samples} samples failed\n`,
       );
     }
+  }
+  for (const message of operationCountWarnings(counts)) {
+    process.stdout.write(`::warning title=perf operation count::${message}\n`);
   }
 }
 

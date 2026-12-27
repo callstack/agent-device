@@ -2,6 +2,7 @@ import type {
   Rect,
   SnapshotAddressableNode,
   SnapshotCoveringNode,
+  SnapshotQualityVerdict,
 } from '@agent-device/kernel/snapshot';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 
@@ -34,16 +35,12 @@ export const INTERACTION_ERROR_REASONS = {
   /** The target resolved, but another visible element covers it. */
   // Another visible element covers the target; `details.coveredBy` names it when known.
   targetCovered: { reason: 'target_covered' },
-  /**
-   * A press or click refused before dispatch because the platform reports the resolved control as
-   * not hittable: a tap at its centre would land on another element. Distinct from
-   * `target_covered`, which needs occlusion evidence; this reason carries none, so it names no
-   * `coveredBy`. `details.selector` or `details.ref` names the target and `details.rect` is where
-   * the command resolved it. The owner is
-   * `packages/command-runtime/src/commands/interaction/runtime/pre-dispatch-admission.ts`.
-   */
-  // The platform reports the target as not hittable, so nothing was pressed.
+  /** A nested control's tap point reaches another element; reveal it. Names no `coveredBy`. */
+  // A touch at the nested target's point reaches another element, so nothing was pressed.
   targetNotHittable: { reason: 'target_not_hittable' },
+  /** The live hit test at the tap point could not tell what receives the touch. */
+  // The touch receiver at the tap point could not be confirmed, so nothing was pressed.
+  targetReceiverUnconfirmed: { reason: 'target_receiver_unconfirmed' },
   /** `find focus` or `find type` resolved to a disabled text field, which `details.ref` names. */
   // `find focus` or `find type` resolved to a disabled text field.
   targetDisabled: { reason: 'target_disabled' },
@@ -68,7 +65,31 @@ export const INTERACTION_ERROR_REASONS = {
    */
   // Every tappable region of the target belongs to one of its interactive children.
   coveredByInteractiveDescendants: { reason: 'covered_by_interactive_descendants' },
+  // The snapshot holds only a prefix of the element text, so `is text`, `get text`, and `find ... get_text` cannot use it.
+  textClipped: { reason: 'text_clipped' },
 } as const satisfies ReasonTable<'interaction'>;
+
+/**
+ * Why `find` refuses a capture whose verdict is sparse. The daemon and command-runtime `find`
+ * paths both raise it; the runner's own wording moves to `details.verdictReason`.
+ */
+const FIND_READ_REASONS = {
+  // The capture came back sparse, so no selector could be resolved against it.
+  snapshotUnreadable: { reason: 'find_snapshot_unreadable' },
+} as const satisfies ReasonTable<'find'>;
+
+/** The message and details both `find` routes publish when they refuse a sparse capture. */
+export function sparseFindRefusal(verdict: SnapshotQualityVerdict) {
+  return {
+    message: 'find could not read the current accessibility tree',
+    details: {
+      reason: FIND_READ_REASONS.snapshotUnreadable.reason,
+      verdictReason: verdict.reason,
+      verdictReasonCode: verdict.reasonCode,
+      hint: 'The snapshot quality verdict is sparse. Use screenshot as visual truth, navigate with coordinates if needed, then retry find after reaching a readable screen.',
+    },
+  } as const;
+}
 
 /** The part of a covered node a refusal reports. */
 type CoveredNodeFacts = Pick<SnapshotAddressableNode, 'ref' | 'interactionBlocked' | 'coveredBy'>;
@@ -83,7 +104,7 @@ type CoveredNodeFacts = Pick<SnapshotAddressableNode, 'ref' | 'interactionBlocke
 export function coveredInteractionDetails(
   node: CoveredNodeFacts,
   subject: { selector?: string } = {},
-): Record<string, unknown> {
+): Record<string, unknown> & { hint: string } {
   const coveredBy = node.coveredBy;
   return {
     reason: INTERACTION_ERROR_REASONS.targetCovered.reason,

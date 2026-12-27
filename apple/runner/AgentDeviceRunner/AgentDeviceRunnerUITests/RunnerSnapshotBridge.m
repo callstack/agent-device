@@ -55,18 +55,6 @@ static pid_t RunnerSnapshotBridgePrimaryPid(void)
   return [(id<RunnerSnapshotBridgePrimaryApp>)application pid];
 }
 
-/// The process start time, as seconds and microseconds since the epoch. With the pid it names one
-/// process for its whole life, so a relaunch is a new generation even when the kernel reuses the pid.
-static NSString *_Nullable RunnerSnapshotBridgeStartTime(pid_t pid)
-{
-  struct kinfo_proc info;
-  size_t size = sizeof(info);
-  int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
-  if (sysctl(name, 4, &info, &size, NULL, 0) != 0 || size == 0 || info.kp_proc.p_pid != pid) return nil;
-  struct timeval started = info.kp_proc.p_starttime;
-  return [NSString stringWithFormat:@"%ld.%06d", (long)started.tv_sec, (int)started.tv_usec];
-}
-
 /// The executable path of `pid`, the first string `KERN_PROCARGS2` reports after the argument count.
 static NSString *_Nullable RunnerSnapshotBridgeExecutable(pid_t pid)
 {
@@ -116,7 +104,7 @@ static NSDictionary *_Nullable RunnerSnapshotBridgeResolve(NSString *bundleId,
     return RunnerSnapshotBridgeFailure(request, @"application_unavailable", @"foreground-owner-unverified",
                                        @"the primary foreground application is not the requested app");
   }
-  NSString *startTime = RunnerSnapshotBridgeStartTime(pid);
+  NSString *startTime = SnapshotBridgeProcessStartTime(pid);
   if (!startTime) {
     return RunnerSnapshotBridgeFailure(request, @"stale_target", @"target-process-unavailable",
                                        @"the foreground process exited before its identity was read");
@@ -161,7 +149,7 @@ static NSDictionary *RunnerSnapshotBridgeDescribe(NSString *bundleId, NSDictiona
   [describe removeObjectsForKeys:@[ @"expectedPid", @"expectedProcessStartTime" ]];
   describe[@"pid"] = @(process.pid);
   NSMutableDictionary *response = [SnapshotBridgeHandleRequest(describe) mutableCopy];
-  if (![RunnerSnapshotBridgeStartTime(process.pid) isEqualToString:process.startTime]) {
+  if (![SnapshotBridgeProcessStartTime(process.pid) isEqualToString:process.startTime]) {
     return RunnerSnapshotBridgeFailure(request, @"stale_target", @"target-process-changed",
                                        @"the app's process changed while its tree was read");
   }

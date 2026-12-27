@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
+  canonicalDeviceId,
   devicesOverlap,
+  hostDeviceIdOf,
   matchesPlatformSelector,
   type PlatformSelector,
 } from '@agent-device/kernel/device';
@@ -15,14 +17,19 @@ import {
 } from '@agent-device/host-kit/process';
 
 import { isSupersededDaemonOwner } from './daemon-registration.ts';
-import { resolveDeviceClaimRoot } from '@agent-device/host-kit/file';
-import { decodeStoredDeviceClaim, type DeviceClaim } from './device-claim-record.ts';
+import { resolveDeviceClaimRoot } from '@agent-device/host-kit/path-resolution';
+import { claimFileNameMatchesDeviceSelector } from './device-claim-paths.ts';
+import { decodeStoredDeviceClaimResult, type DeviceClaim } from './device-claim-record.ts';
+
+export const INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE =
+  'No supported automatic repair; inspect or move this file only after all users stopped.';
 
 export type DeviceClaimClassification = OwnerLiveness | 'inconsistent' | 'owner-daemon-superseded';
 
 /** One inspected claim file. */
 export type InspectedDeviceClaim = {
   fileName: string;
+  filePath?: string;
   deviceKey?: string;
   claim?: DeviceClaim;
   classification: DeviceClaimClassification;
@@ -46,11 +53,10 @@ export function inspectDeviceClaims(
   selectors: DeviceClaimSelectors,
   env: EnvMap,
 ): InspectedDeviceClaim[] {
-  const listed = readMatchingClaimFiles(selectors, env);
-  if ('claims' in listed) return listed.claims;
+  const entries = readDeviceClaimEntries(selectors, env);
   return classifyInspectedClaims(
-    listed.parsed,
-    readHostProcessIdentityObservations(claimOwnerPids(listed.parsed)),
+    entries,
+    readHostProcessIdentityObservations(claimOwnerPids(entries)),
   );
 }
 
@@ -59,27 +65,25 @@ export async function inspectDeviceClaimsAsync(
   selectors: DeviceClaimSelectors,
   env: EnvMap,
 ): Promise<InspectedDeviceClaim[]> {
-  const listed = readMatchingClaimFiles(selectors, env);
-  if ('claims' in listed) return listed.claims;
-  return classifyInspectedClaims(
-    listed.parsed,
-    await readHostProcessIdentityObservationsAsync(claimOwnerPids(listed.parsed)),
-  );
+  return await classifyDeviceClaimEntries(readDeviceClaimEntries(selectors, env));
 }
 
-function readMatchingClaimFiles(
+/**
+ * Every matching claim file, decoded and not judged, as {@link readDeviceClaimEntry} reads one. A
+ * claim directory that cannot be listed is one `unknown` entry, so it never reads as empty.
+ */
+export function readDeviceClaimEntries(
   selectors: DeviceClaimSelectors,
   env: EnvMap,
-): { parsed: InspectedDeviceClaim[] } | { claims: InspectedDeviceClaim[] } {
+): InspectedDeviceClaim[] {
   const root = resolveDeviceClaimRoot(env);
-  const listed = readClaimEntries(root);
-  if ('claims' in listed) return listed;
-  const parsed = listed.entries
+  const listed = readClaimDirectory(root);
+  if ('claims' in listed) return listed.claims;
+  return listed.entries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
     .map((entry) => readDeviceClaimEntry(path.join(root, entry.name)))
     .filter((entry): entry is InspectedDeviceClaim => entry !== null)
-    .filter((entry) => matchesClaimSelectors(entry.claim, selectors));
-  return { parsed };
+    .filter((entry) => matchesClaimSelectors(entry, selectors));
 }
 
 function claimOwnerPids(entries: readonly InspectedDeviceClaim[]): number[] {
@@ -89,15 +93,16 @@ function claimOwnerPids(entries: readonly InspectedDeviceClaim[]): number[] {
 function classifyInspectedClaims(
   entries: readonly InspectedDeviceClaim[],
   observations: OwnerObservations,
+  ownerDecides: (claim: DeviceClaim) => boolean = () => true,
 ): InspectedDeviceClaim[] {
   return entries.map((entry) =>
-    entry.claim
+    entry.claim && ownerDecides(entry.claim)
       ? classifyInspectedClaim(entry, observations.get(entry.claim.ownerPid) ?? null)
       : entry,
   );
 }
 
-function readClaimEntries(
+function readClaimDirectory(
   root: string,
 ): { entries: fs.Dirent[] } | { claims: InspectedDeviceClaim[] } {
   try {
@@ -106,21 +111,60 @@ function readClaimEntries(
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return { claims: [] };
     return {
-      claims: [{ fileName: path.basename(root), classification: 'unknown', error: String(error) }],
+      claims: [
+        {
+          fileName: path.basename(root),
+          filePath: root,
+          classification: 'unknown',
+          error: String(error),
+        },
+      ],
     };
   }
 }
 
 function matchesClaimSelectors(
-  claim: DeviceClaim | undefined,
+  entry: InspectedDeviceClaim,
   selectors: DeviceClaimSelectors,
 ): boolean {
-  if (!claim) return true;
+  const claim = entry.claim;
+  if (!claim) return matchesUndecodedClaimSelectors(entry.fileName, selectors);
   return [
     matchesClaimId(claim, selectors.udid ?? selectors.serial),
     matchesClaimDevice(claim, selectors.device),
     matchesClaimPlatform(claim, selectors.platform),
   ].every(Boolean);
+}
+
+/**
+ * Unscoped queries keep every undecodable/unreadable claim visible. Scoped queries match an
+ * undecoded record when its canonical SHA-256 filename proves it belongs to the selected device
+ * (or, for an app/web-session selector, its host) under the requested platform. Host-level
+ * selectors on platforms that host scoped devices (`macos`, `apple`, `web`) also keep undecodable
+ * files visible because SHA-256 filenames cannot rule out an undecodable `:app:` / `:session:`
+ * claim on that host, matching `devicesOverlap` and fail-closed host acquisition.
+ */
+function matchesUndecodedClaimSelectors(
+  fileName: string,
+  selectors: DeviceClaimSelectors,
+): boolean {
+  const hasSelector = Boolean(
+    selectors.platform || selectors.device || selectors.udid || selectors.serial,
+  );
+  if (!hasSelector) return true;
+  const expectedId = selectors.udid ?? selectors.serial ?? selectors.device;
+  if (!expectedId) return false;
+  if (selectors.device && selectors.device !== expectedId) return false;
+  if (claimFileNameMatchesDeviceSelector(fileName, expectedId, selectors.platform)) return true;
+  const canonicalId = canonicalDeviceId(expectedId);
+  return (
+    platformSelectorCanHostScopedDevices(selectors.platform) &&
+    hostDeviceIdOf(canonicalId) === canonicalId
+  );
+}
+
+function platformSelectorCanHostScopedDevices(platform: PlatformSelector | undefined): boolean {
+  return platform === 'macos' || platform === 'apple' || platform === 'web';
 }
 
 /** A host selector also matches its app devices' claims, and an app device selector its host's. */
@@ -150,9 +194,23 @@ export async function inspectDeviceClaimFile(
 export async function classifyDeviceClaimEntry(
   entry: InspectedDeviceClaim | null,
 ): Promise<InspectedDeviceClaim | null> {
-  if (!entry?.claim) return entry;
-  const observations = await readHostProcessIdentityObservationsAsync([entry.claim.ownerPid]);
-  return classifyInspectedClaim(entry, observations.get(entry.claim.ownerPid) ?? null);
+  if (!entry) return null;
+  return (await classifyDeviceClaimEntries([entry]))[0]!;
+}
+
+/**
+ * Judges, from one process-table snapshot and in the given order, the owners of the entries whose
+ * claim `ownerDecides` selects. Every other entry returns as read, and selecting none asks the host
+ * nothing.
+ */
+export async function classifyDeviceClaimEntries(
+  entries: readonly InspectedDeviceClaim[],
+  ownerDecides: (claim: DeviceClaim) => boolean = () => true,
+): Promise<InspectedDeviceClaim[]> {
+  const pids = claimOwnerPids(entries.filter((entry) => entry.claim && ownerDecides(entry.claim)));
+  if (pids.length === 0) return [...entries];
+  const observations = await readHostProcessIdentityObservationsAsync(pids);
+  return classifyInspectedClaims(entries, observations, ownerDecides);
 }
 
 /**
@@ -163,31 +221,39 @@ export async function classifyDeviceClaimEntry(
 export function readDeviceClaimEntry(filePath: string): InspectedDeviceClaim | null {
   const fileName = path.basename(filePath);
   try {
-    return inspectClaimContents(fileName, fs.readFileSync(filePath, 'utf8'));
+    return inspectClaimContents(fileName, filePath, fs.readFileSync(filePath, 'utf8'));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return null;
     return {
       fileName,
+      filePath,
       classification: 'unknown',
       error: String(error),
     };
   }
 }
 
-function inspectClaimContents(fileName: string, contents: string): InspectedDeviceClaim {
+function inspectClaimContents(
+  fileName: string,
+  filePath: string,
+  contents: string,
+): InspectedDeviceClaim {
   try {
     const parsed = JSON.parse(contents) as unknown;
-    const record = decodeStoredDeviceClaim(parsed);
-    if (!record) return { fileName, classification: 'inconsistent' };
+    const decoded = decodeStoredDeviceClaimResult(parsed);
+    if (!decoded.ok) {
+      return { fileName, filePath, classification: 'inconsistent', error: decoded.error };
+    }
     return {
       fileName,
-      deviceKey: record.deviceKey,
-      claim: record,
+      filePath,
+      deviceKey: decoded.claim.deviceKey,
+      claim: decoded.claim,
       classification: 'unknown',
     };
   } catch (error) {
-    return { fileName, classification: 'inconsistent', error: String(error) };
+    return { fileName, filePath, classification: 'inconsistent', error: String(error) };
   }
 }
 

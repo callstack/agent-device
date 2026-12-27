@@ -14,7 +14,7 @@ const DAEMON_STOP_REASONS = {
 import {
   DAEMON_LIFECYCLE_REASONS,
   embeddedCloseHint,
-  DAEMON_RECORD_OWNER_UNRECOGNIZED_REASON,
+  DAEMON_RETIREMENT_REASONS,
   type DaemonPaths,
   type ObservedDaemonIdentity,
 } from './daemon-resolution.ts';
@@ -125,7 +125,7 @@ export function ownerRefusal(
         hint: embeddedCloseHint(pid),
       }
     : {
-        reason: DAEMON_RECORD_OWNER_UNRECOGNIZED_REASON,
+        reason: DAEMON_RETIREMENT_REASONS.ownerUnrecognized.reason,
         hint: 'Nothing was signaled. Check what owns that process, then repair the record: stop it by its own means and remove its daemon.json so a daemon can register again.',
       };
 }
@@ -153,7 +153,9 @@ function daemonRetirementError(
       processStartTime: info.startTime,
       reason:
         refusal?.reason ??
-        (failure ? DAEMON_STOP_REASONS.exitUnconfirmed.reason : 'daemon_retirement_unconfirmed'),
+        (failure
+          ? DAEMON_STOP_REASONS.exitUnconfirmed.reason
+          : DAEMON_RETIREMENT_REASONS.retirementUnconfirmed.reason),
       terminationReason: failure?.reason,
       signal: failure?.signal,
       retirement,
@@ -164,7 +166,8 @@ function daemonRetirementError(
   );
 }
 
-function daemonNotRunningStopResult(): DaemonStopResult {
+/** The one shape of a stop that found no daemon to stop. */
+export function daemonNotRunningStopResult(): DaemonStopResult {
   return {
     stopped: false,
     mode: 'not-running',
@@ -196,6 +199,10 @@ export function mergeDaemonShutdownReport(
             ...supersededClaimWarnings(report.claims.superseded),
             ...orphanedClaimWarnings(report.claims.orphaned),
             ...unattributableClaimWarnings(report.claims.unattributable),
+            ...(report.leaseCleanupFailures ?? []).map(
+              ({ leaseId, failedSteps }) =>
+                `Lease ${leaseId} had unfinished local cleanup at shutdown (${failedSteps.join(', ')}).`,
+            ),
           ],
         }
       : stopped;

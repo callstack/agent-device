@@ -91,3 +91,24 @@ test('type keeps refusing an empty text: appending nothing is not a clear', () =
     expect((error as AppError).code).toBe('INVALID_ARGS');
   }
 });
+
+// A dp request sends lengths in dp, which may carry a fraction; the daemon's coordinate boundary
+// rounds them to whole pixels, and refuses a fraction in the native unit. Client preparation,
+// batch steps included, must therefore let the fraction through.
+test.each([
+  { command: 'scroll', input: { direction: 'down', pixels: 12.5 }, field: 'pixels' },
+  { command: 'press', input: { x: 10, y: 20, jitterPx: 2.5 }, field: 'jitterPx' },
+  {
+    command: 'gesture',
+    input: { kind: 'fling', direction: 'up', origin: { x: 10, y: 20 }, distance: 12.5 },
+    field: 'distance',
+  },
+])(
+  '$command keeps a fractional $field for the coordinate boundary',
+  ({ command, input, field }) => {
+    const metadata = interactionCommandMetadata.find((entry) => entry.name === command);
+    if (!metadata) throw new Error(`expected ${command} metadata`);
+
+    expect(metadata.readInput(input)).toHaveProperty(field, input[field as keyof typeof input]);
+  },
+);

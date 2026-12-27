@@ -9,7 +9,15 @@ import {
 } from './engine-flow.ts';
 import { tryEvaluateMaestroBooleanExpression } from './engine-expression.ts';
 import type { MaestroRuntimeCommand } from './engine-types.ts';
-import type { MaestroCommand, MaestroProgram, MaestroRunFlowCommand } from './program-ir.ts';
+import type {
+  MaestroCommand,
+  MaestroPlatform,
+  MaestroProgram,
+  MaestroRunFlowCommand,
+  MaestroRunFlowCondition,
+} from './program-ir.ts';
+import { parseMaestroProgram } from './program-ir-parser.ts';
+import { resolveMaestroIncludePath } from './program-loader.ts';
 import type {
   MaestroReplayPlanCommandStep,
   MaestroReplayPlanOpaqueStep,
@@ -115,7 +123,11 @@ async function compileCommand(
   const plannedCommand = withFallbackSource(command, fallbackSourcePath);
   switch (plannedCommand.kind) {
     case 'runFlow': {
-      const decision = staticRunFlowDecision(plannedCommand, state);
+      const decision = staticRunFlowDecision(
+        plannedCommand.when,
+        state.context,
+        state.options.platform,
+      );
       if (decision === 'omit') {
         state.staticallySkippedControls += 1;
         return [];
@@ -196,15 +208,15 @@ async function compileRunFlowBody(
 }
 
 function staticRunFlowDecision(
-  command: MaestroRunFlowCommand,
-  state: BuildState,
+  condition: MaestroRunFlowCondition | undefined,
+  context: MaestroExecutionContext,
+  platform: MaestroPlatform | undefined,
 ): StaticRunFlowDecision {
-  const condition = command.when;
   if (!condition) return 'flatten';
-  if (condition.platform !== undefined && condition.platform !== state.options.platform) {
+  if (condition.platform !== undefined && condition.platform !== platform) {
     return 'omit';
   }
-  const booleanDecision = staticBooleanConditionDecision(condition.true, state);
+  const booleanDecision = staticBooleanConditionDecision(condition.true, context, platform);
   if (booleanDecision) return booleanDecision;
   if (condition.visible || condition.notVisible) return 'opaque';
   return 'flatten';
@@ -212,13 +224,14 @@ function staticRunFlowDecision(
 
 function staticBooleanConditionDecision(
   condition: boolean | string | undefined,
-  state: BuildState,
+  context: MaestroExecutionContext,
+  platform: MaestroPlatform | undefined,
 ): Extract<StaticRunFlowDecision, 'omit' | 'opaque'> | undefined {
   if (condition === false) return 'omit';
   if (typeof condition !== 'string') return undefined;
-  const resolved = state.context.resolveDeferred(condition);
+  const resolved = context.resolveDeferred(condition);
   if (hasUnresolvedVariable(resolved)) return 'opaque';
-  const decision = tryEvaluateMaestroBooleanExpression(resolved, state.options.platform);
+  const decision = tryEvaluateMaestroBooleanExpression(resolved, platform);
   if (decision === undefined) return 'opaque';
   return decision ? undefined : 'omit';
 }
@@ -309,4 +322,157 @@ function withFallbackSource<T extends MaestroCommand>(
 ): T {
   if (command.source.path || !fallbackSourcePath) return command;
   return { ...command, source: { ...command.source, path: fallbackSourcePath } } as T;
+}
+
+/** What a device-need inspection knows of the request before it runs. */
+export type MaestroDeviceNeedOptions = Readonly<{
+  /** The platform the request selects. Without one, a platform-conditioned branch may run. */
+  platform: MaestroPlatform | undefined;
+  /** A bundled flow file by resolved path, or `undefined` when the request did not carry it. */
+  readSource: ((resolvedPath: string) => string | undefined) | undefined;
+}>;
+
+type DeviceNeedState = Readonly<{
+  options: MaestroDeviceNeedOptions;
+  /** An empty context: only literals resolve, so the static decision sees nothing overridable. */
+  literals: MaestroExecutionContext;
+  activeIncludePaths: Set<string>;
+}>;
+
+type ContainerCommandKind = 'runFlow' | 'repeat' | 'retry';
+
+/** Keyed by every step kind that holds no nested commands, so a new kind must declare its need. */
+const STEP_NEEDS_DEVICE = {
+  evalScript: false,
+  runScript: false,
+  assertTrue: false,
+  launchApp: true,
+  tapOn: true,
+  doubleTapOn: true,
+  longPressOn: true,
+  swipe: true,
+  inputText: true,
+  eraseText: true,
+  openLink: true,
+  assertVisible: true,
+  assertNotVisible: true,
+  extendedWaitUntil: true,
+  takeScreenshot: true,
+  scroll: true,
+  scrollUntilVisible: true,
+  hideKeyboard: true,
+  pressKey: true,
+  back: true,
+  waitForAnimationToEnd: true,
+  stopApp: true,
+  killApp: true,
+  setPermissions: true,
+  clearState: true,
+} as const satisfies Record<Exclude<MaestroCommand['kind'], ContainerCommandKind>, boolean>;
+
+/**
+ * Whether a run of the program can reach a device. It walks what the compiler plans: a `runFlow`
+ * that the selected platform or a literal condition omits is skipped, and an include is read from
+ * the request's bundled flows. An include that cannot be resolved, read, or parsed counts as a
+ * device step.
+ *
+ * No variable resolves here: request env and runtime defaults override flow env, so a condition
+ * or include path with a variable reference is left to the run and its body counts.
+ */
+export function maestroProgramNeedsDevice(
+  program: MaestroProgram,
+  options: MaestroDeviceNeedOptions,
+): boolean {
+  const rootPath = sourcePathKey(program.source.path);
+  return programNeedsDevice(program, program.source.path, {
+    options,
+    literals: createMaestroExecutionContext(),
+    activeIncludePaths: new Set(rootPath === undefined ? [] : [rootPath]),
+  });
+}
+
+function programNeedsDevice(
+  program: MaestroProgram,
+  fallbackSourcePath: string | undefined,
+  state: DeviceNeedState,
+): boolean {
+  const sourcePath = program.source.path ?? fallbackSourcePath;
+  return [
+    ...(program.config.onFlowStart ?? []),
+    ...program.commands,
+    ...(program.config.onFlowComplete ?? []),
+  ].some((command) => commandNeedsDevice(command, sourcePath, state));
+}
+
+function commandNeedsDevice(
+  command: MaestroCommand,
+  sourcePath: string | undefined,
+  state: DeviceNeedState,
+): boolean {
+  switch (command.kind) {
+    case 'runFlow':
+      return runFlowNeedsDevice(command, sourcePath, state);
+    case 'repeat':
+      return (
+        observesScreen(command.while) ||
+        command.commands.some((nested) => commandNeedsDevice(nested, sourcePath, state))
+      );
+    case 'retry':
+      return command.commands.some((nested) => commandNeedsDevice(nested, sourcePath, state));
+    default:
+      return STEP_NEEDS_DEVICE[command.kind];
+  }
+}
+
+function runFlowNeedsDevice(
+  command: MaestroRunFlowCommand,
+  sourcePath: string | undefined,
+  state: DeviceNeedState,
+): boolean {
+  const { platform } = state.options;
+  // The expression evaluator reads an unknown platform as a mismatch, so only a known platform
+  // may omit a branch.
+  const decision =
+    platform === undefined
+      ? command.when
+        ? 'opaque'
+        : 'flatten'
+      : staticRunFlowDecision(command.when, state.literals, platform);
+  if (decision === 'omit') return false;
+  if (decision === 'opaque' && observesScreen(command.when)) return true;
+  if (command.include.kind === 'commands') {
+    return command.include.commands.some((nested) => commandNeedsDevice(nested, sourcePath, state));
+  }
+  return includeNeedsDevice(command, command.include.path, sourcePath, state);
+}
+
+function includeNeedsDevice(
+  command: MaestroRunFlowCommand,
+  includePath: string,
+  sourcePath: string | undefined,
+  state: DeviceNeedState,
+): boolean {
+  if (includePath.includes('${')) return true;
+  const parentPath = command.source.path ?? sourcePath;
+  const resolvedPath = resolveMaestroIncludePath(includePath, parentPath, parentPath ?? '.');
+  if (state.activeIncludePaths.has(resolvedPath)) return true;
+  const source = state.options.readSource?.(resolvedPath);
+  if (source === undefined) return true;
+  let program: MaestroProgram;
+  try {
+    program = parseMaestroProgram(source, { sourcePath: resolvedPath });
+  } catch {
+    return true;
+  }
+  state.activeIncludePaths.add(resolvedPath);
+  try {
+    return programNeedsDevice(program, resolvedPath, state);
+  } finally {
+    state.activeIncludePaths.delete(resolvedPath);
+  }
+}
+
+/** A visibility condition observes the screen; a platform or value condition does not. */
+function observesScreen(condition: MaestroRunFlowCondition | undefined): boolean {
+  return condition?.visible !== undefined || condition?.notVisible !== undefined;
 }

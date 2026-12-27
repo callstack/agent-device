@@ -12,6 +12,10 @@ import { runAppleToolCommand, runXcrun, type ScopedSimctlCommand } from './tool-
 
 const APPLE_PERF_TIMEOUT_MS = 15_000;
 
+// BSD ps formats %cpu with the user's LC_NUMERIC (`12,5` under de_DE); pin a C locale that
+// keeps argv as UTF-8 text, and still accept a comma from reads that cannot be pinned.
+const PS_LOCALE_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C.UTF-8' };
+
 export type AppleProcessSample = {
   pid: number;
   cpuPercent: number;
@@ -22,7 +26,7 @@ export type AppleProcessSample = {
 export function parseApplePsOutput(stdout: string): AppleProcessSample[] {
   const rows: AppleProcessSample[] = [];
   for (const line of splitNonEmptyTrimmedLines(stdout)) {
-    const match = line.match(/^(\d+)\s+([0-9]+(?:\.[0-9]+)?)\s+(\d+)\s+(.+)$/);
+    const match = line.match(/^(\d+)\s+([0-9]+(?:[.,][0-9]+)?)\s+(\d+)\s+(.+)$/);
     if (!match) continue;
     const [pidText, cpuText, rssText, commandText] = match.slice(1);
     if (
@@ -34,7 +38,7 @@ export function parseApplePsOutput(stdout: string): AppleProcessSample[] {
       continue;
     }
     const pid = Number(pidText);
-    const cpuPercent = Number(cpuText);
+    const cpuPercent = Number(cpuText.replace(',', '.'));
     const rssKb = Number(rssText);
     const command = commandText.trim();
     if (!Number.isFinite(pid) || !Number.isFinite(cpuPercent) || !Number.isFinite(rssKb)) {
@@ -155,6 +159,7 @@ export async function readAppleProcessSamples(
   const result = isMacOs(device)
     ? await runAppleToolCommand('ps', ['-axo', 'pid=,%cpu=,rss=,command='], {
         timeoutMs: APPLE_PERF_TIMEOUT_MS,
+        envOverrides: PS_LOCALE_ENV,
       })
     : await runAppleSimulatorProcessCommand(
         buildSimctlArgsForDevice(device, [
@@ -179,5 +184,6 @@ async function runAppleSimulatorProcessCommand(args: ScopedSimctlCommand): Promi
   if (result.exitCode === 0) return result;
   return await runAppleToolCommand('ps', ['-axo', 'pid=,%cpu=,rss=,command='], {
     timeoutMs: APPLE_PERF_TIMEOUT_MS,
+    envOverrides: PS_LOCALE_ENV,
   });
 }

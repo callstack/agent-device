@@ -176,11 +176,15 @@ function respondToProcessCommand(
 }
 
 function respondToProcessList(command: string, processes: Map<string, NativeProcess>) {
-  if (command !== 'ps -A -o pid=') return undefined;
-  const alivePids = [...processes.entries()]
+  if (command !== 'ps -A -o pid=,name=') return undefined;
+  const alive = [...processes.entries()]
     .filter(([, nativeProcess]) => nativeProcess.alive)
-    .map(([pid]) => pid);
-  return ok(alivePids.length > 0 ? `${alivePids.join('\n')}\n` : '');
+    .map(
+      ([pid, nativeProcess]) =>
+        `${pid} ${path.basename(nativeProcess.executable ?? '/system/bin/screenrecord')}`,
+    );
+  // A device always runs init, which no recording scan reads.
+  return ok(`1 init\n${alive.map((row) => `${row}\n`).join('')}`);
 }
 
 function respondToProcessDirectory(

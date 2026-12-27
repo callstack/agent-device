@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import type {
@@ -9,16 +8,17 @@ import type {
   AppLogStartInput,
   AppLogStartResult,
 } from '@agent-device/contracts/app-log-runtime';
-import type { FinishOutcome } from '@agent-device/contracts/durable-resource';
+import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import type { LogBackend } from '@agent-device/contracts/observability';
 import { AsyncCleanupStack } from '@agent-device/contracts/async-lifecycle';
 import {
   assertAppLogSessionArtifacts,
-  createAppLogLiveHandleFromFinish,
+  createAppLogLiveHandle,
   createAppLogStartResult,
+  settleAppLogCleanupSteps,
 } from '@agent-device/capture-kit';
-import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
+import { resolveSimulatorAppContainerPath } from '../core/simctl.ts';
 import { APPLE_XCTEST_LOGS_HINT, backendForAppleDevice } from './backend.ts';
 import {
   checkCoreDeviceConsoleCaptureSupport,
@@ -30,11 +30,14 @@ import {
   buildAppleLogPredicate,
   buildIosDeviceConsoleLaunchArgs,
   buildIosSimulatorLogStreamArgs,
+  buildSimulatorAppHistoryPredicate,
 } from './log-predicate.ts';
 
 const SIMULATOR_LOG_REASONS = {
   // The simulator log stream did not start in time.
   streamLaunchTimeout: { reason: 'simulator-log-stream-launch-timeout' },
+  // The install path of the app could not be read, so the stream cannot be scoped to it.
+  simulatorLogScopeUnavailable: { reason: 'simulator-log-scope-unavailable' },
 } as const satisfies ReasonTable<'logs'>;
 
 // Measured launches take 1-2 s on a loaded host.
@@ -74,10 +77,11 @@ export async function startAppleAppLogs(
     if (device.kind === 'simulator') {
       await waitForSimulatorStreamLaunch(host, launch.written, backgroundProcess.wait, signal);
     }
+    signal?.throwIfAborted();
     const handle = createAppleProcessHandle(
       host,
       backgroundProcess,
-      output,
+      launch,
       backend,
       input.outputPath,
     );
@@ -86,6 +90,7 @@ export async function startAppleAppLogs(
       backend,
       outputPath: input.outputPath,
       ...(input.pidPath === undefined ? {} : { pidPath: input.pidPath }),
+      lifetimeId: input.lifetimeId,
     };
     const result = createAppLogStartResult(
       handle,
@@ -169,59 +174,49 @@ async function commandForAppleAppLogs(
       allowFailure: true,
     } as const;
   }
-  const executableName = await resolveSimulatorExecutable(host, device, appBundleId, signal);
+  // The live stream is scoped by the install path alone, as history is: a bundle id or an
+  // executable name is shared by other apps, and an unreadable path refuses the stream instead
+  // of widening it to every namesake.
+  const appPath = await resolveSimulatorAppContainerPath(
+    host.appleTools,
+    device,
+    appBundleId,
+    signal,
+  );
+  if (appPath === undefined) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `The install path of ${appBundleId} could not be read, so the simulator log stream was not started; a stream scoped only by app id or executable name would admit other apps' lines.`,
+      { reason: SIMULATOR_LOG_REASONS.simulatorLogScopeUnavailable.reason },
+    );
+  }
   return {
     executable: 'xcrun',
-    args: buildIosSimulatorLogStreamArgs(device, { appBundleId, executableName }),
+    args: buildIosSimulatorLogStreamArgs(device, buildSimulatorAppHistoryPredicate(appPath)),
     allowFailure: true,
   } as const;
-}
-
-async function resolveSimulatorExecutable(
-  host: AppLogRuntimeHost,
-  device: DeviceInfo,
-  appBundleId: string,
-  signal?: AbortSignal,
-): Promise<string | undefined> {
-  const container = await host.appleTools.run(
-    {
-      tool: 'simctl',
-      args: scopeSimctlArgsForDevice(device, ['get_app_container', device.id, appBundleId, 'app']),
-      allowFailure: true,
-      timeoutMs: 4_000,
-    },
-    signal,
-  );
-  const appPath = container.exitCode === 0 ? container.stdout.trim() : '';
-  if (!appPath) return undefined;
-  const plist = await host.commands.run(
-    {
-      executable: 'plutil',
-      args: ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', path.join(appPath, 'Info.plist')],
-      allowFailure: true,
-      timeoutMs: 4_000,
-    },
-    signal,
-  );
-  return plist.exitCode === 0 ? plist.stdout.trim() || undefined : undefined;
 }
 
 function observeFirstWrite(output: AppLogOutputSink): {
   sink: AppLogOutputSink;
   written: Promise<void>;
+  writeFailed(): boolean;
 } {
-  let markWritten = noop;
-  const written = new Promise<void>((resolve) => {
-    markWritten = resolve;
-  });
+  const { promise: written, resolve: markWritten } = Promise.withResolvers<void>();
+  let failed = false;
   const sink: AppLogOutputSink = {
     write: async (chunk) => {
       markWritten();
-      await output.write(chunk);
+      try {
+        await output.write(chunk);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     },
     [Symbol.asyncDispose]: async () => await output[Symbol.asyncDispose](),
   };
-  return { sink, written };
+  return { sink, written, writeFailed: () => failed };
 }
 
 // simctl forwards a stop signal only after the in-simulator process has launched. An earlier
@@ -269,7 +264,7 @@ function noop(): void {}
 function createAppleProcessHandle(
   host: AppLogRuntimeHost,
   backgroundProcess: AppLogBackgroundProcess,
-  output: AppLogOutputSink,
+  output: ReturnType<typeof observeFirstWrite>,
   backend: LogBackend,
   outputPath: string,
 ) {
@@ -285,46 +280,41 @@ function createAppleProcessHandle(
   );
   const cleanupSteps = new Set([
     async () => await backgroundProcess.terminate(),
-    async () => await backgroundProcess.wait.then(() => undefined),
+    async () => await backgroundProcess.wait.then(noop, noop),
     async () => await backgroundProcess[Symbol.asyncDispose](),
-    async () => await output[Symbol.asyncDispose](),
+    async () => await output.sink[Symbol.asyncDispose](),
   ]);
-  let finishPromise:
-    | Promise<FinishOutcome<{ backend: LogBackend; outputPath: string; completedAt: number }>>
-    | undefined;
-  const finish = async () =>
-    (finishPromise ??= (async () => {
-      const failures = await cleanupInOrder(cleanupSteps);
-      if (failures.length > 0) {
-        finishPromise = undefined;
+  let cleanup: Promise<CleanupOutcome> | undefined;
+  const forceCleanup = () =>
+    (cleanup ??= settleAppLogCleanupSteps(cleanupSteps).then((failures): CleanupOutcome => {
+      if (failures.length === 0) return { status: 'cleaned' };
+      cleanup = undefined;
+      state = 'failed';
+      return {
+        status: 'cleanup-pending',
+        reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
+        message: 'Apple app-log cleanup did not settle every owned resource',
+      };
+    }));
+  return createAppLogLiveHandle({
+    inspect: () => ({ backend, state, startedAt }),
+    forceCleanup,
+    finish: async () => {
+      const outcome = await forceCleanup();
+      if (outcome.status === 'cleanup-pending') return outcome;
+      if (output.writeFailed()) {
         state = 'failed';
         return {
           status: 'cleanup-pending',
           reason: DURABLE_RESOURCE_REASONS.transportFailed.reason,
-          message: 'Apple app-log cleanup did not settle every owned resource',
-        } as const;
+          message: 'The Apple app-log output could not be written',
+        };
       }
       state = 'ended';
       return {
         status: 'completed',
         result: { backend, outputPath, completedAt: host.clock.now() },
-      } as const;
-    })());
-  return createAppLogLiveHandleFromFinish({
-    inspect: () => ({ backend, state, startedAt }),
-    finish,
+      };
+    },
   });
-}
-
-async function cleanupInOrder(steps: Set<() => Promise<void>>): Promise<unknown[]> {
-  const failures: unknown[] = [];
-  for (const step of steps) {
-    try {
-      await step();
-      steps.delete(step);
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  return failures;
 }

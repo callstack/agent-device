@@ -14,15 +14,19 @@ export type AndroidChunkRecorderStatus = Readonly<{
 export async function observeRecordedRecorders(
   transport: Transport,
   chunks: readonly NativeChunk[],
+  signal?: AbortSignal,
 ): Promise<readonly AndroidChunkRecorderStatus[]> {
   return await Promise.all(
     chunks.map(async (chunk) => ({
       chunk,
-      state: await transport.inspect({
-        pid: chunk.remotePid,
-        remotePath: chunk.remotePath,
-        startTime: chunk.remoteStartTime,
-      }),
+      state: await transport.inspect(
+        {
+          pid: chunk.remotePid,
+          remotePath: chunk.remotePath,
+          startTime: chunk.remoteStartTime,
+        },
+        signal,
+      ),
     })),
   );
 }

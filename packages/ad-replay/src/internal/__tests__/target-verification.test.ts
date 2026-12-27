@@ -1,3 +1,7 @@
+import type {
+  AdReplayGuardMismatchEvidence,
+  AdReplayLandmarkMismatchEvidence,
+} from '@agent-device/contracts/ad-replay-execution';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { TargetAnnotationV1 } from '@agent-device/contracts/replay';
@@ -6,8 +10,6 @@ import {
   deriveWaitLandmarkMismatchEvidence,
   planPostResolutionTargetVerification,
   planPreDispatchTargetVerification,
-  type AdReplayGuardMismatchEvidence,
-  type AdReplayLandmarkMismatchEvidence,
 } from '../target-verification.ts';
 
 /**
@@ -86,9 +88,9 @@ test('planPreDispatchTargetVerification: no recorded token means nothing to veri
 test('planPreDispatchTargetVerification: a @ref token skips the parse gate entirely', () => {
   const plan = planPreDispatchTargetVerification({
     recorded: recorded(),
-    token: '@e1~s0',
+    token: '@e1-s0',
   });
-  assert.deepEqual(plan, { kind: 'verify', token: '@e1~s0' });
+  assert.deepEqual(plan, { kind: 'verify', token: '@e1-s0' });
 });
 
 test("planPreDispatchTargetVerification: a parseable non-@ token proceeds to 'verify' (or 'recorded-unverifiable')", () => {
@@ -113,7 +115,7 @@ test('planPreDispatchTargetVerification: a malformed selector skips pre-dispatch
   assert.deepEqual(plan, { kind: 'skip' });
 });
 
-// Counterfactual (docs/agents/testing.md): removing the direct selector-engine
+// Counterfactual: removing the direct selector-engine
 // parse gate makes the malformed-selector case report `recorded-unverifiable`
 // instead of `skip`; the focused test was run red against that mutation and
 // restored before commit.

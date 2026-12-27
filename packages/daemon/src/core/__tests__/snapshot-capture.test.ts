@@ -1,5 +1,9 @@
 import { expect, test, vi } from 'vitest';
 import { captureSnapshot, captureSnapshotData } from '../snapshot-capture.ts';
+import {
+  attachSnapshotScreenReaderOrderEvidence,
+  readSnapshotScreenReaderOrderEvidence,
+} from '@agent-device/contracts/snapshot-private-evidence';
 import { summarizeSnapshotDiagnostics } from '@agent-device/contracts/capture';
 import { buildSnapshotVisibility } from '@agent-device/capture-kit/snapshot-visibility';
 import { ANDROID_EMULATOR, buildNodes, IOS_SIMULATOR, MACOS_DEVICE } from '@agent-device/test-kit';
@@ -104,6 +108,32 @@ test('buildSnapshotVisibility handles nodes with no scroll hints as non-partial'
   expect(vis.visibleNodeCount).toBe(2);
   expect(vis.totalNodeCount).toBe(2);
   expect(vis.reasons).toEqual([]);
+});
+
+test('a late canceled capture leaves timing and deferred stabilization unchanged', async () => {
+  const session = makeIosSession('canceled-capture');
+  session.deferredSurface = {
+    kind: 'stabilize',
+    action: 'swipe',
+    positionals: [],
+    markedAt: Date.now(),
+  };
+  const controller = new AbortController();
+  const reason = new Error('Canceled during capture');
+  const pending = captureSnapshot({
+    device: session.device,
+    session,
+    flags: {},
+    logPath: '/tmp/snapshot-capture-test.log',
+    signal: controller.signal,
+    captureData: async () => {
+      controller.abort(reason);
+      return { nodes: [], backend: 'xctest', producer: 'apple-runner' };
+    },
+  });
+  await expect(pending).rejects.toBe(reason);
+  expect(session.snapshotDiagnostics).toBeUndefined();
+  expect(session.deferredSurface).toMatchObject({ kind: 'stabilize' });
 });
 
 test('captureSnapshot composes post-gesture stabilization with Android freshness capture', async () => {
@@ -238,4 +268,26 @@ test('snapshot timing stats count the producer that served each capture', async 
     'simulator-ax-bridge': 2,
     'apple-runner': 1,
   });
+});
+
+test('captureSnapshot keeps the screen-reader order estimate on the built snapshot state', async () => {
+  captureSnapshotWithInteractor.mockClear();
+  const evidence = { windows: [{ nodeIndexes: [0], omittedStops: 0 }] };
+  captureSnapshotWithInteractor.mockResolvedValueOnce(
+    attachSnapshotScreenReaderOrderEvidence(
+      {
+        nodes: buildNodes([{ index: 0, type: 'android.widget.TextView', label: 'Title' }]),
+        backend: 'android',
+        producer: 'android-uiautomator',
+      },
+      () => evidence,
+    ),
+  );
+  const { snapshot } = await captureSnapshot({
+    device: ANDROID_EMULATOR,
+    session: undefined,
+    flags: {},
+    logPath: '/tmp/snapshot-capture-test.log',
+  });
+  expect(await readSnapshotScreenReaderOrderEvidence(snapshot)).toBe(evidence);
 });

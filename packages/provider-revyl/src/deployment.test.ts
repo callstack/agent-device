@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, test } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
 import {
@@ -11,14 +11,18 @@ import {
 } from './revyl-backend.fixtures.ts';
 import { deployRevylApp } from './deployment.ts';
 import { revylSessionIdForLease } from './device.ts';
+import { routeStorageTo } from './upload-storage.fixtures.ts';
 
 const openBackends: RevylFixtureBackend[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(openBackends.splice(0).map((fixture) => fixture.close()));
 });
 
 const UPLOAD_PATH = '/api/storage/put';
+const UPLOAD_URL = `https://storage.test${UPLOAD_PATH}`;
+
 /** The host environment the packer runs `tar` with. */
 const ENV = { PATH: '/usr/bin:/bin' };
 const DOWNLOAD_URL = 'https://storage.test/session-build';
@@ -26,11 +30,10 @@ const DOWNLOAD_URL = 'https://storage.test/session-build';
 /** A backend whose session accepts one upload and reports the install with `result`. */
 async function installingBackend(result: Record<string, unknown>, status = 'completed') {
   const sessionId = revylSessionIdForLease('lease-1');
-  let backendUrl = '';
   const fixture = await startRevylFixtureBackend({
     respond: {
       [`POST /api/v1/execution/device-sessions/${sessionId}/artifacts/upload-url`]: () => ({
-        body: { upload_url: `${backendUrl}${UPLOAD_PATH}`, download_url: DOWNLOAD_URL },
+        body: { upload_url: UPLOAD_URL, download_url: DOWNLOAD_URL },
       }),
       [`PUT ${UPLOAD_PATH}`]: { body: {} },
       'POST /api/v1/execution/device-proxy/run-1/install_async': {
@@ -41,7 +44,7 @@ async function installingBackend(result: Record<string, unknown>, status = 'comp
       },
     },
   });
-  backendUrl = fixture.backendUrl;
+  routeStorageTo(fixture.backendUrl);
   openBackends.push(fixture);
   const runtime = fixture.createRuntime();
   return { fixture, runtime };
@@ -179,11 +182,10 @@ test('a canceled install reports the cancellation', async () => {
 
 test('an install Revyl reports completed without a result is installed, with no identity of its own', async () => {
   const sessionId = revylSessionIdForLease('lease-1');
-  let backendUrl = '';
   const fixture = await startRevylFixtureBackend({
     respond: {
       [`POST /api/v1/execution/device-sessions/${sessionId}/artifacts/upload-url`]: () => ({
-        body: { upload_url: `${backendUrl}${UPLOAD_PATH}`, download_url: DOWNLOAD_URL },
+        body: { upload_url: UPLOAD_URL, download_url: DOWNLOAD_URL },
       }),
       [`PUT ${UPLOAD_PATH}`]: { body: {} },
       'POST /api/v1/execution/device-proxy/run-1/install_async': {
@@ -194,7 +196,7 @@ test('an install Revyl reports completed without a result is installed, with no 
       },
     },
   });
-  backendUrl = fixture.backendUrl;
+  routeStorageTo(fixture.backendUrl);
   openBackends.push(fixture);
   const { session } = await liveSession(fixture.createRuntime(), 'android');
   const dir = await mkdtempForTest('revyl-deploy-');

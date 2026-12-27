@@ -6,7 +6,7 @@ import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_TEARDOWN_GRACE_MS } from '@agent-device/daemon-contracts/daemon-process';
 import { DAEMON_QUIESCE_COMMAND } from '@agent-device/daemon-contracts/daemon-resolution';
-import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { isProcessAlive } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import {
@@ -38,29 +38,13 @@ vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
   sleep: vi.fn(async () => {}),
 }));
-// Reading the registration judges its lock owner, and one judgement runs one process-table snapshot.
-// A contention budget judges a registration these cases keep alive and unchanged, so its inspection is
-// read once from the real host and replayed for the rest of the loop. The seam answers only that one
-// lock path, and `afterEach` clears it.
-let recordedRegistrationLock:
-  | { readonly lockPath: string; readonly inspection: ProcessLockInspection }
-  | undefined;
-vi.mock('@agent-device/host-kit/file', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@agent-device/host-kit/file')>();
-  return {
-    ...actual,
-    inspectProcessLock: (lockPath: string) =>
-      recordedRegistrationLock?.lockPath === lockPath
-        ? recordedRegistrationLock.inspection
-        : actual.inspectProcessLock(lockPath),
-  };
-});
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import * as transport from '../daemon-client-transport.ts';
 import * as daemonClient from '../index.ts';
 import * as daemonEnsure from '../daemon-client-ensure.ts';
+import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
 
 // The explicit lifecycle: what an attach client may never do, and what `ensureDaemon` may do only
 // through the daemon's own answer. Daemons here are loopback stand-ins registered by real children,
@@ -99,7 +83,9 @@ function trackedClientCall<A extends readonly unknown[], R>(
 }
 
 const sendToDaemon = trackedClientCall(daemonClient.sendToDaemon);
-const ensureDaemon = trackedClientCall(daemonEnsure.ensureDaemon);
+const ensureDaemon = trackedClientCall((options: EnsureDaemonOptions) =>
+  daemonEnsure.ensureDaemon(options, daemonClient.lifecycleHostOf(options.host)),
+);
 
 /**
  * Waits for the client calls that outlived their case, so every launch they make is spent on the
@@ -143,30 +129,12 @@ afterEach(async () => {
     spawn.mockReset();
     vi.mocked(sleep).mockReset();
     vi.mocked(sleep).mockImplementation(async () => {});
-    recordedRegistrationLock = undefined;
     await finishRegisteredDaemonFixtures();
   });
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1)
     throw new AggregateError(failures, 'teardown reported more than one problem');
 });
-
-/**
- * Leaves the lock inspection of this registration at what the host really says right now. A daemon
- * that keeps changing under `ensureDaemon` is judged once per attempt and one judgement runs one
- * process-table snapshot, so the whole budget is snapshots of a registration these cases keep alive
- * and unchanged. The first snapshot is the host's own answer, taken here.
- */
-function registrationLockStaysAsRecorded(
-  paths: ReturnType<typeof stateDirAndPaths>['paths'],
-): void {
-  const inspection = inspectProcessLock(paths.lockPath);
-  if (inspection.state !== 'held')
-    assert.fail(
-      `the registered daemon must hold its own registration lock, saw "${inspection.state}"`,
-    );
-  recordedRegistrationLock = { lockPath: paths.lockPath, inspection };
-}
 
 /**
  * The budget clock, moved by this file: every wait advances it by `stepMs` while the loop keeps asking
@@ -236,7 +204,7 @@ test('attach reports a missing daemon without starting one', async (t) => {
   if (!(await withLoopback(t))) return;
   const { stateDir, paths } = stateDirAndPaths();
 
-  const error = await failureOf(sendToDaemon(request(stateDir), { daemonLifecycle: 'attach' }));
+  const error = await failureOf(sendToDaemon(request(stateDir)));
 
   assert.equal(error.details?.reason, 'daemon-not-running');
   assert.match(String(error.details?.hint), /agent-device devices --state-dir /);
@@ -255,7 +223,7 @@ test('attach reports an incompatible daemon with both identities and leaves it r
   });
 
   try {
-    const error = await failureOf(sendToDaemon(request(stateDir), { daemonLifecycle: 'attach' }));
+    const error = await failureOf(sendToDaemon(request(stateDir)));
 
     assert.equal(error.details?.reason, 'daemon-incompatible');
     assert.equal(identityIn(error, 'daemon').version, '0.0.0-stale');
@@ -278,14 +246,14 @@ for (const ownership of ['detached', 'embedded'] as const)
     await closeLoopbackServer(closed.server);
     const { child } = await registerDaemon(paths, { httpPort: closed.port, ownership });
 
-    const error = await failureOf(sendToDaemon(request(stateDir), { daemonLifecycle: 'attach' }));
+    const error = await failureOf(sendToDaemon(request(stateDir)));
 
     assert.equal(error.details?.reason, 'daemon-not-running');
     assert.equal(identityIn(error, 'daemon').pid, child.pid);
     assert.match(
       String(error.details?.hint),
       ownership === 'embedded'
-        ? /owned by host process \d+\. Close it there/
+        ? /owned by host process \d+\. Close it in that process/
         : /agent-device daemon stop/,
     );
     assert.equal(isProcessAlive(child.pid), true);
@@ -300,29 +268,29 @@ test('attach uses a compatible daemon and never lets a timeout retire it', async
   const send = vi.spyOn(transport, 'sendRequest');
 
   try {
-    const response = await sendToDaemon(request(stateDir), { daemonLifecycle: 'attach' });
+    const response = await sendToDaemon(request(stateDir));
     assert.deepEqual(response, { ok: true, data: { via: 'live' } });
     assert.equal(send.mock.calls.at(-1)?.[5]?.timeoutRecovery, 'none');
 
+    // The removed per-request lifecycle knob cannot resurrect the old kill path: an omitted context
+    // attaches too, and still may not retire the daemon on a timeout.
     await sendToDaemon(request(stateDir));
-    assert.equal(send.mock.calls.at(-1)?.[5]?.timeoutRecovery, 'retire-unresponsive');
+    assert.equal(send.mock.calls.at(-1)?.[5]?.timeoutRecovery, 'none');
     assert.equal(spawn.mock.calls.length, 0);
   } finally {
     await closeLoopbackServer(live.server);
   }
 });
 
-test('a remote connection never starts a local daemon in either lifecycle', async (t) => {
+test('a remote connection never starts a local daemon', async (t) => {
   if (!(await withLoopback(t))) return;
   const { stateDir } = stateDirAndPaths();
   const unreachable = await startScriptedDaemon(okResult({}));
   await closeLoopbackServer(unreachable.server);
   const remote = { daemonBaseUrl: `http://127.0.0.1:${unreachable.port}` };
 
-  for (const daemonLifecycle of ['attach', 'managed'] as const) {
-    const error = await failureOf(sendToDaemon(request(stateDir, remote), { daemonLifecycle }));
-    assert.match(error.message, /Remote daemon is unavailable/);
-  }
+  const error = await failureOf(sendToDaemon(request(stateDir, remote)));
+  assert.match(error.message, /Remote daemon is unavailable/);
   assert.equal(spawn.mock.calls.length, 0);
 });
 
@@ -350,6 +318,39 @@ test('ensureDaemon starts a missing daemon and reports why', async (t) => {
     assert.equal(again.started, false);
     assert.equal(again.daemon.pid, connection.daemon.pid);
     assert.equal(spawn.mock.calls.length, 1, 'a usable daemon is reused');
+  } finally {
+    await closeLoopbackServer(fresh.server);
+  }
+});
+
+test('ensureDaemon launches with a supplied host and refuses to reuse a daemon it did not start', async (t) => {
+  if (!(await withLoopback(t))) return;
+  const { stateDir, paths } = stateDirAndPaths();
+  const fresh = await startScriptedDaemon(okResult({}));
+  launchesFreshDaemonAt(paths, fresh.port);
+  const host = {
+    env: { ...process.env, AGENT_DEVICE_TEST_LAUNCH_MARKER: 'lease-1' },
+    cwd: path.dirname(stateDir),
+  };
+
+  try {
+    const connection = await ensureDaemon({ stateDir, daemonTransport: 'http', host });
+    assert.equal(connection.started, true);
+    assert.equal(spawn.mock.calls.length, 1);
+    const launch = spawn.mock.calls[0]?.[2];
+    assert.equal(launch?.env?.AGENT_DEVICE_TEST_LAUNCH_MARKER, 'lease-1');
+    assert.equal(launch?.cwd, host.cwd);
+
+    const refusal = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http', host }));
+    assert.equal(refusal.details?.reason, 'daemon-launch-host-unapplied');
+    assert.equal(
+      (refusal.details?.daemon as { pid?: number } | undefined)?.pid,
+      connection.daemon.pid,
+    );
+    assert.equal(spawn.mock.calls.length, 1, 'the running daemon is left alone');
+
+    const reused = await ensureDaemon({ stateDir, daemonTransport: 'http' });
+    assert.equal(reused.started, false, 'a call without host reuses it');
   } finally {
     await closeLoopbackServer(fresh.server);
   }
@@ -421,6 +422,29 @@ test('ensureDaemon replaces an incompatible idle daemon through a fenced quiesce
   } finally {
     await closeLoopbackServer(stale.server);
     await closeLoopbackServer(fresh.server);
+  }
+});
+
+test('ensureDaemon asks no daemon to leave when the process table is refused', async (t) => {
+  if (!(await withLoopback(t))) return;
+  const { stateDir, paths } = stateDirAndPaths();
+  const stale = await startScriptedDaemon(draining);
+  const { child } = await registerDaemon(paths, {
+    httpPort: stale.port,
+    version: '0.0.0-stale',
+    capabilities: ['quiesce'],
+  });
+  const refusal = new Error('refused');
+  vi.spyOn(hostProcess, 'assertProcessTableNotRefused').mockImplementation(() => {
+    throw refusal;
+  });
+  try {
+    await assert.rejects(ensureDaemon({ stateDir, daemonTransport: 'http' }), refusal);
+    assert.deepEqual(stale.rpcCommands, []);
+    assert.equal(isProcessAlive(child.pid), true);
+    assert.equal(spawn.mock.calls.length, 0);
+  } finally {
+    await closeLoopbackServer(stale.server);
   }
 });
 
@@ -564,6 +588,41 @@ test('ensureDaemon retires a daemon that timed out on quiesce and answers no liv
   }
 });
 
+// The route that force-retires a daemon which timed out on quiesce and answered no probe. A connect
+// the HOST refused is not a missed probe, so this daemon is neither retired nor spawned over.
+test('ensureDaemon reports a host denial instead of retiring a daemon whose quiesce timed out', async (t) => {
+  if (!(await withLoopback(t))) return;
+  const { stateDir, paths } = stateDirAndPaths();
+  const stale = await startScriptedDaemon(okResult({}));
+  const { child } = await registerDaemon(paths, {
+    httpPort: stale.port,
+    version: '0.0.0-stale',
+    capabilities: ['quiesce'],
+  });
+  vi.spyOn(transport, 'sendRequest').mockRejectedValueOnce(
+    new AppError('COMMAND_FAILED', 'Daemon request timed out', {
+      reason: 'daemon_transport_timeout',
+    }),
+  );
+  const liveness = await import('../daemon-client-liveness-probe.ts');
+  vi.spyOn(liveness, 'answersLivenessProbe').mockResolvedValue({
+    reachable: false,
+    denial: { errno: 'EPERM', transport: 'socket', port: stale.port },
+  });
+
+  try {
+    const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));
+
+    assert.equal(error.details?.reason, 'daemon-connect-denied');
+    assert.equal(error.details?.errno, 'EPERM');
+    assert.match(String(error.details?.hint), /A sandbox around this command/);
+    assert.equal(isProcessAlive(child.pid), true, 'a refused probe authorizes no signal');
+    assert.equal(spawn.mock.calls.length, 0, 'a daemon this client cannot see is not replaced');
+  } finally {
+    await closeLoopbackServer(stale.server);
+  }
+});
+
 test('ensureDaemon keeps a daemon that timed out on quiesce but still answers a probe', async (t) => {
   if (!(await withLoopback(t))) return;
   const { stateDir, paths } = stateDirAndPaths();
@@ -645,9 +704,7 @@ test('a live daemon on another transport is left alone when it cannot be asked t
     assert.equal(ensured.details?.reason, 'daemon-incompatible');
     assert.equal(ensured.details?.mismatch, 'no-quiesce');
 
-    const attached = await failureOf(
-      sendToDaemon(request(stateDir), { daemonLifecycle: 'attach' }),
-    );
+    const attached = await failureOf(sendToDaemon(request(stateDir)));
     assert.equal(attached.details?.reason, 'daemon-incompatible');
     assert.equal(attached.details?.mismatch, 'transport');
 
@@ -701,7 +758,6 @@ test('ensureDaemon reports contention when the daemon keeps changing under it', 
     version: '0.0.0-stale',
     capabilities: ['quiesce'],
   });
-  registrationLockStaysAsRecorded(paths);
   const clock = judgeAgainBudgetOnMovedClock(15_000);
 
   try {
@@ -828,9 +884,7 @@ test('a registration whose process is gone is not running, whatever version it n
   );
 
   try {
-    const attached = await failureOf(
-      sendToDaemon(request(stateDir), { daemonLifecycle: 'attach' }),
-    );
+    const attached = await failureOf(sendToDaemon(request(stateDir)));
     assert.equal(attached.details?.reason, 'daemon-not-running');
 
     // ensureDaemon replaces the dead registration without asking anyone to leave.
@@ -854,7 +908,6 @@ test('a quiesce the daemon never hears is judged again, not reported as a transp
     version: '0.0.0-stale',
     capabilities: ['quiesce'],
   });
-  registrationLockStaysAsRecorded(paths);
   const clock = judgeAgainBudgetOnMovedClock(15_000);
 
   const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));

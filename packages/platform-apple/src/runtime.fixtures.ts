@@ -62,6 +62,10 @@ export function platformRuntimeHostFixture(): PlatformRuntimeHost {
         startSimulator: async () => {
           throw new Error('unused');
         },
+        physicalDeviceRecorder: async () => 'runner',
+        startUsbCapture: async () => {
+          throw new Error('unused');
+        },
         inspectProcess: async () => 'missing',
         terminateProcess: async () => 'already-missing',
         inspectRunner: async () => 'missing',

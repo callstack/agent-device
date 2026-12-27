@@ -13,6 +13,7 @@ import type {
 import {
   isSnapshotBackend,
   snapshotProducerFacts,
+  snapshotRoleDialect,
   type SnapshotBackend,
   type SnapshotProducer,
   type SnapshotProducerRegistry,
@@ -22,6 +23,7 @@ import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
 
 export {
   isSnapshotBackend,
+  snapshotRoleDialect,
   type SnapshotBackend,
   type SnapshotProducer,
   type SnapshotProducerRegistry,
@@ -134,6 +136,10 @@ export type SnapshotState = {
   presentation?: SnapshotPresentation;
   /** Opaque equality key for iOS acquisition and presentation lineage. */
   comparisonKey?: string;
+  /** Opaque key for quiet pairs when the strict key carries a per-capture unknown-generation ID. */
+  quietComparisonKey?: string;
+  /** The capture producer guarantees ordered acquisition without replaying an earlier tree. */
+  orderedAcquisition?: true;
   /**
    * The occluding system surface this capture describes instead of app content. Consumers that
    * surface this tree to the agent disclose it through

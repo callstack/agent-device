@@ -76,6 +76,53 @@ test('parseImports distinguishes value, type-only, dynamic, and value re-export 
   );
 });
 
+test('parseImports marks the names written with a per-specifier type marker', () => {
+  const edges = parseImports(
+    [
+      "import { type HostProcessInfo, readProcessIdentities } from './host-process.ts';",
+      "import type { OwnedProcessRecordStore } from './store.ts';",
+      "import * as hostProcess from './namespace.ts';",
+    ].join('\n'),
+  );
+
+  assert.deepEqual(
+    edges.map(({ spec, typeOnly, symbols, typeSymbols }) => ({
+      spec,
+      typeOnly,
+      symbols,
+      typeSymbols,
+    })),
+    [
+      // One erased name and one real one: what the import loads is the real one alone.
+      {
+        spec: './host-process.ts',
+        typeOnly: false,
+        symbols: ['HostProcessInfo', 'readProcessIdentities'],
+        typeSymbols: ['HostProcessInfo'],
+      },
+      // Every name erased: the edge is type-only, and `symbols` still names them.
+      {
+        spec: './store.ts',
+        typeOnly: true,
+        symbols: ['OwnedProcessRecordStore'],
+        typeSymbols: [],
+      },
+      // A namespace import binds whatever the module exports, marked or not.
+      { spec: './namespace.ts', typeOnly: false, symbols: [], typeSymbols: [] },
+    ],
+  );
+});
+
+test('parseImports keeps a source name at runtime if any binding is a value', () => {
+  const edges = parseImports(
+    `import { "Mixed" as mixed, type "Mixed" as MixedType, type "OnlyType" as Alias } from './fixture.ts';`,
+  );
+  assert.deepEqual(
+    edges.map(({ symbols, typeSymbols }) => ({ symbols, typeSymbols })),
+    [{ symbols: ['Mixed', 'OnlyType'], typeSymbols: ['OnlyType'] }],
+  );
+});
+
 test('parseImports records TSImportType edges separately from dynamic imports', () => {
   const edges = parseImports(
     [
@@ -195,12 +242,6 @@ const RECORDED_IMPORT_TYPE_CASES = [
     'BoundTouchExecutor',
   ],
   [
-    'packages/daemon/src/execution/interaction/internal/interaction.ts',
-    'packages/contracts/src/android-observation.ts',
-    '@agent-device/contracts/android-observation',
-    'AndroidObservationAdapter',
-  ],
-  [
     'packages/daemon/src/core/snapshot-runtime-binding.ts',
     'packages/contracts/src/focus-runtime.ts',
     '@agent-device/contracts/focus-runtime',
@@ -226,7 +267,7 @@ const RECORDED_IMPORT_TYPE_CASES = [
   ],
 ] as const;
 
-test('the nine recorded TSImportType shapes resolve with source-side symbols', () => {
+test('the eight recorded TSImportType shapes resolve with source-side symbols', () => {
   const cases = RECORDED_IMPORT_TYPE_CASES;
   const sources = new Map<string, string>();
   const exports = new Map<string, string>();
@@ -293,6 +334,7 @@ test('parseImports detects multiline dynamic imports', () => {
       typeOnly: false,
       line: 1,
       symbols: [],
+      typeSymbols: [],
     },
   ]);
 });
@@ -307,6 +349,7 @@ test('parseImports resolves constant-template dynamic imports', () => {
       typeOnly: false,
       line: 1,
       symbols: [],
+      typeSymbols: [],
     },
   ]);
 });

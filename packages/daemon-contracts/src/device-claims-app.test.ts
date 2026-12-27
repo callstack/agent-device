@@ -106,7 +106,7 @@ for (const [failure, opener] of [
             ...params,
             env: process.env,
             command: 'prepare',
-            coveredBySession: 'whole',
+            coveredBySessions: ['whole'],
             coveredClaimIsOwnedByRequest: () => false,
             reconcileOrphanedDeviceClaim: async () => ({
               status: 'retained',
@@ -223,7 +223,7 @@ test.each(['covered-session', 'active-transient'] as const)(
           await acquireTransientDeviceClaim({
             device: mac,
             command: 'install',
-            coveredBySession: 'owner',
+            coveredBySessions: ['owner'],
             coveredClaimIsOwnedByRequest: () => false,
             workspace,
             stateDir: root,
@@ -247,7 +247,7 @@ test.each(['covered-session', 'active-transient'] as const)(
     const preview = await inspectDeviceClaimAcquisition({ ...shared, session: 'owner' });
     const actual = await acquireTransientDeviceClaim({
       ...shared,
-      coveredBySession: 'owner',
+      coveredBySessions: ['owner'],
       reconcileOrphanedDeviceClaim: async () => ({ status: 'retained', reason: 'test' }),
     });
     assert.equal(preview.length, 1);
@@ -342,7 +342,7 @@ test('a whole-Mac claim and a foreign app device claim exclude each other in bot
     device: mac,
     command: 'install',
     env: process.env,
-    coveredBySession: 'whole',
+    coveredBySessions: ['whole'],
     coveredClaimIsOwnedByRequest: () => false,
     workspace: '/whole',
     stateDir: appFirst,
@@ -381,7 +381,7 @@ test.each(['invalid-json', 'unknown'] as const)(
     const file = await seedForeignMacClaim(root, { bundleId: 'com.example.one' });
     if (failure === 'invalid-json') fs.writeFileSync(file, '{');
     else
-      vi.spyOn(claimInspection, 'inspectDeviceClaimsAsync').mockResolvedValue([
+      vi.spyOn(claimInspection, 'readDeviceClaimEntries').mockReturnValue([
         { fileName: path.basename(root), classification: 'unknown', error: 'EACCES' },
       ]);
     const before = fs.readFileSync(file, 'utf8');
@@ -444,7 +444,7 @@ test("a daemon's own app device claims exclude whole-Mac session and transient c
   const transient = await acquireTransientDeviceClaim({
     device: mac,
     command: 'install',
-    coveredBySession: 'app',
+    coveredBySessions: ['app'],
     coveredClaimIsOwnedByRequest: () => true,
     workspace: '/app',
     stateDir: root,
@@ -643,8 +643,8 @@ test('failed whole-Mac acquisition leaves its abandoned app fenced against forei
   const own = entries.find((entry) => claimedApp(entry.claim) === 'com.example.one')!;
   const foreign = entries.find((entry) => claimedApp(entry.claim) === 'com.example.two')!;
   const orderedScan = vi
-    .spyOn(claimInspection, 'inspectDeviceClaimsAsync')
-    .mockResolvedValue([own, foreign]);
+    .spyOn(claimInspection, 'readDeviceClaimEntries')
+    .mockReturnValue([own, foreign]);
   const whole = await acquireDeviceClaim({
     device: mac,
     session: 'whole',

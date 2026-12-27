@@ -18,9 +18,8 @@ import { stubbedAppleDeveloperDir } from './apple-toolchain-fixtures.ts';
 import type { ExecOptions, ExecResult } from '@agent-device/host-kit/command';
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { findXctestrun, scoreXctestrunCandidate } from '../runner-artifact.ts';
 import { evaluateExistingXctestrun } from '../runner-cache.ts';
-import { resolveExistingXctestrunProductPaths } from '../runner-xctestrun-products.ts';
+import { findXctestrun, scoreXctestrunCandidate } from '../runner-xctestrun-products.ts';
 import type { RunnerXctestrunCacheArtifacts } from '../runner-cache-metadata.ts';
 import {
   ensureXctestrunArtifact,
@@ -241,31 +240,6 @@ test('the build script and the metadata writer publish one iOS simulator identit
   });
 }, 120_000);
 
-test('an .xctestrun fixture holding paths that need XML escaping names those products', async () => {
-  // CI checkouts and fork names can carry `&` or `'`. Written into the plist unescaped they make
-  // it malformed, and the reuse cases built on this fixture would silently exercise a rebuild
-  // instead of the path they name.
-  const root = mkdtempForTestSync('agent-device-xctestrun-escaping-');
-  const projectRoot = path.join(root, "a & b's <worktree>");
-  const derivedPath = path.join(projectRoot, '.tmp', 'derived');
-  const bundlePath = path.join(
-    derivedPath,
-    'Build',
-    'Products',
-    'Debug-iphonesimulator',
-    "Runner & Co's.app",
-  );
-  await fs.promises.mkdir(bundlePath, { recursive: true });
-  await fs.promises.writeFile(path.join(bundlePath, 'Runner'), 'runner', { mode: 0o755 });
-  const xctestrunPath = path.join(derivedPath, 'Build', 'Products', 'Runner.xctestrun');
-  writeXctestrunFixture(xctestrunPath, {
-    projectRoot,
-    productRelativePaths: ["Debug-iphonesimulator/Runner & Co's.app"],
-  });
-
-  assert.deepEqual(await resolveExistingXctestrunProductPaths(xctestrunPath), [bundlePath]);
-});
-
 test('the metadata writer refuses a build log whose recipe it did not record', async () => {
   await withTempDir('runner-cache-metadata-', async (root) => {
     const project = seedRunnerBuildFixture(root);
@@ -317,6 +291,9 @@ function seedRunnerBuildFixture(root: string): RunnerBuildFixture {
   fs.writeFileSync(executablePath, Buffer.from('runner-executable\n'), { mode: 0o755 });
   fs.mkdirSync(path.join(projectRoot, 'apple', 'runner', 'AgentDeviceRunner'), { recursive: true });
   fs.writeFileSync(path.join(projectRoot, 'package.json'), '{"version":"0.19.0"}\n');
+  // A checkout: its runner sources change under one version, so every read fingerprints them.
+  fs.mkdirSync(path.join(projectRoot, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(projectRoot, 'src', 'daemon.ts'), '');
   fs.writeFileSync(
     path.join(projectRoot, 'apple', 'runner', 'AgentDeviceRunner', 'Runner.swift'),
     'final class Runner {}\n',
@@ -341,21 +318,10 @@ function seedRunnerBuildFixture(root: string): RunnerBuildFixture {
   );
   fs.mkdirSync(path.dirname(ignoredSharedSource), { recursive: true });
   fs.writeFileSync(ignoredSharedSource, 'ignored-one\n');
-  fs.writeFileSync(
-    xctestrunPath,
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>ProjectRootHint</key>
-  <string>${projectRoot}</string>
-  <key>ProductPaths</key>
-  <array>
-    <string>__TESTROOT__/Debug-iphonesimulator/Runner-Runner.app</string>
-  </array>
-</dict>
-</plist>`,
-  );
+  writeXctestrunFixture(xctestrunPath, {
+    projectRoot,
+    productRelativePaths: ['Debug-iphonesimulator/Runner-Runner.app'],
+  });
   const buildLogPath = path.join(derivedPath, 'Logs', 'agent-device-build-for-testing.log');
   fs.mkdirSync(path.dirname(buildLogPath), { recursive: true });
   return {
@@ -379,6 +345,20 @@ function runBuildSettings(project: RunnerBuildFixture): string[] {
   return emitted.stdout.split('\n').filter((line: string) => line !== '');
 }
 
+/**
+ * A `plutil` stand-in for the real processes: the xctestrun fixture already holds the JSON
+ * `plutil -convert json` would print, so the stand-in echoes the file. The scripts spawn `plutil`
+ * by name, which Linux does not provide.
+ */
+function plutilStandInDir(): string {
+  const dir = mkdtempForTestSync('runner-plutil-stand-in-');
+  const plutilPath = path.join(dir, 'plutil');
+  fs.writeFileSync(plutilPath, '#!/bin/sh\n# plutil -convert json -o - <file>\nexec cat "$5"\n', {
+    mode: 0o755,
+  });
+  return dir;
+}
+
 /** Runs one repository script in a real process, the way the build script does. */
 function runScript(
   cwd: string,
@@ -396,7 +376,11 @@ function runScript(
       cwd,
       encoding: 'utf8',
       // The script keys its cache on the stubbed Xcode, as the parent suite does.
-      env: { ...process.env, DEVELOPER_DIR: stubbedAppleDeveloperDir() },
+      env: {
+        ...process.env,
+        DEVELOPER_DIR: stubbedAppleDeveloperDir(),
+        PATH: `${plutilStandInDir()}${path.delimiter}${process.env.PATH ?? ''}`,
+      },
     },
   );
   return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };

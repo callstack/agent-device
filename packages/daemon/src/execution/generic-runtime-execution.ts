@@ -1,3 +1,4 @@
+import { orientationPositionals } from '@agent-device/contracts/platform-runtime-operations';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { ResolvedGenericExecution } from '../core/generic-leaf-execution.ts';
 import { resolveBoundFocusRuntime } from './focus-runtime.ts';
@@ -38,6 +39,7 @@ export async function resolveGenericRuntimeExecution(
   params: Readonly<{
     req: DaemonRequest;
     session: SessionState;
+    lifetimeId: string;
     context: DaemonCommandContext;
     createCommandSurface: CreateDaemonCommandSurface;
     /** The runtime host's working directory: the fallback base for a client-typed output path. */
@@ -48,7 +50,7 @@ export async function resolveGenericRuntimeExecution(
   if (isSystemButtonRouteCommand(params.req.command)) {
     return await resolveBoundSystemButtonRuntime(params.req.command, {
       device: params.session.device,
-      // Only `hardware-button` reads these; the resolver owns the arity refusal for a miss.
+      // Only `hardware-button` and `lock-screen` read these; their resolvers own the arity refusal.
       positionals: params.req.positionals,
       inspectFacts: params.inspectFacts,
       platformServices: params.platformServices,
@@ -102,7 +104,7 @@ export async function resolveGenericRuntimeExecution(
     case 'orientation':
       return await resolveBoundOrientationRuntime({
         device: params.session.device,
-        positionals: params.req.positionals ?? [],
+        positionals: orientationPositionals(params.req),
         inspectFacts: params.inspectFacts,
         platformServices: params.platformServices,
         bindDevice: params.bindDevice,

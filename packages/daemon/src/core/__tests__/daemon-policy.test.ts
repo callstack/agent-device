@@ -15,10 +15,16 @@ import {
   mkdtempForTestSync,
   createTestHostEnvironment,
 } from '@agent-device/test-kit';
-import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import {
+  createTestDeviceInventoryGateways,
+  testRequestScope,
+} from '@agent-device/device-selection/inventory-gateways-fixtures';
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import { makeIosSession } from '../../__tests__/support/session-factories.ts';
+import type { SessionState } from '../session-state.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { parseDaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
+import { acquireDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
 import {
   assertDaemonPolicyAdmitsRequest,
   restrictDeviceInventoryToDaemonPolicy,
@@ -52,14 +58,24 @@ function makeHandler(
     inventory?: readonly DeviceInfo[];
     providerInventory?: readonly DeviceInfo[];
     leaseRegistry?: LeaseRegistry;
+    bootOwnership?: SessionState['bootOwnership'];
   } = {},
 ) {
   const sessionStore = makeSessionStore('agent-device-daemon-policy-');
-  sessionStore.publish('default', makeIosSession('default', { appBundleId: 'com.example.app' }));
+  const host = createTestHostEnvironment({
+    env: { ...process.env, AGENT_DEVICE_CLAIMS_DIR: mkdtempForTestSync('policy-claims-') },
+  });
+  sessionStore.publish(
+    'default',
+    makeIosSession('default', {
+      appBundleId: 'com.example.app',
+      bootOwnership: options.bootOwnership,
+    }),
+  );
   const bind = vi.fn(lifecycleDeviceRuntimeGateway.bind);
   const inspectFacts = vi.fn(lifecycleDeviceRuntimeGateway.inspectFacts);
   const handler = createRequestHandler({
-    host: createTestHostEnvironment(),
+    host,
     createCommandSurface: fakeCreateCommandSurface,
     logPath: path.join(mkdtempForTestSync('daemon-policy'), 'daemon.log'),
     token: 'test-token',
@@ -81,7 +97,7 @@ function makeHandler(
     hostDiagnostics: hostDiagnosticsFixture(),
     daemonPolicy,
   });
-  return { handler, bind, inspectFacts };
+  return { handler, bind, inspectFacts, sessionStore, host };
 }
 
 function request(command: string, extra: Partial<DaemonRequest> = {}): DaemonRequest {
@@ -219,6 +235,17 @@ test('a session bound to a device outside the policy cannot inspect or bind it',
   expect(inspectFacts).not.toHaveBeenCalled();
   expect(bind).not.toHaveBeenCalled();
   expect(systemRuntimeSpies.appSwitcher).not.toHaveBeenCalled();
+});
+
+test('capabilities of a session device outside the policy is refused, not reported empty', async () => {
+  const { handler, inspectFacts } = makeHandler(
+    policy({ devices: { allow: [{ udid: 'sim-pinned' }] } }),
+  );
+
+  const response = await handler(request('capabilities'));
+
+  expectPolicyDenied(response, 'device');
+  expect(inspectFacts).not.toHaveBeenCalled();
 });
 
 test('device inventory lists only the devices the policy allows', async () => {
@@ -406,6 +433,28 @@ test('a policy that allows one app of the Mac admits that app only, never the wh
   expect(bind).not.toHaveBeenCalled();
 });
 
+test('app simulator discovery sees only the device ids the policy allows', async () => {
+  const requests: DeviceInventoryRequest[] = [];
+  const gateways = restrictDeviceInventoryToDaemonPolicy(
+    createTestDeviceInventoryGateways({
+      local: async (request) => {
+        requests.push(request);
+        return [];
+      },
+    }),
+    policy({ devices: { allow: [{ serial: 'phone' }, { serial: 'apksim:demo' }] } }),
+  );
+  await gateways.localOnly.discover(
+    { platform: 'android', includeAppSimulators: true },
+    testRequestScope,
+  );
+  await gateways.localOnly.discover({ platform: 'android' }, testRequestScope);
+  expect(requests.map((request) => request.appSimulatorAllowlist)).toEqual([
+    ['phone', 'apksim:demo'],
+    undefined,
+  ]);
+});
+
 test('on a Mac the policy does not allow, app resolution reports nothing the Mac has installed', async () => {
   const gateways = restrictDeviceInventoryToDaemonPolicy(
     createTestDeviceInventoryGateways({
@@ -490,4 +539,29 @@ test('a policy that allows one web session device admits that session only, neve
   for (const denied of [other, WEB_DESKTOP_DEVICE]) {
     expectPolicyDenied(await handler(openWeb(denied)), 'device');
   }
+});
+
+test('plain close uses the loaded policy dependency and releases a boot-owned session without shutdown', async () => {
+  const { handler, sessionStore, host } = makeHandler(
+    policy({ capabilities: { deny: ['device-shutdown'] } }),
+    { bootOwnership: 'proved' },
+  );
+  const session = sessionStore.get('default')!;
+  const claim = await acquireDeviceClaim({
+    env: host.env,
+    device: session.device,
+    session: 'default',
+    workspace: host.cwd,
+    stateDir: sessionStore.resolveDaemonStateDir(),
+    reconcileOrphanedDeviceClaim: async () => ({ status: 'reconciled' as const }),
+  });
+  if (claim.status !== 'acquired') throw new Error('Expected an owned device claim');
+  session.deviceClaim = claim.ownership;
+  const response = await handler(request('close'));
+  expect(response).toMatchObject({
+    ok: true,
+    data: { warnings: [expect.stringContaining('device-shutdown')] },
+  });
+  if (response.ok) expect(response.data?.shutdown).toBeUndefined();
+  expect(sessionStore.get('default')).toBeUndefined();
 });

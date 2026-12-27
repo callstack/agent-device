@@ -1,24 +1,27 @@
 import {
   ALERT_ACTION_RETRY_MS,
+  ALERT_LABEL_UNSUPPORTED_DETAILS,
+  ALERT_LABEL_UNSUPPORTED_MESSAGE,
   ALERT_MIN_READ_BUDGET_MS,
-  ALERT_NOT_FOUND_REASON,
-  ALERT_WAIT_TIMEOUT_REASON,
   ALERT_NOT_FOUND_RUNNER_CODE,
   ALERT_POLL_INTERVAL_MS,
+  ALERT_REFUSAL_REASONS,
   ALERT_RUNNER_MAX_BUDGET_MS,
   ALERT_UNRESOLVED_RUNNER_CODE,
   DEFAULT_ALERT_TIMEOUT_MS,
 } from '@agent-device/contracts/alert-contract';
 import type {
+  AcceptAlertInteractorOptions,
   AlertInteractorOptions,
   RunnerCallOptions,
 } from '@agent-device/contracts/interactor-types';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
+import { successText } from '@agent-device/kernel/success-text';
 import { sleep } from '@agent-device/host-kit/retry';
 import { runAppleRunnerCommand } from './core/runner-client.ts';
-import { runMacOsAlertAction } from './os/macos/helper.ts';
+import { macOsDesktop } from './core/macos-desktop.ts';
 
 /**
  * Apple's four alert legs. R59 moved them here from the daemon: how long to look for a transient
@@ -47,16 +50,21 @@ const ALERT_FALLBACK_HINT =
 function runAppleAlert(
   device: DeviceInfo,
   runnerOptions: RunnerCallOptions,
-  options: AlertInteractorOptions | undefined,
+  options: AcceptAlertInteractorOptions | undefined,
   env: Readonly<EnvMap>,
 ): (action: NativeAlertAction, timeoutMs: number) => Promise<Record<string, unknown>> {
   if (isMacOs(device)) {
+    if (options?.label !== undefined) {
+      throw new AppError('UNSUPPORTED_OPERATION', ALERT_LABEL_UNSUPPORTED_MESSAGE, {
+        ...ALERT_LABEL_UNSUPPORTED_DETAILS,
+      });
+    }
     const target =
       options?.surface === 'frontmost-app'
         ? { surface: options.surface }
         : { bundleId: options?.appBundleId, surface: options?.surface };
     return async (action) =>
-      (await runMacOsAlertAction(action, { ...target, env })) as Record<string, unknown>;
+      (await macOsDesktop().runAlertAction(action, { ...target, env })) as Record<string, unknown>;
   }
   return async (action, timeoutMs) =>
     await runAppleRunnerCommand(
@@ -65,20 +73,69 @@ function runAppleAlert(
         command: 'alert',
         action,
         appBundleId: options?.appBundleId,
+        ...(options?.label === undefined ? {} : { text: options.label }),
         timeoutMs: alertRunnerBudgetMs(timeoutMs),
+        ...(action === 'accept' && options?.launchConfirmationOnly
+          ? { launchConfirmationOnly: true }
+          : {}),
       },
       runnerOptions,
     );
 }
 
-/** The alert `read` settles with, or `undefined` when the backend reports a typed absence. */
+/**
+ * The `alert get` answer. Absence is one of its outcomes, not a failure of it: the read is the
+ * "is anything up?" probe, and every tree-based backend (Android, and the shared driver) answers
+ * a quiet screen with the `alertStatus` record whose `status` is `none`. The Apple backends state
+ * absence as typed evidence, so this leg settles it into that same record instead of passing the
+ * runner's `ALERT_NOT_FOUND` through as a failure. The acting legs (`accept`/`dismiss`) keep
+ * reporting absence as their typed refusal — nothing was pressed — through `actOnAppleAlert`.
+ * Every other read failure, including the runner's unreadable `ALERT_UNRESOLVED`, is not absence
+ * and is reported as itself.
+ */
+export async function readAppleAlertStatus(
+  device: DeviceInfo,
+  runnerOptions: RunnerCallOptions,
+  options: AlertInteractorOptions | undefined,
+  env: Readonly<EnvMap>,
+): Promise<Record<string, unknown>> {
+  try {
+    return await readAppleAlert(device, runnerOptions, options, env);
+  } catch (error) {
+    if (!isAlertNotFoundError(error)) throw error;
+    return {
+      kind: 'alertStatus',
+      platform: isMacOs(device) ? 'macos' : 'ios',
+      action: 'get',
+      alert: null,
+      status: 'none',
+      ...successText('No alert visible'),
+    };
+  }
+}
+
+/**
+ * The alert `read` settles with, or `undefined` when the backend reports a typed absence — as a
+ * failure, or as the `alertStatus` `status: none` record the get leg settles absence into.
+ */
 export async function alertIfPresent<T>(read: Promise<T>): Promise<T | undefined> {
   try {
-    return await read;
+    const alert = await read;
+    return isAlertNoneStatus(alert) ? undefined : alert;
   } catch (error) {
     if (isAlertNotFoundError(error)) return undefined;
     throw error;
   }
+}
+
+/** The typed-absence signature of the `alertStatus` record, checked before any probe result. */
+function isAlertNoneStatus(read: unknown): boolean {
+  return (
+    typeof read === 'object' &&
+    read !== null &&
+    (read as Record<string, unknown>)['kind'] === 'alertStatus' &&
+    (read as Record<string, unknown>)['status'] === 'none'
+  );
 }
 
 /**
@@ -140,7 +197,7 @@ export async function awaitAppleAlert(
   if (isAlertUnresolvedError(lastRetriable)) throw lastRetriable;
   throw new AppError('COMMAND_FAILED', 'alert wait timed out', {
     ...lastRetriable?.details,
-    reason: ALERT_WAIT_TIMEOUT_REASON,
+    reason: ALERT_REFUSAL_REASONS.waitTimeout.reason,
   });
 }
 
@@ -150,6 +207,8 @@ export async function awaitAppleAlert(
  * occurrence. A window exhausted on absence carries the scoped-snapshot fallback the agent needs
  * next; one exhausted on an unreadable prompt keeps the runner's own hint.
  *
+ * A labeled accept or dismiss retries absence only, never an unreadable prompt.
+ *
  * Retries start within `ALERT_ACTION_RETRY_MS`. Each XCTest runner retry gets at least
  * `ALERT_MIN_READ_BUDGET_MS` to avoid cutting alert acquisition short, so an in-flight retry
  * can finish after the retry window. The macOS helper ignores the read budget.
@@ -158,7 +217,7 @@ export async function actOnAppleAlert(
   device: DeviceInfo,
   runnerOptions: RunnerCallOptions,
   action: 'accept' | 'dismiss',
-  options: AlertInteractorOptions | undefined,
+  options: AcceptAlertInteractorOptions | undefined,
   env: Readonly<EnvMap>,
 ): Promise<Record<string, unknown>> {
   const runAlert = runAppleAlert(device, runnerOptions, options, env);
@@ -176,6 +235,9 @@ export async function actOnAppleAlert(
     } catch (error) {
       lastError = error;
       if (!isAlertRetriableError(error)) break;
+      // A named button belongs to the alert the runner saw. Once it saw one it could not finish
+      // reading, a retry could find a replacement carrying the same label, so only absence retries.
+      if (options?.label !== undefined && isAlertUnresolvedError(error)) break;
     }
     await sleep(ALERT_POLL_INTERVAL_MS);
   }
@@ -216,7 +278,7 @@ function isAlertNotFoundError(error: unknown): error is AppError {
   const details = error.details ?? {};
   return (
     details['runnerErrorCode'] === ALERT_NOT_FOUND_RUNNER_CODE ||
-    details['reason'] === ALERT_NOT_FOUND_REASON
+    details['reason'] === ALERT_REFUSAL_REASONS.notFound.reason
   );
 }
 

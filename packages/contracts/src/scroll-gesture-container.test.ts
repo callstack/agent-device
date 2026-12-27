@@ -82,10 +82,10 @@ test('a horizontal swipe that fits an offset container moves into it without sho
 test.each<ScrollDirection>(['up', 'down', 'left', 'right'])(
   'a %s swipe already inside its container keeps today’s endpoints and distance',
   (direction) => {
-    const unclamped = buildScrollGesturePlan({ direction, amount: 0.75, ...FRAME });
+    const unclamped = buildScrollGesturePlan({ direction, amount: 0.65, ...FRAME });
     const plan = buildScrollGesturePlan({
       direction,
-      amount: 0.75,
+      amount: 0.65,
       ...FRAME,
       container: FITTING_CONTAINER,
     });
@@ -94,6 +94,22 @@ test.each<ScrollDirection>(['up', 'down', 'left', 'right'])(
     assert.equal('requestedPixels' in plan, false);
   },
 );
+
+test('a swipe the start band shifted against its container edge is pulled back inside it', () => {
+  // Centred, an up 0.75 swipe spans y 109..765 and starts in the top 20% band. The band shifts it
+  // to 131..787, but the fitting container's inset ends at y=782, so the container moves it back.
+  const plan = buildScrollGesturePlan({
+    direction: 'up',
+    amount: 0.75,
+    ...FRAME,
+    container: FITTING_CONTAINER,
+  });
+
+  assert.ok(strictlyInside(plan, FITTING_CONTAINER), JSON.stringify(plan));
+  assert.deepEqual([plan.y1, plan.y2], [126, 782]);
+  assert.equal(plan.pixels, 656);
+  assert.equal('requestedPixels' in plan, false);
+});
 
 test('a swipe that fits an offset container moves into it without shortening', () => {
   const lowerContainer: Rect = { x: 0, y: 300, width: 402, height: 574 };
@@ -169,6 +185,96 @@ test.each<[ScrollDirection, string, Rect]>([
     assert.equal(plan.pixels, unclamped.pixels);
   },
 );
+
+test.each<[ScrollDirection, Rect]>([
+  ['up', { x: 120, y: 200, width: 3, height: 200 }],
+  ['down', { x: 120, y: 200, width: 3, height: 200 }],
+  ['left', { x: 100, y: 200, width: 200, height: 3 }],
+  ['right', { x: 100, y: 200, width: 200, height: 3 }],
+])(
+  'a %s swipe still clamps its scroll axis when the cross-axis inset is empty',
+  (direction, container) => {
+    const original = buildScrollGesturePlan({ direction, ...FRAME });
+    const plan = buildScrollGesturePlan({ direction, ...FRAME, container });
+    const vertical = direction === 'up' || direction === 'down';
+    const [start, end] = vertical ? [plan.y1, plan.y2] : [plan.x1, plan.x2];
+    const min = vertical ? container.y : container.x;
+    const max = min + (vertical ? container.height : container.width);
+    assert.ok(start > min && start < max && end > min && end < max, JSON.stringify(plan));
+    assert.equal(vertical ? plan.x1 : plan.y1, vertical ? original.x1 : original.y1);
+    assert.equal(plan.pixels, Math.abs(end - start));
+  },
+);
+
+test('a zero reference origin matches a plan that omits it', () => {
+  const omitted = buildScrollGesturePlan({
+    direction: 'down',
+    amount: 0.75,
+    ...FRAME,
+    container: FOOTERED_CONTAINER,
+  });
+  const explicit = buildScrollGesturePlan({
+    direction: 'down',
+    amount: 0.75,
+    ...FRAME,
+    referenceOrigin: { x: 0, y: 0 },
+    container: FOOTERED_CONTAINER,
+  });
+
+  assert.deepEqual(explicit, omitted);
+});
+
+test('an offset reference origin returns absolute endpoints inside the absolute container', () => {
+  const origin = { x: 40, y: 80 };
+  const container: Rect = {
+    x: origin.x + FOOTERED_CONTAINER.x,
+    y: origin.y + FOOTERED_CONTAINER.y,
+    width: FOOTERED_CONTAINER.width,
+    height: FOOTERED_CONTAINER.height,
+  };
+  const local = buildScrollGesturePlan({
+    direction: 'up',
+    amount: 0.75,
+    ...FRAME,
+    container: FOOTERED_CONTAINER,
+  });
+  const plan = buildScrollGesturePlan({
+    direction: 'up',
+    amount: 0.75,
+    ...FRAME,
+    referenceOrigin: origin,
+    container,
+  });
+
+  assert.deepEqual(
+    [plan.x1, plan.y1, plan.x2, plan.y2],
+    [local.x1 + origin.x, local.y1 + origin.y, local.x2 + origin.x, local.y2 + origin.y],
+  );
+  assert.ok(strictlyInside(plan, container), JSON.stringify(plan));
+  assert.equal(plan.pixels, local.pixels);
+  assert.equal(plan.requestedPixels, local.requestedPixels);
+  assert.equal(plan.referenceWidth, FRAME.referenceWidth);
+  assert.equal(plan.referenceHeight, FRAME.referenceHeight);
+});
+
+test('an offset reference origin shifts an unclamped swipe into the dispatch frame', () => {
+  const origin = { x: 40, y: 80 };
+  const local = buildScrollGesturePlan({ direction: 'down', amount: 0.75, ...FRAME });
+  const plan = buildScrollGesturePlan({
+    direction: 'down',
+    amount: 0.75,
+    ...FRAME,
+    referenceOrigin: origin,
+  });
+
+  assert.deepEqual(plan, {
+    ...local,
+    x1: local.x1 + origin.x,
+    y1: local.y1 + origin.y,
+    x2: local.x2 + origin.x,
+    y2: local.y2 + origin.y,
+  });
+});
 
 test('a container lying wholly in the padding of the scrolled axis leaves the padded swipe as it was', () => {
   const statusBand: Rect = { x: 0, y: 0, width: 402, height: PADDED_TOP - 1 };

@@ -12,7 +12,15 @@ import { createDetachedAttempts } from '../detached-attempt.ts';
 import { snapshotSourceSocketPath } from './host.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { bridgeProcessExited } from './process.ts';
-import { createSnapshotBridgeDescribeRequest, encodeSnapshotBridgeFrame } from './protocol.ts';
+import {
+  acceptSnapshotBridgeEnvelope,
+  acceptSnapshotBridgeForegroundOwner,
+  createSnapshotBridgeDescribeRequest,
+  createSnapshotBridgeForegroundOwnerRequest,
+  encodeSnapshotBridgeFrame,
+  type SnapshotBridgeEnvelope,
+  type SnapshotBridgeForegroundOwner,
+} from './protocol.ts';
 import { roundTripSnapshotBridge } from './transport.ts';
 import type {
   SnapshotSourceBridgeBinary,
@@ -22,7 +30,6 @@ import type {
   SnapshotSourceSocket,
   SnapshotSourceTarget,
 } from './types.ts';
-import type { SnapshotBridgeEnvelope } from './protocol.ts';
 
 const CONNECT_RETRY_DELAY_MS = 20;
 const CONNECT_ATTEMPT_TIMEOUT_MS = 250;
@@ -65,6 +72,18 @@ type BridgeEntry =
       session: BridgeSession;
     }>;
 
+/** What starting or reaching a Simulator's bridge needs, whichever request it then answers. */
+type BridgeSessionRequest = Readonly<{
+  simulator: SnapshotSourceTarget['simulator'];
+  bridge: SnapshotSourceBridgeBinary;
+  /** The target generation a startup failure is remembered for; a foreground-owner read has none. */
+  generation?: string;
+  readinessDeadline?: SnapshotSourceDeadline;
+}>;
+
+type SnapshotForegroundOwnerRequest = Omit<BridgeSessionRequest, 'generation'> &
+  Readonly<{ limits: SnapshotSourceLimits; deadline: SnapshotSourceDeadline }>;
+
 type SnapshotBridgeRequest = Readonly<{
   target: SnapshotSourceTarget;
   bridge: SnapshotSourceBridgeBinary;
@@ -72,6 +91,7 @@ type SnapshotBridgeRequest = Readonly<{
   maxDepth: number;
   nativeLevelsHint?: number;
   surfaceHostExecutables?: readonly string[];
+  requireFullScreenWindow?: true;
   deadline: SnapshotSourceDeadline;
   readinessDeadline?: SnapshotSourceDeadline;
 }>;
@@ -80,9 +100,14 @@ export class SnapshotBridgeManager {
   private readonly entries = new Map<string, BridgeEntry>();
   private readonly startupFailures = new Map<
     string,
-    Readonly<{ generation: string; failure: SnapshotSourceError }>
+    Readonly<{ generation: string | undefined; failure: SnapshotSourceError }>
   >();
   private readonly requestQueues = new Map<string, Promise<void>>();
+  /** Per Simulator, the guest's start time for the newest target generation a `ps` read verified. */
+  private readonly targetStartTimes = new Map<
+    string,
+    Readonly<{ generation: string; startTime: string }>
+  >();
   /**
    * Every turn and creation underway. The queue names only the newest request for a Simulator, so this
    * is how `close()` reaches a creation, and a capture already in flight behind it, from the moment
@@ -109,6 +134,44 @@ export class SnapshotBridgeManager {
     );
   }
 
+  /**
+   * Names the primary foreground owner on the Simulator, in the same per-Simulator turn order as the
+   * tree reads. It proves nothing about a later read: a describe request for that pid does.
+   */
+  async readForegroundOwner(
+    input: SnapshotForegroundOwnerRequest,
+  ): Promise<SnapshotBridgeForegroundOwner> {
+    if (this.closed) throw closedSourceRefusal();
+    return await this.withSimulatorLock(input.simulator.udid, input.deadline, async (turn) => {
+      if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+      const udid = input.simulator.udid;
+      const previousSession = liveSession(this.entries.get(udid));
+      const session = await this.ensureSession(udid, input, input.deadline, turn);
+      try {
+        const socket =
+          session.socket && !session.socket.destroyed
+            ? session.socket
+            : await this.connectUntilReady(session, input.deadline, turn.interrupt.signal);
+        if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+        const requestId = randomUUID();
+        return await roundTripSnapshotBridge({
+          process: session.process,
+          socket,
+          frame: encodeSnapshotBridgeFrame(
+            createSnapshotBridgeForegroundOwnerRequest(requestId),
+            input.limits,
+          ),
+          deadline: input.deadline,
+          limits: input.limits,
+          host: this.host,
+          accept: (envelope) => acceptSnapshotBridgeForegroundOwner(envelope, requestId),
+        });
+      } catch (error) {
+        throw await this.handleRequestFailure(error, session, previousSession);
+      }
+    });
+  }
+
   private async requestInSimulator(
     input: SnapshotBridgeRequest,
     turn: OwnedWork,
@@ -118,11 +181,46 @@ export class SnapshotBridgeManager {
     remainingSnapshotSourceMs(deadline, 'bridge-request-deadline');
     const udid = input.target.simulator.udid;
     const previousSession = liveSession(this.entries.get(udid));
-    const session = await this.ensureSession(udid, input, deadline, turn);
+    const session = await this.ensureSession(udid, bridgeSessionRequest(input), deadline, turn);
     try {
-      const targetStartTime = await this.readTargetStartTime(input.target, deadline);
-      const envelope = await this.exchange(session, input, deadline, turn);
-      await this.assertTargetStillCurrent(input.target, targetStartTime, deadline);
+      // The guest reads the target's start time around the tree and refuses a read whose expected
+      // start time names another process, so a generation it already answered for needs no `ps`.
+      const learned = this.targetStartTimes.get(udid);
+      const expectedStartTime =
+        learned?.generation === input.target.generation ? learned.startTime : undefined;
+      // A resolved target carries the start time its resolver just read, so only the read after the
+      // exchange is needed: an unchanged start time then proves the tree came from that process.
+      const verifiedStartTime = input.target.processStartTime;
+      const targetStartTime =
+        expectedStartTime !== undefined
+          ? verifiedStartTime
+          : (verifiedStartTime ?? (await this.readTargetStartTime(input.target, deadline)));
+      let envelope: SnapshotBridgeEnvelope;
+      try {
+        envelope = await this.exchange(session, input, deadline, turn, expectedStartTime);
+      } catch (error) {
+        // A read that met a replaced or exited process fails as that, not as the bridge's refusal. A
+        // close keeps its own failure; a cancelled or expired request has no deadline left to read in.
+        if (verifiedStartTime !== undefined && !refusedByClose(this.closed, turn)) {
+          await this.throwIfTargetReplaced(input.target, verifiedStartTime, deadline);
+        }
+        throw error;
+      }
+      // Only a tree that carries the expected start time is proven in the guest; any other tree
+      // gets the `ps` read, which also ties the guest's start time to this generation.
+      if (expectedStartTime === undefined || envelope.processStartTime !== expectedStartTime) {
+        await this.assertTargetStillCurrent(
+          input.target,
+          targetStartTime ?? (await this.readTargetStartTime(input.target, deadline)),
+          deadline,
+        );
+        if (typeof envelope.processStartTime === 'string' && envelope.processStartTime) {
+          this.targetStartTimes.set(udid, {
+            generation: input.target.generation,
+            startTime: envelope.processStartTime,
+          });
+        }
+      }
       return envelope;
     } catch (error) {
       const normalized = await this.handleRequestFailure(error, session, previousSession);
@@ -152,10 +250,7 @@ export class SnapshotBridgeManager {
     action: (turn: OwnedWork) => Promise<T>,
   ): Promise<T> {
     const previous = this.requestQueues.get(udid) ?? Promise.resolve();
-    let releaseTurn!: () => void;
-    const turnFinished = new Promise<void>((resolve) => {
-      releaseTurn = resolve;
-    });
+    const { promise: turnFinished, resolve: releaseTurn } = Promise.withResolvers<void>();
     const turn: OwnedWork = { interrupt: new AbortController(), settled: turnFinished };
     // Registered before the first await, so it happens in the same synchronous step as the `closed`
     // check in `request()`: a turn can never join the active set after `close()` has read it.
@@ -192,6 +287,7 @@ export class SnapshotBridgeManager {
     this.closed = true;
     this.readiness.close();
     this.startupFailures.clear();
+    this.targetStartTimes.clear();
     const adopted = [...this.activeWork];
     this.requestQueues.clear();
     for (const work of adopted) work.interrupt.abort();
@@ -212,7 +308,7 @@ export class SnapshotBridgeManager {
 
   private async ensureSession(
     udid: string,
-    input: SnapshotBridgeRequest,
+    input: BridgeSessionRequest,
     deadline: SnapshotSourceDeadline,
     turn: OwnedWork,
   ): Promise<BridgeSession> {
@@ -230,7 +326,9 @@ export class SnapshotBridgeManager {
     if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
     const startupFailure = this.startupFailures.get(udid);
     this.startupFailures.delete(udid);
-    if (startupFailure?.generation === input.target.generation) throw startupFailure.failure;
+    if (startupFailure && startupFailure.generation === input.generation) {
+      throw startupFailure.failure;
+    }
     const waitDeadline =
       input.readinessDeadline ??
       createSnapshotSourceDeadline(
@@ -243,7 +341,7 @@ export class SnapshotBridgeManager {
           this.createSession(udid, input, signal).catch((error: unknown) => {
             const failure = asSnapshotSourceError(error);
             if (!this.closed) {
-              this.startupFailures.set(udid, { generation: input.target.generation, failure });
+              this.startupFailures.set(udid, { generation: input.generation, failure });
             }
             throw failure;
           }),
@@ -285,14 +383,11 @@ export class SnapshotBridgeManager {
 
   private async createSession(
     udid: string,
-    input: SnapshotBridgeRequest,
+    input: BridgeSessionRequest,
     signal: AbortSignal,
   ): Promise<BridgeSession> {
     const socketPath = snapshotSourceSocketPath(this.host, udid, this.ownerId);
-    let resolveSettled!: () => void;
-    const settled = new Promise<void>((resolve) => {
-      resolveSettled = resolve;
-    });
+    const { promise: settled, resolve: resolveSettled } = Promise.withResolvers<void>();
     const creation: OwnedWork = { interrupt: new AbortController(), settled };
     const expiry = new AbortController();
     const timer = setTimeout(() => expiry.abort(), 10000);
@@ -324,7 +419,7 @@ export class SnapshotBridgeManager {
         udid,
         bridgePath: input.bridge.path,
         socketPath,
-        process: this.host.start(input.target.simulator, input.bridge.path, socketPath, {
+        process: this.host.start(input.simulator, input.bridge.path, socketPath, {
           signal: deadline.signal,
         }),
       };
@@ -475,6 +570,7 @@ export class SnapshotBridgeManager {
     input: SnapshotBridgeRequest,
     deadline: SnapshotSourceDeadline,
     turn: OwnedWork,
+    expectedProcessStartTime: string | undefined,
   ): Promise<SnapshotBridgeEnvelope> {
     const socket =
       session.socket && !session.socket.destroyed
@@ -502,18 +598,23 @@ export class SnapshotBridgeManager {
             },
           }
         : {}),
+      ...(expectedProcessStartTime !== undefined ? { expectedProcessStartTime } : {}),
+      ...(input.requireFullScreenWindow ? { requireFullScreenWindow: true as const } : {}),
     });
     const frame = encodeSnapshotBridgeFrame(request, input.limits);
     return await roundTripSnapshotBridge({
       process: session.process,
       socket,
       frame,
-      requestId,
       deadline,
       limits: input.limits,
-      expectedPid: input.target.pid,
-      expectedGeneration: input.target.generation,
       host: this.host,
+      accept: (envelope) =>
+        acceptSnapshotBridgeEnvelope(envelope, {
+          requestId,
+          pid: input.target.pid,
+          generation: input.target.generation,
+        }),
     });
   }
 
@@ -540,6 +641,37 @@ export class SnapshotBridgeManager {
       });
     }
     return startTime;
+  }
+
+  /** The stale-target failure a replaced or exited target explains; an unreadable identity explains nothing. */
+  private async throwIfTargetReplaced(
+    target: SnapshotSourceTarget,
+    expectedStartTime: string,
+    deadline: SnapshotSourceDeadline,
+  ): Promise<void> {
+    let observedStartTime: string | null;
+    try {
+      observedStartTime = await this.host.readTargetProcessStartTime(target.pid, {
+        signal: deadline.signal,
+        timeoutMs: remainingSnapshotSourceMs(deadline, 'target-identity-deadline'),
+      });
+    } catch {
+      return;
+    }
+    if (!observedStartTime) {
+      throw snapshotSourceError('stale-target', 'target-process-unavailable', {
+        pid: target.pid,
+        generation: target.generation,
+      });
+    }
+    if (observedStartTime !== expectedStartTime) {
+      throw snapshotSourceError('stale-target', 'target-process-changed', {
+        pid: target.pid,
+        generation: target.generation,
+        expectedStartTime,
+        observedStartTime,
+      });
+    }
   }
 
   private async assertTargetStillCurrent(
@@ -579,6 +711,15 @@ export class SnapshotBridgeManager {
     }
     await this.host.remove(session.socketPath);
   }
+}
+
+function bridgeSessionRequest(input: SnapshotBridgeRequest): BridgeSessionRequest {
+  return {
+    simulator: input.target.simulator,
+    bridge: input.bridge,
+    generation: input.target.generation,
+    readinessDeadline: input.readinessDeadline,
+  };
 }
 
 function retireBridgeSocket(session: BridgeSession, socket = session.socket): void {

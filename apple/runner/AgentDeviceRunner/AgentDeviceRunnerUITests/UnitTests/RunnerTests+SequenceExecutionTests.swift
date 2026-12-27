@@ -175,44 +175,50 @@ extension RunnerTests {
 }
 #endif
 
-#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
+  /// On a simulator a synthesized tap step whose HID contact cannot be prepared fails with the HID
+  /// refusal; no XCTest coordinate tap runs in its place.
   @MainActor
-  func testSynthesizedSequenceTapFallsBackToXCTestCoordinateTapWhenAccessibilityIsUnavailable() throws {
-    let restoreSynthesizedTap = try forceSynthesizedTapFailure()
+  func testSynthesizedSequenceTapRefusesWithoutAnXCTestCoordinateTapWhenTheSimulatorHIDTapCannotBePrepared() throws {
+    let restoreHIDTap = try makeSimulatorHIDTapUnavailable()
     app.launch()
     mainOwned.app = app
     defer {
-      restoreSynthesizedTap()
+      restoreHIDTap()
       invalidateCachedTarget(reason: "unit_test_cleanup")
       app.terminate()
     }
     let label = app.staticTexts["Agent Device Runner"]
     XCTAssertTrue(label.waitForFixtureExistence(timeout: appExistenceTimeout))
     let point = CGPoint(x: label.frame.midX, y: label.frame.midY)
-    mainOwned.accessibilityHealth = .unavailable
+    mainOwned.accessibilityHealth = .healthy
     let command = try runnerCommandFixture(
-      #"{"command":"sequence","commandId":"sequence-synthesized-tap-fallback","steps":[{"kind":"tap","x":\#(point.x),"y":\#(point.y),"synthesized":true}]}"#
+      #"{"command":"sequence","commandId":"sequence-synthesized-tap-hid-refusal","steps":[{"kind":"tap","x":\#(point.x),"y":\#(point.y),"synthesized":true}]}"#
     )
 
     let response = try executeOnMainPrepared(command: command, activeApp: app)
 
-    XCTAssertTrue(response.ok)
-    XCTAssertEqual(response.data?.completedSteps, 1)
-    XCTAssertNil(response.data?.failedStepIndex)
-    XCTAssertEqual(response.data?.sequenceResults?.first?.ok, true)
+    let step = try XCTUnwrap(response.data?.sequenceResults?.first)
+    XCTAssertEqual(response.data?.completedSteps, 0)
+    XCTAssertEqual(response.data?.failedStepIndex, 0)
+    let refusal = Self.simulatorHIDTapRefusal(reason: Self.stubbedSimulatorHIDTapFailure)
+    XCTAssertFalse(step.ok)
+    XCTAssertEqual(step.errorCode, "UNSUPPORTED_OPERATION")
+    XCTAssertEqual(step.errorMessage, refusal.message)
+    XCTAssertEqual(step.errorHint, refusal.hint)
   }
 }
 #endif
 
-#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
   /// The iOS backend sends coordinate taps as synthesized steps. Where neither a window nor the sole
   /// screen gives that tap a context, its touch frame reads the app frame. On a tree XCTest cannot
-  /// snapshot that read is held, and the tap is synthesized without a touch frame, as the
-  /// synthesized `tap` command is.
+  /// snapshot that read is held. On a simulator the HID contact then needs the display size the
+  /// test hides, so the step refuses, with no recorded issue and no XCTest coordinate tap.
   @MainActor
-  func testSynthesizedTapSequenceWithoutASynthesisContextOnAnUnserializableTreeTapsWithoutARecordedIssue() throws {
+  func testSynthesizedTapSequenceWithoutASynthesisContextOnAnUnserializableTreeRefusesWithoutARecordedIssue() throws {
     app.launch()
     mainOwned.app = app
     let restoreDisplay = try simulateUnreadableDisplay()
@@ -232,10 +238,14 @@ extension RunnerTests {
     let response = try executeOnMainPrepared(command: sequence, activeApp: app)
 
     XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore))
-    XCTAssertTrue(response.ok, String(describing: response.error))
-    XCTAssertEqual(response.data?.completedSteps, 1)
-    XCTAssertNil(response.data?.failedStepIndex)
-    XCTAssertEqual(response.data?.sequenceResults?.first?.ok, true)
+    XCTAssertEqual(response.data?.completedSteps, 0)
+    XCTAssertEqual(response.data?.failedStepIndex, 0)
+    let step = try XCTUnwrap(response.data?.sequenceResults?.first)
+    let refusal = Self.simulatorHIDTapRefusal(reason: "the display size could not be read")
+    XCTAssertFalse(step.ok)
+    XCTAssertEqual(step.errorCode, "UNSUPPORTED_OPERATION")
+    XCTAssertEqual(step.errorMessage, refusal.message)
+    XCTAssertEqual(step.errorHint, refusal.hint)
     XCTAssertEqual(RunnerCoordinateTapCounter.taps, 0)
   }
 }

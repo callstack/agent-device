@@ -43,11 +43,11 @@ test('affected selection is deduplicated and registry-ordered', () => {
       'packages/selectors/src/internal/parse.ts',
       'packages/selectors/src/internal/match.ts',
       'packages/kernel/src/errors.ts',
-      'docs/agents/testing.md',
+      'docs/agents/review.md',
     ]),
     ['kernel-errors', 'selectors'],
   );
-  assert.deepEqual(affectedModules(['docs/agents/testing.md']), []);
+  assert.deepEqual(affectedModules(['docs/agents/review.md']), []);
 });
 
 test('mutate globs default to every module and narrow on request', () => {

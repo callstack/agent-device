@@ -30,7 +30,7 @@ export const tvRemoteButtonSchema: JsonSchema = {
 };
 
 const tvRemoteCommandDescription =
-  'Press or long-press a TV remote button on Android TV, tvOS, or Vega OS. Android TV also supports volume, power, media, channel, guide, captions, input, color keys, and android-keycode:N. tvOS and Vega OS support up, down, left, right, select, menu, home, and back. Phones and WebDriver sessions are unsupported. The aliases ok, center, and enter map to select.';
+  'Press or long-press a TV remote button on Android TV, tvOS, or Vega OS. Android TV also supports volume, power, media, channel, guide, captions, input, color keys, and android-keycode:N. tvOS and Vega OS support up, down, left, right, select, menu, home, and back; Vega OS also supports channel-up and channel-down. Phones and WebDriver sessions are unsupported. The aliases ok, center, and enter map to select.';
 
 const tvRemoteCommandMetadata = defineFieldCommandMetadata(
   TV_REMOTE_COMMAND_NAME,

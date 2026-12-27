@@ -48,7 +48,7 @@ export function snapshotBarKind(
     );
     return APPLE_BAR_KINDS.find(([name]) => names.includes(name))?.[1];
   }
-  if (producer === 'android-uiautomator') {
+  if (producer === 'android-uiautomator' || producer === 'apksim-views') {
     const names = [node.type, node.role, node.subrole];
     return ANDROID_BAR_KINDS.find(([name]) => names.includes(name))?.[1];
   }

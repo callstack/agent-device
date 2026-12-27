@@ -131,7 +131,10 @@ export type CommitProfile = {
   index: number;
   /** Milliseconds since the first commit of the profile. */
   atMs: number;
+  /** Duration of the largest updated subtree, as reported by React DevTools. */
   durationMs: number;
+  /** Total render work, including fibers without component names. */
+  workMs: number;
   rendered: number;
   mounts: number;
   updaters: ComponentId[];
@@ -319,6 +322,10 @@ export function selectPropKindRequests(profile: RawReactProfile): PropKindReques
 function summarizeCommits(profile: RawReactProfile): CommitProfile[] {
   const origin = profile.commits[0]?.timestamp ?? 0;
   return profile.commits.map((commit, index) => {
+    let workMs = 0;
+    for (let offset = 2; offset < commit.fibers.length; offset += 3) {
+      workMs += commit.fibers[offset]!;
+    }
     const byComponent = new Map<string, CommitComponent>();
     let rendered = 0;
     let mounts = 0;
@@ -345,6 +352,7 @@ function summarizeCommits(profile: RawReactProfile): CommitProfile[] {
       index,
       atMs: Math.round(commit.timestamp - origin),
       durationMs: commit.duration,
+      workMs,
       rendered,
       mounts,
       updaters: componentsOf(profile, commit.updaters),

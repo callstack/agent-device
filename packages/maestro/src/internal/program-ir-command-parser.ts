@@ -105,41 +105,43 @@ type CommandValueParser = (
   context: MaestroProgramParseContext,
 ) => MaestroCommand;
 
-const COMMAND_VALUE_PARSERS: Readonly<Record<string, CommandValueParser>> = {
-  launchApp: parseLaunchApp,
-  tapOn: parseMaestroTapOnCommand,
-  doubleTapOn: parseMaestroDoubleTapOnCommand,
-  longPressOn: parseMaestroLongPressOnCommand,
-  inputText: parseInputText,
-  eraseText: parseEraseText,
-  openLink: parseOpenLink,
-  assertVisible: (value, node, context) =>
-    parseMaestroAssertion('assertVisible', value, node, context),
-  assertNotVisible: (value, node, context) =>
-    parseMaestroAssertion('assertNotVisible', value, node, context),
-  assertTrue: parseAssertTrue,
-  extendedWaitUntil: parseExtendedWaitUntil,
-  takeScreenshot: parseTakeScreenshot,
-  scroll: parseScroll,
-  scrollUntilVisible: parseScrollUntilVisible,
-  swipe: parseMaestroSwipeCommand,
-  hideKeyboard: parseHideKeyboard,
-  pressKey: parsePressKey,
-  back: parseBack,
-  waitForAnimationToEnd: parseWaitForAnimationToEnd,
-  stopApp: parseStopApp,
-  killApp: parseKillApp,
-  setPermissions: parseSetPermissions,
-  clearState: parseClearState,
-  runScript: parseMaestroRunScriptCommand,
-  evalScript: parseEvalScript,
-  runFlow: (value, node, context) =>
-    parseMaestroRunFlowCommand(value, node, context, parseMaestroCommandList),
-  repeat: (value, node, context) =>
-    parseMaestroRepeatCommand(value, node, context, parseMaestroCommandList),
-  retry: (value, node, context) =>
-    parseMaestroRetryCommand(value, node, context, parseMaestroCommandList),
-};
+const COMMAND_VALUE_PARSERS: ReadonlyMap<string, CommandValueParser> = new Map(
+  Object.entries({
+    launchApp: parseLaunchApp,
+    tapOn: parseMaestroTapOnCommand,
+    doubleTapOn: parseMaestroDoubleTapOnCommand,
+    longPressOn: parseMaestroLongPressOnCommand,
+    inputText: parseInputText,
+    eraseText: parseEraseText,
+    openLink: parseOpenLink,
+    assertVisible: (value, node, context) =>
+      parseMaestroAssertion('assertVisible', value, node, context),
+    assertNotVisible: (value, node, context) =>
+      parseMaestroAssertion('assertNotVisible', value, node, context),
+    assertTrue: parseAssertTrue,
+    extendedWaitUntil: parseExtendedWaitUntil,
+    takeScreenshot: parseTakeScreenshot,
+    scroll: parseScroll,
+    scrollUntilVisible: parseScrollUntilVisible,
+    swipe: parseMaestroSwipeCommand,
+    hideKeyboard: parseHideKeyboard,
+    pressKey: parsePressKey,
+    back: parseBack,
+    waitForAnimationToEnd: parseWaitForAnimationToEnd,
+    stopApp: parseStopApp,
+    killApp: parseKillApp,
+    setPermissions: parseSetPermissions,
+    clearState: parseClearState,
+    runScript: parseMaestroRunScriptCommand,
+    evalScript: parseEvalScript,
+    runFlow: (value, node, context) =>
+      parseMaestroRunFlowCommand(value, node, context, parseMaestroCommandList),
+    repeat: (value, node, context) =>
+      parseMaestroRepeatCommand(value, node, context, parseMaestroCommandList),
+    retry: (value, node, context) =>
+      parseMaestroRetryCommand(value, node, context, parseMaestroCommandList),
+  } satisfies Record<string, CommandValueParser>),
+);
 
 /**
  * The exact set of Maestro command names our engine accepts. This is the
@@ -148,8 +150,7 @@ const COMMAND_VALUE_PARSERS: Readonly<Record<string, CommandValueParser>> = {
  * (`packages/maestro/test/conformance/verify.ts`) asserts every entry is either
  * corpus-covered or explicitly listed as unverified.
  */
-export const SUPPORTED_MAESTRO_COMMAND_NAMES: readonly string[] =
-  Object.keys(COMMAND_VALUE_PARSERS);
+export const SUPPORTED_MAESTRO_COMMAND_NAMES: readonly string[] = [...COMMAND_VALUE_PARSERS.keys()];
 
 function parseCommandValue(
   name: string,
@@ -157,7 +158,7 @@ function parseCommandValue(
   commandNode: Node,
   context: MaestroProgramParseContext,
 ): MaestroCommand {
-  const parser = COMMAND_VALUE_PARSERS[name];
+  const parser = COMMAND_VALUE_PARSERS.get(name);
   if (!parser) invalidAt(`Maestro command "${name}" is not supported.`, commandNode, context);
   return parser(value, commandNode, context);
 }

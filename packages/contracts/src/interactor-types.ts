@@ -1,15 +1,17 @@
-import type { ScreenshotScreenMask } from './screenshot.ts';
+import type { SnapshotCaptureAnnotations } from './snapshot-capture-annotations.ts';
+import type { ScreenshotScreenMask, SimulatorCaptureSource } from './screenshot.ts';
 import type { AppStateRuntimeResult } from './app-state-runtime.ts';
-import type { KeyboardReturnKey } from './keyboard.ts';
+import type { KeyboardPress, KeyboardReturnKey } from './keyboard.ts';
+import type { VoiceOverResult } from './voiceover.ts';
 import type { ElementTextTarget } from './element-text-target.ts';
 import type { BackMode } from './back-mode.ts';
 import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
-import type { DeviceRotation } from './device-rotation.ts';
-import type { FillUnconfirmedVerification } from './fill-evidence.ts';
+import type { DeviceRotation, LockScreenState } from './device-rotation.ts';
+import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 import type { ScrollDirection } from './scroll-gesture.ts';
 import type { ScrollExecutionOptions } from './scroll-command.ts';
 import type { TvRemoteButton } from './tv-remote.ts';
-import type { GesturePlan } from './gesture-plan-types.ts';
+import type { GesturePlan, GestureViewportScope } from './gesture-plan-types.ts';
 import type { ReadSettingResult, SettingOptions } from './settings.ts';
 import type { ReadableSetting } from './settings-catalog.ts';
 import type { SessionSurface } from './session-surface.ts';
@@ -35,6 +37,7 @@ export type RunnerContext = {
   requestId?: string;
   signal?: AbortSignal;
   appBundleId?: string;
+  surface?: SessionSurface;
   verbose?: boolean;
   logPath?: string;
   traceLogPath?: string;
@@ -52,6 +55,7 @@ export type RunnerCallOptions = Pick<
   | 'logPath'
   | 'traceLogPath'
   | 'requestId'
+  | 'surface'
   | 'iosXctestrunFile'
   | 'iosXctestDerivedDataPath'
   | 'iosXctestEnvDir'
@@ -79,6 +83,7 @@ export type ScreenshotOptions = {
  */
 export type ScreenshotCaptureFacts = Readonly<{
   displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
   /** Actual physical iOS capture route, including any fallback from CoreDevice to XCTest. */
   iosPhysicalCaptureBackend?: 'coredevice' | 'xctest';
 }>;
@@ -174,18 +179,21 @@ export type CloudTextEntryReadiness = (typeof CLOUD_TEXT_ENTRY_READINESS)[number
  * an accessibility value that does not echo the entry). The Apple runner
  * carries its own readiness equivalent in Swift.
  */
-export type FillBackendResult =
-  | {
-      textEntryReadiness?: CloudTextEntryReadiness;
-      verification?: never;
-    }
-  | ({ textEntryReadiness?: CloudTextEntryReadiness } & FillUnconfirmedVerification);
+export type FillBackendResult = FillTargetIdentityEvidence &
+  (
+    | {
+        textEntryReadiness?: CloudTextEntryReadiness;
+        verification?: never;
+      }
+    | ({ textEntryReadiness?: CloudTextEntryReadiness } & FillUnconfirmedVerification)
+  );
 
 export type SnapshotOptions = BaseSnapshotOptions & {
   appBundleId?: string;
   signal?: AbortSignal;
   includeRects?: boolean;
   includeHiddenContentHints?: boolean;
+  keepVerticalScrollers?: true;
   surface?: SessionSurface;
   /** Internal capture purpose; action outcomes always require the full tree. */
   acquisitionIntent?: 'full' | 'surface-observation';
@@ -197,6 +205,20 @@ export type SnapshotOptions = BaseSnapshotOptions & {
    * no re-capture after `settleBy` (epoch ms); only `signal` cancels work already started.
    */
   transient?: Readonly<{ settleBy: number }>;
+  /**
+   * The bridge read must prove that `pid`, the owner the caller already named, owns the screen for
+   * the whole capture: the read targets that exact process, requires measured full-screen window
+   * geometry before and after it, and refuses while a system surface host runs around it, whatever
+   * an earlier runner probe said. The caller's fallback refuses instead of reading.
+   */
+  foregroundOwnerProof?: Readonly<{ pid: number }>;
+  /**
+   * Capture whichever app owns the screen, with no `appBundleId` given: the source names the owner,
+   * reads it under `foregroundOwnerProof`, and reports it as `foregroundOwnerApp`. Nothing is
+   * activated; anything it cannot prove refuses with `foregroundOwnerUnprovenError`. It takes no
+   * `appBundleId`: a capture that names one refuses.
+   */
+  attachForegroundOwner?: true;
 };
 
 /**
@@ -238,7 +260,7 @@ export type KeyboardStatusResult =
 /**
  * Owner-shaped dismiss evidence, discriminated by which owner produced it: Android's IME probe
  * fields, or iOS's `mechanism` disclosure (#1598), or HarmonyOS's bare acknowledgment (its HDC
- * key press reports nothing beyond success). The daemon derives the wire `platform` label from
+ * key press reports nothing beyond success), or Vega's Back result. The daemon derives the wire `platform` label from
  * `kind` rather than re-deriving it from the device, so an owner can only ever produce its own
  * result shape — an android-probe result under an `ios` label is unrepresentable.
  */
@@ -263,7 +285,10 @@ export type KeyboardDismissResult =
       visible?: boolean;
       mechanism?: string;
     }>
-  | Readonly<{ kind: 'acknowledged' }>;
+  | Readonly<{ kind: 'acknowledged' }>
+  // Vega's Back either closes a keyboard that was open or finds none open, and a keyboard that stays
+  // open after Back throws rather than reporting a failed dismissal, so one boolean is the whole fact.
+  | Readonly<{ kind: 'vega-back'; dismissed: boolean }>;
 
 /**
  * Only the Apple runner echoes visibility around the return-key press; Android and HarmonyOS
@@ -310,7 +335,8 @@ export type SnapshotResult = Omit<InteractorSnapshotCapture, 'backend' | 'nodes'
    * something else held it and an earlier observation described that instead (#2682).
    */
   targetActivation?: IosTargetActivation;
-} & SnapshotProvenance;
+} & SnapshotProvenance &
+  Pick<SnapshotCaptureAnnotations, 'foregroundOwnerApp'>;
 
 export type SnapshotRuntimeAcquiredResult = Readonly<{
   stage: 'acquired';
@@ -320,9 +346,43 @@ export type SnapshotRuntimeAcquiredResult = Readonly<{
 export type SnapshotRuntimeResult = SnapshotResult | SnapshotRuntimeAcquiredResult;
 
 /** The application an owner's launch reports it started, when the launch names one. */
-export type ApplicationLaunchReport = Readonly<{ launchedAppBundleId?: string }>;
+export type ApplicationLaunchReport = Readonly<{
+  launchedAppBundleId?: string;
+  /** Android: the app's launcher activities other than the one just opened, when it has any. */
+  otherLauncherActivities?: readonly string[];
+  /** Android: the app crashed before its first screen and the system shows its crash dialog. */
+  endedBy?: 'crash-dialog';
+}>;
 
-export type Interactor = {
+export type InteractorAppActions = {
+  tap(x: number, y: number): Promise<Record<string, unknown> | void>;
+  /** Complete point-press semantics for owners with fused series, alternate buttons, or surfaces. */
+  pressPoint?(point: Point, options: PressPointOptions): Promise<Record<string, unknown> | void>;
+  longPress(x: number, y: number, durationMs?: number): Promise<Record<string, unknown> | void>;
+  focus(x: number, y: number): Promise<Record<string, unknown> | void>;
+  type(text: string, delayMs?: number): Promise<TypeTextBackendResult | void>;
+  /**
+   * Replace the target's text with `text`. The empty string is the clear request (#2063), not a
+   * no-op: an implementation must empty the field or fail — never report success over an
+   * untouched value. A backend with no clear mechanism refuses the empty text up front (see the
+   * webdriver interactor).
+   */
+  fill(
+    x: number,
+    y: number,
+    text: string,
+    delayMs?: number,
+    options?: { allowNonHittableCoordinateFallback?: boolean; target?: ElementTextTarget },
+  ): Promise<Record<string, unknown> | void>;
+  scroll(
+    direction: ScrollDirection,
+    options?: ScrollExecutionOptions,
+  ): Promise<Record<string, unknown> | void>;
+  back(mode?: BackMode): Promise<void>;
+  setOrientation(orientation: DeviceRotation): Promise<{ orientation?: DeviceRotation } | void>;
+};
+
+export type Interactor = InteractorAppActions & {
   open(
     app: string,
     options?: {
@@ -330,15 +390,13 @@ export type Interactor = {
       appBundleId?: string;
       launchConsole?: string;
       launchArgs?: string[];
+      metroRoutePort?: number;
       terminateRunningApp?: boolean;
       url?: string;
     },
   ): Promise<ApplicationLaunchReport | void>;
   openDevice(): Promise<void>;
   close(app: string): Promise<void>;
-  tap(x: number, y: number): Promise<Record<string, unknown> | void>;
-  /** Complete point-press semantics for owners with fused series, alternate buttons, or surfaces. */
-  pressPoint?(point: Point, options: PressPointOptions): Promise<Record<string, unknown> | void>;
   /** Alternate mouse buttons for owners that otherwise use the shared point-press series. */
   alternateClick?(
     point: Point,
@@ -354,7 +412,6 @@ export type Interactor = {
    * gap instead of resolving a denial.
    */
   doubleTap?(x: number, y: number): Promise<Record<string, unknown> | void>;
-  longPress(x: number, y: number, durationMs?: number): Promise<Record<string, unknown> | void>;
   /**
    * How the app the runner context names is running, as the platform reports it. The Apple runner
    * reads `XCUIApplication.state`; owners that read the foreground elsewhere leave it undefined.
@@ -367,26 +424,7 @@ export type Interactor = {
    */
   hover?(x: number, y: number): Promise<Record<string, unknown> | void>;
   hoverRef?(ref: string): Promise<Record<string, unknown> | void>;
-  focus(x: number, y: number): Promise<Record<string, unknown> | void>;
-  type(text: string, delayMs?: number): Promise<TypeTextBackendResult | void>;
-  /**
-   * Replace the target's text with `text`. The empty string is the clear request (#2063), not a
-   * no-op: an implementation must empty the field or fail — never report success over an
-   * untouched value. A backend with no clear mechanism refuses the empty text up front (see the
-   * webdriver interactor).
-   */
-  fill(
-    x: number,
-    y: number,
-    text: string,
-    delayMs?: number,
-    options?: { allowNonHittableCoordinateFallback?: boolean },
-  ): Promise<Record<string, unknown> | void>;
   fillRef?(ref: string, text: string, delayMs?: number): Promise<Record<string, unknown> | void>;
-  scroll(
-    direction: ScrollDirection,
-    options?: ScrollExecutionOptions,
-  ): Promise<Record<string, unknown> | void>;
   screenshot(outPath: string, options?: ScreenshotOptions): Promise<ScreenshotCaptureFacts | void>;
   setViewport?(width: number, height: number): Promise<Record<string, unknown> | void>;
   snapshot(options?: SnapshotOptions): Promise<SnapshotRuntimeResult>;
@@ -416,7 +454,13 @@ export type Interactor = {
   ): Promise<{
     found: boolean;
   }>;
-  gestureViewport?(includesKeyboard?: true): Promise<Rect>;
+  gestureViewport?(scope?: GestureViewportScope): Promise<Rect>;
+  /**
+   * Physical pixels per density-independent pixel of the display the gesture frame is measured
+   * on, read from the device now; `undefined` when the owner could not read one. The owner bounds
+   * the read and stops it when `signal` aborts.
+   */
+  readDisplayDensity?(options?: { signal?: AbortSignal }): Promise<number | undefined>;
   back(mode?: BackMode): Promise<void>;
   /**
    * Optional (parity with `actionButton`): opens the springboard, a control not every owner
@@ -425,7 +469,6 @@ export type Interactor = {
    * successful no-op.
    */
   home?(): Promise<void>;
-  setOrientation(orientation: DeviceRotation): Promise<{ orientation?: DeviceRotation } | void>;
   /** Hands rotation back to the sensor; only an owner whose `setOrientation` locks it carries this. */
   unlockOrientation?(): Promise<void>;
   performGesture?(plan: GesturePlan): Promise<Record<string, unknown> | void>;
@@ -457,6 +500,24 @@ export type Interactor = {
    * resolving an absent member as a successful no-op.
    */
   shake?(): Promise<void>;
+  /**
+   * Optional (parity with `shake`): shows the lock screen and returns once the device reports it
+   * locked; a device already locked returns without a dispatch. An owner without a lock control
+   * leaves it undefined, and its fact refuses `lock-screen lock` before binding.
+   */
+  lockScreen?(): Promise<void>;
+  /**
+   * Optional (parity with `lockScreen`): dismisses the lock screen back to whatever was in front
+   * and returns once the device reports it unlocked. It never enters a credential: a lock that
+   * asks for a PIN, pattern, password, or passcode is refused with `lock-screen-secure`.
+   */
+  unlockScreen?(): Promise<void>;
+  /**
+   * Optional (parity with `lockScreen`): reads whether the device shows its lock screen, through
+   * the same state the owner's `lockScreen` and `unlockScreen` verify against, and changes nothing.
+   * A state the owner cannot read throws; it is never guessed as unlocked.
+   */
+  lockScreenStatus?(): Promise<LockScreenState>;
   /**
    * Optional (parity with `home`): presses the physical volume-up key once, a control phone
    * owners with a volume button carry. An owner without it leaves it undefined; its fact refuses
@@ -505,10 +566,12 @@ export type Interactor = {
   /** Optional: owners with no live keyboard status read leave it undefined. Each owner answers with
    *  its own {@link KeyboardStatusResult} kind. */
   keyboardStatus?(): Promise<KeyboardStatusResult>;
+  voiceOver?(): Promise<VoiceOverResult>;
   /** Optional: platforms with no keyboard-dismiss concept leave it undefined. */
   keyboardDismiss?(): Promise<KeyboardDismissResult>;
   /** Optional: platforms with no keyboard-return concept leave it undefined. */
   keyboardEnter?(): Promise<KeyboardEnterResult>;
+  keyboardPress?(press: KeyboardPress): Promise<void>;
   /**
    * Optional (parity with `readSetting`): the owner's pasteboard read. An owner with no clipboard
    * surface leaves both halves undefined; its fact refuses the half before binding, and the
@@ -546,7 +609,7 @@ export type Interactor = {
    */
   readAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
   awaitAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
-  acceptAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
+  acceptAlert?(options?: AcceptAlertInteractorOptions): Promise<Record<string, unknown>>;
   dismissAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
 };
 
@@ -561,4 +624,11 @@ export type AlertInteractorOptions = {
   signal?: AbortSignal;
   appBundleId?: string;
   surface?: SessionSurface;
+  /** `accept` and `dismiss` only: the exact label of the button to activate instead of a ranked one. */
+  label?: string;
+};
+
+export type AcceptAlertInteractorOptions = AlertInteractorOptions & {
+  /** The backend taps nothing unless the alert is the marked launch confirmation. */
+  launchConfirmationOnly?: boolean;
 };

@@ -1,20 +1,27 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  admitPrivateRoot,
-  expandUserHomePath,
-  resolveUserPath,
-  type PrivateRootAdmission,
-} from '@agent-device/host-kit/file';
+import { admitPrivateRoot, type PrivateRootAdmission } from '@agent-device/host-kit/file';
+import { expandUserHomePath, resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { findProjectRoot, isSourceCheckoutProjectRoot } from '@agent-device/host-kit/version';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { type EnvMap } from '@agent-device/kernel/source-value';
 
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
+import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
 import type { OwnerIdentity } from '@agent-device/host-kit/process';
 import type { DaemonServerMode, DaemonTransportPreference } from '@agent-device/kernel/contracts';
 export type { DaemonServerMode, DaemonTransportPreference };
+
+export function daemonLocalSocketPath(stateDir: string, pid: number, port: number): string {
+  return path.join(stateDir, 'local-' + pid + '-' + port + '.sock');
+}
+
+export function readDaemonPort(value: unknown): number | undefined {
+  return Number.isInteger(value) && Number(value) > 0 && Number(value) <= 65_535
+    ? Number(value)
+    : undefined;
+}
 
 /**
  * Where a daemon lives and how to reach it, resolved from raw env/arg values. The client and the
@@ -94,6 +101,11 @@ const DAEMON_STATE_ROOT_REASONS = {
 const DAEMON_CAPABILITY_REFUSAL_REASONS = {
   // The remote daemon reports no script-artifacts capability, so it would record to its own disk.
   scriptArtifactsUnsupported: { reason: 'remote_script_artifacts_unsupported' },
+  // The daemon reports no lease-admission capability, so it cannot check a lease no heartbeat checked.
+  leaseAdmissionUnsupported: { reason: 'lease_admission_unsupported' },
+  // The daemon reports no android-dp-coordinates capability, so the client refuses the dp request
+  // before sending it; nothing reached the daemon.
+  dpCoordinatesUnsupported: { reason: 'dp_coordinates_unsupported' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 /** What the operator is told, per problem: how the component fails, and what ends it. */
@@ -258,6 +270,39 @@ export function resolveDaemonServerMode(raw: string | undefined): DaemonServerMo
   return 'socket';
 }
 
+/**
+ * Whether a daemon started in `mode` answers a client that requires `preference`.
+ *
+ * The two vocabularies name the same two loopback listeners from opposite sides: the mode chooses
+ * which listeners the daemon opens (`socket` opens no HTTP listener, `http` opens no socket
+ * listener, `dual` opens both), and the preference states which one the client will call. `auto`
+ * accepts either listener, so every mode answers it. A pair that does not answer is a configuration
+ * no daemon can satisfy, so a client decides it before it starts, replaces, or quiesces one.
+ */
+export function serverModeAnswersTransport(
+  mode: DaemonServerMode,
+  preference: DaemonTransportPreference,
+): boolean {
+  if (preference === 'auto') return true;
+  return preference === 'http' ? mode !== 'socket' : mode !== 'http';
+}
+
+/**
+ * Whether a daemon base URL addresses this machine. A caller on a non-loopback daemon drives devices
+ * hosted elsewhere, so it must not read this machine's state to answer a question about them.
+ */
+export function daemonBaseUrlIsLocal(raw: string | undefined): boolean {
+  if (!raw) return true;
+  let hostname: string;
+  try {
+    hostname = new URL(raw).hostname;
+  } catch {
+    // An unusable base URL is refused when the transport resolves it; treat it as remote here.
+    return false;
+  }
+  return isLoopbackHostname(hostname);
+}
+
 export function resolveDaemonTransportPreference(
   raw: string | undefined,
 ): DaemonTransportPreference {
@@ -270,7 +315,20 @@ export function resolveDaemonTransportPreference(
 }
 
 /** What a daemon can do beyond the base RPC contract, published in its `daemon.json`. */
-export const DAEMON_CAPABILITIES = ['quiesce', 'script-artifacts'] as const;
+// `checked-rpc`: the daemon's HTTP server serves the checked RPC route (ADR 0006). Every daemon that
+// serves it also serves `script-artifacts`. `lease-admission`: request admission refuses an inactive or
+// unknown lease before dispatch with `dispatched: no`, so a client may skip its lease heartbeat.
+// `android-dp-coordinates`: the daemon honors `meta.coordinateUnit: 'dp'` and labels each converted
+// response with `coordinates`.
+// `session-lease-id`: a request on a leased session must send that lease's id (ADR 0007).
+export const DAEMON_CAPABILITIES = [
+  'quiesce',
+  'script-artifacts',
+  'checked-rpc',
+  'lease-admission',
+  'android-dp-coordinates',
+  'session-lease-id',
+] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
 /**
@@ -296,6 +354,8 @@ export type DaemonOwnership = (typeof DAEMON_OWNERSHIPS)[number];
  * record — see {@link readDaemonOwnership}.
  */
 export type DaemonRuntimeOwnership = Exclude<DaemonOwnership, 'unknown'>;
+
+export type HostedDaemonAttachmentIdentity = Readonly<{ session: string; generation: string }>;
 
 /**
  * The lifetime a lifecycle path has proved the daemon on a state directory is, together with the owner
@@ -333,14 +393,28 @@ export const DAEMON_LIFECYCLE_REASONS = {
   ownerEmbedded: { reason: 'daemon-owner-embedded' },
   // The daemon has begun to leave, so it refuses every new request; retry against a new daemon.
   shuttingDown: { reason: 'daemon_shutting_down' },
+  // Startup failed while this request waited for recovery.
+  startupFailed: { reason: 'daemon-startup-failed' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 /**
- * The refusal for a `daemon.json` whose owner field this build cannot place. No daemon answers it: a
- * runtime always knows whether it owns itself, so `unknown` is a verdict about a file, and only a reader
- * can reach it.
+ * Why a reader of `daemon.json` (`daemon stop`, a client replacing its daemon, a replay's cleanup)
+ * leaves a registered daemon in place. No daemon answers these: they are verdicts the reader reaches.
  */
-export const DAEMON_RECORD_OWNER_UNRECOGNIZED_REASON = 'daemon-owner-unrecognized';
+export const DAEMON_RETIREMENT_REASONS = {
+  /**
+   * A runtime always knows whether it owns itself, so an owner this build cannot place is a verdict
+   * about a file, and only a reader can reach it.
+   */
+  // The daemon record states an owner this build cannot prove, so `daemon stop` signaled nothing
+  // and a client did not replace that daemon. Stop the process by its own means and remove its
+  // daemon.json, or update agent-device if a newer build wrote the record.
+  ownerUnrecognized: { reason: 'daemon-owner-unrecognized' },
+  // A daemon was asked to retire, by `daemon stop`, by a client replacing it, or by cleanup after a
+  // replay, and the retirement could not be confirmed: its ownership, lock, record or cleanup stayed
+  // unresolved. `details.retirement` says which; state and diagnostics stay in the state directory.
+  retirementUnconfirmed: { reason: 'daemon_retirement_unconfirmed' },
+} as const satisfies ReasonTable<'daemon lifecycle'>;
 
 /** The daemon instance a lifecycle request is addressed to; any other instance refuses it. */
 export type DaemonLifecycleFence = Readonly<{
@@ -404,6 +478,64 @@ export function assertScriptArtifactsCapability(capabilities: readonly string[] 
   });
 }
 
+/**
+ * Refuses, before the send, a `coordinateUnit: 'dp'` request to a daemon that does not report
+ * `android-dp-coordinates`: such a daemon ignores the unit and reads the request's points as pixels.
+ */
+export function assertDpCoordinatesCapability(capabilities: readonly string[] | undefined): void {
+  if (capabilities?.includes('android-dp-coordinates')) return;
+  throw new AppError('UNSUPPORTED_OPERATION', 'The daemon does not convert coordinates to dp.', {
+    reason: DAEMON_CAPABILITY_REFUSAL_REASONS.dpCoordinatesUnsupported.reason,
+    daemonRequestSent: false,
+    dispatched: 'no',
+    hint: 'Upgrade the daemon, or send coordinateUnit native and convert with androidSnapshot.pixelDensity. Through a proxy, the upstream daemon must report android-dp-coordinates in its /health response.',
+  });
+}
+
+/**
+ * The client's own refusal, before the send, of a daemon that does not report `lease-admission`. Only
+ * the client builds this class, so a daemon answer that names the same reason is never one.
+ */
+export class LeaseAdmissionUnsupportedError extends AppError {
+  constructor() {
+    super('UNSUPPORTED_OPERATION', 'The daemon does not check leases at admission.', {
+      reason: DAEMON_CAPABILITY_REFUSAL_REASONS.leaseAdmissionUnsupported.reason,
+      daemonRequestSent: false,
+      dispatched: 'no',
+    });
+  }
+}
+
+/**
+ * Refuses, before the send, a request whose reused lease no heartbeat checked, when the daemon does
+ * not report `lease-admission`. Such a daemon need not refuse an inactive lease before dispatch,
+ * so the caller checks the lease with a heartbeat and sends again.
+ */
+export function assertLeaseAdmissionCapability(capabilities: readonly string[] | undefined): void {
+  if (!capabilities?.includes('lease-admission')) throw new LeaseAdmissionUnsupportedError();
+}
+
+type DaemonHealthIdentity = Readonly<{
+  service?: string;
+  instanceId?: string;
+  capabilities?: readonly DaemonCapability[];
+}>;
+
+/**
+ * The capabilities of the daemon a remote `/health` answer describes. `lease-admission` counts only
+ * when the answer names the instance of every link, the daemon and any proxy in front of it: the
+ * instance fences then hold the next request to the daemon that reported it. A link that calls
+ * itself a proxy is never that daemon, so a proxy counts only through its upstream link.
+ */
+export function remoteDaemonCapabilities(
+  health: DaemonHealthIdentity & Readonly<{ upstream?: DaemonHealthIdentity }>,
+): readonly DaemonCapability[] | undefined {
+  const daemon = health.upstream ?? health;
+  const namesDaemon = daemon.service !== 'agent-device-proxy';
+  if (namesDaemon && health.instanceId && daemon.instanceId) return daemon.capabilities;
+  return daemon.capabilities?.filter((capability) => capability !== 'lease-admission');
+}
+
 export function readDaemonCapabilities(value: unknown): readonly DaemonCapability[] {
   if (!Array.isArray(value)) return [];
   return DAEMON_CAPABILITIES.filter((capability) => value.includes(capability));
@@ -431,5 +563,13 @@ export function readDaemonLifecycleCensus(details: unknown): DaemonLifecycleCens
 
 /** Directs embedded runtime callers to the host that owns close. */
 export function embeddedCloseHint(pid: number | undefined): string {
-  return `${pid === undefined ? 'The runtime is owned by its host process.' : `The runtime is owned by host process ${pid}.`} Close it there with the handle returned by startAgentDevice(). Recovery with daemon stop or ensureDaemon() for this state directory retires the abandoned registration only when the recorded host lifetime has provably exited.`;
+  return `${pid === undefined ? 'The runtime is owned by its host process.' : `The runtime is owned by host process ${pid}.`} Close it in that process. Recovery with daemon stop or ensureDaemon() for this state directory retires the abandoned registration only when the recorded host lifetime has provably exited.`;
+}
+
+/**
+ * Directs callers refused by a standing `daemon.reclaim.lock` to the ADR 0030 manual recovery:
+ * stop every user of the state directory before removing the guard.
+ */
+export function reclaimGuardRecoveryHint(stateDir: string): string {
+  return `Startup was refused by a standing daemon.reclaim.lock in ${stateDir}. Stop every client and daemon using ${stateDir}, confirm they have exited, then remove daemon.reclaim.lock and retry.`;
 }

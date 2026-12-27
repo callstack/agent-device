@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { domainToASCII } from 'node:url';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isCommandTimeoutError, execFailureDetails } from '@agent-device/host-kit/command';
@@ -33,17 +34,21 @@ import {
 import { ensureBootedSimulator } from './simulator.ts';
 import { runXcrun, type ScopedSimctlCommand } from './tool-provider.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { closeMacOsApp, openMacOsApp } from '../os/macos/apps.ts';
+import { macOsDesktop } from './macos-desktop.ts';
 import { resolveIosApp } from './app-resolution.ts';
 import { buildSimctlArgsForDevice } from './simctl.ts';
 
 const IOS_SIMULATOR_CONSOLE_CAPTURE_MS = 25_000;
+// `simctl openurl` keeps only this many bytes of a URL and still exits 0.
+const IOS_SIMULATOR_OPENURL_MAX_BYTES = 2_047;
 const IOS_SIMULATOR_LAUNCH_ARGS_WITH_URL_MESSAGE =
   '--launch-args is not supported with iOS simulator URL opens (simctl openurl ignores launch args). Launch the app first with --launch-args, then issue the URL open in a separate call.';
 
 export const APP_LAUNCH_REASONS = {
   // CoreSimulator did not answer `simctl openurl` in time, so the URL open failed.
   simulatorOpenUrlTimeout: { reason: 'ios-simulator-openurl-timeout' },
+  // `simctl openurl` would silently truncate the URL, so it is refused before the call.
+  simulatorUrlTooLong: { reason: 'ios-simulator-url-too-long' },
   // The bundle hosts an iOS system surface, which `open` refuses to launch as an app.
   systemSurfaceHostNotOpenable: { reason: 'system-surface-host-not-openable' },
 } as const satisfies ReasonTable<'open'>;
@@ -53,7 +58,7 @@ export const APP_LAUNCH_REASONS = {
  * the operator's only notice that a retry can duplicate the deep link.
  */
 export const IOS_SIMULATOR_OPENURL_TIMEOUT_HINT =
-  'The Simulator may still have received the URL; CoreSimulator is slow to answer. Retry the open, or answer any "Open in" prompt with alert accept.';
+  'The Simulator may still have received the URL; CoreSimulator is slow to answer. Retry the open, or read any "Open in" prompt with alert get and answer it with alert accept --label "<open button>" or alert dismiss --label "<cancel button>".';
 
 // fallow-ignore-next-line complexity
 export async function openIosApp(
@@ -80,7 +85,7 @@ export async function openIosApp(
         '--launch-args is not supported on macOS; launch arguments are currently iOS-only.',
       );
     }
-    await openMacOsApp(device, app, options);
+    await macOsDesktop().openApp(device, app, options);
     return;
   }
   const explicitUrl = options?.url?.trim();
@@ -92,6 +97,7 @@ export async function openIosApp(
       throw new AppError('INVALID_ARGS', 'open <app> <url> requires a valid URL target');
     }
     if (device.kind === 'simulator') {
+      const sentUrl = toSimulatorUrl(explicitUrl);
       const shouldLaunchAppBeforeUrl = Boolean(launchArgs) || isWebUrl(explicitUrl);
       if (options?.terminateRunningApp || shouldLaunchAppBeforeUrl) {
         const bundleId = options?.appBundleId ?? (await resolveIosApp(device, app));
@@ -104,7 +110,10 @@ export async function openIosApp(
           await terminateIosSimulatorApp(device, bundleId);
         }
       }
-      await openIosSimulatorUrl(device, explicitUrl, undefined, options?.runnerOptions);
+      // An app launched first has already marked the keyboard intros for this open.
+      await openIosSimulatorUrl(device, sentUrl, undefined, options?.runnerOptions, {
+        keyboardPrepared: shouldLaunchAppBeforeUrl,
+      });
       return;
     }
     const appBundleId = options?.appBundleId ?? (await resolveIosApp(device, app));
@@ -129,7 +138,12 @@ export async function openIosApp(
       throw new AppError('INVALID_ARGS', LAUNCH_CONSOLE_DIRECT_APP_ONLY_MESSAGE);
     }
     if (device.kind === 'simulator') {
-      await openIosSimulatorUrl(device, deepLinkTarget, launchArgs, options?.runnerOptions);
+      await openIosSimulatorUrl(
+        device,
+        toSimulatorUrl(deepLinkTarget),
+        launchArgs,
+        options?.runnerOptions,
+      );
       return;
     }
     const bundleId = resolveIosDeviceDeepLinkBundleId(options?.appBundleId, deepLinkTarget);
@@ -163,18 +177,74 @@ export async function openIosApp(
   });
 }
 
+// `simctl` sends Foundation's percent-encoded form, so encode here and measure what is sent. Runs
+// before any terminate or launch, so a refused URL leaves the app as it was.
+function toSimulatorUrl(url: string): string {
+  const sent = percentEncodeUrl(url);
+  const length = Buffer.byteLength(sent);
+  if (length <= IOS_SIMULATOR_OPENURL_MAX_BYTES) return sent;
+  throw new AppError(
+    'INVALID_ARGS',
+    `The encoded URL is ${length} bytes; iOS simulator URL opens are limited to ${IOS_SIMULATOR_OPENURL_MAX_BYTES} bytes.`,
+    {
+      reason: APP_LAUNCH_REASONS.simulatorUrlTooLong.reason,
+      length,
+      maxLength: IOS_SIMULATOR_OPENURL_MAX_BYTES,
+    },
+  );
+}
+
+// Keeps existing `%XX` sequences. Foundation also sends `scheme:/path` as `scheme:///path`.
+function percentEncodeUrl(url: string): string {
+  const [prefix = '', scheme = '', authority] =
+    /^([a-z][a-z0-9+.-]*):(?:\/\/([^/?#]*)|(?=\/))?/i.exec(url) ?? [];
+  const rest = url.slice(prefix.length);
+  const head =
+    authority !== undefined
+      ? `${scheme}://${encodeAuthority(scheme, authority)}`
+      : prefix && rest.startsWith('/')
+        ? `${scheme}://`
+        : prefix;
+  let inFragment = false;
+  return (
+    head +
+    rest.replaceAll(/%(?![0-9a-f]{2})|#|[^a-z0-9\-._~:/?@!$&'()*+,;=%#]+/gi, (match) => {
+      if (match === '#' && !inFragment) {
+        inFragment = true;
+        return match;
+      }
+      return percentEncode(match);
+    })
+  );
+}
+
+// An `http(s)` host is sent as punycode; brackets stay for IPv6 addresses.
+function encodeAuthority(scheme: string, authority: string): string {
+  const [, userInfo = '', host = '', port = ''] = /^(.*@)?(.*?)(:\d*)?$/s.exec(authority) ?? [];
+  const punycode =
+    /^https?$/i.test(scheme) && /[^\u0020-\u007e]/.test(host) ? domainToASCII(host) : '';
+  const encode = (part: string) =>
+    part.replaceAll(/%(?![0-9a-f]{2})|[^a-z0-9\-._~:@[\]!$&'()*+,;=%]+/gi, percentEncode);
+  return `${encode(userInfo)}${punycode || encode(host)}${port}`;
+}
+
+// The Buffer round trip replaces lone surrogates, which `encodeURIComponent` rejects.
+function percentEncode(text: string): string {
+  return encodeURIComponent(Buffer.from(text).toString());
+}
+
 async function openIosSimulatorUrl(
   device: DeviceInfo,
   url: string,
   launchArgs: string[] | undefined,
   runnerOptions?: AppleRunnerCommandOptions,
+  { keyboardPrepared = false } = {},
 ): Promise<void> {
   if (launchArgs && launchArgs.length > 0) {
     throw new AppError('INVALID_ARGS', IOS_SIMULATOR_LAUNCH_ARGS_WITH_URL_MESSAGE);
   }
   await ensureBootedSimulator(device);
-  const { prepareIosSimulatorAccessibility } = await import('./ios-simulator-accessibility.ts');
-  await prepareIosSimulatorAccessibility(device);
+  await prepareIosSimulatorForLaunch(device, { keyboard: !keyboardPrepared });
   const args = buildSimctlArgsForDevice(device, ['openurl', device.id, url]);
   try {
     await runXcrun(args, {
@@ -198,6 +268,19 @@ async function openIosSimulatorUrl(
   }
 }
 
+async function prepareIosSimulatorForLaunch(
+  device: DeviceInfo,
+  options: { keyboard: boolean },
+): Promise<void> {
+  const keyboard = options.keyboard
+    ? import('./ios-simulator-keyboard.ts').then((module) =>
+        module.prepareIosSimulatorKeyboardIntros(device),
+      )
+    : undefined;
+  const { prepareIosSimulatorAccessibility } = await import('./ios-simulator-accessibility.ts');
+  await Promise.all([keyboard, prepareIosSimulatorAccessibility(device)]);
+}
+
 export async function openIosDevice(device: DeviceInfo): Promise<void> {
   if (isMacOs(device)) {
     return;
@@ -213,7 +296,7 @@ export async function closeIosApp(
   env: Readonly<EnvMap>,
 ): Promise<void> {
   if (isMacOs(device)) {
-    await closeMacOsApp(device, app, env);
+    await macOsDesktop().closeApp(device, app, env);
     return;
   }
   const bundleId = await resolveIosApp(device, app);
@@ -273,8 +356,7 @@ async function launchIosSimulatorApp(
 ): Promise<void> {
   await assertNotSystemSurfaceHost(bundleId);
   await ensureBootedSimulator(device);
-  const { prepareIosSimulatorAccessibility } = await import('./ios-simulator-accessibility.ts');
-  await prepareIosSimulatorAccessibility(device);
+  await prepareIosSimulatorForLaunch(device, { keyboard: true });
 
   let consecutiveFBSFailures = 0;
   const MAX_CONSECUTIVE_FBS_FAILURES = 3;
@@ -336,15 +418,19 @@ function buildIosSimulatorLaunchArgs(
   options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
 ): string[] {
   const args = ['launch'];
+  const launchArgs = options?.launchArgs;
+  const hasLaunchArgs = Boolean(launchArgs && launchArgs.length > 0);
   // `--console-pty` is the console mode this path needs: simctl writes the app's bytes to its own
   // stdout through a PTY, which is what the caller redirects. `--stdout=<path>`/`--stderr=<path>`
   // cannot substitute, because they resolve the given path inside the device's data container
   // rather than on the host. Verified on Xcode 27.1.
   if (options?.launchConsole) args.push('--console-pty');
-  if (options?.terminateRunningApp) args.push('--terminate-running-process');
+  // `simctl launch` on an already-running app brings the existing process forward and ignores
+  // launch arguments unless `--terminate-running-process` restarts it with the new argv.
+  if (options?.terminateRunningApp || hasLaunchArgs) args.push('--terminate-running-process');
   args.push(deviceId, bundleId);
-  if (options?.launchArgs && options.launchArgs.length > 0) {
-    args.push(...options.launchArgs);
+  if (launchArgs && launchArgs.length > 0) {
+    args.push(...launchArgs);
   }
   return args;
 }

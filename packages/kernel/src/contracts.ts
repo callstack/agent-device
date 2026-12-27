@@ -1,7 +1,7 @@
-import type { DaemonError } from './errors.ts';
+import { AppError, type DaemonError } from './errors.ts';
 
 export type { AppErrorCode } from './errors.ts';
-export { defaultHintForCode, normalizeError } from './errors.ts';
+export { defaultHintForCode } from './errors.ts';
 import type { PlatformSelector, PublicPlatform } from './device.ts';
 
 const SESSION_RUNTIME_PLATFORMS = ['ios', 'android', 'harmonyos'] as const;
@@ -40,6 +40,31 @@ export const LEASE_BACKENDS = [
   'macos-app',
 ] as const;
 export type LeaseBackend = (typeof LEASE_BACKENDS)[number];
+
+/** The lease backend `raw` names, ignoring case and surrounding space; `undefined` for none. */
+export function readLeaseBackend(raw: string | undefined): LeaseBackend | undefined {
+  const value = (raw ?? '').trim().toLowerCase();
+  return LEASE_BACKENDS.find((entry) => entry === value);
+}
+
+export function canonicalLeaseProvider(raw: string | undefined): string | undefined {
+  return raw?.trim() || undefined;
+}
+
+export function readLeaseProvider(raw: unknown): string | undefined {
+  const value = canonicalLeaseProvider(typeof raw === 'string' ? raw : undefined) ?? '';
+  return /^[a-zA-Z0-9._-]{1,64}$/.test(value) ? value : undefined;
+}
+
+export function normalizeLeaseProvider(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const provider = readLeaseProvider(raw);
+  if (provider) return provider;
+  throw new AppError(
+    'INVALID_ARGS',
+    'Invalid lease provider. Use 1-64 chars: letters, numbers, dot, underscore, hyphen.',
+  );
+}
 
 // Which lease backend rents a device on each platform the remote lease layer can hold. `ios-simulator`
 // is a backend-specific runner guard rather than something a platform selector names, and the
@@ -115,14 +140,64 @@ export function isNonDefaultResponseLevel(level: ResponseLevel | undefined): boo
   return level !== undefined && level !== 'default';
 }
 
+/**
+ * The coordinate unit a request reads and writes screen geometry in. `native` is the platform's
+ * own unit: physical pixels on Android, points on Apple platforms, CSS pixels on the web. `dp` asks
+ * an Android session for density-independent pixels; on every other platform it is the native unit.
+ */
+export const COORDINATE_UNITS = ['native', 'dp'] as const;
+export type CoordinateUnit = (typeof COORDINATE_UNITS)[number];
+
+/**
+ * The unit a `coordinateUnit: 'dp'` response's geometry is in, at `data.coordinates` and, on a
+ * converted error, `error.details.coordinates`. `dp` names the density it divided by. `px` is
+ * physical pixels on Android, which a session gets when no density source answers, and the
+ * native pixels of the other non-Apple platforms. `pt` is Apple points.
+ */
+export type ResponseCoordinates =
+  | Readonly<{ unit: 'dp'; pixelDensity: number }>
+  | Readonly<{ unit: 'px' }>
+  | Readonly<{ unit: 'pt' }>;
+
+/** Reads a `coordinates` label off the wire; anything that is not one reads as absent. */
+export function readResponseCoordinates(value: unknown): ResponseCoordinates | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const unit = 'unit' in value ? value.unit : undefined;
+  const pixelDensity = 'pixelDensity' in value ? value.pixelDensity : undefined;
+  if (unit === 'px' || unit === 'pt') return { unit };
+  if (
+    unit === 'dp' &&
+    typeof pixelDensity === 'number' &&
+    Number.isFinite(pixelDensity) &&
+    pixelDensity > 0
+  ) {
+    return { unit, pixelDensity };
+  }
+  return undefined;
+}
+
 export type DaemonRequestMeta = {
   requestId?: string;
   debug?: boolean;
   includeCost?: boolean;
   responseLevel?: ResponseLevel;
+  coordinateUnit?: CoordinateUnit;
+  /**
+   * Physical pixels per dp the caller vouches for, from an earlier `coordinates.pixelDensity`. A
+   * dp request converts with it only when the daemon measures none itself, such as on a hosted
+   * device before dispatch.
+   */
+  coordinateDensity?: number;
   cwd?: string;
+  /** Caller project for local Metro verification only. Does not select a session. */
+  metroProjectRoot?: string;
   /** The client's `DEVELOPER_DIR`, applied to the commands a local daemon spawns for this request. */
   developerDir?: string;
+  /**
+   * The client's `AGENT_DEVICE_MACOS_APP_BACKEND`, as set. A local daemon refuses a request that
+   * reaches a macOS device when it names another backend than the daemon runs.
+   */
+  macOsAppBackend?: string;
   sessionExplicit?: boolean;
   tenantId?: string;
   runId?: string;
@@ -352,6 +427,7 @@ export type ResponseCost = {
 export type DaemonResponseData = Record<string, unknown> & {
   artifacts?: DaemonArtifact[];
   cost?: ResponseCost;
+  coordinates?: ResponseCoordinates;
 };
 
 export type DaemonResponse =
@@ -393,24 +469,6 @@ export const NO_ACTIVE_SESSION_MESSAGE =
   'No active session. Run agent-device open <app> first, then retry the command.';
 
 /**
- * Whether the caller named the session it wants, traced from what the request carries rather than
- * from the session string. Every request has a session *name*, because an unnamed one inherits the
- * workspace's own session address, so comparing names cannot answer this. Both carriers count:
- * every client sets `meta.sessionExplicit`, and the commands whose own input schema declares
- * `--session` also deliver the value in `flags.session`. The flag bag reaches this predicate in
- * both shapes the wire carries it in: a command's declared flag type, or a generic record from a
- * runner that merges flags (batch steps); the string check below is what decides either way.
- */
-export function namesSessionExplicitly(request: {
-  flags?: { session?: unknown } | Record<string, unknown> | undefined;
-  meta?: { sessionExplicit?: boolean } | undefined;
-}): boolean {
-  if (request.meta?.sessionExplicit === true) return true;
-  const value = request.flags?.session;
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-/**
  * Shared no-active-session failure used by handlers that require
  * an open session before dispatching.
  */
@@ -427,7 +485,6 @@ export type JsonRpcRequestEnvelope<TParams = unknown> = {
   params?: TParams;
 };
 
-export { centerOfRect } from './snapshot.ts';
 export type { Rect, SnapshotNode } from './snapshot.ts';
 
 type RuntimeSchema<T> = {

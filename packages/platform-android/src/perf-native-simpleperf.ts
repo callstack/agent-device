@@ -2,6 +2,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { shellFragment, shellQuote } from '@agent-device/kernel/device-shell';
 import { resolveAndroidAdbExecutor, runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
+import { requireAndroidAdbHost, type AndroidAdbFileHost } from './adb-host.ts';
 import {
   buildAndroidNativeRemotePath,
   cleanupAndroidRemotePath,
@@ -42,7 +43,7 @@ export async function startAndroidSimpleperfProfile(
   const remotePath = buildAndroidNativeRemotePath(packageName, 'cpu.perf.data');
   let profilerPid: string;
   try {
-    profilerPid = await startAndroidSimpleperfBackgroundTool(adb, appPid, remotePath, packageName);
+    profilerPid = await startAndroidSimpleperfBackgroundTool(adb, remotePath, packageName);
   } catch (error) {
     await cleanupAndroidRemotePath(adb, remotePath);
     throw error;
@@ -84,7 +85,7 @@ export async function writeAndroidSimpleperfReport(
 ): Promise<AndroidSimpleperfReportResult> {
   const adb = resolveAndroidAdbExecutor(device, options.adb);
   await assertAndroidNativeToolAvailable(adb, 'simpleperf', session.packageName);
-  const report = await runAndroidSimpleperfReport(adb, session);
+  const report = await runAndroidSimpleperfReport(adb, session, options.files);
   const generatedAt = new Date().toISOString();
   const entries = parseSimpleperfReportEntries(report.stdout);
   const topFunctions = entries.slice(0, SIMPLEPERF_AGENT_TOP_FUNCTION_LIMIT).map((entry) => ({
@@ -123,16 +124,17 @@ export async function writeAndroidSimpleperfReport(
   };
 }
 
+// Simpleperf records only from the app's own context, which a debuggable or profileable app
+// permits on every build; any other app gets the typed start error and its hint.
 async function startAndroidSimpleperfBackgroundTool(
   adb: AndroidAdbExecutor,
-  appPid: string,
   remotePath: string,
   packageName: string,
 ): Promise<string> {
   try {
     const result = await runAdbShell(
       adb,
-      [shellFragment(buildSimpleperfStartCommand(appPid, remotePath))],
+      [shellFragment(buildSimpleperfStartCommand(['--app', packageName], remotePath))],
       {
         timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
       },
@@ -149,15 +151,14 @@ async function startAndroidSimpleperfBackgroundTool(
   }
 }
 
-function buildSimpleperfStartCommand(appPid: string, remotePath: string): string {
+function buildSimpleperfStartCommand(target: string[], remotePath: string): string {
   return buildBackgroundShellCommand(
     [
       'simpleperf',
       'record',
       '-e',
       'cpu-clock:u',
-      '-p',
-      appPid,
+      ...target,
       '-o',
       remotePath,
       '--duration',
@@ -184,16 +185,36 @@ function buildBackgroundShellCommand(argv: string[], label: string): string {
 async function runAndroidSimpleperfReport(
   adb: AndroidAdbExecutor,
   session: AndroidNativePerfSession,
+  files: Pick<AndroidAdbFileHost, 'stat'> = requireAndroidAdbHost().files,
 ): Promise<{ stdout: string }> {
+  const artifact = await files.stat(session.outPath).catch(() => undefined);
+  if (
+    !artifact?.isFile ||
+    artifact.size === 0 ||
+    (session.sizeBytes !== undefined && artifact.size !== session.sizeBytes)
+  ) {
+    throw new AppError('COMMAND_FAILED', 'Stopped Simpleperf artifact is missing or changed');
+  }
+  const remotePath = buildAndroidNativeRemotePath(session.packageName, 'report.perf.data');
   try {
+    const staged = await adb(['push', session.outPath, remotePath], {
+      timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
+    });
+    if (staged.exitCode !== 0 || staged.signal) {
+      throw new AppError('COMMAND_FAILED', 'Failed to stage the stopped Simpleperf artifact', {
+        exitCode: staged.exitCode,
+      });
+    }
     return await runAdbShell(
       adb,
-      ['simpleperf', 'report', '-i', session.remotePath, '--stdio', '--sort', 'comm,dso,symbol'],
+      ['simpleperf', 'report', '-i', remotePath, '--sort', 'comm,dso,symbol'],
       {
         timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
       },
     );
   } catch (error) {
     throw annotateAndroidNativePerfError('report', 'simpleperf', session.packageName, error);
+  } finally {
+    await cleanupAndroidRemotePath(adb, remotePath);
   }
 }

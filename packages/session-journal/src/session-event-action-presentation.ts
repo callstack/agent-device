@@ -4,6 +4,7 @@ import {
   HARDWARE_BUTTON_NAMES,
   ORIENTATION_REQUESTS,
   TELEPHONY_ACTIONS,
+  LOCK_SCREEN_STATES,
 } from '@agent-device/contracts/device';
 import { BACK_MODES } from '@agent-device/contracts/back-mode';
 import { isTvRemoteButton } from '@agent-device/contracts/tv-remote';
@@ -51,6 +52,8 @@ export function buildStructuredActionSummary(action: SessionAction): string | un
       return buildBackActionSummary(result);
     case PUBLIC_COMMANDS.hardwareButton:
       return buildHardwareButtonActionSummary(result);
+    case PUBLIC_COMMANDS.lockScreen:
+      return buildLockScreenActionSummary(action.positionals[0], result);
     case PUBLIC_COMMANDS.orientation:
       return buildOrientationActionSummary(result);
     case PUBLIC_COMMANDS.fold:
@@ -122,6 +125,8 @@ export function buildStructuredActionDetails(action: SessionAction): Record<stri
       });
     case PUBLIC_COMMANDS.hardwareButton:
       return compactDetails({ button: readEnum(result.button, HARDWARE_BUTTON_NAMES) });
+    case PUBLIC_COMMANDS.lockScreen:
+      return compactDetails({ state: readEnum(result.state, LOCK_SCREEN_STATES) });
     case PUBLIC_COMMANDS.gesture:
     case PUBLIC_COMMANDS.swipe:
       return buildGestureActionDetails(result);
@@ -247,6 +252,7 @@ function buildKeyboardActionSummary(result: Record<string, unknown>): string {
   const action = readSessionEventString(result.action);
   if (!action || !isKeyboardAction(action)) return 'Used keyboard';
   if (action === 'dismiss') return buildKeyboardDismissSummary(result);
+  if (action === 'press') return 'Pressed a keyboard key';
   if (action === 'enter' || action === 'return') return 'Pressed keyboard return';
   const visible = readBoolean(result.visible);
   if (visible === undefined) return 'Inspected keyboard';
@@ -274,6 +280,19 @@ function buildKeyboardActionDetails(result: Record<string, unknown>): Record<str
 function buildHardwareButtonActionSummary(result: Record<string, unknown>): string {
   const button = readEnum(result.button, HARDWARE_BUTTON_NAMES);
   return button === undefined ? 'Pressed hardware button' : `Pressed hardware button ${button}`;
+}
+
+/** `status` reads the state, so its summary reports it; lock and unlock report the change. */
+function buildLockScreenActionSummary(
+  action: string | undefined,
+  result: Record<string, unknown>,
+): string {
+  const state = readEnum(result.state, LOCK_SCREEN_STATES);
+  if (action?.toLowerCase() === 'status') {
+    return state === undefined ? 'Read the lock screen state' : `The screen is ${state}`;
+  }
+  if (state === undefined) return 'Changed the lock screen';
+  return state === 'locked' ? 'Locked the screen' : 'Unlocked the screen';
 }
 
 function buildTvRemoteActionSummary(result: Record<string, unknown>): string {

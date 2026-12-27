@@ -1,3 +1,4 @@
+import { SessionCoordinator } from '../../core/session-store.ts';
 /**
  * #4622: replay's target verification must read the screen through the SAME capture the commands it
  * dispatches read it through. Recorded `target-v1` evidence describes the tree one producer builds;
@@ -15,7 +16,7 @@ import type {
   CaptureSnapshotInput,
   SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
-import { IOS_SIMULATOR } from '@agent-device/test-kit';
+import { IOS_SIMULATOR, WEB_DESKTOP_DEVICE } from '@agent-device/test-kit';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { createRequestRuntimeBindings } from '../../core/request-runtime-binding.ts';
 import { createRequestDispatchLedger } from '../../core/request-dispatch-ledger.ts';
@@ -31,6 +32,7 @@ import {
 } from '../../__tests__/support/legacy-snapshot-capture-fixture.ts';
 import { captureSnapshotWithInteractor } from '../../core/snapshot-interactor-capture.ts';
 import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
+import { NO_BOOT_PROOF } from '../../__tests__/support/boot-ownership-fixtures.ts';
 import { selectorCaptureFixture } from '../../__tests__/support/selector-capture-fixture.ts';
 import {
   SAVE_ANNOTATION,
@@ -137,6 +139,53 @@ test('target verification captures through the request-bound capture and records
   expect(disclosures()).toEqual([]);
 });
 
+test('web replay verifies clicks and ID-bearing reads with the geometry batch', async () => {
+  const fixture = selectorCaptureFixture({
+    snapshot: ({ options }) => ({
+      backend: 'web',
+      producer: 'agent-browser',
+      nodes: [
+        {
+          index: 0,
+          ref: 'e1',
+          type: 'button',
+          label: 'Save',
+          ...(options?.includeRects
+            ? { identifier: 'save', rect: { x: 10, y: 10, width: 40, height: 20 } }
+            : {}),
+        },
+      ],
+    }),
+  });
+  const scene = replayScriptScene(
+    'agent-device-replay-web-click-',
+    [
+      '# agent-device:target-v1 {"role":"button","label":"Save","ancestry":[],"sibling":0,"viewportOrder":0,"verification":"verified"}',
+      'click "role=button label=Save"',
+      SAVE_ANNOTATION,
+      'is visible label=Save',
+      SAVE_ANNOTATION,
+      'get attrs id=save',
+    ],
+    {
+      inspectFacts: fixture.inspectFacts,
+      platformServices: daemonPlatformServicesFixture(),
+      bindDevice: fixture.bindDevice,
+    },
+  );
+  scene.sessionStore.get(scene.sessionName)!.device = WEB_DESKTOP_DEVICE;
+
+  const response = await scene.replay();
+
+  expect(response.ok).toBe(true);
+  expect(scene.invoked.map((req) => req.command)).toEqual(['click', 'is', 'get']);
+  expect(fixture.captures.map(({ options }) => options?.interactiveOnly)).toEqual([
+    true,
+    false,
+    false,
+  ]);
+});
+
 test.each(['close and reopen', 'open with refreshed device'])(
   'replay verifies with a fresh runtime after %s on the same booted device',
   async (lifecycle) => {
@@ -177,14 +226,19 @@ test.each(['close and reopen', 'open with refreshed device'])(
           if (req.command === 'close') scene.sessionStore.retire(initial);
           if (req.command === 'open') {
             generation++;
+            const existingRef = scene.sessionStore.lookup(scene.sessionName);
+            const openSlot = existingRef
+              ? undefined
+              : new SessionCoordinator(scene.sessionStore).reserve(req, scene.sessionName);
             publishOpenSession({
-              req,
+              req: { ...req, internal: { ...req.internal, openSlot } },
               sessionStore: scene.sessionStore,
               sessionName: scene.sessionName,
-              existingRef: scene.sessionStore.lookup(scene.sessionName),
+              existingRef,
               device: closes ? initial.session.device : { ...initial.session.device },
               surface: 'app',
               appBundleId: initial.session.appBundleId,
+              bootOwnership: NO_BOOT_PROOF,
             });
           }
           return { ok: true, data: {} };

@@ -1,5 +1,6 @@
 export {
   createDurableResourceEnvelope,
+  createOpenResourceEnvelope,
   encodeDurableDescriptor,
 } from './durable-resource-envelope.ts';
 export {
@@ -7,7 +8,7 @@ export {
   createAppLogStartResult,
   decodeAppLogProcessMarker,
 } from './app-log-runtime.ts';
-export { createAppLogLiveHandle, createAppLogLiveHandleFromFinish } from './app-log-live-handle.ts';
+export { createAppLogLiveHandle, settleAppLogCleanupSteps } from './app-log-live-handle.ts';
 export { createHostAudioProbeCaptureOperations } from './audio-probe-runtime.ts';
 export { decodeDurableDescriptor } from './durable-descriptor-codec.ts';
 export { createRetryableCleanup } from '@agent-device/contracts/durable-resource';
@@ -20,6 +21,7 @@ export {
 } from './app-log-process-recovery.ts';
 export {
   createPidScopedAppLogRuntimeOwner,
+  firstNumericAppLogPid,
   resolveFirstNumericAppLogPid,
 } from './app-log-pid-runtime.ts';
 export { appLogCommandSucceeded, bestEffortAppLogCheck } from './app-log-probe.ts';
@@ -29,6 +31,7 @@ export {
 } from './app-log-session-artifacts.ts';
 export {
   mergeNetworkScans,
-  readRecentNetworkTrafficFromText,
+  readNetworkScan,
+  readRecentNetworkScan,
   type NetworkScan,
 } from './network-traffic.ts';

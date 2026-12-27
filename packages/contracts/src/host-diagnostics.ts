@@ -8,6 +8,9 @@ import type { DoctorCheck } from './doctor.ts';
  * the one family that owns it.
  */
 export type HostDiagnosticsContext = Readonly<{
+  signal?: AbortSignal;
+  /** Time a background phase may still spend when it takes over from doctor. */
+  remainingMs?(): number | undefined;
   stateDir: string;
   metroPort: number;
   shouldProbeMetro: boolean;
@@ -46,3 +49,14 @@ export type HostDiagnostics = Readonly<{
     context: HostDiagnosticsContext,
   ): Promise<DoctorCheck | undefined>;
 }>;
+
+/** The severity an event is recorded with. */
+export type DiagnosticLevel = 'info' | 'warn' | 'error' | 'debug';
+
+/** A diagnostic handed to the host that owns the request log and redaction. */
+export type DiagnosticEventInput = {
+  level?: DiagnosticLevel;
+  phase: string;
+  durationMs?: number;
+  data?: Record<string, unknown>;
+};

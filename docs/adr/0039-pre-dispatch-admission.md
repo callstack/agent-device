@@ -24,7 +24,7 @@ Every interaction whose target the daemon resolves calls it between resolution a
 The native-ref and direct iOS selector paths dispatch without daemon resolution, so admission does not apply to them. They keep their ADR 0011 path rows.
 The static resolution guards (visibility, parent-owned touch point, covered annotation) stay with their shared owner and run first. Admission uses their result.
 
-**Typed checks.** Admission runs an ordered list of checks over one evidence bundle. Today the list is motion, then readiness.
+**Typed checks.** Admission runs an ordered list of checks over one evidence bundle. Today the list is motion, then the touch receiver read.
 Each check returns pass, wait or refuse. A refusal has a typed reason; unknown geometry, a covered target, an ambiguous native binding and a native read failure stay distinct.
 Each interaction's ADR 0011 path row declares which checks apply, their policy, and the maximum extra reads on the accept path.
 
@@ -39,8 +39,18 @@ One operation builds, copies and remaps that evidence through projection and clo
 A live probe result is separate evidence with its own producer, surface and generation. It never counts as part of an older capture.
 
 **Cost.** A target is idle when no earlier mutation left a motion baseline in `deferredSurface`.
-On the accept path, an idle target adds no capture, probe or sleep.
-A live probe, such as iOS native hittability, runs only for a target that is not idle.
+On the accept path, an idle target adds no capture or sleep.
+The touch receiver read is the one exception to this rule ([#5367](https://github.com/callstack/agent-device/issues/5367)).
+On an iPhone or iPad, simulator or physical, each press or click on a daemon-resolved element target gets one live hit test at the tap point, idle or not.
+Long-press, fill and hover do not run the read, so their no-growth rule below holds.
+Document order is not z-order, so no capture shows what covers the target. Only a live hit test shows it.
+The read walks from the hit element up to the first element that holds the target, not the whole tree.
+On a physical iPhone over Wi-Fi, the read took a median of 25 ms (max 30, N=13) against a median tap of 943 ms ([#5370](https://github.com/callstack/agent-device/pull/5370)).
+
+**Receiver verdicts.** Another receiver refuses with `target_covered`. A nested touch control refuses with `target_not_hittable` instead, because revealing it is the recovery.
+A read that cannot tell refuses with `target_receiver_unconfirmed`: a press reports success only for a target that it could confirm.
+An app proven not to fill the screen is admitted without the read, since the hit test and the tap point are in different spaces. A failed proof refuses as unconfirmed.
+Maestro replay taps resolved bounds by policy, so it skips the read.
 
 **Unchanged rules.** Frame admission and its error precedence come first (ADR 0014). Ref expiry stays immediately before the leaf side effect.
 Pinned replay and find targets, repeated-action plans and system sheets keep their current rules.
@@ -51,6 +61,8 @@ A refusal before any send reports `dispatched: no`. A failure after a send repor
 - **One stage for all input, with admitted-only backend signatures.** Raw points, native refs, coordinate gestures, and keyboard and remote input have no resolved target. The stage would add captures they do not need and break guarantees in ADR 0011, 0013, 0014 and 0031.
 - **Path declarations alone.** Declaring order and cost in ADR 0011 shows the gaps but keeps two wait loops and two target matchers on the press path.
 - **A fused native tap-if-authorized as the readiness design.** It can shorten the gap between read and tap on iOS. It does not help waiting on other platforms, and element hittability still does not prove that the point receives the input. It stays a separate optimization, adopted only when measured.
+- **XCTest `isHittable` as the receiver read.** It resolves the element through a query over the app's tree, so the app's main thread works in proportion to the tree. On an iPhone 17 simulator (N=12, [#5370](https://github.com/callstack/agent-device/pull/5370)), it added 29 to 215 ms of app CPU per press. The hit test added 0.8 to 5.4 ms.
+- **The AXRuntime hit test.** It skips views that are not accessibility elements, so it reads through a plain overlay.
 - **One more check for each new bug.** This is the current pattern; the paths keep drifting apart.
 
 ## Consequences and open gaps
@@ -58,5 +70,9 @@ A refusal before any send reports `dispatched: no`. A failure after a send repor
 The moving-target gate's waits move into admission. No other wait loop exists for these interactions.
 Long-press, fill and hover gain the motion check, and their accept-path latency must not grow. A daemon-resolved double-tap already has the check through the press path.
 Target-authored drag runs admission without the motion check. ADR 0011 marks its target stability as inapplicable, because re-pointing one endpoint would split the gesture plan.
-An overlay that the app shows on its own timer, with no earlier mutation, is not detected on an idle press. This is the trade-off of the cost rule, and the gate already has the same blind spot.
-Partial custom covers (#4347) and safe regions for coordinate-authored trajectories stay open. Admission gives them a place but does not solve them.
+On an iPhone or iPad, an overlay that the app shows on its own timer is detected on an idle press. Other platforms keep this blind spot until they have a hit test at the same cost.
+The read and the tap are separate runner requests, so an overlay that appears between them is not detected.
+Presses that skip admission, including coordinate presses, get no receiver read.
+Partial custom covers (#4347) are detected at the tap point on an iPhone or iPad only. Safe regions for coordinate-authored trajectories stay open. Admission gives them a place but does not solve them.
+
+Decision history: 2026-12-03, the cost rule gained the touch receiver exception ([#5367](https://github.com/callstack/agent-device/issues/5367)), because no capture shows z-order. 2026-12-04, the read extends to physical iPhones and iPads after hardware measurement.

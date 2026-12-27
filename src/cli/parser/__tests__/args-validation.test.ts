@@ -11,7 +11,7 @@ test('parseArgs rejects test retries above the supported ceiling', () => {
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      /Invalid retries: 4/.test(error.message),
+      /Invalid retries: 4\. Expected number from 0 to 3/.test(error.message),
   );
 });
 
@@ -28,8 +28,93 @@ test('parseArgs rejects invalid record --fps range', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Invalid fps: 0',
+      error.message ===
+        'Invalid fps: 0. Expected number from 1 to 120 (rounded down to an integer).',
   );
+});
+
+test('parseArgs names the accepted values of a refused flag value', () => {
+  const cases: Array<[string[], Record<string, unknown>, string]> = [
+    [
+      ['open', 'com.example.app', '--wait', '240000'],
+      { flag: '--wait', min: 100, max: 120000 },
+      'Expected number from 100 to 120000 (rounded down to an integer).',
+    ],
+    [
+      ['open', 'com.example.app', '--wait=soon'],
+      { flag: '--wait', min: 100, max: 120000 },
+      'Expected number from 100 to 120000 (rounded down to an integer).',
+    ],
+    [
+      ['open', 'com.example.app', '--timeout', '0.5'],
+      { flag: '--timeout', min: 1, max: undefined },
+      'Expected number >= 1 (rounded down to an integer).',
+    ],
+    [
+      ['screenshot', './shot.png', '--scale', '2'],
+      { flag: '--scale', min: 0.01, max: 1 },
+      'Expected number from 0.01 to 1.',
+    ],
+    [
+      ['snapshot', '--target', 'watch'],
+      { flag: '--target', allowed: ['mobile', 'tv', 'desktop'] },
+      'Expected one of: mobile, tv, desktop.',
+    ],
+  ];
+
+  for (const [argv, bounds, expected] of cases) {
+    assert.throws(
+      () => parseArgs(argv, { strictFlags: true }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.code, 'INVALID_ARGS');
+        assert.deepEqual(error.details, { reason: 'flag_value_invalid', ...bounds });
+        assert.ok(error.message.endsWith(expected), error.message);
+        return true;
+      },
+      `expected ${argv.join(' ')} to be refused with its accepted values`,
+    );
+  }
+});
+
+test('parseArgs floors an in-range fractional value of an integer flag', () => {
+  const parsed = parseArgs(['open', 'com.example.app', '--timeout', '1.5'], { strictFlags: true });
+  assert.equal(parsed.flags.timeoutMs, 1);
+});
+
+test('parseArgs refuses the --metro-kind alias on metro prepare and keeps it on connect', () => {
+  // `metro prepare` reads --kind only. --metro-kind stays a connect hint: it names the
+  // launcher kind deferred Metro preparation runs with, so connect still parses it.
+  assert.throws(
+    () =>
+      parseArgs(
+        [
+          'metro',
+          'prepare',
+          '--public-base-url',
+          'https://sandbox.example.test',
+          '--metro-kind',
+          'expo',
+        ],
+        { strictFlags: true },
+      ),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message === 'Flag --metro-kind is not supported for command metro.',
+  );
+
+  const prepare = parseArgs(
+    ['metro', 'prepare', '--public-base-url', 'https://sandbox.example.test', '--kind', 'expo'],
+    { strictFlags: true },
+  );
+  assert.equal(prepare.command, 'metro');
+  assert.deepEqual(prepare.positionals, ['prepare']);
+  assert.equal(prepare.flags.kind, 'expo');
+
+  const connect = parseArgs(['connect', 'proxy', '--metro-kind', 'expo'], { strictFlags: true });
+  assert.equal(connect.command, 'connect');
+  assert.equal(connect.flags.metroKind, 'expo');
 });
 
 test('parseArgs refuses a record option the chosen action never reads', () => {
@@ -39,7 +124,6 @@ test('parseArgs refuses a record option the chosen action never reads', () => {
       'record start does not read --out',
     ],
     [['record', 'stop', '--fps', '30'], 'record stop does not read --fps'],
-    [['record', 'stop', '--hide-touches'], 'record stop does not read --hide-touches'],
     [
       ['record', 'contact-sheet', './clip.mp4', '--fps', '30'],
       'record contact-sheet does not read --fps',
@@ -62,6 +146,7 @@ test('parseArgs accepts the options each record action reads', () => {
   const cases: string[][] = [
     ['record', 'start', './capture.mp4', '--fps', '30', '--quality', 'high', '--hide-touches'],
     ['record', 'stop'],
+    ['record', 'stop', '--hide-touches'],
     ['record', 'contact-sheet', './clip.mp4', '--out', './sheet.png'],
   ];
 
@@ -200,7 +285,7 @@ test('strict mode rejects removed secondary alias', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --secondary',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -220,7 +305,7 @@ test('unknown short flags are rejected', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: -x',
+      error.message === 'Unknown flag.',
   );
 });
 
@@ -239,10 +324,10 @@ test('negative numeric positionals are accepted without -- separator', () => {
 });
 
 test('get accepts a snapshot ref with a multiword label', () => {
-  const parsed = parseArgs(['get', 'text', '@e5~s3', 'World', 'Clock'], { strictFlags: true });
+  const parsed = parseArgs(['get', 'text', '@e5-s3', 'World', 'Clock'], { strictFlags: true });
 
   assert.equal(parsed.command, 'get');
-  assert.deepEqual(parsed.positionals, ['text', '@e5~s3', 'World', 'Clock']);
+  assert.deepEqual(parsed.positionals, ['text', '@e5-s3', 'World', 'Clock']);
 });
 
 test('bounded commands reject excess positionals from their CLI schema', () => {
@@ -258,7 +343,7 @@ test('bounded commands reject excess positionals from their CLI schema', () => {
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
         error.message ===
-          `${command} accepts at most ${maximum} positional argument(s), received ${positionals.length}: ${positionals.join(' ')}`,
+          `${command} accepts at most ${maximum} positional argument(s), received ${positionals.length}`,
       `Expected ${command} to reject excess positionals`,
     );
   }
@@ -298,14 +383,14 @@ test('invalid range errors are deterministic', () => {
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Unknown flag: --backend',
+      error.message === 'Unknown flag.',
   );
   assert.throws(
     () => parseArgs(['snapshot', '--depth', '-1'], { strictFlags: true }),
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      error.message === 'Invalid depth: -1',
+      error.message === 'Invalid depth: -1. Expected number >= 0 (rounded down to an integer).',
   );
 });
 
@@ -325,3 +410,111 @@ test('parseArgs rejects an empty numeric flag value instead of reading it as 0',
     );
   }
 });
+
+// A rejected argv value can be a credential the caller typed into the wrong
+// slot. Producers print the count, the flag name, or the accepted values; they
+// never echo the rejected value, whatever shape it has.
+test('INVALID_ARGS messages never echo a rejected argv value', () => {
+  const rejectedValues = [
+    'Sup3rSecretPass!2026',
+    'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    'aB3dEfGh1jKlMn/oPqRsTuVw',
+    'adc_cli_samplecredential2026',
+  ];
+  const capture = (fn: () => unknown): string => {
+    try {
+      fn();
+    } catch (error) {
+      if (error instanceof AppError) return error.message;
+      throw error;
+    }
+    throw new Error('Expected the parse to refuse');
+  };
+
+  for (const value of rejectedValues) {
+    for (const message of [
+      capture(() => parseArgs([value], { strictFlags: true })),
+      capture(() => parseArgs(['fill', '--platform', value], { strictFlags: true })),
+      capture(() => parseArgs(['record', 'start', 'x', '--fps', value], { strictFlags: true })),
+      capture(() => parseArgs(['mcp', value], { strictFlags: true })),
+      // A dash-prefixed credential lands on the unknown-flag path instead, in
+      // both its short and long spellings; the formatter must not echo it there
+      // either, whatever the caller does with `--debug`/`--json` output.
+      capture(() => parseArgs(['fill', '@e1', `-${value}`], { strictFlags: true })),
+      capture(() => parseArgs(['fill', '--debug', `--${value}`], { strictFlags: true })),
+    ]) {
+      assert.equal(message.includes(value), false, `${value} leaked through: ${message}`);
+    }
+  }
+});
+
+const UDID = '1B517349-AB15-4B98-B0B9-7E328FB06475';
+
+test('one argv token of known flags splits into separate flags', () => {
+  const parsed = parseArgs(['snapshot', '-i', `--platform ios --udid ${UDID}`], {
+    strictFlags: true,
+  });
+  assert.equal(parsed.command, 'snapshot');
+  assert.deepEqual(parsed.positionals, []);
+  assert.equal(parsed.flags.platform, 'ios');
+  assert.equal(parsed.flags.udid, UDID);
+  assert.equal(parsed.flags.snapshotInteractiveOnly, true);
+});
+
+test('a joined flag token keeps positionals after it in place', () => {
+  const parsed = parseArgs(['open', `--platform ios --udid ${UDID}`, 'com.example.app'], {
+    strictFlags: true,
+  });
+  assert.equal(parsed.command, 'open');
+  assert.deepEqual(parsed.positionals, ['com.example.app']);
+  assert.equal(parsed.flags.udid, UDID);
+});
+
+test('a joined token with an unknown piece names the whitespace cause', () => {
+  assertWhitespaceError(['snapshot', `--platform ios --nope ${UDID}`]);
+});
+
+test('a joined token with a bare word that no flag consumes is not split', () => {
+  assertWhitespaceError(['snapshot', '--platform ios extra']);
+});
+
+test('a joined token with an inline-value piece splits', () => {
+  const parsed = parseArgs(['snapshot', `--udid ${UDID} --platform=ios`], { strictFlags: true });
+  assert.equal(parsed.flags.platform, 'ios');
+  assert.equal(parsed.flags.udid, UDID);
+});
+
+test('a joined token whose first piece has an unknown inline flag names the whitespace cause', () => {
+  assertWhitespaceError(['snapshot', '--nope=1 --platform ios']);
+});
+
+test('a joined token with an invalid value for a known flag reports that value error', () => {
+  assert.throws(
+    () => parseArgs(['snapshot', `--udid ${UDID} --platform symbian`], { strictFlags: true }),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message.startsWith('Invalid platform.') &&
+      !error.message.includes('contains spaces'),
+  );
+});
+
+test('a spaced flag value and a spaced positional parse as before', () => {
+  const opened = parseArgs(['open', 'Expo Go', '--device', 'iPhone 17 Pro'], { strictFlags: true });
+  assert.deepEqual(opened.positionals, ['Expo Go']);
+  assert.equal(opened.flags.device, 'iPhone 17 Pro');
+  const filled = parseArgs(['fill', '@e1', 'two words'], { strictFlags: true });
+  assert.deepEqual(filled.positionals, ['@e1', 'two words']);
+});
+
+function assertWhitespaceError(argv: string[]): void {
+  assert.throws(
+    () => parseArgs(argv, { strictFlags: true }),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message.startsWith('Unknown flag.') &&
+      error.message.includes('contains spaces') &&
+      error.message.includes('zsh does not split'),
+  );
+}

@@ -6,7 +6,6 @@ import {
   type DaemonResponse,
   type ResponseLevel,
   isNonDefaultResponseLevel,
-  namesSessionExplicitly,
 } from '@agent-device/kernel/contracts';
 import {
   AppError,
@@ -14,7 +13,7 @@ import {
   BOUNDED_COMPOSITE_REASONS,
   type DaemonError,
 } from '@agent-device/kernel/errors';
-import { isRecord } from '@agent-device/kernel/record';
+import { isRecord, namesSessionExplicitly } from '@agent-device/kernel/record';
 import {
   DEFAULT_BATCH_MAX_STEPS,
   assertBatchStepCount,
@@ -25,6 +24,7 @@ import {
   BATCH_DAEMON_STEP_KEYS,
   INHERITED_PARENT_FLAG_KEYS,
   assertBatchRuntimeCommandAllowed,
+  BATCH_STEP_REASONS,
   normalizeBatchCommandName,
 } from './batch-policy.ts';
 import { resolveCommandRecordingEffect } from './registry.ts';
@@ -262,7 +262,7 @@ function assertNoTextStdinStep(
   throw new AppError(
     'INVALID_ARGS',
     `Batch step ${stepNumber}: fill textStdin is not supported because batch steps have no stdin of their own.`,
-    { reason: 'fill_text_stdin_in_batch' },
+    { reason: BATCH_STEP_REASONS.fillTextStdin.reason },
   );
 }
 

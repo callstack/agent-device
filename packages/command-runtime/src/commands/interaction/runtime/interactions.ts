@@ -8,10 +8,12 @@ import type {
   ResolvedTarget,
 } from '@agent-device/contracts/interaction';
 import { AppError } from '@agent-device/kernel/errors';
+import { describeTapBesideFloatingBar } from '@agent-device/selectors/node-touch-point';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { Point } from '@agent-device/kernel/snapshot';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
 import { isFillableType } from '@agent-device/contracts/snapshot';
+import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import { attachResolvedInteractionTarget } from '@agent-device/host-kit/interaction-outcome';
 import { sleep, toBackendContext } from '../../runtime-common.ts';
 import { toBackendResult, type RuntimeCommand } from '../../runtime-types.ts';
@@ -111,12 +113,13 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult> 
     throw new AppError('UNSUPPORTED_OPERATION', 'fill is not supported by this backend');
   }
   const point = requireResolvedPoint(resolved);
-  const nodeType = 'node' in resolved ? (resolved.node?.type ?? '') : '';
-  const isResolvedTextInput = nodeType !== '' && isFillableType(nodeType, runtime.backend.platform);
+  const node = 'node' in resolved ? resolved.node : undefined;
+  const nodeType = node?.type ?? '';
+  const isResolvedTextInput =
+    (runtime.backend.platform === 'vega' && nodeType === 'edit' && node?.editable === true) ||
+    isFillableType(nodeType, runtime.backend.platform);
   const useMaestroNonHittableCoordinateFallback =
-    options.allowNonHittableCoordinateFallback === true &&
-    'node' in resolved &&
-    resolved.node?.hittable === false;
+    options.allowNonHittableCoordinateFallback === true && node?.hittable === false;
   const backendResult = await runtime.backend.fill(
     toBackendContext(runtime, options),
     point,
@@ -124,13 +127,19 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult> 
     {
       delayMs: options.delayMs,
       allowNonHittableCoordinateFallback: useMaestroNonHittableCoordinateFallback,
+      ...resolvedFillTarget(resolved),
     },
   );
   const formattedBackendResult = toBackendResult(backendResult);
-  const warning =
-    nodeType && !isResolvedTextInput
-      ? `fill target ${formatTargetForWarning(resolved)} resolved to "${nodeType}", attempting fill anyway.`
-      : undefined;
+  const besideBar = describeTapBesideFloatingBar([resolved]);
+  const warnings = [
+    ...(nodeType && !isResolvedTextInput
+      ? [
+          `fill target ${formatTargetForWarning(resolved)} resolved to "${nodeType}", attempting fill anyway.`,
+        ]
+      : []),
+    ...(besideBar.warning ? [besideBar.warning] : []),
+  ];
   return await applyPostActionObservation(
     runtime,
     options,
@@ -138,7 +147,8 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult> 
     {
       ...resolved,
       text: options.text,
-      ...(warning ? { warning } : {}),
+      ...besideBar,
+      ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
       ...(formattedBackendResult ? { backendResult: formattedBackendResult } : {}),
     },
     observation,
@@ -201,6 +211,7 @@ async function tapCommand(
     atRest,
     {
       ...atRest,
+      ...describeTapBesideFloatingBar([atRest], options.jitterPx),
       ...(formattedBackendResult ? { backendResult: formattedBackendResult } : {}),
     },
     observation,
@@ -322,6 +333,10 @@ async function tapRefPlanCommand(
     finalTarget,
     {
       ...finalTarget,
+      ...describeTapBesideFloatingBar(
+        members.map((member) => member.atRest),
+        options.jitterPx,
+      ),
       ...(formattedBackendResult ? { backendResult: formattedBackendResult } : {}),
     },
     observation,
@@ -421,4 +436,16 @@ function formatTargetForWarning(result: {
   if (result.target?.kind === 'ref') return result.target.ref;
   if (result.target?.kind === 'selector') return result.target.selector;
   return 'point';
+}
+
+/**
+ * The identity a backend can match against the node at the fill point just before input. A point
+ * fill has no resolved node, and a node without an identifier has nothing the match could prove.
+ */
+function resolvedFillTarget(
+  resolved: ResolvedInteractionTarget,
+): { target: ElementTextTarget } | Record<string, never> {
+  const node = resolved.kind === 'point' ? undefined : resolved.node;
+  if (!node?.identifier) return {};
+  return { target: { identifier: node.identifier, bundleId: node.bundleId, type: node.type } };
 }

@@ -137,7 +137,7 @@ test('MCP pins every find-list ref so a plain follow-up press forwards pinned', 
   // pinned through MCP).
   assert.equal(
     listResult.content[0]?.text,
-    ['2 matches:', '= @e5~s41 [button] "Add"', '= @e9~s41 [cell] "Add another account"'].join('\n'),
+    ['2 matches:', '= @e5-s41 [button] "Add"', '= @e9-s41 [cell] "Add another account"'].join('\n'),
   );
 
   await executor.execute('press', { session: 'demo', ref: '@e9' });
@@ -146,7 +146,7 @@ test('MCP pins every find-list ref so a plain follow-up press forwards pinned', 
   const presses = calls.filter((call) => call.name === 'press');
   assert.deepEqual(
     presses.map((call) => call.input.ref),
-    ['@e9~s41', '@e5~s41'],
+    ['@e9-s41', '@e5-s41'],
   );
 });
 
@@ -188,16 +188,44 @@ test('MCP gesture tool exposes and forwards two-finger pan topology', async () =
   ]);
 });
 
-test('MCP gesture metadata exposes pan/transform duration', () => {
+test('MCP gesture metadata exposes pan, transform, and path duration', () => {
   const gesture = listCommandTools({ outputSchemas: true }).find((tool) => tool.name === 'gesture');
   assert.ok(gesture);
   assert.equal(gesture.inputSchema.properties?.velocity, undefined);
   assert.deepEqual(gesture.inputSchema.properties?.durationMs, {
     type: 'integer',
-    description: 'Pan/transform duration.',
+    description: 'Pan, transform, or path duration.',
     minimum: 16,
     maximum: 10_000,
   });
+});
+
+test('MCP gesture tool bounds path samples and forwards a path unchanged', async () => {
+  const gesture = listCommandTools({ outputSchemas: true }).find((tool) => tool.name === 'gesture');
+  const samples = gesture?.inputSchema.properties?.samples as Record<string, unknown> | undefined;
+  assert.ok(samples);
+  assert.deepEqual([samples.minItems, samples.maxItems], [2, 256]);
+  const item = samples.items as { properties: Record<string, unknown> };
+  assert.deepEqual(item.properties.offsetMs, { type: 'integer', minimum: 0 });
+
+  const calls: unknown[] = [];
+  const executor = createCommandToolExecutor({
+    createClient: () => ({}) as AgentDeviceClient,
+    runCommand: async (_client, name, input) => {
+      calls.push({ name, input });
+      return { message: 'Moved' };
+    },
+  });
+  const path = {
+    kind: 'path',
+    durationMs: 100,
+    samples: [
+      { offsetMs: 0, point: { x: 1, y: 2 } },
+      { offsetMs: 100, point: { x: 1, y: 9 } },
+    ],
+  };
+  await executor.execute('gesture', path);
+  assert.deepEqual(calls, [{ name: 'gesture', input: path }]);
 });
 
 test('MCP gesture tool exposes generic drag endpoints and bounded timing phases', () => {
@@ -206,7 +234,7 @@ test('MCP gesture tool exposes generic drag endpoints and bounded timing phases'
   assert.deepEqual(gesture.inputSchema.properties?.kind, {
     type: 'string',
     description: 'Gesture variant.',
-    enum: ['pan', 'fling', 'swipe', 'pinch', 'rotate', 'transform', 'tap', 'drag'],
+    enum: ['pan', 'fling', 'swipe', 'pinch', 'rotate', 'transform', 'tap', 'drag', 'path'],
   });
   assert.deepEqual(gesture.inputSchema.properties?.source, {
     type: 'string',
@@ -355,7 +383,7 @@ test('MCP keyboard outputSchema advertises flat contract discriminants', () => {
   assert.equal(keyboard.outputSchema.type, 'object');
   assert.deepEqual(
     (keyboard.outputSchema.properties?.action as { enum?: unknown[] } | undefined)?.enum,
-    ['status', 'dismiss', 'enter'],
+    ['status', 'dismiss', 'enter', 'press'],
   );
   assert.deepEqual(
     (keyboard.outputSchema.properties?.platform as { enum?: unknown[] } | undefined)?.enum,
@@ -651,7 +679,7 @@ test('MCP renders tool text from the unpinned input so the model never sees suff
   await executor.execute('snapshot', {});
   const result = await executor.execute('press', { ref: '@e2' });
 
-  assert.doesNotMatch(result.content[0]?.text ?? '', /~s9/);
+  assert.doesNotMatch(result.content[0]?.text ?? '', /-s9/);
 });
 
 test('MCP command tool executor pins refs for runCommand while keeping rendered text unpinned', async () => {
@@ -675,9 +703,9 @@ test('MCP command tool executor pins refs for runCommand while keeping rendered 
 
   assert.deepEqual(runCalls[1], {
     name: 'press',
-    input: { session: 'demo', ref: '@e2~s500012' },
+    input: { session: 'demo', ref: '@e2-s500012' },
   });
-  assert.doesNotMatch(result.content[0]?.text ?? '', /~s500012/);
+  assert.doesNotMatch(result.content[0]?.text ?? '', /-s500012/);
 });
 
 // --- ADR 0012 migration step 2: replay divergence is a ref-issuing error ---
@@ -750,7 +778,7 @@ test('MCP tool error is a ref-issuing result: isError, structuredContent, and pi
   // The error-path screen ref is pinned exactly like a successful ref-issuing
   // response — the caller's next command against @e5 forwards the generation.
   await executor.execute('press', { ref: '@e5' });
-  assert.deepEqual(runCalls[1]?.input, { ref: '@e5~s12' });
+  assert.deepEqual(runCalls[1]?.input, { ref: '@e5-s12' });
 });
 
 test('ambiguous interaction errors pin their candidate refs for the next mutation', async () => {
@@ -775,7 +803,7 @@ test('ambiguous interaction errors pin their candidate refs for the next mutatio
     selector: 'label="Team Standup"',
   });
   assert.equal(result.isError, true);
-  assert.match(result.content[0]?.text ?? '', /@e5~s42 \[cell\] "Team Standup"/);
+  assert.match(result.content[0]?.text ?? '', /@e5-s42 \[cell\] "Team Standup"/);
 
   await executor.execute('press', {
     session: 'demo',
@@ -783,7 +811,7 @@ test('ambiguous interaction errors pin their candidate refs for the next mutatio
   });
   assert.deepEqual(runCalls[1]?.input, {
     session: 'demo',
-    ref: '@e5~s42',
+    ref: '@e5-s42',
   });
 });
 
@@ -936,6 +964,24 @@ test('MCP forwards noRecord from a press tool call through to the executed comma
 // key before the daemon writers could refuse it, returning native-size
 // success. The retired-field seam must refuse at projection, before any
 // client method or transport is reached.
+test('ordinary MCP app tools hide and refuse deviceNeeds with allocation guidance', async () => {
+  const executor = createCommandToolExecutor({ createClient: () => ({}) as AgentDeviceClient });
+  for (const name of ['open', 'install', 'reinstall', 'uninstall']) {
+    const tool = listCommandTools({ outputSchemas: true }).find(
+      (candidate) => candidate.name === name,
+    );
+    assert.ok(tool);
+    assert.equal('deviceNeeds' in (tool.inputSchema.properties ?? {}), false);
+    const result = await executor.execute(name, {
+      app: 'MyApp',
+      ...(name === 'install' || name === 'reinstall' ? { appPath: 'MyApp.app' } : {}),
+      deviceNeeds: ['photos'],
+    });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0]?.text ?? '', /during lease allocation/);
+  }
+});
+
 test('MCP screenshot refuses the removed maxSize input with migration guidance', async () => {
   const executor = createCommandToolExecutor({
     createClient: () => ({}) as AgentDeviceClient,
@@ -966,4 +1012,18 @@ test('MCP screenshot and record schemas do not advertise the retired maxSize inp
     assert.ok(tool);
     assert.equal('maxSize' in (tool.inputSchema.properties ?? {}), false);
   }
+});
+
+// A rejected tool name may be a credential the caller put in the wrong slot.
+// The refusal names no value; the client already knows which tool it called.
+test('an unknown MCP tool name is not echoed in the refusal', async () => {
+  const executor = createCommandToolExecutor();
+
+  await assert.rejects(
+    executor.execute('Sup3rSecretPass!2026', {}),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message === 'Unknown command tool.',
+  );
 });

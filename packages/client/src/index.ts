@@ -1,4 +1,9 @@
-import type { CommandFlags, InternalRequestOptions } from '@agent-device/contracts/command';
+import type { ReplayBackendResolver } from '@agent-device/contracts/replay-backend';
+import type {
+  CommandFlags,
+  InternalClientConfig,
+  InternalRequestOptions,
+} from '@agent-device/contracts/command';
 import { readPostGestureOutcome } from '@agent-device/contracts/snapshot';
 import {
   readSerializedSnapshotCaptureAnnotations,
@@ -17,9 +22,20 @@ import type {
   CaptureScreenshotResult,
   CaptureSnapshotOptions,
   CaptureSnapshotResult,
+  CommandRequestResult,
   DaemonBinding,
   DaemonLifecycle,
+  DeviceSelectionMetadata,
   FlingOptions,
+  LogsClearOptions,
+  LogsClearResult,
+  LogsMarkOptions,
+  LogsMarkResult,
+  LogsOptions,
+  LogsReadOptions,
+  LogsReadResult,
+  LogsStartOptions,
+  LogsStartResult,
   MaterializationReleaseOptions,
   PanOptions,
   PinchOptions,
@@ -28,9 +44,18 @@ import type {
   SessionSaveScriptResult,
   TransformGestureOptions,
 } from '@agent-device/contracts/client';
-import type { AgentArtifactsResult } from '@agent-device/contracts/observability';
+import type {
+  AgentArtifactsResult,
+  DebugCrashesResult,
+} from '@agent-device/contracts/observability';
 import type { MetroPrepareOptions } from '@agent-device/contracts/remote';
-import { isNonDefaultResponseLevel, type ResponseLevel } from '@agent-device/kernel/contracts';
+import {
+  isNonDefaultResponseLevel,
+  readResponseCoordinates,
+  type ResponseCoordinates,
+  type ResponseLevel,
+  readOptionalStringArrayField,
+} from '@agent-device/kernel/contracts';
 import { AppError, throwDaemonError } from '@agent-device/kernel/errors';
 import { createRequestId } from '@agent-device/host-kit/diagnostics';
 import {
@@ -38,10 +63,11 @@ import {
   normalizeDeployResult,
   normalizeDevice,
   normalizeDeviceSelection,
-  normalizeOpenForegroundComposition,
+  normalizeOpenSnapshotComposition,
   normalizeInstallFromSourceResult,
   normalizeLaunchConfirmation,
   normalizeMaterializationReleaseResult,
+  normalizeMetroPreferencesNotWritten,
   normalizeOpenDevice,
   normalizeRuntimeHints,
   normalizeSession,
@@ -63,26 +89,42 @@ import {
 } from '@agent-device/command-surface';
 import type { CommandResult } from '@agent-device/command-registry/command-result';
 import { createDaemonTransport, createRequestGuard } from '@agent-device/daemon-client';
-import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import {
+  daemonBaseUrlIsLocal,
+  resolveDaemonPaths,
+} from '@agent-device/daemon-contracts/daemon-resolution';
 import * as devServer from '@agent-device/react-native';
+import type { MetroAppTarget } from '@agent-device/react-native';
 import {
   asOptionalRecord,
   readPresentedSurfaceFact,
   readSnapshotKeyboardBandFact,
 } from '@agent-device/kernel/record';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
-import { captureHostEnvironment } from '@agent-device/host-kit/process';
+import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { createLeaseClient } from './lease-client.ts';
 import { normalizeScreenshotCaptureResult } from './screenshot-result.ts';
 
 export { pickScreenshotResultData } from './screenshot-result.ts';
 
+type ClientDependencies = {
+  transport?: AgentDeviceDaemonTransport;
+  host?: HostEnvironment;
+};
+
+// Narrow the SDK signature only. The CLI and embedded host use the same factory with internal options.
+/** Create an SDK client with optional host and transport overrides. */
+export const createSdkClient: (
+  config?: AgentDeviceClientConfig,
+  deps?: ClientDependencies,
+) => AgentDeviceClient = createAgentDeviceClient;
+
 export function createAgentDeviceClient(
-  config: AgentDeviceClientConfig = {},
-  deps: {
-    transport?: AgentDeviceDaemonTransport;
-    host?: HostEnvironment;
+  config: InternalClientConfig = {},
+  deps: ClientDependencies & {
+    /** The embedded runtime registry, shared by source preparation and execution. */
+    resolveReplayBackend?: ReplayBackendResolver;
     /** The operator-configured device selector enforced on every request. */
     devicePin?: DevicePin;
   } = {},
@@ -94,27 +136,6 @@ export function createAgentDeviceClient(
   // A pin on one daemon instance is read once, here: every request of this client authenticates with
   // it, so a value that never validated must never reach a request.
   const daemonBinding = readDaemonBinding(config.daemonBinding);
-  // The dev-server helpers take the client's host explicitly.
-  const prepareMetroRuntime = (input: Parameters<typeof devServer.prepareMetroRuntime>[0]) =>
-    devServer.prepareMetroRuntime(input, host);
-  const { reloadMetro } = devServer;
-  const withHost = <Options extends { session: string }>(options: Options) => ({
-    ...options,
-    host,
-  });
-  const clearMetroSessionHintsQuietly = (options: { session: string; stateDir?: string }) =>
-    devServer.clearMetroSessionHintsQuietly(withHost(options));
-  const recordPreparedMetroSession = (
-    options: { session: string; stateDir?: string },
-    result: Parameters<typeof devServer.recordPreparedMetroSession>[1],
-  ) => devServer.recordPreparedMetroSession(withHost(options), result);
-  const recordOpenedMetroSession = (
-    options: { session: string; stateDir?: string },
-    input: Parameters<typeof devServer.recordOpenedMetroSession>[1],
-  ) => devServer.recordOpenedMetroSession(withHost(options), input);
-  const readMetroSessionRuntime = (options: { session: string; stateDir?: string }) =>
-    devServer.readMetroSessionRuntime(withHost(options));
-
   // A non-default responseLevel (digest/full) makes the daemon return a leveled
   // shape; the per-command client normalizers assume the default shape, so the
   // capture methods pass the leveled payload through unnormalized instead.
@@ -144,6 +165,7 @@ export function createAgentDeviceClient(
       runtime: merged.runtime,
       meta: {
         ...buildMeta(merged),
+        ...metroProjectMeta(command, merged, host),
         requestId,
         ...(deps.devicePin ? { devicePin: deps.devicePin } : {}),
       },
@@ -163,7 +185,6 @@ export function createAgentDeviceClient(
         await transport(request, {
           authToken: merged.daemonAuthToken,
           signal: merged.signal,
-          daemonLifecycle: merged.daemonLifecycle,
           ...(daemonBinding ? { daemonBinding } : {}),
         }),
     );
@@ -183,7 +204,23 @@ export function createAgentDeviceClient(
     command: DaemonCommandName,
     options: InternalRequestOptions = {},
   ): Promise<T> => {
-    const request = await prepareDaemonCommandRequest(command, options, host);
+    // The configured unit decides, before the send, whether a batch step's pixel amounts may
+    // carry a fraction.
+    const effective = mergeClientOptions(config, options);
+    const { coordinateUnit } = effective;
+    if (
+      METRO_COMPOSITE_COMMANDS.includes(command) &&
+      effective.cwd !== undefined &&
+      daemonIsLocal(effective, host)
+    ) {
+      options = { ...options, cwd: effective.cwd };
+    }
+    const request = await prepareDaemonCommandRequest(
+      command,
+      coordinateUnit === undefined ? options : { ...options, coordinateUnit },
+      host,
+      deps,
+    );
     return (await execute(
       request.command,
       request.positionals,
@@ -195,6 +232,19 @@ export function createAgentDeviceClient(
 
   const resolveRequestSession = (options: InternalRequestOptions = {}) =>
     resolveSessionName(mergeClientOptions(config, options).session);
+
+  function executeLogs(options: LogsReadOptions): Promise<LogsReadResult>;
+  function executeLogs(options: LogsStartOptions): Promise<LogsStartResult>;
+  function executeLogs(options: LogsClearOptions): Promise<LogsClearResult>;
+  function executeLogs(options: LogsMarkOptions): Promise<LogsMarkResult>;
+  function executeLogs(options?: LogsOptions): Promise<CommandRequestResult>;
+  async function executeLogs(
+    options: LogsOptions = {},
+  ): Promise<
+    LogsReadResult | LogsStartResult | LogsClearResult | LogsMarkResult | CommandRequestResult
+  > {
+    return await executeCommand('logs', options);
+  }
 
   return {
     command: {
@@ -216,10 +266,14 @@ export function createAgentDeviceClient(
         await executeCommand<CommandResult<'keyboard'>>('keyboard', options),
       clipboard: async (options) =>
         await executeCommand<CommandResult<'clipboard'>>('clipboard', options),
+      voiceover: async (options = {}) =>
+        await executeCommand<CommandResult<'voiceover'>>('voiceover', options),
       tvRemote: async (options) =>
         await executeCommand<CommandResult<'tv-remote'>>('tv-remote', options),
       hardwareButton: async (options) =>
         await executeCommand<CommandResult<'hardware-button'>>('hardware-button', options),
+      lockScreen: async (options) =>
+        await executeCommand<CommandResult<'lock-screen'>>('lock-screen', options),
       telephony: async (options) =>
         await executeCommand<CommandResult<'telephony'>>('telephony', options),
       reactNative: async (options) => await executeCommand('react-native', options),
@@ -243,11 +297,20 @@ export function createAgentDeviceClient(
               (command): command is string => typeof command === 'string',
             )
           : [];
+        const clipboardActions = asOptionalRecord(data.clipboardActions);
         return {
           device: normalizeDevice(data.device),
           availableCommands,
           ...(asOptionalRecord(data.targetReadiness)?.press === 'bounded-geometry'
             ? { targetReadiness: { press: 'bounded-geometry' as const } }
+            : {}),
+          ...(clipboardActions !== undefined
+            ? {
+                clipboardActions: {
+                  read: clipboardActions.read === true,
+                  write: clipboardActions.write === true,
+                },
+              }
             : {}),
         };
       },
@@ -279,7 +342,11 @@ export function createAgentDeviceClient(
           };
         } finally {
           // Close is teardown intent: drop the dev-server binding even if the daemon call fails.
-          await clearMetroSessionHintsQuietly({ ...mergeClientOptions(config, options), session });
+          await devServer.clearMetroSessionHintsQuietly({
+            ...mergeClientOptions(config, options),
+            session,
+            host,
+          });
         }
       },
       saveScript: async (
@@ -320,8 +387,7 @@ export function createAgentDeviceClient(
           await executeCommand('reinstall', options),
           resolveRequestSession(options),
         ),
-      uninstall: async (options) =>
-        await executeCommand<CommandResult<'uninstall'>>('uninstall', options),
+      uninstall: async (options) => await executeCommand('uninstall', options),
       installFromSource: async (options: AppInstallFromSourceOptions) =>
         normalizeInstallFromSourceResult(
           await executeCommand('install-from-source', options),
@@ -334,19 +400,47 @@ export function createAgentDeviceClient(
           : [];
       },
       open: async (options: AppOpenOptions) => {
-        const session = resolveRequestSession(options);
+        const effective = mergeClientOptions(config, options);
+        const session = resolveSessionName(effective.session);
+        let runtime = effective.runtime;
+        if (
+          runtime?.metroPort !== undefined &&
+          !runtime.metroHost?.trim() &&
+          !runtime.bundleUrl?.trim() &&
+          daemonIsLocal(effective, host)
+        ) {
+          await devServer.requireLocalMetro(runtime.metroPort, effective.cwd ?? host.cwd);
+          const metroReverse = options.metroReverse !== false;
+          if (metroReverse) runtime = { ...runtime, metroHost: 'localhost' };
+          options = { ...options, metroReverse, runtime };
+        } else if (options.metroReverse === true) {
+          throw new AppError(
+            'INVALID_ARGS',
+            'metroReverse requires a local daemon and an explicit metroPort without metroHost or bundleUrl.',
+          );
+        }
         const data = await executeCommand<Record<string, unknown>>('open', options);
-        await recordOpenedMetroSession(
-          { ...mergeClientOptions(config, options), session },
-          {
-            explicitRuntime: options.runtime !== undefined,
-            runtime: mergeClientOptions(config, options).runtime,
-            sessionReused: data.sessionReused === true,
-          },
-        );
         const device = normalizeOpenDevice(data);
         const appBundleId = readOptionalString(data, 'appBundleId');
         const appId = appBundleId;
+        const otherLauncherActivities = readOptionalStringArrayField(
+          data,
+          'otherLauncherActivities',
+        );
+        const selection = normalizeDeviceSelection(data.selection);
+        await devServer.recordOpenedMetroSession(
+          { ...effective, session, host },
+          {
+            explicitRuntime: options.runtime !== undefined,
+            runtime,
+            sessionReused: data.sessionReused === true,
+            app: metroAppTargetFromOpen(
+              device,
+              appBundleId,
+              appHostedLocally(config, host, selection),
+            ),
+          },
+        );
         return {
           session,
           ...readScriptDeliveryDisclosure(data),
@@ -357,12 +451,18 @@ export function createAgentDeviceClient(
           appName: readOptionalString(data, 'appName'),
           appBundleId,
           appId,
-          selection: normalizeDeviceSelection(data.selection),
+          ...(otherLauncherActivities ? { otherLauncherActivities } : {}),
+          selection,
           startup: normalizeStartupSample(data.startup),
           runtime: normalizeRuntimeHints(data.runtime),
           device,
+          ...(typeof data.metroForwardedPort === 'number'
+            ? { metroForwardedPort: data.metroForwardedPort }
+            : {}),
+          ...normalizeMetroPreferencesNotWritten(data.metroPreferencesNotWritten),
           ...normalizeLaunchConfirmation(data),
-          ...normalizeOpenForegroundComposition(data),
+          ...normalizeOpenSnapshotComposition(data),
+          ...optionalCoordinates(data),
           identifiers: {
             session,
             deviceId: device?.id,
@@ -387,6 +487,7 @@ export function createAgentDeviceClient(
         };
       },
       push: async (options) => await executeCommand<CommandResult<'push'>>('push', options),
+      pull: async (options) => await executeCommand<CommandResult<'pull'>>('pull', options),
       triggerEvent: async (options) =>
         await executeCommand<CommandResult<'trigger-app-event'>>('trigger-app-event', options),
     },
@@ -402,41 +503,38 @@ export function createAgentDeviceClient(
     leases: createLeaseClient(execute),
     metro: {
       prepare: async (options: MetroPrepareOptions) => {
-        const result = await prepareMetroRuntime({
-          projectRoot: options.projectRoot ?? config.cwd,
-          kind: options.kind,
-          publicBaseUrl: options.publicBaseUrl,
-          proxyBaseUrl: options.proxyBaseUrl,
-          proxyBearerToken: options.bearerToken,
-          bridgeScope: options.bridgeScope,
-          launchUrl: options.launchUrl,
-          companionProfileKey: options.companionProfileKey,
-          companionConsumerKey: options.companionConsumerKey,
-          metroPort: options.port,
-          listenHost: options.listenHost,
-          statusHost: options.statusHost,
-          startupTimeoutMs: options.startupTimeoutMs,
-          probeTimeoutMs: options.probeTimeoutMs,
-          reuseExisting: options.reuseExisting,
-          installDependenciesIfNeeded: options.installDependenciesIfNeeded,
-          runtimeFilePath: options.runtimeFilePath,
-          logPath: options.logPath,
-        });
-        await recordPreparedMetroSession(
-          { ...config, session: resolveSessionName(config.session) },
+        const { port, bearerToken, ...settings } = options;
+        const result = await devServer.prepareMetroRuntime(
+          {
+            ...settings,
+            env: host.env,
+            projectRoot: options.projectRoot ?? config.cwd,
+            proxyBearerToken: bearerToken,
+            metroPort: port,
+          },
+          host,
+        );
+        await devServer.recordPreparedMetroSession(
+          { ...config, session: resolveSessionName(config.session), host },
           result,
         );
         return result;
       },
-      reload: async (options = {}) =>
-        await reloadMetro({
+      reload: async (options = {}) => {
+        const { runtime, app } = await devServer.readMetroSession({
+          ...config,
+          host,
+          session: resolveSessionName(config.session),
+        });
+        // Only a local daemon can use this host's simulator containers and listening ports.
+        return devServer.reloadMetro({
           ...options,
-          runtime:
-            (await readMetroSessionRuntime({
-              ...config,
-              session: resolveSessionName(config.session),
-            })) ?? config.runtime,
-        }),
+          runtime: runtime ?? config.runtime,
+          ...(daemonIsLocal(config, host)
+            ? { host, projectRoot: config.cwd ?? host.cwd, app }
+            : {}),
+        });
+      },
     },
     capture: {
       snapshot: async (options: CaptureSnapshotOptions = {}) => {
@@ -509,7 +607,7 @@ export function createAgentDeviceClient(
     },
     observability: {
       perf: async (options) => await executeCommand('perf', options),
-      logs: async (options = {}) => await executeCommand('logs', options),
+      logs: executeLogs,
       events: async (options = {}) => await executeCommand('events', options),
       network: async (options = {}) => await executeCommand('network', options),
       audio: async (options = {}) => await executeCommand('audio', options),
@@ -522,6 +620,26 @@ export function createAgentDeviceClient(
           ...options,
           cwd: options.cwd ?? config.cwd ?? host.cwd,
         });
+      },
+      crashes: async (options = {}) => {
+        const { action: _action, match, limit, out, ...requestOptions } = options;
+        const metadataFlags: Partial<CommandFlags> = {};
+        if (match !== undefined) metadataFlags.match = match;
+        if (limit !== undefined) metadataFlags.limit = limit;
+        if (out !== undefined) metadataFlags.out = out;
+        const data = await execute(
+          INTERNAL_COMMANDS.debugCrashes,
+          [],
+          requestOptions,
+          metadataFlags,
+        );
+        const { artifacts: _artifacts, crashReport: _crashReport, ...result } = data;
+        const crashes = result as unknown as DebugCrashesResult;
+        // A 0.22.10 or older daemon sends no outcome. A path is there only for a pulled report.
+        const reports = crashes.reports.map((report) =>
+          Object.assign({ outcome: 'localPath' in report ? 'pulled' : 'listed' }, report),
+        );
+        return { ...crashes, reports };
       },
     },
     recording: {
@@ -564,16 +682,78 @@ function centeredGestureInput(
   };
 }
 
+const METRO_COMPOSITE_COMMANDS = ['batch', 'replay', 'test'];
+
+function metroProjectMeta(command: string, options: InternalRequestOptions, host: HostEnvironment) {
+  const relevant =
+    METRO_COMPOSITE_COMMANDS.includes(command) ||
+    (command === 'open' && options.metroReverse !== undefined);
+  return relevant && daemonIsLocal(options, host)
+    ? { metroProjectRoot: options.cwd ?? host.cwd }
+    : {};
+}
+
+/**
+ * Whether this client talks to a daemon on this machine. Discovery in `metro reload` reads local
+ * state — a simulator container file, this host's listening ports — so it is only meaningful when
+ * the devices the session drives are hosted here too, which for a client is the daemon's machine.
+ */
+function daemonIsLocal(config: AgentDeviceClientConfig, host: HostEnvironment): boolean {
+  return daemonBaseUrlIsLocal(config.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL);
+}
+
+/**
+ * Whether `open` proved where the session's device runs. A daemon on another machine proves the device
+ * is not on this one: the record is written here, so nothing here can read that device's state, and the
+ * answer is `false`. On a local daemon the device's origin decides: `true` when the daemon resolved it
+ * from its own inventory, `false` when it came from a provider, and `undefined` when the answer says
+ * nothing, which keeps whatever an earlier open proved for the same device.
+ */
+function appHostedLocally(
+  config: AgentDeviceClientConfig,
+  host: HostEnvironment,
+  selection: DeviceSelectionMetadata | undefined,
+): boolean | undefined {
+  if (!daemonIsLocal(config, host)) return false;
+  if (selection?.source === 'local') return true;
+  if (selection?.source === 'provider') return false;
+  return undefined;
+}
+
+/**
+ * The app an `open` launched, in the shape the Metro reload discovery reads back. Only an iOS or
+ * Android app with a resolved device and bundle id is worth recording: anything else has no
+ * app-reported dev server to look up.
+ */
+function metroAppTargetFromOpen(
+  device: ReturnType<typeof normalizeOpenDevice>,
+  appBundleId: string | undefined,
+  hostedLocally: boolean | undefined,
+): MetroAppTarget | undefined {
+  if (!device || !appBundleId) return undefined;
+  if (device.platform !== 'ios' && device.platform !== 'android') return undefined;
+  return {
+    platform: device.platform,
+    deviceId: device.id,
+    ...(device.kind ? { deviceKind: device.kind } : {}),
+    appId: appBundleId,
+    ...(device.ios?.simulatorSetPath ? { simulatorSetPath: device.ios.simulatorSetPath } : {}),
+    ...(hostedLocally === undefined ? {} : { hostedLocally }),
+  };
+}
+
 function normalizeSnapshotResult(
   data: Record<string, unknown>,
   session: string | undefined,
 ): CaptureSnapshotResult {
   const appBundleId = readOptionalString(data, 'appBundleId');
+  const attachedAppBundleId = readOptionalString(data, 'attachedAppBundleId');
   return {
     nodes: readSnapshotNodes(data.nodes),
     ...(typeof data.truncated === 'boolean' ? { truncated: data.truncated } : {}),
     appName: readOptionalString(data, 'appName'),
     appBundleId,
+    ...(attachedAppBundleId ? { attachedAppBundleId } : {}),
     ...optionalSnapshotResponseFields(data),
     identifiers: {
       session,
@@ -592,6 +772,8 @@ function optionalSnapshotResponseFields(
     | 'unchanged'
     | 'visibility'
     | 'keyboard'
+    | 'keyboardEnterServed'
+    | 'keyboardDismissServed'
     | 'viewport'
     | 'presentedSurface'
     | 'postGestureOutcome'
@@ -600,6 +782,7 @@ function optionalSnapshotResponseFields(
     | 'snapshotDiagnostics'
     | 'fallbackScreenshotPath'
     | 'refsGeneration'
+    | 'coordinates'
   >
 > {
   const visibility = asOptionalRecord(data.visibility);
@@ -610,8 +793,12 @@ function optionalSnapshotResponseFields(
   const presentedSurface = readPresentedSurfaceFact(data);
   const postGestureOutcome = readPostGestureOutcome(data.postGestureOutcome);
   const { scriptDeliveryFailure } = readScriptDeliveryDisclosure(data);
+  const coordinates = readResponseCoordinates(data.coordinates);
   return {
+    ...(coordinates ? { coordinates } : {}),
     ...(keyboard ? { keyboard } : {}),
+    ...(data.keyboardEnterServed === true ? { keyboardEnterServed: true as const } : {}),
+    ...(data.keyboardDismissServed === true ? { keyboardDismissServed: true as const } : {}),
     ...(viewport ? { viewport } : {}),
     ...(presentedSurface ? { presentedSurface } : {}),
     ...(postGestureOutcome ? { postGestureOutcome } : {}),
@@ -626,16 +813,23 @@ function optionalSnapshotResponseFields(
       ? { fallbackScreenshotPath: data.fallbackScreenshotPath }
       : {}),
     // ADR 0014: keep the response-level ref-frame generation on Node.js results
-    // so callers can pin refs (`@e12~s<refsGeneration>`) before a mutation.
+    // so callers can pin refs (`@e12-s<refsGeneration>`) before a mutation.
     ...(typeof data.refsGeneration === 'number' ? { refsGeneration: data.refsGeneration } : {}),
   };
 }
 
 function readDaemonLifecycle(value: unknown): DaemonLifecycle | undefined {
-  if (value === undefined || value === 'attach' || value === 'managed') return value;
-  throw new AppError('INVALID_ARGS', "daemonLifecycle must be 'attach' or 'managed'.", {
-    daemonLifecycle: value,
-  });
+  if (value === undefined || value === 'attach') return value;
+  throw new AppError(
+    'INVALID_ARGS',
+    value === 'managed'
+      ? "daemonLifecycle must be 'attach'. The 'managed' lifecycle was removed in 0.22."
+      : "daemonLifecycle must be 'attach'.",
+    {
+      daemonLifecycle: value,
+      hint: "Drop daemonLifecycle, or set it to 'attach'. To start or replace a detached daemon, call ensureDaemon({ stateDir }).",
+    },
+  );
 }
 
 /**
@@ -677,4 +871,11 @@ function mergeClientOptions(
   options: InternalRequestOptions,
 ): InternalRequestOptions {
   return { ...config, ...options };
+}
+
+function optionalCoordinates(
+  data: Record<string, unknown>,
+): Partial<Record<'coordinates', ResponseCoordinates>> {
+  const coordinates = readResponseCoordinates(data.coordinates);
+  return coordinates ? { coordinates } : {};
 }

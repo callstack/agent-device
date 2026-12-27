@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { expect, test } from 'vitest';
 import {
   normalizeDevice,
-  normalizeOpenForegroundComposition,
+  normalizeOpenSnapshotComposition,
   normalizeRuntimeHints,
 } from '../client-normalizers.ts';
 
@@ -27,7 +27,7 @@ test('embedded daemon errors sanitize an untrusted cause before client exposure'
     `request to https://user:pass@example.test/app?token=${secret} failed: bearer ${secret} ` +
     'x'.repeat(500);
 
-  const result = normalizeOpenForegroundComposition({
+  const result = normalizeOpenSnapshotComposition({
     initialSnapshotError: {
       code: 'COMMAND_FAILED',
       message: 'capture failed',

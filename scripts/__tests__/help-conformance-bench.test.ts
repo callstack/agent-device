@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'vitest';
 import { scoreExpectations } from '../help-conformance-case-checks.mjs';
+import { CASES } from '../help-conformance-cases.mjs';
 import { validateAgentDeviceCommand } from '../help-conformance-command-validator.ts';
 import { opensAndCloses, usesValidationPrep } from '../help-conformance-expectations.mjs';
 import {
@@ -531,24 +532,36 @@ test('case matchers score parsed tokens so shell quoting does not change results
   });
 });
 
-test('foreground attach grammar accepts both auto-discovery and an explicit known app', async () => {
-  const autoDiscoveryCommand = 'agent-device open --foreground --platform ios';
-  const explicitTargetCommand = 'agent-device open --foreground --platform ios com.example.app';
-  const [autoDiscovery, explicitTarget] = await validateSegments(2, [
-    autoDiscoveryCommand,
-    explicitTargetCommand,
-  ]);
+test('the selectors case passes a role+label plan and fails a bare role key', async () => {
+  const testCase = CASES.find(({ id }) => id === 'selectors-role-and-label-in-one-expression');
+  assert.ok(testCase);
+  const score = async (commands: string[]) =>
+    scoreExpectations(
+      testCase,
+      commands,
+      commands.join('\n'),
+      await validatePlanCommands(commands),
+    );
 
-  assert.deepEqual(autoDiscovery.agentCommand, { command: 'open', positionals: [] });
-  assert.deepEqual(explicitTarget.agentCommand, {
-    command: 'open',
-    positionals: ['com.example.app'],
-  });
-  assert.deepEqual(autoDiscovery.issues, []);
-  assert.deepEqual(explicitTarget.issues, []);
+  for (const plan of [
+    [`agent-device press 'role=button label="Save"' --settle`, 'agent-device wait text "Saved"'],
+    ['agent-device click label=Save role=button', 'agent-device find text "Saved" exists'],
+  ]) {
+    const checks = await score(plan);
+    assert.ok(
+      Object.values(checks).every(Boolean),
+      `${plan.join(' && ')}: ${JSON.stringify(checks)}`,
+    );
+  }
+
+  const bare = await score(['agent-device press button="Save"', 'agent-device wait text "Saved"']);
+  assert.equal(bare.noBareRoleKey, false);
+  assert.equal(bare.pressesRoleAndLabelSelector, false);
+  const unverified = await score([`agent-device press 'role=button label="Save"'`]);
+  assert.equal(unverified.verifiesSavedMessage, false);
 });
 
-test('compact skill starts a known-app task with foreground open and an initial snapshot', async () => {
+test('compact skill starts a known-app task with open and an initial snapshot', async () => {
   const skill = await readFile(AGENT_DEVICE_SKILL, 'utf8');
   const openingCommands = skill
     .split('\n')
@@ -559,7 +572,7 @@ test('compact skill starts a known-app task with foreground open and an initial 
     skill.split('\n').length <= 30,
     'the complete skill must fit the reliable first-30-line read',
   );
-  assert.deepEqual(openingCommands, ['agent-device open <app> --foreground']);
+  assert.deepEqual(openingCommands, ['agent-device open <app>']);
   assert.match(skill, /returns the initial interactive snapshot with `@refs`/);
   assert.match(
     skill,

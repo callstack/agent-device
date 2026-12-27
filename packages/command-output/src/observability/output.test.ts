@@ -61,4 +61,38 @@ describe('observability CLI output', () => {
     expect(output.text).toBe('No session events found.');
     expect(output.stderr).toContain('cursor=0');
   });
+
+  test('formats logs read entries with clipped markers and empty fallback', () => {
+    const page = observabilityCliOutputFormatters.logs({
+      env: process.env,
+      stderrIsTTY: false,
+      input: { action: 'read' },
+      result: {
+        path: '/tmp/session/app.log',
+        active: true,
+        state: 'active',
+        backend: 'ios-simulator',
+        cursor: '0-0-0',
+        endCursor: '0-0-20',
+        limit: 100,
+        entries: [{ raw: 'plain line' }, { raw: 'cut line', clipped: true }],
+      },
+    });
+    expect(page.text).toBe('plain line\ncut line [clipped]');
+    expect(page.stderr).toContain('cursor=0-0-0 endCursor=0-0-20 limit=100');
+
+    const empty = observabilityCliOutputFormatters.logs({
+      env: process.env,
+      stderrIsTTY: false,
+      input: { action: 'read' },
+      result: {
+        path: '/tmp/session/app.log',
+        cursor: '0-0-0',
+        endCursor: '0-0-0',
+        limit: 100,
+        entries: [],
+      },
+    });
+    expect(empty.text).toBe('No app log lines found.');
+  });
 });

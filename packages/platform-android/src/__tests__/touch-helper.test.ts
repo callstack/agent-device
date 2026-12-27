@@ -4,6 +4,7 @@ import './test-utils/android-host-test-setup.ts';
 import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
 import { withAndroidAdbProvider } from '../adb-executor.ts';
+import { doubleTapAndroid } from '../input-actions.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { executeAndroidTouchPlan } from '../touch-executor.ts';
 import { lowerAndroidTouchPlan } from '../touch-plan-lowering.ts';
@@ -14,6 +15,7 @@ import {
   readAndroidTouchHelperFinalRecord,
   readAndroidTouchHelperViewportReading,
 } from '../touch-helper.ts';
+import { readAndroidTouchInjectionRefusal } from '../snapshot-helper-session.ts';
 import { resolveAndroidHelperArtifact } from '../helper-package-install.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import {
@@ -175,10 +177,193 @@ test('readAndroidTouchHelperFinalRecord throws a structured error for ok=false r
   );
 });
 
+test('readAndroidTouchHelperFinalRecord names a refused injection with its dispatch evidence', () => {
+  assert.throws(
+    () =>
+      readAndroidTouchHelperFinalRecord(
+        [
+          resultRecord({
+            ok: 'false',
+            errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+            message: 'injectInputEvent returned false',
+            injectedEvents: '2',
+            refusedEvent: 'DOWN',
+          }),
+          'INSTRUMENTATION_CODE: 1',
+        ].join('\n'),
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.equal(error.details?.reason, 'android-touch-injection-refused');
+      assert.equal(
+        error.details?.errorType,
+        'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+      );
+      assert.equal(error.details?.dispatched, 'unknown');
+      assert.equal(error.details?.injectedEvents, 2);
+      assert.equal(error.details?.refusedEvent, 'DOWN');
+      assert.ok(error.details?.helper);
+      assert.match(error.message, /DOWN/);
+      return true;
+    },
+  );
+});
+
+test('readAndroidTouchInjectionRefusal rejects a malformed refusal record', () => {
+  const refusalType = 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused';
+  const valid = { errorType: refusalType, injectedEvents: '2', refusedEvent: 'DOWN' };
+  assert.deepEqual(readAndroidTouchInjectionRefusal(valid), {
+    errorType: refusalType,
+    injectedEvents: 2,
+    refusedEvent: 'DOWN',
+  });
+  for (const malformed of [
+    { ...valid, injectedEvents: undefined },
+    { ...valid, injectedEvents: '' },
+    { ...valid, injectedEvents: '-1' },
+    { ...valid, injectedEvents: '2.5' },
+    { ...valid, injectedEvents: '1e3' },
+    { ...valid, injectedEvents: ' 2' },
+    { ...valid, injectedEvents: '9007199254740993' },
+    { ...valid, refusedEvent: undefined },
+    { ...valid, refusedEvent: '' },
+    { ...valid, refusedEvent: '   ' },
+    { ...valid, errorType: 'java.lang.IllegalStateException' },
+  ]) {
+    assert.equal(
+      readAndroidTouchInjectionRefusal(malformed),
+      undefined,
+      `expected ${JSON.stringify(malformed)} to stay unclassified`,
+    );
+  }
+});
+
+test('a malformed refusal record stays the ordinary helper failure', () => {
+  assert.throws(
+    () =>
+      readAndroidTouchHelperFinalRecord(
+        [
+          resultRecord({
+            ok: 'false',
+            errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+            message: 'injectInputEvent returned false',
+            injectedEvents: '-1',
+            refusedEvent: 'DOWN',
+          }),
+          'INSTRUMENTATION_CODE: 1',
+        ].join('\n'),
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'ANDROID_TOUCH_HELPER_REPORTED_FAILURE');
+      assert.equal(error.details?.reason, undefined);
+      return true;
+    },
+  );
+});
+
 test('readAndroidTouchHelperFinalRecord throws when no final result record is present', () => {
   assert.throws(() => readAndroidTouchHelperFinalRecord('INSTRUMENTATION_CODE: 0'), {
     message: 'Android automation helper did not return a final result',
   });
+});
+
+test('Android double tap sends one helper gesture at the requested coordinates', async () => {
+  const device = makeIsolatedDevice();
+  const controller = new AbortController();
+  const payloads: unknown[] = [];
+  let dispatchedSignal: AbortSignal | undefined;
+  await withAndroidAdbProvider(
+    {
+      exec: currentVersionAdb(async (args, options) => {
+        assert.deepEqual(args.slice(0, 9), [
+          'shell',
+          'am',
+          'instrument',
+          '-w',
+          '-e',
+          'mode',
+          'gesture',
+          '-e',
+          'payloadBase64',
+        ]);
+        payloads.push(JSON.parse(Buffer.from(args[9]!, 'base64').toString('utf8')));
+        dispatchedSignal = options?.signal;
+        return {
+          exitCode: 0,
+          stdout: resultRecord({ ok: 'true', kind: 'doubleTap', injectedEvents: '4' }),
+          stderr: '',
+        };
+      }),
+    },
+    { serial: device.id },
+    async () => await doubleTapAndroid(device, 108, 216, controller.signal),
+  );
+  assert.deepEqual(payloads, [
+    { protocol: ANDROID_TOUCH_PLAN_PROTOCOL, kind: 'doubleTap', x: 108, y: 216 },
+  ]);
+  assert.equal(dispatchedSignal, controller.signal);
+});
+
+test('Android double tap discloses the helper gesture result like every other gesture', async () => {
+  const device = makeIsolatedDevice();
+  const result = await withAndroidAdbProvider(
+    {
+      exec: currentVersionAdb(async () => ({
+        exitCode: 0,
+        stdout: resultRecord({
+          ok: 'true',
+          kind: 'doubleTap',
+          injectedEvents: '4',
+          elapsedMs: '9',
+        }),
+        stderr: '',
+      })),
+    },
+    { serial: device.id },
+    async () => await doubleTapAndroid(device, 108, 216),
+  );
+  assert.ok(result);
+  assert.equal(result.helperKind, 'doubleTap');
+  assert.equal(result.injectedEvents, 4);
+  assert.equal(result.helperTransport, 'instrumentation');
+});
+
+test('Android double tap refuses a helper that cannot plan it, before any tap is sent', async () => {
+  const device = makeIsolatedDevice();
+  vi.mocked(resolveAndroidHelperArtifact).mockResolvedValueOnce({
+    apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
+    manifest: {
+      ...manifest,
+      helperApiVersion: 2,
+      sha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
+    },
+  } as Awaited<ReturnType<typeof resolveAndroidHelperArtifact>>);
+  let instrumentCalls = 0;
+  await assert.rejects(
+    async () =>
+      await withAndroidAdbProvider(
+        {
+          exec: currentVersionAdb(async () => {
+            instrumentCalls += 1;
+            return { exitCode: 0, stdout: '', stderr: '' };
+          }),
+        },
+        { serial: device.id },
+        async () => await doubleTapAndroid(device, 108, 216),
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'UNSUPPORTED_OPERATION');
+      assert.equal(error.details?.reason, 'android-double-tap-helper-unsupported');
+      assert.equal(error.details?.dispatched, 'no');
+      assert.equal(error.details?.helperApiVersion, 2);
+      assert.equal(error.details?.requiredHelperApiVersion, 3);
+      return true;
+    },
+  );
+  assert.equal(instrumentCalls, 0);
 });
 
 test('one-shot gesture instruments the snapshot-helper runner with the touch-plan payload', async () => {
@@ -305,11 +490,11 @@ test('a provider-supplied snapshotHelperArtifact overrides the bundled artifact 
       // gestures must install and run the provider's helper, same as snapshots do, never the
       // bundled artifact resolver.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
+        if (args.join(' ').includes('dumpsys package')) {
           probeArgs = [...args];
           return {
             exitCode: 0,
-            stdout: `package:${providerArtifact.manifest.packageName} versionCode:1`,
+            stdout: `Package [${providerArtifact.manifest.packageName}] (0):\n    versionCode=1`,
             stderr: '',
           };
         }

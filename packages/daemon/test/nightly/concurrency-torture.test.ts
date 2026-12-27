@@ -15,7 +15,7 @@
 //   - the session store stays consistent,
 //   - same-device critical sections never overlap.
 //
-// Seed replay (documented in docs/agents/testing.md):
+// Seed replay:
 //   TORTURE_SEED=1234 pnpm test:concurrency-torture
 // replays that exact interleaving deterministically — the whole scheduler trace,
 // not just its length, is asserted equal. Otherwise the lane sweeps TORTURE_RUNS

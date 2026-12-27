@@ -27,15 +27,22 @@ export type FindAction =
 export type ReadOnlyFindAction = 'exists' | 'wait' | 'get_text' | 'get_attrs' | 'list';
 
 /**
- * `press` and `tap` are the same action as `click` everywhere else in this CLI
- * (the interaction layer treats them as synonyms), so `find` accepts them as
- * aliases of its click action instead of rejecting the vocabulary agents
- * already use. longpress/swipe stay real exclusions — they are different
- * gestures with no find form.
+ * Normalize click aliases and reject surplus arguments before either reader
+ * discards them while building the action.
  */
-export function normalizeFindActionToken(token: string | undefined): string | undefined {
-  const lowered = token?.toLowerCase();
-  return lowered === 'press' || lowered === 'tap' ? 'click' : lowered;
+export function readFindActionToken(tokens: readonly string[]): string | undefined {
+  const lowered = tokens[0]?.toLowerCase();
+  const action = lowered === 'press' || lowered === 'tap' ? 'click' : lowered;
+  if (isBareFindAction(action) && tokens.length > 1) {
+    throw new AppError('INVALID_ARGS', `find ${action} does not accept additional arguments.`);
+  }
+  if (action === 'get' && tokens.length > 2) {
+    throw new AppError('INVALID_ARGS', 'find get accepts only text or attrs.');
+  }
+  if (action === 'wait' && tokens.length > 2) {
+    throw new AppError('INVALID_ARGS', 'find wait accepts at most one timeout.');
+  }
+  return action;
 }
 
 /**
@@ -55,6 +62,32 @@ export function isReadOnlyFindAction(action: FindAction['kind']): action is Read
     action === 'get_attrs' ||
     action === 'list'
   );
+}
+
+/**
+ * #1625's ambiguity contract for every `find` action that binds one node: mutating actions and the
+ * value reads (`get text`, `get attrs`, #4685). Several matches refuse unless `--first`/`--last`
+ * picks one by position; `exists`, `wait`, and `list` never call this.
+ */
+export function narrowFindMatches(
+  matches: readonly SnapshotNode[],
+  flags: { findFirst?: boolean; findLast?: boolean } | undefined,
+): SnapshotNode | undefined {
+  if (flags?.findFirst) return matches[0];
+  if (flags?.findLast) return matches.at(-1);
+  return undefined;
+}
+
+/**
+ * The one AMBIGUOUS_MATCH message every `find` refusal prints (#1597); each route attaches the
+ * candidate list (`elementMatchCandidateDetails`) and its own dispatch disclosure.
+ */
+export function findAmbiguousMatchMessage(
+  count: number,
+  locator: FindLocator,
+  query: string,
+): string {
+  return `find matched ${count} elements for ${locator} "${query}". Use a more specific locator or selector.`;
 }
 
 export type FindMatchOptions = {
@@ -173,6 +206,11 @@ export type ParsedFindArgs = {
 /** Shared by `checkFindArgs` and `findCommand`, which validates already-parsed options. */
 export const FIND_VALUE_REQUIRED_MESSAGE = 'find requires a value';
 
+/** Shared by the acting and read-only `find` no-match refusals, so their wording cannot drift. */
+export const FIND_NO_MATCH_MESSAGE = 'find did not match any element';
+export const FIND_NO_MATCH_HINT =
+  'Run snapshot -i to see current elements and refs, or scroll first if the element may be off-screen.';
+
 /**
  * Shared by both `Unsupported find action` throw sites (this file's raw-token
  * parser and `packages/command-surface/src/interaction/selectors.ts`'s typed CLI reader) so
@@ -233,19 +271,39 @@ function isBareFindAction(action: string | undefined): action is BareFindAction 
   return BARE_FIND_ACTIONS.includes(action as BareFindAction);
 }
 
-export function parseFindArgs(args: string[]): ParsedFindArgs {
-  let locator: FindLocator = 'any';
-  let queryIndex = 0;
-  if (FIND_LOCATOR_TOKENS.includes(args[0] as (typeof FIND_LOCATOR_TOKENS)[number])) {
-    locator = args[0] as FindLocator;
-    queryIndex = 1;
+function isExplicitFindLocatorToken(
+  token: string | undefined,
+): token is (typeof FIND_LOCATOR_TOKENS)[number] {
+  return FIND_LOCATOR_TOKENS.includes(token as (typeof FIND_LOCATOR_TOKENS)[number]);
+}
+
+/**
+ * Split an optional leading locator token from `find` positionals. A leading `any` counts as an
+ * explicit locator only when followed by one of the five locator words so inputs like
+ * `find any list`, `find any exists`, and `find any wait 5` keep searching for `"any"`.
+ */
+export function splitFindLocator(args: readonly string[]): {
+  locator: FindLocator;
+  queryIndex: 0 | 1;
+} {
+  const first = args[0];
+  if (
+    isExplicitFindLocatorToken(first) ||
+    (first === 'any' && isExplicitFindLocatorToken(args[1]))
+  ) {
+    return { locator: first as FindLocator, queryIndex: 1 };
   }
+  return { locator: 'any', queryIndex: 0 };
+}
+
+export function parseFindArgs(args: string[]): ParsedFindArgs {
+  const { locator, queryIndex } = splitFindLocator(args);
   const query = args[queryIndex] ?? '';
   const actionTokens = args.slice(queryIndex + 1);
   if (actionTokens.length === 0) {
     return { locator, query, action: 'click' };
   }
-  const action = normalizeFindActionToken(actionTokens[0]);
+  const action = readFindActionToken(actionTokens);
   if (isBareFindAction(action)) return { locator, query, action };
   if (action === 'get') {
     return { locator, query, action: parseFindGetSubAction(actionTokens[1]) };

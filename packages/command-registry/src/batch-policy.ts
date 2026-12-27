@@ -1,6 +1,6 @@
 import { deriveStructuredBatchCommandNames } from './derive.ts';
 import { commandDescriptors } from './registry.ts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { normalizeBatchCommandName } from '@agent-device/contracts/input-validation';
 
 export { normalizeBatchCommandName };
@@ -20,6 +20,13 @@ export type StructuredBatchCommandName = Extract<
   (typeof commandDescriptors)[number],
   { batchable: true }
 >['name'];
+
+/** Why `batch` refuses a step's shape before running any step. */
+export const BATCH_STEP_REASONS = {
+  // A batch step asked `fill` to read its text from stdin, which a step does not have. Run that
+  // fill on its own with `--text-stdin`.
+  fillTextStdin: { reason: 'fill_text_stdin_in_batch' },
+} as const satisfies ReasonTable<'batch'>;
 
 /**
  * The structured-batch allowlist, BUILT from the command-descriptor registry
@@ -60,8 +67,8 @@ export const INHERITED_PARENT_FLAG_KEYS = [
  * discoverable by trial (#2062). Surface-neutral by design — this default reaches the MCP and
  * Node readers, whose batch step schema already enumerates the accepted commands in its
  * `command` enum; the CLI attaches its terminal recovery via the `hint` parameter at its own
- * admission. NOT the place for the roster itself: hint strings are redaction-capped at 400
- * characters, and the enumerated roster truncates.
+ * admission. NOT the place for the roster itself: the enumerated roster buries the recovery step
+ * and bloats every refusal, and recovery hints stay compact on purpose.
  */
 export const BATCH_AVAILABLE_COMMANDS_HINT =
   'Session, daemon, connection, and host tooling commands are excluded from batch — they own ' +

@@ -333,6 +333,31 @@ test('record and trace events expose only bounded artifact basenames', () => {
   });
 });
 
+test('lock-screen action events name the verified lock state', () => {
+  const lock = action('lock-screen', { action: 'lock-screen', state: 'locked' });
+  assert.equal(buildActionSummary(lock), 'Locked the screen');
+  assert.equal(
+    buildActionSummary(action('lock-screen', { action: 'lock-screen', state: 'unlocked' })),
+    'Unlocked the screen',
+  );
+  assert.equal(buildActionSummary(action('lock-screen', {})), 'Changed the lock screen');
+  assert.deepEqual(buildActionDetails(lock), { command: 'lock-screen', state: 'locked' });
+});
+
+test('lock-screen status action events report the state read, not a change', () => {
+  const status = (result: Record<string, unknown>) =>
+    action('lock-screen', result, { positionals: ['status'] });
+  assert.equal(
+    buildActionSummary(status({ action: 'lock-screen', state: 'locked' })),
+    'The screen is locked',
+  );
+  assert.equal(
+    buildActionSummary(status({ action: 'lock-screen', state: 'unlocked' })),
+    'The screen is unlocked',
+  );
+  assert.equal(buildActionSummary(status({})), 'Read the lock screen state');
+});
+
 test('telephony action events name the simulated event and carry neither number nor text', () => {
   const sms = action(
     'telephony',
@@ -385,4 +410,27 @@ test('a cancelled multi-finger tap series records its kind and how many repetiti
     completed: 1,
     pauseMs: 100,
   });
+});
+
+test('find display positionals match parseFindArgs for leading any (#5973)', () => {
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'list'] })).positionals,
+    ['<query>', '<arg>'],
+  );
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'exists'] })).positionals,
+    ['<query>', 'exists'],
+  );
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'wait', '5'] })).positionals,
+    ['<query>', 'wait', '<arg>'],
+  );
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'text', 'exists'] })).positionals,
+    ['any', '<query>', 'exists'],
+  );
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'label', 'list'] })).positionals,
+    ['any', '<query>', '<arg>'],
+  );
 });

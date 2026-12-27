@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { compareRuns, type ComparisonRow } from './compare.ts';
+import { compareRuns, renderComparison, type ComparisonRow } from './compare.ts';
 import { summaryFixture, type StepFixture } from './summary.fixtures.ts';
+import { parsePerfSummary } from './summary.ts';
+import type { MeasuredOrigin, PerfSummary } from './types.ts';
 
 const STEP = 'heavy-feed/snapshot';
 
@@ -143,4 +145,135 @@ test('refuses a baseline run from another platform', () => {
     { summary: summaryFixture(flat(1000), { platform: 'android' }), label: 'night' },
   ]);
   assert.equal(comparison.platform, 'android');
+});
+
+const installed = (version: string): MeasuredOrigin => ({
+  cli: { kind: 'installed-package', version },
+  sdk: { kind: 'checkout' },
+});
+
+const slower = () => summaryFixture(flat(1500));
+
+function compareToQuietNights(target: PerfSummary, ...extra: PerfSummary[]) {
+  return compareRuns({ summary: target, label: 'tonight' }, [
+    ...nights(flat(1000), flat(1000), flat(1000)),
+    ...extra.map((summary) => ({ summary, label: 'odd night' })),
+  ]);
+}
+
+test('judges timing across versions and commits of one origin kind', () => {
+  const comparison = compareRuns(
+    { summary: summaryFixture(flat(1500), { origin: installed('2.0.0') }), label: 'tonight' },
+    ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({
+      summary: summaryFixture(flat(1000), { origin: installed(version) }),
+      label: version,
+    })),
+  );
+  assert.equal(comparison.rows[0]?.timing, 'regression');
+  assert.deepEqual(comparison.warnings, []);
+});
+
+test('refuses a timing verdict when one baseline run measured another origin', () => {
+  const comparison = compareToQuietNights(
+    slower(),
+    summaryFixture(flat(1000), { origin: installed('1.0.0') }),
+  );
+  const [step] = comparison.rows;
+  assert.equal(step?.timing, 'incomparable-origin');
+  assert.equal(step?.deltaMs, null);
+  assert.equal(step?.threshold, null);
+  assert.equal(comparison.warnings.length, 1);
+  assert.match(
+    comparison.warnings[0]!,
+    /^No timing verdict: .*odd night: CLI installed package 1\.0\.0, SDK checkout\./,
+  );
+  assert.doesNotMatch(comparison.warnings[0]!, /night 0/);
+});
+
+test('refuses a timing verdict when only the SDK origin differs', () => {
+  const sdkInstalled: MeasuredOrigin = {
+    cli: { kind: 'checkout' },
+    sdk: { kind: 'installed-package' },
+  };
+  const comparison = compareToQuietNights(summaryFixture(flat(1500), { origin: sdkInstalled }));
+  assert.equal(comparison.rows[0]?.timing, 'incomparable-origin');
+});
+
+test('refuses runs of unknown origin even when both sides are unknown, and keeps failures', () => {
+  const origin: MeasuredOrigin = { cli: { kind: 'unknown' }, sdk: { kind: 'checkout' } };
+  const comparison = compareRuns(
+    { summary: summaryFixture(flat(1500, { failures: 1 }), { origin }), label: 'tonight' },
+    [1, 2, 3].map((n) => ({
+      summary: summaryFixture(flat(1000), { origin }),
+      label: `night ${n}`,
+    })),
+  );
+  assert.equal(comparison.rows[0]?.timing, 'incomparable-origin');
+  assert.equal(comparison.rows[0]?.failures, 'new-failures');
+});
+
+// The metadata of `perf-ios-summary` from scheduled run 46217057081, written before
+// `metadata.origin` existed.
+const NIGHTLY_METADATA: PerfSummary['metadata'] = {
+  commit: '89e65e9099d11f1f15fab96a17c6371a79006503',
+  ref: 'main',
+  dirty: false,
+  runId: '46217057081',
+  runAttempt: '1',
+  agentDeviceVersion: '0.21.45-dev',
+  host: {
+    os: 'darwin 25.3.0',
+    arch: 'arm64',
+    cpu: 'Apple M4 Pro (Virtual)',
+    cores: 6,
+    memoryGb: 24,
+  },
+  xcode: 'Xcode 26.6 Build version 17F113',
+  node: 'v24.13.1',
+  device: {
+    name: 'iPhone 17 Pro',
+    udid: '2B2616F6-DEDD-4A00-BF00-491F8130D75F',
+    runtime: 'iOS-26-2',
+  },
+  fixture: {
+    appId: 'com.callstack.agentdevicelab',
+    appPath: '/Users/runner/_work/agent-device/agent-device/.tmp/fixture-app/AgentDeviceTester.app',
+  },
+};
+
+function historical(steps: StepFixture[], metadata: Partial<PerfSummary['metadata']> = {}) {
+  const summary = { ...summaryFixture(steps), metadata: { ...NIGHTLY_METADATA, ...metadata } };
+  return parsePerfSummary(JSON.parse(JSON.stringify(summary)), 'old/summary.json');
+}
+
+test('judges a recorded checkout run against earlier nightly artifacts without an origin', () => {
+  const comparison = compareRuns(
+    { summary: slower(), label: 'tonight' },
+    [1, 2, 3].map((n) => ({ summary: historical(flat(1000)), label: `night ${n}` })),
+  );
+  assert.equal(comparison.rows[0]?.timing, 'regression');
+  const inferred = {
+    kind: 'checkout',
+    version: '0.21.45-dev',
+    commit: '89e65e9099d11f1f15fab96a17c6371a79006503',
+    dirty: false,
+  };
+  assert.deepEqual(comparison.baseline[0]?.origin, { cli: inferred, sdk: inferred });
+});
+
+test.each([
+  ['a manual run', { runId: undefined, runAttempt: undefined }],
+  ['a CI run of another branch', { ref: 'perf/experiment' }],
+  ['a run of a dirty tree', { dirty: true }],
+])('reads %s without an origin record as unknown origin', (_, metadata) => {
+  const comparison = compareToQuietNights(slower(), historical(flat(1000), metadata));
+  assert.deepEqual(comparison.baseline.at(-1)?.origin, {
+    cli: { kind: 'unknown' },
+    sdk: { kind: 'unknown' },
+  });
+  assert.equal(comparison.rows[0]?.timing, 'incomparable-origin');
+  const markdown = renderComparison(comparison);
+  assert.match(markdown, /odd night: CLI unknown origin, SDK unknown origin/);
+  assert.match(markdown, /Timing was not judged/);
+  assert.doesNotMatch(markdown, /No step moved beyond its noise threshold/);
 });

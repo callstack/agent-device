@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { readFileIdentity } from '@agent-device/host-kit/file';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
@@ -23,12 +25,17 @@ import {
 } from '@agent-device/contracts/daemon-http';
 import { sendToDaemon } from '../index.ts';
 import {
-  canConnect,
   isDaemonTransportUnavailableError,
+  probeDaemonReachability,
+  readRemoteDaemonHealth,
   sendRequest,
 } from '../daemon-client-transport.ts';
+import { DAEMON_TRANSPORT_REASONS } from '../daemon-client-transport-reasons.ts';
 import { DAEMON_UNAVAILABLE_REASONS } from '../daemon-lifecycle-errors.ts';
-import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import {
+  daemonLocalSocketPath,
+  resolveDaemonPaths,
+} from '@agent-device/daemon-contracts/daemon-resolution';
 import { createDaemonProxyServer } from '@agent-device/proxy';
 import { invalidateRemoteDaemonHealth } from '../daemon-client-remote-health-cache.ts';
 
@@ -54,20 +61,98 @@ function sendWithStaleInstance(port: number, timeoutMs: number) {
   );
 }
 
-test('auto health probing reserves time for a healthy fallback when HTTP hangs', async (t) => {
+test('remote health stops waiting when canceled during admission', async () => {
+  const controller = new AbortController();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    const result = await readRemoteDaemonHealth(
+      { baseUrl: 'http://127.0.0.1:1', token: 'fixture-token', pid: 1 },
+      1000,
+      controller.signal,
+      async (send) => {
+        controller.abort();
+        await held;
+        return await send();
+      },
+    );
+    assert.equal(controller.signal.aborted, true);
+    assert.equal(result.reachable, false);
+  } finally {
+    release();
+  }
+});
+
+test.skipIf(process.platform === 'win32')(
+  'a local socket must match the private registered endpoint before dispatch',
+  async () => {
+    const paths = resolveDaemonPaths(mkdtempForTestSync('ad-'));
+    const port = 12345;
+    const file = daemonLocalSocketPath(paths.baseDir, process.pid, port);
+    let writes = 0;
+    const server = net.createServer((socket) =>
+      socket.once('data', () => {
+        writes++;
+        socket.end('{"ok":true,"data":{}}\n');
+      }),
+    );
+    const send = (localSocketIdentity?: string) =>
+      sendRequest(
+        { token: 'test', pid: process.pid, port, localSocket: true, localSocketIdentity },
+        { token: 'test', session: 'default', command: 'devices', positionals: [] },
+        'socket',
+        paths,
+        2000,
+        { host: createTestHostEnvironment() },
+      );
+    try {
+      server.listen(file);
+      await once(server, 'listening');
+      fs.chmodSync(file, 0o666);
+      await assert.rejects(send(readFileIdentity(file)), { code: 'COMMAND_FAILED' });
+      fs.chmodSync(file, 0o600);
+      await assert.rejects(send('different'), { code: 'COMMAND_FAILED' });
+      await assert.rejects(send(), { code: 'COMMAND_FAILED' });
+      assert.equal((await send(readFileIdentity(file))).ok, true);
+      assert.equal(writes, 1);
+    } finally {
+      server.close();
+      fs.rmSync(paths.baseDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test('a refused socket connect fails the request without retrying over HTTP', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
-  const httpServer = http.createServer(() => {});
-  const socketServer = net.createServer((socket) => socket.on('error', () => {}));
+  let httpRequests = 0;
+  const httpServer = http.createServer((_req, res) => {
+    httpRequests += 1;
+    res.end('{}');
+  });
+  const closedSocketServer = net.createServer();
   try {
     const httpPort = await listenOnLoopback(httpServer);
-    const port = await listenOnLoopback(socketServer);
-    assert.equal(
-      await canConnect({ token: 'secret', pid: 1, transport: 'http', httpPort, port }, 'auto', 120),
-      true,
-    );
+    const port = await listenOnLoopback(closedSocketServer);
+    await closeLoopbackServer(closedSocketServer);
+    const info = { token: 'secret', pid: 1, transport: 'dual', port, httpPort } as const;
+    const failure = await sendRequest(
+      info,
+      { token: 'secret', command: 'devices', session: 'default', positionals: [], flags: {} },
+      'auto',
+      resolveDaemonPaths('/tmp/agent-device-no-http-retry-test'),
+      1000,
+      { host: createTestHostEnvironment() },
+    ).catch((error: unknown) => error);
+    assert.ok(failure instanceof AppError);
+    assert.equal(failure.details?.reason, DAEMON_TRANSPORT_REASONS.failure.reason);
+    assert.equal(failure.details?.daemonRequestSent, false);
+    assert.equal(httpRequests, 0);
+    assert.equal((await probeDaemonReachability(info, 'auto', 500)).reachable, false);
+    assert.equal(httpRequests, 0);
   } finally {
     await closeLoopbackServer(httpServer);
-    await closeLoopbackServer(socketServer);
   }
 });
 
@@ -93,10 +178,12 @@ test('the health deadline includes requester loading and forbids a late request'
   try {
     const httpPort = await listenOnLoopback(server);
     let settled = false;
-    probing = canConnect({ token: 'secret', pid: 1, httpPort }, 'http', 40).then((reachable) => {
-      settled = true;
-      return reachable;
-    });
+    probing = probeDaemonReachability({ token: 'secret', pid: 1, httpPort }, 'http', 40).then(
+      (probe) => {
+        settled = true;
+        return probe.reachable;
+      },
+    );
     await sleep(90);
     assert.equal(settled, true, 'loading must not extend the probe deadline');
     assert.equal(await probing, false);
@@ -560,7 +647,7 @@ test.for([
 
 test('an endpoint missing for the requested transport rejects with a typed reason the classifier accepts', async () => {
   const socketOnly = { port: 1, token: 't', pid: 1 };
-  const error = await canConnect(socketOnly, 'http').then(
+  const error = await probeDaemonReachability(socketOnly, 'http').then(
     () => undefined,
     (error: unknown) => error,
   );
@@ -657,6 +744,71 @@ test('a transport failure invalidates cached health for a remote daemon only', a
 
     await send({ token: 'secret', pid: 1, baseUrl: `http://127.0.0.1:${port}` });
     assert.equal(invalidate.mock.calls.length, 1);
+  } finally {
+    await closeLoopbackServer(server);
+  }
+});
+
+test('refuses a follow-up artifact download after the admission closes', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const root = mkdtempForTestSync('daemon-admitted-artifact-');
+  const calls: string[] = [];
+  const server = http.createServer((request, response) => {
+    calls.push(request.url ?? '');
+    request.resume();
+    if (request.url === '/health') {
+      response.end('{}');
+    } else if (request.url === '/rpc') {
+      response.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'test',
+          result: {
+            ok: true,
+            data: {
+              artifacts: [
+                {
+                  artifactId: 'fixture-artifact',
+                  field: 'path',
+                  artifactType: 'screenshot',
+                  path: '/server/fixture.png',
+                  fileName: 'fixture.png',
+                },
+              ],
+            },
+          },
+        }),
+      );
+    } else {
+      response.end('unexpected artifact bytes');
+    }
+  });
+  let handoffs = 0;
+  try {
+    const port = await listenOnLoopback(server);
+    await assert.rejects(
+      sendToDaemon(
+        {
+          command: 'screenshot',
+          session: 'fixture',
+          positionals: [],
+          flags: { daemonBaseUrl: `http://127.0.0.1:${port}` },
+          meta: { cwd: root },
+        },
+        {
+          authToken: 'test-scoped-token',
+          dispatch: async (send) => {
+            // The health probe and RPC send are admitted before the artifact download.
+            if (++handoffs === 3)
+              throw new AppError('COMMAND_FAILED', 'The saved session changed.');
+            return await send();
+          },
+        },
+      ),
+      { message: 'The saved session changed.' },
+    );
+    assert.deepEqual(calls, ['/health', '/rpc']);
+    assert.deepEqual(fs.readdirSync(root), []);
   } finally {
     await closeLoopbackServer(server);
   }

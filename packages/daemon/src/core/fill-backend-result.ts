@@ -16,8 +16,12 @@ export function readFillBackendResult(result: Record<string, unknown> | void): F
   const textEntryReadiness = isCloudTextEntryReadiness(readiness)
     ? { textEntryReadiness: readiness }
     : {};
+  const evidence = {
+    ...textEntryReadiness,
+    ...(result?.targetIdentity === 'unverified' ? { targetIdentity: 'unverified' as const } : {}),
+  };
   const unconfirmed = readFillUnconfirmedVerification(result);
-  return unconfirmed ? { ...textEntryReadiness, ...unconfirmed } : textEntryReadiness;
+  return unconfirmed ? { ...evidence, ...unconfirmed } : evidence;
 }
 
 function readFillUnconfirmedVerification(

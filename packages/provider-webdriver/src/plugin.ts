@@ -10,9 +10,12 @@ export type {
   CloudWebDriverRuntimeOptions,
   CloudWebDriverPlatform,
   CloudWebDriverUploadApp,
+  CloudWebDriverPrepareSession,
 } from './runtime.ts';
-export type { CloudWebDriverProviderOptions } from './provider-plugin.ts';
+
+export type { CloudWebDriverCapabilityOverrides } from './capabilities.ts';
 export {
+  admitCredentialedEndpoint,
   appFileUploadForm,
   appendUrlPath,
   createHubUploadApp,
@@ -27,8 +30,10 @@ export {
   requireProviderDeviceOrientation,
   requireRequest,
   requireRequestPlatform,
+  releaseOnFailure,
   resolveHubAppReference,
   resolveLocalAppArtifact,
 } from './webdriver-utils.ts';
 export { cloudArtifactsReadyOrPending, urlArtifactFromDetails } from './artifact-results.ts';
 export { buildCloudWebDriverBaseCapabilities } from './capabilities.ts';
+export { sameOsVersion } from './webdriver-utils.ts';

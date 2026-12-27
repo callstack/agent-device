@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import {
   countDiagnosticEventsByPhase,
   withDiagnosticsScope,
@@ -12,6 +12,46 @@ import {
   testCaptureStore,
 } from './durable-capture.fixtures.ts';
 import { finishLiveDurableCapture } from './transitions.ts';
+import { withDurableCaptureResourceFence } from './fence.ts';
+
+test('proof received while waiting for the resource fence prevents native cleanup', async () => {
+  const context = makeDurableCaptureContext();
+  const start = makeDurableCaptureStartResult(context);
+  await adoptStartedDurableCapture(
+    testCaptureDefinition,
+    { ...context, ...start, throwIfCanceled: () => {} },
+    context.resourcePath,
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const holder = withDurableCaptureResourceFence({
+    store: testCaptureStore,
+    resourcePath: context.resourcePath,
+    expected: start.envelope.fence,
+    onCompleted: () => {},
+    run: () => held,
+  });
+  let confirmed = false;
+  const attempt = finishLiveDurableCapture(
+    testCaptureDefinition,
+    { binding: context.binding, intent: 'disposal', confirmedMissing: () => confirmed },
+    context.resourcePath,
+  );
+  confirmed = true;
+  release();
+  await holder;
+  await expect(attempt).rejects.toMatchObject({
+    details: { reason: 'resource-already-completed' },
+  });
+  expect(start.finish).not.toHaveBeenCalled();
+  expect(start.forceCleanup).not.toHaveBeenCalled();
+  expect(context.binding.read()).toBeUndefined();
+  expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
+    envelope: { lifecycle: 'completed', metadata: { cleanupStatus: 'already-missing' } },
+  });
+});
 
 test('finish failure remains primary when cleanup and cleanup-pending persistence both fail', async () => {
   const context = makeDurableCaptureContext();
@@ -54,7 +94,11 @@ test('finish failure remains primary when cleanup and cleanup-pending persistenc
 test('an uncertain finish preserves its error after confirmed compensating cleanup', async () => {
   const context = makeDurableCaptureContext();
   const start = makeDurableCaptureStartResult(context, {
-    finish: { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' },
+    finish: {
+      status: 'cleanup-pending',
+      reason: 'cleanup-unconfirmed',
+      message: 'finish could not confirm cleanup',
+    },
   });
   await adoptStartedDurableCapture(
     testCaptureDefinition,
@@ -76,38 +120,45 @@ test('an uncertain finish preserves its error after confirmed compensating clean
   ).rejects.toMatchObject({ details: { reason: 'cleanup-unconfirmed' } });
   expect(start.forceCleanup).toHaveBeenCalledOnce();
   expect(context.sessions.get(context.sessionName)?.capture).toBeUndefined();
-  expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
+  const record = testCaptureStore.read(context.resourcePath);
+  expect(record).toMatchObject({
     status: 'decoded',
-    envelope: { lifecycle: 'completed', metadata: { phase: 'completed' } },
+    envelope: {
+      lifecycle: 'completed',
+      metadata: { phase: 'completed', cleanupStatus: 'cleaned' },
+    },
   });
+  expect(record).not.toHaveProperty('envelope.metadata.cleanupPendingReason');
+  expect(record).not.toHaveProperty('envelope.metadata.cleanupPendingMessage');
 });
 
-test('an uncertain finish retains live evidence when compensating cleanup is unconfirmed', async () => {
+test('a disposal retry replaces transport failure metadata with its completed export', async () => {
   const context = makeDurableCaptureContext();
   const finishError = new Error('finalizer failed after native stop');
+  const completion = { outputPath: '/tmp/capture', completedAt: 2 };
   const start = makeDurableCaptureStartResult(context, {
-    finishError,
-    cleanup: { status: 'cleanup-pending', reason: 'cleanup-unconfirmed' },
+    finish: { status: 'completed', result: completion },
+    cleanup: {
+      status: 'cleanup-pending',
+      reason: 'transport-failed',
+      message: 'device disconnected',
+    },
   });
+  start.finish.mockRejectedValueOnce(finishError);
   await adoptStartedDurableCapture(
     testCaptureDefinition,
     { ...context, ...start, throwIfCanceled: () => {} },
     context.resourcePath,
   );
-  const active = context.sessions.get(context.sessionName);
-  if (!active) throw new Error('Expected adopted test capture session');
+  const finish = () =>
+    finishLiveDurableCapture(
+      testCaptureDefinition,
+      { binding: context.binding, intent: 'disposal' },
+      context.resourcePath,
+    );
 
   await withDiagnosticsScope({ command: 'record' }, async () => {
-    await expect(
-      finishLiveDurableCapture(
-        testCaptureDefinition,
-        {
-          binding: context.binding,
-          intent: 'capture',
-        },
-        context.resourcePath,
-      ),
-    ).rejects.toBe(finishError);
+    await expect(finish()).rejects.toBe(finishError);
     expect(countDiagnosticEventsByPhase(['test_capture_finish_cleanup_failed'])).toBe(1);
   });
   expect(start.forceCleanup).toHaveBeenCalledOnce();
@@ -116,9 +167,21 @@ test('an uncertain finish retains live evidence when compensating cleanup is unc
     status: 'decoded',
     envelope: {
       lifecycle: 'open',
-      metadata: { phase: 'cleanup-pending', cleanupPendingReason: 'cleanup-unconfirmed' },
+      metadata: {
+        phase: 'cleanup-pending',
+        cleanupStatus: 'cleanup-pending',
+        cleanupPendingReason: 'transport-failed',
+        cleanupPendingMessage: 'device disconnected',
+      },
     },
   });
+
+  await expect(finish()).resolves.toEqual(completion);
+  expect(start.forceCleanup).toHaveBeenCalledOnce();
+  expect(context.binding.read()).toBeUndefined();
+  const record = testCaptureStore.read(context.resourcePath);
+  expect(record).toMatchObject({ status: 'decoded', envelope: { lifecycle: 'completed' } });
+  expect(record).toHaveProperty('envelope.metadata', { phase: 'completed', completion });
 });
 
 test('a preserved finish leaves the record open without disposing what its retry reads back', async () => {
@@ -288,3 +351,29 @@ test.each(['rebuild', 'retire', 'handle', 'token', 'generation'] as const)(
     else expect(current).toBe(before);
   },
 );
+
+test('onCompletionCommitted fires once for a live completed finish and not on a replay', async () => {
+  const context = makeDurableCaptureContext();
+  const completion = { outputPath: '/tmp/capture', completedAt: 2 };
+  const start = makeDurableCaptureStartResult(context, {
+    finish: { status: 'completed', result: completion },
+  });
+  await adoptStartedDurableCapture(
+    testCaptureDefinition,
+    { ...context, ...start, throwIfCanceled: () => {} },
+    context.resourcePath,
+  );
+  const onCompletionCommitted = vi.fn();
+  const finish = () =>
+    finishLiveDurableCapture(
+      testCaptureDefinition,
+      { binding: context.binding, intent: 'disposal', onCompletionCommitted },
+      context.resourcePath,
+    );
+
+  await expect(finish()).resolves.toEqual(completion);
+  expect(onCompletionCommitted).toHaveBeenCalledOnce();
+
+  await finish().catch(() => {});
+  expect(onCompletionCommitted).toHaveBeenCalledOnce();
+});

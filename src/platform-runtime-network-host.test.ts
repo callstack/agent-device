@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import path from 'node:path';
-import { readRecentNetworkTrafficFromText } from '@agent-device/capture-kit';
+import { readNetworkScan } from '@agent-device/capture-kit';
 import { afterEach, test } from 'vitest';
 import { readRecentAppLogLines } from './platform-runtime-network-host.ts';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
@@ -55,16 +55,20 @@ test('preserves absolute source line numbers after selecting a bounded suffix', 
   fs.writeFileSync(pathname, `${text}\n`);
 
   const recent = await readRecentAppLogLines(pathname, 4000);
-  const { dump } = readRecentNetworkTrafficFromText(recent.text, {
-    path: recent.path,
-    exists: recent.exists,
-    backend: 'android',
-    maxEntries: 25,
-    include: 'summary',
-    maxPayloadChars: 2048,
-    maxScanLines: 4000,
-    lineNumberOffset: recent.skippedLines,
-  });
+  const { dump } = await readNetworkScan(
+    recent.text,
+    {
+      path: recent.path,
+      exists: recent.exists,
+      backend: 'android',
+      maxEntries: 25,
+      include: 'summary',
+      maxPayloadChars: 2048,
+      maxScanLines: 4000,
+      lineNumberOffset: recent.skippedLines,
+    },
+    [],
+  );
 
   assert.equal(dump.entries[0]?.line, 5001);
 });

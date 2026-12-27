@@ -182,12 +182,18 @@ function composeLeaseProvider(
 ): LeaseLifecycleProvider | undefined {
   if (runtimes.length === 0) return undefined;
   return {
+    recoverRental: async (lease, identity, recordInstance) =>
+      (await runtimes
+        .find((runtime) => runtimeMatchesProvider(runtime, lease.leaseProvider))
+        ?.leaseLifecycle.recoverRental?.(lease, identity, recordInstance)) ?? false,
     allocate: async (lease, context) =>
       await firstProviderResult(runtimes, 'allocate', lease, context),
     heartbeat: async (lease, context) =>
       await firstProviderResult(runtimes, 'heartbeat', lease, context),
     release: async (lease, context) =>
-      await firstProviderResult(runtimes, 'release', lease, context),
+      await runtimes
+        .find((runtime) => runtimeMatchesProvider(runtime, lease.leaseProvider))
+        ?.leaseLifecycle.release?.(lease, context),
   };
 }
 
@@ -268,7 +274,7 @@ async function firstCloudArtifactsResult(
 
 async function firstProviderResult(
   runtimes: ProviderDeviceRuntime[],
-  method: keyof LeaseLifecycleProvider,
+  method: 'allocate' | 'heartbeat',
   lease: DeviceLease,
   context?: LeaseLifecycleContext,
 ): Promise<Record<string, unknown> | undefined> {

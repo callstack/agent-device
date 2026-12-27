@@ -9,8 +9,10 @@ The Android emulator pose amendment is dated 2026-10-10.
 The no-panel refusal correction (#3761) is dated 2026-10-18.
 The guest readback amendment is dated 2026-10-26.
 The runner surface amendment is dated 2026-10-31.
+The pose panel acceptance amendment is dated 2026-11-23. It adds an exception to the rejected pose-to-panel map.
 This ADR covers iPhone Duo (iOS 27.1, `iPhone19,4`) and Apple devices with more than one integrated CoreDevice display.
 The amendment below also covers foldable Android emulators.
+The single-panel capture amendment dated 2026-12-25 also covers local iPhone and iPad simulators.
 
 An iPhone Duo has Apple's **outer display** and **inner display**.
 It lights one panel at a time according to device pose.
@@ -27,10 +29,11 @@ Only inference answers the second question.
 | More than one integrated panel | Pass `--display=<panel name>` on every `simctl io screenshot`. Never use the implicit default. |
 | Zero or multiple lit panels with a `primary` panel | Name the `primary` panel. Emit `apple_display_capture_ambiguous`. Report pose as `unknown`. |
 | No sole lit panel and no `primary` panel | Refuse with `COMMAND_FAILED` and `details.reason: capture-panel-unidentified`. Never choose a panel by array order. |
-| One integrated panel | Preserve pre-panel behavior exactly: no display flag, no pose, unchanged scale probe. Once a resolved table shows one panel, read the table beside the capture for `displayRotation` only. |
+| One integrated panel | Omit the display flag and pose. For eligible local simulators, read rotation and scale from the live display. For `simctl`, keep the scale probe and parallel rotation read. |
 | Density normalization | Use the captured panel's `pointScale`. For runner fallback, use that capture's reported pixels-per-point. |
 | Pose report | From panel power alone, report only `closed`, `fully-open`, or `unknown`, never a narrower pose. `fold` reports an exact pose only after hinge readings verify it. |
 | Pose request | `agent-device fold <closed\|half-open\|open>` sends private HID inside the simulator. Then it reads the hinge angle back inside the simulator until the angle agrees. For `half-open`, two consecutive readings must agree. If the readings never agree, refuse the pose. |
+| Lit panel after a named pose | Report only a measured lit panel that the pose lights: `primary` for `closed`, the other panel for `half-open` and `open`. Read the panel table again until a short deadline. Then omit `screen`. An unresolved table, or a table without measured panel power, ends the reads. A custom keyframe angle uses one read. |
 | The first hinge read returns no sample | Refuse with `fold-pose-dispatched-unverified`. Panel power does not verify the pose. |
 | The hinge reaches `half-open` but keeps moving | Refuse with `fold-pose-unsettled` and the observed and previous angles. An angle inside the open interval is an observed category, not a pose that the hinge holds. |
 | External display | It is not a panel. It creates neither multi-screen classification nor a pose. |
@@ -284,6 +287,14 @@ Before the amendment, one run read 175.1° one stream after Book and 130° two s
 If the budget ends at another pose, refuse with `fold-pose-unverified` and the observed angle.
 If it ends at unsettled `half-open`, refuse with `fold-pose-unsettled`.
 A verified response includes the angle and lit panel's point size.
+The guest switches panel power after the hinge stop, so the first panel read can name the panel lit before the fold.
+Amendment (2026-11-23): for a named pose, the reported panel must be the measured panel that the pose lights.
+That panel is `primary` for `closed` and the other panel for `half-open` and `open`, the only poses with panel measurements.
+On `closed`, a lit `primary` panel is accepted even while the inner panel still reports a lit backlight: that backlight lingers after the hinge stop and after a fresh boot while the inner panel shows no app content.
+Panel reads repeat until a short deadline, and each read's timeout ends at that deadline. Then the response omits `screen`.
+An unresolved table, or a table in which no panel reports measured power, cannot show the switch, so it ends the reads.
+A custom keyframe angle keeps one panel read, because no panel measurement exists for interior angles.
+This is an explicit exception to the rejected pose-to-panel map below: the pose selects among measured panels and never supplies a panel.
 That point size tells an agent its refs are stale.
 
 A single-panel simulator is refused before mutation with `single-panel-device`.
@@ -366,6 +377,7 @@ Rejected alternatives:
 - **Keep devicectl for the default set: rejected.** It keeps a known failure on 651.13.5 and two hinge readers.
 - **`simctl io enumerate` as the scoped panel table: rejected.** It reports every port as `Power state: On`, so it cannot identify the lit panel.
 - **The lit panel derived from the hinge pose: rejected.** Panel identity and power must be measured. A pose-to-panel map is a second authority.
+  Exception (2026-11-23): after a named pose, `fold` uses the pose to reject a measured panel that the pose does not light. The pose never supplies a panel.
 - **Refuse capture on a scoped multi-panel device: rejected.** The guest reports measured panel power, so the existing capture rules apply unchanged.
 
 ## Amendment: foldable rotation through guest HID (2026-10-26)
@@ -736,6 +748,7 @@ This includes single-panel devices, unsupported devices, unknown or backed-off i
 A known multi-panel device whose table does not answer refuses before dispatch with `COMMAND_FAILED`, `reason: panel-table-unreadable` and `runnerErrorCode: APP_SCREEN_UNRESOLVED`; a read that spends the request budget refuses with `reason: panel-probe-budget-exhausted` ([owner](../../packages/platform-apple/src/foldable/runner-panel.ts), [tests](../../packages/platform-apple/src/foldable/runner-panel.test.ts)).
 
 A request that names a lit panel books its window before dispatch and refuses before any gesture or read: `APP_SCREEN_OFF_LIT_PANEL` when every app window is on another display, `APP_SCREEN_WINDOW_UNRESOLVED` when the app has no window, and `APP_SCREEN_UNRESOLVED` when the window list cannot be read or placed ([resolver](../../apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerXCTestEventBridge.m), [resolver tests](../../apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+XCTestEventBridgeTests.swift), [booking tests](../../apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerRequestPanelTests.swift)).
+A walk that finds no window and records an XCTest issue has not shown that the app has none: a rejected tree, a window gone during the walk, and a hung query all answer that way. It refuses with `APP_SCREEN_UNRESOLVED` and a message that names the unread windows ([owner](../../apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerRequestPanel.swift), [booking tests](../../apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerRequestPanelTests.swift)).
 The booking walk is bounded, while element search reads every window on the lit display and refuses with `APP_SCREEN_UNRESOLVED` instead of answering no match when it proves none ([owner](../../apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerRequestPanel.swift), [booking tests](../../apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerRequestPanelTests.swift)).
 Booking is request-scoped, so delayed work stays on its own command's panel ([owner](../../apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerRequestPanel.swift)).
 
@@ -760,7 +773,7 @@ Consequences:
 
 This amendment narrows the capture rule "first resolve the panel table" to devices known to be single-panel.
 The display inventory caches each device's multi-panel verdict from its latest resolved table for the daemon's lifetime; an unresolved read does not change it.
-When the verdict is single-panel, the capture names no display, so the table read only supplies `displayRotation`.
+When the verdict is single-panel, a `simctl` capture names no display, so the table read only supplies `displayRotation`.
 That read then starts beside `simctl io screenshot` with a 2s budget, in both simulator sets.
 A read still running 250ms after the image is written and the status bar is released is aborted, and the capture reports no rotation, as for an unresolved table.
 A multi-panel device or a device with no resolved verdict keeps the read before the capture, so a fold still names the lit panel.
@@ -771,3 +784,26 @@ Rejected alternatives:
 
 - **A cached panel table: rejected.** The lit panel changes on a fold, and rotation changes without an agent-device command.
 - **Waiting for the read without a bound: rejected.** Rotation is optional metadata and must not delay the image.
+
+## Amendment: read a single live simulator display (2026-12-25)
+
+This amendment limits the parallel table read and the scale probe to the standard capture path.
+After a resolved table identifies one integrated panel, the local default simulator set can use the live display for an unmasked, unnormalized iPhone or iPad screenshot at 1× or native density.
+Use the frame's rotation and scale to save an upright image without a second CoreDevice read.
+
+| Condition | Required action |
+| --- | --- |
+| The local runtime reads a display | Require one integrated panel in the default simulator set. Refuse scoped tool and runner providers. Bind the reader to the selected developer directory and the exact device UUID. |
+| A request uses the reader | Hold the simulator status-bar lock. Verify the boot and port inventory. Check each screen's power and the lit panel's scale. Copy only visible opaque pixels from a supported surface. Discard a frame if the surface, screen or orientation changes during the read. |
+| The reader returns a frame | Check the sequence, byte limit, payload length and PNG signature. The reader enforces upright PNG dimensions. Keep paths on the host. Write only to the reserved destination. |
+| The reader reports an unsupported surface layout | Skip that device and toolchain until a later simulator boot is observed. Check for that boot at most once every 60 seconds. |
+| A read fails before the write | If the request is still active, use the standard capture path. On cancellation or a write error, stop. |
+
+Starting two tools per capture costs more than reading and encoding the frame.
+A cached frame or rotation can miss changes outside the session.
+The guest compositor omitted content visible in Simulator.
+The host display includes visible system chrome, including an idle Dynamic Island that some versions of `simctl` omit.
+Report `simulatorCaptureSource` so callers can distinguish those images.
+Normalized comparisons keep the standard path.
+
+The standard path still resolves other panels and handles unavailable host features.

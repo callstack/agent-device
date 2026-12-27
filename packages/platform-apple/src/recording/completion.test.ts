@@ -116,3 +116,31 @@ test('a collected simulator copy hands the caller fps to the finalizer, and none
     else expect(requests[0]).toMatchObject({ showTouches: true, fps });
   }
 });
+
+test('a stop that skips the overlay finalizes without it and reports the start choice', async () => {
+  const requests: Readonly<{ showTouches: boolean }>[] = [];
+  const completion = await completeAppleRecording({
+    host: appleRecordingHost({
+      complete: async (input) => {
+        requests.push(input);
+        return {};
+      },
+    }),
+    snapshot: {
+      backend: 'simctl',
+      outPath: '/tmp/capture.mp4',
+      startedAt: 1,
+      scope: 'app',
+      showTouches: true,
+      overlaySkipped: true,
+      recordOnlySession: false,
+      gestureEvents: [{ kind: 'tap', tMs: 1, x: 1, y: 1 }],
+    },
+    targetLabel: 'iOS recording',
+    stopObservation: { recorder: 'confirmed' },
+  });
+
+  expect(requests).toEqual([expect.objectContaining({ showTouches: false })]);
+  expect(completion.result).toMatchObject({ showTouches: true });
+  expect(completion.result.overlayWarning).toBeUndefined();
+});

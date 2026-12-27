@@ -1,6 +1,14 @@
 import { MIN_MEASURED_ROUNDS } from './config.ts';
 import { median, scaledMad } from './stats.ts';
-import type { Measurement, PerfSummary, Platform, Stat } from './types.ts';
+import type {
+  ExecutableOrigin,
+  MeasuredOrigin,
+  Measurement,
+  PerfSummary,
+  Platform,
+  RunMetadata,
+  Stat,
+} from './types.ts';
 
 export type ComparisonThresholds = {
   // A change must exceed every one of these to be flagged.
@@ -28,7 +36,8 @@ export type TimingVerdict =
   | 'insufficient-samples'
   | 'insufficient-baseline'
   | 'new'
-  | 'missing';
+  | 'missing'
+  | 'incomparable-origin';
 
 export type FailureVerdict = 'new-failures' | 'more-failures' | 'fixed' | 'unchanged';
 
@@ -72,6 +81,7 @@ export type RunRef = {
   device: string;
   xcode?: string;
   rounds: number;
+  origin: MeasuredOrigin;
 };
 
 const COMPARISON_SCHEMA = 'agent-device-perf-comparison/v1';
@@ -90,6 +100,77 @@ export type Comparison = {
   rows: ComparisonRow[];
 };
 
+/**
+ * The origin of a summary from a harness that did not record `metadata.origin`. The nightly
+ * workflow on `main` never replaced the CLI or the SDK of the checkout in a run that uploaded this
+ * summary schema, so a clean CI run of `main` measured the checkout.
+ */
+function unrecordedOrigin(metadata: RunMetadata): ExecutableOrigin {
+  const { runId, ref, dirty, commit, agentDeviceVersion } = metadata;
+  if (!runId || ref !== 'main' || dirty !== false) return { kind: 'unknown' };
+  return { kind: 'checkout', version: agentDeviceVersion, commit, dirty };
+}
+
+/** The measured executables of a run. An unrecognized record reads as `unknown`. */
+function measuredOrigin({ metadata }: PerfSummary): MeasuredOrigin {
+  const recorded = metadata.origin;
+  if (recorded === undefined) {
+    const origin = unrecordedOrigin(metadata);
+    return { cli: origin, sdk: origin };
+  }
+  const read = (origin: ExecutableOrigin | undefined): ExecutableOrigin =>
+    origin?.kind === 'checkout' || origin?.kind === 'installed-package'
+      ? origin
+      : { kind: 'unknown' };
+  return { cli: read(recorded?.cli), sdk: read(recorded?.sdk) };
+}
+
+function describeExecutable(origin: ExecutableOrigin): string {
+  if (origin.kind === 'unknown') return 'unknown origin';
+  const version = origin.version ? ` ${origin.version}` : '';
+  if (origin.kind === 'installed-package') return `installed package${version}`;
+  const commit = origin.commit ? ` @ ${origin.commit.slice(0, 7)}` : '';
+  return `checkout${version}${commit}${origin.dirty ? ' (dirty)' : ''}`;
+}
+
+function describeOrigin({ cli, sdk }: MeasuredOrigin): string {
+  return `CLI ${describeExecutable(cli)}, SDK ${describeExecutable(sdk)}`;
+}
+
+/**
+ * Timings are comparable only when every run measured a known origin of the same kind as the
+ * target, for the CLI and for the SDK. Versions and commits may differ: they are what a comparison
+ * measures. Returns why the timings are not comparable.
+ */
+export function originRefusal(
+  target: { summary: PerfSummary; label: string },
+  baseline: { summary: PerfSummary; label: string }[],
+): string | undefined {
+  const mine = measuredOrigin(target.summary);
+  const comparable = (origin: MeasuredOrigin) =>
+    (['cli', 'sdk'] as const).every(
+      (key) => origin[key].kind !== 'unknown' && origin[key].kind === mine[key].kind,
+    );
+  const refused = baseline.filter((run) => !comparable(measuredOrigin(run.summary)));
+  if (comparable(mine) && refused.length === 0) return undefined;
+  const runs = [target, ...refused]
+    .map((run) => `${run.label}: ${describeOrigin(measuredOrigin(run.summary))}`)
+    .join('; ');
+  return `No timing verdict: every compared run must measure the same known executable origin (checkout or installed package). ${runs}.`;
+}
+
+/** Removes the timing judgement of a step that both sides measured. Failures stay judged. */
+function withholdTiming(row: ComparisonRow): ComparisonRow {
+  if (!row.target || !row.baseline) return row;
+  return {
+    ...row,
+    timing: 'incomparable-origin',
+    deltaMs: null,
+    deltaRelative: null,
+    threshold: null,
+  };
+}
+
 function describeRun(summary: PerfSummary, label: string): RunRef {
   return {
     label,
@@ -99,6 +180,7 @@ function describeRun(summary: PerfSummary, label: string): RunRef {
     device: `${summary.metadata.device.name}${summary.metadata.device.runtime ? ` ${summary.metadata.device.runtime}` : ''}`,
     xcode: summary.metadata.xcode,
     rounds: summary.config.rounds,
+    origin: measuredOrigin(summary),
   };
 }
 
@@ -218,7 +300,8 @@ function environmentWarnings(target: PerfSummary, baseline: PerfSummary[]): stri
  * only when its change exceeds the relative floor, the night-to-night spread, tonight's own
  * sampling error, and an absolute floor together. Tonight and every night that counts need
  * `minSamples` successful samples. Failures are judged apart from timing. Every baseline run must
- * come from the platform of the target.
+ * come from the platform of the target. Runs of mixed or unknown executable origin get no timing
+ * verdict.
  */
 export function compareRuns(
   target: { summary: PerfSummary; label: string },
@@ -237,7 +320,8 @@ export function compareRuns(
     ...target.summary.measurements.map((m) => m.id),
     ...baseline.flatMap((b) => b.summary.measurements.map((m) => m.id)),
   ];
-  const rows = [...new Set(ids)].map((id) =>
+  const refusal = originRefusal(target, baseline);
+  const judged = [...new Set(ids)].map((id) =>
     compareStep(
       id,
       targetById.get(id),
@@ -245,6 +329,7 @@ export function compareRuns(
       thresholds,
     ),
   );
+  const rows = refusal ? judged.map(withholdTiming) : judged;
   const counts: Comparison['counts'] = { timing: {}, failures: {} };
   for (const row of rows) {
     counts.timing[row.timing] = (counts.timing[row.timing] ?? 0) + 1;
@@ -257,10 +342,13 @@ export function compareRuns(
     baseline: baseline.map((b) => describeRun(b.summary, b.label)),
     thresholds,
     counts,
-    warnings: environmentWarnings(
-      target.summary,
-      baseline.map((b) => b.summary),
-    ),
+    warnings: [
+      ...(refusal ? [refusal] : []),
+      ...environmentWarnings(
+        target.summary,
+        baseline.map((b) => b.summary),
+      ),
+    ],
     rows,
   };
 }
@@ -311,6 +399,7 @@ export function renderComparison(comparison: Comparison): string {
     '',
     `- **Tonight**: ${comparison.target.label} · ${comparison.target.commit.slice(0, 12)} · ${comparison.target.startedAt} · ${comparison.target.device}`,
     `- **Baseline**: ${comparison.baseline.length === 0 ? 'none' : comparison.baseline.map((b) => `${b.label} (${b.commit.slice(0, 7)})`).join(', ')}`,
+    `- **Measured tonight**: ${describeOrigin(comparison.target.origin)}`,
     `- **Rule**: flag a step when its median moves by more than max(${pct(t.minRelative)}, ${t.spreadFactor}× night-to-night spread, ${t.withinFactor}× tonight cv/√n) and more than ${t.minAbsoluteMs} ms against the median of the baseline nights; a timing verdict needs ${t.minBaselineNights} nights, and tonight and each of those nights need ${t.minSamples} successful samples. Failures are flagged when tonight has more failed samples than every baseline night, in count and in share.`,
     `- **Timing**: ${describeCounts(comparison.counts.timing)}`,
     `- **Failures**: ${describeCounts(comparison.counts.failures)}`,
@@ -320,7 +409,12 @@ export function renderComparison(comparison: Comparison): string {
   if (flagged.length > 0) {
     lines.push(...TABLE_HEAD, ...flagged.map(tableRow), '');
   } else {
-    lines.push('No step moved beyond its noise threshold.', '');
+    lines.push(
+      comparison.counts.timing['incomparable-origin']
+        ? 'Timing was not judged. No failure verdict changed.'
+        : 'No step moved beyond its noise threshold.',
+      '',
+    );
   }
   lines.push(
     '<details><summary>All steps</summary>',

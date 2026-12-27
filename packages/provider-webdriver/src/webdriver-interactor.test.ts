@@ -207,7 +207,7 @@ test('fill caps each probe timeout by the readiness budget remaining', async () 
 
 /**
  * Drives `fill` on a fake clock: the readiness wait is real production time on
- * a device and must never be real time here (docs/agents/testing.md). Advancing
+ * a device and must never be real time here. Advancing
  * past the whole readiness budget is safe for every case — once readiness
  * resolves there are no pending timers left to fire.
  */

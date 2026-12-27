@@ -111,7 +111,9 @@ export async function createAndroidSettingsWorld(options?: {
       updateAndroidProviderShellState(args, shellState);
       const stateResult = updateAndroidProviderAppState(args, appState);
       if (stateResult) return stateResult;
-      const mutationResult = androidDeviceMutationAdbResult(args);
+      const mutationResult =
+        androidImeBroadcastAckResult(args, shellState.clipboardText) ??
+        androidDeviceMutationAdbResult(args);
       if (mutationResult) return mutationResult;
       const heapResult = androidHeapDumpAdbResult(args);
       if (heapResult) return heapResult;
@@ -305,6 +307,9 @@ function androidDeviceAvailabilityAdbResult(
   if (key === 'shell getprop sys.boot_completed') {
     return { stdout: '1\n', stderr: '', exitCode: 0 };
   }
+  if (key === 'get-state') {
+    return { stdout: '', stderr: 'adb: no devices/emulators found', exitCode: 1 };
+  }
   if (key === 'emu kill') {
     return { stdout: '', stderr: '', exitCode: 0 };
   }
@@ -398,10 +403,7 @@ function androidAppMutationAdbResult(args: readonly string[]): AndroidAdbResult 
     args.includes('-a') &&
     args.includes('-p')
   ) {
-    // The test IME helper answers with the v2 ordered acknowledgement; any other broadcast keeps
-    // the old result=0 (no receiver answered).
-    const imeAck = androidImeBroadcastAckResult(args);
-    return imeAck ?? { stdout: 'Broadcast completed: result=0\n', stderr: '', exitCode: 0 };
+    return { stdout: 'Broadcast completed: result=0\n', stderr: '', exitCode: 0 };
   }
   return undefined;
 }
@@ -513,7 +515,7 @@ function androidDisplayRotationAdbResult(
 ): AndroidAdbResult | undefined {
   if (key !== 'shell dumpsys display') return undefined;
   return {
-    stdout: `    mCurrentOrientation=${state?.userRotation ?? '0'}\n`,
+    stdout: `    mCurrentOrientation=${state?.userRotation ?? '0'}\n    mActiveRenderFrameRate=60.000004\n`,
     stderr: '',
     exitCode: 0,
   };
@@ -558,9 +560,6 @@ function androidForegroundWindowDump(foreground: string | null): string {
 }
 
 function androidMetricsAdbResult(key: string): AndroidAdbResult | undefined {
-  if (key === 'shell wm size') {
-    return { stdout: 'Physical size: 1080x1920\n', stderr: '', exitCode: 0 };
-  }
   if (key === 'shell dumpsys cpuinfo') {
     return {
       stdout: [
@@ -616,8 +615,25 @@ function androidPackageAdbResult(
     androidPackageDumpsysAdbResult(args) ??
     androidLaunchablePackagesAdbResult(args) ??
     androidInstalledPackagesAdbResult(key) ??
+    androidProcessesAdbResult(key) ??
     androidForegroundReadAdbResult(key, dumpsysWindow)
   );
+}
+
+/** Each scripted app runs in a process named after its package, as Android does by default. */
+function androidProcessesAdbResult(key: string): AndroidAdbResult | undefined {
+  if (key !== 'shell dumpsys activity processes') return undefined;
+  const packages = ['com.android.settings', 'com.android.systemui', 'com.example.demo'];
+  return {
+    stdout: packages
+      .flatMap((packageName, index) => [
+        `  *APP* UID 1014${index} ProcessRecord{9b0c5a${index} 456${index}:${packageName}/u0a14${index}}`,
+        `    packageList={${packageName}}`,
+      ])
+      .join('\n'),
+    stderr: '',
+    exitCode: 0,
+  };
 }
 
 /**
@@ -646,10 +662,7 @@ function androidPackageDumpsysAdbResult(args: string[]): AndroidAdbResult | unde
 }
 
 function androidSnapshotHelperProbeAdbResult(key: string): AndroidAdbResult | undefined {
-  if (
-    key ===
-    'shell cmd package list packages --show-versioncode com.callstack.agentdevice.snapshothelper'
-  ) {
+  if (key === 'shell dumpsys package com.callstack.agentdevice.snapshothelper') {
     return { stdout: '', stderr: '', exitCode: 1 };
   }
   return undefined;
@@ -660,11 +673,11 @@ function androidLaunchablePackagesAdbResult(args: readonly string[]): AndroidAdb
     args.slice(0, 7).join(' ') ===
     'shell cmd package query-activities --brief -a android.intent.action.MAIN'
   ) {
-    return {
-      stdout: 'com.android.settings/.Settings\ncom.example.demo/.MainActivity\n',
-      stderr: '',
-      exitCode: 0,
-    };
+    // Neither app declares an INFO activity.
+    const stdout = args.includes('android.intent.category.INFO')
+      ? 'No activities found\n'
+      : '2 activities found:\ncom.android.settings/.Settings\ncom.example.demo/.MainActivity\n';
+    return { stdout, stderr: '', exitCode: 0 };
   }
   return undefined;
 }
@@ -690,12 +703,14 @@ function androidForegroundReadAdbResult(
 ): AndroidAdbResult | undefined {
   if (
     key === 'shell dumpsys window windows' ||
-    key === 'shell dumpsys window' ||
-    key === 'shell dumpsys activity activities' ||
-    key === 'shell dumpsys activity'
+    key === 'shell dumpsys window displays' ||
+    key === 'shell dumpsys activity activities'
   ) {
+    const focus =
+      dumpsysWindow?.() ?? 'mCurrentFocus=Window{42 u0 com.android.settings/.Settings}\n';
+    const display = '  Display: mDisplayId=0\n    init=1080x1920 420dpi cur=1080x1920\n';
     return {
-      stdout: dumpsysWindow?.() ?? 'mCurrentFocus=Window{42 u0 com.android.settings/.Settings}\n',
+      stdout: key === 'shell dumpsys window displays' ? `${display}${focus}` : focus,
       stderr: '',
       exitCode: 0,
     };

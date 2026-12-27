@@ -2,34 +2,40 @@
 //
 // Each column is one device shape (see targets.ts). For each one this module
 // loads the owning platform runtime against the stub host, gives a cloud column
-// its provider session first, calls the same `inspectFacts(device)` the
+// its provider session first, calls the same `inspectFacts(device, RUNTIME_OPERATION_NAMES)` the
 // `capabilities` command answers from, and keeps the public commands whose
 // required runtime operations are all available. The command list and the
 // command-to-operation requirements both come from the command registry, so the
 // matrix cannot claim a command the registry does not expose.
 
+import { RUNTIME_OPERATION_NAMES } from '@agent-device/contracts/runtime-operation-names';
 import { listRuntimeFactCommands } from '@agent-device/command-registry/registry';
 import { commandIsAvailableFromFacts } from '@agent-device/command-registry/planned-operations';
 import { runtimeModule as appleRuntimeModule } from '@agent-device/platform-apple';
 import { createAndroidRuntimeModule } from '@agent-device/platform-android';
-import { runtimeModule as webRuntimeModule } from '@agent-device/platform-web';
-import { runtimeModule as vegaRuntimeModule } from '@agent-device/platform-vega';
-import { runtimeModule as harmonyosRuntimeModule } from '@agent-device/platform-harmonyos';
-import { runtimeModule as linuxRuntimeModule } from '@agent-device/platform-linux';
-import { BUNDLED_CLOUD_WEBDRIVER_PROVIDERS } from '@agent-device/provider-webdriver';
-import { createCloudWebDriverRuntime } from '@agent-device/provider-webdriver/plugin';
-import { CLOUD_WEBDRIVER_PROVIDERS } from '@agent-device/provider-webdriver/providers';
-import type { RunHostCommand } from '@agent-device/provider-webdriver';
+import { webSelectionFixture } from '../../src/platform-runtime-web-provider.fixtures.ts';
+import { vegaSelectionFixture } from '../../src/platform-runtime-vega-provider.fixtures.ts';
+import { harmonySelectionFixture } from '../../src/platform-runtime-harmonyos-provider.fixtures.ts';
+import { linuxSelectionFixture } from '../../src/platform-runtime-linux-provider.fixtures.ts';
+import { createPluginHost, type RunHostCommand } from '@agent-device/plugins/host';
 import testmuPlugin from '@agent-device/testmu';
+import browserstackPlugin from '@agent-device/browserstack';
+import awsDeviceFarmPlugin from '@agent-device/aws-device-farm';
 import revylPlugin from '@agent-device/revyl';
 import type { DeviceLease, ProviderDeviceRuntime } from '@agent-device/contracts/device';
 import type {
   PlatformRuntimeHost,
   PlatformRuntimeOwner,
+  PlatformRuntimeProviderModule,
 } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createProviderWire, PROVIDER_ENV, stubLimrunSdk, type ProviderWire } from './seams.ts';
 import { TARGETS, type Target } from './targets.ts';
+
+const webRuntimeModule = webSelectionFixture().get().runtimeModule;
+const vegaRuntimeModule = vegaSelectionFixture().get().runtimeModule;
+const harmonyosRuntimeModule = harmonySelectionFixture().get().runtimeModule;
+const linuxRuntimeModule = linuxSelectionFixture().get().runtimeModule;
 
 export type CommandSupport = Readonly<{
   /** Public commands the registry derives from runtime facts, in registry order. */
@@ -38,7 +44,12 @@ export type CommandSupport = Readonly<{
   support: ReadonlyMap<string, ReadonlySet<string>>;
   /** Available runtime operations per target id, the finer read the qualified cells use. */
   operations: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Admitted subjects per subject-scoped operation (the settings), per target id. */
+  subjects: ReadonlyMap<string, SubjectSupport>;
 }>;
+
+/** Admitted subjects by operation, for the available operations that list subjects. */
+type SubjectSupport = ReadonlyMap<string, ReadonlySet<string>>;
 
 type LocalRuntimeKey = 'apple' | 'android' | 'web' | 'vega' | 'harmonyos' | 'linux';
 
@@ -88,13 +99,43 @@ function availableOperations(
   return available;
 }
 
-type TargetFacts = Readonly<{ commands: Set<string>; operations: Set<string> }>;
+/**
+ * Subjects each available operation admits. A subject the facts do not list answers with the
+ * operation's `unlisted` refusal, so the listed available subjects are the whole admitted set.
+ */
+function admittedSubjects(
+  facts: Awaited<ReturnType<PlatformRuntimeOwner['inspectFacts']>>,
+): SubjectSupport {
+  const subjects = new Map<string, ReadonlySet<string>>();
+  for (const [operation, fact] of Object.entries(facts.operations)) {
+    if (fact?.available !== true || fact.subjects === undefined) continue;
+    subjects.set(
+      operation,
+      new Set(
+        Object.entries(fact.subjects)
+          .filter(([, subject]) => subject.available)
+          .map(([subject]) => subject),
+      ),
+    );
+  }
+  return subjects;
+}
+
+type TargetFacts = Readonly<{
+  commands: Set<string>;
+  operations: Set<string>;
+  subjects: SubjectSupport;
+}>;
 
 function targetFacts(
   facts: Awaited<ReturnType<PlatformRuntimeOwner['inspectFacts']>>,
   commands: readonly string[],
 ): TargetFacts {
-  return { commands: supportedCommands(facts, commands), operations: availableOperations(facts) };
+  return {
+    commands: supportedCommands(facts, commands),
+    operations: availableOperations(facts),
+    subjects: admittedSubjects(facts),
+  };
 }
 
 type LocalRuntimes = Readonly<Record<LocalRuntimeKey, PlatformRuntimeOwner>>;
@@ -112,43 +153,29 @@ async function loadLocalRuntimes(host: PlatformRuntimeHost): Promise<LocalRuntim
   return { apple, android: androidRuntime, web, vega, harmonyos, linux };
 }
 
-const CLOUD_WEBDRIVER_PLUGIN_PROVIDERS: Readonly<Record<string, string>> = {
-  [CLOUD_WEBDRIVER_PROVIDERS.browserStack]: 'browserstack',
-  [CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm]: 'aws-device-farm',
+/** The plugin packages whose factory setup() builds the WebDriver the matrix asks for. */
+const CLOUD_WEBDRIVER_PLUGINS: Readonly<Record<string, typeof testmuPlugin | undefined>> = {
+  testmu: testmuPlugin,
+  browserstack: browserstackPlugin,
+  'aws-device-farm': awsDeviceFarmPlugin,
 };
 
-/** The provider's WebDriver options, from the bundled registration or the plugin package. */
-async function cloudWebDriverOptions(
-  plugin: string,
-  runHostCommand: RunHostCommand,
-): Promise<Record<string, unknown>> {
-  if (plugin === 'testmu') {
-    // The package's default export is the plugin factory; the WebDriver is what its setup() builds.
-    const plugin_ = testmuPlugin();
-    if (!plugin_.setup)
-      throw new Error('The TestMu plugin exposes no setup() to build a WebDriver from.');
-    const created = (await plugin_.setup({
-      env: PROVIDER_ENV,
-      clientVersion: '0.0.0',
-    } as never)) as {
-      webDriver: Record<string, unknown>;
-    };
-    return created.webDriver;
-  }
-  const providerName = CLOUD_WEBDRIVER_PLUGIN_PROVIDERS[plugin];
-  if (!providerName) throw new Error(`Unknown cloud WebDriver plugin "${plugin}".`);
-  const registration = BUNDLED_CLOUD_WEBDRIVER_PROVIDERS.find(
-    (candidate) => candidate.declaration.provider === providerName,
-  );
-  if (!registration) {
-    throw new Error(`No bundled cloud WebDriver registration for plugin "${plugin}".`);
-  }
-  const created = await registration.create({
-    env: PROVIDER_ENV,
+async function setupCloudWebDriver(plugin: string, runHostCommand: RunHostCommand) {
+  const factory = CLOUD_WEBDRIVER_PLUGINS[plugin];
+  if (!factory) throw new Error(`Unknown cloud WebDriver plugin "${plugin}".`);
+  const [contribution] = factory().contributes;
+  const setup = await contribution.setup({
+    ...(await createPluginHost({ env: PROVIDER_ENV, cwd: '/' }, undefined)),
     clientVersion: '0.0.0',
     runHostCommand,
-  } as never);
-  return created.webDriver as unknown as Record<string, unknown>;
+  });
+  if (!('runtime' in setup))
+    throw new Error('Cloud WebDriver provider setup needs an active runtime');
+  const { runtime, platformModule } = setup;
+  return {
+    runtime: runtime as ProviderDeviceRuntime,
+    platformModule: platformModule as PlatformRuntimeProviderModule,
+  };
 }
 
 function cloudLease(target: Target & { readonly kind: 'cloud-webdriver' }): DeviceLease {
@@ -194,12 +221,11 @@ async function cloudWebDriverSupport(
   const previousFetch = globalThis.fetch;
   globalThis.fetch = wire.fetch;
   try {
-    const options = await cloudWebDriverOptions(target.plugin, wire.runHostCommand);
-    const runtime = await createCloudWebDriverRuntime({
-      ...options,
-      clientVersion: '0.0.0',
-    } as never);
-    const owner = await runtime.platformRuntimeModule.loadRuntime(host);
+    const { runtime, platformModule } = await setupCloudWebDriver(
+      target.plugin,
+      wire.runHostCommand,
+    );
+    const owner = await platformModule.loadRuntime(host);
     const lease = cloudLease(target);
     await runtime.leaseLifecycle.allocate?.(lease, { flags: target.flags } as never);
     const devices = await runtime.deviceInventoryProvider({
@@ -221,10 +247,14 @@ async function limrunSupport(
 ): Promise<Map<string, TargetFacts>> {
   // The hooks must be in place before the provider's own `@limrun/api` import resolves.
   stubLimrunSdk();
-  const { createLimrunRuntime } = await import('@agent-device/provider-limrun');
-  const { createLimrunIosRunner } = await import('../../src/core/interactors/limrun-ios-runner.ts');
-  const { createAppleApplicationTools } =
-    await import('../../src/platform-runtime-apple-application-tools.ts');
+  const { createLimrunRuntime } = await import('@agent-device/limrun/runtime');
+  const { createLimrunIosRunner } = await import('@agent-device/limrun/host');
+  const { createProviderHostCapabilities } =
+    await import('../../src/provider-plugin-host-capabilities.ts');
+  const environment = { env: {}, cwd: process.cwd() };
+  const capabilities = createProviderHostCapabilities(environment);
+  const pluginHost = await createPluginHost(environment, undefined, capabilities);
+  const androidHost = await capabilities.loadAndroid();
   const runtime = createLimrunRuntime(
     {
       instances: {
@@ -238,15 +268,23 @@ async function limrunSupport(
     },
     {
       clientVersion: '0.0.0',
-      android: { createPortReverse: async () => ({}) },
+      // Each provider session takes a route from the Android host capabilities, as at runtime.
+      android: {
+        createPortReverse: async () => ({}),
+        createAdbRoute: () => androidHost.createAdbRoute(),
+        closeAdbRoute: androidHost.closeAdbRoute,
+        excludeHostSerial: androidHost.excludeHostSerial,
+      },
       host: {},
       ios: {
-        createRunner: (session: Parameters<typeof createLimrunIosRunner>[0]) =>
-          createLimrunIosRunner(
-            session,
-            { env: {}, cwd: process.cwd() },
-            createAppleApplicationTools({}),
-          ),
+        createRunner: async (session: Parameters<typeof createLimrunIosRunner>[0]) =>
+          createLimrunIosRunner(session, {
+            apple: await capabilities.loadApple(),
+            kit: await capabilities.loadHostKit(),
+            env: {},
+            clientVersion: '0.0.0',
+            emitDiagnostic: pluginHost.diagnostics.emit,
+          }),
       },
     } as never,
     { includePlatformModule: true },
@@ -299,8 +337,9 @@ async function revylSupport(
       apiKey: 'revyl-placeholder-key',
       apiUrl: 'https://revyl.invalid.test',
     });
-    if (!plugin.setup) throw new Error('The Revyl plugin exposes no setup().');
-    const created = await plugin.setup({ env: {}, clientVersion: '0.0.0' } as never);
+    const [contribution] = plugin.contributes;
+    if (contribution.kind !== 'provider') throw new Error('The Revyl plugin exposes no setup().');
+    const created = await contribution.setup({ env: {}, clientVersion: '0.0.0' } as never);
     if (!('runtime' in created)) throw new Error('The Revyl plugin built no device runtime.');
     const runtime = created.runtime as unknown as ProviderDeviceRuntime;
     const owner = (await created.platformModule.loadRuntime(host as never)) as PlatformRuntimeOwner;
@@ -345,9 +384,11 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
   const commands = listRuntimeFactCommands();
   const support = new Map<string, ReadonlySet<string>>();
   const operations = new Map<string, ReadonlySet<string>>();
+  const subjects = new Map<string, SubjectSupport>();
   const record = (id: string, facts: TargetFacts) => {
     support.set(id, facts.commands);
     operations.set(id, facts.operations);
+    subjects.set(id, facts.subjects);
   };
   const locals = await loadLocalRuntimes(host);
 
@@ -355,7 +396,10 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
     if (target.kind !== 'local') continue;
     const owner = locals[localRuntimeKey(target.device)];
     await namingTarget(target, async () => {
-      record(target.id, targetFacts(await owner.inspectFacts(target.device), commands));
+      record(
+        target.id,
+        targetFacts(await owner.inspectFacts(target.device, RUNTIME_OPERATION_NAMES), commands),
+      );
     });
   }
 
@@ -381,5 +425,5 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
     });
   }
 
-  return { commands, support, operations };
+  return { commands, support, operations, subjects };
 }

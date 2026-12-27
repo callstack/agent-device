@@ -5,6 +5,7 @@ import {
   type AppResolutionCacheScope,
 } from '@agent-device/provision-kit/app-resolution-cache';
 import { runAndroidShell } from './adb.ts';
+import { throwIfAdbDeviceMissing } from './adb-failure.ts';
 import { classifyAndroidAppTarget } from './open-target.ts';
 
 const ALIASES: Record<string, { type: 'intent' | 'package'; value: string }> = {
@@ -42,6 +43,7 @@ type AndroidAppResolutionOptions = Readonly<{
    * uninstalled since is refused.
    */
   installedOnly?: boolean;
+  signal?: AbortSignal;
   /** The user whose installed packages an `installedOnly` lookup reads; the device default without it. */
   userId?: number;
 }>;
@@ -60,22 +62,22 @@ export async function resolveAndroidApp(
   if (alias) return alias;
 
   const cacheScope = androidAppResolutionScope(device);
-  const cached = options.installedOnly
-    ? undefined
-    : androidAppResolutionCache.get(cacheScope, trimmed);
+  const lookup = androidAppResolutionCache.lookup(cacheScope, trimmed);
+  const cached = options.installedOnly ? undefined : lookup.get();
   if (cached) return cached;
 
   const userArgs = options.userId === undefined ? [] : ['--user', String(options.userId)];
-  const result = await runAndroidShell(device, ['pm', 'list', 'packages', ...userArgs]);
+  const result = await runAndroidShell(device, ['pm', 'list', 'packages', ...userArgs], {
+    signal: options.signal,
+  });
+  throwIfAdbDeviceMissing(result);
   const packages = result.stdout
     .split('\n')
     .map((line: string) => line.replace('package:', '').trim())
     .filter(Boolean);
   // The cache is device-wide, so only a device-default listing may answer a later lookup.
   const remember = (resolution: AndroidAppResolution): AndroidAppResolution =>
-    options.userId === undefined
-      ? androidAppResolutionCache.set(cacheScope, trimmed, resolution)
-      : resolution;
+    options.userId === undefined ? lookup.set(resolution) : resolution;
   if (packageShaped) {
     if (!packages.includes(trimmed)) throw androidAppNotInstalledError(app);
     return remember({ type: 'package', value: trimmed });

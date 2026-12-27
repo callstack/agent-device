@@ -17,6 +17,7 @@ Completed process history is in git history.
   The planner does not clamp points, cache the viewport, or distort the requested components.
 - Android touch execution never falls back to `adb input swipe`.
 - On Android, gestures do not stop or restart the snapshot session.
+- If `--settle` is set, wait for a quiet tree after the final repetition succeeds. Keep the completed action result if observation fails.
 - Keep the positional `.ad` codec. One `PUBLIC_GESTURE_SYNTAX` table defines argument arity for the CLI argv parse and the `.ad` line parse.
 - For repeated coordinate swipes, the combined planned gesture and pause schedule must fit within 60 seconds.
 - `gesture tap` holds 2 to 5 stationary contacts; the motion intents keep exactly two (amended 2026-10).
@@ -157,13 +158,13 @@ Platform adapters consume the canonical plan:
   Core admission and the Apple adapter both consume the same shared multi-touch support policy.
   Multi-touch is capability-gated to iOS and iPadOS, on simulators and physical devices, through the XCTest runner.
 
-  iOS deliberately retains three one-contact motion schedules behind the shared private-XCTest event bridge, and a fourth outside it.
+  iOS uses the private XCTest event bridge and simulator touchscreen HID for one-contact gestures.
   Apple's public drag API models the phases independently as an [initial hold, movement velocity, and destination hold](https://developer.apple.com/documentation/xcuiautomation/xcuicoordinate/press%28forduration%3Athendragto%3Awithvelocity%3Athenholdforduration%3A%29).
   UIKit also reports the finger-up velocity together with the scroll view's predicted [resting content offset](https://developer.apple.com/documentation/uikit/uiscrollviewdelegate/scrollviewwillenddragging%28_%3Awithvelocity%3Atargetcontentoffset%3A%29).
   UIKit then applies the scroll view's configured [post-lift deceleration rate](https://developer.apple.com/documentation/uikit/uiscrollview/decelerationrate-swift.property).
   The distribution of movement over time is therefore observable gesture input, not an adapter implementation detail.
 
-  The three schedules shape that velocity differently:
+  Each schedule shapes that velocity differently.
 
   - `endpoint-hold` moves quickly for 100 ms and becomes stationary before lift.
   - `timed-pan` and target-authored drag submit the authored samples unchanged.
@@ -171,6 +172,16 @@ Platform adapters consume the canonical plan:
   - The runner's fused `scroll` reuses `endpoint-hold` for inertial release.
     For controlled release, the fused `scroll` instead expands the movement to evenly spaced samples, one per approximately 16 ms, capped at 30.
     Controlled release uses cubic ease-out `s(t) = 1 - (1 - t)³`.
+    On single-screen iOS simulators in portrait without an explicit panel, controlled downward scrolls from 240 through 400 ms can send those samples through the display’s touchscreen HID service.
+    This avoids XCTest synthesis overhead while preserving the planned duration.
+    The contact has no edge mask and lifts at the final sample.
+    Shorter contacts can coast after lift, so they stay on XCTest.
+    Other durations and directions stay on XCTest because the simulator evidence covers only this range and direction.
+    For the same planned finger distance, HID can move content farther than XCTest at 400 ms and less at 240 ms.
+    A downward scroll and an upward scroll can therefore land at different distances and need different pass counts.
+    If HID is unavailable before touch-down, the runner reports `SYNTHESIZED_GESTURE_NOT_DISPATCHED` with the cause.
+    It does not retry through XCTest because that would hide the failure and change the delivery route.
+    After touch-down, the runner cancels a failed contact and reports `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` without replay.
   - `edge-ease-in` runs only on an iOS simulator, for a plan whose `contactOrigin` is `screen-edge` (the `left-edge` and `right-edge` presets).
     XCTest touches carry no edge information, even at x = 0, so UIKit edge recognizers never begin.
     The runner therefore sends one HID digitizer contact through the touchscreen service of the app's display, as a hand swipe arrives:
@@ -270,6 +281,12 @@ ADR 0011's coordinate path remains unchanged.
 Coordinate-authored gestures do not resolve selectors or refs and therefore cannot claim element-targeting guarantees.
 Before it enters the coordinate gesture executor, target-authored drag explicitly runs the shared selector/ref resolution preflight.
 Its endpoint resolution and recording contracts are tested at that composition seam.
+
+### Settle after gesture execution
+
+With `--settle`, take the comparison baseline from the last observed session tree before dispatch. Start the quiet wait after the final successful repetition and record the gesture before the wait. Reuse the gesture's admitted capture binding under [ADR 0019](0019-request-bound-platform-runtime.md).
+
+If observation returns an inconclusive verdict, include it with the completed action result. If observation throws, return the completed action result without a settle field. Issue refs only from a committed settle diff under [ADR 0014](0014-session-ref-frame-lifetime.md).
 
 ## Consequences
 

@@ -100,7 +100,21 @@ export type Measurement = {
   notes: string[];
 };
 
+/**
+ * The package that owns a measured executable. `unknown` covers an executable that is not the
+ * published entry of an installed `agent-device` package or of a git checkout.
+ */
+export type ExecutableOrigin =
+  | { kind: 'checkout'; version?: string; commit?: string; dirty?: boolean }
+  | { kind: 'installed-package'; version?: string }
+  | { kind: 'unknown' };
+
+/** The CLI of a run, and the SDK of its pinned-backend capture. */
+export type MeasuredOrigin = { cli: ExecutableOrigin; sdk: ExecutableOrigin };
+
 export type RunMetadata = {
+  // The harness checkout: `commit`, `ref`, `dirty`, and `agentDeviceVersion`. `origin` describes
+  // what the run measured.
   commit: string;
   ref?: string;
   // Uncommitted changes in the checkout at the start of the run.
@@ -113,6 +127,8 @@ export type RunMetadata = {
   node: string;
   device: { name: string; udid?: string; serial?: string; runtime?: string };
   fixture?: { appId: string; appPath?: string };
+  // Absent in artifacts of older harness versions.
+  origin?: MeasuredOrigin;
 };
 
 export const PERF_SUMMARY_SCHEMA = 'agent-device-perf-summary/v1';

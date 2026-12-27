@@ -64,6 +64,13 @@ export async function dispatchFindReadOnlyViaRuntime(
   });
   if (!resolvedRuntime.ok) return resolvedRuntime.response;
 
+  // #4685: an ambiguous `get text|attrs` prints candidate refs from the capture it just stored, so it
+  // follows the strict reads' issuance rule rather than printing refs the frame cannot honor.
+  const candidateIssuance = {
+    ref: resolvedRuntime.ref,
+    sessionStore: params.sessionStore,
+    consumed: params.consumedSnapshot,
+  };
   const response = await toDaemonResponse(async () => {
     const result = await resolvedRuntime.runtime.selectors.find({
       session: params.sessionName,
@@ -72,6 +79,8 @@ export async function dispatchFindReadOnlyViaRuntime(
       query: parsed.query,
       action,
       timeoutMs: parsed.timeoutMs,
+      findFirst: req.flags?.findFirst,
+      findLast: req.flags?.findLast,
     });
     recordIfSession(
       params.sessionStore,
@@ -84,7 +93,7 @@ export async function dispatchFindReadOnlyViaRuntime(
     // freshly captured (and stored) session snapshot, so the client now holds
     // refs that match the stored tree again. As a ref-issuing response it also
     // carries the stored tree's generation ONCE (`refsGeneration`) so clients
-    // can pin the ref (`@e12~s3`).
+    // can pin the ref (`@e12-s3`).
     const publishedRefs =
       typeof data.ref === 'string'
         ? [data.ref]
@@ -107,7 +116,7 @@ export async function dispatchFindReadOnlyViaRuntime(
       }
     }
     return data;
-  });
+  }, candidateIssuance);
   // The consumed capture was just stored on the session: when it is an occluding system surface,
   // both found and not-found outcomes must disclose that app content is occluded.
   return withCaptureDisclosures({
@@ -162,7 +171,7 @@ export async function dispatchGetViaRuntime(
   // #1076 + ADR 0014: a get @ref binds against the retained ref-frame evidence,
   // so it never silently retargets to a newer positional tree. Its warning is
   // frame-derived: once the ref frame has expired any ref gets the frame-derived
-  // warning, else a pinned `@e12~s3` ref whose epoch no longer matches gets the
+  // warning, else a pinned `@e12-s3` ref whose epoch no longer matches gets the
   // precise generation-mismatch warning.
   const staleRefsWarning =
     target.target.kind === 'ref'
@@ -296,7 +305,7 @@ function parseGetTarget(req: DaemonRequest):
       target:
         | { kind: 'ref'; ref: string; fallbackLabel?: string }
         | { kind: 'selector'; selector: string };
-      /** Minted generation from a pinned `@e12~s3` ref (#1076), split off the ref. */
+      /** Minted generation from a pinned `@e12-s3` ref (#1076), split off the ref. */
       refGeneration?: number;
     }
   | { ok: false; response: DaemonResponse } {

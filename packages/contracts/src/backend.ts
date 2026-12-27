@@ -16,6 +16,7 @@ import type { ResolvedScrollExecutionOptions } from './scroll-command.ts';
 import type { TvRemoteButton } from './tv-remote.ts';
 import type { RecordingExportQuality } from './recording-export-quality.ts';
 import type { SessionSurface } from './session-surface.ts';
+import type { TouchReceiverElement } from './selector-observation-runtime.ts';
 import type {
   DeviceTarget,
   Platform,
@@ -23,14 +24,30 @@ import type {
   PublicPlatform,
 } from '@agent-device/kernel/device';
 import type { Point, Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { ElementTextTarget } from './element-text-target.ts';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 
 // The backend's public leaf platform (approach b): backends distinguish iOS from
 // macOS (e.g. snapshot backend routing, the macOS surface guard), so this carries the
 // leaf string, not the internal collapsed `apple`.
-export type TargetHittability = 'hittable' | 'notHittable' | 'unknown';
-
 export type AgentDeviceBackendPlatform = PublicPlatform;
+
+/**
+ * What a live read found at the tap point before dispatch. `other`: another element receives the
+ * touch, and `receiver` is the element hit at the point. `inapplicable`: the backend does not read
+ * this press. `unknown`: the read ran and could not tell.
+ */
+export type TouchReceiverVerdict =
+  | Readonly<{ kind: 'target' }>
+  | Readonly<{ kind: 'other'; receiver: TouchReceiverElement }>
+  | Readonly<{ kind: 'inapplicable' }>
+  | Readonly<{ kind: 'unknown' }>;
+
+export type TouchReceiverTarget = Readonly<{
+  node: Pick<SnapshotNode, 'type' | 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
+  parent?: Pick<SnapshotNode, 'type' | 'identifier' | 'label' | 'rect'>;
+  point: Point;
+}>;
 
 export type BackendCommandContext = {
   session?: string;
@@ -151,6 +168,8 @@ export type BackendFillOptions = {
   delayMs?: number;
   /** Maestro replay compatibility: permit the runner's non-hittable coordinate path. */
   allowNonHittableCoordinateFallback?: boolean;
+  /** The resolved node's identity. A backend that reads the point first refuses a different node. */
+  target?: ElementTextTarget;
 };
 
 export type BackendLongPressOptions = {
@@ -442,17 +461,15 @@ export type AgentDeviceBackend = {
     rootViewport: Rect | null,
   ): Promise<Rect | null>;
   /**
-   * Pre-dispatch hittability probe of ONE resolved target. `notHittable` means the platform
-   * reports the element and says a tap would not reach it; `hittable` means it reports it
-   * reachable; `unknown` is every other outcome (no selector, no match, an ambiguous match, a
-   * frame that is not the target's own, or a transport failure) and the caller proceeds as if
-   * the probe did not exist. Never throws on a failed read. Backends without a live per-element
-   * read omit this method.
+   * Pre-dispatch read of what receives a touch at the resolved point (ADR 0039). Never throws on a
+   * failed read: it answers `unknown`. Backends without a live hit test omit this method.
    */
-  probeTargetHittability?(
+  probeTouchReceiver?(
     context: BackendCommandContext,
-    node: Pick<SnapshotNode, 'identifier' | 'label' | 'rect'>,
-  ): Promise<TargetHittability>;
+    target: TouchReceiverTarget,
+  ): Promise<TouchReceiverVerdict>;
+  /** Acquisition time of this request's current, fresh Android hierarchy, when it measured the point. */
+  currentAndroidTraversalTime?(observation: SurfaceScopedNodes): number | undefined;
   tap?(
     context: BackendCommandContext,
     point: Point,

@@ -3,12 +3,13 @@ import { bindTestCommandHost, installFakeManagedAgentBrowser } from '@agent-devi
 // fleet decides whether a close may clear the record, so these cases hold one session's open at an
 // explicit gate and close another session around it.
 import assert from 'node:assert/strict';
-import { beforeEach, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import {
   withCommandExecutorOverride,
   type CommandExecutorOverride,
 } from '@agent-device/host-kit/command';
 import { createAgentBrowserWebProvider } from '../agent-browser-provider.ts';
+import { createWebHostStub } from '../toolbox.fixtures.ts';
 import {
   agentBrowserJsonResult,
   managedAgentBrowserCliArgs,
@@ -54,7 +55,7 @@ function createTwoSessionDaemon() {
   let published = ['session-a'];
   const providerOf = (session: string) =>
     createAgentBrowserWebProvider({
-      host: { env: process.env, cwd: process.cwd() },
+      toolbox: createWebHostStub({ stateDir, ownedProcessRecords: store }).toolbox,
       session,
       stateDir,
       openWebSessionNames: () => published,
@@ -70,34 +71,41 @@ function createTwoSessionDaemon() {
   };
 }
 
-test('a close that ends while another session is opening keeps the fleet record', async () => {
-  const daemon = createTwoSessionDaemon();
-  const openStarted = createGate();
-  const openReleased = createGate();
-  const gatedOpenBackend: CommandExecutorOverride = async (_command, args) => {
-    if (managedAgentBrowserCliArgs(args)[0] === 'open') {
-      openStarted.open();
-      await openReleased.passed;
-    }
-    return agentBrowserJsonResult({ success: true, data: {} });
-  };
+test.each(['a', 'b'] as const)(
+  'session %s closing while b opens keeps the fleet record',
+  async (closing) => {
+    const daemon = createTwoSessionDaemon();
+    const openStarted = createGate();
+    const openReleased = createGate();
+    const gatedOpenBackend: CommandExecutorOverride = async (_command, args) => {
+      if (managedAgentBrowserCliArgs(args)[0] === 'open') {
+        openStarted.open();
+        await openReleased.passed;
+      }
+      return agentBrowserJsonResult({ success: true, data: {} });
+    };
 
-  await withCommandExecutorOverride(gatedOpenBackend, async () => {
-    const opening = daemon.b.open('about:blank');
-    await openStarted.passed;
-    await daemon.a.close();
+    await withCommandExecutorOverride(gatedOpenBackend, async () => {
+      const opening = daemon.b.open('about:blank');
+      await openStarted.passed;
+      daemon.setPublished([]);
+      try {
+        await daemon[closing].close();
+        assert.equal(vi.mocked(daemon.store.clear).mock.calls.length, 0);
+      } finally {
+        openReleased.open();
+      }
+      await opening;
+    });
     assert.equal(vi.mocked(daemon.store.clear).mock.calls.length, 0);
-    openReleased.open();
-    await opening;
-  });
-  assert.equal(vi.mocked(daemon.store.clear).mock.calls.length, 0);
 
-  daemon.setPublished([]);
-  await withCommandExecutorOverride(succeedingBackend, async () => {
-    await daemon.b.close();
-  });
-  assert.deepEqual(vi.mocked(daemon.store.clear).mock.calls, [[{ kind: 'daemon' }]]);
-});
+    daemon.setPublished([]);
+    await withCommandExecutorOverride(succeedingBackend, async () => {
+      await daemon.b.close();
+    });
+    assert.deepEqual(vi.mocked(daemon.store.clear).mock.calls, [[{ kind: 'daemon' }]]);
+  },
+);
 
 test('a close that ends after another session launched but before the daemon published it keeps the fleet record', async () => {
   const daemon = createTwoSessionDaemon();
@@ -141,4 +149,38 @@ test('a record update waits for the update in progress to finish', async () => {
     await Promise.all([opening, closing]);
   });
   assert.equal(mockProcessRecordScan.mock.calls.length, 2);
+});
+
+test.each([
+  { success: false, error: 'close refused' },
+  {
+    success: true,
+    data: { confirmation_required: true, confirmation_id: 'close-1', action: 'close' },
+  },
+])('an incomplete close keeps ownership until the browser closes (%j)', async (reply) => {
+  const daemon = createTwoSessionDaemon();
+  await withCommandExecutorOverride(succeedingBackend, () => daemon.b.open('about:blank'));
+  await withCommandExecutorOverride(
+    async () => agentBrowserJsonResult(reply),
+    async () => {
+      await expect(daemon.b.close()).rejects.toMatchObject(
+        reply.success
+          ? {
+              code: 'COMMAND_FAILED',
+              details: {
+                confirmationRequired: true,
+                hint: expect.stringContaining('agent-device help web'),
+              },
+            }
+          : { message: 'close refused' },
+      );
+    },
+  );
+  daemon.setPublished([]);
+  const completedClose: CommandExecutorOverride = async () =>
+    agentBrowserJsonResult({ success: true, data: { closed: true } });
+  await withCommandExecutorOverride(completedClose, () => daemon.a.close());
+  assert.equal(vi.mocked(daemon.store.clear).mock.calls.length, 0);
+  await withCommandExecutorOverride(completedClose, () => daemon.b.close());
+  assert.deepEqual(vi.mocked(daemon.store.clear).mock.calls, [[{ kind: 'daemon' }]]);
 });

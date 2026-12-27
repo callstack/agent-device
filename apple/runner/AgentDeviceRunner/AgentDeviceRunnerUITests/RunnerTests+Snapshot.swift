@@ -247,6 +247,7 @@ extension RunnerTests {
   @MainActor
   func recursiveTreeSnapshotAcquisition(
     context: SnapshotTraversalContext,
+    policy: RegularSnapshotTree.Policy = .platformDefault,
     hint: CaptureHint,
     processingDeadline: Date
   ) throws -> (acquisition: SnapshotAcquisition, outcome: SnapshotTierOutcome) {
@@ -270,7 +271,8 @@ extension RunnerTests {
       evaluation: evaluateSnapshot(context.rootSnapshot),
       depth: 0,
       index: 0,
-      parentIndex: nil
+      parentIndex: nil,
+      isRemote: snapshotIsRemote(context.rootSnapshot)
     )
     Self.publishLitPanelRoot(&root, surface: context.litPanelSurface)
     let rootChildren = try Self.litPanelRootChildren(context.rootSnapshot, surface: context.litPanelSurface)
@@ -285,7 +287,7 @@ extension RunnerTests {
       )
     }
 
-    var regularTree = RegularSnapshotTree(policy: .platformDefault)
+    var regularTree = RegularSnapshotTree(policy: policy)
     var stack: [SnapshotTraversalEntry] = []
     if Self.canDescendAtRawDepth(0, hint: hint) {
       stack = rootChildren.map {
@@ -304,7 +306,8 @@ extension RunnerTests {
         evaluation: evaluation,
         depth: depth,
         index: nodes.count,
-        parentIndex: entry.parentIndex
+        parentIndex: entry.parentIndex,
+        isRemote: snapshotIsRemote(snapshot)
       )
       let included = regularTree.append(node, elementType: String(describing: snapshot.elementType), to: &nodes)
       let currentIndex = included ? node.index : entry.parentIndex
@@ -409,13 +412,20 @@ extension RunnerTests {
       }
       return blocking
     }
-    return try runSnapshotCapturePlan(
+    var payload = try runSnapshotCapturePlan(
       plan,
       target: target,
       options: options,
       terminal: terminal,
       deadline: deadline
     )
+    if target.checksSpringboardOverlay,
+      payload.runnerFatal != true,
+      detectSpringboardOverlayCovering(target: target, snapshotViewport: payload.snapshotViewport)
+    {
+      payload.springboardOverlay = true
+    }
+    return payload
   }
 
   /// Runs the pre-plan SpringBoard system-modal probe as a bounded capture tier sharing the plan
@@ -426,7 +436,7 @@ extension RunnerTests {
     penaltyTarget: SnapshotProbePenaltyTarget,
     options: PresentationOptions
   ) -> DataPayload? {
-    boundedBlockingSystemAlertSnapshotBody(
+    boundedSystemModalProbe(
       deadline: deadline,
       penaltyTarget: penaltyTarget
     ) { probeDeadline in
@@ -439,16 +449,12 @@ extension RunnerTests {
     }
   }
 
-  /// The real bounding/hook machinery used by `boundedBlockingSystemAlertSnapshot` above: the
-  /// probe closure it's given always calls `self.blockingSystemAlertSnapshot` in production, and
-  /// in unit-test builds may first consult `systemModalProbeOverrideForTesting`. Keeping this in
-  /// one place means the main-thread dispatch and its penalty hook can never drift between what
-  /// production runs and what the unit tests exercise.
-  private func boundedBlockingSystemAlertSnapshotBody(
+  /// Bounds both the capture and tap-routing probes and accounts for abandoned XCTest work.
+  func boundedSystemModalProbe<Result>(
     deadline: Date,
     penaltyTarget: SnapshotProbePenaltyTarget,
-    probe: @escaping @MainActor (Date) throws -> DataPayload?
-  ) -> DataPayload? {
+    probe: @escaping @MainActor (Date) throws -> Result?
+  ) -> Result? {
     #if os(macOS)
       return nil
     #else
@@ -530,7 +536,8 @@ extension RunnerTests {
           evaluation: evaluation,
           depth: depth,
           index: currentIndex,
-          parentIndex: parentIndex
+          parentIndex: parentIndex,
+          isRemote: snapshotIsRemote(snapshot)
         )
       )
 

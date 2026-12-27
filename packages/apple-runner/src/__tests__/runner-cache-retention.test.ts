@@ -12,11 +12,13 @@ import { evictStaleRunnerCaches, resolveRunnerCacheKeepCount } from '../runner-c
 import { ensureXctestrunArtifact } from '../runner-xctestrun.ts';
 import {
   cleanupRunnerLeasesForOwner,
+  holdRunnerTreeForLaunch,
+  withRunnerLeaseLock,
   writeRunnerLease,
   type RunnerLease,
 } from '../runner-lease.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
-import { seedRunnerProductBundle } from './runner-xctestrun.fixtures.ts';
+import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -308,13 +310,10 @@ test('building a new runner cache key sweeps the keys beside it', async () => {
   const runCmdStreaming = vi.fn().mockImplementation(async (_command: string, args: string[]) => {
     const symroot = args.find((arg) => arg.startsWith('SYMROOT='))!.slice('SYMROOT='.length);
     await seedRunnerProductBundle(path.join(symroot, 'Debug-iphonesimulator', 'Runner.app'));
-    fs.writeFileSync(
-      path.join(symroot, 'Runner_iphonesimulator27.0-arm64.xctestrun'),
-      `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>ProductPaths</key><array>
-<string>__TESTROOT__/Debug-iphonesimulator/Runner.app</string>
-</array></dict></plist>`,
-    );
+    writeXctestrunFixture(path.join(symroot, 'Runner_iphonesimulator27.0-arm64.xctestrun'), {
+      projectRoot,
+      productRelativePaths: ['Debug-iphonesimulator/Runner.app'],
+    });
     return { exitCode: 0, stdout: '', stderr: '' };
   });
   appleRunnerTestHost.update({
@@ -370,3 +369,29 @@ test('keeps a key that a runner reused after the listing, found fresh under the 
 
   assert.deepEqual(remaining(), [key(1), key(3)]);
 });
+
+test('keeps a key whose indicted metadata is gone while a launch holds its tree', async () => {
+  process.env.AGENT_DEVICE_IOS_RUNNER_CACHE_KEEP = '1';
+  const current = seedKey(key(1), 0);
+  const held = seedTree(seedKey(key(2), null));
+  seedTree(seedKey(key(3), null));
+
+  const evicted = await withRunnerLeaseLock('SIM-LAUNCHING', async () => {
+    holdRunnerTreeForLaunch('SIM-LAUNCHING', held);
+    return await evictStaleRunnerCaches(current, process.env, NOW_MS);
+  });
+
+  assert.deepEqual(remaining(), [key(1), key(2)]);
+  assert.deepEqual(
+    evicted.map((entry) => path.basename(entry)),
+    [key(3)],
+  );
+});
+
+/** A build's products directory holding its `.xctestrun`; returns that `.xctestrun`. */
+function seedTree(derived: string): string {
+  const xctestrunPath = path.join(derived, 'Build', 'Products-0a1b2c3d', 'Runner.xctestrun');
+  fs.mkdirSync(path.dirname(xctestrunPath), { recursive: true });
+  fs.writeFileSync(xctestrunPath, '<plist/>');
+  return xctestrunPath;
+}

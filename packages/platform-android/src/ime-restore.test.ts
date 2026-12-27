@@ -109,6 +109,37 @@ test('an unreadable rebind record keeps the restore record and the marker for a 
   expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
 });
 
+test('an unreadable selected keyboard keeps the marker for startup recovery', async () => {
+  const host = bindAndroidAdbHostStub();
+  await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
+  setAndroidTestImeActiveForTests(DEVICE, true);
+  const state = stuckDeviceState();
+  state.inputMethodReadFails = true;
+
+  const result = await restoreWith(state);
+
+  expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
+  expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
+  expect(result).toMatchObject({ restored: false, reason: 'record-unreadable' });
+  expect(host.diagnostics).toContainEqual({
+    phase: 'android_test_ime_restore_selection_unreadable',
+    level: 'warn',
+  });
+
+  state.inputMethodReadFails = false;
+  await withAndroidAdbProvider(
+    { exec: fakeImeDeviceAdb(state) },
+    { serial: DEVICE.id },
+    async () =>
+      await restoreOrphanedAndroidTestImeOnDaemonStartup({
+        stateDir: STATE_DIR,
+        listSerials: async () => [DEVICE.id],
+      }),
+  );
+  expect(state.settings.get('default_input_method')).toBe('com.samsung/.Keyboard');
+  expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+});
+
 test('a failed restore keeps the record and the marker for a later retry', async () => {
   const host = bindAndroidAdbHostStub();
   await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
@@ -224,9 +255,6 @@ describe('a close cancelled mid-settle', () => {
         }),
     );
 
-    // The owned flag is gone, so this close inspects nothing — yet the kill it precedes must
-    // still wait for the window the aborted close left open, and consuming that deadline is what
-    // earns the marker clear (a nothing-inspected close could never clear it on its own).
     sleep.mockClear();
     const second = new AbortController();
     const result = await withAndroidAdbProvider(
@@ -245,7 +273,7 @@ describe('a close cancelled mid-settle', () => {
     expect(sleep.mock.calls[0]?.[0]).toBeGreaterThan(0);
     expect(sleep.mock.calls[0]?.[1]).toBe(second.signal);
     expect(flushRecordSerials(host)).toEqual([]);
-    expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+    expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
   });
 
   test('a restore while a window is open coalesces into one deadline, not two waits', async () => {
@@ -291,9 +319,7 @@ describe('a close cancelled mid-settle', () => {
     expect(result).toEqual({ restored: false, reason: 'not-activated-here' });
     expect(sleep).not.toHaveBeenCalled();
     expect(flushRecordSerials(host)).toEqual([]);
-    // Load-bearing on this close: it inspected nothing (not-activated-here), and covering the
-    // window a confirmed restore had opened is the only thing that earns clearing this marker.
-    expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+    expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
   });
 
   test('an ordinary close never waits on a pending window it cannot race', async () => {
@@ -368,11 +394,7 @@ test("a kill-bound close after another close's restore waits out the registered 
   expect(flushRecordSerials(host)).toEqual([]);
 });
 
-test('a not-activated shutdown covering an unconfirmed window kills but keeps the marker', async () => {
-  // A failed restore still owes the kill-bound hold — the provider may have accepted the
-  // write — but its record proves only issuance, not recovery. An uninspected kill-bound close
-  // must therefore wait the window out AND leave the durable marker for the startup scan to
-  // retry: the helper may still be active and the persisted target intact.
+test('shutdown after a failed restore waits and keeps the marker', async () => {
   const host = bindAndroidAdbHostStub();
   await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
   setAndroidTestImeActiveForTests(DEVICE, true);
@@ -385,9 +407,8 @@ test('a not-activated shutdown covering an unconfirmed window kills but keeps th
     { serial: DEVICE.id },
     async () => await restoreAndroidTestIme(DEVICE, { stateDir: STATE_DIR, shutdownTarget: false }),
   );
-  // Call one: set-failed retained the marker and registered an unconfirmed window.
   expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
-  expect(host.flushRecordStore.get(flushRecordKey(STATE_DIR, DEVICE.id))?.confirmed).toBe(false);
+  expect(flushRecordSerials(host)).toEqual([DEVICE.id]);
 
   sleep.mockClear();
   const result = await withAndroidAdbProvider(
@@ -396,10 +417,6 @@ test('a not-activated shutdown covering an unconfirmed window kills but keeps th
     async () => await restoreAndroidTestIme(DEVICE, { stateDir: STATE_DIR, shutdownTarget: true }),
   );
 
-  // Call two: it waited (the hold is owed regardless of provenance) and retired the record, but
-  // covering an ISSUED-only window does not earn the clear — the marker survives so startup
-  // recovery retries the restore a confirmed close would have completed. Call two starts
-  // sub-ms after call one registered, so the derived remainder is nearly the whole window.
   expect(result).toEqual({ restored: false, reason: 'not-activated-here' });
   expect(sleep).toHaveBeenCalledTimes(1);
   expect(sleep.mock.calls[0]?.[0]).toBeGreaterThanOrEqual(SETTINGS_PROVIDER_FLUSH_SETTLE_MS * 0.8);
@@ -407,13 +424,10 @@ test('a not-activated shutdown covering an unconfirmed window kills but keeps th
   expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
 });
 
-test('a kill-bound close after a daemon restart waits but trusts no inherited provenance', async () => {
-  // #3346: the previous daemon confirmed a restore and exited inside the window. This daemon
-  // must still hold the kill, but the dead process's confirmation cannot speak for activations
-  // that may have followed it, so covering the window does not earn the marker clear.
+test('shutdown waits for a saved deadline without clearing the recovery marker', async () => {
   const host = bindAndroidAdbHostStub();
   await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
-  await seedRestoreRecord(host, DEVICE.id, 0, { writer: 'previous-daemon' });
+  await seedRestoreRecord(host, DEVICE.id, 0);
 
   const result = await restoreWith(stuckDeviceState(), { shutdownTarget: true });
 
@@ -487,7 +501,12 @@ test('an unrecordable window from an ordinary close still holds a later standalo
     },
   });
   setAndroidTestImeActiveForTests(DEVICE, true);
-  const run = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+  const run = vi.fn(async ({ args }: { args: readonly string[] }) => {
+    if (args.at(-1) === 'get-state') {
+      return { stdout: '', stderr: 'adb: no devices/emulators found', exitCode: 1 };
+    }
+    return { stdout: '', stderr: '', exitCode: 0 };
+  });
   let releaseSleep!: () => void;
   const settled = new Promise<void>((resolve) => {
     releaseSleep = resolve;
@@ -508,13 +527,13 @@ test('an unrecordable window from an ordinary close still holds a later standalo
   expect(run).not.toHaveBeenCalled();
   releaseSleep();
   await expect(kill).resolves.toMatchObject({ success: true });
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run.mock.calls.map(([request]) => request.args)).toEqual([
+    ['-s', DEVICE.id, 'emu', 'kill'],
+    ['-s', DEVICE.id, 'get-state'],
+  ]);
 });
 
-test('an unrecorded newer write outranks an older confirmed record for the marker clear', async () => {
-  // The record holds an older confirmed window; the newest write failed to record, so only its
-  // fallback deadline remains. Covering both must report the newest write's unconfirmed
-  // provenance, and the uninspected close must keep the marker for the startup retry.
+test('shutdown covers a newer in-memory deadline after the saved deadline', async () => {
   const records = new Map<string, AndroidTestImeFlushRecord>();
   let failWrites = false;
   const host = bindAndroidAdbHostStub({
@@ -530,13 +549,13 @@ test('an unrecorded newer write outranks an older confirmed record for the marke
     },
   });
   await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
-  await registerTestImeRestore(STATE_DIR, DEVICE.id, true);
+  await registerTestImeRestore(STATE_DIR, DEVICE.id);
   const key = flushRecordKey(STATE_DIR, DEVICE.id);
-  const confirmedRecord = records.get(key);
-  if (!confirmedRecord) throw new Error('confirmed record missing');
-  records.set(key, { ...confirmedRecord, deadlineMs: confirmedRecord.deadlineMs - 100 });
+  const record = records.get(key);
+  if (!record) throw new Error('flush record missing');
+  records.set(key, { deadlineMs: record.deadlineMs - 100 });
   failWrites = true;
-  await registerTestImeRestore(STATE_DIR, DEVICE.id, true);
+  await registerTestImeRestore(STATE_DIR, DEVICE.id);
 
   const result = await restoreWith(stuckDeviceState(), { shutdownTarget: true });
 

@@ -11,6 +11,7 @@ import {
   selectIosXctests,
   selectMacosSmoke,
 } from '../apple-ci-impact.ts';
+import { runnableSteps } from '../gate/workflows.ts';
 import { selectChecks } from '../check-affected/model.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
@@ -35,15 +36,16 @@ function appleWorkflow() {
       string,
       {
         steps: AppleStep[];
-        strategy?: { matrix: { platform: string[] }; 'fail-fast': boolean };
+        strategy?: { matrix: string; 'fail-fast': boolean };
         needs?: string;
+        outputs?: Record<string, string>;
         if?: string;
         'runs-on'?: string;
         env?: Record<string, string>;
       }
     >;
   };
-  expect(Object.keys(doc.jobs)).toHaveLength(3);
+  expect(Object.keys(doc.jobs)).toHaveLength(4);
   return doc;
 }
 
@@ -52,14 +54,20 @@ function appleJob() {
 }
 
 test('Apple smoke gives each platform an independent runner and cleanup', () => {
-  const { steps, strategy } = appleJob();
-  expect(strategy).toEqual({ 'fail-fast': false, matrix: { platform: ['ios', 'macos'] } });
+  const { strategy } = appleJob();
+  const steps = runnableSteps(appleJob().steps);
+  expect(strategy?.['fail-fast']).toBe(false);
+  expect(strategy?.matrix).toBe(
+    `\${{ fromJSON(github.event_name == 'workflow_dispatch'
+  && '{"platform":["ios"],"slim":[0,2,4]}'
+  || '{"platform":["ios","macos"]}') }}`,
+  );
   expect(steps.filter((step) => step.uses?.startsWith('actions/checkout@'))).toHaveLength(1);
   expect(steps.filter((step) => step.uses === './.github/actions/setup-node-pnpm')).toHaveLength(1);
   expect(steps.filter((step) => step.with?.gate === 'build')).toHaveLength(1);
   const ios = steps.find((step) => step.id === 'ios')!;
   const macos = steps.find((step) => step.id === 'macos')!;
-  expect(ios.uses).toBe('./.github/actions/smoke-ios-run');
+  expect(ios.uses).toBe('./.github/actions/smoke-ios-e2e');
   expect(macos.uses).toBe('./.github/actions/smoke-macos');
   expect(macos.if).not.toContain('steps.ios-cleanup');
   for (const variable of ['AGENT_DEVICE_STATE_DIR', 'AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH']) {
@@ -81,12 +89,40 @@ test('Apple smoke gives each platform an independent runner and cleanup', () => 
   }
 });
 
+test('the macOS runner build finishes before the source checks and host smoke start together', () => {
+  const steps = appleJob().steps;
+  const buildIndex = steps.findIndex((step) => step.with?.gate === 'swift-runner-macos');
+  const groupIndex = steps.findIndex((step) =>
+    step.parallel?.some((member) => member.id === 'macos'),
+  );
+  expect(buildIndex).toBeGreaterThanOrEqual(0);
+  expect(groupIndex).toBeGreaterThan(buildIndex);
+  const members = steps[groupIndex]!.parallel!;
+  const sources = members.find(
+    (step) => step.uses === './.github/actions/check-macos-runner-sources',
+  )!;
+  const host = members.find((step) => step.id === 'macos')!;
+  expect(host.if).toContain("steps.macos-runner-build.outcome == 'success'");
+  expect(sources.if).toBe(host.if);
+  expect(sources['continue-on-error']).not.toBe(true);
+});
+
 test('the tvOS/visionOS/watchOS runner build job compiles only on runner-owning PRs', () => {
-  const job = appleWorkflow().jobs['build-runner-tvos-visionos-watchos']!;
-  expect(job.if).toBe('${{ !github.event.pull_request.draft }}');
+  const { jobs } = appleWorkflow();
+  const selector = jobs['select-runner-build']!;
+  expect(selector['runs-on']).toBe('blacksmith-2vcpu-ubuntu-2404');
+  expect(selector.if).toBe(
+    "${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}",
+  );
+  expect(selector.outputs?.run).toBe('${{ steps.runner-impact.outputs.run }}');
+  const job = jobs['build-runner-tvos-visionos-watchos']!;
+  expect(job.needs).toBe('select-runner-build');
+  expect(job.if).toBe(
+    "${{ !cancelled() && !github.event.pull_request.draft && github.event_name != 'workflow_dispatch' && needs.select-runner-build.outputs.run != 'false' }}",
+  );
   expect(job['runs-on']).toBe('blacksmith-6vcpu-macos-26');
   const steps = job.steps.flatMap((step) => [step, ...(step.parallel ?? [])]);
-  const select = steps.find((step) => step.id === 'runner-impact')!;
+  const select = selector.steps.find((step) => step.id === 'runner-impact')!;
   expect(select.run).toContain(
     'scripts/device-lane-impact.ts swift-runner-tvos swift-runner-visionos swift-runner-watchos',
   );
@@ -103,7 +139,7 @@ test('the tvOS/visionOS/watchOS runner build job compiles only on runner-owning 
     ['swift-runner-watchos', 'watchos', 'generic/platform=watchOS Simulator'],
   ]);
   for (const build of builds) {
-    expect(build.if).toContain("steps.runner-impact.outputs.run != 'false'");
+    expect(build.if).toBeUndefined();
     expect(build.with?.['derived-path']).toMatch(/^\$\{\{ env\.\w+_DERIVED_PATH \}\}$/);
     expect(build.env?.AGENT_DEVICE_XCUITEST_ARCHS).toBe('arm64');
   }
@@ -259,7 +295,7 @@ if (name === 'osascript' && args.join(' ').includes('get bundle identifier')) co
 test('the workflow resolves the optional physical device variable before entering composites', () => {
   const ios = appleJob().steps.find((step) => step.id === 'ios')!;
   expect(ios.env?.IOS_UDID).toBe('${{ vars.IOS_UDID }}');
-  for (const action of ['smoke-ios-run']) {
+  for (const action of ['smoke-ios-run', 'smoke-ios-e2e']) {
     const source = fs.readFileSync(
       path.join(repoRoot, `.github/actions/${action}/action.yml`),
       'utf8',
@@ -269,7 +305,7 @@ test('the workflow resolves the optional physical device variable before enterin
 });
 
 test('Apple uploads shared diagnostics once and retains both platform logs after cleanup', () => {
-  const { steps } = appleJob();
+  const steps = runnableSteps(appleJob().steps);
   const uploads = steps.filter(
     (step) => step.uses === './.github/actions/upload-agent-device-artifacts',
   );
@@ -291,6 +327,10 @@ test('Apple uploads shared diagnostics once and retains both platform logs after
         `${state}/sessions/**`,
         `${derived}/.agent-device-runner-cache.json`,
         `${derived}/Logs/**`,
+        '${{ env.IOS_STATE_DIR }}-slim-*/daemon.log',
+        '${{ env.IOS_STATE_DIR }}-slim-*/sessions/**',
+        '${{ env.IOS_DERIVED_PATH }}-slim-*/.agent-device-runner-cache.json',
+        '${{ env.IOS_DERIVED_PATH }}-slim-*/Logs/**',
       ]);
     }
     const action = fs.readFileSync(
@@ -330,6 +370,8 @@ test.each([
   ['unselected iOS unexpectedly ran', { IOS_SELECTED: 'false' }, 1],
   ['selected iOS fails', { IOS_SELECTED: 'true', IOS_OUTCOME: 'failure' }, 1],
   ['iOS fails', { IOS_OUTCOME: 'failure' }, 1],
+  ['macOS source checks fail', { MACOS_SOURCES_OUTCOME: 'failure' }, 1],
+  ['selected macOS source checks skipped', { MACOS_SOURCES_OUTCOME: 'skipped' }, 1],
   ['macOS fails', { MACOS_OUTCOME: 'failure' }, 1],
   ['iOS silently skipped', { IOS_OUTCOME: 'skipped' }, 1],
   ['macOS silently skipped', { MACOS_OUTCOME: 'skipped' }, 1],
@@ -337,9 +379,26 @@ test.each([
   ['macOS cleanup fails', { MACOS_CLEANUP_OUTCOME: 'failure' }, 1],
   [
     'macOS not selected',
-    { MACOS_SELECTED: 'false', MACOS_OUTCOME: 'skipped', MACOS_CLEANUP_OUTCOME: 'skipped' },
+    {
+      MACOS_SELECTED: 'false',
+      MACOS_SOURCES_OUTCOME: 'skipped',
+      MACOS_OUTCOME: 'skipped',
+      MACOS_CLEANUP_OUTCOME: 'skipped',
+    },
     0,
   ],
+  [
+    'unselected macOS parallel members have no reported outcome',
+    {
+      MACOS_SELECTED: 'false',
+      MACOS_SOURCES_OUTCOME: '',
+      MACOS_OUTCOME: '',
+      MACOS_CLEANUP_OUTCOME: 'skipped',
+    },
+    0,
+  ],
+  ['selected macOS source checks have no outcome', { MACOS_SOURCES_OUTCOME: '' }, 1],
+  ['selected macOS host smoke has no outcome', { MACOS_OUTCOME: '' }, 1],
   ['unselected macOS unexpectedly ran', { MACOS_SELECTED: 'false' }, 1],
   [
     'no phase selected',
@@ -347,6 +406,7 @@ test.each([
       IOS_SELECTED: 'false',
       IOS_OUTCOME: 'skipped',
       MACOS_SELECTED: 'false',
+      MACOS_SOURCES_OUTCOME: 'skipped',
       MACOS_OUTCOME: 'skipped',
       IOS_CLEANUP_OUTCOME: 'skipped',
       MACOS_CLEANUP_OUTCOME: 'skipped',
@@ -366,6 +426,7 @@ test.each([
     IOS_OUTCOME: '${{ steps.ios.outcome }}',
     MACOS_SELECTED: '${{ steps.macos-impact.outputs.run }}',
     MACOS_OUTCOME: '${{ steps.macos.outcome }}',
+    MACOS_SOURCES_OUTCOME: '${{ steps.macos-sources.outcome }}',
     IOS_CLEANUP_OUTCOME: '${{ steps.ios-cleanup.outcome }}',
     MACOS_CLEANUP_OUTCOME: '${{ steps.macos-cleanup.outcome }}',
     // A hoisted step that fails leaves the phase skipped, so the summary names them.
@@ -379,6 +440,7 @@ test.each([
       IOS_OUTCOME: 'success',
       MACOS_SELECTED: 'true',
       MACOS_OUTCOME: 'success',
+      MACOS_SOURCES_OUTCOME: 'success',
       IOS_CLEANUP_OUTCOME: 'success',
       MACOS_CLEANUP_OUTCOME: 'success',
       IOS_SETUP_OUTCOMES: 'canary=success boot=success runner=success fixture=success',
@@ -408,6 +470,7 @@ test('iOS smoke uses affected-check ownership and fails open on uncertain diffs'
     'packages/platform-apple/src/index.ts',
     'src/index.ts',
     '.github/actions/smoke-ios-run/action.yml',
+    '.github/actions/smoke-ios-e2e/action.yml',
     'examples/test-app/src/App.tsx',
   ]) {
     expect(selectIosSmoke('pull_request', [file]).run, file).toBe(true);
@@ -419,7 +482,7 @@ test('iOS smoke uses affected-check ownership and fails open on uncertain diffs'
 });
 
 test('macOS smoke uses affected-check ownership and keeps the bridge proof inputs', () => {
-  const steps = appleJob().steps;
+  const steps = runnableSteps(appleJob().steps);
   const select = steps.find((step) => step.id === 'macos-impact')!;
   const build = steps.find((step) => step.id === 'build')!;
   const macos = steps.find((step) => step.id === 'macos')!;
@@ -755,13 +818,23 @@ test('device-free iOS setup overlaps as one group and readiness stays mandatory 
 // out of the phase too, so a host that cannot hand focus to Finder must stop the phase here.
 test('the iOS phase requires every hoisted setup step to have succeeded', () => {
   const ios = appleJob().steps.find((step) => step.id === 'ios')!;
+  const full = runnableSteps(appleJob().steps).find((step) => step.id === 'ios-full')!;
+  expect(full.if).toBe(ios.if);
+  expect(full.env).toEqual(ios.env);
+  expect(full.with).toEqual({
+    'simulator-udid': '${{ steps.ios-simulator.outputs.simulator-udid }}',
+    'boot-timeout-seconds': '${{ steps.ios-simulator.outputs.boot-timeout-seconds }}',
+    'fixture-app-path': '${{ steps.fixture-app.outputs.app-path }}',
+    'fixture-source': '${{ steps.fixture-app.outputs.source }}',
+  });
   expect(ios.with).toEqual(
     expect.objectContaining({
       'simulator-udid': '${{ steps.ios-simulator.outputs.simulator-udid }}',
-      'boot-timeout-seconds': '${{ steps.ios-simulator.outputs.boot-timeout-seconds }}',
+      'slim-workers': '${{ env.IOS_SLIM_WORKERS }}',
+      'full-outcome': '${{ steps.ios-full.outcome }}',
       'fixture-app-path': '${{ steps.fixture-app.outputs.app-path }}',
       'fixture-app-id': '${{ steps.fixture-app.outputs.app-id }}',
-      'fixture-source': '${{ steps.fixture-app.outputs.source }}',
+      'lease-outcome': '${{ steps.ios-lease.outcome }}',
     }),
   );
   for (const member of ['host-focus-canary', 'ios-simulator', 'ios-runner-build', 'fixture-app']) {
@@ -778,6 +851,8 @@ test('a failed iOS setup step still captures the host diagnostic', () => {
   for (const member of [
     'ios',
     'macos',
+    'macos-runner-build',
+    'macos-sources',
     'ios-cleanup',
     'host-focus-canary',
     'ios-simulator',
@@ -848,15 +923,15 @@ function bootActionRun(waitForBoot?: string, mode: 'ready' | 'failed' = 'ready')
     'preferred-device-name': 'iPhone 17 Pro',
     'boot-timeout-seconds': '2',
   };
-  const script = doc.runs.steps[0]!.run!.replaceAll(
-    /\$\{\{ inputs\.([\w-]+) \}\}/g,
-    (_whole, key: keyof typeof inputs) => inputs[key],
-  );
+  const script = doc.runs.steps[0]!.run!;
   const result = spawnSync('/bin/bash', ['-c', script], {
     cwd: repoRoot,
     env: {
       ...fixture.env,
       WAIT_FOR_BOOT: waitForBoot ?? doc.inputs['wait-for-boot']!.default,
+      RUNTIME_VERSION: inputs['runtime-version'],
+      PREFERRED_DEVICE_NAME: inputs['preferred-device-name'],
+      BOOT_TIMEOUT_SECONDS: inputs['boot-timeout-seconds'],
       GITHUB_OUTPUT: path.join(fixture.directory, 'outputs'),
     },
     encoding: 'utf8',

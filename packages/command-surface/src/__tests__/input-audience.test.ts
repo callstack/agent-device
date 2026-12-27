@@ -6,7 +6,7 @@ import {
   commonToClientOptions,
   readCommonInput,
 } from '../common-input-fields.ts';
-import { operatorInputRefusal } from '../input-audience.ts';
+import { operatorInputRefusal, refuseRetiredInput } from '../input-audience.ts';
 
 // The guidance a refused operator key answers with is rendered from the key's
 // declared source, not written per key. These pin the four shapes the
@@ -91,6 +91,19 @@ test('every advertised common key is read and projected onto the client options'
   }
   assert.equal(options.noRecord, true, 'noRecord rides the common seam with no schema of its own');
   assert.equal(options.target, 'mobile');
+});
+
+test('readCommonInput omits undefined keys and refuseRetiredInput ignores undefined values', () => {
+  const input = readCommonInput({});
+  assert.equal(Object.hasOwn(input, 'readinessTimeoutMs'), false);
+  assert.equal(
+    refuseRetiredInput({ readinessTimeoutMs: undefined }, 'readinessTimeoutMs', 'retired'),
+    undefined,
+  );
+  assert.throws(
+    () => refuseRetiredInput({ readinessTimeoutMs: 5000 }, 'readinessTimeoutMs', 'retired'),
+    /retired/,
+  );
 });
 
 function commonInputValueFor(key: string): unknown {

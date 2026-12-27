@@ -178,7 +178,7 @@ extension RunnerTests {
         context = try XCTUnwrap(
           SynthesizedCoordinateContext(
             validating: surfaceGeometry(windowFrame: windowFrame ?? resolved.frame, app: app),
-            resolvedWindow: resolved.window,
+            windowSource: .resolved(resolved.window, fillsSoleScreen: false),
             accessibilityHealth: .healthy
           )
         )
@@ -254,17 +254,17 @@ extension RunnerTests {
   }
 
   /// A long press whose synthesis failed after its events reached XCTest may have run, so it reports
-  /// an unknown outcome and no XCTest fallback presses a second time.
+  /// an unknown outcome and no XCTest press repeats it.
   @MainActor
-  func testLongPressSynthesisFailingAfterDispatchIsUnknownAndNeverFallsBack() throws {
+  func testLongPressSynthesisFailingAfterDispatchIsUnknownAndNeverRepeated() throws {
     let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: true, health: .healthy)
 
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureOutcomeUnknown)
-    XCTAssertEqual(presses, 0, "no XCTest fallback repeats a gesture that may have run")
+    XCTAssertEqual(presses, 0, "no XCTest press repeats a gesture that may have run")
   }
 
   /// A sequence step whose synthesis failed after hand-off reports the same unknown code as the
-  /// standalone command, keeps its gesture window, and stops the sequence: no XCTest fallback press,
+  /// standalone command, keeps its gesture window, and stops the sequence: no XCTest press,
   /// and the next step never runs.
   @MainActor
   func testSequenceLongPressFailingAfterDispatchReportsTheUnknownCodeAndStops() throws {
@@ -289,8 +289,9 @@ extension RunnerTests {
   }
 
   /// A sequence long-press step refused before its events reached XCTest reports the same
-  /// not-dispatched code as the standalone command, whether or not an earlier step ran. The host
-  /// reads the sequence as sent nothing only when no earlier step ran.
+  /// not-dispatched code as the standalone command, whether or not an earlier step ran, and on a
+  /// healthy tree no XCTest press replaces it. The host reads the sequence as sent nothing only when
+  /// no earlier step ran.
   @MainActor
   func testSequenceLongPressRefusedBeforeDispatchIsNotDispatched() throws {
     for (steps, failedIndex) in [
@@ -299,7 +300,7 @@ extension RunnerTests {
     ] {
       let (response, presses) = try longPressWithFailingSynthesis(
         dispatchedBeforeFailing: false,
-        health: .unavailable,
+        health: .healthy,
         command: #"{"command":"sequence","commandId":"refused-synthesis-sequence-\#(failedIndex)","steps":\#(steps)}"#
       )
 
@@ -311,12 +312,14 @@ extension RunnerTests {
     }
   }
 
-  /// One refused before its events reached XCTest sent nothing, and says so.
+  /// One refused before its events reached XCTest sent nothing, and says so with the synthesis
+  /// hint: on a healthy tree too, no XCTest press replaces it.
   @MainActor
   func testLongPressSynthesisRefusedBeforeDispatchIsNotDispatched() throws {
-    let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: false, health: .unavailable)
+    let (response, presses) = try longPressWithFailingSynthesis(dispatchedBeforeFailing: false, health: .healthy)
 
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
+    XCTAssertNotNil(response.error?.hint)
     XCTAssertEqual(presses, 0)
   }
 
@@ -401,22 +404,8 @@ extension RunnerTests {
     guard case .ready(let fling) = try prepareDeviceBackFling(app: app, context: context) else {
       return XCTFail("a readable tree resolves the fling")
     }
-    let selector = NSSelectorFromString("allElementsBoundByIndex")
-    let query = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, selector))
-    let originalQuery = method_getImplementation(query)
-    var queries = 0
-    let countedQuery = imp_implementationWithBlock({ (target: AnyObject) -> NSArray in
-      queries += 1
-      typealias Query = @convention(c) (AnyObject, Selector) -> NSArray
-      return unsafeBitCast(originalQuery, to: Query.self)(target, selector)
-    } as @convention(block) (AnyObject) -> NSArray)
-    method_setImplementation(query, countedQuery)
-    defer {
-      method_setImplementation(query, originalQuery)
-      imp_removeBlock(countedQuery)
-    }
-
-    guard case .sent = try fling() else { return XCTFail("the fling must be sent") }
+    let (dispatch, queries) = try countingElementQueries { try fling() }
+    guard case .sent = dispatch else { return XCTFail("the fling must be sent") }
 
     XCTAssertEqual(queries, 0, "no windows query runs inside the gap")
   }
@@ -458,7 +447,7 @@ extension RunnerTests {
       return XCTFail("no failure is performed")
     }
     guard case .notDispatched = try Self.synthesizedGestureOutcome(failure: "x", dispatched: false, refusalHint: "") else {
-      return XCTFail("a failure before dispatch is a refusal a fallback may answer")
+      return XCTFail("a failure before dispatch is a not-dispatched refusal")
     }
     XCTAssertThrowsError(try Self.synthesizedGestureOutcome(failure: "x", dispatched: true, refusalHint: "")) {
       XCTAssertTrue($0 is RunnerGestureOutcomeUnknown)
@@ -533,7 +522,6 @@ extension RunnerTests {
       XCTAssertEqual(longPressResponse.data?.message, "long pressed")
       XCTAssertTrue(pressSeriesResponse.ok, String(describing: pressSeriesResponse.error))
       XCTAssertEqual(longPressCoordinatePresses, 0)
-      XCTAssertNil(longPressResponse.data?.gestureFallback)
       XCTAssertEqual(pressSeriesResponse.data?.completedSteps, 2)
       XCTAssertEqual(RunnerCoordinatePressCounter.presses, 0)
       XCTAssertEqual(RunnerUnserializableTreeStub.frameReads, 0)
@@ -603,8 +591,8 @@ extension RunnerTests {
     defer { XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore)) }
     for (name, gesture) in refusals {
       XCTAssertThrowsError(try gesture(), name) { error in
-        XCTAssertTrue(error is RunnerCoordinateRefusal, "\(name): \(error)")
-        XCTAssertNotNil((error as? RunnerCoordinateRefusal)?.hint, name)
+        XCTAssertEqual((error as? RunnerUnsupportedOperationRefusal)?.kind, .coordinate, "\(name): \(error)")
+        XCTAssertNotNil((error as? RunnerUnsupportedOperationRefusal)?.hint, name)
       }
     }
     XCTAssertEqual(RunnerCoordinatePressCounter.presses, 0)
@@ -711,12 +699,13 @@ extension RunnerTests {
     XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore))
   }
 
+#if targetEnvironment(simulator)
   /// A refused coordinate tap answers `UNSUPPORTED_OPERATION` with a hint, not an uncoded failure:
   /// the daemon surfaces the code, and the runner stays up.
   @MainActor
   func testRefusedCoordinateTapAnswersACodedUnsupportedOperationWithAHint() throws {
-    let restoreSynthesizedTap = try forceSynthesizedTapFailure()
-    defer { restoreSynthesizedTap() }
+    let restoreHIDTap = try makeSimulatorHIDTapUnavailable()
+    defer { restoreHIDTap() }
     app.launch()
     mainOwned.app = app
     let restoreXCTest = try simulateUnserializableAppTree()
@@ -734,6 +723,7 @@ extension RunnerTests {
     XCTAssertNotNil(response.error?.hint)
     XCTAssertEqual(RunnerCoordinateTapCounter.taps, 0)
   }
+#endif
 
   /// With the penalty lapsed and the windows query failing, a probe that still answers an input
   /// carries the fill through the synthesized replacement: one value decides the route, the
@@ -921,13 +911,15 @@ extension RunnerTests {
     let restoreAXRuntime = try simulateUnreadableSystemApplication()
     defer { restoreAXRuntime() }
     mainOwned.soleDisplayPortraitSize = nil
-    let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
+    let screenShort = min(frame.width, frame.height)
+    let screenLong = max(frame.width, frame.height)
+    let placedWindow = CGRect(x: 40, y: 20, width: screenLong / 2, height: screenShort / 2)
     let measured = try XCTUnwrap(unscopedDigitizerBasis(
       app: app, window: placedWindow, interfaceOrientation: RunnerInterfaceOrientation.landscapeRight
     ))
     XCTAssertEqual(measured.origin, .zero)
-    XCTAssertEqual(measured.width, max(frame.width, frame.height), accuracy: 0.5)
-    XCTAssertEqual(measured.height, min(frame.width, frame.height), accuracy: 0.5)
+    XCTAssertEqual(measured.width, screenLong, accuracy: 0.5)
+    XCTAssertEqual(measured.height, screenShort, accuracy: 0.5)
   }
 
   /// #3899: a synthesized turn swaps the display's side lengths, never a placed window's smaller box.
@@ -945,11 +937,12 @@ extension RunnerTests {
     let appFrame = app.frame
     let restoreUIKit = try simulateCompatibilityModeScreen()
     defer { restoreUIKit() }
-    let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
     let screen = CGSize(
       width: min(appFrame.width, appFrame.height),
       height: max(appFrame.width, appFrame.height)
     )
+    let side = min(screen.width, screen.height) / 2
+    let placedWindow = CGRect(x: 40, y: 20, width: side, height: side)
     XCTAssertNotEqual(screen, CGSize(width: 768, height: 1024), "the host app must not fill a 768x1024 screen")
     // Portrait and an unknown orientation skip the read; landscape and upside-down read the box.
     let expectations = [
@@ -970,7 +963,7 @@ extension RunnerTests {
   @MainActor
   func testSoleDisplaySizeIsReadOncePerCommandAndAFailedReadIsNotKept() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
-    let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
+    let placedWindow = CGRect(x: 40, y: 20, width: 160, height: 180)
     let landscape = RunnerInterfaceOrientation.landscapeRight
     mainOwned.soleDisplayPortraitSize = nil
     let measured = try XCTUnwrap(unscopedDigitizerBasis(app: app, window: placedWindow, interfaceOrientation: landscape))
@@ -990,10 +983,303 @@ extension RunnerTests {
     XCTAssertEqual(unscopedDigitizerBasis(app: app, window: placedWindow, interfaceOrientation: landscape), measured)
   }
 
-  /// #4091: a portrait turn leaves the point as it is, so an unreadable display box neither refuses
-  /// it nor is read for it: the tap is dispatched even through a placed window on either family.
+  /// Reports a 320x568 pt sole display, smaller than the app window, until the returned closure runs.
   @MainActor
-  func testPortraitTapDispatchesWhenTheSoleDisplayCannotBeMeasured() throws {
+  private func reportUndersizedSoleDisplay() throws -> () -> Void {
+    let cached = mainOwned.soleDisplayPortraitSize
+    let cachedMeasurement = mainOwned.soleDisplayMeasurement
+    let restoreValues = try overrideSoleScreenValues([
+      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 640, height: 1136)),
+      "scale": NSNumber(value: 2),
+    ])
+    mainOwned.soleDisplayPortraitSize = nil
+    return {
+      restoreValues()
+      self.mainOwned.soleDisplayPortraitSize = cached
+      self.mainOwned.soleDisplayMeasurement = cachedMeasurement
+    }
+  }
+
+  private func unmeasuredSurface(_ window: CGRect, orientation: Int) -> SurfaceGeometry {
+    SurfaceGeometry(windowOnScreen: SurfaceRect(window), panelNativeSize: nil, orientation: orientation)
+  }
+
+  /// #5804: a smaller test-host display that cannot contain the landscape app window must not
+  /// become the rotation basis. When the sole-screen route admits the app, it falls back to the
+  /// window bounds so rotated taps remain inside the window.
+  @MainActor
+  func testSmallerReportedDisplayIsIgnoredForFullScreenLandscapeWindow() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipUnless(
+      soleScreenRouteIsOpen(for: app),
+      "an app not proven full-screen must refuse instead of using window bounds; the placed-window test covers it"
+    )
+    let restoreDisplay = try reportUndersizedSoleDisplay()
+    defer { restoreDisplay() }
+    XCTAssertNil(mainOwned.soleDisplayMeasurement)
+
+    let window = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 652, y: 330))
+    let expectations = [
+      (RunnerInterfaceOrientation.landscapeRight, CGPoint(x: 60, y: 652)),
+      (RunnerInterfaceOrientation.landscapeLeft, CGPoint(x: 330, y: 192)),
+    ]
+    for (orientation, expectedPoint) in expectations {
+      let surface = unmeasuredSurface(window, orientation: orientation)
+      let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
+      XCTAssertNil(geometry.panelNativeSize)
+      XCTAssertEqual(geometry.digitizerBasis.rect, window)
+      XCTAssertEqual(geometry.digitizerPoint(from: tap).point, expectedPoint)
+      let raw = try XCTUnwrap(mainOwned.soleDisplayMeasurement)
+      XCTAssertEqual(raw.bounds, CGRect(x: 0, y: 0, width: 640, height: 1136))
+      XCTAssertEqual(raw.scale, 2)
+      XCTAssertEqual(raw.points, CGSize(width: 320, height: 568))
+    }
+  }
+
+#if targetEnvironment(simulator)
+  /// #5804: when the undersized report falls back to an admitted landscape window, simulator HID
+  /// normalization divides by that window's portrait box rather than the rejected screen cache.
+  @MainActor
+  func testUndersizedReportFallbackKeepsSimulatorHIDNormalizationInBounds() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipUnless(
+      soleScreenRouteIsOpen(for: app),
+      "an app not proven full-screen refuses instead of falling back to window bounds"
+    )
+    let restoreDisplay = try reportUndersizedSoleDisplay()
+    defer { restoreDisplay() }
+
+    let window = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let surface = unmeasuredSurface(window, orientation: RunnerInterfaceOrientation.landscapeLeft)
+    let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
+    XCTAssertNil(geometry.panelNativeSize)
+    XCTAssertEqual(geometry.digitizerBasis.rect, window)
+    XCTAssertEqual(mainOwned.soleDisplayPortraitSize, CGSize(width: 320, height: 568))
+
+    let fallback = try XCTUnwrap(fallbackDisplayPortraitSize(for: geometry))
+    XCTAssertEqual(fallback, CGSize(width: 390, height: 844))
+    let touchDisplaySize = try XCTUnwrap(simulatorTouchDisplayPortraitSize(
+      interfaceOrientation: geometry.orientation,
+      fallbackPortraitSize: fallback
+    ))
+    XCTAssertEqual(touchDisplaySize, CGSize(width: 390, height: 844))
+
+    let topLeftNative = geometry.digitizerPoint(from: SurfacePoint(.zero)).point
+    XCTAssertEqual(topLeftNative, CGPoint(x: 0, y: 844))
+    XCTAssertEqual(topLeftNative.x / touchDisplaySize.width, 0, accuracy: 1e-9)
+    XCTAssertEqual(topLeftNative.y / touchDisplaySize.height, 1.0, accuracy: 1e-9)
+
+    let bottomRightNative = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: 844, y: 390))).point
+    XCTAssertEqual(bottomRightNative, CGPoint(x: 390, y: 0))
+    XCTAssertEqual(bottomRightNative.x / touchDisplaySize.width, 1.0, accuracy: 1e-9)
+    XCTAssertEqual(bottomRightNative.y / touchDisplaySize.height, 0, accuracy: 1e-9)
+
+    let context = try XCTUnwrap(SynthesizedCoordinateContext(
+      validating: surface,
+      windowSource: .soleScreen,
+      accessibilityHealth: .healthy
+    ))
+    RunnerRecordedHIDTouch.taps = []
+    let restorePrepare = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
+      RunnerRecordedHIDTouch()
+    }
+    defer {
+      restorePrepare()
+      RunnerRecordedHIDTouch.taps = []
+    }
+    let outcome = try synthesizedTapAt(app: app, x: 0, y: 0, context: context)
+    guard case .performed? = outcome else {
+      return XCTFail("expected .performed, got \(String(describing: outcome))")
+    }
+    XCTAssertEqual(RunnerRecordedHIDTouch.taps.count, 1)
+    let recorded = try XCTUnwrap(RunnerRecordedHIDTouch.taps.first)
+    XCTAssertEqual(recorded.point, CGPoint(x: 0, y: 844))
+    XCTAssertEqual(recorded.screenSize, CGSize(width: 390, height: 844))
+    XCTAssertEqual(recorded.point.y / recorded.screenSize.height, 1.0, accuracy: 1e-9)
+    XCTAssertEqual(mainOwned.soleDisplayPortraitSize, CGSize(width: 320, height: 568))
+  }
+#endif
+
+  /// #5804: when the reported display cannot contain the window and the sole-screen route does not
+  /// admit the app, the placed window must not become the rotation basis.
+  @MainActor
+  func testSmallerReportedDisplayRefusesPlacedWindow() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipIf(
+      soleScreenRouteIsOpen(for: app),
+      "an app proven full-screen turns about its window; the full-screen test covers it"
+    )
+    let restoreDisplay = try reportUndersizedSoleDisplay()
+    defer { restoreDisplay() }
+
+    let window = CGRect(x: 0, y: 0, width: 844, height: 390)
+    for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
+      let surface = unmeasuredSurface(window, orientation: orientation)
+      XCTAssertNil(digitizerGeometry(app: app, surface: surface))
+    }
+  }
+
+  func testPanelContainsWindowChecksRotatedPanelAndTolerance() {
+    let landscapeWindow = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let smallHost = CGSize(width: 320, height: 568)
+    let fullDisplay = CGSize(width: 390, height: 844)
+    let ipadDisplay = CGSize(width: 1024, height: 1366)
+    for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
+      XCTAssertFalse(Self.panelContainsWindow(portraitSize: smallHost, window: landscapeWindow, orientation: orientation))
+      XCTAssertTrue(Self.panelContainsWindow(portraitSize: fullDisplay, window: landscapeWindow, orientation: orientation))
+      XCTAssertTrue(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: 0, y: 0, width: 844.5, height: 390.5),
+          orientation: orientation
+        )
+      )
+      XCTAssertTrue(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: -0.5, y: -0.5, width: 844, height: 390),
+          orientation: orientation
+        )
+      )
+      XCTAssertFalse(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: -2, y: 0, width: 844, height: 390),
+          orientation: orientation
+        )
+      )
+      XCTAssertFalse(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: 0, y: -2, width: 844, height: 390),
+          orientation: orientation
+        )
+      )
+      XCTAssertFalse(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: 0, y: 0, width: 846, height: 390),
+          orientation: orientation
+        )
+      )
+      XCTAssertFalse(
+        Self.panelContainsWindow(
+          portraitSize: ipadDisplay,
+          window: CGRect(x: 1100, y: 100, width: 400, height: 500),
+          orientation: orientation
+        )
+      )
+    }
+    XCTAssertFalse(
+      Self.panelContainsWindow(
+        portraitSize: fullDisplay,
+        window: .null,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+    XCTAssertFalse(
+      Self.panelContainsWindow(
+        portraitSize: .zero,
+        window: landscapeWindow,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+  }
+
+  func testPanelCoversWindowSizeDistinguishesUndersizedReportFromOffScreenWindow() {
+    let ipadDisplay = CGSize(width: 1024, height: 1366)
+    let smallHost = CGSize(width: 320, height: 568)
+    let offScreenRight = CGRect(x: 1100, y: 100, width: 400, height: 500)
+    let offScreenLeft = CGRect(x: -50, y: 100, width: 400, height: 500)
+    let fullScreenLandscape = CGRect(x: 0, y: 0, width: 844, height: 390)
+    for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
+      XCTAssertTrue(Self.panelCoversWindowSize(portraitSize: ipadDisplay, window: offScreenRight, orientation: orientation))
+      XCTAssertTrue(Self.panelCoversWindowSize(portraitSize: ipadDisplay, window: offScreenLeft, orientation: orientation))
+      XCTAssertFalse(Self.panelCoversWindowSize(portraitSize: smallHost, window: fullScreenLandscape, orientation: orientation))
+      XCTAssertFalse(Self.panelCoversWindowSize(portraitSize: smallHost, window: offScreenRight, orientation: orientation))
+    }
+    XCTAssertFalse(
+      Self.panelCoversWindowSize(
+        portraitSize: ipadDisplay,
+        window: .null,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+    XCTAssertFalse(
+      Self.panelCoversWindowSize(
+        portraitSize: ipadDisplay,
+        window: CGRect(x: 0, y: 0, width: -10, height: 500),
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+    XCTAssertFalse(
+      Self.panelCoversWindowSize(
+        portraitSize: .zero,
+        window: offScreenRight,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+  }
+
+  /// #5804: a partially off-screen placed iPad window whose dimensions fit the reported display
+  /// keeps using that valid panel as its rotation basis instead of being refused.
+  @MainActor
+  func testPartiallyOffScreenPlacedWindowPreservesValidPanelGeometry() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipIf(
+      soleScreenRouteIsOpen(for: app),
+      "an app proven full-screen uses containment before falling back to window bounds"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    defer { mainOwned.soleDisplayPortraitSize = cached }
+    let ipadPortrait = CGSize(width: 1024, height: 1366)
+    mainOwned.soleDisplayPortraitSize = ipadPortrait
+
+    let window = CGRect(x: 1100, y: 100, width: 400, height: 500)
+    let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 1200, y: 300))
+    let expectations = [
+      (RunnerInterfaceOrientation.landscapeRight, CGPoint(x: 724, y: 1200)),
+      (RunnerInterfaceOrientation.landscapeLeft, CGPoint(x: 300, y: 166)),
+    ]
+    for (orientation, expectedPoint) in expectations {
+      let surface = unmeasuredSurface(window, orientation: orientation)
+      let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
+      XCTAssertEqual(geometry.panelNativeSize, ipadPortrait)
+      XCTAssertEqual(geometry.digitizerBasis.rect, CGRect(x: 0, y: 0, width: 1366, height: 1024))
+      XCTAssertEqual(geometry.digitizerPoint(from: tap).point, expectedPoint)
+    }
+  }
+
+  /// #5804: a partially off-screen auxiliary window on an admitted full-screen iPhone whose
+  /// dimensions fit the reported display preserves that valid panel as its rotation basis.
+  @MainActor
+  func testPartiallyOffScreenAuxiliaryWindowOnPhonePreservesValidPanelGeometry() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipUnless(
+      soleScreenRouteIsOpen(for: app),
+      "non-admitted placed windows are covered by testPartiallyOffScreenPlacedWindowPreservesValidPanelGeometry"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    defer { mainOwned.soleDisplayPortraitSize = cached }
+    let phonePortrait = CGSize(width: 390, height: 844)
+    mainOwned.soleDisplayPortraitSize = phonePortrait
+
+    let auxiliaryWindow = CGRect(x: 700, y: 50, width: 200, height: 300)
+    let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 750, y: 100))
+    let surface = unmeasuredSurface(auxiliaryWindow, orientation: RunnerInterfaceOrientation.landscapeLeft)
+    let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
+    XCTAssertEqual(geometry.panelNativeSize, phonePortrait)
+    XCTAssertEqual(geometry.digitizerBasis.rect, CGRect(x: 0, y: 0, width: 844, height: 390))
+    XCTAssertEqual(geometry.digitizerPoint(from: tap).point, CGPoint(x: 100, y: 94))
+  }
+
+#if targetEnvironment(simulator)
+  /// #4091: a portrait turn leaves the point as it is, so an unreadable display box does not refuse
+  /// it through a placed window. On a simulator the HID contact then needs that display size, so the
+  /// tap answers the HID refusal and sends nothing.
+  @MainActor
+  func testPortraitTapOnAnUnmeasuredSoleDisplayAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
     let (context, cleanup) = try launchWithUnreadableDisplay(landscape: false, windowFrame: placedWindow)
@@ -1003,17 +1289,14 @@ extension RunnerTests {
       RunnerInterfaceOrientation.portrait
     )
 
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40, context: context)
-    guard case .performed? = outcome else {
-      return XCTFail("expected a portrait tap to be dispatched, got \(String(describing: outcome))")
-    }
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40, context: context) }
   }
 
   /// #4091: with the window query rejected (a tree XCTest cannot serialize) and the display
   /// unreadable there is no box at all. A portrait turn leaves the point as it is, so an admitted sole
-  /// screen still takes the tap as given.
+  /// screen admits the tap as given; on a simulator its HID contact then answers the refusal.
   @MainActor
-  func testWindowlessPortraitTapDispatchesWhenTheSoleDisplayCannotBeMeasured() throws {
+  func testWindowlessPortraitTapOnAnUnmeasuredSoleDisplayAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let (_, cleanup) = try launchWithUnreadableDisplay(landscape: false, windowQueryRejected: true)
     defer { cleanup() }
@@ -1026,11 +1309,27 @@ extension RunnerTests {
       RunnerInterfaceOrientation.portrait
     )
 
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40)
-    guard case .performed? = outcome else {
-      return XCTFail("expected a window-less portrait tap to be dispatched, got \(String(describing: outcome))")
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40) }
+  }
+
+  /// The HID refusal, not a rotation refusal, shows that the point resolved and only the contact
+  /// failed for want of the display size.
+  private func assertUnmeasuredDisplayHIDRefusal(
+    _ tap: () throws -> RunnerInteractionOutcome?,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    XCTAssertThrowsError(try tap(), file: file, line: line) { error in
+      XCTAssertEqual((error as? RunnerUnsupportedOperationRefusal)?.kind, .gestureNotSent, file: file, line: line)
+      XCTAssertEqual(
+        (error as? RunnerUnsupportedOperationRefusal)?.message,
+        Self.simulatorHIDTapRefusal(reason: "the display size could not be read").message,
+        file: file,
+        line: line
+      )
     }
   }
+#endif
 
   /// #4091: a landscape turn needs the box, and with the window query rejected no window can stand in
   /// for an unreadable display, so the tap refuses before it dispatches instead of falling back to the
@@ -1063,11 +1362,12 @@ extension RunnerTests {
     XCTAssertEqual(message, "synthesized coordinate drag could not resolve an app window with a finite screen frame")
   }
 
+#if targetEnvironment(simulator)
   /// #4091: when the device's only screen will not report its size, an app the sole-screen rule
   /// proves full-screen (an iPhone by its idiom) has a window that is the display, so its tap still
-  /// turns about that window and is dispatched.
+  /// turns about that window. On a simulator its HID contact then answers the refusal.
   @MainActor
-  func testTapTurnsAboutTheWindowWhenTheSoleDisplayCannotBeMeasuredOnAFullScreenApp() throws {
+  func testTapTurnsAboutTheWindowOnAnUnmeasuredSoleDisplayAndAnswersTheSimulatorHIDRefusal() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
     let (context, cleanup) = try launchWithUnreadableDisplay(landscape: true)
     defer { cleanup() }
@@ -1082,11 +1382,9 @@ extension RunnerTests {
       unscopedDigitizerBasis(app: app, window: windowFrame, interfaceOrientation: orientation),
       windowFrame
     )
-    let outcome = try synthesizedTapAt(app: app, x: 40, y: 40, context: context)
-    guard case .performed? = outcome else {
-      return XCTFail("expected the tap to be dispatched about the window, got \(String(describing: outcome))")
-    }
+    assertUnmeasuredDisplayHIDRefusal { try synthesizedTapAt(app: app, x: 40, y: 40, context: context) }
   }
+#endif
 
   /// #4091: when the device's only screen will not report its size and the app is not proven to fill
   /// it, a placed window's smaller box is no basis to turn about (#3899), so a tap through a resolved
@@ -1119,6 +1417,85 @@ extension RunnerTests {
     }
     XCTAssertEqual(message, refusal)
   }
+
+#if targetEnvironment(simulator)
+  /// #5574: an attached display makes the sole-screen read answer nothing, while the app's window
+  /// still names the display that hosts it. The contact must normalize against that routed display,
+  /// because a blind sole-screen or main fallback has no box to scale by, and a wrong one lands the
+  /// tap somewhere else. The stub is the resolver: it answers the routed screen the real read would
+  /// answer for a phone window, 1320x2868 px at scale 3.
+  @MainActor
+  func testSimulatorHIDTapNormalizesAgainstTheRoutedDisplayWhenTheSoleScreenIsUnreadable() throws {
+    // 1320x2868 px at scale 3 is the box a phone window reports.
+    let tap = try tapOnUnreadableSoleScreen(routedScreen: SizedScreenFixture(widthPx: 1320, heightPx: 2868, scale: 3))
+    XCTAssertEqual(tap?.screenSize, CGSize(width: 440, height: 956))
+    XCTAssertEqual(tap?.point, CGPoint(x: 40, y: 40), "a portrait turn dispatches the point as given")
+  }
+
+  /// #5574: with neither the routed display nor the sole screen measurable, the tap refuses and sends
+  /// nothing. It never invents a box, because a contact normalized against a guess would land on an
+  /// unknown point of whatever display the HID sender belongs to.
+  @MainActor
+  func testSimulatorHIDTapSendsNothingWhenNeitherTheRoutedDisplayNorTheSoleScreenIsMeasurable() throws {
+    // The same screen, refusing to measure itself.
+    XCTAssertNil(try tapOnUnreadableSoleScreen(routedScreen: SizedScreenFixture(widthPx: 1320, heightPx: 2868, scale: 0)))
+  }
+
+  /// A turned app's tap keeps the old rule: the routed box answers a portrait turn only, because a
+  /// turned point rotates against a panel basis first, which an unreadable sole screen cannot give.
+  @MainActor
+  func testLandscapeTapOnAnUnreadableSoleScreenStillRefusesARoutedDisplay() throws {
+    XCTAssertNil(
+      try tapOnUnreadableSoleScreen(
+        routedScreen: SizedScreenFixture(widthPx: 1320, heightPx: 2868, scale: 3),
+        landscape: true
+      )
+    )
+  }
+
+  /// Launches the app whose window routes a tap, hides the sole screen's box, and answers the routed
+  /// screen with `routedScreen`. Dispatches one coordinate tap and returns the contact it recorded,
+  /// or nil when the tap refused and sent nothing. The stub stands in for the resolver's screen
+  /// answer; the bridge fixtures prove the real resolver reads that screen off this same window, so
+  /// the stub checks the window the resolver was handed, never a fresh screen of its own.
+  @MainActor
+  private func tapOnUnreadableSoleScreen(
+    routedScreen: SizedScreenFixture,
+    landscape: Bool = false
+  ) throws -> (point: CGPoint, screenSize: CGSize)? {
+    let (windowContext, cleanup) = try launchWithUnreadableDisplay(landscape: landscape)
+    defer { cleanup() }
+    let context = try XCTUnwrap(windowContext)
+    let routedWindow = try XCTUnwrap(context.dispatchWindow)
+    RunnerRecordedHIDTouch.taps = []
+    let restorePrepare = try replaceSimulatorTouchPreparation { _, resolvedWindow, screen, _, _ in
+      XCTAssertTrue(
+        resolvedWindow === routedWindow,
+        "the contact must prepare on the display the resolved window routes to, not the sole screen"
+      )
+      screen?.pointee = routedScreen
+      return RunnerRecordedHIDTouch()
+    }
+    defer { restorePrepare() }
+    do {
+      let outcome = try synthesizedTapAt(app: app, x: 40, y: 40, context: context)
+      guard case .performed? = outcome else {
+        XCTFail("the contact answered neither performed nor refused: \(String(describing: outcome))")
+        return nil
+      }
+      XCTAssertEqual(RunnerRecordedHIDTouch.taps.count, 1)
+      return try XCTUnwrap(RunnerRecordedHIDTouch.taps.first)
+    } catch {
+      XCTAssertTrue(RunnerRecordedHIDTouch.taps.isEmpty, "an unmeasurable display dispatches no contact")
+      XCTAssertEqual(
+        (error as? RunnerUnsupportedOperationRefusal)?.kind,
+        .gestureNotSent,
+        "a refusal sends the tap as not-dispatched"
+      )
+      return nil
+    }
+  }
+#endif
 #endif
 
   func testSoleScreenReferenceFrameRefusesAnUnknownOrientationOrAnEmptyScreen() {

@@ -93,6 +93,28 @@ test('direct lifecycle owners preserve the daemon runtime launch URL follow-up',
   expect(calls[1]?.options).toHaveProperty('launchArgs', undefined);
 });
 
+test('a direct owner reports a launch that ended in a crash and sends it no launch URL', async () => {
+  const opened: string[] = [];
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    device: LINUX_DEVICE,
+    owner: 'test',
+    openTargetIdentity: 'bundle-id',
+    signal: new AbortController().signal,
+    host: {
+      resolve: async () =>
+        interactorWithOpen(async (app) => {
+          opened.push(app);
+          return { launchedAppBundleId: app, endedBy: 'crash-dialog' };
+        }),
+    },
+  });
+  const outcome = await lifecycle.openApplication(
+    openInput({ runtimeLaunchUrl: 'example://after-open' }),
+  );
+  expect(opened).toEqual(['com.example.app']);
+  expect(outcome).toMatchObject({ appBundleId: 'com.example.app', endedBy: 'crash-dialog' });
+});
+
 /** An interactor that records each open and close it receives, in order. */
 function lifecycleRecordingInteractor(calls: string[]): Interactor {
   return {
@@ -153,6 +175,187 @@ test('an owner whose open restarts the app receives the relaunch as terminateRun
     'open com.example.app terminate=true',
     'open com.example.app terminate=false',
   ]);
+});
+
+test('a foreground read naming the open target marks the outcome and still dispatches', async () => {
+  const calls: string[] = [];
+  const reads: string[] = [];
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    owner: 'Linux',
+    openTargetIdentity: 'bundle-id',
+    host: { resolve: async () => lifecycleRecordingInteractor(calls) },
+    device: LINUX_DEVICE,
+    signal: new AbortController().signal,
+    readForegroundBundle: async () => {
+      reads.push('com.example.app');
+      return 'com.example.app';
+    },
+  });
+
+  const outcome = await lifecycle.openApplication(openInput());
+
+  expect(outcome).toMatchObject({ alreadyForeground: true });
+  expect(reads).toEqual(['com.example.app']);
+  // The read only informs the caller: the dispatch keeps its idempotent semantics.
+  expect(calls).toEqual(['open com.example.app terminate=undefined']);
+});
+
+test('a foreground read naming another app claims nothing about the open', async () => {
+  const calls: string[] = [];
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    owner: 'Linux',
+    openTargetIdentity: 'bundle-id',
+    host: { resolve: async () => lifecycleRecordingInteractor(calls) },
+    device: LINUX_DEVICE,
+    signal: new AbortController().signal,
+    readForegroundBundle: async () => 'com.other.app',
+  });
+
+  const outcome = await lifecycle.openApplication(openInput());
+
+  expect(outcome.alreadyForeground).toBeUndefined();
+  expect(calls).toEqual(['open com.example.app terminate=undefined']);
+});
+
+test('the foreground read receives the request deadline beside the signal', async () => {
+  const readDeadlines: Array<number | undefined> = [];
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    owner: 'Linux',
+    openTargetIdentity: 'bundle-id',
+    host: { resolve: async () => lifecycleRecordingInteractor([]) },
+    device: LINUX_DEVICE,
+    signal: new AbortController().signal,
+    readForegroundBundle: async (_signal, requestDeadlineAtMs) => {
+      readDeadlines.push(requestDeadlineAtMs);
+      return 'com.other.app';
+    },
+  });
+
+  await lifecycle.openApplication(openInput({ execution: { requestDeadlineAtMs: 1_234_567 } }));
+
+  // The read bounds itself by the budget the open has left (#4860 follow-up),
+  // so the owner's probe cannot outlive the request with its own fixed timer.
+  expect(readDeadlines).toEqual([1_234_567]);
+});
+
+test('the foreground read tolerates an open no transport admitted a deadline for', async () => {
+  const readDeadlines: Array<number | undefined> = [];
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    owner: 'Linux',
+    openTargetIdentity: 'bundle-id',
+    host: { resolve: async () => lifecycleRecordingInteractor([]) },
+    device: LINUX_DEVICE,
+    signal: new AbortController().signal,
+    readForegroundBundle: async (_signal, requestDeadlineAtMs) => {
+      readDeadlines.push(requestDeadlineAtMs);
+      return 'com.other.app';
+    },
+  });
+
+  await lifecycle.openApplication(openInput());
+
+  expect(readDeadlines).toEqual([undefined]);
+});
+
+test('a failing foreground read does not fail the open', async () => {
+  const calls: string[] = [];
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    owner: 'Linux',
+    openTargetIdentity: 'bundle-id',
+    host: { resolve: async () => lifecycleRecordingInteractor(calls) },
+    device: LINUX_DEVICE,
+    signal: new AbortController().signal,
+    readForegroundBundle: async () => {
+      throw new Error('hdc read failed');
+    },
+  });
+
+  const outcome = await lifecycle.openApplication(openInput());
+
+  expect(outcome.alreadyForeground).toBeUndefined();
+  expect(calls).toEqual(['open com.example.app terminate=undefined']);
+});
+
+test('a relaunch open does not consult the foreground read', async () => {
+  const calls: string[] = [];
+  let reads = 0;
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    owner: 'Linux',
+    openTargetIdentity: 'bundle-id',
+    host: { resolve: async () => lifecycleRecordingInteractor(calls) },
+    device: LINUX_DEVICE,
+    signal: new AbortController().signal,
+    readForegroundBundle: async () => {
+      reads += 1;
+      return 'com.example.app';
+    },
+  });
+
+  await lifecycle.openApplication(openInput({ relaunch: true }));
+
+  expect(reads).toBe(0);
+  expect(calls).toEqual(['close com.example.app', 'open com.example.app terminate=undefined']);
+});
+
+test('a clear-app-state or --activity open does not consult the foreground read', async () => {
+  const calls: string[] = [];
+  let reads = 0;
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    owner: 'Linux',
+    openTargetIdentity: 'bundle-id',
+    host: { resolve: async () => lifecycleRecordingInteractor(calls) },
+    device: LINUX_DEVICE,
+    signal: new AbortController().signal,
+    readForegroundBundle: async () => {
+      reads += 1;
+      return 'com.example.app';
+    },
+  });
+
+  // Each open stops or replaces the running app, so a pre-dispatch read of the same bundle
+  // would claim a re-activation the open itself is about to end (#4860 review).
+  await lifecycle.openApplication(openInput({ execution: { clearAppState: true } }));
+  await lifecycle.openApplication(openInput({ execution: { activity: 'EntryAbility' } }));
+
+  expect(reads).toBe(0);
+  expect(calls).toEqual([
+    'open com.example.app terminate=undefined',
+    'open com.example.app terminate=undefined',
+  ]);
+});
+
+test('direct URL opens skip the foreground read and identify only an explicit app', async () => {
+  let reads = 0;
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    owner: 'Linux',
+    openTargetIdentity: 'bundle-id',
+    host: { resolve: async () => lifecycleRecordingInteractor([]) },
+    device: LINUX_DEVICE,
+    signal: new AbortController().signal,
+    readForegroundBundle: async () => {
+      reads += 1;
+      return 'com.example.app';
+    },
+  });
+
+  const pair = await lifecycle.openApplication(
+    openInput({ positionals: ['com.example.app', 'example://home'] }),
+  );
+  expect(pair.appBundleId).toBe('com.example.app');
+  expect(pair.urlHandlerUnknown).toBeUndefined();
+  const url = 'example://home';
+  const resolved = await lifecycle.resolveOpenTarget({
+    target: url,
+    surface: 'app',
+    currentAppBundleId: 'com.example.app',
+  });
+  expect(resolved.appBundleId).toBe('com.example.app');
+  const bare = await lifecycle.openApplication(
+    openInput({ ...resolved, target: url, positionals: [url] }),
+  );
+  expect(bare.appBundleId).toBeUndefined();
+  expect(bare.urlHandlerUnknown).toBe(true);
+  expect(reads).toBe(0);
 });
 
 test.each([

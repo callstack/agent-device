@@ -1,5 +1,65 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
+export const KEYBOARD_PRESS_MODIFIERS = ['command', 'shift', 'control', 'option'] as const;
+export type KeyboardPressModifier = (typeof KEYBOARD_PRESS_MODIFIERS)[number];
+
+export const KEYBOARD_PRESS_NAMED_KEYS = [
+  'escape',
+  'tab',
+  'return',
+  'space',
+  'delete',
+  'forward-delete',
+  'left',
+  'right',
+  'up',
+  'down',
+  'home',
+  'end',
+  'page-up',
+  'page-down',
+] as const;
+
+export type KeyboardPress = Readonly<{ key: string; modifiers: readonly KeyboardPressModifier[] }>;
+
+export function readKeyboardPress(key: unknown, modifiers: unknown): KeyboardPress {
+  const rawKey = typeof key === 'string' ? key : '';
+  const normalizedKey = rawKey === ' ' ? 'space' : rawKey.trim().toLowerCase();
+  const literal = rawKey.length === 1 && /^[!-~]$/.test(rawKey);
+  if (!literal && !KEYBOARD_PRESS_NAMED_KEYS.some((name) => name === normalizedKey)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `keyboard press requires one printable ASCII key or a named key: ${KEYBOARD_PRESS_NAMED_KEYS.join(', ')}.`,
+    );
+  }
+  return { key: literal ? rawKey : normalizedKey, modifiers: readKeyboardModifiers(modifiers) };
+}
+
+function readKeyboardModifiers(modifiers: unknown): KeyboardPressModifier[] {
+  if (modifiers === undefined) return [];
+  if (typeof modifiers !== 'string') {
+    throw new AppError(
+      'INVALID_ARGS',
+      'keyboard press modifiers must be a comma-separated string.',
+    );
+  }
+  const values: KeyboardPressModifier[] = [];
+  for (const value of modifiers.split(',')) {
+    const modifier = KEYBOARD_PRESS_MODIFIERS.find((name) => name === value.trim().toLowerCase());
+    if (!modifier) {
+      throw new AppError(
+        'INVALID_ARGS',
+        `Unknown keyboard press modifier. The supported modifiers are ${KEYBOARD_PRESS_MODIFIERS.join(', ')}.`,
+      );
+    }
+    if (values.includes(modifier)) {
+      throw new AppError('INVALID_ARGS', 'keyboard press modifiers must be distinct.');
+    }
+    values.push(modifier);
+  }
+  return values;
+}
+
 export function readOptionalInteger(
   record: Record<string, unknown>,
   key: string,

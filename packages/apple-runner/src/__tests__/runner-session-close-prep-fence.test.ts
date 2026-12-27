@@ -3,7 +3,11 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { createRequestCanceledError, isRequestCanceledError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
 import type { ExecBackgroundResult, ExecResult } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { appleRunnerTestHost } from '../test-host.ts';
@@ -12,7 +16,7 @@ import {
   makeBackgroundRunner,
   runnerResponse,
 } from './runner-session-fixtures.ts';
-import { seedRunnerProductBundle } from './runner-xctestrun.fixtures.ts';
+import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 import { MACOS_PKILL_COMMAND } from '../runner-disposal.ts';
 
@@ -95,6 +99,8 @@ import {
   ensureRunnerSession,
   releaseIosRunnerOnClose,
 } from '../runner-session.ts';
+import { prewarmAppleRunnerCache, runAppleRunnerCommand } from '../index.ts';
+import { flushRunnerLogAppends } from '../runner-io.ts';
 import { runnerPrepProcessChildren } from '../runner-xctestrun.ts';
 import { runnerStartTeardownPending } from '../runner-artifact.ts';
 
@@ -252,8 +258,8 @@ test('a start queued behind a close starts fresh once that close has settled', a
   await vi.waitFor(() => assert.equal(runnerPrepProcessChildren(device.id).length, 0));
   builds[0]!.kill();
   const queuedStart = ensureRunnerSession(device, {}).catch((error: unknown) => error);
-  mockBuildForTesting.mockImplementationOnce(async () => {
-    await seedBuiltRunner();
+  mockBuildForTesting.mockImplementationOnce(async (_command: string, args: string[]) => {
+    await seedBuiltRunner(args);
     return { exitCode: 0, stdout: '', stderr: '' } satisfies ExecResult;
   });
 
@@ -284,8 +290,8 @@ test('a start after a settled teardown opens fresh and builds', async () => {
   await firstStart;
   assert.equal(mockBuildForTesting.mock.calls.length, 1);
 
-  mockBuildForTesting.mockImplementationOnce(async () => {
-    await seedBuiltRunner();
+  mockBuildForTesting.mockImplementationOnce(async (_command: string, args: string[]) => {
+    await seedBuiltRunner(args);
     return { exitCode: 0, stdout: '', stderr: '' } satisfies ExecResult;
   });
   const next = await ensureRunnerSession(device, {});
@@ -296,6 +302,61 @@ test('a start after a settled teardown opens fresh and builds', async () => {
     'the independent open built its own runner',
   );
   assert.equal(next.deviceId, device.id);
+});
+
+test('a session prewarm queued by a request that already ended reuses its failed build', async () => {
+  const device = { ...IOS_ADMISSION_SIMULATOR, id: 'runner-one-failed-build-sim' };
+  let signal: AbortSignal | undefined = new AbortController().signal;
+  appleRunnerTestHost.update({
+    getRequestSignal: (id?: string) => (id === 'open-1' ? signal : undefined),
+  });
+  const logPath = path.join(derived, 'runner.log');
+  let failBuild = () => {};
+  mockBuildForTesting.mockImplementation(async (_command, _args, options) => {
+    options.onStdoutChunk('error: no signing certificate\n');
+    await new Promise<void>((resolve) => (failBuild = resolve));
+    throw new AppError('COMMAND_FAILED', 'signing failed');
+  });
+
+  const keepHot = prewarmAppleRunnerCache(device, { buildRequest: signal, logPath });
+  await vi.waitFor(() => assert.equal(mockBuildForTesting.mock.calls.length, 1));
+  const queued = ensureRunnerSession(device, { requestId: 'open-1' });
+  // The next request already uses the same id when the build fails.
+  signal = new AbortController().signal;
+  failBuild();
+  await keepHot;
+  await assert.rejects(
+    queued,
+    (error: unknown) => error instanceof AppError && error.details?.logPath === logPath,
+  );
+  await flushRunnerLogAppends(logPath);
+  assert.match(fs.readFileSync(logPath, 'utf8'), /no signing certificate/);
+  assert.equal(mockBuildForTesting.mock.calls.length, 1);
+});
+
+test('the clock-anchor read of a recording builds in the log that a later step names', async () => {
+  const device = { ...IOS_ADMISSION_SIMULATOR, id: 'runner-clock-anchor-sim' };
+  const { signal } = new AbortController();
+  const logPath = path.join(derived, 'runner.log');
+  appleRunnerTestHost.update({
+    getRequestSignal: () => signal,
+    getDiagnosticsMeta: () => ({ runnerLogPath: logPath }),
+  });
+  mockBuildForTesting.mockImplementation(async (_command, _args, options) => {
+    options.onStdoutChunk('error: no signing certificate\n');
+    throw new AppError('COMMAND_FAILED', 'signing failed');
+  });
+
+  // The recording passes no log path, and swallows this failure.
+  const anchor = { command: 'snapshot', interactiveOnly: true, depth: 1 } as const;
+  await assert.rejects(runAppleRunnerCommand(device, anchor, { signal, requestId: 'batch-1' }));
+  await assert.rejects(
+    runAppleRunnerCommand(device, { command: 'tap', x: 1, y: 1 }, { requestId: 'batch-1' }),
+    (error: unknown) => error instanceof AppError && error.details?.logPath === logPath,
+  );
+  await flushRunnerLogAppends(logPath);
+  assert.match(fs.readFileSync(logPath, 'utf8'), /no signing certificate/);
+  assert.equal(mockBuildForTesting.mock.calls.length, 1);
 });
 
 /**
@@ -318,8 +379,8 @@ test('a queued requestId-only start survives the starting caller disconnecting',
   const queued = ensureRunnerSession(device, { requestId: 'queued-request' }).catch(
     (error: unknown) => error,
   );
-  mockBuildForTesting.mockImplementationOnce(async () => {
-    await seedBuiltRunner();
+  mockBuildForTesting.mockImplementationOnce(async (_command: string, args: string[]) => {
+    await seedBuiltRunner(args);
     return { exitCode: 0, stdout: '', stderr: '' } satisfies ExecResult;
   });
 
@@ -361,24 +422,13 @@ function hangBuildForTesting(options: {
 }
 
 /** Stands in for a successful `build-for-testing`: the products land under SYMROOT. */
-async function seedBuiltRunner(): Promise<void> {
-  const symroot = path.join(derived, 'Build', 'Products');
+async function seedBuiltRunner(args: readonly string[]): Promise<void> {
+  const symroot = args.find((arg) => arg.startsWith('SYMROOT='))!.slice('SYMROOT='.length);
   await seedRunnerProductBundle(
     path.join(symroot, 'Debug-iphonesimulator', 'AgentDeviceRunner.app'),
   );
-  fs.writeFileSync(
-    path.join(symroot, XCTESTRUN_NAME),
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>ProjectRootHint</key>
-  <string>${projectRoot}</string>
-  <key>ProductPaths</key>
-  <array>
-    <string>__TESTROOT__/Debug-iphonesimulator/AgentDeviceRunner.app</string>
-  </array>
-</dict>
-</plist>`,
-  );
+  writeXctestrunFixture(path.join(symroot, XCTESTRUN_NAME), {
+    projectRoot,
+    productRelativePaths: ['Debug-iphonesimulator/AgentDeviceRunner.app'],
+  });
 }

@@ -224,6 +224,52 @@ test('a request that reused a keep-alive connection is reported against its orig
   assert.equal(reused?.timestamp, '2026-09-09 18:22:28.167');
 });
 
+function iosRecoveryDump(lines: readonly string[]) {
+  return readRecentNetworkTrafficFromText(`${lines.join('\n')}\n`, {
+    path: 'app.log',
+    exists: true,
+    backend: 'ios-simulator',
+    joinCfNetworkOutcomes: true,
+  }).dump;
+}
+
+test('history recovery takes an opening entry status and duration from its task summary', () => {
+  const [entry] = iosRecoveryDump([CONNECTION_START, OPENING_SUMMARY]).entries;
+
+  assert.equal(entry?.url, 'http://localhost:3040/v4/messages/en_US');
+  assert.equal(entry?.status, 200);
+  assert.equal(entry?.durationMs, 11);
+});
+
+test('a live window keeps the opening line alone unless the caller asks for the join', () => {
+  const [entry] = iosDump([CONNECTION_START, OPENING_SUMMARY]).entries;
+
+  assert.equal(entry?.url, 'http://localhost:3040/v4/messages/en_US');
+  assert.equal(entry?.status, undefined);
+  assert.equal(entry?.durationMs, undefined);
+});
+
+test('a recycled connection number does not lend its summary to the earlier opening', () => {
+  const reopened = CONNECTION_START.replace('/v4/messages/en_US', '/v4/other').replace(
+    '18:22:27.805',
+    '18:22:27.810',
+  );
+  const entries = iosRecoveryDump([CONNECTION_START, reopened, OPENING_SUMMARY]).entries;
+  const byUrl = new Map(entries.map((entry) => [entry.url, entry]));
+
+  assert.equal(entries.length, 2);
+  assert.equal(byUrl.get('http://localhost:3040/v4/messages/en_US')?.status, undefined);
+  assert.equal(byUrl.get('http://localhost:3040/v4/other')?.status, 200);
+});
+
+test('a summary outcome replaces a status-like query value on its opening', () => {
+  const opening = CONNECTION_START.replace('/v4/messages/en_US', '/v4/items?status=404');
+  const [entry] = iosRecoveryDump([opening, OPENING_SUMMARY]).entries;
+
+  assert.equal(entry?.status, 200);
+  assert.equal(entry?.durationMs, 11);
+});
+
 test('a task that opened its own connection is read from its URL-bearing line only', () => {
   const dump = iosDump([CONNECTION_START, OPENING_SUMMARY]);
 

@@ -81,8 +81,9 @@ export function serializeSnapshotResult(result: CaptureSnapshotResult): Record<s
     ...(result.truncated === undefined ? {} : { truncated: result.truncated }),
     ...(result.appName ? { appName: result.appName } : {}),
     ...(result.appBundleId ? { appBundleId: result.appBundleId } : {}),
+    ...(result.attachedAppBundleId ? { attachedAppBundleId: result.attachedAppBundleId } : {}),
     ...(result.visibility ? { visibility: result.visibility } : {}),
-    ...(result.keyboard ? { keyboard: result.keyboard } : {}),
+    ...serializeKeyboardFacts(result),
     ...(result.viewport ? { viewport: result.viewport } : {}),
     ...(result.presentedSurface ? { presentedSurface: result.presentedSurface } : {}),
     ...(result.postGestureOutcome ? { postGestureOutcome: result.postGestureOutcome } : {}),
@@ -100,8 +101,16 @@ export function serializeSnapshotResult(result: CaptureSnapshotResult): Record<s
       ? { fallbackScreenshotPath: result.fallbackScreenshotPath }
       : {}),
     // ADR 0014: a ref-issuing snapshot retains its response-level generation so
-    // JSON callers can pair a plain `@e12` with `~s<refsGeneration>` before a mutation.
+    // JSON callers can pair a plain `@e12` with `-s<refsGeneration>` before a mutation.
     ...(result.refsGeneration !== undefined ? { refsGeneration: result.refsGeneration } : {}),
+  };
+}
+
+function serializeKeyboardFacts(result: CaptureSnapshotResult): Record<string, unknown> {
+  return {
+    ...(result.keyboard ? { keyboard: result.keyboard } : {}),
+    ...(result.keyboardEnterServed ? { keyboardEnterServed: true } : {}),
+    ...(result.keyboardDismissServed ? { keyboardDismissServed: true } : {}),
   };
 }
 
@@ -140,6 +149,13 @@ export function serializeInstallFromSourceResult(
   );
 }
 
+function serializeOpenMetro({ metroForwardedPort, metroPreferencesNotWritten }: AppOpenResult) {
+  return {
+    ...(metroForwardedPort ? { metroForwardedPort } : {}),
+    ...(metroPreferencesNotWritten ? { metroPreferencesNotWritten } : {}),
+  };
+}
+
 export function serializeOpenResult(result: AppOpenResult): Record<string, unknown> {
   const target = result.appName ?? result.appBundleId ?? result.session;
   return withSuccessText(
@@ -147,8 +163,12 @@ export function serializeOpenResult(result: AppOpenResult): Record<string, unkno
       session: result.session,
       ...serializeScriptDeliveryDisclosure(result),
       ...serializeOpenSessionPaths(result),
+      ...serializeOpenMetro(result),
       ...(result.appName ? { appName: result.appName } : {}),
       ...(result.appBundleId ? { appBundleId: result.appBundleId } : {}),
+      ...(result.otherLauncherActivities
+        ? { otherLauncherActivities: result.otherLauncherActivities }
+        : {}),
       ...(result.selection ? { selection: result.selection } : {}),
       ...(result.startup ? { startup: result.startup } : {}),
       ...(result.runtime ? { runtime: result.runtime } : {}),

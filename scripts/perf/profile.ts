@@ -9,6 +9,7 @@ import {
 import { median } from './stats.ts';
 import type {
   MeasurementProfile,
+  Platform,
   Sample,
   SampleProfile,
   SettleFacts,
@@ -19,6 +20,7 @@ import type {
 // The platform-apple façades and the root client export only what production code consumes, so
 // these phase names stay literal here.
 const RUNNER_COMMAND_SEND_PHASE = 'ios_runner_command_send';
+const RUNNER_PREFLIGHT_PHASE = 'ios_runner_readiness_preflight';
 const SNAPSHOT_SOURCE_ACQUIRE_PHASE = 'ios.snapshot-source.acquire';
 const SNAPSHOT_SOURCE_RECOVERY_PHASE = 'ios_snapshot_source_recovery';
 const DAEMON_REQUEST_PHASE = 'daemon_request';
@@ -136,6 +138,44 @@ export function profileRequestLog(ndjson: string): SampleProfile {
   if (firstTs !== undefined && lastTs !== undefined) profile.requestSpanMs = lastTs - firstTs;
   return profile;
 }
+
+/** A host operation that the comparison counts per request. */
+export type OperationCounter = {
+  id: 'spawns' | 'runner-sends' | 'runner-preflights';
+  label: string;
+  // The platforms whose request logs record every such operation of the named scope.
+  platforms: readonly Platform[];
+  scope: string;
+  count: (profile: SampleProfile) => number;
+};
+
+export const OPERATION_COUNTERS: readonly OperationCounter[] = [
+  {
+    id: 'spawns',
+    label: 'process spawns',
+    platforms: ['ios', 'android'],
+    // A settled event does not record `detached`, so those spawns cannot be told apart.
+    scope:
+      'daemon host commands that settled during the request, `detached: true` ones included; client-side, synchronous, and `runCmdDetached` spawns are not counted',
+    count: (profile) => sumTimings(profile.spawns).count,
+  },
+  {
+    id: 'runner-sends',
+    label: 'runner command sends',
+    // The Android log times touch-helper gestures only, not every helper command.
+    platforms: ['ios'],
+    scope:
+      'XCTest command sends; preflight, status, shutdown, and adoption-probe sends are not counted, and connect retries inside one send count once',
+    count: (profile) => profile.phases[RUNNER_COMMAND_SEND_PHASE]?.count ?? 0,
+  },
+  {
+    id: 'runner-preflights',
+    label: 'runner preflights',
+    platforms: ['ios'],
+    scope: '`uptime` readiness preflights; a skipped preflight is not counted',
+    count: (profile) => profile.phases[RUNNER_PREFLIGHT_PHASE]?.count ?? 0,
+  },
+];
 
 /** Reads the client's `daemon_request` timer and request id from `--debug` stderr. */
 export function readClientDiagnostics(stderr: string): { daemonMs?: number; requestId?: string } {

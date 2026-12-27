@@ -39,7 +39,7 @@ export function assertCommandPositionalArity(
   const subject = context ? `${context} ${command}` : command;
   throw new AppError(
     'INVALID_ARGS',
-    `${subject} accepts at most ${maximum} positional argument(s), received ${positionals.length}: ${positionals.join(' ')}`,
+    `${subject} accepts at most ${maximum} positional argument(s), received ${positionals.length}`,
   );
 }
 

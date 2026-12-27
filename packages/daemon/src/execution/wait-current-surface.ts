@@ -34,7 +34,17 @@ type CurrentSurfaceDetails = {
   buttons?: string[];
 };
 
-const CHROME_ROLE_MARKERS = ['application', 'window', 'tabbar', 'scrollbar', 'image'] as const;
+const CHROME_ROLE_MARKERS = [
+  'application',
+  'window',
+  'tabbar',
+  'scrollbar',
+  'image',
+  'toolbar',
+  'navigationbar',
+  'navigation-bar',
+  'bottomnavigation',
+] as const;
 const CHROME_LABELS = new Set(['tab bar']);
 
 export async function maybeWaitTimeoutSurfaceResponse(
@@ -93,7 +103,14 @@ async function inspectCurrentSurface(
       ),
   });
   recordCaptureProof(params.captureProof, capture.snapshot);
-  const orderedNodes = [...capture.snapshot.nodes].sort(compareSurfacePriority);
+  const parentIndices = new Set(
+    capture.snapshot.nodes
+      .map((node) => node.parentIndex)
+      .filter((parentIndex): parentIndex is number => typeof parentIndex === 'number'),
+  );
+  const orderedNodes = [...capture.snapshot.nodes].sort((a, b) =>
+    compareSurfacePriority(a, b, parentIndices),
+  );
   const labels = topSurfaceTexts(orderedNodes, 6, { includeIdentifiers: true });
   if (labels.length === 0) return null;
   const contentNodes = orderedNodes.filter((node) => !isChromeLikeNode(node));
@@ -128,14 +145,33 @@ function topSurfaceTexts(
   return result;
 }
 
-function compareSurfacePriority(a: SnapshotNode, b: SnapshotNode): number {
-  return surfacePriority(a) - surfacePriority(b) || compareSurfaceOrder(a, b);
+function compareSurfacePriority(a: SnapshotNode, b: SnapshotNode, parents: Set<number>): number {
+  return surfacePriority(a, parents) - surfacePriority(b, parents) || compareSurfaceOrder(a, b);
 }
 
-function surfacePriority(node: SnapshotNode): number {
+function surfacePriority(node: SnapshotNode, parents: Set<number>): number {
   const hasHumanText = Boolean(extractSurfaceText(node, { includeIdentifiers: false }));
+  // Static text states what the surface is doing — an error line, a headline — and an agent reading
+  // a wait timeout needs it ahead of the header controls sitting above it on screen (#5332). A
+  // labeled container leads the same way: a dialog's title names its surface, so the question text
+  // inside it must not overtake it.
+  const leadBonus =
+    hasHumanText && !isChromeLikeNode(node) && (isStaticTextNode(node) || parents.has(node.index))
+      ? -1
+      : 0;
   const chromePenalty = isChromeLikeNode(node) ? 2 : 0;
-  return chromePenalty + (hasHumanText ? 0 : 1);
+  return chromePenalty + leadBonus + (hasHumanText ? 0 : 1);
+}
+
+function isStaticTextNode(node: SnapshotNode): boolean {
+  const roleText = normalizeType(`${node.type ?? ''} ${node.role ?? ''} ${node.subrole ?? ''}`);
+  // iOS StaticText and Android TextView. `edit` covers the EditText family; `autocomplete` covers
+  // AutoCompleteTextView, an editable subclass whose normalized name carries `textview` but no `edit`.
+  return (
+    (roleText.includes('statictext') || roleText.includes('textview')) &&
+    !roleText.includes('edit') &&
+    !roleText.includes('autocomplete')
+  );
 }
 
 function compareSurfaceOrder(a: SnapshotNode, b: SnapshotNode): number {

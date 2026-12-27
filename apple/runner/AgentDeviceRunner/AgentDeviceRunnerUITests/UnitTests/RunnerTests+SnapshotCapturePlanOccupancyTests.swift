@@ -563,7 +563,7 @@ extension RunnerTests {
     )
     XCTAssertEqual(quality.backend, SnapshotBackendKind.recursiveTree.rawValue)
     // The rejected verdict also declares the channel unavailable, which gates the
-    // synthesized-gesture probe and the XCTest coordinate fallback (#3885 follow-up).
+    // synthesized gesture's keyboard probe (#3885 follow-up).
     XCTAssertEqual(mainOwned.accessibilityHealth, .unavailable)
   }
 

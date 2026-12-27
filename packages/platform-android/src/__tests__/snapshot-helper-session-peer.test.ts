@@ -13,7 +13,7 @@ import {
   runAndroidSnapshotHelperSessionTouchCommand,
 } from '../snapshot-helper-session.ts';
 import {
-  ensureAndroidSnapshotHelperSession,
+  acquireAndroidSnapshotHelperSession,
   getLiveAndroidSnapshotHelperSession,
   resetAndroidSnapshotHelperSessions,
 } from '../snapshot-helper-session-lifecycle.ts';
@@ -25,6 +25,7 @@ import {
   createSessionProvider,
   FIXTURE_SESSION_SECRET,
 } from './snapshot-helper-session.fixtures.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
 const DEVICE_KEY = 'android:emulator-peer';
@@ -50,11 +51,14 @@ test('a listener that cannot prove the secret gets no command, and the capture r
   const provider = createSessionProvider({ calls: [], unprovenListener: received });
   let output: Awaited<ReturnType<typeof captureAndroidSnapshotWithHelperSession>> = undefined;
   const log = await withDebugLog(async () => {
-    output = await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey: DEVICE_KEY,
-    });
+    output = await captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: DEVICE_KEY,
+      },
+      currentInstallCheck(),
+    );
   });
 
   // `undefined` is the caller's cue to answer with the one-shot transport.
@@ -69,11 +73,14 @@ test('a listener that cannot prove the secret gets no command, and the capture r
 test('the session secret appears in no diagnostic and no error', async () => {
   const provider = createSessionProvider({ calls: [] });
   const log = await withDebugLog(async () => {
-    const output = await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey: DEVICE_KEY,
-    });
+    const output = await captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: DEVICE_KEY,
+      },
+      currentInstallCheck(),
+    );
     // The verified exchange is what proves the host held the secret during this run.
     assert.equal(output?.metadata.transport, 'persistent-session');
   });
@@ -90,11 +97,13 @@ test('the session secret appears in no diagnostic and no error', async () => {
   const address = server.address();
   assert(address && typeof address !== 'string');
   try {
-    const refusal = await sendAndroidSnapshotHelperSessionCommand(
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
       { port: address.port, secret: Buffer.from(FIXTURE_SESSION_SECRET, 'hex') },
       'snapshot req-1',
       2_000,
-    ).catch((error: unknown) => error);
+    );
+    assert.equal(outcome.kind, 'notSent');
+    const refusal = outcome.kind === 'notSent' ? outcome.error : undefined;
     assert.ok(isAndroidSnapshotHelperSessionPeerUnverified(refusal));
     assert.equal(JSON.stringify(normalizeError(refusal)).includes(FIXTURE_SESSION_SECRET), false);
   } finally {
@@ -110,9 +119,12 @@ test('after a refused peer, touch commands run one-shot until the start backoff 
   const options = { adb: provider.exec, adbProvider: provider, deviceKey: DEVICE_KEY };
   // A gesture warms the session the way the viewport read does, then sends its command.
   const touch = async () => {
-    await ensureAndroidSnapshotHelperSession(options);
+    const warmed = await acquireAndroidSnapshotHelperSession(options, currentInstallCheck());
+    const session = warmed?.session ?? (await getLiveAndroidSnapshotHelperSession(DEVICE_KEY));
+    if (!session) return undefined;
     return await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: DEVICE_KEY,
+      session,
       action: 'viewport',
       helper: {
         packageName: 'com.callstack.agentdevice.snapshothelper',

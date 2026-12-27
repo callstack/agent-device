@@ -38,11 +38,11 @@ describe('gesture command transport', () => {
       },
     },
     {
-      argv: ['drag', 'id="drag-source"', '@e2~s42', '700', '600', '200'],
+      argv: ['drag', 'id="drag-source"', '@e2-s42', '700', '600', '200'],
       input: {
         kind: 'drag',
         source: 'id="drag-source"',
-        destination: '@e2~s42',
+        destination: '@e2-s42',
         sourceHoldMs: 700,
         moveMs: 600,
         destinationHoldMs: 200,
@@ -103,5 +103,50 @@ describe('gesture command transport', () => {
     for (const call of setup.calls) {
       expect(call.input).not.toHaveProperty('postGestureStabilization');
     }
+  });
+
+  test('batch accepts a gesture step and still refuses an explicit readinessTimeoutMs', async () => {
+    const setup = createClientTransport(() => ({
+      ok: true,
+      data: { results: [{ command: 'gesture', ok: true, data: {} }], executed: 1, total: 1 },
+    }));
+    const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
+
+    const result = await client.batch.run({
+      steps: [
+        {
+          command: 'gesture',
+          input: { kind: 'fling', direction: 'up', origin: { x: 10, y: 20 }, distance: 400 },
+        },
+      ],
+    });
+    expect(result.executed).toBe(1);
+    expect(setup.calls).toHaveLength(1);
+    expect(setup.calls[0]?.flags?.batchSteps).toEqual([
+      {
+        command: 'gesture',
+        positionals: [],
+        input: { kind: 'fling', direction: 'up', origin: { x: 10, y: 20 }, distance: 400 },
+        flags: { kind: 'fling' },
+        runtime: undefined,
+      },
+    ]);
+
+    await expect(
+      client.batch.run({
+        steps: [
+          {
+            command: 'gesture',
+            input: {
+              kind: 'fling',
+              direction: 'up',
+              origin: { x: 10, y: 20 },
+              distance: 400,
+              readinessTimeoutMs: 5000,
+            } as never,
+          },
+        ],
+      }),
+    ).rejects.toThrow(/readinessTimeoutMs was removed/);
   });
 });

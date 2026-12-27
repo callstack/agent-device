@@ -41,6 +41,13 @@ extension RunnerTests {
     }
   }
 
+  func testReplacementMismatchHintNamesAnOverlayOnlyForAnEmptyReadBack() {
+    XCTAssertTrue(Self.replacementMismatchHint(observedText: "").contains("overlay"))
+    XCTAssertFalse(Self.replacementMismatchHint(observedText: "ada").contains("overlay"))
+    XCTAssertFalse(Self.replacementMismatchHint(observedText: nil).contains("overlay"))
+    XCTAssertTrue(Self.replacementMismatchHint(observedText: "").contains("--delay-ms"))
+  }
+
   func testReplacementDisclosesNonLiteralValuesWithoutInferringCorrectness() {
     let cases: [(String, String, String)] = [
       ("", "000629177", "00 062 91 77"),
@@ -337,6 +344,13 @@ extension RunnerTests {
       "command": "type", "textEntryMode": "replace", "text": "hello\n",
       "x": frame.midX, "y": frame.midY, "appBundleId": "com.callstack.agentdevice.runner",
     ]))
+#if targetEnvironment(simulator)
+    textEntryKeyboardSettleReadForTesting = {
+      XCTFail("A trailing submit must skip keyboard recovery")
+      return nil
+    }
+    defer { textEntryKeyboardSettleReadForTesting = nil }
+#endif
     let failures = currentXCTestFailureCount()
     let response = try executeTypeCommand(activeApp: app, command: command)
     XCTAssertFalse(didRecordXCTestFailure(since: failures))

@@ -1,14 +1,16 @@
 import { AppError } from '@agent-device/kernel/errors';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { remainingReadBudgetMs } from './read-budget.ts';
+import type { HarmonyHdcRunner } from './hdc.ts';
 
 export async function readHarmonyAppState(
+  hdc: HarmonyHdcRunner,
   device: DeviceInfo,
   signal: AbortSignal,
 ): Promise<AppStateRuntimeResult> {
   signal.throwIfAborted();
-  const { runHarmonyShell } = await import('./hdc.ts');
-  const result = await runHarmonyShell(device, ['aa', 'dump', '-l'], {
+  const result = await hdc.runShell(device, ['aa', 'dump', '-l'], {
     timeoutMs: 15_000,
     signal,
   });
@@ -54,4 +56,40 @@ export function parseHarmonyForegroundRead(rawOutput: string): HarmonyForeground
   return sawMission || /\bUser ID #/.test(rawOutput)
     ? { kind: 'no-foreground-mission' }
     : { kind: 'unparseable' };
+}
+
+/** How long the open-time foreground probe may hold one `aa dump -l` read on its own. */
+const HARMONY_OPEN_PROBE_READ_TIMEOUT_MS = 15_000;
+
+/**
+ * Reads which bundle holds the foreground at open time, or `undefined` when no read answers. The
+ * open-time probe is advisory: an unreadable read claims nothing and never fails the open it
+ * informs. The read never outlives the request's remaining budget (`requestDeadlineAtMs`) — the
+ * clamp bounds the read, not the dispatch: with less room left than the 15s default, the read gets
+ * the remainder, a spent budget skips the device entirely, and the probe still claims nothing
+ * (#4860 follow-up — the same clamp the post-open foreground poll runs under).
+ */
+export async function probeHarmonyForegroundBundle(
+  hdc: Pick<HarmonyHdcRunner, 'runShell'>,
+  device: DeviceInfo,
+  signal: AbortSignal,
+  options: Readonly<{ deadlineAtMs?: number }> = {},
+): Promise<string | undefined> {
+  const readTimeoutMs = remainingReadBudgetMs(
+    HARMONY_OPEN_PROBE_READ_TIMEOUT_MS,
+    options.deadlineAtMs,
+  );
+  // A spent deadline leaves no room for one read: the probe answers without
+  // touching the device instead of arming no timer at all.
+  if (readTimeoutMs <= 0) return undefined;
+  try {
+    const result = await hdc.runShell(device, ['aa', 'dump', '-l'], {
+      timeoutMs: readTimeoutMs,
+      signal,
+    });
+    const foreground = parseHarmonyForegroundRead(result.stdout);
+    return foreground.kind === 'foreground' ? foreground.package : undefined;
+  } catch {
+    return undefined;
+  }
 }

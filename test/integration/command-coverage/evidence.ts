@@ -25,6 +25,11 @@ export const ANDROID_LIFECYCLE_CONTRACT_EVIDENCE: AndroidContractEvidence =
     [C.boot, C.clipboard, C.network, C.reactNative, C.reinstall, C.shutdown, C.triggerAppEvent],
     'Provider-backed integration Android Settings flow uses scripted ADB provider',
   );
+export const ANDROID_VOICEOVER_CONTRACT_EVIDENCE = defineAndroidContractEvidence(
+  'packages/platform-android/src/runtime.test.ts',
+  [C.voiceover],
+  'Android does not expose the Apple VoiceOver service',
+);
 export const ANDROID_AUDIT_CONTRACT_EVIDENCE: AndroidContractEvidence =
   defineAndroidContractEvidence(
     'test/integration/provider-scenarios/android-audit.test.ts',
@@ -67,6 +72,12 @@ export const ANDROID_SHAKE_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
     [C.shake],
     'Android admits the shake fact on emulators and refuses every other kind',
   );
+export const ANDROID_LOCK_SCREEN_CONTRACT_EVIDENCE: AndroidContractEvidence =
+  defineAndroidContractEvidence(
+    'test/integration/provider-scenarios/android-lock-screen.test.ts',
+    [C.lockScreen],
+    'Provider-backed integration Android lock-screen locks and unlocks a swipe keyguard and records both commands',
+  );
 export const ANDROID_FOLD_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
   defineAndroidContractEvidence(
     'packages/platform-android/src/runtime.test.ts',
@@ -84,6 +95,12 @@ export const ANDROID_UNINSTALL_CONTRACT_EVIDENCE: AndroidContractEvidence =
     'test/integration/provider-scenarios/android-uninstall.test.ts',
     [C.uninstall],
     'Provider-backed integration Android uninstall removes an installed package and no-ops on a missing one',
+  );
+export const ANDROID_PULL_CONTRACT_EVIDENCE: AndroidContractEvidence =
+  defineAndroidContractEvidence(
+    'packages/platform-android/src/deployment/runtime.test.ts',
+    [C.pull],
+    'classifies Android deployment facts for the %s denominator cell',
   );
 export const ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
   defineAndroidContractEvidence(
@@ -127,6 +144,10 @@ export const APPLE_SHAKE_FACT_EVIDENCE: RepositoryEvidence = {
   path: 'packages/platform-apple/src/navigation/shake.test.ts',
   test: 'classifies the shake fact for the %s leaf',
 };
+export const APPLE_LOCK_SCREEN_FACT_EVIDENCE: RepositoryEvidence = {
+  path: 'packages/platform-apple/src/runtime.test.ts',
+  test: 'classifies the lock-screen facts for the %s leaf',
+};
 export const APPLE_HARDWARE_BUTTON_FACT_EVIDENCE: RepositoryEvidence = {
   path: 'packages/platform-apple/src/runtime.test.ts',
   test: 'classifies the hardware-button volume facts for the %s leaf',
@@ -158,7 +179,7 @@ export const LINUX_COMMAND_EVIDENCE: RepositoryEvidence = {
 };
 export const LINUX_PROVIDER_EVIDENCE: RepositoryEvidence = {
   path: 'test/integration/provider-scenarios/linux-desktop.test.ts',
-  test: 'Provider-backed integration Linux desktop flow uses semantic desktop and input providers',
+  test: 'Provider-backed integration Linux desktop flow drives the desktop tools through its host',
 };
 export const LINUX_RUNTIME_EVIDENCE: RepositoryEvidence = {
   path: 'packages/platform-linux/src/runtime.test.ts',

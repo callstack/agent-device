@@ -50,6 +50,7 @@ const FORMATTER_COMMANDS = [
   'fill',
   'find',
   'fold',
+  'gesture',
   'get',
   'hardware-button',
   'home',
@@ -58,6 +59,7 @@ const FORMATTER_COMMANDS = [
   'install-from-source',
   'is',
   'keyboard',
+  'lock-screen',
   'logs',
   'longpress',
   'metro',
@@ -76,9 +78,11 @@ const FORMATTER_COMMANDS = [
   'shake',
   'shutdown',
   'snapshot',
+  'swipe',
   'telephony',
   'tv-remote',
   'viewport',
+  'voiceover',
   'wait',
 ] as const satisfies readonly CommandName[];
 
@@ -120,6 +124,7 @@ const RESPONSE_FIXTURES: Partial<Record<CommandName, unknown>> = {
   },
   devices: [],
   session: { sessions: [] },
+  voiceover: { enabled: true, speech: 'Page 1' },
 };
 
 type RenderCase = { name: CommandName; response: unknown; warns: boolean };

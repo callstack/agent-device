@@ -1,7 +1,13 @@
+import type { AndroidClipboardReadSupport } from '@agent-device/contracts/android-clipboard-support';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  discloseDispatchAfterSteps,
+  isRequestCanceledError,
+  KEYBOARD_DISMISS_REASONS,
+} from '@agent-device/kernel/errors';
 
 import { sleep } from './adb.ts';
 import {
@@ -35,11 +41,9 @@ const ANDROID_TEXT_VARIATION_VISIBLE_PASSWORD = 0x00000090;
 const ANDROID_IME_MASK_ACTION = 0x000000ff;
 /** `EditorInfo.IME_FLAG_NO_ENTER_ACTION`: the action stays off the enter key, which is then enter. */
 const ANDROID_IME_FLAG_NO_ENTER_ACTION = 0x40000000;
-const ANDROID_KEYBOARD_DISMISS_MAX_ATTEMPTS = 2;
-const ANDROID_KEYBOARD_DISMISS_RETRY_DELAY_MS = 120;
+const ANDROID_KEYBOARD_HIDE_POLL_MS = 50;
+const ANDROID_KEYBOARD_HIDE_TIMEOUT_MS = 1_500;
 const ANDROID_KEYCODE_ESCAPE = '111';
-/** Reason shared with an Apple runner that refuses automatic dismissal before dispatch. */
-const ANDROID_KEYBOARD_DISMISS_UNAVAILABLE_REASON = 'keyboard_dismiss_unavailable';
 const ANDROID_KEYBOARD_VISIBILITY_KEYS = [
   'mInputShown',
   'mIsInputViewShown',
@@ -134,11 +138,18 @@ export async function dismissAndroidKeyboardWithAdb(
   let attempts = 0;
 
   try {
-    while (state.visible && attempts < ANDROID_KEYBOARD_DISMISS_MAX_ATTEMPTS) {
+    if (state.visible) {
+      // Never resend: the hide animates for a few hundred ms, and an Escape that lands after the IME
+      // stopped taking keys goes to the app, where it cancels dialogs and modals.
       await runAdbShell(adb, ['input', 'keyevent', ANDROID_KEYCODE_ESCAPE]);
-      attempts += 1;
-      await sleep(ANDROID_KEYBOARD_DISMISS_RETRY_DELAY_MS);
-      state = await getAndroidKeyboardStatusWithAdb(adb);
+      attempts = 1;
+      const deadline = Date.now() + ANDROID_KEYBOARD_HIDE_TIMEOUT_MS;
+      let readStartedAt: number;
+      do {
+        await sleep(ANDROID_KEYBOARD_HIDE_POLL_MS);
+        readStartedAt = Date.now();
+        state = await getAndroidKeyboardStatusWithAdb(adb);
+      } while (state.visible && readStartedAt < deadline);
     }
   } catch (error) {
     throw discloseDispatchAfterSteps(error, attempts);
@@ -149,8 +160,8 @@ export async function dismissAndroidKeyboardWithAdb(
       'UNSUPPORTED_OPERATION',
       'Android keyboard dismiss is unavailable for the current IME without back navigation.',
       {
-        // The Escape key events went out. The final state alone cannot prove what they did.
-        reason: ANDROID_KEYBOARD_DISMISS_UNAVAILABLE_REASON,
+        // The Escape key event went out. The final state alone cannot prove what it did.
+        reason: KEYBOARD_DISMISS_REASONS.unavailable.reason,
         dispatched: 'unknown',
         attempts,
         inputType: state.inputType,
@@ -368,10 +379,111 @@ function classifyAndroidKeyboardType(inputType: string): AndroidKeyboardType {
   return 'text';
 }
 
-export async function readAndroidClipboardText(device: DeviceInfo): Promise<string> {
-  return await readAndroidClipboardWithAdb(resolveAndroidAdbExecutor(device));
+/** Checks the selected artifact and the live keyboard without activating the helper. */
+export async function probeAndroidClipboardRead(
+  device: DeviceInfo,
+  check: 'live' | 'bound' = 'live',
+): Promise<AndroidClipboardReadSupport> {
+  const reader = await clipboardReader(device, check);
+  if (typeof reader === 'string') return reader;
+  return reader ? 'supported' : 'unsupported';
 }
 
+function expandedComponent(component: string): string | undefined {
+  const [pkg, name, extra] = component.split('/');
+  if (!pkg || !name || extra !== undefined) return;
+  return pkg + '/' + (name.startsWith('.') ? pkg + name : name);
+}
+
+function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
+  return resolveClipboardReader(device, check).catch((error: unknown) => {
+    if (isRequestCanceledError(error)) throw error;
+    return 'setup-failed' as const;
+  });
+}
+
+async function resolveClipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
+  const { getAndroidTestImeOwnership } = await import('./ime-state.ts');
+  // The live setting confirms this daemon's activation. It cannot establish ownership
+  // after a restart or when another daemon selected the helper.
+  const owner = getAndroidTestImeOwnership(device);
+  if (!owner || owner.rebindUnconfirmed) return;
+  const { selectAndroidImeHelperArtifact } = await import('./ime-helper.ts');
+  const { resolveAndroidAdbProvider } = await import('./adb-provider-scope.ts');
+  const { manifest } = await selectAndroidImeHelperArtifact(resolveAndroidAdbProvider(device));
+  if (manifest.clipboardRead !== true) return;
+  const adb = resolveAndroidAdbExecutor(device);
+  if (check === 'live') {
+    const { readAndroidDefaultInputMethodSetting } = await import('./ime-settings-record.ts');
+    const selected = await readAndroidDefaultInputMethodSetting(adb).catch((error: unknown) => {
+      if (isRequestCanceledError(error)) throw error;
+      return undefined;
+    });
+    if (selected === undefined) return 'probe-failed' as const;
+    const active = expandedComponent(selected);
+    if (!active || active !== expandedComponent(manifest.serviceComponent)) return;
+  }
+  if (owner !== getAndroidTestImeOwnership(device) || owner.rebindUnconfirmed) return;
+  return { adb, packageName: manifest.packageName };
+}
+
+export async function readAndroidClipboardText(device: DeviceInfo): Promise<string> {
+  const {
+    ANDROID_CLIPBOARD_REASONS,
+    clipboardReadProbeFailed,
+    clipboardReadSetupFailed,
+    androidClipboardReadDeniedError,
+    androidClipboardReadRouteUnavailableError,
+  } = await import('./clipboard-shell-response.ts');
+  const { readAndroidImeHelperClipboard, IME_HELPER_MAX_UTF8_BYTES } =
+    await import('./ime-helper.ts');
+  const reader = await clipboardReader(device, 'live');
+  if (reader === 'setup-failed') {
+    throw new AppError('UNSUPPORTED_OPERATION', 'Could not prepare Android clipboard reads.', {
+      reason: clipboardReadSetupFailed.reason,
+      hint: clipboardReadSetupFailed.hint,
+    });
+  }
+  if (reader === 'probe-failed') {
+    throw new AppError('COMMAND_FAILED', 'Could not verify the active Android input method.', {
+      reason: clipboardReadProbeFailed.reason,
+      hint: clipboardReadProbeFailed.hint,
+    });
+  }
+  if (!reader) throw androidClipboardReadRouteUnavailableError();
+  const outcome = await readAndroidImeHelperClipboard(reader.adb, reader.packageName);
+  if (outcome.kind === 'clipboard-read') return outcome.text;
+  if (outcome.kind === 'clipboard-ime-changed') throw androidClipboardReadRouteUnavailableError();
+  // The helper could not establish what the clipboard holds. Fail closed on the typed denial:
+  // reporting an empty clipboard here would assert a fact the helper did not prove.
+  if (outcome.kind === 'clipboard-indeterminate') {
+    throw androidClipboardReadDeniedError(outcome.detail);
+  }
+  if (outcome.kind === 'rejected-payload' && outcome.detail === 'clipboard-no-text') {
+    throw new AppError('UNSUPPORTED_OPERATION', 'The Android clipboard contains no text item.', {
+      reason: ANDROID_CLIPBOARD_REASONS.readNoText.reason,
+      hint: 'Copy text to the clipboard, then retry.',
+    });
+  }
+  if (outcome.kind === 'rejected-payload' && outcome.detail === 'too-large') {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'Clipboard text exceeds the Android test IME response limit.',
+      {
+        reason: ANDROID_CLIPBOARD_REASONS.readTooLarge.reason,
+        maxBytes: IME_HELPER_MAX_UTF8_BYTES,
+        hint: `Copy at most ${IME_HELPER_MAX_UTF8_BYTES} UTF-8 bytes at a time, then retry.`,
+      },
+    );
+  }
+  throw androidClipboardReadRouteUnavailableError({ helperActive: true });
+}
+
+/**
+ * The shell read the probe and the SDK's raw adb surface still use. The command path reads
+ * through the test IME ({@link readAndroidClipboardText}); an Android 10+ build can answer this
+ * with the empty clipboard the focus gate produces, which is why no command route trusts it.
+ */
 export async function readAndroidClipboardWithAdb(adb: AndroidAdbExecutor): Promise<string> {
   const stdout = await runAndroidClipboardShellCommand(
     adb,

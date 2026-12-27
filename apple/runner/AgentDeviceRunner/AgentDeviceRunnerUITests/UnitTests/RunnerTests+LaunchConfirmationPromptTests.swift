@@ -29,27 +29,79 @@ extension RunnerTests {
     XCTAssertFalse(prompt.recognizes(title: "Open in “Test App”? Really", buttons: ["Cancel", "Open"]))
     XCTAssertFalse(RunnerLaunchConfirmationPrompt.unavailable.recognizes(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
   }
+
+  /// The confirmation names its open button, which `open --launch-url` presses by label; an alert
+  /// that is not the confirmation names none.
+  func testLaunchConfirmationNamesItsOpenAndCancelButtons() {
+    let prompt = RunnerLaunchConfirmationPrompt(wordings: Self.launchConfirmationWordings)
+    let title = "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?"
+    XCTAssertEqual(prompt.openLabel(title: title, buttons: [" Ouvrir ", "Annuler"]), "Ouvrir")
+    XCTAssertNil(prompt.openLabel(title: title, buttons: ["Annuler", "Autoriser"]))
+    XCTAssertNil(prompt.openLabel(title: "Autoriser «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?", buttons: ["Annuler", "Ouvrir"]))
+  }
+}
+#endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+extension RunnerTests {
+  /// The marking rule the host lane proves without a screen: only the platform's own system-modal
+  /// host's blocking modal is the launch confirmation, and only that prompt's wording names the
+  /// open button. The fixtures are the #4653 report's tvOS confirmation (French, as observed on
+  /// the tvOS Simulator) and the ATT alert whose title only resembles a confirmation.
+  func testOnlyTheSystemModalHostsOwnConfirmationIsMarked() {
+    let prompt = RunnerLaunchConfirmationPrompt(wordings: [
+      .init(titleFormat: "Ouvrir dans «\u{00A0}%@\u{00A0}»\u{00A0}?", open: "Ouvrir", cancel: "Annuler")
+    ])
+    let title = "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?"
+    let items = ["Annuler", "Ouvrir"]
+    XCTAssertEqual(
+      RunnerTests.launchConfirmationOpenLabel(
+        source: .blockingSystemModal, ownerIsSystemModalHost: true, prompt: prompt, title: title, items: items
+      ),
+      "Ouvrir"
+    )
+    XCTAssertNil(
+      RunnerTests.launchConfirmationOpenLabel(
+        source: .blockingSystemModal, ownerIsSystemModalHost: false, prompt: prompt, title: title, items: items
+      ),
+      "an app's own alert with the same wording is not the confirmation"
+    )
+    XCTAssertNil(
+      RunnerTests.launchConfirmationOpenLabel(
+        source: .appAlert, ownerIsSystemModalHost: true, prompt: prompt, title: title, items: items
+      ),
+      "the host's app-sourced alert is not the confirmation"
+    )
+    XCTAssertNil(
+      RunnerTests.launchConfirmationOpenLabel(
+        source: .blockingSystemModal,
+        ownerIsSystemModalHost: true,
+        prompt: prompt,
+        title: "Allow \"Model RN\" to Track Your Activity?",
+        items: ["Ask App Not to Track", "Allow"]
+      ),
+      "a permission prompt is not the confirmation"
+    )
+  }
 }
 #endif
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
   /// The OS's own SchemeApproval strings supply the wording: a French or Japanese device reads the
-  /// confirmation, and `accept` picks its open button where the English labels cannot.
+  /// confirmation and names its open button, while unlabeled `accept` and `dismiss` still refuse it.
   func testSystemStringsRecognizeAndAnswerTheLocalizedLaunchConfirmation() {
-    let languages = ["fr-FR", "ja-JP", "fi-FI"]
-    let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: languages)
-    let vocabulary = RunnerAlertLabelVocabulary.fromSystemStrings(languages: languages)
+    let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: ["fr-FR", "ja-JP", "fi-FI"])
 
-    XCTAssertTrue(prompt.recognizes(title: "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?", buttons: ["Annuler", "Ouvrir"]))
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: vocabulary), 1)
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "dismiss", vocabulary: vocabulary), 0)
+    let french = "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?"
+    XCTAssertTrue(prompt.recognizes(title: french, buttons: ["Annuler", "Ouvrir"]))
+    XCTAssertEqual(prompt.openLabel(title: french, buttons: ["Annuler", "Ouvrir"]), "Ouvrir")
+    for action in ["accept", "dismiss"] {
+      XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Annuler", "Ouvrir"], action: action), .unrecognized, action)
+    }
 
-    XCTAssertTrue(prompt.recognizes(title: "“テスト”で開きますか?", buttons: ["キャンセル", "開く"]))
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["キャンセル", "開く"], action: "accept", vocabulary: vocabulary), 1)
-
-    XCTAssertTrue(prompt.recognizes(title: "Avataanko Testi-apissa?", buttons: ["Kumoa", "Avaa"]))
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Kumoa", "Avaa"], action: "accept", vocabulary: vocabulary), 1)
+    XCTAssertEqual(prompt.openLabel(title: "“テスト”で開きますか?", buttons: ["キャンセル", "開く"]), "開く")
+    XCTAssertEqual(prompt.openLabel(title: "Avataanko Testi-apissa?", buttons: ["Kumoa", "Avaa"]), "Avaa")
 
     XCTAssertFalse(prompt.recognizes(title: "Öffnen in „Test“?", buttons: ["Abbrechen", "Öffnen"]), "German is not preferred")
   }
@@ -57,9 +109,8 @@ extension RunnerTests {
   /// English stays recognized on an English device, and the English labels still answer it.
   func testSystemStringsStillRecognizeTheEnglishLaunchConfirmation() {
     let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: ["en-US"])
-    let vocabulary = RunnerAlertLabelVocabulary.fromSystemStrings(languages: ["en-US"])
     XCTAssertTrue(prompt.recognizes(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Cancel", "Open"], action: "accept", vocabulary: vocabulary), 1)
+    XCTAssertEqual(RunnerAlertButtonChoice.choice(for: ["Cancel", "Open"], action: "accept"), .chosen(1))
   }
 }
 #endif
@@ -102,91 +153,82 @@ extension RunnerTests {
   /// Every `SchemeApproval` localization the simulated OS installs yields a matcher that
   /// recognizes its own rendered title with its own buttons, so the next format variant fails here.
   func testEveryInstalledSchemeApprovalWordingBecomesAMatcher() throws {
-    let foundationPath = "/System/Library/Frameworks/Foundation.framework"
-    let foundation = try XCTUnwrap(Bundle(identifier: "com.apple.Foundation")?.bundlePath)
-    let root = String(foundation.dropLast(foundationPath.count))
-    let table = RunnerSystemPromptStrings.launchConfirmationTable
-    let bundle = try XCTUnwrap(Bundle(path: root + table.path))
+    let bundle = try XCTUnwrap(RunnerLaunchConfirmationPrompt.schemeApprovalBundle())
     let localizations = bundle.localizations.filter {
       $0 != "en" && $0 != "Base"
-        && bundle.url(forResource: table.table, withExtension: "strings", subdirectory: nil, localization: $0) != nil
+        && bundle.url(forResource: RunnerLaunchConfirmationPrompt.schemeApprovalTable.table, withExtension: "strings", subdirectory: nil, localization: $0) != nil
     }
     XCTAssertGreaterThan(localizations.count, 10, "the runtime installs many SchemeApproval localizations")
-    let placeholder = try NSRegularExpression(pattern: "%(?:\\d+\\$)?(?:\\[[^\\]]*\\])?@")
     for localization in localizations {
-      let url = try XCTUnwrap(
-        bundle.url(forResource: table.table, withExtension: "strings", subdirectory: nil, localization: localization)
+      let wording = try XCTUnwrap(
+        RunnerLaunchConfirmationPrompt.schemeApprovalWording(in: bundle, localization: localization), localization
       )
-      let strings = try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String])
-      let format = try XCTUnwrap(strings["SCHEME_APPROVAL_PROMPT_TITLE_NO_SOURCE"], localization)
-      let open = try XCTUnwrap(strings["SCHEME_APPROVAL_OPEN_BUTTON"], localization)
-      let cancel = try XCTUnwrap(strings["SCHEME_APPROVAL_DO_NOT_OPEN_BUTTON"], localization)
-      let title = placeholder.stringByReplacingMatches(
-        in: format, range: NSRange(format.startIndex..., in: format), withTemplate: "Test App"
-      )
-      XCTAssertNotEqual(title, format, "\(localization): the title format has an app-name slot the matcher knows")
+      let title = wording.renderedTitle(appName: "Test App")
+      XCTAssertNotEqual(title, wording.titleFormat, "\(localization): the title format has an app-name slot the matcher knows")
       let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: [localization])
-      XCTAssertTrue(prompt.recognizes(title: title, buttons: [cancel, open]), "\(localization): \(format)")
+      XCTAssertTrue(
+        prompt.recognizes(title: title, buttons: [wording.cancel, wording.open]),
+        "\(localization): \(wording.titleFormat)"
+      )
     }
-  }
-
-  /// Without the `SchemeApproval` table the permission prompts keep their translations; only the
-  /// launch confirmation's own labels are lost.
-  func testMissingSchemeApprovalTableKeepsThePermissionVocabulary() {
-    let permission = RunnerSystemPromptStrings(english: ["DENY": "Don’t Allow"], localized: ["fr": ["DENY": "Refuser"]])
-    let launch = RunnerSystemPromptStrings(
-      english: ["SCHEME_APPROVAL_OPEN_BUTTON": "Open", "SCHEME_APPROVAL_OTHER": "Continue"],
-      localized: ["fr": ["SCHEME_APPROVAL_OPEN_BUTTON": "Ouvrir", "SCHEME_APPROVAL_OTHER": "Poursuivre"]]
-    )
-    let missing = RunnerSystemPromptStrings.UnavailableSource(source: "CoreServices.framework")
-
-    let without = RunnerAlertLabelVocabulary.composed(
-      permission: .success([permission]), launchConfirmation: .failure(missing), languages: ["fr"]
-    )
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Refuser", "Autoriser"], action: "dismiss", vocabulary: without), 0)
-    XCTAssertNil(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: without))
-
-    let with = RunnerAlertLabelVocabulary.composed(
-      permission: .success([permission]), launchConfirmation: .success([launch]), languages: ["fr"]
-    )
-    XCTAssertEqual(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: with), 1)
-    XCTAssertNil(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Refuser", "Poursuivre"], action: "accept", vocabulary: with),
-      "a key of the table other than its open and cancel labels adds no label"
-    )
-
-    let noPermission = RunnerAlertLabelVocabulary.composed(
-      permission: .failure(missing), launchConfirmation: .success([launch]), languages: ["fr"]
-    )
-    XCTAssertEqual(
-      RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: noPermission),
-      1,
-      "the launch confirmation's labels survive an unreadable permission table"
-    )
-    XCTAssertNil(RunnerAlertButtonChoice.buttonIndex(for: ["Refuser", "Autoriser"], action: "dismiss", vocabulary: noPermission))
-
-    let neither = RunnerAlertLabelVocabulary.composed(
-      permission: .failure(missing), launchConfirmation: .failure(missing), languages: ["fr"]
-    )
-    XCTAssertNil(RunnerAlertButtonChoice.buttonIndex(for: ["Annuler", "Ouvrir"], action: "accept", vocabulary: neither))
   }
 
   /// An app alert can carry the exact wording and buttons, and `open` accepts a marked alert, so
-  /// only SpringBoard's own blocking modal is marked.
-  func testOnlySpringBoardsBlockingModalIsMarkedAsTheLaunchConfirmation() {
+  /// only the system-modal host's own blocking modal is marked.
+  func testOnlyTheSystemModalHostsBlockingModalIsMarkedAsTheLaunchConfirmation() throws {
     let title = "Open in “Test App”?"
     let items = ["Cancel", "Open"]
+    let hostApp = try XCTUnwrap(systemModalHostApp)
     let foreign = XCUIApplication(bundleIdentifier: "com.example.app")
     func alert(owner: XCUIApplication, source: AlertSurfaceSource) -> RunnerAlert {
       RunnerAlert(root: owner, ownerApp: owner, actions: [], source: source, window: nil)
     }
-    XCTAssertTrue(marksLaunchConfirmation(alert(owner: springboard, source: .blockingSystemModal), title: title, items: items))
-    XCTAssertFalse(marksLaunchConfirmation(alert(owner: foreign, source: .appAlert), title: title, items: items))
-    XCTAssertFalse(marksLaunchConfirmation(alert(owner: foreign, source: .blockingSystemModal), title: title, items: items))
-    XCTAssertFalse(marksLaunchConfirmation(alert(owner: springboard, source: .appAlert), title: title, items: items))
-    XCTAssertFalse(
-      marksLaunchConfirmation(alert(owner: springboard, source: .blockingSystemModal), title: "Allow Test App?", items: items)
+    XCTAssertTrue(launchConfirmationOpenLabel(alert(owner: hostApp, source: .blockingSystemModal), title: title, items: items) == "Open")
+    XCTAssertNil(launchConfirmationOpenLabel(alert(owner: foreign, source: .appAlert), title: title, items: items))
+    XCTAssertNil(launchConfirmationOpenLabel(alert(owner: foreign, source: .blockingSystemModal), title: title, items: items))
+    XCTAssertNil(launchConfirmationOpenLabel(alert(owner: hostApp, source: .appAlert), title: title, items: items))
+    XCTAssertNil(
+      launchConfirmationOpenLabel(alert(owner: hostApp, source: .blockingSystemModal), title: "Allow Test App?", items: items)
     )
+  }
+}
+#endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && targetEnvironment(simulator)
+extension RunnerTests {
+  /// The SchemeApproval lookup the launch confirmation runs on a simulator is safe with or
+  /// without the simulated runtime's table (#4653 gave the tvOS path no coverage; no CI lane runs
+  /// a tvOS bundle yet, so this contract runs wherever a simulator does): when the runtime
+  /// installs the table, the prompt recognizes the wording the table renders — a localization
+  /// beyond English included when one is installed — and when it does not, the prompt recognizes
+  /// nothing and the confirmation stays an unrecognized alert. It never fails the session over a
+  /// resource the runtime does not ship.
+  func testSchemeApprovalLookupIsSafeWithOrWithoutTheRuntimeTable() {
+    let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: Locale.preferredLanguages)
+    guard let bundle = RunnerLaunchConfirmationPrompt.schemeApprovalBundle(),
+      let english = RunnerLaunchConfirmationPrompt.schemeApprovalWording(in: bundle, localization: "en")
+    else {
+      XCTAssertFalse(prompt.recognizes(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
+      XCTAssertNil(prompt.openLabel(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
+      return
+    }
+    let englishTitle = english.renderedTitle(appName: "Test App")
+    XCTAssertTrue(prompt.recognizes(title: englishTitle, buttons: [english.cancel, english.open]))
+    XCTAssertEqual(prompt.openLabel(title: englishTitle, buttons: [english.cancel, english.open]), english.open)
+    for localization in bundle.localizations.prefix(8) where localization != "en" {
+      guard let wording = RunnerLaunchConfirmationPrompt.schemeApprovalWording(in: bundle, localization: localization)
+      else { continue }
+      let language = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: [localization])
+      let title = wording.renderedTitle(appName: "Test App")
+      XCTAssertTrue(
+        language.recognizes(title: title, buttons: [wording.cancel, wording.open]),
+        "\(localization): the installed wording is recognized"
+      )
+      XCTAssertEqual(
+        language.openLabel(title: title, buttons: [wording.cancel, wording.open]), wording.open,
+        "\(localization): the open button is named"
+      )
+    }
   }
 }
 #endif

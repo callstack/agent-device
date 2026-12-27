@@ -7,8 +7,12 @@ import type { Rect } from '@agent-device/kernel/snapshot';
 import { parseBounds } from '@agent-device/kernel/bounds';
 import { decodeXmlCharacterReferences } from '@agent-device/xml';
 import {
+  attachAndroidScreenReaderFacts,
   attachAndroidSiblingOrder,
+  hostsWebContent,
   type AndroidNode,
+  type AndroidScreenReaderFacts,
+  type AndroidScrollAxis,
   type AndroidUiHierarchy,
 } from './ui-hierarchy-node.ts';
 
@@ -23,6 +27,7 @@ export type {
 /** Parsed node metadata plus status/navigation subtree provenance when present. */
 export type AndroidUiNodeMetadata = {
   text: string | null;
+  textClipped?: boolean;
   desc: string | null;
   resourceId: string | null;
   packageName: string | null;
@@ -57,6 +62,7 @@ export type AndroidUiNodeMetadata = {
   scrollable?: boolean;
   canScrollForward?: boolean;
   canScrollBackward?: boolean;
+  scrollAxis?: AndroidScrollAxis;
   windowIndex?: number;
   windowType?: number;
   windowLayer?: number;
@@ -64,45 +70,26 @@ export type AndroidUiNodeMetadata = {
   windowFocused?: boolean;
   windowRect?: Rect;
   windowRegionRect?: boolean;
+  /** Helper-only inputs of the TalkBack order estimate. */
+  screenReader?: AndroidScreenReaderFacts;
 } & AndroidSystemChromeProvenance;
 
-/**
- * Membership of the status-bar/nav-bar subtree over a `<node>` token stream: the
- * container id is the only chrome signal in the tree, its clock/battery/wifi
- * leaves carrying no marker of their own.
- */
-function createAndroidChromeSubtreeTracker() {
-  const openElements: boolean[] = [];
-  const inChromeNow = (): boolean => openElements.at(-1) === true;
-  return {
-    /** Enters an opening tag; returns whether that node is inside the chrome subtree. */
-    open(resourceId: string | null | undefined, selfClosing: boolean): boolean {
-      const inChrome = inChromeNow() || isAndroidSystemChromeWindowResourceId(resourceId);
-      if (!selfClosing) openElements.push(inChrome);
-      return inChrome;
-    },
-    /** Handles `</node>`. */
-    close(): void {
-      openElements.pop();
-    },
-  };
-}
+export type AndroidUiHierarchyEntry = Readonly<{ depth: number; node: AndroidUiNodeMetadata }>;
 
-/** Streams `<node>` metadata in document order, carrying status-bar/nav-bar provenance. */
-export function* androidUiNodes(xml: string): IterableIterator<AndroidUiNodeMetadata> {
-  const tokenRegex = /<node\b[^>]*>|<\/node>/g;
-  const chrome = createAndroidChromeSubtreeTracker();
-  let match = tokenRegex.exec(xml);
-  while (match) {
-    const token = match[0];
+/** A bar's resource ID marks the whole subtree, including clock and battery leaves with no marker. */
+export function* androidUiHierarchyEntries(xml: string): IterableIterator<AndroidUiHierarchyEntry> {
+  const chrome: boolean[] = [];
+  for (const [token] of xml.matchAll(/<node\b[^>]*>|<\/node>/g)) {
     if (token.startsWith('</node')) {
-      chrome.close();
-    } else {
-      const metadata = readAndroidUiNodeMetadata(token);
-      const inChrome = chrome.open(metadata.resourceId, token.endsWith('/>'));
-      yield inChrome ? { ...metadata, systemChrome: true } : metadata;
+      chrome.pop();
+      continue;
     }
-    match = tokenRegex.exec(xml);
+    const node = readAndroidUiNodeMetadata(token);
+    const depth = chrome.length;
+    const inChrome =
+      chrome.at(-1) === true || isAndroidSystemChromeWindowResourceId(node.resourceId);
+    if (!token.endsWith('/>')) chrome.push(inChrome);
+    yield { depth, node: inChrome ? { ...node, systemChrome: true } : node };
   }
 }
 
@@ -129,37 +116,8 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
     const value = Number(raw);
     return Number.isFinite(value) ? value : undefined;
   };
-  const optionalNumberAttr = <Key extends keyof AndroidUiNodeMetadata>(
-    key: Key,
-    name: string,
-  ): Partial<Pick<AndroidUiNodeMetadata, Key>> => {
-    const value = numberAttr(name);
-    return value === undefined ? {} : ({ [key]: value } as Pick<AndroidUiNodeMetadata, Key>);
-  };
-  const optionalRectAttr = <Key extends keyof AndroidUiNodeMetadata>(
-    key: Key,
-    name: string,
-  ): Partial<Pick<AndroidUiNodeMetadata, Key>> => {
-    const value = parseBounds(getAttr(name));
-    return value === undefined ? {} : ({ [key]: value } as Pick<AndroidUiNodeMetadata, Key>);
-  };
-  const optionalStringAttr = <Key extends keyof AndroidUiNodeMetadata>(
-    key: Key,
-    name: string,
-  ): Partial<Pick<AndroidUiNodeMetadata, Key>> => {
-    const value = getAttr(name);
-    return value === null || value === ''
-      ? {}
-      : ({ [key]: value } as Pick<AndroidUiNodeMetadata, Key>);
-  };
-  const optionalBoolAttr = <Key extends keyof AndroidUiNodeMetadata>(
-    key: Key,
-    name: string,
-  ): Partial<Pick<AndroidUiNodeMetadata, Key>> => {
-    const value = boolAttr(name);
-    return value === undefined ? {} : ({ [key]: value } as Pick<AndroidUiNodeMetadata, Key>);
-  };
-  return {
+  const axId = numberAttr('ax-id');
+  const metadata: Omit<AndroidUiNodeMetadata, 'rect'> = {
     text: getAttr('text'),
     desc: getAttr('content-desc'),
     resourceId: getAttr('resource-id'),
@@ -167,33 +125,61 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
     className: getAttr('class'),
     bounds: getAttr('bounds'),
     clickable: boolAttr('clickable'),
-    ...optionalBoolAttr('longClickable', 'long-clickable'),
     enabled: boolAttr('enabled'),
     focusable: boolAttr('focusable'),
     focused: boolAttr('focused'),
     password: boolAttr('password'),
-    ...optionalBoolAttr('editable', 'editable'),
-    ...optionalNumberAttr('selectionStart', 'selection-start'),
-    ...optionalNumberAttr('selectionEnd', 'selection-end'),
-    ...optionalBoolAttr('hintShowing', 'hint-showing'),
-    ...optionalStringAttr('hint', 'hint'),
-    ...optionalBoolAttr('visibleToUser', 'visible-to-user'),
-    ...optionalBoolAttr('selected', 'selected'),
-    ...optionalBoolAttr('heading', 'heading'),
-    ...optionalStringAttr('roleDescription', 'role-description'),
-    ...optionalBoolAttr('checked', 'checked'),
-    ...optionalNumberAttr('drawingOrder', 'drawing-order'),
-    ...optionalBoolAttr('scrollable', 'scrollable'),
-    ...optionalBoolAttr('canScrollForward', 'can-scroll-forward'),
-    ...optionalBoolAttr('canScrollBackward', 'can-scroll-backward'),
-    ...optionalNumberAttr('windowIndex', 'window-index'),
-    ...optionalNumberAttr('windowType', 'window-type'),
-    ...optionalNumberAttr('windowLayer', 'window-layer'),
-    ...optionalBoolAttr('windowActive', 'window-active'),
-    ...optionalBoolAttr('windowFocused', 'window-focused'),
-    ...optionalRectAttr('windowRect', 'window-bounds'),
-    ...optionalBoolAttr('windowRegionRect', 'window-region-rect'),
+    ...scrollAxisAttr(getAttr('scroll-axis')),
+    ...(axId === undefined
+      ? {}
+      : {
+          screenReader: {
+            axId,
+            traversalBefore: numberAttr('traversal-before'),
+            traversalAfter: numberAttr('traversal-after'),
+            screenReaderFocusable: boolAttr('screen-reader-focusable') === true,
+            important: boolAttr('important'),
+            focusAction: boolAttr('focus-action') === true,
+            stateDescription: Boolean(getAttr('state-description')),
+            collection: boolAttr('collection') === true,
+            range: boolAttr('range') === true,
+          },
+        }),
   };
+  const setOptional = <Key extends keyof typeof metadata>(
+    key: Key,
+    value: (typeof metadata)[Key] | undefined,
+  ): void => {
+    if (value !== undefined) metadata[key] = value;
+  };
+  setOptional('textClipped', boolAttr('text-clipped'));
+  setOptional('longClickable', boolAttr('long-clickable'));
+  setOptional('editable', boolAttr('editable'));
+  setOptional('selectionStart', numberAttr('selection-start'));
+  setOptional('selectionEnd', numberAttr('selection-end'));
+  setOptional('hintShowing', boolAttr('hint-showing'));
+  setOptional('hint', getAttr('hint') || undefined);
+  setOptional('visibleToUser', boolAttr('visible-to-user'));
+  setOptional('selected', boolAttr('selected'));
+  setOptional('heading', boolAttr('heading'));
+  setOptional('roleDescription', getAttr('role-description') || undefined);
+  setOptional('checked', boolAttr('checked'));
+  setOptional('drawingOrder', numberAttr('drawing-order'));
+  setOptional('scrollable', boolAttr('scrollable'));
+  setOptional('canScrollForward', boolAttr('can-scroll-forward'));
+  setOptional('canScrollBackward', boolAttr('can-scroll-backward'));
+  setOptional('windowIndex', numberAttr('window-index'));
+  setOptional('windowType', numberAttr('window-type'));
+  setOptional('windowLayer', numberAttr('window-layer'));
+  setOptional('windowActive', boolAttr('window-active'));
+  setOptional('windowFocused', boolAttr('window-focused'));
+  setOptional('windowRect', parseBounds(getAttr('window-bounds')));
+  setOptional('windowRegionRect', boolAttr('window-region-rect'));
+  return metadata;
+}
+
+function scrollAxisAttr(value: string | null): { scrollAxis?: AndroidScrollAxis } {
+  return value === 'vertical' || value === 'horizontal' ? { scrollAxis: value } : {};
 }
 
 function parseXmlNodeAttributes(node: string): Map<string, string> {
@@ -202,11 +188,12 @@ function parseXmlNodeAttributes(node: string): Map<string, string> {
   const end = node.lastIndexOf('>');
   if (start < 0 || end <= start) return attrs;
 
+  const escaped = node.includes('&');
   let cursor = start;
   while (cursor < end) {
     const parsed = readNextXmlAttribute(node, cursor, end);
     if (!parsed) break;
-    attrs.set(parsed.name, parsed.value);
+    attrs.set(parsed.name, escaped ? decodeXmlCharacterReferences(parsed.value) : parsed.value);
     cursor = parsed.nextCursor;
   }
 
@@ -241,7 +228,7 @@ function readNextXmlAttribute(
   if (valueEnd < 0 || valueEnd >= end) return undefined;
   return {
     name,
-    value: decodeXmlCharacterReferences(node.slice(valueStart, valueEnd)),
+    value: node.slice(valueStart, valueEnd),
     nextCursor: valueEnd + 1,
   };
 }
@@ -280,7 +267,9 @@ function readXmlAttr(attrs: Map<string, string>, name: string): string | null {
   return attrs.get(name) ?? null;
 }
 
-export function parseUiHierarchyTree(xml: string): AndroidUiHierarchy {
+export function parseUiHierarchyTree(
+  entries: Iterable<AndroidUiHierarchyEntry>,
+): AndroidUiHierarchy {
   const root: AndroidUiHierarchy = {
     type: null,
     label: null,
@@ -294,23 +283,17 @@ export function parseUiHierarchyTree(xml: string): AndroidUiHierarchy {
     children: [],
   };
   const stack: AndroidNode[] = [root];
-  const tokenRegex = /<node\b[^>]*>|<\/node>/g;
-  let match = tokenRegex.exec(xml);
-  while (match) {
-    const token = match[0];
-    if (token.startsWith('</node')) {
-      if (stack.length > 1) stack.pop();
-      match = tokenRegex.exec(xml);
-      continue;
+  for (const { depth, node: attrs } of entries) {
+    const parent = stack[depth];
+    if (!parent) {
+      throw new RangeError(
+        `Android hierarchy depth ${depth} has no open parent (expected 0 to ${stack.length - 1})`,
+      );
     }
-    const attrs = readAndroidUiNodeMetadata(token);
-    const parent = stack.at(-1)!;
-    const node = normalizeAndroidUiHierarchyNode(attrs, parent.depth + 1, parent);
+    const node = normalizeAndroidUiHierarchyNode(attrs, depth, parent);
     parent.children.push(node);
-    if (!token.endsWith('/>')) {
-      stack.push(node);
-    }
-    match = tokenRegex.exec(xml);
+    stack.length = depth + 1;
+    stack.push(node);
   }
   return root;
 }
@@ -326,7 +309,7 @@ function normalizeAndroidUiHierarchyNode(
   parent: AndroidNode,
 ): AndroidUiHierarchy {
   const label = attrs.text || attrs.desc;
-  return attachAndroidSiblingOrder(
+  const node = attachAndroidSiblingOrder(
     {
       type: attrs.className,
       label,
@@ -334,6 +317,7 @@ function normalizeAndroidUiHierarchyNode(
       passiveFacts: {
         contentDescription: attrs.desc && attrs.desc !== label ? attrs.desc : undefined,
         text: label && !attrs.text ? '' : undefined,
+        textClipped: attrs.textClipped,
         enabled: attrs.enabled,
         selected: attrs.selected,
         heading: attrs.heading,
@@ -360,6 +344,8 @@ function normalizeAndroidUiHierarchyNode(
       scrollable: attrs.scrollable,
       canScrollForward: attrs.canScrollForward,
       canScrollBackward: attrs.canScrollBackward,
+      scrollAxis: attrs.scrollAxis,
+      webContent: hostsWebContent(parent),
       windowIndex: attrs.windowIndex,
       windowType: attrs.windowType,
       windowLayer: attrs.windowLayer,
@@ -373,6 +359,7 @@ function normalizeAndroidUiHierarchyNode(
     },
     attrs.drawingOrder === undefined ? undefined : { parent, order: attrs.drawingOrder },
   );
+  return attachAndroidScreenReaderFacts(node, attrs.screenReader);
 }
 
 function androidFieldValue(attrs: AndroidUiNodeMetadata): string | null {

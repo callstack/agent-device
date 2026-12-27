@@ -20,7 +20,7 @@ export const DEFAULT_DRAG_SOURCE_HOLD_MS = 800;
 export const DEFAULT_DRAG_MOVE_MS = 500;
 export const DEFAULT_DRAG_DESTINATION_HOLD_MS = 0;
 
-export type GestureIntent = 'fling' | 'pan' | 'pinch' | 'rotate' | 'transform' | 'tap';
+export type GestureIntent = 'path' | 'fling' | 'pan' | 'pinch' | 'rotate' | 'transform' | 'tap';
 
 export type DragGestureInput = {
   intent: 'drag';
@@ -31,10 +31,18 @@ export type DragGestureInput = {
   destinationHoldMs?: number;
 };
 
+/** A pinch centered on a `@ref` or selector; the runtime resolves the element to the origin. */
+export type TargetedPinchGestureInput = {
+  intent: 'pinch';
+  element: string;
+  scale: number;
+};
+
 /** Selects one-pointer release timing without changing semantic gesture intent. */
 export type GestureExecutionProfile = 'endpoint-hold' | 'timed-pan';
 
 export type GestureSemanticInput =
+  | { intent: 'path'; durationMs: number; samples: readonly PointerTrajectorySample[] }
   | { intent: 'fling'; from: Point; to: Point }
   | { intent: 'fling'; preset: SwipePreset }
   | {
@@ -69,7 +77,10 @@ export type GestureSemanticInput =
       holdMs?: number;
     };
 
-export type GestureCommandInput = GestureSemanticInput | DragGestureInput;
+export type GestureCommandInput =
+  | GestureSemanticInput
+  | DragGestureInput
+  | TargetedPinchGestureInput;
 
 export type PointerTrajectorySample = { offsetMs: number; point: Point };
 
@@ -91,9 +102,13 @@ export type SinglePointerTrajectory = {
 
 /**
  * Where a contact starts. `screen-edge` asks the platform to deliver the contact as a screen-edge
- * touch, which edge gesture recognizers require.
+ * touch, which edge gesture recognizers require. `split-view-edge` is a screen-edge touch that
+ * starts the system Split View gesture. `split-view-divider` starts an ordinary drag on the system
+ * divider. Only a foldable iOS simulator with its inner panel lit executes Split View gestures.
  */
-export type GestureContactOrigin = 'screen-edge';
+export type GestureContactOrigin = 'screen-edge' | 'split-view-edge' | 'split-view-divider';
+
+export type GestureViewportScope = 'including-keyboard' | 'display';
 
 export type SinglePointerGesturePlan = {
   topology: 'single';

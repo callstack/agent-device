@@ -1,13 +1,25 @@
 import { attachRefs } from '@agent-device/kernel/snapshot';
 import { withoutSettleChrome } from '@agent-device/capture-kit/snapshot-chrome';
 import { expect, test } from 'vitest';
-import { parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { androidUiHierarchyEntries, parseUiHierarchyTree } from '../ui-hierarchy.ts';
 import { buildUiHierarchySnapshot } from '../ui-hierarchy-builder.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
+
+test('a decoded hierarchy must keep the parent of each retained node', () => {
+  const entries = [
+    ...androidUiHierarchyEntries(
+      '<node><node><node/></node></node><node><node><node/></node></node>',
+    ),
+  ];
+  expect(() => parseUiHierarchyTree(entries.slice(1))).toThrow(RangeError);
+  expect(() => parseUiHierarchyTree(entries.filter((_, index) => index !== 4))).toThrow(RangeError);
+  expect(parseUiHierarchyTree(entries).children).toHaveLength(2);
+});
 
 test('builder clips each Android node to its owning window before regular presentation', () => {
   // Planted red on the pre-#1968 builder: the dialog descendant inherited the largest application
   // viewport instead of the dialog window and kept a positive rectangle outside that window.
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" bounds="[0,0][400,800]"
       window-bounds="[0,0][400,800]" window-index="0" window-type="1"
       window-layer="1" window-active="true" window-focused="true" visible-to-user="true">
@@ -27,7 +39,7 @@ test('builder clips each Android node to its owning window before regular presen
 });
 
 test('system-bar membership survives omitted containers and stays separate from the shade and overlays', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" package="com.android.systemui" resource-id="com.android.systemui:id/status_bar_container" bounds="[0,0][400,24]">
       <node class="android.widget.TextView" package="com.android.systemui" text="Clock" bounds="[0,0][40,24]" />
       <node class="android.widget.Button" package="com.example" text="Foreign action" bounds="[40,0][80,24]" clickable="true" />
@@ -75,7 +87,7 @@ test('system-bar membership survives omitted containers and stays separate from 
 });
 
 test('launcher-hosted navigation survives omitted wrappers while taskbar app icons stay separate', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" package="com.google.android.apps.nexuslauncher" resource-id="com.google.android.apps.nexuslauncher:id/taskbar_container" bounds="[0,760][400,800]">
       <node class="android.widget.FrameLayout" package="com.google.android.apps.nexuslauncher" resource-id="com.google.android.apps.nexuslauncher:id/navbuttons_view" bounds="[0,760][200,800]">
         <node class="android.widget.Button" package="com.google.android.apps.nexuslauncher" text="Back" bounds="[0,760][40,800]" clickable="true" />
@@ -95,7 +107,7 @@ test('launcher-hosted navigation survives omitted wrappers while taskbar app ico
 });
 
 test('folds a Compose role node into its clickable parent only when every guard holds', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" bounds="[0,0][1000,1000]" visible-to-user="true">
       <node class="android.view.View" resource-id="compose-container" bounds="[0,0][1000,100]"
         clickable="true" visible-to-user="true">
@@ -198,4 +210,42 @@ test('folds a Compose role node into its clickable parent only when every guard 
   expect(interactive.find((node) => node.identifier === 'compose-container')?.type).toBe(
     'android.widget.Button',
   );
+});
+
+test('every node of the input method window is keyboard-owned, whatever its package', () => {
+  // The input method is an unlisted package, and it draws its own back button with a framework
+  // resource id; the status bar and app windows sit beside it.
+  const tree = parseUiHierarchyXml(`<hierarchy>
+    <node class="android.widget.FrameLayout" package="com.android.systemui"
+      resource-id="com.android.systemui:id/status_bar_container" bounds="[0,0][400,24]"
+      window-bounds="[0,0][400,24]" window-index="0" window-type="3" visible-to-user="true">
+      <node class="android.widget.TextView" package="com.android.systemui" text="Clock"
+        bounds="[0,0][40,24]" visible-to-user="true" />
+    </node>
+    <node class="android.widget.FrameLayout" package="com.example" bounds="[0,24][400,800]"
+      window-bounds="[0,24][400,800]" window-index="1" window-type="1" window-focused="true"
+      visible-to-user="true">
+      <node class="android.widget.EditText" package="com.example" text="Search" bounds="[20,40][380,90]"
+        clickable="true" focused="true" visible-to-user="true" />
+    </node>
+    <node class="android.widget.FrameLayout" package="org.example.keys" bounds="[0,500][400,800]"
+      window-bounds="[0,500][400,800]" window-index="2" window-type="2" visible-to-user="true">
+      <node class="android.widget.FrameLayout" package="org.example.keys" content-desc="q"
+        bounds="[0,520][40,580]" clickable="true" visible-to-user="true" />
+      <node class="android.widget.ImageView" package="org.example.keys"
+        resource-id="android:id/input_method_nav_back" content-desc="Back"
+        bounds="[0,760][40,800]" clickable="true" visible-to-user="true" />
+    </node>
+  </hierarchy>`);
+
+  const { nodes } = buildUiHierarchySnapshot(tree, undefined, {});
+  const owned = (label: string) => nodes.find((node) => node.label === label)?.keyboardOwned;
+  expect(owned('q')).toBe(true);
+  expect(owned('Back')).toBe(true);
+  expect(owned('Clock')).toBeUndefined();
+  expect(owned('Search')).toBeUndefined();
+  const imeNodes = nodes.filter((node) => node.bundleId === 'org.example.keys');
+  expect(imeNodes).toHaveLength(3);
+  expect(imeNodes.every((node) => node.keyboardOwned && node.inputMethodWindow)).toBe(true);
+  expect(nodes.filter((node) => node.inputMethodWindow)).toHaveLength(3);
 });

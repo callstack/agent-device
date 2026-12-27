@@ -69,7 +69,11 @@ type RunnerReadinessPreflightDecision =
     }
   | {
       action: 'skip';
-      reason: 'read_only_startup_command' | 'readiness_probe_command' | 'preflight_exempt_command';
+      reason:
+        | 'read_only_startup_command'
+        | 'readiness_probe_command'
+        | 'preflight_exempt_command'
+        | 'foreground_probe_read';
     }
   | {
       action: 'skip';
@@ -93,6 +97,7 @@ export async function executeRunnerExchange(
   timeoutMs: number,
   invalidateFatalSession: (reason: string) => Promise<void>,
   signal?: AbortSignal,
+  foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
   try {
     return await exchangeWithRunner(
@@ -103,6 +108,7 @@ export async function executeRunnerExchange(
       timeoutMs,
       invalidateFatalSession,
       signal,
+      foregroundProbe,
     );
   } catch (error) {
     // Whether it came from the preflight, the send, or the reply, a session-fatal failure stops the
@@ -124,6 +130,7 @@ async function exchangeWithRunner(
   timeoutMs: number,
   invalidateFatalSession: (reason: string) => Promise<void>,
   signal?: AbortSignal,
+  foregroundProbe?: true,
 ): Promise<Record<string, unknown>> {
   // Drawn before anything is sent, including the preflight: whatever the runner writes from here on
   // is this command's attempt, and whatever is already in the log belongs to an earlier one (#2683).
@@ -131,7 +138,11 @@ async function exchangeWithRunner(
   const runnerCommand = withRunnerCommandId(command);
   const readOnlyCommand = isReadOnlyRunnerCommand(runnerCommand);
   const deadline = Deadline.fromTimeoutMs(timeoutMs);
-  const preflightDecision = resolveRunnerReadinessPreflightDecision(session, runnerCommand);
+  const preflightDecision = resolveRunnerReadinessPreflightDecision(
+    session,
+    runnerCommand,
+    foregroundProbe,
+  );
   if (preflightDecision.action === 'run') {
     await runRunnerReadinessPreflight({
       device,
@@ -205,7 +216,8 @@ async function settleRunnerAnsweredExchange(
   const runnerFatalReason = resolveRunnerFatalReason(data);
   if (runnerFatalReason) {
     session.lastHealthyMutation = undefined;
-    await invalidateFatalSession(runnerFatalReason);
+    const scrubText = session.endpoint.http?.diagnostics?.scrubText;
+    await invalidateFatalSession(scrubText?.(runnerFatalReason) ?? runnerFatalReason);
   } else if (canSkipRunnerReadinessPreflightAfterHealthyMutation(runnerCommand)) {
     session.lastHealthyMutation = {
       atMs: Date.now(),
@@ -411,7 +423,10 @@ async function drainCanceledRunnerCommand(params: {
       command: runnerCommand.command,
       commandId: runnerCommand.commandId,
       outcome,
-      lifecycleState,
+      lifecycleState:
+        lifecycleState === undefined
+          ? undefined
+          : (session.endpoint.http?.diagnostics?.scrubText(lifecycleState) ?? lifecycleState),
       polls,
     },
   });
@@ -509,36 +524,20 @@ function emitRunnerReadinessPreflightSkipped(
  */
 export async function parseRunnerResponse(
   response: Response,
-  session: Pick<RunnerSession, 'state'>,
+  session: Pick<RunnerSession, 'state'> & Partial<Pick<RunnerSession, 'endpoint'>>,
   /** The command's own log boundary. Absent means no log was configured, so nothing is read. */
   logAttempt?: RunnerLogAttempt,
 ): Promise<Record<string, unknown>> {
-  const payload = decodeRunnerResponseBody(await response.text());
+  const diagnostics = session.endpoint?.http?.diagnostics;
+  const payload = decodeRunnerResponseBody(await response.text(), diagnostics?.scrubText);
   if (!isRunnerResponseOk(payload)) {
     throw await enrichRunnerFailureFromLog({
-      error: buildRunnerResponseError(payload, logAttempt?.logPath),
+      error: buildRunnerResponseError(payload, logAttempt?.logPath, diagnostics),
       logSince: logAttempt,
     });
   }
   advanceRunnerSessionState(session, 'ready');
-  const data = readRunnerResponseData(payload);
-  emitRunnerResponseDiagnostics(data);
-  return data;
-}
-
-function emitRunnerResponseDiagnostics(data: Record<string, unknown>): void {
-  const fallback = data.gestureFallback;
-  if (typeof fallback !== 'string' || fallback.length === 0) return;
-  emitDiagnostic({
-    level: 'debug',
-    phase: 'ios_runner_gesture_fallback',
-    data: {
-      fallback,
-      message:
-        typeof data.gestureFallbackMessage === 'string' ? data.gestureFallbackMessage : undefined,
-      hint: typeof data.gestureFallbackHint === 'string' ? data.gestureFallbackHint : undefined,
-    },
-  });
+  return readRunnerResponseData(payload);
 }
 
 function resolveRunnerFatalReason(data: Record<string, unknown>): string | undefined {
@@ -551,7 +550,11 @@ function resolveRunnerFatalReason(data: Record<string, unknown>): string | undef
 function resolveRunnerReadinessPreflightDecision(
   session: RunnerExchangeSession,
   command: RunnerCommand,
+  foregroundProbe: true | undefined,
 ): RunnerReadinessPreflightDecision {
+  if (foregroundProbe && command.command === 'appState' && session.state === 'ready') {
+    return { action: 'skip', reason: 'foreground_probe_read' };
+  }
   const readOnlyCommand = isReadOnlyRunnerCommand(command);
   // Until a runner has answered, the `uptime` probe is what proves it requires the token, so no
   // mutation reaches it first; the exemption below applies only to a runner that already answered.

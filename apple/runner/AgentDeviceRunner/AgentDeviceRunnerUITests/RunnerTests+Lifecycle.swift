@@ -125,7 +125,7 @@ extension RunnerTests {
       )
     }
     let fileName = "screenshot-\(Int(Date().timeIntervalSince1970 * 1000)).png"
-#if os(iOS)
+#if os(iOS) || os(watchOS)
     // A managed XCTest host can override TMPDIR outside the app container.
     // The returned tmp/ path must resolve inside the runner's data container.
     let temporaryDirectory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
@@ -167,13 +167,12 @@ extension RunnerTests {
   }
 
   func stopRecordingIfNeeded() {
-    guard let recorder = activeRecording else { return }
+    guard let recorder = takeActiveRecording() else { return }
     do {
       try recorder.stop()
     } catch {
       NSLog("AGENT_DEVICE_RUNNER_RECORD_STOP_FAILED=%@", String(describing: error))
     }
-    activeRecording = nil
   }
 
   func resolveRecordingOutPath(_ requestedOutPath: String) -> String {
@@ -215,7 +214,6 @@ extension RunnerTests {
     clearRememberedTextEntryTap()
     snapshotXCTestPenaltyWarmupExemption.isPending = false
     lastLoggedFastAppGuardLine = nil
-    lastLoggedGesturePolicyLines.removeAll()
   }
 
   @MainActor
@@ -246,10 +244,36 @@ extension RunnerTests {
     return Response(ok: true, data: DataPayload(message: "target reset"))
   }
 
+  /// The proxy for the session app. On macOS, while exactly one copy of the bundle id runs, it names
+  /// that copy by its location: `XCUIApplication(bundleIdentifier:)` follows LaunchServices to the
+  /// copy it prefers for the id, which can be another build at another path. That proxy reads the
+  /// running copy as not running, and activating it launches the other build.
+  func sessionApplication(bundleId: String) -> XCUIApplication {
+#if os(macOS)
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+    if let url = Self.soleRunningBundleURL(running.map(\.bundleURL)) {
+      return XCUIApplication(url: url)
+    }
+#endif
+    return XCUIApplication(bundleIdentifier: bundleId)
+  }
+
+#if os(macOS)
+  /// The one location every running copy runs from, or nil when none runs, a copy's location is
+  /// unknown, or copies run from more than one location. Those cases keep the bundle-id proxy.
+  static func soleRunningBundleURL(_ bundleURLs: [URL?]) -> URL? {
+    let locations = bundleURLs.compactMap { $0?.standardizedFileURL }
+    guard let first = locations.first, locations.count == bundleURLs.count,
+      locations.allSatisfy({ $0 == first })
+    else { return nil }
+    return first
+  }
+#endif
+
   @MainActor
   func refreshCachedTargetIfProcessChanged(bundleId: String) {
     guard mainOwned.bundleId == bundleId, mainOwned.app != nil else { return }
-    let candidate = XCUIApplication(bundleIdentifier: bundleId)
+    let candidate = sessionApplication(bundleId: bundleId)
     let observedProcessIdentifier = Self.processIdentifier(of: candidate)
     guard Self.shouldRefreshCachedTarget(
       cachedProcessIdentifier: mainOwned.processIdentifier,
@@ -363,7 +387,7 @@ extension RunnerTests {
       error: ErrorPayload(
         code: RunnerWireErrorCode.appNotRunning,
         message: "app '\(bundleId)' is not running",
-        hint: "Reads do not launch the app. Relaunch it with open; if a system prompt such as a deep-link confirmation holds its launch, answer it with alert accept."
+        hint: "Reads do not launch the app. Relaunch it with open; if a system prompt such as a deep-link confirmation holds its launch, read its buttons with alert get, then answer it with alert accept --label \"<open button>\" or alert dismiss --label \"<cancel button>\"."
       )
     )
 #else
@@ -373,7 +397,7 @@ extension RunnerTests {
 
   @MainActor
   func activateTarget(bundleId: String, reason: String) -> XCUIApplication {
-    let target = XCUIApplication(bundleIdentifier: bundleId)
+    let target = sessionApplication(bundleId: bundleId)
     let initialState = target.state
     NSLog(
       "AGENT_DEVICE_RUNNER_ACTIVATE bundle=%@ state=%d reason=%@",
@@ -414,7 +438,9 @@ extension RunnerTests {
     let announcedRelaunchCoversBinding =
       !performedActivation
       && firstInteractionWindow?.origin.announcesRelaunch(of: bundleId) == true
-    if !announcedRelaunchCoversBinding {
+    if announcedRelaunchCoversBinding {
+      snapshotXCTestPenaltyWarmupExemption.isPending = true
+    } else {
       beginFirstInteractionStabilization(origin: .activation)
     }
     return target
@@ -507,9 +533,9 @@ extension RunnerTests {
 
   @MainActor
   func applyInteractionStabilizationIfNeeded() {
-    if mainOwned.needsPostSnapshotInteractionDelay {
-      sleepFor(postSnapshotInteractionDelay)
-      mainOwned.needsPostSnapshotInteractionDelay = false
+    if let readyUptime = mainOwned.postSnapshotInteractionReadyUptime {
+      sleepFor(readyUptime - ProcessInfo.processInfo.systemUptime)
+      mainOwned.postSnapshotInteractionReadyUptime = nil
     }
     if let window = firstInteractionWindow {
       sleepFor(window.readyUptime - ProcessInfo.processInfo.systemUptime)
@@ -539,6 +565,14 @@ extension RunnerTests {
     func attributedToActivation() -> FirstInteractionWindow {
       FirstInteractionWindow(readyUptime: readyUptime, origin: .activation)
     }
+  }
+
+  /// Start the post-snapshot settling window. Measured from now, so the time the caller spends
+  /// getting back to us counts towards it instead of being charged twice.
+  @MainActor
+  func beginPostSnapshotInteractionStabilization() {
+    mainOwned.postSnapshotInteractionReadyUptime =
+      ProcessInfo.processInfo.systemUptime + postSnapshotInteractionDelay
   }
 
   /// Start the post-activation settling window. Measured from now, so the time the caller spends

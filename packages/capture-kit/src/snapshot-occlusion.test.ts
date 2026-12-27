@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { SNAPSHOT_COVERING_LABEL_MAX_LENGTH } from '@agent-device/kernel/snapshot';
+import { attachRefs, SNAPSHOT_COVERING_LABEL_MAX_LENGTH } from '@agent-device/kernel/snapshot';
 import {
   annotateCoveredSnapshotNodes,
   annotateSnapshotNodesCoveredByPolicy,
@@ -96,6 +96,25 @@ test('annotateCoveredSnapshotNodes still marks a touch target covered by a later
   const result = annotateCoveredSnapshotNodes([target, overlay]);
   assert.equal(result[0]?.interactionBlocked, 'covered');
   assert.equal(result[0]?.hittable, false);
+});
+
+test('every covered target uses the overlay kind resolved in the Android dialect', () => {
+  const nodes = attachRefs(
+    [
+      { index: 0, type: 'Button', rect: { x: 10, y: 10, width: 100, height: 40 } },
+      { index: 1, type: 'Button', rect: { x: 10, y: 70, width: 100, height: 40 } },
+      { index: 2, type: 'TextView', rect: { x: 0, y: 0, width: 200, height: 200 } },
+    ],
+    'dense',
+    'android',
+  );
+  const result = annotateCoveredSnapshotNodes(nodes, {
+    isAdditionalOverlayNode: (node) => node.index === 2,
+  });
+  assert.deepEqual(
+    result.map((node) => node.coveredBy?.kind),
+    ['text', 'text', undefined],
+  );
 });
 
 test('annotateCoveredSnapshotNodes carries a bounded description of the covering node', () => {
@@ -730,7 +749,11 @@ test.each([
   },
   {
     type: 'com.example.BottomNavigationView',
-    cover: { kind: 'bottomnavigationview' },
+    cover: { kind: 'tab-bar' },
+  },
+  {
+    type: 'org.example.BottomNavigationView',
+    cover: { kind: 'tab-bar' },
   },
 ])('Android snapshot assembly preserves qualified cover identity for $type', ({ type, cover }) => {
   const rect = { x: 0, y: 0, width: 400, height: 800 };
@@ -754,6 +777,7 @@ test.each([
     undefined,
   );
 
+  assert.equal(state.nodes[2]?.kind, 'tab-bar');
   assert.equal(state.nodes[1]?.interactionBlocked, 'covered');
   assert.deepEqual(state.nodes[1]?.coveredBy, { ...cover, label: 'Actions', rect });
 });

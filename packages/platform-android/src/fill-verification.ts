@@ -3,6 +3,7 @@ import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
 import { containsPoint } from '@agent-device/kernel/rect';
+import type { Rect } from '@agent-device/kernel/snapshot';
 import {
   buildFillFailureDetails,
   isSensitiveFillDiagnosticNode,
@@ -12,11 +13,12 @@ import {
 } from './fill-diagnostics.ts';
 import { getAndroidKeyboardState } from './device-input-state.ts';
 import { isAndroidInputMethodOwnedNode } from '@agent-device/contracts/android-input-ownership';
-import { captureAndroidUiHierarchy, captureAndroidUiHierarchyXml } from './snapshot.ts';
+import { captureAndroidUiHierarchy } from './snapshot.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
-import { androidUiNodes, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
+import { type AndroidUiHierarchyEntry, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
 import { ANDROID_WINDOW_TYPE_INPUT_METHOD } from './ui-hierarchy-node.ts';
+import { androidRawClassMatchesPublishedType } from './ui-hierarchy-builder.ts';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import type {
   FillUnconfirmedVerification,
@@ -27,6 +29,8 @@ export type { AndroidFillVerification } from './fill-diagnostics.ts';
 
 type AndroidFillVerificationCandidate = AndroidFillVerificationNode & {
   editText: boolean;
+  /** The helper capped `text`, so it is a prefix and never a complete value. */
+  textClipped: boolean;
 };
 
 type AndroidTextAtPointInspection = {
@@ -40,9 +44,21 @@ type AndroidTextAtPointScan = {
   anyAtPoint: AndroidFillVerificationCandidate | null;
 };
 
+/**
+ * What the pre-read shows about the node the fill resolved. `absent` means no visible node with
+ * its identity covers the point; `movedTo` names where one is visible instead. `unverified`
+ * means the capture is not fresh enough to show either.
+ */
+export type AndroidResolvedFillTargetCheck =
+  | { kind: 'covers_point' }
+  | { kind: 'absent'; movedTo?: Rect }
+  | { kind: 'unverified' };
+
 type AndroidFillTargetCapture = {
   targetInput: AndroidFillVerificationNode | null;
   uniqueIdentity: boolean;
+  /** Present only when the fill carried a resolved identity. */
+  resolvedTarget?: AndroidResolvedFillTargetCheck;
 };
 
 type AndroidFillVerificationContext = {
@@ -58,10 +74,10 @@ type AndroidFillObservation = {
 };
 
 function parseAndroidFillObservation(
-  xml: string,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   metadata?: AndroidSnapshotBackendMetadata,
 ): AndroidFillObservation {
-  const nodes = [...androidUiNodes(xml)];
+  const nodes = Array.from(entries, ({ node }) => node);
   return { nodes, windowContext: androidFillWindowContext(nodes), metadata };
 }
 
@@ -85,7 +101,7 @@ export async function verifyAndroidFilledText(
   const deadline = Deadline.fromTimeoutMs(FILL_VERIFICATION_DEADLINE_MS);
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
   let initialObservation: AndroidFillObservation | undefined = parseAndroidFillObservation(
-    capture.xml,
+    capture.entries,
     capture.metadata,
   );
   const context = await readAndroidFillVerificationContext(device, initialObservation);
@@ -120,7 +136,7 @@ export async function readAndroidTextAtPoint(
   helper: AndroidHelperSessionOptions & { target?: ElementTextTarget } = {},
 ): Promise<string | null> {
   return readAndroidTextAtPointInHierarchy(
-    await captureAndroidUiHierarchyXml(device, helper),
+    (await captureAndroidUiHierarchy(device, helper)).entries,
     x,
     y,
     helper.target,
@@ -132,17 +148,56 @@ async function readAndroidFillTargetAtPoint(
   x: number,
   y: number,
   helper: AndroidHelperSessionOptions,
+  resolvedTarget: ElementTextTarget | undefined,
 ): Promise<AndroidFillTargetCapture> {
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
-  const observation = parseAndroidFillObservation(capture.xml, capture.metadata);
+  const observation = parseAndroidFillObservation(capture.entries, capture.metadata);
   const context = await readAndroidFillVerificationContext(device, observation);
   const targetInput = inspectAndroidTextAtPoint(observation, x, y, context).targetInput;
+  const fresh = completeFreshAndroidFillCapture(capture.metadata);
   return {
     targetInput,
-    uniqueIdentity:
-      completeFreshAndroidFillCapture(capture.metadata) &&
-      uniqueAndroidFillTarget(observation.nodes, targetInput),
+    uniqueIdentity: fresh && uniqueAndroidFillTarget(observation.nodes, targetInput),
+    ...(resolvedTarget?.identifier
+      ? {
+          resolvedTarget: fresh
+            ? checkResolvedAndroidFillTarget(observation.nodes, resolvedTarget, x, y)
+            : { kind: 'unverified' as const },
+        }
+      : {}),
   };
+}
+
+function androidNodeMatchesFillTarget(
+  node: AndroidUiNodeMetadata,
+  target: ElementTextTarget,
+): boolean {
+  return (
+    node.resourceId === target.identifier &&
+    (!target.bundleId || node.packageName === target.bundleId) &&
+    (!target.type || androidRawClassMatchesPublishedType(node.className, target.type))
+  );
+}
+
+/**
+ * Whether a visible node with the resolved identity (resource id, package, class) still covers the
+ * point. The class compares as the snapshot published it, so a Compose role fold matches its raw
+ * container. A wrapper with that identity around the point passes. No visible match is `absent`: the
+ * field left the screen, so whatever holds the point now is another node.
+ */
+function checkResolvedAndroidFillTarget(
+  nodes: readonly AndroidUiNodeMetadata[],
+  target: ElementTextTarget,
+  x: number,
+  y: number,
+): AndroidResolvedFillTargetCheck {
+  const matches = nodes.flatMap((node) =>
+    node.rect && node.visibleToUser !== false && androidNodeMatchesFillTarget(node, target)
+      ? [node.rect]
+      : [],
+  );
+  if (matches.some((rect) => containsPoint(rect, x, y))) return { kind: 'covers_point' };
+  return matches[0] ? { kind: 'absent', movedTo: matches[0] } : { kind: 'absent' };
 }
 
 export async function readAndroidFillTargetBeforeMutation(
@@ -150,9 +205,10 @@ export async function readAndroidFillTargetBeforeMutation(
   x: number,
   y: number,
   helper: AndroidHelperSessionOptions = {},
+  resolvedTarget?: ElementTextTarget,
 ): Promise<AndroidFillTargetCapture | null> {
   try {
-    return await readAndroidFillTargetAtPoint(device, x, y, helper);
+    return await readAndroidFillTargetAtPoint(device, x, y, helper, resolvedTarget);
   } catch (error) {
     emitDiagnostic({
       level: 'warn',
@@ -241,7 +297,7 @@ export function buildAndroidFillUnconfirmedVerification(
 }
 
 export function verifyAndroidFilledTextInHierarchy(
-  xml: string,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   x: number,
   y: number,
   expected: string,
@@ -249,7 +305,7 @@ export function verifyAndroidFilledTextInHierarchy(
   beforeCapture?: AndroidFillTargetCapture | null,
 ): AndroidFillVerification {
   return verifyAndroidFilledTextInObservation(
-    parseAndroidFillObservation(xml, context.captureMetadata),
+    parseAndroidFillObservation(entries, context.captureMetadata),
     x,
     y,
     expected,
@@ -287,6 +343,31 @@ function verifyAndroidFilledTextInObservation(
     };
   }
 
+  if (inspection.actualInput?.textClipped) {
+    const clippedText = inspection.actualInput.text ?? '';
+    // A value longer than the helper's text clip is observable only as its prefix.
+    if (
+      !inspection.actualInput.hintShowing &&
+      expected.length > clippedText.length &&
+      expected.startsWith(clippedText)
+    ) {
+      return {
+        ok: true,
+        actual: clippedText,
+        reason: 'text_mismatch',
+        targetInput: inspection.targetInput,
+        actualInput: inspection.actualInput,
+      };
+    }
+    // The clipped prefix is neither the value nor safe to echo into the failure.
+    return {
+      ok: false,
+      actual: null,
+      reason: 'text_mismatch',
+      targetInput: inspection.targetInput,
+      actualInput: { ...inspection.actualInput, text: null },
+    };
+  }
   return (
     maskedAndroidFillVerification(inspection, expected) ??
     textAndroidFillVerification(inspection, expected)
@@ -294,26 +375,21 @@ function verifyAndroidFilledTextInObservation(
 }
 
 export function readAndroidTextAtPointInHierarchy(
-  xml: string,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   x: number,
   y: number,
   target?: ElementTextTarget,
 ): string | null {
-  const observation = parseAndroidFillObservation(xml);
+  const observation = parseAndroidFillObservation(entries);
   if (target?.identifier) {
-    const matches = observation.nodes.filter(
-      (node) =>
-        node.resourceId === target.identifier &&
-        (!target.bundleId || node.packageName === target.bundleId) &&
-        (!target.type || node.className === target.type),
-    );
+    const matches = observation.nodes.filter((node) => androidNodeMatchesFillTarget(node, target));
     const candidates = matches.flatMap((node) => {
       const candidate = androidFillCandidateFromNode(node, {});
       return candidate ? [candidate] : [];
     });
-    if (matches.length === 1 && candidates.length === 1) return candidates[0]!.text;
+    if (matches.length === 1 && candidates.length === 1) return completeText(candidates[0]!);
     const atPoint = candidates.filter((candidate) => containsPoint(candidate.rect, x, y));
-    if (atPoint.length === 1) return atPoint[0]!.text;
+    if (atPoint.length === 1) return completeText(atPoint[0]!);
   }
   // Reads are point-targeted: a focused sibling may be a different app field or an IME
   // composing surface, so it must not override the node that contains the requested point.
@@ -321,10 +397,14 @@ export function readAndroidTextAtPointInHierarchy(
   if (
     !pointTarget ||
     (target?.bundleId && pointTarget.packageName !== target.bundleId) ||
-    (target?.type && pointTarget.className !== target.type)
+    (target?.type && !androidRawClassMatchesPublishedType(pointTarget.className, target.type))
   )
     return null;
-  return pointTarget.text;
+  return completeText(pointTarget);
+}
+
+function completeText(candidate: AndroidFillVerificationCandidate): string | null {
+  return candidate.textClipped ? null : candidate.text;
 }
 
 export function androidFillFailureMessage(verification: AndroidFillVerification | null): string {
@@ -362,7 +442,7 @@ async function inspectAndroidFilledText(
   // share the helper session but never a capture.
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
   return verifyAndroidFilledTextInObservation(
-    parseAndroidFillObservation(capture.xml, capture.metadata),
+    parseAndroidFillObservation(capture.entries, capture.metadata),
     x,
     y,
     expected,
@@ -385,13 +465,10 @@ function uniqueAndroidFillTarget(
   nodes: readonly AndroidUiNodeMetadata[],
   target: AndroidFillVerificationNode | null,
 ): boolean {
-  return (
-    !!target?.resourceId &&
-    !!target.packageName &&
-    nodes.filter(
-      (node) => node.resourceId === target.resourceId && node.packageName === target.packageName,
-    ).length === 1
-  );
+  if (!target?.resourceId || !target.packageName) return false;
+  // Empty-field recovery requires the resource id to be unique across all classes in the package.
+  const identity = { identifier: target.resourceId, bundleId: target.packageName };
+  return nodes.filter((node) => androidNodeMatchesFillTarget(node, identity)).length === 1;
 }
 
 function inspectAndroidTextAtPoint(
@@ -575,6 +652,7 @@ function androidFillCandidateFromNode(
       }),
     area,
     editText: isEditTextClass(node.className ?? ''),
+    textClipped: node.textClipped === true,
     hintShowing: node.hintShowing === true,
     placeholder: node.hint ?? null,
   };

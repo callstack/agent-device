@@ -8,6 +8,9 @@ export const IOS_DEVICECTL_TIMEOUT_MS = 20_000;
 /** The smallest `--timeout` in seconds devicectl accepts; smaller values exit 64 before querying. */
 export const IOS_DEVICECTL_MIN_TIMEOUT_SECONDS = 5;
 
+export const IOS_DEVICE_READY_TIMEOUT_MS = 15_000;
+export const IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS = 3_000;
+
 export const IOS_DEVICE_INSTALL_TIMEOUT_MS = 120_000;
 export const IOS_APP_UNINSTALL_TIMEOUT_MS = 20_000;
 
@@ -54,6 +57,20 @@ export const IOS_FOLD_POSE_SETTLE_ATTEMPTS = 8;
 export const IOS_FOLD_POSE_READ_INTERVAL_MS = 1_000;
 /** Two consecutive reads this close together mean the hinge has stopped moving. */
 export const IOS_FOLD_POSE_STABLE_DEGREES = 0.5;
+/**
+ * How long a verified named pose waits for the guest panel table to light that pose's panel. The
+ * hinge reaches its stop before panel power switches, and the table can report both panels lit for
+ * a few seconds in between. Lit-panel reads repeat at the interval below. Each read's timeout ends
+ * at this deadline, so the wait costs about one read at `IOS_APPLE_DISPLAY_PROBE_TIMEOUT_MS`. A read
+ * that times out also gets the helper's 1 s kill grace, so the wait can end up to 1 s past it.
+ */
+export const IOS_FOLD_PANEL_SETTLE_TIMEOUT_MS = 5_000;
+export const IOS_FOLD_PANEL_READ_INTERVAL_MS = 500;
+/**
+ * The last lit-panel read starts at the latest this long before the deadline above, so it has time
+ * to answer.
+ */
+export const IOS_FOLD_PANEL_LAST_READ_MS = 500;
 /**
  * Bounded lit-panel reads cover delayed HID effects and the two-lit interval after a fold.
  * A fixed picker value is sent once per lit panel; the remaining reads only observe.

@@ -6,10 +6,8 @@ import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
   admitRequestLeaseForLockedScope,
-  cleanupExpiredLeasedSession,
   releaseExpiredProviderLease,
   releaseSessionLease,
-  resolveSessionLeaseForRequest,
 } from '../lease-lifecycle.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 
@@ -38,11 +36,10 @@ test('admitRequestLeaseForLockedScope heartbeats and stores admitted lease on th
         leaseId: lease.leaseId,
         tenantId: lease.tenantId,
         runId: lease.runId,
-        leaseBackend: lease.backend,
+        backend: lease.backend,
         leaseProvider: lease.leaseProvider,
         deviceKey: lease.deviceKey,
         clientId: lease.clientId,
-        expiresAt: lease.expiresAt,
       },
     }),
   );
@@ -50,9 +47,8 @@ test('admitRequestLeaseForLockedScope heartbeats and stores admitted lease on th
 
   const req = admitRequestLeaseForLockedScope({
     env: process.env,
-    req: makeRequest({ command: 'snapshot' }),
-    sessionName: 'default',
-    sessionStore,
+    req: makeRequest({ command: 'snapshot', meta: { leaseId: lease.leaseId } }),
+    session: sessionStore.get('default'),
     leaseRegistry,
   });
 
@@ -60,45 +56,34 @@ test('admitRequestLeaseForLockedScope heartbeats and stores admitted lease on th
   expect(req.internal?.admittedLease?.heartbeatAt).toBe(2_000);
   // Renewal is for the window the lease carries — the registry default here, since this client
   // named none — not the proxy-specific default admission used to name on every request (#2946).
-  expect(sessionStore.get('default')?.lease?.expiresAt).toBe(62_000);
+  expect(leaseRegistry.listActiveLeases()[0]?.expiresAt).toBe(62_000);
 });
 
-test('cleanupExpiredLeasedSession consumes expired lease and deletes the session after teardown', async () => {
-  let now = 1_000;
+test('admitRequestLeaseForLockedScope renews no session for a command that ignores the session lease', () => {
   const sessionStore = makeSessionStore('agent-device-lease-lifecycle-');
-  const leaseRegistry = new LeaseRegistry({
-    defaultLeaseTtlMs: 10,
-    minLeaseTtlMs: 1,
-    now: () => now,
-  });
-  const lease = leaseRegistry.allocateLease({ tenantId: 'tenant-a', runId: 'run-1' });
-  const session = makeIosSession('default', {
-    lease: {
-      leaseId: lease.leaseId,
-      tenantId: lease.tenantId,
-      runId: lease.runId,
-      leaseBackend: lease.backend,
-      expiresAt: lease.expiresAt,
-    },
-  });
-  sessionStore.publish('default', session);
-  now = 1_011;
-  const teardownSession = vi.fn(async () => {});
+  const leaseRegistry = new LeaseRegistry();
+  const own = leaseRegistry.allocateLease({ tenantId: 'tenant-a', runId: 'run-b' });
+  const sessionLease = {
+    leaseId: 'a'.repeat(32),
+    tenantId: 'tenant-a',
+    runId: 'run-a',
+    backend: 'macos-app',
+  } as const;
+  sessionStore.publish('default', makeIosSession('default', { lease: sessionLease }));
 
-  const cleaned = await cleanupExpiredLeasedSession({
+  const req = admitRequestLeaseForLockedScope({
     env: process.env,
-    sessionName: 'default',
-    sessionStore,
+    req: makeRequest({
+      command: 'devices',
+      meta: { leaseId: own.leaseId, tenantId: 'tenant-a', runId: 'run-b' },
+    }),
+    session: sessionStore.get('default'),
     leaseRegistry,
-    teardownSession,
   });
 
-  expect(cleaned).toBe(true);
-  expect(teardownSession).toHaveBeenCalledWith(
-    expect.objectContaining({ address: 'default', session }),
-  );
-  expect(sessionStore.get('default')).toBeUndefined();
-  expect(leaseRegistry.listActiveLeases()).toHaveLength(0);
+  // The addressed app lease still makes `devices` need a lease; it is admitted under its own.
+  expect(req.internal?.admittedLease?.leaseId).toBe(own.leaseId);
+  expect(sessionStore.get('default')?.lease).toEqual(sessionLease);
 });
 
 test('releaseSessionLease releases with the stored session owner scope', async () => {
@@ -116,7 +101,7 @@ test('releaseSessionLease releases with the stored session owner scope', async (
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
       runId: lease.runId,
-      leaseBackend: lease.backend,
+      backend: lease.backend,
       leaseProvider: lease.leaseProvider,
       deviceKey: lease.deviceKey,
       clientId: lease.clientId,
@@ -127,7 +112,10 @@ test('releaseSessionLease releases with the stored session owner scope', async (
     session,
     leaseRegistry,
     leaseLifecycleProvider: {
-      release: async (lease) => ({ provider: lease.leaseProvider }),
+      release: async (lease) => ({
+        release: 'confirmed',
+        provider: { provider: lease.leaseProvider },
+      }),
     },
   });
 
@@ -148,11 +136,14 @@ test('releaseSessionLease leaves a retainOnClose lease and its provider device a
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
       runId: lease.runId,
-      leaseBackend: lease.backend,
+      backend: lease.backend,
       clientId: lease.clientId,
     },
   });
-  const release = vi.fn(async () => ({ released: true }));
+  const release = vi.fn(async () => ({
+    release: 'confirmed' as const,
+    provider: { released: true },
+  }));
 
   const retained = await releaseSessionLease({
     session,
@@ -171,7 +162,10 @@ test('releaseSessionLease leaves a retainOnClose lease and its provider device a
 });
 
 test('releaseSessionLease ends no lease for a session that holds none', async () => {
-  const release = vi.fn(async () => ({ released: true }));
+  const release = vi.fn(async () => ({
+    release: 'confirmed' as const,
+    provider: { released: true },
+  }));
 
   const outcome = await releaseSessionLease({
     session: makeIosSession('default'),
@@ -196,7 +190,7 @@ test('releaseSessionLease retains provider session ownership for artifact lookup
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
       runId: lease.runId,
-      leaseBackend: lease.backend,
+      backend: lease.backend,
       leaseProvider: lease.leaseProvider,
     },
   });
@@ -205,7 +199,10 @@ test('releaseSessionLease retains provider session ownership for artifact lookup
     session,
     leaseRegistry,
     leaseLifecycleProvider: {
-      release: async () => ({ providerSessionId: 'bs-session-1' }),
+      release: async () => ({
+        release: 'confirmed',
+        provider: { providerSessionId: 'bs-session-1' },
+      }),
     },
   });
 
@@ -246,7 +243,7 @@ test('releaseSessionLease keeps the local lease when the provider release fails'
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
       runId: lease.runId,
-      leaseBackend: lease.backend,
+      backend: lease.backend,
       leaseProvider: lease.leaseProvider,
       deviceKey: lease.deviceKey,
       clientId: lease.clientId,
@@ -265,43 +262,7 @@ test('releaseSessionLease keeps the local lease when the provider release fails'
     }),
   ).rejects.toThrow('provider unavailable');
 
-  expect(leaseRegistry.listActiveLeases()).toEqual([lease]);
-});
-
-test('resolveSessionLeaseForRequest prefers admitted lease and falls back to existing lease', () => {
-  const leaseRegistry = new LeaseRegistry();
-  const lease = leaseRegistry.allocateLease({
-    tenantId: 'tenant-a',
-    runId: 'run-1',
-    leaseBackend: 'ios-instance',
-    leaseProvider: 'proxy',
-    deviceKey: 'ios:SIM-001',
-    clientId: 'client-a',
-  });
-  const req = makeRequest({
-    meta: {
-      tenantId: 'tenant-a',
-      runId: 'run-1',
-      leaseId: lease.leaseId,
-      leaseBackend: lease.backend,
-      leaseProvider: 'proxy',
-      deviceKey: 'ios:SIM-001',
-      clientId: 'client-a',
-    },
-    internal: { admittedLease: lease },
-  });
-
-  const resolved = resolveSessionLeaseForRequest({
-    req,
-    existingLease: {
-      leaseId: 'older',
-      tenantId: 'tenant-a',
-      runId: 'run-1',
-    },
-  });
-
-  expect(resolved?.leaseId).toBe(lease.leaseId);
-  expect(resolved?.expiresAt).toBe(lease.expiresAt);
+  expect(leaseRegistry.isLeaseEndPending(lease.leaseId)).toBe(true);
 });
 
 function makeRequest(overrides: Partial<DaemonRequest> = {}): DaemonRequest {

@@ -3,7 +3,7 @@
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
-#import "RunnerSimulatorEdgeContact.h"
+#import "RunnerSimulatorContact.h"
 
 static NSInteger RunnerTestingFailingFrame;
 static NSInteger RunnerTestingCreatedFrames;
@@ -37,19 +37,16 @@ static void RunnerTestingSetTimeStamp(RunnerHIDEventRef event, uint64_t timestam
 }
 
 static void RunnerTestingDispatch(CFTypeRef client, RunnerHIDEventRef event) {
-  [RunnerTestingDispatched addObject:[(__bridge NSDictionary *)event copy]];
+  NSMutableDictionary *dispatched = [(__bridge NSDictionary *)event mutableCopy];
+  dispatched[@"dispatchedTicks"] = @(mach_absolute_time());
+  [RunnerTestingDispatched addObject:[dispatched copy]];
 }
 
-NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
-  NSInteger failingFrame,
-  NSString **failure,
-  BOOL *touchDown
-) {
-  *touchDown = NO;
+static RunnerHIDFunctions RunnerTestingRecordingFunctions(NSInteger failingFrame) {
   RunnerTestingFailingFrame = failingFrame;
   RunnerTestingCreatedFrames = 0;
   RunnerTestingDispatched = [NSMutableArray array];
-  RunnerHIDFunctions functions = {
+  return (RunnerHIDFunctions){
     .createDigitizerEvent = RunnerTestingCreateHand,
     .createFingerEvent = RunnerTestingCreateFinger,
     .appendEvent = RunnerTestingAppend,
@@ -59,14 +56,81 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
     .setTimeStamp = RunnerTestingSetTimeStamp,
     .dispatchEvent = RunnerTestingDispatch,
   };
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
+  NSInteger failingFrame,
+  NSString **failure,
+  BOOL *touchDown
+) {
+  *touchDown = NO;
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingFrame);
   NSArray *samples = @[
     @{ @"x": @0, @"y": @50, @"offsetMs": @0 },
     @{ @"x": @100, @"y": @50, @"offsetMs": @48 },
   ];
   NSString *result =
-    RunnerDispatchEdgeContact(&functions, (__bridge CFTypeRef)samples, 1, samples, CGSizeMake(100, 100), touchDown);
+    RunnerDispatchMovingContact(&functions, (__bridge CFTypeRef)samples, 1, samples, CGSizeMake(100, 100), YES, touchDown);
   if (failure != NULL) *failure = result;
   return [RunnerTestingDispatched copy];
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(
+  NSInteger failingFrame,
+  NSString **failure,
+  BOOL *touchDown
+) {
+  *touchDown = NO;
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingFrame);
+  BOOL missedDeadline = NO;
+  NSString *result = RunnerDispatchTapContact(
+    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100), NO, 0,
+    &missedDeadline, touchDown);
+  if (failure != NULL) *failure = result;
+  return [RunnerTestingDispatched copy];
+}
+
+// Runs one plain tap contact, then a second tap contact, and returns the second tap's dispatched
+// events. `firstLiftTicks` is when the first tap's touch-up was dispatched, or 0 when the first tap
+// did not dispatch both events. `deadlineMs`, when positive, sets the second tap's deadline that
+// long after the first lift.
+static NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTestingSecondTapDispatches(
+  BOOL continuesSeries,
+  double deadlineMs,
+  uint64_t *firstLiftTicks,
+  BOOL *missedDeadline,
+  BOOL *touchDown
+) {
+  BOOL firstTouchDown = NO;
+  NSArray<NSDictionary<NSString *, NSNumber *> *> *first = RunnerTapContactDispatches(-1, NULL, &firstTouchDown);
+  *firstLiftTicks = first.count == 2 ? [first.lastObject[@"dispatchedTicks"] unsignedLongLongValue] : 0;
+  uint64_t deadlineTicks = deadlineMs > 0 ? *firstLiftTicks + RunnerTicksForMs(deadlineMs) : 0;
+  *touchDown = NO;
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(-1);
+  RunnerDispatchTapContact(
+    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100),
+    continuesSeries, deadlineTicks,
+    missedDeadline, touchDown);
+  return [RunnerTestingDispatched copy];
+}
+
+double RunnerBackToBackTapContactGapMs(BOOL continuesSeries) {
+  uint64_t firstLift = 0;
+  BOOL missedDeadline = NO;
+  BOOL touchDown = NO;
+  NSArray *second = RunnerTestingSecondTapDispatches(continuesSeries, 0, &firstLift, &missedDeadline, &touchDown);
+  if (firstLift == 0 || second.count != 2) return -1;
+  uint64_t down = [second.firstObject[@"dispatchedTicks"] unsignedLongLongValue];
+  return (double)(down - firstLift) / RunnerTicksForMs(1);
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerSeriesTapContactDispatchesBeforeDeadline(
+  double deadlineMs,
+  BOOL *missedDeadline,
+  BOOL *touchDown
+) {
+  uint64_t firstLift = 0;
+  return RunnerTestingSecondTapDispatches(YES, deadlineMs, &firstLift, missedDeadline, touchDown);
 }
 
 static CFArrayRef RunnerTestingCopyServices(CFTypeRef client) {
@@ -97,6 +161,49 @@ NSString *RunnerTouchscreenSelection(
   NSString *failure = RunnerSelectTouchscreenSender(&functions, (__bridge CFTypeRef)services, displayUUID, 1, sender, &described);
   if (selection != NULL) *selection = described;
   return failure;
+}
+
+NSString *RunnerKeyboardSelection(
+  NSArray<NSDictionary<NSString *, id> *> *services,
+  uint64_t *sender,
+  NSString **selection
+) {
+  RunnerHIDFunctions functions = {
+    .copyServices = RunnerTestingCopyServices,
+    .copyServiceProperty = RunnerTestingCopyServiceProperty,
+    .getServiceRegistryID = RunnerTestingGetServiceRegistryID,
+  };
+  NSString *described = nil;
+  NSString *failure = RunnerSelectKeyboardSender(&functions, (__bridge CFTypeRef)services, sender, &described);
+  if (selection != NULL) *selection = described;
+  return failure;
+}
+
+static NSInteger RunnerTestingCreatedKeyEvents;
+
+static RunnerHIDEventRef RunnerTestingCreateKeyboard(
+  CFAllocatorRef allocator, uint64_t timestamp, uint32_t usagePage, uint32_t usage, Boolean down, uint32_t options
+) {
+  if (RunnerTestingFailingFrame >= 0 && RunnerTestingCreatedKeyEvents++ >= RunnerTestingFailingFrame) return NULL;
+  return CFBridgingRetain([@{ @"usage": @(usage), @"down": @(down) } mutableCopy]);
+}
+
+static void RunnerTestingSetKeySender(RunnerHIDEventRef event, uint64_t sender) {
+  ((__bridge NSMutableDictionary *)event)[@"sender"] = @(sender);
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerDeleteKeyDispatches(
+  NSInteger failingEvent,
+  NSString **failure
+) {
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingEvent);
+  functions.createKeyboardEvent = RunnerTestingCreateKeyboard;
+  functions.setSenderID = RunnerTestingSetKeySender;
+  RunnerTestingCreatedKeyEvents = 0;
+  NSString *result = RunnerDispatchKeyEvents(
+    &functions, NULL, 42, RunnerDeleteKeyEvents, sizeof(RunnerDeleteKeyEvents) / sizeof(RunnerDeleteKeyEvents[0]));
+  if (failure != NULL) *failure = result;
+  return [RunnerTestingDispatched copy];
 }
 
 #endif

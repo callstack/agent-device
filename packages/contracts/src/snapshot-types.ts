@@ -1,3 +1,4 @@
+import type { SimulatorCaptureSource } from './screenshot.ts';
 import type {
   SnapshotNode,
   SnapshotOptions,
@@ -21,6 +22,7 @@ export type ScreenshotResultData = {
   pixelDensity?: number;
   /** Display rotation the capture was rendered in; absent when the target reports none. */
   displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
   overlayRefs?: ScreenshotOverlayRef[];
   warnings?: string[];
 };
@@ -59,12 +61,12 @@ export type BackendSnapshotOptions = SnapshotOptions & {
   outPath?: string;
 };
 export type AndroidSnapshotBackendMetadata = {
-  backend: 'android-helper';
+  backend: 'android-helper' | 'apksim';
   /**
    * Physical pixels per density-independent pixel of the display the bounds are measured on, as
-   * the helper's `DisplayMetrics` report it (2.625 on a 420 dpi phone). Node rects and the points
-   * `press` takes stay in physical pixels; a consumer that lays out in dp divides by it. Absent on
-   * an older helper.
+   * the helper's `DisplayMetrics` report it (2.625 on a 420 dpi phone). Node rects and points are
+   * physical pixels, unless the request asked for `coordinateUnit: 'dp'`: then they are already dp,
+   * converted with this factor, and `coordinates` names the unit. Absent on an older helper.
    */
   pixelDensity?: number;
   helperVersion?: string;

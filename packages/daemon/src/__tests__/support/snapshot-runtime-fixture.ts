@@ -122,6 +122,7 @@ export function snapshotRuntimeFixture(requestId?: string): Readonly<{
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       ...(input.appBundleId === undefined ? {} : { appBundleId: input.appBundleId }),
       ...(input.surface === undefined ? {} : { surface: input.surface }),
+      ...(input.label === undefined ? {} : { label: input.label }),
     });
     return narrowDeviceBinding(
       {
@@ -185,10 +186,13 @@ function settingsFacts(device: DeviceInfo) {
           bluetooth: available,
           airplane: available,
           'mobile-data': available,
+          'keep-awake': available,
           location: available,
           animations: available,
           appearance: available,
           'text-size': available,
+          timezone: available,
+          locale: available,
           fingerprint: available,
           'clear-app-state': available,
           permission: available,
@@ -226,6 +230,8 @@ function settingsFacts(device: DeviceInfo) {
       'reset-keychain': available,
       permission: available,
       'text-size': handheld,
+      timezone: handheld,
+      locale: handheld,
       faceid: handheld,
       touchid: handheld,
     },

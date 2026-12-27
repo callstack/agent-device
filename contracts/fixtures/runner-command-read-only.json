@@ -85,9 +85,21 @@
   },
   {
     "command": {
+      "command": "keyboardPress"
+    },
+    "readOnly": false
+  },
+  {
+    "command": {
       "command": "keyboardStatus"
     },
     "readOnly": true
+  },
+  {
+    "command": {
+      "command": "lockScreen"
+    },
+    "readOnly": false
   },
   {
     "command": {
@@ -199,7 +211,19 @@
   },
   {
     "command": {
+      "command": "touchReceiver"
+    },
+    "readOnly": true
+  },
+  {
+    "command": {
       "command": "type"
+    },
+    "readOnly": false
+  },
+  {
+    "command": {
+      "command": "unlockScreen"
     },
     "readOnly": false
   },
@@ -239,6 +263,12 @@
   {
     "command": {
       "command": "accessibilityAudit"
+    },
+    "readOnly": true
+  },
+  {
+    "command": {
+      "command": "voiceover"
     },
     "readOnly": true
   }

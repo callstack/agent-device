@@ -5,16 +5,20 @@ import AgentDeviceSnapshotPresentation
 import CoreGraphics
 #endif
 
-/// A coordinate gesture refused before XCTest could build a coordinate from an app it cannot
-/// snapshot. `executeOnMainPrepared` answers it as `UNSUPPORTED_OPERATION` with its hint.
-struct RunnerCoordinateRefusal: Error {
+/// A runner operation refused before dispatch. The kind preserves which pre-dispatch path refused.
+struct RunnerUnsupportedOperationRefusal: Error {
+  enum Kind: Equatable {
+    case coordinate
+    case gestureNotSent
+  }
+
+  let kind: Kind
   let message: String
   let hint: String?
 }
 
-/// A synthesized gesture that failed after its events reached XCTest, so it may have run. Thrown
-/// rather than returned so that no XCTest fallback repeats it: a fallback would press a second time.
-/// `executeOnMainPrepared` answers it as `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`.
+/// A synthesized gesture that failed after its events reached XCTest, so it may have run and nothing
+/// may repeat it. `executeOnMainPrepared` answers it as `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`.
 struct RunnerGestureOutcomeUnknown: Error {
   let message: String
   let hint: String?
@@ -53,6 +57,7 @@ extension RunnerTests {
   }
 
   enum SynthesizedDragProfile: Equatable {
+    case defaultScroll
     case controlledScroll
     case fastSwipe
   }
@@ -60,7 +65,11 @@ extension RunnerTests {
   func scrollDragProfile(
     releaseBehavior: ScrollReleaseBehavior?
   ) -> SynthesizedDragProfile {
-    releaseBehavior == .inertial ? .fastSwipe : .controlledScroll
+    switch releaseBehavior {
+    case .controlled: return .controlledScroll
+    case .inertial: return .fastSwipe
+    case nil: return .defaultScroll
+    }
   }
 
   struct TouchVisualizationFrame {
@@ -204,7 +213,7 @@ extension RunnerTests {
       var dispatched: ObjCBool = false
       let failure = RunnerSynthesizedGesture.synthesizeGesture(
         withApplication: app,
-        resolvedWindow: planned.context.resolvedWindow,
+        resolvedWindow: planned.context.dispatchWindow,
         interfaceOrientation: planned.orientation,
         pointerSamples: planned.pointerSamples,
         dispatched: &dispatched
@@ -457,8 +466,8 @@ extension RunnerTests {
 #endif
   }
 
-  /// The app frame a coordinate gesture decides on: `heldAppFrame`, refusing with the coded
-  /// `RunnerCoordinateRefusal` where it does not read.
+  /// The app frame a coordinate gesture decides on: `heldAppFrame`, throwing a coordinate
+  /// refusal where it does not read.
   func readableAppFrame(app: XCUIApplication) throws -> CGRect {
 #if os(iOS)
     guard let frame = heldAppFrame(app: app) else { throw unreadableTreeRefusal }
@@ -528,6 +537,132 @@ extension RunnerTests {
         rect: SnapshotRect(element.frame)
       )
     )
+  }
+
+  /// The pre-dispatch touch receiver read: what testmanagerd hit-tests at the tap point, walked up to
+  /// the first element that holds the target's frame. Snapshot rects and tap points are in the app's
+  /// space and the hit test is in screen space, so the read is measured only while the app fills
+  /// the screen.
+  @MainActor
+  func probeTouchReceiver(app: XCUIApplication, point: CGPoint, targetFrame: CGRect) -> Response {
+#if os(iOS)
+    var evidence = RunnerFullScreenEvidence.unknown
+    let fullScreenFrame = Self.fullScreenFrame(
+      of: app,
+      soleScreenSize: { commandSoleScreenSize() },
+      evidence: &evidence
+    )
+    if let read = Self.unmeasuredTouchReceiverRead(fullScreenFrame: fullScreenFrame, evidence: evidence) {
+      return Response(ok: true, data: DataPayload(receiverRead: read))
+    }
+    let appPid = Self.processIdentifier(of: app) ?? 0
+    let interfaceOrientation = capturedInterfaceOrientation(app: app)
+    if let chain = RunnerAXSnapshotBridge.touchReceiverChain(
+      at: point,
+      targetFrame: targetFrame,
+      appProcessID: appPid
+    ), let elements = Self.normalizedTouchReceiverChain(
+      chain,
+      targetFrame: targetFrame,
+      viewport: .reported(box: fullScreenFrame, interfaceOrientation: interfaceOrientation)
+    ) {
+      return Response(ok: true, data: DataPayload(receiverRead: "measured", receiverChain: elements))
+    }
+#endif
+    return Response(ok: true, data: DataPayload(receiverRead: "failed"))
+  }
+
+  /// Normalizes a hit-first `touchReceiver` chain through `SnapshotGeometrySpace.normalized` so
+  /// remote elements are compared in the same screen space as the published target rect, then
+  /// truncates at the first normalized frame that holds `targetFrame` and is larger than it.
+  static func normalizedTouchReceiverChain(
+    _ chain: [[String: Any]],
+    targetFrame: CGRect,
+    viewport: SnapshotViewport
+  ) -> [TouchReceiverElementPayload]? {
+    if chain.isEmpty { return [] }
+    let decoded = chain.compactMap(TouchReceiverElementPayload.init)
+    guard decoded.count == chain.count else { return nil }
+    let rawNodes = chain.reversed().enumerated().map { position, entry -> RawAXNode in
+      let element = decoded[decoded.count - 1 - position]
+      let publishedType = (entry["automationType"] as? NSNumber).map {
+        Self.elementTypeNamesByRawValue[$0.uintValue] ?? "Element(\($0.uintValue))"
+      } ?? ""
+      return RawAXNode(
+        index: position,
+        type: publishedType,
+        label: element.label,
+        identifier: element.identifier,
+        value: nil,
+        rect: element.rect,
+        enabled: true,
+        focused: nil,
+        selected: nil,
+        hittable: nil,
+        depth: position,
+        parentIndex: position == 0 ? nil : position - 1,
+        hiddenContentAbove: nil,
+        hiddenContentBelow: nil,
+        isRemote: (entry["isRemote"] as? Bool) == true
+      )
+    }
+    let normalized = SnapshotGeometrySpace.normalized(nodes: rawNodes, viewport: viewport)
+    let tolerance: CGFloat = 1.0
+    var result: [TouchReceiverElementPayload] = []
+    result.reserveCapacity(decoded.count)
+    for (element, node) in zip(decoded, normalized.reversed()) {
+      let dx = node.rect.x - element.rect.x
+      let dy = node.rect.y - element.rect.y
+      let shiftedContainer = element.virtualContainer.flatMap { container -> TouchReceiverVirtualContainerPayload? in
+        let rect = SnapshotRect(
+          x: container.rect.x + dx,
+          y: container.rect.y + dy,
+          width: container.rect.width,
+          height: container.rect.height
+        )
+        guard rect.cgRect.insetBy(dx: -tolerance, dy: -tolerance).contains(targetFrame) else {
+          return nil
+        }
+        return TouchReceiverVirtualContainerPayload(identifier: container.identifier, rect: rect)
+      }
+      result.append(
+        TouchReceiverElementPayload(
+          identifier: element.identifier,
+          label: element.label,
+          rect: node.rect,
+          virtualContainer: shiftedContainer
+        )
+      )
+      if frameHoldsLargerThan(node.rect.cgRect, targetFrame: targetFrame, tolerance: tolerance) {
+        break
+      }
+    }
+    return result
+  }
+
+  private static func frameHoldsLargerThan(
+    _ frame: CGRect,
+    targetFrame: CGRect,
+    tolerance: CGFloat
+  ) -> Bool {
+    guard frame.insetBy(dx: -tolerance, dy: -tolerance).contains(targetFrame) else {
+      return false
+    }
+    return abs(frame.minX - targetFrame.minX) > tolerance
+      || abs(frame.minY - targetFrame.minY) > tolerance
+      || abs(frame.maxX - targetFrame.maxX) > tolerance
+      || abs(frame.maxY - targetFrame.maxY) > tolerance
+  }
+
+  /// The touch receiver read that answers without a hit test, or nil when the app fills the screen.
+  /// Evidence that the app does not fill the screen answers `windowed`. A proof that failed answers
+  /// `failed`, so the press refuses instead of dispatching unchecked.
+  static func unmeasuredTouchReceiverRead(
+    fullScreenFrame: CGRect,
+    evidence: RunnerFullScreenEvidence
+  ) -> String? {
+    guard fullScreenFrame.isNull else { return nil }
+    return evidence == .unknown ? "failed" : "windowed"
   }
 
   func queryElement(app: XCUIApplication, selectorKey: String, selectorValue: String) throws -> Response {
@@ -697,16 +832,15 @@ extension RunnerTests {
     switch try performSynthesizedTapGesture(app: app, x: x, y: y, context: context) {
     case .performed:
       return .performed
-    case .xctestFallback(let message, let hint):
-      throw RunnerCoordinateRefusal(message: message, hint: hint)
     case .refused(_, let refusal):
       let text = refusal.refusalText
-      throw RunnerCoordinateRefusal(message: text?.message ?? "synthesized tap refused", hint: text?.hint)
+      throw RunnerUnsupportedOperationRefusal(kind: .coordinate, message: text?.message ?? "synthesized tap refused", hint: text?.hint)
     }
   }
 
-  var unreadableTreeRefusal: RunnerCoordinateRefusal {
-    RunnerCoordinateRefusal(
+  var unreadableTreeRefusal: RunnerUnsupportedOperationRefusal {
+    RunnerUnsupportedOperationRefusal(
+      kind: .coordinate,
       message: "XCTest cannot anchor a coordinate gesture: the app's accessibility tree answered no window and no frame",
       hint: "XCTest cannot snapshot this app's accessibility tree, so the runner dispatched nothing. Retry on a shallower screen, or run snapshot -i and act on a ref once its capture reads back."
     )

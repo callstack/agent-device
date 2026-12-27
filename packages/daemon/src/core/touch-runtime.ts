@@ -15,6 +15,7 @@ import type {
 } from '@agent-device/contracts/snapshot-runtime';
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import type { PressPointOptions } from '@agent-device/contracts/interactor-types';
+import type { BackendFillOptions } from '@agent-device/contracts/backend';
 import { resolveClickButton } from '@agent-device/contracts/click-button';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
@@ -181,7 +182,7 @@ export type BoundTouchExecutor = Readonly<{
   fillPoint?: (
     point: Point,
     text: string,
-    options?: { delayMs?: number; allowNonHittableCoordinateFallback?: boolean },
+    options?: BackendFillOptions,
   ) => Promise<Record<string, unknown>>;
   fillRef?: (
     ref: string,
@@ -355,6 +356,7 @@ function createFillTouchExecutor(
         text,
         delayMs,
         allowNonHittableCoordinateFallback: options.allowNonHittableCoordinateFallback === true,
+        ...(options.target ? { target: options.target } : {}),
         ...shared,
       });
       return {

@@ -52,6 +52,32 @@ extension RunnerTests {
     XCTAssertEqual(failure.hint, Self.rawSnapshotTooLargeHint)
   }
 
+  /// #2972: above the acquisition edge the failure's machine code is the sole AX authority. A
+  /// failure the edge classified as AX keeps AX whatever its wording, and a failure that carries
+  /// the AX signature's prose under an unrelated code stays unrelated: the downstream text
+  /// classifier this replaced let wording on ANY failure select AX recovery, the quality reason,
+  /// and terminal target invalidation.
+  func testAxSnapshotClassificationReadsOnlyTheFailureCode() {
+    let typedAx = SnapshotCaptureFailure(
+      code: Self.axSnapshotErrorCode,
+      message: "snapshot refused with neutral wording",
+      hint: Self.axSnapshotHint
+    )
+    XCTAssertTrue(Self.isAxSnapshotFailure(typedAx))
+    XCTAssertEqual(Self.snapshotQualityReasonCode(for: typedAx), "ax-rejected")
+
+    let unrelatedWithAxProse = SnapshotCaptureFailure(
+      code: Self.xCTestSnapshotTimeoutCode,
+      message: "the snapshot hit an illegal argument while serializing the accessibility tree",
+      hint: "unrelated"
+    )
+    XCTAssertFalse(
+      Self.isAxSnapshotFailure(unrelatedWithAxProse),
+      "AX-looking prose under an unrelated code must not classify as an AX failure"
+    )
+    XCTAssertEqual(Self.snapshotQualityReasonCode(for: unrelatedWithAxProse), "capture-failed")
+  }
+
   func testSystemModalProbeSliceSharesAndClampsToPlanDeadline() {
     // Fresh plan deadline: the probe gets its full dedicated budget.
     XCTAssertEqual(Self.systemModalProbeSlice(budget: 4, deadlineRemaining: 20), 4)

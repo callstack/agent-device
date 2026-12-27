@@ -12,6 +12,7 @@ import {
 import { isRepairArmedSession } from '../../core/session-replay-transaction.ts';
 import { SessionStore } from '../../core/session-store.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
+import { callerSessionName } from '../../core/session-tenant-scope.ts';
 import type { SessionState } from '../../core/session-state.ts';
 
 const SCRIPT_PUBLICATION_REASONS = {
@@ -36,9 +37,13 @@ export function handleSessionScriptPublication(params: {
   const ref = sessionStore.lookup(sessionName);
   if (!ref) {
     return failure(
-      new AppError('SESSION_NOT_FOUND', `No active session "${sessionName}".`, {
-        hint: 'Start a fresh journey with open <app> --save-script[=<path>], then retry.',
-      }),
+      new AppError(
+        'SESSION_NOT_FOUND',
+        `No active session "${callerSessionName(req, sessionName)}".`,
+        {
+          hint: 'Start a fresh journey with open <app> --save-script[=<path>], then retry.',
+        },
+      ),
     );
   }
   const session = sessionStore.requireCurrent(ref);

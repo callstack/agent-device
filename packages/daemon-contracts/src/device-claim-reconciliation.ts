@@ -39,6 +39,9 @@ export function createDeviceClaimReconciler(params: {
         // device/runtime owner, so one must release its binding before the next starts.
         const outcome = await resource.recover(params, sessionsDir, resourcePath);
         if (outcome === 'retained') {
+          // A recording's reboot proof follows the request, so a canceled request keeps its claim for
+          // the next one rather than reporting a cleanup refusal. Other kinds keep their retained answer.
+          if (resource.resourceKind === 'screen-recording') params.scope.signal.throwIfAborted();
           return {
             status: 'retained',
             reason: `${resource.resourceKind}-cleanup-pending`,
@@ -64,8 +67,8 @@ export function createDeviceClaimReconciler(params: {
         phase: 'device_claim_orphan_reconciliation_failed',
         data: {
           deviceKey: claim.deviceKey,
-          ownerSession: claim.session,
-          error: error instanceof Error ? error.message : String(error),
+          reason: 'durable-resource-reconciliation-failed',
+          errorKind: reconciliationErrorKind(error),
         },
       });
       return { status: 'retained', reason: 'durable-resource-reconciliation-failed' };
@@ -87,14 +90,17 @@ export type ClaimRecoveryInspection =
 /**
  * Why a claim's durable resources keep it un-settled. The reconciliation transaction and
  * `device status`'s acquirability report both answer with it, so a caller reads one vocabulary:
- * a reason named here is the reason `open` would refuse the device.
+ * a reason named here is the reason `open` would refuse the device. `recovery-dispose-pending`
+ * comes only from the reconciliation transaction when disposal outlives its budget, never from
+ * `device status`, which inspects durable manifests without composing a gateway.
  */
 export type ClaimRecoveryRetentionReason =
   | `${DurableSessionResourceKind}-cleanup-pending`
   | `${DurableSessionResourceKind}-owner-mismatch`
   | `${DurableSessionResourceKind}-descriptor-invalid`
   | `${DurableSessionResourceKind}-descriptor-version-unsupported`
-  | 'durable-resource-reconciliation-failed';
+  | 'durable-resource-reconciliation-failed'
+  | 'recovery-dispose-pending';
 
 /** Inspect exact-owner durable manifests without composing a gateway or settling a resource. */
 export function inspectDeviceClaimRecovery(claim: DeviceClaim): ClaimRecoveryInspection {
@@ -121,8 +127,8 @@ export function inspectDeviceClaimRecovery(claim: DeviceClaim): ClaimRecoveryIns
       phase: 'device_claim_orphan_reconciliation_failed',
       data: {
         deviceKey: claim.deviceKey,
-        ownerSession: claim.session,
-        error: error instanceof Error ? error.message : String(error),
+        reason: 'durable-resource-reconciliation-failed',
+        errorKind: reconciliationErrorKind(error),
       },
     });
     return { status: 'retained', reason: 'durable-resource-reconciliation-failed' };
@@ -214,4 +220,11 @@ function inspectResourceOwnership(
     return { status: 'retained', reason: `${resource.resourceKind}-owner-mismatch` };
   }
   return { status: 'owned', resourcePath, requiresRecovery: record.envelope.lifecycle === 'open' };
+}
+
+/** A failure's code or class, without its message: the message can name a session path. */
+function reconciliationErrorKind(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string') return code;
+  return error instanceof Error ? error.name : typeof error;
 }

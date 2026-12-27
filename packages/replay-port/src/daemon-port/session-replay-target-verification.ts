@@ -2,8 +2,8 @@ import type { SessionAction } from '@agent-device/contracts/session';
 import { type DaemonResponse, type ResponseLevel } from '@agent-device/kernel/contracts';
 import type { DaemonError } from '@agent-device/kernel/errors';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import { displayLabel, formatRole } from '@agent-device/capture-kit/snapshot-lines';
+import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import {
   annotationLocalIdentity,
   formatDivergenceActionLabel,
@@ -16,14 +16,14 @@ import type {
   AdReplayTargetBindingEvidence,
   AdReplayTargetClassification,
   AdReplayVerificationEntry,
-} from '@agent-device/ad-replay';
+} from '@agent-device/contracts/ad-replay-execution';
 import {
   type ReplayDivergence,
   type ReplayDivergenceTargetBindingKind,
   type ReplayDivergenceTargetCandidate,
   type ReplayDivergenceTargetIdentity,
 } from '@agent-device/contracts/divergence';
-import { createReplayDivergenceSanitizer } from '@agent-device/ad-replay/divergence';
+import { createReplayDivergenceSanitizer } from '@agent-device/contracts/replay-divergence-data';
 import {
   REPLAY_TARGET_GUARD_MISMATCH_REASON,
   WAIT_LANDMARK_MISMATCH_REASON,
@@ -510,7 +510,7 @@ function describeCandidate(
   node: SnapshotNode,
   sanitize: (value: string, limit?: number) => string,
 ): ReplayDivergenceTargetCandidate {
-  const role = formatRole(node.type ?? 'Element');
+  const role = snapshotNodeKind(node);
   const label = displayLabel(node, role);
   return {
     ...(node.ref ? { ref: node.ref } : {}),

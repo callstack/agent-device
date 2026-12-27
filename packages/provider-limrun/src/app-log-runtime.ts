@@ -1,19 +1,26 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import {
+  bindProviderInteractionOperations,
+  type ProviderAndroidInteractionFacts,
+} from '@agent-device/capture-kit/provider-interaction';
 import { createLimrunAndroidPerfOperations } from './android-perf-runtime.ts';
 import type { LimrunAndroidPerfOperations } from './android-perf-runtime.ts';
+import { createLimrunIosPerfOperations } from './ios-perf-runtime.ts';
 import type { LimrunIosRunner } from './runtime-dependencies.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-har';
 import type { AppsFilter, ProviderPortReverseOptions } from '@agent-device/contracts/device';
 import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
-import { bindLimrunInteractionOperations } from './interaction-operations.ts';
 import { bindAdmittedProviderInteractorOperations } from '@agent-device/contracts/interactor-operation-binding';
 import { INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operation-catalog';
 import { AppError } from '@agent-device/kernel/errors';
-import { isSupportedLimrunAppLogDevice, parseLimrunDeviceId } from './device.ts';
+import { parseLimrunDeviceId } from './device.ts';
+import { isSupportedLimrunRuntimeDevice } from './runtime-device.ts';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import {
   type DeviceBinding,
   providerRuntimeOwner,
-  PROVIDER_RUNTIME_REASONS,
+  PLATFORM_RUNTIME_REASONS,
   sameRuntimeOwner,
   whenAdmitted,
 } from '@agent-device/contracts/platform-runtime';
@@ -66,7 +73,11 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
     bindPerformance(device: DeviceInfo): Promise<LimrunAndroidPerfOperations | undefined>;
     host: PlatformRuntimeHost;
     runtimeInstance: string;
+    androidInteractionFacts: ProviderAndroidInteractionFacts;
     ownsDevice(device: DeviceInfo): boolean;
+    lifecycleSession?(
+      device: DeviceInfo,
+    ): import('./lease-ownership.ts').LimrunRuntimeSession | undefined;
     getIosRunner(device: DeviceInfo): LimrunIosRunner | undefined;
     getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor | undefined;
     getDeviceSession(device: DeviceInfo): LimrunScreenRecordingSession | undefined;
@@ -74,6 +85,10 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
     openCurrent(device: DeviceInfo): Promise<LimrunAppLogReader | undefined>;
     hasLiveSession(device: DeviceInfo): boolean;
     hasPendingRelease?(device: DeviceInfo): boolean;
+    /** The entries of the device lease's live `--provider-network-logs` capture, or nothing when none is live. */
+    liveNetworkCaptureEntries?(
+      device: DeviceInfo,
+    ): readonly DestinationTunnelHAREntry[] | undefined;
     reconnect(
       descriptor: LimrunAppLogDescriptor,
       signal?: AbortSignal,
@@ -83,7 +98,12 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
       filter: AppsFilter,
       signal: AbortSignal,
     ): Promise<readonly { id: string; name: string }[]>;
-    getAppState(device: DeviceInfo, signal: AbortSignal): Promise<AppStateRuntimeResult>;
+    /** Reads app state from the live session, scoped to `app` when the read names one. */
+    getAppState(
+      device: DeviceInfo,
+      app: string | undefined,
+      signal: AbortSignal,
+    ): Promise<AppStateRuntimeResult>;
     configurePortReverse(
       options: ProviderPortReverseOptions,
     ): Promise<Record<string, unknown> | undefined>;
@@ -94,15 +114,14 @@ export function createLimrunPlatformRuntimeOwner(
 ): PlatformRuntimeOwner {
   const owner = providerRuntimeOwner('limrun', options.runtimeInstance);
   const ownsDevice = (device: DeviceInfo) =>
-    isSupportedLimrunAppLogDevice(device) && options.ownsDevice(device);
-  const hasLiveSession = (device: DeviceInfo) =>
-    ownsDevice(device) && options.hasLiveSession(device);
+    isSupportedLimrunRuntimeDevice(device) && options.ownsDevice(device);
   return Object.freeze({
     owner,
     ownsDevice,
     inspectFacts: async (device) => {
-      if (hasLiveSession(device)) return limrunAppLogFacts(options, device);
-      return ownsDevice(device) && options.hasPendingRelease?.(device)
+      if (!ownsDevice(device)) return limrunUnavailableFacts(options, device);
+      if (options.hasLiveSession(device)) return limrunAppLogFacts(options, device);
+      return options.hasPendingRelease?.(device)
         ? limrunReleaseFacts(options, device)
         : limrunUnavailableFacts(options, device);
     },
@@ -110,19 +129,20 @@ export function createLimrunPlatformRuntimeOwner(
       if (request.intent.kind === 'exact-owner' && !sameRuntimeOwner(request.intent.owner, owner)) {
         throw new AppError('UNSUPPORTED_OPERATION', 'Limrun app-log owner identity does not match');
       }
-      if (!isSupportedLimrunAppLogDevice(request.device)) {
+      if (!isSupportedLimrunRuntimeDevice(request.device)) {
         throw new AppError(
           'UNSUPPORTED_PLATFORM',
-          'Limrun app logs require an iOS simulator or Android emulator device identity',
+          'Limrun app logs require an iOS, iPadOS, or watchOS simulator or an Android emulator',
         );
       }
-      const hasMatchingLiveSession = hasLiveSession(request.device);
+      const hasMatchingLiveSession =
+        options.ownsDevice(request.device) && options.hasLiveSession(request.device);
       const pendingRelease = options.hasPendingRelease?.(request.device) === true;
       if (request.intent.kind !== 'exact-owner' && !hasMatchingLiveSession && !pendingRelease) {
         throw new AppError(
           'UNSUPPORTED_OPERATION',
           'Limrun provider session is no longer live for the selected device',
-          { reason: PROVIDER_RUNTIME_REASONS.sessionUnavailable.reason },
+          { reason: PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason },
         );
       }
       return bindLimrunAppLogs(
@@ -170,6 +190,7 @@ function bindLimrunAppLogs(
       ownership: reader.ownership,
       appBundleId: target.appBundleId,
       outputPath: target.outputPath,
+      ...(target.lifetimeId === undefined ? {} : { lifetimeId: target.lifetimeId }),
     }),
     matchesDevice: (descriptor) => descriptorMatchesDevice(descriptor, device),
     reconnect: async (descriptor, reconnectSignal) =>
@@ -180,7 +201,9 @@ function bindLimrunAppLogs(
     if (!interactor) throw new AppError('DEVICE_NOT_FOUND', 'Limrun session is unavailable');
     return interactor;
   };
-  const interaction = bindLimrunInteractionOperations({
+  const interaction = bindProviderInteractionOperations({
+    pause: (milliseconds) => sleep(milliseconds, undefined, { signal }),
+    screenshotHint: 'Limrun captures through its provider endpoint',
     device,
     signal,
     getInteractor: requireLimrunInteractor,
@@ -194,6 +217,12 @@ function bindLimrunAppLogs(
   });
   const operations = {
     ...appLogs,
+    networkDump: async (input) => {
+      const captured = options.liveNetworkCaptureEntries?.(device);
+      if (captured === undefined) return await appLogs.networkDump(input);
+      const { limrunTunnelNetworkDump } = await import('./network-dump.ts');
+      return limrunTunnelNetworkDump(captured, input);
+    },
     ensureReady: async () => ({ ...device, booted: true }),
     bootTarget: async () => ({ ...device, booted: true }),
     shutdownTarget: async (input) => {
@@ -209,6 +238,7 @@ function bindLimrunAppLogs(
           signal,
           getInteractor: requireLimrunInteractor,
           resolveAppReference: (app) => options.resolveAppReference?.(device, app) ?? app,
+          session: options.lifecycleSession?.(device),
           configurePortReverse: options.configurePortReverse,
         },
         options.getIosRunner(device)?.bindApplicationLifecycle({
@@ -221,15 +251,17 @@ function bindLimrunAppLogs(
     ),
     ...interaction,
     ...runnerOperations,
-    ...whenAdmitted(runtimeFacts.operations.perfFrames, () =>
-      createLimrunAndroidPerfOperations(() => options.bindPerformance(device), signal),
+    ...whenAdmitted(runtimeFacts.operations.perfMemorySample, () =>
+      device.platform === 'android'
+        ? createLimrunAndroidPerfOperations(() => options.bindPerformance(device), signal)
+        : createLimrunIosPerfOperations(() => options.lifecycleSession?.(device), signal),
     ),
     appState: async (input) => {
       const state = await runnerOperations?.appState(input);
       // A stopped runner returns no state; still prove the remote instance can answer.
       return state?.applicationState !== undefined
         ? state
-        : await options.getAppState(device, signal);
+        : await options.getAppState(device, input?.appBundleId, signal);
     },
     ...bindAdmittedProviderInteractorOperations({
       operations: INTERACTOR_OPERATIONS,
@@ -278,7 +310,7 @@ function bindLimrunAppLogs(
 }
 
 function descriptorMatchesDevice(descriptor: LimrunAppLogDescriptor, device: DeviceInfo): boolean {
-  if (!isSupportedLimrunAppLogDevice(device)) return false;
+  if (!isSupportedLimrunRuntimeDevice(device)) return false;
   const parsed = parseLimrunDeviceId(device.id);
   return (
     parsed !== undefined &&

@@ -1,14 +1,20 @@
+import type { AndroidBlockingDialogObservation } from '@agent-device/contracts/android-observation';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { runAndroidShell } from './adb.ts';
 import {
   ANDROID_FOCUSED_WINDOW_MARKER,
   ANDROID_FOCUS_MARKERS,
+  ANDROID_RESUMED_ACTIVITY_DUMPS,
   ANDROID_RESUMED_ACTIVITY_MARKERS,
+  ANDROID_WINDOW_FOCUS_DUMPS,
+  clearAndroidBlockingDialogObservation,
+  parseAndroidComponent,
   parseAndroidResumedActivity,
   readAndroidBlockingDialogFocus,
-  type AndroidBlockingDialogFocus,
 } from './app-parsers.ts';
+
+export type { AndroidBlockingDialogObservation };
 
 /**
  * What is on the Android screen right now: which app owns the foreground, which activity AMS
@@ -16,20 +22,6 @@ import {
  * of the same `dumpsys` text, so the dump sequence is owned here once instead of being repeated
  * per question.
  */
-
-// What WMS says owns the focus. Ranked ahead of the activity dumps because that is what the user
-// is actually looking at: an escaped press leaves the app resumed while another package owns the
-// focused window (#592).
-const ANDROID_WINDOW_FOCUS_DUMPS = [
-  ['dumpsys', 'window', 'windows'],
-  ['dumpsys', 'window'],
-] as const;
-// What AMS says is resumed. The fallback for a foreground question no window dump answered — a
-// system window (the notification shade, say) owns the focus but not the foreground app.
-const ANDROID_RESUMED_ACTIVITY_DUMPS = [
-  ['dumpsys', 'activity', 'activities'],
-  ['dumpsys', 'activity'],
-] as const;
 
 type AndroidWindowDumpTier = readonly (readonly string[])[];
 
@@ -47,7 +39,11 @@ type AndroidWindowQuestion = {
 };
 
 const ANDROID_WINDOW_QUESTIONS = {
-  // Which app is in the foreground: any focus marker names a component to read it from.
+  // Which app is in the foreground: any focus marker names a component to read it from. What WMS
+  // says owns the focus ranks ahead of the activity dump, because that is what the user is
+  // actually looking at: an escaped press leaves the app resumed while another package owns the
+  // focused window (#592). What AMS says is resumed is the fallback for a question no window dump
+  // answered: a system window (the notification shade, say) owns the focus but not the foreground.
   foreground: {
     tiers: [ANDROID_WINDOW_FOCUS_DUMPS, ANDROID_RESUMED_ACTIVITY_DUMPS],
     section: markerSectionPattern(ANDROID_FOCUS_MARKERS),
@@ -80,8 +76,8 @@ const ANDROID_FOCUS_LINE = new RegExp(
 /**
  * Per serial and per question, whether each dump variant has EVER been seen to print the section
  * that answers it. On Android 16 `dumpsys window windows` has no `mCurrentFocus`: that section
- * moved into the display dump plain `dumpsys window` prints. Asking the silent variant first
- * therefore costs a ~50 KB transfer that structurally cannot answer, on every readiness check.
+ * moved into the display dump. Asking the silent variant first therefore costs a ~50 KB transfer
+ * that structurally cannot answer, on every readiness check.
  *
  * Per QUESTION, not per dump, because the two questions read different sections: a dump that names
  * the focused app token answers "which app is foreground" and can never answer "is a dialog
@@ -109,23 +105,16 @@ const androidWindowDumpEverAnswered = new Map<string, Map<string, boolean>>();
  */
 export type AndroidWindowDumpReader = (args: readonly string[]) => Promise<string>;
 
-/**
- * What one look at the device says about a blocking system dialog. `unknown` is the case the
- * daemon must not confuse with `clear`: no variant printed the focused window, so this look is
- * evidence about nothing.
- */
-export type AndroidBlockingDialogObservation =
-  | { status: 'dialog'; focus: AndroidBlockingDialogFocus }
-  | { status: 'clear' }
-  | { status: 'unknown' };
-
-export function createAndroidWindowDumpReader(device: DeviceInfo): AndroidWindowDumpReader {
+export function createAndroidWindowDumpReader(
+  device: DeviceInfo,
+  signal?: AbortSignal,
+): AndroidWindowDumpReader {
   const dumps = new Map<string, Promise<string>>();
   return (args) => {
     const key = args.join(' ');
     const pending =
       dumps.get(key) ??
-      runAndroidShell(device, args, { allowFailure: true }).then((result) => {
+      runAndroidShell(device, args, { allowFailure: true, signal }).then((result) => {
         const stdout = result.stdout ?? '';
         recordAndroidWindowDumpSections(device, key, stdout);
         return stdout;
@@ -183,9 +172,11 @@ export async function getAndroidBlockingDialogObservation(
   read: AndroidWindowDumpReader = createAndroidWindowDumpReader(device),
 ): Promise<AndroidBlockingDialogObservation> {
   for (const args of orderAndroidWindowDumps(device, 'blockingDialog')) {
-    const { focusObserved, focus } = readAndroidBlockingDialogFocus(await read(args));
+    const { focusObserved, focus, focusedPackage } = readAndroidBlockingDialogFocus(
+      await read(args),
+    );
     if (focus) return { status: 'dialog', focus };
-    if (focusObserved) return { status: 'clear' };
+    if (focusObserved) return clearAndroidBlockingDialogObservation(focusedPackage);
   }
   return { status: 'unknown' };
 }
@@ -249,13 +240,8 @@ function escapeRegExp(value: string): string {
 
 function parseLegacyAndroidForegroundApp(text: string): AppStateRuntimeResult | null {
   for (const match of text.matchAll(ANDROID_FOCUS_LINE)) {
-    const segment = match[1];
-    const component = segment?.match(
-      /\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\/([A-Za-z0-9_.$]+)/,
-    );
-    if (component?.[1] && component[2]) {
-      return { package: component[1], activity: component[2] };
-    }
+    const component = parseAndroidComponent(match[1] ?? '');
+    if (component) return component;
   }
   return null;
 }

@@ -4,14 +4,22 @@ import { execFailureDetails, requireExecSuccess } from '@agent-device/host-kit/c
 import { Deadline, retryWithPolicy } from '@agent-device/host-kit/retry';
 
 import { createTtlMemo } from '@agent-device/kernel/ttl-memo';
-import { bootFailureHint, classifyBootFailure } from '@agent-device/provision-kit/boot-diagnostics';
+import {
+  BOOT_FAILURE_REASONS,
+  bootFailureHint,
+  classifyBootFailure,
+} from '@agent-device/provision-kit/boot-diagnostics';
 
 import {
   IOS_BOOT_TIMEOUT_MS,
   IOS_SIMCTL_LIST_TIMEOUT_MS,
   IOS_SIMULATOR_SHOW_TIMEOUT_MS,
 } from './config.ts';
-import { buildSimctlArgsForDevice, readSimctlDeviceState } from './simctl.ts';
+import {
+  buildSimctlArgsForDevice,
+  readSimctlDeviceState,
+  simctlBootRefusedAlreadyBooted,
+} from './simctl.ts';
 import { runAppleToolCommand, runXcrun } from './tool-provider.ts';
 
 type SimulatorCommandOptions = {
@@ -115,9 +123,9 @@ export async function ensureBootedSimulator(
         });
         bootResult = boot;
 
-        const bootOutput = `${bootResult.stdout}\n${bootResult.stderr}`.toLowerCase();
-        const bootAlreadyDone =
-          bootOutput.includes('already booted') || bootOutput.includes('current state: booted');
+        const bootAlreadyDone = simctlBootRefusedAlreadyBooted(
+          `${bootResult.stdout}\n${bootResult.stderr}`,
+        );
 
         if (bootResult.exitCode !== 0 && !bootAlreadyDone) {
           throw new AppError(
@@ -151,7 +159,10 @@ export async function ensureBootedSimulator(
         jitter: 0.2,
         shouldRetry: (error) => {
           const reason = classifyAttempt(error);
-          return reason !== 'IOS_BOOT_TIMEOUT' && reason !== 'CI_RESOURCE_STARVATION_SUSPECTED';
+          return (
+            reason !== BOOT_FAILURE_REASONS.iosBootTimeout.reason &&
+            reason !== BOOT_FAILURE_REASONS.ciResourceStarvationSuspected.reason
+          );
         },
       },
       {

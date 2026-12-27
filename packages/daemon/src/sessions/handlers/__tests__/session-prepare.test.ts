@@ -1,4 +1,7 @@
-import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
+import {
+  daemonPlatformServicesFixture,
+  prepareAppleRunnerCacheWithoutDeviceFixture,
+} from '../../../__tests__/support/platform-services-fixture.ts';
 import { expect, test, vi } from 'vitest';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import { resolveCommandTimeoutPolicy } from '@agent-device/command-registry/registry';
@@ -130,6 +133,7 @@ async function invokePrepare(params: {
   device: DeviceInfo;
   flags?: CommandFlags;
   positionals?: string[];
+  session?: boolean;
   prepareAppleRunner?: (input: {
     timeoutMs: number;
     execution: { requestId?: string; logPath?: string };
@@ -137,6 +141,14 @@ async function invokePrepare(params: {
 }) {
   const { device } = params;
   const sessionStore = makeSessionStore('agent-device-prepare-handler-');
+  if (params.session) {
+    sessionStore.publish('prepare-session', {
+      name: 'prepare-session',
+      device,
+      createdAt: Date.now(),
+      actions: [],
+    });
+  }
   const unavailableFacts = createUnavailableRuntimeFactsForTest(device, localRuntimeOwner('apple'));
   const facts: RuntimeFacts<PlatformRuntimeOperations> = {
     ...unavailableFacts,
@@ -166,6 +178,7 @@ async function invokePrepare(params: {
   };
   vi.mocked(resolveTargetDevice).mockClear();
   vi.mocked(resolveTargetDevice).mockResolvedValue(device);
+  prepareAppleRunnerCacheWithoutDeviceFixture.mockClear();
   const response = await handlePrepareCommand({
     platformServices: daemonPlatformServicesFixture(),
     req: {
@@ -322,4 +335,108 @@ test('prepare ios-runner --timeout 60000 keeps the daemon-result margin under th
   expect(envelopeMs).toBeDefined();
   expect(handlerTimeoutMs).toBe(60_000);
   expect(handlerTimeoutMs + REQUIRED_DAEMON_RESULT_MARGIN_MS).toBeLessThanOrEqual(envelopeMs!);
+});
+
+/**
+ * The `--build-only` leg, which is the whole of #5510: a caller with an empty device set waits for
+ * the iOS simulator runner cache. What these pin is that the leg asks the host for a build and
+ * nothing else — no device resolution, no runtime binding, no claim — and that a request naming a
+ * device is still the device prepare it always was.
+ */
+test('prepare ios-runner --build-only waits for the host cache build without resolving a device', async () => {
+  const { response, inspectFacts, bindDevice, prepareAppleRunner } = await invokePrepare({
+    device: IOS_SIMULATOR,
+    flags: { prepareBuildOnly: true, timeoutMs: 300_000 },
+  });
+
+  expect(response.ok).toBe(true);
+  if (!response.ok) return;
+  expect(response.data).toMatchObject({
+    action: 'ios-runner',
+    platform: 'ios',
+    kind: 'simulator',
+    cache: 'exact',
+    artifact: 'valid',
+    buildOnly: true,
+    connectMs: 0,
+    healthCheckMs: 0,
+    destinationFamily: 'generic/platform=iOS Simulator',
+    cacheKey: 'cache-fixture',
+    message: 'Built or reused the Apple runner cache: exact',
+    timing: { additiveParts: { buildMs: 0, connectAfterBuildMs: 0, healthCheckMs: 0 } },
+  });
+  // The host owns the cache decision; the daemon never resolves a device to ask for it.
+  expect(prepareAppleRunnerCacheWithoutDeviceFixture).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      timeoutMs: 300_000,
+      logPath: '/dev/null',
+    }),
+  );
+  expect(resolveTargetDevice).not.toHaveBeenCalled();
+  expect(inspectFacts).not.toHaveBeenCalled();
+  expect(bindDevice).not.toHaveBeenCalled();
+  expect(prepareAppleRunner).not.toHaveBeenCalled();
+});
+
+test('prepare ios-runner --build-only accepts the --platform ios the documented usage carries', async () => {
+  const { response, prepareAppleRunner } = await invokePrepare({
+    device: IOS_SIMULATOR,
+    flags: { prepareBuildOnly: true, platform: 'ios', target: 'mobile' },
+  });
+
+  expect(response.ok).toBe(true);
+  expect(prepareAppleRunnerCacheWithoutDeviceFixture).toHaveBeenCalledTimes(1);
+  expect(prepareAppleRunner).not.toHaveBeenCalled();
+});
+
+test.each([
+  { names: 'another platform', flags: { prepareBuildOnly: true, platform: 'android' } },
+  { names: 'the Apple platform family', flags: { prepareBuildOnly: true, platform: 'apple' } },
+  { names: 'a tv target', flags: { prepareBuildOnly: true, target: 'tv' } },
+  { names: 'a device', flags: { prepareBuildOnly: true, udid: IOS_SIMULATOR.id } },
+])('prepare ios-runner --build-only refuses when the request names $names', async ({ flags }) => {
+  const { response, prepareAppleRunner } = await invokePrepare({
+    device: IOS_SIMULATOR,
+    flags: flags as CommandFlags,
+  });
+
+  expect(response.ok).toBe(false);
+  if (!response.ok) {
+    expect(response.error.code).toBe('INVALID_ARGS');
+    expect(response.error.details).toMatchObject({
+      reason: 'prepare_build_only_conflicts_with_device',
+    });
+  }
+  expect(prepareAppleRunnerCacheWithoutDeviceFixture).not.toHaveBeenCalled();
+  expect(prepareAppleRunner).not.toHaveBeenCalled();
+});
+
+test('prepare ios-runner --build-only refuses while a session is active', async () => {
+  const { response, prepareAppleRunner } = await invokePrepare({
+    device: IOS_SIMULATOR,
+    session: true,
+    flags: { prepareBuildOnly: true },
+  });
+
+  // A session is a device in scope, and this leg has no device to build for: it refuses rather than
+  // starting a runner and taking its lease, which is more host state than `--build-only` asked for.
+  expect(response.ok).toBe(false);
+  if (!response.ok) {
+    expect(response.error.details).toMatchObject({
+      reason: 'prepare_build_only_conflicts_with_device',
+    });
+  }
+  expect(prepareAppleRunnerCacheWithoutDeviceFixture).not.toHaveBeenCalled();
+  expect(prepareAppleRunner).not.toHaveBeenCalled();
+});
+
+test('prepare ios-runner without --build-only keeps the device route unchanged', async () => {
+  const { response, prepareAppleRunner } = await invokePrepare({
+    device: IOS_SIMULATOR,
+    flags: { udid: IOS_SIMULATOR.id },
+  });
+
+  expect(response.ok).toBe(true);
+  expect(prepareAppleRunner).toHaveBeenCalledTimes(1);
+  expect(prepareAppleRunnerCacheWithoutDeviceFixture).not.toHaveBeenCalled();
 });

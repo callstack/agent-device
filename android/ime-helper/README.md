@@ -52,6 +52,9 @@ adb shell am broadcast -p "$PACKAGE" \
 # Clear the focused field.
 adb shell am broadcast -p "$PACKAGE" -a com.callstack.agentdevice.imehelper.ACTION_CLEAR_TEXT
 
+# Read the primary clip while this IME is active (the route Android 10+ allows for a read).
+adb shell am broadcast -p "$PACKAGE" -a com.callstack.agentdevice.imehelper.ACTION_READ_CLIPBOARD_B64
+
 # Restore the previous IME (critical -- do not skip on a real device).
 adb shell ime set "$PREVIOUS_IME"
 ```
@@ -72,6 +75,21 @@ reports it as a rejected broadcast, so a malformed broadcast cannot crash the IM
 - `ACTION_INPUT_TEXT` (`--es text <string>`) -- commit text directly (subject to `adb shell`'s own
   tokenization; prefer the base64 variant for anything with spaces or non-ASCII).
 - `ACTION_CLEAR_TEXT` -- select-all and commit an empty string.
+- `ACTION_READ_CLIPBOARD_B64` -- read the primary clip as the current input method service (the
+  route Android 10+ allows for a clipboard read) and return the first explicit text item as base64 on
+  `data="text=<base64>"`. The helper establishes the whole route first — the selected IME through
+  `DEFAULT_INPUT_METHOD`, lock state through `KeyguardManager.isDeviceLocked`, and the
+  `android:read_clipboard` app-op through `AppOpsManager.checkOp`, the same gates the Android 16
+  `ClipboardService` applies — because the service answers a denied read with the same `false`/null
+  pair a genuinely empty clipboard produces. It runs the route check again after a negative pair:
+  the device can lock, or the app-op be ignored, between the preflight and the read. It reports an
+  empty clipboard only when the route held before and after and the presence check and the
+  read-back agree on a null clip. A clip with no text item returns code 4 with
+  `clipboard-no-text`. Every denied or indeterminate access — a missing clipboard service, an
+  unknown input method setting, a locked device, a denied app-op, a presence check the read-back
+  contradicts, or a framework call that threw — returns code 6 with `clipboard-denied:<cause>`;
+  a confirmed IME switch returns code 7; the helper never answers a denied access with an empty
+  clipboard.
 
 Protocol `android-ime-helper-v2` makes every known action answer with an **ordered result**
 (`goAsync()` + `setResult(...)`), so `am broadcast` blocks until the receiver finishes and prints
@@ -80,19 +98,23 @@ the transport prints when no receiver answered, so it is never a valid ack:
 
 | code | meaning |
 | --- | --- |
-| 1 | committed: `commitText` returned true — attempted dispatch, NOT final field content |
+| 1 | committed: `commitText` returned true — attempted dispatch, NOT final field content; or, for `ACTION_READ_CLIPBOARD_B64`, the primary-clip text on `data="text=<base64>"` |
 | 2 | `commitText` returned false |
 | 3 | no current input connection (no focused editor) |
 | 4 | rejected payload (too large / malformed base64 / empty / unknown action) |
 | 5 | protocol mismatch |
+| 6 | clipboard read indeterminate: the helper could not establish what the clipboard holds (missing service, unknown IME, a locked device or denied `android:read_clipboard` app-op found before the read or by the revalidation after a negative pair, a presence check the read-back contradicts, or a denied/thrown framework access) and the data names how (`clipboard-denied:<cause>`). Never an empty clipboard — the host fails closed on this code |
+| 7 | another keyboard was selected before the helper received the clipboard request or by the revalidation after a negative pair (`ime-changed`) |
 
-Result data and log lines carry **codes and lengths only** (`utf16=<n>`), never user text. An ack
-proves receiver acceptance and the attempted length/`commitText` return; editors may transform
-text, so final field content stays owned by fill's single read-back. The declared per-broadcast
-bound is a base64 extra of at most 64_000 chars (48_000 UTF-8 bytes decoded) — measured on-device
-(Pixel 7, API 36): up to 64_000 chars are delivered and committed, and the adb-shell channel itself
-breaks between 65_000 and 66_000 chars. Payloads above the bound are rejected with code 4, never
-silently truncated; the host chunks larger texts on code-point boundaries below the bound.
+Result data and log lines carry **codes and lengths only** (`utf16=<n>`), never user text — except
+the clipboard read's ack, whose whole answer is the copied text. An ack proves receiver
+acceptance and the attempted length/`commitText` return; editors may transform text, so final
+field content stays owned by fill's single read-back. The declared per-broadcast bound is a
+base64 extra of at most 64_000 chars (48_000 UTF-8 bytes decoded) — measured on-device (Pixel 7,
+API 36): up to 64_000 chars are delivered and committed, and the adb-shell channel itself breaks
+between 65_000 and 66_000 chars. Payloads above the bound are rejected with code 4, never
+silently truncated; the host chunks larger texts on code-point boundaries below the bound. A
+clipboard whose text exceeds the same bound is rejected with code 4 too, never truncated.
 
 An optional `--es protocol android-ime-helper-v2` extra is a defensive sanity check (not a
 security boundary): if present and it doesn't match, the broadcast is rejected with code 5.

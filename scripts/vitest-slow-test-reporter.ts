@@ -1,7 +1,7 @@
 import type { Reporter, TestCase } from 'vitest/node';
 
 /**
- * Slow-test ratchet (see docs/agents/testing.md "Speed rules").
+ * Slow-test ratchet.
  *
  * Unit tests must not wait real time: measured 2026-07-04, the unit suite's
  * wall clock was bounded by files whose tests slept through production
@@ -71,7 +71,7 @@ export function reportSlowTests(offenders: Offender[], write: (message: string) 
   write(
     `\nSlow-test gate: ${failing.length} test(s) exceeded ${ENFORCE_FACTOR}x the wall-clock budget.\n` +
       `Tests must not wait real time — inject the timeout/poll budget or assert the budget is\n` +
-      `wired instead of waiting it out (docs/agents/testing.md). If the runtime cost is genuinely\n` +
+      `wired instead of waiting it out. If the runtime cost is genuinely\n` +
       `irreducible, document the reason in the owning test or move it out of the unit lane.\n` +
       failing.map(line).join('\n'),
   );

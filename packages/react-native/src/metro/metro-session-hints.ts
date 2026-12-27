@@ -6,11 +6,19 @@ import path from 'node:path';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { safeSessionName } from '@agent-device/host-kit/session-paths';
 import { resolveMetroServerUrl, type MetroReloadTargetInput } from './metro-reload-endpoints.ts';
+import {
+  resolveMetroAttachServerUrl,
+  type MetroAppTarget,
+  type ResolvedMetroReloadServer,
+} from './metro-dev-server-discovery.ts';
 
-/** Reload control and the prepared device addresses that may reuse it on a fresh open. */
+/** Reload control, the prepared device addresses that may reuse it, and the app the session opened. */
 export type MetroSessionHints = {
-  controlBaseUrl: string;
+  /** Absent when the session opened an app without any dev-server hint to bind. */
+  controlBaseUrl?: string;
   deviceBaseUrls?: string[];
+  /** The app this session opened, so a reload can ask that app's host about it. */
+  app?: MetroAppTarget;
 };
 
 export type MetroSessionScope = { stateDir: string; session: string };
@@ -46,90 +54,119 @@ export function writeMetroSessionHints(
 }
 
 export function readMetroSessionHints(options: MetroSessionScope): MetroSessionHints | undefined {
-  const filePath = metroSessionHintsPath(options.stateDir, options.session);
-  let raw: string;
-  try {
-    raw = fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return undefined;
-  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(
+      fs.readFileSync(metroSessionHintsPath(options.stateDir, options.session), 'utf8'),
+    );
   } catch {
     return undefined;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
   const record = parsed as Record<string, unknown>;
+  const app = readStoredAppTarget(record.app);
+  const deviceBaseUrls = Array.isArray(record.deviceBaseUrls)
+    ? record.deviceBaseUrls.filter((value): value is string => typeof value === 'string')
+    : undefined;
+  const controlBaseUrl = readControlBaseUrl(record);
+  if (!controlBaseUrl) return app ? { app } : undefined;
+  return { controlBaseUrl, ...(deviceBaseUrls ? { deviceBaseUrls } : {}), ...(app ? { app } : {}) };
+}
+
+function readControlBaseUrl(record: Record<string, unknown>): string | undefined {
   try {
-    const runtime = {
-      metroHost: typeof record.metroHost === 'string' ? record.metroHost : undefined,
-      metroPort: typeof record.metroPort === 'number' ? record.metroPort : undefined,
-      bundleUrl: typeof record.bundleUrl === 'string' ? record.bundleUrl : undefined,
-    };
-    if (
-      typeof record.controlBaseUrl !== 'string' &&
-      Object.values(runtime).every((value) => value === undefined)
-    )
-      return undefined;
-    const url =
-      typeof record.controlBaseUrl === 'string'
-        ? new URL(record.controlBaseUrl)
-        : resolveMetroServerUrl({ runtime });
-    return url.protocol === 'http:' || url.protocol === 'https:'
-      ? {
-          controlBaseUrl: url.toString(),
-          ...(Array.isArray(record.deviceBaseUrls)
-            ? {
-                deviceBaseUrls: record.deviceBaseUrls.filter(
-                  (value): value is string => typeof value === 'string',
-                ),
-              }
-            : {}),
-        }
-      : undefined;
+    const address =
+      typeof record.controlBaseUrl === 'string' && record.controlBaseUrl
+        ? record.controlBaseUrl
+        : runtimeServerUrl(readStoredRuntimeHints(record));
+    if (!address) return undefined;
+    const url = new URL(address);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : undefined;
   } catch {
     return undefined;
   }
+}
+
+function readStoredAppTarget(value: unknown): MetroAppTarget | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const platform =
+    record.platform === 'ios' || record.platform === 'android' ? record.platform : undefined;
+  const deviceId = typeof record.deviceId === 'string' ? record.deviceId : undefined;
+  if (!platform || !deviceId) return undefined;
+  const deviceKind =
+    record.deviceKind === 'simulator' ||
+    record.deviceKind === 'emulator' ||
+    record.deviceKind === 'device'
+      ? record.deviceKind
+      : undefined;
+  return {
+    platform,
+    deviceId,
+    ...(deviceKind ? { deviceKind } : {}),
+    ...(typeof record.appId === 'string' ? { appId: record.appId } : {}),
+    ...(typeof record.simulatorSetPath === 'string'
+      ? { simulatorSetPath: record.simulatorSetPath }
+      : {}),
+    // Only an explicit `true` says the device is hosted here; a record from before this field, or a
+    // provider device, reads as not proven local.
+    ...(record.hostedLocally === true ? { hostedLocally: true } : {}),
+  };
+}
+
+function readStoredRuntimeHints(record: Record<string, unknown>): {
+  metroHost?: string;
+  metroPort?: number;
+  bundleUrl?: string;
+} {
+  return {
+    metroHost: typeof record.metroHost === 'string' ? record.metroHost : undefined,
+    metroPort: typeof record.metroPort === 'number' ? record.metroPort : undefined,
+    bundleUrl: typeof record.bundleUrl === 'string' ? record.bundleUrl : undefined,
+  };
 }
 
 export function clearMetroSessionHints(options: MetroSessionScope): void {
   fs.rmSync(metroSessionHintsPath(options.stateDir, options.session), { force: true });
 }
 
-/** Resolves a control address; device-facing runtime hints are only an explicit fallback. */
-export function resolveSessionMetroServerUrl(
+/**
+ * Resolves the dev server a read-only attach talks to: explicit flags, then the session's binding, then
+ * the address the session's app itself reports, then the default. Device-facing runtime hints are only
+ * an explicit fallback.
+ */
+export async function resolveSessionMetroAttachServerUrl(
   scope: MetroSessionScope,
+  host: HostEnvironment,
   input: MetroReloadTargetInput = {},
-): URL {
+): Promise<ResolvedMetroReloadServer> {
+  const { runtime, app } = readMetroSession(scope);
   const complete =
     input.bundleUrl !== undefined ||
     (input.metroHost !== undefined && input.metroPort !== undefined);
-  return resolveMetroServerUrl({
+  return await resolveMetroAttachServerUrl({
     ...input,
-    runtime: (complete ? undefined : readScopedMetroSessionRuntime(scope)) ?? input.runtime,
+    runtime: (complete ? undefined : runtime) ?? input.runtime,
+    app,
+    host,
   });
 }
 
-function readScopedMetroSessionRuntime(scope: MetroSessionScope): SessionRuntimeHints | undefined {
+/** Reads the address and the app from the same session record. */
+export function readMetroSession(options: MetroSessionOptions | MetroSessionScope): {
+  runtime?: SessionRuntimeHints;
+  app?: MetroAppTarget;
+} {
   try {
-    const binding = readMetroSessionHints(scope);
-    return binding ? { bundleUrl: binding.controlBaseUrl } : undefined;
+    const scope = 'host' in options ? resolveMetroSessionScope(options) : options;
+    const hints = readMetroSessionHints(scope);
+    return {
+      app: hints?.app,
+      runtime: hints?.controlBaseUrl ? { bundleUrl: hints.controlBaseUrl } : undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
-}
-
-export function readMetroSessionRuntime(
-  options: MetroSessionOptions,
-): SessionRuntimeHints | undefined {
-  let scope: MetroSessionScope;
-  try {
-    scope = resolveMetroSessionScope(options);
-  } catch {
-    return undefined;
-  }
-  return readScopedMetroSessionRuntime(scope);
 }
 
 function runtimeServerUrl(runtime: SessionRuntimeHints | undefined): string | undefined {
@@ -166,21 +203,44 @@ export type MetroSessionOpenInput = {
   runtime: SessionRuntimeHints | undefined;
   explicitRuntime: boolean;
   sessionReused: boolean;
+  /** The app the open launched, so a later reload can ask its host for the app's own address. */
+  app?: MetroAppTarget;
 };
 
+/**
+ * Records what `open` left behind: the address it bound, or the app it launched when it bound none. An
+ * open never drops a record the session still needs, and a fresh session never inherits one.
+ */
 export function recordOpenedMetroSession(
   options: MetroSessionOptions,
   input: MetroSessionOpenInput,
 ): void {
   try {
     const scope = resolveMetroSessionScope(options);
+    const stored = readMetroSessionHints(scope);
+    const app = input.app ? keepProvenHost(input.app, stored?.app) : undefined;
     const url = runtimeServerUrl(input.runtime);
-    if (url) {
-      const binding = input.explicitRuntime ? undefined : readMetroSessionHints(scope);
-      if (binding && (input.sessionReused || binding.deviceBaseUrls?.includes(url))) return;
-      writeMetroSessionHints({ ...scope, hints: { controlBaseUrl: url } });
-    } else if (!input.sessionReused) clearMetroSessionHints(scope);
+    // A prepared binding may publish a different device URL from the reload control address.
+    const reuse = input.sessionReused || (url && stored?.deviceBaseUrls?.includes(url));
+    if (url && (input.explicitRuntime || !stored?.controlBaseUrl || !reuse)) {
+      writeMetroSessionHints({ ...scope, hints: { controlBaseUrl: url, ...(app ? { app } : {}) } });
+    } else if (app) {
+      writeMetroSessionHints({ ...scope, hints: { ...(reuse ? stored : undefined), app } });
+    } else if (!reuse) {
+      clearMetroSessionHints(scope);
+    }
   } catch {}
+}
+
+/**
+ * Keeps the host trait an earlier open proved for the same device. An open that resolves the device
+ * from the session rather than from an inventory reports nothing about where it runs, and that silence
+ * must not erase what was already proven about this device.
+ */
+function keepProvenHost(app: MetroAppTarget, stored: MetroAppTarget | undefined): MetroAppTarget {
+  if (app.hostedLocally !== undefined) return app;
+  if (!stored || stored.deviceId !== app.deviceId) return app;
+  return stored.hostedLocally === undefined ? app : { ...app, hostedLocally: stored.hostedLocally };
 }
 
 export function clearMetroSessionHintsQuietly(options: MetroSessionOptions): void {

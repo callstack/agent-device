@@ -14,6 +14,7 @@ import {
   createLiveTestHostEnvironment,
   mkdtempForTestSync,
   pinOwnProcessStartTime,
+  staleBirthTokenLike,
 } from '@agent-device/test-kit';
 
 pinOwnProcessStartTime(hostProcess);
@@ -111,7 +112,7 @@ test('device release --stale settles a provably dead owner daemonlessly and refu
   }
 });
 
-test('device status --stale offers the exact release command for provably dead owners', async () => {
+test('device status --stale offers the exact release command for reclaimable owners', async () => {
   const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
   try {
     writeClaim(claimsDir, {
@@ -129,14 +130,14 @@ test('device status --stale offers the exact release command for provably dead o
     });
     assert.match(
       result.stdout,
-      /Release provably dead owners with: agent-device device release --stale/,
+      /Release reclaimable owners with: agent-device device release --stale/,
     );
   } finally {
     fs.rmSync(claimsDir, { recursive: true, force: true });
   }
 });
 
-test('device release --stale renders per-claim outcomes with a live-owner hint in text mode', async () => {
+test('device release --stale renders per-claim outcomes with refusal hints in text mode', async () => {
   const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
   const stateDir = mkdtempForTestSync('agent-device-cli-release-state-');
   const owner = readCurrentOwnerIdentity();
@@ -159,6 +160,15 @@ test('device release --stale renders per-claim outcomes with a live-owner hint i
       ownerStartTime: owner.startTime,
       stateDir: process.cwd(),
     });
+    writeClaim(claimsDir, {
+      deviceKey: 'local:android:none:emulator-5558',
+      id: 'emulator-5558',
+      name: 'Reused Pixel',
+      session: 'reused-session',
+      ownerPid: owner.pid,
+      ownerStartTime: staleBirthTokenLike(owner.startTime),
+      stateDir: process.cwd(),
+    });
 
     const result = await runCliCapture(['device', 'release', '--stale'], {
       env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir },
@@ -166,6 +176,14 @@ test('device release --stale renders per-claim outcomes with a live-owner hint i
     assert.match(result.stdout, /released android Dead Pixel session=dead-session/);
     assert.match(result.stdout, /refused android Live Pixel session=live-session[^\n]*live-owner/);
     assert.match(result.stdout, /agent-device daemon stop --state-dir/);
+    assert.match(
+      result.stdout,
+      /refused android Reused Pixel session=reused-session[^\n]*owner-pid-reused \(owner-process-reused\); only reclaimable owners are released/,
+    );
+    assert.equal(
+      fs.existsSync(hashedClaimPath(claimsDir, 'local:android:none:emulator-5558')),
+      true,
+    );
   } finally {
     fs.rmSync(claimsDir, { recursive: true, force: true });
     fs.rmSync(stateDir, { recursive: true, force: true });
@@ -278,14 +296,12 @@ test('stale release inspects retained resource evidence before gateway compositi
     fs.writeFileSync(resourcePath, '{');
     process.env.AGENT_DEVICE_CLAIMS_DIR = claimsDir;
     const composed: string[] = [];
-    const outcomes = await runStaleDeviceClaimRelease(
-      {},
-      createLiveTestHostEnvironment(),
-      (stateDir) => {
+    const outcomes = await runStaleDeviceClaimRelease({}, createLiveTestHostEnvironment(), {
+      composeRecovery: (stateDir) => {
         composed.push(stateDir);
         throw new Error('retained evidence must not compose a gateway');
       },
-    );
+    });
     assert.deepEqual(composed, []);
     assert.equal(outcomes[0]?.status, 'retained');
     assert.equal(outcomes[0]?.reason, 'app-log-descriptor-invalid');
@@ -326,10 +342,8 @@ test('recovery is composed per claim from the stale owner state dir, never the c
     process.env.AGENT_DEVICE_CLAIMS_DIR = claimsDir;
 
     const composedFor: string[] = [];
-    const outcomes = await runStaleDeviceClaimRelease(
-      {},
-      createLiveTestHostEnvironment(),
-      (stateDir) => {
+    const outcomes = await runStaleDeviceClaimRelease({}, createLiveTestHostEnvironment(), {
+      composeRecovery: (stateDir) => {
         composedFor.push(stateDir);
         return {
           reconcile: async (claim) => {
@@ -339,7 +353,7 @@ test('recovery is composed per claim from the stale owner state dir, never the c
           dispose: async () => {},
         };
       },
-    );
+    });
 
     assert.deepEqual([...composedFor].sort(), [ownerDirA, ownerDirB].sort());
     assert.equal(outcomes.filter((outcome) => outcome.status === 'released').length, 2);

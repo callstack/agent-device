@@ -62,6 +62,7 @@ test('buildReplayFailureDivergence: routes through the freshness-retry wrapper a
     action: 'press',
     markedAt: Date.now(),
     baselineCount: 20,
+    baselineContent: [],
     routeComparable: false,
   };
   sessionStore.publish(sessionName, session);

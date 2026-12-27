@@ -3,6 +3,7 @@ import {
   normalizeError,
   toAppErrorCode,
   type NormalizedError,
+  type ReasonTable,
 } from '@agent-device/kernel/errors';
 import path from 'node:path';
 import { isPositiveFiniteRect, unionRects } from '@agent-device/kernel/rect';
@@ -22,6 +23,7 @@ import { deriveMobileSnapshotHiddenContentHints } from '@agent-device/capture-ki
 import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
 import {
   buildUiHierarchySnapshot,
+  androidUiHierarchyEntries,
   parseUiHierarchyTree,
   type AndroidBuiltSnapshot,
   type AndroidUiHierarchySnapshotOptions,
@@ -30,8 +32,10 @@ import {
 import { buildAndroidSnapshotClickabilityEvidence } from './snapshot-clickability.ts';
 import { resolveAndroidAdbProvider, type AndroidAdbProvider } from './adb-executor.ts';
 import { sleep } from './adb.ts';
-import { buildAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capture.ts';
-import { readAndroidHelperStderrDiagnostic } from './instrumentation-helper.ts';
+import {
+  buildAndroidSnapshotHelperCaptureOptions,
+  formatAndroidSnapshotHelperFailureReason,
+} from './snapshot-helper-capture.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_CAPTURE_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_COMMAND_TIMEOUT_MS,
@@ -41,30 +45,39 @@ import {
 } from './snapshot-helper-types.ts';
 import {
   captureAndroidSnapshotWithHelper,
-  ensureAndroidSnapshotHelper,
   forgetAndroidSnapshotHelperInstall,
-  stopAndroidSnapshotHelperSession,
   type AndroidAdbExecutor,
   type AndroidSnapshotHelperArtifact,
-  type AndroidSnapshotHelperInstallPolicy,
   type AndroidSnapshotHelperInstallResult,
   type AndroidSnapshotHelperOutput,
 } from './snapshot-helper.ts';
 import {
   acquireAndroidSnapshotHelperSession,
-  getLiveAndroidSnapshotHelperSession,
+  isAndroidHelperBorrowed,
+  rejectAndroidHelperContent,
+  resolveAndroidSnapshotHelperCaptureOwnership,
+  runAndroidHelperOneShot,
+  runAndroidHelperOperation,
+  type AndroidSnapshotHelperSessionAcquisition,
 } from './snapshot-helper-session-lifecycle.ts';
 import { captureFromAndroidSnapshotHelperSession } from './snapshot-helper-session.ts';
-import { isAndroidSnapshotHelperNotCurrentError } from './snapshot-helper-install.ts';
+import { isAndroidSnapshotHelperSessionGenerationChanged } from './snapshot-helper-session-protocol.ts';
 import {
-  getAndroidSnapshotHelperSessionDeviceKey,
+  createAndroidHelperInstallStep,
+  isAndroidSnapshotHelperNotCurrentError,
+  type AndroidSnapshotHelperInstallCheck,
+} from './snapshot-helper-install.ts';
+import {
+  isAndroidHelperAdmissionRevoked,
   isAndroidSnapshotHelperRuntimeOccupiedError,
+  getAndroidSnapshotHelperSessionDeviceKey,
 } from './snapshot-helper-retirement.ts';
 import { requireAndroidAdbHost } from './adb-host.ts';
 import { parseAndroidSnapshotHelperManifest } from './snapshot-helper-artifact.ts';
 import type {
   AndroidSnapshotBackendMetadata,
   AndroidUiHierarchyCapture,
+  AndroidUiHierarchyReply,
 } from './snapshot-types.ts';
 import {
   classifyAndroidHelperContent,
@@ -78,7 +91,6 @@ import {
 import {
   captureRetryingRefusedAndroidSnapshotHelperStart,
   resetAndroidSnapshotHelperRuntime,
-  retireAndroidSnapshotHelperAfterContentFailure,
 } from './snapshot-helper-runtime.ts';
 import {
   ANDROID_SNAPSHOT_PRESENTATION_DEFAULT_DEADLINE_MS,
@@ -108,6 +120,11 @@ const HELPER_CONTENT_RECAPTURE_DELAY_MS = 250;
  * a busy screen run a snapshot past the daemon request envelope.
  */
 const HELPER_CONTENT_RECAPTURE_WINDOW_MS = 10_000;
+const SNAPSHOT_HELPER_READ_REASONS = {
+  // The shared helper cannot answer this read; only its owner can replace it.
+  sessionUnavailable: { reason: 'android-snapshot-helper-session-unavailable' },
+} as const satisfies ReasonTable<'android snapshot helper read'>;
+
 /**
  * The diagnostic phase of a capture through the snapshot helper's persistent session. Its
  * `data.transport` names the session transport, and `data.answered` is false when the session
@@ -126,21 +143,14 @@ export type AndroidSnapshotOptions = SnapshotOptions & {
   appBundleId?: string;
   signal?: AbortSignal;
   helperArtifact?: AndroidSnapshotHelperArtifact;
-  helperInstallPolicy?: AndroidSnapshotHelperInstallPolicy;
   helperSessionScope?: AndroidHelperSessionScope;
   /** The interactor contract's one-off read: no install, no kept session, no re-capture after `settleBy`. */
   transient?: InteractorSnapshotOptions['transient'];
   helperAdb?: AndroidAdbExecutor | AndroidAdbProvider;
   includeHiddenContentHints?: boolean;
+  keepVerticalScrollers?: true;
   androidPresentation?: AndroidSnapshotPresentationOptions;
 };
-
-export async function captureAndroidUiHierarchyXml(
-  device: DeviceInfo,
-  options: AndroidSnapshotOptions = {},
-): Promise<string> {
-  return (await captureAndroidUiHierarchy(device, options)).xml;
-}
 
 export async function snapshotAndroid(
   device: DeviceInfo,
@@ -152,8 +162,7 @@ export async function snapshotAndroid(
   // the same box the tree was measured against, and a display the helper could not address stays
   // absent rather than becoming a zero.
   const viewport = androidSnapshotViewportFromHelperMetadata(capture.helperMetadata);
-  const xml = capture.xml;
-  const tree = parseUiHierarchyTree(xml);
+  const tree = parseUiHierarchyTree(capture.entries);
   const androidSnapshot = withOcclusionScanDisclosure(capture.metadata, tree);
   const keyboard = androidSnapshotKeyboardFromTree(tree, capture.metadata);
   const presentationOptions: AndroidUiHierarchySnapshotOptions = {
@@ -173,7 +182,7 @@ export async function snapshotAndroid(
       applyHiddenContentHintsToInteractiveSnapshot({
         options: presentationOptions,
         tree,
-        xml,
+        entries: capture.entries,
         interactiveSnapshot: built,
       });
     }
@@ -189,6 +198,11 @@ export async function snapshotAndroid(
     return createAndroidSnapshotCapture(result, {
       clickability: buildAndroidSnapshotClickabilityEvidence(built),
       occlusionContext,
+      screenReaderOrder: async () => {
+        const { buildAndroidScreenReaderOrderEvidence } =
+          await import('./snapshot-screen-reader-order.ts');
+        return buildAndroidScreenReaderOrderEvidence(tree, built);
+      },
     });
   } catch (error) {
     if (!isAndroidSnapshotPresentationFailure(error)) throw error;
@@ -278,12 +292,12 @@ function androidSnapshotTruncationFields(
 function applyHiddenContentHintsToInteractiveSnapshot(params: {
   options: AndroidSnapshotOptions;
   tree: AndroidUiHierarchy;
-  xml: string;
+  entries: AndroidUiHierarchyCapture['entries'];
   interactiveSnapshot: AndroidBuiltSnapshot;
 }): void {
   if (
     collectExistingHiddenContentHints(params.interactiveSnapshot.nodes).size > 0 ||
-    hasAndroidScrollActionAttributes(params.xml)
+    hasAndroidScrollActionAttributes(params.entries)
   ) {
     return;
   }
@@ -292,64 +306,51 @@ function applyHiddenContentHintsToInteractiveSnapshot(params: {
     ...params.options,
     interactiveOnly: false,
   });
-  const presentationHints = deriveMobileSnapshotHiddenContentHints(attachRefs(fullSnapshot.nodes));
-  applyHiddenContentHintsToInteractiveNodes(
-    presentationHints,
-    fullSnapshot,
-    params.interactiveSnapshot,
-  );
+  const fullNodes = attachRefs(fullSnapshot.nodes, 'dense', 'android');
+  const hints = deriveMobileSnapshotHiddenContentHints(fullNodes);
+  applyHiddenContentHintsToInteractiveNodes(hints, fullSnapshot, params.interactiveSnapshot);
 }
 
 export async function captureAndroidUiHierarchy(
   device: DeviceInfo,
   options: AndroidSnapshotOptions = {},
 ): Promise<AndroidUiHierarchyCapture> {
+  // Resolved once: the key, the exec and the spawn of this capture all come from this one provider.
   const adbProvider = resolveAndroidAdbProvider(device, options.helperAdb);
-  const helper = await withDiagnosticTimer(
-    'android_snapshot_helper_artifact_resolution',
-    async () =>
-      await resolveAndroidSnapshotHelperArtifact(
-        options.helperArtifact ?? adbProvider.snapshotHelperArtifact,
-      ),
-  );
-  if (helper.artifact) {
-    return await captureAndroidUiHierarchyWithHelper(
+  const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider);
+  // Admitted before the artifact resolves, so a reset after this keeps its start unpublished.
+  return await runAndroidHelperOperation(async (operation) => {
+    const helper = await withDiagnosticTimer(
+      'android_snapshot_helper_artifact_resolution',
+      async () =>
+        await resolveAndroidSnapshotHelperArtifact(
+          options.helperArtifact ?? adbProvider.snapshotHelperArtifact,
+        ),
+    );
+    if (!helper.artifact) {
+      emitDiagnostic({
+        level: 'error',
+        phase: 'android_snapshot_helper_unavailable',
+        data: { reason: helper.errorReason ?? 'artifact_not_found' },
+      });
+      throw androidSnapshotHelperUnavailableError(helper.errorReason);
+    }
+    const { ownsHelperSession, releaseHelperSession } =
+      await resolveAndroidSnapshotHelperCaptureOwnership(helperDeviceKey, {
+        transient: options.transient !== undefined,
+        helperSessionScope: options.helperSessionScope,
+      });
+    operation.releaseOnExit = releaseHelperSession;
+    return await captureAndroidHelperContentWithinWindow({
       device,
       options,
-      adbProvider.exec,
-      helper.artifact,
-    );
-  }
-
-  emitDiagnostic({
-    level: 'error',
-    phase: 'android_snapshot_helper_unavailable',
-    data: { reason: helper.errorReason ?? 'artifact_not_found' },
-  });
-  throw androidSnapshotHelperUnavailableError(helper.errorReason);
-}
-
-async function captureAndroidUiHierarchyWithHelper(
-  device: DeviceInfo,
-  options: AndroidSnapshotOptions,
-  adb: AndroidAdbExecutor,
-  artifact: AndroidSnapshotHelperArtifact,
-): Promise<AndroidUiHierarchyCapture> {
-  const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
-  const releaseHelperSession = await releasesHelperSessionAfterCapture(options, helperDeviceKey);
-  try {
-    return await captureAndroidHelperContentWithinWindow({
-      options,
-      adb,
-      adbProvider: resolveAndroidAdbProvider(device, options.helperAdb),
-      artifact,
+      adb: adbProvider.exec,
+      adbProvider,
+      artifact: helper.artifact,
       helperDeviceKey,
+      ownsHelperSession,
     });
-  } finally {
-    if (releaseHelperSession) {
-      await stopAndroidSnapshotHelperSession(helperDeviceKey);
-    }
-  }
+  });
 }
 
 /**
@@ -357,14 +358,17 @@ async function captureAndroidUiHierarchyWithHelper(
  * window has closed by the time the next attempt would start.
  */
 async function captureAndroidHelperContentWithinWindow(params: {
+  device: DeviceInfo;
   options: AndroidSnapshotOptions;
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
   artifact: AndroidSnapshotHelperArtifact;
   helperDeviceKey: string;
+  ownsHelperSession: boolean;
 }): Promise<AndroidUiHierarchyCapture> {
   const { options } = params;
   const recaptureDeadlineMs = resolveContentRecaptureDeadlineMs(options);
+  const canInstall = params.ownsHelperSession && options.transient === undefined;
   const rejectContentUnavailable = async (
     contentRecovery: AndroidHelperContentRecoveryDecision,
     attempts: number,
@@ -376,8 +380,19 @@ async function captureAndroidHelperContentWithinWindow(params: {
       artifact: params.artifact,
       adb: params.adb,
       signal: options.signal,
-      retireHelper: options.transient === undefined,
+      retireHelper: canInstall,
+      revision: installCheck.revision(),
     });
+  const installCheck = createAndroidHelperInstallStep({
+    adb: params.adb,
+    adbProvider: params.adbProvider,
+    artifact: params.artifact,
+    deviceKey: params.helperDeviceKey,
+    installPolicy: canInstall ? 'missing-or-outdated' : 'current-only',
+    command: 'snapshot',
+    timeoutMs: HELPER_INSTALL_TIMEOUT_MS,
+    signal: options.signal,
+  });
   let previousDecision: AndroidHelperContentRecoveryDecision | undefined;
   for (let attempt = 0; ; attempt += 1) {
     if (previousDecision) {
@@ -388,6 +403,8 @@ async function captureAndroidHelperContentWithinWindow(params: {
     }
     const settled = await captureAndroidHelperContentAttempt({
       ...params,
+      ownsHelperSession: !isAndroidHelperBorrowed(params.ownsHelperSession),
+      installCheck,
       attempt,
       previousContentReason: previousDecision?.reason,
     });
@@ -407,65 +424,6 @@ function resolveContentRecaptureDeadlineMs(options: AndroidSnapshotOptions): num
   );
 }
 
-/** A transient read keeps a session it found running and releases one it had to start. */
-async function releasesHelperSessionAfterCapture(
-  options: AndroidSnapshotOptions,
-  helperDeviceKey: string,
-): Promise<boolean> {
-  if (options.transient)
-    return (await getLiveAndroidSnapshotHelperSession(helperDeviceKey)) === undefined;
-  return options.helperSessionScope !== 'daemon-session';
-}
-
-/** A transient read never installs the helper; it uses one that is already current. */
-function resolveHelperInstallPolicy(
-  options: AndroidSnapshotOptions,
-): AndroidSnapshotHelperInstallPolicy {
-  return options.transient
-    ? 'current-only'
-    : (options.helperInstallPolicy ?? 'missing-or-outdated');
-}
-
-async function installAndroidSnapshotHelper(
-  options: AndroidSnapshotOptions,
-  adb: AndroidAdbExecutor,
-  adbProvider: AndroidAdbProvider,
-  artifact: AndroidSnapshotHelperArtifact,
-  deviceKey: string,
-): Promise<AndroidSnapshotHelperInstallResult> {
-  const install = await withDiagnosticTimer(
-    'android_snapshot_helper_install',
-    async () =>
-      await ensureAndroidSnapshotHelper({
-        adb,
-        adbProvider,
-        artifact,
-        deviceKey,
-        installPolicy: resolveHelperInstallPolicy(options),
-        timeoutMs: HELPER_INSTALL_TIMEOUT_MS,
-        signal: options.signal,
-      }),
-    {
-      packageName: artifact.manifest.packageName,
-      versionCode: artifact.manifest.versionCode,
-      installPolicy: resolveHelperInstallPolicy(options),
-    },
-  );
-  emitDiagnostic({
-    phase: 'android_snapshot_helper_install_decision',
-    data: {
-      packageName: install.packageName,
-      versionCode: install.versionCode,
-      installedVersionCode: install.installedVersionCode,
-      artifactSha256: artifact.manifest.sha256,
-      installedSha256: install.installedSha256,
-      installed: install.installed,
-      reason: install.reason,
-    },
-  });
-  return install;
-}
-
 async function captureAndroidUiHierarchyFromHelper(params: {
   idleWait?: AndroidSnapshotHelperCaptureOptions['idleWait'];
   signal?: AbortSignal;
@@ -473,8 +431,10 @@ async function captureAndroidUiHierarchyFromHelper(params: {
   adbProvider: AndroidAdbProvider;
   artifact: AndroidSnapshotHelperArtifact;
   helperDeviceKey: string;
+  ownsHelperSession: boolean;
+  installCheck: AndroidSnapshotHelperInstallCheck;
 }): Promise<AndroidSnapshotHelperOutput> {
-  const { signal, adb, adbProvider, artifact, helperDeviceKey } = params;
+  const { signal, adb, adbProvider, artifact, helperDeviceKey, installCheck } = params;
   const captureOptions = buildAndroidSnapshotHelperCaptureOptions({
     adb,
     adbProvider,
@@ -483,17 +443,19 @@ async function captureAndroidUiHierarchyFromHelper(params: {
     signal,
   });
   captureOptions.idleWait = params.idleWait;
+  captureOptions.ownsHelperSession = params.ownsHelperSession;
   let sessionCapture: AndroidSnapshotHelperOutput | undefined;
   // A helper that reached a ready session was started, so a refused start after it is not #4109.
   let sessionReady = false;
+  let resetBeforeOneShot = false;
   try {
     await withDiagnosticTimer(
       ANDROID_SNAPSHOT_HELPER_SESSION_CAPTURE_PHASE,
       async () => {
-        const acquired = await acquireAndroidSnapshotHelperSession(captureOptions);
+        const acquired = await acquireAndroidSnapshotHelperSession(captureOptions, installCheck);
         sessionReady = acquired !== undefined;
         if (acquired) {
-          sessionCapture = await captureFromAndroidSnapshotHelperSession(acquired, captureOptions);
+          sessionCapture = await captureOverCurrentSession(acquired, captureOptions, installCheck);
         }
       },
       () => ({
@@ -505,9 +467,20 @@ async function captureAndroidUiHierarchyFromHelper(params: {
       }),
     );
     if (sessionCapture) return sessionCapture;
+    if (params.ownsHelperSession === false) {
+      throw new AppError('COMMAND_FAILED', 'The active Android helper cannot serve this read.', {
+        reason: SNAPSHOT_HELPER_READ_REASONS.sessionUnavailable.reason,
+      });
+    }
   } catch (error) {
     signal?.throwIfAborted();
-    if (isAndroidSnapshotHelperRuntimeOccupiedError(error)) {
+    if (isAndroidHelperBorrowed(params.ownsHelperSession) || installCheck.failed()) throw error;
+    // A reset or a one-shot run would force-stop the generation that replaced this one.
+    if (
+      isAndroidSnapshotHelperRuntimeOccupiedError(error) ||
+      isAndroidHelperAdmissionRevoked(error) ||
+      isAndroidSnapshotHelperSessionGenerationChanged(error)
+    ) {
       throw error;
     }
     emitDiagnostic({
@@ -515,12 +488,15 @@ async function captureAndroidUiHierarchyFromHelper(params: {
       phase: 'android_snapshot_helper_session_fallback',
       data: { reason: normalizeError(error).message },
     });
-    await resetAndroidSnapshotHelperRuntime({ adb, packageName: artifact.manifest.packageName });
+    resetBeforeOneShot = true;
   }
-  const captureOneShot = async () =>
+  const packageName = artifact.manifest.packageName;
+  const reset = () =>
+    resetAndroidSnapshotHelperRuntime({ adb, packageName, revision: installCheck.revision() });
+  const captureOneShot = async (checkAdmission: () => void) =>
     await withDiagnosticTimer(
       ANDROID_SNAPSHOT_HELPER_CAPTURE_PHASE,
-      async () => await captureAndroidSnapshotWithHelper(captureOptions),
+      () => captureAndroidSnapshotWithHelper(captureOptions, installCheck, checkAdmission),
       {
         packageName: artifact.manifest.packageName,
         version: artifact.manifest.version,
@@ -529,20 +505,58 @@ async function captureAndroidUiHierarchyFromHelper(params: {
         transport: 'instrumentation' satisfies AndroidSnapshotHelperTransport,
       },
     );
-  return await captureRetryingRefusedAndroidSnapshotHelperStart({
-    capture: captureOneShot,
-    sessionReady,
-    adb,
-    packageName: artifact.manifest.packageName,
-    signal,
-  });
+  return await runAndroidHelperOneShot(
+    { deviceKey: helperDeviceKey, adb, command: 'snapshot', ...(signal ? { signal } : {}) },
+    async (checkAdmission) => {
+      if (resetBeforeOneShot) await reset();
+      try {
+        return await captureRetryingRefusedAndroidSnapshotHelperStart({
+          capture: () => captureOneShot(checkAdmission),
+          installCheck,
+          sessionReady,
+          adb,
+          packageName,
+          signal,
+        });
+      } catch (error) {
+        if (!signal?.aborted && !installCheck.failed() && !isAndroidHelperAdmissionRevoked(error)) {
+          await reset();
+        }
+        throw error;
+      }
+    },
+  );
+}
+
+/** A replaced generation's read retries once, borrowing the session that replaced it. */
+async function captureOverCurrentSession(
+  acquired: AndroidSnapshotHelperSessionAcquisition,
+  options: AndroidSnapshotHelperCaptureOptions,
+  installCheck: AndroidSnapshotHelperInstallCheck,
+): Promise<AndroidSnapshotHelperOutput | undefined> {
+  try {
+    return await captureFromAndroidSnapshotHelperSession(acquired, options);
+  } catch (error) {
+    if (!isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
+    const borrowed = { ...options, ownsHelperSession: false };
+    const current = await acquireAndroidSnapshotHelperSession(borrowed, installCheck).catch(
+      (error) => {
+        if (isAndroidHelperAdmissionRevoked(error)) throw error;
+        return undefined;
+      },
+    );
+    if (!current) throw error;
+    return await captureFromAndroidSnapshotHelperSession(current, borrowed).catch(() => {
+      throw error;
+    });
+  }
 }
 
 function formatAndroidHelperCaptureResult(
   capture: AndroidSnapshotHelperOutput,
   artifact: AndroidSnapshotHelperArtifact,
   installReason: AndroidSnapshotHelperInstallResult['reason'],
-): AndroidUiHierarchyCapture {
+): AndroidUiHierarchyReply {
   return {
     xml: capture.xml,
     helperMetadata: capture.metadata,
@@ -576,27 +590,20 @@ type AndroidHelperContentAttempt =
   | { outcome: 'unusable'; decision: AndroidHelperContentRecoveryDecision };
 
 async function captureAndroidHelperContentAttempt(params: {
+  device: DeviceInfo;
   options: AndroidSnapshotOptions;
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
   artifact: AndroidSnapshotHelperArtifact;
   helperDeviceKey: string;
+  ownsHelperSession: boolean;
+  installCheck: ReturnType<typeof createAndroidHelperInstallStep>;
   attempt: number;
   previousContentReason: AndroidContentRecoveryReason | undefined;
 }): Promise<AndroidHelperContentAttempt> {
   const { options, adb, adbProvider, artifact, helperDeviceKey, attempt } = params;
-  let helperCapture: AndroidUiHierarchyCapture;
+  let helperCapture: AndroidUiHierarchyReply;
   try {
-    const install = await installAndroidSnapshotHelper(
-      options,
-      adb,
-      adbProvider,
-      artifact,
-      helperDeviceKey,
-    );
-    if (install.installed) {
-      await stopAndroidSnapshotHelperSession(helperDeviceKey);
-    }
     const capture = await captureAndroidUiHierarchyFromHelper({
       idleWait: options.idleWait,
       signal: options.signal,
@@ -604,23 +611,35 @@ async function captureAndroidHelperContentAttempt(params: {
       adbProvider,
       artifact,
       helperDeviceKey,
+      ownsHelperSession: params.ownsHelperSession,
+      installCheck: params.installCheck,
     });
-    helperCapture = formatAndroidHelperCaptureResult(capture, artifact, install.reason);
+    const installReason = attempt === 0 ? params.installCheck.firstReason() : 'current';
+    helperCapture = formatAndroidHelperCaptureResult(capture, artifact, installReason);
   } catch (error) {
     options.signal?.throwIfAborted();
-    if (isAndroidSnapshotHelperNotCurrentError(error)) throw error;
-    return {
-      outcome: 'captured',
-      capture: await rejectAndroidHelperCaptureFailure({
-        error,
-        helperDeviceKey,
-        artifact,
-        adb,
-      }),
-    };
+    if (
+      isAndroidSnapshotHelperNotCurrentError(error) ||
+      isAndroidHelperAdmissionRevoked(error) ||
+      isAndroidSnapshotHelperSessionGenerationChanged(error)
+    ) {
+      throw error;
+    }
+    return await rejectAndroidHelperCaptureFailure({
+      error,
+      helperDeviceKey,
+      artifact,
+      adb,
+      ownsHelperSession: params.ownsHelperSession,
+    });
   }
 
-  const content = classifyAndroidHelperContent(helperCapture.xml, helperCapture.metadata, {
+  // Every parsed reply measured the display, even one whose tree is about to be rejected. Loaded
+  // here, on the capture path, to keep the module out of this package's eager import closure.
+  const { recordDisplayDensity } = await import('@agent-device/host-kit/display-density-scope');
+  recordDisplayDensity(params.device.id, helperCapture.metadata.pixelDensity);
+  const entries = [...androidUiHierarchyEntries(helperCapture.xml)];
+  const content = classifyAndroidHelperContent(entries, helperCapture.metadata, {
     foregroundAppPackage: options.appBundleId,
   });
   if (content.outcome === 'unusable') {
@@ -639,7 +658,7 @@ async function captureAndroidHelperContentAttempt(params: {
   return {
     outcome: 'captured',
     capture: {
-      xml: helperCapture.xml,
+      entries,
       helperMetadata: helperCapture.helperMetadata,
       metadata: {
         ...helperCapture.metadata,
@@ -665,8 +684,9 @@ async function rejectAndroidHelperContentUnavailable(params: {
   artifact: AndroidSnapshotHelperArtifact;
   adb: AndroidAdbExecutor;
   signal?: AbortSignal;
-  /** A transient capture does not own the helper, so its content verdict leaves the helper alone. */
+  /** Only the helper owner may retire it after an unusable capture. */
   retireHelper: boolean;
+  revision?: AbortSignal;
 }): Promise<never> {
   emitDiagnostic({
     level: 'error',
@@ -679,7 +699,8 @@ async function rejectAndroidHelperContentUnavailable(params: {
     },
   });
   if (params.retireHelper) {
-    await retireAndroidSnapshotHelperAfterContentFailure({
+    await rejectAndroidHelperContent({
+      revision: params.revision,
       adb: params.adb,
       deviceKey: params.helperDeviceKey,
       packageName: params.artifact.manifest.packageName,
@@ -709,8 +730,11 @@ async function rejectAndroidHelperCaptureFailure(params: {
   helperDeviceKey: string;
   artifact: AndroidSnapshotHelperArtifact;
   adb: AndroidAdbExecutor;
+  ownsHelperSession: boolean;
 }): Promise<never> {
   const failureReason = formatAndroidSnapshotHelperFailureReason(params.error);
+  if (isAndroidHelperBorrowed(params.ownsHelperSession))
+    throw androidSnapshotHelperCaptureError(params.error, failureReason);
   emitDiagnostic({
     level: 'error',
     phase: 'android_snapshot_helper_failed',
@@ -719,31 +743,12 @@ async function rejectAndroidHelperCaptureFailure(params: {
       instrumentation: normalizeError(params.error).details?.instrumentation,
     },
   });
-  await stopAndroidSnapshotHelperSession(params.helperDeviceKey);
-  await resetAndroidSnapshotHelperRuntime({
-    adb: params.adb,
-    packageName: params.artifact.manifest.packageName,
-  });
   forgetAndroidSnapshotHelperInstall({
     deviceKey: params.helperDeviceKey,
     packageName: params.artifact.manifest.packageName,
     versionCode: params.artifact.manifest.versionCode,
   });
   throw androidSnapshotHelperCaptureError(params.error, failureReason);
-}
-
-function formatAndroidSnapshotHelperFailureReason(error: unknown): string {
-  const normalized = normalizeError(error);
-  const helperMessage = readHelperMessage(normalized.details?.helper);
-  if (helperMessage && helperMessage !== normalized.message) {
-    return `${normalized.message}: ${helperMessage}`;
-  }
-  if (helperMessage) return helperMessage;
-  // The cause line comes from the same diagnostic the details carry: a helper stream can hold
-  // snapshot text, so an unfiltered line must not become the reason (#4026).
-  const stderr = readAndroidHelperStderrDiagnostic(normalized.details?.stderr)?.stderr;
-  const firstLine = stderr?.split('\n').find((line) => line !== '');
-  return firstLine ? `${normalized.message}: ${firstLine}` : normalized.message;
 }
 
 function androidSnapshotHelperCaptureError(error: unknown, reason: string): AppError {
@@ -814,12 +819,6 @@ function liftedWireFields(normalized: NormalizedError): Record<string, string | 
   return fields;
 }
 
-function readHelperMessage(helper: unknown): string | undefined {
-  if (!helper || typeof helper !== 'object' || !('message' in helper)) return undefined;
-  const message = String(helper.message).trim();
-  return message && message !== 'null' ? message : undefined;
-}
-
 async function resolveAndroidSnapshotHelperArtifact(
   explicitArtifact?: AndroidSnapshotHelperArtifact,
 ): Promise<{ artifact?: AndroidSnapshotHelperArtifact; errorReason?: string }> {
@@ -868,8 +867,10 @@ function androidSnapshotHelperUnavailableError(errorReason: string | undefined):
 // therefore means the hints parsed from those attributes are already authoritative, and callers
 // fall back to guessing hidden content from geometry only when the helper reported no scrollable
 // node at all.
-function hasAndroidScrollActionAttributes(xml: string): boolean {
-  return xml.includes(' can-scroll-forward=') || xml.includes(' can-scroll-backward=');
+function hasAndroidScrollActionAttributes(entries: AndroidUiHierarchyCapture['entries']): boolean {
+  return entries.some(
+    ({ node }) => node.canScrollForward !== undefined || node.canScrollBackward !== undefined,
+  );
 }
 
 function collectExistingHiddenContentHints(

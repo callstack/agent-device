@@ -10,7 +10,13 @@ import {
   type ReadableSetting,
   type SettingName,
 } from '@agent-device/contracts/settings-catalog';
-import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import type { AppleRunnerCommandOptions } from '@agent-device/apple-runner';
+import {
+  isIosFamily,
+  isMacOs,
+  resolveDeviceAppleOs,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
   AppError,
@@ -19,20 +25,17 @@ import {
   type CommandAttemptFailure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import { setMacOsAppearance } from '../os/macos/apps.ts';
-import { runMacOsPermissionAction, type MacOsPermissionTarget } from '../os/macos/helper.ts';
+import type { MacOsPermissionTarget } from '@agent-device/contracts/macos-platform-leaf';
+import { macOsDesktop } from './macos-desktop.ts';
 import { closeIosApp } from './app-launch.ts';
 import { applySimctlSetting } from './simctl-settings.ts';
 import { readIosTextSize, setIosTextSize } from './settings-text-size.ts';
+import { setIosTimeZone } from './settings-timezone.ts';
+import { setIosLocale } from './settings-locale.ts';
 import { resolveIosApp } from './app-resolution.ts';
 import { buildSimctlArgsForDevice } from './simctl.ts';
 import { runSimctlForDevice } from './simctl-execution.ts';
-import {
-  invalidateSimulatorStatusBarOverrideCache,
-  rememberClearedStatusBarOverrides,
-  STATUS_BAR_COMMAND_TIMEOUT_MS,
-  withSimulatorStatusBarHeld,
-} from './screenshot-status-bar.ts';
+import { setSimulatorStatusBar } from './screenshot-status-bar.ts';
 import { ensureBootedSimulator, requireSimulatorDevice } from './simulator.ts';
 import { resolveAppleToolProvider, runXcrun } from './tool-provider.ts';
 
@@ -49,11 +52,22 @@ const APPLE_SIMULATOR_SETTINGS = [
   'reset-keychain',
   'permission',
   'text-size',
+  'timezone',
+  'locale',
   'faceid',
   'touchid',
 ] as const satisfies readonly SettingName[];
 
 export type AppleSimulatorSetting = (typeof APPLE_SIMULATOR_SETTINGS)[number];
+
+/** `simctl` has no network switch, so these settings only redraw the status bar. */
+function statusBarOnlyWarnings(setting: 'wifi' | 'airplane'): { warnings: string[] } {
+  return {
+    warnings: [
+      `settings ${setting} changes only the simulator status bar; the simulator keeps using the host Mac's network.`,
+    ],
+  };
+}
 
 // fallow-ignore-next-line complexity
 export async function setIosSetting(
@@ -63,8 +77,23 @@ export async function setIosSetting(
   appBundleId: string | undefined,
   options: SettingOptions | undefined,
   env: Readonly<EnvMap>,
-  signal?: AbortSignal,
+  runnerOptions: AppleRunnerCommandOptions = {},
 ): Promise<Record<string, unknown> | void> {
+  const { signal } = runnerOptions;
+  if (
+    device.kind === 'device' &&
+    resolveDeviceAppleOs(device) === 'ios' &&
+    (setting === 'wifi' || setting === 'airplane')
+  ) {
+    const { setIphoneRadio } = await import('./settings-iphone-radio.ts');
+    return await setIphoneRadio(
+      device,
+      setting,
+      parseSettingState(state),
+      appBundleId,
+      runnerOptions,
+    );
+  }
   if (isMacOs(device)) return await setMacOsHostSetting(setting, state, options, env);
   requireSimulatorDevice(device, 'settings');
   const normalized = APPLE_SIMULATOR_SETTINGS.find((name) => name === setting.toLowerCase());
@@ -102,66 +131,33 @@ export async function setIosSetting(
     case 'wifi': {
       const enabled = parseSettingState(state);
       const mode = enabled ? 'active' : 'failed';
-      // The write waits for the simulator's status bar window: a capture restores the bar it
-      // snapshotted, so a write that landed inside that window would be reverted by that restore.
-      await withSimulatorStatusBarHeld(
-        device,
-        async () => {
-          // Dropped before the command, not after it: a write that hits its deadline may still have
-          // reached `simctl`, so no answer about the bar survives the attempt either way.
-          invalidateSimulatorStatusBarOverrideCache(device);
-          await runSimctlForDevice(
-            device,
-            ['status_bar', device.id, 'override', '--wifiMode', mode],
-            { timeoutMs: STATUS_BAR_COMMAND_TIMEOUT_MS },
-          );
-        },
-        signal,
-      );
-      return;
+      await setSimulatorStatusBar(device, ['override', '--wifiMode', mode], signal);
+      return statusBarOnlyWarnings('wifi');
     }
     case 'airplane': {
       const enabled = parseSettingState(state);
-      // Same reason as `wifi`: the write waits for the capture window so a restore cannot undo it,
-      // and the command is bounded so a wedged `simctl` cannot hold the simulator's captures.
-      await withSimulatorStatusBarHeld(
+      await setSimulatorStatusBar(
         device,
-        async () => {
-          // Dropped before the command, as for `wifi`: a write that hits its deadline may still have
-          // reached `simctl`, so no answer about the bar survives the attempt.
-          invalidateSimulatorStatusBarOverrideCache(device);
-          if (enabled) {
-            await runSimctlForDevice(
-              device,
-              [
-                'status_bar',
-                device.id,
-                'override',
-                '--dataNetwork',
-                'hide',
-                '--wifiMode',
-                'failed',
-                '--wifiBars',
-                '0',
-                '--cellularMode',
-                'failed',
-                '--cellularBars',
-                '0',
-                '--operatorName',
-                '',
-              ],
-              { timeoutMs: STATUS_BAR_COMMAND_TIMEOUT_MS },
-            );
-          } else {
-            await runSimctlForDevice(device, ['status_bar', device.id, 'clear'], {
-              timeoutMs: STATUS_BAR_COMMAND_TIMEOUT_MS,
-            });
-            rememberClearedStatusBarOverrides(device);
-          }
-        },
+        enabled
+          ? [
+              'override',
+              '--dataNetwork',
+              'hide',
+              '--wifiMode',
+              'failed',
+              '--wifiBars',
+              '0',
+              '--cellularMode',
+              'failed',
+              '--cellularBars',
+              '0',
+              '--operatorName',
+              '',
+            ]
+          : ['clear'],
         signal,
       );
-      return;
+      return statusBarOnlyWarnings('airplane');
     }
     case 'faceid':
     case 'touchid': {
@@ -177,6 +173,10 @@ export async function setIosSetting(
     case 'text-size': {
       return await setIosTextSize(device, state);
     }
+    case 'timezone':
+      return await setIosTimeZone(device, state);
+    case 'locale':
+      return await setIosLocale(device, state);
     case 'appearance':
     case 'permission':
     case 'location':
@@ -204,7 +204,7 @@ async function setMacOsHostSetting(
   const normalized = MACOS_HOST_SETTINGS.find((name) => name === setting.toLowerCase());
   switch (normalized) {
     case 'appearance':
-      await setMacOsAppearance(state);
+      await macOsDesktop().setAppearance(state);
       return;
     case 'permission': {
       const action = parsePermissionAction(state);
@@ -215,7 +215,7 @@ async function setMacOsHostSetting(
         );
       }
       const permissionTarget = parseMacOsPermissionTarget(options?.permissionTarget);
-      return await runMacOsPermissionAction(action, permissionTarget, env);
+      return await macOsDesktop().runPermissionAction(action, permissionTarget, env);
     }
     case undefined:
       throw new AppError('UNSUPPORTED_OPERATION', `Unsupported macOS setting: ${setting}`);
@@ -224,21 +224,28 @@ async function setMacOsHostSetting(
   }
 }
 
-/**
- * The Apple read leg, exhaustive over the readable list: a setting joins `READABLE_SETTINGS` only
- * with an answer here, so a new readable name is a compile error on this map rather than a runtime
- * refusal hidden in a default case. The leaf that holds the value still refuses on its own fact.
- */
 const IOS_READABLE_SETTINGS = {
   'text-size': readIosTextSize,
-} as const satisfies Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>;
+  dnd: undefined,
+} satisfies Record<
+  ReadableSetting,
+  ((device: DeviceInfo) => Promise<ReadSettingResult>) | undefined
+>;
 
 /** Answers `settings <setting>` with the value the Apple leaf holds. */
 export async function readIosSetting(
   device: DeviceInfo,
   setting: ReadableSetting,
 ): Promise<ReadSettingResult> {
-  return await IOS_READABLE_SETTINGS[setting](device);
+  const reader = IOS_READABLE_SETTINGS[setting];
+  if (reader === undefined) {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      `settings ${setting} is not supported on Apple targets.`,
+      { deviceId: device.id },
+    );
+  }
+  return await reader(device);
 }
 
 /**

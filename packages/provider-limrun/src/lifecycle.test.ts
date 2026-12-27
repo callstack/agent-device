@@ -1,3 +1,4 @@
+import type { LimrunIosSession } from './ios.ts';
 import type { DeviceBinding, RuntimeFacts } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
@@ -30,7 +31,7 @@ const LIMRUN_SUPPORTED_ANDROID_LIFECYCLE_CELL: LifecycleCell = {
   openTarget: true,
   prepareAppleRunner: false,
   closeTarget: true,
-  runtimeHints: false,
+  runtimeHints: true,
   portReverse: true,
 };
 const LIMRUN_UNSUPPORTED_LIFECYCLE_CELL: LifecycleCell = {
@@ -56,9 +57,6 @@ const OTHER_PROVIDER_FAMILIES = [
   { platform: 'web', target: 'desktop' },
 ] as const;
 
-// The direct Limrun provider only has two lifecycle dispatch cells: iOS-simulator/mobile and
-// Android-emulator/mobile. Every other canonical leaf/kind/provider shape is fact-only and fails
-// closed before a concrete provider binding is constructed.
 const LIMRUN_LIFECYCLE_DENOMINATOR = [
   ...DEVICE_KINDS.map((kind) => ({
     name: `Android ${kind} mobile`,
@@ -88,9 +86,11 @@ const LIMRUN_LIFECYCLE_DENOMINATOR = [
         booted: true,
       },
       expected:
-        appleOs === 'ios' && kind === 'simulator' && target === 'mobile'
+        (appleOs === 'ios' || appleOs === 'ipados') && kind === 'simulator' && target === 'mobile'
           ? LIMRUN_SUPPORTED_IOS_LIFECYCLE_CELL
-          : LIMRUN_UNSUPPORTED_LIFECYCLE_CELL,
+          : appleOs === 'watchos' && kind === 'simulator'
+            ? { ...LIMRUN_SUPPORTED_IOS_LIFECYCLE_CELL, runtimeHints: false }
+            : LIMRUN_UNSUPPORTED_LIFECYCLE_CELL,
     })),
   ),
   ...OTHER_PROVIDER_FAMILIES.flatMap(({ platform, target }) =>
@@ -367,3 +367,48 @@ test.each(['ios', 'android'] as const)(
     );
   },
 );
+
+async function prepareIosMetro() {
+  const close = vi.fn();
+  const startTunnel = vi.fn(async () => ({ close, selectors: [] }));
+  const session = {
+    platform: 'ios',
+    device,
+    client: { startTunnel },
+  } as unknown as LimrunIosSession;
+  const owner = createLimrunPlatformRuntimeOwner(
+    limrunOwnerOptions({ lifecycleSession: () => session }),
+  );
+  const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+  const prepared = await binding.operations.prepareApplicationOpen!({
+    hasExistingSession: true,
+    surface: 'app',
+    prewarmRunnerOnColdBoot: false,
+    execution: {},
+  });
+  if (!prepared) throw new Error('Missing iOS Metro capability');
+  return { session, startTunnel, close, start: prepared.startMetroForward };
+}
+
+test('iOS Metro uses one exact destination without inspection and closes once', async () => {
+  const { session, startTunnel, close, start } = await prepareIosMetro();
+  expect(startTunnel).not.toHaveBeenCalled();
+  const release = await start(8085);
+  expect(startTunnel).toHaveBeenCalledExactlyOnceWith({
+    selectors: ['localhost:8085'],
+    inspection: { enabled: false },
+  });
+  const disconnect = session.closeMetroTunnel;
+  await release();
+  expect(close).toHaveBeenCalledTimes(1);
+  disconnect?.();
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('a late tunnel closes when the lease ended during startup', async () => {
+  const { session, start, close } = await prepareIosMetro();
+  const pending = start(8085);
+  session.closeMetroTunnel?.();
+  await expect(pending).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+  expect(close).toHaveBeenCalledTimes(1);
+});

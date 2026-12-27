@@ -13,13 +13,14 @@ import { AppError } from '@agent-device/kernel/errors';
 // than mutating the process environment.
 const NO_TEMPLATE: NodeJS.ProcessEnv = {};
 
-test('parseTriggerAppEventArgs validates event name format', () => {
+test('parseTriggerAppEventArgs validates event name format without echoing the value', () => {
   assert.throws(
-    () => parseTriggerAppEventArgs(['bad event']),
+    () => parseTriggerAppEventArgs(['Sup3rSecretPass!2026']),
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      /Invalid trigger-app-event event name/i.test(error.message),
+      /Invalid trigger-app-event event name/i.test(error.message) &&
+      error.message.includes('Sup3rSecretPass!2026') === false,
   );
 });
 
@@ -66,13 +67,14 @@ test('trigger-app-event hint names the Android and global variables for Android'
   );
 });
 
-test('trigger-app-event validates payload JSON', () => {
+test('trigger-app-event validates payload JSON without echoing the value', () => {
   assert.throws(
-    () => parseTriggerAppEventArgs(['screenshot_taken', '{invalid-json']),
+    () => parseTriggerAppEventArgs(['screenshot_taken', 'Sup3rSecretPass!2026']),
     (error) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
-      /Invalid trigger-app-event payload JSON/i.test(error.message),
+      /Invalid trigger-app-event payload JSON/i.test(error.message) &&
+      error.message.includes('Sup3rSecretPass!2026') === false,
   );
 });
 

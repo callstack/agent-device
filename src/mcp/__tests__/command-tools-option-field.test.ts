@@ -37,10 +37,10 @@ async function toolPropertyWithPlantedOption(
 test('prose planted before the build moves the MCP tool schema', async () => {
   const planted = 'Planted description for the derivation test.';
   const property = await toolPropertyWithPlantedOption(
-    'foreground',
+    'snapshot',
     { inputDescription: planted },
     'open',
-    'foreground',
+    'snapshot',
   );
   assert.equal(property.description, planted);
 });

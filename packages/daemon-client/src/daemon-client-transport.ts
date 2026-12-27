@@ -1,3 +1,4 @@
+import { readSocketIdentity } from '@agent-device/host-kit/file';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { RequestProgressSink } from '@agent-device/contracts/progress';
@@ -6,7 +7,7 @@ import { AppError, createRequestCanceledError } from '@agent-device/kernel/error
 import { loadNodeHttpRequester, readNodeHttpResponseBody } from '@agent-device/host-kit/transport';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
-  assertScriptArtifactsCapability,
+  daemonLocalSocketPath,
   readDaemonCapabilities,
   type DaemonPaths,
   type DaemonTransportPreference,
@@ -19,67 +20,57 @@ import {
 import {
   buildDaemonHttpAuthHeaders,
   buildDaemonHttpUrl,
+  DAEMON_HTTP_CHECKED_RPC_ROUTE,
+  DAEMON_HTTP_RPC_PROTOCOL_HEADER,
   DAEMON_HTTP_INSTANCE_HEADER,
   DAEMON_HTTP_INSTANCE_MISMATCH_HEADER,
+  DAEMON_INSTANCE_REASONS,
   DAEMON_HTTP_UPSTREAM_INSTANCE_HEADER,
   DAEMON_RPC_PROTOCOL_VERSION,
+  type DaemonHealthPayload,
 } from '@agent-device/contracts/daemon-http';
 import { DAEMON_TRANSPORT_REASONS } from './daemon-client-transport-reasons.ts';
 import {
   buildHttpRpcPayload,
   handleDaemonHttpResponseBody,
+  incompatibleRemoteProtocolError,
   refuseOversizedDaemonRequest,
 } from './daemon-client-rpc.ts';
+import {
+  healthProbeExpired,
+  readRemoteHealthRefusal,
+  unreachableDaemonHealth,
+} from './daemon-client-health-response.ts';
 import { handleRequestTimeout } from './daemon-client-timeout.ts';
 import { isRemoteDaemon, type DaemonInfo } from './daemon-client-metadata.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { readVersion } from '@agent-device/host-kit/version';
+import type { RemoteResendPort, RemoteSendBudget } from './daemon-client-remote-resend-port.ts';
+import type { DaemonProbeVerdict, LoopbackTransport } from './daemon-client-loopback-probe.ts';
+import type { DaemonDispatch } from './daemon-client-request.ts';
 
-type ResolvedDaemonTransport = 'socket' | 'http';
+type ResolvedDaemonTransport = LoopbackTransport;
 type SendRequestOptions = {
+  remoteSendBudget?: RemoteSendBudget;
   /** The host whose working directory and environment this request's client-side work reads. */
   host: HostEnvironment;
+  leaseCheckedByAdmission?: true;
   onProgress?: RequestProgressSink;
-  /**
-   * The caller's per-request cancellation (#3178). Aborted at or before a send attempt, nothing
-   * leaves on that attempt; aborted in flight, the attempt's own connection is destroyed — which is
-   * what makes the daemon mark the request canceled — and the promise rejects with the typed
-   * canceled-request error. An abort is never a timeout: it never reaches `handleRequestTimeout`.
-   */
+  dispatch?: DaemonDispatch;
+  skipRemoteDiagnostics?: boolean;
+  /** Caller cancellation refuses an unsent request or destroys its in-flight connection. */
   signal?: AbortSignal;
   /**
-   * What a timed-out request may do to the daemon. `retire-unresponsive`, the default, lets the
-   * liveness probe retire a daemon that answers nothing; `none` leaves every daemon alone, which is
-   * how an attach client and the quiesce request itself time out.
+   * What a timed-out request may do to the daemon. `none`, the default, leaves every daemon alone,
+   * which is how an attach client, a lease beat and the quiesce request itself time out.
+   * `retire-unresponsive` lets the liveness probe retire a daemon that answers nothing, and only the
+   * one-shot `replay` or `test` owner of a private state directory asks for it.
    */
   timeoutRecovery?: 'retire-unresponsive' | 'none';
+  /** A checked call's connect that fails or stalls rejects as a `CheckedRpcConnectFailure`. */
+  trackCheckedConnect?: true;
 };
 
-/**
- * The requester-side half of a per-call `AbortSignal` (#3178), kept beside the transport that
- * enforces it so cancellation has one owner across both halves. The transport half closes the
- * request's connection (which is what makes the daemon mark the request canceled); this half
- * answers for the cases a transport cannot observe:
- *
- * - a signal already aborted before anything is sent — nothing may leave the process, so the refusal
- *   carries `details.dispatched: 'no'`;
- * - an abort during a phase with no connection to close, or a custom transport that ignores the
- *   signal — the caller's promise still settles, with `details.dispatched: 'unknown'` because the
- *   request may already have been written.
- *
- * Both reject with the typed canceled-request error (`details.reason: 'request_canceled'`) whatever
- * reason the caller aborted with, so every layer dispatches on the same reason and never on the
- * caller's arbitrary abort reason or on error text. An abort is never a timeout: nothing here reads
- * or extends a request deadline, and no timeout path may produce this rejection.
- */
-
-/**
- * The typed canceled-request error for a caller's own abort. The reason the caller aborted with
- * survives unchanged as the cause — `AbortController.abort()` accepts any value — while the
- * rejection itself dispatches on `reason: 'request_canceled'` with the delivery evidence the
- * aborting layer can prove. A built-in transport rejects every abort through this, so a caller's
- * arbitrary abort reason never escapes as the outcome of a daemon request.
- */
+/** Preserve the caller's abort reason as the cause of the typed cancellation error. */
 function abortedRequestError(
   signal: AbortSignal,
   dispatched: 'no' | 'unknown',
@@ -88,10 +79,7 @@ function abortedRequestError(
   return createRequestCanceledError({ requestId, dispatched }, signal.reason);
 }
 
-/**
- * Refuses a send attempt that starts while the caller's signal is already aborted: nothing may leave
- * the process, so this never touches a connection and the refusal carries `details.dispatched: 'no'`.
- */
+/** Refuses an already-aborted send before it can touch a connection. */
 function refuseAbortedRequest(signal: AbortSignal | undefined, requestId?: string): void {
   if (!signal?.aborted) return;
   throw abortedRequestError(signal, 'no', requestId);
@@ -109,23 +97,35 @@ const NO_REQUEST_GUARD: RequestGuard = {
   guard: async <T>(send: () => Promise<T>) => await send(),
 };
 
-export function createRequestGuard(params: {
+type RequestGuardOptions = {
   signal: AbortSignal | undefined;
   requestId?: string;
-}): RequestGuard {
-  const { signal, requestId } = params;
+};
+
+export function createRequestGuard(options: RequestGuardOptions): RequestGuard {
+  return createAbortGuard(options, 'unknown');
+}
+
+/** A shared startup wait sends no caller request. The launch continues after cancellation. */
+export function createStartupWaitGuard(options: RequestGuardOptions): RequestGuard {
+  return createAbortGuard(options, 'no');
+}
+
+function createAbortGuard(
+  { signal, requestId }: RequestGuardOptions,
+  dispatchedOnAbort: 'no' | 'unknown',
+): RequestGuard {
   if (!signal) return NO_REQUEST_GUARD;
   return {
     refuseIfAborted() {
       if (signal.aborted) throw abortedRequestError(signal, 'no', requestId);
     },
     guard: async <T>(send: () => Promise<T>): Promise<T> => {
-      // Checked before `send` runs, so nothing has been dispatched yet — the honest evidence is
-      // 'no'. An abort listener attached to an already-aborted signal never fires, so this check is
-      // what keeps a late `guard` call rejecting rather than pending forever.
+      // An already-aborted signal never fires a new listener. Refuse before calling send.
       if (signal.aborted) throw abortedRequestError(signal, 'no', requestId);
       return await new Promise<T>((resolve, reject) => {
-        const onAbort = (): void => reject(abortedRequestError(signal, 'unknown', requestId));
+        const onAbort = (): void =>
+          reject(abortedRequestError(signal, dispatchedOnAbort, requestId));
         signal.addEventListener('abort', onAbort, { once: true });
         void send().then(
           (value) => {
@@ -173,7 +173,7 @@ export type RemoteDaemonHealth = {
   hostArch?: string;
   capabilities?: DaemonInfo['capabilities'];
   /** The daemon behind a proxy, as the proxy's health reported it. */
-  upstream?: RemoteDaemonHealthLink;
+  upstream?: RemoteDaemonHealthLink & { ok?: boolean };
   /** The probe ran out of its time budget before an answer, rather than failing outright. */
   timedOut?: true;
 };
@@ -183,95 +183,64 @@ type RemoteDaemonHealthLink = Pick<
   'service' | 'version' | 'rpcProtocolVersion' | 'instanceId' | 'hostArch' | 'capabilities'
 >;
 
-export async function canConnect(
+export async function probeDaemonReachability(
   info: DaemonInfo,
   preference: DaemonTransportPreference,
   probeTimeoutMs?: number,
-): Promise<boolean> {
+): Promise<DaemonProbeVerdict> {
   const deadline = Date.now() + (probeTimeoutMs ?? Number.POSITIVE_INFINITY);
   const transport = chooseTransport(info, preference);
-  const fallback = chooseAutoFallbackTransport(info, preference, transport);
-  const firstBudget = (deadline - Date.now()) / (fallback ? 2 : 1);
-  if (await canConnectWithTransport(info, transport, firstBudget)) return Date.now() < deadline;
-  return fallback
-    ? (await canConnectWithTransport(info, fallback, deadline - Date.now())) &&
-        Date.now() < deadline
-    : false;
+  const verdict = await probeTransportEndpoint(info, transport, deadline - Date.now());
+  return verdict.reachable ? { reachable: Date.now() < deadline } : verdict;
 }
 
-async function canConnectWithTransport(
+async function probeTransportEndpoint(
   info: DaemonInfo,
   transport: ResolvedDaemonTransport,
   timeoutMs: number,
-): Promise<boolean> {
-  return transport === 'http'
-    ? await canConnectHttp(info, timeoutMs)
-    : await canConnectSocket(info.port, timeoutMs);
-}
-
-export function canConnectSocket(
-  port: number | undefined,
-  timeoutMs = LOCAL_DAEMON_HEALTHCHECK_TIMEOUT_MS,
-): Promise<boolean> {
-  if (!port || timeoutMs <= 0) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    let settled = false;
-    const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
-      finish(true);
-    });
-    const finish = (reachable: boolean) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      resolve(reachable);
-    };
-    socket.setTimeout(Math.min(LOCAL_DAEMON_HEALTHCHECK_TIMEOUT_MS, Math.ceil(timeoutMs)));
-    socket.on('timeout', () => {
-      finish(false);
-    });
-    socket.on('error', () => {
-      finish(false);
-    });
+): Promise<DaemonProbeVerdict> {
+  // Loaded here, never at module scope: no client entry surface pays for a verdict it only reads on a
+  // probe (`scripts/__tests__/eager-closure-budgets.ts`).
+  const { probeHttpEndpoint, probeLoopbackPort } =
+    await import('./daemon-client-loopback-probe.ts');
+  if (transport !== 'http') return await probeLoopbackPort(info.port, 'socket', timeoutMs);
+  const endpoint = daemonHttpEndpoint(info, 'health');
+  if (!endpoint) return { reachable: false };
+  return await probeHttpEndpoint({
+    endpoint,
+    headers: info.baseUrl ? buildDaemonHttpAuthHeaders(info.token) : {},
+    timeoutMs: Math.min(
+      info.baseUrl ? REMOTE_DAEMON_HEALTHCHECK_TIMEOUT_MS : LOCAL_DAEMON_HEALTHCHECK_TIMEOUT_MS,
+      timeoutMs,
+    ),
   });
-}
-
-function canConnectHttp(info: DaemonInfo, timeoutMs: number): Promise<boolean> {
-  return readDaemonHttpHealth(info, timeoutMs).then((health) => health.reachable);
 }
 
 export async function readRemoteDaemonHealth(
   info: DaemonInfo,
   probeTimeoutMs?: number,
   callerSignal?: AbortSignal,
+  dispatch?: DaemonDispatch,
 ): Promise<RemoteDaemonHealth> {
-  const health = await readDaemonHttpHealth(info, probeTimeoutMs, callerSignal);
+  const health = await readDaemonHttpHealth(info, probeTimeoutMs, callerSignal, dispatch, {
+    reportCredentialRefusal: true,
+  });
   if (!info.baseUrl || !health.reachable) return health;
-  // Every link a command RPC crosses has to speak the client's protocol: a proxy that reports a
-  // skewed daemon behind it fails here, before the RPC, exactly like a skewed proxy does.
+  // Check each link's protocol before sending RPC.
   const incompatible = [health, health.upstream].find(
-    (link) =>
+    (link): link is RemoteDaemonHealthLink & { rpcProtocolVersion: number } =>
       typeof link?.rpcProtocolVersion === 'number' &&
       link.rpcProtocolVersion !== DAEMON_RPC_PROTOCOL_VERSION,
   );
-  if (incompatible) {
-    throw new AppError('COMMAND_FAILED', 'Remote daemon RPC protocol is incompatible', {
-      daemonBaseUrl: info.baseUrl,
-      clientVersion: readVersion(),
-      remoteVersion: incompatible.version,
-      remoteService: incompatible.service,
-      supportedRpcProtocolVersion: DAEMON_RPC_PROTOCOL_VERSION,
-      remoteRpcProtocolVersion: incompatible.rpcProtocolVersion,
-      hint: 'Upgrade agent-device on the client or remote host so both support the same daemon RPC protocol.',
-    });
-  }
-  return health;
+  if (!incompatible) return health;
+  const proxy = incompatible === health.upstream ? { service: health.service } : undefined;
+  throw incompatibleRemoteProtocolError(info.baseUrl, incompatible, proxy);
 }
 
-function daemonHealthEndpoint(info: DaemonInfo): string | null {
-  return daemonHttpEndpoint(info, 'health');
-}
-
-function daemonHttpEndpoint(info: DaemonInfo, route: 'health' | 'rpc'): string | null {
+function daemonHttpEndpoint(
+  info: DaemonInfo,
+  route: 'health' | 'rpc' | typeof DAEMON_HTTP_CHECKED_RPC_ROUTE,
+): string | null {
   return info.baseUrl
     ? buildDaemonHttpUrl(info.baseUrl, route)
     : info.httpPort
@@ -283,8 +252,10 @@ async function readDaemonHttpHealth(
   info: DaemonInfo,
   probeTimeoutMs?: number,
   callerSignal?: AbortSignal,
+  dispatch?: DaemonDispatch,
+  options?: { reportCredentialRefusal: true },
 ): Promise<RemoteDaemonHealth> {
-  const endpoint = daemonHealthEndpoint(info);
+  const endpoint = daemonHttpEndpoint(info, 'health');
   if (!endpoint) return { reachable: false };
   const url = new URL(endpoint);
   const timeoutMs = Math.min(
@@ -303,56 +274,58 @@ async function readDaemonHttpHealth(
   ]);
   const unreachable = (): RemoteDaemonHealth => unreachableDaemonHealth(timeoutSignal, deadline);
   if (!transport || healthProbeExpired(signal, deadline)) return unreachable();
-  return await new Promise((resolve) => {
-    const headers = info.baseUrl ? buildDaemonHttpAuthHeaders(info.token) : {};
-    const req = transport.request(
-      {
-        protocol: url.protocol,
-        host: url.hostname,
-        port: url.port,
-        path: url.pathname + url.search,
-        method: 'GET',
-        timeout: timeoutMs,
-        signal,
-        headers,
-      },
-      (res) => {
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          body += chunk;
-        });
-        res.on('end', () => {
-          const statusCode = res.statusCode ?? 500;
-          resolve(
-            healthProbeExpired(timeoutSignal, deadline)
-              ? { reachable: false, timedOut: true }
-              : { reachable: statusCode < 500, statusCode, ...readHealthPayload(body) },
-          );
-        });
-        res.on('error', () => resolve(unreachable()));
-        res.on('aborted', () => resolve(unreachable()));
-      },
-    );
-    req.on('timeout', () => {
-      req.destroy();
-      resolve({ reachable: false, timedOut: true });
-    });
-    req.on('error', () => {
-      resolve(unreachable());
-    });
-    req.end();
+  return await new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => resolve(unreachable()), { once: true });
+    void handoff(dispatch, () => {
+      if (healthProbeExpired(signal, deadline)) {
+        resolve(unreachable());
+        return;
+      }
+      const headers = info.baseUrl ? buildDaemonHttpAuthHeaders(info.token) : {};
+      const req = transport.request(
+        {
+          protocol: url.protocol,
+          host: url.hostname,
+          port: url.port,
+          path: url.pathname + url.search,
+          method: 'GET',
+          timeout: timeoutMs,
+          signal,
+          headers,
+        },
+        (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            body += chunk;
+          });
+          res.on('end', () => {
+            const statusCode = res.statusCode ?? 500;
+            if (healthProbeExpired(timeoutSignal, deadline)) {
+              resolve({ reachable: false, timedOut: true });
+              return;
+            }
+            const refusal =
+              options?.reportCredentialRefusal && info.baseUrl
+                ? readRemoteHealthRefusal(statusCode, body)
+                : undefined;
+            if (refusal) reject(refusal);
+            else resolve({ reachable: statusCode < 500, statusCode, ...readHealthPayload(body) });
+          });
+          res.on('error', () => resolve(unreachable()));
+          res.on('aborted', () => resolve(unreachable()));
+        },
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ reachable: false, timedOut: true });
+      });
+      req.on('error', () => {
+        resolve(unreachable());
+      });
+      req.end();
+    }).catch(reject);
   });
-}
-
-function unreachableDaemonHealth(timeoutSignal: AbortSignal, deadline: number): RemoteDaemonHealth {
-  return healthProbeExpired(timeoutSignal, deadline)
-    ? { reachable: false, timedOut: true }
-    : { reachable: false };
-}
-
-function healthProbeExpired(signal: AbortSignal, deadline: number): boolean {
-  return signal.aborted || performance.now() >= deadline;
 }
 
 function readHealthPayload(body: string): Omit<RemoteDaemonHealth, 'reachable' | 'statusCode'> {
@@ -360,7 +333,10 @@ function readHealthPayload(body: string): Omit<RemoteDaemonHealth, 'reachable' |
     const parsed = JSON.parse(body) as { upstream?: unknown };
     const upstream =
       parsed.upstream && typeof parsed.upstream === 'object'
-        ? readHealthLink(parsed.upstream as Record<string, unknown>)
+        ? {
+            ...readHealthLink(parsed.upstream as Record<string, unknown>),
+            ...('ok' in parsed.upstream && parsed.upstream.ok === false ? { ok: false } : {}),
+          }
         : undefined;
     return {
       ...readHealthLink(parsed as Record<string, unknown>),
@@ -373,8 +349,8 @@ function readHealthPayload(body: string): Omit<RemoteDaemonHealth, 'reachable' |
 
 function readHealthLink(parsed: Record<string, unknown>): RemoteDaemonHealthLink {
   return {
-    service: typeof parsed.service === 'string' ? parsed.service : undefined,
-    version: typeof parsed.version === 'string' ? parsed.version : undefined,
+    service: isHealthService(parsed.service) ? parsed.service : undefined,
+    version: readHealthVersion(parsed.version),
     rpcProtocolVersion:
       typeof parsed.rpcProtocolVersion === 'number' ? parsed.rpcProtocolVersion : undefined,
     ...(typeof parsed.instanceId === 'string' ? { instanceId: parsed.instanceId } : {}),
@@ -383,6 +359,27 @@ function readHealthLink(parsed: Record<string, unknown>): RemoteDaemonHealthLink
       ? {}
       : { capabilities: readDaemonCapabilities(parsed.capabilities) }),
   };
+}
+
+// The remote picks what /health says and agents read the refusal built from it, so only a service
+// the contract names and a version-shaped string are kept; anything else reads as absent.
+const HEALTH_SERVICES: Readonly<Record<DaemonHealthPayload['service'], true>> = {
+  'agent-device-daemon': true,
+  'agent-device-proxy': true,
+};
+const HEALTH_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const HEALTH_VERSION_MAX_LENGTH = 64;
+
+function isHealthService(value: unknown): value is DaemonHealthPayload['service'] {
+  return typeof value === 'string' && Object.hasOwn(HEALTH_SERVICES, value);
+}
+
+function readHealthVersion(value: unknown): string | undefined {
+  return typeof value === 'string' &&
+    value.length <= HEALTH_VERSION_MAX_LENGTH &&
+    HEALTH_VERSION.test(value)
+    ? value
+    : undefined;
 }
 
 export async function sendRequest(
@@ -394,7 +391,7 @@ export async function sendRequest(
   options: SendRequestOptions,
 ): Promise<DaemonResponse> {
   try {
-    return await sendRequestWithFallback(info, req, preference, statePaths, timeoutMs, options);
+    return await sendRequestWithResend(info, req, preference, statePaths, timeoutMs, options);
   } catch (error) {
     const failure = await recoverFromTimeout(error, info, req, statePaths, options);
     const transport = classifyTransportFailure(failure);
@@ -422,17 +419,25 @@ async function recoverFromTimeout(
   if (typeof expiredBudget !== 'number') return error;
   return await handleRequestTimeout({
     info,
+    env: options.host.env,
     statePaths,
-    retireUnresponsive: options.timeoutRecovery !== 'none',
+    remote: isRemoteDaemon(info),
+    retireUnresponsive: options.timeoutRecovery === 'retire-unresponsive',
+    timeoutMs: expiredBudget,
+    requestId: req.meta?.requestId,
+    command: req.command,
+    platform: req.flags?.platform,
+    session: req.session,
+    action: req.positionals?.[0],
     requestSent: error.details.daemonRequestSent !== false,
-    ...timeoutRequestContext(req, isRemoteDaemon(info), expiredBudget),
+    responseStarted: error.details.remoteResponseStarted === true,
+    readRemoteHealth: (budgetMs) => readDaemonHttpHealth(info, budgetMs, options.signal),
   });
 }
 
 /**
- * One of the transport's own failures, with whether it happened after the request left this
- * process (the daemon may have run it). A lost connection or a timeout records
- * `daemonRequestSent`; a reply that could not be read or parsed was always sent.
+ * An unreadable or invalid reply was sent. Connection failures use `daemonRequestSent`.
+ * A timeout can leave the request sent even when the later reachability probe is denied.
  */
 function classifyTransportFailure(
   error: unknown,
@@ -446,11 +451,13 @@ function classifyTransportFailure(
     case DAEMON_TRANSPORT_REASONS.replyInvalid.reason:
       return { failure: error, sent: true };
     default:
-      return undefined;
+      // A refusal this module did not produce, from the timeout route, states for itself that the
+      // request left this process. It gets the same disclosure: the daemon may have run it.
+      return error.details?.daemonRequestSent === true ? { failure: error, sent: true } : undefined;
   }
 }
 
-async function sendRequestWithFallback(
+async function sendRequestWithResend(
   info: DaemonInfo,
   req: DaemonWireRequest,
   preference: DaemonTransportPreference,
@@ -459,87 +466,65 @@ async function sendRequestWithFallback(
   options: SendRequestOptions,
 ): Promise<DaemonResponse> {
   const transport = chooseTransport(info, preference);
-  const deadline = typeof timeoutMs === 'number' ? performance.now() + timeoutMs : undefined;
-  // A canceled caller must not open a connection just to lose it, and a fallback or instance retry
+  const deadline =
+    options.remoteSendBudget?.deadline ??
+    (typeof timeoutMs === 'number' ? performance.now() + timeoutMs : undefined);
+  // A canceled caller must not open a connection just to lose it, and a remote resend
   // that begins after the abort must not send either — every attempt starts behind this check.
   refuseAbortedRequest(options.signal, req.meta?.requestId);
   try {
-    return await sendRequestWithTransport(info, req, statePaths, timeoutMs, transport, options);
+    return await sendRequestWithTransport(info, req, statePaths, timeoutMs, transport, {
+      ...options,
+      trackCheckedConnect: info.checkedRpc,
+    });
   } catch (error) {
-    if (info.baseUrl && isRemoteInstanceMismatch(error)) {
-      return await retryAfterRemoteInstanceMismatch(
-        info,
-        req,
-        statePaths,
-        timeoutMs,
-        deadline,
-        transport,
-        options,
-      );
+    // Loaded only on these failures: the two remote resend rules live in one module.
+    if (info.checkedRpc || (info.baseUrl && isRemoteInstanceMismatch(error))) {
+      const resend = await import('./daemon-client-remote-resend.ts');
+      const port = remoteResendPort(info, req, statePaths, transport, timeoutMs, deadline, options);
+      return info.checkedRpc
+        ? await resend.sendCheckedRpcAfterConnectFailure(error, port)
+        : await resend.retryAfterRemoteInstanceMismatch(port, req.meta);
     }
-    if (isRemoteTransportFailure(error)) await invalidateRemoteDaemonHealth(info);
-    const fallback = chooseAutoFallbackTransport(info, preference, transport);
-    if (!fallback || !isSafeAutoTransportFallbackError(error, transport)) throw error;
-    return await sendRequestWithTransport(info, req, statePaths, timeoutMs, fallback, options);
-  }
-}
-
-async function retryAfterRemoteInstanceMismatch(
-  info: DaemonInfo,
-  req: DaemonWireRequest,
-  statePaths: DaemonPaths,
-  timeoutMs: number | undefined,
-  deadline: number | undefined,
-  transport: ResolvedDaemonTransport,
-  options: SendRequestOptions,
-): Promise<DaemonResponse> {
-  await invalidateRemoteDaemonHealth(info);
-  const probeTimeoutMs = remainingRemoteRequestTimeoutMs(req, timeoutMs, deadline);
-  const health = await readRemoteDaemonHealth(info, probeTimeoutMs, options.signal);
-  refuseAbortedRequest(options.signal, req.meta?.requestId);
-  const remainingMs = remainingRemoteRequestTimeoutMs(
-    req,
-    timeoutMs,
-    deadline,
-    health.timedOut ? probeTimeoutMs : undefined,
-  );
-  if (!health.reachable) {
-    const { remoteDaemonUnavailableError } = await import('./daemon-lifecycle-errors.ts');
-    throw remoteDaemonUnavailableError({ daemonBaseUrl: info.baseUrl, attempts: 1 });
-  }
-  info.remoteInstanceId = health.instanceId;
-  info.remoteUpstreamInstanceId = health.upstream?.instanceId;
-  info.capabilities = (health.upstream ?? health).capabilities;
-  (await loadRemoteHealthCache()).cacheRemoteDaemonHealth(info, health);
-  // A replacement daemon must still deliver the script that a remote recording asks for.
-  if (req.meta?.scriptPublicationId) assertScriptArtifactsCapability(info.capabilities);
-  try {
-    return await sendRequestWithTransport(info, req, statePaths, remainingMs, transport, options);
-  } catch (error) {
     if (isRemoteTransportFailure(error)) await invalidateRemoteDaemonHealth(info);
     throw error;
   }
 }
 
-function remainingRemoteRequestTimeoutMs(
+/** What the resend rules may do for one failed request: every transport power they use, bound to it. */
+function remoteResendPort(
+  info: DaemonInfo,
   req: DaemonWireRequest,
+  statePaths: DaemonPaths,
+  transport: ResolvedDaemonTransport,
   timeoutMs: number | undefined,
   deadline: number | undefined,
-  timedOutProbeMs?: number,
-): number | undefined {
-  if (deadline === undefined || timeoutMs === undefined) return undefined;
-  const remainingMs = deadline - performance.now();
-  // A probe capped by the request can expire before the monotonic clock catches up to its timer.
-  if (
-    remainingMs > 0 &&
-    (timedOutProbeMs === undefined || timedOutProbeMs > REMOTE_DAEMON_HEALTHCHECK_TIMEOUT_MS)
-  )
-    return remainingMs;
-  throw requestTimeoutError(timeoutMs, req.meta?.requestId, false);
+  options: SendRequestOptions,
+): RemoteResendPort {
+  return {
+    info,
+    timeoutMs,
+    deadline,
+    remoteSendBudget: options.remoteSendBudget,
+    signal: options.signal,
+    leaseCheckedByAdmission: options.leaseCheckedByAdmission,
+    resend: async (budgetMs) =>
+      await sendRequestWithTransport(info, req, statePaths, budgetMs, transport, options),
+    readHealth: async (probeMs) =>
+      await readRemoteDaemonHealth(info, probeMs, options.signal, options.dispatch),
+    invalidateHealth: async () => await invalidateRemoteDaemonHealth(info),
+    refuseIfAborted: () => refuseAbortedRequest(options.signal, req.meta?.requestId),
+    budgetSpent: () => requestTimeoutError(timeoutMs ?? 0, req.meta?.requestId, false),
+    isTransportFailure: isRemoteTransportFailure,
+    healthProbeTimeoutMs: REMOTE_DAEMON_HEALTHCHECK_TIMEOUT_MS,
+  };
 }
 
 function isRemoteInstanceMismatch(error: unknown): boolean {
-  return error instanceof AppError && error.details?.reason === 'remote_instance_mismatch';
+  return (
+    error instanceof AppError &&
+    error.details?.reason === DAEMON_INSTANCE_REASONS.instanceMismatch.reason
+  );
 }
 
 function isRemoteTransportFailure(error: unknown): boolean {
@@ -561,7 +546,7 @@ async function sendRequestWithTransport(
 ): Promise<DaemonResponse> {
   return transport === 'http'
     ? await sendHttpRequest(info, req, statePaths, timeoutMs, options)
-    : await sendSocketRequest(info, req, timeoutMs, options);
+    : await sendSocketRequest(info, req, timeoutMs, options, statePaths.baseDir);
 }
 
 function chooseTransport(
@@ -591,28 +576,6 @@ function chooseTransport(
 
 function hasDaemonTransport(info: DaemonInfo, transport: ResolvedDaemonTransport): boolean {
   return transport === 'http' ? Boolean(info.httpPort) : Boolean(info.port);
-}
-
-function chooseAutoFallbackTransport(
-  info: DaemonInfo,
-  preference: DaemonTransportPreference,
-  attempted: ResolvedDaemonTransport,
-): ResolvedDaemonTransport | null {
-  if (preference !== 'auto' || info.baseUrl) return null;
-  const fallback = attempted === 'socket' ? 'http' : 'socket';
-  return hasDaemonTransport(info, fallback) ? fallback : null;
-}
-
-function isSafeAutoTransportFallbackError(
-  error: unknown,
-  attempted: ResolvedDaemonTransport,
-): boolean {
-  return (
-    attempted === 'socket' &&
-    error instanceof AppError &&
-    error.details?.reason === DAEMON_TRANSPORT_REASONS.failure.reason &&
-    error.details.daemonRequestSent === false
-  );
 }
 
 function requireDaemonTransport(
@@ -656,32 +619,51 @@ function handleTransportError(
   );
 }
 
+async function handoff(dispatch: DaemonDispatch | undefined, send: () => void): Promise<void> {
+  if (!dispatch) return send();
+  const { dispatchDaemonRequest } = await import('./daemon-client-request.ts');
+  await dispatchDaemonRequest(dispatch, send);
+}
+
+function assertRegisteredSocket(file: string, identity?: string) {
+  const stat = readSocketIdentity(file);
+  if (
+    !identity ||
+    !stat ||
+    stat.uid !== process.getuid?.() ||
+    (stat.mode & 0o777) !== 0o600 ||
+    stat.identity !== identity
+  ) {
+    throw daemonEndpointUnavailableError('socket');
+  }
+}
+
 async function sendSocketRequest(
   info: DaemonInfo,
   req: DaemonWireRequest,
   timeoutMs: number | undefined,
   options: SendRequestOptions,
+  stateDir: string,
 ): Promise<DaemonResponse> {
   const port = info.port;
   if (!port) throw daemonEndpointUnavailableError('socket');
   const callerSignal = options.signal;
   refuseAbortedRequest(callerSignal, req.meta?.requestId);
-  // The daemon measures the request without its framing newline.
   const request = JSON.stringify(req);
   refuseOversizedDaemonRequest(request, req.meta?.requestId);
   const requestLine = `${request}\n`;
+  const file = info.localSocket ? daemonLocalSocketPath(stateDir, info.pid, port) : undefined;
   return new Promise((resolve, reject) => {
     let requestWritten = false;
     let settled = false;
-    const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
-      // An abort that landed while the connection was still opening must not write the request.
-      if (callerSignal?.aborted) {
-        settled = true;
-        rejectAborted(callerSignal);
-        return;
-      }
-      requestWritten = true;
-      socket.write(requestLine);
+    const socket = net.createConnection(file ? { path: file } : { host: '127.0.0.1', port }, () => {
+      void handoff(options.dispatch, () => {
+        if (settled) return;
+        refuseAbortedRequest(callerSignal, req.meta?.requestId);
+        if (file) assertRegisteredSocket(file, info.localSocketIdentity);
+        requestWritten = true;
+        socket.write(requestLine);
+      }).catch(fail);
     });
     const timeoutHandle =
       typeof timeoutMs === 'number'
@@ -693,9 +675,6 @@ async function sendSocketRequest(
             socket.destroy();
           }, timeoutMs)
         : undefined;
-    // Destroying the connection is what makes the daemon mark the request canceled. The timeout
-    // timer is cleared here because an abort is never a timeout: nothing may run the timeout's
-    // runner sweep or daemon reset after the caller canceled.
     const rejectAborted = (signal: AbortSignal): void => {
       detachCallerAbort();
       if (timeoutHandle) clearTimeout(timeoutHandle);
@@ -733,13 +712,18 @@ async function sendSocketRequest(
       },
     });
 
-    socket.on('error', (err) => {
+    function fail(error: unknown): void {
       if (settled) return;
       settled = true;
       if (timeoutHandle) clearTimeout(timeoutHandle);
       detachCallerAbort();
-      reject(handleTransportError(err, req.meta?.requestId, false, requestWritten));
-    });
+      socket.destroy();
+      reject(error);
+    }
+
+    socket.on('error', (err) =>
+      fail(handleTransportError(err, req.meta?.requestId, false, requestWritten)),
+    );
   });
 }
 
@@ -747,36 +731,15 @@ function requestTimeoutError(
   timeoutMs: number,
   requestId: string | undefined,
   daemonRequestSent: boolean,
+  remoteResponseStarted?: boolean,
 ): AppError {
   return new AppError('COMMAND_FAILED', 'Daemon request timed out', {
     reason: DAEMON_TRANSPORT_REASONS.timeout.reason,
     timeoutMs,
     requestId,
     daemonRequestSent,
+    ...(remoteResponseStarted ? { remoteResponseStarted: true } : {}),
   });
-}
-
-// The fields a timed-out request is described by, read once so a socket and an HTTP timeout cannot
-// describe the same request differently.
-type TimeoutRequestFields = Omit<
-  Parameters<typeof handleRequestTimeout>[0],
-  'info' | 'statePaths' | 'retireUnresponsive' | 'requestSent'
->;
-
-function timeoutRequestContext(
-  req: DaemonWireRequest,
-  remote: boolean,
-  timeoutMs: number,
-): TimeoutRequestFields {
-  return {
-    remote,
-    timeoutMs,
-    requestId: req.meta?.requestId,
-    command: req.command,
-    platform: req.flags?.platform,
-    session: req.session,
-    action: req.positionals?.[0],
-  };
 }
 
 function buildRemoteInstancePreconditionHeaders(info: DaemonInfo): Record<string, string> {
@@ -802,7 +765,8 @@ async function sendHttpRequest(
   timeoutMs: number | undefined,
   options: SendRequestOptions,
 ): Promise<DaemonResponse> {
-  const rpcEndpoint = daemonHttpEndpoint(info, 'rpc');
+  const checked = info.baseUrl !== undefined && info.checkedRpc === true;
+  const rpcEndpoint = daemonHttpEndpoint(info, checked ? DAEMON_HTTP_CHECKED_RPC_ROUTE : 'rpc');
   if (!rpcEndpoint) throw daemonEndpointUnavailableError('http');
   const rpcUrl = new URL(rpcEndpoint);
   const rpcPayload = JSON.stringify(buildHttpRpcPayload(req, { includeTokenParam: !info.baseUrl }));
@@ -815,16 +779,25 @@ async function sendHttpRequest(
     Object.assign(headers, buildDaemonHttpAuthHeaders(info.token));
     Object.assign(headers, buildRemoteInstancePreconditionHeaders(info));
   }
+  if (checked) headers[DAEMON_HTTP_RPC_PROTOCOL_HEADER] = String(DAEMON_RPC_PROTOCOL_VERSION);
+  const checkedRpc = checked ? await import('./daemon-client-checked-rpc.ts') : undefined;
   const transport = await loadNodeHttpRequester(rpcUrl.protocol);
   const callerSignal = options.signal;
   refuseAbortedRequest(callerSignal, req.meta?.requestId);
+  const budget = options.remoteSendBudget;
+  if (budget && performance.now() >= budget.sendBy) throw budget.unavailable();
 
   return await new Promise((resolve, reject) => {
     let settled = false;
+    let handedOff = false;
     // Set when the request was handed to the OS (`finish`), never for a connection that failed first.
     let requestSent = false;
+    // Set when a 2xx progress stream opened on `/rpc`, proving the remote URL and auth token.
+    let responseStarted = false;
+    let connectWatch: ReturnType<NonNullable<typeof checkedRpc>['watchCheckedRpcConnect']>;
     const detachCallerAbort = (): void => {
       if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+      connectWatch?.stop();
     };
     const resolveOnce = (response: DaemonResponse | PromiseLike<DaemonResponse>): void => {
       if (settled) return;
@@ -844,6 +817,8 @@ async function sendHttpRequest(
         req,
         stateDir: statePaths.baseDir,
         host: options.host,
+        dispatch: options.dispatch,
+        skipRemoteDiagnostics: options.skipRemoteDiagnostics,
         resolve: resolveOnce,
         reject: rejectOnce,
       });
@@ -858,18 +833,30 @@ async function sendHttpRequest(
         headers,
       },
       (res) => {
-        if (isRemoteInstanceMismatchResponse(res.statusCode, res.headers ?? {})) {
+        if (checkedRpc?.isCheckedRpcOutcomeResponse(res.statusCode, res.headers ?? {})) {
+          void checkedRpc.readCheckedRpcOutcome(res, readHealthLink).then((outcome) => {
+            if (timeoutHandle) clearTimeout(timeoutHandle);
+            if (outcome.kind === 'answer') handleBody(outcome.body);
+            else rejectOnce(outcome.error);
+          }, rejectOnce);
+          return;
+        }
+        // The checked route sends no instance headers, so a mismatch answer there is never resent.
+        if (!checked && isRemoteInstanceMismatchResponse(res.statusCode, res.headers ?? {})) {
           res.resume();
           if (timeoutHandle) clearTimeout(timeoutHandle);
           rejectOnce(
             new AppError('COMMAND_FAILED', 'Remote daemon instance changed', {
-              reason: 'remote_instance_mismatch',
+              reason: DAEMON_INSTANCE_REASONS.instanceMismatch.reason,
               daemonBaseUrl: info.baseUrl,
             }),
           );
           return;
         }
         if (shouldReadDaemonProgressStream(req, res.headers?.['content-type'])) {
+          if (res.statusCode !== undefined && res.statusCode >= 200 && res.statusCode < 300) {
+            responseStarted = true;
+          }
           readDaemonHttpProgressResponse(res, {
             req,
             onProgress: options.onProgress,
@@ -907,17 +894,25 @@ async function sendHttpRequest(
     const remote = isRemoteDaemon(info);
     const timeoutHandle =
       typeof timeoutMs === 'number'
-        ? setTimeout(() => {
-            rejectOnce(requestTimeoutError(timeoutMs, req.meta?.requestId, requestSent));
-            request.destroy();
-          }, timeoutMs)
+        ? setTimeout(
+            () => {
+              rejectOnce(
+                budget && !handedOff
+                  ? budget.unavailable()
+                  : requestTimeoutError(
+                      timeoutMs,
+                      req.meta?.requestId,
+                      requestSent,
+                      responseStarted,
+                    ),
+              );
+              request.destroy();
+            },
+            budget ? budget.deadline - performance.now() : timeoutMs,
+          )
         : undefined;
 
-    // Destroying the request closes this one connection, which is what makes the daemon mark the
-    // request canceled. The timeout timer is cleared because an abort is never a timeout: nothing
-    // may run the timeout's runner sweep or daemon reset after the caller canceled. The settle goes
-    // first so the `error` the destroy surfaces arrives after `settled` and cannot rewrite the
-    // typed cancellation into a transport failure.
+    // Settle before destroying the request so the socket error cannot replace the typed cancellation.
     const onCallerAbort = (): void => {
       if (settled) return;
       if (timeoutHandle) clearTimeout(timeoutHandle);
@@ -937,14 +932,37 @@ async function sendHttpRequest(
       // from emitting a `daemon_request_socket_error` diagnostic; a genuine transport error still
       // arrives before the settle and rejects.
       if (settled) return;
+      if (connectWatch?.unconnected()) return rejectOnce(connectWatch.failure(false));
       rejectOnce(handleTransportError(err, req.meta?.requestId, remote, requestSent));
     });
+
+    if (options.trackCheckedConnect && checkedRpc) {
+      connectWatch = checkedRpc.watchCheckedRpcConnect(
+        request,
+        REMOTE_DAEMON_HEALTHCHECK_TIMEOUT_MS,
+        () => {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+          rejectOnce(connectWatch?.failure(true));
+          request.destroy();
+        },
+      );
+    }
 
     request.on('finish', () => {
       requestSent = true;
     });
-    request.write(rpcPayload);
-    request.end();
+    void handoff(options.dispatch, () => {
+      if (settled) return;
+      if (budget && performance.now() >= budget.sendBy) throw budget.unavailable();
+      handedOff = true;
+      request.write(rpcPayload);
+      request.end();
+    }).catch((error: unknown) => {
+      if (settled) return;
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+      rejectOnce(error);
+      request.destroy();
+    });
   });
 }
 
@@ -962,9 +980,10 @@ export async function cachedRemoteDaemonHealth(
   info: DaemonInfo,
   probeTimeoutMs?: number,
   callerSignal?: AbortSignal,
+  dispatch?: DaemonDispatch,
 ): Promise<RemoteDaemonHealth> {
   const { cachedRemoteHealth } = await loadRemoteHealthCache();
   return await cachedRemoteHealth(info, () =>
-    readRemoteDaemonHealth(info, probeTimeoutMs, callerSignal),
+    readRemoteDaemonHealth(info, probeTimeoutMs, callerSignal, dispatch),
   );
 }

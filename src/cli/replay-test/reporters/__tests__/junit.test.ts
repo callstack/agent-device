@@ -112,6 +112,44 @@ test('buildReplayJunitXml carries accumulated warnings of a failed test into sys
   assert.ok(systemOut?.text?.includes('warning: Optional Maestro assertVisible skipped at line 3'));
 });
 
+test('JUnit counts reported cases, including filtered skips, when fail-fast stops the suite', () => {
+  const failure: ReplaySuiteResult['failures'][number] = {
+    file: 'failure.ad',
+    session: 'default',
+    status: 'failed',
+    durationMs: 20,
+    attempts: 1,
+    error: { code: 'COMMAND_FAILED', message: 'expected failure' },
+  };
+  const nodes = writeSuiteAndParse({
+    total: 3,
+    executed: 1,
+    passed: 0,
+    failed: 1,
+    skipped: 1,
+    notRun: 1,
+    durationMs: 20,
+    failures: [failure],
+    tests: [
+      {
+        file: 'filtered.ad',
+        status: 'skipped',
+        durationMs: 0,
+        reason: 'skipped-by-filter',
+        message: 'Filtered out by platform',
+      },
+      failure,
+    ],
+  });
+
+  const suite = findChild(nodes[0]!, 'testsuite')!;
+  const cases = suite.children.filter((child) => child.name === 'testcase');
+  assert.equal(cases.length, 2);
+  assert.equal(suite.attributes.tests, String(cases.length));
+  assert.equal(suite.attributes.failures, '1');
+  assert.equal(suite.attributes.skipped, '1');
+});
+
 test('buildReplayJunitXml escapes tricky skip message', () => {
   const suite: ReplaySuiteResult = {
     total: 1,

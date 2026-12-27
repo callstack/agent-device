@@ -1,4 +1,11 @@
-import type { DeviceBinding, RuntimeFacts } from '@agent-device/contracts/platform-runtime';
+import {
+  type DeviceBinding,
+  type RuntimeFacts,
+  PLATFORM_RUNTIME_REASONS,
+  localRuntimeOwner,
+  sameRuntimeOwner,
+  unavailableFact,
+} from '@agent-device/contracts/platform-runtime';
 import type {
   PlatformRuntimeHost,
   PlatformRuntimeOperations,
@@ -20,11 +27,6 @@ import {
   bindAdmittedLocalInteractorOperations,
   type InteractorOperationDefinition,
 } from '@agent-device/contracts/interactor-operation-binding';
-import {
-  localRuntimeOwner,
-  sameRuntimeOwner,
-  unavailableFact,
-} from '@agent-device/contracts/platform-runtime';
 import { createUnavailablePlatformRuntimeFacts } from '@agent-device/contracts/platform-runtime-unavailable';
 import { TARGET_AUTHORED_DRAG_UNSUPPORTED_HINT } from '@agent-device/contracts/gesture-admission';
 import { gestureRuntimeOperationFacts } from '@agent-device/contracts/gesture-runtime';
@@ -33,32 +35,49 @@ import {
   tvRemoteRuntimeOperationFacts,
 } from '@agent-device/contracts/tv-remote-runtime';
 import { tvRemoteButtonsForPlatform } from '@agent-device/contracts/tv-remote';
+import {
+  bindLocalSnapshotInteractor,
+  snapshotRuntimeOperationFacts,
+} from '@agent-device/contracts/snapshot-runtime';
+import {
+  bindLocalTypeTextInteractor,
+  typeTextRuntimeOperationFacts,
+} from '@agent-device/contracts/type-text-runtime';
+import {
+  bindLocalTouchInteractor,
+  touchRuntimeOperationFacts,
+} from '@agent-device/contracts/touch-runtime';
+import {
+  KEYBOARD_INTERACTOR_OPERATIONS,
+  keyboardRuntimeOperationFacts,
+} from '@agent-device/contracts/keyboard-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { bindLocalDirectApplicationLifecycle } from '@agent-device/contracts/application-lifecycle-interaction';
 
 const vegaOwner = localRuntimeOwner('vega');
-const lifecycleAvailable = Object.freeze({ available: true } as const);
-const unsupportedPlatformLeaf = unavailableFact('unsupported-platform-leaf');
+const operationAvailable = Object.freeze({ available: true } as const);
+
+function tvOnly(operation: string) {
+  return unavailableFact(
+    PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+    `${operation} currently supports only Vega TV devices.`,
+  );
+}
+const unsupportedPlatformLeaf = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+);
 const runtimeHintsUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'Runtime hints are supported only for local iOS-family simulators and Android devices.',
 );
 const appleRunnerUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'Apple runner preparation is supported only for Apple targets.',
 );
 const providerPortReverseUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Port reverse is supported only by an owning provider runtime.',
-);
-const openTargetUnavailable = unavailableFact(
-  'unsupported-device-kind',
-  'open currently supports only Vega Virtual Devices.',
-);
-const closeTargetUnavailable = unavailableFact(
-  'unsupported-device-kind',
-  'close currently supports only Vega Virtual Devices.',
 );
 export function createVegaPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
   return Object.freeze({
@@ -83,17 +102,28 @@ export function createVegaPlatformRuntime(host: PlatformRuntimeHost): PlatformRu
         device: request.device,
         signal: request.scope.signal,
       });
+      const local = {
+        device: request.device,
+        signal: request.scope.signal,
+        resolveInteractor: host.localInteractors.resolve,
+      };
       return Object.freeze({
         device: request.device,
         owner: vegaOwner,
         facts,
         operations: Object.freeze({
           ...availableApplicationLifecycleOperations(lifecycle, facts.operations),
+          ...(facts.operations.captureSnapshot.available ? bindLocalSnapshotInteractor(local) : {}),
+          ...(facts.operations.typeText.available ? bindLocalTypeTextInteractor(local) : {}),
+          ...bindLocalTouchInteractor({
+            ...local,
+            facts: facts.operations,
+            pause: async (milliseconds) =>
+              await host.clock.sleep(milliseconds, request.scope.signal),
+          }),
           ...bindAdmittedLocalInteractorOperations({
+            ...local,
             operations: VEGA_INTERACTOR_OPERATIONS,
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
             facts: facts.operations,
           }),
         }),
@@ -104,124 +134,119 @@ export function createVegaPlatformRuntime(host: PlatformRuntimeHost): PlatformRu
   });
 }
 
-/** The interactor families Vega admits an operation of: remote navigation only. */
+/** The interactor families Vega admits an operation of: remote navigation and keyboard dismissal. */
 const VEGA_INTERACTOR_OPERATIONS: readonly InteractorOperationDefinition<PlatformRuntimeOperations>[] =
   [
     ...BACK_INTERACTOR_OPERATIONS,
+    ...KEYBOARD_INTERACTOR_OPERATIONS,
     ...SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
     ...TV_REMOTE_INTERACTOR_OPERATIONS,
   ];
 
 const screenshotUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
-  'screenshot is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  'screenshot is not supported on Vega OS: it exposes an element tree, not an image.',
+);
+
+const snapshotCustomActionsUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  'Custom accessibility actions are not exposed by the Vega Automation Toolkit.',
 );
 
 const focusUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
-  'focus is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  'focus is not supported on Vega OS: focus moves with the remote keys, not on request.',
 );
-const typeUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
-  'type is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+const touchUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  'Only tap and fill are supported on Vega OS; use tv-remote to navigate.',
 );
 
 const gestureUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
-  'Gestures are not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  'Gestures are not supported on Vega OS: a point is tapped, never dragged.',
 );
 const scrollUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
-  'scroll is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  'scroll is not supported on Vega OS: a page moves with the remote keys, not with a scroll.',
 );
 /**
  * The two tiers the retired admission refused BY NAME on a non-Android, non-Apple platform, in its
  * own wording: two-contact synthesis with no hint at all, and target-authored drag by naming the
  * phases an adapter has to preserve.
  */
-const multiTouchUnavailable = unavailableFact('unsupported-platform-leaf');
+const multiTouchUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+);
 const targetAuthoredDragUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   TARGET_AUTHORED_DRAG_UNSUPPORTED_HINT,
 );
-// `orientation` and every keyboard action never carried a Vega capability bucket at all; `back`,
-// `home`, and `tv-remote` did (the retired `vegaPlugin` closure), gated by the same VVD cell
-// their lifecycle open/close already require.
+// `orientation` never carried a Vega capability bucket at all.
 const orientationUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'orientation is not supported on Vega OS.',
 );
 const keyboardUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'keyboard is not supported on Vega OS.',
 );
 const alertUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'alert is not supported on Vega OS.',
 );
 const settingsUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'settings is not supported on Vega OS.',
 );
 const appEventUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'trigger-app-event is not supported on Vega OS.',
 );
 const systemButtonUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'System buttons other than home are not supported on Vega OS.',
 );
 const foldUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'fold is not supported on Vega OS.',
 );
 const telephonyUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'telephony is not supported on Vega OS.',
 );
 const clipboardUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'clipboard is not supported on Vega OS.',
 );
-const backUnavailable = unavailableFact(
-  'unsupported-device-kind',
-  'back currently supports only Vega Virtual Devices.',
-);
-const homeUnavailable = unavailableFact(
-  'unsupported-device-kind',
-  'home currently supports only Vega Virtual Devices.',
-);
-const tvRemoteUnavailable = unavailableFact(
-  'unsupported-device-kind',
-  'tv-remote currently supports only Vega Virtual Devices.',
-);
 const audioProbeUnavailable = unavailableFact(
-  'unsupported-platform-leaf',
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'audio is supported for web browser sessions, macOS sessions, iOS simulators, and Android emulators on macOS hosts',
 );
 
 function vegaFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> {
-  const supported = device.kind === 'emulator' && device.target === 'tv';
-  const openTarget = supported ? lifecycleAvailable : openTargetUnavailable;
-  const closeTarget = supported ? lifecycleAvailable : closeTargetUnavailable;
+  const isVegaTv =
+    device.target === 'tv' && (device.kind === 'emulator' || device.kind === 'device');
+  const onTv = (operation: string) => (isVegaTv ? operationAvailable : tvOnly(operation));
+  const openTarget = onTv('open');
+  const closeTarget = onTv('close');
   const unavailable = createUnavailablePlatformRuntimeFacts(device, vegaOwner, {
     appLog: unsupportedPlatformLeaf,
     network: unsupportedPlatformLeaf,
     screenshot: screenshotUnavailable,
     snapshot: unsupportedPlatformLeaf,
     viewport: unsupportedPlatformLeaf,
-    // Vega exposes remote navigation only; it never carried a `focus` capability bucket.
+    // `focus` never carried a vega capability bucket.
     focus: focusUnavailable,
-    // Vega exposes remote navigation only; `gesture`, `scroll` and `swipe` never carried a vega
-    // capability bucket, so no gesture-family cell was ever admitted here.
+    // `gesture`, `scroll` and `swipe` never carried a vega capability bucket.
     gesture: gestureUnavailable,
     scroll: scrollUnavailable,
-    typeText: typeUnavailable,
+    typeText: tvOnly('type'),
     touch: unsupportedPlatformLeaf,
     elementText: unsupportedPlatformLeaf,
-    back: backUnavailable,
+    back: tvOnly('back'),
     orientation: orientationUnavailable,
-    tvRemote: tvRemoteUnavailable,
+    tvRemote: tvOnly('tv-remote'),
     clipboard: clipboardUnavailable,
     systemButton: systemButtonUnavailable,
     fold: foldUnavailable,
@@ -233,6 +258,10 @@ function vegaFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> 
     acceptAlert: alertUnavailable,
     dismissAlert: alertUnavailable,
     keyboard: keyboardUnavailable,
+    voiceOver: unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+      'VoiceOver is not supported on Vega OS.',
+    ),
     audioProbeCapture: audioProbeUnavailable,
     audioProbeQuery: audioProbeUnavailable,
     perf: unsupportedPlatformLeaf,
@@ -253,20 +282,34 @@ function vegaFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> 
     device: unavailable.device,
     operations: {
       ...unavailable.operations,
-      // Remote navigation is the Vega runtime's first available interaction surface: the
-      // VVD-only gate the retired `vegaPlugin` closure applied to all three.
-      ...backRuntimeOperationFacts({ back: supported ? lifecycleAvailable : backUnavailable }),
+      ...backRuntimeOperationFacts({ back: onTv('back') }),
+      ...typeTextRuntimeOperationFacts({ type: onTv('type') }),
+      ...snapshotRuntimeOperationFacts({
+        capture: onTv('snapshot'),
+        customActions: snapshotCustomActionsUnavailable,
+        withoutActiveApp: onTv('snapshot'),
+      }),
+      ...touchRuntimeOperationFacts({
+        unsupported: touchUnavailable,
+        tap: onTv('tap'),
+        longPress: touchUnavailable,
+        fill: onTv('fill'),
+      }),
+      ...keyboardRuntimeOperationFacts({
+        unsupported: keyboardUnavailable,
+        dismiss: onTv('keyboard dismiss'),
+      }),
       ...systemButtonRuntimeOperationFacts({
         unsupported: systemButtonUnavailable,
-        home: supported ? lifecycleAvailable : homeUnavailable,
+        home: onTv('home'),
       }),
       ...tvRemoteRuntimeOperationFacts({
-        tvRemote: supported ? lifecycleAvailable : tvRemoteUnavailable,
+        tvRemote: onTv('tv-remote'),
         buttonSupport: {
           supported: tvRemoteButtonsForPlatform('vega'),
           unsupported: {
             available: false,
-            reason: 'unsupported-platform-leaf',
+            reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
             hint: 'This TV remote button is not supported on Vega OS.',
           },
         },

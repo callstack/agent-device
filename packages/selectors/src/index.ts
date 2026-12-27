@@ -30,13 +30,18 @@ import {
 import { selectorFailureHint, STALE_REF_HINT } from './internal/resolve.ts';
 import { matchesWaitText } from './internal/node.ts';
 import {
+  findAmbiguousMatchMessage,
   findBestMatchesByLocator,
   checkFindArgs,
   isReadOnlyFindAction,
-  normalizeFindActionToken,
+  narrowFindMatches,
+  readFindActionToken,
   parseFindArgs,
   parseFindSelectorExpression,
+  splitFindLocator,
   FIND_LOCATORS,
+  FIND_NO_MATCH_HINT,
+  FIND_NO_MATCH_MESSAGE,
   FIND_VALUE_REQUIRED_MESSAGE,
   UNSUPPORTED_FIND_ACTION_HINT,
 } from './internal/find.ts';
@@ -68,9 +73,10 @@ export {
   checkWaitText,
   detectUnknownSelectorKeyToken,
   evaluateIsPredicate,
+  findAmbiguousMatchMessage,
   findBestMatchesByLocator,
   isReadOnlyFindAction,
-  normalizeFindActionToken,
+  narrowFindMatches,
   isRoleHintWord,
   isSelectorToken,
   isValidSelectorExpression,
@@ -80,6 +86,7 @@ export {
   parseFindArgs,
   parseFindSelectorExpression,
   projectSelectorExpression,
+  readFindActionToken,
   readSimpleSelectorTarget,
   recordedSelectorExpression,
   readSelectorAlternatives,
@@ -90,12 +97,15 @@ export {
   selectorFailureHint,
   selectorContainsValue,
   selectorContainsKey,
+  splitFindLocator,
   splitSelectorFromArgs,
   validateSelectorExpression,
 };
 
 export {
   FIND_LOCATORS,
+  FIND_NO_MATCH_HINT,
+  FIND_NO_MATCH_MESSAGE,
   FIND_VALUE_REQUIRED_MESSAGE,
   IS_PREDICATE_USAGE_HINT,
   IS_TEXT_VALUE_REQUIRED_MESSAGE,

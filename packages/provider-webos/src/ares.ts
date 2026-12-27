@@ -3,7 +3,7 @@ import path from 'node:path';
 import { runCmd, runCmdBackground } from '@agent-device/host-kit/command';
 import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
 import { AppError, asAppError, errorMessage } from '@agent-device/kernel/errors';
-import { listTargets, type PageTunnel } from '@agent-device/tv-cdp';
+import { listTargets, withTunnelRemoval, type PageTunnel } from '@agent-device/tv-cdp';
 
 export type AresDevice = Readonly<{
   name: string;
@@ -50,7 +50,12 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
 
     // ares-inspect is a long-lived ssh tunnel that prints its local inspector port once it is up.
     // The page target only appears once the app has loaded, so the port alone is not enough.
-    async inspect(appId: string, signal?: AbortSignal, timeoutMs = 30_000): Promise<PageTunnel> {
+    async inspect(
+      appId: string,
+      signal?: AbortSignal,
+      timeoutMs = 30_000,
+      retainFailedRemoval?: (remove: () => Promise<void>, error: unknown) => void,
+    ): Promise<PageTunnel> {
       // The tunnel outlives this request, so the signal only cancels the wait for the page.
       const { child, wait } = runCmdBackground(
         command('ares-inspect'),
@@ -72,22 +77,32 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
       });
       child.stdout?.on('data', collect);
       child.stderr?.on('data', collect);
-      const exited = new Promise<void>((resolve) => {
-        if (child.exitCode !== null || child.signalCode !== null) resolve();
-        else {
-          child.once('exit', () => resolve());
-          child.once('error', () => resolve());
-        }
-      });
       const close = async () => {
-        child.kill('SIGTERM');
+        if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+        const { promise, resolve, reject } = Promise.withResolvers<void>();
+        const failed = (error: Error) => reject(aresError('stop ares-inspect', error));
+        const exited = () => resolve();
+        child.once('exit', exited);
+        child.once('error', failed);
         const forceKill = setTimeout(() => child.kill('SIGKILL'), 5_000);
         forceKill.unref();
         try {
-          await exited;
+          child.kill('SIGTERM');
+          await promise;
         } finally {
           clearTimeout(forceKill);
+          child.off('exit', exited);
+          child.off('error', failed);
         }
+      };
+      const failAfterClose = async (primary: unknown): Promise<never> => {
+        try {
+          await close();
+        } catch (error) {
+          retainFailedRemoval?.(close, error);
+          throw withTunnelRemoval(primary, error);
+        }
+        throw primary;
       };
       const appTarget = async (port: number) => {
         try {
@@ -114,22 +129,20 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
           const port = Number(output.match(/localhost:(\d+)/)?.[1]);
           return port ? await appTarget(port) : undefined;
         },
-      }).catch(async (error: unknown) => {
-        await close();
-        throw error;
-      });
+      }).catch(failAfterClose);
       if (target) {
         collecting = false;
         return { target, close, onClose: (listener) => child.once('exit', listener) };
       }
-      await close();
       const lastError = inspectorError
         ? `; the inspector last failed with: ${errorMessage(inspectorError)}`
         : '';
-      throw new AppError(
-        'COMMAND_FAILED',
-        `ares-inspect found no page for ${appId} on ${device} within ${timeoutMs}ms${lastError}`,
-        { output: output.trim(), hint: `Check that ${appId} is installed and starts on the TV.` },
+      return await failAfterClose(
+        new AppError(
+          'COMMAND_FAILED',
+          `ares-inspect found no page for ${appId} on ${device} within ${timeoutMs}ms${lastError}`,
+          { output: output.trim(), hint: `Check that ${appId} is installed and starts on the TV.` },
+        ),
       );
     },
   });

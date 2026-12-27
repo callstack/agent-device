@@ -56,7 +56,12 @@ test('prepare help documents iOS runner CI setup', async () => {
   const result = await runCliCapture(['help', 'prepare']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stdout, /prepare ios-runner --platform ios\|macos/);
+  assert.ok(
+    result.stdout.includes(
+      'prepare ios-runner (--platform ios|macos | --build-only [--platform ios])',
+    ),
+  );
+  assert.match(result.stdout, /run --build-only before boot/);
   assert.match(result.stdout, /health-checks the XCTest runner/);
   assert.match(result.stdout, /after boot\/install and before replay\/test/);
 });
@@ -66,7 +71,8 @@ test('connect help documents cloud auth environment origins', async () => {
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
   assert.match(result.stdout, /AGENT_DEVICE_CLOUD_BASE_URL/);
-  assert.match(result.stdout, /bridge\/control-plane API origin/);
+  assert.match(result.stdout, /\bAGENT_DEVICE_CLOUD_API_KEY\b/);
+  assert.match(result.stdout, /AGENT_DEVICE_CLOUD_API_KEY_ORIGIN/);
   assert.match(result.stdout, /AGENT_DEVICE_DAEMON_AUTH_TOKEN/);
 });
 
@@ -149,13 +155,13 @@ test('help workflow documents open/close/relaunch runner guarantees as lifecycle
   assert.match(result.stdout, /Env vars: help physical-device/);
 });
 
-test('help workflow advertises open --foreground and snapshot -i --actions', async () => {
+test('help workflow advertises open returning the snapshot and snapshot -i --actions', async () => {
   const result = await runCliCapture(['help', 'workflow']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
   assert.match(
     result.stdout,
-    /open --foreground -> snapshot\. Selection: explicit --device\/--udid\/--serial/,
+    /open <app\|url> returns the snapshot; --no-snapshot skips it\. Selection: explicit --device\/--udid\/--serial/,
   );
   assert.match(
     result.stdout,
@@ -217,21 +223,83 @@ test('help gestures prints the multi-touch topic and skips daemon dispatch', asy
   assert.match(result.stdout, /agent-device gesture transform 200 420 80 -40 2 35 700/);
 });
 
+// Reading `help gestures` to find the pull-to-refresh command costed a 7 KB read in every run:
+// the answer was in the last half of the topic. It must lead, and `help scroll` must answer it.
+test('help gestures names scroll refresh as pull to refresh in its first lines', async () => {
+  const result = await runCliCapture(['help', 'gestures']);
+  const firstLines = result.stdout.split('\n').slice(0, 5).join('\n');
+  assert.match(firstLines, /Pull to refresh is agent-device scroll refresh/);
+});
+
+test('help scroll names pull to refresh in its first lines', async () => {
+  const result = await runCliCapture(['help', 'scroll']);
+  assert.equal(result.code, 0);
+  assert.equal(result.calls.length, 0);
+  const firstLines = result.stdout.split('\n').slice(0, 5).join('\n');
+  assert.match(firstLines, /refresh is pull-to-refresh/);
+});
+
 test('help unknown command prints error plus root decision card and skips daemon dispatch', async () => {
   const result = await runCliCapture(['help', 'not-a-command']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: not-a-command/);
+  assert.match(
+    result.stderr,
+    /Error \(INVALID_ARGS\): Unknown command\. Next: Fix the command arguments; run help <command> for usage\.\n/,
+  );
   assert.match(result.stdout, /All \d+ commands: agent-device help commands/);
   assert.match(result.stdout, /When starting a task with a known app/);
   assert.doesNotMatch(result.stdout, /Global Flags:/);
+});
+
+// The measured waste: `agent-device reload --help` printed an unrelated suggestion plus the whole
+// root help, about 3 KB per hit. A confident suggestion replaces the dump with one pointer line.
+for (const argv of [
+  ['help', 'reload'],
+  ['reload', '--help'],
+  ['help', 'restart'],
+]) {
+  test(`${argv.join(' ')} answers with the relaunch and metro reload shapes in a short read`, async () => {
+    const result = await runCliCapture(argv);
+    assert.equal(result.code, 1);
+    assert.equal(result.calls.length, 0);
+    assert.match(
+      result.stderr,
+      /Unknown command\. Did you mean open <app> --relaunch \(or metro reload\)\?/,
+    );
+    assert.doesNotMatch(result.stderr, /record/);
+    assert.doesNotMatch(result.stdout, /All \d+ commands: agent-device help commands/);
+    assert.match(result.stdout, /agent-device --help/);
+    const bytes = Buffer.byteLength(`${result.stdout}${result.stderr}`);
+    assert.ok(bytes <= 400, `expected at most 400 bytes of output, got ${bytes}`);
+  });
+}
+
+test('help with a single nearest name stays short; several candidates keep the root card', async () => {
+  const single = await runCliCapture(['help', 'presss']);
+  assert.match(single.stderr, /Did you mean press\?/);
+  assert.doesNotMatch(single.stdout, /All \d+ commands:/);
+  const several = await runCliCapture(['help', 'scr']);
+  assert.match(several.stderr, /one of: scroll, screenshot/);
+  assert.match(several.stdout, /All \d+ commands: agent-device help commands/);
+});
+
+test('the bare reload command fails in the parser with the same short hint', async () => {
+  const result = await runCliCapture(['reload']);
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  assert.match(result.stderr, /Did you mean open <app> --relaunch \(or metro reload\)\?/);
+  assert.doesNotMatch(result.stdout, /All \d+ commands:/);
 });
 
 test('unknown command --help prints error plus root decision card and skips daemon dispatch', async () => {
   const result = await runCliCapture(['not-a-command', '--help']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: not-a-command/);
+  assert.match(
+    result.stderr,
+    /Error \(INVALID_ARGS\): Unknown command\. Next: Fix the command arguments; run help <command> for usage\.\n/,
+  );
   assert.match(result.stdout, /All \d+ commands: agent-device help commands/);
 });
 
@@ -284,6 +352,38 @@ test('rotate fails with a migration message pointing to orientation', async () =
   assert.match(result.stderr, /rotate was renamed to orientation/);
 });
 
+test.each([['text', 'OTP'], ['role="button" label="Continue"']])(
+  'wait with --timeout explains the positional timeout after %s',
+  async (...target) => {
+    const result = await runCliCapture(['wait', ...target, '--timeout', '20000']);
+    assert.equal(result.code, 1);
+    assert.equal(result.calls.length, 0);
+    assert.match(result.stderr, /INVALID_ARGS/);
+    assert.match(result.stderr, /after the wait target/);
+    assert.match(result.stderr, /wait text OTP 20000/);
+  },
+);
+
+test('a command without a refused-flag hint keeps the generic error', async () => {
+  const result = await runCliCapture(['help', 'wait', '--timeout', '20000']);
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  assert.match(result.stderr, /Flag --timeout is not supported for command help\./);
+  assert.doesNotMatch(result.stderr, /after the wait target/);
+});
+
+test.each([['text', 'Refreshing content'], ['text "Refreshing content"']])(
+  'wait absent explains exact text selectors for %s',
+  async (...target) => {
+    const result = await runCliCapture(['wait', 'absent', ...target]);
+    assert.equal(result.code, 1);
+    assert.equal(result.calls.length, 0);
+    assert.match(result.stderr, /wait absent 'text="Refreshing content"'/);
+    assert.match(result.stderr, /exact/i);
+    assert.match(result.stderr, /wait text.*substring/i);
+  },
+);
+
 // From #1052 (credit: @vku2018): the alias must compose with the bare-ref
 // hint — `tap e3` normalizes to press, then gets the @e3 suggestion.
 test('tap with a bare ref gets the @ref hint, not an unknown-command error', async () => {
@@ -291,7 +391,7 @@ test('tap with a bare ref gets the @ref hint, not an unknown-command error', asy
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
   assert.match(result.stderr, /Did you mean "@e3"\?/);
-  assert.doesNotMatch(result.stderr, /Unknown command: tap/);
+  assert.doesNotMatch(result.stderr, /Unknown command/);
 });
 
 // Regression coverage for #1036 (moved off `tap` when it became an alias):
@@ -300,7 +400,10 @@ test('unknown command with flags reports unknown command before flag validation'
   const result = await runCliCapture(['bogus-cmd', 'e3', '--session', 'foo']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: bogus-cmd/);
+  assert.match(
+    result.stderr,
+    /Error \(INVALID_ARGS\): Unknown command\. Next: Fix the command arguments; run help <command> for usage\.\n/,
+  );
   assert.doesNotMatch(result.stderr, /not supported for command/);
 });
 
@@ -308,5 +411,47 @@ test('unknown command without flags reports unknown command', async () => {
   const result = await runCliCapture(['bogus-cmd', 'e3']);
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /Error \(INVALID_ARGS\): Unknown command: bogus-cmd/);
+  assert.match(
+    result.stderr,
+    /Error \(INVALID_ARGS\): Unknown command\. Next: Fix the command arguments; run help <command> for usage\.\n/,
+  );
+});
+
+test('help accepts device selection flags and rejects unrelated flags', async () => {
+  for (const args of [
+    ['help'],
+    ['help', 'gestures'],
+    ['--help'],
+    ['appstate', '--help'],
+    ['web', '--help'],
+  ]) {
+    const baseline = await runCliCapture(args);
+    for (const flags of [
+      ['--platform', 'ios', '--udid', 'X'],
+      ['--platform', 'web'],
+      ['--device', 'phone', '--serial', 'X', '--session', 's', '--target', 'mobile'],
+    ]) {
+      const result = await runCliCapture([...args, ...flags]);
+      assert.equal(result.code, baseline.code);
+      assert.equal(result.stdout, baseline.stdout);
+      assert.equal(result.calls.length, 0);
+    }
+  }
+  const invalid = await runCliCapture(['help', 'gestures', '--timeout', '5']);
+  assert.equal(invalid.code, 1);
+  assert.equal(invalid.calls.length, 0);
+  assert.match(invalid.stderr, /not supported for command help/);
+});
+
+test('help ignores invalid environment defaults', async () => {
+  for (const args of [
+    ['help', 'gestures'],
+    ['appstate', '--help'],
+  ]) {
+    const baseline = await runCliCapture(args);
+    const result = await runCliCapture(args, { env: { AGENT_DEVICE_PLATFORM: 'bogus' } });
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, baseline.stdout);
+    assert.equal(result.calls.length, 0);
+  }
 });

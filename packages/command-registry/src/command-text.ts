@@ -1,3 +1,5 @@
+import type { FlagKey } from './flag-types.ts';
+
 /**
  * Every word a command shows a human or a model, in one place.
  *
@@ -27,6 +29,8 @@ export type CommandText = {
   description: string;
   /** Appended to the `--help` body only: flags, positional syntax, terminal examples. */
   cliDetail?: string;
+  /** Appended to the CLI diagnostic when this command rejects the named flag. */
+  refusedFlagHints?: Readonly<Partial<Record<FlagKey, string>>>;
   /** Appended to the MCP tool description only: command behavior and input details. */
   mcpDetail?: string;
   /**

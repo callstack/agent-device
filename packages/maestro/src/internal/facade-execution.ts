@@ -25,9 +25,11 @@ import {
   evaluateMaestroReplayResume,
   resolveMaestroReplayStartIndex,
 } from './replay-plan.ts';
+import { maestroProgramNeedsDevice, type MaestroDeviceNeedOptions } from './replay-plan-steps.ts';
 import type { MaestroReplayPlan } from './replay-plan-types.ts';
-import { matchesMaestroTypedSelector } from './runtime-target-policy.ts';
+import { compileMaestroSelector, matchesMaestroTypedSelector } from './runtime-target-policy.ts';
 import { rankMaestroCandidates } from './runtime-target-ranking.ts';
+import { isUnsafeMaestroRegexError } from './selector-regex.ts';
 
 const flowProgram = Symbol('maestroFlowProgram');
 const failureCommand = Symbol('maestroFailureCommand');
@@ -127,6 +129,14 @@ export function inspectMaestroFlow(source: string, sourcePath: string): MaestroF
   };
 }
 
+/** Whether a run of the flow, as the request selects it, can reach a device. */
+export function maestroFlowNeedsDevice(
+  flow: MaestroFlow,
+  options: MaestroDeviceNeedOptions,
+): boolean {
+  return maestroProgramNeedsDevice(flow[flowProgram], options);
+}
+
 export async function executeMaestroFlow(
   flow: MaestroFlow,
   port: MaestroRuntimePort,
@@ -190,10 +200,20 @@ export function collectMaestroFailureSuggestions(
   const query = suggestionQuery(failure[failureCommand]);
   const platform = failure[failurePlan].platform;
   if (!query || (platform !== 'android' && platform !== 'ios')) return [];
-  return rankMaestroCandidates(snapshot, query.selector, platform).ranked.map((node) => ({
-    node,
-    basis: suggestionBasis(query.selector, node),
-  }));
+  try {
+    const textSelector =
+      query.selector.id === undefined && query.selector.text !== undefined
+        ? compileMaestroSelector({ text: query.selector.text })
+        : undefined;
+    return rankMaestroCandidates(snapshot, query.selector, platform).ranked.map((node) => ({
+      node,
+      basis: suggestionBasis(query.selector, textSelector, node),
+    }));
+  } catch (error) {
+    // The step already failed on this selector. The report keeps that failure and lists no suggestions.
+    if (isUnsafeMaestroRegexError(error)) return [];
+    throw error;
+  }
 }
 
 function createObserver(
@@ -300,15 +320,13 @@ function suggestionQuery(command: MaestroEngineEvent['command']): SuggestionQuer
 
 function suggestionBasis(
   selector: SuggestionQuery['selector'],
+  textSelector: ReturnType<typeof compileMaestroSelector> | undefined,
   node: SnapshotNode,
 ): 'id' | 'label' | 'other' {
   if (selector.id !== undefined) return 'id';
   if (
-    selector.text !== undefined &&
-    matchesMaestroTypedSelector(
-      { ...node, label: undefined, value: undefined },
-      { text: selector.text },
-    )
+    textSelector &&
+    matchesMaestroTypedSelector({ ...node, label: undefined, value: undefined }, textSelector)
   ) {
     return 'id';
   }

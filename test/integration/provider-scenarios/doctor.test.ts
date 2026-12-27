@@ -35,6 +35,7 @@ test('Provider-backed integration doctor infers Android RN/Metro readiness throu
           async () =>
             await createProviderScenarioHarness({
               androidAdbProvider: () => adbProvider,
+              env: { PATH: '' },
               deviceInventoryProvider: async () => [PROVIDER_SCENARIO_ANDROID],
             }),
           async (daemon) => {
@@ -109,6 +110,7 @@ test('Provider-backed integration doctor --app verifies an installed app without
     async () =>
       await createProviderScenarioHarness({
         androidAdbProvider: () => adbProvider,
+        env: { PATH: '' },
         deviceInventoryProvider: async () => [PROVIDER_SCENARIO_ANDROID],
       }),
     async (daemon) => {

@@ -4,7 +4,6 @@ import {
   isProcessPid,
   readHostProcessIdentityObservations,
   readProcessCommand,
-  readProcessStartTime,
   type OwnerIdentity,
 } from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
@@ -34,9 +33,7 @@ export function isAgentDeviceDaemonProcess(
 ): boolean {
   if (!expectedStartTime) return false;
   if (!isProcessAlive(pid)) return false;
-  const actualStartTime = readProcessStartTime(pid);
-  if (!actualStartTime || actualStartTime !== expectedStartTime) return false;
-  const command = readProcessCommand(pid);
+  const command = readProcessCommand(pid, expectedStartTime);
   if (!command) return false;
   return isAgentDeviceDaemonCommand(command);
 }

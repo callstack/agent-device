@@ -1,9 +1,4 @@
-import type {
-  ApplicationLifecycleRuntimeOperations,
-  CloseApplicationInput,
-  OpenApplicationInput,
-  OpenTargetResolutionInput,
-} from '@agent-device/contracts/application-lifecycle-runtime';
+import type { ApplicationLifecycleRuntimeOperations } from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   bindDirectApplicationLifecycle,
   bindProviderApplicationLifecycleInteractor,
@@ -11,8 +6,13 @@ import {
 import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import type { ProviderPortReverseOptions } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
+import type { LimrunRuntimeSession } from './lease-ownership.ts';
+import type { LimrunIosSession } from './ios.ts';
+import { unboundTunnelSelectors } from './tunnel-binds.ts';
 
 type LimrunLifecycleParams = Readonly<{
+  session?: LimrunRuntimeSession;
   device: DeviceInfo;
   signal: AbortSignal;
   getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor | undefined;
@@ -40,60 +40,77 @@ export function bindLimrunApplicationLifecycle(
         resolveInteractor: (runner) => params.getInteractor(params.device, runner),
       }),
     });
-  const resolve = params.resolveAppReference;
-  if (!resolve) return lifecycle;
+  const resolve = (app?: string) =>
+    app === undefined ? undefined : (params.resolveAppReference?.(app) ?? app);
+  const resolveApp = (input: { positionals: readonly string[]; appBundleId?: string }) => {
+    const [app, ...rest] = input.positionals;
+    return {
+      positionals:
+        app === undefined ? input.positionals : [params.resolveAppReference?.(app) ?? app, ...rest],
+      appBundleId: resolve(input.appBundleId),
+    };
+  };
+  const session = params.session;
+  const android =
+    session?.platform === 'android'
+      ? session.dependencies.android.bindRuntimeHints?.(session.device, session.adbProvider)
+      : undefined;
   return Object.freeze({
     ...lifecycle,
     resolveOpenTarget: async (input) =>
-      await lifecycle.resolveOpenTarget(resolveOpenTargetInput(input, resolve)),
-    openApplication: async (input) =>
-      await lifecycle.openApplication(resolveOpenApplicationInput(input, resolve)),
+      await lifecycle.resolveOpenTarget({ ...input, target: resolve(input.target) }),
+    applyRuntimeHints: android?.applyRuntimeHints ?? lifecycle.applyRuntimeHints,
+    clearRuntimeHints: android?.clearRuntimeHints ?? lifecycle.clearRuntimeHints,
+    prepareApplicationOpen: async (input) => {
+      await lifecycle.prepareApplicationOpen(input);
+      if (session?.platform === 'ios')
+        return { startMetroForward: (port: number) => startIosMetro(session, port) };
+      if (android) return { startMetroForward: android.forward };
+    },
+    openApplication: async (input) => {
+      const launch = { ...input, target: resolve(input.target), ...resolveApp(input) };
+      return await lifecycle.openApplication(
+        android && launch.runtimeHints ? await android.prepare(launch) : launch,
+      );
+    },
     closeApplication: async (input) =>
-      await lifecycle.closeApplication(resolveCloseApplicationInput(input, resolve)),
+      await lifecycle.closeApplication({ ...input, ...resolveApp(input) }),
   });
 }
 
-function resolveOpenTargetInput(
-  input: OpenTargetResolutionInput,
-  resolve: (app: string) => string,
-): OpenTargetResolutionInput {
-  return input.target === undefined ? input : { ...input, target: resolve(input.target) };
-}
-
-function resolveOpenApplicationInput(
-  input: OpenApplicationInput,
-  resolve: (app: string) => string,
-): OpenApplicationInput {
-  return {
-    ...input,
-    target: resolveOptionalApp(input.target, resolve),
-    positionals: resolveFirstApp(input.positionals, resolve),
-    appBundleId: resolveOptionalApp(input.appBundleId, resolve),
+async function startIosMetro(
+  session: LimrunIosSession,
+  port: number,
+): Promise<() => Promise<void>> {
+  const selector = `localhost:${port}`;
+  if (session.closeMetroTunnel) {
+    throw new AppError('COMMAND_FAILED', 'Another session already owns the Limrun Metro tunnel.');
+  }
+  let tunnel: Awaited<ReturnType<typeof session.client.startTunnel>> | undefined;
+  const close = () => {
+    if (session.closeMetroTunnel !== close) return;
+    tunnel?.close();
+    session.closeMetroTunnel = undefined;
   };
-}
-
-function resolveCloseApplicationInput(
-  input: CloseApplicationInput,
-  resolve: (app: string) => string,
-): CloseApplicationInput {
-  return {
-    ...input,
-    positionals: resolveFirstApp(input.positionals, resolve),
-    appBundleId: resolveOptionalApp(input.appBundleId, resolve),
-  };
-}
-
-function resolveFirstApp(
-  positionals: readonly string[],
-  resolve: (app: string) => string,
-): readonly string[] {
-  const app = positionals[0];
-  return app === undefined ? positionals : [resolve(app), ...positionals.slice(1)];
-}
-
-function resolveOptionalApp(
-  app: string | undefined,
-  resolve: (app: string) => string,
-): string | undefined {
-  return app === undefined ? undefined : resolve(app);
+  session.closeMetroTunnel = close;
+  try {
+    tunnel = await session.client.startTunnel({
+      selectors: [selector],
+      inspection: { enabled: false },
+    });
+    if (session.closeMetroTunnel !== close) {
+      tunnel.close();
+      throw new AppError('SESSION_NOT_FOUND', 'The Limrun session ended while forwarding Metro.');
+    }
+    const unbound = unboundTunnelSelectors(tunnel.selectors);
+    if (unbound.length > 0) {
+      throw new AppError('COMMAND_FAILED', `Limrun could not bind ${selector} for Metro.`, {
+        binds: unbound.flatMap((report) => report.binds ?? []),
+      });
+    }
+    return async () => close();
+  } catch (error) {
+    close();
+    throw error;
+  }
 }

@@ -88,6 +88,14 @@ vi.mock('@limrun/api', () => ({
   },
 }));
 
+// The session raises its ADB tunnel itself and publishes it through the host adb.
+vi.mock('@limrun/api/tunnel', () => ({
+  startTcpTunnel: vi.fn(async () => {
+    state.adbTunnelStarts += 1;
+    await state.tunnelGate;
+    return { address: { address: '127.0.0.1', port: 62_001 }, close: state.tunnelClose };
+  }),
+}));
 vi.mock('@limrun/api/instance-client', () => ({
   createInstanceClient: vi.fn(async () => {
     state.connectCount += 1;
@@ -100,11 +108,6 @@ vi.mock('@limrun/api/instance-client', () => ({
       pressKey: vi.fn(),
       setText: vi.fn(),
       tap: vi.fn(),
-      startAdbTunnel: vi.fn(async () => {
-        state.adbTunnelStarts += 1;
-        await state.tunnelGate;
-        return { address: { address: '127.0.0.1', port: 62_001 }, close: state.tunnelClose };
-      }),
       startTunnel: vi.fn(async (options: { onInspectionEvent: (event: unknown) => void }) => {
         state.captureStarts += 1;
         state.onInspectionEvent = options.onInspectionEvent;
@@ -125,10 +128,8 @@ vi.mock('@limrun/api/instance-client', () => ({
  */
 
 test('two allocations of one lease rent one instance and start one keep-alive timer', async () => {
-  let reportCreate!: () => void;
-  state.createGate = new Promise<void>((resolve) => {
-    reportCreate = resolve;
-  });
+  const { promise: createGate, resolve: reportCreate } = Promise.withResolvers<void>();
+  state.createGate = createGate;
   const { connects, creates, deletes, disconnects } = limrunActivity();
   const runtime = createLimrunRuntime(
     { apiKey: 'lim_test_key', keepAlive: true },
@@ -167,10 +168,8 @@ test('two allocations of one lease rent one instance and start one keep-alive ti
 });
 
 test('a release that arrives before the create answered ends the instance that create made', async () => {
-  let reportCreate!: () => void;
-  state.createGate = new Promise<void>((resolve) => {
-    reportCreate = resolve;
-  });
+  const { promise: createGate, resolve: reportCreate } = Promise.withResolvers<void>();
+  state.createGate = createGate;
   const { creates, deletes, disconnects } = limrunActivity();
   const runtime = createLimrunRuntime(
     { apiKey: 'lim_test_key', keepAlive: true },
@@ -188,7 +187,7 @@ test('a release that arrives before the create answered ends the instance that c
     reportCreate();
 
     // The release cannot answer before the instance it is waiting for exists, so it names what it ended.
-    assert.deepEqual(await released, { limrunInstanceId: 'android-instance-1' });
+    assert.deepEqual((await released)?.provider, { limrunInstanceId: 'android-instance-1' });
     // The allocation whose instance was taken from it is refused rather than handed a dead session.
     const error = await refused;
     assert.ok(
@@ -214,10 +213,8 @@ test('a release that arrives before the create answered ends the instance that c
 });
 
 test('a shutdown while the create runs ends the instance that create made', async () => {
-  let reportCreate!: () => void;
-  state.createGate = new Promise<void>((resolve) => {
-    reportCreate = resolve;
-  });
+  const { promise: createGate, resolve: reportCreate } = Promise.withResolvers<void>();
+  state.createGate = createGate;
   const { creates, deletes } = limrunActivity();
   const runtime = createLimrunRuntime(
     { apiKey: 'lim_test_key', keepAlive: true },
@@ -275,7 +272,7 @@ test('a release that arrives before the allocation yields ends the instance its 
     const released = runtime.leaseLifecycle.release?.(lease);
 
     // The release had an owner to take, so it answers for the instance that create went on renting.
-    assert.deepEqual(await released, { limrunInstanceId: 'android-instance-1' });
+    assert.deepEqual((await released)?.provider, { limrunInstanceId: 'android-instance-1' });
     assert.deepEqual(deletedInstances(deletes), ['android-instance-1']);
     const error = await refused;
     assert.ok(
@@ -342,10 +339,8 @@ test('a create that failed after renting keeps its unconfirmed delete for the ne
 
 test('two allocations that ask for traffic logs open one destination tunnel', async () => {
   const { captures, captureCloses } = limrunActivity();
-  let reportTunnel!: () => void;
-  state.tunnelGate = new Promise<void>((resolve) => {
-    reportTunnel = resolve;
-  });
+  const { promise: tunnelGate, resolve: reportTunnel } = Promise.withResolvers<void>();
+  state.tunnelGate = tunnelGate;
   const runtime = createLimrunRuntime(
     { apiKey: 'lim_test_key', networkHarDir: mkdtempForTestSync('limrun-har-') },
     testDependencies(),
@@ -385,10 +380,8 @@ test('two allocations that ask for traffic logs open one destination tunnel', as
 
 test('a release that arrives while a tunnel is opening ends the tunnel that answers late', async () => {
   const { captures, captureCloses, deletes } = limrunActivity();
-  let reportTunnel!: () => void;
-  state.tunnelGate = new Promise<void>((resolve) => {
-    reportTunnel = resolve;
-  });
+  const { promise: tunnelGate, resolve: reportTunnel } = Promise.withResolvers<void>();
+  state.tunnelGate = tunnelGate;
   const harDir = mkdtempForTestSync('limrun-har-');
   const runtime = createLimrunRuntime(
     { apiKey: 'lim_test_key', networkHarDir: harDir },
@@ -406,7 +399,7 @@ test('a release that arrives while a tunnel is opening ends the tunnel that answ
     const released = runtime.leaseLifecycle.release?.(lease);
     reportTunnel();
 
-    const record = (await released) as Record<string, unknown>;
+    const record = (await released)?.provider as Record<string, unknown>;
     assert.equal(record.limrunInstanceId, 'android-instance-1');
     assert.deepEqual(deletedInstances(deletes), ['android-instance-1']);
     // The release wrote the capture's record as well, so `artifacts` can still name the HAR.
@@ -431,10 +424,8 @@ test('a release that arrives while a tunnel is opening ends the tunnel that answ
 test('a release stops waiting on a stuck ADB tunnel, deletes the instance and says what it left', async () => {
   await import('./lease-release.ts');
   const { deletes, disconnects, adbTunnels, tunnelCloses } = limrunActivity();
-  let reportTunnel!: () => void;
-  state.tunnelGate = new Promise<void>((resolve) => {
-    reportTunnel = resolve;
-  });
+  const { promise: tunnelGate, resolve: reportTunnel } = Promise.withResolvers<void>();
+  state.tunnelGate = tunnelGate;
   const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
   const lease = androidLease('lease-stuck-tunnel');
   let refusedCommand: Promise<unknown> | undefined;
@@ -442,12 +433,11 @@ test('a release stops waiting on a stuck ADB tunnel, deletes the instance and sa
   try {
     const device = await allocateAndroidDevice(runtime, lease.leaseId);
     if (!runtime.getInteractor(device)) throw new Error('Limrun runtime must return an interactor');
-    // A retained interactor raises this session's ADB tunnel, an `adb connect` the SDK starts without a
-    // deadline; it is still stuck when the release arrives.
+    // A retained interactor raises this session's ADB tunnel, which is still stuck when the release arrives.
     const command = heldAdbCommand(['shell', 'echo', 'held']);
     refusedCommand = refusalOf(command);
-    await vi.advanceTimersByTimeAsync(0);
-    assert.equal(state.adbTunnelStarts - adbTunnels, 1);
+    // The tunnel module loads on first use, so the raise is awaited rather than one tick away.
+    await vi.waitFor(() => assert.equal(state.adbTunnelStarts - adbTunnels, 1));
 
     const released = runtime.leaseLifecycle.release?.(lease);
     await vi.advanceTimersByTimeAsync(0);
@@ -457,7 +447,7 @@ test('a release stops waiting on a stuck ADB tunnel, deletes the instance and sa
 
     // The release's own budget for the local teardown elapses; the delete it ran beside is already answered.
     await vi.advanceTimersByTimeAsync(LOCAL_TEARDOWN_WAIT_MS);
-    const [warning] = warningsOf(await released);
+    const [warning] = warningsOf((await released)?.provider);
     assert.equal(state.disconnect.mock.calls.length - disconnects, 1);
     assert.equal(warning?.code, 'LIMRUN_TEARDOWN_INCOMPLETE');
     // The report names the work this route stopped waiting for, and the instance it left a host endpoint on.
@@ -561,6 +551,13 @@ test('the platform module answers app state from the live Android provider sessi
 
     assert.equal(binding.facts.operations.appState.available, true);
     assert.deepEqual(await binding.operations.appState?.(), {
+      package: 'com.example.app',
+      activity: '.MainActivity',
+    });
+
+    // A scoped read answers the named app only while it is the foreground app.
+    assert.deepEqual(await binding.operations.appState?.({ appBundleId: 'com.other.app' }), {});
+    assert.deepEqual(await binding.operations.appState?.({ appBundleId: 'com.example.app' }), {
       package: 'com.example.app',
       activity: '.MainActivity',
     });
@@ -694,7 +691,7 @@ test('a network capture writes a private HAR with its failures on artifacts and 
       },
     });
 
-    const released = (await runtime.leaseLifecycle.release?.(lease)) as {
+    const released = (await runtime.leaseLifecycle.release?.(lease))?.provider as {
       cloudArtifacts?: { cloudArtifacts: { url?: string }[]; message?: string };
     };
     assert.equal(released.cloudArtifacts?.cloudArtifacts[0]?.url, harPath);
@@ -756,17 +753,15 @@ test('a release refuses a delete that never answers, within that delete’s own 
   const { deletes, disconnects } = limrunActivity();
   const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
   const lease = androidLease('lease-silent-delete');
-  let reportDelete!: () => void;
-  state.deleteGate = new Promise<void>((resolve) => {
-    reportDelete = resolve;
-  });
+  const { promise: deleteGate, resolve: reportDelete } = Promise.withResolvers<void>();
+  state.deleteGate = deleteGate;
   vi.useFakeTimers();
   try {
     await runtime.leaseLifecycle.allocate?.(lease);
-    const refused = refusalOf(runtime.leaseLifecycle.release?.(lease));
+    const refused = runtime.leaseLifecycle.release?.(lease);
     await vi.advanceTimersByTimeAsync(DELETE_ANSWER_WAIT_MS);
     // The lease is still held: Limrun never confirmed the instance was gone.
-    const refusedDelete = (await refused) as AppError;
+    const refusedDelete = (await refused)?.error as AppError;
     assert.equal(refusedDelete.details?.reason, 'limrun_instance_delete_unconfirmed');
     assert.equal(refusedDelete.details.limrunInstanceId, 'android-instance-1');
     assert.match(String(refusedDelete.details.cause), /delete/i);
@@ -785,20 +780,18 @@ test('a release refuses a delete that never answers, within that delete’s own 
 
 test('a create that answers after its disposal gave up ends the instance it rents', async () => {
   const { creates, deletes, connects, disconnects } = limrunActivity();
-  let reportCreate!: () => void;
-  state.createGate = new Promise<void>((resolve) => {
-    reportCreate = resolve;
-  });
+  const { promise: createGate, resolve: reportCreate } = Promise.withResolvers<void>();
+  state.createGate = createGate;
   const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
   const lease = androidLease('lease-late-create');
   try {
     const refusedAllocation = refusalOf(runtime.leaseLifecycle.allocate?.(lease));
     await waitForCreate(creates + 1);
-    const refusedRelease = refusalOf(runtime.leaseLifecycle.release?.(lease));
+    const refusedRelease = runtime.leaseLifecycle.release?.(lease);
     vi.useFakeTimers();
     await vi.advanceTimersByTimeAsync(CREATE_ANSWER_WAIT_MS);
     // The release refused rather than waiting longer, and the create has still not named anything.
-    assert.ok((await refusedRelease) instanceof AppError, 'expected the expired release to refuse');
+    assert.equal((await refusedRelease)?.release, 'unknown');
     assert.deepEqual(deletedInstances(deletes), []);
     // The POST answers after that: the instance it names, and the session built on it, belong to the
     // disposal that is already over, so that disposal ends them.
@@ -900,10 +893,8 @@ test('a joiner whose own flags are valid allocates despite another caller’s re
 /** A joiner with unsupported flags is refused by a create that is still running, not handed its session. */
 test('a joiner whose own flags are refused is refused while another caller’s create runs', async () => {
   const { creates } = limrunActivity();
-  let reportCreate!: () => void;
-  state.createGate = new Promise<void>((resolve) => {
-    reportCreate = resolve;
-  });
+  const { promise: createGate, resolve: reportCreate } = Promise.withResolvers<void>();
+  state.createGate = createGate;
   const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
   const lease = androidLease('lease-refused-join');
   try {

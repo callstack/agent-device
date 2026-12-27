@@ -75,6 +75,7 @@ async function readHostState(
       {
         signal: AbortSignal.any([input.signal, AbortSignal.timeout(HOST_STATE_READ_TIMEOUT_MS)]),
         expectedRunnerSessionId: runnerSessionId,
+        foregroundProbe: true,
         ...(input.requestId ? { requestId: input.requestId } : {}),
       },
     );

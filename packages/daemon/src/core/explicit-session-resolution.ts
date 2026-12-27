@@ -1,27 +1,33 @@
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
-import { namesSessionExplicitly } from '@agent-device/kernel/contracts';
+import { namesSessionExplicitly } from '@agent-device/kernel/record';
 import {
   AppError,
   namedSessionNotFoundDetails,
   type RefusalDetails,
 } from '@agent-device/kernel/errors';
 import { hasDeviceSelectionInput } from './device/device-selector-intent.ts';
+import { callerSessionName } from './session-tenant-scope.ts';
 import type { SessionState } from './session-state.ts';
 
 /**
  * The answer to a request that names a session this daemon does not hold: the session, not the
  * device, is what is missing, and the command stopped before anything could reach a device.
  */
-export function namedSessionNotFoundError(sessionAddress: string): AppError {
-  const sessionArg = shellQuoteIfNeeded(sessionAddress);
+export function namedSessionNotFoundError(
+  req: Pick<DaemonWireRequest, 'meta'>,
+  sessionAddress: string,
+): AppError {
+  const session = callerSessionName(req, sessionAddress);
+  const sessionArg = shellQuoteIfNeeded(session);
   return new AppError(
     'SESSION_NOT_FOUND',
-    `No active session "${sessionAddress}". Run agent-device open <app> --session ${sessionArg} first, or omit --session to run against a device selector.`,
+    `No active session "${session}". Run agent-device open <app> --session ${sessionArg} first, or omit --session to run against a device selector.`,
     {
-      ...namedSessionNotFoundDetails(sessionAddress),
+      ...namedSessionNotFoundDetails(session),
       hint:
-        'Run agent-device session list to see the sessions this daemon holds. ' +
+        'Run agent-device session list to see the sessions visible to this request. ' +
+        'A leased session is listed only through the connection that owns it, or with its lease id. ' +
         "A daemon that was replaced or restarted starts without its predecessor's sessions.",
     } satisfies RefusalDetails<'named_session_not_found'>,
   );
@@ -41,7 +47,7 @@ export function namedSessionNotFoundError(sessionAddress: string): AppError {
  * Two shapes keep the path they chose: a request that never named a session, which is using the
  * daemon sessionlessly by design, and one that names a device selector as well, which states its
  * target outright and needs no session to supply one. The predicate deciding the first is
- * `namesSessionExplicitly` (`@agent-device/kernel/contracts`), traced from what the request carries
+ * `namesSessionExplicitly` (`@agent-device/kernel/record`), traced from what the request carries
  * rather than from the session string.
  */
 export function requireNamedSessionHoldsDevice(
@@ -54,5 +60,5 @@ export function requireNamedSessionHoldsDevice(
   if (params.session) return;
   if (!namesSessionExplicitly(params.req)) return;
   if (hasDeviceSelectionInput(params.req.flags)) return;
-  throw namedSessionNotFoundError(params.sessionAddress);
+  throw namedSessionNotFoundError(params.req, params.sessionAddress);
 }

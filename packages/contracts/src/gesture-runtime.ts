@@ -1,6 +1,6 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { Rect } from '@agent-device/kernel/snapshot';
-import type { GesturePlan } from './gesture-plan-types.ts';
+import type { GesturePlan, GestureViewportScope } from './gesture-plan-types.ts';
 import {
   localInteractorSource,
   providerInteractorSource,
@@ -26,7 +26,7 @@ export type GesturePlanInput = Readonly<{
 
 /** Reading the gesture coordinate frame needs no plan — only the owner's authority. */
 export type GestureViewportInput = Readonly<{
-  includesKeyboard?: true;
+  scope?: GestureViewportScope;
   options?: Readonly<{ appBundleId?: string }>;
   execution?: SnapshotRuntimeExecution;
 }>;
@@ -62,6 +62,11 @@ export type GestureRuntimeOperations = Readonly<{
    * admitted snapshot capture.
    */
   gestureViewport(input: GestureViewportInput): Promise<Rect>;
+  /**
+   * Physical pixels per dp of the display that frame is measured on, read now; `undefined` when
+   * the owner could not read one. Callers keep it for one request only.
+   */
+  readDisplayDensity(input: GestureViewportInput): Promise<number | undefined>;
 }>;
 
 export type GestureRuntimeOperationFacts = Readonly<{
@@ -70,6 +75,7 @@ export type GestureRuntimeOperationFacts = Readonly<{
   performMultiTouchGesturePlan: RuntimeOperationFact;
   performTargetAuthoredDrag: RuntimeOperationFact;
   gestureViewport: RuntimeOperationFact;
+  readDisplayDensity: RuntimeOperationFact;
 }>;
 
 /**
@@ -90,9 +96,10 @@ export type GestureRuntimeOperationFactsInput = Readonly<{
   multiTouch?: RuntimeOperationFact;
   targetAuthoredDrag?: RuntimeOperationFact;
   viewport?: RuntimeOperationFact;
+  displayDensity?: RuntimeOperationFact;
 }>;
 
-/** Builds the exhaustive owner claims for the five gesture requirements. */
+/** Builds the exhaustive owner claims for the six gesture requirements. */
 export function gestureRuntimeOperationFacts(
   input: GestureRuntimeOperationFactsInput,
 ): GestureRuntimeOperationFacts {
@@ -104,6 +111,7 @@ export function gestureRuntimeOperationFacts(
     performMultiTouchGesturePlan: declared(input.multiTouch),
     performTargetAuthoredDrag: declared(input.targetAuthoredDrag),
     gestureViewport: declared(input.viewport),
+    readDisplayDensity: declared(input.displayDensity),
   });
 }
 
@@ -152,9 +160,22 @@ function bindGestureOperations(
                 'Runtime owner advertised gestureViewport without an interactor implementation',
               );
             }
-            return input.includesKeyboard
-              ? await interactor.gestureViewport(true)
+            return input.scope
+              ? await interactor.gestureViewport(input.scope)
               : await interactor.gestureViewport();
+          },
+        }
+      : {}),
+    ...(facts.readDisplayDensity.available
+      ? {
+          readDisplayDensity: async (input: GestureViewportInput) => {
+            const interactor = await resolveGestureInteractor(signal, resolveInteractor, input);
+            if (typeof interactor.readDisplayDensity !== 'function') {
+              throw invalidRuntimeContract(
+                'Runtime owner advertised readDisplayDensity without an interactor implementation',
+              );
+            }
+            return await interactor.readDisplayDensity({ signal });
           },
         }
       : {}),

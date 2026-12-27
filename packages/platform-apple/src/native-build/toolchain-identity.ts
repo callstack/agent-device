@@ -35,14 +35,42 @@ export async function readHostToolchainIdentity(
   host: NativeBuildHost,
   deadline: NativeBuildDeadline,
 ): Promise<HostToolchainIdentity> {
-  const xcode = await toolOutput(host, 'xcodebuild', ['-version'], deadline);
-  const macosProductVersion = await toolOutput(host, 'sw_vers', ['-productVersion'], deadline);
-  const macosBuild = await toolOutput(host, 'sw_vers', ['-buildVersion'], deadline);
+  // Both probes settle before either is reported, so neither exec outlives this read, and an Xcode
+  // failure wins over an OS one whichever finishes first.
+  const [xcode, macos] = await Promise.allSettled([
+    toolOutput(host, 'xcodebuild', ['-version'], deadline),
+    readMacosVersion(host, deadline),
+  ]);
+  if (xcode.status === 'rejected') throw xcode.reason;
+  if (macos.status === 'rejected') throw macos.reason;
   const architecture = await hostCpuArchWithin(host, deadline);
   if (architecture !== 'arm64' && architecture !== 'x86_64') {
     throw nativeBuildError('unsupported', 'simulator-architecture-unsupported', { architecture });
   }
-  return { xcode, macosProductVersion, macosBuild, architecture };
+  return { xcode: xcode.value, ...macos.value, architecture };
+}
+
+async function readMacosVersion(
+  host: NativeBuildHost,
+  deadline: NativeBuildDeadline,
+): Promise<Pick<HostToolchainIdentity, 'macosProductVersion' | 'macosBuild'>> {
+  const output = await toolOutput(host, 'sw_vers', [], deadline);
+  return {
+    macosProductVersion: swVersField(output, 'ProductVersion'),
+    macosBuild: swVersField(output, 'BuildVersion'),
+  };
+}
+
+/** Reads one `Field:<tabs>value` line. The colon keeps `ProductVersionExtra` out of `ProductVersion`. */
+function swVersField(output: string, field: 'ProductVersion' | 'BuildVersion'): string {
+  const value = new RegExp(`^${field}:[ \\t]*(\\S+)`, 'm').exec(output)?.[1];
+  if (!value) {
+    throw nativeBuildError('unsupported', 'toolchain-probe-field-missing', {
+      command: 'sw_vers',
+      field,
+    });
+  }
+  return value;
 }
 
 /**

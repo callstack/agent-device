@@ -36,6 +36,7 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   materializeAppSource: 'simulator',
   deployMaterializedApp: 'simulator',
   sendPushNotification: 'simulator',
+  pullAppGroupFile: 'simulator',
   uninstallApp: 'simulator',
   appState: 'simulator',
   appLogStart: 'simulator',
@@ -44,6 +45,7 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   appLogReattach: 'simulator',
   appLogCleanup: 'simulator',
   networkDump: 'simulator',
+  pullDebugCrashes: 'simulator',
   audioProbeStart: 'simulator',
   audioProbeQuery: 'simulator',
   audioProbeReattach: 'simulator',
@@ -55,6 +57,8 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   readSetting: 'simulator',
   setFoldPose: 'simulator',
   shake: 'simulator',
+  // `simctl spawn notifyutil -g` reads SpringBoard's lock state; lock and unlock need the runner.
+  lockScreenStatus: 'simulator',
   // Refused on every Apple leaf at admission, so nothing waits on the runner. The volume keys are
   // refused on the simulator leaf too (XCUIDevice exposes no volume press there), and power and
   // the mute/sleep/wake/media keys are refused on every kind and OS.
@@ -96,16 +100,22 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   performTargetAuthoredDrag: 'runner',
   performDirectionalFlingPlan: 'runner',
   gestureViewport: 'runner',
+  // Apple declares no density read: snapshots are already in points.
+  readDisplayDensity: 'simulator',
   setViewport: 'runner',
   back: 'runner',
   home: 'runner',
   setOrientation: 'runner',
   appSwitcher: 'runner',
   actionButton: 'runner',
+  lockScreen: 'runner',
+  unlockScreen: 'runner',
   tvRemote: 'runner',
   keyboardDismiss: 'runner',
   keyboardEnter: 'runner',
+  keyboardPress: 'runner',
   keyboardStatus: 'runner',
+  voiceOver: 'runner',
   triggerAppEvent: 'runner',
   readAlert: 'runner',
   awaitAlert: 'runner',

@@ -1,3 +1,4 @@
+import { finishTestLease } from '../../../__tests__/support/finish-test-lease.ts';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import {
@@ -43,6 +44,7 @@ test('lease-owner takeover uses the production admission gate, preserves the ses
     host: createTestHostEnvironment(),
     platformServices: daemonPlatformServicesFixture(),
     claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+    trackClaimRecoveryDisposal: () => {},
     deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
     platformRequestScope: platformRequestScopeFixture(),
     req: humanControlRequest(lease, 'click', []),
@@ -70,7 +72,7 @@ test('takeover refuses missing, expired, and foreign lease ownership before chan
   const local = await handleRequest({ ...valid, meta: undefined, session: 'local-no-lease' });
   assert.equal(local.ok, false);
   if (!local.ok) assert.equal(local.error.code, 'UNSUPPORTED_OPERATION');
-  registry.releaseLease({ ...HUMAN_CONTROL_LEASE_REQUEST, leaseId: lease.leaseId });
+  finishTestLease(registry, { ...HUMAN_CONTROL_LEASE_REQUEST, leaseId: lease.leaseId });
   assert.equal((await handleRequest(valid)).ok, false);
 });
 
@@ -103,6 +105,7 @@ test('a fresh-session mutation without an advisory device lock still drains befo
     leaseRegistry: registry,
     platformServices: daemonPlatformServicesFixture(),
     claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+    trackClaimRecoveryDisposal: () => {},
     deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
     platformRequestScope: platformRequestScopeFixture(),
   });
@@ -125,6 +128,7 @@ test('a fresh-session mutation without an advisory device lock still drains befo
     host: createTestHostEnvironment(),
     platformServices: daemonPlatformServicesFixture(),
     claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+    trackClaimRecoveryDisposal: () => {},
     deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
     platformRequestScope: platformRequestScopeFixture(),
     req: { ...req, session: 'another-fresh-session' },
@@ -151,6 +155,7 @@ test('a nested mutation is stopped when takeover begins during its parent reques
     leaseRegistry: registry,
     platformServices: daemonPlatformServicesFixture(),
     claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+    trackClaimRecoveryDisposal: () => {},
     deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
     platformRequestScope: platformRequestScopeFixture(),
   });
@@ -163,6 +168,7 @@ test('a nested mutation is stopped when takeover begins during its parent reques
       host: createTestHostEnvironment(),
       platformServices: daemonPlatformServicesFixture(),
       claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+      trackClaimRecoveryDisposal: () => {},
       deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
       platformRequestScope: platformRequestScopeFixture(),
       req: humanControlRequest(lease, 'click', []),

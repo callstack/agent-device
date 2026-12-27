@@ -8,15 +8,33 @@
  * step 4) and a mutating `find`'s carried node (#1654) own what they resolved, and a second look
  * would replace their evidence with another observation, so those targets bypass admission.
  *
- * A target nested in a larger touch control gets one native hittability read first
- * (`refuseUnhittableTarget` below): a control the platform reports as not hittable refuses here, since
- * a tap at its centre would land on another element.
+ * Once the target is at rest, a backend with a live hit test reads what receives a touch at the tap
+ * point (`refuseUnreachedTarget` below). Another receiver refuses here, since the tap would land on
+ * it, and so does a read that cannot tell.
  */
 import type {
   InteractionRequestTarget,
   ResolvedInteractionTarget,
 } from '@agent-device/contracts/interaction';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
+import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
+import {
+  buildSnapshotNodeMap,
+  findNearestScrollableAncestor,
+  findSnapshotAncestor,
+  normalizeType,
+} from '@agent-device/contracts/snapshot';
+import { containsPoint, intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import {
+  areCapturedRectsAtSamePosition,
+  isCapturedRectWithin,
+} from '@agent-device/kernel/rect-center';
+import {
+  SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
+  type Point,
+  type SnapshotCoveringNode,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import {
   AppError,
   createRequestCanceledError,
@@ -37,10 +55,11 @@ import {
   type MovingTargetObservation,
 } from './moving-target-gate.ts';
 import type { ResolveInteractionTargetParams } from './interaction-resolution-request.ts';
+import { buildCoveredInteractionError } from './target-visibility-stages.ts';
 
 /**
  * `allowNonHittableCoordinateFallback` is the Maestro replay policy: replay taps resolved bounds even
- * when the platform says the element is not hittable, so it keeps the hittability read out.
+ * when the platform says the element is not hittable, so it keeps the touch receiver read out.
  */
 type AdmissionOptions = CommandContext & {
   target: InteractionRequestTarget;
@@ -58,14 +77,12 @@ export async function admitResolvedTarget(
   if (!node?.rect) return resolved;
   if (params.expectedResolvedTarget || params.preresolvedTarget) return resolved;
   const budget = requestBudget(runtime, options);
-  await refuseUnhittableTarget(runtime, options, resolved, budget.read);
-  const screening = await budget.read(() =>
-    screenMotion(runtime, options, node, resolved.preAction),
-  );
+  const screening = await budget.read(() => screenMotion(runtime, options, resolved));
   const admitted =
     screening.kind === 'pass'
       ? resolved
       : await awaitRest(runtime, options, params, resolved, screening.wait, budget);
+  await refuseUnreachedTarget(runtime, options, params.action, admitted, budget.read);
   assertWithinBudget(budget);
   return admitted;
 }
@@ -90,9 +107,8 @@ type AdmissionBudget = Readonly<{
 
 function requestBudget(runtime: AgentDeviceRuntime, options: CommandContext): AdmissionBudget {
   const signal = options.signal ?? runtime.signal;
-  // The first read that runs until the deadline arms its timer, so an idle press builds none. The
-  // timer arms only within its 32-bit range; a later, infinite or absent deadline is still held by
-  // the clock checks.
+  // The first read that runs until the deadline arms its timer. The timer arms only within its
+  // 32-bit range; a later, infinite or absent deadline is still held by the clock checks.
   let deadlineSignals:
     | Readonly<{ read: AbortSignal | undefined; deadline: AbortSignal | undefined }>
     | undefined;
@@ -180,8 +196,12 @@ async function awaitRest(
     MovingTargetObservation,
     Exclude<ReturnType<typeof judgeMotionLook>, { kind: 'wait' }>
   >({
+    initial: wait.initial,
     capture: () =>
-      budget.read((signal) => reObserveTarget(runtime, { ...options, signal }, params), 'deadline'),
+      budget.read(
+        (signal) => reObserveTarget(runtime, { ...options, signal }, params, wait.initial),
+        'deadline',
+      ),
     verdict: (look, previous) => {
       const verdict = judgeMotionLook(look, previous, restingSinceMs, wait.policy);
       if (verdict.kind !== 'wait') return { kind: 'done', result: verdict };
@@ -222,60 +242,310 @@ async function awaitRest(
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
 
 /**
- * Whether the resolved target is worth a native hittability read: a touch control nested inside a
- * larger touch control of the tree that measured it, the shape of a swipe action beside its row.
- * Every other press pays nothing.
+ * Refuses before any dispatch unless the touch at the admitted point reaches the target. A nested
+ * control, the shape of a swipe action beside its row, refuses as not hittable, since revealing
+ * it is the recovery. `read` carries the admission budget.
  */
-function needsHittabilityRead(resolved: ResolvedElementTarget): boolean {
-  const nodes = resolved.preAction?.nodes;
-  return Boolean(resolved.node && nodes && isNestedTouchControl(nodes, resolved.node));
-}
-
-/**
- * Asks the backend whether the gated target is hittable, and refuses before any dispatch when the
- * platform says it is not. Every other verdict, and a backend without the probe, admits the target
- * unchanged. `read` carries the admission budget, so cancellation and the request deadline end the
- * look the way they end every other admission wait.
- */
-async function refuseUnhittableTarget(
+async function refuseUnreachedTarget(
   runtime: AgentDeviceRuntime,
   options: AdmissionOptions,
-  resolved: ResolvedElementTarget,
+  action: ResolveInteractionTargetParams['action'],
+  resolved: ResolvedInteractionTarget,
   read: <T>(
     read: (signal: AbortSignal | undefined) => Promise<T>,
     until?: 'deadline',
   ) => Promise<T>,
 ): Promise<void> {
-  const node = resolved.node;
-  const probe = runtime.backend.probeTargetHittability;
-  if (options.allowNonHittableCoordinateFallback === true) return;
-  if (!node || !probe || !needsHittabilityRead(resolved)) return;
+  const probe = runtime.backend.probeTouchReceiver;
+  if (options.allowNonHittableCoordinateFallback === true || !probe) return;
+  if (resolved.kind === 'point') return;
+  const { node, point } = resolved;
+  const rect = node?.rect;
+  if (!node || !rect || !point) return;
+  const parent =
+    node.type === 'Button' && node.parentIndex !== undefined
+      ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
+      : undefined;
   const verdict = await read(
     (signal) =>
-      probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), node),
+      probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
+        node: { ...node, rect },
+        ...(parent?.type === 'PopUpButton' ? { parent } : {}),
+        point,
+      }),
     'deadline',
   );
-  if (verdict === 'notHittable') throw notHittableRefusal(resolved, node);
+  if (verdict.kind === 'target' || verdict.kind === 'inapplicable') return;
+  if (verdict.kind === 'other') {
+    const error = otherReceiverRefusal(resolved, node, point, action, verdict.receiver);
+    if (error) throw error;
+    return;
+  }
+  throw unconfirmedReceiverRefusal(resolved, node);
 }
 
-function notHittableRefusal(
+function otherReceiverRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+  point: Point,
+  action: ResolveInteractionTargetParams['action'],
+  receiver: TouchReceiverElement,
+): AppError | undefined {
+  const nodes = resolved.preAction?.nodes;
+  if (resolved.kind === 'ref' && isCapturedCellButton(resolved.completeTree, node, receiver)) {
+    return undefined;
+  }
+  if (
+    nodes &&
+    (isVirtualContainerHost(nodes, node, receiver) ||
+      isNonOverlappingTabBarSibling(nodes, node, point, receiver))
+  ) {
+    return undefined;
+  }
+  if (!nodes || !isNestedTouchControl(nodes, node)) {
+    return coveredRefusal(resolved, node, action, receiver);
+  }
+  return targetRefusal(
+    resolved,
+    node,
+    INTERACTION_ERROR_REASONS.targetNotHittable.reason,
+    'is not hittable: a tap would land on another element.',
+    'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
+  );
+}
+
+function isCapturedCellButton(
+  completeTree: readonly SnapshotNode[] | undefined,
+  node: SnapshotNode,
+  receiver: TouchReceiverElement,
+): boolean {
+  if (!completeTree || node.type !== 'Cell' || normalizeReceiverText(node.identifier)) return false;
+  const label = normalizeReceiverText(node.label);
+  const identifier = normalizeReceiverText(receiver.identifier);
+  if (!label || !identifier) return false;
+  const cells = completeTree.filter(
+    (candidate) =>
+      candidate.type === 'Cell' && areCapturedRectsAtSamePosition(candidate.rect, node.rect),
+  );
+  const cell = cells[0];
+  if (
+    cells.length !== 1 ||
+    !cell ||
+    normalizeReceiverText(cell.label) !== label ||
+    normalizeReceiverText(cell.identifier)
+  )
+    return false;
+  const nodes = [...completeTree];
+  const byIndex = buildSnapshotNodeMap(nodes);
+  return (
+    nodes.filter((candidate) => {
+      if (candidate.type !== 'Button' || normalizeReceiverText(candidate.identifier) !== identifier)
+        return false;
+      if (
+        normalizeReceiverText(candidate.label) !== label ||
+        normalizeReceiverText(candidate.label) !== normalizeReceiverText(receiver.label) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, cell.rect) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, receiver.rect)
+      )
+        return false;
+      return (
+        findSnapshotAncestor(nodes, candidate, byIndex, (ancestor) =>
+          ancestor.type === 'Cell' || normalizeReceiverText(ancestor.identifier) ? ancestor : null,
+        ) === cell
+      );
+    }).length === 1
+  );
+}
+
+function unconfirmedReceiverRefusal(
   resolved: ResolvedElementTarget,
   node: NonNullable<ResolvedElementTarget['node']>,
 ): AppError {
+  const recovery = unnamedTargetAtScrollEdge(resolved)
+    ? 'If the target is clipped, scroll it fully into view, then take a fresh snapshot -i and retry.'
+    : 'Take a fresh snapshot -i and retry.';
+  return targetRefusal(
+    resolved,
+    node,
+    INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
+    'could not be confirmed as the element a tap would reach.',
+    `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
+  );
+}
+
+function isVirtualContainerHost(
+  nodes: SnapshotNode[],
+  node: SnapshotNode,
+  receiver: TouchReceiverElement,
+): boolean {
+  if (isNestedTouchControl(nodes, node)) return false;
+  if (!isPositiveFiniteRect(node.rect)) return false;
+  if (!node.identifier?.trim() && !node.label?.trim()) return false;
+  if (receiver.identifier?.trim() || receiver.label?.trim()) return false;
+  const container = receiver.virtualContainer;
+  if (!container) return false;
+  const containerId = container.identifier.trim();
+  if (!containerId || !isPositiveFiniteRect(container.rect)) return false;
+  if (
+    !isCapturedRectWithin(node.rect, receiver.rect) ||
+    !isCapturedRectWithin(node.rect, container.rect) ||
+    areCapturedRectsAtSamePosition(receiver.rect, node.rect)
+  ) {
+    return false;
+  }
+  const matched = findSnapshotAncestor(nodes, node, buildSnapshotNodeMap(nodes), (ancestor) =>
+    ancestor.identifier?.trim() === containerId &&
+    isPositiveFiniteRect(ancestor.rect) &&
+    areCapturedRectsAtSamePosition(ancestor.rect, container.rect)
+      ? ancestor
+      : null,
+  );
+  return matched !== null && matched !== undefined;
+}
+
+// iOS 27 detached prominent UITabBar items can answer hit-tests at a sibling tab's center;
+// admit only when the receiver matches a non-overlapping sibling under the same TabBar ancestor.
+function isNonOverlappingTabBarSibling(
+  nodes: SnapshotNode[],
+  node: SnapshotNode,
+  point: Point,
+  receiver: TouchReceiverElement,
+): boolean {
+  if (!isPositiveFiniteRect(node.rect) || !isPositiveFiniteRect(receiver.rect)) return false;
+  if (
+    !containsPoint(node.rect, point.x, point.y) ||
+    containsPoint(receiver.rect, point.x, point.y)
+  ) {
+    return false;
+  }
+  if (!isTabBarItemNode(node) || isNestedTouchControl(nodes, node)) return false;
+  const nodeByIndex = buildSnapshotNodeMap(nodes);
+  const tabBar = findTabBarAncestor(nodes, node, nodeByIndex);
+  if (!tabBar) return false;
+  const receiverId = normalizeReceiverText(receiver.identifier);
+  const receiverLabel = normalizeReceiverText(receiver.label);
+  if (!receiverId && !receiverLabel) return false;
+  return nodes.some((candidate) => {
+    if (candidate.index === node.index || !isPositiveFiniteRect(candidate.rect)) return false;
+    if (!isTabBarItemNode(candidate) || containsPoint(candidate.rect, point.x, point.y)) {
+      return false;
+    }
+    if (findTabBarAncestor(nodes, candidate, nodeByIndex)?.index !== tabBar.index) return false;
+    if (!areCapturedRectsAtSamePosition(receiver.rect, candidate.rect)) return false;
+    const candidateId = normalizeReceiverText(candidate.identifier);
+    if (receiverId !== candidateId) return false;
+    const candidateLabel = normalizeReceiverText(candidate.label);
+    return receiverId
+      ? !receiverLabel || !candidateLabel || receiverLabel === candidateLabel
+      : receiverLabel === candidateLabel;
+  });
+}
+
+function findTabBarAncestor(
+  nodes: SnapshotNode[],
+  candidate: SnapshotNode,
+  nodeByIndex: ReadonlyMap<number, SnapshotNode>,
+): SnapshotNode | null {
+  const result = findSnapshotAncestor<SnapshotNode | false>(
+    nodes,
+    candidate,
+    nodeByIndex,
+    (ancestor) => {
+      const type = normalizeType(ancestor.type ?? '');
+      const role = normalizeType(ancestor.role ?? '');
+      if (type === 'tabbar' || role === 'uitabbar') return ancestor;
+      return type === 'other' || type === 'group' ? null : false;
+    },
+  );
+  return result || null;
+}
+
+function isTabBarItemNode(node: SnapshotNode): boolean {
+  const type = normalizeType(node.type ?? '');
+  const role = normalizeType(node.role ?? '');
+  return (
+    type === 'button' || type === 'tab' || role === '_uitabbutton' || role === 'uitabbarbutton'
+  );
+}
+
+function normalizeReceiverText(text: string | undefined): string {
+  return text?.replaceAll(/\s+/g, ' ').trim() ?? '';
+}
+
+function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
+  const { node, preAction } = resolved;
+  if (!node || node.label?.trim() || node.identifier?.trim() || !preAction) return false;
+  const rect = node.rect;
+  if (!isPositiveFiniteRect(rect)) return false;
+  const viewport = findNearestScrollableAncestor(node, buildSnapshotNodeMap(preAction.nodes))?.rect;
+  if (!isPositiveFiniteRect(viewport) || !intersectRects(rect, viewport)) return false;
+  return (
+    touchesScrollEdge(rect.x, rect.width, viewport.x, viewport.width) ||
+    touchesScrollEdge(rect.y, rect.height, viewport.y, viewport.height)
+  );
+}
+
+function touchesScrollEdge(
+  start: number,
+  size: number,
+  viewportStart: number,
+  viewportSize: number,
+): boolean {
+  return (
+    size < viewportSize &&
+    (Math.round(start) === Math.round(viewportStart) ||
+      Math.round(start + size) === Math.round(viewportStart + viewportSize))
+  );
+}
+
+function targetSubject(resolved: ResolvedElementTarget) {
   const selector = resolved.target.kind === 'selector' ? resolved.target.selector : undefined;
   const ref = resolved.target.kind === 'ref' ? resolved.target.ref : undefined;
+  return { selector, ref };
+}
+
+function coveredRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+  action: ResolveInteractionTargetParams['action'],
+  receiver: TouchReceiverElement,
+): AppError {
+  const { selector, ref } = targetSubject(resolved);
+  const name = receiver.label?.trim() || receiver.identifier?.trim();
+  const coveredBy: SnapshotCoveringNode = {
+    kind: 'element',
+    ...(name ? { label: name.slice(0, SNAPSHOT_COVERING_LABEL_MAX_LENGTH) } : {}),
+    rect: receiver.rect,
+  };
+  return buildCoveredInteractionError({
+    label: selector !== undefined ? `Selector ${selector}` : `Ref ${ref ?? `@${node.ref}`}`,
+    node: {
+      ...node,
+      ref: node.ref ?? ref?.replace(/^@/, '') ?? '',
+      interactionBlocked: 'covered',
+      coveredBy,
+    },
+    action,
+    ...(selector !== undefined ? { selector } : {}),
+  });
+}
+
+function targetRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+  reason: string,
+  message: string,
+  hint: string,
+): AppError {
+  const { selector, ref } = targetSubject(resolved);
   const name = node.label?.trim() || node.identifier?.trim() || selector || ref;
   return discloseDispatch(
-    new AppError(
-      'COMMAND_FAILED',
-      `"${name}" is not hittable: a tap would land on another element.`,
-      {
-        reason: INTERACTION_ERROR_REASONS.targetNotHittable.reason,
-        ...(selector !== undefined ? { selector } : { ref }),
-        ...(node.rect ? { rect: node.rect } : {}),
-        hint: 'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
-      },
-    ),
+    new AppError('COMMAND_FAILED', `"${name}" ${message}`, {
+      reason,
+      ...(selector !== undefined ? { selector } : { ref }),
+      ...(node.rect ? { rect: node.rect } : {}),
+      hint,
+    }),
     'no',
   );
 }

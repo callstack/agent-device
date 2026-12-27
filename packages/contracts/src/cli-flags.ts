@@ -16,6 +16,7 @@ import type {
 } from '@agent-device/kernel/contracts';
 import type {
   CloudProviderProfileFields,
+  DaemonRpcMode,
   RemoteConfigMetroOptions,
 } from './remote-config-fields.ts';
 import type { ScreenshotRequestFlags } from './screenshot.ts';
@@ -40,6 +41,10 @@ export type CliFlags = CloudProviderProfileFields &
     daemonAuthToken?: string;
     daemonTransport?: DaemonTransportPreference;
     daemonServerMode?: DaemonServerMode;
+    /** No CLI token: the connection `connect` recorded sets it. */
+    daemonRpc?: DaemonRpcMode;
+    /** No CLI token: the fingerprint of the checked target `connect` approved. */
+    daemonRpcTarget?: string;
     proxyHost?: string;
     proxyPort?: number;
     publicOrigin?: string;
@@ -49,11 +54,22 @@ export type CliFlags = CloudProviderProfileFields &
     runId?: string;
     leaseId?: string;
     leaseBackend?: LeaseBackend;
+    reason?: string;
+    ttlMs?: number;
     provider?: string;
     providerSessionId?: string;
     force?: boolean;
+    forget?: boolean;
     clean?: boolean;
     noLogin?: boolean;
+    vendor?: string;
+    maxMinutes?: number;
+    maxUsd?: string;
+    appUrl?: string;
+    needs?: string;
+    showViewer?: boolean;
+    live?: boolean;
+    form?: string;
     kind?: string;
     perfTemplate?: string;
     sessionLock?: 'reject' | 'strip';
@@ -68,17 +84,20 @@ export type CliFlags = CloudProviderProfileFields &
     imageTag?: string;
     deviceMode?: string;
     deviceBaseline?: string;
+    deviceNeeds?: string[];
     physical?: boolean;
     stale?: boolean;
     iosSimulatorDeviceSet?: string;
     iosXctestrunFile?: string;
     iosXctestDerivedDataPath?: string;
     iosXctestEnvDir?: string;
+    metroReverse?: boolean;
     testIme?: boolean;
     androidDeviceAllowlist?: string;
     remote?: boolean;
     session?: string;
     targetApp?: string;
+    appGroup?: string;
     metroHost?: string;
     metroPort?: number;
     bundleUrl?: string;
@@ -99,6 +118,8 @@ export type CliFlags = CloudProviderProfileFields &
     artifact?: string;
     dsym?: string;
     searchPath?: string;
+    match?: string;
+    limit?: number;
     networkInclude?: NetworkIncludeMode;
     baseline?: string;
     threshold?: string;
@@ -117,11 +138,13 @@ export type CliFlags = CloudProviderProfileFields &
     textStdin?: boolean;
     durationMs?: number;
     keyframes?: string;
+    modifiers?: string;
     holdMs?: number;
     jitterPx?: number;
     pixels?: number;
     /** Scroll: repeat passes until this selector is visible on screen. */
     until?: string;
+    label?: string;
     maxPasses?: number;
     doubleTap?: boolean;
     verify?: boolean;
@@ -135,11 +158,18 @@ export type CliFlags = CloudProviderProfileFields &
     activity?: string;
     launchConsole?: string;
     launchArgs?: string[];
+    sendFile?: string[];
+    builder?: string;
+    scheme?: string;
+    configuration?: 'debug' | 'release';
+    maxBuildMinutes?: number;
+    sendSource?: boolean;
+    buildKeyEnv?: string;
     header?: string[];
     saveScript?: boolean | string;
     shutdown?: boolean;
     relaunch?: boolean;
-    foreground?: boolean;
+    snapshot?: boolean;
     surface?: SessionSurface;
     headless?: boolean;
     pick?: BootPickPolicy;
@@ -157,6 +187,12 @@ export type CliFlags = CloudProviderProfileFields &
     record?: boolean;
     retainPaths?: boolean;
     retentionMs?: number;
+    /**
+     * Prepare: build or reuse the iOS simulator runner cache and stop, instead of preparing a
+     * device's runner. Refuses when a session is active, a device is named, or `--platform` names
+     * another platform: this leg has no device (#5510).
+     */
+    prepareBuildOnly?: boolean;
     waitMs?: number;
     replayMaestro?: boolean;
     reporter?: string[];

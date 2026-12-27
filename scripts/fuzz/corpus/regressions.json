@@ -16,6 +16,11 @@
   },
   {
     "target": "maestro",
+    "input": "[__proto__]",
+    "note": "untyped-throw: inherited command-table property was dispatched as a parser (Replay Nightly seed 269, path 33119)"
+  },
+  {
+    "target": "maestro",
     "input": "appId: com.example.app\n---\n- tapOn: \"unterminated\n",
     "note": "seed: unterminated YAML scalar must surface as a typed parse error"
   },

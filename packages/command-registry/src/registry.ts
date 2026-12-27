@@ -175,6 +175,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       ...ADMISSION_AND_LOCK_EXEMPT,
     },
     timeoutPolicy: LEASE_ALLOCATE_TIMEOUT_POLICY,
@@ -192,6 +193,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       ...ADMISSION_AND_LOCK_EXEMPT,
       appLease: 'allowed',
     },
@@ -210,6 +212,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       ...ADMISSION_AND_LOCK_EXEMPT,
       appLease: 'allowed',
     },
@@ -229,6 +232,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      detachedFromSessionDevice: () => true,
       ...ADMISSION_AND_LOCK_EXEMPT,
     },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
@@ -252,6 +256,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'session',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       sessionKind: 'inventory',
       ...REQUEST_EXECUTION_EXEMPT,
     },
@@ -292,6 +297,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'session',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       sessionKind: 'inventory',
       lockPolicySelectorOverride: true,
       ...REQUEST_EXECUTION_EXEMPT,
@@ -344,6 +350,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
       sessionKind: 'inventory',
       lockPolicySelectorOverride: true,
       allowSessionlessDefaultDevice: allowAnyDeviceSessionless,
+      detachedFromSessionDevice: (req) => req.flags?.remote === true,
       ...REQUEST_EXECUTION_EXEMPT,
     },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
@@ -439,6 +446,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   // -- snapshot (route: snapshot) --
   {
     name: 'snapshot',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/capture/snapshot.ts'] as const }
@@ -447,7 +455,12 @@ export const RAW_COMMAND_DESCRIPTORS = [
     frameworkTier: 'loop',
     recordsSessionAction: true,
     recordingEffect: 'observes-app',
-    daemon: { route: 'snapshot', refFrameEffect: 'preserve', appLease: 'allowed' },
+    daemon: {
+      route: 'snapshot',
+      refFrameEffect: 'preserve',
+      appLease: 'allowed',
+      sessionObservation: (req) => req.flags?.snapshotObserveOnly === true,
+    },
     // First Apple snapshot on a device can sit behind runner startup; --timeout
     // widens the envelope, and a timeout must not tear down the daemon.
     timeoutPolicy: { ...PRESERVE_DAEMON_TIMEOUT_POLICY, budget: { source: 'flag' } },
@@ -481,6 +494,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'audit',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/capture/snapshot.ts'] as const }
@@ -496,6 +510,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
   ...DEVICE_OPERATION_COMMAND_DESCRIPTORS.captureAndSystem,
   {
     name: 'find',
+    carriesScreenGeometry: true,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
@@ -712,6 +727,41 @@ const COMMAND_DESCRIPTOR_BY_NAME: ReadonlyMap<
   CommandDescriptor & { standaloneCommandProjection: StandaloneCommandProjection | undefined }
 > = new Map(commandDescriptors.map((descriptor) => [descriptor.name, descriptor]));
 
+const DAEMON_COMMAND_BY_SERVED_PUBLIC_COMMAND: ReadonlyMap<string, string> = new Map(
+  (commandDescriptors as readonly CommandDescriptor[]).flatMap(({ name, catalog }) =>
+    catalog.group === 'internal' && catalog.servesPublicCommand
+      ? [[catalog.servesPublicCommand, name] as const]
+      : [],
+  ),
+);
+
+/**
+ * The name the daemon runs a command under: the internal command that declares it serves this public
+ * command (`install-from-source` runs as `install_source`), or else the name itself. Daemon traits
+ * are declared under this name.
+ */
+export function resolveDaemonCommandName(command: string): string {
+  return DAEMON_COMMAND_BY_SERVED_PUBLIC_COMMAND.get(command) ?? command;
+}
+
+/**
+ * Whether the daemon admits this command's request against the lease it names (ADR 0007). A name
+ * outside the registry, or a command exempt from lease admission, never meets lease admission.
+ */
+export function commandMeetsLeaseAdmission(command: string): boolean {
+  const daemon = COMMAND_DESCRIPTOR_BY_NAME.get(command)?.daemon;
+  return daemon !== undefined && daemon.leaseAdmissionExempt !== true;
+}
+
+/**
+ * Whether a request for this command moves installed first-party plugins to this core's release
+ * before its route loads them. A name outside the registry never does.
+ */
+export function commandSyncsPlugins(command: string): boolean {
+  const descriptor = COMMAND_DESCRIPTOR_BY_NAME.get(command);
+  return descriptor !== undefined && descriptor.pluginSync !== false;
+}
+
 export function resolveCommandCompositeResourceTrait(
   command: string,
 ): CompositeResourceTrait | undefined {
@@ -812,6 +862,11 @@ export function resolveCommandResponseDataTransform(
 ): CommandResponseDataTransform | undefined {
   if (command === undefined) return undefined;
   return RESPONSE_DATA_TRANSFORM_BY_COMMAND.get(command);
+}
+
+/** Whether a command carries screen geometry (see `carriesScreenGeometry`). */
+export function commandCarriesScreenGeometry(command: string): boolean {
+  return COMMAND_DESCRIPTOR_BY_NAME.get(command)?.carriesScreenGeometry === true;
 }
 
 export function resolveCommandRecordsSessionAction(command: string | undefined): boolean {

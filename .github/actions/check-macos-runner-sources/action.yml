@@ -1,0 +1,13 @@
+name: Check Apple runner sources
+description: Check the packaged Swift and Swift/TypeScript snapshot conformance
+runs:
+  using: composite
+  steps:
+    - name: Check the packaged runner Swift parses and keeps its line numbering
+      uses: ./.github/actions/run-gate
+      with:
+        gate: packaged-runner-swift
+    - name: Run iOS snapshot Swift/TypeScript differential
+      uses: ./.github/actions/run-gate
+      with:
+        gate: ios-snapshot-differential

@@ -1,5 +1,6 @@
 name: Apple
 on:
+  workflow_call:
   pull_request:
     types:
       - opened
@@ -12,7 +13,6 @@ on:
       - website/**
       - README.md
       - AGENTS.md
-      - CONTEXT.md
       - CONTRIBUTING.md
       - LICENSE
       - SECURITY.md
@@ -23,20 +23,24 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-Apple-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   smoke-apple-platform:
-    name: Smoke Tests (${{ matrix.platform }})
+    name: Smoke Tests (${{ matrix.platform }})${{ github.event_name == 'workflow_dispatch' && format(' slim-{0}', matrix.slim) || '' }}
     strategy:
       fail-fast: false
-      matrix:
-        platform: [ios, macos]
+      matrix: >-
+        ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '{"platform":["ios"],"slim":[0,2,4]}'
+          || '{"platform":["ios","macos"]}') }}
     if: ${{ !github.event.pull_request.draft }}
     runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 90
     env:
+      AGENT_DEVICE_HOME: ${{ github.workspace }}/.tmp/agent-device-apple-smoke-home
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      IOS_SLIM_WORKERS: ${{ matrix.slim || '0' }}
       IOS_RUNTIME_VERSION: '26.2'
       IOS_STATE_DIR: ${{ github.workspace }}/.tmp/ios-agent-device-state
       MACOS_STATE_DIR: ${{ github.workspace }}/.tmp/macos-agent-device-state
@@ -115,6 +119,14 @@ jobs:
           fi
           echo "wait-seconds=$WAIT_SECONDS" >> "$GITHUB_OUTPUT"
         shell: bash
+      # The runner downloads a remote action that a local composite references only when that
+      # composite step starts. Members of a parallel group then download the same pin into one
+      # shared directory, and a member can read it while another member recreates it. Job setup
+      # downloads every top-level reference first, so this reference keeps the pin ready. It never
+      # runs.
+      - name: Download the cache action pin for the parallel group
+        if: false
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.2.3
       # None of these needs a booted simulator, and the iOS phase cannot start XCTest, preflight,
       # or the fixture replays until all three finish. The phase ran them in sequence, so the
       # runner paid the boot, the native build, and the fixture restore one after another while the
@@ -161,26 +173,63 @@ jobs:
       # phase reads them as inputs rather than as its own steps. It also takes each member's
       # outcome: a member that failed would otherwise leave the phase skipped, and the phase
       # guard would report an unexplained skip instead of the member that caused it.
-      - name: iOS smoke tests
+      - if: steps.build.outcome == 'success'
+        run: node --experimental-strip-types scripts/install-workspace-replay-plugins.ts
+      # Only fixture E2E needs the slim leases. Join both outcomes before it so a failed
+      # sibling still reaches the focus assertion and the ordered cleanup steps.
+      - parallel:
+          - name: Run full-simulator smoke checks
+            id: ios-full
+            uses: ./.github/actions/smoke-ios-run
+            continue-on-error: true
+            timeout-minutes: 80
+            with:
+              simulator-udid: ${{ steps.ios-simulator.outputs.simulator-udid }}
+              boot-timeout-seconds: ${{ steps.ios-simulator.outputs.boot-timeout-seconds }}
+              fixture-app-path: ${{ steps.fixture-app.outputs.app-path }}
+              fixture-source: ${{ steps.fixture-app.outputs.source }}
+            env: &ios-smoke-env
+              IOS_UDID: ${{ vars.IOS_UDID }}
+              AGENT_DEVICE_STATE_DIR: ${{ env.IOS_STATE_DIR }}
+              AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ env.IOS_DERIVED_PATH }}
+              AGENT_DEVICE_IOS_PREPARE_TIMEOUT_MS: '420000'
+              AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
+              AGENT_DEVICE_XCUITEST_ARCHS: arm64
+              AGENT_DEVICE_IOS_APP_EVENT_URL_TEMPLATE: agent-device-test-app:///automation?event={event}&payload={payload}
+            if: &ios-ready ${{ !cancelled() && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+
+          - name: Lease slim simulators during full-simulator checks
+            id: ios-lease
+            continue-on-error: true
+            timeout-minutes: 14
+            if: ${{ !cancelled() && env.IOS_SLIM_WORKERS != '0' && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+            shell: bash
+            env:
+              FULL_UDID: ${{ steps.ios-simulator.outputs.simulator-udid }}
+            run: |
+              mkdir -p "$RUNNER_TEMP/ios-tools"
+              echo '{"private":true}' > "$RUNNER_TEMP/ios-tools/package.json"
+              pnpm --dir "$RUNNER_TEMP/ios-tools" add --ignore-scripts simlock@0.11.0
+              node scripts/smoke/ios-slim.mjs lease
+
+      - name: Run iOS fixture E2E and verify host focus
         id: ios
-        uses: ./.github/actions/smoke-ios-run
+        if: *ios-ready
+        uses: ./.github/actions/smoke-ios-e2e
         continue-on-error: true
         timeout-minutes: 80
+        env: *ios-smoke-env
         with:
+          slim-workers: ${{ env.IOS_SLIM_WORKERS }}
+          full-outcome: ${{ steps.ios-full.outcome }}
+          lease-outcome: ${{ steps.ios-lease.outcome }}
           simulator-udid: ${{ steps.ios-simulator.outputs.simulator-udid }}
-          boot-timeout-seconds: ${{ steps.ios-simulator.outputs.boot-timeout-seconds }}
           fixture-app-path: ${{ steps.fixture-app.outputs.app-path }}
           fixture-app-id: ${{ steps.fixture-app.outputs.app-id }}
-          fixture-source: ${{ steps.fixture-app.outputs.source }}
-        env:
-          IOS_UDID: ${{ vars.IOS_UDID }}
-          AGENT_DEVICE_STATE_DIR: ${{ env.IOS_STATE_DIR }}
-          AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ env.IOS_DERIVED_PATH }}
-          AGENT_DEVICE_IOS_PREPARE_TIMEOUT_MS: '420000'
-          AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
-          AGENT_DEVICE_XCUITEST_ARCHS: arm64
-          AGENT_DEVICE_IOS_APP_EVENT_URL_TEMPLATE: agent-device-test-app:///automation?event={event}&payload={payload}
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+      - name: Release slim simulators
+        if: always() && env.IOS_SLIM_WORKERS != '0'
+        timeout-minutes: 4
+        run: node scripts/smoke/ios-slim.mjs release
       - name: Clean the iOS host
         id: ios-cleanup
         if: ${{ always() && steps.build.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
@@ -189,23 +238,43 @@ jobs:
           AGENT_DEVICE_STATE_DIR: ${{ env.IOS_STATE_DIR }}
         shell: bash
         run: bash scripts/teardown-ios-smoke.sh
-      - name: macOS smoke tests
-        id: macos
-        uses: ./.github/actions/smoke-macos
-        continue-on-error: true
-        timeout-minutes: 80
+      - name: Restore and build macOS XCTest runner
+        id: macos-runner-build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.macos-impact.outputs.run != 'false' }}
+        uses: ./.github/actions/setup-apple-runner-build
+        with:
+          derived-path: ${{ env.MACOS_DERIVED_PATH }}
+          cache-key-prefix: macos-runner-prebuilt
+          gate: swift-runner-macos
+          xcuitest-platform: macos
+          xcuitest-destination: platform=macOS,arch=arm64
         env:
           AGENT_DEVICE_STATE_DIR: ${{ env.MACOS_STATE_DIR }}
-          AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ env.MACOS_DERIVED_PATH }}
           AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
-          RESULT_BUNDLE_PATH: ${{ github.workspace }}/.tmp/xctest-host/RunnerTests.xcresult
-          RESULT_SUMMARY_PATH: ${{ github.workspace }}/.tmp/xctest-host/test-results-summary.json
-          XCTEST_LANE: host
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.macos-impact.outputs.run != 'false' }}
+      # The differential writes SwiftPM products under apple/snapshot-presentation.
+      # Start it after setup has finished hashing that tree for the runner cache.
+      - parallel:
+          - name: Check Apple runner sources
+            id: macos-sources
+            if: ${{ !cancelled() && steps.macos-runner-build.outcome == 'success' && steps.macos-impact.outputs.run != 'false' }}
+            uses: ./.github/actions/check-macos-runner-sources
+          - name: macOS smoke tests
+            id: macos
+            uses: ./.github/actions/smoke-macos
+            continue-on-error: true
+            timeout-minutes: 80
+            env:
+              AGENT_DEVICE_STATE_DIR: ${{ env.MACOS_STATE_DIR }}
+              AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ env.MACOS_DERIVED_PATH }}
+              AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
+              RESULT_BUNDLE_PATH: ${{ github.workspace }}/.tmp/xctest-host/RunnerTests.xcresult
+              RESULT_SUMMARY_PATH: ${{ github.workspace }}/.tmp/xctest-host/test-results-summary.json
+              XCTEST_LANE: host
+            if: ${{ !cancelled() && steps.macos-runner-build.outcome == 'success' && steps.macos-impact.outputs.run != 'false' }}
       - name: Diagnose the Apple host after a phase failure
         # The canary, boot, runner build, and fixture restore can now fail outside the phase, where
         # the phase's own outcome reads as skipped rather than failed.
-        if: ${{ always() && (steps.ios.outcome == 'failure' || steps.macos.outcome == 'failure' || steps.ios-cleanup.outcome == 'failure' || steps.host-focus-canary.outcome == 'failure' || steps.ios-simulator.outcome == 'failure' || steps.ios-runner-build.outcome == 'failure' || steps.fixture-app.outcome == 'failure') }}
+        if: ${{ always() && (steps.ios.outcome == 'failure' || steps.macos.outcome == 'failure' || steps.macos-runner-build.outcome == 'failure' || steps.macos-sources.outcome == 'failure' || steps.ios-cleanup.outcome == 'failure' || steps.host-focus-canary.outcome == 'failure' || steps.ios-simulator.outcome == 'failure' || steps.ios-runner-build.outcome == 'failure' || steps.fixture-app.outcome == 'failure') }}
         continue-on-error: true
         shell: bash
         run: |
@@ -228,6 +297,7 @@ jobs:
           IOS_OUTCOME: ${{ steps.ios.outcome }}
           MACOS_SELECTED: ${{ steps.macos-impact.outputs.run }}
           MACOS_OUTCOME: ${{ steps.macos.outcome }}
+          MACOS_SOURCES_OUTCOME: ${{ steps.macos-sources.outcome }}
           IOS_CLEANUP_OUTCOME: ${{ steps.ios-cleanup.outcome }}
           MACOS_CLEANUP_OUTCOME: ${{ steps.macos-cleanup.outcome }}
           IOS_SETUP_OUTCOMES: 'canary=${{ steps.host-focus-canary.outcome }} boot=${{ steps.ios-simulator.outcome }} runner=${{ steps.ios-runner-build.outcome }} fixture=${{ steps.fixture-app.outcome }}'
@@ -246,9 +316,12 @@ jobs:
             test "$IOS_CLEANUP_OUTCOME" = success
           fi
           if [ "$MACOS_SELECTED" = false ]; then
-            test "$MACOS_OUTCOME" = skipped
+            # Skipped parallel members can publish an empty outcome.
+            test "${MACOS_SOURCES_OUTCOME:-skipped}" = skipped
+            test "${MACOS_OUTCOME:-skipped}" = skipped
             test "$MACOS_CLEANUP_OUTCOME" = skipped
           else
+            test "$MACOS_SOURCES_OUTCOME" = success
             test "$MACOS_OUTCOME" = success
             test "$MACOS_CLEANUP_OUTCOME" = success
           fi
@@ -256,7 +329,7 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-agent-device-artifacts
         with:
-          artifact-name: apple-artifacts-${{ matrix.platform }}
+          artifact-name: apple-artifacts-${{ matrix.platform }}${{ github.event_name == 'workflow_dispatch' && format('-slim-{0}', matrix.slim) || '' }}
           agent-state-dir: ${{ env.IOS_STATE_DIR }}
           runner-derived-path: ${{ env.IOS_DERIVED_PATH }}
           additional-paths: |
@@ -264,6 +337,10 @@ jobs:
             ${{ env.MACOS_STATE_DIR }}/sessions/**
             ${{ env.MACOS_DERIVED_PATH }}/.agent-device-runner-cache.json
             ${{ env.MACOS_DERIVED_PATH }}/Logs/**
+            ${{ env.IOS_STATE_DIR }}-slim-*/daemon.log
+            ${{ env.IOS_STATE_DIR }}-slim-*/sessions/**
+            ${{ env.IOS_DERIVED_PATH }}-slim-*/.agent-device-runner-cache.json
+            ${{ env.IOS_DERIVED_PATH }}-slim-*/Logs/**
 
   smoke-apple:
     name: Smoke Tests
@@ -271,10 +348,55 @@ jobs:
     needs: smoke-apple-platform
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
-      - name: Require both Apple jobs to succeed
+      - name: Require all Apple smoke jobs to succeed
         env:
           RESULT: ${{ needs.smoke-apple-platform.result }}
         run: test "$RESULT" = success
+
+      - name: Report whole Mac jobs at the benchmark list rate
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rate=0.08
+          echo "Attempt $GITHUB_RUN_ATTEMPT at \$$rate/min. Failed jobs include time spent before failure." >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo '| Job | SHA | Result | Seconds | Prorated USD | Rounded USD |' >> "$GITHUB_STEP_SUMMARY"
+          echo '|---|---|---|---:|---:|---:|' >> "$GITHUB_STEP_SUMMARY"
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" |
+            jq -er --argjson rate "$rate" '
+              [.jobs[] | select(.name | contains("Smoke Tests (ios) slim-"))] |
+              if (map(.name | split(" / ") | last) | sort) !=
+                 (["0", "2", "4"] | map("Smoke Tests (ios) slim-" + .))
+                 or any(.head_sha != env.GITHUB_SHA or .status != "completed" or (.run_attempt | tostring) != env.GITHUB_RUN_ATTEMPT)
+              then error("Expected one completed Mac job per configuration at the current SHA") else .[] end |
+              ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) as $seconds |
+              [.name, .head_sha, .conclusion, $seconds, ($seconds / 60 * $rate), (($seconds / 60 | ceil) * $rate)] |
+              map(tostring) | "| " + join(" | ") + " |"
+            ' | tee -a "$GITHUB_STEP_SUMMARY"; then
+            echo "Incomplete comparison. Check for a partial rerun or an Actions API failure. Rerun all jobs together." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  select-runner-build:
+    name: Select Apple SDK builds
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    outputs:
+      run: ${{ steps.runner-impact.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-node-pnpm
+      - name: Fetch the PR base for the runner selector
+        run: git fetch origin "$BASE_SHA" --depth=1 || echo "Base fetch failed; the runner selector will fail open."
+      - name: Select tvOS/visionOS/watchOS runner builds
+        id: runner-impact
+        run: node --experimental-strip-types scripts/device-lane-impact.ts swift-runner-tvos swift-runner-visionos swift-runner-watchos
 
   # PR-time compile guard for the runner platforms the smoke lanes never build. The iOS and
   # macOS runners are compiled by smoke-apple-platform above, but tvOS, visionOS, and watchOS
@@ -284,13 +406,13 @@ jobs:
   # release would have caught fails the PR instead.
   build-runner-tvos-visionos-watchos:
     name: Runner Build (tvOS + visionOS + watchOS)
-    if: ${{ !github.event.pull_request.draft }}
+    needs: select-runner-build
+    if: ${{ !cancelled() && !github.event.pull_request.draft && github.event_name != 'workflow_dispatch' && needs.select-runner-build.outputs.run != 'false' }}
     # Same image as the smoke lane's runner build; its Xcode ships the tvOS, visionOS, and watchOS SDKs
     # alongside iOS, so no separate image or toolchain selection is needed.
     runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 60
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
       TVOS_DERIVED_PATH: ${{ github.workspace }}/.tmp/tvos-runner-derived
       VISIONOS_DERIVED_PATH: ${{ github.workspace }}/.tmp/visionos-runner-derived
       WATCHOS_DERIVED_PATH: ${{ github.workspace }}/.tmp/watchos-runner-derived
@@ -303,26 +425,20 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             examples/test-app/pnpm-lock.yaml
-      - name: Fetch the PR base for the runner selector
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          git fetch origin "$BASE_SHA" --depth=1 || echo "Base fetch failed; the runner selector will fail open."
-      # The same selector the iOS runner build rides on (scripts/device-lane-impact.ts over the
-      # affected-check model): the job pays macOS minutes only on PRs that own the runner build
-      # sources (apple/runner/** and the other own:swift trees), and fails open when the change
-      # set cannot be established. Pushes to main run every build unconditionally.
-      - name: Select tvOS/visionOS/watchOS runner builds
-        id: runner-impact
-        shell: bash
-        run: node --experimental-strip-types scripts/device-lane-impact.ts swift-runner-tvos swift-runner-visionos swift-runner-watchos
+      # The runner downloads a remote action that a local composite references only when that
+      # composite step starts. Members of a parallel group then download the same pin into one
+      # shared directory, and a member can read it while another member recreates it. Job setup
+      # downloads every top-level reference first, so this reference keeps the pin ready. It never
+      # runs.
+      - name: Download the cache action pin for the parallel group
+        if: false
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.2.3
       # One build per platform, mirroring the iOS runner build step: separate DerivedData and
       # cache key per platform, generic simulator destinations so no device or runtime boot is
       # needed, and the release package build's variant (no unit-test flag), which is the
       # compile the release actually ships.
       - parallel:
           - name: Restore and build tvOS XCTest runner
-            if: ${{ !cancelled() && steps.runner-impact.outputs.run != 'false' }}
             uses: ./.github/actions/setup-apple-runner-build
             with:
               derived-path: ${{ env.TVOS_DERIVED_PATH }}
@@ -335,7 +451,6 @@ jobs:
               AGENT_DEVICE_XCUITEST_ARCHS: arm64
 
           - name: Restore and build visionOS XCTest runner
-            if: ${{ !cancelled() && steps.runner-impact.outputs.run != 'false' }}
             uses: ./.github/actions/setup-apple-runner-build
             with:
               derived-path: ${{ env.VISIONOS_DERIVED_PATH }}
@@ -348,7 +463,6 @@ jobs:
               AGENT_DEVICE_XCUITEST_ARCHS: arm64
 
           - name: Restore and build watchOS XCTest runner
-            if: ${{ !cancelled() && steps.runner-impact.outputs.run != 'false' }}
             uses: ./.github/actions/setup-apple-runner-build
             with:
               derived-path: ${{ env.WATCHOS_DERIVED_PATH }}
@@ -359,3 +473,15 @@ jobs:
               xcuitest-destination: generic/platform=watchOS Simulator
             env:
               AGENT_DEVICE_XCUITEST_ARCHS: arm64
+      # The build script keeps only diagnostics on the console; the full transcripts are here.
+      - name: Upload Apple SDK runner build logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apple-sdk-runner-build-logs
+          path: |
+            ${{ env.TVOS_DERIVED_PATH }}/Logs/agent-device-build-for-testing.log
+            ${{ env.VISIONOS_DERIVED_PATH }}/Logs/agent-device-build-for-testing.log
+            ${{ env.WATCHOS_DERIVED_PATH }}/Logs/agent-device-build-for-testing.log
+          if-no-files-found: ignore
+          include-hidden-files: true

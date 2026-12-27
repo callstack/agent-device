@@ -12,6 +12,7 @@ import {
   clearAndroidImeHelperText,
 } from '../ime-helper.ts';
 import type { AndroidAdbExecutor, AndroidAdbProvider } from '../adb-executor.ts';
+import { installAndroidHelperReplacingInstalled } from '../helper-package-install.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
 const PACKAGE = 'com.callstack.agentdevice.imehelper';
@@ -88,7 +89,7 @@ test('ensureAndroidImeHelper installs with semantic provider install options', a
     replace?: boolean;
   }> = [];
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     if (isImeListCall(args)) {
@@ -119,24 +120,38 @@ test('ensureAndroidImeHelper installs with semantic provider install options', a
   assert.deepEqual(installCalls, [{ apkPath, replace: true }]);
 });
 
-test('ensureAndroidImeHelper skips install when a newer version is already present', async () => {
-  const tmpDir = await mkdtempForTest('ime-helper-current-');
+test('ensureAndroidImeHelper uninstalls then reinstalls a helper signed with another key', async () => {
+  const tmpDir = await mkdtempForTest('ime-helper-incompatible-');
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
+  const calls: string[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
         exitCode: 0,
-        stdout: `package:${manifest.packageName} versionCode:${manifest.versionCode + 1}`,
+        stdout: `Package [${manifest.packageName}] (0):\n    versionCode=${manifest.versionCode - 1}`,
         stderr: '',
       };
     }
-    throw new Error(`unexpected adb call: ${args.join(' ')}`);
+    if (args[0] === 'uninstall') calls.push(`uninstall ${args[1]}`);
+    if (isImeListCall(args)) {
+      return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
+    }
+    return { exitCode: 0, stdout: '', stderr: '' };
   };
+  let attempts = 0;
   const adbProvider: AndroidAdbProvider = {
     exec: adb,
     install: async () => {
-      throw new Error('install should not be called when a newer version is present');
+      calls.push('install');
+      attempts += 1;
+      return attempts === 1
+        ? {
+            exitCode: 1,
+            stdout: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]',
+            stderr: 'adb: device offline',
+          }
+        : { exitCode: 0, stdout: '', stderr: '' };
     },
   };
 
@@ -147,8 +162,75 @@ test('ensureAndroidImeHelper skips install when a newer version is already prese
     deviceKey: 'android:emulator-5554',
   });
 
-  assert.equal(result.installed, false);
-  assert.equal(result.reason, 'current');
+  assert.equal(result.installed, true);
+  assert.deepEqual(calls, ['install', `uninstall ${manifest.packageName}`, 'install']);
+});
+
+test('a failed helper install retry retains the failed uninstall output from both streams', async () => {
+  const adb: AndroidAdbExecutor = async () => ({
+    exitCode: 1,
+    stdout: 'Failure [DELETE_FAILED_INTERNAL_ERROR]',
+    stderr: 'adb uninstall detail',
+  });
+  let attempts = 0;
+  const result = await installAndroidHelperReplacingInstalled(adb, '/fixture/helper.apk', PACKAGE, {
+    provider: {
+      exec: adb,
+      install: async () => {
+        attempts += 1;
+        return {
+          exitCode: 1,
+          stdout: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]',
+          stderr: 'adb install detail',
+        };
+      },
+    },
+  });
+
+  assert.equal(attempts, 2);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /adb install detail/);
+  assert.match(result.stderr, /DELETE_FAILED_INTERNAL_ERROR/);
+  assert.match(result.stderr, /adb uninstall detail/);
+});
+
+test('ensureAndroidImeHelper replaces a newer installed version with the trusted artifact', async () => {
+  const tmpDir = await mkdtempForTest('ime-helper-newer-');
+  const apkPath = path.join(tmpDir, 'helper.apk');
+  await fs.writeFile(apkPath, 'helper-apk');
+  const calls: string[] = [];
+  const adb: AndroidAdbExecutor = async (args) => {
+    if (args.join(' ').includes('dumpsys package')) {
+      return {
+        exitCode: 0,
+        stdout: `Package [${manifest.packageName}] (0):\n    versionCode=${manifest.versionCode + 1}`,
+        stderr: '',
+      };
+    }
+    if (isImeListCall(args)) {
+      return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
+    }
+    calls.push(args.join(' '));
+    return { exitCode: 0, stdout: '', stderr: '' };
+  };
+  const adbProvider: AndroidAdbProvider = {
+    exec: adb,
+    install: async (installApkPath) => {
+      calls.push(`install ${installApkPath}`);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+  };
+
+  const result = await ensureAndroidImeHelper({
+    adb,
+    adbProvider,
+    artifact: { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } },
+    deviceKey: 'android:emulator-5554',
+  });
+
+  assert.equal(result.installed, true);
+  assert.equal(result.reason, 'newer');
+  assert.deepEqual(calls.slice(0, 2), [`uninstall ${PACKAGE}`, `install ${apkPath}`]);
 });
 
 test('ensureAndroidImeHelper returns from an install once the IME is registered', async () => {
@@ -157,7 +239,7 @@ test('ensureAndroidImeHelper returns from an install once the IME is registered'
   await fs.writeFile(apkPath, 'helper-apk');
   let imeListCalls = 0;
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 0, stdout: '', stderr: '' };
     }
     if (isImeListCall(args)) {
@@ -188,7 +270,7 @@ test('ensureAndroidImeHelper returns the install when the registration listing t
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 0, stdout: '', stderr: '' };
     }
     if (isImeListCall(args)) {
@@ -222,14 +304,18 @@ test('ensureAndroidImeHelper reinstalls a remembered helper the device no longer
   await fs.writeFile(apkPath, 'helper-apk');
   let present = false;
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return present
         ? {
             exitCode: 0,
-            stdout: `package:${manifest.packageName} versionCode:${manifest.versionCode}`,
+            stdout: `Package [${manifest.packageName}] (0):\n    versionCode=${manifest.versionCode}`,
             stderr: '',
           }
         : { exitCode: 0, stdout: '', stderr: '' };
+    }
+    if (args.join(' ') === `shell pm path ${PACKAGE}`) {
+      const stdout = present ? `package:/data/app/${PACKAGE}-1/base.apk\n` : '';
+      return { exitCode: present ? 0 : 1, stdout, stderr: '' };
     }
     if (isImeListCall(args)) {
       return { exitCode: 0, stdout: `${manifest.serviceComponent}\n`, stderr: '' };
@@ -242,6 +328,10 @@ test('ensureAndroidImeHelper reinstalls a remembered helper the device no longer
     install: async () => {
       installs += 1;
       present = true;
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+    pull: async (_remotePath, localPath) => {
+      await fs.writeFile(localPath, 'helper-apk');
       return { exitCode: 0, stdout: '', stderr: '' };
     },
   };
@@ -268,7 +358,7 @@ test('ensureAndroidImeHelper install timeout points at the OEM install dialog', 
   const apkPath = path.join(tmpDir, 'helper.apk');
   await fs.writeFile(apkPath, 'helper-apk');
   const adb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     throw new Error(`unexpected adb call: ${args.join(' ')}`);

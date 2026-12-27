@@ -48,6 +48,7 @@ export async function runAppleRunnerCommand(
 export {
   assertSafeDerivedCleanup,
   RUNNER_STARTUP_TIMEOUT_MS,
+  buildAppleRunnerCacheWithoutDevice,
   createLaunchedAppleRunnerProvider,
   mintRunnerToken,
   runnerListenerEnv,
@@ -58,6 +59,7 @@ export {
   findRunnerXctestrun,
   hasCachedAppleRunnerArtifact,
   hasLiveIosRunnerSession,
+  listUsbmuxDeviceUdids,
   notifyIosRunnerAppRelaunched,
   prepareIosRunner,
   prewarmAppleRunnerCache,

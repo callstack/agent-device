@@ -1,4 +1,8 @@
-export { daemonStartupExitCode, startDaemonRuntime } from './server/http/daemon-runtime.ts';
+export { startDaemonRuntime } from './server/http/daemon-runtime.ts';
+export {
+  daemonRegistrationRefusalHint,
+  daemonStartupExitCode,
+} from './server/http/server-lifecycle.ts';
 export { reportDaemonClose } from './server/http/server-shutdown.ts';
 export type { DaemonRuntimeController } from './server/http/daemon-runtime.ts';
 export type {

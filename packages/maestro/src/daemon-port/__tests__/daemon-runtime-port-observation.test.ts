@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import {
   executeMaestroFlow,
   inspectMaestroFlow,
@@ -39,14 +39,14 @@ test('replaces pre-mutation evidence with the stable post-mutation snapshot', as
             {
               index: 0,
               type: 'Application',
-              kind: formatRole('Application'),
+              kind: resolveSnapshotRole({ type: 'Application' }),
               rect: { x: 0, y: 0, width: 402, height: 874 },
             },
             {
               index: 1,
               parentIndex: 0,
               type: 'Text',
-              kind: formatRole('Text'),
+              kind: resolveSnapshotRole({ type: 'Text' }),
               identifier: 'ready',
               rect: { x: 20, y: 40, width: 120, height: 44 },
             },
@@ -54,7 +54,7 @@ test('replaces pre-mutation evidence with the stable post-mutation snapshot', as
               index: 2,
               parentIndex: 0,
               type: 'Button',
-              kind: formatRole('Button'),
+              kind: resolveSnapshotRole({ type: 'Button' }),
               identifier: 'continue',
               rect: { x: targetX, y: 100, width: 120, height: 44 },
             },
@@ -107,7 +107,7 @@ test('computes expensive target evidence only for the command policies that cons
       index: 1,
       parentIndex: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       identifier: 'continue',
       hittable: true,
       rect: { x: 20, y: 40, width: 120, height: 44 },
@@ -157,7 +157,7 @@ test('projects an out-of-range index miss onto target evidence with its typed fa
       index: 1,
       parentIndex: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       identifier: 'not-now',
       label: 'Not Now',
       rect: { x: 20, y: 700, width: 120, height: 44 },
@@ -166,7 +166,7 @@ test('projects an out-of-range index miss onto target evidence with its typed fa
       index: 2,
       parentIndex: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       identifier: 'not-now',
       label: 'Not Now',
       rect: { x: 20, y: 760, width: 120, height: 44 },
@@ -197,7 +197,7 @@ test('matches iOS Maestro ids on semantic nodes suppressed from interactive pres
       index: 1,
       parentIndex: 0,
       type: 'Other',
-      kind: formatRole('Other'),
+      kind: resolveSnapshotRole({ type: 'Other' }),
       identifier: 'inert-title',
       rect: { x: 20, y: 100, width: 180, height: 32 },
     },
@@ -205,7 +205,7 @@ test('matches iOS Maestro ids on semantic nodes suppressed from interactive pres
       index: 2,
       parentIndex: 1,
       type: 'StaticText',
-      kind: formatRole('StaticText'),
+      kind: resolveSnapshotRole({ type: 'StaticText' }),
       label: 'Inert surface',
       rect: { x: 20, y: 100, width: 180, height: 32 },
     },
@@ -223,6 +223,81 @@ test('matches iOS Maestro ids on semantic nodes suppressed from interactive pres
   ).resolves.toMatchObject({ matched: true, visible: true, candidateCount: 1, ref: 'e2' });
 });
 
+test('matches Maestro text against an accessibility value that differs from the label', async () => {
+  const snapshot = makeSnapshot([
+    { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'Slider',
+      kind: resolveSnapshotRole({ type: 'Slider' }),
+      identifier: 'volume-slider',
+      label: 'Volume',
+      value: '50%',
+      rect: { x: 20, y: 100, width: 300, height: 32 },
+    },
+  ]);
+  const observe = (selector: { text: string } | { id: string }) =>
+    observeTypedMaestroCondition({
+      condition: { kind: 'visible', selector },
+      timeoutMs: 0,
+      context: { generation: 0, env: {} },
+      snapshot: async () => snapshot,
+      dependencies: makeDependencies(),
+      platform: 'ios',
+    });
+
+  for (const selector of [{ text: '50%' }, { text: 'Volume' }, { id: 'volume-slider' }]) {
+    await expect(observe(selector)).resolves.toMatchObject({ matched: true, ref: 'e2' });
+  }
+});
+
+test('assertVisible and tapOn select a node by accessibility value and trimmed label', async () => {
+  const snapshot = makeSnapshot([
+    { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'Slider',
+      kind: resolveSnapshotRole({ type: 'Slider' }),
+      identifier: 'volume-slider',
+      label: ' Volume ',
+      value: '50%',
+      rect: { x: 20, y: 100, width: 300, height: 32 },
+    },
+  ]);
+  const requests: MaestroDaemonOperationRequest[] = [];
+  const port = createDaemonMaestroRuntimePort({
+    ...makeRuntimeEnvelope({ flags: { platform: 'ios', replayBackend: 'maestro' } }),
+    invoke: async (request) => {
+      requests.push(request);
+      if (request.command === 'snapshot') return { ok: true, data: snapshot };
+      return { ok: true, data: {} };
+    },
+    dependencies: makeDependencies(),
+    platform: 'ios',
+  });
+
+  const flow = inspectMaestroFlow(
+    [
+      'appId: com.example.app',
+      '---',
+      '- assertVisible:',
+      '    text: 50%',
+      '- tapOn:',
+      '    text: 50%',
+      '- assertVisible:',
+      String.raw`    text: Vol\w+`,
+    ].join('\n'),
+    '/flows/value.yaml',
+  );
+
+  const result = await executeMaestroFlow(flow, port, { readSource: noMaestroIncludeSources });
+
+  expect(result).toMatchObject({ ok: true, replayed: 3 });
+  expect(requests.some((request) => request.command !== 'snapshot')).toBe(true);
+});
+
 test('reports iOS Maestro evidence refs in semantic snapshot space after earlier suppression', async () => {
   const snapshot = makeSnapshot([
     { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } },
@@ -231,7 +306,7 @@ test('reports iOS Maestro evidence refs in semantic snapshot space after earlier
       index: 2,
       parentIndex: 1,
       type: 'StaticText',
-      kind: formatRole('StaticText'),
+      kind: resolveSnapshotRole({ type: 'StaticText' }),
       label: 'Earlier content',
       rect: { x: 20, y: 40, width: 180, height: 32 },
     },
@@ -239,7 +314,7 @@ test('reports iOS Maestro evidence refs in semantic snapshot space after earlier
       index: 3,
       parentIndex: 0,
       type: 'Other',
-      kind: formatRole('Other'),
+      kind: resolveSnapshotRole({ type: 'Other' }),
       identifier: 'target-wrapper',
       rect: { x: 20, y: 100, width: 180, height: 32 },
     },
@@ -247,7 +322,7 @@ test('reports iOS Maestro evidence refs in semantic snapshot space after earlier
       index: 4,
       parentIndex: 3,
       type: 'StaticText',
-      kind: formatRole('StaticText'),
+      kind: resolveSnapshotRole({ type: 'StaticText' }),
       label: 'Target content',
       rect: { x: 20, y: 100, width: 180, height: 32 },
     },
@@ -270,11 +345,27 @@ test('compares snapshots before sleeping and captures once beyond a zero settle 
   const captures = [
     {
       createdAt: 1,
-      nodes: [{ ref: '@e1', index: 0, type: 'Text', kind: formatRole('Text'), value: 'moving' }],
+      nodes: [
+        {
+          ref: '@e1',
+          index: 0,
+          type: 'Text',
+          kind: resolveSnapshotRole({ type: 'Text' }),
+          value: 'moving',
+        },
+      ],
     },
     {
       createdAt: 2,
-      nodes: [{ ref: '@e1', index: 0, type: 'Text', kind: formatRole('Text'), value: 'settled' }],
+      nodes: [
+        {
+          ref: '@e1',
+          index: 0,
+          type: 'Text',
+          kind: resolveSnapshotRole({ type: 'Text' }),
+          value: 'settled',
+        },
+      ],
     },
   ];
   let captureIndex = 0;
@@ -339,7 +430,7 @@ test('canonicalizes rect key order before comparing snapshot signatures', () => 
     {
       index: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       label: 'Continue',
       rect: { x: 10, y: 20, width: 100, height: 40 },
     },
@@ -348,7 +439,7 @@ test('canonicalizes rect key order before comparing snapshot signatures', () => 
     {
       index: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       label: 'Continue',
       rect: { height: 40, width: 100, y: 20, x: 10 },
     },
@@ -372,7 +463,7 @@ test('compares truncated rect edges like Maestro hierarchy bounds', () => {
     {
       index: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       label: 'Continue',
       rect: { x: 10.9, y: 20.9, width: 99.2, height: 39.2 },
     },
@@ -381,7 +472,7 @@ test('compares truncated rect edges like Maestro hierarchy bounds', () => {
     {
       index: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       label: 'Continue',
       rect: { x: 10.1, y: 20.1, width: 100.8, height: 40.8 },
     },
@@ -413,7 +504,7 @@ test('normalizes absent attributes like Maestro iOS hierarchy mapping', () => {
     {
       index: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       identifier: '',
       label: '',
       value: '',
@@ -445,7 +536,7 @@ test('excludes agent-device presentation metadata from Maestro hierarchy signatu
     {
       index: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       label: 'Continue',
       hittable: false,
       hiddenContentBelow: true,
@@ -458,7 +549,7 @@ test('excludes agent-device presentation metadata from Maestro hierarchy signatu
     {
       index: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       label: 'Continue',
       hittable: true,
       hiddenContentAbove: true,
@@ -477,7 +568,7 @@ test('assertVisible and assertNotVisible scope duplicate matching children by ch
       index: 1,
       parentIndex: 0,
       type: 'Text',
-      kind: formatRole('Text'),
+      kind: resolveSnapshotRole({ type: 'Text' }),
       identifier: 'parent_id_1',
       label: 'parent_id_1',
       rect: { x: 20, y: 40, width: 120, height: 44 },
@@ -486,7 +577,7 @@ test('assertVisible and assertNotVisible scope duplicate matching children by ch
       index: 2,
       parentIndex: 1,
       type: 'Text',
-      kind: formatRole('Text'),
+      kind: resolveSnapshotRole({ type: 'Text' }),
       identifier: 'child_id',
       label: 'child_id',
       rect: { x: 24, y: 44, width: 112, height: 40 },
@@ -495,7 +586,7 @@ test('assertVisible and assertNotVisible scope duplicate matching children by ch
       index: 3,
       parentIndex: 0,
       type: 'Text',
-      kind: formatRole('Text'),
+      kind: resolveSnapshotRole({ type: 'Text' }),
       identifier: 'parent_id_3',
       label: 'parent_id_3',
       rect: { x: 20, y: 200, width: 120, height: 44 },
@@ -504,7 +595,7 @@ test('assertVisible and assertNotVisible scope duplicate matching children by ch
       index: 4,
       parentIndex: 0,
       type: 'Text',
-      kind: formatRole('Text'),
+      kind: resolveSnapshotRole({ type: 'Text' }),
       identifier: 'child_id',
       label: 'child_id',
       rect: { x: 24, y: 300, width: 112, height: 40 },

@@ -24,7 +24,7 @@ extension RunnerTests {
       )
     } catch let refusal as RunnerAppScreenCaptureFailure {
       return refusal.response
-    } catch let refusal as RunnerCoordinateRefusal {
+    } catch let refusal as RunnerUnsupportedOperationRefusal {
       return unsupportedResponse(message: refusal.message, hint: refusal.hint)
     } catch let unknown as RunnerGestureOutcomeUnknown {
       return Response(
@@ -55,7 +55,7 @@ extension RunnerTests {
     }
     switch command.command {
     case .status, .activate, .terminate, .targetReset, .shutdown, .recordStart, .recordStop, .uptime,
-      .appState, .pasteboardWrite, .snapshot, .snapshotBridge:
+      .appState, .pasteboardWrite, .snapshot, .snapshotBridge, .voiceover:
       return Response(
         ok: false,
         error: ErrorPayload(
@@ -115,27 +115,27 @@ extension RunnerTests {
             x: touchPoint.x,
             y: touchPoint.y
           )
-          var fallback: GestureFallback?
+          func selectorTapResponse(
+            timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double)
+          ) throws -> Response {
+            if isTextEntry {
+              try waitForTextEntryReadinessAfterTap(app: activeApp, element: element)
+            }
+            rememberTextEntryTap(isTextEntry ? element : nil)
+            return gestureResponse(
+              message: match.usedNonHittableFallback ? "tapped via non-hittable coordinate fallback" : "tapped",
+              timing: timing,
+              frame: .touch(touchFrame),
+              maestroNonHittableCoordinateFallbackUsed:
+                command.allowNonHittableCoordinateFallback == true
+                ? match.usedNonHittableFallback
+                : nil
+            )
+          }
           if command.synthesized == true {
             switch try performSynthesizedTapGesture(app: activeApp, x: touchPoint.x, y: touchPoint.y) {
             case .performed(let timing):
-              if isTextEntry {
-                try waitForTextEntryReadinessAfterTap(app: activeApp, element: element)
-              }
-              rememberTextEntryTap(isTextEntry ? element : nil)
-              return gestureResponse(
-                message: match.usedNonHittableFallback
-                  ? "tapped via non-hittable coordinate fallback"
-                  : "tapped",
-                timing: timing,
-                frame: .touch(touchFrame),
-                maestroNonHittableCoordinateFallbackUsed:
-                  command.allowNonHittableCoordinateFallback == true
-                  ? match.usedNonHittableFallback
-                  : nil
-              )
-            case .xctestFallback(let message, let hint):
-              fallback = .coordinateTap(message, hint: hint)
+              return try selectorTapResponse(timing: timing)
             case .refused(_, let refusal):
               return refusedTapResponse(refusal)
             }
@@ -154,20 +154,7 @@ extension RunnerTests {
             clearRememberedTextEntryTap()
             return response
           }
-          if isTextEntry {
-            try waitForTextEntryReadinessAfterTap(app: activeApp, element: element)
-          }
-          rememberTextEntryTap(isTextEntry ? element : nil)
-          return gestureResponse(
-            message: match.usedNonHittableFallback ? "tapped via non-hittable coordinate fallback" : "tapped",
-            timing: timing,
-            frame: .touch(touchFrame),
-            fallback: fallback,
-            maestroNonHittableCoordinateFallbackUsed:
-              command.allowNonHittableCoordinateFallback == true
-              ? match.usedNonHittableFallback
-              : nil
-          )
+          return try selectorTapResponse(timing: timing)
         }
         clearRememberedTextEntryTap()
         return Response(ok: false, error: ErrorPayload(code: RunnerWireErrorCode.elementNotFound, message: "element not found"))
@@ -195,14 +182,12 @@ extension RunnerTests {
             xCTestChannelPenalized ? "penalized-xctest-channel" : "evidence"
           )
         }
-        var fallback: GestureFallback?
         if command.synthesized == true {
-          switch try performSynthesizedTapGesture(app: activeApp, x: x, y: y) {
+          let context = deferredWindowTapContext(app: activeApp)
+          switch try performSynthesizedTapGesture(app: activeApp, x: x, y: y, context: context) {
           case .performed(let timing):
             rememberTextEntryTap(textInput)
             return gestureResponse(message: "tapped", timing: timing)
-          case .xctestFallback(let message, let hint):
-            fallback = .coordinateTap(message, hint: hint)
           case .refused(_, let refusal):
             return refusedTapResponse(refusal)
           }
@@ -214,12 +199,7 @@ extension RunnerTests {
           return response
         }
         rememberTextEntryTap(textInput)
-        return gestureResponse(
-          message: "tapped",
-          timing: timing,
-          frame: .touch(touchFrame),
-          fallback: fallback
-        )
+        return gestureResponse(message: "tapped", timing: timing, frame: .touch(touchFrame))
       }
       clearRememberedTextEntryTap()
       return Response(ok: false, error: ErrorPayload(message: "tap requires a selector or x/y"))
@@ -251,24 +231,18 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(message: "longPress requires x and y"))
       }
       let durationMs = command.durationMs ?? 800
-      let fallback: GestureFallback?
 #if os(iOS)
-      let policyKind = SynthesizedGesturePolicyKind.coordinateLongPress
       let context = try synthesizedCoordinateContext(app: activeApp)
-      switch try performSynthesizedGesture(activeApp, kind: policyKind, context: context, synthesize: {
+      switch try performSynthesizedGesture({
         try synthesizedLongPressAt(app: activeApp, x: x, y: y, durationMs: durationMs, context: context)
       }) {
       case .performed(let timing):
         let touchFrame = context.map { touchVisualizationFrame(point: SurfacePoint(CGPoint(x: x, y: y)), context: $0) }
         return gestureResponse(message: "long pressed", timing: timing, frame: .touch(touchFrame))
-      case .xctestFallback(let message, let hint):
-        fallback = GestureFallback(strategy: "xctest-coordinate-long-press", message: message, hint: hint)
       case .refused(_, let refusal):
         return refusalResponse(refusal)
       }
 #else
-      fallback = nil
-#endif
       let touchFrame = try resolvedTouchVisualizationFrame(app: activeApp, x: x, y: y)
       let (timing, outcome) = try performGesture(activeApp) {
         try longPressAt(app: activeApp, x: x, y: y, duration: durationMs / 1000.0)
@@ -276,12 +250,8 @@ extension RunnerTests {
       if let response = unsupportedResponse(for: outcome) {
         return response
       }
-      return gestureResponse(
-        message: "long pressed",
-        timing: timing,
-        frame: .touch(touchFrame),
-        fallback: fallback
-      )
+      return gestureResponse(message: "long pressed", timing: timing, frame: .touch(touchFrame))
+#endif
     case .drag:
       guard let x = command.x, let y = command.y, let x2 = command.x2, let y2 = command.y2 else {
         return Response(ok: false, error: ErrorPayload(message: "drag requires x, y, x2, and y2"))
@@ -314,13 +284,21 @@ extension RunnerTests {
           error: ErrorPayload(message: "scroll could not resolve a usable interaction frame")
         )
       }
-      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext)
+      let container = direction.isVertical ? command.scrollContainerRect?.cgRect : nil
       let defaults = runnerDragCommandDefaults(command)
-      switch viewport.gestureDispatch(
-        direction: direction,
-        amount: defaults.scrollAmount,
-        pixels: command.pixels
-      ) {
+      let occluders = command.scrollStartOccluders?.map(\.cgRect) ?? []
+      func plan(in viewport: RunnerScrollViewport) -> ScrollGestureOutcome {
+        viewport.gestureDispatch(
+          direction: direction, amount: defaults.scrollAmount, pixels: command.pixels,
+          container: container, startOccluders: occluders
+        )
+      }
+      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext) { frame in
+        guard case .gesture(let gesture) = plan(in: .swipe(planFrame: frame, keyboardMinY: nil))
+        else { return nil }
+        return gesture
+      }
+      switch plan(in: viewport) {
       case .occluded(let occlusionKeyboardMinY, let visibleHeight):
         return scrollKeyboardOccludedResponse(
           direction: direction.rawValue,
@@ -347,10 +325,7 @@ extension RunnerTests {
         return gesture.attachingEvidence(
           to: try executeScrollDragGesture(
             activeApp: activeApp,
-            x: gesture.planFrame.minX + gesture.plan.x1,
-            y: gesture.planFrame.minY + gesture.plan.y1,
-            x2: gesture.planFrame.minX + gesture.plan.x2,
-            y2: gesture.planFrame.minY + gesture.plan.y2,
+            gesture: gesture,
             durationMs: defaults.durationMs,
             message: "scrolled",
             context: scrollContext,
@@ -474,6 +449,15 @@ extension RunnerTests {
         return try probeElementHittability(app: activeApp, selectorKey: selectorKey, selectorValue: selectorValue)
       }
       return try queryElement(app: activeApp, selectorKey: selectorKey, selectorValue: selectorValue)
+    case .touchReceiver:
+      guard let x = command.x, let y = command.y, let target = command.targetRect else {
+        return Response(ok: false, error: ErrorPayload(message: "touchReceiver requires x, y and targetRect"))
+      }
+      return probeTouchReceiver(
+        app: activeApp,
+        point: CGPoint(x: x, y: y),
+        targetFrame: target.cgRect
+      )
     case .readText:
       guard let x = command.x, let y = command.y else {
         return Response(ok: false, error: ErrorPayload(message: "readText requires x and y"))
@@ -490,7 +474,7 @@ extension RunnerTests {
       // The wait belongs to the raise: only a raised app has an activation animation to settle.
       let screenshotBundleId = command.appBundleId?.trimmedNonEmpty
       if let bundleId = screenshotBundleId {
-        let targetApp = XCUIApplication(bundleIdentifier: bundleId)
+        let targetApp = sessionApplication(bundleId: bundleId)
         if macAppCaptureNeedsRaise(
           fullscreen: command.fullscreen,
           targetState: targetApp.state
@@ -524,7 +508,7 @@ extension RunnerTests {
       // requested bundle id is resolved here and never activated: an observation must not change
       // which app is foregrounded in order to see which display it is on (#2728).
       switch captureObservedScreen(
-        app: resolveAppWithoutActivation(command: command),
+        app: command.resolvedIosSurface == nil ? resolveAppWithoutActivation(command: command) : activeApp,
         litPanel: requestLitPanel
       ) {
       case .failure(let failure):
@@ -598,6 +582,8 @@ extension RunnerTests {
         )
       }
       return Response(ok: true, data: DataPayload(message: command.command.rawValue))
+    case .lockScreen, .unlockScreen:
+      return executeLockScreenCommand(command.command)
     case .keyboardDismiss, .keyboardStatus:
       var status: RunnerKeyboardStatus?
       withBoundedInteractionIdleTimeoutIfSupported(activeApp, waits: .bothSkipped) {
@@ -642,14 +628,26 @@ extension RunnerTests {
         return Response(ok: false, error: keyboardReturnRefusal)
       }
       return Response(ok: true, data: result)
+    case .keyboardPress:
+      return executeKeyboardPress(command: command, app: activeApp, appBundleId: activeAppBundleId)
     case .alert:
       let action = (command.action ?? "get").lowercased()
       let deadline = alertDeadline ?? Date().addingTimeInterval(
         Self.alertCommandTimeout(timeoutMs: command.timeoutMs)
       )
-      switch resolveAlert(app: activeApp, deadline: deadline) {
+      let label = action == "accept" || action == "dismiss" ? command.text : nil
+      let resolution = label == nil
+        ? resolveAlert(app: activeApp, deadline: deadline)
+        : resolveSystemAlert(deadline: deadline)
+      switch resolution {
       case .resolved(let alert):
-        return try handleAlert(alert, action: action, deadline: deadline)
+        return try handleAlert(
+          alert,
+          action: action,
+          label: label,
+          deadline: deadline,
+          launchConfirmationOnly: command.launchConfirmationOnly == true
+        )
       case .absent:
         // Typed so the host retries on absence alone: a transport or runner failure carries no
         // code and must not be mistaken for "no alert yet" (ALERT_NOT_FOUND_RUNNER_CODE).
@@ -689,7 +687,7 @@ extension RunnerTests {
             y2: last.y,
             durationMs: plan.durationMs,
             message: plan.intent,
-            synthesized: (profile: .fastSwipe, policyKind: .synthesizedDrag)
+            synthesizedProfile: .fastSwipe
           )
         )
       case .sampled:
@@ -707,7 +705,11 @@ extension RunnerTests {
       }
       return Self.reportingSchedule(execution.schedule, in: response)
     case .gestureViewport:
-      let frame = try gestureViewportFrame(app: activeApp, includesKeyboard: command.includesKeyboard == true)
+      let frame = try gestureViewportFrame(
+        app: activeApp,
+        includesKeyboard: command.includesKeyboard == true,
+        displayViewport: command.displayViewport == true
+      )
       guard !frame.isNull, !frame.isInfinite, !frame.isEmpty else {
         return Response(ok: false, error: ErrorPayload(code: "COMMAND_FAILED", message: "Active app interaction viewport is unavailable"))
       }

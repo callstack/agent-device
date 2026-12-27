@@ -20,7 +20,8 @@ export type InteractionAction =
   | 'fling'
   | 'rotate'
   | 'transform'
-  | 'tap';
+  | 'tap'
+  | 'path';
 
 /**
  * The passive verb a refusal uses for the action it declined, so every acting guard that refuses
@@ -49,6 +50,7 @@ export function interactionVerb(action: InteractionAction): string {
     case 'pinch':
       return 'be pinched';
     case 'pan':
+    case 'path':
       return 'be panned';
     case 'drag':
       return 'be dragged';

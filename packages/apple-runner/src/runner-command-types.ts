@@ -1,7 +1,8 @@
 // The wire shapes of the commands the host sends the XCTest runner. Types only, so a module that
 // reads them loads nothing; runner-contract.ts re-exports them beside the behavior that builds them.
+import type { KeyboardPress } from '@agent-device/contracts/keyboard';
 import type { DeviceRotation } from '@agent-device/contracts/device';
-import type { SnapshotPreferredBackend } from '@agent-device/kernel/snapshot';
+import type { Rect, SnapshotPreferredBackend } from '@agent-device/kernel/snapshot';
 import type { ClickButton } from '@agent-device/contracts/click-button';
 import type {
   CoordinateTapTextInputEvidence,
@@ -31,6 +32,8 @@ export type RunnerCommand = {
     | 'findText'
     | 'querySelector'
     | 'readText'
+    // Hit-tests the screen at `x`/`y` and reads the receiving element up to `targetRect`. A read.
+    | 'touchReceiver'
     | 'snapshot'
     | 'accessibilityAudit'
     | 'screenshot'
@@ -43,11 +46,16 @@ export type RunnerCommand = {
     | 'actionButton'
     | 'volumeUp'
     | 'volumeDown'
+    // Shows or dismisses the lock screen, and answers only once SpringBoard reports that state.
+    | 'lockScreen'
+    | 'unlockScreen'
     | 'keyboardDismiss'
     | 'keyboardReturn'
+    | 'keyboardPress'
     // Reads the software keyboard and the focused field's return key. A read: it reports what is on
     // screen, and presses nothing.
     | 'keyboardStatus'
+    | 'voiceover'
     | 'alert'
     | 'sequence'
     | 'recordStart'
@@ -69,16 +77,23 @@ export type RunnerCommand = {
   commandId?: string;
   statusCommandId?: string;
   appBundleId?: string;
+  surface?: 'springboard';
+  keyboardPress?: KeyboardPress;
   text?: string;
   selectorKey?: ElementSelectorKey;
   selectorValue?: string;
   /** `querySelector` only: answer the lean per-element hittability read instead of a node. */
   hittabilityProbe?: boolean;
+  /** `touchReceiver` only: the frame of the element the press means to reach. */
+  targetRect?: Rect;
   allowNonHittableCoordinateFallback?: boolean;
   delayMs?: number;
   textEntryMode?: 'append' | 'replace';
   action?: 'get' | 'accept' | 'dismiss';
+  /** `alert accept` only: tap nothing unless the resolved alert is the marked launch confirmation. */
+  launchConfirmationOnly?: boolean;
   includesKeyboard?: boolean;
+  displayViewport?: boolean;
   x?: number;
   y?: number;
   button?: ClickButton;
@@ -92,6 +107,8 @@ export type RunnerCommand = {
   amount?: number;
   pixels?: number;
   scrollReleaseBehavior?: ScrollReleaseBehavior;
+  scrollContainerRect?: Rect;
+  scrollStartOccluders?: Rect[];
   orientation?: DeviceRotation;
   /** Canonical pointer samples planned by the portable gesture runtime. */
   gesturePlan?: GesturePlan;
@@ -166,6 +183,12 @@ export type RunnerSequenceStep = {
    * instead of the drag-based XCUICoordinate tapAt, matching the individual `tap` command.
    */
   synthesized?: boolean;
+  /**
+   * For a synthesized `tap` step after the first of one press series, in any chunk: on an iOS
+   * Simulator its touch-down waits until the series' previous tap lifted at least 50 ms ago, so the
+   * app reads the two contacts as separate presses.
+   */
+  continuesSeries?: boolean;
 };
 
 export type RunnerSequenceOrientation = 1 | 2 | 3 | 4;

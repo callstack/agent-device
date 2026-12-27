@@ -105,9 +105,21 @@ export async function createAndroidScreenRecordingTransport(
       return Number.isSafeInteger(size) && size >= 0 ? size : 'uncertain';
     },
     probeRunningWriters: async (remotePath, signal) => {
-      const result = await shell(['ps', '-A', '-o', 'pid='], signal);
+      // `NAME` is the basename of a process's argv[0], the same word the identity probe requires to
+      // be `screenrecord`, so a row naming anything else cannot be a writer and is not read. A device
+      // runs hundreds of processes, and reading each one's identity in parallel times adb out.
+      const result = await shell(['ps', '-A', '-o', 'pid=,name='], signal);
       if (result.exitCode !== 0) return { writers: [], conclusive: false };
-      const pids = result.stdout.split(/\s+/).filter((pid) => /^\d+$/.test(pid));
+      const rows = result.stdout.split('\n').flatMap((line) => {
+        const [pid, name] = line.trim().split(/\s+/, 2);
+        return pid && /^\d+$/.test(pid) ? [{ pid, name }] : [];
+      });
+      // A device always runs processes, so a table with no row is a `ps` that ignored `-o`, such as
+      // the toolbox one before API 26, not proof that nothing writes the path.
+      if (rows.length === 0) return { writers: [], conclusive: false };
+      const pids = rows
+        .filter(({ name }) => name === undefined || name === 'screenrecord')
+        .map(({ pid }) => pid);
       const inspected = await Promise.all(
         pids.map(
           async (pid) =>
@@ -170,6 +182,43 @@ export async function createAndroidScreenRecordingTransport(
     },
     removeManifest: async (manifestPath, signal) =>
       (await shell(['rm', '-f', manifestPath], signal)).exitCode === 0,
+    observeBootTimeMs: async (signal) => {
+      const { androidBootObservation } = await import('@agent-device/platform-android/device-boot');
+      try {
+        // Storage reads as absent until the boot completed, until a file-based-encryption device's
+        // user unlocked credential storage, and until emulated storage is mounted. One shell runs on
+        // one boot, so its readiness, boot id and uptime all describe the same boot.
+        const probeStartedAtMs = Date.now();
+        const read = await shell(
+          [
+            shellFragment(
+              'getprop sys.boot_completed; getprop ro.crypto.type; getprop sys.user.0.ce_available; ' +
+                'cat /proc/sys/kernel/random/boot_id; cat /proc/uptime; ' +
+                "grep -c ' /storage/emulated ' /proc/mounts",
+            ),
+          ],
+          signal,
+        );
+        const [completed, encryption, unlocked, bootId = '', uptime = '', mounts = ''] = read.stdout
+          .split('\n')
+          .map((line) => line.trim());
+        if (
+          read.exitCode !== 0 ||
+          completed !== '1' ||
+          (encryption === 'file' && unlocked !== 'true') ||
+          !/^[\da-f-]{8,}$/i.test(bootId) ||
+          !(Number(mounts) > 0)
+        )
+          return { observed: false, reason: 'unobserved' } as const;
+        const boot = androidBootObservation(probeStartedAtMs, { exitCode: 0, stdout: uptime });
+        return boot.observed
+          ? { ...boot, bootId }
+          : ({ observed: false, reason: 'unobserved' } as const);
+      } catch {
+        // A read that timed out or lost the device names no boot, which proves nothing.
+        return { observed: false, reason: 'unobserved' } as const;
+      }
+    },
   });
 }
 

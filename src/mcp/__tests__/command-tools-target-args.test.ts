@@ -63,17 +63,18 @@ test('every tool hint example is accepted by that tool', async () => {
   }
 });
 
-test('an unknown argument inside a batch step answers with a step example', async () => {
+test('an unknown argument inside a batch step is deferred to the projection refusal', async () => {
   const executor = createReadingExecutor();
-  const refused = await executor.execute('batch', {
+  // Admission stops at the operator boundary; the daemon projection owns the
+  // typed `batch_step_unknown_input_key` refusal for every other key. This
+  // executor stubs the client, so the step reaches the stub instead.
+  const result = await executor.execute('batch', {
     steps: [{ command: 'click', input: { element: '@e6' } }],
   });
 
-  const text = toolText(refused);
-  assert.match(text, /batch\.steps\[0\]\.input: element is not an accepted argument/);
-  const step = exampleFromHint(text, 'Example step: ');
-  assert.deepEqual(step, { command: 'click', input: { ref: '@e12' } });
-  assert.match(toolText(await executor.execute('batch', { steps: [step] })), new RegExp(ACCEPTED));
+  const text = toolText(result);
+  assert.match(text, /input accepted/, 'the step reached the client stub');
+  assert.doesNotMatch(text, /element is not an accepted argument/);
 });
 
 test('the removed nested target reaches its migration guidance over MCP', async () => {

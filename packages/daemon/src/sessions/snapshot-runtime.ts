@@ -25,6 +25,8 @@ export async function dispatchSnapshotViaRuntime(
       sessionName: resolvedSessionName,
       req: request,
       snapshotScope,
+      keyboardEnterServed,
+      keyboardDismissServed,
       getSession,
     }) => {
       const result = await agentRuntime.capture.snapshot({
@@ -33,15 +35,16 @@ export async function dispatchSnapshotViaRuntime(
         // The session-resolved scope wins over the raw flag.
         scope: snapshotScope,
       });
-      // This request's own capture, read here rather than off the stored snapshot: a snapshot that
-      // failed before capturing must not inherit the previous command's repair (#2682).
-      if (result.targetActivation) captureProof.targetActivation ??= result.targetActivation;
-      const refsGeneration = publishedSnapshotGeneration(request, getSession());
+      const observation = request.internal?.snapshotObservation;
       const publicNodes = stripAndroidSystemChromeProvenance(result.nodes);
+      const nodes = observation ? publicNodes.map(({ ref: _ref, ...node }) => node) : publicNodes;
       const publicResult = copySnapshotClickabilityEvidence(
         result,
-        publicNodes === result.nodes ? result : { ...result, nodes: publicNodes },
+        nodes === result.nodes ? result : { ...result, nodes },
       );
+      if (observation) return { data: publicResult };
+      if (result.targetActivation) captureProof.targetActivation ??= result.targetActivation;
+      const refsGeneration = publishedSnapshotGeneration(request, getSession());
       const session = getSession();
       const fallbackScreenshot = await captureSparseFallbackScreenshot({
         createCommandSurface: params.createCommandSurface,
@@ -64,15 +67,21 @@ export async function dispatchSnapshotViaRuntime(
             }
           : publicResult,
       );
-      const data =
-        refsGeneration === undefined
-          ? published
-          : copySnapshotClickabilityEvidence(published, { ...published, refsGeneration });
+      const stamped = {
+        ...published,
+        ...(refsGeneration === undefined ? {} : { refsGeneration }),
+        // Text-presentation facts: the text snapshot may fold the keyboard into a notice that names
+        // `keyboard enter` (and on Android `keyboard dismiss`) only where the bound device serves
+        // those routes. CLI `snapshot --json` strips them.
+        ...(keyboardEnterServed ? { keyboardEnterServed: true as const } : {}),
+        ...(keyboardDismissServed ? { keyboardDismissServed: true as const } : {}),
+      };
+      const data = copySnapshotClickabilityEvidence(published, stamped);
       return {
         data,
         record: {
           kind: 'snapshot',
-          nodes: result.nodes.length,
+          nodeCount: result.nodes.length,
           truncated: result.truncated,
         },
       };

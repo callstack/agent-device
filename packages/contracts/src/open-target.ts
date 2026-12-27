@@ -1,3 +1,13 @@
+import type { ReasonTable } from '@agent-device/kernel/errors';
+
+/** Why `open` or `close` refuses a target an app device does not hold (ADR 0035). */
+export const APP_DEVICE_REASONS = {
+  // This session drives one macOS app as its own device, so it cannot open or close another app or
+  // open a surface other than `app`. Open another app in a separate `--session`. A whole-Mac surface
+  // such as `--surface desktop` opens only after the sessions holding app devices on that Mac end.
+  scope: { reason: 'app-device-scope', commands: ['close'] },
+} as const satisfies ReasonTable<'open'>;
+
 export function isDeepLinkTarget(input: string): boolean {
   const value = input.trim();
   if (!value) return false;
@@ -17,6 +27,13 @@ export function isDeepLinkTarget(input: string): boolean {
     return rest.startsWith('//');
   }
   return true;
+}
+
+export function localhostUrlPort(target?: string): number | undefined {
+  const url = target ? URL.parse(target) : null;
+  if (!url?.port || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase()))
+    return undefined;
+  return Number(url.port);
 }
 
 export function isWebUrl(input: string): boolean {

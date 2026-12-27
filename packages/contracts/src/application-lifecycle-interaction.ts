@@ -168,9 +168,7 @@ export async function invokeApplicationOpen(
   }>,
 ): Promise<ApplicationLaunchReport | void> {
   const { device, positionals, execution } = params;
-  assertOpenPositionals(positionals);
-  const app = positionals[0];
-  const url = positionals[1];
+  const { app, url } = parseOpenPositionals(positionals);
   if (!app) {
     await invokeDeviceOpen(params);
     return;
@@ -189,10 +187,24 @@ type DirectOpenParameters = Readonly<{
   terminateRunningApp?: boolean;
 }>;
 
-function assertOpenPositionals(positionals: readonly string[]): void {
-  if (positionals.length > 2) {
-    throw new AppError('INVALID_ARGS', 'open accepts at most two arguments: <app|url> [url]');
+/**
+ * The app and URL that `open <app|url> [url]` names. Its refusals hold for every owner. They carry no
+ * dispatch verdict, because an owner may already have closed the app for a relaunch.
+ */
+export function parseOpenPositionals(positionals: readonly string[]): {
+  app?: string;
+  url?: string;
+} {
+  const refuse = (message: string) => new AppError('INVALID_ARGS', message);
+  const [app, url, ...rest] = positionals;
+  if (rest.length > 0) throw refuse('open accepts at most two arguments: <app|url> [url]');
+  if (url !== undefined && isDeepLinkTarget(app ?? '')) {
+    throw refuse('open <app> <url> requires an app target as the first argument');
   }
+  if (url !== undefined && !isDeepLinkTarget(url)) {
+    throw refuse('open <app> <url> requires a valid URL target');
+  }
+  return { app, url };
 }
 
 async function invokeDeviceOpen(params: DirectOpenParameters): Promise<void> {
@@ -222,19 +234,13 @@ async function invokeApplicationUrlOpen(
   app: string,
   url: string,
 ): Promise<ApplicationLaunchReport | void> {
-  if (isDeepLinkTarget(app)) {
-    throw new AppError(
-      'INVALID_ARGS',
-      'open <app> <url> requires an app target as the first argument',
-    );
-  }
-  if (!isDeepLinkTarget(url)) {
-    throw new AppError('INVALID_ARGS', 'open <app> <url> requires a valid URL target');
-  }
   if (params.execution.launchConsole) {
     throw new AppError('INVALID_ARGS', LAUNCH_CONSOLE_DIRECT_APP_ONLY_MESSAGE);
   }
+  if (params.execution.clearAppState)
+    await params.interactor.setSetting('clear-app-state', 'clear', app);
   return await params.interactor.open(app, {
+    ...(params.execution.metroRoutePort ? { metroRoutePort: params.execution.metroRoutePort } : {}),
     activity: params.execution.activity,
     appBundleId: params.appBundleId,
     launchArgs: params.execution.launchArgs ? [...params.execution.launchArgs] : undefined,
@@ -261,6 +267,7 @@ async function invokeApplicationTargetOpen(
     await interactor.setSetting('clear-app-state', 'clear', app);
   }
   return await interactor.open(app, {
+    ...(execution.metroRoutePort ? { metroRoutePort: execution.metroRoutePort } : {}),
     activity: execution.activity,
     appBundleId: params.appBundleId,
     launchConsole: execution.launchConsole,
@@ -287,13 +294,25 @@ export type DirectApplicationLifecycleParams = Readonly<{
    * interactor's open receives `terminateRunningApp` and owns the restart.
    */
   closeBeforeRelaunch: boolean;
+  /**
+   * Reads which bundle holds the foreground before the dispatch, or `undefined` when no read
+   * answers. Owners whose native launch of an already-foreground app is a passthrough wire their
+   * platform's read here, so the open can say that it re-activated instead of restarted. The read
+   * is advisory: its failure never fails the open it informs. The read receives the request's
+   * deadline beside the signal, so the owner can bound its device read by the budget the open has
+   * left instead of its own fixed one (#4860 follow-up).
+   */
+  readForegroundBundle?: (
+    signal: AbortSignal,
+    requestDeadlineAtMs: number | undefined,
+  ) => Promise<string | undefined>;
   /** Port reverse is the one non-direct operation a provider owner may still implement. */
   configureProviderPortReverse?: ApplicationLifecycleRuntimeOperations['configureProviderPortReverse'];
 }>;
 
 /**
  * The lifecycle binding for an owner whose open and close are a single dispatch through its bound
- * interactor: no readiness phase, no runner, no runtime-hint or durable device state. Owners with
+ * interactor: no readiness phase, no runner, and only the hints admitted for this open. Owners with
  * native sequencing of their own (Apple, Android) build their operations directly instead.
  */
 export function bindDirectApplicationLifecycle(
@@ -331,6 +350,7 @@ async function openDirectApplication(
 ): Promise<OpenApplicationOutcome> {
   const { binding } = params;
   const interactor = await binding.resolveInteractor(input.execution, input.appBundleId);
+  const alreadyForeground = await resolveAlreadyForeground(params, input);
   if (params.closeBeforeRelaunch && input.relaunch && input.target !== undefined) {
     await invokeApplicationClose({
       device: binding.device,
@@ -338,7 +358,10 @@ async function openDirectApplication(
       positionals: [input.appBundleId ?? input.target],
     });
   }
-  await invokeApplicationOpen({
+  if (input.runtimeHints) {
+    await input.runtimeHints.apply({ appId: input.appBundleId, values: input.runtimeHints.values });
+  }
+  const launch = await invokeApplicationOpen({
     device: binding.device,
     interactor,
     positionals: input.positionals,
@@ -346,7 +369,7 @@ async function openDirectApplication(
     execution: input.execution,
     ...(params.closeBeforeRelaunch ? {} : { terminateRunningApp: input.relaunch }),
   });
-  const followUpUrl = followUpRuntimeLaunchUrl(input);
+  const followUpUrl = launch?.endedBy ? undefined : followUpRuntimeLaunchUrl(input);
   if (followUpUrl) {
     await invokeApplicationOpen({
       device: binding.device,
@@ -361,7 +384,51 @@ async function openDirectApplication(
       },
     });
   }
-  return { appBundleId: input.appBundleId, timing: {} };
+  if (input.urlHandlerUnknown) return { timing: {}, urlHandlerUnknown: true };
+  return {
+    appBundleId: input.appBundleId,
+    timing: {},
+    ...(launch?.endedBy ? { endedBy: launch.endedBy } : {}),
+    ...(launch?.otherLauncherActivities
+      ? { otherLauncherActivities: launch.otherLauncherActivities }
+      : {}),
+    ...(alreadyForeground ? { alreadyForeground: true as const } : {}),
+  };
+}
+
+/** The plain app target a foreground read can compare against, when the open has one. */
+function probeableOpenTarget(input: OpenApplicationInput): string | undefined {
+  // An open that stops or replaces the running app re-activates nothing: --clear-app-state
+  // force-stops and cleans first, and --activity can start a different ability than the one
+  // running, so the read has no same-app fact to compare (#4860 review).
+  if (input.execution.clearAppState || input.execution.activity) return undefined;
+  if (input.positionals.length !== 1) return undefined;
+  const target = input.positionals[0];
+  return target !== undefined && !isDeepLinkTarget(target) ? target : undefined;
+}
+
+/**
+ * Whether the open's app target already held the foreground, read before the dispatch through the
+ * owner's probe. Only a plain app target answers: a relaunch intends a restart, --clear-app-state
+ * and --activity can each replace the running app, and a URL pair or a deep link has no foreground
+ * fact to compare. A read that fails or names another app claims nothing, so it cannot fail the
+ * open.
+ */
+async function resolveAlreadyForeground(
+  params: DirectApplicationLifecycleParams,
+  input: OpenApplicationInput,
+): Promise<boolean> {
+  const { readForegroundBundle, binding } = params;
+  if (!readForegroundBundle || input.relaunch) return false;
+  const target = probeableOpenTarget(input);
+  if (!target) return false;
+  try {
+    return (
+      (await readForegroundBundle(binding.signal, input.execution.requestDeadlineAtMs)) === target
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function followUpRuntimeLaunchUrl(input: OpenApplicationInput): string | undefined {
@@ -380,11 +447,10 @@ function resolveDirectOpenTarget(
     return Object.freeze(requested === undefined ? {} : { appName: requested });
   }
   const candidate = requested?.trim();
-  const appBundleId =
-    candidate && candidate.includes('.') && !isDeepLinkTarget(candidate)
-      ? candidate
-      : input.currentAppBundleId;
+  const url = isDeepLinkTarget(candidate ?? '');
+  const appBundleId = candidate?.includes('.') && !url ? candidate : input.currentAppBundleId;
   return Object.freeze({
+    ...(url ? { urlHandlerUnknown: true as const } : {}),
     ...(appBundleId === undefined ? {} : { appBundleId }),
     ...(requested === undefined ? {} : { appName: requested }),
   });
@@ -418,6 +484,7 @@ export function bindLocalDirectApplicationLifecycle(
     host: Readonly<{ resolve: LocalApplicationLifecycleInteractorResolver }>;
     device: DeviceInfo;
     signal: AbortSignal;
+    readForegroundBundle?: DirectApplicationLifecycleParams['readForegroundBundle'];
   }>,
 ): ApplicationLifecycleRuntimeOperations {
   return bindDirectApplicationLifecycle({
@@ -425,6 +492,7 @@ export function bindLocalDirectApplicationLifecycle(
     openTargetIdentity: params.openTargetIdentity,
     // No local direct owner (Linux, web, HarmonyOS, Vega) replaces a running app on open.
     closeBeforeRelaunch: true,
+    readForegroundBundle: params.readForegroundBundle,
     binding: bindLocalApplicationLifecycleInteractor({
       device: params.device,
       signal: params.signal,

@@ -1,6 +1,9 @@
+#import <notify.h>
+
 #import "RunnerObjCExceptionCatcher.h"
 #import "RunnerAXSnapshotBridge.h"
-#import "RunnerSimulatorEdgeTouch.h"
+#import "RunnerSimulatorKeyboard.h"
+#import "RunnerSimulatorTouch.h"
 #import "RunnerSnapshotBridge.h"
 #import "RunnerSynthesizedGesture.h"
 #import "RunnerSynthesizedTextEntry.h"
@@ -14,6 +17,11 @@
 #endif
 #if __has_include("UnitTests/RunnerEdgeContactTesting.h")
 #import "UnitTests/RunnerEdgeContactTesting.h"
+#endif
+// The bridge's private reader plumbing, so the unit bundle can pin what the reader copies
+// verbatim (#5641).
+#if __has_include("UnitTests/RunnerAXSnapshotBridge+Internal.h")
+#import "UnitTests/RunnerAXSnapshotBridge+Internal.h"
 #endif
 
 #if __has_include("UnitTests/RunnerSnapshotBridgeTesting.h")

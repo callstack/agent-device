@@ -1,9 +1,11 @@
+import { KEYBOARD_PRESS_MODIFIERS } from '@agent-device/contracts/command';
 import { BACK_MODES } from '@agent-device/contracts/back-mode';
 import type { CommandResultMap } from '@agent-device/command-registry/command-result';
 import {
   FOLD_SCREEN_COORDINATE_SPACE,
   FOLD_POSES,
   HARDWARE_BUTTON_NAMES,
+  LOCK_SCREEN_STATES,
   ORIENTATION_REQUESTS,
   TELEPHONY_CALL_ACTIONS,
 } from '@agent-device/contracts/device';
@@ -102,6 +104,14 @@ export const SYSTEM_COMMAND_OUTPUT_SCHEMAS = {
     },
     ['action', 'button', 'message'],
   ),
+  'lock-screen': objectSchema(
+    {
+      action: constSchema('lock-screen'),
+      state: enumSchema(LOCK_SCREEN_STATES),
+      message: stringSchema(),
+    },
+    ['action', 'state', 'message'],
+  ),
   // packages/contracts/src/telephony-input.ts — discriminated union on `action`.
   telephony: {
     type: 'object',
@@ -176,7 +186,9 @@ export const SYSTEM_COMMAND_OUTPUT_SCHEMAS = {
   keyboard: objectSchema(
     {
       platform: enumSchema(['android', 'ios']),
-      action: enumSchema(['status', 'dismiss', 'enter']),
+      action: enumSchema(['status', 'dismiss', 'enter', 'press']),
+      key: stringSchema(),
+      modifiers: { type: 'array', items: enumSchema(KEYBOARD_PRESS_MODIFIERS) },
       visible: booleanSchema(),
       wasVisible: booleanSchema(),
       dismissed: booleanSchema(),
@@ -220,6 +232,7 @@ export const SYSTEM_COMMAND_OUTPUT_SCHEMAS = {
   | 'shake'
   | 'tv-remote'
   | 'hardware-button'
+  | 'lock-screen'
   | 'telephony'
   | 'clipboard'
   | 'appstate'

@@ -5,6 +5,7 @@ import {
   issuedRefFrame,
   PRISTINE_REF_FRAME,
   type RefFrame,
+  type RefFrameOrigin,
   type RefFrameScope,
   type RefFrameState,
 } from './ref-frame-slot.ts';
@@ -22,7 +23,7 @@ const outdatedObservations = new WeakSet<SnapshotState>();
  * may use to target a mutation. This module is the single owner of the frame's
  * transitions and of the admission decision; the frame value itself is declared in
  * `ref-frame-slot.ts`, below this module and the session record. The frame epoch reuses
- * the existing `snapshotGeneration`/`refsGeneration` counter and the `@e12~s42` pin grammar
+ * the existing `snapshotGeneration`/`refsGeneration` counter and the `@e12-s42` pin grammar
  * for wire compatibility.
  *
  * The frame is expired at the device side-effect seam, carries a non-`all`
@@ -153,7 +154,7 @@ export function readSessionRuntimeRevision(session: SessionState): number {
  * {@link activateRefFrame}.
  */
 export function activateCompleteRefFrame(session: SessionState): void {
-  activateRefFrame(session, 'all');
+  activateRefFrame(session, 'all', 'complete');
 }
 
 /**
@@ -165,8 +166,12 @@ export function activateCompleteRefFrame(session: SessionState): void {
  * empty result must not (see `markSessionPartialRefsIssued`) — but the transition itself
  * belongs here, with the complete form, because the two differ only in scope.
  */
-export function activatePartialRefFrame(session: SessionState, scope: ReadonlySet<string>): void {
-  activateRefFrame(session, scope);
+export function activatePartialRefFrame(
+  session: SessionState,
+  scope: ReadonlySet<string>,
+  origin: RefFrameOrigin = 'partial',
+): void {
+  activateRefFrame(session, scope, origin);
 }
 
 /**
@@ -179,16 +184,29 @@ export function activatePartialRefFrame(session: SessionState, scope: ReadonlySe
  * `session.snapshot` without disturbing this tree, so a ref keeps resolving against the
  * namespace that authorized it.
  */
-function activateRefFrame(session: SessionState, scope: RefFrameScope): void {
+function activateRefFrame(
+  session: SessionState,
+  scope: RefFrameScope,
+  origin: RefFrameOrigin,
+): void {
   session.refFrame = issuedRefFrame({
     scope,
     tree: session.snapshot,
     generation: session.snapshotGeneration,
+    origin,
   });
 }
 
 export function refFrameState(session: SessionState): RefFrameState {
   return refFrame(session).state;
+}
+
+/**
+ * Which publication minted the frame (`ref-frame-slot.ts`). Diagnostic only: refusal text
+ * and details read it (#4571); admission never does. Undefined before any issuance.
+ */
+export function refFrameOrigin(session: SessionState): RefFrameOrigin | undefined {
+  return refFrame(session).origin;
 }
 
 export function refFrameScope(session: SessionState): RefFrameScope {
@@ -199,6 +217,8 @@ export type RefMutationFrame = {
   admission: RefFrameAdmission;
   scope: RefFrameScope;
   currentGeneration: number | undefined;
+  origin: RefFrameOrigin | undefined;
+  tree: SnapshotState | undefined;
 };
 
 export function readRefMutationFrame(params: {
@@ -215,6 +235,8 @@ export function readRefMutationFrame(params: {
     }),
     scope: refFrameScope(params.session),
     currentGeneration: refFrameEpoch(params.session),
+    origin: refFrameOrigin(params.session),
+    tree: refFrameTree(params.session),
   };
 }
 
@@ -224,8 +246,8 @@ export function readRefMutationFrame(params: {
  * observation, so an internal read capture cannot admit or reject a mutation by
  * positional coincidence.
  *
- * `refBody` is the plain ref body (no `@`, no `~s<n>` suffix). `mintedGeneration`
- * is the generation carried by a pinned input (`@e12~s42`), or `undefined` for a
+ * `refBody` is the plain ref body (no `@`, no `-s<n>` suffix). `mintedGeneration`
+ * is the generation carried by a pinned input (`@e12-s42`), or `undefined` for a
  * plain ref.
  */
 export function admitRefMutation(params: {

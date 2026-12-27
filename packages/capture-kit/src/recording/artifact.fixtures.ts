@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 
 /**
@@ -23,6 +24,11 @@ export function recordingFileStore(initial: Readonly<Record<string, string>> = {
     files,
     exists: (filePath) => files.has(filePath),
     outputs: {
+      sha256: async (filePath) => {
+        const bytes = files.get(filePath);
+        if (bytes === undefined) throw new Error(`ENOENT: no such recording '${filePath}'`);
+        return createHash('sha256').update(bytes).digest('hex');
+      },
       prepare: async (outputPath) => {
         files.delete(outputPath);
       },

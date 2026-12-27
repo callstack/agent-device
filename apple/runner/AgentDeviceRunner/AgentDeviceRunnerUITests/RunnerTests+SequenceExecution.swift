@@ -47,15 +47,15 @@ extension RunnerTests {
     // without a touch frame, as a synthesized `tap` command does.
     let firstStep = steps[0]
     var firstFrame: TouchVisualizationFrame?
-    var firstStepRefusal: RunnerCoordinateRefusal?
+    var firstStepRefusal: RunnerUnsupportedOperationRefusal?
     if let x = firstStep.x, let y = firstStep.y {
       if let synthesizedContext {
         firstFrame = touchVisualizationFrame(point: SurfacePoint(CGPoint(x: x, y: y)), context: synthesizedContext)
       } else {
         do {
           firstFrame = try resolvedTouchVisualizationFrame(app: activeApp, x: x, y: y)
-        } catch let refusal as RunnerCoordinateRefusal {
-          if synthesizedPolicyKind(forSequenceStep: firstStep) == nil {
+        } catch let refusal as RunnerUnsupportedOperationRefusal where refusal.kind == .coordinate {
+          if synthesizedKind(forSequenceStep: firstStep) == nil {
             firstStepRefusal = refusal
           }
         }
@@ -187,22 +187,23 @@ extension RunnerTests {
     let x = step.x ?? 0
     let y = step.y ?? 0
     let longPressDurationMs = min(max(step.durationMs ?? 800, 16), 10000)
-    if let policyKind = synthesizedPolicyKind(forSequenceStep: step) {
+    if let synthesizedStepKind = synthesizedKind(forSequenceStep: step) {
       let attempt: SynthesizedGestureAttempt
       let attemptStartUptimeMs = currentUptimeMs()
       do {
-        attempt = try performSynthesizedGesture(activeApp, kind: policyKind, context: synthesizedContext, synthesize: {
+        attempt = try performSynthesizedGesture {
           try synthesizedSequenceStep(
-            policyKind,
+            synthesizedStepKind,
             app: activeApp,
             x: x,
             y: y,
             longPressDurationMs: longPressDurationMs,
-            context: synthesizedContext
+            context: synthesizedContext,
+            continuesSeries: step.continuesSeries == true
           )
-        })
+        }
       } catch let unknown as RunnerGestureOutcomeUnknown {
-        // The step may have run, so the sequence stops on it instead of falling back and repeating it.
+        // The step may have run, so the sequence stops on it instead of repeating it.
         // Its window runs from before dispatch to the failure, covering whatever part of it ran.
         var failed = finishedSequenceStep(
           step,
@@ -223,8 +224,6 @@ extension RunnerTests {
           refused.errorCode = RunnerWireErrorCode.synthesizedGestureNotDispatched
         }
         return refused
-      case .xctestFallback:
-        break
       }
     }
     let (timing, outcome) = try performGesture(activeApp) {
@@ -240,7 +239,7 @@ extension RunnerTests {
         default:
           return try tapAt(app: activeApp, x: x, y: y)
         }
-      } catch let refusal as RunnerCoordinateRefusal {
+      } catch let refusal as RunnerUnsupportedOperationRefusal where refusal.kind == .coordinate {
         return .unsupported(message: refusal.message, hint: refusal.hint)
       }
     }
@@ -249,16 +248,17 @@ extension RunnerTests {
 
   @MainActor
   private func synthesizedSequenceStep(
-    _ policyKind: SynthesizedGesturePolicyKind,
+    _ kind: SynthesizedSequenceStepKind,
     app: XCUIApplication,
     x: Double,
     y: Double,
     longPressDurationMs: Double,
-    context: SynthesizedCoordinateContext?
+    context: SynthesizedCoordinateContext?,
+    continuesSeries: Bool
   ) throws -> RunnerInteractionOutcome? {
-    switch policyKind {
+    switch kind {
 #if os(iOS)
-    case .coordinateLongPress:
+    case .longPress:
       return try synthesizedLongPressAt(
         app: app,
         x: x,
@@ -268,7 +268,7 @@ extension RunnerTests {
       )
 #endif
     default:
-      return try synthesizedTapAt(app: app, x: x, y: y, context: context)
+      return try synthesizedTapAt(app: app, x: x, y: y, context: context, continuesSeries: continuesSeries)
     }
   }
 

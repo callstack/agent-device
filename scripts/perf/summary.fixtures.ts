@@ -1,6 +1,7 @@
 import { buildMeasurement } from './measurement.ts';
 import {
   PERF_SUMMARY_SCHEMA,
+  type MeasuredOrigin,
   type Measurement,
   type PerfSummary,
   type Platform,
@@ -40,10 +41,21 @@ function measurement(step: StepFixture): Measurement {
   });
 }
 
+const CHECKOUT: MeasuredOrigin = {
+  cli: { kind: 'checkout', version: '0.0.0' },
+  sdk: { kind: 'checkout', version: '0.0.0' },
+};
+
 /** A schema-valid summary whose steps carry the given timings. */
 export function summaryFixture(
   steps: StepFixture[],
-  overrides: { startedAt?: string; xcode?: string; runId?: string; platform?: Platform } = {},
+  overrides: {
+    startedAt?: string;
+    xcode?: string;
+    runId?: string;
+    platform?: Platform;
+    origin?: MeasuredOrigin;
+  } = {},
 ): PerfSummary {
   return {
     schema: PERF_SUMMARY_SCHEMA,
@@ -64,6 +76,7 @@ export function summaryFixture(
       xcode: overrides.xcode ?? 'Xcode 26.2',
       node: 'v24.0.0',
       device: { name: 'iPhone 17 Pro', runtime: 'iOS-26-2' },
+      origin: overrides.origin ?? CHECKOUT,
     },
     coverage: { measured: ['snapshot'], excluded: [] },
     measurements: steps.map(measurement),

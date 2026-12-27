@@ -4,9 +4,11 @@ import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
 import { recoverAndroidSnapshotHelperRetirement } from '../snapshot-helper-retirement.ts';
 import {
   resetAndroidSnapshotHelperSessions,
+  getLiveAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import {
   createSessionProvider,
   type SessionProviderOptions,
@@ -28,11 +30,14 @@ function runtimeOnDevice(deviceKey: string, options: Partial<SessionProviderOpti
     capture: async () =>
       await state.run(
         async () =>
-          await captureAndroidSnapshotWithHelperSession({
-            adb: provider.exec,
-            adbProvider: provider,
-            deviceKey,
-          }),
+          await captureAndroidSnapshotWithHelperSession(
+            {
+              adb: provider.exec,
+              adbProvider: provider,
+              deviceKey,
+            },
+            currentInstallCheck(),
+          ),
       ),
   };
 }
@@ -62,7 +67,12 @@ test("a runtime's pending retirement survives another runtime's close", async ()
   const b = runtimeOnDevice('android:emulator-5556');
   await a.capture();
   // A stops one device's helper and the device cannot confirm the release, so A holds a retirement.
-  await a.state.run(async () => await stopAndroidSnapshotHelperSession(deviceKey));
+  await a.state.run(
+    async () =>
+      await stopAndroidSnapshotHelperSession(
+        (await getLiveAndroidSnapshotHelperSession(deviceKey))!,
+      ),
+  );
   const stopsBefore = forceStops(a.calls);
 
   // The other runtime closing must not clear what A holds pending for its device.

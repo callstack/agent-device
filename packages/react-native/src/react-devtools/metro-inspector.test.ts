@@ -259,6 +259,7 @@ test('a dropped connection rejects the pending evaluation', async () => {
     const session = await InspectorSession.connect(server.url);
     drop = () => void server.close();
     await assert.rejects(session.evaluate('wait()'), /closed the debugger connection/);
+    await assert.rejects(session.evaluate('afterClose()'), /closed the debugger connection/);
   } finally {
     await server.close().catch(() => {});
   }

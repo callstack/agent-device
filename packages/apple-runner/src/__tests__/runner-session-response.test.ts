@@ -3,9 +3,7 @@ import { onTestFinished, test } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DiagnosticEventInput } from '@agent-device/host-kit/diagnostics';
 import { mkdtempForTestSync } from './tmp-dir.ts';
-import { appleRunnerTestHost } from '../test-host.ts';
 import { isRetryableRunnerError } from '../runner-error-classification.ts';
 import type { RunnerLogAttempt } from '../runner-failure-diagnostics.ts';
 import { parseRunnerResponse } from '../runner-exchange.ts';
@@ -294,31 +292,6 @@ test('parseRunnerResponse hints when XCTest main-thread execution times out', as
       return true;
     },
   );
-});
-
-test('parseRunnerResponse emits diagnostics for runner gesture fallbacks', async () => {
-  const response = new Response(
-    JSON.stringify({
-      ok: true,
-      data: {
-        message: 'dragged',
-        gestureFallback: 'xctest-coordinate-drag',
-        gestureFallbackMessage: 'Runner synthesized drag is unavailable',
-        gestureFallbackHint: 'Using XCTest coordinate drag fallback.',
-      },
-    }),
-  );
-  const session = { state: 'starting' } as const;
-  const diagnosticEvents: DiagnosticEventInput[] = [];
-  appleRunnerTestHost.update({ emitDiagnostic: (event) => diagnosticEvents.push(event) });
-
-  const data = await parseRunnerResponse(response, session, runnerLogAttempt('/tmp/runner.log'));
-  assert.equal(data.gestureFallback, 'xctest-coordinate-drag');
-
-  assert.equal(session.state, 'ready');
-  const diagnostics = JSON.stringify(diagnosticEvents);
-  assert.match(diagnostics, /ios_runner_gesture_fallback/);
-  assert.match(diagnostics, /xctest-coordinate-drag/);
 });
 
 /**

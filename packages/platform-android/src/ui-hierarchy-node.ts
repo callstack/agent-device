@@ -8,6 +8,7 @@ type AndroidPassiveNodeFacts = Pick<
   RawSnapshotNode,
   | 'contentDescription'
   | 'text'
+  | 'textClipped'
   | 'enabled'
   | 'selected'
   | 'heading'
@@ -49,6 +50,8 @@ export type AndroidUiHierarchy = {
   scrollable?: boolean;
   canScrollForward?: boolean;
   canScrollBackward?: boolean;
+  scrollAxis?: AndroidScrollAxis;
+  webContent?: boolean;
   windowIndex?: number;
   windowType?: number;
   windowLayer?: number;
@@ -64,6 +67,11 @@ export type AndroidUiHierarchy = {
 };
 
 export type AndroidNode = AndroidUiHierarchy;
+
+export type AndroidScrollAxis = 'vertical' | 'horizontal';
+
+export const COMPOSE_CONTAINER_CLASS_NAME = 'android.view.view';
+const WEB_VIEW_CLASS_NAME = 'android.webkit.webview';
 
 /** `AccessibilityWindowInfo.TYPE_APPLICATION`, as carried in `windowType`. */
 export const ANDROID_WINDOW_TYPE_APPLICATION = 1;
@@ -86,6 +94,40 @@ export function readAndroidSiblingOrder(node: AndroidNode): AndroidSiblingOrder 
   return siblingOrderByNode.get(node);
 }
 
+/**
+ * Helper inputs for the TalkBack order estimate (`screen-reader-order.ts`). Only raw snapshots
+ * publish `important`. Older helpers omit these facts.
+ */
+export type AndroidScreenReaderFacts = {
+  /** Capture-wide node id that `traversalBefore` and `traversalAfter` refer to. */
+  axId: number;
+  traversalBefore?: number;
+  traversalAfter?: number;
+  screenReaderFocusable: boolean;
+  /** `isImportantForAccessibility()`; absent below API 24. */
+  important?: boolean;
+  focusAction: boolean;
+  stateDescription: boolean;
+  collection: boolean;
+  range: boolean;
+};
+
+const screenReaderFactsByNode = new WeakMap<AndroidNode, AndroidScreenReaderFacts>();
+
+export function attachAndroidScreenReaderFacts(
+  node: AndroidNode,
+  facts: AndroidScreenReaderFacts | undefined,
+): AndroidNode {
+  if (facts) screenReaderFactsByNode.set(node, facts);
+  return node;
+}
+
+export function readAndroidScreenReaderFacts(
+  node: AndroidNode,
+): AndroidScreenReaderFacts | undefined {
+  return screenReaderFactsByNode.get(node);
+}
+
 /** A node a touch can act on. */
 function isTouchTarget(node: AndroidNode): boolean {
   return node.clickable;
@@ -99,6 +141,19 @@ function isFocusTarget(node: AndroidNode): boolean {
 /** A node an agent can drive by either input model. This is what the public `hittable` projects. */
 export function isAgentTarget(node: AndroidNode): boolean {
   return isTouchTarget(node) || isFocusTarget(node);
+}
+
+export function hostsWebContent(node: AndroidNode): boolean {
+  return node.webContent === true || node.type?.toLowerCase() === WEB_VIEW_CLASS_NAME;
+}
+
+export function isVerticalComposeScroller(node: AndroidNode): boolean {
+  return (
+    node.scrollable === true &&
+    node.scrollAxis === 'vertical' &&
+    !node.webContent &&
+    node.type?.toLowerCase() === COMPOSE_CONTAINER_CLASS_NAME
+  );
 }
 
 export function isGenericAndroidId(value: string): boolean {

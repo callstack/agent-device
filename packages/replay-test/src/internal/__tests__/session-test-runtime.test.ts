@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import { runReplayTestAttempt } from '../session-test-runtime.ts';
 
-import type { ReplayTestAttemptOutcome } from '../session-test-types.ts';
+import type { ReplayTestAttemptOutcome } from '@agent-device/contracts/replay-test-execution';
 import { mkdtempForTestSync } from '../../tmp-dir.fixtures.ts';
 
 // What the scheduler owes its host around cancellation (#1478 P3b): cancel exactly once when
@@ -57,6 +57,32 @@ function readTimingEventTypes(artifactsDir: string): string[] {
     .map((line) => String((JSON.parse(line) as { type: unknown }).type));
 }
 
+test('an attempt longer than one Node timer is canceled only at its deadline', async () => {
+  vi.useFakeTimers();
+  const maxTimerMs = 2_147_483_647;
+  const timeoutMs = maxTimerMs + 2_000;
+  const replay = Promise.withResolvers<ReplayTestAttemptOutcome>();
+  const attempt = runReplayTestAttempt({
+    filePath: 'long.ad',
+    sessionName: 'long-test',
+    requestId: 'long-attempt',
+    timeoutMs,
+    runReplay: () => replay.promise,
+    cleanupSession: async () => {},
+    ...trackCancellation(),
+  });
+
+  await vi.advanceTimersByTimeAsync(maxTimerMs + 1_999);
+  expect(cancellations[0]?.canceled).toBe(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(cancellations[0]?.canceled).toBe(1);
+  replay.resolve(PASSED);
+  await expect(attempt).resolves.toMatchObject({
+    status: 'failed',
+    error: { details: { reason: 'timeout', timeoutMs } },
+  });
+});
+
 test('runReplayTestAttempt keeps cancellation active until a timed-out replay settles', async () => {
   vi.useFakeTimers();
 
@@ -100,7 +126,7 @@ test('runReplayTestAttempt keeps cancellation active until a timed-out replay se
     // the scheduler stops the suite instead of retrying into a contended session.
     expect(result.infrastructure).toBe(true);
   }
-  expect(cleanupSession).toHaveBeenCalledWith('default:test:timeout');
+  expect(cleanupSession).toHaveBeenCalledWith('default:test:timeout', expect.any(Set));
   expect(finalizeAttempt).toHaveBeenCalledWith(
     expect.objectContaining({
       sessionName: 'default:test:timeout',
@@ -154,7 +180,25 @@ test('runReplayTestAttempt keeps a passing replay passed when finalization fails
   expect(result.status).toBe('passed');
   if (result.status !== 'passed') throw new Error(result.error.message);
   expect(result.warnings).toEqual(['Replay test finalization failed: failed to stop recording']);
-  expect(cleanupSession).toHaveBeenCalledWith('default:test:pass');
+  expect(cleanupSession).toHaveBeenCalledWith('default:test:pass', expect.any(Set));
+});
+
+test('attempt results add recording paths from cleanup only', async () => {
+  const result = await runReplayTestAttempt({
+    filePath: '01-pass.ad',
+    sessionName: 'default:test:pass',
+    requestId: 'req-pass',
+    runReplay: async ({ artifactPaths }) => {
+      if (!artifactPaths) throw new Error('Expected the attempt artifact set');
+      artifactPaths.add('attempt-timing.ndjson');
+      return { ...PASSED, artifactPaths: ['existing.mp4'] };
+    },
+    cleanupSession: async (_name, artifactPaths) => {
+      artifactPaths?.add('cleanup-recording.mp4');
+    },
+    ...trackCancellation(),
+  });
+  expect(result.artifactPaths).toEqual(['existing.mp4', 'cleanup-recording.mp4']);
 });
 
 test('runReplayTestAttempt marks a failed cleanup as infrastructure so the scheduler cannot retry into its session', async () => {
@@ -182,7 +226,7 @@ test('runReplayTestAttempt marks a failed cleanup as infrastructure so the sched
     expect(result.error.message).toBe('open "System Settings" failed');
     expect(result.infrastructure).toBe(true);
   }
-  expect(cleanupSession).toHaveBeenCalledWith('default:test:cleanup-failure');
+  expect(cleanupSession).toHaveBeenCalledWith('default:test:cleanup-failure', expect.any(Set));
 });
 
 // #1478 P3 characterization: attempt finalization happens before cleanup, always, and the
@@ -232,8 +276,11 @@ test('runReplayTestAttempt cleans up once when a timed-out replay settles inside
     resolveReplay = resolve;
   });
   const lifecycleEvents: string[] = [];
-  const cleanupSession = vi.fn(async () => {
+  const recording = path.join(artifactsDir, 'recording.mp4');
+  const cleanupSession = vi.fn(async (_name: string, artifactPaths?: Set<string>) => {
     lifecycleEvents.push('cleanup');
+    fs.writeFileSync(recording, 'late-export');
+    artifactPaths?.add(recording);
   });
 
   const attemptPromise = runReplayTestAttempt({
@@ -263,6 +310,8 @@ test('runReplayTestAttempt cleans up once when a timed-out replay settles inside
     expect(result.error.details?.reason).toBe('timeout');
     expect(result.error.details?.timeoutCleanupPending).toBe(undefined);
     expect(result.error.details?.timeoutMode).toBe('cooperative');
+    expect(result.error.details?.artifactPaths).toContain(recording);
+    expect(result.artifactPaths).toContain(recording);
     expect(result.infrastructure).toBe(false);
   }
   expect(lifecycleEvents).toEqual(['finalize', 'cleanup']);
@@ -292,5 +341,136 @@ test('runReplayTestAttempt cleans up without a finalizer and adds no finalizatio
   expect(result.status).toBe('passed');
   if (result.status !== 'passed') throw new Error(result.error.message);
   expect(result.warnings).toEqual([]);
-  expect(cleanupSession).toHaveBeenCalledWith('default:test:no-finalizer');
+  expect(cleanupSession).toHaveBeenCalledWith('default:test:no-finalizer', expect.any(Set));
+});
+
+test('a trace setup failure leaves no attempt cancellation binding', async () => {
+  const artifactsDir = path.join(makeArtifactsDir('trace-setup'), 'file');
+  fs.writeFileSync(artifactsDir, '');
+  const runReplay = vi.fn(async () => PASSED);
+  await expect(
+    runReplayTestAttempt({
+      filePath: 'pass.ad',
+      sessionName: 'trace-setup',
+      requestId: 'trace-setup',
+      artifactsDir,
+      runReplay,
+      cleanupSession: async () => {},
+      ...trackCancellation(),
+    }),
+  ).rejects.toThrow();
+  expect(runReplay).not.toHaveBeenCalled();
+  expect(cancellations).toEqual([]);
+});
+
+test('a lost timing trace preserves the replay result and runs finalization and cleanup', async () => {
+  const artifactsDir = makeArtifactsDir('trace-lost');
+  const events: string[] = [];
+  const diagnostic = vi.fn();
+  const result = await runReplayTestAttempt({
+    filePath: 'pass.ad',
+    sessionName: 'trace-lost',
+    requestId: 'trace-lost',
+    artifactsDir,
+    runReplay: async ({ appendTimingEvent }) => {
+      const tracePath = path.join(artifactsDir, 'replay-timing.ndjson');
+      fs.unlinkSync(tracePath);
+      fs.mkdirSync(tracePath);
+      appendTimingEvent({ type: 'replay_action_start' });
+      expect(diagnostic).toHaveBeenCalledTimes(1);
+      return PASSED;
+    },
+    finalizeAttempt: async () => {
+      events.push('finalize');
+      return undefined;
+    },
+    cleanupSession: async () => {
+      events.push('cleanup');
+    },
+    ...trackCancellation(),
+    emitDiagnostic: diagnostic,
+  });
+  expect(result.status).toBe('passed');
+  expect(events).toEqual(['finalize', 'cleanup']);
+  expect(diagnostic).toHaveBeenCalledTimes(1);
+  expect(diagnostic).toHaveBeenCalledWith(
+    expect.objectContaining({ phase: 'test_timing_trace_failed' }),
+  );
+});
+
+test('a synchronous replay failure releases cancellation and cleans up the attempt', async () => {
+  const cleanupSession = vi.fn(async () => {});
+  const result = await runReplayTestAttempt({
+    filePath: 'fail.ad',
+    sessionName: 'sync-failure',
+    requestId: 'sync-failure',
+    runReplay: () => {
+      throw new Error('replay failed to start');
+    },
+    cleanupSession,
+    ...trackCancellation(),
+  });
+  expect(result).toMatchObject({ status: 'failed', error: { message: 'replay failed to start' } });
+  expect(cancellations[0]?.released).toBe(1);
+  expect(cleanupSession).toHaveBeenCalledWith('sync-failure', new Set());
+});
+
+test.each(['passed', 'failed'] as const)(
+  'successful cleanup warnings survive a %s attempt',
+  async (status) => {
+    const prior: ReplayTestAttemptOutcome =
+      status === 'passed'
+        ? PASSED
+        : {
+            status: 'failed',
+            error: { code: 'COMMAND_FAILED', message: 'assertion failed' },
+            warnings: ['earlier warning'],
+            artifactPaths: [],
+            infrastructure: false,
+          };
+    const result = await runReplayTestAttempt({
+      filePath: 'cleanup.ad',
+      sessionName: 'suite:cleanup',
+      requestId: 'cleanup-warning',
+      runReplay: async () => prior,
+      cleanupSession: async () => ['Device remains running.'],
+      ...trackCancellation(),
+    });
+    expect(result.status).toBe(status);
+    expect(result.warnings).toEqual([...prior.warnings, 'Device remains running.']);
+  },
+);
+
+test('late cleanup warnings are diagnosed after the timeout result was returned', async () => {
+  vi.useFakeTimers();
+  let finish!: (outcome: ReplayTestAttemptOutcome) => void;
+  const replay = new Promise<ReplayTestAttemptOutcome>((resolve) => {
+    finish = resolve;
+  });
+  const cleanupSession = vi.fn(async () =>
+    cleanupSession.mock.calls.length > 1 ? ['Device remains running.'] : [],
+  );
+  const emitDiagnostic = vi.fn();
+  const attempt = runReplayTestAttempt({
+    filePath: 'late.ad',
+    sessionName: 'suite:late',
+    requestId: 'late-warning',
+    timeoutMs: 10,
+    runReplay: async () => replay,
+    cleanupSession,
+    ...trackCancellation(),
+    emitDiagnostic,
+  });
+  await vi.advanceTimersByTimeAsync(2010);
+  const result = await attempt;
+  finish(PASSED);
+  await vi.waitFor(() => expect(cleanupSession).toHaveBeenCalledTimes(2));
+  expect(emitDiagnostic).toHaveBeenCalledWith(
+    expect.objectContaining({
+      level: 'warn',
+      phase: 'test_late_cleanup_warning',
+      data: expect.objectContaining({ session: 'suite:late', warning: 'Device remains running.' }),
+    }),
+  );
+  await expect(attempt).resolves.toBe(result);
 });

@@ -157,7 +157,7 @@ test('MCP refuses an explicit daemonAuthToken argument with env guidance', async
   assert.deepEqual(calls, [], 'a refused credential input must never reach the command route');
 });
 
-test('MCP refuses an explicit metro bearerToken argument with env guidance', async () => {
+test('Metro host commands stay outside MCP discovery and execution', async () => {
   const calls: unknown[] = [];
   const executor = createCommandToolExecutor({
     createClient: () => ({}) as AgentDeviceClient,
@@ -167,15 +167,10 @@ test('MCP refuses an explicit metro bearerToken argument with env guidance', asy
     },
   });
 
-  const result = await executor.execute('metro', {
-    action: 'prepare',
-    bearerToken: 'stolen-token',
-  });
-
-  assert.equal(result.isError, true);
-  assert.match(result.content[0]?.text ?? '', /bearerToken is not accepted as a tool argument/);
-  assert.match(result.content[0]?.text ?? '', /AGENT_DEVICE_METRO_BEARER_TOKEN/);
-  assert.deepEqual(calls, [], 'a refused credential input must never reach the command route');
+  assert.ok(!listCommandTools({ outputSchemas: false }).some((tool) => tool.name === 'metro'));
+  await assert.rejects(executor.execute('metro', { action: 'reload' }), { code: 'INVALID_ARGS' });
+  await assert.rejects(executor.execute('metro', { action: 'prepare' }), { code: 'INVALID_ARGS' });
+  assert.deepEqual(calls, []);
 });
 
 // Regression: the router forwards raw tools/call arguments verbatim, and the
@@ -238,6 +233,23 @@ test('MCP refuses any argument the advertised schema does not list', async () =>
     /totallyUnknownKey is not an accepted argument for the snapshot tool/,
   );
   assert.deepEqual(calls, [], 'an unadvertised key must never reach the command route');
+});
+
+// Deny-by-default still recovers: an unadvertised key close to an advertised
+// one names it, through the same nearest-key rule the batch step readers use.
+test('MCP unknown-argument refusals recover with the nearest advertised key', async () => {
+  const executor = createCommandToolExecutor({
+    createClient: () => ({}) as AgentDeviceClient,
+    runCommand: async () => ({}),
+  });
+
+  const result = await executor.execute('screenshot', { fullscren: 'shot.png' });
+
+  assert.equal(result.isError, true);
+  assert.match(
+    result.content[0]?.text ?? '',
+    /fullscren is not an accepted argument for the screenshot tool\. Did you mean fullscreen\?/,
+  );
 });
 
 // The refusal covers the model-writable surface only: operator values from
@@ -351,7 +363,7 @@ test('MCP neither advertises nor admits the stabilization opt-out, and still res
 });
 
 // The proxy lease device spec is not operator infrastructure, so the schema offers it (issue #3864).
-test('MCP open, install, reinstall and uninstall advertise the proxy lease device spec', () => {
+test('MCP app tools advertise the proxy lease device spec except allocation-only deviceNeeds', () => {
   for (const name of ['open', 'install', 'reinstall', 'uninstall']) {
     const tool = listCommandTools({ outputSchemas: false }).find(
       (candidate) => candidate.name === name,
@@ -359,7 +371,11 @@ test('MCP open, install, reinstall and uninstall advertise the proxy lease devic
     assert.ok(tool, `expected an MCP tool named ${name}`);
     const properties = tool.inputSchema.properties ?? {};
     for (const key of LEASE_DEVICE_SPEC_KEYS) {
-      assert.equal(key in properties, true, `${name} does not advertise ${key}`);
+      assert.equal(
+        key in properties,
+        key !== 'deviceNeeds',
+        `${name}: unexpected schema for ${key}`,
+      );
     }
   }
 });

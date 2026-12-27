@@ -1,5 +1,7 @@
 import type {
   HittabilityProbeReading,
+  TouchReceiverElement,
+  TouchReceiverReading,
   QuerySelectorInput,
   QuerySelectorNodeReading,
   QuerySelectorResult,
@@ -35,10 +37,26 @@ export function bindAppleQuerySelectorRuntime(
       signal.throwIfAborted();
       // Same projection bindAppleFindTextRuntime builds: the execution context is exactly the
       // runner-call fields, with the composed signal replacing the caller's own.
-      const options: RunnerCallOptions = { ...input.execution, signal };
+      const surface = input.options?.surface ?? input.execution?.surface;
+      const options: RunnerCallOptions = {
+        ...input.execution,
+        ...(surface === undefined ? {} : { surface }),
+        signal,
+      };
       // Deferred exactly like the retired daemon-side edge: the runner client binds its host at
       // evaluation, so mechanics load on the first read, never with the runtime façade.
-      const { queryAppleRunnerSelector } = await import('./core/runner-selector-query.ts');
+      const { queryAppleRunnerSelector, readAppleRunnerTouchReceiver } =
+        await import('./core/runner-selector-query.ts');
+      if (input.probe === 'touchReceiver') {
+        const data = await readAppleRunnerTouchReceiver(
+          request.device,
+          input.point,
+          input.targetRect,
+          input.options?.appBundleId,
+          options,
+        );
+        return Object.freeze({ found: false, touchReceiver: readTouchReceiver(data) });
+      }
       const data = await queryAppleRunnerSelector(
         request.device,
         input.selector,
@@ -71,6 +89,43 @@ function readHittabilityProbe(data: Record<string, unknown>): HittabilityProbeRe
     ...(typeof hittable === 'boolean' ? { hittable } : {}),
     ...(frame ? { rect: frame } : {}),
   });
+}
+
+function readTouchReceiver(data: Record<string, unknown>): TouchReceiverReading {
+  if (data.receiverRead === 'windowed') return Object.freeze({ kind: 'windowed' });
+  if (data.receiverRead !== 'measured' || !Array.isArray(data.receiverChain)) {
+    return Object.freeze({ kind: 'failed' });
+  }
+  const chain = data.receiverChain.map(readTouchReceiverElement);
+  if (chain.length === 0 || chain.some((element) => !element)) {
+    return Object.freeze({ kind: 'failed' });
+  }
+  return Object.freeze({ kind: 'measured', chain: chain as TouchReceiverElement[] });
+}
+
+function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefined {
+  if (!entry || typeof entry !== 'object') return undefined;
+  const { identifier, label, rect, virtualContainer } = entry as Record<string, unknown>;
+  const frame = parseRect(rect);
+  if (!frame) return undefined;
+  const container = readVirtualContainer(virtualContainer);
+  return Object.freeze({
+    ...(typeof identifier === 'string' ? { identifier } : {}),
+    ...(typeof label === 'string' ? { label } : {}),
+    rect: frame,
+    ...(container ? { virtualContainer: container } : {}),
+  });
+}
+
+function readVirtualContainer(
+  value: unknown,
+): TouchReceiverElement['virtualContainer'] | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { identifier, rect } = value as Record<string, unknown>;
+  if (typeof identifier !== 'string' || !identifier.trim()) return undefined;
+  const frame = parseRect(rect);
+  if (!frame) return undefined;
+  return Object.freeze({ identifier, rect: frame });
 }
 
 function readQuerySelectorNode(

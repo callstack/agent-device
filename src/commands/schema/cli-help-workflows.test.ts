@@ -28,7 +28,7 @@ test('usageForCommand resolves debugging help topic', async () => {
   );
   assert.match(help, /open --debug --json/);
   assert.match(help, /open_timing event/);
-  assert.match(help, /requests\/<request-id>\.ndjson holds daemon request diagnostics/);
+  assert.match(help, /request-records\/<record-id>\.ndjson holds daemon request diagnostics/);
   assert.match(help, /daemon\.log is global daemon lifecycle evidence/);
   assert.match(help, /agent-device perf memory sample --json/);
   assert.match(help, /agent-device audio probe start 10 1000 --platform web/);
@@ -37,6 +37,10 @@ test('usageForCommand resolves debugging help topic', async () => {
   assert.match(help, /agent-device audio probe start 10 1000 --platform android/);
   assert.match(help, /compact rmsDbfs and peakDbfs arrays/);
   assert.match(help, /requires Screen Recording permission/);
+  assert.match(
+    help,
+    /The sampler is the macOS plugin's, so every one of those sessions needs it installed/,
+  );
   assert.match(help, /Physical iOS and Android devices are not supported/);
   assert.match(help, /Memory artifact \(android-hprof\): \/tmp\/app\.hprof \(42MB\)/);
   assert.match(help, /Prefer perf memory sample over raw dumpsys\/leaks output/);
@@ -71,6 +75,10 @@ test('usageForCommand resolves manual QA help topic', async () => {
   assert.match(help, /wait_target_present: absence timeout/);
   assert.match(help, /wait_capture_stalled: no readable capture by deadline/);
   assert.match(help, /Target covered by other visible UI: refused with target_covered/);
+  assert.match(
+    help,
+    /iOS hit test \(iPhone and iPad\): .* target_receiver_unconfirmed means the check could not tell/,
+  );
   assert.match(
     help,
     /dismiss or close the cover only when it is dismissible \(sheet, dialog, alert\)/,

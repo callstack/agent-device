@@ -5,26 +5,29 @@ description: Install agent-device for AI agent app automation, mobile testing, s
 
 Install `agent-device` on the machine where your coding agent runs terminal commands.
 
+If your Linux runner has no local device, use a [hosted iOS simulator or Android emulator](/docs/device-clouds#devicerouter) through DeviceRouter (paid Early Access). You can [try it with Settings](https://router.agent-device.dev/docs/quickstart) before you build an app.
+
 ## Requirements
 
 - Node.js 22.12 or newer
 - Node.js 24 or newer for web automation. Web commands fail on older Node.js versions, so check
   `node --version` in the shell that runs `agent-device web setup` and `agent-device doctor`
   before you trust a web result.
-- Xcode for iOS simulator and device automation (`simctl` and `devicectl`). `agent-device` uses
+- Xcode for local iOS simulator and device automation (`simctl` and `devicectl`). `agent-device` uses
   the Xcode in `DEVELOPER_DIR`, otherwise the one from `xcode-select -p`. A `DEVELOPER_DIR`
   exported in the shell where you run `agent-device` applies to that command, even when a local
   daemon is already running; without it, the daemon uses the environment it started in. Set
   `DEVELOPER_DIR=""` to use the daemon host's `xcode-select` selection instead.
-- Android SDK and ADB for Android, Android TV, and Fire TV devices running Fire OS
-- HarmonyOS Command Line Tools for HarmonyOS (`hdc` available through `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`)
-- Amazon Vega Developer Tools and an SDK-matched Vega Virtual Device for Vega OS TV
-- Swift 5.9 or newer (Xcode command-line tools) for macOS desktop targets. `agent-device` builds its local macOS helper on first use
+- Android SDK and ADB for local Android, Android TV, and Fire TV devices running Fire OS. Some hosted providers, such as [ADC](/docs/adc), also require Android SDK Platform-Tools on the host that runs the daemon.
+- HarmonyOS Command Line Tools for HarmonyOS (`hdc` available through `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`), plus the HarmonyOS platform plugin (see [HarmonyOS prerequisites](#harmonyos-prerequisites))
+- Amazon Vega Developer Tools, and an SDK-matched Vega Virtual Device or Vega OS TV hardware in developer mode, for Vega OS TV
+- Linux desktop tools (`xdotool` or `ydotool`, a clipboard tool, a screenshot tool, and `python3` with `python3-gi`) plus the Linux platform plugin for Linux desktop targets (see [Linux prerequisites](#linux-prerequisites))
+- Swift 5.9 or newer (Xcode command-line tools) plus the macOS platform plugin for macOS desktop targets (see [macOS desktop notes](#macos-desktop-notes)). The plugin builds its local macOS helper on first use
 
 ## Global install
 
 ```bash
-npm install -g agent-device@latest
+npm install -g agent-device@nightly-0.22
 agent-device doctor
 agent-device --version
 agent-device help
@@ -46,33 +49,35 @@ For Cursor, Codex, Claude Code, Windsurf, Cline, Goose, skills, and project rule
 Interactive CLI runs periodically check npm for a newer `agent-device` release in the background. When one is available, the CLI suggests reinstalling globally:
 
 ```bash
-npm install -g agent-device@latest
+npm install -g agent-device@nightly-0.22
 agent-device doctor
 agent-device --version
 ```
 
 Set `AGENT_DEVICE_NO_UPDATE_NOTIFIER=1` to disable the notice.
 
-## Nightly builds
-
-Nightly builds publish `main` after its CI passes, at most once per UTC day:
-
-```bash
-npm install -g agent-device@nightly
-```
-
-A nightly install's update notice recommends a newer nightly when an update check finds one. To
-return to stable releases, install `agent-device@latest`.
-
 ## Without installing
 
 ```bash
-npx agent-device --version
-npx agent-device help workflow
-npx agent-device open Settings --platform ios
+npx agent-device@nightly-0.22 --version
+npx agent-device@nightly-0.22 help workflow
+npx agent-device@nightly-0.22 open Settings --platform ios
 ```
 
-One-off `npx` use is fine for you and for scripts that intentionally fetch from npm. For agents, use a global install, a project-local install, or a version pinned by you or your project config, so repeated commands resolve to a known CLI. Don't let agents choose a version or run `npx -y agent-device@latest` unless you've decided to trust whatever npm serves.
+One-off `npx` use is fine for you and for scripts that intentionally fetch from npm. For agents, use a global install, a project-local install, or a version pinned by you or your project config, so repeated commands resolve to a known CLI.
+
+## HarmonyOS prerequisites
+
+Install the HarmonyOS Command Line Tools so `hdc` resolves, then install the HarmonyOS platform plugin:
+
+```bash
+agent-device plugins add @agent-device/harmonyos
+agent-device devices --platform harmonyos
+```
+
+- The plugin reads `hdc` from the daemon host's `PATH`, or from a toolchain root named by `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`. Set the variable you use in the environment that starts the daemon. If the daemon is already running, stop it on its host with `agent-device daemon stop`. Pass the same `--state-dir` if you set one. Rerun the command on that host from a shell with the updated environment, then retry from your client.
+- Without the plugin, a command that names `--platform harmonyos` fails with `details.reason: "plugin-not-installed"` and the install command. Commands that name no platform skip HarmonyOS.
+- For what HarmonyOS supports, see [HarmonyOS command boundary](/docs/commands#harmonyos-command-boundary).
 
 ## Vega OS TV prerequisites
 
@@ -85,7 +90,14 @@ vega doctor
 vega device list
 ```
 
+Install the Vega platform plugin before you run any `--platform vega` command:
+
+```bash
+agent-device plugins add @agent-device/vega
+```
+
 - Start and stop the local emulator with `vega virtual-device start` and `vega virtual-device stop`; `agent-device` does not boot it implicitly.
+- For Vega OS TV hardware in developer mode, connect it with `vda connect <ip>:5555`. The Automation Toolkit service, which `snapshot`, `tap`, `fill`, `type`, and `keyboard dismiss` use, starts only after `/tmp/automation-toolkit.enable` exists on the device: run `vda -s <ip>:5555 shell touch /tmp/automation-toolkit.enable`, and run it again after a reboot.
 - Appium is optional. You don't need it for device discovery, app lifecycle, or remote-button control.
 - For selecting the VVD and what Vega OS supports, see [TV targets](/docs/commands#tv-targets).
 
@@ -99,12 +111,36 @@ agent-device devices --platform android
 agent-device open <package> --platform android --target tv
 ```
 
-Some Fire TV devices ship with Vega OS instead of Fire OS. Vega OS is a different OS and is supported only in the Vega Virtual Device; see [Vega OS TV prerequisites](#vega-os-tv-prerequisites). For what a Fire TV gets on the Android TV backend, see [TV targets](/docs/commands#tv-targets).
+Some Fire TV devices ship with Vega OS instead of Fire OS. Vega OS is a different OS and is supported in the Vega Virtual Device and on hardware in developer mode; see [Vega OS TV prerequisites](#vega-os-tv-prerequisites). For what a Fire TV gets on the Android TV backend, see [TV targets](/docs/commands#tv-targets).
+
+## Linux prerequisites
+
+Install the desktop tools for your session, then install the Linux platform plugin:
+
+```bash
+agent-device plugins add @agent-device/linux
+agent-device devices --platform linux
+```
+
+- The Linux device is the machine the daemon runs on, so `devices --platform linux` answers one desktop only on a Linux host. An X11 session uses `xdotool`, `xclip` or `xsel`, and `scrot`, `import`, or `gnome-screenshot`. A Wayland session uses `ydotool`, `wl-clipboard`, and `grim` or `gnome-screenshot`.
+- Snapshots read the AT-SPI2 tree through a Python helper the plugin ships, so install `python3-gi` and `gir1.2-atspi-2.0`, and keep an AT-SPI2 registry running on the session's D-Bus bus.
+- The plugin resolves every tool from the daemon host's `PATH`. Set that in the environment that starts the daemon.
+- Without the plugin, a command such as `devices` or `open` that names `--platform linux` fails with `details.reason: "plugin-not-installed"` and the install command. `doctor` does not fail: when its toolchain platform is Linux, the toolchain row in `data.checks` carries the same reason in `evidence.reason`. Commands that name no platform skip Linux.
 
 ## macOS desktop notes
 
+Install the macOS platform plugin before you use a macOS desktop target:
+
+```bash
+agent-device plugins add @agent-device/macos
+agent-device devices --platform macos
+```
+
+- The plugin holds macOS desktop automation and its Swift helper. iOS and tvOS targets do not need it.
+- Without the plugin, a command such as `devices` or `open` that names `--platform macos` fails with `details.reason: "plugin-not-installed"` and the install command. Commands that name no platform leave the Mac out.
+- `audio probe` samples host system audio through the helper, so it needs the plugin for iOS simulator and Android emulator sessions too.
 - macOS desktop automation uses a local `agent-device-macos-helper` for permission checks (`settings permission ...`), alert handling, and the `frontmost-app`, `desktop`, and `menubar` snapshot surfaces.
-- `agent-device` builds the helper on first use and after updates, and caches it under `~/.agent-device/macos-helper/current/`.
+- The plugin builds the helper on first use and after updates, and caches it under `~/.agent-device/macos-helper/current/`.
 - To use your own helper build, set `AGENT_DEVICE_MACOS_HELPER_BIN` to its absolute executable path.
 
 ## iOS physical device prerequisites
@@ -121,9 +157,10 @@ Run `agent-device help physical-device` for the same setup guidance from the CLI
 - To find team IDs and Apple Development signing certificates, run `security find-identity -v -p codesigning`.
 - If Xcode can't choose a provisioning profile, set `AGENT_DEVICE_IOS_PROVISIONING_PROFILE` to the profile name, not a file path.
 - Set `AGENT_DEVICE_IOS_SIGNING_IDENTITY` only when `xcodebuild` asks for a specific identity.
+- On a host with no Xcode sign-in (a CI or headless Mac), give the build an App Store Connect API key so automatic provisioning resolves without a GUI session: `AGENT_DEVICE_IOS_AUTH_KEY_PATH` (the `.p8` key file path), `AGENT_DEVICE_IOS_AUTH_KEY_ID`, and `AGENT_DEVICE_IOS_AUTH_KEY_ISSUER_ID`. Set all three or none. If only some are set, the runner build fails before it starts with `details.reason: signing_auth_key_incomplete`. The key path must name a readable regular file; a missing file, a directory, or an unusable path fails before the build starts with `details.reason: signing_auth_key_invalid_path`, naming the variable instead of the path.
 - The profile and team must allow both `AGENT_DEVICE_IOS_BUNDLE_ID` and `<id>.uitests`.
 - Free Apple Developer (Personal Team) accounts can fail with "bundle identifier is not available" for generic IDs. Set `AGENT_DEVICE_IOS_BUNDLE_ID` to a unique reverse-DNS value (for example `com.yourname.agentdevice.runner`).
-- When the runner fails to start, `error.details.reason` is one of `signing_no_development_team`, `signing_provisioning_profile_missing`, `bundle_identifier_already_registered`, `signing_unspecified`, `devtools_security_developer_mode_disabled` (the Mac's `DevToolsSecurity` setting, which says nothing about the device's Developer Mode toggle), `simulator_service_hub_unavailable`, `simulator_set_destination_not_found` (a `--ios-simulator-device-set` simulator the selected Xcode cannot resolve, which names the set), `device_developer_mode_disabled`, `device_developer_disk_image_unavailable`, or `build_failed_unclassified` when the cause is unknown. Branch on `details.reason` and follow `hint`; the error code is `COMMAND_FAILED` for every reason.
+- When the runner fails to start, `error.details.reason` is one of `signing_no_development_team`, `signing_provisioning_profile_missing`, `signing_auth_key_incomplete`, `signing_auth_key_invalid_path`, `bundle_identifier_already_registered`, `signing_unspecified`, `devtools_security_developer_mode_disabled` (the Mac's `DevToolsSecurity` setting, which says nothing about the device's Developer Mode toggle), `simulator_service_hub_unavailable`, `simulator_set_destination_not_found` (a `--ios-simulator-device-set` simulator the selected Xcode cannot resolve, which names the set), `device_developer_mode_disabled`, `device_developer_disk_image_unavailable`, or `build_failed_unclassified` when the cause is unknown. Branch on `details.reason` and follow `hint`; the error code is `COMMAND_FAILED` for every reason.
 - `simulator_service_hub_unavailable` means the selected Xcode is too old for the host macOS: macOS refuses to load that Xcode's `DTServiceHub`, so every iOS Simulator runner start fails. Commands the runner doesn't serve keep working — `open`, and a `snapshot` or `screenshot` the simulator bridge answers — while a capture the runner has to serve (`snapshot --actions`, `snapshot --observe-only`, or one the bridge can't answer) fails the same way. The `DTServiceHub` refusal is visible in `runner.log`. Fix it on the machine running the daemon: `xcode-select -s /Applications/Xcode.app`, or start the daemon with `DEVELOPER_DIR=/Applications/Xcode.app`, pointing at an Xcode that supports this macOS. The command fails as soon as the refusal reaches `runner.log` instead of waiting out the connect timeout, and the failure is not retried or rebuilt, because neither can change which Xcode the host can load.
 - The two `device_*` reasons come from the device itself (`xcrun devicectl device info details`), checked before the runner builds. `device_developer_mode_disabled` means the Developer Mode toggle in Settings is off; turn it on. `device_developer_disk_image_unavailable` means Developer Mode is on but the developer disk image isn't available yet, usually because device support is still installing; wait and retry.
 - The first run builds the Apple runner and takes longer than later commands. Keep the device connected; if setup times out, retry with `--debug` to see signing and build diagnostics.

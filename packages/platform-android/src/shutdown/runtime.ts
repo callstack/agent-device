@@ -1,10 +1,13 @@
 import type { DeviceShutdownRuntimeDependencies } from '@agent-device/contracts/device-shutdown-runtime';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { normalizeError } from '@agent-device/kernel/errors';
+import { sleep } from '@agent-device/host-kit/retry';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { androidAdbResultError } from '../adb-failure.ts';
 import { awaitTestImeFlushWindow } from '../ime-state.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
+const DISCONNECT_POLL_MS = 100;
 
 export type AndroidShutdownRuntime = Readonly<{
   canShutdownTarget(device: DeviceInfo): boolean;
@@ -53,6 +56,7 @@ async function shutdownAndroidTarget(
     );
     signal.throwIfAborted();
     const exitCode = result.exitCode ?? -1;
+    if (exitCode === 0) await waitForEmulatorDisconnect(commands, device.id, signal);
     return {
       success: exitCode === 0,
       exitCode,
@@ -70,6 +74,54 @@ async function shutdownAndroidTarget(
       error: normalized,
     };
   }
+}
+
+async function waitForEmulatorDisconnect(
+  commands: DeviceShutdownRuntimeDependencies['commands'],
+  serial: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const deadline = performance.now() + SHUTDOWN_TIMEOUT_MS;
+  let remainingMs = SHUTDOWN_TIMEOUT_MS;
+  let lastProbeFailure: AppError | undefined;
+  while (remainingMs > 0) {
+    const observation = await probeEmulatorDisconnect(commands, serial, remainingMs, signal);
+    if (observation === 'disconnected') return;
+    lastProbeFailure = observation;
+    remainingMs = Math.floor(deadline - performance.now());
+    if (remainingMs <= 0) break;
+    await sleep(Math.min(remainingMs, DISCONNECT_POLL_MS), signal);
+    remainingMs = Math.floor(deadline - performance.now());
+  }
+  if (lastProbeFailure) throw lastProbeFailure;
+  throw new AppError('COMMAND_FAILED', 'Android emulator did not disconnect after shutdown', {
+    serial,
+  });
+}
+
+async function probeEmulatorDisconnect(
+  commands: DeviceShutdownRuntimeDependencies['commands'],
+  serial: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<'disconnected' | AppError | undefined> {
+  signal.throwIfAborted();
+  const result = await commands.run(
+    { executable: 'adb', args: ['-s', serial, 'get-state'], allowFailure: true, timeoutMs },
+    signal,
+  );
+  signal.throwIfAborted();
+  if (result.exitCode === 0) return undefined;
+
+  const failure = androidAdbResultError(
+    'Could not confirm Android emulator disconnected',
+    { ...result, exitCode: result.exitCode ?? -1 },
+    { serial },
+  );
+  const reason = failure.details?.adbFailure;
+  if (reason === 'device_not_found' || reason === 'no_devices') return 'disconnected';
+  if (reason !== undefined && failure.details?.retriable !== true) throw failure;
+  return failure;
 }
 
 function stoppedTargetSuccess(): TargetShutdownResult {

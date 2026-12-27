@@ -20,10 +20,15 @@ import {
   runStep,
   verifyBehavior,
   verifyCommand,
+  captureDiagnosticSnapshot,
 } from './live-harness.ts';
 import { assertHumanSnapshotCompaction } from './live-snapshot-compaction.ts';
 import { waitForSnapshotDiffLines } from './live-snapshot-transition.ts';
-import { waitForSurfaceChange } from './live-surface-transition.ts';
+import {
+  waitForForegroundLeaves,
+  waitForStillSurface,
+  waitForSurfaceChange,
+} from './live-surface-transition.ts';
 
 const C = PUBLIC_COMMANDS;
 
@@ -70,7 +75,15 @@ export async function assertAutomationSystem(
   context: LiveContext,
   steps: AutomationScenarioSteps = automationScenarioSteps,
 ): Promise<void> {
-  const { assertElementText, assertWaitText, runStep, verifyBehavior, verifyCommand } = steps;
+  const {
+    assertElementText,
+    assertWaitSelector,
+    assertWaitText,
+    capturePng,
+    runStep,
+    verifyBehavior,
+    verifyCommand,
+  } = steps;
   await assertElementText(context, 'id="automation-event-name"', 'cold.start');
   await assertElementText(
     context,
@@ -88,11 +101,14 @@ export async function assertAutomationSystem(
     'click',
     'id="automation-continue-catalog"',
   ]);
-  await assertWaitText(context, 'Catalog');
-  const catalogSnapshot = await runStep(context, 'capture Android catalog navigation', [
-    'snapshot',
-    '-i',
-  ]);
+  // Text waits match substrings of the screen being left ("Continue to catalog", the Settings tab,
+  // "Open automation lab"), so each navigation waits for the destination's own title instead.
+  await assertWaitSelector(context, 'id="catalog-title"');
+  const catalogSnapshot = await captureDiagnosticSnapshot(
+    context,
+    'catalog',
+    'capture Android catalog navigation',
+  );
   assertPersistentAndroidHelper(catalogSnapshot, { reused: true });
   const settingsTab = (
     catalogSnapshot.json?.data?.nodes as { label?: unknown; ref?: unknown }[] | undefined
@@ -100,16 +116,16 @@ export async function assertAutomationSystem(
   const settingsRef = settingsTab?.ref;
   assert.ok(typeof settingsRef === 'string', JSON.stringify(catalogSnapshot.json));
   await runStep(context, 'open Settings tab', ['click', `@${settingsRef}`]);
-  await assertWaitText(context, 'Settings');
+  await assertWaitSelector(context, 'id="settings-title"');
   await runStep(context, 'open automation lab', ['click', 'id="open-automation-lab"']);
-  await assertWaitText(context, 'Automation lab');
+  await assertWaitSelector(context, 'id="automation-title"');
 
   await assertHumanSnapshotCompaction(context);
   await runStep(context, 'return to automation lab after snapshot compaction check', [
     'click',
     'id="open-automation-lab"',
   ]);
-  await assertWaitText(context, 'Automation lab');
+  await assertWaitSelector(context, 'id="automation-title"');
 
   const snapshot = await runStep(context, 'capture Android automation tree', ['snapshot', '-i']);
   const eventName = requireAndroidResourceId(snapshot, 'automation-event-name');
@@ -161,7 +177,15 @@ export async function assertAutomationSystem(
   verifyCommand(context, C.find, 'find observes the automation landmark');
 
   await runStep(context, 'open Android fixture modal', ['click', 'id="automation-open-sheet"']);
-  await assertWaitText(context, 'Automation sheet');
+  await assertWaitSelector(context, 'id="automation-sheet-presented"');
+  // Android runs onShow when the dialog window is added, before its slide ends.
+  await waitForStillSurface(
+    context,
+    path.join(context.artifactDir, 'automation-sheet.png'),
+    'capture Android fixture modal at rest',
+    'Android fixture modal never stopped moving',
+    { capturePng },
+  );
   await runStep(context, 'close Android fixture modal', ['click', 'id="automation-close-sheet"']);
   await assertWaitText(context, 'Automation lab');
   const absentModal = await runStep(context, 'assert closed Android modal is absent', [
@@ -249,7 +273,7 @@ export async function assertAutomationSystem(
     { kind: 'removed', text: 'Open automation alert' },
     { kind: 'added', text: 'Open automation lab' },
   ]);
-  await assertWaitText(context, 'Settings');
+  await assertWaitSelector(context, 'id="settings-title"');
   verifyCommand(context, C.diff, 'snapshot diff reports the Automation-to-Settings transition');
   verifyCommand(context, C.back, 'Android Back returns from automation route to Settings');
   verifyBehavior(
@@ -277,8 +301,15 @@ async function assertHomeAndRecentsRestoration(
   const foreground = path.join(context.artifactDir, 'foreground.png');
   await capturePng(context, 'capture Android fixture foreground', foreground);
   await runStep(context, 'send Android fixture Home', ['home']);
-  const homeState = await runStep(context, 'read Android Home foreground state', ['appstate']);
-  assert.notEqual(homeState.json?.data?.package, context.appId, JSON.stringify(homeState.json));
+  // Home injects one keyevent and answers before WindowManager resumes the launcher, so the first
+  // appstate read can still name the fixture. The foreground must leave it before pixels are read.
+  await waitForForegroundLeaves(
+    context,
+    runStep,
+    context.appId,
+    'read Android Home foreground state',
+    'Android Home never moved the foreground off the fixture package',
+  );
   const home = path.join(context.artifactDir, 'home.png');
   // Home is dispatched before the launcher has drawn, so one capture can still show the fixture.
   await waitForSurfaceChange(

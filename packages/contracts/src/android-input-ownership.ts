@@ -195,6 +195,12 @@ export const IOS_KEYBOARD_CHROME_MARKER_ROLES: ReadonlySet<string> = new Set([
   'TUISystemInputAssistantPageView',
 ]);
 
+/**
+ * Where an agent finds the software keyboard keys that the text snapshot folds away. Shared by the
+ * snapshot notice and the keyboard-occlusion hint, so both name the same route.
+ */
+export const SOFTWARE_KEYBOARD_KEYS_IN_JSON = 'Snapshot JSON lists every keyboard key.';
+
 /** True when this node's own UIKit class is one of `roles`. */
 export function hasIosKeyboardRole(node: RawSnapshotNode, roles: ReadonlySet<string>): boolean {
   return node.role !== undefined && roles.has(node.role);

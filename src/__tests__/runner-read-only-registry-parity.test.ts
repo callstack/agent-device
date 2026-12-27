@@ -49,11 +49,15 @@ const REGISTRY_COUNTERPART: Record<RunnerName, RegistryRequest> = {
   actionButton: { command: 'action-button' },
   volumeUp: { command: 'hardware-button', positionals: ['volume-up'] },
   volumeDown: { command: 'hardware-button', positionals: ['volume-down'] },
+  lockScreen: { command: 'lock-screen', positionals: ['lock'] },
+  unlockScreen: { command: 'lock-screen', positionals: ['unlock'] },
   keyboardDismiss: { command: 'keyboard', positionals: ['dismiss'] },
   keyboardReturn: { command: 'keyboard', positionals: ['enter'] },
+  keyboardPress: { command: 'keyboard', positionals: ['press', 'f'] },
   // The new runner read pairs with the registry's own read leg, so the parity check below compares
   // the runner's read-only trait with `keyboard status`'s recording effect.
   keyboardStatus: { command: 'keyboard', positionals: ['status'] },
+  voiceover: { command: 'voiceover' },
   pasteboardWrite: { command: 'clipboard', positionals: ['write', 'x'] },
 };
 
@@ -65,6 +69,7 @@ const RUNNER_INTERNAL: Readonly<Record<string, boolean>> = {
   appState: true,
   snapshotBridge: true,
   gestureViewport: true,
+  touchReceiver: true,
   sequence: false,
   shutdown: false,
   activate: false,

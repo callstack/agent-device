@@ -106,6 +106,15 @@ test('setIosSetting text-size refuses an off-ladder category without calling sim
   );
 });
 
+test('readIosSetting refuses dnd without calling simctl', async () => {
+  await withFakeAppleTool(unexpectedArgs, async ({ calls }) => {
+    await assertRejectsAppError(() => readIosSetting(IOS_TEST_SIMULATOR, 'dnd'), {
+      code: 'UNSUPPORTED_OPERATION',
+    });
+    assert.deepEqual(calls, []);
+  });
+});
+
 test('readIosSetting text-size reports the category and the value the simulator answered with', async () => {
   await withFakeAppleTool(
     (args) => {

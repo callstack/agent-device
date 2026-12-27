@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { test } from 'vitest';
+import { gunzipSync } from 'node:zlib';
+import { test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import { formatMarkdown } from '../size-report.mjs';
+import { planPluginSizes } from '../size-report-plugin-plan.mjs';
 import {
   assertBundledLicenseNotices,
   assertPublishPackageContents,
   type NpmPackEntry,
+  packageManagerCommand,
+  packNpmArchive,
+  packRelease,
   parseNpmPackOutput,
 } from '../size-report-package.mjs';
 
@@ -19,26 +24,11 @@ const fixturePack: { files: NpmPackEntry[] } = JSON.parse(
 
 const execFileAsync = promisify(execFile);
 
-// The fixture pack ships the macOS helper (manifest, sources, and per-target PackStub.swift),
-// so every assertion here names the manifest source the guard would read from the packed tree;
-// without it the guard falls back to this checkout's manifest via repoRoot.
-const helperManifestSource = [
-  '.target(',
-  '  name: "AgentDeviceMacOSInput",',
-  '.executableTarget(',
-  '  name: "AgentDeviceMacOSHelper",',
-  '.testTarget(',
-  '  name: "AgentDeviceMacOSHelperTests",',
-  '.testTarget(',
-  '  name: "AgentDeviceMacOSInputTests",',
-].join('\n');
-
 test('publish package requires bundled dependency license notices', () => {
   assert.throws(
     () =>
       assertPublishPackageContents(
         fixturePack.files.filter((entry) => entry.path !== 'dist/src/THIRD_PARTY_NOTICES.txt'),
-        { macosHelperManifestSource: helperManifestSource },
       ),
     /THIRD_PARTY_NOTICES\.txt/,
   );
@@ -48,7 +38,6 @@ test('publish package requires bundled dependency license notices', () => {
         fixturePack.files.map((entry) =>
           entry.path === 'dist/src/THIRD_PARTY_NOTICES.txt' ? { ...entry, size: 0 } : entry,
         ),
-        { macosHelperManifestSource: helperManifestSource },
       ),
     /non-empty.*THIRD_PARTY_NOTICES\.txt/,
   );
@@ -483,7 +472,6 @@ test('publish package gate rejects placeholder notices from the tree it packed',
     () =>
       assertPublishPackageContents(fixturePack.files, {
         noticesRoot: root,
-        macosHelperManifestSource: helperManifestSource,
       }),
     /no bundled dependency notices/,
   );
@@ -491,22 +479,16 @@ test('publish package gate rejects placeholder notices from the tree it packed',
   assert.doesNotThrow(() =>
     assertPublishPackageContents(fixturePack.files, {
       noticesRoot: root,
-      macosHelperManifestSource: helperManifestSource,
     }),
   );
 });
 
 test('publish package requires both Android helpers and excludes benchmark scripts', () => {
-  assert.doesNotThrow(() =>
-    assertPublishPackageContents(fixturePack.files, {
-      macosHelperManifestSource: helperManifestSource,
-    }),
-  );
+  assert.doesNotThrow(() => assertPublishPackageContents(fixturePack.files, {}));
   assert.throws(
     () =>
       assertPublishPackageContents(
         fixturePack.files.filter((entry) => !entry.path.startsWith('android/ime-helper/')),
-        { macosHelperManifestSource: helperManifestSource },
       ),
     /android\/ime-helper/,
   );
@@ -523,79 +505,25 @@ test('publish package requires both Android helpers and excludes benchmark scrip
   assert.doesNotThrow(() =>
     assertPublishPackageContents(
       fixturePack.files.filter((entry) => !entry.path.startsWith('apple/snapshot-bridge/')),
-      { macosHelperManifestSource: helperManifestSource },
     ),
   );
   assert.throws(
     () =>
-      assertPublishPackageContents(
-        [...fixturePack.files, { path: 'scripts/ios-snapshot-benchmark/run.ts', size: 1 }],
-        { macosHelperManifestSource: helperManifestSource },
-      ),
+      assertPublishPackageContents([
+        ...fixturePack.files,
+        { path: 'scripts/ios-snapshot-benchmark/run.ts', size: 1 },
+      ]),
     /benchmark or build scripts/,
   );
-  // Each declared test target needs its PackStub.swift or the install-time `swift build` of the
-  // packed tree dies; a missing one must name the missing path.
+  // The macOS helper ships in the @agent-device/macos plugin; a helper path in the core pack names
+  // the package that owns it.
   assert.throws(
     () =>
-      assertPublishPackageContents(
-        fixturePack.files.filter(
-          (entry) =>
-            entry.path !== 'apple/macos-helper/Tests/AgentDeviceMacOSInputTests/PackStub.swift',
-        ),
-        { macosHelperManifestSource: helperManifestSource },
-      ),
-    /pack stubs: apple\/macos-helper\/Tests\/AgentDeviceMacOSInputTests\/PackStub\.swift/,
-  );
-  assert.throws(
-    () =>
-      assertPublishPackageContents(
-        [
-          ...fixturePack.files,
-          {
-            path: 'apple/macos-helper/Tests/AgentDeviceMacOSInputTests/ScheduleTests.swift',
-            size: 1,
-          },
-        ],
-        { macosHelperManifestSource: helperManifestSource },
-      ),
-    /macOS helper test sources/,
-  );
-  // A stub path under Tests/ that the declared list does not name is a test source, not an
-  // exemption: the old suffix rule let any PackStub.swift through.
-  assert.throws(
-    () =>
-      assertPublishPackageContents(
-        [
-          ...fixturePack.files,
-          {
-            path: 'apple/macos-helper/Tests/AgentDeviceSneakyTests/PackStub.swift',
-            size: 1,
-          },
-        ],
-        { macosHelperManifestSource: helperManifestSource },
-      ),
-    /macOS helper test sources: apple\/macos-helper\/Tests\/AgentDeviceSneakyTests\/PackStub\.swift/,
-  );
-  // The other direction: a declared stub whose target left the manifest is a dead stub riding in
-  // the pack on a stale package.json entry, exempt from the path guard, and must be named.
-  assert.throws(
-    () =>
-      assertPublishPackageContents(fixturePack.files, {
-        // The manifest now declares only the Input test target; the pack still ships both stubs.
-        macosHelperManifestSource: ['.testTarget(', '  name: "AgentDeviceMacOSInputTests",'].join(
-          '\n',
-        ),
-      }),
-    /no test target declares: apple\/macos-helper\/Tests\/AgentDeviceMacOSHelperTests\/PackStub\.swift/,
-  );
-  // Sources without the manifest are not a buildable Swift package; the pack must say so.
-  assert.throws(
-    () =>
-      assertPublishPackageContents(
-        fixturePack.files.filter((entry) => entry.path !== 'apple/macos-helper/Package.swift'),
-      ),
-    /sources without its Package\.swift/,
+      assertPublishPackageContents([
+        ...fixturePack.files,
+        { path: 'apple/macos-helper/Package.swift', size: 1 },
+      ]),
+    /includes the macOS helper, which @agent-device\/macos ships: apple\/macos-helper\/Package\.swift/,
   );
 });
 
@@ -625,10 +553,225 @@ test('Markdown emphasizes total install size and startup without duplicate break
   assert.match(markdown, /\| Package \(download\) \| 90 B \| 100 B \| \+10 B \|/);
   assert.match(markdown, /\| CLI --help \| 25.0 ms \| 20.0 ms \| -5.0 ms \|/);
   assert.doesNotMatch(markdown, /JS raw|JS gzip|npm bundled|components|Top.*chunks|packed files/);
+  assert.doesNotMatch(markdown, /Affected plugins/);
   assert.match(
     formatMarkdown(current, null),
     /\| Installed \(including dependencies\) \| - \| 350 B \| - \|/,
   );
+});
+
+test('Markdown compares measured plugins and labels added and removed packages', () => {
+  const core = {
+    npmPack: { tarballBytes: 100, unpackedBytes: 300 },
+    cleanInstalled: { totalBytes: 350 },
+  };
+  const plugin = {
+    name: '@agent-device/one',
+    installedBytes: 60,
+    unpackedBytes: 30,
+    tarballBytes: 10,
+  };
+  const markdown = formatMarkdown(
+    {
+      ...core,
+      plugins: [
+        { ...plugin, installedBytes: 65 },
+        { ...plugin, name: '@agent-device/new' },
+      ],
+    },
+    { ...core, plugins: [plugin, { ...plugin, name: '@agent-device/old' }] },
+  );
+  assert.match(
+    markdown,
+    /\| `@agent-device\/one` \| 60 B → 65 B \(\+5 B\) \| 30 B → 30 B \(0 B\) \| 10 B → 10 B \(0 B\) \|/,
+  );
+  assert.match(markdown, /\| `@agent-device\/new` \| 60 B \(new\)/);
+  assert.match(markdown, /\| `@agent-device\/old` \| 60 B → removed/);
+  assert.doesNotMatch(formatMarkdown(core, { ...core, plugins: [plugin] }), /Affected plugins/);
+  assert.match(
+    formatMarkdown({ ...core, plugins: [] }, { ...core, plugins: [plugin] }),
+    /\| `@agent-device\/one` \| 60 B → removed/,
+  );
+});
+
+test('exhausted plugin budget keeps the core report and identifies unmeasured sizes', async () => {
+  const cwd = await mkdtempForTest('size-plugin-budget-');
+  const plan = join(cwd, 'plan.json');
+  await writeFile(plan, JSON.stringify([{ name: '@agent-device/one', directory: 'packages/one' }]));
+  const modulePath = join(import.meta.dirname, '../size-report-plugins.mjs');
+  const { stdout, stderr } = await execFileAsync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `const { measurePluginSizes } = await import(process.argv[1]);
+     let time = 0;
+     performance.now = () => (time += 120_000);
+     console.log(JSON.stringify(measurePluginSizes(process.cwd(), process.argv[2])));`,
+      modulePath,
+      plan,
+    ],
+    { cwd },
+  );
+  assert.match(stderr, /@agent-device\/one: Plugin measurement budget exhausted/);
+  const unmeasured = JSON.parse(stdout);
+  const core = {
+    npmPack: { tarballBytes: 100, unpackedBytes: 300 },
+    cleanInstalled: { totalBytes: 350 },
+  };
+  const before = {
+    ...core,
+    plugins: [
+      { name: '@agent-device/one', installedBytes: 60, unpackedBytes: 30, tarballBytes: 10 },
+    ],
+  };
+  const after = { ...core, plugins: unmeasured };
+  const markdown = formatMarkdown(after, before);
+  assert.match(markdown, /\| Package \(download\) \| 100 B \| 100 B \| 0 B \|/);
+  assert.match(
+    markdown,
+    /\| `@agent-device\/one` \| 60 B → unavailable \| 30 B → unavailable \| 10 B → unavailable \|/,
+  );
+  assert.match(formatMarkdown(before, after), /\| `@agent-device\/one` \| unavailable → 60 B \|/);
+});
+
+const one = {
+  directory: 'packages/one',
+  manifest: {
+    name: '@agent-device/one',
+    exports: { './agent-device': './dist/agent-device.mjs' },
+    devDependencies: { '@agent-device/build-piece': 'workspace:*' },
+  },
+};
+const two = {
+  directory: 'packages/two',
+  manifest: { name: '@agent-device/two', agentDevicePlugin: {} },
+};
+const buildPiece = {
+  directory: 'packages/build-piece',
+  manifest: { name: '@agent-device/build-piece', private: true },
+};
+const workspace = [one, two, buildPiece];
+const oneEntry = { directory: one.directory, name: one.manifest.name };
+const twoEntry = { directory: two.directory, name: two.manifest.name };
+
+test('plugin plan follows changed build inputs without selecting unrelated plugins', () => {
+  assert.deepEqual(
+    planPluginSizes(workspace, workspace, ['src/cli.ts', 'packages/one/src/only.test.ts']),
+    { base: [], head: [] },
+  );
+  assert.deepEqual(planPluginSizes(workspace, workspace, ['packages/build-piece/src/index.ts']), {
+    base: [oneEntry],
+    head: [oneEntry],
+  });
+  assert.deepEqual(planPluginSizes(workspace, workspace, ['bundler/two/build.mjs']), {
+    base: [twoEntry],
+    head: [twoEntry],
+  });
+  assert.deepEqual(planPluginSizes(workspace, workspace, ['tsconfig.lib.json']), {
+    base: [oneEntry, twoEntry],
+    head: [oneEntry, twoEntry],
+  });
+});
+
+test('plugin plan selects published v2-only providers by their export', async () => {
+  const providers = await Promise.all(
+    ['tizen', 'webos'].map(async (provider) => {
+      const directory = `packages/provider-${provider}`;
+      const manifest = JSON.parse(
+        await readFile(join(import.meta.dirname, '../..', directory, 'package.json'), 'utf8'),
+      );
+      return { directory, manifest };
+    }),
+  );
+  for (const { directory, manifest } of providers) {
+    const entry = { directory, name: manifest.name };
+    assert.deepEqual(planPluginSizes(providers, providers, [`${directory}/src/index.ts`]), {
+      base: [entry],
+      head: [entry],
+    });
+  }
+});
+
+test('plugin plan follows a changed lockfile importer', () => {
+  const base = { importers: { 'packages/one': {}, 'packages/two': {} } };
+  const head = {
+    importers: {
+      ...base.importers,
+      'packages/two': {
+        dependencies: { 'external-lib': { specifier: '^1.0.0', version: '1.0.0' } },
+      },
+    },
+  };
+  assert.deepEqual(planPluginSizes(workspace, workspace, ['pnpm-lock.yaml'], { base, head }), {
+    base: [twoEntry],
+    head: [twoEntry],
+  });
+});
+
+test('plugin plans measure added and removed plugins only where they exist', () => {
+  const other = [two, buildPiece];
+  assert.deepEqual(planPluginSizes(other, workspace, ['packages/one/package.json']), {
+    base: [],
+    head: [oneEntry],
+  });
+  assert.deepEqual(planPluginSizes(workspace, other, ['packages/one/package.json']), {
+    base: [oneEntry],
+    head: [],
+  });
+});
+
+test('plugin selection ignores upstream-only changes in a diverged checkout', async () => {
+  const cwd = await mkdtempForTest('size-plugin-merge-base-');
+  const git = async (...args: string[]) =>
+    (
+      await execFileAsync(
+        'git',
+        [
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          '-c',
+          'core.hooksPath=/dev/null',
+          ...args,
+        ],
+        { cwd },
+      )
+    ).stdout.trim();
+  await git('init', '-q');
+  for (const { directory, manifest } of workspace) {
+    await mkdir(join(cwd, directory), { recursive: true });
+    await writeFile(join(cwd, directory, 'package.json'), JSON.stringify(manifest));
+  }
+  const lock = join(cwd, 'pnpm-lock.yaml');
+  await writeFile(lock, 'settings: {excludeLinksFromLockfile: false}\n');
+  await git('add', '.');
+  await git('commit', '-qm', 'fork point');
+  const fork = await git('rev-parse', 'HEAD');
+  await git('mv', two.directory, 'packages/moved-two');
+  await writeFile(lock, 'settings: {excludeLinksFromLockfile: true}\n');
+  await git('commit', '-qam', 'upstream only');
+  const base = await git('rev-parse', 'HEAD');
+  await git('checkout', '-q', '--detach', fork);
+  await writeFile(
+    lock,
+    'settings: {excludeLinksFromLockfile: false}\nimporters: {packages/two: {}}\n',
+  );
+  await git('commit', '-qam', 'PR change');
+
+  const output = join(cwd, 'plan');
+  await execFileAsync(
+    process.execPath,
+    [join(import.meta.dirname, '../size-report-plugin-plan.mjs'), base, 'HEAD', output],
+    { cwd },
+  );
+  assert.deepEqual(JSON.parse(await readFile(join(output, 'base.json'), 'utf8')), [
+    { ...twoEntry, directory: 'packages/moved-two' },
+  ]);
+  assert.deepEqual(JSON.parse(await readFile(join(output, 'head.json'), 'utf8')), [twoEntry]);
 });
 
 test('base measurement uses the measured revision package asset policy', async () => {
@@ -700,8 +843,76 @@ test.each([0, Number.MAX_SAFE_INTEGER])('npm pack retains valid aggregate sizes 
   assert.equal(parsed.unpackedSize, size);
 });
 
-test('npm pack parser shares validated file entries across both output shapes', () => {
-  const pack = { filename: 'fixture.tgz', ...fixturePack };
-  assert.deepEqual(parseNpmPackOutput(JSON.stringify([pack])).files, fixturePack.files);
-  assert.deepEqual(parseNpmPackOutput(JSON.stringify(pack)).files, fixturePack.files);
+test('Windows package checks run npm and pnpm scripts with Node, even on paths with spaces', () => {
+  const node = String.raw`C:\Program Files\nodejs\node.exe`;
+  const pnpm = String.raw`C:\User Name\pnpm\bin\pnpm.cjs`;
+  const runtime = { platform: 'win32' as const, execPath: node, env: { npm_execpath: pnpm } };
+  assert.deepEqual(packageManagerCommand('npm', runtime), [
+    node,
+    String.raw`C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js`,
+  ]);
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), [node, pnpm]);
+  const native = String.raw`C:\User Name\pnpm.exe`;
+  runtime.env.npm_execpath = native;
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), [native]);
+});
+
+test('package checks retain PATH lookup on POSIX and do not mistake npm for pnpm', () => {
+  const env = { npm_execpath: String.raw`C:\nodejs\npm-cli.js` };
+  const runtime = { platform: 'linux' as const, execPath: '/usr/bin/node', env };
+  assert.deepEqual(packageManagerCommand('npm', runtime), ['npm']);
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), ['pnpm']);
+  assert.deepEqual(packageManagerCommand('pnpm', { ...runtime, platform: 'win32' }), ['pnpm']);
+});
+
+test('npm pack accepts one package as a record, a list or a map keyed by package name', () => {
+  const pack = { name: '@example/fixture', filename: 'example-fixture.tgz', ...fixturePack };
+  for (const payload of [pack, [pack], { [pack.name]: pack }]) {
+    const result = parseNpmPackOutput(JSON.stringify(payload));
+    assert.equal(result.filename, pack.filename);
+    assert.deepEqual(result.files, fixturePack.files);
+  }
+});
+
+test('npm pack rejects ambiguous archives', () => {
+  const one = { filename: 'one.tgz', ...fixturePack };
+  const two = { filename: 'two.tgz', ...fixturePack };
+  for (const payload of [[one, two], { one, two }]) {
+    assert.throws(() => parseNpmPackOutput(JSON.stringify(payload)), /exactly one package/);
+  }
+});
+
+test('release compression preserves the complete npm tar and reports final bytes', async () => {
+  const temp = await mkdtempForTest('pack-release-');
+  const root = join(temp, 'source');
+  await mkdir(root);
+  // Linking the whole workspace makes both npm pack runs traverse unrelated dependencies.
+  await mkdir(join(root, 'node_modules', '@gfx'), { recursive: true });
+  await symlink(
+    await realpath(join(import.meta.dirname, '../../node_modules/@gfx/zopfli')),
+    join(root, 'node_modules', '@gfx', 'zopfli'),
+    'junction',
+  );
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'compression-test', version: '1.0.0', files: ['sample.txt'] }),
+  );
+  await writeFile(
+    join(root, 'sample.txt'),
+    'a short repeated phrase with runs of letters '.repeat(2000),
+  );
+  const cache = join(temp, 'npm-cache');
+  vi.stubEnv('npm_config_cache', join(root, 'sample.txt'));
+  const control = packNpmArchive(root, temp, cache);
+  const original = await readFile(control.tarballPath);
+  const packed = await packRelease(root, join(temp, 'release'), cache);
+  const published = await readFile(packed.tarballPath);
+  assert.deepEqual(gunzipSync(published), gunzipSync(original));
+  assert.equal(packed.filename, control.filename);
+  assert.equal(packed.unpackedSize, control.unpackedSize);
+  assert.deepEqual(packed.files, control.files);
+  assert.equal(packed.size, published.length);
+  assert.ok(published.length < original.length);
+  assert.deepEqual(await readdir(join(temp, 'release')), [packed.filename]);
+  assert.deepEqual((await readdir(root)).sort(), ['node_modules', 'package.json', 'sample.txt']);
 });

@@ -9,6 +9,8 @@ export type {
   AuditFindingKind,
   AuditNameDetail,
   AuditResult,
+  AuditScreenReaderOrder,
+  AuditScreenReaderWindowOrder,
   AuditSeverity,
   AuditSizeDetail,
   AuditSizeUnit,
@@ -24,6 +26,8 @@ export {
   SCREENSHOT_FULLSCREEN_REASONS,
   SCREENSHOT_SCALE_LIMITS,
   SCREENSHOT_SCREEN_MASKS,
+  isDeviceRotation,
+  readScreenshotCaptureFacts,
   readScreenshotScreenMask,
   SCREENSHOT_SPECIFIC_FLAG_DEFINITIONS,
   appendScreenshotScriptFlags,
@@ -36,6 +40,7 @@ export {
   validateScreenshotScale,
 } from '../screenshot.ts';
 export type {
+  SimulatorCaptureSource,
   ScreenshotCaptureBackend,
   ScreenshotCropReason,
   ScreenshotScreenMask,
@@ -83,19 +88,26 @@ export {
   assertSnapshotScreenOrigin,
   attachSnapshotViewportEvidence,
   copySnapshotViewportEvidence,
+  attachSnapshotCompleteTree,
+  readSnapshotCompleteTree,
   attachSnapshotTextInputGeometry,
   readSnapshotTextInputGeometry,
   attachSnapshotClickabilityEvidence,
   attachSnapshotOcclusionContextEvidence,
+  attachSnapshotScreenReaderOrderEvidence,
   copySnapshotClickabilityEvidence,
+  copySnapshotScreenReaderOrderEvidence,
   readSnapshotClickabilityEvidence,
   readSnapshotOcclusionContextEvidence,
+  readSnapshotScreenReaderOrderEvidence,
 } from '../snapshot-private-evidence.ts';
 export type {
   SnapshotTextInputGeometry,
   AndroidSiblingOrderEvidence,
   SnapshotClickabilityEvidence,
   SnapshotOcclusionContextEvidence,
+  SnapshotScreenReaderOrderEvidence,
+  SnapshotScreenReaderOrderSource,
 } from '../snapshot-private-evidence.ts';
 export { readViewportDimensions } from '../viewport.ts';
 export type { ViewportCommandResult } from '../viewport.ts';

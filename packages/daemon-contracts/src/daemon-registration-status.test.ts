@@ -93,6 +93,24 @@ test('a record published by a host reports the ownership that limits what a stop
   });
 });
 
+// The CLI validates the value where it shows it, as it does the plugin inventory.
+test.for(['native', 'sideways', undefined])(
+  'a record publishing macOS app backend %s reports it as recorded',
+  (published) => {
+    const stateDir = mkdtempForTestSync('agent-device-daemon-status-');
+    const owner = readCurrentOwnerIdentity();
+    publish(stateDir, {
+      token: 't',
+      port: 1,
+      pid: owner.pid,
+      processStartTime: owner.startTime,
+      macOsAppBackend: published,
+    });
+
+    expect(readDaemonStatus(resolveDaemonPaths(stateDir)).macOsAppBackend).toBe(published);
+  },
+);
+
 test('a record that claims an ownership nobody knows reads as an unrecognized one', () => {
   const stateDir = mkdtempForTestSync('agent-device-daemon-status-');
   const owner = readCurrentOwnerIdentity();

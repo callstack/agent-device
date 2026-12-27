@@ -191,6 +191,89 @@ test('serializes a failed rotation so finish cannot publish completion', async (
 });
 
 /**
+ * A reboot during a rotation latches the rotation's failure. The stop settles it as `boot-ended` only
+ * by the shared discard rule: another boot, and a one-chunk recording whose file the device proves
+ * holds no video. A chunk the sequential fallback stopped cleanly before its relaunch failed is a
+ * video, so the rotation failure stands with the marker and the file, whatever boot follows.
+ */
+test.each([
+  { case: 'an empty chunk on another boot', bootId: 'boot-2', sizeAfter: 0, settles: true },
+  { case: 'an empty chunk on the boot it ran on', bootId: 'boot-1', sizeAfter: 0, settles: false },
+  {
+    case: 'a chunk the fallback stopped cleanly, then another boot',
+    bootId: 'boot-2',
+    sizeAfter: 4_096,
+    settles: false,
+  },
+])('a latched rotation failure with $case', async ({ bootId, sizeAfter, settles }) => {
+  vi.useFakeTimers();
+  try {
+    let starts = 0;
+    let manifest = '';
+    let rebooted = false;
+    const removed: string[] = [];
+    const stopped: string[] = [];
+    const runtime = await start({
+      // The device refuses a second concurrent recorder, and the relaunch after the fallback stop
+      // fails too.
+      start: async () => {
+        starts += 1;
+        if (starts > 1) throw new Error('rotation start failed');
+        return recordingProcess('42');
+      },
+      writeManifest: async ({ contents }: { contents: string }) => {
+        manifest = contents;
+      },
+      readManifest: async () =>
+        manifest ? { status: 'read' as const, contents: manifest } : { status: 'missing' as const },
+      removeManifest: async () => {
+        removed.push('manifest');
+        manifest = '';
+        return true;
+      },
+      remove: async (remotePath: string) => {
+        removed.push(remotePath);
+        return true;
+      },
+      size: async () => (rebooted ? sizeAfter : 4_096),
+      inspect: async () => (rebooted || stopped.length > 0 ? 'missing' : 'owned-alive'),
+      stop: async ({ pid }: { pid: string }) => {
+        stopped.push(pid);
+        return 'stopped' as const;
+      },
+      findRunning: async () => [],
+      observeBootTimeMs: async () => ({
+        observed: true,
+        bootedAtMs: 0,
+        bootId: rebooted ? bootId : 'boot-1',
+      }),
+    });
+    const started = await runtime.screenRecordingStart(recordingInput());
+    await vi.advanceTimersByTimeAsync(170_000);
+    expect(stopped).toEqual(['42']);
+    rebooted = true;
+    const finish = started.pendingHandle.transfer().finish();
+    const settled = settles
+      ? expect(finish).resolves.toEqual({ status: 'ended', cause: 'boot-ended' })
+      : expect(finish).rejects.toThrow('rotation start failed');
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settled;
+
+    if (settles) {
+      expect(removed).toEqual([
+        expect.stringMatching(/agent-device-recording-\d+\.mp4$/),
+        'manifest',
+      ]);
+    } else {
+      expect(removed).toEqual([]);
+      expect(manifest).not.toBe('');
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/**
  * Holds the manifest write that would commit the second chunk, standing in for the transport's
  * `printf %s … > tmp && mv -f tmp manifest`, which publishes on the device only once its command
  * finishes. Aborting the host command cannot undo that rename or prove it never ran.

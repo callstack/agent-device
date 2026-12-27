@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { AppError, type ReasonTable, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import type {
   DurableResourceEnvelope,
@@ -92,7 +93,10 @@ export async function withDurableCaptureResourceFence<K extends string, Result>(
             ...(update.descriptor === undefined ? {} : { descriptor: update.descriptor }),
             ...(update.metadata === undefined ? {} : { metadata: update.metadata }),
           });
-          params.store.write(params.resourcePath, current);
+          // An unchanged retained outcome must not rewrite another owner's record (#4238).
+          if (!isDeepStrictEqual(current, persisted.envelope)) {
+            params.store.write(params.resourcePath, current);
+          }
           return current;
         },
       });
@@ -132,10 +136,7 @@ async function serializeResource<Result>(
   task: () => Promise<Result>,
 ): Promise<Result> {
   const previous = resourceFenceTails.get(resourcePath) ?? Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: current, resolve: release } = Promise.withResolvers<void>();
   const tail = previous.catch(() => {}).then(() => current);
   resourceFenceTails.set(resourcePath, tail);
   await previous.catch(() => {});

@@ -1,10 +1,12 @@
 import fs from 'node:fs';
-import type { ProcessLockInspection } from '@agent-device/host-kit/file';
+import path from 'node:path';
+import type { EnvMap } from '@agent-device/kernel/source-value';
+import { readProcessLock, type ProcessLockReading } from '@agent-device/host-kit/file';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
 import {
   DAEMON_LIFECYCLE_REASONS,
   embeddedCloseHint,
-  DAEMON_RECORD_OWNER_UNRECOGNIZED_REASON,
+  DAEMON_RETIREMENT_REASONS,
   type DaemonLifecycleCensus,
   type DaemonPaths,
 } from '@agent-device/daemon-contracts/daemon-resolution';
@@ -14,6 +16,7 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { readVersion } from '@agent-device/host-kit/version';
 import type { DaemonClientSettings } from './daemon-client-lifecycle.ts';
 import type { DaemonInfo, DaemonTakeoverCause } from './daemon-client-metadata.ts';
+import type { LoopbackConnectDenial } from './daemon-client-loopback-probe.ts';
 import { resolveLocalDaemonCodeIdentity } from './daemon-launch-spec.ts';
 
 // The ways an explicit lifecycle stops short of a usable daemon, as this client judges it. A busy
@@ -43,10 +46,22 @@ export const DAEMON_UNAVAILABLE_REASONS = {
   // A client pinned to one daemon instance reached a state directory registering another one, or
   // none it can read as an address; `details.bound` and `details.registered` hold both.
   bindingMismatch: { reason: 'daemon-binding-mismatch' },
+  // `ensureDaemon` was given a launch host but found a daemon it did not start, which keeps the
+  // environment it started with; `details.daemon` names the daemon left alone.
+  launchHostUnapplied: { reason: 'daemon-launch-host-unapplied' },
   // The running daemon enforces a different daemon policy than `AGENT_DEVICE_DAEMON_POLICY` names.
   policyMismatch: { reason: 'DAEMON_POLICY_MISMATCH' },
-  // The daemon process ended before it registered a reachable endpoint.
+  // The daemon process ended before it registered a reachable endpoint, for a cause other than a
+  // denied loopback listen.
   startupExited: { reason: 'startup-exited' },
+  // The daemon process ended because the host refused its loopback listen, as a sandbox around the
+  // launching command does.
+  startupListenDenied: { reason: 'startup-listen-denied' },
+  // The host refused this client's loopback connect to the registered daemon with `EPERM` or `EACCES`,
+  // as a sandbox around it does; `details.daemon` names the daemon left alone. A refusal found after a
+  // request was written also records `details.daemonRequestSent`, because that request may have run. A
+  // connect that failed with another errno is ordinary unreachability.
+  connectDenied: { reason: 'daemon-connect-denied' },
   // The daemon stayed registered and reachable but never reported the startup phase that follows.
   startupStalled: { reason: 'startup-stalled' },
   // Startup passed the ceiling its own startup budget allows, so this client stopped waiting.
@@ -58,6 +73,12 @@ export const DAEMON_CLIENT_CONFIG_REASONS = {
   // The client named both a pinned daemon instance and a daemon base URL, which answer "which
   // daemon" two different ways.
   bindingWithBaseUrl: { reason: 'daemon_binding_with_remote_base_url' },
+  // The daemon server mode this client would start opens no listener its own transport preference
+  // will call, so the client starts, retires and quiesces nothing; `details.daemonServerMode` and
+  // `details.daemonTransport` are the two settings that cannot be satisfied together.
+  serverModeServesNoClientTransport: {
+    reason: 'daemon_server_mode_serves_no_client_transport',
+  },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 export function daemonIdentityOf(info: DaemonIdentity): DaemonIdentity {
@@ -79,6 +100,24 @@ async function readClientIdentity(): Promise<Omit<DaemonIdentity, 'pid' | 'proce
   };
 }
 
+/** `ensureDaemon` with a launch host found a running daemon that kept its own environment. */
+export function launchHostUnappliedError(info: DaemonInfo, stateDir: string): AppError {
+  const stop =
+    info.ownership === 'embedded'
+      ? embeddedCloseHint(info.pid)
+      : `Or stop it with ${daemonStopCommand(stateDir)} and retry.`;
+  return new AppError(
+    'COMMAND_FAILED',
+    'A daemon already runs on this state directory, so the supplied host environment was not applied.',
+    {
+      reason: DAEMON_UNAVAILABLE_REASONS.launchHostUnapplied.reason,
+      stateDir,
+      daemon: daemonIdentityOf(info),
+      hint: `Use a fresh state directory for this host. ${stop} To reuse it with its own environment, call ensureDaemon without host.`,
+    },
+  );
+}
+
 /** The command that ends a daemon deliberately; the one recovery every surface can name. */
 export function daemonStopCommand(stateDir: string): string {
   return `agent-device daemon stop --state-dir ${shellQuoteIfNeeded(stateDir)}`;
@@ -92,8 +131,8 @@ export function daemonStopCommand(stateDir: string): string {
  * before running it, and the retry is withheld. So `dispatched: 'no'` states that the command did
  * not run — what makes a resend safe, for a UI action as much as for a read — and a caller branches
  * on the reason instead of comparing the message. `attempts` counts the gate's probes, more than
- * one when it re-probed within the command's budget. `healthRecoveryBudgetMs` is present only when
- * that budget ran out, which tells a spent budget from a single failed probe.
+ * one when it re-probed. `healthRecoveryBudgetMs` is present only when the time reserved for
+ * health checks ran out.
  */
 export function remoteDaemonUnavailableError(params: {
   daemonBaseUrl: string | undefined;
@@ -105,12 +144,16 @@ export function remoteDaemonUnavailableError(params: {
   return new AppError('COMMAND_FAILED', 'Remote daemon is unavailable', {
     reason: DAEMON_UNAVAILABLE_REASONS.remoteUnavailable.reason,
     dispatched: 'no',
-    daemonBaseUrl,
+    ...(daemonBaseUrl !== undefined ? { daemonBaseUrl } : {}),
     attempts,
     ...(healthRecoveryBudgetMs !== undefined ? { healthRecoveryBudgetMs } : {}),
     ...(hint !== undefined ? { hint } : {}),
   });
 }
+
+/** What a caller does about a remote daemon that answers nothing. */
+export const REMOTE_DAEMON_UNREACHABLE_HINT =
+  'Fix or unset --daemon-base-url or AGENT_DEVICE_DAEMON_BASE_URL so the client targets a reachable daemon or the local one. If this CLI was connected with connect proxy, run agent-device disconnect to clear the saved connection and return to the local daemon.';
 
 /** A daemon won a startup race that this caller may not settle by retiring it. */
 export function daemonContendedError(): AppError {
@@ -119,6 +162,36 @@ export function daemonContendedError(): AppError {
     'Another process started a daemon while this one was starting.',
     {
       reason: DAEMON_UNAVAILABLE_REASONS.contended.reason,
+    },
+  );
+}
+
+/**
+ * The refusal when the server mode this client would start opens no listener its own transport
+ * preference will call. Nothing is started, retired or quiesced: the caller fixes one of the two
+ * settings instead of reading an unavailable endpoint for a daemon that was started and taken away
+ * again. `details` names both settings, because either one is the way out.
+ */
+export function daemonServerModeServesNoClientTransportError(
+  settings: Pick<DaemonClientSettings, 'serverMode' | 'transportPreference'>,
+): AppError {
+  const { serverMode, transportPreference } = settings;
+  const wantsHttp = transportPreference === 'http';
+  const listener = wantsHttp ? 'HTTP' : 'socket';
+  const serving = wantsHttp ? 'http' : 'socket';
+  return new AppError(
+    'INVALID_ARGS',
+    `A daemon started in server mode "${serverMode}" serves no ${listener} endpoint, and this client requires ${transportPreference} transport.`,
+    {
+      reason: DAEMON_CLIENT_CONFIG_REASONS.serverModeServesNoClientTransport.reason,
+      daemonTransport: transportPreference,
+      daemonServerMode: serverMode,
+      hint:
+        'Clear the server mode in every place it is set: `--daemon-server-mode` and ' +
+        '`AGENT_DEVICE_DAEMON_SERVER_MODE` each override the default, so one left behind still ' +
+        `starts this daemon. Or name the mode that answers ${transportPreference} transport ` +
+        `("${serving}" or "dual"), or the transport that mode does answer with ` +
+        '`--daemon-transport`.',
     },
   );
 }
@@ -137,7 +210,7 @@ export function daemonRetirementUnconfirmedError(
   paths: DaemonPaths,
 ): AppError {
   return new AppError('COMMAND_FAILED', 'Daemon replacement could not be confirmed.', {
-    reason: 'daemon_retirement_unconfirmed',
+    reason: DAEMON_RETIREMENT_REASONS.retirementUnconfirmed.reason,
     retirement,
     hint: retirement.error?.hint ?? resolveDaemonStartupHint(getDaemonMetadataState(paths), paths),
   });
@@ -220,6 +293,54 @@ export function daemonBusyError(
   });
 }
 
+const DAEMON_LOOPBACK_DENIED_HINT =
+  'The host denied agent-device a loopback port on 127.0.0.1 (connect or listen EPERM or EACCES). ' +
+  'A sandbox around this command likely blocks local ports and simulator access. Run agent-device ' +
+  "outside the sandbox: allow the agent-device command in the agent's sandbox rules, or rerun it " +
+  'with host access (escalated permissions).';
+
+/** Returns the denied connect or listen hint, with Codex guidance when `CODEX_SANDBOX` is nonempty. */
+export function resolveDaemonLoopbackDeniedHint(env: Readonly<EnvMap>): string {
+  if (!env.CODEX_SANDBOX) return DAEMON_LOOPBACK_DENIED_HINT;
+
+  const rulesPath = env.CODEX_HOME
+    ? path.join(env.CODEX_HOME, 'rules', 'agent-device.rules')
+    : '~/.codex/rules/agent-device.rules';
+  return (
+    "Codex's sandbox blocks the local daemon and simulator. " +
+    'Run each agent-device call as its own shell command. Avoid `cd … &&` or `;` chaining. ' +
+    'Rerun once with escalated permissions. ' +
+    'Add `prefix_rule(pattern=["agent-device"], decision="allow")` ' +
+    `to \`${rulesPath}\` and restart Codex. https://agent-device.dev/docs/agent-setup`
+  );
+}
+
+/**
+ * The refusal when the host denied this client's connect to the registered daemon. The daemon keeps
+ * running: this client saw nothing of it, so it replaced, retired and signaled nothing.
+ */
+export function daemonConnectDeniedError(params: {
+  info: DaemonInfo;
+  denial: LoopbackConnectDenial;
+  env: Readonly<EnvMap>;
+  stateDir: string;
+}): AppError {
+  const { info, denial, env, stateDir } = params;
+  return new AppError(
+    'COMMAND_FAILED',
+    `The host denied this client a connect to the daemon's loopback endpoint on 127.0.0.1:${denial.port}.`,
+    {
+      reason: DAEMON_UNAVAILABLE_REASONS.connectDenied.reason,
+      stateDir,
+      daemon: daemonIdentityOf(info),
+      transport: denial.transport,
+      port: denial.port,
+      errno: denial.errno,
+      hint: resolveDaemonLoopbackDeniedHint(env),
+    },
+  );
+}
+
 /** Refuses replacement when the record cannot prove a detached owner. */
 function daemonRecordOwnerUnrecognizedError(params: {
   info: DaemonIdentity;
@@ -230,7 +351,7 @@ function daemonRecordOwnerUnrecognizedError(params: {
     'COMMAND_FAILED',
     'This daemon record states an owner this version cannot read, so this client did not replace it.',
     {
-      reason: DAEMON_RECORD_OWNER_UNRECOGNIZED_REASON,
+      reason: DAEMON_RETIREMENT_REASONS.ownerUnrecognized.reason,
       stateDir,
       daemon: daemonIdentityOf(info),
       hint: `Update agent-device if the record comes from a newer build. Otherwise check what owns pid ${info.pid}, then repair the record: stop that process by its own means and remove ${shellQuoteIfNeeded(stateDir)}/daemon.json so a daemon can register again.`,
@@ -278,15 +399,34 @@ export function resolveDaemonStartupHint(
   return `Daemon startup did not establish a reachable owner. ${artifacts ? `State was retained at ${artifacts}. ` : ''}Read daemon.log in the state directory. Before upgrading, stop all older clients and daemons with their original CLI and prevent them from returning to this state directory. Unverified lock state requires confirming every user stopped before manual recovery; deleting metadata alone is not a safe reset.`;
 }
 
+/**
+ * A legacy agent-device release wrote `daemon.lock` as a regular JSON file, not as this build's
+ * lock directory. The refusal is correct: this build cannot prove ownership of a file lock it
+ * did not write. The generic startup hint is not actionable for that state, so name the file and
+ * the recovery ADR 0030 defines: stop every user first, then remove the lock and reclaim guard.
+ */
+function legacyDaemonLockHint(
+  paths: Pick<DaemonPaths, 'baseDir' | 'lockPath'>,
+  inspection?: ProcessLockReading,
+): string | undefined {
+  if (inspection?.state !== 'unproven' || inspection.reason !== 'non-directory') return undefined;
+  const stateDir = shellQuoteIfNeeded(paths.baseDir);
+  const lockPath = shellQuoteIfNeeded(paths.lockPath);
+  return `${lockPath} is a legacy lock file, not a lock directory. This build will not reclaim it. Stop every older client and daemon that uses ${stateDir} with its original CLI, confirm they exited, then remove ${lockPath} and any daemon.reclaim.lock beside it. Do not run an older build against this state directory again. Keep daemon.json, logs, and repair evidence, then retry.`;
+}
+
 export function daemonRegistrationUnprovenError(
   paths: DaemonPaths,
-  inspection?: ProcessLockInspection,
+  inspection?: ProcessLockReading,
 ): AppError {
+  const reading = inspection ?? readProcessLock(paths.lockPath);
   return new AppError('COMMAND_FAILED', 'Daemon registration ownership could not be verified.', {
     reason: DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason,
-    inspection,
+    inspection: reading,
     stateDir: paths.baseDir,
-    hint: resolveDaemonStartupHint(getDaemonMetadataState(paths), paths),
+    hint:
+      legacyDaemonLockHint(paths, reading) ??
+      resolveDaemonStartupHint(getDaemonMetadataState(paths), paths),
   });
 }
 

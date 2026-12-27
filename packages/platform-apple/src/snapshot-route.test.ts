@@ -84,8 +84,8 @@ test.for([surfaceHostPresent, surfaceHostUnverified] as const)(
 // #2751: a warm capture served by the bridge used to spawn two `pgrep -f` scans before every
 // acquire, about 45ms of a 75ms snapshot, because a bridge-served session has no runner to ask.
 // The surface decision now rides on the bridge request. On the production resolver, a warm
-// capture spawns only the cached target's `ps` identity read; the source's own two identity
-// reads are pinned beside it in `snapshot-source/adapter.test.ts`.
+// capture spawns only the cached target's `ps` identity read; the source's own identity reads
+// are pinned in `snapshot-source/adapter.test.ts` and `lifecycle-target-identity.test.ts`.
 test('a warm bridge capture with no runner spawns one ps and no pgrep before the bridge', async () => {
   const run = vi.fn(async (args: readonly string[]) => simctlReadFor(args));
   const runCommand = vi.fn(async () => ({ stdout: 'start-a', stderr: '', exitCode: 0 }));
@@ -399,13 +399,17 @@ test('a runner session change leaves the local bridge circuit open for the retir
     targets: targetsResolvedBy(vi.fn(async () => target)),
     systemSurfaceForeground: async () => ({ foreground: 'background', sessionId }),
   });
-  const fallback = vi.fn(async () => runnerResult());
-
-  await route.capture(ios, input, signal(), fallback);
+  const capture = (state: 'healthy' | 'recovered') =>
+    route.capture(ios, input, signal(), async () => ({
+      ...runnerResult(),
+      quality: { state, backend: 'tree' as const },
+    }));
+  const first = await capture('recovered');
   sessionId = 'runner-session-2';
-  const second = await route.capture(ios, input, signal(), fallback);
-
+  const second = await capture('healthy');
   expect(source.acquire).toHaveBeenCalledOnce();
+  expect(first.quality?.reasonCode).toBeUndefined();
+  expect(second.quality?.reasonCode).toBe('bridge-fallback');
   expect(second.warnings).toEqual([
     'Simulator AX snapshot unavailable (circuit-disabled); used XCTest for this app generation.',
   ]);

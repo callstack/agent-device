@@ -92,6 +92,21 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerResolveWindowDisplayID(
   NSUInteger *displayID
 );
 
+// The same read, and the `XCUIScreen` object that answered it, so a caller that dispatches on that
+// display can measure it without resolving the window a second time. `screen` stays nil on refusal.
+FOUNDATION_EXPORT NSString * _Nullable RunnerResolveWindowScreen(
+  id window,
+  id _Nullable * _Nonnull screen,
+  NSUInteger *displayID
+);
+
+// The screen's portrait size in points: its pixel bounds divided by its scale, its sides in
+// portrait order. `screen` comes from a resolver above, never from the runner's compatibility-mode
+// `UIScreen`. A nil screen, a read that raises, or unusable bounds or scale answer `CGSizeZero`.
+#if TARGET_OS_IOS
+FOUNDATION_EXPORT CGSize RunnerScreenPortraitSize(id _Nullable screen);
+#endif
+
 // Resolves the device's only screen and its `displayID` under the sole-screen rule that synthesis
 // and capture share: an iPhone with one screen always, an iPad only while the AXRuntime probe
 // proves the app fills that screen. Returns nil on success; on refusal it returns a message,
@@ -104,9 +119,15 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerResolveSoleScreen(
 
 // The sole XCTest display's pixel bounds divided by its scale, in points. Neither the runner's
 // compatibility-mode `UIScreen` nor the system application's possibly empty AX frame supplies
-// this measurement. Any failed read or a screen count other than one answers `CGSizeZero`.
+// this measurement. Any failed read or a screen count other than one answers `points = CGSizeZero`.
 #if TARGET_OS_IOS
-FOUNDATION_EXPORT CGSize RunnerSoleScreenSize(void);
+typedef struct {
+  CGRect bounds;
+  CGFloat scale;
+  CGSize points;
+} RunnerScreenMeasurement;
+
+FOUNDATION_EXPORT RunnerScreenMeasurement RunnerSoleScreenMeasurement(void);
 #endif
 
 // What the full-screen proof concluded. The decision is a function of these values, so a test
@@ -133,11 +154,29 @@ FOUNDATION_EXPORT RunnerFullScreenEvidence RunnerFullScreenEvidenceFromForegroun
   CGRect screenFrame
 );
 
-// The screen's frame when AXRuntime reports `application` as the primary app filling it, else
-// `CGRectNull`. The same probe the sole-screen route admits a non-phone app with; it reads two frames
-// and walks no tree, so it answers while XCTest's accessibility channel is penalized.
+// The frame an app's own root must equal, at the origin, to prove that the app fills the screen.
+// Fills-screen evidence answers the screen AXRuntime read. Not-primary-app and windowed evidence
+// answer `CGRectNull`. Unknown evidence answers the sole XCTest screen in native portrait points,
+// because no window smaller than the screen equals it: AXRuntime answers no app from a runner on a
+// physical device. A missing, empty, or landscape sole screen answers `CGRectNull`.
+FOUNDATION_EXPORT CGRect RunnerFullScreenProofFrame(
+  RunnerFullScreenEvidence evidence,
+  CGRect probedScreenFrame,
+  CGSize soleScreenSize
+);
+
+// The frame `RunnerFullScreenProofFrame` decides for `application`, from the AXRuntime probe and,
+// only when that probe proves nothing, `soleScreenSize`. Neither read walks the app's tree, so it
+// answers while XCTest's accessibility channel is penalized. `XCUIScreen` is main-actor isolated, so
+// a caller off the main thread supplies a size that was read on main. When `evidence` is set, it
+// receives the probe's evidence, so a caller can tell a proof that failed from a proof that the app
+// does not fill the screen.
 #if TARGET_OS_IOS
-FOUNDATION_EXPORT CGRect RunnerFullScreenApplicationFrame(id application);
+FOUNDATION_EXPORT CGRect RunnerFullScreenApplicationFrame(
+  id application,
+  CGSize (^NS_NOESCAPE soleScreenSize)(void),
+  RunnerFullScreenEvidence *_Nullable evidence
+);
 #endif
 
 FOUNDATION_EXPORT NSString * _Nullable RunnerRequireClass(

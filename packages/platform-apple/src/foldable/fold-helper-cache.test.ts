@@ -6,6 +6,7 @@ import { runCmd } from '@agent-device/host-kit/command';
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
 import { execKillTimeoutError } from '../native-build/__tests__/exec-timeout-fixture.ts';
+import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
 import { createSnapshotSourceHost } from '../snapshot-source/host.ts';
 import type { SnapshotSourceHost } from '../snapshot-source/types.ts';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
@@ -30,13 +31,7 @@ function fakeFoldHelperHost(
         return { stdout: '', stderr: '', exitCode: 0 };
       }
       const stdout =
-        command === 'xcodebuild'
-          ? xcodeVersion()
-          : command === 'sw_vers'
-            ? args.includes('-buildVersion')
-              ? '24G90'
-              : '15.6'
-            : '';
+        command === 'xcodebuild' ? xcodeVersion() : command === 'sw_vers' ? SW_VERS_OUTPUT : '';
       return { stdout, stderr: '', exitCode: 0 };
     },
   };
@@ -51,22 +46,33 @@ test('a cache hit does not build, and a source or toolchain change does', async 
 
   let builds = 0;
   let xcodeVersion = 'Xcode 16.4\nBuild version 16F6';
-  const host = fakeFoldHelperHost(
+  const fake = fakeFoldHelperHost(
     () => {
       builds += 1;
       return `binary-${builds}`;
     },
     () => xcodeVersion,
   );
+  const probes: string[] = [];
+  const host: SnapshotSourceHost = {
+    ...fake,
+    run: async (command, args, options) => {
+      if (command !== 'xcrun') probes.push([command, ...args].join(' '));
+      return await fake.run(command, args, options);
+    },
+  };
+  const oneProbeEach = ['xcodebuild -version', 'sw_vers'];
 
   try {
     const first = await ensureFoldHelperBinary({ host, sourceRoot, cacheRoot });
     assert.equal(builds, 1);
     assert.equal(await readFile(first.path, 'utf8'), 'binary-1');
+    assert.deepEqual(probes.splice(0), oneProbeEach);
 
     const hit = await ensureFoldHelperBinary({ host, sourceRoot, cacheRoot });
     assert.equal(hit.path, first.path);
     assert.equal(builds, 1);
+    assert.deepEqual(probes.splice(0), oneProbeEach);
 
     await writeFile(path.join(sourceRoot, 'Fold.m'), 'fold source v2');
     const sourceChanged = await ensureFoldHelperBinary({ host, sourceRoot, cacheRoot });
@@ -77,6 +83,7 @@ test('a cache hit does not build, and a source or toolchain change does', async 
     const toolchainChanged = await ensureFoldHelperBinary({ host, sourceRoot, cacheRoot });
     assert.notEqual(toolchainChanged.path, sourceChanged.path);
     assert.equal(builds, 3);
+    assert.deepEqual(probes, [...oneProbeEach, ...oneProbeEach]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -221,7 +228,7 @@ test('an abort while a second caller waits on the fold-helper lock reports a can
 // -Werror appended, so a warning fails here instead of nowhere.
 //
 // The compile runs in beforeAll, not in the test body: it is a real clang invocation (see the
-// unit slow-test budget in docs/agents/testing.md), and the snapshot-bridge sibling gate in
+// unit slow-test budget in scripts/vitest-slow-test-reporter.ts), and the snapshot-bridge sibling gate in
 // cache-native-runtime.test.ts keeps its compile out of test-case wall time the same way.
 describe.skipIf(process.platform !== 'darwin')('fold helper warning gate', () => {
   let compiled: { exitCode: number; stderr: string };

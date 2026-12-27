@@ -12,8 +12,8 @@ import {
 } from '@agent-device/host-kit/host-file';
 import {
   hostProcessId,
+  readCurrentOwnerIdentity,
   readHostCpuArch,
-  readProcessStartTime,
 } from '@agent-device/host-kit/process';
 import { NativeBuildError, nativeBuildError } from './errors.ts';
 import { remainingNativeBuildMs, type NativeBuildDeadline } from './deadline.ts';
@@ -63,15 +63,10 @@ async function acquireNativeBuildLock(
   lockPath: string,
   options: { deadline: NativeBuildDeadline; description: string },
 ): Promise<() => Promise<void>> {
-  const pid = hostProcessId();
   const deadline = options.deadline;
   const pending = acquireProcessLock({
     lockDirPath: lockPath,
-    owner: {
-      pid,
-      startTime: readProcessStartTime(pid),
-      acquiredAtMs: Date.now(),
-    },
+    owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
     timeoutMs: remainingNativeBuildMs(deadline, 'cache-lock-deadline'),
     pollMs: 100,
     description: options.description,

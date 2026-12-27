@@ -6,6 +6,7 @@ import {
   emitDiagnostic,
   readProcessStartTime,
   acquireProcessLock,
+  withKeyedLock,
   withProcessLock,
   isEnvTruthy,
   findProjectRoot,
@@ -24,12 +25,18 @@ import type {
   RunnerCacheArtifactMismatch,
   RunnerCacheRefusal,
 } from './runner-artifact-manifest.ts';
+import {
+  requireRunnerPhaseRemainingMs,
+  runnerPhaseBudgetExhaustedError,
+  type RunnerPhaseBudget,
+} from './runner-phase-budget.ts';
 
 const RUNNER_CACHE_REASONS = {
   // The runner build products cannot be certified for cache reuse; `details.refusalReason` says why.
   cacheUncertifiable: { reason: 'runner_cache_uncertifiable' },
 } as const satisfies ReasonTable<'apple runner'>;
 export {
+  resolveBuildRunnerCacheMetadata,
   resolveExpectedRunnerCacheMetadata,
   resolveRunnerArchBuildSettings,
   resolveRunnerBuildLocationSettings,
@@ -37,12 +44,14 @@ export {
   resolveRunnerDerivedPath,
   resolveRunnerMaxConcurrentDestinationsFlag,
   resolveRunnerPerformanceBuildSettings,
+  resolveRunnerProvisioningAuthArgs,
   resolveRunnerSandboxBuildArgs,
   resolveRunnerSigningBuildSettings,
   type RunnerXctestrunCacheMetadata,
 } from './runner-cache-metadata.ts';
 export { requireRunnerPhaseRemainingMs, type RunnerPhaseBudget } from './runner-phase-budget.ts';
 
+const runnerXctestrunBuildLocks = new Map<string, Promise<unknown>>();
 const RUNNER_XCTESTRUN_CACHE_LOCK_TIMEOUT_MS = 10 * 60_000;
 const RUNNER_XCTESTRUN_CACHE_LOCK_POLL_MS = 100;
 
@@ -50,7 +59,7 @@ const BAD_ARTIFACTS_SLOT = Symbol('apple-runner-bad-artifacts');
 const badRunnerArtifactsForRun = () =>
   runnerRuntimeSlot(BAD_ARTIFACTS_SLOT, () => new Set<string>());
 
-export type RunnerXctestrunCacheKind = 'exact' | 'miss' | 'external';
+export type RunnerXctestrunCacheKind = 'exact' | 'miss' | 'release' | 'external';
 
 export type ExistingXctestrunState =
   | {
@@ -122,14 +131,56 @@ export async function markRunnerXctestrunArtifactBadForRun(
         reason,
       });
       assertSafeDerivedCleanup(artifact.derived);
-      cleanRunnerDerivedArtifacts(artifact.derived);
+      await cleanRunnerDerivedArtifacts(artifact.derived);
     },
+  });
+}
+
+export async function withRunnerXctestrunBuildLock<T>(
+  derived: string,
+  budget: RunnerPhaseBudget | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  const lockPhase = 'runner_xctestrun_cache_lock';
+  const lockTimeoutMs = requireRunnerPhaseRemainingMs(budget, lockPhase);
+  const timeoutSignal =
+    lockTimeoutMs === undefined ? undefined : AbortSignal.timeout(lockTimeoutMs);
+  const lockSignal =
+    budget?.signal && timeoutSignal
+      ? AbortSignal.any([budget.signal, timeoutSignal])
+      : (budget?.signal ?? timeoutSignal);
+  let cacheLockAcquired = false;
+  return await withKeyedLock(
+    runnerXctestrunBuildLocks,
+    derived,
+    async () =>
+      await withProcessLock({
+        acquire: () =>
+          acquireRunnerXctestrunCacheLock(
+            derived,
+            requireRunnerPhaseRemainingMs(budget, lockPhase),
+            lockSignal,
+          ),
+        task: () => {
+          requireRunnerPhaseRemainingMs(budget, lockPhase);
+          lockSignal?.throwIfAborted();
+          cacheLockAcquired = true;
+          return task();
+        },
+      }),
+    lockSignal,
+  ).catch((error: unknown) => {
+    if (!cacheLockAcquired && timeoutSignal?.aborted && !budget?.signal?.aborted) {
+      throw runnerPhaseBudgetExhaustedError(lockPhase);
+    }
+    throw error;
   });
 }
 
 export async function acquireRunnerXctestrunCacheLock(
   derived: string,
   timeoutMs: number = RUNNER_XCTESTRUN_CACHE_LOCK_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<() => Promise<void>> {
   return await acquireProcessLock({
     lockDirPath: resolveRunnerXctestrunCacheLockPath(derived),
@@ -138,7 +189,8 @@ export async function acquireRunnerXctestrunCacheLock(
       startTime: readProcessStartTime(process.pid),
       acquiredAtMs: Date.now(),
     },
-    timeoutMs,
+    timeoutMs: Math.min(timeoutMs, RUNNER_XCTESTRUN_CACHE_LOCK_TIMEOUT_MS),
+    signal,
     pollMs: RUNNER_XCTESTRUN_CACHE_LOCK_POLL_MS,
     description: 'iOS runner cache lock',
   });
@@ -148,16 +200,21 @@ function resolveRunnerXctestrunCacheLockPath(derived: string): string {
   return path.join(path.dirname(derived), `${path.basename(derived)}.lock`);
 }
 
-export function cleanRunnerDerivedBeforeEvaluation(derived: string, forceRebuild: boolean): void {
+/** Returns whether cleanup was requested, even if best-effort deletion leaves entries behind. */
+export async function cleanRunnerDerivedBeforeEvaluation(
+  derived: string,
+  forceRebuild: boolean,
+): Promise<boolean> {
   if (!shouldCleanDerived() && !forceRebuild && !badRunnerArtifactsForRun().has(derived)) {
-    return;
+    return false;
   }
   emitRunnerXctestrunDecision('clean', forceRebuild ? 'forced_rebuild' : 'forced_clean', {
     derived,
   });
   assertSafeDerivedCleanup(derived);
-  cleanRunnerDerivedArtifacts(derived);
+  await cleanRunnerDerivedArtifacts(derived);
   badRunnerArtifactsForRun().delete(derived);
+  return true;
 }
 
 /**
@@ -218,17 +275,35 @@ export function requireCertifiedRunnerCacheArtifacts(
   );
 }
 
-export function cleanRunnerDerivedArtifacts(derived: string): void {
+/**
+ * Unlinks a managed cache key that is a symlink, leaving its target alone, so the key is rebuilt as
+ * a real directory and no launch path runs through the link. Returns whether it unlinked one. A
+ * `AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH` override is the caller's own path and is never unlinked.
+ */
+export function unlinkSymlinkedManagedRunnerKey(derived: string): boolean {
+  if (resolveRunnerDerivedOverride(hostEnvironment().env)) return false;
+  if (!fs.lstatSync(derived, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+  fs.rmSync(derived, { force: true });
+  return true;
+}
+
+/**
+ * Removes the cache metadata, the build scratch, and every runner tree no session can be reading.
+ * A tree another session may launch from survives (see `listLiveRunnerTrees`); with the metadata
+ * gone, nothing resolves it again. A directory named `derived` loses only its Xcode entries.
+ */
+export async function cleanRunnerDerivedArtifacts(derived: string): Promise<void> {
   try {
-    if (!fs.existsSync(derived)) return;
-    if (path.basename(derived) !== 'derived') {
-      fs.rmSync(derived, { recursive: true, force: true });
-      return;
+    if (unlinkSymlinkedManagedRunnerKey(derived) || !fs.existsSync(derived)) return;
+    const { listLiveRunnerTrees, removeRunnerCacheEntriesExcept } =
+      await import('./runner-cache-trim.ts');
+    const kept = new Set(listLiveRunnerTrees(derived));
+    if (path.basename(derived) === 'derived') {
+      for (const name of fs.readdirSync(derived)) {
+        if (!shouldDeleteRunnerDerivedRootEntry(name)) kept.add(name);
+      }
     }
-    for (const entry of fs.readdirSync(derived, { withFileTypes: true })) {
-      if (!shouldDeleteRunnerDerivedRootEntry(entry.name)) continue;
-      fs.rmSync(path.join(derived, entry.name), { recursive: true, force: true });
-    }
+    await removeRunnerCacheEntriesExcept(derived, kept);
   } catch {}
 }
 
@@ -396,6 +471,7 @@ export function emitRunnerXctestrunDecision(
     | 'forced_rebuild'
     | 'bad_artifact'
     | 'built_new'
+    | 'release_artifact'
     | 'external_xctestrun'
     | 'external_bad_artifact'
     | 'uncertifiable_products'

@@ -8,6 +8,9 @@
  * nothing, exactly as a canceled request renews no lease (ADR 0007).
  */
 
+import { sessionLeaseOf } from '../../core/lease-context.ts';
+import type { SessionState } from '../../core/session-state.ts';
+
 import {
   daemonPlatformServicesFixture,
   daemonClaimRecoveryGatewayFixture,
@@ -53,9 +56,9 @@ function makeRequest(overrides: Partial<DaemonRequest> = {}): DaemonRequest {
   };
 }
 
-function storeWithSession() {
+function storeWithSession(lease?: SessionState['lease']) {
   const sessionStore = makeSessionStore('agent-device-idle-activity-');
-  sessionStore.publish('default', makeIosSession('default'));
+  sessionStore.publish('default', makeIosSession('default', { lease }));
   return sessionStore;
 }
 
@@ -66,6 +69,7 @@ test('a command that completes under the session lock stamps the session it ran 
       host: createTestHostEnvironment(),
       platformServices: daemonPlatformServicesFixture(),
       claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+      trackClaimRecoveryDisposal: () => {},
       deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
       platformRequestScope: platformRequestScopeFixture(),
       req: makeRequest({ command: 'snapshot' }),
@@ -79,38 +83,35 @@ test('a command that completes under the session lock stamps the session it ran 
   expect(sessionStore.get('default')?.lastActivityAtMs).toBeGreaterThan(0);
 });
 
-test('ordinary failed lease admission retains the session activity stamp', async () => {
-  const sessionStore = storeWithSession();
-  const leaseRegistry = new LeaseRegistry();
-  const lease = leaseRegistry.allocateLease({ tenantId: 'tenant-a', runId: 'run-a' });
-  const ref = sessionStore.lookup('default');
-  if (!ref) throw new Error('missing test session');
-  sessionStore.update(ref, {
-    lease: {
-      leaseId: lease.leaseId,
-      tenantId: lease.tenantId,
-      runId: lease.runId,
-      leaseBackend: lease.backend,
-    },
-  });
-  const scope = await withDiagnosticsScope({ command: 'home', logPath: LOG_PATH }, () =>
-    createRequestExecutionScope({
-      host: createTestHostEnvironment(),
-      platformServices: daemonPlatformServicesFixture(),
-      claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
-      deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
-      platformRequestScope: platformRequestScopeFixture(),
-      req: makeRequest({ command: 'home', meta: { leaseId: 'foreign-lease' } }),
-      sessionStore,
-      leaseRegistry,
-    }),
-  );
+test.each([false, true])(
+  'a request refused at lease admission reports no activity (leased=%s)',
+  async (leased) => {
+    const leaseRegistry = new LeaseRegistry();
+    const lease = leaseRegistry.allocateLease({ tenantId: 'tenant-a', runId: 'run-a' });
+    const sessionStore = storeWithSession(leased ? sessionLeaseOf(lease) : undefined);
+    const scope = await withDiagnosticsScope({ command: 'home', logPath: LOG_PATH }, () =>
+      createRequestExecutionScope({
+        host: createTestHostEnvironment(),
+        platformServices: daemonPlatformServicesFixture(),
+        claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+        trackClaimRecoveryDisposal: () => {},
+        deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
+        platformRequestScope: platformRequestScopeFixture(),
+        req: makeRequest({
+          command: 'home',
+          meta: { leaseId: 'f'.repeat(32), tenantId: 'tenant-a', runId: 'run-a' },
+        }),
+        sessionStore,
+        leaseRegistry,
+      }),
+    );
 
-  await expect(scope.runLocked(async () => 'unreachable')).rejects.toMatchObject({
-    code: 'UNAUTHORIZED',
-  });
-  expect(sessionStore.get('default')?.lastActivityAtMs).toBeGreaterThan(0);
-});
+    await expect(scope.runLocked(async () => 'unreachable')).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+    });
+    expect(sessionStore.get('default')?.lastActivityAtMs).toBeUndefined();
+  },
+);
 
 test('a lock-exempt inventory command reports no activity, even against a claim-holding session', async () => {
   const sessionStore = storeWithSession();
@@ -119,6 +120,7 @@ test('a lock-exempt inventory command reports no activity, even against a claim-
       host: createTestHostEnvironment(),
       platformServices: daemonPlatformServicesFixture(),
       claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+      trackClaimRecoveryDisposal: () => {},
       deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
       platformRequestScope: platformRequestScopeFixture(),
       req: makeRequest({ command: 'devices' }),
@@ -144,6 +146,7 @@ test('a command whose client hung up mid-flight preserves no activity', async ()
         host: createTestHostEnvironment(),
         platformServices: daemonPlatformServicesFixture(),
         claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+        trackClaimRecoveryDisposal: () => {},
         deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
         platformRequestScope: platformRequestScopeFixture(),
         req: makeRequest({ command: 'snapshot', meta: { requestId } }),
@@ -176,6 +179,7 @@ test('a command still running when the expiry arrives blocks it until the stamp 
       host: createTestHostEnvironment(),
       platformServices: daemonPlatformServicesFixture(),
       claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+      trackClaimRecoveryDisposal: () => {},
       deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
       platformRequestScope: platformRequestScopeFixture(),
       req: makeRequest({ command: 'snapshot' }),
@@ -213,7 +217,8 @@ test('the request plan for an existing session keeps the canonical session-first
   const requestPlan = await resolveRequestExecutionLockPlan({
     req: makeRequest({ command: 'snapshot' }),
     sessionName: 'default',
-    sessionStore,
+    existingDevice: session.device,
+    env: sessionStore.host.env,
   });
 
   // What this pins is the PLANNER: an existing session's request takes `existingSessionExecutionLockKeys`
@@ -231,6 +236,7 @@ test('the reaper never observes a mid-command session through the shared map', a
       host: createTestHostEnvironment(),
       platformServices: daemonPlatformServicesFixture(),
       claimRecoveryGateway: daemonClaimRecoveryGatewayFixture(),
+      trackClaimRecoveryDisposal: () => {},
       deviceRuntimeGateway: unavailableDeviceRuntimeGateway,
       platformRequestScope: platformRequestScopeFixture(),
       req: makeRequest({ command: 'snapshot' }),

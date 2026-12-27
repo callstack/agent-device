@@ -112,7 +112,7 @@ test('a kernel diff selects nothing — only a harness diff spends mutants', () 
 
 test('non-harness paths, including near-miss manifests, select nothing', () => {
   for (const file of [
-    'docs/agents/testing.md',
+    'docs/agents/review.md',
     'package.json.md',
     'packages/kernel/src/package.json',
     'packages/selectors/src/internal/parse.ts',

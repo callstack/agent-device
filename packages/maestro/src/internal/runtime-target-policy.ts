@@ -5,11 +5,25 @@ export type MaestroFlatSelector = MaestroLeafSelector & {
 };
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotVisibility } from '@agent-device/contracts/snapshot';
-import { matchesMaestroRegex } from './selector-regex.ts';
-import { extractNodeText, normalizeText } from './shared.ts';
+import { compileMaestroRegex, type MaestroTextMatcher } from './selector-regex.ts';
+import { normalizeText } from './shared.ts';
 import { isMaestroNodeVisible } from './snapshot-policy.ts';
 
 export type MaestroRuntimePlatform = 'ios' | 'android';
+
+export type MaestroSelectorMatcher = Omit<MaestroFlatSelector, 'id' | 'text'> & {
+  id: MaestroTextMatcher | undefined;
+  text: MaestroTextMatcher | undefined;
+};
+
+/** Compiles selector values once before a snapshot scan. */
+export function compileMaestroSelector(selector: MaestroFlatSelector): MaestroSelectorMatcher {
+  return {
+    ...selector,
+    id: selector.id === undefined ? undefined : compileMaestroSelectorValue(selector.id),
+    text: selector.text === undefined ? undefined : compileMaestroSelectorValue(selector.text),
+  };
+}
 
 /**
  * Match the source-preserving selector IR directly. In particular, this does
@@ -17,18 +31,16 @@ export type MaestroRuntimePlatform = 'ios' | 'android';
  *
  * Maestro intersects every authored selector field. String values are
  * full-match regular expressions. Text is the visible-text form used by
- * scalar selectors, so it checks label, readable node text, and identifier
+ * scalar selectors, so it checks label, accessibility value, and identifier
  * values; `label` itself is command metadata, never a selector field. Enabled
  * and selected are independent state constraints.
  */
 export function matchesMaestroTypedSelector(
   node: SnapshotNode,
-  selector: MaestroFlatSelector,
+  selector: MaestroSelectorMatcher,
 ): boolean {
   const textTerms = [
-    selector.id === undefined
-      ? undefined
-      : matchesMaestroSelectorValue(node.identifier, selector.id),
+    selector.id?.(node.identifier ?? ''),
     selector.text === undefined ? undefined : matchesMaestroVisibleText(node, selector.text),
   ].filter((matched): matched is boolean => matched !== undefined);
   if (textTerms.length === 0 && selector.enabled === undefined && selector.selected === undefined) {
@@ -55,16 +67,15 @@ export function filterVisibleMaestroMatches(params: {
   );
 }
 
-function matchesMaestroSelectorValue(value: string | undefined, query: string): boolean {
-  const text = value ?? '';
-  const normalizedText = normalizeText(text);
+function compileMaestroSelectorValue(query: string): MaestroTextMatcher {
   const normalizedQuery = normalizeText(query);
-  if (normalizedText === normalizedQuery) return true;
-  return matchesMaestroRegex(text, query);
+  const matchesRegex = compileMaestroRegex(query);
+  return (value) => normalizeText(value) === normalizedQuery || matchesRegex(value);
 }
 
-function matchesMaestroVisibleText(node: SnapshotNode, query: string): boolean {
-  return [node.label, extractNodeText(node), node.identifier]
+function matchesMaestroVisibleText(node: SnapshotNode, matches: MaestroTextMatcher): boolean {
+  return [node.label, node.value, node.identifier]
+    .map((value) => value?.trim())
     .filter((value): value is string => Boolean(value))
-    .some((value) => matchesMaestroSelectorValue(value, query));
+    .some(matches);
 }

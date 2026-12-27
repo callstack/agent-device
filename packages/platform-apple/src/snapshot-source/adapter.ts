@@ -6,8 +6,16 @@ import {
 } from './bridge-source.ts';
 import { SnapshotBridgeManager } from './lifecycle.ts';
 import { resolveSnapshotSourceLimits } from './limits.ts';
-import { createSnapshotSourceDeadline, remainingSnapshotSourceMs } from './deadline.ts';
+import {
+  createSnapshotSourceDeadline,
+  remainingSnapshotSourceMs,
+  waitForSnapshotSourceDelay,
+  type SnapshotSourceDeadline,
+} from './deadline.ts';
 import { createSnapshotBridgePreparation } from './preparation.ts';
+import { asSnapshotSourceError, snapshotSourceError } from './errors.ts';
+import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
+import type { SnapshotBridgeForegroundOwner } from './protocol.ts';
 import type { SnapshotSourceHost, SnapshotSourceLimits, SnapshotSourceTarget } from './types.ts';
 
 export type SimulatorSnapshotSourceOptions = Readonly<{
@@ -17,7 +25,24 @@ export type SimulatorSnapshotSourceOptions = Readonly<{
   cacheRoot?: string;
 }>;
 
-export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget>;
+/** One foreground-owner read on a local Simulator. */
+export type SimulatorForegroundOwnerRequest = Readonly<{
+  simulator: SnapshotSourceTarget['simulator'];
+  runtime: string;
+  signal?: AbortSignal;
+}>;
+
+export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget> &
+  Readonly<{
+    /** Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. */
+    readForegroundOwner(
+      request: SimulatorForegroundOwnerRequest,
+    ): Promise<SnapshotBridgeForegroundOwner>;
+  }>;
+
+/** A foreground-owner read's whole budget, including a cold bridge build and start. */
+const FOREGROUND_OWNER_READ_BUDGET_MS = 20_000;
+const PREPARATION_POLL_MS = 250;
 
 /** The bridge read on a local Simulator, through a guest bridge process the host starts and owns. */
 export function createSimulatorSnapshotSource(
@@ -34,7 +59,9 @@ export function createSimulatorSnapshotSource(
     sourceRoot: options.sourceRoot,
     cacheRoot: options.cacheRoot,
   });
-  return createSnapshotBridgeSource({
+  const limits = resolveSnapshotSourceLimits(options.limits);
+  let closed = false;
+  const source = createSnapshotBridgeSource<SnapshotSourceTarget>({
     diagnostics: host,
     ...(options.limits ? { limits: options.limits } : {}),
     transport: {
@@ -55,12 +82,54 @@ export function createSimulatorSnapshotSource(
           await manager.request({ ...read, target, bridge, readinessDeadline });
       },
       close: async () => {
+        closed = true;
         // A bridge build that outlives this source answers to nobody: no request is waiting on it
         // and its cache write would land after the source is gone (#2491).
         await Promise.all([preparation.close(), manager.close()]);
       },
     },
   });
+  return Object.freeze({
+    ...source,
+    readForegroundOwner: async (request: SimulatorForegroundOwnerRequest) => {
+      try {
+        // No other reader can stand in for this one, so it waits for a cold bridge to be built and
+        // started instead of giving up after the capture path's short readiness window.
+        const deadline = createSnapshotSourceDeadline(
+          FOREGROUND_OWNER_READ_BUDGET_MS,
+          request.signal,
+        );
+        const bridge = await readyBridgeWithin(request.runtime, deadline);
+        return await manager.readForegroundOwner({
+          simulator: request.simulator,
+          bridge,
+          limits,
+          deadline,
+          readinessDeadline: deadline,
+        });
+      } catch (error) {
+        throw asSnapshotSourceError(error);
+      }
+    },
+  });
+
+  /** The bridge binary, waiting out a build that runs longer than one preparation wait. */
+  async function readyBridgeWithin(runtime: string, deadline: SnapshotSourceDeadline) {
+    for (;;) {
+      if (closed) throw snapshotSourceError('unsupported', 'source-closed');
+      try {
+        return await preparation.readyBinary(runtime, deadline, 'bridge-preparation-deadline');
+      } catch (error) {
+        if (!(error instanceof SnapshotSourceError) || error.failureKind !== 'preparing')
+          throw error;
+        await waitForSnapshotSourceDelay(
+          deadline,
+          PREPARATION_POLL_MS,
+          'bridge-preparation-deadline',
+        );
+      }
+    }
+  }
 }
 
 function validateTarget(target: SnapshotSourceTarget): void {

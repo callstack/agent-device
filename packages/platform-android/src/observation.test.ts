@@ -1,3 +1,10 @@
+import {
+  registerRequestAbort,
+  clearRequestAbortRegistration,
+} from '@agent-device/host-kit/request';
+import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+import * as owner from './apksim/owner.ts';
+import * as apkControl from './apksim/control.ts';
 import { expect, test, vi } from 'vitest';
 import type { AndroidObservationHost } from '@agent-device/contracts/android-observation';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -45,13 +52,50 @@ test('answers focus and blocking-dialog questions from one observation-bound dum
   expect(host.runAdb).toHaveBeenCalledTimes(1);
 });
 
+test('a live helper that names the focused app answers each focus read with one focus request and no dump', async () => {
+  const helper = vi.mocked(runAndroidAutomationHelper);
+  helper.mockClear();
+  helper.mockImplementation((async () => ({
+    focusedPackage: 'com.example.app',
+    windowType: '1',
+  })) as unknown as typeof runAndroidAutomationHelper);
+  const host = hostFor(new Map());
+  const observer = createAndroidObservationAdapter(host);
+
+  try {
+    await expect(observer.readBlockingDialog(device)).resolves.toEqual({
+      status: 'clear',
+      focusedPackage: 'com.example.app',
+    });
+    expect(helper.mock.calls.map(([, request]) => request)).toEqual([{ action: 'focus' }]);
+
+    await expect(
+      observer.readAppFocus(device, 'com.example.app', { requireNoBlockingDialog: true }),
+    ).resolves.toBe(true);
+    expect(helper).toHaveBeenCalledTimes(2);
+    expect(host.runAdb).not.toHaveBeenCalled();
+  } finally {
+    helper.mockImplementation(async () => undefined);
+  }
+});
+
+const ANR_WINDOW_DUMP = (processName: string) =>
+  `mCurrentFocus=Window{1 u0 Application Not Responding: ${processName}}`;
+
+/** The record shape of `dumpsys activity processes`, as an Android 17 (API 37) emulator prints it. */
+function processRecord(processName: string, packages: readonly string[]) {
+  return [
+    `  *APP* UID 10146 ProcessRecord{9b0c5a1 4563:${processName}/u0a146}`,
+    `    packageList={${packages.join(', ')}}`,
+    '     mCrashing=false null mNotResponding=true [com.android.server.am.AppNotRespondingDialog@ec3b7c1] bad=false',
+  ].join('\n');
+}
+
 test('classifies an app-owned ANR without exposing dump mechanics to the daemon', async () => {
   const host = hostFor(
     new Map([
-      [
-        'shell dumpsys window windows',
-        'mCurrentFocus=Window{1 u0 Application Not Responding: com.example.app}',
-      ],
+      ['shell dumpsys window windows', ANR_WINDOW_DUMP('com.example.app')],
+      ['shell dumpsys activity processes', processRecord('com.example.app', ['com.example.app'])],
     ]),
   );
 
@@ -59,21 +103,139 @@ test('classifies an app-owned ANR without exposing dump mechanics to the daemon'
     status: 'dialog',
     focus: {
       package: 'com.example.app',
+      process: 'com.example.app',
       focusedWindow: 'Application Not Responding: com.example.app',
-      raw: 'mCurrentFocus=Window{1 u0 Application Not Responding: com.example.app}',
+      raw: ANR_WINDOW_DUMP('com.example.app'),
     },
   });
 });
 
-test('owns touch rounding and screen-size parsing behind raw host commands', async () => {
-  const host = hostFor(new Map([['shell wm size', 'Physical size: 1080x2400']]));
+test('an ANR in a named app process is owned by the package that runs it', async () => {
+  // An application-level android:process puts the process name, not the package, in the title.
+  const host = hostFor(
+    new Map([
+      ['shell dumpsys window windows', ANR_WINDOW_DUMP('com.example.app.worker')],
+      [
+        'shell dumpsys activity processes',
+        processRecord('com.example.app.worker', ['com.example.app']),
+      ],
+    ]),
+  );
+
+  const observation = await createAndroidObservationAdapter(host).readBlockingDialog(device);
+
+  expect(observation).toMatchObject({
+    status: 'dialog',
+    focus: { package: 'com.example.app', process: 'com.example.app.worker' },
+  });
+});
+
+test('an ANR in a private app process keeps its suffix through the owner lookup', async () => {
+  const host = hostFor(
+    new Map([
+      ['shell dumpsys window windows', ANR_WINDOW_DUMP('com.example.app:worker')],
+      [
+        'shell dumpsys activity processes',
+        [
+          processRecord('com.example.app', ['com.example.other']),
+          processRecord('com.example.app:worker', ['com.example.app']),
+        ].join('\n'),
+      ],
+    ]),
+  );
+
+  const observation = await createAndroidObservationAdapter(host).readBlockingDialog(device);
+
+  expect(observation).toMatchObject({
+    status: 'dialog',
+    focus: { package: 'com.example.app', process: 'com.example.app:worker' },
+  });
+});
+
+test('an ANR process that runs more than one package, or no known package, has no owner', async () => {
+  const read = async (processes: string) =>
+    await createAndroidObservationAdapter(
+      hostFor(
+        new Map([
+          ['shell dumpsys window windows', ANR_WINDOW_DUMP('com.example.shared')],
+          ['shell dumpsys activity processes', processes],
+        ]),
+      ),
+    ).readBlockingDialog(device);
+
+  const shared = await read(
+    processRecord('com.example.shared', ['com.example.app', 'com.example.other']),
+  );
+  const missing = await read(processRecord('com.example.app', ['com.example.app']));
+
+  for (const observation of [shared, missing]) {
+    expect(observation).toMatchObject({
+      status: 'dialog',
+      focus: { process: 'com.example.shared' },
+    });
+    expect(
+      observation.status === 'dialog' ? observation.focus.package : 'no dialog',
+    ).toBeUndefined();
+  }
+});
+
+test('a clear blocking-dialog read names the package of the focused component only', async () => {
+  const read = async (focusLine: string) =>
+    await createAndroidObservationAdapter(
+      hostFor(new Map([['shell dumpsys window windows', focusLine]])),
+    ).readBlockingDialog(device);
+
+  await expect(
+    read(
+      'mCurrentFocus=Window{1 u0 com.google.android.apps.nexuslauncher/com.android.launcher3.uioverrides.QuickstepLauncher}',
+    ),
+  ).resolves.toEqual({ status: 'clear', focusedPackage: 'com.google.android.apps.nexuslauncher' });
+  await expect(read('mCurrentFocus=Window{3 u0 Splash Screen com.example.app}')).resolves.toEqual({
+    status: 'clear',
+  });
+});
+
+test('owns touch rounding behind raw host commands', async () => {
+  const host = hostFor(new Map());
   const observer = createAndroidObservationAdapter(host);
 
-  await expect(observer.readScreenSize(device)).resolves.toEqual({ width: 1080, height: 2400 });
   await observer.tap(device, 12.6, 42.2);
   expect(host.runAdb).toHaveBeenLastCalledWith(device, ['shell', 'input', 'tap', '13', '42'], {
     allowFailure: true,
   });
+});
+
+test.each([
+  ['portrait', 'init=1080x2400 420dpi cur=1080x2400 app=1080x2337', 1080, 2400],
+  ['landscape', 'init=1080x2400 420dpi cur=2400x1080 app=2274x1080', 2400, 1080],
+  [
+    'landscape with a size override',
+    'init=1080x2400 420dpi base=720x1600 420dpi cur=1600x720 app=1516x720',
+    1600,
+    720,
+  ],
+])(
+  'reads the size touch coordinates use on the default display: %s',
+  async (_name, sizes, width, height) => {
+    const dump = [
+      'WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)',
+      '  Display: mDisplayId=2 (organized)',
+      '    init=600x800 160dpi cur=600x800 app=600x800',
+      '  Display: mDisplayId=0 (organized)',
+      `    ${sizes}`,
+    ].join('\n');
+    const observer = createAndroidObservationAdapter(
+      hostFor(new Map([['shell dumpsys window displays', dump]])),
+    );
+
+    await expect(observer.readScreenSize(device)).resolves.toEqual({ width, height });
+  },
+);
+
+test('refuses a screen-size read that prints no size', async () => {
+  const observer = createAndroidObservationAdapter(hostFor(new Map()));
+
+  await expect(observer.readScreenSize(device)).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
 });
 
 test('a transient empty dump never demotes a variant that previously answered', async () => {
@@ -169,9 +331,8 @@ test('bounds every dump read the foreground question makes', async () => {
 
   expect(vi.mocked(host.runAdb).mock.calls.map(([, args]) => args.join(' '))).toEqual([
     'shell dumpsys window windows',
-    'shell dumpsys window',
+    'shell dumpsys window displays',
     'shell dumpsys activity activities',
-    'shell dumpsys activity',
   ]);
   for (const timeoutMs of timeouts) expect(Number.isFinite(timeoutMs) && timeoutMs > 0).toBe(true);
 });
@@ -287,4 +448,36 @@ test('a read that starts with the budget nearly spent never passes a non-positiv
 
   expect(timeouts.length).toBeGreaterThan(1);
   for (const timeoutMs of timeouts) expect(timeoutMs).toBeGreaterThan(0);
+});
+
+test('APKSim observation cancels in-flight control reads with the active request', async () => {
+  const observer = createAndroidObservationAdapter(hostFor(new Map()));
+  const simulator = { ...device, kind: 'simulator', id: 'apksim:demo' } as const;
+  const requestId = 'apk-observation';
+  const registration = registerRequestAbort(requestId)!;
+  const root = vi.spyOn(apkControl, 'instanceRoot').mockReturnValue('/unused');
+  const control = vi.spyOn(owner, 'ownedApksimControl').mockReturnValue(async (_line, signal) => {
+    return await new Promise<Buffer>((_, reject) =>
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  });
+  try {
+    await withDiagnosticsScope(
+      { session: 'demo', requestId, command: 'snapshot', debug: false },
+      async () => {
+        const pending = [
+          observer.readSnapshotNodes(simulator),
+          observer.readAppState(simulator),
+          observer.readAppFocus(simulator, 'dev.example'),
+        ];
+        const reason = new Error('observation cancelled');
+        registration.controller.abort(reason);
+        for (const read of pending) await expect(read).rejects.toBe(reason);
+      },
+    );
+  } finally {
+    control.mockRestore();
+    root.mockRestore();
+    clearRequestAbortRegistration(registration);
+  }
 });

@@ -20,7 +20,8 @@ import {
   stopProcessAndConfirmExit,
   type ConfirmedProcessStop,
 } from '@agent-device/host-kit/process';
-import { sleep } from '@agent-device/host-kit/retry';
+import { Deadline, sleep } from '@agent-device/host-kit/retry';
+import { admitCredentialDestination } from '@agent-device/host-kit/credential-admission';
 import { ensureMetroCompanion } from '../companion/client-metro-companion.ts';
 import type {
   MetroBridgeDescriptor,
@@ -41,7 +42,7 @@ import type {
 import { AppError, asAppError } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
-import { resolveUserPath } from '@agent-device/host-kit/file';
+import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 
 import {
   detectProjectRuntimeKindFromPackageJson,
@@ -52,11 +53,16 @@ import { normalizeBaseUrl } from './base-url.ts';
 import { buildBundleUrl } from './bundle-url.ts';
 import {
   EXPO_VIRTUAL_ENTRY_BUNDLE_PATH,
+  buildMetroReloadEndpoints,
   parsePort,
   resolveMetroReloadEndpoints,
+  type MetroReloadEndpoints,
 } from './metro-reload-endpoints.ts';
-
-const DEV_SERVER_STATUS_READY_TEXT = 'packager-status:running';
+import {
+  probeProjectMetro,
+  resolveMetroReloadServerUrl,
+  type MetroAppTarget,
+} from './metro-dev-server-discovery.ts';
 const METRO_TERM_TIMEOUT_MS = 1_000;
 const METRO_KILL_TIMEOUT_MS = 1_000;
 
@@ -89,6 +95,12 @@ export type ReloadMetroOptions = {
   bundleUrl?: string;
   runtime?: MetroRuntimeHints;
   timeoutMs?: number | string;
+  /** The host the reload runs on: where a local dev server, or a simulator's app, gets read. */
+  host?: HostEnvironment;
+  /** The session's app, when the caller knows it: the signal a local reload checks first. */
+  app?: MetroAppTarget;
+  /** The project whose dev server a local search matches; defaults to the host's working directory. */
+  projectRoot?: string;
 };
 
 function normalizeOptionalBaseUrl(input: unknown): string {
@@ -278,18 +290,12 @@ function wrapDependencyInstallError(
   );
 }
 
-async function wait(ms: number): Promise<void> {
-  await sleep(ms);
-}
-
 async function fetchText(
   url: string,
   timeoutMs: number,
-  extraHeaders: Record<string, string> = {},
 ): Promise<{ ok: boolean; status: number; body: string }> {
   try {
     const response = await fetch(url, {
-      headers: extraHeaders,
       signal: AbortSignal.timeout(timeoutMs),
     });
     return {
@@ -305,57 +311,27 @@ async function fetchText(
   }
 }
 
-async function isMetroReady(statusUrl: string, timeoutMs: number): Promise<boolean> {
-  try {
-    const response = await fetchText(statusUrl, timeoutMs);
-    return response.ok && response.body.includes(DEV_SERVER_STATUS_READY_TEXT);
-  } catch {
-    return false;
-  }
+function metroStartArgs({
+  kind,
+  repackBundler,
+  metroPort,
+  listenHost,
+}: ResolvedMetroPrepareSettings): string[] {
+  const port = String(metroPort);
+  if (kind === 'expo') return ['expo', 'start', '--host', 'lan', '--port', port];
+  const command =
+    kind === 'repack' ? (repackBundler === 'webpack' ? 'webpack-start' : 'rspack-start') : 'start';
+  return ['react-native', command, '--host', listenHost, '--port', port];
 }
 
-function buildMetroCommand(
-  kind: ResolvedMetroKind,
-  repackBundler: RepackBundlerKind | null,
-  port: number,
-  listenHost: string,
-): PackageManagerConfig {
-  if (kind === 'expo') {
-    return {
-      command: 'npx',
-      installArgs: ['expo', 'start', '--host', 'lan', '--port', String(port)],
-    };
-  }
-  if (kind === 'repack') {
-    const commandName = repackBundler === 'webpack' ? 'webpack-start' : 'rspack-start';
-    return {
-      command: 'npx',
-      installArgs: ['react-native', commandName, '--host', listenHost, '--port', String(port)],
-    };
-  }
-
-  return {
-    command: 'npx',
-    installArgs: ['react-native', 'start', '--host', listenHost, '--port', String(port)],
-  };
-}
-
-function startMetroProcess(
-  projectRoot: string,
-  kind: ResolvedMetroKind,
-  repackBundler: RepackBundlerKind | null,
-  port: number,
-  listenHost: string,
-  logPath: string,
-  env: EnvSource,
-): MetroProcessResult {
-  const metro = buildMetroCommand(kind, repackBundler, port, listenHost);
+function startMetroProcess(settings: ResolvedMetroPrepareSettings): MetroProcessResult {
+  const { projectRoot, logPath, env } = settings;
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const logFd = fs.openSync(logPath, 'a');
   let pid = 0;
   try {
     // cwd is --project-root; monorepo-root module resolution beyond that is Expo's own behavior.
-    pid = runCmdDetached(metro.command, metro.installArgs, {
+    pid = runCmdDetached('npx', metroStartArgs(settings), {
       cwd: projectRoot,
       env,
       stdio: ['ignore', logFd, logFd],
@@ -699,6 +675,8 @@ function resolveMetroPrepareSettings(
     normalizeOptionalString(input.proxyBearerToken) ?? '',
     env,
   );
+  // The bearer goes to this URL. `input.env` does not decide the transport; the host does.
+  if (proxyEnabled) admitCredentialDestination(proxyBaseUrl, host.env);
 
   return {
     env,
@@ -720,26 +698,6 @@ function resolveMetroPrepareSettings(
     runtimeFilePath: resolveMetroRuntimeFilePath(input, env, cwd),
     logPath: resolveMetroLogPath(input, env, cwd, projectRoot),
   };
-}
-
-async function waitForMetroReady(
-  statusUrl: string,
-  startupTimeoutMs: number,
-  probeTimeoutMs: number,
-): Promise<boolean> {
-  const deadline = Date.now() + startupTimeoutMs;
-  while (Date.now() < deadline) {
-    const remainingMs = deadline - Date.now();
-    const requestTimeoutMs = Math.min(probeTimeoutMs, Math.max(remainingMs, 1));
-    if (await isMetroReady(statusUrl, requestTimeoutMs)) {
-      return true;
-    }
-    const sleepMs = Math.min(500, Math.max(deadline - Date.now(), 0));
-    if (sleepMs > 0) {
-      await wait(sleepMs);
-    }
-  }
-  return false;
 }
 
 async function configureMetroBridgeUntilReady(options: {
@@ -790,7 +748,7 @@ async function configureMetroBridgeUntilReady(options: {
 
     const sleepMs = Math.min(1_000, Math.max(deadline - Date.now(), 0));
     if (sleepMs > 0) {
-      await wait(sleepMs);
+      await sleep(sleepMs);
     }
   }
 
@@ -810,22 +768,27 @@ async function ensureMetroProcessReady(
   settings: ResolvedMetroPrepareSettings,
 ): Promise<MetroProcessState> {
   const statusUrl = `http://${settings.statusHost}:${settings.metroPort}/status`;
-  if (settings.reuseExisting && (await isMetroReady(statusUrl, settings.probeTimeoutMs))) {
+  const url = new URL(statusUrl);
+  const { projectRoot, probeTimeoutMs, startupTimeoutMs } = settings;
+  const running = await probeProjectMetro(url, projectRoot, probeTimeoutMs);
+  if (running && settings.reuseExisting) {
     return { started: false, reused: true, pid: 0, statusUrl };
   }
 
-  const startedProcess = startMetroProcess(
-    settings.projectRoot,
-    settings.kind,
-    settings.repackBundler,
-    settings.metroPort,
-    settings.listenHost,
-    settings.logPath,
-    settings.env,
-  );
-
-  if (await waitForMetroReady(statusUrl, settings.startupTimeoutMs, settings.probeTimeoutMs)) {
-    return { started: true, reused: false, pid: startedProcess.pid, statusUrl };
+  const startedProcess = startMetroProcess(settings);
+  let failure: unknown;
+  try {
+    const deadline = Deadline.fromTimeoutMs(startupTimeoutMs);
+    while (!deadline.isExpired()) {
+      const timeout = Math.min(probeTimeoutMs, Math.max(1, deadline.remainingMs()));
+      if (await probeProjectMetro(url, projectRoot, timeout, 'owned-startup')) {
+        return { started: true, reused: false, pid: startedProcess.pid, statusUrl };
+      }
+      const delay = Math.min(500, deadline.remainingMs());
+      if (delay > 0) await sleep(delay);
+    }
+  } catch (error) {
+    failure = error;
   }
 
   // The recorded start time is what keeps this from signaling whatever process inherits the pid
@@ -837,6 +800,7 @@ async function ensureMetroProcessReady(
       killTimeoutMs: METRO_KILL_TIMEOUT_MS,
     },
   ).catch((error: unknown) => ({ throws: error }));
+  if (failure) throw failure;
   throw metroStartupFailure(statusUrl, settings, startedProcess.pid, stop);
 }
 
@@ -1044,9 +1008,29 @@ async function broadcastReloadOverMessageSocket(
   });
 }
 
+/**
+ * Resolves the reload endpoints. With a `host`, an unbound target goes through discovery, which fails
+ * typed rather than calling `localhost:8081`. Without one, this stays the pre-discovery behavior: the
+ * address the flags and runtime hints resolve to, the default included, because a caller that names
+ * no host has named no machine to look a dev server up on.
+ */
+async function resolveReloadEndpoints(input: ReloadMetroOptions): Promise<MetroReloadEndpoints> {
+  if (!input.host) return resolveMetroReloadEndpoints(input);
+  const resolved = await resolveMetroReloadServerUrl({
+    metroHost: input.metroHost,
+    metroPort: input.metroPort,
+    bundleUrl: input.bundleUrl,
+    runtime: input.runtime,
+    app: input.app,
+    host: input.host,
+    projectRoot: input.projectRoot,
+  });
+  return buildMetroReloadEndpoints(resolved.serverUrl);
+}
+
 export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<ReloadMetroResult> {
   const timeoutMs = parseTimeout(input.timeoutMs, 10_000, 1_000);
-  const { reloadUrl, messageSocketUrl } = resolveMetroReloadEndpoints(input);
+  const { reloadUrl, messageSocketUrl } = await resolveReloadEndpoints(input);
   const response = await fetchText(reloadUrl, timeoutMs);
   if (response.ok && !looksLikeHtmlDocumentBody(response.body)) {
     return {

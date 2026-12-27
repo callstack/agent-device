@@ -23,6 +23,7 @@ test.each(NETWORK_RUNTIME_PROJECTION_PARITY)(
   async ({ action, include }) => {
     const sessionName = `network-${action}-${include}`;
     const sessionStore = makeSessionStore();
+    const outputPath = `/sessions/${sessionName}/app.log`;
     const session = makeSession(sessionName, {
       platform: 'android',
       id: 'emulator-5554',
@@ -37,7 +38,7 @@ test.each(NETWORK_RUNTIME_PROJECTION_PARITY)(
         backend: 'android',
         state: 'active',
         startedAt: 123,
-        outputPath: sessionStore.resolveAppLogPath(sessionName),
+        outputPath,
       }),
     });
 
@@ -45,7 +46,7 @@ test.each(NETWORK_RUNTIME_PROJECTION_PARITY)(
       source: 'app-log' as const,
       backend: 'android' as const,
       dump: {
-        path: sessionStore.resolveAppLogPath(sessionName),
+        path: outputPath,
         exists: true,
         scannedLines: 1,
         matchedLines: 1,
@@ -95,6 +96,7 @@ test.each(NETWORK_RUNTIME_PROJECTION_PARITY)(
     ]);
     expect(runtime.networkDump).toHaveBeenCalledWith({
       sessionId: sessionName,
+      lifetimeId: expect.any(String),
       appBundleId: 'com.example.app',
       appLogSnapshot: { state: 'active', startedAt: 123 },
       maxEntries: 7,

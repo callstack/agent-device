@@ -2,8 +2,11 @@ import type {
   PlatformRuntimeHost,
   PlatformRuntimeOperations,
 } from '@agent-device/contracts/platform-runtime-operations';
-import { unavailableFact } from '@agent-device/contracts/platform-runtime';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import {
+  unavailableFact,
+  PLATFORM_RUNTIME_REASONS,
+} from '@agent-device/contracts/platform-runtime';
+import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   awaitLimrunDeploymentOperation,
@@ -13,12 +16,16 @@ import { isSupportedLimrunRuntimeDevice } from './runtime-device.ts';
 
 const available = Object.freeze({ available: true } as const);
 const deploymentUnavailable = unavailableFact(
-  'owner-capability-missing',
+  PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
   'The Limrun provider session is no longer active for this device.',
 );
 const pushUnavailable = unavailableFact(
-  'unsupported-provider-mode',
-  'Push notifications are unavailable for Limrun provider-owned devices.',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Limrun push requires an iPhone or iPad simulator or an Android emulator.',
+);
+const pullUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Limrun App Group pulls require an iPhone or iPad simulator.',
 );
 export type LimrunAppDeploymentRuntimeOptions = Readonly<{
   host: PlatformRuntimeHost;
@@ -46,11 +53,16 @@ export function limrunAppDeploymentFacts(
     deployMaterializedApp: deployment,
     uninstallApp: deployment,
     sendPushNotification:
-      device.platform === 'apple'
+      isHandheldAppleSimulator(device) || device.platform === 'android'
         ? deployment
         : sessionActive
           ? pushUnavailable
           : deploymentUnavailable,
+    pullAppGroupFile: isHandheldAppleSimulator(device)
+      ? deployment
+      : sessionActive
+        ? pullUnavailable
+        : deploymentUnavailable,
   });
 }
 
@@ -60,7 +72,8 @@ export function createLimrunAppDeploymentOperations(
   signal: AbortSignal,
   operationDrain?: LimrunRequestOperationDrain,
 ): Partial<PlatformRuntimeOperations> {
-  if (!limrunAppDeploymentFacts(options, device).deployApp.available) return {};
+  const facts = limrunAppDeploymentFacts(options, device);
+  if (!facts.deployApp.available) return {};
   const bind = options.bindDeployment!;
   const load = async () => {
     signal.throwIfAborted();
@@ -70,6 +83,7 @@ export function createLimrunAppDeploymentOperations(
       deployMaterializedApp,
       uninstallApp,
       sendPushNotification,
+      pullAppGroupFile,
     } = await bind(device, signal, operationDrain);
     if (!deployApp || !materializeAppSource || !deployMaterializedApp || !uninstallApp) {
       throw new AppError(
@@ -83,18 +97,30 @@ export function createLimrunAppDeploymentOperations(
       deployMaterializedApp,
       uninstallApp,
       sendPushNotification,
+      pullAppGroupFile,
     };
   };
   return {
-    ...(device.platform === 'apple'
+    ...(facts.sendPushNotification.available
       ? {
           sendPushNotification: async (
             input: import('@agent-device/contracts/app-deployment-runtime').PushNotificationInput,
           ) => {
             const operation = (await load()).sendPushNotification;
             if (!operation)
-              throw new AppError('UNSUPPORTED_OPERATION', 'Apple push operation is unavailable');
+              throw new AppError('UNSUPPORTED_OPERATION', 'Limrun push operation is unavailable');
             return await operation(input);
+          },
+        }
+      : {}),
+    ...(facts.pullAppGroupFile.available
+      ? {
+          pullAppGroupFile: async (
+            input: import('@agent-device/contracts/app-deployment-runtime').PullAppGroupFileInput,
+          ) => {
+            const operation = (await load()).pullAppGroupFile;
+            if (!operation) throw new AppError('UNSUPPORTED_OPERATION', 'Limrun pull unavailable');
+            await operation(input);
           },
         }
       : {}),

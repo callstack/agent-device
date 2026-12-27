@@ -1,3 +1,4 @@
+import type { LeaseLifecycleProvider } from '@agent-device/contracts/device';
 // The daemon's HTTP listener: what the socket answers when a request arrives.
 // `/health`, the auxiliary route dispatch (host admin, upload, artifacts,
 // request diagnostics), and the `/rpc` flow live here as one named unit per
@@ -6,16 +7,18 @@
 // in `http-rpc-envelope.ts`, the authorization decisions in
 // `http-authorization.ts`, and the RPC method vocabulary in `http-rpc-methods.ts`.
 import { responseDisconnectSignal } from './response-disconnect-signal.ts';
-import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import type { DaemonResponse, DaemonResponseData } from '@agent-device/kernel/contracts';
 import { AsyncResource } from 'node:async_hooks';
 import http from 'node:http';
 import { TLSSocket } from 'node:tls';
 import { randomUUID } from 'node:crypto';
 import type { DiagnosticsRecordRef, NormalizedError } from '@agent-device/kernel/errors';
-import { normalizeError } from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { LEASE_BACKENDS } from '@agent-device/kernel/contracts';
 import { isRecord } from '@agent-device/kernel/record';
 import type { DaemonInvokeFn, DaemonRequest } from '../../core/daemon-request.ts';
+import { withDisplacedLeaseClaims } from '../../core/lease-context.ts';
+import { screenshotWireData } from '../../core/capture-output-ownership.ts';
 import {
   isReadOnlyRequest,
   resolveDaemonRequestResultDeadlineMs,
@@ -32,12 +35,24 @@ import {
   buildDaemonHealthPayload,
   normalizeDaemonPublicOrigin,
   nodeHttpRequestUrl,
+  DAEMON_HTTP_CHECKED_RPC_CAPABILITY,
+  DAEMON_HTTP_CHECKED_RPC_ROUTE,
   DAEMON_HTTP_NETWORK_ACCESS_HEADER,
+  type CheckedRpcProtocolRefusal,
   DAEMON_REQUEST_MAX_BYTES,
+  DAEMON_RPC_PREAUTH_TIMEOUT_MS,
+  DAEMON_RPC_PREAUTH_SLOTS,
+  DAEMON_RPC_PREAUTH_REASONS,
 } from '@agent-device/contracts/daemon-http';
 import { readVersion } from '@agent-device/host-kit/version';
 import { readHostCpuArch } from '@agent-device/host-kit/process';
+import {
+  createRpcPreauthSlots,
+  type RpcPreauthSlots,
+  type RpcPreauthWindow,
+} from '@agent-device/host-kit/transport';
 import { shouldStreamRequestProgress } from '@agent-device/daemon-contracts/request-progress-protocol';
+import type { DaemonCapability } from '@agent-device/daemon-contracts/daemon-resolution';
 import { statusCodeForNormalizedError } from '../http-errors.ts';
 import { tryHandleUploadHttpRoute } from '../upload-http.ts';
 import {
@@ -52,8 +67,7 @@ import { tryHandleRequestDiagnosticsHttpRoute } from '../request-diagnostics-htt
 import { tryHandleHostAdminHttpRoute } from '../host-lease-http.ts';
 import type { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
-  authorizeAuxiliaryHttpRequest,
-  authorizeDiagnosticsHttpRequest,
+  createAuxiliaryHttpAuthorizer,
   enforceDaemonToken,
   loadHttpAuthHook,
   restrictRemoteHttpRequest,
@@ -81,12 +95,32 @@ import {
   type TenantTrustDecision,
 } from './tenant-trust.ts';
 import { refuseStaleDaemonInstance } from './http-instance-precondition.ts';
+import {
+  readCheckedRpcProtocolRefusal,
+  refuseCheckedRpcCredential,
+  sendCheckedRpcProtocolRefusal,
+  withUnregisteredTrackingId,
+} from './http-checked-rpc.ts';
+import type { HostedAuxiliaryAdmission } from '../hosted-attachment-admission.ts';
 
 const MAX_HTTP_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
+/** What this daemon serves over HTTP beyond the base RPC contract, as `/health` advertises it. */
+const DAEMON_HTTP_CAPABILITIES: readonly DaemonCapability[] = [
+  'script-artifacts',
+  DAEMON_HTTP_CHECKED_RPC_CAPABILITY,
+  'lease-admission',
+  'android-dp-coordinates',
+  'session-lease-id',
+];
 
 export async function createDaemonHttpServer(options: {
+  instanceId?: string;
   handleRequest: DaemonInvokeFn;
   leaseRegistry?: LeaseRegistry;
+  hostAdminEnabled?: boolean;
+  admitAuxiliary?: HostedAuxiliaryAdmission;
+  startupRecovered?: Promise<void>;
+  leaseLifecycleProvider?: LeaseLifecycleProvider;
   endSessionsForLease?: (leaseId: string) => Promise<void>;
   token?: string;
   /** Fixed public origin for upload tickets. */
@@ -102,7 +136,10 @@ export async function createDaemonHttpServer(options: {
    * then does not exist and a remote caller is told the record is unavailable
    * rather than handed a daemon-host path.
    */
-  resolveRequestDiagnosticsPath?: (ref: DiagnosticsRecordRef) => string;
+  resolveRequestDiagnosticsPath?: (
+    ref: DiagnosticsRecordRef,
+    directory: 'request-records' | 'requests-unleased',
+  ) => string;
   /**
    * Hears about a `/rpc` flow rejection this server answered itself, because no part of the flow
    * reached the answer. The daemon-level sinks live in the runtime, outside any request, so the
@@ -115,13 +152,18 @@ export async function createDaemonHttpServer(options: {
     options.publicOrigin === undefined
       ? undefined
       : normalizeDaemonPublicOrigin(options.publicOrigin);
-  const instanceId = randomUUID();
+  const instanceId = options.instanceId ?? randomUUID();
   const hostArch = await readHostCpuArch();
   const leaseBackends = LEASE_BACKENDS.filter(
     (backend) => backend !== 'macos-app' || process.platform === 'darwin',
   );
   const environment = options.env;
   const authHook = await loadHttpAuthHook(environment, options.cwd);
+  const authorizeAuxiliary = createAuxiliaryHttpAuthorizer({
+    authHook,
+    expectedToken: options.token,
+    admitAttachment: options.admitAuxiliary,
+  });
   const {
     handleRequest,
     token,
@@ -129,6 +171,10 @@ export async function createDaemonHttpServer(options: {
     resolveRequestDiagnosticsPath,
     onUnownedRequestFailure,
   } = options;
+  const acquirePreauth = createRpcPreauthSlots(
+    DAEMON_RPC_PREAUTH_SLOTS,
+    DAEMON_RPC_PREAUTH_TIMEOUT_MS,
+  );
   const onRequest = AsyncResource.bind((req: http.IncomingMessage, res: http.ServerResponse) => {
     const ingressUrl = nodeHttpRequestUrl(req.url, req.rawHeaders, req.socket instanceof TLSSocket);
     if (!ingressUrl) {
@@ -143,7 +189,7 @@ export async function createDaemonHttpServer(options: {
         JSON.stringify(
           buildDaemonHealthPayload('agent-device-daemon', readVersion(), {
             instanceId,
-            capabilities: ['script-artifacts'],
+            capabilities: DAEMON_HTTP_CAPABILITIES,
             hostArch,
             leaseBackends,
           }),
@@ -153,6 +199,7 @@ export async function createDaemonHttpServer(options: {
     }
 
     if (
+      options.hostAdminEnabled !== false &&
       token &&
       options.leaseRegistry &&
       tryHandleHostAdminHttpRoute({
@@ -160,6 +207,8 @@ export async function createDaemonHttpServer(options: {
         res,
         expectedToken: token,
         registry: options.leaseRegistry,
+        startupRecovered: options.startupRecovered,
+        leaseLifecycleProvider: options.leaseLifecycleProvider,
         endSessionsForLease: options.endSessionsForLease,
       })
     ) {
@@ -172,16 +221,7 @@ export async function createDaemonHttpServer(options: {
         res,
         token: resolveToken({}, req.headers),
         origin: publicOrigin ?? ingressUrl.origin,
-        authorize: async (request) =>
-          await authorizeAuxiliaryHttpRequest({
-            req: request.req,
-            res: request.res,
-            authHook,
-            expectedToken: token,
-            daemonRequest: request.daemonRequest,
-            signal: request.signal,
-            commit: request.commit,
-          }),
+        authorize: authorizeAuxiliary,
       })
     ) {
       return;
@@ -193,14 +233,7 @@ export async function createDaemonHttpServer(options: {
         res,
         retainArtifacts,
         hostEnv: environment,
-        authorize: async (request) =>
-          await authorizeAuxiliaryHttpRequest({
-            req: request.req,
-            res: request.res,
-            authHook,
-            expectedToken: token,
-            daemonRequest: request.daemonRequest,
-          }),
+        authorize: authorizeAuxiliary,
       })
     ) {
       return;
@@ -212,24 +245,23 @@ export async function createDaemonHttpServer(options: {
         req,
         res,
         resolveRecordPath: resolveRequestDiagnosticsPath,
-        authorize: async (request) =>
-          await authorizeDiagnosticsHttpRequest({
-            ...request,
-            authHook,
-            expectedToken: token,
-            leaseRegistry: options.leaseRegistry,
-          }),
+        authorize: async (request) => await authorizeAuxiliary(request, options.leaseRegistry),
       })
     ) {
       return;
     }
 
-    if (req.method !== 'POST' || req.url !== '/rpc') {
+    const checked = req.url === DAEMON_HTTP_CHECKED_RPC_ROUTE;
+    if (req.method !== 'POST' || (req.url !== '/rpc' && !checked)) {
       res.statusCode = 404;
       res.end('Not found');
       return;
     }
 
+    const preauth = headerProvesDaemonToken(req, authHook, token)
+      ? undefined
+      : openPreauthWindow(acquirePreauth, res);
+    if (preauth === null) return;
     readRpcRequestBody(req, res, (body) => {
       // The flow owns this request's lifetime, so this call site must neither hold lifetime state
       // nor re-run it; the `catch` reports the failure to the daemon-level sink and answers. That
@@ -243,9 +275,14 @@ export async function createDaemonHttpServer(options: {
         expectedToken: token,
         instanceId,
         handleRequest,
-      }).catch((error: unknown) => {
-        sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
-      });
+        checked,
+        preauth,
+      })
+        .catch((error: unknown) => {
+          sendUnownedRpcRequestFailure(res, onUnownedRequestFailure, error);
+        })
+        // A refusal answered behind an earlier response ends its window now, not at close.
+        .finally(() => preauth?.end());
     });
   });
   // Socket ingress ceilings from one owner (ingress-budget.ts). They bound socket ingress
@@ -269,6 +306,42 @@ export async function createDaemonHttpServer(options: {
   return server;
 }
 
+/**
+ * A header that carries the daemon token authenticates the caller before its body is read. Any
+ * other caller may carry its token in the body, or meets the auth hook, which reads the body.
+ */
+function headerProvesDaemonToken(
+  req: http.IncomingMessage,
+  authHook: HttpAuthHook | null,
+  token: string | undefined,
+): boolean {
+  return !authHook && (!token || !enforceDaemonToken(resolveToken({}, req.headers), token));
+}
+
+/**
+ * Opens a pre-auth window whose deadline destroys the connection. When every slot is held, it
+ * answers a retryable 503 that closes the connection before the body is read, and returns `null`.
+ */
+function openPreauthWindow(
+  acquire: RpcPreauthSlots,
+  res: http.ServerResponse,
+): RpcPreauthWindow | null {
+  const closed = new AbortController();
+  const preauth = acquire(closed.signal, () => res.destroy());
+  if (!preauth) {
+    const error = new AppError('COMMAND_FAILED', 'Too many unauthenticated requests', {
+      reason: DAEMON_RPC_PREAUTH_REASONS.preauthBusy.reason,
+      dispatched: 'no',
+      retriable: true,
+    });
+    res.setHeader('connection', 'close');
+    sendRpcRefusal(res, rpcRefusal(null, -32000, error.message, 503, normalizeError(error)));
+    return null;
+  }
+  res.once('close', () => closed.abort());
+  return preauth;
+}
+
 /** Accumulates one `/rpc` body and hands it to the flow once the stream ends. */
 function readRpcRequestBody(
   req: http.IncomingMessage,
@@ -287,6 +360,7 @@ function readRpcRequestBody(
   });
 
   req.on('error', () => {
+    body = '';
     if (!res.headersSent) {
       sendRpcRefusal(res, rpcParseErrorRefusal());
     }
@@ -295,7 +369,10 @@ function readRpcRequestBody(
   req.on(
     'end',
     AsyncResource.bind(() => {
-      onBody(body);
+      const text = body;
+      // A queued response keeps this request alive, so the listener must not keep its body.
+      body = '';
+      onBody(text);
     }),
   );
 }
@@ -314,8 +391,17 @@ async function handleRpcRequest(params: {
   expectedToken: string | undefined;
   instanceId: string;
   handleRequest: DaemonInvokeFn;
+  /** The call came on the checked route, so its protocol is checked before dispatch. */
+  checked: boolean;
+  /** Absent when the caller's header already proved the daemon token. */
+  preauth: RpcPreauthWindow | undefined;
 }): Promise<void> {
-  const { req, res, body, authHook, expectedToken, instanceId, handleRequest } = params;
+  const { req, res, body, authHook, expectedToken, instanceId, handleRequest, checked } = params;
+  const { preauth } = params;
+  // A checked call proves its credential before anything reads its protocol or method. One on
+  // another protocol then takes the `/rpc` flow and is refused only once every auth gate passed.
+  if (checked && refuseCheckedRpcCredential(req, res, body, expectedToken)) return;
+  const protocolRefusal = readCheckedRpcProtocolRefusal(req, checked);
   const validated = validateRpcRequestEnvelope(body);
   if (!validated.ok) {
     sendRpcRefusal(res, validated.refusal);
@@ -338,7 +424,9 @@ async function handleRpcRequest(params: {
       method: validated.method,
       params: validated.params,
       lifetime,
-    });
+      protocolRefusal,
+      preauth,
+    }).finally(() => preauth?.end());
     if (admission.outcome !== 'admitted') {
       if (admission.outcome === 'rejected') {
         sendRpcRefusal(res, admission.refusal);
@@ -355,9 +443,9 @@ async function handleRpcRequest(params: {
       lifetime,
     });
   } catch (error) {
-    // Reached only when the call never got as far as an invocation: unsound method params
-    // or a duplicate tracking id. The failure answer is on its way, so a socket closing
-    // after it is not a client walking out on work still in flight.
+    // Reached only when the call never got as far as an invocation: unsound method params, a
+    // pre-auth window that ran out, or a duplicate tracking id. The failure answer is on its
+    // way, so a socket closing after it is not a client walking out on work still in flight.
     lifetime.markHandlerCompleted();
     sendRpcRequestFailure(res, validated.rpcRequest.id, normalizeError(error));
   } finally {
@@ -473,8 +561,9 @@ function sendRpcRefusal(res: http.ServerResponse, refusal: RpcRefusal): void {
 type RpcRequestLifetime = {
   /**
    * Stamps the daemon's request tracking id into `meta` and registers the request's AbortSignal
-   * under it. An id already in flight throws `duplicate_request_id` from here, so the caller
-   * that loses the race never reaches the auth gate with it.
+   * under it. Only an authenticated call reaches it, so an unauthenticated caller can neither
+   * hold a tenant's id nor learn that it is in flight. An id already in flight throws
+   * `duplicate_request_id` from here.
    */
   admit(daemonRequest: DaemonRequest): DaemonRequest;
   /**
@@ -557,8 +646,8 @@ function beginRpcRequestLifetime(params: {
 // token is compared, and a stale daemon instance after it.
 
 /**
- * The gate's answer for one validated call. `answered` is the stale-daemon-instance refusal,
- * which writes its own 409 and mismatch header: nothing else may be written for the call.
+ * The gate's answer for one validated call. `answered` is a refusal that wrote its own 409 and
+ * header, the stale daemon instance or a checked call's protocol: nothing else may be written.
  */
 type RpcRequestAdmission =
   | { outcome: 'admitted'; daemonRequest: DaemonRequest }
@@ -566,9 +655,8 @@ type RpcRequestAdmission =
   | { outcome: 'answered' };
 
 /**
- * Turns a validated call into a request its caller may run. The tracking-id registration runs
- * ahead of the gates on purpose, so a request id already in flight is refused as
- * `duplicate_request_id` before the operator's hook sees the call. Malformed wire input throws
+ * Turns a validated call into a request its caller may run. The gates see the tracking id stamped
+ * but unregistered; only a call that passes every gate registers it. Malformed wire input throws
  * (`methodToDaemonRequest` validates params as INVALID_ARGS) and never reaches the gates.
  */
 async function admitRpcRequest(params: {
@@ -582,8 +670,13 @@ async function admitRpcRequest(params: {
   method: string;
   params: Record<string, unknown>;
   lifetime: RpcRequestLifetime;
+  /** A checked call's protocol refusal, answered once the caller passes the auth gates. */
+  protocolRefusal: CheckedRpcProtocolRefusal | undefined;
+  /** Absent when the caller's header already proved the daemon token. */
+  preauth: RpcPreauthWindow | undefined;
 }): Promise<RpcRequestAdmission> {
   const { req, res, authHook, expectedToken, instanceId, rpcRequest, method, lifetime } = params;
+  const { protocolRefusal, preauth } = params;
   const wireRequest = methodToDaemonRequest(method, params.params, req.headers);
   // A command call naming no command is params the router cannot route.
   if (namesNoCommand(method, wireRequest)) {
@@ -597,7 +690,7 @@ async function admitRpcRequest(params: {
       ),
     };
   }
-  const daemonRequest = lifetime.admit(wireRequest);
+  const daemonRequest = withUnregisteredTrackingId(wireRequest, rpcRequest.id);
 
   // Captured before the hook runs: what the caller claimed is an input to the trust
   // decision, never an identity.
@@ -607,6 +700,7 @@ async function admitRpcRequest(params: {
     headers: req.headers,
     rpcRequest,
     daemonRequest,
+    signal: preauth?.signal,
   });
   if (!authResult.ok) {
     return {
@@ -626,13 +720,19 @@ async function admitRpcRequest(params: {
   if (tokenError) {
     return refused(rpcRequest, -32000, tokenError, 401);
   }
+  if (protocolRefusal) {
+    sendCheckedRpcProtocolRefusal(res, rpcRequest.id, protocolRefusal);
+    return { outcome: 'answered' };
+  }
   if (refuseStaleDaemonInstance(req, res, rpcRequest.id ?? null, instanceId)) {
     return { outcome: 'answered' };
   }
 
+  // A caller that left or ran out its window never registers its tracking id.
+  preauth?.signal.throwIfAborted();
   return {
     outcome: 'admitted',
-    daemonRequest: stampAdmittedIdentity(daemonRequest, tenantTrust, authHook, req),
+    daemonRequest: lifetime.admit(stampAdmittedIdentity(daemonRequest, tenantTrust, authHook, req)),
   };
 }
 
@@ -679,9 +779,18 @@ function stampAdmittedIdentity(
       sessionIsolation: tenantTrust.attested ? 'tenant' : daemonRequest.meta?.sessionIsolation,
     },
   };
-  if (admitted.flags?.tenant !== undefined) {
+  if (
+    admitted.flags?.tenant !== undefined &&
+    (tenantTrust.attested || typeof daemonRequest.meta?.tenantId === 'string')
+  ) {
     admitted = { ...admitted, flags: { ...admitted.flags, tenant: tenantTrust.tenantId } };
   }
+  // The trusted tenant routes the request. A tenant the caller declared is still a lease claim.
+  admitted = withDisplacedLeaseClaims(admitted, {
+    tenantId: [daemonRequest.meta?.tenantId, daemonRequest.flags?.tenant].filter(
+      (declared) => declared !== tenantTrust.tenantId,
+    ),
+  });
   // Consumers reading the flag rather than the meta (`session-doctor-options.ts`) must not
   // see the isolation the meta just overrode.
   if (tenantTrust.attested && admitted.flags?.sessionIsolation !== undefined) {
@@ -801,7 +910,10 @@ function sendRpcRequestFailure(
 
 function rpcAnswerFor(rpcRequest: JsonRpcRequest, daemonResponse: DaemonResponse): JsonRpcResponse {
   if (daemonResponse.ok) {
-    return { jsonrpc: '2.0', id: rpcRequest.id ?? null, result: daemonResponse };
+    const result = daemonResponse.data
+      ? { ...daemonResponse, data: httpResponseData(daemonResponse.data) }
+      : daemonResponse;
+    return { jsonrpc: '2.0', id: rpcRequest.id ?? null, result };
   }
   return createRpcError(
     rpcRequest.id ?? null,
@@ -809,6 +921,17 @@ function rpcAnswerFor(rpcRequest: JsonRpcRequest, daemonResponse: DaemonResponse
     daemonResponse.error.message,
     daemonResponse.error,
   );
+}
+
+function httpResponseData(data: DaemonResponseData): DaemonResponseData {
+  if (!Array.isArray(data.results)) return screenshotWireData(data);
+  return {
+    ...data,
+    results: data.results.map((step: unknown) => {
+      if (!isRecord(step) || step.command !== 'screenshot' || !isRecord(step.data)) return step;
+      return { ...step, data: screenshotWireData(step.data) };
+    }),
+  };
 }
 
 // A successful plain answer has no status to choose; 200 is `sendJson`'s own default.

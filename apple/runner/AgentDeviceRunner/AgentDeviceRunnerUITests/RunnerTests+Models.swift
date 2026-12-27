@@ -15,8 +15,11 @@ enum CommandType: String, Codable, CaseIterable {
   case findText
   case querySelector
   case readText
+  /// Hit-tests the screen at a point and reads the receiving element up to the target's frame.
+  case touchReceiver
   case snapshot
   case accessibilityAudit
+  case voiceover
   case screenshot
   case backInApp
   case home
@@ -25,8 +28,11 @@ enum CommandType: String, Codable, CaseIterable {
   case actionButton
   case volumeUp
   case volumeDown
+  case lockScreen
+  case unlockScreen
   case keyboardDismiss
   case keyboardReturn
+  case keyboardPress
   case keyboardStatus
   case alert
   case sequence
@@ -62,8 +68,7 @@ enum CommandLaunchPolicy: Equatable {
   case noApp
   /// Answers from the surface that already has focus, where activating an app would cancel exactly
   /// what the command is about: an in-place system surface, or a press that belongs to the system.
-  /// Only iOS registers surfaces that can be served in place, and
-  /// `prepareActiveCommandContext` is where that one platform exception is written.
+  /// When PineBoard hosts the prompt, alert commands inspect or answer it without activating the app behind it.
   case presentedSurface
   /// Refuses with `APP_NOT_RUNNING` rather than starting a stopped app, because `activate()` on a
   /// not-running app is a bare launch (#2852). The refusal is about a session app, so it answers an
@@ -79,7 +84,7 @@ enum CommandLaunchPolicy: Equatable {
   case mayLaunch
 }
 
-/// Runner command traits — see CONTEXT.md ("Runner command traits").
+/// Runner command traits.
 ///
 /// Single source of truth for how the runner classifies one request. Each fact names the one
 /// decision that reads it, so opting a command out of a decision is a declaration about that
@@ -240,21 +245,33 @@ struct RunnerLitPanelFact: Codable {
   let heightPt: Double
 }
 
+/// Explicit non-default iOS session surface addressed directly by the runner.
+enum RunnerSurface: String, Codable, Equatable {
+  case springboard
+}
+
 struct Command: Codable {
   let command: CommandType
   let commandId: String?
   let statusCommandId: String?
   let appBundleId: String?
+  let surface: String?
+  let keyboardPress: RunnerKeyboardPress?
   let text: String?
   let selectorKey: String?
   let selectorValue: String?
   /// `querySelector` only: answer the lean per-element hittability read instead of a node.
   let hittabilityProbe: Bool?
+  /// `touchReceiver` only: the frame of the element the press means to reach.
+  let targetRect: SnapshotRect?
   let allowNonHittableCoordinateFallback: Bool?
   let delayMs: Int?
   let textEntryMode: String?
   let action: String?
+  /// `alert accept` only: tap nothing unless the resolved alert is the marked launch confirmation.
+  let launchConfirmationOnly: Bool?
   let includesKeyboard: Bool?
+  let displayViewport: Bool?
   let x: Double?
   let y: Double?
   let button: String?
@@ -267,6 +284,8 @@ struct Command: Codable {
   let amount: Double?
   let pixels: Double?
   let scrollReleaseBehavior: ScrollReleaseBehavior?
+  let scrollContainerRect: SnapshotRect?
+  let scrollStartOccluders: [SnapshotRect]?
   let orientation: String?
   let gesturePlan: RunnerGesturePlan?
   let outPath: String?
@@ -289,11 +308,25 @@ struct Command: Codable {
 }
 
 extension Command {
+  /// Validated non-default iOS surface when `surface` names `"springboard"`.
+  /// Absent or `"app"` returns `nil` so app-session routing stays unchanged.
+  var resolvedIosSurface: RunnerSurface? {
+    guard let raw = surface?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      !raw.isEmpty, raw != "app"
+    else {
+      return nil
+    }
+    return RunnerSurface(rawValue: raw)
+  }
+
   /// How the runner classifies this request. Exhaustive by construction: a new CommandType cannot
   /// compile without choosing a group, and the facts that depend on the payload are settled here
   /// rather than re-read by each consumer.
   var traits: CommandTraits {
     switch command {
+    case .voiceover:
+      return .runnerCaptureRead(retainsJournalResponseJson: true)
+
     // The gesture families, each classified with what it is built from. keyboardReturn is the
     // sibling of keyboardDismiss (missing from the historical switch — drift the table now
     // prevents). .scroll is the fused frame-resolve + drag scroll and .desktopScroll the macOS
@@ -303,7 +336,14 @@ extension Command {
          .keyboardDismiss, .keyboardReturn, .sequence, .gesture:
       return .interaction
 
-    case .findText, .readText, .gestureViewport, .keyboardStatus, .accessibilityAudit:
+    case .keyboardPress:
+      return CommandTraits(
+        isInteraction: true, launchPolicy: .existingApp, convertsRecordedFailure: true,
+        retainsJournalResponseJson: true, isReadOnly: false
+      )
+
+    case .findText, .readText, .touchReceiver, .gestureViewport, .keyboardStatus,
+         .accessibilityAudit:
       return .appRead(retainsJournalResponseJson: true)
 
     case .snapshot:
@@ -333,7 +373,9 @@ extension Command {
     case .pasteboardWrite:
       return .deviceState
 
-    case .actionButton, .volumeUp, .volumeDown:
+    // The lock screen belongs to the system: activating the session app first would dismiss the
+    // lock screen `lockScreen` shows, or bring forward the app `unlockScreen` must leave in place.
+    case .actionButton, .volumeUp, .volumeDown, .lockScreen, .unlockScreen:
       return .presentedSurfaceMutation
 
     case .querySelector:
@@ -427,6 +469,9 @@ struct SequenceStep: Codable {
   /// For `tap` steps on iOS non-tv: use the synthesized HID fast path instead of the
   /// drag-based XCUICoordinate path, matching the individual command behavior.
   let synthesized: Bool?
+  /// For a synthesized `tap` step after the first of one press series, in any chunk: on a
+  /// simulator its contact goes down no sooner than 50 ms after the series' previous tap lifted.
+  var continuesSeries: Bool? = nil
 }
 
 /// Per-step result for a `sequence` response. `ok:false` carries the failing step's
@@ -503,13 +548,15 @@ struct TargetActivationFactPayload: Codable {
 
 struct DataPayload: Codable {
   var auditIssues: [NativeAuditIssuePayload]?
+  var enabled: Bool?
+  var speech: String?
   var message: String?
   var imageBase64: String?
   var text: String?
   var found: Bool?
   var items: [String]?
-  /// Set on an alert read that is SpringBoard's `Open in “<App>”?` launch confirmation, in the
-  /// device's language; absent otherwise.
+  /// Set on an alert read that is the system-modal host's `Open in “<App>”?` launch confirmation, in
+  /// the device's language; absent otherwise.
   var launchConfirmationPrompt: Bool?
   var nodes: [PresentedNode]?
   var truncated: Bool?
@@ -524,6 +571,9 @@ struct DataPayload: Codable {
   /// positive evidence and `unknown` otherwise; `absent` belongs to a producer that can read window
   /// structure, and a tier that classified nothing publishes no key at all.
   var presentedSurface: PresentedSurface?
+  /// True when the post-alert physical-iOS probe saw SpringBoard owning central screen points over
+  /// a full-screen session app. Disclosure only: the app tree remains intact.
+  var springboardOverlay: Bool? = nil
   /// The keyboard band this capture measured, when the tier that answered reads keyboards at all
   /// (#2660). Absent means the query-sweep or private-AX tier answered, and the daemon's tap guard
   /// keeps deriving the band from the tree.
@@ -546,6 +596,9 @@ struct DataPayload: Codable {
   var lifecycleErrorCode: String?
   var lifecycleErrorMessage: String?
   var lifecycleErrorHint: String?
+  /// The alert a recorded `accept` or `dismiss` choice refusal saw, as its live reply carried it.
+  var lifecycleErrorAlertTitle: String?
+  var lifecycleErrorAlertButtons: [String]?
   var visible: Bool?
   var wasVisible: Bool?
   var dismissed: Bool?
@@ -557,9 +610,6 @@ struct DataPayload: Codable {
   /// readable. Absent when the key carries none, or there is no key to read.
   var keyboardReturnKeyLabel: String?
   var orientation: String?
-  var gestureFallback: String?
-  var gestureFallbackMessage: String?
-  var gestureFallbackHint: String?
   // Scroll keyboard avoidance evidence (#2500): the swipe was clipped to the band above an
   // on-screen keyboard, and where that band ended. `referenceHeight` already names the clipped axis.
   var keyboardAvoided: Bool?
@@ -599,6 +649,73 @@ struct DataPayload: Codable {
   var matchCount: Int?
   var hittable: Bool?
   var rect: SnapshotRect?
+  /// The `touchReceiver` read: `measured` beside `receiverChain`, `windowed` when the app does
+  /// not fill the screen, or `failed` when the hit test or a read failed.
+  var receiverRead: String?
+  /// The element hit-tested at the point, then its ancestors, nearest first, up to the first
+  /// one whose frame holds the target's frame.
+  var receiverChain: [TouchReceiverElementPayload]?
+}
+
+private func decodeTouchReceiverRect(_ raw: Any?) -> SnapshotRect? {
+  guard let rect = raw as? [String: Any],
+    let x = (rect["x"] as? NSNumber)?.doubleValue,
+    let y = (rect["y"] as? NSNumber)?.doubleValue,
+    let width = (rect["width"] as? NSNumber)?.doubleValue,
+    let height = (rect["height"] as? NSNumber)?.doubleValue
+  else { return nil }
+  return SnapshotRect(x: x, y: y, width: width, height: height)
+}
+
+/// The identified virtual accessibility container backed by a Metal canvas (e.g. PHPicker's
+/// `photos_layout` `UIAccessibilityElement` over its `MTKView` surface).
+struct TouchReceiverVirtualContainerPayload: Codable, Equatable {
+  let identifier: String
+  let rect: SnapshotRect
+
+  init(identifier: String, rect: SnapshotRect) {
+    self.identifier = identifier
+    self.rect = rect
+  }
+
+  init?(_ entry: [String: Any]) {
+    guard let identifier = entry["identifier"] as? String,
+      !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let rect = decodeTouchReceiverRect(entry["rect"])
+    else { return nil }
+    self.identifier = identifier
+    self.rect = rect
+  }
+}
+
+/// One element of a `touchReceiver` chain, in screen points.
+struct TouchReceiverElementPayload: Codable, Equatable {
+  let identifier: String?
+  let label: String?
+  let rect: SnapshotRect
+  let virtualContainer: TouchReceiverVirtualContainerPayload?
+
+  init(
+    identifier: String?,
+    label: String?,
+    rect: SnapshotRect,
+    virtualContainer: TouchReceiverVirtualContainerPayload? = nil
+  ) {
+    self.identifier = identifier
+    self.label = label
+    self.rect = rect
+    self.virtualContainer = virtualContainer
+  }
+
+  init?(_ entry: [String: Any]) {
+    guard let rect = decodeTouchReceiverRect(entry["rect"]) else { return nil }
+    self.identifier = entry["identifier"] as? String
+    self.label = entry["label"] as? String
+    self.rect = rect
+    self.virtualContainer = (entry["virtualContainer"] as? [String: Any]).flatMap(
+      TouchReceiverVirtualContainerPayload.init
+    )
+  }
 }
 
 /// Mirrors the TS `FillVerificationTarget`; its nullable identity fields encode as explicit nulls.
@@ -725,11 +842,17 @@ struct ErrorPayload: Codable {
   /// Only on an iOS `BACK_SWIPE_NO_CHANGE`: the dismiss controls in the top band the caller may press
   /// instead. Absent when there are none.
   var dismissControls: [DismissControlPayload]? = nil
+  /// Only on an alert `accept` or `dismiss` choice refusal: the alert's title and its enabled
+  /// buttons' labels, so the caller can name one with `--label`.
+  var alertTitle: String? = nil
+  var alertButtons: [String]? = nil
   private enum CodingKeys: String, CodingKey {
     case code
     case message
     case hint
     case dismissControls
+    case alertTitle
+    case alertButtons
   }
 
   static func targetAppUnavailable(bundleId: String?) -> ErrorPayload {

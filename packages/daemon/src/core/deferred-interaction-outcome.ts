@@ -3,7 +3,11 @@ import type { SettleObservation, SurfaceScopedNodes } from '@agent-device/contra
 import type { PostOpenObservation } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { SnapshotCaptureAnnotations } from '@agent-device/contracts/capture';
 import { isApplePlatform, isMobilePlatform } from '@agent-device/kernel/device';
-import { formatRole, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  isStaticTextNode,
+  snapshotNodeKind,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
 import {
@@ -20,6 +24,7 @@ import {
   areInteractionSurfaceSignaturesStable,
   buildInteractionSurfaceSignature,
   classifyPostGestureBaselineEvidence,
+  hasNewIdentifiedContent,
   haveIdenticalDiscriminatingSurfaces,
   summarizeDiscriminatingSurfaceDivergence,
   snapshotSurfaceComparisonKey,
@@ -73,7 +78,19 @@ export type DeferredInteractionOutcomeMark = {
    * one surface, which is exactly when that published tree may stand as the baseline.
    */
   settle?: SettleObservation | undefined;
+  /**
+   * Set when the dispatch sent no gesture: the surface `holdDeferredSurface` read before the ADR 0014
+   * seam. The mutation then marks nothing, and the session keeps what it held before it.
+   */
+  noGesture?: HeldDeferredSurface | undefined;
 };
+
+/** The session's deferred surface as a mutation found it, before its ADR 0014 seam could retire it. */
+export type HeldDeferredSurface = { readonly surface: DeferredSurface | undefined };
+
+export function holdDeferredSurface(session: SessionState): HeldDeferredSurface {
+  return { surface: session.deferredSurface };
+}
 
 export function markDeferredInteractionOutcome(
   params: DeferredInteractionOutcomeMark & { session: SessionState },
@@ -87,7 +104,16 @@ export function markDeferredInteractionOutcome(
     androidFreshnessBaseline,
     preActionTree,
     settle,
+    noGesture,
   } = params;
+  if (noGesture) {
+    // Nothing moved, so the earlier mutation's record still describes the screen. A `stabilize`
+    // record survives the seam on its own; a `recheck` record the seam retired comes back.
+    if (noGesture.surface?.kind === 'recheck' && session.deferredSurface === undefined) {
+      session.deferredSurface = noGesture.surface;
+    }
+    return;
+  }
   if (isNavigationSensitiveAction(action)) {
     // A converged settle stored its final capture as the session snapshot (`diff` is attached only
     // then). When the helper also proved that capture a complete read after a cache reset, it is
@@ -288,9 +314,9 @@ function showsFirstScreen(nodes: readonly SnapshotNode[]): boolean {
     if (isViewportRootNode(node)) continue;
     const reading = node.label?.trim() || node.value?.trim();
     if (!reading) continue;
-    const role = formatRole(node.type ?? '');
+    const role = snapshotNodeKind(node);
     if (BUSY_INDICATOR_ROLES.has(role)) continue;
-    if (role !== 'text') return true;
+    if (!isStaticTextNode(node)) return true;
     texts.add(reading);
     if (texts.size > 1) return true;
   }
@@ -341,6 +367,7 @@ type DeferredOutcomeCaptureParams = {
   interactiveOnly: boolean;
   androidFreshnessMode?: SnapshotFreshnessMode;
   capture: () => Promise<DeferredOutcomeSnapshotAttempt>;
+  assertCurrent?: () => void;
 };
 
 export type DeferredOutcomeCaptureResult = {
@@ -380,6 +407,7 @@ async function capturePostGestureAwareSnapshot(
 ): Promise<DeferredOutcomeCaptureResult> {
   const stabilized = await capturePostGestureStabilizedResult({
     session: params.session,
+    assertCurrent: params.assertCurrent,
     capture: async () => await capturePostActionSnapshotAttempt(params),
     readSnapshot: (attempt) => attempt.snapshot,
   });
@@ -389,6 +417,7 @@ async function capturePostGestureAwareSnapshot(
 async function capturePostActionSnapshotAttempt(
   params: DeferredOutcomeCaptureParams & { session: SessionState },
 ): Promise<DeferredOutcomeSnapshotAttempt> {
+  params.assertCurrent?.();
   const freshness = getActiveAndroidSnapshotFreshness(params.session);
   if (freshness && params.device.platform === 'android') {
     return await captureAndroidFreshnessRecoveredAttempt(params, freshness);
@@ -407,12 +436,12 @@ export async function capturePostGestureStabilizedResult<T>(params: {
   session: SessionState | undefined;
   capture: () => Promise<T>;
   readSnapshot: (result: T) => SnapshotState;
-  initial?: T;
+  assertCurrent?: () => void;
 }): Promise<PostGestureStabilityOutcome<T>> {
   const { session, capture, readSnapshot } = params;
   const pending = pendingSurfaceStabilization(session);
   if (!session || !supportsPostGestureStabilization(session.device) || !pending) {
-    return { value: params.initial ?? (await capture()) };
+    return { value: await capture() };
   }
 
   // Entering the loop consumes the record. It is cleared on every exit: a settled surface, the
@@ -426,7 +455,6 @@ export async function capturePostGestureStabilizedResult<T>(params: {
         baseline: pending.baseline,
         ...(pending.readiness ? { readiness: pending.readiness } : {}),
       },
-      initial: params.initial,
       hooks: {
         capture,
         readSurface: (value) => {
@@ -434,17 +462,21 @@ export async function capturePostGestureStabilizedResult<T>(params: {
           return {
             signature: buildInteractionSurfaceSignature(snapshot.nodes),
             comparisonKey: snapshotSurfaceComparisonKey(snapshot),
+            quietComparisonKey: snapshot.quietComparisonKey,
+            orderedAcquisition: snapshot.orderedAcquisition,
             keyboard: snapshot.keyboard,
           };
         },
         signaturesStable: areInteractionSurfaceSignaturesStable,
         classifyBaselineEvidence: classifyPostGestureBaselineEvidence,
+        hasNewIdentifiedContent,
         surfacesIdentical: haveIdenticalDiscriminatingSurfaces,
         summarizeDivergence: summarizeDiscriminatingSurfaceDivergence,
         showsFirstScreen: (value) => showsFirstScreen(readSnapshot(value).nodes),
       },
     });
   } finally {
+    params.assertCurrent?.();
     clearSurfaceStabilization(session);
   }
 }

@@ -1,5 +1,9 @@
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import { formatRole, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  legacySnapshotRoleSpelling,
+  snapshotNodeKind,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import {
   isFillableType,
   matchesSnapshotScope,
@@ -43,29 +47,29 @@ export function matchesWaitText(
 }
 
 /**
- * Every `role=` spelling this node accepts, in ONE place (#3021): the
- * canonical `kind` vocabulary first, then — during the deprecation window —
- * the node's retired role spelling. The `role=` selector term and the
- * `find role=` locator both read this and nothing else, which is what keeps
+ * Every `role=` spelling this node accepts, in ONE place (#3021, #3531): the canonical `kind`
+ * first, then — during the deprecation window — the node's own historical spellings. The `role=`
+ * selector term and the `find role=` locator both read this and nothing else, which is what keeps
  * the two, and `kind` itself, unable to disagree.
  *
- * The canonical spelling prefers the `kind` the capture published through
- * `attachRefs` and falls back to the same `formatRole` that publishes it, so
- * there is no second normalization of `kind` in this package. The window
- * spells the retired meaning through `@agent-device/contracts` `normalizeType`
- * — the live owner of that spelling, and the SAME function
- * `buildSelectorChainForNode` uses to RECORD `role=` chains — so the window
- * cannot drift from what recorded scripts carry; if `normalizeType` moves,
- * both sides move together. It is node-scoped, never a kind→leaves table:
- * `role=linearlayout` must not start matching a `FrameLayout` row just
- * because the coarse `group` kind renamed both leaves.
+ * The canonical spelling is the `kind` the capture published through `attachRefs` (kernel
+ * `snapshotNodeKind`), so there is no second resolution of `kind` in this package. The window
+ * holds two node-scoped spellings, both owned by kernel/contracts and never copied here:
+ * - the released type-only kind (`legacySnapshotRoleSpelling`), so `role=text` keeps matching a
+ *   text node now resolved as a heading and `role=button` keeps matching a native tab;
+ * - `normalizeType`, the SAME function `buildSelectorChainForNode` uses to RECORD `role=` chains,
+ *   so the window cannot drift from what recorded scripts carry.
+ * Neither is a kind→leaves table: `role=linearlayout` must not start matching a `FrameLayout` row
+ * because the coarse `group` kind names both, and `role=securetextfield` must not match every
+ * text field.
  *
- * Closing the window means deleting the second entry, and only once
- * `buildSelectorChainForNode` stops recording leaf spellings into chains —
- * freshly recorded scripts replay against the window.
+ * Closing the window means deleting the historical entries, and only once
+ * `buildSelectorChainForNode` stops recording leaf spellings into chains — freshly recorded
+ * scripts replay against the window.
  */
 export function roleSpellingsOfNode(node: SnapshotNode): readonly string[] {
-  const kind = node.kind ?? formatRole(node.type ?? 'Element');
-  const retired = normalizeType(node.type ?? '');
-  return retired && retired !== kind ? [kind, retired] : [kind];
+  const type = node.type ?? 'Element';
+  return [
+    ...new Set([snapshotNodeKind(node), legacySnapshotRoleSpelling(type), normalizeType(type)]),
+  ].filter(Boolean);
 }

@@ -48,7 +48,10 @@ public struct RawAXNode: Equatable {
   public private(set) var hiddenContentBelow: Bool?
   /// Tap-surface membership retained when presentation removes the keyboard host.
   public var keyboardOwned: Bool?
+  /// Tab ownership retained when scoping removes the owning control (#3531).
+  public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
+  public var isRemote: Bool
 
   public init(
     index: Int,
@@ -66,7 +69,8 @@ public struct RawAXNode: Equatable {
     parentIndex: Int?,
     hiddenContentAbove: Bool?,
     hiddenContentBelow: Bool?,
-    actions: [String]? = nil
+    actions: [String]? = nil,
+    isRemote: Bool = false
   ) {
     self.index = index
     self.type = type
@@ -84,6 +88,7 @@ public struct RawAXNode: Equatable {
     self.hiddenContentAbove = hiddenContentAbove
     self.hiddenContentBelow = hiddenContentBelow
     self.actions = actions
+    self.isRemote = isRemote
   }
 
   func replacing(rect: SnapshotRect, hittable: Bool?) -> RawAXNode {
@@ -257,6 +262,7 @@ public struct SnapshotAcquisition {
       }
       return node
     }
+    self.nodes = SnapshotTabOwnership.annotate(self.nodes)
     self.truncated = truncated
     self.effectiveDepth = effectiveDepth
     self.customActions = customActions
@@ -315,6 +321,7 @@ public struct PresentedNode: Codable, Equatable {
   public let hiddenContentAbove: Bool?
   public let hiddenContentBelow: Bool?
   public let keyboardOwned: Bool?
+  public let roleContext: SnapshotRoleContext?
   public let actions: [String]?
 
   internal init(
@@ -340,6 +347,7 @@ public struct PresentedNode: Codable, Equatable {
     self.hiddenContentAbove = raw.hiddenContentAbove
     self.hiddenContentBelow = raw.hiddenContentBelow
     self.keyboardOwned = raw.keyboardOwned
+    self.roleContext = raw.roleContext
     self.actions = raw.actions
   }
 

@@ -4,6 +4,65 @@ import XCTest
 private let cancelBit: UInt32 = 1 << 7
 
 extension RunnerTests {
+  func testTapContactIsAPlainDownAndLift() {
+    var failure: NSString?
+    var touchDown: ObjCBool = false
+    let events = RunnerTapContactDispatches(-1, &failure, &touchDown)
+    // A plain finger: range, touch and position only, never an edge-swipe or cancel bit.
+    let plainFingerBits: UInt32 = (1 << 0) | (1 << 1) | (1 << 2)
+
+    XCTAssertNil(failure)
+    XCTAssertTrue(touchDown.boolValue)
+    XCTAssertEqual(events.map { $0["touching"]?.boolValue }, [true, false], "touch-down, then touch-up")
+    XCTAssertFalse(events.contains { ($0["mask"]?.uint32Value ?? 0) & ~plainFingerBits != 0 })
+  }
+
+  func testTapContactSendsNothingWithoutItsTerminalEventAndCancelsAFailedLift() {
+    for failingFrame in [0, 1] {
+      var failure: NSString?
+      var touchDown: ObjCBool = true
+      let events = RunnerTapContactDispatches(failingFrame, &failure, &touchDown)
+      XCTAssertNotNil(failure, "frame \(failingFrame)")
+      XCTAssertTrue(events.isEmpty, "frame \(failingFrame): nothing goes down without its terminal event")
+      XCTAssertFalse(touchDown.boolValue, "frame \(failingFrame)")
+    }
+    var failure: NSString?
+    var touchDown: ObjCBool = false
+    let events = RunnerTapContactDispatches(2, &failure, &touchDown)
+    XCTAssertNotNil(failure)
+    XCTAssertTrue(touchDown.boolValue, "the contact went down before the lift failed")
+    XCTAssertEqual(events.map { $0["touching"]?.boolValue }, [true, false], "touch-down, then the cancel")
+    XCTAssertNotEqual((events.last?["mask"]?.uint32Value ?? 0) & cancelBit, 0)
+    XCTAssertEqual(events.last?["restamped"]?.boolValue, true, "stamped at dispatch")
+  }
+
+  func testSeriesTapGoesDownNoSoonerThanTheGapAfterThePreviousLift() {
+    // A touch-down a few milliseconds after the previous lift reaches the app with that lift and is
+    // dropped, so a press series leaves the gap between its taps.
+    let gap = RunnerBackToBackTapContactGapMs(true)
+    XCTAssertGreaterThanOrEqual(gap, 50)
+  }
+
+  func testIndependentTapGoesDownWithoutWaitingForThePreviousTap() {
+    let gap = RunnerBackToBackTapContactGapMs(false)
+    XCTAssertGreaterThanOrEqual(gap, 0)
+    XCTAssertLessThan(gap, 50, "an independent tap does not wait for the series gap")
+  }
+
+  func testSeriesTapThatWouldGoDownPastItsDeadlineSendsNothing() {
+    var missedDeadline: ObjCBool = false
+    var touchDown: ObjCBool = true
+    let missed = RunnerSeriesTapContactDispatchesBeforeDeadline(10, &missedDeadline, &touchDown)
+    XCTAssertTrue(missedDeadline.boolValue, "the gap ends after the deadline")
+    XCTAssertFalse(touchDown.boolValue)
+    XCTAssertTrue(missed.isEmpty)
+
+    let landed = RunnerSeriesTapContactDispatchesBeforeDeadline(500, &missedDeadline, &touchDown)
+    XCTAssertFalse(missedDeadline.boolValue)
+    XCTAssertTrue(touchDown.boolValue)
+    XCTAssertEqual(landed.map { $0["touching"]?.boolValue }, [true, false])
+  }
+
   func testEdgeContactLiftsWithoutUsingTheReservedCancel() {
     var failure: NSString?
     var touchDown: ObjCBool = false
@@ -90,7 +149,7 @@ extension RunnerTests {
     XCTAssertEqual(selection.sender, 0)
     XCTAssertEqual(
       selection.failure,
-      "display 1 has 2 touchscreen HID services without a Transport, so an edge touch cannot choose one"
+      "display 1 has 2 touchscreen HID services without a Transport, so none can be chosen"
     )
   }
 
@@ -130,8 +189,8 @@ extension RunnerTests {
     let otherDisplay = touchscreenSelection([touchscreen(registryID: 5, transport: "CoreDevice", displayUUID: "D2")])
     let unreadableID = touchscreenSelection([touchscreen(registryID: "5" as NSString, transport: "CoreDevice")])
 
-    XCTAssertTrue(otherDisplay.failure?.contains("1 touchscreen service, 0 on this display") == true, otherDisplay.failure ?? "nil")
-    XCTAssertTrue(unreadableID.failure?.contains("1 on this display, 0 with a readable registry ID") == true, unreadableID.failure ?? "nil")
+    XCTAssertTrue(otherDisplay.failure?.contains("1 touchscreen service, 0 with a matching display") == true, otherDisplay.failure ?? "nil")
+    XCTAssertTrue(unreadableID.failure?.contains("1 with a matching display, 0 with a readable registry ID") == true, unreadableID.failure ?? "nil")
   }
 
   private func touchscreen(registryID: Any, transport: Any?, displayUUID: String = "D1") -> [String: Any] {

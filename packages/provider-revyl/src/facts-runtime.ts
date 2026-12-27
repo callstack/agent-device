@@ -1,8 +1,16 @@
 import { deviceShape, type DeviceInfo } from '@agent-device/kernel/device';
-import { applicationLifecycleOperationFacts } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  OPEN_LAUNCH_ARGUMENTS_SUBJECT,
+  applicationLifecycleOperationFacts,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import { elementTextRuntimeOperationFacts } from '@agent-device/contracts/element-text-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
-import { type RuntimeFacts, unavailableFact } from '@agent-device/contracts/platform-runtime';
+import {
+  type RuntimeFacts,
+  type RuntimeOperationFact,
+  unavailableFact,
+  PLATFORM_RUNTIME_REASONS,
+} from '@agent-device/contracts/platform-runtime';
 import { screenshotRuntimeOperationFacts } from '@agent-device/contracts/screenshot-runtime';
 import { selectorObservationRuntimeOperationFacts } from '@agent-device/contracts/selector-observation-runtime';
 import { snapshotRuntimeOperationFacts } from '@agent-device/contracts/snapshot-runtime';
@@ -23,11 +31,15 @@ import {
 } from './interaction-operations.ts';
 
 const uninstallUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not uninstall an app from a session.',
 );
+const pullAppGroupUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Revyl does not expose iOS App Group containers.',
+);
 const appStateUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not report which app the device has in the foreground.',
 );
 /**
@@ -35,28 +47,28 @@ const appStateUnavailable = unavailableFact(
  * os_log or logcat stream the app-log owner reads and reattaches to.
  */
 const appLogUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not expose an app log stream.',
 );
 /** `install_status` reports one install the worker performed, not the device's installed apps. */
 const appInventoryUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not report the apps installed on a session.',
 );
 const networkUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not expose a network capture for a session.',
 );
 const recordingUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl streams the screen for its own viewer and does not expose a recording.',
 );
 const customSnapshotUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Custom snapshot actions are available only on a local iOS runner.',
 );
 const viewportUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl rents a device at the size its model has.',
 );
 /**
@@ -64,32 +76,32 @@ const viewportUnavailable = unavailableFact(
  * Provider ownership never borrows the local family's read, so a text wait polls the captured tree.
  */
 const elementTextUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl-owned devices read element text from the captured tree only.',
 );
 const headlessUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Headless boot is unavailable for provider-owned devices.',
 );
 const prepareUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Apple runner preparation is unavailable for Revyl-owned devices.',
 );
 /** Revyl rents the device to one session, so there is no target to start or stop by hand. */
 const shutdownUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl owns the target lifecycle for provider-owned devices.',
 );
 const runtimeHintsUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Runtime hints are not applied to provider-owned devices.',
 );
 const portReverseUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not expose port reverse; publish the app server at a public URL instead.',
 );
 const audioProbeUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not expose the audio probe.',
 );
 /**
@@ -98,16 +110,29 @@ const audioProbeUnavailable = unavailableFact(
  * tree the text reads fall back to says nothing about them either.
  */
 const perfUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not expose frame, memory, or profiler counters for a session.',
 );
 /** Only the app the session started with can be named, so an unnamed open target cannot be resolved. */
 const openTargetUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl open requires the app the session was started with.',
 );
+/**
+ * The worker starts the app the way the platform does, with no process arguments, so a live open
+ * serves launches but refuses the ones that carry arguments: the subject lets a preflight reader
+ * meet that refusal before it dispatches the launch's first mutation (#5733).
+ */
+const launchArgumentsUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Revyl launches an app without arguments; open a deep link instead.',
+);
+const openApplicationLive: RuntimeOperationFact = Object.freeze({
+  available: true,
+  subjects: Object.freeze({ [OPEN_LAUNCH_ARGUMENTS_SUBJECT]: launchArgumentsUnavailable }),
+});
 const closeTargetUnavailable = unavailableFact(
-  'unsupported-provider-mode',
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl close requires the app the session was started with.',
 );
 
@@ -118,8 +143,16 @@ const closeTargetUnavailable = unavailableFact(
  * rented device.
  */
 export function revylLifecycleFacts(device: DeviceInfo, live: boolean) {
-  const supported = isSupportedRevylRuntimeDevice(device);
+  return lifecycleFacts(isSupportedRevylRuntimeDevice(device), live);
+}
+
+function lifecycleFacts(supported: boolean, live: boolean) {
   const target = supported ? (live ? available : liveSessionUnavailable) : openTargetUnavailable;
+  const openApplication = supported
+    ? live
+      ? openApplicationLive
+      : liveSessionUnavailable
+    : openTargetUnavailable;
   const closeTarget = supported
     ? live
       ? available
@@ -128,7 +161,7 @@ export function revylLifecycleFacts(device: DeviceInfo, live: boolean) {
   return applicationLifecycleOperationFacts({
     resolveOpenTarget: target,
     prepareApplicationOpen: target,
-    openApplication: target,
+    openApplication,
     applyRuntimeHints: runtimeHintsUnavailable,
     clearRuntimeHints: runtimeHintsUnavailable,
     closeApplication: closeTarget,
@@ -142,61 +175,76 @@ export function revylLifecycleFacts(device: DeviceInfo, live: boolean) {
 export function revylFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> {
   return Object.freeze({
     device: { ...deviceShape(device), providerMode: 'provider-runtime' },
-    operations: {
-      accessibilityAudit: unavailableFact('unsupported-provider-mode'),
-      appLogInspect: appLogUnavailable,
-      appLogDoctor: appLogUnavailable,
-      appLogStart: appLogUnavailable,
-      appLogReattach: appLogUnavailable,
-      appLogCleanup: appLogUnavailable,
-      listApps: appInventoryUnavailable,
-      // The build goes to the session's storage and the worker installs it from there.
-      deployApp: available,
-      materializeAppSource: available,
-      deployMaterializedApp: available,
-      sendPushNotification: REVYL_PUSH_UNAVAILABLE,
-      uninstallApp: uninstallUnavailable,
-      appState: appStateUnavailable,
-      networkDump: networkUnavailable,
-      screenRecordingStart: recordingUnavailable,
-      screenRecordingReattach: recordingUnavailable,
-      screenRecordingCleanup: recordingUnavailable,
-      ...snapshotRuntimeOperationFacts({
-        capture: available,
-        customActions: customSnapshotUnavailable,
-        withoutActiveApp: available,
-      }),
-      ...screenshotRuntimeOperationFacts({ capture: available }),
-      // A live selector read needs the local reader's rescue hook, which a rented device has none of,
-      // so both text readings answer from the captured tree like `elementText` does.
-      ...selectorObservationRuntimeOperationFacts({
-        findText: elementTextUnavailable,
-        querySelector: elementTextUnavailable,
-      }),
-      ...viewportRuntimeOperationFacts({ setViewport: viewportUnavailable }),
-      ...revylInteractionOperationFacts(),
-      ...elementTextRuntimeOperationFacts({ readTextAtPoint: elementTextUnavailable }),
-      ...revylNavigationOperationFacts(device),
-      ...revylUnsupportedOperationFacts(),
-      ...revylSettingsOperationFacts(device),
-      ...audioProbeRuntimeOperationFacts({
-        capture: audioProbeUnavailable,
-        query: audioProbeUnavailable,
-      }),
-      ...perfRuntimeOperationFacts({
-        frames: perfUnavailable,
-        memorySample: perfUnavailable,
-        memorySnapshot: perfUnavailable,
-        nativeCapture: perfUnavailable,
-        profileReport: perfUnavailable,
-      }),
-      ensureReady: available,
-      bootTarget: available,
-      bootTargetHeadless: headlessUnavailable,
-      shutdownTarget: shutdownUnavailable,
-      ...revylLifecycleFacts(device, true),
-    },
+    operations: revylOperationFacts(device, revylLifecycleFacts(device, true)),
   });
+}
+
+export function revylProfileFacts(platform: 'ios' | 'android') {
+  return revylOperationFacts(
+    { platform: platform === 'ios' ? 'apple' : 'android' },
+    lifecycleFacts(true, true),
+  );
+}
+
+function revylOperationFacts(
+  device: Pick<DeviceInfo, 'platform'>,
+  lifecycle: ReturnType<typeof revylLifecycleFacts>,
+): RuntimeFacts<PlatformRuntimeOperations>['operations'] {
+  return {
+    accessibilityAudit: unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason),
+    appLogInspect: appLogUnavailable,
+    appLogDoctor: appLogUnavailable,
+    appLogStart: appLogUnavailable,
+    appLogReattach: appLogUnavailable,
+    appLogCleanup: appLogUnavailable,
+    listApps: appInventoryUnavailable,
+    // The build goes to the session's storage and the worker installs it from there.
+    deployApp: available,
+    materializeAppSource: available,
+    deployMaterializedApp: available,
+    sendPushNotification: REVYL_PUSH_UNAVAILABLE,
+    pullAppGroupFile: pullAppGroupUnavailable,
+    uninstallApp: uninstallUnavailable,
+    appState: appStateUnavailable,
+    networkDump: networkUnavailable,
+    screenRecordingStart: recordingUnavailable,
+    screenRecordingReattach: recordingUnavailable,
+    screenRecordingCleanup: recordingUnavailable,
+    ...snapshotRuntimeOperationFacts({
+      capture: available,
+      customActions: customSnapshotUnavailable,
+      withoutActiveApp: available,
+    }),
+    ...screenshotRuntimeOperationFacts({ capture: available }),
+    // A live selector read needs the local reader's rescue hook, which a rented device has none of,
+    // so both text readings answer from the captured tree like `elementText` does.
+    ...selectorObservationRuntimeOperationFacts({
+      findText: elementTextUnavailable,
+      querySelector: elementTextUnavailable,
+    }),
+    ...viewportRuntimeOperationFacts({ setViewport: viewportUnavailable }),
+    ...revylInteractionOperationFacts(),
+    ...elementTextRuntimeOperationFacts({ readTextAtPoint: elementTextUnavailable }),
+    ...revylNavigationOperationFacts(device),
+    ...revylUnsupportedOperationFacts(),
+    ...revylSettingsOperationFacts(device),
+    ...audioProbeRuntimeOperationFacts({
+      capture: audioProbeUnavailable,
+      query: audioProbeUnavailable,
+    }),
+    ...perfRuntimeOperationFacts({
+      frames: perfUnavailable,
+      memorySample: perfUnavailable,
+      memorySnapshot: perfUnavailable,
+      nativeCapture: perfUnavailable,
+      profileReport: perfUnavailable,
+    }),
+    ensureReady: available,
+    bootTarget: available,
+    bootTargetHeadless: headlessUnavailable,
+    shutdownTarget: shutdownUnavailable,
+    ...lifecycle,
+  };
 }
 
 /**
@@ -226,6 +274,7 @@ export const revylUnavailableCells = Object.freeze({
   telephony: REVYL_TELEPHONY_UNAVAILABLE,
   tvRemote: liveSessionUnavailable,
   keyboard: liveSessionUnavailable,
+  voiceOver: liveSessionUnavailable,
   clipboard: liveSessionUnavailable,
   systemButton: liveSessionUnavailable,
   triggerAppEvent: liveSessionUnavailable,

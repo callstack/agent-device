@@ -41,9 +41,9 @@ export function createAppLogLiveHandleFromFinish(
     finish: implementation.finish,
     forceCleanup: async () => {
       const outcome = await implementation.finish();
-      return outcome.status === 'completed'
-        ? { status: 'cleaned' }
-        : { status: 'cleanup-pending', reason: outcome.reason, message: outcome.message };
+      return outcome.status === 'cleanup-pending'
+        ? { status: 'cleanup-pending', reason: outcome.reason, message: outcome.message }
+        : { status: 'cleaned' };
     },
   });
 }
@@ -63,4 +63,20 @@ function assertConfirmedCleanup(outcome: CleanupOutcome, cause?: unknown): void 
     },
     cause,
   );
+}
+
+/** Runs cleanup in order and retains failed steps for retry. */
+export async function settleAppLogCleanupSteps(
+  steps: Set<() => Promise<void>>,
+): Promise<unknown[]> {
+  const failures: unknown[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+      steps.delete(step);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  return failures;
 }

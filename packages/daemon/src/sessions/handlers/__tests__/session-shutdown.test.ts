@@ -110,6 +110,83 @@ test('shutdown rejects active session device and points to close --shutdown', as
   }
 });
 
+// #4908: naming the session that owns a busy device in the refusal is a leak when the caller is
+// another client on the same proxy token. The tenant label is not proof of ownership; the lease id
+// the caller sends is.
+// A request on the leased session's own address is not an exception: without the lease id, naming
+// the session would confirm to a guessing caller that it exists and holds this device.
+for (const leaseId of [undefined, 'a'.repeat(32)] as const) {
+  test(`shutdown names the leased session in its DEVICE_IN_USE refusal for a request on its own address ${
+    leaseId ? 'sending' : 'omitting'
+  } that lease id`, async () => {
+    const sessionStore = makeSessionStore();
+    const sessionAddress = 'tenant-a:remote-agent';
+    const leasedDevice: SessionState['device'] = {
+      platform: 'apple',
+      id: 'sim-2',
+      name: 'iPhone 17 Pro',
+      kind: 'simulator',
+      target: 'mobile',
+      booted: true,
+    };
+    sessionStore.publish(sessionAddress, {
+      name: sessionAddress,
+      sessionScope: { kind: 'tenant', id: 'tenant-a' },
+      device: leasedDevice,
+      createdAt: Date.now(),
+      actions: [],
+      lease: {
+        backend: 'ios-simulator',
+        tenantId: 'tenant-a',
+        runId: 'run-1',
+        leaseId: 'a'.repeat(32),
+      },
+    });
+    mockResolveTargetDevice.mockResolvedValue(leasedDevice);
+
+    const pending = handleSessionCommands({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
+      req: {
+        token: 't',
+        session: sessionAddress,
+        command: 'shutdown',
+        positionals: [],
+        flags: { platform: 'ios', device: 'iPhone 17 Pro' },
+        meta: {
+          tenantId: 'tenant-a',
+          sessionIsolation: 'tenant',
+          ...(leaseId ? { leaseId } : {}),
+        },
+      },
+      sessionName: sessionAddress,
+      logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+      sessionStore,
+      invoke: noopInvoke,
+    });
+
+    if (!leaseId) {
+      // #4911 refuses a request without the lease id before the device check can name the session.
+      await expect(pending).rejects.toMatchObject({
+        code: 'UNAUTHORIZED',
+        details: { reason: 'LEASE_SESSION_MISMATCH' },
+      });
+      await expect(pending).rejects.not.toMatchObject({ details: { session: sessionAddress } });
+      return;
+    }
+    const response = await pending;
+    expect(response?.ok).toBe(false);
+    if (response && !response.ok) {
+      expect(response.error.code).toBe('DEVICE_IN_USE');
+      expect(response.error.details?.session).toBe(sessionAddress);
+      expect(response.error.details?.hint).toBe(
+        `Run agent-device close --shutdown --session ${sessionAddress}`,
+      );
+    }
+  });
+}
+
 test('shutdown turns off selected Android emulator', async () => {
   const sessionStore = makeSessionStore();
   mockResolveTargetDevice.mockResolvedValue({

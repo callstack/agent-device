@@ -1,14 +1,11 @@
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
-import type {
-  DaemonBinding,
-  DaemonLifecycle,
-  EnsureDaemonOptions,
-} from '@agent-device/contracts/client';
+import type { DaemonBinding, EnsureDaemonOptions } from '@agent-device/contracts/client';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import net from 'node:net';
+import { isLoopbackHostname } from '@agent-device/contracts/loopback-host';
+import { admitCredentialDestination } from '@agent-device/host-kit/credential-admission';
 import { AppError, normalizeError, type NormalizedError } from '@agent-device/kernel/errors';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
-import { readReplayDivergenceResume } from '@agent-device/ad-replay/divergence';
+import { readReplayDivergenceResume } from '@agent-device/contracts/replay-divergence-data';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
   createOwnedReplayStateDir,
@@ -19,17 +16,32 @@ import {
   resolveDaemonPaths,
   resolveDaemonServerMode,
   resolveDaemonTransportPreference,
+  DAEMON_RETIREMENT_REASONS,
+  remoteDaemonCapabilities,
   type DaemonPaths,
   type DaemonServerMode,
   type DaemonTransportPreference,
 } from '@agent-device/daemon-contracts/daemon-resolution';
-import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
-import { DAEMON_CLIENT_CONFIG_REASONS } from './daemon-lifecycle-errors.ts';
+import { createHash } from 'node:crypto';
+import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
+import { REQUEST_TIMEOUT_BUDGET_MARGIN_MS } from '@agent-device/command-registry/timeout-policy';
+import {
+  buildDaemonHttpUrl,
+  DAEMON_HTTP_CHECKED_RPC_ROUTE,
+} from '@agent-device/contracts/daemon-http';
+import { requestUploadsArtifacts } from '@agent-device/remote/daemon-artifacts';
+import type { DaemonRpcMode } from '@agent-device/contracts/remote';
+import {
+  DAEMON_CLIENT_CONFIG_REASONS,
+  remoteDaemonUnavailableError,
+} from './daemon-lifecycle-errors.ts';
 
 import type { findUnrecoveredRepairCommitFailure } from '@agent-device/daemon-contracts/session-repair-tombstone';
 import type { DaemonInfo } from './daemon-client-metadata.ts';
 import { attachActiveSessionAddressHint } from './daemon-client-address-hints.ts';
 import { isRemoteDaemon, observedDaemonIdentityOf } from './daemon-client-metadata.ts';
+import type { DaemonDispatch } from './daemon-client-request.ts';
+import type { RemoteSendBudget } from './daemon-client-remote-resend-port.ts';
 import { cachedRemoteDaemonHealth } from './daemon-client-transport.ts';
 import {
   assertDaemonPolicyMatches,
@@ -41,13 +53,13 @@ export type DaemonClientSettings = {
   /** The environment and working directory this client reads, for every setting below and the launch. */
   host: HostEnvironment;
   paths: DaemonPaths;
-  daemonLifecycle: DaemonLifecycle;
   /**
-   * Whether a daemon that wins a startup race may be retired when this client cannot use it. A
-   * managed client may; `ensureDaemon` may not, because it replaces a daemon only through a quiesce
-   * and judges the winner again instead.
+   * Whether a daemon that wins a startup race may be retired when this client cannot use it. An
+   * explicit owner that may start a daemon may; `ensureDaemon` may not, because it replaces a daemon
+   * only through a quiesce and judges the winner again instead.
    */
   retireIncompatibleContender: boolean;
+  proxyStartupDeadline?: number;
   /** Told when this client retires an incompatible daemon to start its own; stderr gets a notice otherwise. */
   onTakeover?: (notice: DaemonTakeoverNotice) => void;
   transportPreference: DaemonTransportPreference;
@@ -55,6 +67,12 @@ export type DaemonClientSettings = {
   ownedStateDir?: OwnedReplayStateDir;
   remoteBaseUrl?: string;
   remoteAuthToken?: string;
+  /**
+   * The request goes on the checked RPC route without a `/health` probe: its connection sets
+   * `daemonRpc: checked`, the request has no remote side effect before its command RPC, and nothing
+   * about it has to be read from `/health`.
+   */
+  remoteCheckedRpc?: true;
   /** See {@link DaemonBinding}. Present on a client that is pinned to one daemon instance. */
   daemonBinding?: DaemonBinding;
 };
@@ -71,29 +89,26 @@ export type EnsuredDaemon = {
   startedByClient: boolean;
 };
 
-const LOOPBACK_BLOCK_LIST = new net.BlockList();
-LOOPBACK_BLOCK_LIST.addSubnet('127.0.0.0', 8, 'ipv4');
-LOOPBACK_BLOCK_LIST.addAddress('::1', 'ipv6');
-LOOPBACK_BLOCK_LIST.addSubnet('::ffff:127.0.0.0', 104, 'ipv6');
-
 /**
- * Whether a timed-out request may retire the daemon it was waiting on. An attach client never may: the
- * daemon is not its to kill, and `ensureDaemon` reuses a compatible daemon that accepts a connection
- * without asking it anything, so that one is ended only by a deliberate stop. Every other caller asks the retirement, which judges the record's owner before it signals anything.
+ * Whether a timed-out request may retire the daemon it was waiting on. Only the one-shot `replay` or
+ * `test` request that owns a private state directory may: that daemon answers to no one else, and its
+ * retirement judges the record's owner before it signals anything. Every other request attaches to a
+ * daemon it did not start, and `ensureDaemon` reuses a compatible daemon that accepts a connection
+ * without asking it anything, so that one is ended only by a deliberate stop.
  */
 export function resolveTimeoutRecovery(
-  settings: DaemonClientSettings,
+  settings: Pick<DaemonClientSettings, 'ownedStateDir'>,
 ): 'retire-unresponsive' | 'none' {
-  if (settings.daemonLifecycle === 'attach') return 'none';
-  return 'retire-unresponsive';
+  return settings.ownedStateDir ? 'retire-unresponsive' : 'none';
 }
 
 export function resolveClientSettings(
   req: Omit<DaemonWireRequest, 'token'>,
   suppliedAuthToken: string | undefined,
   host: HostEnvironment,
-  daemonLifecycle: DaemonLifecycle = 'managed',
   daemonBinding: DaemonBinding | undefined = undefined,
+  ownOneShot = false,
+  leaseCheckedByAdmission?: true,
 ): DaemonClientSettings {
   const explicitStateDir = resolveExplicitStateDir(req, host.env);
   const remote = resolveRemoteClientSettings(req, suppliedAuthToken, host.env);
@@ -111,12 +126,13 @@ export function resolveClientSettings(
       },
     );
   }
-  if (daemonBinding) daemonLifecycle = 'attach';
   const transport = resolveTransportClientSettings(req.flags, remote.remoteBaseUrl, host.env);
-  // An attach client owns no daemon, and a private state directory would hold one nobody started. A
-  // pinned client owns one neither: it uses the instance it was given and starts nothing.
+  // A one-shot `replay` or `test` with no explicit state directory runs on a private daemon of its
+  // own: this request starts it, attaches to it, and retires it when it finishes. Nothing else does.
+  // A pinned client owns one neither: it uses the instance it was given and starts nothing.
   const ownedStateDir =
-    daemonLifecycle !== 'attach' &&
+    ownOneShot &&
+    daemonBinding === undefined &&
     shouldUseOwnedReplayStateDir(req, explicitStateDir, remote.rawBaseUrl)
       ? createOwnedReplayStateDir()
       : undefined;
@@ -125,15 +141,54 @@ export function resolveClientSettings(
     paths:
       ownedStateDir?.paths ??
       resolveDaemonPaths(explicitStateDir, { env: host.env, cwd: host.cwd }),
-    daemonLifecycle,
-    retireIncompatibleContender: true,
+    retireIncompatibleContender: ownedStateDir !== undefined,
     transportPreference: transport.preference,
     serverMode: transport.serverMode,
     ownedStateDir,
     remoteBaseUrl: remote.remoteBaseUrl,
     remoteAuthToken: remote.authToken,
+    ...(remote.remoteBaseUrl &&
+    remote.daemonRpc === 'checked' &&
+    approvesCheckedRpcTarget(req.flags?.daemonRpcTarget, remote.remoteBaseUrl) &&
+    isStandaloneRemoteRequest(req) &&
+    // An unchecked lease needs `lease-admission`, and a dp request `android-dp-coordinates`, which
+    // only `/health` reports.
+    !leaseCheckedByAdmission &&
+    req.meta?.coordinateUnit !== 'dp'
+      ? { remoteCheckedRpc: true as const }
+      : {}),
     ...(daemonBinding ? { daemonBinding } : {}),
   };
+}
+
+/**
+ * Whether a remote request reaches the daemon with nothing before its command RPC that must land on
+ * the same daemon. An upload, and a lease allocate or heartbeat, keep the `/health` probe, so their
+ * instance ID pins what follows; every caller, the SDK included, gets this rule.
+ */
+function isStandaloneRemoteRequest(req: Omit<DaemonWireRequest, 'token'>): boolean {
+  return (
+    !requestUploadsArtifacts(req) &&
+    req.command !== INTERNAL_COMMANDS.leaseAllocate &&
+    req.command !== INTERNAL_COMMANDS.leaseHeartbeat
+  );
+}
+
+/**
+ * A fingerprint of the exact HTTP target a checked call is sent to, resolved by the same
+ * `buildDaemonHttpUrl` the transport sends with. `connect` records only this fingerprint.
+ */
+export function checkedRpcTargetFingerprint(remoteBaseUrl: string): string {
+  const target = buildDaemonHttpUrl(remoteBaseUrl, DAEMON_HTTP_CHECKED_RPC_ROUTE);
+  return createHash('sha256').update(target).digest('hex');
+}
+
+/**
+ * A connection's recorded approval holds only for the target it fingerprinted. An explicit SDK opt-in
+ * names no fingerprint and is taken as given.
+ */
+function approvesCheckedRpcTarget(recorded: string | undefined, remoteBaseUrl: string): boolean {
+  return recorded === undefined || recorded === checkedRpcTargetFingerprint(remoteBaseUrl);
 }
 
 /**
@@ -174,7 +229,8 @@ export function resolveLocalDaemonSettings(
       env: host.env,
       cwd: host.cwd,
     }),
-    daemonLifecycle: 'managed',
+    // `ensureDaemon` replaces a daemon only through a quiesce, so a contender it cannot use is
+    // judged again, never retired by this call.
     retireIncompatibleContender: false,
     transportPreference: transport.preference,
     serverMode: transport.serverMode,
@@ -196,12 +252,22 @@ function resolveRemoteClientSettings(
   rawBaseUrl: string | undefined;
   remoteBaseUrl?: string;
   authToken?: string;
+  daemonRpc: DaemonRpcMode;
 } {
   const rawBaseUrl = req.flags?.daemonBaseUrl ?? env.AGENT_DEVICE_DAEMON_BASE_URL;
   const remoteBaseUrl = resolveRemoteDaemonBaseUrl(rawBaseUrl);
   const authToken = suppliedAuthToken ?? env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
   validateRemoteDaemonTrust(remoteBaseUrl, authToken);
-  return { rawBaseUrl, remoteBaseUrl, authToken };
+  // Every remote request sends the token to this base URL.
+  if (remoteBaseUrl) admitCredentialDestination(remoteBaseUrl, env);
+  const daemonRpc = resolveDaemonRpcMode(req.flags?.daemonRpc);
+  return { rawBaseUrl, remoteBaseUrl, authToken, daemonRpc };
+}
+
+function resolveDaemonRpcMode(raw: string | undefined): DaemonRpcMode {
+  if (raw === undefined || raw === '') return 'health';
+  if (raw === 'health' || raw === 'checked') return raw;
+  throw new AppError('INVALID_ARGS', 'daemonRpc must be health or checked', { daemonRpc: raw });
 }
 
 function resolveTransportClientSettings(
@@ -221,11 +287,23 @@ function resolveTransportClientSettings(
   const rawServerMode =
     flags?.daemonServerMode ??
     env.AGENT_DEVICE_DAEMON_SERVER_MODE ??
-    (rawTransport === 'dual' ? 'dual' : undefined);
-  return {
-    preference,
-    serverMode: resolveDaemonServerMode(rawServerMode),
-  };
+    defaultServerModeForRequestedTransport(rawTransport);
+  return { preference, serverMode: resolveDaemonServerMode(rawServerMode) };
+}
+
+/**
+ * The server mode that answers the transport a client named, used when that client named no server
+ * mode: the daemon a managed client starts has to serve the endpoint that client will call. `auto`
+ * and `socket` ask for nothing — the socket-only default answers both. A client that starts no
+ * daemon never reads this setting, so it decides nothing for one.
+ */
+function defaultServerModeForRequestedTransport(
+  rawTransport: string | undefined,
+): DaemonServerMode | undefined {
+  const normalized = (rawTransport ?? '').trim().toLowerCase();
+  if (normalized === 'dual') return 'dual';
+  if (normalized === 'http') return 'http';
+  return undefined;
 }
 
 function shouldUseOwnedReplayStateDir(
@@ -236,16 +314,32 @@ function shouldUseOwnedReplayStateDir(
   return isOneShotReplayCommand(req.command) && !explicitStateDir && !rawRemoteBaseUrl;
 }
 
-/**
- * How long the remote `/health` gate may re-probe a daemon that is there but not ready: the budget
- * of the command waiting behind it. Without one, the first failed probe refuses.
- */
+/** Reserve half the result margin at the end of the request for the remote reply. */
+export function createRemoteSendBudget(
+  settings: DaemonClientSettings,
+  timeoutMs: number | undefined,
+): RemoteSendBudget | undefined {
+  if (!settings.remoteBaseUrl || timeoutMs === undefined) return undefined;
+  const deadline = performance.now() + timeoutMs;
+  const daemonBaseUrl = settings.remoteCheckedRpc ? undefined : settings.remoteBaseUrl;
+  return {
+    deadline,
+    sendBy: deadline - Math.min(REQUEST_TIMEOUT_BUDGET_MARGIN_MS, timeoutMs) / 2,
+    attempts: 0,
+    unavailable() {
+      return remoteDaemonUnavailableError({ daemonBaseUrl, attempts: this.attempts });
+    },
+  };
+}
+
+/** The command budget for recovering a remote daemon health probe. */
 export type RemoteHealthRecovery = {
-  budgetMs: number;
+  budget?: RemoteSendBudget;
   signal: AbortSignal | undefined;
+  dispatch?: DaemonDispatch;
 };
 
-export async function ensureManagedDaemon(
+export async function ensureStartedDaemon(
   settings: DaemonClientSettings,
   healthRecovery?: RemoteHealthRecovery,
 ): Promise<EnsuredDaemon> {
@@ -253,14 +347,16 @@ export async function ensureManagedDaemon(
     return await ensureRemoteDaemon(settings, healthRecovery);
   }
 
-  const ensured = await ensureLocalDaemon(settings);
+  const ensured = await startOrReuseLocalDaemon(settings);
   // Checked on both branches: a startup can resolve to a daemon another caller raced in.
   await assertDaemonPolicyMatches(ensured.info, settings.paths.baseDir, settings.host);
   return ensured;
 }
 
-async function ensureLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
-  const reusable = await readReusableLocalDaemon(settings);
+async function startOrReuseLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
+  const reusable = await readReusableLocalDaemon(settings, {
+    deadline: settings.proxyStartupDeadline,
+  });
   if (reusable) return { info: reusable, startedByClient: false };
 
   return await startLocalDaemon(settings);
@@ -268,7 +364,7 @@ async function ensureLocalDaemon(settings: DaemonClientSettings): Promise<Ensure
 
 async function ensureRemoteDaemon(
   settings: DaemonClientSettings,
-  healthRecovery: RemoteHealthRecovery | undefined,
+  healthRecovery?: RemoteHealthRecovery,
 ): Promise<EnsuredDaemon> {
   const remoteInfo: DaemonInfo = {
     transport: 'http',
@@ -277,25 +373,29 @@ async function ensureRemoteDaemon(
     pid: 0,
     baseUrl: settings.remoteBaseUrl,
   };
-  // The command's budget starts with the first probe, which already runs under it and its signal.
-  const deadline = performance.now() + (healthRecovery?.budgetMs ?? 0);
-  let health = await cachedRemoteDaemonHealth(
-    remoteInfo,
-    healthRecovery?.budgetMs,
-    healthRecovery?.signal,
-  );
-  if (!health.reachable) {
-    // Loaded on the refusal: this module is not part of what every CLI start pays for.
-    const { recoverRemoteDaemonHealth } = await import('./daemon-client-remote-health-recovery.ts');
-    health = await recoverRemoteDaemonHealth({
-      info: remoteInfo,
-      failedProbe: health,
-      recovery: healthRecovery,
-      deadline,
-      hint: 'Fix or unset --daemon-base-url or AGENT_DEVICE_DAEMON_BASE_URL so the client targets a reachable daemon or the local one. If this CLI was connected with connect proxy, run agent-device disconnect to clear the saved connection and return to the local daemon.',
-    });
+  // The checked route makes the server refuse what `/health` would have: no probe goes first. A
+  // process that already read `/health` here, a lease call's for one, stays health-first: a pinned
+  // answer is reused, fenced and free, and one that could not be pinned is read again.
+  if (settings.remoteCheckedRpc) {
+    const { hasReadRemoteHealth } = await import('./daemon-client-remote-health-cache.ts');
+    if (!hasReadRemoteHealth(remoteInfo)) {
+      return { info: { ...remoteInfo, checkedRpc: true }, startedByClient: false };
+    }
   }
-  remoteInfo.capabilities = (health.upstream ?? health).capabilities;
+  const { checkRemoteDaemonHealth } = await import('./daemon-client-remote-health-recovery.ts');
+  const health = await checkRemoteDaemonHealth({
+    daemonBaseUrl: remoteInfo.baseUrl,
+    budget: healthRecovery?.budget,
+    signal: healthRecovery?.signal,
+    probe: (probeMs) =>
+      cachedRemoteDaemonHealth(
+        remoteInfo,
+        probeMs,
+        healthRecovery?.signal,
+        healthRecovery?.dispatch,
+      ),
+  });
+  remoteInfo.capabilities = remoteDaemonCapabilities(health);
   remoteInfo.remoteInstanceId = health.instanceId;
   remoteInfo.remoteUpstreamInstanceId = health.upstream?.instanceId;
   return { info: remoteInfo, startedByClient: false };
@@ -380,7 +480,7 @@ export async function cleanupDaemonAfterRequest(
           'COMMAND_FAILED',
           'Replay completed, but daemon cleanup could not be confirmed.',
           {
-            reason: 'daemon_retirement_unconfirmed',
+            reason: DAEMON_RETIREMENT_REASONS.retirementUnconfirmed.reason,
             retirement: result,
             stateDir: settings.paths.baseDir,
             hint:
@@ -403,7 +503,7 @@ export async function cleanupDaemonAfterRequest(
  * attach a hint to (unlike `attachRepairSessionAddressHint`, which only ever
  * runs on an already-`ok:false` divergence): this REPLACES the response with
  * the same `REPAIR_COMMIT_FAILED` error the daemon's own
- * `repairExpiredIfTombstoned` (request-router.ts) would surface to a
+ * `repairExpiredIfTombstoned` (request-finalization.ts) would surface to a
  * follow-up request on this session — a one-shot command has no follow-up
  * request to receive it, so the client raises it here instead. An existing
  * `ok:false` response (e.g. the platform close itself failed for a different,
@@ -543,17 +643,6 @@ function validateRemoteDaemonTrust(
       hint: 'Provide --daemon-auth-token or AGENT_DEVICE_DAEMON_AUTH_TOKEN when using a non-loopback remote daemon URL.',
     },
   );
-}
-
-function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[(.*)\]$/, '$1');
-  if (normalized === 'localhost') return true;
-  if (net.isIPv4(normalized)) return LOOPBACK_BLOCK_LIST.check(normalized, 'ipv4');
-  if (net.isIPv6(normalized)) return LOOPBACK_BLOCK_LIST.check(normalized, 'ipv6');
-  return false;
 }
 
 export function attachSessionAddressHints(

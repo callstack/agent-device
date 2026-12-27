@@ -87,6 +87,128 @@ export async function copyHostFile(sourcePath: string, destinationPath: string):
   await fsPromises.copyFile(sourcePath, destinationPath);
 }
 
+type AppErrorCtor = typeof import('@agent-device/kernel/errors').AppError;
+
+function isMissingPathError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+function isOutsideContainer(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  return !rel || rel.startsWith('..') || path.isAbsolute(rel);
+}
+
+async function resolveContainerRoot(
+  containerPath: string,
+  AppError: AppErrorCtor,
+): Promise<string> {
+  try {
+    return await fsPromises.realpath(containerPath);
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      throw new AppError('INVALID_ARGS', `Simulator container path not found: ${containerPath}`);
+    }
+    throw error;
+  }
+}
+
+async function openNoFollowFile(
+  candidate: string,
+  relativeSourcePath: string,
+  AppError: AppErrorCtor,
+): Promise<fsPromises.FileHandle> {
+  const openFlags =
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  try {
+    return await fsPromises.open(candidate, openFlags);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') {
+      throw new AppError('INVALID_ARGS', 'Simulator container path must not be a symlink.');
+    }
+    if (isMissingPathError(error)) {
+      throw new AppError(
+        'INVALID_ARGS',
+        `Simulator container file not found: ${relativeSourcePath}`,
+      );
+    }
+    throw error;
+  }
+}
+
+async function assertHandleContained(
+  handle: fsPromises.FileHandle,
+  root: string,
+  candidate: string,
+  relativeSourcePath: string,
+  AppError: AppErrorCtor,
+): Promise<void> {
+  const openedStat = await handle.stat();
+  if (!openedStat.isFile()) {
+    throw new AppError('INVALID_ARGS', 'Simulator container path must be a contained file.');
+  }
+  let resolved: string;
+  let resolvedStat: fs.Stats;
+  try {
+    resolved = await fsPromises.realpath(candidate);
+    resolvedStat = await fsPromises.lstat(resolved);
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      throw new AppError(
+        'INVALID_ARGS',
+        `Simulator container file not found: ${relativeSourcePath}`,
+      );
+    }
+    throw error;
+  }
+  if (
+    isOutsideContainer(root, resolved) ||
+    !resolvedStat.isFile() ||
+    resolvedStat.dev !== openedStat.dev ||
+    resolvedStat.ino !== openedStat.ino
+  ) {
+    throw new AppError('INVALID_ARGS', 'Simulator container path must be a contained file.');
+  }
+}
+
+/**
+ * Opens and copies a regular file contained under `containerPath` from the verified FileHandle
+ * without re-opening the path, preventing symlink-swap TOCTOU races and mapping ENOENT/ENOTDIR
+ * and symlink/escape failures to typed INVALID_ARGS errors. `signal` cancels only until the
+ * destination is opened: an open write completes, because aborting it would leave a partial file.
+ */
+export async function copyContainedHostFile(
+  containerPath: string,
+  relativeSourcePath: string,
+  destinationPath: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const [{ pipeline }, { AppError }] = await Promise.all([
+    import('node:stream/promises'),
+    import('@agent-device/kernel/errors'),
+  ]);
+  const root = await resolveContainerRoot(containerPath, AppError);
+  const candidate = path.resolve(root, relativeSourcePath);
+  if (isOutsideContainer(root, candidate)) {
+    throw new AppError('INVALID_ARGS', 'Simulator container path escapes container root.');
+  }
+  const handle = await openNoFollowFile(candidate, relativeSourcePath, AppError);
+  try {
+    await assertHandleContained(handle, root, candidate, relativeSourcePath, AppError);
+    await ensureHostDirectory(path.dirname(destinationPath));
+    signal?.throwIfAborted();
+    await pipeline(
+      handle.createReadStream({ autoClose: false }),
+      fs.createWriteStream(destinationPath),
+    );
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function copyHostPath(sourcePath: string, destinationPath: string): Promise<void> {
   await fsPromises.cp(sourcePath, destinationPath, { recursive: true });
 }
@@ -123,6 +245,16 @@ export function hostFileExistsSync(filePath: string): boolean {
   return fs.existsSync(filePath);
 }
 
+/** Whether the host has a file at `path`, whatever its permissions, without reading it. */
+export async function hostFileExists(filePath: string): Promise<boolean> {
+  try {
+    await fsPromises.access(filePath, fs.constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function hostFileStatSync(filePath: string): fs.Stats {
   return fs.statSync(filePath);
 }
@@ -137,6 +269,14 @@ export function readHostSymbolicLinkSync(filePath: string): string {
 
 export function removeHostFileSync(filePath: string): void {
   fs.unlinkSync(filePath);
+}
+
+export function linkHostFileSync(source: string, destination: string): void {
+  fs.linkSync(source, destination);
+}
+
+export async function removeEmptyHostDirectory(directory: string): Promise<void> {
+  await fs.promises.rmdir(directory);
 }
 
 export function createHostDirectoryLinkSync(targetPath: string, linkPath: string): void {

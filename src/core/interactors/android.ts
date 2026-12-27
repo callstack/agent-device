@@ -20,6 +20,7 @@ import {
   pressAndroidHardwareButton,
   pressAndroidTvRemote,
   readAndroidClipboardText,
+  readAndroidDisplayDensity,
   readAndroidGestureViewport,
   scrollAndroid,
   screenshotAndroid,
@@ -28,6 +29,9 @@ import {
   readAndroidSetting,
   setAndroidSetting,
   shakeAndroidEmulator,
+  lockAndroidScreen,
+  unlockAndroidScreen,
+  readAndroidLockScreenState,
   snapshotAndroid,
   typeAndroid,
   withAndroidAdbProvider,
@@ -38,7 +42,16 @@ import {
 import { withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
+import type {
+  AlertInteractorOptions,
+  Interactor,
+  RunnerContext,
+} from '@agent-device/contracts/interactor-types';
+import {
+  ALERT_LABEL_UNSUPPORTED_DETAILS,
+  ALERT_LABEL_UNSUPPORTED_MESSAGE,
+} from '@agent-device/contracts/alert-contract';
+import { AppError } from '@agent-device/kernel/errors';
 import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
 
 /**
@@ -48,6 +61,14 @@ import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
  */
 function androidHelperSessionScope(appBundleId: string | undefined): AndroidHelperSessionScope {
   return appBundleId ? 'daemon-session' : 'command';
+}
+
+/** Android picks alert buttons by label preference only, so `--label` refuses before anything is pressed. */
+function refuseAlertLabel(options: AlertInteractorOptions | undefined): void {
+  if (options?.label === undefined) return;
+  throw new AppError('UNSUPPORTED_OPERATION', ALERT_LABEL_UNSUPPORTED_MESSAGE, {
+    ...ALERT_LABEL_UNSUPPORTED_DETAILS,
+  });
 }
 
 export function createAndroidInteractor(
@@ -71,28 +92,32 @@ export function createAndroidInteractor(
     },
   });
   const interactor: Interactor = {
-    open: async (app, options) => ({
-      launchedAppBundleId: await openAndroidApp(device, app, {
+    open: (app, options) =>
+      openAndroidApp(device, app, {
+        signal: runnerContext?.signal,
+        metroRoutePort: options?.metroRoutePort,
         activity: options?.activity,
         appBundleId: options?.appBundleId,
         launchArgs: options?.launchArgs,
         terminateRunningApp: options?.terminateRunningApp,
         url: options?.url,
       }),
-    }),
     openDevice: () => openAndroidDevice(device),
-    close: (app) => closeAndroidApp(device, app),
+    close: (app) => closeAndroidApp(device, app, runnerContext?.signal),
     tap: (x, y) => pressAndroid(device, x, y),
-    doubleTap: (x, y) => doubleTapAndroid(device, x, y),
+    doubleTap: (x, y) => doubleTapAndroid(device, x, y, runnerContext?.signal),
     longPress: (x, y, durationMs) =>
       longPressAndroid(device, x, y, durationMs, runnerContext?.signal),
     focus: (x, y) => focusAndroid(device, x, y),
     type: (text, delayMs) => typeAndroid(device, text, delayMs),
-    fill: (x, y, text, delayMs) => fillAndroid(device, x, y, text, delayMs, { helperSessionScope }),
+    fill: (x, y, text, delayMs, options) =>
+      fillAndroid(device, x, y, text, delayMs, { helperSessionScope }, options?.target),
     scroll: (direction, options) =>
       scrollAndroid(device, direction, { ...options, helperSessionScope }),
     performGesture: (plan) => executeAndroidTouchPlan(device, plan, runnerContext?.signal),
     gestureViewport: () => readAndroidGestureViewport(device, { helperSessionScope }),
+    readDisplayDensity: (options) =>
+      readAndroidDisplayDensity(device, options?.signal ?? runnerContext?.signal),
     screenshot: (outPath, options) => screenshotAndroid(device, outPath, options),
     readTextAtPoint: async (point, options) => {
       const { readAndroidTextAtPoint } = await import('@agent-device/platform-android/mechanics');
@@ -115,6 +140,7 @@ export function createAndroidInteractor(
             scope: snapshotOptions.scope,
             raw: snapshotOptions.raw,
             includeHiddenContentHints: snapshotOptions.includeHiddenContentHints,
+            keepVerticalScrollers: snapshotOptions.keepVerticalScrollers,
             helperSessionScope: androidHelperSessionScope(snapshotOptions.appBundleId),
             transient: snapshotOptions.transient,
             idleWait:
@@ -130,6 +156,9 @@ export function createAndroidInteractor(
     unlockOrientation: () => unlockAndroidOrientation(device),
     appSwitcher: () => appSwitcherAndroid(device),
     shake: () => shakeAndroidEmulator(device, runnerContext?.signal),
+    lockScreen: () => lockAndroidScreen(device, runnerContext?.signal),
+    unlockScreen: () => unlockAndroidScreen(device, runnerContext?.signal),
+    lockScreenStatus: () => readAndroidLockScreenState(device, runnerContext?.signal),
     volumeUp: () => pressAndroidHardwareButton(device, 'volumeUp'),
     volumeDown: () => pressAndroidHardwareButton(device, 'volumeDown'),
     power: () => pressAndroidHardwareButton(device, 'power'),
@@ -160,8 +189,14 @@ export function createAndroidInteractor(
     readAlert: async () => await handleAndroidAlert(device, 'get', alertOptions()),
     awaitAlert: async (options) =>
       await handleAndroidAlert(device, 'wait', alertOptions(options?.timeoutMs)),
-    acceptAlert: async () => await handleAndroidAlert(device, 'accept', alertOptions()),
-    dismissAlert: async () => await handleAndroidAlert(device, 'dismiss', alertOptions()),
+    acceptAlert: async (options) => {
+      refuseAlertLabel(options);
+      return await handleAndroidAlert(device, 'accept', alertOptions());
+    },
+    dismissAlert: async (options) => {
+      refuseAlertLabel(options);
+      return await handleAndroidAlert(device, 'dismiss', alertOptions());
+    },
   };
   if (!provider) return interactor;
   return withMethodScope(interactor, (task) =>

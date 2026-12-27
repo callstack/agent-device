@@ -9,8 +9,7 @@ import os from 'node:os';
 export const DEFAULT_VITEST_MAX_WORKERS = 4;
 
 /**
- * Opt-in escape hatch for a solo local run that owns the whole machine (see
- * docs/agents/testing.md). Ignored in CI, which already derives its own
+ * Opt-in escape hatch for a solo local run that owns the whole machine. Ignored in CI, which already derives its own
  * worker count from the isolated runner's CPU pool.
  */
 export const VITEST_MAX_WORKERS_OVERRIDE_ENV = 'AGENT_DEVICE_VITEST_MAX_WORKERS';

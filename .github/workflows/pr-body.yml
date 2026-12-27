@@ -21,7 +21,11 @@ jobs:
   # Grades the pull request title and body from the event payload against docs/agents/pull-requests.md.
   body:
     name: Body rules
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    if: >-
+      ${{ !github.event.pull_request.draft &&
+          github.event.pull_request.user.type != 'Bot' &&
+          !endsWith(github.event.pull_request.user.login, '[bot]') }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       - name: Checkout

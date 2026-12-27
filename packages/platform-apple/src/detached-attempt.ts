@@ -17,6 +17,8 @@
  */
 
 export type DetachedAttempts<Value> = Readonly<{
+  /** Start or join an attempt without taking the first waiting caller's grant. */
+  prewarm(key: string, start: (signal: AbortSignal) => Promise<Value>): void;
   /**
    * The value for `key`, starting a detached attempt when none is running or the last failure is
    * old enough to retry. Resolves when the attempt is ready, throws its failure, or throws
@@ -117,6 +119,7 @@ export function createDetachedAttempts<Value>(
     key: string,
     start: (signal: AbortSignal) => Promise<Value>,
   ): Attempt<Value> => {
+    const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
     const attempt: Attempt<Value> = {
       status: 'pending',
       value: undefined as Value,
@@ -124,12 +127,8 @@ export function createDetachedAttempts<Value>(
       settledAtMs: now(),
       waitSpent: false,
       controller: new AbortController(),
-      settled: undefined as unknown as Promise<void>,
+      settled,
     };
-    let settle = () => {};
-    attempt.settled = new Promise<void>((resolve) => {
-      settle = resolve;
-    });
     attempts.set(key, attempt);
     const finish = (status: 'ready' | 'failed', outcome: Value | unknown) => {
       attempt.status = status;
@@ -171,6 +170,9 @@ export function createDetachedAttempts<Value>(
   };
 
   return {
+    prewarm(key, start) {
+      currentAttempt(key, start);
+    },
     value: async (key, params) => {
       const attempt = currentAttempt(key, params.start);
       if (attempt.status === 'pending' && (waitGrant === 'every-caller' || !attempt.waitSpent)) {

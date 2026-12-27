@@ -6,10 +6,15 @@ import android.os.Build;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityWindowInfo;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Serializes accessibility nodes using the helper's host-consumed XML contract. */
 final class AccessibilityTreeXml {
+  /** Longest text emitted whole; longer app text keeps this prefix and adds `text-clipped`. */
+  static final int MAX_TEXT_CHARS = 64 * 1024;
+
   private AccessibilityTreeXml() {}
 
   @SuppressWarnings("deprecation")
@@ -31,12 +36,13 @@ final class AccessibilityTreeXml {
     node.getBoundsInScreen(bounds);
     xml.append("<node");
     appendAttribute(xml, "index", Integer.toString(nodeIndex));
+    appendAttribute(xml, "ax-id", Integer.toString(stats.axIdOf(node)));
     if (windowMetadata != null) {
       appendWindowMetadata(xml, windowMetadata);
     }
     CharSequence text = node.getText();
     if (text != null) {
-      appendAttribute(xml, "text", text);
+      appendTextAttribute(xml, text);
     }
     // getText() returns the HINT for an empty field on modern Android, so `text` alone cannot
     // distinguish a cleared field from one whose value equals its hint; only this flag can
@@ -89,9 +95,17 @@ final class AccessibilityTreeXml {
           "can-scroll-backward",
           Boolean.toString(
               hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_BACKWARD)));
+      appendScrollAxisAttribute(
+          xml,
+          mayPageVertically(node),
+          hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_UP)
+              || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_DOWN),
+          hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_LEFT)
+              || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_RIGHT));
     }
     appendAttribute(xml, "password", Boolean.toString(node.isPassword()));
     appendBoundsAttribute(xml, "bounds", bounds.left, bounds.top, bounds.right, bounds.bottom);
+    appendScreenReaderFacts(xml, node, stats);
 
     int childCount = depth >= maxDepth ? 0 : node.getChildCount();
     if (depth >= maxDepth && node.getChildCount() > 0) {
@@ -209,6 +223,19 @@ final class AccessibilityTreeXml {
     }
   }
 
+  static void appendTextAttribute(StringBuilder xml, CharSequence text) {
+    if (text.length() <= MAX_TEXT_CHARS) {
+      appendAttribute(xml, "text", text);
+      return;
+    }
+    int end =
+        Character.isHighSurrogate(text.charAt(MAX_TEXT_CHARS - 1))
+            ? MAX_TEXT_CHARS - 1
+            : MAX_TEXT_CHARS;
+    appendAttribute(xml, "text", text.subSequence(0, end));
+    appendAttribute(xml, "text-clipped", "true");
+  }
+
   private static void appendAttribute(StringBuilder xml, String name, CharSequence value) {
     String stringValue = value == null ? "" : value.toString();
     xml.append(' ');
@@ -222,11 +249,53 @@ final class AccessibilityTreeXml {
     appendAttribute(xml, "long-clickable", Boolean.toString(longClickable));
   }
 
+  // Inputs of the host's TalkBack order estimate: traversal links as capture ids, and the facts
+  // its focus rules read. `checked` above already marks a checkable node.
+  @SuppressWarnings("deprecation")
+  private static void appendScreenReaderFacts(
+      StringBuilder xml, AccessibilityNodeInfo node, Stats stats) {
+    appendTraversalLink(xml, "traversal-before", node.getTraversalBefore(), stats);
+    appendTraversalLink(xml, "traversal-after", node.getTraversalAfter(), stats);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      appendTrueAttribute(xml, "screen-reader-focusable", node.isScreenReaderFocusable());
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      appendAttribute(xml, "important", Boolean.toString(node.isImportantForAccessibility()));
+    }
+    appendTrueAttribute(
+        xml, "focus-action", hasAccessibilityAction(node, AccessibilityAction.ACTION_FOCUS));
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      appendNonEmptyAttribute(xml, "state-description", node.getStateDescription());
+    }
+    appendTrueAttribute(xml, "collection", node.getCollectionInfo() != null);
+    appendTrueAttribute(xml, "range", node.getRangeInfo() != null);
+  }
+
+  @SuppressWarnings("deprecation")
+  private static void appendTraversalLink(
+      StringBuilder xml, String name, AccessibilityNodeInfo target, Stats stats) {
+    if (target == null) return;
+    appendAttribute(xml, name, Integer.toString(stats.axIdOf(target)));
+    target.recycle();
+  }
+
   static void appendBoundsAttribute(
       StringBuilder xml, String name, int left, int top, int right, int bottom) {
     xml.append(' ').append(name).append("=\"[")
         .append(left).append(',').append(top).append("][")
         .append(right).append(',').append(bottom).append("]\"");
+  }
+
+  static void appendScrollAxisAttribute(
+      StringBuilder xml, boolean pages, boolean vertical, boolean horizontal) {
+    if (pages || vertical == horizontal) return;
+    appendAttribute(xml, "scroll-axis", vertical ? "vertical" : "horizontal");
+  }
+
+  private static boolean mayPageVertically(AccessibilityNodeInfo node) {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        || hasAccessibilityAction(node, AccessibilityAction.ACTION_PAGE_UP)
+        || hasAccessibilityAction(node, AccessibilityAction.ACTION_PAGE_DOWN);
   }
 
   private static boolean hasAccessibilityAction(
@@ -271,14 +340,26 @@ final class AccessibilityTreeXml {
   }
 
   static final class Stats {
+    /** Capture-wide node ids; AccessibilityNodeInfo equality covers window and virtual identity. */
+    private Map<AccessibilityNodeInfo, Integer> axIds = new HashMap<>();
     int nodeCount;
     boolean truncated;
     boolean activeWindowRootMissing;
     boolean focusedNonActiveWindowRootMissing;
     WindowMetadata activeWindowMetadata;
 
+    @SuppressWarnings("deprecation")
+    int axIdOf(AccessibilityNodeInfo node) {
+      Integer id = axIds.get(node);
+      if (id != null) return id;
+      int next = axIds.size();
+      axIds.put(AccessibilityNodeInfo.obtain(node), next);
+      return next;
+    }
+
     Stats copy() {
       Stats next = new Stats();
+      next.axIds = axIds;
       next.nodeCount = nodeCount;
       next.truncated = truncated;
       next.activeWindowRootMissing = activeWindowRootMissing;

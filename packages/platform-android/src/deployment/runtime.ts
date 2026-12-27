@@ -11,7 +11,10 @@ import type {
   PushNotificationInput,
 } from '@agent-device/contracts/app-deployment-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import type { RuntimeOperationFact } from '@agent-device/contracts/platform-runtime';
+import {
+  type RuntimeOperationFact,
+  PLATFORM_RUNTIME_REASONS,
+} from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { ensureAndroidReady } from '../readiness/runtime.ts';
@@ -19,17 +22,23 @@ import { classifyAndroidAppTarget } from '../open-target.ts';
 import {
   inferAndroidAppName,
   installAndroidArtifact,
+  isAndroidPackageInstalled,
   pushAndroidNotification,
   uninstallAndroidPackage,
 } from './native.ts';
 
 const available = Object.freeze({ available: true } as const);
+const unsupportedLeaf = Object.freeze({
+  available: false,
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+} as const);
 
 export function androidAppDeploymentFacts(device: DeviceInfo): Readonly<{
   deployApp: RuntimeOperationFact;
   materializeAppSource: RuntimeOperationFact;
   deployMaterializedApp: RuntimeOperationFact;
   sendPushNotification: RuntimeOperationFact;
+  pullAppGroupFile: RuntimeOperationFact;
   uninstallApp: RuntimeOperationFact;
 }> {
   const fact = androidDeployFact(device);
@@ -38,6 +47,7 @@ export function androidAppDeploymentFacts(device: DeviceInfo): Readonly<{
     materializeAppSource: fact,
     deployMaterializedApp: fact,
     sendPushNotification: fact,
+    pullAppGroupFile: unsupportedLeaf,
     uninstallApp: fact,
   });
 }
@@ -115,7 +125,9 @@ async function deployAndroidApp(
           { resolveIdentity: false, signal },
         );
         signal.throwIfAborted();
-        await uninstallAndroidPackage(host, device, packageName, signal);
+        if (await isAndroidPackageInstalled(host, device, packageName, signal)) {
+          await uninstallAndroidPackage(host, device, packageName, signal);
+        }
         if (install) await install(artifact, signal);
         else
           await installAndroidArtifact(host, device, artifact.installablePath, undefined, signal);
@@ -192,5 +204,8 @@ async function installAndroidApp(
 
 function androidDeployFact(device: DeviceInfo): RuntimeOperationFact {
   if (device.kind === 'emulator' || device.kind === 'device') return available;
-  return Object.freeze({ available: false, reason: 'unsupported-device-kind' } as const);
+  return Object.freeze({
+    available: false,
+    reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  } as const);
 }

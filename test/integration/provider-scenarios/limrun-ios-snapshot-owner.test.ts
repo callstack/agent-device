@@ -1,11 +1,14 @@
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
 import { withAppleToolProvider } from '@agent-device/platform-apple/tool-provider';
-import { createLimrunAppleToolProvider } from '../../../src/core/interactors/limrun-ios-tools.ts';
+import {
+  createLimrunAppleToolProvider,
+  limrunIosHost,
+} from '../../../src/provider-plugin-host-capabilities.fixtures.ts';
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 import type { CaptureSnapshotResult } from '@agent-device/contracts/client';
 import type { DeviceLease } from '@agent-device/contracts/device';
-import { createLimrunRuntime, type LimrunRuntimeDependencies } from '@agent-device/provider-limrun';
+import { createLimrunRuntime, type LimrunRuntimeDependencies } from '@agent-device/limrun/runtime';
 import {
   limrunTestDependencies,
   createTestLimrunIosRunner,
@@ -69,7 +72,7 @@ vi.mock('@limrun/api/ios-client', async (importOriginal) => {
   });
   return {
     createInstanceClient: vi.fn(async () => ({
-      deviceInfo: { udid: 'remote-udid', screenWidth: 320, screenHeight: 240 },
+      deviceInfo: { model: 'iPhone', udid: 'remote-udid', screenWidth: 320, screenHeight: 240 },
       disconnect: limrunApiState.disconnect,
       simctl: limrunApiState.simctl,
     })),
@@ -273,12 +276,13 @@ function limrunRuntimeDependencies(): LimrunRuntimeDependencies {
           limrunApiState.runnerCommand(command),
         );
         const lifetime = new AbortController();
+        const iosHost = await limrunIosHost({ env: {}, cwd: process.cwd() });
         return {
           ...runner,
           createInteractor: (context) =>
             withMethodScope(runner.createInteractor(context), (task) =>
               withAppleToolProvider(
-                createLimrunAppleToolProvider(session, lifetime.signal, context?.signal),
+                createLimrunAppleToolProvider(session, iosHost, lifetime.signal, context?.signal),
                 task,
               ),
             ),
@@ -292,6 +296,13 @@ function limrunRuntimeDependencies(): LimrunRuntimeDependencies {
 function runnerAnswer(command: Record<string, unknown>): Record<string, unknown> {
   if (command.command === 'appState') return { applicationState: 'notRunning' };
   if (command.command === 'snapshotBridge') return bridgeAnswer(command);
+  // The touch receiver read before a press: the hit test reaches the Continue button.
+  if (command.command === 'touchReceiver') {
+    return {
+      receiverRead: 'measured',
+      receiverChain: [{ label: 'Continue', rect: command.targetRect }],
+    };
+  }
   return {
     nodes: [
       {

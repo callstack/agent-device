@@ -107,14 +107,11 @@ export {
   waitForHttpOk,
 } from './loopback.ts';
 export {
+  buildOnlyPluginSource,
+  markPluginsSynced,
   pluginHome,
-  registrationSource,
+  pluginSource,
   selectPlugin,
-  selectPluginManifest,
-  selectV2Plugin,
-  v2RegistrationSource,
-  webDriverPluginSource,
-  writePlugin,
 } from './plugin.fixtures.ts';
 export {
   formatRef,
@@ -194,3 +191,13 @@ export {
   type StreamCapture,
   type StreamCaptureOptions,
 } from './stream-capture.ts';
+
+export { maestroValidationArb, MAESTRO_MUTATION_NAMES } from './maestro-validation-arbitraries.ts';
+export {
+  ACCEPT,
+  SAFE_VALUES,
+  encodeValidationCase,
+  type ValidationCase,
+  type ValidationExpectation,
+} from './validation-values.ts';
+export { trustedInstalledSnapshotHelperResult } from './installed-helper.fixtures.ts';

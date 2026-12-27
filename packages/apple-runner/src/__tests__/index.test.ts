@@ -19,6 +19,7 @@ import {
   resolveRunnerDerivedPath,
 } from '../runner-xctestrun.ts';
 import { restoreLegacyXctestDeviceSetRedirect, runApplePressSeries } from '../index.ts';
+import { computeRunnerSourceFingerprint } from '../runner-source.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 import {
   REPO_ROOT_FOR_TEST,
@@ -195,32 +196,37 @@ test('resolveRunnerDerivedPath keys default cache by runner metadata', () => {
   assert.notEqual(iosPath, unitTestPath);
 });
 
+const RUNNER_TEST_SOURCE = path.join(
+  'apple',
+  'runner',
+  'AgentDeviceRunner',
+  'AgentDeviceRunnerUITests',
+  'RunnerTests.swift',
+);
+
+/**
+ * A project root holding one runner source. A checkout keeps it beside the daemon's own source; an
+ * installed package ships no source and keeps the runner sources under `dist/`.
+ */
+async function seedRunnerProjectRoot(root: string, layout: 'checkout' | 'installed') {
+  const runnerSource = path.join(root, layout === 'installed' ? 'dist' : '', RUNNER_TEST_SOURCE);
+  await fs.promises.mkdir(path.dirname(runnerSource), { recursive: true });
+  await fs.promises.writeFile(runnerSource, 'final class RunnerTests {}\n');
+  await fs.promises.writeFile(path.join(root, 'package.json'), '{"version":"0.0.0-test"}\n');
+  if (layout === 'checkout') {
+    await fs.promises.mkdir(path.join(root, 'src'), { recursive: true });
+    await fs.promises.writeFile(path.join(root, 'src', 'daemon.ts'), '');
+  }
+  return runnerSource;
+}
+
 test('resolveRunnerDerivedPath reuses cache path for identical runner source fingerprints', async () => {
   withoutRunnerDerivedPathEnv();
   const tmpDir = await makeScratchDir();
   const firstRoot = path.join(tmpDir, 'first');
   const secondRoot = path.join(tmpDir, 'second');
-  const runnerRelativePath = path.join(
-    'apple',
-    'runner',
-    'AgentDeviceRunner',
-    'AgentDeviceRunnerUITests',
-    'RunnerTests.swift',
-  );
-  await fs.promises.mkdir(path.dirname(path.join(firstRoot, runnerRelativePath)), {
-    recursive: true,
-  });
-  await fs.promises.mkdir(path.dirname(path.join(secondRoot, runnerRelativePath)), {
-    recursive: true,
-  });
-  await fs.promises.writeFile(
-    path.join(firstRoot, runnerRelativePath),
-    'final class RunnerTests {}\n',
-  );
-  await fs.promises.writeFile(
-    path.join(secondRoot, runnerRelativePath),
-    'final class RunnerTests {}\n',
-  );
+  await seedRunnerProjectRoot(firstRoot, 'checkout');
+  await seedRunnerProjectRoot(secondRoot, 'checkout');
 
   const firstPath = resolveRunnerDerivedPath(
     iosSimulator,
@@ -231,7 +237,7 @@ test('resolveRunnerDerivedPath reuses cache path for identical runner source fin
     resolveExpectedRunnerCacheMetadata(iosSimulator, secondRoot),
   );
   await fs.promises.writeFile(
-    path.join(secondRoot, runnerRelativePath),
+    path.join(secondRoot, RUNNER_TEST_SOURCE),
     'final class RunnerTests { let changed = true }\n',
   );
   const changedPath = resolveRunnerDerivedPath(
@@ -241,6 +247,23 @@ test('resolveRunnerDerivedPath reuses cache path for identical runner source fin
 
   assert.equal(firstPath, secondPath);
   assert.notEqual(firstPath, changedPath);
+});
+
+test('an installed package reads its runner source fingerprint once per process', async () => {
+  // Its sources change only with its version, which replaces the daemon, so a session reuse check
+  // must not walk them again for every runner command.
+  withoutRunnerDerivedPathEnv();
+  const root = path.join(await makeScratchDir(), 'installed');
+  await seedRunnerProjectRoot(root, 'installed');
+  const first = resolveExpectedRunnerCacheMetadata(iosSimulator, root).runnerSourceFingerprint;
+  assert.notEqual(first, computeRunnerSourceFingerprint(path.join(root, 'empty')));
+  const readdir = vi.spyOn(fs, 'readdirSync');
+
+  assert.equal(
+    resolveExpectedRunnerCacheMetadata(iosSimulator, root).runnerSourceFingerprint,
+    first,
+  );
+  assert.equal(readdir.mock.calls.length, 0);
 });
 
 test('acquireRunnerXctestrunCacheLock serializes cache access across acquirers', async () => {

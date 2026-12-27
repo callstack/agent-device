@@ -7,17 +7,12 @@ test.each(['initial', 'retained'] as const)(
   async (kind) => {
     const locks = new Map<string, Promise<unknown>>();
     const controller = new AbortController();
-    let release!: () => void;
-    let entered!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const { promise: started, resolve: entered } = Promise.withResolvers<void>();
     const owner = createRequestExecutionLocks({ locks, initialKeys: ['device:SIM-001'] }).run(
       async () => {
         entered();
-        await new Promise<void>((resolve) => {
-          release = resolve;
-        });
+        await released;
       },
     );
     await started;
@@ -56,14 +51,8 @@ test('a dynamically retained device lock lasts until the owning request complete
     locks,
     initialKeys: ['session:external', 'device:SIM-001'],
   });
-  let finishReplay: () => void = () => {};
-  const replayFinished = new Promise<void>((resolve) => {
-    finishReplay = resolve;
-  });
-  let markDeviceRetained: () => void = () => {};
-  const deviceRetained = new Promise<void>((resolve) => {
-    markDeviceRetained = resolve;
-  });
+  const { promise: replayFinished, resolve: finishReplay } = Promise.withResolvers<void>();
+  const { promise: deviceRetained, resolve: markDeviceRetained } = Promise.withResolvers<void>();
 
   const replayRun = replayLocks.run(async () => {
     await replayLocks.retainDevice('SIM-001');
@@ -109,10 +98,7 @@ async function crossRetentions(
 ): Promise<unknown[]> {
   const locks = new Map<string, Promise<unknown>>();
   let started = 0;
-  let markBothStarted: () => void = () => {};
-  const bothStarted = new Promise<void>((resolve) => {
-    markBothStarted = resolve;
-  });
+  const { promise: bothStarted, resolve: markBothStarted } = Promise.withResolvers<void>();
   const run = async (request: { keys: RequestExecutionLockKey[]; retain: string }) => {
     const requestLocks = createRequestExecutionLocks({ locks, initialKeys: request.keys });
     return await requestLocks.run(async () => {
@@ -154,14 +140,8 @@ test('a replay that leaves its app for the whole Mac is refused while another re
     locks,
     initialKeys: ['session:fresh', 'device:mac', 'device:mac:app:com.example.one'],
   });
-  let replayHolding: () => void = () => {};
-  const holding = new Promise<void>((resolve) => {
-    replayHolding = resolve;
-  });
-  let continueReplay: () => void = () => {};
-  const freshWaiting = new Promise<void>((resolve) => {
-    continueReplay = resolve;
-  });
+  const { promise: holding, resolve: replayHolding } = Promise.withResolvers<void>();
+  const { promise: freshWaiting, resolve: continueReplay } = Promise.withResolvers<void>();
   let freshEntered = false;
 
   const replayRun = replayLocks.run(async () => {
@@ -201,13 +181,8 @@ test('a second lock on the same Mac is taken while it is free, and other devices
 
   // A lock on another device is still waited for, as before.
   const holder = createRequestExecutionLocks({ locks, initialKeys: ['device:SIM-002'] });
-  let releaseHolder: () => void = () => {};
-  const holderRun = holder.run(
-    async () =>
-      await new Promise<void>((resolve) => {
-        releaseHolder = resolve;
-      }),
-  );
+  const { promise: released, resolve: releaseHolder } = Promise.withResolvers<void>();
+  const holderRun = holder.run(async () => await released);
   const simLocks = createRequestExecutionLocks({ locks, initialKeys: ['device:SIM-001'] });
   const simRun = simLocks.run(async () => {
     await simLocks.retainDevice('SIM-002');
@@ -225,13 +200,8 @@ test('a nested request is refused a busy lock on its parent Mac but still waits 
     locks,
     initialKeys: ['device:mac:app:com.example.two', 'device:SIM-002'],
   });
-  let releaseHolder: () => void = () => {};
-  const holderRun = holder.run(
-    async () =>
-      await new Promise<void>((resolve) => {
-        releaseHolder = resolve;
-      }),
-  );
+  const { promise: released, resolve: releaseHolder } = Promise.withResolvers<void>();
+  const holderRun = holder.run(async () => await released);
   const parent = createRequestExecutionLocks({
     locks,
     initialKeys: ['session:batch', 'device:mac:app:com.example.one'],
@@ -296,5 +266,99 @@ test('a nested request whose initial key its parent retained re-enters it instea
       return await step.run(async () => 'reentered');
     }),
   ).resolves.toBe('reentered');
+  expect(locks.size).toBe(0);
+});
+
+/** The lock wait's margin before the request deadline, plus `waitMs`. */
+function deadlineAfter(waitMs: number): number {
+  return Date.now() + 250 + waitMs;
+}
+
+function holdLock(locks: Map<string, Promise<unknown>>, keys: RequestExecutionLockKey[]) {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const { promise: entered, resolve: enter } = Promise.withResolvers<void>();
+  const finished = createRequestExecutionLocks({ locks, initialKeys: keys }).run(async () => {
+    enter();
+    await released;
+  });
+  return { entered, release, finished };
+}
+
+test.each([
+  { name: 'session', initialKeys: ['session:queued'], held: ['session:queued'] },
+  { name: 'device', initialKeys: ['session:queued', 'device:SIM-001'], held: ['device:SIM-001'] },
+] as const)(
+  'a request queued behind the $name lock gives up at its deadline without interrupting the holder',
+  async ({ name, initialKeys, held }) => {
+    const locks = new Map<string, Promise<unknown>>();
+    const holder = holdLock(locks, [...held]);
+    await holder.entered;
+    const deviceWork = vi.fn();
+    const queued = createRequestExecutionLocks({
+      locks,
+      initialKeys: [...initialKeys],
+      waitDeadlineMs: () => deadlineAfter(20),
+    }).run(async () => deviceWork());
+
+    const error: unknown = await queued.catch((error: unknown) => error);
+    expect(error).toMatchObject({
+      code: 'DEVICE_IN_USE',
+      details: { reason: 'request_lock_timeout', keyKind: name, dispatched: 'no' },
+    });
+    expect((error as { details: { waitedMs: number } }).details.waitedMs).toBeGreaterThanOrEqual(
+      15,
+    );
+    expect(deviceWork).not.toHaveBeenCalled();
+
+    let holderSettled = false;
+    void holder.finished.then(() => (holderSettled = true));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(holderSettled).toBe(false);
+    holder.release();
+    await holder.finished;
+    await createRequestExecutionLocks({ locks, initialKeys: [...initialKeys] }).run(async () => {});
+    expect(deviceWork).not.toHaveBeenCalled();
+    expect(locks.size).toBe(0);
+  },
+);
+
+test('a retained device lock waits only for what is left of the request deadline', async () => {
+  const locks = new Map<string, Promise<unknown>>();
+  const holder = holdLock(locks, ['device:SIM-001']);
+  await holder.entered;
+  const deadline = deadlineAfter(60);
+  const replayLocks = createRequestExecutionLocks({
+    locks,
+    initialKeys: ['session:replay'],
+    waitDeadlineMs: () => deadline,
+  });
+  const error: unknown = await replayLocks
+    .run(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await replayLocks.retainDevice('SIM-001');
+    })
+    .catch((error: unknown) => error);
+  expect(error).toMatchObject({
+    code: 'DEVICE_IN_USE',
+    details: { reason: 'request_lock_timeout', keyKind: 'device', dispatched: 'no' },
+  });
+  // The 40 ms spent before the retain came out of the same 60 ms budget.
+  expect((error as { details: { waitedMs: number } }).details.waitedMs).toBeLessThan(45);
+  holder.release();
+  await holder.finished;
+  expect(locks.size).toBe(0);
+});
+
+test('a request that acquired its locks runs past its deadline uninterrupted', async () => {
+  const locks = new Map<string, Promise<unknown>>();
+  const result = await createRequestExecutionLocks({
+    locks,
+    initialKeys: ['session:slow', 'device:SIM-001'],
+    waitDeadlineMs: () => deadlineAfter(5),
+  }).run(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return 'done';
+  });
+  expect(result).toBe('done');
   expect(locks.size).toBe(0);
 });

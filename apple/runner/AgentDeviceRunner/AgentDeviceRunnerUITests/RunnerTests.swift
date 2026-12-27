@@ -44,15 +44,6 @@ final class RunnerTests: XCTestCase {
   }
 
   static let springboardBundleId = "com.apple.springboard"
-  // SpringBoard hosts blocking system modals on iOS/visionOS; tvOS (PineBoard/HeadBoard),
-  // watchOS (Carousel), and macOS have no such host, so there is nothing to probe there.
-  static let hasSpringBoardSystemModalHost: Bool = {
-    #if os(tvOS) || os(macOS) || os(watchOS)
-      return false
-    #else
-      return true
-    #endif
-  }()
   static let defaultRecordingFps: Int32 = 15
   var listener: NWListener?
   var listenerToken: RunnerListenerToken?
@@ -64,6 +55,20 @@ final class RunnerTests: XCTestCase {
   let commandExecutionQueue = DispatchQueue(label: "agent-device.runner.commands")
   let app = XCUIApplication()
   lazy var springboard = XCUIApplication(bundleIdentifier: Self.springboardBundleId)
+  /// The platform's blocking-system-modal host, or nil when the platform names none.
+  var systemModalHost: SystemModalHost? { SystemModalHostPolicy.platform }
+  /// The host's application handle. SpringBoard answers with its own handle, so every SpringBoard
+  /// route shares one instance and the alert path's identity check holds; tvOS answers with
+  /// PineBoard's and never constructs SpringBoard's (#1351); a platform that names no host
+  /// constructs and probes none. Cached: the alert path answers an alert by the identity of the
+  /// app that resolved it.
+  lazy var systemModalHostApp: XCUIApplication? = {
+    #if AGENT_DEVICE_RUNNER_UNIT_TESTS
+      if let systemModalHostAppOverrideForTesting { return systemModalHostAppOverrideForTesting }
+    #endif
+    if systemModalHost == .springboard { return springboard }
+    return systemModalHost.map { XCUIApplication(bundleIdentifier: $0.rawValue) }
+  }()
   let mainOwned = RunnerMainOwnedState()
   let litPanelState = RunnerLitPanelState()
   // Set while serving a command that had to re-activate the bound app, and stamped onto that
@@ -89,19 +94,38 @@ final class RunnerTests: XCTestCase {
   // screenshot round trip, not the frame interval: a capture slower than the interval lowers the
   // frame rate, and only a capture this slow counts as main-thread occupancy.
   let recordingFrameCaptureTimeout: TimeInterval = 1
-  // Per-command markers that restate a fact of the bound target (the fast app guard, the
-  // synthesized gesture policy per gesture kind) write only when that fact changes; otherwise a
-  // long session fills runner.log with one identical line per command. Cleared with the rest of the
-  // target-bound state so a rebind states the fact once more.
+  // A per-command marker that restates a fact of the bound target (the fast app guard) writes only
+  // when that fact changes; otherwise a long session fills runner.log with one identical line per
+  // command. Cleared with the rest of the target-bound state so a rebind states the fact once more.
   var lastLoggedFastAppGuardLine: String?
-  var lastLoggedGesturePolicyLines: [SynthesizedGesturePolicyKind: String] = [:]
   var runnerMarkerWriter: @MainActor (String) -> Void = { NSLog("%@", $0) }
   /// When the first interaction after an activation may run. The guarantee is a minimum gap
   /// *since the activation*, not a pause at the interaction: a caller that already spent that gap
   /// elsewhere (an agent's round trip is 190-260 ms) has satisfied it and waits for nothing.
   /// `nil` = no activation is pending stabilization.
   var firstInteractionWindow: FirstInteractionWindow?
-  var activeRecording: ScreenRecorder?
+  let recordingLock = NSLock()
+  private var _activeRecording: ScreenRecorder?
+  var activeRecording: ScreenRecorder? {
+    get {
+      recordingLock.lock()
+      defer { recordingLock.unlock() }
+      return _activeRecording
+    }
+    set {
+      recordingLock.lock()
+      _activeRecording = newValue
+      recordingLock.unlock()
+    }
+  }
+
+  func takeActiveRecording() -> ScreenRecorder? {
+    recordingLock.lock()
+    defer { recordingLock.unlock() }
+    let recorder = _activeRecording
+    _activeRecording = nil
+    return recorder
+  }
   let commandJournal = RunnerCommandJournal()
   let inFlightCommandLock = NSLock()
   /// Waits of an execution whose `commandId` is in flight, keyed by the execution's identity so the one
@@ -175,6 +199,7 @@ final class RunnerTests: XCTestCase {
   // `xctestRecordedFailureResponse` and target invalidation fire byte-for-byte
   // like a field failure. Production builds compile none of this.
   var textInputProbeIssueForTesting: XCTIssue?
+  var textInputListingsForTesting = 0
 
   /// Simulates an app tree read that returns no descendants without an issue or exception.
   var textInputProbeBlindForTesting = false
@@ -187,6 +212,10 @@ final class RunnerTests: XCTestCase {
   /// the description it returns, as a bar that vanishes mid-transition, or a hung query, does. It
   /// can also sleep, as a read on a slow host does.
   var navigationBarBackReadForTesting: ((NavigationBarBackReadPhase) -> String?)?
+
+  /// Runs before each navigation bar query of iOS `back`, and records an XCTest issue with the
+  /// description it returns, so a test can fail or hang the bar query alone.
+  var navigationBarQueryForTesting: ((NavigationBarBackReadPhase) -> String?)?
 
   /// What the last iOS `back` saw of the navigation bar back button, so a test can tell the button
   /// path from the swipe when both navigate.
@@ -232,8 +261,23 @@ final class RunnerTests: XCTestCase {
   var privateAXAcquisitionOverrideForTesting: (() -> SnapshotAcquisition?)?
   var blockingSystemModalPresenceOverrideForTesting: Bool?
   var modalElementsQueryOverrideForTesting: (() -> [XCUIElement])?
+  // Stands in for the platform's blocking-system-modal host application in a unit test: a host
+  // bundle id the macOS host cannot construct. Unset builds `systemModalHostApp`'s own host.
+  // Production never compiles this property.
+  var systemModalHostAppOverrideForTesting: XCUIApplication?
   var alertResolutionOverrideForTesting: (@MainActor (Date) -> AlertResolution)?
   var alertButtonHittabilityProbeOverrideForTesting: (@MainActor (Date) -> Bool)?
+  // Replaces the acquisition's one reported-button read, so a test can drive the choice with
+  // recorded facts — a twin the screen does not carry, a stale frame, a presentation that differs
+  // from the live prompt — while the choice, the handle query and the verification around it stay
+  // production. nil keeps the production read. Production never compiles this property.
+  var alertButtonReportsForTesting: ((XCUIElement, Date) throws -> RunnerTests.ReportedAlertButtons)?
+  // Replaces the candidate identity read the labeled acquisition performs for each handle the
+  // label query answers, so a test can inject a failure at the exact throwing predicate seam
+  // while the report and the query around it stay production. The second argument is the reported
+  // frame normalized into the screen's space. nil keeps the production read. Production never
+  // compiles this property.
+  var alertButtonCandidateReadForTesting: ((XCUIElement, CGRect, Date) throws -> Bool)?
   // Unit-test-only seam for the in-place surface probe (`presentedSystemSurfaceHost`): a registered
   // host is an out-of-process XPC service that only comes up because some app presented it, and
   // `open` refuses to launch one, so the foreground answer for every registered host is supplied
@@ -247,6 +291,10 @@ final class RunnerTests: XCTestCase {
   // Runs before a fill pauses after reading its warmup character back, so a test can change the app's
   // inputs in that pause.
   var textEntryWarmupPauseForTesting: (() -> Void)?
+  // Replaces the keyboard-frame read a successful text entry's keyboard settle makes, so a test can
+  // drive the settle's production loop with recorded frames while the command around it stays real.
+  // nil keeps the production read.
+  var textEntryKeyboardSettleReadForTesting: (() -> CGRect?)?
   #endif
   // Observability for the record(_:) suppression below: how many AX-broken-screen snapshot
   // issues this session muted, so wedge investigations see the volume without grepping logs.
@@ -350,8 +398,7 @@ final class RunnerTests: XCTestCase {
     NSLog("AGENT_DEVICE_RUNNER_AUTH=required")
     NSLog("AGENT_DEVICE_RUNNER_DESIRED_PORT=%d", configuration.port.rawValue)
     listener = try Self.makeRunnerListener(port: configuration.port, bindAddress: configuration.bindAddress)
-    // Reads the OS prompt strings off the alert path, so the first accept/dismiss deadline does not pay for it.
-    DispatchQueue.global(qos: .utility).async { _ = RunnerAlertLabelVocabulary.system }
+    // Reads the launch confirmation's OS strings off the alert path, so the first alert deadline does not pay for it.
     DispatchQueue.global(qos: .utility).async { _ = RunnerLaunchConfirmationPrompt.system }
     listener?.stateUpdateHandler = { [weak self] state in
       switch state {

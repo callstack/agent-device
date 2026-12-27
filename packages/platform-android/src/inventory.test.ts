@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
+import path from 'node:path';
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
+import * as hostFiles from '@agent-device/host-kit/host-file';
+import { test, vi } from 'vitest';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import type {
   DeviceInventoryHostFor,
   HostCommandRequest,
   PlatformRequestScope,
 } from '@agent-device/contracts/platform-runtime-host';
+import { mkdtempForTest } from './__tests__/test-utils/tmp-dir.ts';
 import { createAndroidInventory } from './inventory.ts';
 
 const scope: PlatformRequestScope = {
@@ -14,14 +18,228 @@ const scope: PlatformRequestScope = {
   progress: { report: () => undefined },
 };
 
+const PROPS_PROBE =
+  'getprop sys.boot_completed; getprop ro.boot.qemu.avd_name; getprop persist.sys.avd_name; ' +
+  'getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.characteristics';
+
+/** One line per property, in the props probe's order. */
+function props(lines: readonly string[]): string {
+  return `${lines.join('\n')}\n`;
+}
+
 const RUNNING_EMULATOR_PROBES: ReadonlyArray<readonly [string, string]> = [
-  ['ro.boot.qemu.avd_name', 'Pixel_9_Pro_XL\n'],
-  ['sys.boot_completed', '1\n'],
-  ['getprop ro.product.model; getprop ro.build.version.release', 'sdk_gphone16k_arm64\n17\n'],
-  ['ro.build.characteristics', 'phone\n'],
-  ['has-feature', 'false\n'],
-  ['pm\0list\0features', ''],
+  [PROPS_PROBE, props(['1', 'Pixel_9_Pro_XL', '', 'sdk_gphone16k_arm64', '17', 'phone'])],
+  ['pm\0list\0features', 'feature:android.hardware.wifi\n'],
 ];
+
+const isShellProbe = (call: HostCommandRequest) => call.args.includes('shell');
+
+test.each(['apksim:5555', 'emulator-5586'])(
+  'keeps ADB serial %s for a regular droidsim model',
+  async (serial) => {
+    const inventory = createAndroidInventory(
+      createHost(async ({ args }) => {
+        if (args[0] === 'devices') return result(serial + ' device model:droidsim\n');
+        if (args.includes('getprop')) return result('0');
+        if (args.includes(PROPS_PROBE))
+          return result(props(['1', 'Custom', '', 'droidsim', '17', 'phone']));
+        return result('');
+      }),
+    );
+    const rows = await inventory.discover({ serial, androidAvdSelection: 'running-only' }, scope);
+    assert.equal(rows[0]?.id, serial);
+    assert.notEqual(rows[0]?.kind, 'simulator');
+  },
+);
+
+test.each(['timeout', 'failure'])(
+  'keeps ordinary AVDs after an inconclusive droidsim probe on %s',
+  async (failure) => {
+    const inventory = createAndroidInventory(
+      createHost(async ({ args }) => {
+        if (args[0] === 'devices')
+          return result('emulator-5586 device model:droidsim\nphone device model:Pixel\n');
+        if (args.includes('getprop')) {
+          if (failure === 'timeout') throw new AppError('COMMAND_FAILED', 'timeout');
+          return result('1', 'offline', 1);
+        }
+        if (args.includes(PROPS_PROBE))
+          return result(props(['1', 'Custom', '', 'droidsim', '17', 'phone']));
+        return result('');
+      }),
+    );
+    assert.deepEqual(
+      (await inventory.discover({ androidAvdSelection: 'running-only' }, scope)).map((d) => d.id),
+      ['emulator-5586', 'phone'],
+    );
+    const [selected] = await inventory.discover(
+      { serial: 'emulator-5586', androidAvdSelection: 'running-only' },
+      scope,
+    );
+    assert.equal(selected?.name, 'Custom');
+    assert.equal(selected?.target, 'mobile');
+    assert.equal(selected?.booted, true);
+  },
+);
+
+test('cancellation during the APKSim identity probe skips ordinary probes', async () => {
+  const controller = new AbortController();
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') return result('emulator-5586 device model:droidsim\n');
+      assert.ok(args.includes('ro.droidsim'));
+      controller.abort();
+      throw controller.signal.reason;
+    }),
+  );
+  await assert.rejects(inventory.discover({}, { ...scope, signal: controller.signal }), {
+    name: 'AbortError',
+  });
+});
+
+test('forwards a typed cancellation from the identity probe', async () => {
+  const canceled = createRequestCanceledError();
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') return result('emulator-5586 device model:droidsim\n');
+      throw canceled;
+    }),
+  );
+  await assert.rejects(inventory.discover({}, scope), (error) => error === canceled);
+});
+
+test('the APKSim ADB endpoint cannot claim a second identity', async () => {
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args.includes('getprop')) return result('1');
+      assert.deepEqual(args, ['devices', '-l']);
+      return result(
+        'emulator-5584 device product:droidsim_x86_64 model:droidsim device:droidsim\n',
+      );
+    }),
+  );
+  await assert.rejects(inventory.discover({ serial: 'emulator-5584' }, scope), {
+    code: 'UNSUPPORTED_OPERATION',
+    details: {
+      reason: 'android_apksim_adb_endpoint',
+      field: 'serial',
+      retriable: false,
+      dispatched: 'no',
+    },
+  });
+  assert.deepEqual(await inventory.discover({ androidAvdSelection: 'running-only' }, scope), []);
+});
+
+test.skipIf(process.platform === 'win32')(
+  'apksim discovery requires an explicit allowed instance and no adb tools',
+  async ({ onTestFinished }) => {
+    const home = hostFiles.realHostPathSync(await mkdtempForTest('ad-'));
+    const mock = vi.spyOn(hostFiles, 'hostHomeDirectory').mockReturnValue(home);
+    onTestFinished(async () => {
+      mock.mockRestore();
+      await hostFiles.removeHostPath(home);
+    });
+    const base = createHost(async () => {
+      throw new Error('unexpected adb probe');
+    });
+    const inventory = createAndroidInventory({
+      ...base,
+      commands: {
+        ...base.commands,
+        which: async (name) => (name === 'android' ? '/bin/android' : undefined),
+      },
+    });
+    const serial = 'apksim:sample';
+    assert.deepEqual(await inventory.discover({ serial }, scope), [
+      {
+        id: serial,
+        kind: 'simulator',
+        name: 'sample',
+        platform: 'android',
+        target: 'mobile',
+        booted: true,
+      },
+    ]);
+    assert.deepEqual(
+      await inventory.discover({ serial, androidSerialAllowlist: ['elsewhere'] }, scope),
+      [],
+    );
+    await assert.rejects(inventory.discover({ serial: 'apksim:../invalid' }, scope), {
+      code: 'INVALID_ARGS',
+    });
+    await assert.rejects(createAndroidInventory(base).discover({ serial }, scope), {
+      code: 'TOOL_MISSING',
+    });
+    await hostFiles.chmodHostFile(home, 0o770);
+    await assert.rejects(inventory.discover({ serial }, scope), { code: 'COMMAND_FAILED' });
+  },
+);
+
+test.skipIf(process.platform === 'win32')(
+  'lists app simulators after ADB devices only when the request includes them',
+  async ({ onTestFinished }) => {
+    const home = hostFiles.realHostPathSync(await mkdtempForTest('ad-'));
+    onTestFinished(async () => await hostFiles.removeHostPath(home));
+    for (const name of ['demo', 'other'])
+      hostFiles.ensureHostDirectorySync(path.join(home, '.apksim', 'run', name));
+    const run = async ({ args }: HostCommandRequest) =>
+      result(args[0] === 'devices' ? 'phone device model:Pixel\n' : '');
+    const withHome = (host: DeviceInventoryHostFor<'android'>) => ({
+      ...host,
+      homeDirectory: home,
+    });
+    const ids = async (
+      request: DeviceInventoryRequest,
+      host: DeviceInventoryHostFor<'android'> = withHome(createHost(run)),
+    ) => (await createAndroidInventory(host).discover(request, scope)).map(({ id }) => id);
+    const list = { includeAppSimulators: true } as const;
+
+    assert.deepEqual(await ids({}), ['phone']);
+    assert.deepEqual(await ids({ deviceName: 'demo' }), ['phone']);
+    assert.deepEqual(await ids(list), ['phone', 'apksim:demo', 'apksim:other']);
+    assert.deepEqual(await ids({ ...list, serial: 'phone' }), ['phone']);
+    assert.deepEqual(await ids({ ...list, androidSerialAllowlist: ['phone', 'apksim:other'] }), [
+      'phone',
+      'apksim:other',
+    ]);
+    assert.deepEqual(await ids(list, { ...createHost(run), homeDirectory: undefined }), ['phone']);
+
+    const noAdb = withHome(
+      createHost(async () => {
+        throw new Error('unexpected adb probe');
+      }, {}),
+    );
+    assert.deepEqual(await ids({ ...list, serial: 'apksim:demo' }, noAdb), ['apksim:demo']);
+    assert.deepEqual(await ids({ ...list, serial: 'apksim:missing' }, noAdb), []);
+    const restricted = { ...list, appSimulatorAllowlist: ['apksim:demo'] };
+    assert.deepEqual(await ids(restricted, noAdb), ['apksim:demo']);
+    assert.deepEqual(await ids({ ...restricted, serial: 'apksim:other' }, noAdb), []);
+    assert.deepEqual(await ids(list, noAdb), ['apksim:demo', 'apksim:other']);
+    await assert.rejects(ids({}, noAdb), { code: 'TOOL_MISSING' });
+    await assert.rejects(ids({ ...list, androidSerialAllowlist: ['phone'] }, noAdb), {
+      code: 'TOOL_MISSING',
+    });
+  },
+);
+
+test('an APKSim allowlist does not make a running AVD appear stopped', async () => {
+  const host = createHost(async ({ executable, args }) => {
+    if (executable === 'emulator') return result('Pixel_9_Pro_XL\n');
+    if (args[0] === 'devices') return result('emulator-5554 device model:Pixel_9_Pro_XL\n');
+    const probe = RUNNING_EMULATOR_PROBES.find(([fragment]) => args.join('\0').includes(fragment));
+    if (probe) return result(probe[1]);
+    throw new Error(`Unexpected command: ${executable} ${args.join(' ')}`);
+  });
+  const devices = await createAndroidInventory({ ...host, homeDirectory: undefined }).discover(
+    { includeAppSimulators: true, appSimulatorAllowlist: ['Pixel_9_Pro_XL'] },
+    scope,
+  );
+
+  assert.deepEqual(
+    devices.map(({ id, booted }) => [id, booted]),
+    [['emulator-5554', true]],
+  );
+});
 
 test.each([
   ['include-stopped', true],
@@ -64,15 +282,15 @@ test.each([
           : []),
       ],
     );
-    const isDescriptionProbe = (call: HostCommandRequest) =>
-      call.args.some((arg) => arg.includes('ro.product.model'));
+    // One getprop batch and one feature list per running device, and nothing else on its shell.
     assert.deepEqual(
-      calls.filter(isDescriptionProbe).map((call) => call.timeoutMs),
-      [2_000],
+      calls.filter(isShellProbe).map((call) => call.args),
+      [
+        ['-s', 'emulator-5554', 'shell', PROPS_PROBE],
+        ['-s', 'emulator-5554', 'shell', 'pm', 'list', 'features'],
+      ],
     );
-    assert.ok(
-      calls.filter((call) => !isDescriptionProbe(call)).every((call) => call.timeoutMs === 10_000),
-    );
+    assert.ok(calls.every((call) => call.timeoutMs === 10_000));
     assert.ok(calls.every((call) => call.allowFailure === true));
   },
 );
@@ -108,23 +326,95 @@ test.each([
   },
 );
 
+test('Android inventory leaves model, OS version, and boot state unset when the props probe exits non-zero', async () => {
+  const host = createHost(async (request) => {
+    const key = request.args.join('\0');
+    if (key === 'devices\0-l')
+      return result('List of devices attached\nR5CT1 device model:SM_S921B\n');
+    if (key.includes(PROPS_PROBE)) return result('', 'error: closed', 1);
+    const probe = RUNNING_EMULATOR_PROBES.find(([fragment]) => key.includes(fragment));
+    if (probe) return result(probe[1]);
+    throw new Error(`Unexpected command: ${request.executable} ${request.args.join(' ')}`);
+  });
+
+  const [device] = await createAndroidInventory(host).discover(
+    { androidAvdSelection: 'running-only' },
+    scope,
+  );
+
+  assert.deepEqual(
+    [device?.name, device?.booted, device?.model, device?.osVersion, device?.target],
+    ['SM S921B', false, undefined, undefined, 'mobile'],
+  );
+});
+
+test('Android inventory keeps a device whose props probe times out listed with an unknown target', async () => {
+  const diagnostics: unknown[] = [];
+  const host = createHost(async (request) => {
+    const key = request.args.join('\0');
+    if (key === 'devices\0-l')
+      return result('List of devices attached\nR5CT1 device model:SM_S921B\n');
+    if (key.includes(PROPS_PROBE)) {
+      throw new AppError('COMMAND_FAILED', 'adb timed out after 10000ms', { timeoutMs: 10_000 });
+    }
+    const probe = RUNNING_EMULATOR_PROBES.find(([fragment]) => key.includes(fragment));
+    if (probe) return result(probe[1]);
+    throw new Error(`Unexpected command: ${request.executable} ${request.args.join(' ')}`);
+  });
+
+  const [device] = await createAndroidInventory(host).discover(
+    { androidAvdSelection: 'running-only' },
+    { ...scope, diagnostics: { emit: (event) => diagnostics.push(event) } },
+  );
+
+  assert.deepEqual(
+    [device?.name, device?.booted, device?.model, device?.target],
+    ['SM S921B', false, undefined, undefined],
+  );
+  assert.equal(diagnostics.length, 1);
+});
+
+test('Android inventory fails when the props probe fails for a reason other than a timeout', async () => {
+  const host = createHost(async (request) => {
+    const key = request.args.join('\0');
+    if (key === 'devices\0-l')
+      return result('List of devices attached\nR5CT1 device model:SM_S921B\n');
+    if (key.includes(PROPS_PROBE)) throw new AppError('COMMAND_FAILED', 'spawn adb EACCES');
+    const probe = RUNNING_EMULATOR_PROBES.find(([fragment]) => key.includes(fragment));
+    if (probe) return result(probe[1]);
+    throw new Error(`Unexpected command: ${request.executable} ${request.args.join(' ')}`);
+  });
+
+  await assert.rejects(
+    createAndroidInventory(host).discover({ androidAvdSelection: 'running-only' }, scope),
+    (error: unknown) => error instanceof AppError && error.message === 'spawn adb EACCES',
+  );
+});
+
 test.each([
-  ['exits non-zero', async () => result('', 'error: closed', 1)],
+  ['the props name it', props(['1', 'Pixel_9', '', 'sdk_gphone64_arm64', '16', 'emulator']), []],
   [
-    'times out',
-    async () => {
-      throw new AppError('COMMAND_FAILED', 'adb timed out after 2000ms', { timeoutMs: 2_000 });
-    },
+    'only persist.sys.avd_name names it',
+    props(['1', '', 'Pixel_9', 'sdk_gphone64_arm64', '16', 'emulator']),
+    [],
+  ],
+  [
+    'no prop names it',
+    props(['1', '', '', 'sdk_gphone64_arm64', '16', 'emulator']),
+    [['-s', 'emulator-5560', 'emu', 'avd', 'name']],
   ],
 ] as const)(
-  'Android inventory leaves model and OS version unset when the description probe %s',
-  async (_case, describeProbe) => {
+  'Android inventory names an emulator from its AVD when %s',
+  async (_case, propsOutput, consoleCalls) => {
+    const calls: string[][] = [];
     const host = createHost(async (request) => {
       const key = request.args.join('\0');
-      if (key === 'devices\0-l') {
-        return result('List of devices attached\nR5CT1 device model:SM_S921B\n');
+      if (key === 'devices\0-l') return result('List of devices attached\nemulator-5560 device\n');
+      if (key.includes(PROPS_PROBE)) return result(propsOutput);
+      if (key.includes('emu\0avd\0name')) {
+        calls.push([...request.args]);
+        return result('Pixel_9\r\nOK\r\n');
       }
-      if (key.includes('ro.product.model')) return await describeProbe();
       const probe = RUNNING_EMULATOR_PROBES.find(([fragment]) => key.includes(fragment));
       if (probe) return result(probe[1]);
       throw new Error(`Unexpected command: ${request.executable} ${request.args.join(' ')}`);
@@ -135,10 +425,8 @@ test.each([
       scope,
     );
 
-    assert.equal(device?.name, 'SM S921B');
-    assert.equal(device?.booted, true);
-    assert.equal(device?.model, undefined);
-    assert.equal(device?.osVersion, undefined);
+    assert.equal(device?.name, 'Pixel 9');
+    assert.deepEqual(calls, consoleCalls);
   },
 );
 
@@ -169,35 +457,34 @@ test.each([
   },
 );
 
-test('Android inventory classifies a device by has-feature amazon.hardware.fire_tv before the feature list', async () => {
-  // The characteristics probe says nothing, no AOSP leanback/television feature answers, and
-  // only the Amazon Fire TV feature answers true: the device must be a tv target from the
-  // has-feature probe, without the pm list features fallback deciding it.
-  const featureListProbeCalls: string[] = [];
-  const host = createHost(async (request) => {
-    const key = request.args.join('\0');
-    if (key === 'devices\0-l')
-      return result('List of devices attached\nAFTKMST12 device model:AFTKMST12\n');
-    if (key.includes('pm\0list\0features')) {
-      featureListProbeCalls.push(key);
-      return result('feature:android.hardware.wifi\n');
-    }
-    if (key.includes('has-feature')) {
-      return result(key.includes('amazon.hardware.fire_tv') ? 'true\n' : 'false\n');
-    }
-    const probe = RUNNING_EMULATOR_PROBES.find(([fragment]) => key.includes(fragment));
-    if (probe) return result(probe[1]);
-    throw new Error(`Unexpected command: ${request.executable} ${request.args.join(' ')}`);
-  });
+test.each([
+  ['a device the request does not select', undefined],
+  ['the requested serial', 'AFTKMST12'],
+] as const)(
+  'Android inventory reads tv from ro.build.characteristics even when the feature list times out on %s',
+  async (_case, serial) => {
+    const host = createHost(async (request) => {
+      const key = request.args.join('\0');
+      if (key === 'devices\0-l') {
+        return result('List of devices attached\nAFTKMST12 device model:AFTKMST12\n');
+      }
+      if (key.includes(PROPS_PROBE)) {
+        return result(props(['1', '', '', 'AFTKMST12', '9', 'tv']));
+      }
+      if (key.includes('pm\0list\0features')) {
+        throw new AppError('COMMAND_FAILED', 'adb timed out after 10000ms', { timeoutMs: 10_000 });
+      }
+      throw new Error(`Unexpected command: ${request.executable} ${request.args.join(' ')}`);
+    });
 
-  const [device] = await createAndroidInventory(host).discover(
-    { androidAvdSelection: 'running-only' },
-    scope,
-  );
+    const [device] = await createAndroidInventory(host).discover(
+      { serial, androidAvdSelection: 'running-only' },
+      scope,
+    );
 
-  assert.equal(device?.target, 'tv');
-  assert.deepEqual(featureListProbeCalls, []);
-});
+    assert.equal(device?.target, 'tv');
+  },
+);
 
 test('Android inventory keeps a device whose feature probe times out from failing discovery of another', async () => {
   const diagnostics: unknown[] = [];
@@ -221,11 +508,12 @@ test('Android inventory keeps a device whose feature probe times out from failin
     { ...scope, diagnostics: { emit: (event) => diagnostics.push(event) } },
   );
 
+  // The stalled feature list takes only the busy device's target with it.
   assert.deepEqual(
-    devices.map((device) => [device.id, device.target]),
+    devices.map((device) => [device.id, device.target, device.booted, device.model]),
     [
-      ['emulator-5554', undefined],
-      ['emulator-5556', 'mobile'],
+      ['emulator-5554', undefined, true, 'sdk_gphone16k_arm64'],
+      ['emulator-5556', 'mobile', true, 'sdk_gphone16k_arm64'],
     ],
   );
   assert.deepEqual(diagnostics, [
@@ -402,3 +690,39 @@ function createHost(
 function result(stdout: string, stderr = '', exitCode = 0) {
   return { stdout, stderr, exitCode };
 }
+
+test('a serial a provider publishes on the host adb stays out of host discovery and selection', async () => {
+  const { excludeAndroidHostSerial } = await import('./adb-failure.ts');
+  const release = excludeAndroidHostSerial('127.0.0.1:62001');
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') {
+        return result(
+          '127.0.0.1:62001 device model:sdk_gphone\nemulator-5586 device model:Pixel\n',
+        );
+      }
+      if (args.includes(PROPS_PROBE))
+        return result(props(['1', 'Pixel', '', 'Pixel', '15', 'phone']));
+      return result('');
+    }),
+  );
+  try {
+    const listed = await inventory.discover({ androidAvdSelection: 'running-only' }, scope);
+    assert.deepEqual(
+      listed.map((device) => device.id),
+      ['emulator-5586'],
+    );
+    await assert.rejects(
+      inventory.discover({ serial: '127.0.0.1:62001', androidAvdSelection: 'running-only' }, scope),
+      (error) =>
+        error instanceof AppError &&
+        error.code === 'DEVICE_IN_USE' &&
+        error.details?.reason === 'android-host-serial-held-by-provider',
+    );
+  } finally {
+    release();
+  }
+  // After the provider's disconnect the serial is the host's again.
+  const after = await inventory.discover({ androidAvdSelection: 'running-only' }, scope);
+  assert.ok(after.some((device) => device.id === '127.0.0.1:62001'));
+});

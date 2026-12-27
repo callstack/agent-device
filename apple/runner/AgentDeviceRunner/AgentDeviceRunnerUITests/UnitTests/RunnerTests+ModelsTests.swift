@@ -1,3 +1,4 @@
+import AgentDeviceSnapshotPresentation
 import Foundation
 import XCTest
 
@@ -9,7 +10,9 @@ extension RunnerTests {
       message: "message",
       hint: "hint",
       retryableFailure: .targetAppUnavailable,
-      dismissControls: [DismissControlPayload(label: "Close", identifier: "close", pressBy: .label)]
+      dismissControls: [DismissControlPayload(label: "Close", identifier: "close", pressBy: .label)],
+      alertTitle: "Allow notifications?",
+      alertButtons: ["Don’t Allow", "Allow"]
     )
     let encoded = try JSONEncoder().encode(payload)
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -28,6 +31,26 @@ extension RunnerTests {
       ErrorPayload.targetAppUnavailable(bundleId: nil).message,
       "runner app is not available"
     )
+  }
+
+  func testTouchReceiverElementKeepsTheBridgeEntryAndRefusesOneWithoutAFrame() throws {
+    let element = try XCTUnwrap(
+      TouchReceiverElementPayload([
+        "rect": ["x": 24, "y": 188.5, "width": 354, "height": 48] as [String: Any],
+        "identifier": "settle-increment",
+        "label": "Increment",
+      ])
+    )
+    XCTAssertEqual(element.rect, SnapshotRect(x: 24, y: 188.5, width: 354, height: 48))
+    XCTAssertEqual(element.identifier, "settle-increment")
+    XCTAssertEqual(element.label, "Increment")
+    let unnamed = try XCTUnwrap(
+      TouchReceiverElementPayload(["rect": ["x": 0, "y": 0, "width": 402, "height": 874]])
+    )
+    XCTAssertNil(unnamed.identifier)
+    XCTAssertNil(unnamed.label)
+    XCTAssertNil(TouchReceiverElementPayload(["identifier": "settle-overlay-panel"]))
+    XCTAssertNil(TouchReceiverElementPayload(["rect": ["x": 0, "y": 0, "width": 402]]))
   }
 
   func runnerCommandFixture(_ json: String) throws -> Command {
@@ -248,9 +271,11 @@ extension RunnerTests {
   /// Commands that did not exist at the merge-base, so no classification of its is compared with
   /// theirs. `appState` arrived with #2929, `pasteboardWrite` with the runner-written simulator
   /// clipboard, `snapshotBridge` with the runner-served Simulator AX bridge, `keyboardStatus` with
-  /// the return key in `keyboard status`.
+  /// the return key in `keyboard status`, `lockScreen` and `unlockScreen` with `lock-screen`,
+  /// `touchReceiver` with the pre-dispatch receiver read (#5367).
   private static let commandsNewerThanTheMergeBase: Set<CommandType> = [
     .appState, .pasteboardWrite, .volumeUp, .volumeDown, .snapshotBridge, .keyboardStatus, .accessibilityAudit,
+    .lockScreen, .unlockScreen, .touchReceiver, .voiceover,
   ]
 
   /// The commands production never runs through the prepared path's body: `executeOnMain` answers
@@ -261,7 +286,7 @@ extension RunnerTests {
   /// prepared path, removing it here is a claim the equivalence assertion below has to keep proving.
   private static let commandsAnsweredBeforeThePreparedPath: Set<CommandType> = [
     .status, .uptime, .appState, .pasteboardWrite, .activate, .terminate, .targetReset, .shutdown,
-    .recordStart, .recordStop, .snapshot, .snapshotBridge,
+    .recordStart, .recordStop, .snapshot, .snapshotBridge, .voiceover,
   ]
 
   /// The commands the witness column below cannot evaluate against the merge-base rule: they did not
@@ -270,7 +295,9 @@ extension RunnerTests {
   /// derived trait keeps. The table below pins its
   /// `converts: false`, which is what `invalidatesRememberedTextEntryTap` reads, so the answer is
   /// still asserted — against its own row rather than against a classification the merge-base lacks.
-  private static let commandsWithoutMergeBaseWitness: Set<CommandType> = [.keyboardStatus, .accessibilityAudit]
+  private static let commandsWithoutMergeBaseWitness: Set<CommandType> = [
+    .keyboardStatus, .accessibilityAudit, .touchReceiver,
+  ]
 
   private func assertRememberedTextEntryWitnessInvalidation(
     _ command: Command,
@@ -320,7 +347,9 @@ extension RunnerTests {
         expectation(interaction: false, retry: false, launch: .existingApp, converts: true, retains: true, isReadOnly: true)
       ),
       (.readText, expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: true, isReadOnly: true)),
+      (.touchReceiver, expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: true, isReadOnly: true)),
       (.accessibilityAudit, expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: true, isReadOnly: true)),
+      (.voiceover, expectation(interaction: false, retry: true, launch: .noApp, converts: false, retains: true, isReadOnly: true)),
       (.snapshot, expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: false, isReadOnly: true)),
       (.screenshot, expectation(interaction: false, retry: true, launch: .noApp, converts: false, retains: false, isReadOnly: true)),
       (.backInApp, expectation(interaction: true, retry: false, launch: .mayLaunch, converts: true, retains: true, isReadOnly: false)),
@@ -339,8 +368,17 @@ extension RunnerTests {
         .volumeDown,
         expectation(interaction: false, retry: false, launch: .presentedSurface, converts: true, retains: true, isReadOnly: false)
       ),
+      (
+        .lockScreen,
+        expectation(interaction: false, retry: false, launch: .presentedSurface, converts: true, retains: true, isReadOnly: false)
+      ),
+      (
+        .unlockScreen,
+        expectation(interaction: false, retry: false, launch: .presentedSurface, converts: true, retains: true, isReadOnly: false)
+      ),
       (.keyboardDismiss, expectation(interaction: true, retry: false, launch: .mayLaunch, converts: true, retains: true, isReadOnly: false)),
       (.keyboardReturn, expectation(interaction: true, retry: false, launch: .mayLaunch, converts: true, retains: true, isReadOnly: false)),
+      (.keyboardPress, expectation(interaction: true, retry: false, launch: .existingApp, converts: true, retains: true, isReadOnly: false)),
       (
         .keyboardStatus,
         expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: true, isReadOnly: true)
@@ -414,5 +452,92 @@ extension RunnerTests {
       )
     }
   }
+
+#if os(iOS)
+  func testVoiceOverFullScreenFallbackRejectsPartialOrUnmeasuredFrames() {
+    let screen = CGSize(width: 820, height: 1180)
+    let landscape = CGRect(x: 0, y: 0, width: 1180, height: 820)
+    XCTAssertTrue(Self.voiceOverFillsDisplay(CGRect(origin: .zero, size: screen), portrait: screen))
+    XCTAssertTrue(Self.voiceOverFillsDisplay(landscape, portrait: screen))
+    for frame in [CGRect.null, .zero, landscape.offsetBy(dx: 1, dy: 0), landscape.insetBy(dx: 20, dy: 0)] {
+      XCTAssertFalse(Self.voiceOverFillsDisplay(frame, portrait: screen))
+    }
+    XCTAssertFalse(Self.voiceOverFillsDisplay(landscape, portrait: .zero))
+  }
+
+  private func requireVoiceOverService() throws {
+#if compiler(>=6.4)
+    guard #available(iOS 27.0, *) else { throw XCTSkip("Requires iOS 27") }
+#else
+    throw XCTSkip("Requires Swift 6.4")
+#endif
+  }
+
+  @MainActor
+  func testVoiceOverRefusesBlockedAndUnreadablePrompts() throws {
+    try requireVoiceOverService()
+    app.launch()
+    defer {
+      app.terminate()
+      blockingSystemModalPresenceOverrideForTesting = nil
+      modalElementsQueryOverrideForTesting = nil
+    }
+    let bundle = try XCTUnwrap(app.value(forKey: "bundleID") as? String)
+    let command = try runnerCommandFixture(
+      #"{"command":"voiceover","appBundleId":"\#(bundle)"}"#
+    )
+    let read = try execute(command: command)
+    XCTAssertTrue(read.ok)
+    XCTAssertNotNil(read.data?.enabled)
+    if read.data?.enabled == false { XCTAssertNil(read.data?.speech) }
+
+    XCTAssertTrue(command.needsVoiceOverForeground)
+    blockingSystemModalPresenceOverrideForTesting = true
+    XCTAssertEqual(try execute(command: command).error?.code, RunnerWireErrorCode.voiceoverAppNotForeground)
+    blockingSystemModalPresenceOverrideForTesting = nil
+    modalElementsQueryOverrideForTesting = {
+      NSException(name: .internalInconsistencyException, reason: "unreadable prompt", userInfo: nil).raise()
+      return []
+    }
+    XCTAssertEqual(try execute(command: command).error?.code, RunnerWireErrorCode.voiceoverAppNotForeground)
+    // The initial probe succeeds, but the system windows are unreadable at the sample.
+    blockingSystemModalPresenceOverrideForTesting = false
+    XCTAssertEqual(try execute(command: command).error?.code, RunnerWireErrorCode.voiceoverAppNotForeground)
+  }
+
+  @MainActor
+  func testVoiceOverReadClearsCachedDisplaySizeBeforeCheckingTarget() throws {
+    try requireVoiceOverService()
+    let previousDisplaySize = mainOwned.soleDisplayPortraitSize
+    let previousModalOverride = blockingSystemModalPresenceOverrideForTesting
+    defer {
+      mainOwned.soleDisplayPortraitSize = previousDisplaySize
+      blockingSystemModalPresenceOverrideForTesting = previousModalOverride
+    }
+    mainOwned.soleDisplayPortraitSize = CGSize(width: 820, height: 1180)
+    blockingSystemModalPresenceOverrideForTesting = false
+    let command = try runnerCommandFixture(#"{"command":"voiceover"}"#)
+
+    let result = try execute(command: command)
+
+    XCTAssertEqual(result.error?.code, RunnerWireErrorCode.voiceoverAppNotForeground)
+    XCTAssertNil(mainOwned.soleDisplayPortraitSize)
+  }
+
+  @MainActor
+  func testVoiceOverReadRejectsMissingAndInactiveTargets() throws {
+    try requireVoiceOverService()
+    blockingSystemModalPresenceOverrideForTesting = false
+    defer { blockingSystemModalPresenceOverrideForTesting = nil }
+    for bundle in ["", "com.example.missing"] {
+      let command = try runnerCommandFixture(
+        #"{"command":"voiceover","appBundleId":"\#(bundle)"}"#
+      )
+      let result = try execute(command: command)
+      XCTAssertEqual(result.error?.code, RunnerWireErrorCode.voiceoverAppNotForeground)
+      XCTAssertNil(result.data?.speech)
+    }
+  }
+#endif
 }
 #endif

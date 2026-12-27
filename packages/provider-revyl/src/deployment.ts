@@ -5,9 +5,9 @@ import type {
 } from '@agent-device/contracts/app-deployment-runtime';
 import { packGzipTar } from '@agent-device/host-kit/gzip-tar';
 import { Deadline, type DeadlineClock, pollUntilSettled } from '@agent-device/host-kit/retry';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, REQUEST_CANCELED_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { REVYL_OUTCOME_REASONS, type RevylClient } from './revyl-client.ts';
+import { REVYL_OUTCOME_REASONS, type RevylActionClient } from './revyl-client.ts';
 import type { RevylWorkerActionResponse } from './revyl-types.ts';
 
 /** Why a Revyl app deployment is refused. */
@@ -30,7 +30,7 @@ export type RevylDeploymentSession = Readonly<{
   runId: string;
   sessionId: string;
   platform: 'ios' | 'android';
-  client: RevylClient;
+  client: RevylActionClient;
 }>;
 
 type PackagedBuild = Readonly<{
@@ -66,7 +66,11 @@ export async function deployRevylApp(
     return installed;
   } catch (error) {
     if (signal.aborted)
-      throw installStopped('request_canceled', 'The install was canceled.', error);
+      throw installStopped(
+        REQUEST_CANCELED_REASONS.canceled.reason,
+        'The install was canceled.',
+        error,
+      );
     if (budget.aborted) throw timedOut(error);
     throw error;
   }
@@ -102,12 +106,10 @@ async function uploadAndInstall(
   }
 }
 
-/**
- * Why an install stopped short of a confirmed result: the provider's own verdicts, or the caller's
- * cancellation. `request_canceled` is the kernel's cancellation vocabulary, which no provider table
- * re-declares, so it is named here as the one spelling this wrapper also takes.
- */
-type RevylInstallStopReason = typeof REVYL_OUTCOME_REASONS.unconfirmed.reason | 'request_canceled';
+/** Why an install stopped short of a confirmed result: the provider's verdict, or the caller's cancellation. */
+type RevylInstallStopReason =
+  | typeof REVYL_OUTCOME_REASONS.unconfirmed.reason
+  | typeof REQUEST_CANCELED_REASONS.canceled.reason;
 
 function installStopped(reason: RevylInstallStopReason, message: string, cause: unknown): AppError {
   return new AppError(
@@ -191,9 +193,10 @@ async function installAndWait(
   );
   const installId = accepted.install_id?.trim();
   if (accepted.status !== 'accepted' || !installId) {
+    const detail = session.client.errorText(accepted.status);
     throw new AppError('COMMAND_FAILED', 'Revyl did not accept the app install.', {
       reason: REVYL_OUTCOME_REASONS.refused.reason,
-      ...(accepted.status === undefined ? {} : { providerDetail: accepted.status }),
+      ...(detail === undefined ? {} : { providerDetail: detail }),
     });
   }
   const { settled, value } = await pollUntilSettled({
@@ -205,9 +208,14 @@ async function installAndWait(
   });
   if (!settled) return undefined;
   if (value.status === 'completed' || value.status === 'failed' || value.status === 'cancelled') {
-    return requireInstalled(value.status, value.result ?? undefined);
+    return requireInstalled(value.status, value.result ?? undefined, session.client.errorText);
   }
-  throw new AppError('COMMAND_FAILED', `Revyl reported install status "${value.status}".`, {
+  const shown = session.client.errorText(value.status);
+  const message =
+    shown === undefined
+      ? 'Revyl reported an install status agent-device cannot read.'
+      : `Revyl reported install status "${shown}".`;
+  throw new AppError('COMMAND_FAILED', message, {
     reason: REVYL_OUTCOME_REASONS.refused.reason,
     installId,
   });
@@ -216,11 +224,13 @@ async function installAndWait(
 function requireInstalled(
   status: string,
   result: RevylWorkerActionResponse | undefined,
+  errorText: (text: unknown) => string | undefined,
 ): RevylWorkerActionResponse {
-  const error = typeof result?.error === 'string' && result.error !== '' ? result.error : undefined;
+  const named = typeof result?.error === 'string' && result.error !== '';
   const succeeded = result?.success ?? result?.Success;
   // A completed install without a result is still installed; the build supplies the identity.
-  if (status === 'completed' && succeeded !== false && !error) return result ?? {};
+  if (status === 'completed' && succeeded !== false && !named) return result ?? {};
+  const error = errorText(result?.error);
   throw new AppError(
     'COMMAND_FAILED',
     `Revyl could not install the app${error === undefined ? '' : `: ${error}`}`,

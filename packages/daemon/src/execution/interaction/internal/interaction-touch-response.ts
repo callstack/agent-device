@@ -21,7 +21,7 @@ import type {
   CaptureSnapshotForSession,
   InteractionRouteInput,
 } from '../../../core/interaction/internal/types.ts';
-import { resolveDirectTouchReferenceFrameSafely } from './interaction-touch-reference-frame.ts';
+import type { PointFrameResolver } from './interaction-touch-reference-frame.ts';
 import { readSnapshotNodesReferenceFrame } from '@agent-device/capture-kit/touch-reference-frame';
 import { buildTouchPayload } from './interaction-touch-payload.ts';
 import { interactionResultExtra } from './interaction-touch-targets.ts';
@@ -160,7 +160,7 @@ export function buildInteractionResponseData(params: {
    * Staleness warning for the consumed `@ref` argument (ADR 0014), resolved by
    * `resolveRefStalenessWarning` (packages/daemon/src/execution/session-snapshot.ts): the
    * STALE_SNAPSHOT_REFS_WARNING for a plain ref once the frame has expired, or
-   * the precise pinned-generation warning for a `@e12~s3` ref whose epoch no
+   * the precise pinned-generation warning for a `@e12-s3` ref whose epoch no
    * longer matches the frame. Stale mutations are rejected before reaching this
    * builder; remaining paths append it to the response warning.
    */
@@ -293,19 +293,11 @@ export async function buildTargetedTouchResponsePayloads(params: {
   staleRefsWarning: string | undefined;
   publicData?: Record<string, unknown>;
   extra: Record<string, unknown>;
+  /** Present when the target is a point; see `prepareDirectTouchReferenceFrame`. */
+  resolvePointFrame?: PointFrameResolver;
 }): Promise<InteractionResponsePayloads> {
   const { params: handlerParams, result, publicData, extra } = params;
-  const probedFrame =
-    result.kind === 'point'
-      ? await resolveDirectTouchReferenceFrameSafely({
-          ref: handlerParams.sessionRef!,
-          flags: handlerParams.req.flags,
-          sessionStore: handlerParams.sessionStore,
-          contextFromFlags: handlerParams.contextFromFlags,
-          captureSnapshotForSession: handlerParams.captureSnapshotForSession,
-          observation: handlerParams.androidObservation,
-        })
-      : undefined;
+  const probedFrame = result.kind === 'point' ? await params.resolvePointFrame?.() : undefined;
   const current = handlerParams.sessionStore.resolveCurrent(handlerParams.sessionRef!);
   const referenceFrame = current
     ? result.kind === 'point'

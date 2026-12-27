@@ -1,5 +1,6 @@
 import {
   copySnapshotClickabilityEvidence,
+  copySnapshotScreenReaderOrderEvidence,
   publicSnapshotCaptureAnnotations,
   snapshotCaptureAnnotationsFrom,
   type AuditSnapshotCommandResult,
@@ -21,7 +22,10 @@ import type {
   SnapshotVisibility,
 } from '@agent-device/kernel/snapshot';
 import type { PostGestureOutcome, SnapshotState } from '@agent-device/contracts/snapshot-model';
-import type { BackendSnapshotResult } from '@agent-device/contracts/backend';
+import type {
+  BackendSnapshotOptions,
+  BackendSnapshotResult,
+} from '@agent-device/contracts/backend';
 import type {
   AgentDeviceRuntime,
   CommandSessionRecord,
@@ -196,8 +200,12 @@ export const auditSnapshotCommand: RuntimeCommand<
 > = async (runtime, options): Promise<AuditSnapshotCommandResult> => {
   const { auditSnapshotState, matchNativeAuditFindings } =
     await import('@agent-device/capture-kit/snapshot-audit');
-  const capture = await captureRuntimeSnapshot(runtime, options);
-  const audit = auditSnapshotState(capture.snapshot, {
+  const capture = await captureRuntimeSnapshot(
+    runtime,
+    options,
+    runtime.backend.platform === 'web' ? { includeRects: true } : undefined,
+  );
+  const audit = await auditSnapshotState(capture.snapshot, {
     platform: runtime.backend.platform,
     producer: capture.snapshot.producer,
     target: options.target,
@@ -225,6 +233,7 @@ export const auditSnapshotCommand: RuntimeCommand<
 async function captureRuntimeSnapshot(
   runtime: AgentDeviceRuntime,
   options: SnapshotCommandOptions,
+  captureOptions?: Pick<BackendSnapshotOptions, 'includeRects'>,
 ): Promise<SnapshotCapture> {
   if (!runtime.backend.captureSnapshot) {
     throw new AppError('UNSUPPORTED_OPERATION', 'snapshot is not supported by this backend');
@@ -247,12 +256,16 @@ async function captureRuntimeSnapshot(
       scope: options.scope,
       raw: options.raw,
       customActions: options.customActions,
+      ...captureOptions,
       ...(options.observeOnly === undefined ? {} : { observeOnly: options.observeOnly }),
     },
   );
-  const snapshot = copySnapshotClickabilityEvidence(
+  const snapshot = copySnapshotScreenReaderOrderEvidence(
     result.snapshot,
-    ensureSnapshotPresentationKey(result.snapshot, options),
+    copySnapshotClickabilityEvidence(
+      result.snapshot,
+      ensureSnapshotPresentationKey(result.snapshot, options),
+    ),
   );
   const annotations = snapshotCaptureAnnotationsFrom(result);
   const warningTime = now(runtime);
@@ -288,16 +301,18 @@ function nextSnapshotSession(
 }
 
 /**
- * The app the response header names: the foreground application window the Android snapshot
- * helper captured, such as the launcher after a failed open, else the session app. The session
- * keeps its app.
+ * A capture can prove another foreground owner or explicitly report an unknown owner.
+ * Neither changes which app the session keeps for close.
  */
 function snapshotAppFields(capture: SnapshotCapture): {
   appName?: string;
   appBundleId?: string;
 } {
   const sessionApp = capture.result.appBundleId ?? capture.session?.appBundleId;
-  const shownApp = capture.annotations.androidSnapshot?.foregroundWindowPackage ?? sessionApp;
+  const { foregroundOwnerApp, androidSnapshot } = capture.annotations;
+  if (foregroundOwnerApp === null) return {};
+  const shownApp =
+    foregroundOwnerApp?.bundleId ?? androidSnapshot?.foregroundWindowPackage ?? sessionApp;
   const appName =
     shownApp === sessionApp ? (capture.result.appName ?? capture.session?.appName) : shownApp;
   return {

@@ -387,6 +387,64 @@ export function collectKeyboardChromeRefs(nodes: SnapshotNode[]): ReadonlySet<st
 }
 
 /**
+ * iOS keyboard chrome removed from `nodes`, except each `[Keyboard]` container, which stays as the
+ * one line that says the keyboard is up. A kept node under a removed ancestor is reparented to its
+ * nearest kept ancestor and loses one depth level per removed ancestor, so ancestor walks and an
+ * indented tree both stay whole. The agent-facing text snapshot uses it; `--json` and `--raw` keep
+ * every node.
+ */
+export function withoutKeyboardChrome(nodes: SnapshotNode[]): SnapshotNode[] {
+  return withoutNodes(nodes, collectKeyboardChrome(nodes).strippedIndexes);
+}
+
+/**
+ * Android input method window nodes removed from `nodes`: the producer publishes every node of a
+ * `TYPE_INPUT_METHOD` window as `inputMethodWindow`. `keyboardOwned` is not enough: it also marks app
+ * controls the keyboard hosts, which stay. A status or navigation bar node is never removed. Kept
+ * nodes are reparented as in `withoutKeyboardChrome`. The agent-facing text snapshot uses it;
+ * `--json` and `--raw` keep every node.
+ */
+export function withoutAndroidInputMethodWindow(nodes: SnapshotNode[]): SnapshotNode[] {
+  const strippedIndexes = new Set(
+    nodes
+      .filter((node) => node.inputMethodWindow === true && node.systemBar === undefined)
+      .map((node) => node.index),
+  );
+  return withoutNodes(nodes, strippedIndexes);
+}
+
+function withoutNodes(nodes: SnapshotNode[], strippedIndexes: ReadonlySet<number>): SnapshotNode[] {
+  if (strippedIndexes.size === 0) return nodes;
+  // Per node: its nearest kept node (itself when kept) and how many removed nodes sit at or above it.
+  const ancestry = new Map<number, { keptIndex: number | undefined; removed: number }>();
+  const kept: SnapshotNode[] = [];
+  for (const node of nodes) {
+    const parent = node.parentIndex === undefined ? undefined : ancestry.get(node.parentIndex);
+    const removedAbove = parent?.removed ?? 0;
+    if (strippedIndexes.has(node.index)) {
+      ancestry.set(node.index, { keptIndex: parent?.keptIndex, removed: removedAbove + 1 });
+      continue;
+    }
+    ancestry.set(node.index, { keptIndex: node.index, removed: removedAbove });
+    kept.push(removedAbove === 0 ? node : reparentNode(node, parent?.keptIndex, removedAbove));
+  }
+  return kept;
+}
+
+function reparentNode(
+  node: SnapshotNode,
+  parentIndex: number | undefined,
+  strippedAncestors: number,
+): SnapshotNode {
+  const { parentIndex: _removed, ...rest } = node;
+  return {
+    ...rest,
+    ...(parentIndex === undefined ? {} : { parentIndex }),
+    ...(node.depth === undefined ? {} : { depth: Math.max(0, node.depth - strippedAncestors) }),
+  };
+}
+
+/**
  * Windows eligible for whole-window chrome classification: nearest `[window]`
  * ancestor of each `[Keyboard]` container, minus windows hosting editable
  * text outside the container subtree (the inputAccessoryView guard above).

@@ -31,6 +31,9 @@ export function createScreenRecordingCompletion(
     status: 'completed',
     result: Object.freeze({
       backend: snapshot.backend,
+      ...(snapshot.recorderFallbackReason === undefined
+        ? {}
+        : { recorderFallbackReason: snapshot.recorderFallbackReason }),
       outPath: snapshot.outPath,
       ...(snapshot.clientOutPath === undefined ? {} : { clientOutPath: snapshot.clientOutPath }),
       startedAt: snapshot.startedAt,

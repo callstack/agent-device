@@ -17,3 +17,14 @@ test.each(['ios', 'android', 'harmonyos'] as const)(
     expect(parsed.actions[1]?.runtime).toMatchObject(runtime);
   },
 );
+
+test.each([
+  ['f', { modifiers: 'command' }],
+  ['z', { modifiers: 'command,shift' }],
+  ['escape', {}],
+] as const)('keyboard press %s keeps modifiers separate from the key on replay', (key, flags) => {
+  const positionals = ['press', key];
+  const line = formatPortableActionLine({ ts: 0, command: 'keyboard', positionals, flags });
+  const { actions } = parseReplayScriptDetailed(line);
+  expect(actions).toMatchObject([{ command: 'keyboard', positionals, flags }]);
+});

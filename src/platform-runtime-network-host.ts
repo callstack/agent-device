@@ -5,6 +5,7 @@ import type {
 } from '@agent-device/contracts/app-log-runtime';
 import type {
   NetworkAppLogRead,
+  NetworkAppLogSession,
   NetworkRuntimeHost,
   NetworkTransport,
 } from '@agent-device/contracts/network-runtime';
@@ -17,7 +18,10 @@ type ProcessMarkerReader = Readonly<{
 
 export function createNetworkRuntimeHost(
   options: Readonly<{
-    resolveSessionArtifacts(sessionId: string): AppLogSessionArtifacts;
+    resolveSessionArtifacts(
+      sessionId: string,
+      lifetimeId: string | undefined,
+    ): AppLogSessionArtifacts;
     processes: ProcessMarkerReader;
     resolveTransport(device: DeviceInfo): Promise<NetworkTransport>;
   }>,
@@ -25,12 +29,15 @@ export function createNetworkRuntimeHost(
   return Object.freeze({
     appLogs: Object.freeze({
       resolveSession: options.resolveSessionArtifacts,
-      readRecent: async (sessionId: string, maxScanLines: number) => {
-        const { outputPath } = options.resolveSessionArtifacts(sessionId);
+      readRecent: async (session: NetworkAppLogSession, maxScanLines: number) => {
+        const { outputPath } = options.resolveSessionArtifacts(
+          session.sessionId,
+          session.lifetimeId,
+        );
         return await readRecentAppLogLines(outputPath, maxScanLines);
       },
-      readProcessMarker: async (sessionId: string) => {
-        const { pidPath } = options.resolveSessionArtifacts(sessionId);
+      readProcessMarker: async (session: NetworkAppLogSession) => {
+        const { pidPath } = options.resolveSessionArtifacts(session.sessionId, session.lifetimeId);
         return await options.processes.readMarker(pidPath);
       },
     }),

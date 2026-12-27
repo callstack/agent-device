@@ -99,7 +99,7 @@ Text shows a compact report; JSON includes the complete structured error.
 MCP returns `isError: true` and the same compact text summary.
 The default MCP server returns that text only, so the text carries the repair fields: step, repair hint, screen refs, and suggestions.
 The repair hint includes the concrete resume command when `resume.allowed` is true.
-Only `agent-device mcp --structured` and data hosts, such as the AI SDK adapter, also return the object in `structuredContent`.
+`agent-device mcp --structured` and data hosts that request structured results also return the object in `structuredContent`.
 MCP treats divergence as a ref-issuing result, including on the error path.
 Before return, it merges and pins every `screen` ref with `refsGeneration`.
 CLI and direct clients receive the daemon error's unpinned refs and generation.
@@ -108,7 +108,7 @@ No surface may reduce divergence to text and discard repair data.
 Divergence `screen.refs` issues a bounded partial ref frame (ADR 0014).
 `markSessionPartialRefsIssued` authorizes exactly those refs.
 MCP pins them automatically.
-CLI text renders `@eN~s<refsGeneration>`.
+CLI text renders `@eN-s<refsGeneration>`.
 JSON and Node.js callers pair each plain ref with the response-level generation before mutation.
 A mutation through this partial frame requires a pinned ref.
 A plain ref returns `plain_ref_requires_complete_frame`.

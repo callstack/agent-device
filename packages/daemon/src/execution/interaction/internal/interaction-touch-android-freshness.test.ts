@@ -76,6 +76,7 @@ test('press @ref refreshes Android snapshot when freshness tracking is active', 
     action: 'press',
     markedAt: Date.now(),
     baselineCount: 1,
+    baselineContent: ['Continue'],
     routeComparable: false,
   };
   sessionStore.publish(sessionName, session);
@@ -229,6 +230,7 @@ test('ADR 0014: Android freshness cannot retarget an admitted ref by positional 
     action: 'press',
     markedAt: Date.now(),
     baselineCount: 1,
+    baselineContent: ['Continue'],
     routeComparable: false,
   };
   sessionStore.publish(sessionName, session);
@@ -295,6 +297,7 @@ test('press @ref falls back to cached Android ref when freshness refresh fails',
     action: 'press',
     markedAt: Date.now(),
     baselineCount: 1,
+    baselineContent: ['Continue'],
     routeComparable: true,
   };
   sessionStore.publish(sessionName, session);

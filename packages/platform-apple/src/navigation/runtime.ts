@@ -10,6 +10,8 @@ import {
   KEYBOARD_INTERACTOR_OPERATIONS,
   keyboardRuntimeOperationFacts,
 } from '@agent-device/contracts/keyboard-runtime';
+import { VOICE_OVER_INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operation-catalog';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import {
   ORIENTATION_INTERACTOR_OPERATIONS,
   orientationRuntimeOperationFacts,
@@ -18,9 +20,14 @@ import type {
   PlatformRuntimeHost,
   PlatformRuntimeOperations,
 } from '@agent-device/contracts/platform-runtime-operations';
-import type { RuntimeOperationFact } from '@agent-device/contracts/platform-runtime';
+import {
+  type RuntimeOperationFact,
+  PLATFORM_RUNTIME_REASONS,
+  unavailableFact,
+} from '@agent-device/contracts/platform-runtime';
 import {
   SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
+  LOCK_SCREEN_STATUS_INTERACTOR_OPERATIONS,
   systemButtonRuntimeOperationFacts,
 } from '@agent-device/contracts/system-button-runtime';
 import {
@@ -39,13 +46,13 @@ const available = Object.freeze({ available: true } as const);
 
 const backKindUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-device-kind',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   hint: 'back is supported on Apple simulators and physical devices.',
 } as const);
 /** visionOS has no back gesture or button; the runner refuses the same way if reached directly. */
 const backVisionOsUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   hint: 'visionOS has no back command. Press the visible back control by its ref.',
 } as const);
 /** tvOS presses the remote's Menu button, macOS taps the window back control, iOS presses the
@@ -59,18 +66,18 @@ function appleBackFact(device: DeviceInfo): RuntimeOperationFact {
 
 const homeKindUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-device-kind',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   hint: 'home is supported on Apple simulators and physical devices.',
 } as const);
 /** Parity with the retired `supportsAppAndDeviceLifecycle` closure: unavailable on macOS, which
  * drives an already-running app with no springboard home. */
 const homeLifecycleUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
 } as const);
 const appSwitcherKindUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-device-kind',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   hint: 'app-switcher is supported on Apple simulators and physical devices.',
 } as const);
 /**
@@ -102,12 +109,12 @@ function appleMobileInputEligible(device: DeviceInfo): boolean {
 
 const orientationKindUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-device-kind',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   hint: 'orientation is supported on Apple simulators and physical devices.',
 } as const);
 const orientationOsUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
 } as const);
 function appleOrientationFact(device: DeviceInfo): RuntimeOperationFact {
   if (device.kind !== 'simulator' && device.kind !== 'device') return orientationKindUnavailable;
@@ -116,7 +123,7 @@ function appleOrientationFact(device: DeviceInfo): RuntimeOperationFact {
 
 const tvRemoteUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   hint: 'tv-remote is supported only on tvOS devices.',
 } as const);
 function appleTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
@@ -132,7 +139,7 @@ function appleTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
  */
 const keyboardCellUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
 } as const);
 /**
  * `dismiss` and `enter` press the software keyboard, which every handheld Apple leaf has, so both
@@ -143,31 +150,53 @@ function appleKeyboardFact(device: DeviceInfo): RuntimeOperationFact {
   return appleMobileInputEligible(device) ? available : keyboardCellUnavailable;
 }
 /**
- * `status` is the one leg the runner can only serve on iOS and iPadOS: it answers from the key
- * elements `observedKeyboardKeys(in:)` reads, and that read is `#if os(iOS)` code which queries
- * `app.keyboards` and answers nothing elsewhere. On visionOS the same guard makes the visibility read
- * answer `nil`, so a caller would get "keyboard hidden" for a keyboard that may be up. visionOS hears
- * the same refusal as the leaves with no keyboard at all.
+ * The runner reads software keyboard state and sends hardware keypresses on iOS and iPadOS.
  */
-function appleKeyboardStatusFact(device: DeviceInfo): RuntimeOperationFact {
+function appleHandheldKeyboardFact(device: DeviceInfo): RuntimeOperationFact {
   if (!appleMobileInputEligible(device)) return keyboardCellUnavailable;
   return isHandheldAppleDevice(device) ? available : keyboardCellUnavailable;
+}
+
+const VOICE_OVER_REQUIREMENT =
+  'VoiceOver automation requires an iPhone or iPad running iOS or iPadOS 27 or later.';
+
+function appleVoiceOverFact(device: DeviceInfo): RuntimeOperationFact {
+  if (!isHandheldAppleDevice(device)) {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+      VOICE_OVER_REQUIREMENT,
+    );
+  }
+  if (device.kind !== 'simulator' && device.kind !== 'device') {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+      VOICE_OVER_REQUIREMENT,
+    );
+  }
+  const majorVersion = /^(\d+)(?:\.\d+)*$/.exec(device.osVersion ?? '')?.[1];
+  if (!majorVersion || Number(majorVersion) < 27) {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+      VOICE_OVER_REQUIREMENT,
+    );
+  }
+  return available;
 }
 
 /** Every system button this owner knows is named below; the family denial covers none today. */
 const systemButtonUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   hint: 'No Apple leaf carries this system button.',
 } as const);
 const actionButtonKindUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-device-kind',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   hint: 'action-button is supported on iPhone and iPad simulators and physical devices, and on Apple Watch simulators.',
 } as const);
 const actionButtonOsUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   hint: 'The Action Button is iPhone, iPad, and Apple Watch Ultra hardware; tvOS, macOS and visionOS have no such control.',
 } as const);
 /**
@@ -187,12 +216,12 @@ function appleActionButtonFact(device: DeviceInfo): RuntimeOperationFact {
 
 const shakeKindUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-device-kind',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   hint: 'shake is supported on iPhone and iPad simulators and Android emulators; a physical device has no host control that shakes it.',
 } as const);
 const shakeOsUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   hint: 'shake is supported on iPhone and iPad simulators and Android emulators only.',
 } as const);
 /**
@@ -205,14 +234,33 @@ function appleShakeFact(device: DeviceInfo): RuntimeOperationFact {
   return device.kind === 'simulator' ? available : shakeKindUnavailable;
 }
 
+const lockScreenKindUnavailable = Object.freeze({
+  available: false,
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  hint: 'lock-screen is supported on iPhone and iPad simulators only.',
+} as const);
+const lockScreenOsUnavailable = Object.freeze({
+  available: false,
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  hint: 'lock-screen is supported on iPhone and iPad simulators and Android phones and tablets only.',
+} as const);
+/**
+ * The runner locks through XCUIDevice's private lock button and verifies SpringBoard's lock
+ * state. Only the iPhone and iPad simulator leaf is admitted: no physical device run backs it.
+ */
+function appleLockScreenFact(device: DeviceInfo): RuntimeOperationFact {
+  if (!isHandheldAppleDevice(device)) return lockScreenOsUnavailable;
+  return device.kind === 'simulator' ? available : lockScreenKindUnavailable;
+}
+
 const volumeButtonOsUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-platform-leaf',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   hint: 'hardware-button volume presses the iPhone/iPad volume key; this Apple leaf has none.',
 } as const);
 const volumeButtonSimulatorUnavailable = Object.freeze({
   available: false,
-  reason: 'unsupported-device-kind',
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   hint: 'hardware-button volume is supported on physical iPhone and iPad; iOS Simulators refuse because XCUIDevice exposes no volume press there.',
 } as const);
 /**
@@ -228,8 +276,8 @@ function appleVolumeButtonFact(device: DeviceInfo): RuntimeOperationFact {
 }
 
 /**
- * The navigation cells: back, home, app-switcher, action-button, shake, orientation, tv-remote, and
- * keyboard status/dismiss/enter.
+ * The navigation cells: back, home, app-switcher, action-button, shake, lock-screen, orientation,
+ * tv-remote, keyboard, and VoiceOver.
  */
 export function appleNavigationFacts(device: DeviceInfo) {
   return Object.freeze({
@@ -240,6 +288,9 @@ export function appleNavigationFacts(device: DeviceInfo) {
       appSwitcher: appleSpringboardFact(device, appSwitcherKindUnavailable),
       actionButton: appleActionButtonFact(device),
       shake: appleShakeFact(device),
+      lockScreen: appleLockScreenFact(device),
+      unlockScreen: appleLockScreenFact(device),
+      lockScreenStatus: appleLockScreenFact(device),
       // Power is the family denial: Apple exposes no public power/lock button press to XCUITest,
       // on any kind or OS, so no cell overrides it.
       volumeUp: appleVolumeButtonFact(device),
@@ -252,16 +303,18 @@ export function appleNavigationFacts(device: DeviceInfo) {
         supported: tvRemoteButtonsForPlatform('apple'),
         unsupported: {
           available: false,
-          reason: 'unsupported-platform-leaf',
+          reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
           hint: 'This TV remote button is not supported on tvOS.',
         },
       },
     }),
+    ...voiceOverRuntimeOperationFacts(appleVoiceOverFact(device)),
     ...keyboardRuntimeOperationFacts({
       unsupported: keyboardCellUnavailable,
-      status: appleKeyboardStatusFact(device),
+      status: appleHandheldKeyboardFact(device),
       dismiss: appleKeyboardFact(device),
       enter: appleKeyboardFact(device),
+      press: appleHandheldKeyboardFact(device),
     }),
   });
 }
@@ -271,9 +324,11 @@ const APPLE_NAVIGATION_INTERACTOR_OPERATIONS: readonly InteractorOperationDefini
   [
     ...BACK_INTERACTOR_OPERATIONS,
     ...SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
+    ...LOCK_SCREEN_STATUS_INTERACTOR_OPERATIONS,
     ...ORIENTATION_INTERACTOR_OPERATIONS,
     ...TV_REMOTE_INTERACTOR_OPERATIONS,
     ...KEYBOARD_INTERACTOR_OPERATIONS,
+    ...VOICE_OVER_INTERACTOR_OPERATIONS,
   ];
 
 /**

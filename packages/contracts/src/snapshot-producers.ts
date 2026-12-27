@@ -1,4 +1,4 @@
-import type { SnapshotRefMinting } from '@agent-device/kernel/snapshot';
+import type { SnapshotRefMinting, SnapshotRoleDialect } from '@agent-device/kernel/snapshot';
 
 /*
  * Snapshot provenance: what each producer is, and the stamp that writes a capture's provenance pair.
@@ -20,10 +20,12 @@ export type KnownSnapshotProducer =
   | 'revyl-ios-tree'
   | 'revyl-android-tree'
   | 'android-uiautomator'
+  | 'apksim-views'
   | 'cdp-dom'
   | 'harmonyos-uitest'
   | 'macos-helper'
   | 'linux-atspi'
+  | 'vega-automation-toolkit'
   | 'agent-browser';
 
 export type SnapshotProducer = KnownSnapshotProducer;
@@ -33,22 +35,30 @@ export type ThirdPartySnapshotProducer = string & { readonly __thirdPartySnapsho
 export type SnapshotProducerIdentity = SnapshotProducer | ThirdPartySnapshotProducer;
 
 /**
- * The closed backend vocabulary. A registry row may name only these channels, so a typo in a row
- * fails to compile instead of becoming a new backend.
+ * The closed backend vocabulary, each with the role dialect its trees are spelled in. A registry
+ * row may name only these channels, so a typo in a row fails to compile instead of becoming a new
+ * backend. `xctest` serves iOS and macOS runners alike; both publish XCUIElementType names.
  */
 const SNAPSHOT_BACKENDS = {
-  xctest: true,
-  android: true,
-  'harmonyos-arkui': true,
-  'macos-helper': true,
-  'linux-atspi': true,
-  web: true,
-} as const;
+  xctest: 'apple',
+  android: 'android',
+  'harmonyos-arkui': 'harmonyos',
+  'macos-helper': 'macos',
+  'linux-atspi': 'linux',
+  web: 'web',
+} as const satisfies Record<string, SnapshotRoleDialect>;
 
 export type SnapshotBackend = keyof typeof SNAPSHOT_BACKENDS;
 
 export function isSnapshotBackend(value: unknown): value is SnapshotBackend {
   return typeof value === 'string' && Object.hasOwn(SNAPSHOT_BACKENDS, value);
+}
+
+/** The role dialect of a capture's backend; absent when the capture names no backend. */
+export function snapshotRoleDialect(
+  backend: SnapshotBackend | undefined,
+): SnapshotRoleDialect | undefined {
+  return backend === undefined ? undefined : SNAPSHOT_BACKENDS[backend];
 }
 
 export type SnapshotProducerFacts = Readonly<{
@@ -74,6 +84,8 @@ export type SnapshotProducerFacts = Readonly<{
    * Every producer states its price, so a new one cannot inherit an unmeasured window by omission.
    */
   quietMs: number;
+  /** Requests acquire trees in order without replaying an earlier tree. */
+  orderedAcquisition: boolean;
   /**
    * `backend-issued`: the producer resolves actions against refs it minted itself, and so owns the
    * ref namespace of every tree it publishes (#2283). A producer that mints nothing keeps dense
@@ -102,6 +114,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'xctest-query',
   },
@@ -110,6 +123,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: 300,
+    orderedAcquisition: true,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -118,6 +132,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'unavailable',
     residue: 'provider-derived',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'appium-page-source',
   },
@@ -126,6 +141,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'unavailable',
     residue: 'provider-derived',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -134,6 +150,16 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'unavailable',
     residue: 'provider-derived',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
+    refs: 'dense',
+    sparseRootWarning: 'none',
+  },
+  'apksim-views': {
+    channels: ['android'],
+    truncation: 'unavailable',
+    residue: 'provider-derived',
+    quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -142,6 +168,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -150,6 +177,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -158,6 +186,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -166,6 +195,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -174,6 +204,16 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
+    refs: 'dense',
+    sparseRootWarning: 'none',
+  },
+  'vega-automation-toolkit': {
+    channels: ['linux-atspi'],
+    truncation: 'available',
+    residue: 'source-measured',
+    quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'none',
   },
@@ -182,6 +222,7 @@ export const SNAPSHOT_PRODUCERS = {
     truncation: 'available',
     residue: 'source-measured',
     quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
     refs: 'backend-issued',
     sparseRootWarning: 'none',
   },

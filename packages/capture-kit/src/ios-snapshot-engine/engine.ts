@@ -9,10 +9,14 @@ import type {
   IosSnapshotPublication,
   IosSnapshotRequest,
 } from '@agent-device/contracts/ios-snapshot';
-import { attachRefs, type RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  annotateIosTabOwnership,
+  attachRefs,
+  type RawSnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { validateIosSnapshotGraph } from './graph.ts';
-import { foldIosSnapshot } from './geometry.ts';
+import { foldIosSnapshot, markIosFloatingBarAreas } from './geometry.ts';
 import { collectPresentedSurface, type PresentedSurfaceCompleteness } from './geometry-policy.ts';
 import { resolveIosViewport, validateIosPayload } from './invariants.ts';
 import { projectIosQualitySnapshot, projectIosSnapshot } from './projection.ts';
@@ -40,7 +44,7 @@ export function publishIosSnapshot(
     input.stage === 'acquired' ? input.acquisition.truncated : input.presentation.payload.truncated;
   return {
     payload: {
-      nodes: attachRefs(presentation.nodes),
+      nodes: attachRefs(presentation.nodes, 'dense', 'apple'),
       ...(truncated === undefined ? {} : { truncated }),
     },
     presentationKey,
@@ -87,10 +91,15 @@ export function presentIosSnapshot(
 }
 
 function presentAcquiredSnapshot(
-  acquisition: IosSnapshotAcquisition,
+  acquired: IosSnapshotAcquisition,
   request: IosSnapshotRequest,
   foldPolicy: IosSnapshotFoldPolicy,
 ): IosSnapshotEnginePresentation {
+  // Both facts are read on the complete tree, before folding or scoping can drop the owner.
+  const acquisition = {
+    ...acquired,
+    nodes: markIosFloatingBarAreas({ whole: annotateIosTabOwnership(acquired.nodes) }),
+  };
   const expectedHint = deriveIosCaptureHint(request);
   assertCaptureHintMatches(acquisition, expectedHint);
 
@@ -159,7 +168,7 @@ function presentAcquiredSnapshot(
     hittabilityAvailable,
   );
   const qualityNodes =
-    request.scope === null
+    request.scope === null && request.depth === null
       ? undefined
       : projectIosQualitySnapshot({
           nodes: folded.nodes,

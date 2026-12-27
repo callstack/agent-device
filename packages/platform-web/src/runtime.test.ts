@@ -216,6 +216,8 @@ test('clipboard, the app switcher, app events, settings and alerts carry no web 
     // phone volume and power keys the hardware-button command presses (#3848).
     'actionButton',
     'shake',
+    'lockScreen',
+    'unlockScreen',
     'volumeUp',
     'volumeDown',
     'power',
@@ -251,6 +253,7 @@ test('back/home/orientation/tv-remote/keyboard never carried a web capability bu
     'home',
     'setOrientation',
     'tvRemote',
+    'voiceOver',
     'keyboardStatus',
     'keyboardDismiss',
     'keyboardEnter',
@@ -340,6 +343,7 @@ function expectLifecycleFacts(
 function input() {
   return {
     sessionId: 'one',
+    lifetimeId: 'lifetime-1',
     maxEntries: 25,
     include: 'summary' as const,
     maxPayloadChars: 2048,

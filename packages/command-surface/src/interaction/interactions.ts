@@ -42,7 +42,7 @@ export const interactionCliReaders = {
     ...commonInputFromFlags(flags),
     ...selectorSnapshotInputFromFlags(flags),
     ...repeatedInputFromFlags(flags),
-    ...readInteractionTargetFromPositionals(positionals),
+    ...readInteractionTargetFromPositionals(positionals, { allowBareText: true }),
     button: flags.clickButton,
     verify: flags.verify,
   }),
@@ -50,7 +50,7 @@ export const interactionCliReaders = {
     ...commonInputFromFlags(flags),
     ...selectorSnapshotInputFromFlags(flags),
     ...repeatedInputFromFlags(flags),
-    ...readInteractionTargetFromPositionals(positionals),
+    ...readInteractionTargetFromPositionals(positionals, { allowBareText: true }),
     verify: flags.verify,
   }),
   longpress: (positionals, flags) => {
@@ -202,7 +202,7 @@ function readStdinFillTarget(
 function readLongPressTargetFromPositionals(positionals: string[]): LongPressOptions {
   const targetPositionals = readLongPressTargetPositionals(positionals);
   return {
-    ...readInteractionTargetFromPositionals(targetPositionals.target),
+    ...readInteractionTargetFromPositionals(targetPositionals.target, { allowBareText: true }),
     ...(targetPositionals.durationMs !== undefined
       ? { durationMs: targetPositionals.durationMs }
       : {}),

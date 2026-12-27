@@ -31,7 +31,12 @@ vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
 }));
 import { runCmdDetachedMonitored, type ExecDetachedExit } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
-import { ensureDaemon } from '../daemon-client-ensure.ts';
+import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
+import { captureHostEnvironment } from '@agent-device/host-kit/environment';
+import * as daemonEnsure from '../daemon-client-ensure.ts';
+
+const ensureDaemon = (options: EnsureDaemonOptions) =>
+  daemonEnsure.ensureDaemon(options, captureHostEnvironment(process));
 
 // A startup race `ensureDaemon` loses: the daemon it launched finds the state directory claimed by
 // another process, exits, and the winner is a daemon newer than this client, which it may neither

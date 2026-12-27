@@ -1,9 +1,9 @@
 /**
- * Root client session: create a client, open an app, capture a snapshot, tap
- * a node, then close the session — with typed error handling via the
+ * Root client session: create a client, open an app (which returns its first
+ * interactive snapshot), tap a node, then close the session — with typed error handling via the
  * exported error helpers.
  *
- * Demonstrates: `createAgentDeviceClient`, `AppError`, `isAgentDeviceError`,
+ * Demonstrates: `ensureDaemon`, `createAgentDeviceClient`, `AppError`, `isAgentDeviceError`,
  * and `normalizeAgentDeviceError` from the `agent-device` root export.
  *
  * Prerequisites: an `agent-device` daemon target (a booted iOS simulator).
@@ -15,14 +15,15 @@
 import {
   AppError,
   createAgentDeviceClient,
+  ensureDaemon,
   isAgentDeviceError,
   normalizeAgentDeviceError,
 } from 'agent-device';
-import type { AgentDeviceClient, AgentDeviceDevice } from 'agent-device';
+import type { AgentDeviceClient } from 'agent-device';
 
 async function resolveSnapshotCapableIosDevice(
   client: AgentDeviceClient,
-): Promise<AgentDeviceDevice> {
+): Promise<Awaited<ReturnType<AgentDeviceClient['devices']['list']>>[number]> {
   const devices = await client.devices.list({ platform: 'ios' });
   const device = devices[0];
   if (!device) {
@@ -47,6 +48,13 @@ function reportAgentDeviceError(error: unknown): void {
 }
 
 async function main(): Promise<void> {
+  try {
+    await ensureDaemon();
+  } catch (error) {
+    if (!isAgentDeviceError(error)) throw error;
+    reportAgentDeviceError(error);
+    return;
+  }
   const client = createAgentDeviceClient({
     session: 'sdk-example',
     lockPolicy: 'reject',
@@ -56,14 +64,17 @@ async function main(): Promise<void> {
   try {
     const device = await resolveSnapshotCapableIosDevice(client);
 
-    await client.apps.open({
+    // An open with an app returns its first interactive snapshot, so no separate capture is needed.
+    const opened = await client.apps.open({
       app: 'com.apple.Preferences',
       platform: 'ios',
       udid: device.id,
     });
-
-    const snapshot = await client.capture.snapshot({ interactiveOnly: true });
-    const target = snapshot.nodes.find((node) => node.role === 'button');
+    // A failed composed capture keeps the session open; capture again in that case.
+    const nodes: ReadonlyArray<{ role?: string; ref?: string }> = opened.initialSnapshotError
+      ? (await client.capture.snapshot({ interactiveOnly: true })).nodes
+      : ((opened.snapshot?.nodes ?? []) as Array<{ role?: string; ref?: string }>);
+    const target = nodes.find((node) => node.role === 'button');
     // A node carries a ref only when something can address it, and press needs that address.
     if (target?.ref !== undefined) {
       await client.interactions.press({ ref: target.ref });
@@ -72,7 +83,13 @@ async function main(): Promise<void> {
     if (!isAgentDeviceError(error)) throw error;
     reportAgentDeviceError(error);
   } finally {
-    await client.sessions.close();
+    try {
+      await client.sessions.close();
+    } catch (error) {
+      if (!isAgentDeviceError(error) || error.code !== 'SESSION_NOT_FOUND') {
+        reportAgentDeviceError(error);
+      }
+    }
   }
 }
 

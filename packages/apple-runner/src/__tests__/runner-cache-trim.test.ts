@@ -8,7 +8,7 @@ import { resolveRunnerCacheMetadataPath } from '../runner-cache.ts';
 import { trimRunnerBuildScratch } from '../runner-cache-trim.ts';
 import { ensureXctestrunArtifact } from '../runner-xctestrun.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
-import { seedRunnerProductBundle } from './runner-xctestrun.fixtures.ts';
+import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 const KEY = 'cache-0123456789abcdef';
@@ -83,6 +83,17 @@ test('trimming keeps the products and the metadata file and removes the rest', a
       'Build/Products/Runner.xctestrun',
     ].map((entry) => entry.replaceAll('/', path.sep)),
   );
+});
+
+test('a fresh .xctestrun at the key root is no tree and does not stop the trim', async () => {
+  const derived = path.join(base, KEY);
+  const protectedPaths = seedBuiltKey(derived);
+  fs.writeFileSync(path.join(derived, 'legacy.xctestrun'), '<plist/>');
+
+  const removed = await trimRunnerBuildScratch(derived, protectedPaths, derived);
+
+  assert.ok(removed.includes('legacy.xctestrun'));
+  assert.ok(removed.includes('Logs'));
 });
 
 test('a product outside the cache root leaves the tree untouched', async () => {
@@ -179,13 +190,10 @@ function mockRunnerBuild() {
     const symroot = args.find((arg) => arg.startsWith('SYMROOT='))!.slice('SYMROOT='.length);
     const derived = path.dirname(path.dirname(symroot));
     await seedRunnerProductBundle(path.join(symroot, 'Debug-iphonesimulator', 'Runner.app'));
-    fs.writeFileSync(
-      path.join(symroot, 'Runner_iphonesimulator27.0-arm64.xctestrun'),
-      `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>ProductPaths</key><array>
-<string>__TESTROOT__/Debug-iphonesimulator/Runner.app</string>
-</array></dict></plist>`,
-    );
+    writeXctestrunFixture(path.join(symroot, 'Runner_iphonesimulator27.0-arm64.xctestrun'), {
+      projectRoot,
+      productRelativePaths: ['Debug-iphonesimulator/Runner.app'],
+    });
     for (const scratch of [
       'Build/Intermediates.noindex/obj.o',
       'Logs/build.log',
@@ -215,7 +223,9 @@ test('a runner build trims its key, and the next start reuses the products witho
     '.agent-device-runner-cache.json',
     'Build',
   ]);
-  assert.deepEqual(fs.readdirSync(path.join(built.derived, 'Build')), ['Products']);
+  assert.deepEqual(fs.readdirSync(path.join(built.derived, 'Build')), [
+    path.basename(path.dirname(built.xctestrunPath)),
+  ]);
 
   const reused = await ensureXctestrunArtifact(IOS_SIMULATOR, {});
 

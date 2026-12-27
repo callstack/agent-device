@@ -17,27 +17,49 @@ type Manifest = {
  * and emits the notices beside the bundle. Extra notices are read from root's LICENSES directory.
  */
 export function bundledLicenseNotices(root: string): Rolldown.Plugin {
+  const projectRoot = path.resolve(root);
   return {
     name: 'bundled-license-notices',
     generateBundle(_options, bundle) {
       const packages = new Map<string, Manifest>();
+      let portedTalkBack = false;
       for (const output of Object.values(bundle)) {
         if (output.type !== 'chunk') continue;
         for (const [id, module] of Object.entries(output.modules)) {
           if (module.renderedLength === 0) continue;
-          const owner = thirdPartyPackage(root, id);
+          portedTalkBack ||= path.relative(projectRoot, id) === TALKBACK_PORT_MODULE;
+          const owner = thirdPartyPackage(projectRoot, id);
           if (owner) packages.set(owner.directory, owner.manifest);
         }
       }
       const dependencies = Array.from(packages, ([directory, manifest]) =>
-        attributableDependency(root, directory, manifest),
+        attributableDependency(projectRoot, directory, manifest),
       );
+      if (portedTalkBack) dependencies.push(talkBackNotice(projectRoot));
       this.emitFile({
         type: 'asset',
         fileName: 'THIRD_PARTY_NOTICES.txt',
         source: renderLicenseNotices(deduplicate(dependencies)),
       });
     },
+  };
+}
+
+/** This project's TypeScript port of TalkBack's traversal order, an Apache-2.0 derivative work. */
+const TALKBACK_PORT_MODULE = 'packages/platform-android/src/screen-reader-order.ts';
+
+/** Ported source has no package manifest; LICENSES/talkback.txt names the upstream commit. */
+function talkBackNotice(root: string): NoticeDependency {
+  const notices = fs.readFileSync(path.join(root, 'LICENSES/talkback.txt'), 'utf8');
+  const version = notices
+    .split(/\r?\n/, 1)[0]
+    ?.match(/^TalkBack (\S+) ported source notices$/)?.[1];
+  if (!version) throw new Error('LICENSES/talkback.txt must open with the ported TalkBack commit.');
+  return {
+    name: 'talkback',
+    version,
+    license: 'Apache-2.0',
+    texts: [notices, fs.readFileSync(path.join(root, 'LICENSES/Apache-2.0.txt'), 'utf8')],
   };
 }
 
@@ -50,7 +72,7 @@ function readManifest(directory: string): Manifest | undefined {
 
 /**
  * The package that owns a bundled module: the nearest `package.json` with a name. A `package.json`
- * without one only marks a module type. Root and private workspace packages are this project's code.
+ * without one only marks a module type. Root and workspace packages are this project's code.
  * A module under `node_modules` must find its package before it leaves that `node_modules`.
  */
 function thirdPartyPackage(
@@ -63,7 +85,10 @@ function thirdPartyPackage(
     const manifest = readManifest(directory);
     if (manifest) {
       const vendored = directory.split(path.sep).includes('node_modules');
-      return manifest.private === true && !vendored ? undefined : { directory, manifest };
+      const isWorkspace = path.dirname(directory) === path.join(root, 'packages');
+      return !vendored && (manifest.private === true || isWorkspace)
+        ? undefined
+        : { directory, manifest };
     }
     const parent = path.dirname(directory);
     if (path.basename(directory) === 'node_modules' || parent === directory) {
@@ -107,9 +132,7 @@ function attributableDependency(
   const version = typeof manifest.version === 'string' ? manifest.version.trim() : '';
   if (!version) throw new Error(`Bundled dependency ${name} is missing its version.`);
   const license = typeof manifest.license === 'string' ? manifest.license.trim() : '';
-  const licenseText =
-    readNamedFile(directory, /^licen[cs]e/i) ??
-    (name === '@limrun/xdelta3-wasm' ? xdeltaLicenseText(root, version, license) : undefined);
+  const licenseText = readNamedFile(directory, /^licen[cs]e/i);
   if (!license || !licenseText) {
     throw new Error(
       `Bundled dependency ${name}@${version} is missing its license or license text.`,
@@ -141,16 +164,4 @@ function deduplicate(dependencies: readonly NoticeDependency[]): NoticeDependenc
       dependencies.map((dependency) => [`${dependency.name}@${dependency.version}`, dependency]),
     ).values(),
   ];
-}
-
-function xdeltaLicenseText(root: string, version: string, license: string): string {
-  const notices = fs.readFileSync(path.join(root, 'LICENSES/xdelta3-wasm.txt'), 'utf8');
-  if (
-    notices.split(/\r?\n/, 1)[0] !== `@limrun/xdelta3-wasm ${version} source-file notices` ||
-    license !== 'Apache-2.0'
-  )
-    throw new Error(
-      `Refresh LICENSES/xdelta3-wasm.txt for bundled @limrun/xdelta3-wasm@${version}.`,
-    );
-  return notices + '\n' + fs.readFileSync(path.join(root, 'LICENSES/Apache-2.0.txt'), 'utf8');
 }

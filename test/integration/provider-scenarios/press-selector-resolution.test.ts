@@ -130,3 +130,52 @@ test('press refuses a selector miss after one interactive and full capture attem
     },
   );
 });
+
+function submitButtonNodes(y: number) {
+  return [
+    APPLICATION_ONLY_NODES[0],
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'Button',
+      label: 'Submit',
+      hittable: true,
+      rect: { x: 100, y, width: 200, height: 44 },
+    },
+  ];
+}
+
+test('press after a zero-pass scroll --until still rechecks a target the earlier press set moving', async () => {
+  await withPressSelectorDaemon(
+    [
+      snapshotEntry(CONTINUE_BUTTON_NODES),
+      tapEntry(200, 322),
+      // The scroll finds Submit on its first capture, mid-transition, and sends no gesture.
+      snapshotEntry(submitButtonNodes(500)),
+      // The press resolves Submit where it still is, then looks again until two looks agree.
+      snapshotEntry(submitButtonNodes(400)),
+      snapshotEntry(submitButtonNodes(300)),
+      snapshotEntry(submitButtonNodes(300)),
+      tapEntry(200, 322),
+    ],
+    async (daemon, transcript) => {
+      assertRpcOk(await daemon.callCommand('press', ['label=Continue']));
+      const scroll = assertRpcOk<{ passes: number }>(
+        await daemon.callCommand('scroll', ['down'], { until: 'label=Submit' }),
+      );
+      assert.equal(scroll.passes, 0);
+
+      const callsBeforePress = transcript.calls.length;
+      assertRpcOk(await daemon.callCommand('press', ['label=Submit']));
+      // The earlier press's moving-target baseline outlived the scroll: the second press observes
+      // again and taps the settled rect instead of the point the transition was leaving.
+      assert.deepEqual(
+        transcript.calls.slice(callsBeforePress).map((call) => call.command),
+        ['ios.runner.snapshot', 'ios.runner.snapshot', 'ios.runner.snapshot', 'ios.runner.tap'],
+      );
+      const tap = transcript.calls.at(-1)?.request as { x?: number; y?: number };
+      assert.deepEqual({ x: tap.x, y: tap.y }, { x: 200, y: 322 });
+      transcript.assertComplete();
+    },
+  );
+});

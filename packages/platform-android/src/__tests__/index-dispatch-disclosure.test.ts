@@ -15,7 +15,7 @@ import {
 } from '../adb-executor.ts';
 import { completeAndroidFillVerification } from '../fill-verification.ts';
 import { dismissAndroidKeyboard } from '../device-input-state.ts';
-import { doubleTapAndroid, pressAndroid } from '../input-actions.ts';
+import { pressAndroid } from '../input-actions.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { fillAndroid, typeAndroid } from '../text-input.ts';
 import { executeAndroidTouchHelperPlan } from '../touch-helper.ts';
@@ -67,19 +67,6 @@ async function tapWithAdbAnswer(answer: Error | { exitCode: number; stderr: stri
     (args) => (isShellInput(args, 'tap') ? answer : undefined),
     async ({ device }) => await pressAndroid(device, 10, 20),
   );
-}
-
-async function doubleTapWithSecondTapRefused(): Promise<void> {
-  let taps = 0;
-  await withFakeAdb(
-    (args) => {
-      if (!isShellInput(args, 'tap')) return undefined;
-      taps += 1;
-      return taps === 2 ? new AppError('TOOL_MISSING', 'adb not found in PATH') : undefined;
-    },
-    async ({ device }) => await doubleTapAndroid(device, 10, 20),
-  );
-  assert.equal(taps, 2);
 }
 
 const HELPER_IME_ACTIVE = 'mInputShown=true mCurMethodId=com.callstack.agentdevice.imehelper/.Ime';
@@ -178,9 +165,8 @@ async function oneShotGesture(instrument: AndroidAdbExecutor): Promise<void> {
 }
 
 /**
- * `keyboard dismiss` on a keyboard the escape keyevent never hides: the loop runs its two attempts and
- * the producer refuses. Each `input keyevent` it sent counts as a dispatched step, so the disclosure
- * cannot be `no`.
+ * `keyboard dismiss` on a keyboard the escape keyevent never hides: the producer waits, then refuses.
+ * The `input keyevent` it sent counts as a dispatched step, so the disclosure cannot be `no`.
  */
 async function dismissAgainstImeThatIgnoresEscape(): Promise<void> {
   let escapeKeyevents = 0;
@@ -200,7 +186,7 @@ async function dismissAgainstImeThatIgnoresEscape(): Promise<void> {
       try {
         await dismissAndroidKeyboard(device);
       } catch (error) {
-        assert.equal(escapeKeyevents, 2, 'the refusal follows both scripted escape keyevents');
+        assert.equal(escapeKeyevents, 1, 'the refusal follows the scripted escape keyevent');
         throw error;
       }
     },
@@ -211,6 +197,13 @@ const HELPER_REPORTED_FAILURE = resultRecord({
   ok: 'false',
   errorType: 'java.lang.IllegalStateException',
   message: 'injectInputEvent returned false',
+});
+const HELPER_INJECTION_REFUSED = resultRecord({
+  ok: 'false',
+  errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+  message: 'injectInputEvent returned false',
+  injectedEvents: '2',
+  refusedEvent: 'DOWN',
 });
 const HELPER_RESULT = resultRecord({ ok: 'true', kind: 'swipe', injectedEvents: '4' });
 
@@ -244,10 +237,6 @@ const DRIVERS: Record<string, { drive: () => Promise<unknown>; dispatchedSteps?:
       { drive: () => tapWithAdbAnswer({ exitCode: 1, stderr }) },
     ]),
   ),
-  'android-adb.input-tap.double-tap-second-refused': {
-    drive: doubleTapWithSecondTapRefused,
-    dispatchedSteps: 1,
-  },
   'android-helper.ime.broadcast-tool-missing': {
     drive: () => typeThroughHelperIme(new AppError('TOOL_MISSING', 'adb not found in PATH')),
   },
@@ -281,6 +270,10 @@ const DRIVERS: Record<string, { drive: () => Promise<unknown>; dispatchedSteps?:
   'android-helper.gesture.reported-failure': {
     drive: () =>
       oneShotGesture(async () => ({ exitCode: 0, stdout: HELPER_REPORTED_FAILURE, stderr: '' })),
+  },
+  'android-helper.gesture.injection-refused': {
+    drive: () =>
+      oneShotGesture(async () => ({ exitCode: 0, stdout: HELPER_INJECTION_REFUSED, stderr: '' })),
   },
   'android-helper.gesture.failed-after-result': {
     drive: () => oneShotGesture(async () => ({ exitCode: 1, stdout: HELPER_RESULT, stderr: '' })),

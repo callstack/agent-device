@@ -3,6 +3,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'vitest';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
+import { SW_VERS_OUTPUT } from '../native-build/__tests__/sw-vers-fixture.ts';
 import { createSnapshotSourceDeadline, type SnapshotSourceDeadline } from './deadline.ts';
 import { createSnapshotSourceHost } from './host.ts';
 import { resolveSnapshotSourceLimits } from './limits.ts';
@@ -275,7 +276,7 @@ function createPreparationHost(
           command === 'xcodebuild'
             ? 'Xcode 16.4\nBuild version 16F6'
             : command === 'sw_vers'
-              ? '15.6'
+              ? SW_VERS_OUTPUT
               : '26.2',
         stderr: '',
         exitCode: 0,

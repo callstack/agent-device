@@ -12,9 +12,18 @@ export type CleanupPendingReason = DurableResourceReason<
   | 'manualRecoveryRequired'
 >;
 
+/**
+ * Why a resource ended when its device proved the native owner gone, not only that evidence is
+ * absent. `boot-ended`: the device answers for a completed boot whose kernel boot id differs from
+ * the one read when the recorder was seen running (ADR 0040). An outcome without a cause proves
+ * nothing about the owner.
+ */
+export type ResourceEndedCause = 'boot-ended';
+
+/** A confirmed cleanup carries `cause` when the device also proved why its owner ended. */
 export type CleanupOutcome =
-  | Readonly<{ status: 'cleaned' }>
-  | Readonly<{ status: 'already-missing' }>
+  | Readonly<{ status: 'cleaned'; cause?: ResourceEndedCause }>
+  | Readonly<{ status: 'already-missing'; cause?: ResourceEndedCause }>
   | Readonly<{
       status: 'cleanup-pending';
       reason: CleanupPendingReason;
@@ -23,6 +32,11 @@ export type CleanupOutcome =
 
 export type FinishOutcome<Result> =
   | Readonly<{ status: 'completed'; result: Result; alreadyCompleted?: boolean }>
+  /**
+   * The finish could not export, and the device proved why: its native owner ended. The handle has
+   * already discarded what its verified evidence names, so nothing is left to retry.
+   */
+  | Readonly<{ status: 'ended'; cause: ResourceEndedCause }>
   | Readonly<{
       status: 'cleanup-pending';
       reason: CleanupPendingReason;
@@ -45,8 +59,13 @@ export type DurableCaptureProgress = Readonly<{
 /** Common lifecycle shape implemented by a facet-specific live handle contract. */
 export type LiveResourceHandle<Result> = AsyncDisposable &
   Readonly<{
-    finish(progress?: DurableCaptureProgress): Promise<FinishOutcome<Result>>;
-    forceCleanup(): Promise<CleanupOutcome>;
+    /** `signal` cancels only read-only proofs a finish makes; export work runs to its own end. */
+    finish(progress?: DurableCaptureProgress, signal?: AbortSignal): Promise<FinishOutcome<Result>>;
+    /**
+     * `signal` cancels only the read-only proof that comes before any stop or delete. Once a
+     * destructive step has begun, the cleanup finishes under its own authority.
+     */
+    forceCleanup(signal?: AbortSignal): Promise<CleanupOutcome>;
   }>;
 
 export type ResourceUnreattachableReason = DurableResourceReason<
@@ -65,11 +84,16 @@ export type DescriptorDecodeFailureReason = DurableResourceReason<
 export type ReattachOutcome<Handle extends AsyncDisposable, Result> =
   | Readonly<{ status: 'active'; handle: Handle }>
   | Readonly<{ status: 'completed'; result: Result }>
-  | Readonly<{ status: 'missing' }>
+  | Readonly<{ status: 'missing'; cause?: ResourceEndedCause }>
   | Readonly<{
       status: 'unreattachable';
       reason: ResourceUnreattachableReason;
       message?: string;
+      /**
+       * The next step this platform's own recovery supports for this refusal, when it knows one
+       * that confirms disposal. Absent, a stop gives the kind's retry hint.
+       */
+      hint?: string;
     }>;
 
 export function isConfirmedCleanup(
@@ -80,12 +104,12 @@ export function isConfirmedCleanup(
 
 /** Shares in-flight cleanup and retains only confirmed release across cleanup and disposal. */
 export function createRetryableCleanup(
-  clean: () => Promise<CleanupOutcome>,
+  clean: (signal?: AbortSignal) => Promise<CleanupOutcome>,
   assertConfirmed: (outcome: CleanupOutcome, cause?: unknown) => void,
 ) {
   let cleanup: Promise<CleanupOutcome> | undefined;
-  const forceCleanup = (): Promise<CleanupOutcome> =>
-    (cleanup ??= clean().then(
+  const forceCleanup = (signal?: AbortSignal): Promise<CleanupOutcome> =>
+    (cleanup ??= clean(signal).then(
       (outcome) => {
         if (!isConfirmedCleanup(outcome)) cleanup = undefined;
         return outcome;

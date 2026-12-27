@@ -1,10 +1,10 @@
 import type { AgentDeviceClientConfig } from '@agent-device/contracts/client';
+import { suggestClosestKey } from '@agent-device/contracts/command';
 import {
   aliasInputRefusal,
   COMMON_INPUT_AUDIENCE,
   commandInputExample,
   findCommandMetadata,
-  isCommandName,
   listCommandMetadata,
   listMcpCommandMetadata,
   operatorInputRefusal,
@@ -89,6 +89,10 @@ type McpToolConfig = {
   client: AgentDeviceClientConfig;
 };
 
+const mcpCommandMetadata: ReadonlyMap<string, CommandMetadata<CommandName, unknown>> = new Map(
+  listMcpCommandMetadata().map((metadata) => [metadata.name, metadata]),
+);
+
 /**
  * A common alias (`target` for `deviceTarget`) yields to a command that declares the same key
  * itself: `press` retired its own nested `target`, and that migration guidance must still answer.
@@ -159,7 +163,7 @@ export function listCommandTools(options: { outputSchemas: boolean }): Array<{
   outputSchema?: JsonSchema;
   _meta: ToolLoadingMeta;
 }> {
-  return listMcpCommandMetadata().map((definition) => {
+  return Array.from(mcpCommandMetadata.values(), (definition) => {
     // The registry is keyed by the typed-result commands only (CommandResultMap),
     // so guard the lookup; untyped tools resolve to no outputSchema.
     const outputSchema =
@@ -201,10 +205,13 @@ export function createCommandToolExecutor(deps: CommandToolExecutorDeps = {}): C
   return {
     errorResult: async (error) =>
       await buildErrorToolResult(error, deps.structuredContent, refPins, undefined, undefined),
-    execute: async (name, input, options = {}) => {
-      if (!isCommandName(name)) {
-        throw new AppError('INVALID_ARGS', `Unknown command tool: ${name}`);
+
+    execute: async (toolName, input, options = {}) => {
+      const metadata = mcpCommandMetadata.get(toolName);
+      if (!metadata) {
+        throw new AppError('INVALID_ARGS', 'Unknown command tool.');
       }
+      const { name } = metadata;
       // Admission boundary. The MCP router (and the AI SDK adapter) forward raw
       // tools/call arguments verbatim, so this executor is the one place the
       // advertised schema is enforced. Every tool schema is
@@ -222,7 +229,6 @@ export function createCommandToolExecutor(deps: CommandToolExecutorDeps = {}): C
       // value, so `batch` cannot name them and declares that object free-form;
       // the flat scan below then looked straight past it. The second check
       // recurses there — see `findInadmissibleNestedCommandInput`.
-      const metadata = findCommandMetadata(name);
       const rejection =
         findInadmissibleInput(name, metadata, input) ??
         findInadmissibleNestedCommandInput(metadata.inputSchema, input, name);
@@ -235,7 +241,7 @@ export function createCommandToolExecutor(deps: CommandToolExecutorDeps = {}): C
           input.session,
         );
       }
-      const { captureHostEnvironment } = await import('@agent-device/host-kit/process');
+      const { captureHostEnvironment } = await import('@agent-device/host-kit/environment');
       const host = captureHostEnvironment(process);
       const supportedProperties = withMcpConfigSchema(name, metadata.inputSchema).properties;
       const {
@@ -251,7 +257,13 @@ export function createCommandToolExecutor(deps: CommandToolExecutorDeps = {}): C
       const client = await createClient(deps, config.client, host, options.signal, devicePin);
       try {
         const result = await (deps.runCommand ?? runCommand)(client, name, pinnedInput);
-        refPins.mergeCommandResult(name, result, config.client.stateDir, commandInput.session);
+        const publishesRefFrame =
+          name === 'snapshot'
+            ? isRecord(result) && 'refsGeneration' in result && result.refsGeneration !== undefined
+            : true;
+        if (publishesRefFrame) {
+          refPins.mergeCommandResult(name, result, config.client.stateDir, commandInput.session);
+        }
         return {
           isError: false,
           ...(returnsStructuredContent(deps.structuredContent, name, config)
@@ -317,8 +329,23 @@ async function createClient(
   if (deps.createClient) return await deps.createClient(config, devicePin);
   const { createAgentDeviceClient } = await import('@agent-device/client');
   const { createEnsuredDaemonTransport } = await import('@agent-device/daemon-client');
+  const { resolveDaemonPaths } = await import('@agent-device/daemon-contracts/daemon-resolution');
+  const { readCloudConnection, withCloudConnectionOwner } =
+    await import('../cli/connection/cloud-connection-record.ts');
   // One client per tool call, so each call ensures the daemon it is about to use.
-  const ensuring = createEnsuredDaemonTransport({ host });
+  const ensuring = createEnsuredDaemonTransport({
+    host,
+    admit: (start, _phase, req) => {
+      const { baseDir: stateDir } = resolveDaemonPaths(
+        req.flags?.stateDir ?? host.env.AGENT_DEVICE_STATE_DIR,
+        host,
+      );
+      const location = { stateDir, session: req.session ?? 'default' };
+      return readCloudConnection(location)
+        ? withCloudConnectionOwner(location, undefined, start)
+        : start();
+    },
+  });
   return createAgentDeviceClient(config, {
     host,
     devicePin,
@@ -444,36 +471,90 @@ function advertisedInputSchema(
   };
 }
 
-/** The first raw input key the advertised schema does not list, with guidance, or undefined. */
+/**
+ * The first raw input key the advertised schema does not list, with guidance, or
+ * undefined. Flat admission is canonical-only. Nested admission (`nested`)
+ * checks only the operator boundary: every other key is left to the batch
+ * reader, which answers undeclared keys with the typed
+ * `batch_step_unknown_input_key` refusal.
+ */
 function findInadmissibleInput(
   name: CommandName,
   metadata: AdmissionMetadata,
   input: Record<string, unknown>,
+  options?: { nested?: boolean },
 ): AdmissionRejection | undefined {
   const advertised = advertisedInputSchema(name, metadata).properties;
   const audience = toolInputAudience(metadata);
   for (const key of Object.keys(input)) {
-    if (Object.hasOwn(advertised, key)) continue;
-    // `Object.hasOwn`, not a plain lookup: `key` is a raw tool argument name, so
-    // `__proto__`/`constructor`/`toString` would otherwise read a value off
-    // `Object.prototype` and classify against it.
-    const keyAudience = Object.hasOwn(audience, key) ? audience[key] : undefined;
-    // Retired keys are absent from the advertised schema but still recognized:
-    // admit them so the command's own reader answers with migration guidance
-    // (e.g. maxSize -> "use --scale") instead of a bare unknown-key rejection.
-    if (keyAudience?.kind === 'retired') continue;
-    if (keyAudience?.kind === 'operator') {
-      return { message: operatorInputRefusal(key, keyAudience.source) };
-    }
-    if (keyAudience?.kind === 'alias') {
-      return { message: aliasInputRefusal(key, keyAudience.of) };
-    }
-    return {
-      message: `${key} is not an accepted argument for the ${name} tool.`,
-      hint: `Example call: ${name} ${JSON.stringify(commandInputExample(metadata))}`,
-    };
+    const rejection = inadmissibleKey(
+      name,
+      metadata,
+      key,
+      advertised,
+      audience,
+      options?.nested === true,
+    );
+    if (rejection !== undefined) return rejection;
   }
   return undefined;
+}
+
+/**
+ * The admission verdict for one raw input key. Flat admission is canonical-only
+ * and retired keys are admitted; nested admission additionally admits the
+ * alias spellings the nested reader canonicalizes.
+ */
+function inadmissibleKey(
+  name: CommandName,
+  metadata: AdmissionMetadata,
+  key: string,
+  advertised: Record<string, JsonSchema>,
+  audience: InputAudienceMap,
+  nested: boolean,
+): AdmissionRejection | undefined {
+  if (Object.hasOwn(advertised, key)) return undefined;
+  // `Object.hasOwn`, not a plain lookup: `key` is a raw tool argument name, so
+  // `__proto__`/`constructor`/`toString` would otherwise read a value off
+  // `Object.prototype` and classify against it.
+  const keyAudience = Object.hasOwn(audience, key) ? audience[key] : undefined;
+  if (nested) {
+    // Nested admission protects the operator boundary only. Every other key is
+    // deferred to `readBatchDaemonStep`, so one typed refusal
+    // (`batch_step_unknown_input_key` + `unknownKeys`) answers on the CLI, Node,
+    // MCP and AI SDK surfaces instead of a second, untyped admission error here.
+    return keyAudience?.kind === 'operator'
+      ? { message: operatorInputRefusal(key, keyAudience.source) }
+      : undefined;
+  }
+  if (keyAudience === undefined) return unknownKeyRejection(name, metadata, key, advertised);
+  // Retired keys are absent from the advertised schema but still recognized:
+  // admit them so the command's own reader answers with migration guidance
+  // (e.g. maxSize -> "use --scale") instead of a bare unknown-key rejection.
+  if (keyAudience.kind === 'retired') return undefined;
+  if (keyAudience.kind === 'operator') {
+    return { message: operatorInputRefusal(key, keyAudience.source) };
+  }
+  if (keyAudience.kind === 'alias') {
+    return nested ? undefined : { message: aliasInputRefusal(key, keyAudience.of) };
+  }
+  return unknownKeyRejection(name, metadata, key, advertised);
+}
+
+/** The refusal an undeclared key answers with, recovering through the nearest-key rule. */
+function unknownKeyRejection(
+  name: CommandName,
+  metadata: AdmissionMetadata,
+  key: string,
+  advertised: Record<string, JsonSchema>,
+): AdmissionRejection {
+  const suggestion = suggestClosestKey(key, Object.keys(advertised));
+  return {
+    message:
+      `${key} is not an accepted argument for the ${name} tool.` +
+      (suggestion === undefined ? '' : ` Did you mean ${suggestion}?`),
+    hint: `Example call: ${name} ${JSON.stringify(commandInputExample(metadata))}`,
+  };
 }
 
 /**
@@ -496,9 +577,12 @@ function findInadmissibleInput(
  * So the schema declares where those objects are (`commandInputFor` names the
  * sibling holding the command name) and this walks the tool's own schema against
  * the raw arguments, checking each one with {@link findInadmissibleInput}
- * against that command's advertised schema. Nested admission is the same
- * function, and returns the same answer, as flat admission: a step's input
- * accepts exactly what the nested command's own tool accepts, no more.
+ * against that command's advertised schema. Nested admission refuses the
+ * operator keys flat admission refuses and nothing else. Every other key —
+ * declared, alias, retired or undeclared — is deferred to
+ * `readBatchDaemonStep`, whose `batch_step_unknown_input_key` refusal carries
+ * the unknown keys and the nearest accepted spelling as typed data on the CLI,
+ * Node, MCP and AI SDK surfaces.
  */
 function findInadmissibleNestedCommandInput(
   schema: JsonSchema | undefined,
@@ -547,7 +631,8 @@ function findInadmissibleNestedProperty(
   // bury the real error under a key complaint.
   if (command === undefined || !isRecord(nested)) return undefined;
   const metadata = findCommandMetadata(command);
-  const rejection = findInadmissibleInput(command, metadata, nested);
+  if (metadata === undefined) return undefined;
+  const rejection = findInadmissibleInput(command, metadata, nested, { nested: true });
   if (rejection === undefined) return undefined;
   const step = { [commandKey]: command, [key]: commandInputExample(metadata) };
   return {

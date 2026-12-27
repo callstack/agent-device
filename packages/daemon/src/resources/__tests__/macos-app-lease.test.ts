@@ -469,6 +469,7 @@ test('open under the lease keeps the session and app and drops the host paths an
       },
       runtimeHintCount: () => 0,
       sessionReused: false,
+      hidePreviousClaimOwner: true,
     }),
   };
 
@@ -526,7 +527,7 @@ test('a sparse snapshot fallback screenshot path stays on the host', () => {
   });
 });
 
-test('open --foreground redacts its warnings and the initial snapshot failure it carries', () => {
+test('open redacts its warnings and the initial snapshot failure it carries', () => {
   const failure = {
     code: 'COMMAND_FAILED',
     message: 'runner died at /Users/janic/Library/Logs/runner.log',

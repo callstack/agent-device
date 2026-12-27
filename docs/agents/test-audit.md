@@ -1,7 +1,6 @@
 # Audit tests
 
 Optimize detection and feedback time, not deletion counts.
-For test quality, use [test authoring](test-authoring.md).
 
 ## Retain independent contracts
 

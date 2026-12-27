@@ -1,7 +1,45 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { formatHumanError, type HumanErrorOptions } from './error.ts';
+import { formatPinnedRef, REF_PIN_SEPARATOR } from '@agent-device/kernel/snapshot';
+import {
+  CANDIDATE_REF_PREFIX,
+  formatHumanError,
+  formatTerminalError,
+  registerRecoveryLink,
+  type HumanErrorOptions,
+} from './error.ts';
+
+// `CANDIDATE_REF_PREFIX` reads the printed ref at the head of an ambiguity candidate
+// line. It spells the kernel's pin grammar instead of importing it, because this module
+// sits in the CLI façade's eager module closure (see `error.ts`). This test makes that
+// freedom safe, the way `output-common.test.ts` binds `pinnedRefText`: the pattern must
+// consume exactly what the kernel writer emits, and nothing else.
+test('CANDIDATE_REF_PREFIX matches exactly the kernel owner form', () => {
+  const pin = formatPinnedRef('@e4', 434592);
+  assert.equal(CANDIDATE_REF_PREFIX.exec(pin)?.[1], 'e4');
+  assert.equal(CANDIDATE_REF_PREFIX.exec(`${pin}  button "Submit"`)?.[1], 'e4');
+  assert.equal(CANDIDATE_REF_PREFIX.exec('@e4  button "Submit"')?.[1], 'e4');
+  // Text that is not a whole ref token keeps its description: `@e12-sales` names no ref.
+  assert.equal(CANDIDATE_REF_PREFIX.test('@e12-sales'), false);
+  assert.equal(CANDIDATE_REF_PREFIX.test('button @e4'), false);
+  // A separator change must fail here, not silently stop matching.
+  assert.ok(pin.includes(REF_PIN_SEPARATOR));
+});
+
+test('stripCandidateRef leaves an unref line intact and trims the ref away', () => {
+  // Candidates whose text is identical after the ref leave nothing to choose by;
+  // that refusal path is covered below through formatHumanError. A pin must not
+  // survive the comparison, so these two read the same and are not named as a step.
+  const err = new AppError('AMBIGUOUS_MATCH', 'Multiple candidates matched.', {
+    candidates: ['@e2-s7 [button] "Follow"', '@e5 [button] "Follow"'],
+    matches: 2,
+    refsGeneration: 7,
+  });
+  const { summary, body } = formatHumanError(err);
+  assert.match(summary, /Next: Multiple candidates matched\. Narrow the query/);
+  assert.match(body.join('\n'), /Candidates:/);
+});
 
 test('formatHumanError renders a structured cause unconditionally', () => {
   const err = new AppError(
@@ -89,6 +127,32 @@ test('formatHumanError prints no Warning lines without a warnings channel', () =
   assert.equal(output.includes('Warning:'), false);
 });
 
+test('formatHumanError shows the alert and buttons an alert choice refusal names', () => {
+  const err = new AppError('COMMAND_FAILED', 'alert accept recognized no button label', {
+    reason: 'alert_button_not_found',
+    alertTitle: '„Runner“ möchte dir Mitteilungen senden',
+    alertButtons: ['Nicht erlauben', 'Erlauben'],
+  });
+
+  const output = renderLines(err);
+
+  assert.match(output, /^Alert: „Runner“ möchte dir Mitteilungen senden$/m);
+  assert.match(output, /^Buttons: "Nicht erlauben", "Erlauben"$/m);
+});
+
+test('formatHumanError shows the alert title when the refusal lists no enabled button', () => {
+  const err = new AppError('COMMAND_FAILED', 'alert accept recognized no button label', {
+    reason: 'alert_button_not_found',
+    alertTitle: 'First confirmation',
+    alertButtons: [],
+  });
+
+  const output = renderLines(err);
+
+  assert.match(output, /^Alert: First confirmation$/m);
+  assert.match(output, /^Buttons: none enabled$/m);
+});
+
 // --- #1597: AMBIGUOUS_MATCH candidates print unconditionally, capped at 5 ---
 
 test('formatHumanError puts two or three distinguishable ambiguous candidates on the summary line', () => {
@@ -103,7 +167,7 @@ test('formatHumanError puts two or three distinguishable ambiguous candidates on
   // A reader that keeps one line (tail -1, head -1) still gets every ref it can act on.
   assert.match(
     summary,
-    /Next: Act on one ref .*: @e2~s7 \[button\] "Save"; @e5~s7 \[button\] "Save draft"; @e9~s7 \[link\] "Save as"$/,
+    /Next: Act on one ref .*: @e2-s7 \[button\] "Save"; @e5-s7 \[button\] "Save draft"; @e9-s7 \[link\] "Save as"$/,
   );
   assert.equal(body.join('\n').includes('Candidates:'), false);
 });
@@ -165,12 +229,12 @@ test('formatHumanError re-pins a candidate born stamped at an earlier epoch', ()
   const err = new AppError('AMBIGUOUS_MATCH', 'Selector matched 2 elements: text~="Save"', {
     matches: 2,
     refsGeneration: 750596,
-    candidates: ['@e2~s750595 [button] "Save"', '@e5 [button] "Save draft"'],
+    candidates: ['@e2-s750595 [button] "Save"', '@e5 [button] "Save draft"'],
   });
 
   const { summary } = formatHumanError(err);
 
-  assert.match(summary, /@e2~s750596 \[button\] "Save"; @e5~s750596 \[button\] "Save draft"$/);
+  assert.match(summary, /@e2-s750596 \[button\] "Save"; @e5-s750596 \[button\] "Save draft"$/);
 });
 
 // A tie can span booted and shut-down devices, and an id picked without the
@@ -362,4 +426,89 @@ test('formatHumanError adds the command synopsis to an INVALID_ARGS Next step', 
 
   const notArgs = formatHumanError(new AppError('COMMAND_FAILED', 'boom'), { synopsis });
   assert.equal(notArgs.summary.includes('Usage:'), false);
+});
+
+const ACCOUNT_REFUSAL = new AppError(
+  'ACCOUNT_ACTION_REQUIRED',
+  'Finish billing account setup before you can start a session.',
+  {
+    reason: 'setup_required',
+    hint: 'Open https://cloud.example/app/settings to finish setup, then try again.',
+    logPath: '/tmp/req.ndjson',
+  },
+);
+const TERMINAL_NEXT =
+  'Finish setup, then run the command again:\nhttps://cloud.example/app/settings';
+
+test('formatTerminalError puts the code, the Next step and each link on separate plain lines', () => {
+  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, { next: TERMINAL_NEXT });
+
+  assert.deepEqual(lines, [
+    'Error: Finish billing account setup before you can start a session.',
+    'Code: ACCOUNT_ACTION_REQUIRED (setup_required)',
+    'Next: Finish setup, then run the command again:',
+    '  https://cloud.example/app/settings',
+  ]);
+  assert.equal(log, 'Log: /tmp/req.ndjson');
+  assert.equal(`${lines.join('\n')}${log}`.includes('\u001b'), false);
+});
+
+test('formatTerminalError makes a registered recovery link an OSC 8 link and dims the log line', () => {
+  const url = registerRecoveryLink('https://cloud.example/app/settings');
+  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, {
+    styled: true,
+    next: TERMINAL_NEXT,
+  });
+
+  assert.ok(lines[0]!.includes('\u001b[31m'), 'the Error label is red');
+  assert.equal(lines[3], `  \u001b]8;;${url}\u001b\\\u001b[4m${url}\u001b[24m\u001b]8;;\u001b\\`);
+  assert.equal(log, '\u001b[2mLog: /tmp/req.ndjson\u001b[22m');
+});
+
+test('formatTerminalError links only the recovery step, never server text, even with the same URL', () => {
+  const linked = registerRecoveryLink('https://cloud.example/app/billing#top-up');
+  const { lines } = formatTerminalError(
+    new AppError('ACCOUNT_ACTION_REQUIRED', `Top up at ${linked} to continue.`, {
+      hint: `Read https://docs.example/a_(b) and top up at ${linked}.`,
+    }),
+    { styled: true, next: `Top up the balance, then run the command again:\n${linked}` },
+  );
+  const link = `\u001b]8;;${linked}\u001b\\`;
+
+  assert.equal(lines[0]!.includes(link), false, 'the server message stays plain');
+  assert.equal(lines.join('\n').includes('\u001b]8;;https://docs.example'), false);
+  assert.ok(lines.at(-1)!.includes(link), 'the recovery step links the whole registered URL');
+});
+
+test('formatTerminalError leaves a registered URL plain in a hint it did not phrase', () => {
+  const linked = registerRecoveryLink('https://cloud.example/app/settings');
+  const { lines } = formatTerminalError(
+    new AppError('ACCOUNT_ACTION_REQUIRED', 'Finish setup.', {
+      hint: `Open ${linked} to finish setup, then try again.`,
+    }),
+    { styled: true },
+  );
+
+  assert.equal(lines.join('\n').includes('\u001b]8;;'), false);
+});
+
+test('formatTerminalError escapes control characters before it adds its own styling', () => {
+  const { lines } = formatTerminalError(
+    new AppError('COMMAND_FAILED', 'bad\u001b[2Jtext', { hint: 'Open https://x.example/\u0007a' }),
+    { styled: true },
+  );
+
+  assert.equal(lines[0]!.includes('\u001b[2J'), false);
+  assert.equal(lines.join('\n').includes('\u0007'), false);
+});
+
+test('formatTerminalError adds a usage line only to an argument error', () => {
+  const synopsis = 'agent-device connect cloud';
+  const balance = formatTerminalError(
+    new AppError('ACCOUNT_ACTION_REQUIRED', 'The cloud balance is too low.'),
+    { synopsis },
+  );
+  assert.equal(balance.lines.join('\n').includes('Usage:'), false);
+  const args = formatTerminalError(new AppError('INVALID_ARGS', 'Missing target.'), { synopsis });
+  assert.equal(args.lines.at(-1), `  Usage: ${synopsis}`);
 });

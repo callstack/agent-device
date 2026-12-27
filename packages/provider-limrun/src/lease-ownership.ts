@@ -2,6 +2,7 @@ import type { DeviceLease } from '@agent-device/contracts/device';
 import type { LimrunPlatform } from './device.ts';
 import type { LimrunAndroidSession } from './android.ts';
 import type { LimrunIosSession } from './ios.ts';
+import type { LimrunEgressRoute, LimrunEgressRouteFailure } from './network-egress.ts';
 import type { NetworkCapture, SettledNetworkCapture } from './network-har.ts';
 
 /**
@@ -37,6 +38,11 @@ export type LimrunLeaseOwner = {
    * built on it. A create that could not finish still owes an end for it, and its disposal reads it here.
    */
   rentedInstanceId: string | undefined;
+  createSubmitted?: true;
+  rental?: Readonly<{
+    reconciliationKey: string;
+    recordInstance: (instanceId: string) => void;
+  }>;
   /**
    * The session this lease's create built, recorded the moment it existed. It is the handle that holds the
    * instance connection and the host ADB endpoint open, so it stays on the owner even when a later step of
@@ -77,15 +83,41 @@ export type LimrunTeardownRoute = 'release' | 'shutdown' | 'create';
  * What one lease's app alias maps: the uploaded asset's name, and what Limrun installed it under. */
 export type LimrunAppAlias = Readonly<{ assetName: string; installedAppId: string }>;
 
+/** What one lease's destination tunnel is: a capture, or a routing-only egress route. */
+export type LimrunOwnerTunnel = NetworkCapture | LimrunEgressRoute;
+
+/**
+ * What one lease's destination tunnel is asked to carry: a capture of the hosts in `hostList`, or a
+ * routing-only egress route for exactly the canonical selectors in `hosts`.
+ */
+export type LimrunTunnelRequest =
+  | Readonly<{ kind: 'capture'; hostList: unknown }>
+  | Readonly<{ kind: 'egress'; hosts: readonly string[] }>;
+
+/**
+ * What one start came to: the tunnel the lease has for it, if any, and why an egress route could not open.
+ * A capture's failure is its `unavailable` record instead, and an egress route that failed keeps none.
+ */
+export type LimrunTunnelStart = Readonly<{
+  tunnel: LimrunOwnerTunnel | undefined;
+  refused?: LimrunEgressRouteFailure;
+}>;
+
 /**
  * What one lease has in capture terms: the start that is still opening its destination tunnel
- * (`starting`), the capture that start came to, or what a settled capture was written as. `starting` is
- * published before the start can answer, so a duplicate allocation joins it instead of opening a second
- * tunnel, and a teardown finds a tunnel that is not there yet and ends it where it lands.
+ * (`starting`), the capture or egress route that start came to, or what a settled capture was written as.
+ * `starting` is published before the start can answer, so a duplicate allocation joins it instead of
+ * opening a second tunnel, and a teardown finds a tunnel that is not there yet and ends it where it lands.
+ * It keeps the request it opens for, so a join for another kind or other egress hosts is refused.
+ * An egress route that could not open leaves nothing: it opened no tunnel and has no record to keep.
  */
 export type LimrunOwnerCapture =
-  | Readonly<{ phase: 'starting'; readonly opening: Promise<NetworkCapture> }>
-  | NetworkCapture;
+  | Readonly<{
+      phase: 'starting';
+      readonly request: LimrunTunnelRequest;
+      readonly opening: Promise<LimrunTunnelStart>;
+    }>
+  | LimrunOwnerTunnel;
 
 /**
  * What ending one lease came to. `cleanup` answers whether this lease's instance is certainly gone:

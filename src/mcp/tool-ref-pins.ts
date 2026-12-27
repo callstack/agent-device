@@ -1,6 +1,12 @@
+import { auditResultRefs } from '@agent-device/contracts/audit-result-refs';
 import type { SettleObservation } from '@agent-device/contracts/interaction';
 import { readElementMatchCandidateRefs } from '@agent-device/kernel/errors';
-import { snapshotRefBodies, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  snapshotRefBodies,
+  formatPinnedRef,
+  REF_PIN_SEPARATOR,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import {
   isCommandName,
   type CommandExecutionResult,
@@ -70,7 +76,7 @@ function mergeErrorCandidateRefPins(
  * recorded at that response's generation, and refs absent from it KEEP their
  * older pins. That per-ref memory is the point — after snapshot(s12) then
  * find(s13), a plain `@e37` from the pre-find snapshot must still forward as
- * `@e37~s12` so the daemon warns precisely; a single last-seen generation
+ * `@e37-s12` so the daemon warns precisely; a single last-seen generation
  * would silently re-bless it at s13 (the exact find-blessing hole #1076
  * describes). Refs never seen in an issuing response pass through unpinned
  * (the coarse #1093 warning is the floor). The model never sees or types
@@ -147,6 +153,10 @@ function mergeCommandResult(
     mergeSettleIssuedRefPins(refPinsByScope, scopeKey, readSettleObservation(result));
     return;
   }
+  if (name === 'open') {
+    mergeOpenSnapshotRefPins(refPinsByScope, scopeKey, result as CommandExecutionResult<'open'>);
+    return;
+  }
   if (!REF_ISSUING_TOOLS.has(name)) return;
   if (name === 'find') {
     mergeFindRefPins(refPinsByScope, scopeKey, result as CommandExecutionResult<'find'>);
@@ -163,7 +173,7 @@ function mergeCommandResult(
  * tree is exactly what makes the daemon warn). A ref-issuing response WITHOUT
  * a `refsGeneration` (older remote daemon, find with no ref match) clears the
  * whole scope — never guess. (A local daemon always matches the client
- * version; see the version-skew invariant in CONTEXT.md.)
+ * version.)
  */
 type SnapshotPinView = {
   refsGeneration?: number;
@@ -188,6 +198,22 @@ function mergeSnapshotRefPins(
     ...snapshotRefBodies(result.nodes ?? []),
   ];
   mergeIntoScopedPins(refPinsByScope, scopeKey, bodies, refsGeneration);
+}
+
+/**
+ * `open` is not a ref-issuing tool: its own envelope carries no generation, so the snapshot rule
+ * would clear the scope. Only the snapshot it composed issues refs, and it merges through the same
+ * rule. An open without that snapshot (opted out, no target, or a failed capture) and a nested
+ * snapshot without a generation issue nothing and leave the pins alone.
+ */
+function mergeOpenSnapshotRefPins(
+  refPinsByScope: Map<string, Map<string, number>>,
+  scopeKey: string,
+  result: CommandExecutionResult<'open'>,
+): void {
+  const snapshot = result.snapshot as SnapshotPinView | undefined;
+  if (typeof snapshot?.refsGeneration !== 'number') return;
+  mergeSnapshotRefPins(refPinsByScope, scopeKey, snapshot);
 }
 
 function mergeFindRefPins(
@@ -219,8 +245,9 @@ function mergeFindRefPins(
 }
 
 /**
- * `audit` publishes a partial frame for exactly its finding refs (ADR 0014), like a read-only
- * `find`. A result without findings carries no generation, issues nothing, and leaves pins alone.
+ * `audit` publishes a partial frame for exactly its finding and screen-reader order refs (ADR 0014),
+ * like a read-only `find`. A result without refs carries no generation, issues nothing, and leaves
+ * pins alone.
  */
 function mergeAuditRefPins(
   refPinsByScope: Map<string, Map<string, number>>,
@@ -229,9 +256,7 @@ function mergeAuditRefPins(
 ): void {
   const refsGeneration = result.refsGeneration;
   if (typeof refsGeneration !== 'number') return;
-  const issued = result.findings.flatMap((finding) =>
-    finding.ref ? [finding.ref.replace(/^@/, '')] : [],
-  );
+  const issued = auditResultRefs(result).map((ref) => ref.replace(/^@/, ''));
   mergeIntoScopedPins(refPinsByScope, scopeKey, issued, refsGeneration);
 }
 
@@ -336,12 +361,12 @@ function pinRefArgument(
 }
 
 function pinRef(ref: string, pins: Map<string, number>): string {
-  // Only pin the canonical plain form `@e12`: an existing `~` means the ref is
-  // already pinned (or malformed — the daemon owns rejecting that), and a
+  // Only pin the canonical plain form `@e12`: an existing pin separator means the
+  // ref is already pinned (or malformed — the daemon owns rejecting that), and a
   // missing `@` prefix is not a ref the daemon would accept anyway. Refs with
   // no recorded provenance pass through unpinned — never guess. The comma
   // split runs first so a plan with one already-pinned member still pins the
-  // others: `@e13~s4,@e14` forwards `@e13~s4` untouched and pins `@e14`.
+  // others: `@e13-s4,@e14` forwards `@e13-s4` untouched and pins `@e14`.
   if (!ref.startsWith('@')) return ref;
   if (ref.includes(',')) {
     return ref
@@ -349,7 +374,7 @@ function pinRef(ref: string, pins: Map<string, number>): string {
       .map((member) => pinRef(member.trim(), pins))
       .join(',');
   }
-  if (ref.includes('~')) return ref;
+  if (ref.includes(REF_PIN_SEPARATOR) || ref.includes('~')) return ref;
   const generation = pins.get(ref.slice(1));
-  return generation === undefined ? ref : `${ref}~s${generation}`;
+  return generation === undefined ? ref : formatPinnedRef(ref, generation);
 }

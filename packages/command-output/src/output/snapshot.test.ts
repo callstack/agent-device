@@ -1,13 +1,14 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { formatSnapshotText } from './snapshot.ts';
-import { formatRole, formatSnapshotLine } from '@agent-device/capture-kit/snapshot-lines';
+import { formatSnapshotLine } from '@agent-device/capture-kit/snapshot-lines';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import { withNoColor } from '@agent-device/test-kit';
 
-test('formatRole falls back for object prototype role names', () => {
-  assert.equal(formatRole('constructor'), 'constructor');
-  assert.equal(formatRole('__proto__'), '__proto__');
-  assert.equal(formatRole('com.android.constructor'), 'constructor');
+test('resolveSnapshotRole falls back for object prototype role names', () => {
+  assert.equal(resolveSnapshotRole({ type: 'constructor' }), 'constructor');
+  assert.equal(resolveSnapshotRole({ type: '__proto__' }), '__proto__');
+  assert.equal(resolveSnapshotRole({ type: 'com.android.constructor' }), 'constructor');
 });
 
 test('formatSnapshotText summarizes large text surfaces with preview metadata', () => {
@@ -848,7 +849,7 @@ test.each([
 
 // ADR 0014 required evidence #7: a scoped snapshot publishes only its returned
 // namespace, so CLI text renders every reusable ref in the ready-to-copy
-// `@eN~s<refsGeneration>` form and discloses the generation once. A complete
+// `@eN-s<refsGeneration>` form and discloses the generation once. A complete
 // tree stays plain to protect the token budget, and --raw stays byte-for-byte.
 test('formatSnapshotText pins scoped tree refs and discloses the refs generation', () => {
   const text = withNoColor(() =>
@@ -864,7 +865,7 @@ test('formatSnapshotText pins scoped tree refs and discloses the refs generation
       { scoped: true },
     ),
   );
-  assert.match(text, /@e56~s752890 \[button\] "Submit"/);
+  assert.match(text, /@e56-s752890 \[button\] "Submit"/);
   assert.match(text, /Refs generation: 752890/);
   // A node without a ref keeps a refless line; nothing is invented.
   assert.match(text, /^\s+\[text\] "no ref here"$/m);
@@ -881,7 +882,7 @@ test('formatSnapshotText pins scoped flattened refs', () => {
       { scoped: true, flatten: true },
     ),
   );
-  assert.match(text, /@e3~s42 \[button\] "Buy"/);
+  assert.match(text, /@e3-s42 \[button\] "Buy"/);
 });
 
 test('formatSnapshotText keeps scoped refs bare when the response carries no generation', () => {
@@ -907,7 +908,7 @@ test('formatSnapshotText keeps a complete tree plain even when a generation is p
     }),
   );
   assert.match(text, /@e1 \[button\]/);
-  assert.doesNotMatch(text, /~s752890/);
+  assert.doesNotMatch(text, /(?:-s|~s)752890/);
   assert.doesNotMatch(text, /Refs generation:/);
 });
 

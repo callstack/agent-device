@@ -71,6 +71,10 @@ export const SESSION_STATE_FIELD_OWNERS: Readonly<Record<string, readonly string
     'packages/daemon/src/sessions/handlers/session-app-deployment.ts',
     'packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts',
   ],
+  // How the app was bound: the open-state publisher sets `attached` when it commits a snapshot-first
+  // attach, sets `url-lookup` when a deep-link open resolved the app from the URL alone, and clears
+  // it on a targeted open, so close terminates only an app a session opened.
+  appProvenance: ['packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts'],
   appLog: ['packages/daemon/src/resources/app-log-session-resource.ts'],
   appLogFailure: ['packages/daemon/src/resources/app-log-session-resource.ts'],
   audioProbe: ['packages/daemon/src/core/session-capture-binding.ts'],
@@ -79,15 +83,10 @@ export const SESSION_STATE_FIELD_OWNERS: Readonly<Record<string, readonly string
   lastPerfProfile: [
     'packages/daemon/src/sessions/session-observability/internal/session-perf-runtime.ts',
   ],
-  device: ['packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts'],
   surface: ['packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts'],
   // Open execution owns the paired lease/claim transition after the handler has admitted one
   // lifecycle binding. Keeping the records together prevents request-policy routing from gaining
   // a second durable owner as the execution seam stays package-bound.
-  lease: [
-    'packages/daemon/src/sessions/lease-lifecycle.ts',
-    'packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts',
-  ],
   deviceClaim: ['packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts'],
 
   // #1398 (ADR 0017 session-scoped echo protection amendment): the ephemeral
@@ -109,9 +108,24 @@ export const SESSION_STATE_FIELD_OWNERS: Readonly<Record<string, readonly string
  */
 export const STORE_OWNED_SESSION_STATE_FIELDS: ReadonlySet<string> = new Set([
   'actions',
+  'lease',
+  // #4162/#4791: `SessionStore.updateOpenDevice` binds the boot ownership member to the current
+  // device identity — including the platform's disproof of the snapshot's boot inference, which is
+  // what makes close report the kept-running device. Close only reads the fact; a replacement
+  // cannot inherit it.
+  'device',
+  'bootOwnership',
+  // #4585: `SessionStore.updateOpenDevice` records the launch identity of the boot above in the
+  // same write. Close compares it with the current emulator process before it stops the device.
+  'androidLaunchIdentity',
+  // The same lifetime-checked device transition commits the route that teardown releases.
+  'metroForward',
   // #4237: `close` marks a session it keeps through `SessionStore.markCloseEffectsUnconfirmed`.
   'closeEffectsUnconfirmed',
   'createdAt',
+  // #5129: the borrowed-open fact the session publisher stamps into the constructed record; the
+  // repeat-open gate only reads it, and a new lifetime starts unmarked.
+  'borrowedAttemptParent',
   // #2833: the request path reports session activity through `SessionStore.noteSessionActivity`, so
   // the only writer of this field is the store that owns the record.
   'lastActivityAtMs',
@@ -176,7 +190,7 @@ export function sessionStateDeclarationFile(
 export function sessionStateFields(typesSource: string): string[] {
   const declaration = SESSION_STATE_DECLARATION.exec(typesSource);
   if (!declaration) throw new Error('SessionState declaration not found');
-  return [...declaration[1]!.matchAll(/^ {2}([a-zA-Z][A-Za-z0-9]*)\??:/gm)].map(
+  return [...declaration[1]!.matchAll(/^ {2}(?:readonly )?([a-zA-Z][A-Za-z0-9]*)\??:/gm)].map(
     (match) => match[1]!,
   );
 }

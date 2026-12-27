@@ -50,7 +50,11 @@ test('every registered host off screen is background, read only from the ready r
   ).toEqual(
     [safari, passbook].map((bundleId) => [
       { command: 'appState', appBundleId: bundleId },
-      expect.objectContaining({ expectedRunnerSessionId: 'runner-1', requestId: 'req-1' }),
+      expect.objectContaining({
+        expectedRunnerSessionId: 'runner-1',
+        foregroundProbe: true,
+        requestId: 'req-1',
+      }),
     ]),
   );
 });

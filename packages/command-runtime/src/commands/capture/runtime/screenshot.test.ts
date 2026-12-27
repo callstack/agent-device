@@ -9,17 +9,17 @@ import { test } from 'vitest';
 import { createLocalArtifactAdapter } from '@agent-device/host-kit/local-artifact-adapter';
 import { createAgentDevice } from '../../../runtime.ts';
 
-test('runtime screenshot applies scale and forwards the capture rotation', async () => {
+test('runtime screenshot applies scale and keeps the renderer and capture rotation', async () => {
   const outPath = path.join(mkdtempForTestSync('runtime-screenshot-command-'), 'scaled.png');
   const device = createAgentDevice({
     backend: {
       platform: 'ios',
       captureScreenshot: async (_context, requestedPath) => {
         fs.writeFileSync(requestedPath, solidPngBuffer(100, 50));
-        return { displayRotation: 'landscape-left' };
+        return { displayRotation: 'landscape-left', simulatorCaptureSource: 'display' };
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: { get: () => undefined, set: () => {} },
     policy: localCommandPolicy(),
   });
@@ -32,6 +32,7 @@ test('runtime screenshot applies scale and forwards the capture rotation', async
 
   assert.deepEqual({ width: scaled.width, height: scaled.height }, { width: 50, height: 25 });
   assert.equal(result.displayRotation, 'landscape-left');
+  assert.equal(result.simulatorCaptureSource, 'display');
 });
 
 test('runtime screenshot scales the already-cropped backend capture', async () => {
@@ -47,7 +48,7 @@ test('runtime screenshot scales the already-cropped backend capture', async () =
         );
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: { get: () => undefined, set: () => {} },
     policy: localCommandPolicy(),
   });
@@ -94,7 +95,7 @@ for (const staged of [false, true]) {
     fs.writeFileSync(destination, sentinel);
     const controller = new AbortController();
     const cancellation = new Error('caller cancelled after capture');
-    const adapter = createLocalArtifactAdapter();
+    const adapter = createLocalArtifactAdapter({ cwd: process.cwd() });
     let publications = 0;
     let cleanups = 0;
     if (staged) {

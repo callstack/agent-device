@@ -1,3 +1,4 @@
+import type { ReplayBackendResolver } from '@agent-device/contracts/replay-backend';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type {
   CliFlags,
@@ -21,6 +22,7 @@ type PointInput = {
 
 export type CommandInput = Omit<InternalRequestOptions, 'batchSteps'> &
   Omit<Partial<CliFlags>, 'batchSteps'> & {
+    absent?: string;
     action?: string;
     amount?: number;
     app?: string;
@@ -54,6 +56,8 @@ export type CommandInput = Omit<InternalRequestOptions, 'batchSteps'> &
     permission?: string;
     predicate?: string;
     query?: string;
+    quietMs?: number;
+    ref?: string;
     retainPaths?: boolean;
     retentionMs?: number;
     // ADR 0012 decision 4 / migration step 5: replay-only resume. Named
@@ -64,6 +68,7 @@ export type CommandInput = Omit<InternalRequestOptions, 'batchSteps'> &
     scale?: number;
     selector?: string;
     source?: InternalRequestOptions['installSource'];
+    stable?: boolean;
     state?: string;
     text?: string;
     to?: PointInput;
@@ -91,6 +96,10 @@ export type CliReader = (positionals: string[], flags: CliFlags) => CliInput;
 /** Builds the daemon request for one command. Most writers are pure projections of their input. */
 export type DaemonWriter = (input: CommandInput) => DaemonCommandRequest;
 
+export type DaemonWriterDependencies = Readonly<{
+  resolveReplayBackend?: ReplayBackendResolver;
+}>;
+
 /**
  * A writer that has caller-side work to do before the request exists: reading the replay script
  * files the request carries (#1802), which for a Maestro flow also loads the engine that walks its
@@ -100,6 +109,7 @@ export type DaemonWriter = (input: CommandInput) => DaemonCommandRequest;
 export type AsyncDaemonWriter = (
   input: CommandInput,
   host: HostEnvironment,
+  deps?: DaemonWriterDependencies,
 ) => Promise<DaemonCommandRequest>;
 
 export type AnyDaemonWriter = DaemonWriter | AsyncDaemonWriter;

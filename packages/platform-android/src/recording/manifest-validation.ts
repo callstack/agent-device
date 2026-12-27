@@ -5,7 +5,7 @@ import type {
   ScreenRecordingChunk,
   ScreenRecordingCompletion,
 } from '@agent-device/contracts/screen-recording-runtime';
-import { chunkPathAt } from './chunk-path.ts';
+import { chunkPathAt } from '@agent-device/capture-kit/recording-output-path';
 import type { AndroidRecordingDescriptor, NativeChunk, NativeManifest } from './manifest.ts';
 
 const nativeRecordingPath =
@@ -58,7 +58,12 @@ function descriptorRecordingIsValid(value: Record<string, unknown>): boolean {
 }
 
 function descriptorOptionsAreValid(value: Record<string, unknown>): boolean {
-  return isTransportMode(value.transportMode);
+  return (
+    isTransportMode(value.transportMode) &&
+    (value.recorderBootId === undefined ||
+      (typeof value.recorderBootId === 'string' && value.recorderBootId.length > 0)) &&
+    (value.startedAt === undefined || Number.isFinite(value.startedAt))
+  );
 }
 
 function manifestIdentityIsValid(candidate: Partial<NativeManifest>): boolean {

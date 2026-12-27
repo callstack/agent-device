@@ -428,6 +428,7 @@ const COMPOSITE_RUNNERS: Partial<Record<PublicCommand, string>> = {
 export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, string>>> = {
   ios: {
     ...COMPOSITE_RUNNERS,
+    [C.voiceover]: 'VoiceOver requires iOS 27 or later. The performance job uses iOS 26.2.',
     [C.boot]:
       'Simulator power cycle: CoreSimulator boot time dominates and it ends the session under test.',
     [C.shutdown]: 'Simulator power cycle: it ends the session and the runner under test.',
@@ -440,6 +441,8 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
       'Bundle provisioning from a source build; the job installs a cached Release fixture.',
     [C.push]:
       'The fixture holds no notification authorization, so simctl refuses the payload; iOS push coverage is contract-only.',
+    [C.pull]:
+      'Reads from an app-group container on iOS; the performance fixture exercises no shared container, so coverage is unit and live-device.',
     [C.audio]:
       'Host audio capture needs a macOS audio permission that hosted runners do not grant.',
     [C.hover]: 'The iOS runtime refuses hover; it is a web pointer contract.',
@@ -450,9 +453,11 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
     [C.hardwareButton]: 'The iOS simulator runtime refuses hardware-button presses.',
     [C.shake]:
       'What a shake does is app-defined, and the fixture handles none, so there is no outcome to wait on.',
+    [C.lockScreen]: 'A locked screen covers the fixture for every step after it.',
   },
   android: {
     ...COMPOSITE_RUNNERS,
+    [C.voiceover]: 'VoiceOver is available only on iOS and iPadOS.',
     [C.boot]:
       'Emulator power cycle: emulator boot time dominates and it ends the session under test.',
     [C.shutdown]: 'Emulator power cycle: it ends the session and the helper under test.',
@@ -463,6 +468,7 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
       'APK provisioning from a source build; the job installs a cached Release fixture.',
     [C.prepare]:
       'prepare has only the ios-runner action; the snapshot helper installs on first use.',
+    [C.pull]: 'iOS App Group containers only; Android has no App Group pull.',
     [C.actionButton]: 'Android has no key event for the Action button.',
     [C.shake]:
       'What a shake does is app-defined, and the fixture handles none, so there is no outcome to wait on.',
@@ -474,6 +480,7 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
     [C.viewport]: 'The Android runtime refuses viewport; it resizes web viewports only.',
     [C.tvRemote]: 'Android TV only.',
     [C.fold]: 'Foldable emulators only; the suite emulator is a pixel_7 with one display.',
+    [C.lockScreen]: 'A locked screen covers the fixture for every step after it.',
   },
 };
 

@@ -23,7 +23,7 @@ agent-device diff snapshot               # Structural diff vs previous session b
 | `-s <scope>`     | Scope to label, value, identifier, or `@ref` ([Scope a snapshot](#scope-a-snapshot)) |
 | `--raw`          | Full provider tree instead of the visible-first agent view                       |
 | `--actions`      | Name the custom accessibility actions merged inside an element (iOS simulator)   |
-| `--observe-only` | Read the session app without activating it or repairing foreground (local iOS and iPadOS sessions only) |
+| `--observe-only` | Android ADB geometry without refs or session publication; local iOS/iPadOS refs without activation or foreground repair |
 | `--force-full`   | Re-emit the full tree even when it is unchanged since the previous snapshot      |
 | `--timeout <ms>` | Maximum wall-clock time for the snapshot command                                 |
 
@@ -42,12 +42,28 @@ agent-device diff snapshot               # Structural diff vs previous session b
 - You can't combine it with `--raw`. The CLI, the Node client, and MCP all reject the pair with
   `INVALID_ARGS` before touching the device.
 
+## Android observe-only snapshots
+
+Pass the serial of an ADB-connected Android device or name an open Android session:
+
+```bash
+agent-device snapshot --platform android --serial emulator-5554 --observe-only --json
+agent-device snapshot --session my-android-session --observe-only --json
+```
+
+The result includes the display viewport and element bounds, without action refs or
+`refsGeneration`. The read preserves the foreground, session baseline, and existing action refs.
+It does not publish a session. Use a regular snapshot to obtain action refs.
+Use the same daemon as the agent session to share its helper. Android Appium and `--diff` do not
+support this operation.
+
 ## iOS observe-only snapshots
 
 `agent-device snapshot --observe-only` reads the bound iOS or iPadOS app without activating it or
 repairing its foreground state. An ordinary snapshot brings a backgrounded session app back and
 discloses that with `targetActivation`; an observe-only snapshot refuses instead, so the screen is
-left exactly as it was. Other platforms, provider-owned sessions, and `--diff` are unsupported.
+left exactly as it was. The result still issues action refs and `refsGeneration` for the session.
+Provider-owned sessions and `--diff` are unsupported.
 
 The runner refuses with `OBSERVATION_UNAVAILABLE` (also named by `details.runnerErrorCode`) unless
 the app reports `runningForeground` before and after the capture under one process identity. It does
@@ -82,6 +98,7 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 - On tvOS, regular snapshots can mark the outer tile as focused when duplicate accessibility
   wrappers collapse. Use `snapshot --raw` to see which wrapper the app reports as focused.
 - On Android, `snapshot -i` also keeps the title and message of a standard alert dialog, so you can see what its buttons confirm.
+- With the Android snapshot helper, `snapshot -i` shows `[checked]` or `[unchecked]` on a tappable row whose only switch, checkbox, or radio has no line of its own. When a regular snapshot lists the control on its own line, `is checked` reads the state there.
 - When the Android snapshot helper captures the tree, the `Page:` and `App:` lines (`appName` and `appBundleId` in `--json`) name the foreground application window: active or focused, at the highest layer, and not a system UI or keyboard window. After a failed `open`, for example, they name the launcher. An app other than the session app shows its package name in both lines. `androidSnapshot.foregroundWindowPackage` in `--json` carries it, and the session keeps its app. The UIAutomator fallback names the session app.
 - On Android, repeating an unfiltered snapshot when nothing on screen changed (content or bounds) returns a short acknowledgement instead of the tree. `-i`, `-d`, `-s`, `--json`, and `--raw` always print full output. Add `--force-full` to get the full tree anyway.
 - The default text output is a compact view for planning and targeting actions. It lists visible elements first and may collapse helper and accessibility noise. Use `--raw` or `--json` when you need the full provider tree. Keep `--raw` for troubleshooting, such as when you need the full off-screen tree that summaries abbreviate.
@@ -89,6 +106,8 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 - If your target only appears in an off-screen summary, run `scroll <direction> --until <selector>` to stop on it, or `scroll <direction> --settle` to get the diff with fresh refs. See [Interactions](/docs/commands#interactions).
 - When agent-device knows which container holds the hidden content, it shows the summary inside that scroll or list container, for example `[content above scroll-area hidden]` or `[content below list hidden]`.
 - In a regular (non-`--raw`) snapshot, a listed element whose frame has no area is marked `[unmeasured]`: nothing confirms it is on screen. On iOS, a Flutter scroll view keeps its scrolled-out content this way. If the element is inside scrollable content, run `scroll <direction> --until <selector>` before acting on it.
+- On an iOS device that serves `keyboard enter`, such as a local simulator, a regular text `snapshot` replaces the software keyboard's keys, QuickType bar, and dock buttons with one notice. When the capture measured the keyboard frame, the notice names the area the keyboard covers. To send Return, run `keyboard enter`. On other devices, such as cloud WebDriver iOS sessions, every key stays listed so you can press Return by its ref. `diff snapshot` output lists every key, and `--json` and `--raw` keep every keyboard node.
+- On an Android device that serves `keyboard enter` and `keyboard dismiss`, such as a device connected over adb, a regular text `snapshot` replaces the software keyboard with one notice the same way. The notice covers every node of the input method's own window, including the back and switch-keyboard buttons it draws. Status bar, navigation bar, and app nodes stay listed. To send Return, run `keyboard enter`. To hide the keyboard, run `keyboard dismiss`. On an emulator, agent-device uses a headless test keyboard that draws nothing, so the notice appears only when you pass `open --no-test-ime`.
 - Add `-s "<label>"` (or `-s @ref`) to limit output to one part of the screen. See [Scope a snapshot](#scope-a-snapshot).
 - Add `-d <depth>` when you only need the upper layers of the hierarchy.
 - If `snapshot -i -d <n>` reports no interactive elements at that depth, retry once without `-d` instead of taking more shallow snapshots.
@@ -131,8 +150,34 @@ Every node in `snapshot --json` output carries `kind`, next to `type` when the p
 - `type` is the raw platform class, verbatim: `Button` / `StaticText` from XCUI, `android.widget.Button`
   from the Android hierarchy. It differs by platform for the same UI role.
 - `kind` is the platform-neutral role shown in brackets in text output (`button`, `text-field`,
-  `text`, `switch`, `link`, …). It is the same on every platform and backend, in both `snapshot`
-  and `snapshot -i`, so text and JSON output always agree on a node's role.
+  `text`, `switch`, `link`, `tab`, …). It is the same on every platform and backend, in both
+  `snapshot` and `snapshot -i`, so text and JSON output always agree on a node's role.
+
+`kind` is resolved from the node's evidence, strongest first:
+
+1. `editable: true` makes the node a text input. A text input class keeps its kind (`text-field`,
+   `text-view`, `search`, `combobox`); any other class becomes `text-field`.
+2. `heading: true` makes the node a `heading`.
+3. A recognized `iosValueSemantics.role`, then a recognized `roleDescription` (`Tab`, `Tab List`,
+   `Radio Group`, `Link`, `Menu`, …), names the role the app declared.
+4. The native class, read in the backend's own vocabulary. On iOS, a `Button` inside a `TabBar` or a
+   `SegmentedControl` is a `tab`, also when a scoped snapshot leaves the owning bar out.
+5. A class with no known role keeps its own lowercase spelling.
+
+The kinds are `activity-indicator`, `alert`, `application`, `audio`, `button`, `cell`, `checkbox`,
+`collection`, `combobox`, `date-editor`, `dialog`, `document`, `footnote`, `form`, `group`,
+`heading`, `image`, `key`, `keyboard`, `link`, `list`, `list-item`, `menu`, `menu-bar`,
+`menu-item`, `navigation-bar`, `note`, `option`, `paragraph`, `picker`, `progress-indicator`,
+`radio`, `radiogroup`, `row`, `scroll-area`, `scrollbar`, `search`, `segmented-control`,
+`separator`, `sheet`, `slider`, `spinbutton`, `status`, `switch`, `tab`, `tab-bar`, `table`,
+`text`, `text-field`, `text-view`, `timer`, `title-bar`, `toolbar`, `tooltip`, `tree`,
+`tree-item`, `video`, `webview`, and `window`.
+
+An iOS tab item carries `roleContext: { "tabOwner": "tab-bar" }` (or `"segmented-control"`): the
+control that owns it, recorded before scoping so the item keeps `kind: "tab"` without its bar.
+
+`kind` is the role only. State stays in its own fields (`selected`, `checked`, `enabled`, `focused`),
+so a selected tab is `kind: "tab"` with `selected: true`.
 
 ```json
 { "ref": "e4", "type": "android.widget.Button", "kind": "button", "label": "Send code" }
@@ -160,6 +205,11 @@ when it has one, and its `rect`:
 }
 ```
 
+On TV web apps, the page hit test identifies the element over a control. If both appear in the
+snapshot, `coveredBy.kind` matches the covering element's `kind`. For example, an editable HTML
+input appears as `text-field`. If scope or filtering removes the input, the hit test still describes
+it by its role or tag, such as `input`.
+
 A persistent bar publishes `persistentBar: true`. Its `coveredBy.kind` is `tab-bar`, `toolbar`,
 `navigation-bar`, or `bottom-navigation`. The cover can be identified by its type,
 role, or subrole. Other covers use their presented role. For example, an alert's container may
@@ -178,10 +228,11 @@ as an Android replacement surface — and those refusals say only that the targe
 
 `role=` selectors (and `find role=...`) match the `kind` vocabulary: a node whose `kind` is `text`
 or `text-field` always matches `role=text` / `role=text-field`, the bracketed word a snapshot
-shows for that node. The raw leaf classes — `role=statictext`, `role=edittext`, `role=textview`,
-`role=searchfield`, and the rest of the leaf vocabulary — also match as deprecated aliases, each only
-on nodes that carried that class (so `role=linearlayout` never matches a `FrameLayout` row the way a
-shared `group` alias would). Use the `kind` spelling in your selectors.
+shows for that node. Two older spellings also match as deprecated aliases, each only on the node
+that carried it: the raw leaf class (`role=statictext`, `role=edittext`, `role=searchfield`, …) and
+the bracketed word snapshots showed before evidence-based `kind` (`role=button` on an iOS tab item
+that now shows `tab`, `role=text` on a heading that now shows `heading`). So `role=linearlayout` never matches a `FrameLayout` row the way a
+shared `group` alias would. Use the `kind` spelling in your selectors.
 
 ## Scope a snapshot
 
@@ -246,8 +297,8 @@ the tree to work out whether a sheet or alert was up.
   screen served by a backend that publishes none answers `"unknown"` even when nothing is presented.
   That is the private accessibility backend (`snapshotQuality.backend: "private-ax"`, which `--actions`
   asks for) and an Appium tree. Never treat `"unknown"` as `"absent"`.
-- A physical iOS device has one capture backend, and it publishes no class names, so there the answer
-  is `"presented"` or `"unknown"` and never `"absent"`.
+- No capture backend on a physical iOS device publishes class names, so there the answer is
+  `"presented"` or `"unknown"` and never `"absent"`.
 - The field is absent entirely when the platform publishes no reading at all: Android, web, Linux,
   and macOS captures.
 
@@ -255,9 +306,13 @@ The answer describes the screen, not the view of it you asked for, so `--raw`, `
 `--scope` all report the same value for one screen. Use `-i` or a `--scope` to keep the output small
 and still trust the answer.
 
-With `--scope`, the text output prints every ref pinned to its ref generation, such as `@e12~s42`, under one `Refs generation: 42` line. Paste the ref as printed into the next command. `--json` and `--raw` keep plain refs.
+With `--scope`, the text output prints every ref pinned to its ref generation, such as `@e12-s42`, under one `Refs generation: 42` line. Paste the ref as printed into the next command. `--json` and `--raw` keep plain refs.
 
 ## iOS capture behavior
+
+On a local iOS simulator, a `snapshot` with no app session can attach to the app already on
+screen. See [Attach to the app already on screen](./sessions.md#attach-to-the-app-already-on-screen-ios-simulator)
+for when it attaches, when it refuses, and what `close` does afterwards.
 
 Regular iOS snapshots clip overflowing elements to their visible area and omit elements entirely
 outside it, including system alerts at large text sizes. With `--json`,
@@ -277,12 +332,15 @@ gets renumbered along the way, so `details.indexTree` tells you which numbering 
 - `runner-quality-payload` — a quality-only tree no command lists. Match `details.frame` against a
   `snapshot --raw` capture to find that node.
 
-iOS snapshots use XCTest on simulators and physical devices. You can't pick the capture backend. `--raw` switches between two strategies, and each strategy
-decides which backends it tries.
+On a simulator, `snapshotQuality.reasonCode: "bridge-fallback"` means the XCTest runner served a
+healthy capture when the accessibility bridge was unavailable or inapplicable.
+
+You can't pick the capture backend. On simulators and physical devices, `--raw` changes which
+backends the XCTest runner tries.
 
 - Regular (non-`--raw`) capture starts with the XCTest tree. When that comes back **sparse** for a
-  screen XCTest cannot read, it retries with a query sweep and then, on simulators, a private
-  accessibility backend.
+  screen XCTest cannot read, it retries with a query sweep and then a private accessibility
+  backend. That backend also reads trees too deep for XCTest.
 - Retries stop when the capture budget runs out, and you get the best result captured so far.
 - A failed or partial capture is reported as such instead of looking like an empty UI. A
   **recovered** capture warns that it fell back to another backend; you can keep working from it. A
@@ -302,8 +360,8 @@ decides which backends it tries.
   recovered raw capture shows the same hierarchy as a healthy one.
 - `-d` still applies with `--raw`, where it counts traversal depth. `-i` narrows only the default
   view, so `--raw -i` returns the same tree as `--raw`.
-- Private-accessibility recovery and `--actions` work on simulators only. Physical iOS devices have
-  no second backend to fall back to.
+- Private-accessibility recovery works on iOS simulators and physical iOS devices. `--actions`
+  works on simulators only.
 
 ## Android capture behavior
 
@@ -331,6 +389,9 @@ decides which backends it tries.
   to conservative behavior there, and `androidSnapshot.occlusionScanUnavailable: true` tells you so.
 - `--raw` returns the tree as captured. It also keeps nodes Android marks invisible and stale
   application windows.
+- With `--raw --json`, Android nodes include `importantForAccessibility` when the snapshot helper
+  reports it. Both `true` and `false` are preserved. The field is absent when the value is unknown.
+  A layout container can report `false` while its children remain accessible to TalkBack.
 - `--raw` nodes carry four interaction facts that default and `-i` snapshots leave out. An absent
   field means the capture could not read it, not `false`:
   - `clickable`: the node accepts a tap.
@@ -349,7 +410,7 @@ cannot be distinguished from an RN control. Bare words on anonymous nodes, other
 and native-control values stay uninterpreted.
 
 `iosValueSemantics.role` carries the interpreted role while `type` and native `role` retain
-their original evidence. Boolean checked state fills a missing `checked` field; an explicit
+their original evidence. A recognized `iosValueSemantics.role` sets the node's `kind`. Boolean checked state fills a missing `checked` field; an explicit
 native fact always wins. `iosValueSemantics.checked: "mixed"` never becomes `checked: false`.
 Read explicit expansion and busy evidence from `iosValueSemantics.expanded` and `.busy`;
 an absent expansion field means unknown, not collapsed. There is no general `expanded`
@@ -357,11 +418,14 @@ node field or expansion selector.
 
 ## Android node metadata
 
-Android bounds are physical pixels, as the accessibility tree reports them, and so are the points
+By default, Android bounds are physical pixels, as the accessibility tree reports them, and so are the points
 `press`, `fill`, and the gesture commands take. `androidSnapshot.pixelDensity` on a helper capture
 is the display's physical pixels per density-independent pixel (a 420 dpi phone reports `2.625`,
-including any `wm density` override). To work in dp, divide rects by it and multiply your points by
-it. An older helper omits it. iOS already reports points, so iOS snapshots have no such factor.
+including any `wm density` override). An older helper omits it. To work in dp, set the Node.js
+client's `coordinateUnit: 'dp'`: the daemon then publishes rects in dp and reads your points as dp,
+and the response names its unit in `coordinates` (see
+[Coordinate units](/docs/client-api#coordinate-units)). iOS already reports points, so iOS snapshots
+have no such factor.
 
 `androidSnapshot.missingRootWindowTypes` lists the `AccessibilityWindowInfo` types of windows the
 helper listed but could not serialize, for example because the window's root was null or reading its
@@ -404,6 +468,10 @@ no membership. Both decisions survive filtering and scoping. An omitted field me
 was not evaluated. On native XCTest captures, an `Other` node identified as
 `SystemInputAssistantView` and its descendants belong to that surface even when the tree has no
 `Keyboard` node. App controls in the assistant remain part of settle observations.
+Android helper captures also mark each node of the input method window with `inputMethodWindow: true`.
+The text snapshot folds only those nodes, so app controls the keyboard hosts stay listed.
+Those nodes also report `keyboardOwned: true`, for any keyboard app.
+So `audit snapshot` treats them as system controls, and the tap guard treats a tap on them as a keyboard tap.
 
 The Android keyboard band is the input method window's bounds, the box around the area it takes
 touches in. On Android 13 (API 33) and later the helper also checks that this area is one rectangle.
@@ -436,9 +504,10 @@ same native facts.
   selector, and a Maestro `selected:` qualifier all match on it.
 - `checked` is the checked state of a checkable control — a switch, a checkbox, a radio button, or a
   view an app marked checkable. Android reports it as `true` or `false` on those nodes only; a node
-  that cannot be checked, or an older helper APK, omits the field. Snapshot text marks the node
+  that cannot be checked, or an older helper APK, omits the field. The exception is `snapshot -i`,
+  where a tappable row can carry the state of its only control. Snapshot text marks the node
   `[checked]` or `[unchecked]`, so a toggle that reads as plain text is one Android did not report as
-  checkable. On iOS and the macOS runner, native switches, checkboxes, radio buttons, and toggles
+  checkable. On iOS and macOS, native switches, checkboxes, radio buttons, and toggles
   carry `checked` when their native value reports a boolean state; an unavailable or unrecognized
   state stays absent.
 - `editable` is the native text-entry capability when available. `is editable` returns false for a
@@ -454,7 +523,7 @@ same native facts.
   publish this fact leaves it absent.
 - `roleDescription` is the localized role description an app sets beside the native class, verbatim
   (React Native writes `Tab`, `Tab List`, `Radio Group`, `Link`, `Menu`), when the class alone would
-  not say what the control is. The `type` stays the class; a consumer maps the description to a role.
+  not say what the control is. The `type` stays the class; `kind` uses a recognized description.
 - `value` contains an Android text field's content, including custom controls that report they are
   editable. Static labels carry text in `label` and have no `value`. Saved selectors and replay
   scripts that use `value=` for static labels no longer match; change them to `label=`.

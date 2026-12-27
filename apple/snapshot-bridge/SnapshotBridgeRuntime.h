@@ -20,18 +20,32 @@ NSDictionary *failureResponse(NSString *requestId,
                               NSString *code,
                               NSString *message);
 
+/// The bounds of one tree read, and whether it must prove the target's window fills the screen.
+typedef struct {
+  NSUInteger maxDepth;
+  NSUInteger maxNodes;
+  NSUInteger nativeLevelsHint;
+  NSUInteger maxDurationMs;
+  BOOL requireFullScreenWindow;
+} SnapshotBridgeRead;
+
 @interface BridgeRuntime : NSObject
 - (nullable instancetype)initWithError:(NSString *_Nullable *_Nullable)error;
 - (nullable NSDictionary *)snapshotForProcess:(pid_t)pid
-                                    maxDepth:(NSUInteger)maxDepth
-                                    maxNodes:(NSUInteger)maxNodes
-                            nativeLevelsHint:(NSUInteger)nativeLevelsHint
-                                  requestId:(NSString *)requestId
-                                generation:(NSString *)generation
-                              maxDurationMs:(NSUInteger)maxDurationMs
-                                    error:(NSDictionary *_Nullable *_Nonnull)error;
+                                         read:(SnapshotBridgeRead)read
+                                    requestId:(NSString *)requestId
+                                   generation:(NSString *)generation
+                                        error:(NSDictionary *_Nullable *_Nonnull)error;
+/// The primary foreground accessibility owner's pid, and its window geometry: `fullScreen`,
+/// `windowed`, or `unknown` when the runtime reports no usable frame.
+- (NSDictionary *)foregroundOwnerForRequestId:(NSString *)requestId;
 @end
 
 BridgeRuntime *_Nullable sharedRuntime(NSString *_Nullable *_Nullable error);
+
+/// The process start time, as seconds and microseconds since the epoch, or nil when `pid` names no
+/// live process: an exited process waiting to be reaped presents nothing. With the pid it names one process for its whole life, so a relaunch is a new process even
+/// when the kernel reuses the pid.
+NSString *_Nullable SnapshotBridgeProcessStartTime(pid_t pid);
 
 NS_ASSUME_NONNULL_END

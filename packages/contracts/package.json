@@ -84,6 +84,10 @@
       "types": "./src/async-lifecycle.ts",
       "default": "./src/async-lifecycle.ts"
     },
+    "./audit-result-refs": {
+      "types": "./src/audit-result-refs.ts",
+      "default": "./src/audit-result-refs.ts"
+    },
     "./audio-probe-result": {
       "types": "./src/audio-probe-result.ts",
       "default": "./src/audio-probe-result.ts"
@@ -159,6 +163,10 @@
     "./command-policy": {
       "types": "./src/command-policy.ts",
       "default": "./src/command-policy.ts"
+    },
+    "./credential-transport": {
+      "types": "./src/credential-transport.ts",
+      "default": "./src/credential-transport.ts"
     },
     "./daemon-command-surface": {
       "types": "./src/daemon-command-surface.ts",
@@ -248,6 +256,10 @@
       "types": "./src/is-predicate.ts",
       "default": "./src/is-predicate.ts"
     },
+    "./hosted-attachment": {
+      "types": "./src/hosted-attachment.ts",
+      "default": "./src/hosted-attachment.ts"
+    },
     "./interaction-guarantees": {
       "types": "./src/interaction-guarantees.ts",
       "default": "./src/interaction-guarantees.ts"
@@ -276,6 +288,10 @@
       "types": "./src/interactor-types.ts",
       "default": "./src/interactor-types.ts"
     },
+    "./loopback-host": {
+      "types": "./src/loopback-host.ts",
+      "default": "./src/loopback-host.ts"
+    },
     "./unsupported-interactor": {
       "types": "./src/unsupported-interactor.ts",
       "default": "./src/unsupported-interactor.ts"
@@ -292,6 +308,14 @@
       "types": "./src/lease-scope.ts",
       "default": "./src/lease-scope.ts"
     },
+    "./provider-plugin-catalog": {
+      "types": "./src/provider-plugin-catalog.ts",
+      "default": "./src/provider-plugin-catalog.ts"
+    },
+    "./plugin-installation": {
+      "types": "./src/plugin-installation.ts",
+      "default": "./src/plugin-installation.ts"
+    },
     "./plugin-inventory": {
       "types": "./src/plugin-inventory.ts",
       "default": "./src/plugin-inventory.ts"
@@ -303,6 +327,18 @@
     "./logs-runtime-plan": {
       "types": "./src/logs-runtime-plan.ts",
       "default": "./src/logs-runtime-plan.ts"
+    },
+    "./macos-platform-leaf": {
+      "types": "./src/macos-platform-leaf.ts",
+      "default": "./src/macos-platform-leaf.ts"
+    },
+    "./vega-tool-provider": {
+      "types": "./src/vega-tool-provider.ts",
+      "default": "./src/vega-tool-provider.ts"
+    },
+    "./web-provider": {
+      "types": "./src/web-provider.ts",
+      "default": "./src/web-provider.ts"
     },
     "./managed-web-backend": {
       "types": "./src/managed-web-backend.ts",
@@ -371,6 +407,10 @@
     "./platform-runtime-unavailable": {
       "types": "./src/platform-runtime-unavailable.ts",
       "default": "./src/platform-runtime-unavailable.ts"
+    },
+    "./debug-crash-summary": {
+      "types": "./src/debug-crash-summary.ts",
+      "default": "./src/debug-crash-summary.ts"
     },
     "./runtime-contract": {
       "types": "./src/runtime-contract.ts",
@@ -548,9 +588,37 @@
       "types": "./src/viewport-runtime.ts",
       "default": "./src/viewport-runtime.ts"
     },
+    "./voiceover": {
+      "types": "./src/voiceover.ts",
+      "default": "./src/voiceover.ts"
+    },
+    "./voiceover-runtime": {
+      "types": "./src/voiceover-runtime.ts",
+      "default": "./src/voiceover-runtime.ts"
+    },
     "./wait": {
       "types": "./src/wait.ts",
       "default": "./src/wait.ts"
+    },
+    "./replay-divergence-data": {
+      "types": "./src/replay-divergence-data.ts",
+      "default": "./src/replay-divergence-data.ts"
+    },
+    "./replay-script-data": {
+      "types": "./src/replay-script-data.ts",
+      "default": "./src/replay-script-data.ts"
+    },
+    "./ad-replay-execution": {
+      "types": "./src/ad-replay-execution.ts",
+      "default": "./src/ad-replay-execution.ts"
+    },
+    "./replay-test-execution": {
+      "types": "./src/replay-test-execution.ts",
+      "default": "./src/replay-test-execution.ts"
+    },
+    "./replay-execution": {
+      "types": "./src/replay-execution.ts",
+      "default": "./src/replay-execution.ts"
     }
   },
   "devDependencies": {

@@ -30,42 +30,39 @@ extension RunnerTests {
   @MainActor
   func executeScrollDragGesture(
     activeApp: XCUIApplication,
-    x: Double,
-    y: Double,
-    x2: Double,
-    y2: Double,
+    gesture: ScrollGestureDispatch,
     durationMs: Double,
     message: String,
     context: SynthesizedCoordinateContext,
     releaseBehavior: ScrollReleaseBehavior?
   ) throws -> Response {
+    let points = gesture.screenPoints
 #if os(iOS)
-    return try executeDragGesture(
+    // The viewport already accounted for the keyboard, container, and overlapping controls.
+    return try dispatchSynthesizedDrag(
       activeApp: activeApp,
-      x: x,
-      y: y,
-      x2: x2,
-      y2: y2,
+      plan: SynthesizedDragPlan(points: points, context: context),
       durationMs: durationMs,
       message: message,
-      synthesizedContext: context,
-      synthesized: (profile: scrollDragProfile(releaseBehavior: releaseBehavior), policyKind: .scroll)
+      profile: scrollDragProfile(releaseBehavior: releaseBehavior)
     )
 #else
     return try executeDragGesture(
       activeApp: activeApp,
-      x: x,
-      y: y,
-      x2: x2,
-      y2: y2,
+      x: points.x,
+      y: points.y,
+      x2: points.x2,
+      y2: points.y2,
       durationMs: durationMs,
       message: message
     )
 #endif
   }
 
-  /// Shared coordinate drag execution. Callers that pass `synthesized` take the iOS synthesized
-  /// lane with that profile and fallback policy; the rest perform an XCTest coordinate drag.
+  /// Shared coordinate drag execution. On iOS, callers that pass `synthesizedProfile` take the
+  /// synthesized lane with that profile, and a failed synthesis refuses; the rest perform an XCTest
+  /// coordinate drag. Off iOS no synthesized lane exists, so every caller performs the XCTest
+  /// coordinate drag, with the profile only choosing its hold.
   @MainActor
   func executeDragGesture(
     activeApp: XCUIApplication,
@@ -76,7 +73,7 @@ extension RunnerTests {
     durationMs: Double?,
     message: String,
     synthesizedContext: SynthesizedCoordinateContext? = nil,
-    synthesized: (profile: SynthesizedDragProfile, policyKind: SynthesizedGesturePolicyKind)? = nil
+    synthesizedProfile: SynthesizedDragProfile? = nil
   ) throws -> Response {
     let durationMs = durationMs ?? runnerDefaultDragDurationMs
     let commandName = dragCommandName(message: message)
@@ -86,7 +83,7 @@ extension RunnerTests {
         error: ErrorPayload(code: RunnerWireErrorCode.invalidArgs, message: "\(commandName) requires finite coordinates")
       )
     }
-    if let synthesized, let synthesizedResponse = try executeSynthesizedDragGesture(
+    if let synthesizedProfile, let synthesizedResponse = try executeSynthesizedDragGesture(
       activeApp: activeApp,
       x: x,
       y: y,
@@ -95,8 +92,7 @@ extension RunnerTests {
       durationMs: durationMs,
       message: message,
       context: synthesizedContext,
-      policyKind: synthesized.policyKind,
-      profile: synthesized.profile
+      profile: synthesizedProfile
     ) {
       return synthesizedResponse
     }
@@ -106,14 +102,14 @@ extension RunnerTests {
       y: y,
       x2: x2,
       y2: y2,
-      holdDuration: synthesized == nil
+      holdDuration: synthesizedProfile == nil
         ? coordinateDragHoldDuration()
-        : synthesizedSwipeFallbackHoldDuration(durationMs: durationMs),
+        : profiledCoordinateDragHoldDuration(durationMs: durationMs),
       message: message
     )
   }
 
-  /// Callers own the hold duration; only synthesized fallback attaches `fallback` evidence.
+  /// Callers own the hold duration.
   @MainActor
   private func executeCoordinateDrag(
     activeApp: XCUIApplication,
@@ -122,8 +118,7 @@ extension RunnerTests {
     x2: Double,
     y2: Double,
     holdDuration: TimeInterval,
-    message: String,
-    fallback: GestureFallback? = nil
+    message: String
   ) throws -> Response {
     let dragPoints = try keyboardAvoidingDragPoints(app: activeApp, x: x, y: y, x2: x2, y2: y2)
     let dragFrame = try resolvedDragVisualizationFrame(
@@ -146,7 +141,7 @@ extension RunnerTests {
     if let response = unsupportedResponse(for: outcome) {
       return response
     }
-    return gestureResponse(message: message, timing: timing, frame: .drag(dragFrame), fallback: fallback)
+    return gestureResponse(message: message, timing: timing, frame: .drag(dragFrame))
   }
 
   @MainActor
@@ -159,7 +154,6 @@ extension RunnerTests {
     durationMs: Double,
     message: String,
     context: SynthesizedCoordinateContext?,
-    policyKind: SynthesizedGesturePolicyKind,
     profile: SynthesizedDragProfile
   ) throws -> Response? {
 #if os(iOS)
@@ -173,7 +167,6 @@ extension RunnerTests {
       context: context
     )
     else {
-      logSynthesizedGesturePolicyDecision(kind: policyKind, context: context, fallbackAttempted: false)
       return Response(
         ok: false,
         error: ErrorPayload(
@@ -182,6 +175,23 @@ extension RunnerTests {
         )
       )
     }
+    return try dispatchSynthesizedDrag(
+      activeApp: activeApp, plan: plan, durationMs: durationMs, message: message, profile: profile
+    )
+#else
+    return nil
+#endif
+  }
+
+#if os(iOS)
+  @MainActor
+  private func dispatchSynthesizedDrag(
+    activeApp: XCUIApplication,
+    plan: SynthesizedDragPlan,
+    durationMs: Double,
+    message: String,
+    profile: SynthesizedDragProfile
+  ) throws -> Response {
     let durationMs = min(max(durationMs, 16), 10000)
     let dragFrame = DragVisualizationFrame(
       x: plan.points.x,
@@ -191,7 +201,7 @@ extension RunnerTests {
       referenceWidth: Double(plan.context.geometry.windowOnScreen.rect.width),
       referenceHeight: Double(plan.context.geometry.windowOnScreen.rect.height)
     )
-    switch try performSynthesizedGesture(activeApp, kind: policyKind, context: plan.context, synthesize: {
+    switch try performSynthesizedGesture({
       try synthesizedDragAt(
         app: activeApp,
         x: plan.points.x,
@@ -205,24 +215,79 @@ extension RunnerTests {
     }) {
     case .performed(let timing):
       return gestureResponse(message: message, timing: timing, frame: .drag(dragFrame))
-    case .xctestFallback(let fallbackMessage, let hint):
-      return try executeCoordinateDrag(
-        activeApp: activeApp,
-        x: plan.points.x,
-        y: plan.points.y,
-        x2: plan.points.x2,
-        y2: plan.points.y2,
-        holdDuration: synthesizedSwipeFallbackHoldDuration(durationMs: durationMs),
-        message: message,
-        fallback: GestureFallback(strategy: "xctest-coordinate-drag", message: fallbackMessage, hint: hint)
-      )
     case .refused(_, let refusal):
       return refusalResponse(refusal)
     }
-#else
-    return nil
-#endif
   }
+
+#if targetEnvironment(simulator)
+  // Shorter HID contacts can coast after lift. Keep unmeasured display configurations on XCTest.
+  static func usesSimulatorScroll(durationMs: Double, orientation: Int, screenCount: Int, hasLitPanel: Bool) -> Bool {
+    // A display-wide HID contact cannot assume the app owns the requested panel.
+    let soleUnscopedScreen = screenCount == 1 && !hasLitPanel
+    return soleUnscopedScreen && (240...400).contains(durationMs) && orientation == RunnerInterfaceOrientation.portrait
+  }
+
+  static func simulatorScrollSamples(from start: CGPoint, to end: CGPoint, durationMs: Double) -> [[String: NSNumber]] {
+    let count = RunnerControlledScrollFrameCount(durationMs)
+    return (0...count).map { index in
+      let t = Double(index) / Double(count)
+      let progress = RunnerControlledScrollProgress(t)
+      return [
+        "x": NSNumber(value: Double(start.x) + Double(end.x - start.x) * progress),
+        "y": NSNumber(value: Double(start.y) + Double(end.y - start.y) * progress),
+        "offsetMs": NSNumber(value: durationMs * t),
+      ]
+    }
+  }
+
+  @MainActor
+  func simulatorScroll(
+    app: XCUIApplication, context: SynthesizedCoordinateContext, start: CGPoint, end: CGPoint,
+    orientation: Int, durationMs: Double
+  ) throws -> RunnerInteractionOutcome {
+    var failure: NSString?
+    var routedScreen: AnyObject?
+    guard let touch = RunnerSimulatorTouch.prepare(
+      application: app, resolvedWindow: context.dispatchWindow, screen: &routedScreen, failure: &failure
+    ) else {
+      let reason = (failure as String?) ?? "the scroll contact could not be prepared"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_SCROLL outcome=unavailable reason=%@", reason)
+      return .notDispatched(message: reason, hint: Self.simulatorHIDRefusalHint)
+    }
+    guard let size = simulatorTouchDisplayPortraitSize(
+      routedScreen: routedScreen, interfaceOrientation: orientation
+    ) else {
+      let display = routedScreen == nil ? "the device's only screen" : "the screen hosting the app's window"
+      return .notDispatched(
+        message: "Scroll could not measure \(display) before touch-down.",
+        hint: "Retry after the app is foregrounded. The runner log records the screen measurement failure."
+      )
+    }
+    let samples = Self.simulatorScrollSamples(from: start, to: end, durationMs: durationMs)
+    // HID targets the display. The app can leave the foreground during viewport resolution.
+    guard app.state == .runningForeground else {
+      return .notDispatched(
+        message: "The scroll target left the foreground before touch-down.",
+        hint: "Bring the target app to the foreground before scrolling."
+      )
+    }
+    var down: ObjCBool = false
+    let error = touch.dispatchScroll(samples: samples, screenSize: size, touchDown: &down)
+    if let error {
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_SCROLL touchDown=%d reason=%@", down.boolValue, error)
+      return try Self.synthesizedGestureOutcome(
+        failure: error, dispatched: down.boolValue, refusalHint: Self.simulatorHIDRefusalHint
+      )
+    }
+    logSynthesizedDispatch(
+      kind: "simulator-scroll", start: start, end: end,
+      referenceFrame: context.geometry.windowOnScreen.rect, orientation: orientation
+    )
+    return .performed
+  }
+#endif
+#endif
 
   /// Adds the #2500 avoidance evidence to a scroll response. Only the frame resolver knows whether
   /// it trimmed the swipe for a keyboard, and only `scroll` has this evidence to carry, so it is

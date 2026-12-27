@@ -10,6 +10,7 @@ export type MetroProcessInfo = {
 };
 
 type MetroProbeOptions = {
+  signal?: AbortSignal;
   resolveProcessInfo?: (host: string, port: number) => Promise<MetroProcessInfo | undefined>;
 };
 
@@ -21,7 +22,10 @@ export async function probeMetro(
 ): Promise<DoctorCheck> {
   const url = `http://${host}:${port}/status`;
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(METRO_PROBE_TIMEOUT_MS) });
+    const timeout = AbortSignal.timeout(METRO_PROBE_TIMEOUT_MS);
+    const response = await fetch(url, {
+      signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+    });
     const text = await response.text();
     const running = response.ok && text.toLowerCase().includes('packager-status:running');
     const processInfo = running
@@ -62,7 +66,9 @@ async function resolveMetroProcessInfoSafely(
   options: MetroProbeOptions,
 ): Promise<MetroProcessInfo | undefined> {
   try {
-    return await (options.resolveProcessInfo ?? resolveMetroProcessInfo)(host, port);
+    return options.resolveProcessInfo
+      ? await options.resolveProcessInfo(host, port)
+      : await resolveMetroProcessInfo(host, port, options.signal);
   } catch {
     return undefined;
   }
@@ -78,19 +84,24 @@ function metroRunningSummary(url: string, processInfo: MetroProcessInfo | undefi
 async function resolveMetroProcessInfo(
   host: string,
   port: number,
+  signal?: AbortSignal,
 ): Promise<MetroProcessInfo | undefined> {
   if (!isLocalHost(host)) return undefined;
-  const pid = await findListeningProcessId(port);
+  const pid = await findListeningProcessId(port, signal);
   if (pid === undefined) return undefined;
-  return { pid, cwd: await readProcessCwd(pid) };
+  return { pid, cwd: await readProcessCwd(pid, signal) };
 }
 
 function isLocalHost(host: string): boolean {
   return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '0.0.0.0';
 }
 
-async function findListeningProcessId(port: number): Promise<number | undefined> {
+async function findListeningProcessId(
+  port: number,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
   const result = await runCmd('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp'], {
+    signal,
     allowFailure: true,
     timeoutMs: METRO_PROCESS_LOOKUP_TIMEOUT_MS,
   });
@@ -101,8 +112,9 @@ async function findListeningProcessId(port: number): Promise<number | undefined>
     .find((pid) => Number.isInteger(pid) && pid > 0);
 }
 
-async function readProcessCwd(pid: number): Promise<string | undefined> {
+async function readProcessCwd(pid: number, signal?: AbortSignal): Promise<string | undefined> {
   const result = await runCmd('lsof', ['-nP', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
+    signal,
     allowFailure: true,
     timeoutMs: METRO_PROCESS_LOOKUP_TIMEOUT_MS,
   });

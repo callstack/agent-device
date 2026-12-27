@@ -1,10 +1,12 @@
+import type { ScrollContainerTarget } from '@agent-device/contracts/scroll-command';
+import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import { deriveMobileSnapshotHiddenContentHints } from '../../mobile-snapshot-semantics.ts';
 import {
   createSnapshotVisibility,
   isScrollableNodeLike,
   isViewportRootNode,
 } from '@agent-device/contracts/snapshot';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { snapshotNodeKind } from '@agent-device/kernel/snapshot';
 import type {
   HiddenContentHint,
   Point,
@@ -40,12 +42,121 @@ export function analyzeScrollEdgeState(
   return {
     canScroll,
     emptySnapshot: false,
-    // Every selection path admits only `isUsableRect` containers, so a resolved container always
-    // has a frame to report and its absence always means no container was resolved.
-    ...(container.rect ? { containerRect: container.rect } : {}),
-    scope: buildScrollContainerScope(container, nodes),
+    ...selectedTarget(nodes, container, target.avoidOverlays === true),
+    scope: buildScrollContainerScope(container, nodes, target.preferredScope),
     fingerprint: buildSurfaceFingerprint(container, nodes),
   };
+}
+
+export function analyzeScrollContainerTarget(
+  inputNodes: readonly SnapshotNode[],
+  edge: ScrollEdge,
+  avoidOverlays: boolean,
+): ScrollContainerTarget {
+  const nodes = normalizeSnapshotNodes(inputNodes);
+  const container = selectScrollContainer(
+    nodes,
+    deriveMobileSnapshotHiddenContentHints(nodes),
+    edge,
+    {},
+  );
+  return selectedTarget(nodes, container, avoidOverlays);
+}
+
+function selectedTarget(
+  nodes: SnapshotNode[],
+  container: SnapshotNode | null,
+  avoidOverlays: boolean,
+): ScrollContainerTarget {
+  const containerRect = container?.rect;
+  if (!container || !isPositiveFiniteRect(containerRect)) return {};
+  if (!avoidOverlays) return { containerRect };
+  const startOccluders = overlappingSiblings(nodes, container, containerRect).map(
+    ({ overlap }) => overlap,
+  );
+  return startOccluders.length ? { containerRect, startOccluders } : { containerRect };
+}
+
+function overlappingSiblings(
+  nodes: SnapshotNode[],
+  container: SnapshotNode,
+  rect: NonNullable<SnapshotNode['rect']>,
+) {
+  const byIndex = new Map(nodes.map((node) => [node.index, node]));
+  const siblings = [];
+  // Accessibility reading order can put a sticky header before the list it covers.
+  for (const node of nodes) {
+    if (!isPositiveFiniteRect(node.rect)) continue;
+    const overlap = intersectRects(rect, node.rect);
+    if (overlap && isOutsideContainer(node, container, rect, byIndex))
+      siblings.push({ node, overlap });
+  }
+  return siblings;
+}
+
+/**
+ * The element a swipe that starts at `point` lands on instead of the scroll container the edge
+ * analyzer resolves, if any: the last matching node in tree order whose frame holds the point
+ * and that is neither the container, inside it, nor one of its ancestors. A bottom bar or floating
+ * composer laid over a list is the usual case; it takes the touch, and the list never moves.
+ *
+ * A node whose frame covers the whole container is a layout wrapper, not an overlay: had it taken
+ * touches, no swipe anywhere on the list could have worked. Nodes reporting `hittable: false` or
+ * `userInteractionEnabled: false`, and the viewport root, are skipped for the same reason. A start
+ * outside the container names nothing.
+ */
+export function analyzeSwipeStartOccluder(
+  inputNodes: readonly (RawSnapshotNode | SnapshotNode)[],
+  edge: ScrollEdge,
+  point: Point,
+): SnapshotNode | undefined {
+  const nodes = normalizeSnapshotNodes(inputNodes);
+  if (nodes.length === 0) return undefined;
+  const container = selectScrollContainer(
+    nodes,
+    deriveMobileSnapshotHiddenContentHints(nodes),
+    edge,
+    {},
+  );
+  const containerRect = container?.rect;
+  if (!container || !isPositiveFiniteRect(containerRect)) return undefined;
+  // A start outside the list says nothing about what kept the list still.
+  if (!containsPoint(containerRect, point)) return undefined;
+  return overlappingSiblings(nodes, container, containerRect)
+    .reverse()
+    .find(({ overlap }) => containsPoint(overlap, point))?.node;
+}
+
+/** A node the container neither is, holds, nor sits inside, and that could take a touch. */
+function isOutsideContainer(
+  node: SnapshotNode,
+  container: SnapshotNode,
+  containerRect: NonNullable<SnapshotNode['rect']>,
+  byIndex: ReadonlyMap<number, SnapshotNode>,
+): boolean {
+  if (
+    node.index === container.index ||
+    node.hittable === false ||
+    node.userInteractionEnabled === false ||
+    isViewportRootNode(node)
+  ) {
+    return false;
+  }
+  if (isDescendantOf(node, container.index, byIndex)) return false;
+  if (isDescendantOf(container, node.index, byIndex)) return false;
+  return !node.rect || !coversRect(node.rect, containerRect);
+}
+
+function coversRect(
+  outer: NonNullable<SnapshotNode['rect']>,
+  inner: NonNullable<SnapshotNode['rect']>,
+): boolean {
+  return (
+    outer.x <= inner.x &&
+    outer.y <= inner.y &&
+    outer.x + outer.width >= inner.x + inner.width &&
+    outer.y + outer.height >= inner.y + inner.height
+  );
 }
 
 function normalizeSnapshotNodes(
@@ -54,7 +165,7 @@ function normalizeSnapshotNodes(
   return nodes.map((node, index) => ({
     ...node,
     ref: 'ref' in node && node.ref ? node.ref : `e${index + 1}`,
-    kind: 'kind' in node && node.kind ? node.kind : formatRole(node.type ?? 'Element'),
+    kind: snapshotNodeKind(node),
   }));
 }
 
@@ -73,7 +184,7 @@ function selectScrollContainer(
   const scrollables = [
     ...new Set(
       nodes
-        .filter((node) => isScrollableNodeLike(node) && isUsableRect(node.rect))
+        .filter((node) => isScrollableNodeLike(node) && isPositiveFiniteRect(node.rect))
         .map(edgeContainer),
     ),
   ];
@@ -89,6 +200,16 @@ function selectScrollContainer(
     const containing = selectPointScrollContainer(scrollables, hiddenHints, edge, targetPoint);
     if (containing) return containing;
     return selectBroadScrollContainer(scrollables, hiddenHints, edge, visibility);
+  }
+
+  if (target.preferredScope) {
+    const scope = target.preferredScope;
+    const continuing = scrollables.find(
+      (node) =>
+        [node.identifier, node.label].some((name) => name?.trim() === scope) &&
+        isUniqueScopeValue(scope, node, nodes),
+    );
+    if (continuing) return continuing;
   }
 
   const viewportCenter = inferViewportCenter(nodes);
@@ -134,7 +255,7 @@ function selectPointScrollContainer(
 
 function inferViewportCenter(nodes: SnapshotNode[]): Point | undefined {
   const viewport = nodes
-    .filter((node) => isViewportRootNode(node) && isUsableRect(node.rect))
+    .filter((node) => isViewportRootNode(node) && isPositiveFiniteRect(node.rect))
     .sort((a, b) => compareByArea(b, a))[0]?.rect;
   if (!viewport) return undefined;
   return {
@@ -152,7 +273,7 @@ function findNearestScrollableAncestor(
   let node = byIndex.get(nodeIndex);
   while (node && !visited.has(node.index)) {
     visited.add(node.index);
-    if (isScrollableNodeLike(node) && isUsableRect(node.rect)) {
+    if (isScrollableNodeLike(node) && isPositiveFiniteRect(node.rect)) {
       return node;
     }
     node = parentOf(node, byIndex);
@@ -196,7 +317,7 @@ function sameRectScrollableAncestor(
   let parent = parentOf(current, byIndex);
   while (parent && !visited.has(parent.index)) {
     visited.add(parent.index);
-    if (isScrollableNodeLike(parent) && isUsableRect(parent.rect)) {
+    if (isScrollableNodeLike(parent) && isPositiveFiniteRect(parent.rect)) {
       if (!sameRect(parent.rect, current.rect) || !reportsVerticalEdge(parent)) return owner;
       owner = parent;
       current = parent;
@@ -222,8 +343,17 @@ function sameRect(a: SnapshotNode['rect'], b: SnapshotNode['rect']): boolean {
 function buildScrollContainerScope(
   node: SnapshotNode,
   nodes: readonly SnapshotNode[],
+  preferredScope?: string,
 ): string | undefined {
-  return [node.identifier, node.label]
+  // A scoped tree can make a previously ambiguous identifier appear unique.
+  const names = [node.identifier, node.label];
+  if (
+    preferredScope &&
+    names.some((name) => name?.trim() === preferredScope) &&
+    isUniqueScopeValue(preferredScope, node, nodes)
+  )
+    return preferredScope;
+  return names
     .filter((value): value is string => typeof value === 'string')
     .map((value) => value.trim())
     .find((value) => isUsefulScope(value) && isUniqueScopeValue(value, node, nodes));
@@ -271,10 +401,6 @@ function containsPoint(rect: NonNullable<SnapshotNode['rect']>, point: Point): b
   );
 }
 
-function isUsableRect(rect: SnapshotNode['rect']): rect is NonNullable<SnapshotNode['rect']> {
-  return Boolean(rect && rect.width > 0 && rect.height > 0);
-}
-
 /**
  * A stable signature of the content the container currently shows, built from the container's own
  * descendants (via the parent chain), each keyed by its identity fields and rounded position.
@@ -292,7 +418,7 @@ function buildSurfaceFingerprint(container: SnapshotNode, nodes: SnapshotNode[])
   const descendants: string[] = [];
   for (const node of nodes) {
     const rect = node.rect;
-    if (!isUsableRect(rect)) continue;
+    if (!isPositiveFiniteRect(rect)) continue;
     if (node.index === container.index || !isDescendantOf(node, container.index, byIndex)) continue;
     descendants.push(
       `${node.type}#${surfaceIdentity(node)}@${Math.round(rect.x)},${Math.round(rect.y)}`,
@@ -306,7 +432,9 @@ function buildSurfaceFingerprint(container: SnapshotNode, nodes: SnapshotNode[])
 function buildVisibleTreeFingerprint(nodes: SnapshotNode[]): string {
   const visibility = createSnapshotVisibility(nodes);
   return nodes
-    .filter((node) => isUsableRect(node.rect) && visibility.isVisibleInEffectiveViewport(node))
+    .filter(
+      (node) => isPositiveFiniteRect(node.rect) && visibility.isVisibleInEffectiveViewport(node),
+    )
     .map(
       (node) =>
         `${node.type}#${surfaceIdentity(node)}@${Math.round(node.rect!.x)},${Math.round(node.rect!.y)}`,

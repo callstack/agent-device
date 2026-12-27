@@ -3,7 +3,21 @@ title: BrowserStack
 description: Drive BrowserStack App Automate sessions with agent-device.
 ---
 
-Use BrowserStack App Automate to run agent-device on hosted Android and iOS devices over WebDriver. You need a BrowserStack account with App Automate access.
+Use BrowserStack App Automate to run agent-device on hosted Android and iOS devices over WebDriver. You need a BrowserStack account with App Automate access and the `@agent-device/browserstack` plugin.
+
+## Install the plugin
+
+Install the plugin on the host that runs the daemon.
+
+```bash
+agent-device plugins add @agent-device/browserstack
+```
+
+If the CLI prints an install command in a missing-plugin error, use that command.
+
+The plugin is an optional npm package installed under `AGENT_DEVICE_HOME`.
+After you add or update it, close open sessions and run `agent-device daemon stop`
+with `--state-dir <path>` set to the state directory you use; the next device command loads the plugin.
 
 ## Set credentials and connect
 
@@ -76,7 +90,7 @@ agent-device connect browserstack \
   --provider-build "$GITHUB_RUN_ID"
 
 agent-device open com.example.app
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device click 'label="Continue"'
 agent-device close
 agent-device artifacts --json
@@ -90,9 +104,11 @@ To drive BrowserStack only through MCP, see [Use a provider only through MCP](/d
 Configure the client directly when your Node.js process manages the BrowserStack credentials and selectors instead of a saved CLI connection profile:
 
 ```ts
-import { createAgentDeviceClient } from 'agent-device';
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 
+await ensureDaemon();
 const client = createAgentDeviceClient({
+  session: 'checkout-android',
   leaseProvider: 'browserstack',
   providerOsVersion: '14.0',
   providerApp: 'bs://app-id',
@@ -100,9 +116,13 @@ const client = createAgentDeviceClient({
   providerBuild: process.env.GITHUB_RUN_ID,
 });
 
-await client.apps.open({ app: 'com.example.app', platform: 'android', device: 'Google Pixel 8' });
-const snapshot = await client.capture.snapshot({ interactiveOnly: true });
-console.log(snapshot.nodes.slice(0, 5));
+// An open with an app returns its first interactive snapshot in `opened.snapshot`.
+const opened = await client.apps.open({
+  app: 'com.example.app',
+  platform: 'android',
+  device: 'Google Pixel 8',
+});
+console.log(opened.snapshot ?? opened.initialSnapshotError);
 await client.interactions.click({ selector: 'label="Continue"' });
 const closed = await client.sessions.close();
 const providerSessionId = closed.provider?.providerSessionId;
@@ -123,3 +143,5 @@ After `close`, BrowserStack can return session video, Appium logs, device logs, 
 BrowserStack errors distinguish rejected credentials, an unavailable device/OS pair, a missing `bs://` upload, and a missing local app file.
 
 To enter text, see [Fill text on hosted WebDriver sessions](/docs/device-clouds#fill-text-on-hosted-webdriver-sessions).
+
+Endpoints that receive credentials must use HTTPS. HTTP is accepted on loopback, or when `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` is set. Redirects from credentialed requests are refused.

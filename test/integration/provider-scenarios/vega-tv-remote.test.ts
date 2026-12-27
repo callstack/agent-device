@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { VegaTvRemoteKey } from '@agent-device/contracts/tv-remote';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { VegaToolProvider } from '@agent-device/platform-vega';
+import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
 import { assertRpcOk } from './assertions.ts';
 import { createProviderScenarioHarness, withProviderScenarioResource } from './harness.ts';
 
@@ -44,6 +44,20 @@ test('Provider-backed Vega TV flow routes lifecycle and every remote control as 
     pressRemote: async (deviceId, key, durationMs) => {
       calls.push({ intent: 'pressRemote', deviceId, key, durationMs });
       return ok;
+    },
+    pressDelete: async () => {
+      throw new Error('no delete expected');
+    },
+    callToolkit: async () => {
+      throw new Error('no toolkit call expected');
+    },
+    sendText: async () => {
+      throw new Error('no text entry expected');
+    },
+    takesKeysInPlace: () => false,
+    noteTakesKeysInPlace: () => undefined,
+    touch: async () => {
+      throw new Error('no touch expected');
     },
   };
 

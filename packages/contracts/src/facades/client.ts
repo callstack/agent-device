@@ -9,9 +9,11 @@ export type {
   AppListOptions,
   AppOpenOptions,
   AppOpenResult,
+  AppPullOptions,
   AppPushOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
+  AppUninstallResponse,
   DeviceSelectionMetadata,
   DeviceSelectionReason,
   DeviceSelectionSource,
@@ -90,7 +92,15 @@ export type {
 export type {
   AudioOptions,
   EventsOptions,
+  LogsClearOptions,
+  LogsClearResult,
+  LogsMarkOptions,
+  LogsMarkResult,
   LogsOptions,
+  LogsReadOptions,
+  LogsReadResult,
+  LogsStartOptions,
+  LogsStartResult,
   NetworkOptions,
   PerfOptions,
   RecordOptions,
@@ -117,7 +127,11 @@ export type {
   SessionSaveScriptOptions,
   SessionSaveScriptResult,
 } from '../client-session.ts';
-export type { PermissionTarget, SettingsUpdateOptions } from '../client-settings.ts';
+export type {
+  ModeFreePermissionUpdateOptions,
+  PermissionTarget,
+  SettingsUpdateOptions,
+} from '../client-settings.ts';
 export type {
   AlertCommandOptions,
   AppStateCommandOptions,
@@ -128,6 +142,7 @@ export type {
   FoldCommandOptions,
   DoctorCommandOptions,
   HardwareButtonCommandOptions,
+  LockScreenCommandOptions,
   HomeCommandOptions,
   KeyboardCommandOptions,
   OrientationCommandOptions,
@@ -137,6 +152,7 @@ export type {
   TelephonyCommandOptions,
   TvRemoteCommandOptions,
   ViewportCommandOptions,
+  VoiceOverCommandOptions,
   WaitCommandOptions,
   WaitCommandTarget,
 } from '../client-system.ts';
@@ -147,5 +163,4 @@ export type {
   RefTarget,
   SelectorTarget,
 } from '../client-target.ts';
-export { isRecord } from '../json.ts';
 export type { JsonObject, JsonPrimitive, JsonValue } from '../json.ts';

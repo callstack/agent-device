@@ -1,19 +1,23 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import {
+  BATCH_STEP_REASONS,
   STRUCTURED_BATCH_COMMAND_NAMES,
   readStructuredBatchCommandName,
 } from '@agent-device/command-registry/batch-policy';
 import {
+  BATCH_STEP_SHAPE_HINT,
   parseBatchStepRuntime,
   readBatchStepInputObject,
   readBatchStepRecord,
   type DaemonBatchStep,
 } from '@agent-device/contracts/command';
 import { AppError } from '@agent-device/kernel/errors';
+import { commandInputKeys } from '../command-metadata.ts';
 import { request } from '../cli-grammar/common.ts';
 import type {
   AsyncDaemonWriter,
+  DaemonWriterDependencies,
   CommandInput,
   DaemonCommandRequest,
 } from '../cli-grammar/types.ts';
@@ -26,6 +30,8 @@ type PrepareDaemonCommandRequest = (
   input: CommandInput,
   stepNumber: number,
   host: HostEnvironment,
+  coordinateUnit: CommandInput['coordinateUnit'],
+  deps?: DaemonWriterDependencies,
 ) => Promise<DaemonCommandRequest>;
 
 type PrepareBatchStep = (
@@ -37,11 +43,18 @@ type PrepareBatchStep = (
 export function createBatchDaemonWriter(
   prepareDaemonCommandRequest: PrepareDaemonCommandRequest,
 ): AsyncDaemonWriter {
-  return async (input, host) =>
+  return async (input, host, deps) =>
     request(PUBLIC_COMMANDS.batch, [], {
       ...input,
-      batchSteps: await readBatchDaemonSteps(input.steps, (command, input, stepNumber) =>
-        prepareDaemonCommandRequest(command, input, stepNumber, host),
+      batchSteps: await readBatchDaemonSteps(input.steps, (command, stepInput, stepNumber) =>
+        prepareDaemonCommandRequest(
+          command,
+          stepInput,
+          stepNumber,
+          host,
+          input.coordinateUnit,
+          deps,
+        ),
       ),
       batchOnError: input.onError,
       batchMaxSteps: input.maxSteps,
@@ -71,7 +84,16 @@ async function readBatchDaemonStep(
 ): Promise<DaemonBatchStep> {
   const record = readBatchStepRecord(step, stepNumber);
   const command = readBatchStepCommand(record, stepNumber);
-  const input = readBatchStepInputObject(record, stepNumber) as CommandInput;
+  // The last reader every surface's steps cross, so the nested command's
+  // unknown-key refusal runs here too: a Node client step skips the CLI and
+  // tool readers, and its undeclared keys would otherwise reach the field
+  // projection and be dropped without a trace.
+  const input = readBatchStepInputObject(
+    record,
+    stepNumber,
+    BATCH_STEP_SHAPE_HINT,
+    commandInputKeys(command),
+  ) as CommandInput;
   assertNoStdinFillStep(command, input, stepNumber);
   const runtime = parseBatchStepRuntime(record.runtime, stepNumber);
   const prepared = await prepareDaemonCommandRequest(command, input, stepNumber);
@@ -93,7 +115,7 @@ function assertNoStdinFillStep(
   throw new AppError(
     'INVALID_ARGS',
     `Batch step ${stepNumber}: fill textStdin is not supported because batch steps have no stdin of their own. Run that fill on its own with --text-stdin.`,
-    { reason: 'fill_text_stdin_in_batch' },
+    { reason: BATCH_STEP_REASONS.fillTextStdin.reason },
   );
 }
 
