@@ -328,31 +328,59 @@ extension RunnerTests {
     /// deadline. Each read is a bounded testmanagerd request, not the AX client's synchronous read.
     @MainActor
     func testTouchReceiverReadAtALabeledElementNamesThatElement() throws {
+      try assertTouchReceiverReadNamesALabeledElement(landscape: false)
+    }
+
+    @MainActor
+    func testTouchReceiverReadAtALabeledElementInARotatedAppNamesThatElement() throws {
+      try XCTSkipUnless(XCUIScreen.screens.count == 1, "a foldable does not follow XCUIDevice.orientation")
+      try assertTouchReceiverReadNamesALabeledElement(landscape: true)
+    }
+
+    @MainActor
+    private func assertTouchReceiverReadNamesALabeledElement(landscape: Bool) throws {
       app.launch()
       defer {
         invalidateCachedTarget(reason: "unit_test_cleanup")
         app.terminate()
       }
       XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
-      let element = try XCTUnwrap(
+      let label = try XCTUnwrap(
         app.descendants(matching: .any).allElementsBoundByIndex.lazy
           .filter { $0.elementType != .application && $0.elementType != .window }
-          .first { !$0.label.isEmpty && $0.isHittable },
+          .first { !$0.label.isEmpty && $0.isHittable }?.label,
         "the fixture must show a labeled hittable element"
       )
-      let frame = element.frame
-      let started = Date()
-      let response = probeTouchReceiver(
-        app: app,
-        point: CGPoint(x: frame.midX, y: frame.midY),
-        targetFrame: frame
-      )
+      let restoreOrientation = landscape ? try rotateHostApp(landscape: true) : {}
+      defer { restoreOrientation() }
+      let element = app.descendants(matching: .any).matching(identifier: label).firstMatch
+      let (response, frame, seconds) = settledTouchReceiverProbe(of: element)
 
-      XCTAssertLessThan(Date().timeIntervalSince(started), 1.5)
+      XCTAssertLessThan(seconds, 1.5)
       XCTAssertEqual(response.data?.receiverRead, "measured")
       let chain = try XCTUnwrap(response.data?.receiverChain)
-      XCTAssertTrue(chain.contains { $0.label == element.label }, "\(chain)")
+      let receiver = try XCTUnwrap(chain.first { $0.label == label }, "\(chain)")
+      XCTAssertEqual(receiver.rect.x, frame.minX, accuracy: 1)
+      XCTAssertEqual(receiver.rect.y, frame.minY, accuracy: 1)
       XCTAssertTrue(chain.contains { $0.isElement == true }, "\(chain)")
+    }
+
+    /// Probes the centre of `element` once its frame holds still. A turning app moves its views, and
+    /// an iPad app does not fill the screen until its turn ends.
+    @MainActor
+    private func settledTouchReceiverProbe(
+      of element: XCUIElement
+    ) -> (response: Response, frame: CGRect, seconds: TimeInterval) {
+      let deadline = Date().addingTimeInterval(appExistenceTimeout)
+      while true {
+        let frame = element.frame
+        let started = Date()
+        let response = probeTouchReceiver(
+          app: app, point: CGPoint(x: frame.midX, y: frame.midY), targetFrame: frame)
+        let seconds = Date().timeIntervalSince(started)
+        let settled = response.data?.receiverRead != "windowed" && element.frame == frame
+        if settled || Date() >= deadline { return (response, frame, seconds) }
+      }
     }
 
     /// Probes the centre of the cover-lab container with `identifier`: the measured chain that
@@ -368,12 +396,7 @@ extension RunnerTests {
     ) {
       let container = app.descendants(matching: .any)[identifier]
       XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
-      let targetFrame = container.frame
-      let response = probeTouchReceiver(
-        app: app,
-        point: CGPoint(x: targetFrame.midX, y: targetFrame.midY),
-        targetFrame: targetFrame
-      )
+      let (response, targetFrame, _) = settledTouchReceiverProbe(of: container)
       XCTAssertEqual(response.data?.receiverRead, "measured")
       return (
         try XCTUnwrap(response.data?.receiverChain),
@@ -437,6 +460,26 @@ extension RunnerTests {
       XCTAssertEqual(response.data?.receiverPastCover?.first?.identifier, "cover-lab-text-container")
     }
 
+    /// The same shape in a turned app: the chain and the parent run report frames in the app's space.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedWrapperInARotatedAppReachesItsContainer() throws {
+      try XCTSkipUnless(XCUIScreen.screens.count == 1, "a foldable does not follow XCUIDevice.orientation")
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let restoreOrientation = try rotateHostApp(landscape: true)
+      defer { restoreOrientation() }
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(identifier: "cover-lab-text-container")
+      XCTAssertEqual(chain.first?.label, "Go", "\(chain)")
+      let container = try XCTUnwrap(pastCover?.first { $0.identifier == "cover-lab-text-container" }, "\(chain)")
+      XCTAssertEqual(container.rect.x, targetFrame.minX, accuracy: 1)
+      XCTAssertEqual(container.rect.y, targetFrame.minY, accuracy: 1)
+    }
+
     /// The same shape under a named independent overlay: the walk ends at that named cover, so no
     /// parent run is read at all, and the press stays refused as covered.
     @MainActor
@@ -489,6 +532,33 @@ extension RunnerTests {
       box: CGRect(x: 0, y: 0, width: 428, height: 926),
       interfaceOrientation: RunnerInterfaceOrientation.portrait
     )
+
+    /// The hit test takes a portrait-native point; the frames it answers with are in the app's space.
+    func testTouchReceiverGeometryTurnsThePointAndTheBoxWithTheApp() {
+      let proofFrame = CGRect(x: 0, y: 0, width: 402, height: 874)
+      let turned = CGRect(x: 0, y: 0, width: 874, height: 402)
+      let cases: [(String, Int, CGPoint, CGPoint, CGRect)] = [
+        ("unknown", 0, CGPoint(x: 100, y: 300), CGPoint(x: 100, y: 300), proofFrame),
+        ("portrait", RunnerInterfaceOrientation.portrait, CGPoint(x: 100, y: 300), CGPoint(x: 100, y: 300), proofFrame),
+        (
+          "upside down", RunnerInterfaceOrientation.portraitUpsideDown,
+          CGPoint(x: 100, y: 300), CGPoint(x: 302, y: 574), proofFrame
+        ),
+        (
+          "landscape left", RunnerInterfaceOrientation.landscapeLeft,
+          CGPoint(x: 399, y: 244), CGPoint(x: 244, y: 475), turned
+        ),
+        (
+          "landscape right", RunnerInterfaceOrientation.landscapeRight,
+          CGPoint(x: 399, y: 244), CGPoint(x: 158, y: 399), turned
+        ),
+      ]
+      for (name, orientation, point, native, box) in cases {
+        let geometry = Self.touchReceiverGeometry(fullScreenFrame: proofFrame, interfaceOrientation: orientation)
+        XCTAssertEqual(geometry.digitizerPoint(from: SurfacePoint(point)).point, native, name)
+        XCTAssertEqual(geometry.digitizerBasis.rect, box, name)
+      }
+    }
 
     private static let remoteSheetOptionsTarget = CGRect(x: 120.67, y: 468.5, width: 94.33, height: 36)
 
