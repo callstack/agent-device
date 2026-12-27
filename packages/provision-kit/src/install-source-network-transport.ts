@@ -33,18 +33,19 @@ export async function requestApprovedUrl(params: {
   const secure = url.protocol === 'https:';
   const port = Number(url.port || (secure ? 443 : 80));
   const proxy = resolveProxyForUrl(url, params.environment);
-  const authority =
-    params.family === 6 ? `[${approvedAddress}]:${port}` : `${approvedAddress}:${port}`;
-  const tunnel = proxy ? await connectThroughProxy(proxy, authority, signal) : undefined;
+  const destination = { host: approvedAddress, port };
+  const tunnel = proxy
+    ? await connectThroughProxy(proxy, destination, params.family, signal)
+    : undefined;
   const socket = secure
     ? tls.connect({
-        ...(tunnel ? { socket: tunnel } : { host: approvedAddress, port }),
+        ...(tunnel ? { socket: tunnel } : destination),
         ...(net.isIP(hostname) === 0 ? { servername: hostname } : {}),
         // The transport speaks HTTP/1.1 on the socket, so every TLS leg must offer it.
         ALPNProtocols: [HTTP_1_1_ALPN],
         checkServerIdentity: (_host, certificate) => tls.checkServerIdentity(hostname, certificate),
       })
-    : (tunnel ?? net.connect({ host: approvedAddress, port }));
+    : (tunnel ?? net.connect(destination));
   let request: http.ClientRequest | undefined;
   let body: http.IncomingMessage | undefined;
   const onAbort = () => {
@@ -104,12 +105,15 @@ export async function requestApprovedUrl(params: {
 
 const DEFAULT_PROXY_PORTS = { socks5: 1080, http: 80, https: 443 };
 
-type InstallSourceProxy = {
-  kind: keyof typeof DEFAULT_PROXY_PORTS;
+type ProxyEndpoint = {
   host: string;
   port: number;
   credentials: { username: string; password: string } | undefined;
 };
+
+type Socks5Proxy = ProxyEndpoint & { kind: 'socks5' };
+type HttpProxy = ProxyEndpoint & { kind: 'http' | 'https' };
+type InstallSourceProxy = Socks5Proxy | HttpProxy;
 
 function parseProxyUrl(raw: string): InstallSourceProxy {
   const url = new URL(raw);
@@ -144,13 +148,16 @@ const SOCKS5_PROXY_TYPE = 5 as const;
 
 async function connectThroughProxy(
   proxyUrl: string,
-  authority: string,
+  destination: SocksRemoteHost,
+  family: 4 | 6,
   signal: AbortSignal,
 ): Promise<Socket> {
   const proxy = parseProxyUrl(proxyUrl);
   if (proxy.kind === 'socks5') {
-    return await connectThroughSocks5Proxy(proxy, authority, signal);
+    return await connectThroughSocks5Proxy(proxy, destination, signal);
   }
+  const { host, port } = destination;
+  const authority = family === 6 ? `[${host}]:${port}` : `${host}:${port}`;
   return await connectThroughHttpProxy(proxy, authority, signal);
 }
 
@@ -164,8 +171,8 @@ async function connectThroughProxy(
  * that names no SOCKS proxy never evaluates it.
  */
 async function connectThroughSocks5Proxy(
-  proxy: InstallSourceProxy,
-  authority: string,
+  proxy: Socks5Proxy,
+  destination: SocksRemoteHost,
   signal: AbortSignal,
 ): Promise<Socket> {
   const { SocksClient } = await import('socks');
@@ -190,7 +197,7 @@ async function connectThroughSocks5Proxy(
         type: SOCKS5_PROXY_TYPE,
         ...(credentials ? { userId: credentials.username, password: credentials.password } : {}),
       },
-      destination: parseSocksDestination(authority),
+      destination,
       existing_socket: socket,
     });
     signal.throwIfAborted();
@@ -204,21 +211,8 @@ async function connectThroughSocks5Proxy(
   }
 }
 
-/** Splits a tunnel authority into the SOCKS destination the transport hands the connector. */
-function parseSocksDestination(authority: string): SocksRemoteHost {
-  if (!authority.startsWith('[')) {
-    const colon = authority.lastIndexOf(':');
-    return { host: authority.slice(0, colon), port: Number(authority.slice(colon + 1)) };
-  }
-  const close = authority.indexOf(']');
-  return {
-    host: authority.slice(1, close),
-    port: Number(authority.slice(close + 2)),
-  };
-}
-
 async function connectThroughHttpProxy(
-  proxy: InstallSourceProxy,
+  proxy: HttpProxy,
   authority: string,
   signal: AbortSignal,
 ): Promise<Socket> {
@@ -248,10 +242,7 @@ async function connectThroughHttpProxy(
   }
 }
 
-function createProxyConnectRequest(
-  proxy: InstallSourceProxy,
-  authority: string,
-): http.ClientRequest {
+function createProxyConnectRequest(proxy: HttpProxy, authority: string): http.ClientRequest {
   const { host: hostname, port, credentials } = proxy;
   const secure = proxy.kind === 'https';
   const headers: Record<string, string> = { host: authority };
