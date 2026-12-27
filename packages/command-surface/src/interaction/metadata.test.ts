@@ -118,6 +118,11 @@ test('find accepts zero depth and rejects negative depth', () => {
   if (!find) throw new Error('expected find metadata');
   const input = { query: 'Email' };
   expect(find.readInput({ ...input, depth: 0 })).toMatchObject({ depth: 0 });
-  expect(() => find.readInput({ ...input, depth: -1 })).toThrow(/depth/);
+  expect(() => find.readInput({ ...input, depth: -1 })).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      message: expect.stringContaining('depth'),
+    }),
+  );
   expect(find.inputSchema.properties?.depth).toMatchObject({ minimum: 0 });
 });
