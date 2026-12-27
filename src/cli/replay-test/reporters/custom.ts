@@ -24,7 +24,9 @@ export async function createCustomReplayTestReporter(
   spec: Extract<ReplayTestReporterSpec, { kind: 'custom' }>,
 ): Promise<ReplayTestReporter> {
   const isFileUrl = spec.modulePath.startsWith('file:');
-  const modulePath = isFileUrl ? spec.modulePath : path.resolve(expandUserHomePath(spec.modulePath));
+  const modulePath = isFileUrl
+    ? spec.modulePath
+    : path.resolve(expandUserHomePath(spec.modulePath));
   let module: CustomReporterModule;
   try {
     const href = isFileUrl ? modulePath : pathToFileURL(modulePath).href;
