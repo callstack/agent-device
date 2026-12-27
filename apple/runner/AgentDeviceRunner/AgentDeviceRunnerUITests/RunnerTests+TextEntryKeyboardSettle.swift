@@ -108,6 +108,13 @@ extension RunnerTests {
     }
   }
 
+  /// Whether `frame` is a keyboard frame divided by the display scale, which a keyboard that is
+  /// opening can report for a read or two: scaled back up, it is exactly as wide as the screen.
+  static func keyboardFrameIsScaledDown(_ frame: CGRect, portraitSize: CGSize?, scale: CGFloat) -> Bool {
+    guard let portraitSize, scale > 1 else { return false }
+    return [portraitSize.width, portraitSize.height].contains { abs(frame.width * scale - $0) < 0.5 }
+  }
+
   // A trailing Return can intentionally dismiss the keyboard.
   static func textEntryKeyboardSettleApplies(repairMode: TextTypingRepairMode, text: String) -> Bool {
     if textEntryRequestWithoutSubmitKeys(text) != text { return false }
@@ -120,6 +127,19 @@ extension RunnerTests {
     if let injected = textEntryKeyboardSettleReadForTesting { return injected() }
 #endif
     return visibleKeyboardFrame(app: app)
+  }
+
+  /// The frame the settle waits for. The keyboard never returns to a scaled-down frame, so such a read
+  /// is taken again, and is no baseline when it stays.
+  @MainActor
+  func textEntryKeyboardBaseline(app: XCUIApplication) -> CGRect? {
+    for _ in 0..<5 {
+      guard let frame = textEntryKeyboardFrame(app: app) else { return nil }
+      let portraitSize = soleDisplayPortraitSize()
+      let scale = mainOwned.soleDisplayMeasurement?.scale ?? 1
+      if !Self.keyboardFrameIsScaledDown(frame, portraitSize: portraitSize, scale: scale) { return frame }
+    }
+    return nil
   }
 
   @MainActor

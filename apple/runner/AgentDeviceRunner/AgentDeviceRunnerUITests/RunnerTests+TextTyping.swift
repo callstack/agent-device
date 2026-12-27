@@ -40,7 +40,7 @@ extension RunnerTests {
             failure: .notFocused
           )
         }
-        if let failure = try clearTextInput(app: app, reader: &reader) {
+        if let failure = try clearTextInput(app: app, reader: &reader, endsEntry: true) {
           logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
           return TextEntryResult(verified: nil, repaired: false, expectedText: "", observedText: nil, failure: failure)
         }

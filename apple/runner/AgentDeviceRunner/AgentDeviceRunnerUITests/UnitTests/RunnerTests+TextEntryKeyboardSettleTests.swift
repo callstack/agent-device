@@ -66,6 +66,30 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "instant")
   }
 
+  /// A keyboard that is opening reports its frame divided by the display scale once. The fill takes
+  /// that read again instead of waiting out the window for a frame that never returns.
+  @MainActor
+  func testFillCommandReadsAScaledDownBaselineAgain() throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let screen = try XCTUnwrap(soleDisplayPortraitSize())
+    let scale = try XCTUnwrap(mainOwned.soleDisplayMeasurement?.scale)
+    let frame = CGRect(x: 0, y: 500, width: screen.width, height: 336)
+    let scaledDown = frame.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+
+    var polls = 0
+    textEntryKeyboardSettleReadForTesting = {
+      defer { polls += 1 }
+      return polls == 0 ? scaledDown : frame
+    }
+    defer { textEntryKeyboardSettleReadForTesting = nil }
+
+    let response = try executeWitnessEntry(field, text: "instant")
+
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(polls, 3, "expected two baseline reads and one post-entry read")
+  }
+
   @MainActor
   func testFillCommandWaitsForAKeyboardOpenedByFocusWithMissingBaseline() throws {
     let field = try launchTextEntryWitness(
@@ -290,6 +314,19 @@ extension RunnerTests {
     let frame = Self.keyboardSettleFrame
     let script = keyboardSettleScript([frame, nil, nil, frame, frame], baseline: nil)
     XCTAssertEqual(script.run(self).readCount, 15)
+  }
+
+  func testKeyboardFrameIsScaledDownOnlyWhenItScalesUpToTheScreen() {
+    let screen = CGSize(width: 402, height: 874)
+    func scaledDown(width: CGFloat, screen: CGSize? = screen, scale: CGFloat = 3) -> Bool {
+      Self.keyboardFrameIsScaledDown(CGRect(x: 0, y: 194, width: width, height: 78), portraitSize: screen, scale: scale)
+    }
+    XCTAssertTrue(scaledDown(width: 134))
+    XCTAssertTrue(scaledDown(width: 874 / 3), "landscape")
+    XCTAssertFalse(scaledDown(width: 402))
+    XCTAssertFalse(scaledDown(width: 320), "a floating keyboard")
+    XCTAssertFalse(scaledDown(width: 402, scale: 1))
+    XCTAssertFalse(scaledDown(width: 134, screen: nil))
   }
 
   func testKeyboardSettleAdmissionByModeAndText() {
