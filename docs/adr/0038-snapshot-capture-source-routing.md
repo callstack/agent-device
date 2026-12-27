@@ -38,6 +38,13 @@ Cancellation is terminal: it neither falls back nor changes a circuit.
 Never relax a backend pin or an observe-only request to make a fallback possible.
 A source never routes to another source.
 
+**No alternate.** A channel can declare that a device has no alternate source (`hasFallbackSource`).
+This amendment adds an exception to the circuit rule: for that device, the first reason is the capture's typed refusal, and no refusal opens a circuit.
+A skipped read has no cheaper source to give way to, and it hides the reason.
+Surface proof and cancellation do not change.
+Today only a local iPhone or iPad Simulator under the experimental `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY` has no alternate.
+Its rules and gaps are in the [bridge README](../../apple/snapshot-bridge/README.md#native-only-daemon).
+
 **Refusal scope.** Each typed refusal has one scope:
 
 | Scope | Effect |
@@ -72,6 +79,7 @@ A future app-only source needs window-ownership evidence that is tied to its rea
 - A planner for each provider: it duplicates policy, and the copies drift.
 - Annotations as absence proof: they give no evidence from before the read.
 - The router for one-source owners: the planner never chooses for them.
+- A separate one-source route for the native-only Simulator: it copies the surface proof, target resolution, and refusal classification.
 
 ## Consequences
 

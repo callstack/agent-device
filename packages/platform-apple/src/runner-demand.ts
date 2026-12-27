@@ -133,6 +133,13 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   screenRecordingCleanup: 'runner',
 });
 
+/** The host that serves `operation` on a local iOS Simulator. */
+export function appleSimulatorOperationHost(
+  operation: RuntimeOperationName,
+): AppleSimulatorOperationHost {
+  return APPLE_SIMULATOR_OPERATION_HOSTS[operation];
+}
+
 /**
  * The runner demand of one local-Simulator open. An unknown plan keeps today's speculative
  * prewarm; a plan whose required operations are all simulator-served proves no runner is needed;

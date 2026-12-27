@@ -1,6 +1,7 @@
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import {
   getDiagnosticsMeta,
+  assertLocalRunnerPermitted,
   getRequestSignal,
   runnerRuntimeSlot,
   withKeyedLock,
@@ -118,6 +119,7 @@ export async function ensureRunnerSession(
     // is refused here, before it adopts, boots, or builds (#3220).
     readmitRunnerStartAdmission(startAdmission);
     assertRunnerStartAdmitsPreparation(device.id, startAdmission);
+    if (!launcher) await assertLocalRunnerPermitted(device);
     // One budget for the whole start, opened once the lock is held so a start queued behind
     // another does not spend its clock waiting: the reuse check, adoption and the startup itself
     // all read it. The request's cancellation rides with it, so a client

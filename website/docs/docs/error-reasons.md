@@ -870,6 +870,8 @@ These reasons can come from more than one command.
 | `runner_start_budget_exhausted` | Starting the Apple runner took longer than its start budget; the next request starts over. |
 | `apple_toolchain_unreadable` | The Xcode toolchain version files the runner cache is keyed on could not be read. |
 | `apple_runner_host_unbound` | The Apple runner was asked for its host before the daemon bound one. |
+| `native_only_simulator_runner_refused` | The daemon runs with `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY`, so it refused to build or start the XCTest runner for an iPhone or iPad simulator. Nothing reached the device. |
+| `native_only_simulator_snapshot_refused` | The daemon runs with `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY` and the simulator accessibility bridge could not serve this snapshot; `details.snapshotRefusal` says why. |
 
 ### Artifact downloads
 

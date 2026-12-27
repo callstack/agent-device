@@ -19,6 +19,7 @@ import {
   type SimulatorSnapshotTarget,
   type SimulatorSnapshotTargetResolver,
 } from './snapshot-target.ts';
+import { isNativeOnlyDaemon, isNativeOnlyIosSimulator } from './simulator-native-only.ts';
 import { createSystemSurfaceForegroundProbe } from './system-surface-foreground.ts';
 import type {
   CaptureSnapshotInput,
@@ -40,6 +41,28 @@ export type AppleSnapshotRoute = LaunchObservationPort &
     ): Promise<SnapshotResult>;
   }>;
 
+const BRIDGE_PREPARATION_POLL_MS = 250;
+
+/**
+ * Reads through the bridge. A daemon with no XCTest fallback joins a bridge build that is still
+ * running, because no other source can serve the capture meanwhile. The preparation's own deadline
+ * or the request signal ends the wait.
+ */
+async function acquirePreparedBridge(
+  bridge: SimulatorSnapshotSource,
+  clock: PlatformRuntimeHost['clock'],
+  request: Parameters<SimulatorSnapshotSource['acquire']>[0],
+): ReturnType<SimulatorSnapshotSource['acquire']> {
+  const signal = request.signal ?? new AbortController().signal;
+  for (;;) {
+    const outcome = await bridge.acquire(request);
+    const preparing = outcome.stage === 'failed' && outcome.failure.kind === 'preparing';
+    if (!preparing || !isNativeOnlyDaemon()) return outcome;
+    await clock.sleep(BRIDGE_PREPARATION_POLL_MS, signal);
+    signal.throwIfAborted();
+  }
+}
+
 /**
  * The local iOS Simulator's snapshot channel, bound to the snapshot router: the guest bridge process
  * the host starts. Its resolver verifies a cached target's process identity on every resolution, so
@@ -58,7 +81,11 @@ export function createAppleSnapshotRoute(
     systemSurfaceForeground?: SystemSurfaceForegroundProbe;
   }> = {},
 ): AppleSnapshotRoute {
-  const source = options.source ?? createSimulatorSnapshotSource(host.hostEnvironment);
+  const bridge = options.source ?? createSimulatorSnapshotSource(host.hostEnvironment);
+  const source: SimulatorSnapshotSource = {
+    ...bridge,
+    acquire: async (request) => await acquirePreparedBridge(bridge, host.clock, request),
+  };
   const targets = options.targets ?? createSimulatorSnapshotTargetResolver();
   const router = createSnapshotRouter<SimulatorSnapshotTarget>(
     async (result, captureOptions) =>
@@ -72,6 +99,7 @@ export function createAppleSnapshotRoute(
       awaitsDiscovery: async (error, device, execution) =>
         isSimulatorTargetDiscoveryPending(error) &&
         !(await host.appleApplications.hasLiveRunnerSession(device, execution)),
+      hasFallbackSource: (device) => !isNativeOnlyIosSimulator(device),
       observeOnlySupported: true,
       circuit: { scope: 'route' },
     },

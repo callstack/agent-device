@@ -41,6 +41,49 @@ Objective-C shim for those operations, adding another native boundary. Keeping
 the guest in Objective-C also allows direct lazy compilation with `clang`
 without an Xcode project or Swift module for private headers.
 
+## XCTest frameworks that the bridge loads
+
+The guest process starts no XCTest session, no test bundle, and no `xcodebuild`.
+It does load two private frameworks that ship with Xcode's test tooling:
+
+| Framework | Loaded by | Use |
+| --- | --- | --- |
+| `XCTAutomationSupport` | `dlopen` in `SnapshotBridgeRuntime.m` | `XCTAccessibilityFramework`, `XCAccessibilityElement`, `XCTDefaultSnapshotParameters`, and the attribute name table |
+| `XCTestSupport` | hard link dependency of `XCTAutomationSupport` | not called by the bridge |
+
+`XCTAutomationSupport` also has weak links to the system frameworks `AutomationMode`, `DTXConnectionServices`, and `AccessibilityAudit`.
+Neither framework links `XCTest`, `XCTestCore`, `XCUIAutomation`, or `Testing`.
+This list comes from the `otool -L` load commands of Xcode 27.1 (27A9275), not from the image list of a running bridge.
+The bridge also sets `AXSettings.automationEnabled` in the simulator, because the primary app reads empty without it.
+`apple/simulator-framebuffer` (`CoreSimulator`) and `apple/fold-helper` (`CoreMotion`, `QuartzCore`, `BacklightServices`) load no XCTest framework.
+
+## Native-only daemon
+
+`AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY=1` in the daemon's environment is experimental.
+The daemon then never builds, adopts, prewarms, or starts the XCTest runner for a local iPhone or iPad Simulator.
+Provider Simulators, physical devices, and the other Apple platforms do not change.
+
+- `open`, `close`, ordinary snapshots, and screenshots use `simctl`, this bridge, and the framebuffer reader.
+- Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
+- `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.
+- A bridge refusal is the snapshot's answer: `native_only_simulator_snapshot_refused`, with the bridge code in `details.snapshotRefusal`.
+  It opens no circuit, so the next capture reads the bridge again.
+- A capture joins a bridge build that is still running. The build's deadline or the request's cancellation ends the wait.
+
+These captures have no source in this mode:
+
+- An app with visible remote content, such as a web view (`remote-content-boundary`).
+- A registered system surface, or its host process that outlives its sheet (`system-surface-presented`).
+- An app under a system alert or another foreground owner (`foreground-owner-unverified`).
+- An app in an iPadOS window (`app-window-not-full-screen`).
+- An app whose orientation differs from its window geometry (`window-coordinate-space-unresolved`).
+- SpringBoard, observe-only, and custom-action captures.
+
+An `open` of a custom-scheme URL cannot read or answer the simulator's `Open in` prompt.
+If the app is not observable afterwards, `open` reports `launchConfirmationProbeFailure: runner`.
+
+`isNativeOnlyIosSimulator` in `packages/platform-apple/src/simulator-native-only.ts` owns the mode.
+
 ## Startup
 
 The helper initializes its framework runtime before it binds its listener, so a

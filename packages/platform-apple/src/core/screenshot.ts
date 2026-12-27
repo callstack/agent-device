@@ -233,6 +233,8 @@ export async function captureSimulatorScreenshotWithFallback(
         if (options.screenMask !== undefined || !deps.shouldFallbackToRunner(screenshotError)) {
           throw screenshotError;
         }
+        const { isNativeOnlyIosSimulator } = await import('../simulator-native-only.ts');
+        if (isNativeOnlyIosSimulator(device)) throw screenshotError;
         emitScreenshotFallbackDiagnostic(device, 'simctl_screenshot', screenshotError);
       }
     }
