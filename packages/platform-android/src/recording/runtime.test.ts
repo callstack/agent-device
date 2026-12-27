@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import {
   androidRecordingDevice,
@@ -802,6 +803,55 @@ test('falls back to sequential rotation when concurrent start is unavailable', a
     await vi.advanceTimersByTimeAsync(170_000);
     expect(starts).toBe(5);
     expect(JSON.parse(manifest).chunks).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+const encoderRefusal = () =>
+  new AppError('COMMAND_FAILED', 'encoder refused', { encoderRefused: true });
+
+test('shares one reduced launch between the concurrent and the sequential rotation', async () => {
+  vi.useFakeTimers();
+  try {
+    const sizes: string[] = [];
+    const runtime = await start({
+      start: async ({ size }: { size?: 'reduced' }) => {
+        sizes.push(size ?? 'native');
+        if (sizes.length === 1) return recordingProcess('42');
+        throw encoderRefusal();
+      },
+    });
+    await runtime.screenRecordingStart(recordingInput());
+    await vi.advanceTimersByTimeAsync(170_000);
+    expect(sizes).toEqual(['native', 'native', 'reduced', 'native']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('does not dispatch the reduced launch after the stop was claimed', async () => {
+  vi.useFakeTimers();
+  try {
+    const sizes: string[] = [];
+    let refuse = () => {};
+    const runtime = await start({
+      start: async ({ size }: { size?: 'reduced' }) => {
+        sizes.push(size ?? 'native');
+        if (sizes.length === 1) return recordingProcess('42');
+        await new Promise<void>((resolve) => {
+          refuse = resolve;
+        });
+        throw encoderRefusal();
+      },
+    });
+    const handle = (await runtime.screenRecordingStart(recordingInput())).pendingHandle.transfer();
+    await vi.advanceTimersByTimeAsync(170_000);
+    const finishing = handle.finish();
+    refuse();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(finishing).resolves.toMatchObject({ status: 'completed' });
+    expect(sizes).toEqual(['native', 'native']);
   } finally {
     vi.useRealTimers();
   }
