@@ -82,7 +82,13 @@ function refusal({ status, body, origin }: Answer): AppError {
   return new AppError(cloudRejectionCode(status), message, { status });
 }
 
-type Request = { body?: Record<string, unknown>; key?: string; signal?: AbortSignal };
+type Request = {
+  body?: Record<string, unknown>;
+  key?: string;
+  signal?: AbortSignal;
+  /** Runs after the sign-in, directly before the request leaves. It throws to keep it back. */
+  onSend?: () => void;
+};
 type BuildApi = (method: string, path: string, request?: Request) => Promise<Answer>;
 
 /** `secret` receives every credential before a caller can print an answer. */
@@ -91,7 +97,7 @@ export function buildApi(
   secret: (value: string) => void,
 ): BuildApi {
   let access: HostedCloudAccess | undefined;
-  return async (method, path, { body, key, signal = AbortSignal.timeout(10_000) } = {}) => {
+  return async (method, path, { body, key, onSend, signal = AbortSignal.timeout(10_000) } = {}) => {
     // A login token can expire before a long build ends.
     if (!access || (access.expiresAt && Date.parse(access.expiresAt) < Date.now() + 60_000))
       access = await signIn();
@@ -103,6 +109,8 @@ export function buildApi(
       ...(key && { 'Idempotency-Key': key }),
     };
     const init = { method, headers, body: body && JSON.stringify(body), signal };
+    signal.throwIfAborted();
+    onSend?.();
     const response = await fetchCloudApi(url, init);
     const value = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
     const token = asCloudRecord(value?.access)?.token;
@@ -153,9 +161,9 @@ export function renderQuote({ funding, maxUsdMicros }: BuildQuote) {
   return `${PAYERS[funding]} ${formatUsdMicros(String(maxUsdMicros))}.`;
 }
 
-/** The exact quoted maximum for `--max-usd`. The service takes no cap on a build that costs nothing. */
+/** The exact quoted maximum, in a form that `--max-usd` accepts. */
 export function quotedCap({ maxUsdMicros }: BuildQuote) {
-  return maxUsdMicros > 0 ? formatUsdMicros(String(maxUsdMicros)).slice(1) : undefined;
+  return maxUsdMicros > 0 ? formatUsdMicros(String(maxUsdMicros)).slice(1) : '0';
 }
 
 export function overBudget(quote: BuildQuote) {
@@ -249,9 +257,15 @@ export function buildMachine(
   async function create(): Promise<string> {
     const creating = { kind: 'creating' as const, uncertain: false };
     state = creating;
-    const body = { quoteId: quote.quoteId, ...(maxUsdMicros && { maxUsdMicros }) };
-    const request = { body, key: randomUUID() };
-    let refused = new AppError('COMMAND_FAILED', 'Build canceled.');
+    // The service takes no cap of 0. It refuses the quote if its payer changed.
+    const cap = Number(maxUsdMicros) > 0 && { maxUsdMicros };
+    let sent = false;
+    const onSend = () => {
+      if (!creating.uncertain) signal.throwIfAborted();
+      sent = true;
+    };
+    const request = { body: { quoteId: quote.quoteId, ...cap }, key: randomUUID(), onSend };
+    let refused = new AppError('COMMAND_FAILED', 'Could not reach DeviceRouter.');
     // After Ctrl-C, only a machine that may already exist is asked for again, and once.
     for (let left = CREATE_ATTEMPTS; left > 0 && (!signal.aborted || creating.uncertain); left--) {
       if (signal.aborted) left = 1;
@@ -260,7 +274,7 @@ export function buildMachine(
       if (answer && isBuildId(id)) return accept(id, answer);
       const definite = definiteRefusal(answer, quote);
       refused = definite ?? refused;
-      creating.uncertain ||= !definite;
+      creating.uncertain ||= sent && !definite;
       if (definite && answer?.status !== 503) break;
       await sleep(2_000, signal);
     }
@@ -347,7 +361,7 @@ function definiteRefusal(answer: Answer | undefined, quote: BuildQuote) {
   if (!answer || status < 400) return;
   if (status >= 500 && body?.error !== 'builder_unavailable') return;
   const over = body?.error === budgetExceeded.reason;
-  return over && quotedCap(quote) ? overBudget(quote) : refusal(answer);
+  return over ? overBudget(quote) : refusal(answer);
 }
 
 /** The ID becomes a URL path segment, so it holds nothing that could change the route. */

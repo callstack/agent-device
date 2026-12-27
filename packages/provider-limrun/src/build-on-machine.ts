@@ -8,27 +8,40 @@ import { downloadLimrunFile } from './download-file.ts';
 import { LIMRUN_INSTANCE_CLIENT_LOGGING, LIMRUN_ORG_CLIENT_LOGGING } from './client-options.ts';
 
 const ARCHIVE = '.agent-device-app.tar.gz';
+const MARKER = '.agent-device-build-start';
+/** Marks the start of the compile. Only an app that changed after it is from this build. */
+export const MARK_START = `touch ${MARKER}`;
 
 /**
  * Packs the app that the build left in Xcode's products folder. The SDK packs one only for an asset
- * upload, which needs an account key. Test runners do not count, and an app with exactly the name of
- * the scheme wins. Exit code 3 means that no single app matches.
+ * upload, which needs an account key. An app from the source and a test runner do not count. An app with
+ * exactly the name of the scheme wins. Exit code 3 means that no single app matches.
  */
 export const PACK_APP = `
-apps=$(find "$(cd "$HOME" && pwd -P)" "$(pwd -P)" -name node_modules -prune -o -type d -path "*/Build/Products/$APP_CONFIGURATION-iphonesimulator/*.app" -prune -print 2>/dev/null | grep -v -e '-Runner\\.app$' | sort -u)
+apps=$(find "$(cd "$HOME" && pwd -P)" "$(pwd -P)" -name node_modules -prune -o -type d -path "*/Build/Products/$APP_CONFIGURATION-iphonesimulator/*.app" -prune -cnewer ${MARKER} -print 2>/dev/null | grep -v -e '-Runner\\.app$' | sort -u)
 named=$(printf '%s\\n' "$apps" | while IFS= read -r app; do [ "\${app##*/}" = "$APP_NAME.app" ] && printf '%s\\n' "$app"; done)
 [ -n "$named" ] && apps=$named
 [ -d "$apps" ] || exit 3
 COPYFILE_DISABLE=1 tar -czf "${ARCHIVE}" -C "$(dirname "$apps")" "$(basename "$apps")"
 `.trim();
 
-async function packApp(xcode: XcodeClient, env: string[], signal: AbortSignal) {
+async function runOnMachine(
+  xcode: XcodeClient,
+  command: string,
+  signal: AbortSignal,
+  env: string[] = [],
+) {
   signal.throwIfAborted();
-  const job = xcode.run(PACK_APP, { env, timeoutSeconds: 300 });
+  const job = xcode.run(command, { env, timeoutSeconds: 300 });
   const kill = () => void job.kill().catch(() => {});
   signal.addEventListener('abort', kill, { once: true });
   const { exitCode } = await job.finally(() => signal.removeEventListener('abort', kill));
   signal.throwIfAborted();
+  return exitCode;
+}
+
+async function packApp(xcode: XcodeClient, env: string[], signal: AbortSignal) {
+  const exitCode = await runOnMachine(xcode, PACK_APP, signal, env);
   if (exitCode === 0) return;
   const why =
     exitCode === 3
@@ -52,6 +65,10 @@ export async function prepareLimrunBuild(request: MachineBuildRequest): Promise<
       context,
       secrets: [machine.token],
       project: { ...project, configuration },
+      async beforeCompile(machineClient) {
+        if ((await runOnMachine(machineClient, MARK_START, signal)) !== 0)
+          throw new Error('Could not prepare the build machine.');
+      },
       options: expoAppDir ? { reactNative: { expoAppDir } } : undefined,
     });
     stage?.('downloading');

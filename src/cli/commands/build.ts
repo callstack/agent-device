@@ -11,6 +11,7 @@ import { writeStderr } from '../process-exit.ts';
 import { startBuildTimings } from './build-timings.ts';
 import {
   approvedBuild,
+  buildCap,
   buildSecrets,
   checkBuildPlatform,
   requestQuote,
@@ -21,7 +22,6 @@ import { JOB, VERIFICATION } from './build-reasons.ts';
 import { pluginConnectionInventory } from '@agent-device/plugins/connection';
 import { buildReceipt, type CloudBuildReceipt } from '../connection/build-receipt.ts';
 import { overBudget, quotedCap, renderQuote } from '../connection/cloud-build.ts';
-import { parseMaxUsdMicros } from '../connection/cloud-session-api.ts';
 import { writeCommandOutput } from './shared.ts';
 
 function size(bytes: number) {
@@ -178,13 +178,12 @@ export function sendBuild(
 
 /** A preview still lists the files when no price is available, for example without a login. */
 async function previewQuote(host: HostEnvironment, flags: CliFlags) {
-  if (flags.maxUsd !== undefined) parseMaxUsdMicros(flags.maxUsd);
+  buildCap(flags);
   try {
     const { quote, fits } = await requestQuote(host, flags, buildSecrets());
     const { funding, maxUsdMicros, maxMinutes } = quote;
-    const cap = quotedCap(quote);
     const next = fits
-      ? `To build, run the command again with --platform ios --send-source${cap ? ` --max-usd ${cap}` : ''}`
+      ? `To build, run the command again with --platform ios --send-source --max-usd ${quotedCap(quote)}`
       : overBudget(quote).message;
     return { quote: { payment: renderQuote(quote), funding, maxUsdMicros, maxMinutes, next } };
   } catch (error) {

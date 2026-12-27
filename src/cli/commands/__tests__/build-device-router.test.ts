@@ -50,6 +50,7 @@ const lost: Reply = () => Promise.reject(new TypeError('fetch failed'));
 /** Answers each route from its queue. The last reply of a queue repeats. */
 function service(replies: Record<string, Reply[]> = {}) {
   const queues: Record<string, Reply[]> = {
+    refresh: [json(200, { accessToken: 'login-access-token' })],
     'POST /quote': [quote()],
     'POST ': [json(202, { id, status: 'creating' })],
     'POST /id/heartbeat': [json(200, {})],
@@ -60,7 +61,9 @@ function service(replies: Record<string, Reply[]> = {}) {
   const calls: { route: string; body: unknown; key: string | null }[] = [];
   vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
     if (url.pathname.endsWith('/cli-session/refresh'))
-      return Response.json({ accessToken: 'login-access-token' });
+      return await (queues.refresh!.length > 1 ? queues.refresh!.shift()! : queues.refresh![0]!)(
+        init.signal!,
+      );
     const headers = new Headers(init.headers);
     expect(headers.get('authorization')).toMatch(
       /^Bearer (cloud-api-test-key|login-access-token)$/,
@@ -150,8 +153,8 @@ test.each([true, false])('builds, stops, installs and opens (login=%s)', async (
 
 test.each([
   ['credit', 1_234_567, '1.234567', 'Final cost: see Billing in the DeviceRouter dashboard'],
-  ['sponsored', 0, undefined, 'Cost: $0.00 ($0.12 covered by the plan)'],
-  ['provider_key', 0, undefined, undefined],
+  ['sponsored', 0, '0', 'Cost: $0.00 ($0.12 covered by the plan)'],
+  ['provider_key', 0, '0', undefined],
 ])(
   'the previewed command builds up to the quoted maximum (%s)',
   async (funding, max, cap, cost) => {
@@ -161,7 +164,7 @@ test.each([
       'POST /quote': [quote({ funding, routerUsdMicros: max })],
       'GET /id': [machine('ready', { access, charge })],
     });
-    const { host } = await build(builder(), '--max-usd 0'); // Refused before any request.
+    const { host } = await build(builder(), '--max-usd -1'); // Refused before any request.
     assert.equal(calls.length, 0);
     const text = await preview(host, '--scheme Secret');
     expect(calls).toEqual([{ route: 'POST /quote', body: { platform: 'ios' }, key: null }]);
@@ -169,15 +172,39 @@ test.each([
     if (funding === 'sponsored')
       assert.match(text, /Covered by your Sponsored plan. You pay \$0.00.\n/);
     const args = /--platform ios --send-source(.*)$/m.exec(text)![1]!;
-    assert.equal(args, cap ? ` --max-usd ${cap}` : '');
+    assert.equal(args, ` --max-usd ${cap}`);
     const { error, stderr } = await build(builder(), args.trim());
     assert.equal(error, undefined);
-    const maxUsdMicros = cap && String(max);
-    expect(sent('POST ')[0]!.body).toEqual({ quoteId: 'quote-1', ...(cap && { maxUsdMicros }) });
+    const sentCap = max > 0 && { maxUsdMicros: String(max) };
+    expect(sent('POST ')[0]!.body).toEqual({ quoteId: 'quote-1', ...sentCap });
     if (cost) assert.ok(stderr.includes(cost), stderr);
     else assert.doesNotMatch(stderr, /cost/i);
   },
 );
+
+test('a free preview does not approve a build that is paid from the balance later', async () => {
+  const free = quote({ funding: 'sponsored', routerUsdMicros: 0 });
+  const { sent } = service({ 'POST /quote': [free, quote()] });
+  const { host } = await build(builder(), '--max-usd x'); // Refused before any request.
+  const args = /--send-source (--max-usd .*)$/m.exec(await preview(host))![1]!;
+  const { error, details } = await build(builder(), args);
+  assert.match(error!.message, /does not fit in --max-usd. It can cost up to \$1.25/);
+  expect(details).toMatchObject({ reason: 'budget_exceeded' });
+  assert.equal(sent('POST /quote').length, 2);
+  assert.equal(sent('POST ').length, 0);
+});
+
+test('Ctrl-C while the login is refreshed for the create sends none', async () => {
+  const login = json(200, {
+    accessToken: 'login-access-token',
+    expiresAt: new Date(Date.now() + 30_000).toISOString(),
+  });
+  const { sent } = service({ refresh: [login, () => (cancel(), login())] });
+  const { error } = await build(builder(), '', true);
+  assert.equal(error!.message, 'Build canceled. No machine was started.');
+  assert.equal(sent('POST /quote').length, 1);
+  assert.equal(sent('POST ').length, 0);
+});
 
 test('a preview lists the files without a price or with a cap that is too low', async () => {
   service();
@@ -187,7 +214,7 @@ test('a preview lists the files without a price or with a cap that is too low', 
   assert.doesNotMatch(low, /To build/);
   Reflect.deleteProperty(host.env, 'AGENT_DEVICE_CLOUD_API_KEY_ORIGIN');
   assert.match(await preview(host), /Would send 1 file.*\nCloud API origin differs/);
-  await expect(preview(host, '--max-usd 0')).rejects.toThrow(/positive amount/);
+  await expect(preview(host, '--max-usd x')).rejects.toThrow(/positive amount/);
 });
 
 const balance = {
@@ -387,6 +414,8 @@ test('uses only the access of its own machine and keeps the token out of every e
   };
   const { error, details } = await build(builder(failing));
   assert.match(error!.message, /Job .* ended. compile failed/);
+  expect(error!.cause).toEqual(new Error('compile failed'));
+  assert.ok(!Object.hasOwn(error!.cause as object, 'cause'));
   expect(details).toMatchObject({ reason: 'build_run_failed' });
   const plain = { apiUrl: 'http://machine.example', token };
   const { sent } = service({ 'GET /id': [machine('ready', { access: plain })] });

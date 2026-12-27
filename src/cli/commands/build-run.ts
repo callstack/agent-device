@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { inspect } from 'node:util';
 import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -78,12 +77,8 @@ function pluginFailure(error: unknown, { redact }: Secrets) {
   const clean = (text: string) => redact(text).slice(0, 4096);
   const message = clean(errorMessage(error));
   const reason = error instanceof AppError ? error.details?.reason : undefined;
-  // A secret can sit in any field of an error or of its causes, so such an error stays out whole.
-  const shown = inspect(error, { depth: Infinity, maxStringLength: Infinity });
-  const cause =
-    error instanceof Error && error.message === message && redact(shown) === shown
-      ? error
-      : new Error(message);
+  // A secret can sit in any field of the original error or of its causes, so it is never kept.
+  const cause = new Error(message);
   return { message, cause, pluginReason: typeof reason === 'string' ? clean(reason) : undefined };
 }
 
@@ -185,8 +180,12 @@ export function usesDeviceRouter({ builder, buildKeyEnv, maxBuildMinutes }: CliF
   return !builder && !buildKeyEnv && maxBuildMinutes === undefined;
 }
 
+export function buildCap({ maxUsd }: CliFlags) {
+  return maxUsd === undefined ? undefined : parseMaxUsdMicros(maxUsd, { zero: true });
+}
+
 export async function requestQuote(host: HostEnvironment, flags: CliFlags, secrets: Secrets) {
-  const maxUsdMicros = flags.maxUsd === undefined ? undefined : parseMaxUsdMicros(flags.maxUsd);
+  const maxUsdMicros = buildCap(flags);
   const stateDir = resolveDaemonPaths(flags.stateDir, host).baseDir;
   const api = buildApi(() => resolveHostedCloudAccess({ env: host.env, stateDir }), secrets.add);
   const quote = await quoteBuild(api);

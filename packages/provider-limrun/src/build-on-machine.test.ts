@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { MachineBuildRequest } from 'agent-device/plugins';
-import { PACK_APP } from './build-on-machine.ts';
+import { MARK_START, PACK_APP } from './build-on-machine.ts';
 import { limrunPlugin } from './plugin.ts';
 
 const sdk = vi.hoisted(() => ({
@@ -89,6 +89,12 @@ test.each<[string, Record<string, string>, Partial<MachineBuildRequest>, object]
     await expect(run()).resolves.toEqual({ artifactPath: '/out/app.tar.gz' });
     expect(sdk.createClient).toHaveBeenCalledWith({ ...machine, logLevel: 'none' });
     expect(sdk.xcodebuild).toHaveBeenCalledWith({ ...want, sdk: 'iphonesimulator' }, undefined);
+    expect(sdk.run.mock.calls.map(([command]) => command)).toEqual([MARK_START, PACK_APP]);
+    const [marked, packed] = sdk.run.mock.invocationCallOrder;
+    const [compiled] = sdk.xcodebuild.mock.invocationCallOrder;
+    expect(sdk.sync.mock.invocationCallOrder[0]).toBeLessThan(marked!);
+    expect(marked).toBeLessThan(compiled!);
+    expect(compiled).toBeLessThan(packed!);
     expect(sdk.download).toHaveBeenCalledWith({
       url: 'https://machine.example/files?path=.agent-device-app.tar.gz',
       instance: machine,
@@ -131,8 +137,9 @@ test('refuses a folder outside the staged source', async () => {
 
 test('redacts the machine token from compiler output and names a missing app', async () => {
   const { run, stream } = await staged({ 'package.json': expo });
-  sdk.run.mockResolvedValue({ exitCode: 3 });
+  sdk.run.mockResolvedValueOnce({ exitCode: 0 }).mockResolvedValue({ exitCode: 3 });
   await expect(run()).rejects.toHaveProperty('details.reason', 'limrun_build_app_not_found');
+  sdk.run.mockResolvedValue({ exitCode: 0 });
   stream.on.mockImplementation((_event: string, append: (text: string) => void) =>
     append('error: bad machine-secret\n'),
   );
@@ -145,24 +152,34 @@ test('redacts the machine token from compiler output and names a missing app', a
   await expect(run()).rejects.toThrow('Xcode build failed. error: bad [REDACTED]');
 });
 
-test('packs the one simulator app of the scheme and configuration', async () => {
+test('packs only the simulator app that this build produced', async () => {
   const home = await mkdtempForTest('build-home-');
   const cwd = path.join(home, 'work', 'source');
   const products = path.join(home, 'Derived Data', 'Build', 'Products');
-  const add = async (folder: string, name: string) => {
-    await fs.mkdir(path.join(products, folder, name), { recursive: true });
-    await fs.writeFile(path.join(products, folder, name, 'Info.plist'), name);
+  const add = async (folder: string, name: string, root = products) => {
+    await fs.mkdir(path.join(root, folder, name), { recursive: true });
+    await fs.writeFile(path.join(root, folder, name, 'Info.plist'), name);
   };
-  await fs.mkdir(cwd, { recursive: true });
+  // Tracked fixtures arrive with the source, before the compile starts.
+  const fixtures = path.join(cwd, 'Build', 'Products');
+  await add('Release-iphonesimulator', 'My App.app', fixtures);
+  await add('Release-iphonesimulator', 'Clip.app', fixtures);
+  const shell = (command: string, env: NodeJS.ProcessEnv = {}) =>
+    promisify(execFile)('/bin/sh', ['-c', command], {
+      cwd,
+      env: { PATH: process.env.PATH, HOME: home, ...env },
+    });
+  // Some filesystems keep change times in steps of a few milliseconds.
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+  await tick();
+  await shell(MARK_START);
+  await tick();
   await add('Release-iphonesimulator', 'My App.app');
   await add('Release-iphonesimulator', 'DemoUITests-Runner.app');
   await add('Debug-iphonesimulator', 'Old.app');
-  const pack = (name: string) =>
-    promisify(execFile)('/bin/sh', ['-c', PACK_APP], {
-      cwd,
-      env: { PATH: process.env.PATH, HOME: home, APP_NAME: name, APP_CONFIGURATION: 'Release' },
-    });
-  await pack('');
+  const pack = (name: string) => shell(PACK_APP, { APP_NAME: name, APP_CONFIGURATION: 'Release' });
+  // The scheme's fixture must not win over the one app that was built.
+  await pack('Clip');
   const list = await promisify(execFile)('tar', ['-tzf', '.agent-device-app.tar.gz'], { cwd });
   expect(list.stdout).toContain('My App.app/Info.plist');
   expect(list.stdout).not.toMatch(/Runner|Old/);
@@ -171,8 +188,6 @@ test('packs the one simulator app of the scheme and configuration', async () => 
   // A partial name match is not the app of the scheme, and two exact matches are ambiguous.
   await expect(pack('Cl')).rejects.toHaveProperty('code', 3);
   await pack('Clip');
-  await fs.mkdir(path.join(cwd, 'Build/Products/Release-iphonesimulator/Clip.app'), {
-    recursive: true,
-  });
+  await add('Release-iphonesimulator', 'Clip.app', path.join(home, 'Other', 'Build', 'Products'));
   await expect(pack('Clip')).rejects.toHaveProperty('code', 3);
 });

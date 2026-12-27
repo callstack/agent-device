@@ -94,6 +94,8 @@ type CompileOptions = {
   secrets: (string | undefined)[];
   project: XcodeProjectConfig;
   options?: XcodeBuildOptions;
+  /** Runs on the machine between the sync and the compile. */
+  beforeCompile?(xcode: XcodeClient): Promise<void>;
   /** Lets the machine's owner replace a failure with the reason the machine ended. */
   explain?(interrupted: string | undefined): Promise<void>;
 };
@@ -117,6 +119,7 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
     });
     signal.throwIfAborted();
     log('Source sent.');
+    await build.beforeCompile?.(xcode);
     context.stage?.('compiling');
     log('Compiling app.');
     const job = xcode.xcodebuild({ ...project, sdk: 'iphonesimulator' }, options);
