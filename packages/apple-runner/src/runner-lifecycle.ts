@@ -509,12 +509,17 @@ async function restartSessionAndRunCommand(
   });
   commitRunnerRecycle(recycleKey);
   try {
+    const { readRunnerStartupTimeoutMs } = await import('./runner-exchange.ts');
+    const restartTimeoutMs =
+      restartedSession.state !== 'ready'
+        ? readRunnerStartupTimeoutMs(restartedSession)
+        : RUNNER_COMMAND_TIMEOUT_MS;
     const recovered = await executeRunnerCommandWithSession(
       device,
       restartedSession,
       command,
       options.logPath,
-      resolveDefaultRunnerStartupTimeoutMs(device),
+      restartTimeoutMs,
       signal,
     );
     if (restartReason === 'runner_readiness_preflight_failed_before_command_send') {

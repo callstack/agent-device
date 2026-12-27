@@ -7,6 +7,7 @@ import {
   createRequestCanceledError,
   isRequestCanceledError,
 } from '@agent-device/kernel/errors';
+import { Deadline } from '../host.ts';
 import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 import {
@@ -384,6 +385,14 @@ test('default launch readiness outlasts XCTest automation-mode wait on physical 
     assert.ok(
       remaining > 0 && remaining <= 30_000,
       'explicit startupTimeoutMs still bounds physical readiness',
+    );
+    const boundedSessionTimeout = readRunnerStartupTimeoutMs({
+      launchDeadline: Deadline.fromTimeoutMs(remaining),
+      device: IOS_DEVICE,
+    });
+    assert.ok(
+      boundedSessionTimeout > 0 && boundedSessionTimeout <= 30_000,
+      'readRunnerStartupTimeoutMs honors the session launch deadline derived from explicit startupTimeoutMs',
     );
   } finally {
     tightBudget.close();
