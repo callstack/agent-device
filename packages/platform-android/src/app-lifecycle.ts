@@ -9,11 +9,12 @@ import type { ApplicationLaunchReport } from '@agent-device/contracts/interactor
 import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/command';
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
-import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
+import { ANDROID_LOCALHOST_URL_REVERSE_OWNER, PORT_REVERSE_REASONS } from './adb-port-reverse.ts';
 import { runAndroidShell } from './adb.ts';
 import {
   isMissingAdbDeviceRefusal,
   throwIfAdbDeviceMissing,
+  withFailureReason,
   withRequiredAdbDevice,
 } from './adb-failure.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
@@ -40,8 +41,6 @@ const ANDROID_APP_OPEN_REASONS = {
   launchNotForeground: { reason: 'android-launch-not-foreground' },
   // The helper reported no started or dispatched launch for the application.
   helperLaunchFailed: { reason: 'android-helper-launch-failed' },
-  // `adb reverse` for the port of a localhost URL failed before the URL was opened.
-  localhostReverseFailed: { reason: 'android-localhost-reverse-failed' },
   // Opening the target failed for no more specific reason, such as a failed `am start`.
   appLaunchFailed: { reason: 'android-app-launch-failed' },
 } as const satisfies ReasonTable<'open'>;
@@ -129,7 +128,7 @@ async function ensureAndroidLocalhostReverse(
     const details = {
       localPort: endpoint.replace('tcp:', ''),
       operation: `adb reverse ${endpoint} ${endpoint}`,
-      reason: ANDROID_APP_OPEN_REASONS.localhostReverseFailed.reason,
+      reason: PORT_REVERSE_REASONS.reverseFailed.reason,
       phase: 'localhost-reverse',
     };
     if (error instanceof AppError) {
@@ -220,7 +219,8 @@ export async function openAndroidApp(
   const result = await withRequiredAdbDevice(device.id, () =>
     startAndroidApp(device, app, { ...options, signal }),
   ).catch((error: unknown) => {
-    throw withAndroidOpenReason(error);
+    // No `COMMAND_FAILED` leaves an open without a reason.
+    throw withFailureReason(error, ANDROID_APP_OPEN_REASONS.appLaunchFailed.reason, 'app-launch');
   });
   signal.throwIfAborted();
   const { otherLauncherActivities } = result;
@@ -228,18 +228,6 @@ export async function openAndroidApp(
     ...('endedBy' in result ? result : { launchedAppBundleId: launchedAndroidPackage(result) }),
     ...(otherLauncherActivities?.length ? { otherLauncherActivities } : {}),
   };
-}
-
-/** No `COMMAND_FAILED` leaves an open without a reason; a more specific one stays. */
-function withAndroidOpenReason(error: unknown): unknown {
-  if (error instanceof AppError && error.code === 'COMMAND_FAILED' && !error.details?.reason) {
-    error.details = {
-      phase: 'app-launch',
-      ...error.details,
-      reason: ANDROID_APP_OPEN_REASONS.appLaunchFailed.reason,
-    };
-  }
-  return error;
 }
 
 async function startAndroidApp(

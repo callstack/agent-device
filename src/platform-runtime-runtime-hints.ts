@@ -161,7 +161,9 @@ async function readAndroidDevPrefs(
     device,
     deviceShellArgv('adb', 'shell', ['run-as', packageName, 'cat', prefsPath]),
     { allowFailure: true },
-  );
+  ).catch((error: unknown) => {
+    throw androidRuntimeHintsError(error, packageName, 'probe');
+  });
   if (result.exitCode !== 0) return DEFAULT_ANDROID_PREFS_XML;
   return normalizeAndroidPrefsXml(result.stdout);
 }

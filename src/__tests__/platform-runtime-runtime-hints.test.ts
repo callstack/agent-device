@@ -404,11 +404,16 @@ for (const [step, name, createError] of [
   });
 }
 
-for (const [name, partialStdout] of [
-  ['without output', ''],
-  ['with partial run-as denial output', 'run-as: package not debuggable: com.example.demo'],
+for (const [name, step, partialStdout] of [
+  ['probe command timeout without output', 'id', ''],
+  [
+    'probe command timeout with partial run-as denial output',
+    'id',
+    'run-as: package not debuggable: com.example.demo',
+  ],
+  ['preference read timeout', 'cat', ''],
 ] as const) {
-  test(`applyRuntimeHintValues keeps a probe command timeout ${name}`, async () => {
+  test(`applyRuntimeHintValues keeps a ${name}`, async () => {
     const device: DeviceInfo = {
       platform: 'android',
       id: 'emulator-5554',
@@ -420,7 +425,7 @@ for (const [name, partialStdout] of [
     await withAndroidAdbProvider(
       {
         exec: async (args: readonly string[]) => {
-          if (!/run-as com\.example\.demo id\b/.test(args.join(' '))) {
+          if (!args.join(' ').includes(`run-as com.example.demo ${step}`)) {
             return { stdout: '', stderr: '', exitCode: 1 };
           }
           // The exec layer's timeout error: the killed process's output is partial.

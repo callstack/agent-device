@@ -346,11 +346,11 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `app_exited_after_launch` | The initial snapshot failed or did not show the app, and the platform confirmed that the app exited. The session remains open. |
 | `runtime-hints-operation-missing` | Runtime hints were requested, but the device runtime admitted no operation to apply or clear them. |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
+| `android-localhost-reverse-failed` | `adb reverse` for the Metro port or for the port of a localhost URL failed before the launch. |
 | `android_apksim_link_not_opened` | APKSim did not open the link in the app. The app may declare no activity for that link. |
 | `invalid-android-activity-component` | The `--activity` value is not an Android component name. |
 | `android-launch-not-foreground` | The app the helper launched never reached the foreground before the launch budget ran out. |
 | `android-helper-launch-failed` | The helper reported no started or dispatched launch for the application. |
-| `android-localhost-reverse-failed` | `adb reverse` for the port of a localhost URL failed before the URL was opened. |
 | `android-app-launch-failed` | Opening the target failed for no more specific reason, such as a failed `am start`. |
 | `android-app-close-timeout` | A stop fence ended before the app left the foreground or its killed processes exited. |
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
@@ -697,6 +697,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
+| `android-localhost-reverse-failed` | `adb reverse` for the Metro port or for the port of a localhost URL failed before the launch. |
 
 ### Android adb transport
 
