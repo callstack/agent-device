@@ -442,10 +442,9 @@ test('a bridge still being prepared sends only that capture to the runner', asyn
   expect(second.warnings).toEqual(pending);
 });
 
-// Each refusal below is evidence about the screen, not the app generation: a rotated system surface
-// (#2612), a permission alert, a window that does not fill the screen (#3844), or a hidden input.
-// It is gone after the next keystroke, tap, or resize. Retiring the generation would move every later
-// capture of a healthy app to the runner, so the refusal must cost only the captures it covers.
+// Each refusal below is evidence about the screen (#2612, #3844), not the app generation. It is gone
+// after the next keystroke, tap, or resize. Retiring the generation would move every later capture
+// of a healthy app to the runner, so the refusal must cost only the captures it covers.
 test.for([
   [
     'window-coordinate-space-unresolved',
