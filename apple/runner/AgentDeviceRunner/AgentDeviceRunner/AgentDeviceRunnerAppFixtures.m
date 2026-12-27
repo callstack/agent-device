@@ -64,7 +64,7 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
 // so the bar shows UIKit's system back button; the interactive pop is off, so only that button can
 // pop it. `--blocked-back` keeps that button but replaces its action, so pressing it navigates
 // nowhere. `--shifting-back` makes that press move the bar down instead, so the back button moves
-// without any navigation. `--ticking-title` counts the detail screen's title down every 0.2 s, as a timer does (`--fast-ticking-title`: every 0.02 s),
+// without any navigation, and `--retitling-back` makes it change the title once instead. `--ticking-title` counts the detail screen's title down every 0.2 s, as a timer does (`--fast-ticking-title`: every 0.02 s),
 // so its bar changes without any navigation. `--custom-back-item` instead puts a bar button titled
 // "Back" on the root, which is not the system back button and must never be pressed.
 // `--floating-back` hides the bar's back button and floats an unlabeled one in the screen's content
@@ -74,6 +74,9 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
 // bottom of the detail screen, which is not the system back button; `--moving-content-back` also moves
 // it every 0.05 s; `--top-content-back` puts it just below the bar instead. The root's label reports
 // what happened. `--alert-back` makes the back press present an alert over the screen instead of popping.
+// `--same-back-title` sets `backButtonDisplayMode = .minimal` on the root and the detail screen and
+// pushes a third screen. On iOS 27 every such back button reads "Back", so a pop between the two
+// pushed screens keeps the back button's label and only the bar title changes.
 @interface AgentDeviceBackNavigationFixture : UINavigationController <UINavigationControllerDelegate>
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) NSTimer *titleTimer;
@@ -109,9 +112,12 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
     if (blockedBack) {
       if (@available(iOS 16.0, *)) {
         BOOL shifting = [NSProcessInfo.processInfo.arguments containsObject:@"--shifting-back"];
+        BOOL retitling = [NSProcessInfo.processInfo.arguments containsObject:@"--retitling-back"];
         __weak UINavigationController *weakSelf = self;
+        __weak UIViewController *weakDetail = detail;
         detail.navigationItem.backAction = [UIAction actionWithHandler:^(__kindof UIAction *action) {
           if (shifting) weakSelf.additionalSafeAreaInsets = UIEdgeInsetsMake(30, 0, 0, 0);
+          if (retitling) weakDetail.title = @"Unsaved changes";
         }];
       }
     }
@@ -192,6 +198,14 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
       }];
     }
     [self pushViewController:detail animated:NO];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--same-back-title"]) {
+      root.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      detail.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      UIViewController *third = [UIViewController new];
+      third.title = @"Third";
+      third.view.backgroundColor = UIColor.systemIndigoColor;
+      [self pushViewController:third animated:NO];
+    }
   }
   return self;
 }
