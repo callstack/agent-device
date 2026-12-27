@@ -31,7 +31,7 @@ import { defineFieldCommandMetadata } from '../field-command-contract.ts';
 const SNAPSHOT_COMMAND_NAME = 'snapshot';
 
 const snapshotCommandDescription =
-  'Capture the accessibility tree or compare it with the previous session baseline. Regular snapshots include refs for semantic interactions; the diff option reports UI changes. interactiveOnly filters the tree using the snapshot’s actionability checks. After an action with settle, take a snapshot only when its diff lacks the next target or did not settle.';
+  'Capture the accessibility tree or compare it with the previous session baseline. Use refs for actions and interactiveOnly for actionable nodes. After settle, snapshot only if the diff lacks the next target or the UI did not settle.';
 
 const snapshotBackendCapabilityHelp = Object.entries(SNAPSHOT_BACKEND_CAPABILITIES)
   .map(([backend, capability]) => {
