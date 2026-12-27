@@ -68,6 +68,11 @@ export type DeviceClaimSessionOwnership = {
   ownerStartTime: string | null;
 };
 
+/** An abandoned claim holds the device for nobody, so it grants no authority and fences no daemon. */
+export function isAbandonedDeviceClaim(claim: DeviceClaim): boolean {
+  return claim.abandonedAtMs !== undefined;
+}
+
 /** The ownership token carried by a persisted claim record. */
 export function ownershipFromClaim(claim: DeviceClaim): DeviceClaimSessionOwnership {
   return {

@@ -419,6 +419,12 @@ test('fresh named sessions reject incompatible selector combinations before bind
       conflict: /--udid=SIM-001/i,
     },
     {
+      name: 'macos-apple-simulator-udid',
+      flags: { platform: 'apple', udid: 'SIM-001' },
+      meta: { lockPolicy: 'reject', lockPlatform: 'macos' },
+      conflict: /--udid=SIM-001/i,
+    },
+    {
       name: 'apple-macos-simulator-set',
       flags: { platform: 'macos', iosSimulatorDeviceSet: '/tmp/tenant-a/set' },
       meta: { lockPolicy: 'reject', lockPlatform: 'apple' },
