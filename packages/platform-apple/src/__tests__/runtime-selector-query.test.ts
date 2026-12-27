@@ -58,6 +58,32 @@ test('forwards the selector, app scope, and the full runner-execution projection
   );
 });
 
+test('forwards surface in runner call options for querySelector', async () => {
+  await bind().querySelector({
+    selector: { key: 'label', value: 'Settings' },
+    execution: { surface: 'springboard' },
+  });
+  expect(queryAppleRunnerSelector).toHaveBeenLastCalledWith(
+    IOS_SIMULATOR,
+    { key: 'label', value: 'Settings' },
+    undefined,
+    expect.objectContaining({ surface: 'springboard' }),
+    undefined,
+  );
+
+  await bind().querySelector({
+    selector: { key: 'label', value: 'Submit' },
+    options: { appBundleId: APP, surface: 'app' },
+  });
+  expect(queryAppleRunnerSelector).toHaveBeenLastCalledWith(
+    IOS_SIMULATOR,
+    { key: 'label', value: 'Submit' },
+    APP,
+    expect.objectContaining({ surface: 'app' }),
+    undefined,
+  );
+});
+
 test('the hittability probe forwards its mode and projects the runner reading', async () => {
   queryAppleRunnerSelector.mockResolvedValue({
     found: true,

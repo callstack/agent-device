@@ -1,3 +1,5 @@
+import { isCloudPlatform, type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
+import { readCloudGrant, type CloudGrant } from './cloud-grant.ts';
 import {
   chargeSettled,
   checkStopError,
@@ -56,8 +58,10 @@ import {
   CREATE_REJECTED_MESSAGE,
   genericCreateRejection,
   parseCreateRejection,
+  serverCreateRejection,
 } from './cloud-create-rejection.ts';
 import {
+  MAX_RETRY_AFTER_SECONDS,
   MAX_USD_WHOLE_DIGITS,
   MICROS_PER_USD,
   USD_FRACTION_DIGITS,
@@ -69,7 +73,7 @@ type CloudAccess = {
   credentials?: ReadonlySet<string>;
 };
 
-export type CreatedCloudSession = {
+export type CreatedCloudSession = CloudGrant & {
   binding: Omit<CloudSessionBinding, 'generation'>;
   attachment: CloudAttachment;
   viewerUrl?: string;
@@ -92,13 +96,20 @@ const RETRY_CREATION = Symbol('retry cloud session creation');
 // The largest create or attach answer the client reads; a larger one is refused while it streams.
 export const MAX_SESSION_RESPONSE_BYTES = 256 * 1024;
 
+export function assertCloudPlatform(platform: unknown): asserts platform is CloudPlatform {
+  if (!isCloudPlatform(platform)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'connect cloud requires --platform ios, android or harmonyos.',
+    );
+  }
+}
+
 export function readCloudSessionRequest(
   flags: CliFlags,
   accepts: readonly CloudAccept[] = ['agent-device-daemon'],
 ) {
-  if (flags.platform !== 'ios' && flags.platform !== 'android') {
-    throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.');
-  }
+  assertCloudPlatform(flags.platform);
   const needs = flags.needs?.split(',').map((capability) => capability.trim());
   if (needs?.some((capability) => !capability)) {
     throw new AppError('INVALID_ARGS', '--needs requires a comma-separated list of capabilities.');
@@ -157,7 +168,8 @@ export function parseMaxUsdMicros(value: string): string {
 }
 
 // A bare major such as `26` becomes `iOS 26`; any other value reaches the server as given.
-function qualifyCloudOs(os: string, platform: 'ios' | 'android'): string {
+function qualifyCloudOs(os: string, platform: CloudPlatform): string {
+  if (platform === 'harmonyos') return /^(7|7\.0)$/.test(os) ? 'OpenHarmony 7.0' : os;
   return /^\d+$/.test(os) ? `${platform === 'ios' ? 'iOS' : 'Android'} ${os}` : os;
 }
 
@@ -386,8 +398,12 @@ async function waitOutRateLimit(
 
 // Only whole seconds count. An HTTP date or any other value leaves the default retry interval.
 // The value stays a bigint so a huge delay never reaches a timer.
+function readRetryAfterSeconds(value: string | null): bigint | undefined {
+  return value && /^\d+$/.test(value) ? BigInt(value) : undefined;
+}
+
 function readRetryAfterMs(value: string | null): bigint {
-  return value && /^\d+$/.test(value) ? BigInt(value) * 1_000n : 0n;
+  return (readRetryAfterSeconds(value) ?? 0n) * 1_000n;
 }
 
 function observeCreateResponse(
@@ -495,45 +511,25 @@ async function readCreateResponse(
   return { kind: 'created', id: body.id, body };
 }
 
-/**
- * A server failure replays the create, except a refusal the service names: a failed app preload,
- * or a vendor that could not issue its credential.
- */
+// Replay an ambiguous server failure. A named refusal ended this attempt without a booking.
 async function readCreateServerFailure(response: Response, url: URL): Promise<CreateAnswer> {
   const { status } = response;
-  if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
-    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
-    if (body?.error === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason) {
-      throw new AppError(
-        'COMMAND_FAILED',
-        'The cloud provider could not preload the app from --app-url.',
-        {
-          status,
-          reason: CLOUD_SESSION_API_REASONS.appPreloadFailed.reason,
-        },
-      );
-    }
+  const refusal =
+    status === 503
+      ? CLOUD_SESSION_API_REASONS.vendorUnavailable
+      : status === 502 && url.pathname === PRELOADED_SESSIONS_PATH
+        ? CLOUD_SESSION_API_REASONS.appPreloadFailed
+        : undefined;
+  if (!refusal) {
+    await response.body?.cancel();
     return RETRY_CREATION;
   }
-  if (status === 503) {
-    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
-    if (body?.error === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason) {
-      // The service ended the session unclaimed, so a replay under the same key books nothing.
-      throw new AppError(
-        'COMMAND_FAILED',
-        'The cloud service could not start the vendor session.',
-        {
-          status,
-          reason: CLOUD_SESSION_API_REASONS.vendorUnavailable.reason,
-          retriable: true,
-          hint: 'Nothing was booked. Run agent-device connect again, or choose another offering with --vendor.',
-        },
-      );
-    }
-    return RETRY_CREATION;
-  }
-  await response.body?.cancel();
-  return RETRY_CREATION;
+  const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+  if (body?.error !== refusal.reason) return RETRY_CREATION;
+  const seconds = readRetryAfterSeconds(response.headers.get('retry-after'));
+  const delay =
+    seconds !== undefined && seconds <= MAX_RETRY_AFTER_SECONDS ? Number(seconds) : undefined;
+  throw serverCreateRejection(status, refusal.reason, body.message ?? body.detail, delay);
 }
 
 async function readCreateRefusal(
@@ -596,32 +592,39 @@ export type CloudReadinessReceipt = {
  * Reports one readiness observation with the original create key. 204 accepts it, also on replay;
  * 404, 409 and 422 reject it for good. Any other answer leaves the receipt for a later attempt.
  */
-export async function postCloudReadinessReceipt(
+export function postCloudReadinessReceipt(
   access: CloudAccess,
   id: string,
   key: string,
   { elapsedMs, device, timings }: CloudReadinessReceipt,
 ): Promise<ReadinessReceiptOutcome> {
-  if (!isSessionId(id)) throw invalidSession();
-  assertSafeAllocationId(id, access);
+  return postCloudReceipt(access, id, key, 'readiness', {
+    elapsedMs,
+    ...(device ? { device } : {}),
+    ...(timings?.length ? { timings } : {}),
+  });
+}
+
+export async function postCloudReceipt(
+  access: CloudAccess,
+  id: string,
+  key: string,
+  route: 'readiness' | 'build-receipts',
+  receipt: CloudReadinessReceipt | import('./build-receipt.ts').CloudBuildReceipt,
+): Promise<ReadinessReceiptOutcome> {
+  const url = sessionUrl(access, id);
+  url.pathname += `/${route}`;
   try {
-    const response = await fetchCloudApi(
-      new URL(`${SESSIONS_PATH}/${id}/readiness`, access.cloudBaseUrl),
-      {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${access.accessToken}`,
-          'content-type': 'application/json',
-          'Idempotency-Key': key,
-        },
-        body: JSON.stringify({
-          elapsedMs,
-          ...(device ? { device } : {}),
-          ...(timings?.length ? { timings } : {}),
-        }),
-        signal: AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS),
+    const response = await fetchCloudApi(url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${access.accessToken}`,
+        'content-type': 'application/json',
+        'Idempotency-Key': key,
       },
-    );
+      body: JSON.stringify(receipt),
+      signal: route === 'readiness' ? AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS) : undefined,
+    });
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 204 || response.status === 200) return 'accepted';
     if ([404, 409, 422].includes(response.status)) return 'rejected';
@@ -737,13 +740,13 @@ function sessionUrl(access: CloudAccess, id: string): URL {
   return new URL(`${SESSIONS_PATH}/${id}`, access.cloudBaseUrl);
 }
 
-const SESSION_PHASES: Record<string, CloudSessionObservation['phase']> = {
-  running: 'active',
-  allocating: 'active',
-  ending: 'ending',
-  failed: 'ended',
-  settled: 'ended',
-};
+const SESSION_PHASES = new Map<string, CloudSessionObservation['phase']>([
+  ['running', 'active'],
+  ['allocating', 'active'],
+  ['ending', 'ending'],
+  ['failed', 'ended'],
+  ['settled', 'ended'],
+]);
 
 /** A session body that names `id`, or undefined. A provider stop refusal throws its message. */
 function observeSession(
@@ -752,7 +755,7 @@ function observeSession(
   access: CloudAccess,
   retryAfter: string | null,
 ): CloudSessionObservation | undefined {
-  const phase = typeof body?.state === 'string' ? SESSION_PHASES[body.state] : undefined;
+  const phase = typeof body?.state === 'string' ? SESSION_PHASES.get(body.state) : undefined;
   if (!body || body.id !== id || !phase) return undefined;
   const credentials = sessionCredentials(access, body);
   checkStopError(body, credentials);
@@ -853,7 +856,7 @@ function parseCloudSession(
   );
   if (
     !attachment ||
-    (platform !== 'ios' && platform !== 'android') ||
+    !isCloudPlatform(platform) ||
     platform !== request.platform ||
     !isPublicCatalogId(vendor) ||
     (request.vendor && vendor !== request.vendor) ||
@@ -886,6 +889,7 @@ function parseCloudSession(
     attachment,
     viewerUrl: safeViewerUrl,
     fallbackFrom: readFallbackFrom(fallbackFrom),
+    ...readCloudGrant(record, request, sessionCredentials(access, record)),
   };
 }
 

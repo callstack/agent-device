@@ -1,7 +1,7 @@
 import type { RuntimeOperationName } from './runtime-operation-names.ts';
 import type { RuntimeOperationFact } from './platform-runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { Interactor, RunnerContext } from './interactor-types.ts';
+import type { ApplicationLaunchReport, Interactor, RunnerContext } from './interactor-types.ts';
 import type { RunnerLogicalLeaseContext } from './runner-lease-context.ts';
 import type { SessionSurface } from './session-surface.ts';
 import type { ProviderPortReverseOptions } from './provider-device-runtime.ts';
@@ -289,6 +289,12 @@ export type LaunchConfirmationAbsent = Readonly<{
 type OpenApplicationOutcomeBase = Readonly<{
   /** The app the open reached. The daemon reads it only when the input carried no `appBundleId`. */
   appBundleId?: string;
+  /** `performance.now()` at the launch, from an owner whose `appState` can tell how it ended. */
+  launchedAtMs?: number;
+  /** The launch itself proved that the app ended, so no state read has to confirm it. */
+  endedBy?: ApplicationLaunchReport['endedBy'];
+  /** As the launch reports it: `open --activity` opens one of these. */
+  otherLauncherActivities?: ApplicationLaunchReport['otherLauncherActivities'];
   /** The owner dispatched a URL without identifying its handler. */
   urlHandlerUnknown?: true;
   /** Launching the app before sending a URL can restart a running instance. */
@@ -300,6 +306,8 @@ type OpenApplicationOutcomeBase = Readonly<{
    * foreground before its dispatch; an unreadable read claims nothing.
    */
   alreadyForeground?: true;
+  /** Publishes what the owner withholds until the daemon has published the session of this open. */
+  commit?: () => void;
   timing: OpenApplicationTiming;
 }>;
 
@@ -320,6 +328,8 @@ export type CloseApplicationInput = Readonly<{
   surface: SessionSurface;
   /** A selector-only close establishes readiness inside its admitted lifecycle binding. */
   ensureReady?: boolean;
+  /** Only session teardown may skip the native app stop after a provider disconnects. */
+  endingSession?: true;
   /**
    * `kill` asks for system-initiated process death of the positional target (Maestro `killApp`);
    * absent means an ordinary close. A backend without such a primitive closes normally.
@@ -334,6 +344,11 @@ export type CloseApplicationFinalizationInput = Readonly<{
   surface: SessionSurface;
   retainRunner: boolean;
   stateDir: string;
+  /**
+   * The running app must keep running: a parent session still names it, or the platform refused a
+   * close that named an app. A failed close without an app does not set it.
+   */
+  keepsApp?: boolean;
   /** Daemon shutdown defers runner termination to the gateway's single final phase. */
   daemonShutdown?: boolean;
   /** `close --shutdown` is an admitted close finalization effect, never a daemon fallback. */

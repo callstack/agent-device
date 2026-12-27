@@ -104,7 +104,28 @@ final class RunnerTests: XCTestCase {
   /// elsewhere (an agent's round trip is 190-260 ms) has satisfied it and waits for nothing.
   /// `nil` = no activation is pending stabilization.
   var firstInteractionWindow: FirstInteractionWindow?
-  var activeRecording: ScreenRecorder?
+  let recordingLock = NSLock()
+  private var _activeRecording: ScreenRecorder?
+  var activeRecording: ScreenRecorder? {
+    get {
+      recordingLock.lock()
+      defer { recordingLock.unlock() }
+      return _activeRecording
+    }
+    set {
+      recordingLock.lock()
+      _activeRecording = newValue
+      recordingLock.unlock()
+    }
+  }
+
+  func takeActiveRecording() -> ScreenRecorder? {
+    recordingLock.lock()
+    defer { recordingLock.unlock() }
+    let recorder = _activeRecording
+    _activeRecording = nil
+    return recorder
+  }
   let commandJournal = RunnerCommandJournal()
   let inFlightCommandLock = NSLock()
   /// Waits of an execution whose `commandId` is in flight, keyed by the execution's identity so the one
@@ -178,6 +199,7 @@ final class RunnerTests: XCTestCase {
   // `xctestRecordedFailureResponse` and target invalidation fire byte-for-byte
   // like a field failure. Production builds compile none of this.
   var textInputProbeIssueForTesting: XCTIssue?
+  var textInputListingsForTesting = 0
 
   /// Simulates an app tree read that returns no descendants without an issue or exception.
   var textInputProbeBlindForTesting = false
@@ -245,6 +267,17 @@ final class RunnerTests: XCTestCase {
   var systemModalHostAppOverrideForTesting: XCUIApplication?
   var alertResolutionOverrideForTesting: (@MainActor (Date) -> AlertResolution)?
   var alertButtonHittabilityProbeOverrideForTesting: (@MainActor (Date) -> Bool)?
+  // Replaces the acquisition's one reported-button read, so a test can drive the choice with
+  // recorded facts — a twin the screen does not carry, a stale frame, a presentation that differs
+  // from the live prompt — while the choice, the handle query and the verification around it stay
+  // production. nil keeps the production read. Production never compiles this property.
+  var alertButtonReportsForTesting: ((XCUIElement, Date) throws -> RunnerTests.ReportedAlertButtons)?
+  // Replaces the candidate identity read the labeled acquisition performs for each handle the
+  // label query answers, so a test can inject a failure at the exact throwing predicate seam
+  // while the report and the query around it stay production. The second argument is the reported
+  // frame normalized into the screen's space. nil keeps the production read. Production never
+  // compiles this property.
+  var alertButtonCandidateReadForTesting: ((XCUIElement, CGRect, Date) throws -> Bool)?
   // Unit-test-only seam for the in-place surface probe (`presentedSystemSurfaceHost`): a registered
   // host is an out-of-process XPC service that only comes up because some app presented it, and
   // `open` refuses to launch one, so the foreground answer for every registered host is supplied

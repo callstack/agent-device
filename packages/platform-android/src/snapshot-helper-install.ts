@@ -220,9 +220,8 @@ export function createAndroidHelperInstallStep(
   return {
     ...check,
     prepare,
-    // A route-less command can only launch one-shot. Verify inside that turn, once per launch.
-    prepareForLaunch: () => (cacheKey ? prepare() : undefined),
-    firstReason: () => firstReason,
+    /** `current` when no launch needed the check: a ready session served the command. */
+    firstReason: () => firstReason ?? 'current',
   };
 }
 

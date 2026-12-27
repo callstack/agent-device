@@ -24,12 +24,70 @@ describe('debugging command interface', () => {
     });
   });
 
+  test('reads debug crashes inputs', () => {
+    expect(
+      debugCliReader(['crashes'], {
+        udid: 'DEVICE-1',
+        match: 'JetsamEvent',
+        limit: 5,
+        out: './crashes',
+      } as CliFlags),
+    ).toEqual({
+      action: 'crashes',
+      udid: 'DEVICE-1',
+      match: 'JetsamEvent',
+      limit: 5,
+      out: './crashes',
+    });
+  });
+
   test('rejects unsupported debug actions', () => {
     expect(() => debugCliReader(['live'], {} as CliFlags)).toThrow(
       expect.objectContaining({
         code: 'INVALID_ARGS',
-        message: expect.stringContaining('debug supports only symbols'),
+        message: expect.stringContaining('debug supports only symbols and crashes'),
       }),
     );
+  });
+
+  test('dispatches symbols and crashes to client.debug', async () => {
+    let seenSymbols: unknown;
+    let seenCrashes: unknown;
+    const fakeClient = {
+      debug: {
+        symbols: async (opts: unknown) => {
+          seenSymbols = opts;
+          return { kind: 'debugSymbols' };
+        },
+        crashes: async (opts: unknown) => {
+          seenCrashes = opts;
+          return { kind: 'debugCrashes' };
+        },
+      },
+    } as never;
+
+    await debugCommandFacet.definition.invoke(fakeClient, {
+      action: 'symbols',
+      artifact: 'crash.ips',
+      dsym: 'App.dSYM',
+    });
+    expect(seenSymbols).toEqual({
+      action: 'symbols',
+      artifact: 'crash.ips',
+      dsym: 'App.dSYM',
+    });
+
+    await debugCommandFacet.definition.invoke(fakeClient, {
+      action: 'crashes',
+      match: 'JetsamEvent',
+      limit: 5,
+      out: './crashes',
+    });
+    expect(seenCrashes).toEqual({
+      action: 'crashes',
+      match: 'JetsamEvent',
+      limit: 5,
+      out: './crashes',
+    });
   });
 });

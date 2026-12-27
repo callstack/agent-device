@@ -127,6 +127,21 @@ skipOnWindows.each(['./missing/.', 'missing/..', '~/', '~'])(
   },
 );
 
+test('Windows script destinations expand backslash home prefixes', () => {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try {
+    expect(
+      resolveScriptDestination(String.raw`~\flows\journey.ad`, {
+        cwd: String.raw`C:\work`,
+        env: { HOME: String.raw`C:\Users\alice` },
+      }),
+    ).toBe(String.raw`C:\Users\alice\flows\journey.ad`);
+  } finally {
+    Object.defineProperty(process, 'platform', original!);
+  }
+});
+
 test.each([
   { spelled: 'C:\\di:r\\journey.ad', blames: 'path' },
   { spelled: 'C:\\dir\\a:b.ad', blames: 'name' },

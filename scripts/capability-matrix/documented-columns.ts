@@ -1,13 +1,15 @@
-// DeviceRouter providers whose command admission is not collected. Their cells
-// come from the plugin documentation, or from a dated live run where the text
-// says so. Every other cell stays unverified until a collector answers for the
-// provider.
+// DeviceRouter providers whose command admission is not collected. Cells cite
+// documentation, plugin code or dated live runs. Other cells stay unverified.
+
+import type { RowId } from './annotations.ts';
+
+export type DocumentedCells = Readonly<Partial<Record<RowId, string>>>;
 
 export type DocumentedColumn = Readonly<{
   id: string;
   label: string;
   /** Cell text by row id. */
-  cells: Readonly<Record<string, string>>;
+  cells: DocumentedCells;
 }>;
 
 const perDocs = (text: string): string => `${text} (per plugin docs)`;
@@ -17,19 +19,20 @@ const HOST_INPUT_DENIED = '`REMOTE_HOST_INPUT_DENIED`';
 const HOSTED_CELLS = {
   'snapshot-tree': perDocs('`snapshot -i` works'),
   fold: perDocs('No'),
-};
+} satisfies DocumentedCells;
 
-function documented(
-  id: string,
-  label: string,
-  cells: Readonly<Record<string, string>>,
-): DocumentedColumn {
+function documented(id: string, label: string, cells: DocumentedCells): DocumentedColumn {
   return { id: `documented-${id}`, label, cells: { ...HOSTED_CELLS, ...cells } };
 }
 
 export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
   documented('adc', 'ADC', {
-    install: perDocs('Install: yes'),
+    install: 'Supported by the plugin for APKs; unverified live',
+    uninstall: 'Supported by the plugin; unverified live',
+    'install-source': 'Supported by the plugin for APKs; unverified live',
+    apps: 'Supported by the plugin; unverified live',
+    'app-state': 'Supported by the plugin (package and activity); unverified live',
+    push: 'Supported by the plugin via Android broadcasts; unverified live',
     settings: perDocs(
       'Location on and off, appearance, locale, and permission for the session app; location coordinates are unavailable',
     ),
@@ -60,15 +63,3 @@ export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
       'Requires an HTTP(S) URL, or the CLI returns `INVALID_ARGS` (per the CLI argument check); URL installation unverified',
   }),
 ];
-
-/** Row ids a column documents that the matrix does not have. */
-export function unknownDocumentedRows(
-  columns: readonly DocumentedColumn[],
-  rowIds: ReadonlySet<string>,
-): string[] {
-  return columns.flatMap((column) =>
-    Object.keys(column.cells)
-      .filter((rowId) => !rowIds.has(rowId))
-      .map((rowId) => `${column.id}: ${rowId}`),
-  );
-}

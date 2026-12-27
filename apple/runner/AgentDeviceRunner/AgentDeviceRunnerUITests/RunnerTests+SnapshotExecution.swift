@@ -24,13 +24,22 @@ extension RunnerTests {
         if self.requestLitPanel != nil, let refusal = Self.litPanelBackendPinRefusal(command) {
           return .response(refusal)
         }
-        var target = context.observation == nil
-          ? self.takeSnapshotCaptureTarget(app: context.app)
-          : SnapshotCaptureTarget(
+        var target: SnapshotCaptureTarget
+        if context.observation != nil {
+          target = SnapshotCaptureTarget(
             app: context.app,
             bundleId: command.appBundleId?.trimmedNonEmpty,
             processIdentifier: Self.processIdentifier(of: context.app)
           )
+        } else if context.servesSpringboard {
+          target = SnapshotCaptureTarget(
+            app: context.app,
+            bundleId: Self.springboardBundleId,
+            processIdentifier: Self.processIdentifier(of: context.app)
+          )
+        } else {
+          target = self.takeSnapshotCaptureTarget(app: context.app)
+        }
         target.litPanelSurface = self.litPanelState.surface
         target.refusesSystemAlertSubstitution = context.observation != nil
         // Snapshot commands skip `executePrepared`, which starts every other command without a
@@ -39,6 +48,11 @@ extension RunnerTests {
         if self.requestLitPanel == nil {
           target.soleScreenSize = self.commandSoleScreenSize()
         }
+        target.checksSpringboardOverlay =
+          context.systemSurface == nil
+          && context.observation == nil
+          && !context.servesSpringboard
+          && self.requestLitPanel == nil
         return .capture(
           target,
           systemSurface: context.systemSurface,
@@ -203,5 +217,62 @@ extension RunnerTests {
     applyMainOwnedSnapshotState("target_invalidation") {
       self.invalidateCachedTarget(reason: "ax_snapshot_failure")
     }
+  }
+
+  /// Checks on physical iOS devices whether a full-screen SpringBoard overlay covers the session
+  /// app so the host can disclose it while keeping the app tree intact. Uses only the finished
+  /// capture's `reported` viewport (no extra live `app.frame` or orientation read) and skips
+  /// simulators, penalized XCTest channels, non-`reported` viewports, and windowed layouts.
+  func detectSpringboardOverlayCovering(
+    target: SnapshotCaptureTarget,
+    snapshotViewport: SnapshotViewportPayload?
+  ) -> Bool {
+#if os(iOS) && !targetEnvironment(simulator)
+    guard !hasAbandonedMainThreadWork(),
+      !isSnapshotXCTestChannelPenalized(bundleId: target.bundleId),
+      let referenceFrame = SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
+        viewportKind: snapshotViewport?.kind,
+        viewportRect: snapshotViewport?.rect.map {
+          CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+        },
+        portraitSize: target.soleScreenSize
+      )
+    else { return false }
+    do {
+      return try runMainThreadWork(
+        "springboard_overlay_probe",
+        timeout: 1,
+        timeoutError: Self.mainThreadExecutionTimeoutError
+      ) {
+        self.springboardOverlayCoversApp(target: target, referenceFrame: referenceFrame)
+      }
+    } catch {
+      NSLog("AGENT_DEVICE_RUNNER_SPRINGBOARD_OVERLAY_PROBE_FAILED=%@", String(describing: error))
+      return false
+    }
+#else
+    return false
+#endif
+  }
+
+  @MainActor
+  func springboardOverlayCoversApp(
+    target: SnapshotCaptureTarget,
+    referenceFrame: CGRect
+  ) -> Bool {
+#if os(iOS) && !targetEnvironment(simulator)
+    guard let springboardPid = Self.processIdentifier(of: springboard), springboardPid > 0 else {
+      return false
+    }
+    return SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
+      referenceFrame: referenceFrame,
+      targetBundleId: target.bundleId,
+      targetProcessId: target.processIdentifier,
+      springboardProcessId: springboardPid,
+      springboardOwnsPoint: { self.springboardOwns(point: $0) }
+    )
+#else
+    return false
+#endif
   }
 }

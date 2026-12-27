@@ -19,6 +19,7 @@ import type {
   AppListOptions,
   AppOpenOptions,
   AppOpenResult,
+  AppPullOptions,
   AppPushOptions,
   ActionButtonCommandOptions,
   FoldCommandOptions,
@@ -117,6 +118,8 @@ import type { BatchRunResult } from '@agent-device/command-registry/batch';
 import type {
   AgentArtifactsResult,
   CloudProviderSessionResult,
+  DebugCrashesOptions,
+  DebugCrashesResult,
   DebugSymbolsOptions,
   DebugSymbolsResult,
 } from '@agent-device/contracts/observability';
@@ -193,6 +196,7 @@ export type AgentDeviceClient = {
     open: (options: AppOpenOptions) => Promise<AppOpenResult>;
     close: (options?: AppCloseOptions) => Promise<AppCloseResult>;
     push: (options: AppPushOptions) => Promise<CommandResult<'push'>>;
+    pull: (options: AppPullOptions) => Promise<CommandResult<'pull'>>;
     triggerEvent: (options: AppTriggerEventOptions) => Promise<CommandResult<'trigger-app-event'>>;
   };
   materializations: {
@@ -267,6 +271,7 @@ export type AgentDeviceClient = {
   };
   debug: {
     symbols: (options: DebugSymbolsOptions) => Promise<DebugSymbolsResult>;
+    crashes: (options?: DebugCrashesOptions) => Promise<DebugCrashesResult>;
   };
   recording: {
     record: (options: RecordOptions) => Promise<CommandResult<'record'>>;

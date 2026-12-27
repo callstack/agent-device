@@ -124,7 +124,6 @@ async function prepareTouchHelper(device: DeviceInfo, signal?: AbortSignal) {
     await import('./automation-helper-artifact.ts');
   requireHelperAdmission(route.deviceKey);
   const prepared = await planAndroidAutomationHelper(route, signal);
-  await prepared.installCheck.prepareForLaunch();
   signal?.throwIfAborted();
   return { ...prepared, identity: androidAutomationHelperIdentity(prepared.artifact) };
 }

@@ -139,7 +139,7 @@ export function createPidScopedAppLogRuntimeOwner<
     ownsDevice: (device) => device.platform === options.family,
     inspectFacts: async (device) => {
       const transport = await host.processTransports.resolve(device);
-      return createFacts(device, transport, options);
+      return createFacts(device, transport, owner, options);
     },
     bind: async (request) => {
       if (request.intent.kind === 'exact-owner' && !sameRuntimeOwner(request.intent.owner, owner)) {
@@ -207,7 +207,7 @@ function createBinding<Family extends Platform, Descriptor extends PidScopedDesc
   return Object.freeze({
     device,
     owner,
-    facts: createFacts(device, transport, options),
+    facts: createFacts(device, transport, owner, options),
     operations,
     [Symbol.asyncDispose]: async () => undefined,
   });
@@ -216,6 +216,7 @@ function createBinding<Family extends Platform, Descriptor extends PidScopedDesc
 function createFacts<Family extends Platform, Descriptor extends PidScopedDescriptorPaths>(
   device: DeviceInfo,
   transport: AppLogProcessTransport,
+  owner: RuntimeOwnerRef,
   options: PidScopedAppLogRuntimeOptions<Family, Descriptor>,
 ): RuntimeFacts<AppLogRuntimeOperations> {
   const start = transport.start
@@ -230,7 +231,7 @@ function createFacts<Family extends Platform, Descriptor extends PidScopedDescri
       family: options.family,
       kind: device.kind,
       ...(device.target === undefined ? {} : { target: device.target }),
-      providerMode: transport.mode,
+      providerMode: owner.kind === 'provider-runtime' ? owner.kind : transport.mode,
     },
     operations: {
       appLogInspect: available,

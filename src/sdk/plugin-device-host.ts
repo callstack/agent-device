@@ -10,7 +10,11 @@ import type {
   StartMetroForward,
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { AppsFilter } from '@agent-device/contracts/device';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
+import type {
+  HarmonyProviderBinding,
+  HarmonyServerEndpoint,
+} from '@agent-device/contracts/platform-plugin';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type {
   DeviceBindingRequest,
@@ -63,10 +67,15 @@ export type ProviderAndroidHost = Readonly<{
     invocation?: AndroidAdbInvocation,
   ): AppError;
   /**
-   * The Android interactor for one leased device, bound to that lease's executor. The platform owns
-   * the interactor; the provider owns only the executor it answers through.
+   * The Android interactor for one leased device, bound to that lease's executor. Pass the current
+   * request's runner for cancellation and app-scoped helper sessions. The platform owns the
+   * interactor and the provider owns the executor.
    */
-  createLeaseInteractor(device: DeviceInfo, adb: AndroidAdbProvider): Interactor;
+  createLeaseInteractor(
+    device: DeviceInfo,
+    adb: AndroidAdbProvider,
+    runner?: Pick<RunnerContext, 'signal' | 'appBundleId'>,
+  ): Interactor;
   /**
    * A new adb route for one lease or provider session, to set on the provider it hands out. Helper
    * state is keyed by it. `teardown` reaches the lease's device without the public executor, which
@@ -182,6 +191,13 @@ export type ProviderHostKit = Readonly<{
 export type ProviderHostCapabilities = Readonly<{
   /** The daemon's own state directory. */
   stateDir: string;
+  /**
+   * Binds the installed HarmonyOS plugin to the HDC server that `endpoint` names at each command.
+   * The provider runs that server and calls `close` when its runtime ends.
+   */
+  loadHarmony(
+    endpoint: () => HarmonyServerEndpoint,
+  ): Promise<HarmonyProviderBinding & { close(): Promise<void> }>;
   loadAndroid(): Promise<ProviderAndroidHost>;
   loadApple(): Promise<ProviderAppleHost>;
   loadHostKit(): Promise<ProviderHostKit>;

@@ -229,7 +229,10 @@ test('a physical iPad is refused with the pending-evidence reason, naming its ow
   );
 });
 
-const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
+const MACOS_SURFACE_BACKENDS: Record<
+  Exclude<SessionSurface, 'springboard'>,
+  MacOsSurfaceBackend
+> = {
   app: 'xctest',
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
@@ -241,7 +244,9 @@ const MACOS_CROP_TARGETS: Record<MacOsSurfaceBackend, CropTargetDevice['target']
 };
 
 test.each([
-  ...SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
+  ...SESSION_SURFACES.filter(
+    (surface): surface is Exclude<SessionSurface, 'springboard'> => surface !== 'springboard',
+  ).map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
   [undefined, 'xctest'] as const,
 ])('a macOS %s session crops in the frame of the backend that captures it', (surface, backend) => {
   expect(classifyScreenshotCropTarget(MACOS_DEVICE, surface)).toBe(MACOS_CROP_TARGETS[backend]);

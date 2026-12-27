@@ -50,6 +50,7 @@ import { isBoundedCompositeRequest, resolveLeaseScope } from '../core/lease-cont
 import {
   admitRequestLeaseForLockedScope,
   inspectSessionProviderReleaseOnClose,
+  parentLeaseHold,
 } from '../sessions/lease-lifecycle.ts';
 import {
   applyRequestCommandDefaults,
@@ -123,7 +124,10 @@ import {
 } from '../core/daemon-policy.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import { deviceClaimConflictError } from '../resources/device/device-claim-conflict.ts';
-import { createRequestDeviceAccess } from './request-device-access.ts';
+import {
+  createRequestDeviceAccess,
+  resolveTestAttemptParentClaim,
+} from './request-device-access.ts';
 import {
   requestDispatchLedger,
   type RequestDispatchLedger,
@@ -267,6 +271,7 @@ export async function createRequestExecutionScope(params: {
     session: sessionName,
     logPath: requestLog.path,
     logRecord: requestLog.ref,
+    runnerLogPath,
   });
   emitDiagnostic({
     level: 'info',
@@ -562,6 +567,89 @@ export async function createRequestExecutionScope(params: {
       }
     };
 
+    // #5129: a bounded step (e.g. an attempt's install) is admitted under the same verified
+    // parent coverage acquisition uses; the parent's liveness is resolved fresh here.
+    const admitBoundedStep = async (existingRef: SessionRef | undefined) => {
+      const session = existingRef?.session;
+      const attemptParent = resolveTestAttemptParentClaim({ req: scopedReq, sessionStore });
+      const { admitBoundedCompositeResourceRequest } =
+        await import('../core/composite-resource-admission.ts');
+      await admitBoundedCompositeResourceRequest({
+        req: scopedReq,
+        session,
+        validateSessionReopen: async (current) => {
+          const { resolveExistingOpenRequest } =
+            await import('../sessions/session-lifecycle/internal/session-open.ts');
+          const resolution = await resolveExistingOpenRequest({
+            req: scopedReq,
+            session: current,
+            platformServices: scope.platformServices,
+          });
+          if (resolution.type === 'response' && !resolution.response.ok) {
+            const { code, message, details } = resolution.response.error;
+            throw new AppError(code, message, details);
+          }
+        },
+        closeWouldReleaseProviderLease: async () => {
+          if (!session?.lease) return false;
+          const facts =
+            scopedReq.flags?.shutdown === true
+              ? await scope.inspectFacts(session.device)
+              : undefined;
+          const shutdownRequested =
+            facts?.device.providerMode === 'provider-runtime' &&
+            facts.operations.shutdownTarget.available;
+          // #5129: the verified parent retains the inherited lease, so a close that releases
+          // nothing is no provider disposal. An explicit --shutdown on a provider device would
+          // instead need the provider's shutdown effect, which retention withholds: keep the
+          // disposal refusal for that close rather than run it and falsely report the shutdown.
+          if (
+            !shutdownRequested &&
+            existingRef &&
+            parentLeaseHold({
+              req: scopedReq,
+              ref: existingRef,
+              session,
+              sessionStore,
+            }) !== 'none'
+          )
+            return false;
+          return inspectSessionProviderReleaseOnClose({
+            shutdownRequested,
+            session,
+            leaseRegistry,
+            leaseLifecycleProvider: params.leaseLifecycleProvider,
+          });
+        },
+        claimRecovery: {
+          currentSessionExists: Boolean(session),
+          resolveDevice: async () => {
+            const selected = await resolveBoundedClaimDevice(
+              prepareLockedRequestBinding({ req: scopedReq, existingRef }).req,
+              session,
+              params.host.env,
+              scope.platformServices,
+            );
+            assertHostDevice(scopedReq, selected);
+            await scopedReq.internal?.retainDeviceExecutionLock?.(selected.id);
+            return selected;
+          },
+          hasInMemorySessionOwner: (device) => sessionStore.findByDevice(device.id) !== undefined,
+          session: sessionName,
+          workspace: requestCwd(scopedReq, params.host),
+          stateDir: sessionStore.resolveDaemonStateDir(),
+          env: params.host.env,
+          observeDeviceBoot: scope.platformServices.deviceBootObservation,
+          claimConflictError,
+          coveredClaimIsOwnedByRequest: (claim) => {
+            const root = resolveCallerScopeRoot(scopedReq.meta?.cwd);
+            return !root || resolveCallerScopeRoot(claim.workspace) === root;
+          },
+          ...(attemptParent === undefined ? {} : { attemptParent }),
+        },
+      });
+    };
+
     const scope: RequestExecutionScope = {
       host: params.host,
       req: scopedReq,
@@ -632,70 +720,7 @@ export async function createRequestExecutionScope(params: {
           const existingDevice = existingRef?.session.device;
           if (isAndroidSessionObservation(scopedReq, existingDevice))
             return await runObservation(existingDevice);
-          const session = existingRef?.session;
-          const boundedResources = boundedStep
-            ? await import('../core/composite-resource-admission.ts')
-            : undefined;
-          if (boundedResources) {
-            await boundedResources.admitBoundedCompositeResourceRequest({
-              req: scopedReq,
-              session,
-              validateSessionReopen: async (current) => {
-                const { resolveExistingOpenRequest } =
-                  await import('../sessions/session-lifecycle/internal/session-open.ts');
-                const resolution = await resolveExistingOpenRequest({
-                  req: scopedReq,
-                  session: current,
-                  platformServices: scope.platformServices,
-                });
-                if (resolution.type === 'response' && !resolution.response.ok) {
-                  const { code, message, details } = resolution.response.error;
-                  throw new AppError(code, message, details);
-                }
-              },
-              closeWouldReleaseProviderLease: async () => {
-                if (!session?.lease) return false;
-                const facts =
-                  scopedReq.flags?.shutdown === true
-                    ? await scope.inspectFacts(session.device)
-                    : undefined;
-                return inspectSessionProviderReleaseOnClose({
-                  shutdownRequested:
-                    facts?.device.providerMode === 'provider-runtime' &&
-                    facts.operations.shutdownTarget.available,
-                  session,
-                  leaseRegistry,
-                  leaseLifecycleProvider: params.leaseLifecycleProvider,
-                });
-              },
-              claimRecovery: {
-                currentSessionExists: Boolean(session),
-                resolveDevice: async () => {
-                  const selected = await resolveBoundedClaimDevice(
-                    prepareLockedRequestBinding({ req: scopedReq, existingRef }).req,
-                    session,
-                    params.host.env,
-                    scope.platformServices,
-                  );
-                  assertHostDevice(scopedReq, selected);
-                  await scopedReq.internal?.retainDeviceExecutionLock?.(selected.id);
-                  return selected;
-                },
-                hasInMemorySessionOwner: (device) =>
-                  sessionStore.findByDevice(device.id) !== undefined,
-                session: sessionName,
-                workspace: requestCwd(scopedReq, params.host),
-                stateDir: sessionStore.resolveDaemonStateDir(),
-                env: params.host.env,
-                observeDeviceBoot: scope.platformServices.deviceBootObservation,
-                claimConflictError,
-                coveredClaimIsOwnedByRequest: (claim) => {
-                  const root = resolveCallerScopeRoot(scopedReq.meta?.cwd);
-                  return !root || resolveCallerScopeRoot(claim.workspace) === root;
-                },
-              },
-            });
-          }
+          if (boundedStep) await admitBoundedStep(existingRef);
           throwIfRequestCanceled(scopedReq.meta?.requestId);
           scope.admittedRef = existingRef;
           scopedReq = admitLease(addressed, admitted?.assertSuccessorCurrent);

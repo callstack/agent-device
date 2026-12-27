@@ -22,6 +22,10 @@ struct SnapshotCaptureTarget {
   /// failed, the platform has no such screen, or the request names a lit panel (its plan has no
   /// private-AX tier).
   var soleScreenSize: CGSize = .zero
+  /// True on regular app snapshots where the post-alert physical-iOS SpringBoard overlay warning
+  /// probe may run. False on observe-only, explicit SpringBoard, registered system-surface, and
+  /// multi-panel captures.
+  var checksSpringboardOverlay = false
 }
 
 /// The system-alert tier would have answered a capture that must come from the app.

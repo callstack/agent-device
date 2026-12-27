@@ -45,10 +45,6 @@ export async function getAndroidAppStateWithAdb(
   return await read(adb, signal);
 }
 
-export {
-  forceStopAndroidAppWithAdb,
-  openAndroidAppWithAdb,
-} from '@agent-device/platform-android/mechanics';
 export { captureAndroidLogcatWithAdb } from '@agent-device/platform-android/mechanics';
 export {
   dismissAndroidKeyboardWithAdb,

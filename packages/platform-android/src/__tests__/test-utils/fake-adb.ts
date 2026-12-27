@@ -21,6 +21,22 @@ export type FakeAdbProviderExtras = AndroidAdbProvider extends infer P
     : never
   : never;
 
+/**
+ * Answers a `query-activities` read for a package whose `category` activities are `components`, by
+ * default one `<package>/.Main` launcher. The other categories match nothing.
+ */
+export function fakeActivityQuery(
+  args: readonly string[],
+  components: readonly string[] = [`${args.at(-1)}/.Main`],
+  category = 'android.intent.category.LAUNCHER',
+): string | undefined {
+  if (!args.includes('query-activities')) return undefined;
+  if (!args.includes(category)) return 'No activities found';
+  return [`${components.length} activities found:`, ...components.map((c) => `    ${c}`)].join(
+    '\n',
+  );
+}
+
 export async function withFakeAdb<T>(
   script: FakeAdbScript,
   run: (ctx: { calls: (readonly string[])[]; device: DeviceInfo }) => Promise<T>,

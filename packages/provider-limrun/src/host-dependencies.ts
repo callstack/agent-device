@@ -76,7 +76,9 @@ export async function createLimrunRuntimeDependencies(
 }
 
 /** The capabilities the daemon adds to a `setup` host; refuses a host without them. */
-function requireHostCapabilities(host: DeviceProviderPluginHost): ProviderHostCapabilities {
+function requireHostCapabilities(
+  host: DeviceProviderPluginHost,
+): Omit<ProviderHostCapabilities, 'loadHarmony'> {
   const { stateDir, loadAndroid, loadApple, loadHostKit } = host;
   if (stateDir !== undefined && loadAndroid && loadApple && loadHostKit)
     return { stateDir, loadAndroid, loadApple, loadHostKit };

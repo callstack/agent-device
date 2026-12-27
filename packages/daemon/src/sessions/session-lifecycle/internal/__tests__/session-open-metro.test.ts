@@ -642,3 +642,33 @@ test('close releases all mixed-port Android reverses, retrying only failed remov
   expect(second).toHaveBeenCalledTimes(1);
   expect(third).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  { positionals: ['example://login'] },
+  { positionals: ['com.example.demo', 'example://login'] },
+])(
+  'open $positionals can reuse the default reverse when run-as is unavailable',
+  async ({ positionals }) => {
+    const { store, open, close } = metroSession();
+    const release = vi.fn(async () => {});
+    const create = vi.fn(async () => release);
+    const reason = 'android_run_as_unavailable';
+    mockApplyRuntimeHints.mockRejectedValue(
+      Object.assign(new Error('run-as failed'), { details: { reason } }),
+    );
+    expect(await open(8081, create)).toMatchObject({
+      ok: true,
+      data: { metroPreferencesNotWritten: { reason } },
+    });
+    const result = await runSessionCommand(
+      store,
+      { session: 'metro-route', command: 'open', positionals, flags: { platform: 'android' } },
+      bindMetro(create),
+    );
+    expect(result).toMatchObject({ ok: true, data: { metroPreferencesNotWritten: { reason } } });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
+    await close();
+    expect(release).toHaveBeenCalledTimes(1);
+  },
+);

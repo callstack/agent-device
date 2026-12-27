@@ -44,8 +44,7 @@ extension RunnerTests {
       plan: SynthesizedDragPlan(points: points, context: context),
       durationMs: durationMs,
       message: message,
-      profile: scrollDragProfile(releaseBehavior: releaseBehavior),
-      allowSimulatorScroll: releaseBehavior == .controlled && points.y2 < points.y
+      profile: scrollDragProfile(releaseBehavior: releaseBehavior)
     )
 #else
     return try executeDragGesture(
@@ -191,8 +190,7 @@ extension RunnerTests {
     plan: SynthesizedDragPlan,
     durationMs: Double,
     message: String,
-    profile: SynthesizedDragProfile,
-    allowSimulatorScroll: Bool = false
+    profile: SynthesizedDragProfile
   ) throws -> Response {
     let durationMs = min(max(durationMs, 16), 10000)
     let dragFrame = DragVisualizationFrame(
@@ -212,8 +210,7 @@ extension RunnerTests {
         y2: plan.points.y2,
         durationMs: durationMs,
         profile: profile,
-        context: plan.context,
-        allowSimulatorScroll: allowSimulatorScroll
+        context: plan.context
       )
     }) {
     case .performed(let timing):
@@ -226,8 +223,9 @@ extension RunnerTests {
 #if targetEnvironment(simulator)
   // Shorter HID contacts can coast after lift. Keep unmeasured display configurations on XCTest.
   static func usesSimulatorScroll(durationMs: Double, orientation: Int, screenCount: Int, hasLitPanel: Bool) -> Bool {
-    (240...400).contains(durationMs) && orientation == RunnerInterfaceOrientation.portrait
-      && screenCount == 1 && !hasLitPanel
+    // A display-wide HID contact cannot assume the app owns the requested panel.
+    let soleUnscopedScreen = screenCount == 1 && !hasLitPanel
+    return soleUnscopedScreen && (240...400).contains(durationMs) && orientation == RunnerInterfaceOrientation.portrait
   }
 
   static func simulatorScrollSamples(from start: CGPoint, to end: CGPoint, durationMs: Double) -> [[String: NSNumber]] {

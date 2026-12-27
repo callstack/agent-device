@@ -1,9 +1,4 @@
-import {
-  AppError,
-  CLOUD_ATTACHMENT_REASONS,
-  REQUEST_CANCELED_REASONS,
-  type ReasonTable,
-} from '@agent-device/kernel/errors';
+import { AppError, REQUEST_CANCELED_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -573,14 +568,8 @@ async function sleepBefore(deadline: RevylDeadline, signal?: AbortSignal): Promi
   ).catch(() => undefined);
 }
 
-/**
- * Refreshes a held session's idle clock on a timer, with a read that changes nothing on the device:
- * the worker counts a state read as device use and `health` as not. A failed refresh is not reported,
- * since the next one or any command refreshes the clock again; only a holder gone for the whole idle
- * timeout loses the device. A session Revyl reports gone stops the timer, since no later read can
- * refresh it. The timer never keeps the process alive.
- */
-export function keepRevylSessionAlive(client: RevylActionClient, runId: string): () => void {
+/** Refresh only sessions rented directly from Revyl. A missing session stops the timer. */
+export function keepRevylSessionAlive(client: RevylClient, runId: string): () => void {
   let refreshing = false;
   const timer = setInterval(() => {
     if (refreshing) return;
@@ -588,7 +577,7 @@ export function keepRevylSessionAlive(client: RevylActionClient, runId: string):
     void client
       .workerAction(runId, 'appearance')
       .catch((error: unknown) => {
-        if (endsRevylSession(error)) clearInterval(timer);
+        if (isRevylSessionGone(error)) clearInterval(timer);
       })
       .finally(() => {
         refreshing = false;
@@ -596,19 +585,6 @@ export function keepRevylSessionAlive(client: RevylActionClient, runId: string):
   }, REVYL_KEEP_ALIVE_INTERVAL_MS);
   timer.unref();
   return () => clearInterval(timer);
-}
-
-/**
- * Whether no later read can refresh the session: Revyl no longer has it, an attached session ended,
- * or its token was refused (a renewal starts a new runtime with the next one).
- */
-function endsRevylSession(error: unknown): boolean {
-  if (isRevylSessionGone(error)) return true;
-  const reason = error instanceof AppError ? error.details?.reason : undefined;
-  return (
-    reason === CLOUD_ATTACHMENT_REASONS.sessionEnded.reason ||
-    reason === CLOUD_ATTACHMENT_REASONS.tokenRejected.reason
-  );
 }
 
 /**

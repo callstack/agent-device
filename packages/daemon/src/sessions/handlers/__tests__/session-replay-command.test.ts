@@ -107,7 +107,7 @@ test.each([false, true])(
       invoke: async (nestedReq) => {
         if (nestedReq.command === 'open' && nestedReq.session) {
           const session = makeIosSession(nestedReq.session, {
-            bootedByOpen: true,
+            bootOwnership: 'proved',
             lease: {
               backend: lease.backend,
               leaseId: lease.leaseId,

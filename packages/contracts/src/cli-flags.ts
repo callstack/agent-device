@@ -97,6 +97,7 @@ export type CliFlags = CloudProviderProfileFields &
     remote?: boolean;
     session?: string;
     targetApp?: string;
+    appGroup?: string;
     metroHost?: string;
     metroPort?: number;
     bundleUrl?: string;
@@ -117,6 +118,8 @@ export type CliFlags = CloudProviderProfileFields &
     artifact?: string;
     dsym?: string;
     searchPath?: string;
+    match?: string;
+    limit?: number;
     networkInclude?: NetworkIncludeMode;
     baseline?: string;
     threshold?: string;
@@ -155,6 +158,13 @@ export type CliFlags = CloudProviderProfileFields &
     activity?: string;
     launchConsole?: string;
     launchArgs?: string[];
+    sendFile?: string[];
+    builder?: string;
+    scheme?: string;
+    configuration?: 'debug' | 'release';
+    maxBuildMinutes?: number;
+    sendSource?: boolean;
+    buildKeyEnv?: string;
     header?: string[];
     saveScript?: boolean | string;
     shutdown?: boolean;

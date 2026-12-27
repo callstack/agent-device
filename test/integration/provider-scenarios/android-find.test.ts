@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { beforeEach, describe, test, vi } from 'vitest';
+import { createCommandSurfaceAgentDevice } from '@agent-device/command-runtime';
 import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
   trustedInstalledSnapshotHelperResult,
 } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
+import type { CommandClock } from '@agent-device/contracts/runtime-contract';
 import { WAIT_REASONS } from '@agent-device/contracts/wait';
 import { FIND_NO_MATCH_HINT } from '@agent-device/selectors';
 import { arrayEqual, assertCommandCall, assertRpcOk } from './assertions.ts';
@@ -19,36 +21,59 @@ import {
   updateAndroidProviderImeShellState,
 } from './android-ime-lifecycle-world.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
-import { createProviderScenarioHarness } from './harness.ts';
+import {
+  createProviderScenarioHarness,
+  PROVIDER_SCENARIO_SETUP_TIMEOUT_MS,
+  type ProviderScenarioHarness,
+} from './harness.ts';
 
-test('Provider-backed integration Android find flow covers refs, wait, ambiguity, and first/last selection', async () => {
-  const adbCalls: string[][] = [];
-  let includeDuplicateAppsRow = false;
-  const ime = createAndroidProviderShellState();
-  const adbProvider: AndroidAdbProvider = {
-    snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-    imeHelperArtifact: ANDROID_IME_HELPER_FIXTURE_ARTIFACT,
-    exec: async (args) => {
-      adbCalls.push([...args]);
-      updateAndroidProviderImeShellState([...args], ime);
-      if (args[0] === 'shell' && args[1] === 'input' && args[2] === 'text') {
-        ime.searchText = String(args[3] ?? '').replaceAll('%s', ' ');
-      }
-      return androidFindAdbResult([...args], ime.searchText, includeDuplicateAppsRow, ime);
-    },
-  };
-  const daemon = await createProviderScenarioHarness({
-    androidAdbProvider: () => adbProvider,
-    deviceInventoryProvider: async () => [PROVIDER_SCENARIO_ANDROID],
-  });
+const selection = { platform: 'android' as const, serial: PROVIDER_SCENARIO_ANDROID.id };
 
-  try {
-    const client = daemon.client();
-    const selection = { platform: 'android' as const, serial: PROVIDER_SCENARIO_ANDROID.id };
+describe('Provider-backed integration Android find flow', () => {
+  let daemon: ProviderScenarioHarness;
+  let adbCalls: string[][];
+  let includeDuplicateAppsRow: boolean;
+  let waitClock: CommandClock | undefined;
+  let expireNextCapture = false;
+  let captureAborted: boolean;
 
-    const open = await client.apps.open({ app: 'settings', ...selection });
+  beforeEach(async ({ onTestFinished }) => {
+    adbCalls = [];
+    includeDuplicateAppsRow = false;
+    captureAborted = false;
+    const ime = createAndroidProviderShellState();
+    const adbProvider: AndroidAdbProvider = {
+      snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+      imeHelperArtifact: ANDROID_IME_HELPER_FIXTURE_ARTIFACT,
+      exec: async (args, options) => {
+        if (expireNextCapture && args.join(' ').startsWith('shell am instrument ')) {
+          expireNextCapture = false;
+          vi.advanceTimersByTime(1);
+          captureAborted = options?.signal?.aborted === true;
+          options?.signal?.throwIfAborted();
+        }
+        adbCalls.push([...args]);
+        updateAndroidProviderImeShellState([...args], ime);
+        if (args[0] === 'shell' && args[1] === 'input' && args[2] === 'text') {
+          ime.searchText = String(args[3] ?? '').replaceAll('%s', ' ');
+        }
+        return androidFindAdbResult([...args], ime.searchText, includeDuplicateAppsRow, ime);
+      },
+    };
+    daemon = await createProviderScenarioHarness({
+      createCommandSurface: async (config) =>
+        createCommandSurfaceAgentDevice({ ...config, clock: waitClock ?? config.clock }),
+      androidAdbProvider: () => adbProvider,
+      deviceInventoryProvider: async () => [PROVIDER_SCENARIO_ANDROID],
+    });
+
+    onTestFinished(() => daemon.close());
+    const open = await daemon.client().apps.open({ app: 'settings', ...selection });
     assert.equal(open.device?.id, PROVIDER_SCENARIO_ANDROID.id);
+  }, PROVIDER_SCENARIO_SETUP_TIMEOUT_MS);
 
+  test('covers refs, wait, ambiguity, and first/last selection', async () => {
+    const client = daemon.client();
     const snapshot = await client.capture.snapshot({ interactiveOnly: true, ...selection });
     assert.equal(snapshot.nodes.find((node) => node.label === 'Apps')?.ref, 'e2');
     assert.equal(snapshot.nodes.find((node) => node.label === 'Search')?.ref, 'e3');
@@ -133,23 +158,53 @@ test('Provider-backed integration Android find flow covers refs, wait, ambiguity
     });
     assert.equal(filled.text, 'Network');
 
-    // The field's label repeats its typed value (no editable fact: the EditText class decides),
-    // so only its identifier satisfies `wait text`.
-    const typedWait = await daemon.callCommand('wait', ['text', 'Network', '100'], selection);
-    assert.equal(typedWait.json?.error?.data?.details?.reason, WAIT_REASONS.targetAbsent.reason);
-    assert.equal(
-      assertRpcOk(await daemon.callCommand('wait', ['text', 'id/search', '100'], selection)).text,
-      'id/search',
-    );
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      // The field's label repeats its typed value (no editable fact: the EditText class decides),
+      // so only its identifier satisfies `wait text`.
+      const waitForNetwork = () =>
+        daemon.callCommand('wait', ['text', 'Network', '100'], selection);
+      waitClock = {
+        now: () => Date.now(),
+        sleep: async (ms) => {
+          vi.advanceTimersByTime(ms);
+        },
+      };
+      const absent = (await waitForNetwork()).json?.error?.data?.details;
+      assert.equal(absent?.reason, WAIT_REASONS.targetAbsent.reason);
+      assert.equal(absent.readableCaptures, 1);
+      assert.equal(absent.waitedMs, 100);
 
-    const waitForApps = await client.interactions.find({
-      locator: 'label',
-      query: 'Apps',
-      action: 'wait',
-      timeoutMs: 100,
-      ...selection,
-    });
-    assert.equal(waitForApps.found, true);
+      // Wake one millisecond early so the deadline cancels a second capture in flight.
+      waitClock.sleep = async (ms) => {
+        vi.advanceTimersByTime(ms - 1);
+        expireNextCapture = true;
+      };
+      const deadline = (await waitForNetwork()).json?.error?.data?.details;
+      assert.equal(captureAborted, true);
+      assert.equal(deadline?.reason, WAIT_REASONS.deadlineExceeded.reason);
+      assert.equal(deadline.readableCaptures, 1);
+      assert.equal(deadline.captures, 2);
+      assert.equal(deadline.waitedMs, 100);
+
+      assert.equal(
+        assertRpcOk(await daemon.callCommand('wait', ['text', 'id/search', '100'], selection)).text,
+        'id/search',
+      );
+
+      const waitForApps = await client.interactions.find({
+        locator: 'label',
+        query: 'Apps',
+        action: 'wait',
+        timeoutMs: 100,
+        ...selection,
+      });
+      assert.equal(waitForApps.found, true);
+    } finally {
+      waitClock = undefined;
+      expireNextCapture = false;
+      vi.useRealTimers();
+    }
 
     const invalidFlags = await daemon.callCommand('find', ['label', 'Apps', 'click'], {
       findFirst: true,
@@ -220,9 +275,7 @@ test('Provider-backed integration Android find flow covers refs, wait, ambiguity
       adbCalls.filter((call) => arrayEqual(call, ['shell', 'input', 'tap', '88', '151'])).length,
       2,
     );
-  } finally {
-    await daemon.close();
-  }
+  });
 });
 
 function androidFindAdbResult(

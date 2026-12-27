@@ -601,16 +601,17 @@ function expectTvRemoteFact(
   }
 }
 
-const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
+type MacSurface = Exclude<SessionSurface, 'springboard'>;
+const MACOS_SURFACE_BACKENDS: Record<MacSurface, MacOsSurfaceBackend> = {
   app: 'xctest',
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
   menubar: 'macos-helper',
 };
-
-test.each([
-  ...SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
-  [undefined, 'xctest'] as const,
+const macSurfaces = SESSION_SURFACES.filter((s): s is MacSurface => s !== 'springboard');
+test.each<[MacSurface | undefined, MacOsSurfaceBackend]>([
+  ...macSurfaces.map((s): [MacSurface, MacOsSurfaceBackend] => [s, MACOS_SURFACE_BACKENDS[s]]),
+  [undefined, 'xctest'],
 ])(
   'the macOS %s surface captures and finds text through the %s backend',
   async (surface, backend) => {

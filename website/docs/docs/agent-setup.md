@@ -1,6 +1,6 @@
 ---
 title: AI agent setup
-description: Configure Cursor, Codex, Claude Code, Windsurf, Cline, Goose, iOS Simulator and Android Emulator skills, and MCP for agent-device app verification.
+description: Set up Claude Code, Codex, or Cursor to test iOS and Android apps. Use a local device or control a cloud simulator or emulator from Linux.
 ---
 
 Set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent to drive mobile, TV, desktop, and web apps with `agent-device`, through skills, project rules, or MCP.
@@ -17,12 +17,21 @@ Use a global or project-local install so every agent command runs the same versi
 
 ## Give a cloud agent a mobile device
 
-If your agent runs on Linux, it can control an iOS simulator on a remote Mac. [Copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to take an iOS screenshot without building an app. For your own app, [use a simulator build and save a screenshot](/docs/device-clouds#capture-an-ios-app-screenshot-for-a-pull-request). DeviceRouter is in paid Early Access.
+A coding agent on Linux can test an iOS app without a local Mac. The simulator runs on a remote Mac. For Android, the agent can use a hosted emulator. [Compare provider prices, connect times, and isolation](https://router.agent-device.dev/providers) before you sign in. DeviceRouter is in paid Early Access.
+
+- **No build yet?** [Copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to open iOS Settings and take a screenshot.
+- **Testing your own app?** For iOS, use a simulator build (`.app`). For Android, use an APK. [Choose a target that supports app installation](/docs/device-clouds#devicerouter).
+
+### Sign in and book a device
 
 - In an interactive terminal, run `agent-device auth login` and approve access in your browser.
 - In CI, store an API key in your secret manager. Set `AGENT_DEVICE_CLOUD_API_KEY` from that secret in the job. Skip browser login.
 
-[Check the available devices](/docs/device-clouds#devicerouter) before you book. Set a time limit and a spending limit. Choose a unique session name for each job or agent. Pass the same `--session <name>` to `connect cloud` and every device command. If the job started a session, run `agent-device disconnect --session <name>` in cleanup even if the test fails.
+Before booking, check the available targets with `agent-device connect cloud list --json`. If the job requires a specific provider, pass `--vendor <id>` to `connect cloud`. Otherwise, DeviceRouter tries the lowest-priced match first. Get approval for the time and spending limits. DeviceRouter requires at least 5 minutes for `--max-minutes`. If the approved limit is shorter, do not book.
+
+Pass the approved limits to `connect cloud` with `--max-minutes` and `--max-usd`. Choose a unique session name for each job or agent. Pass the same `--session <name>` to `connect cloud` and every device command. If the job started a session, run `agent-device disconnect --session <name>` in cleanup even if the test fails.
+
+For pull requests, [check which devices support video and save CI artifacts](/docs/device-clouds#how-can-i-keep-screenshots-and-video-for-a-pull-request).
 
 ## Use a local device
 

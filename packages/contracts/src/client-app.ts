@@ -135,6 +135,8 @@ type AppOpenResultBase = {
   appName?: string;
   appBundleId?: string;
   appId?: string;
+  /** Android: the app's launcher activities other than the opened one. `activity` opens one. */
+  otherLauncherActivities?: string[];
   startup?: StartupPerfSample;
   runtime?: SessionRuntimeHints;
   selection?: DeviceSelectionMetadata;
@@ -216,6 +218,13 @@ export type AppListOptions = AgentDeviceRequestOverrides &
 export type AppPushOptions = DeviceCommandBaseOptions & {
   app: string;
   payload: string | JsonObject;
+};
+
+export type AppPullOptions = DeviceCommandBaseOptions & {
+  remotePath: string;
+  localPath: string;
+  appGroup: string;
+  targetApp?: string;
 };
 
 export type AppUninstallOptions = DeviceCommandBaseOptions &

@@ -268,17 +268,6 @@ static inline NSString * _Nullable RunnerDispatchMovingContact(
   return failure;
 }
 
-static inline NSString * _Nullable RunnerDispatchEdgeContact(
-  const RunnerHIDFunctions *functions,
-  CFTypeRef client,
-  uint64_t sender,
-  NSArray<NSDictionary<NSString *, NSNumber *> *> *samples,
-  CGSize screenSize,
-  BOOL *touchDown
-) {
-  return RunnerDispatchMovingContact(functions, client, sender, samples, screenSize, YES, touchDown);
-}
-
 // The tap hold, the same as the XCTest tap record's lift offset, so a tap stays a tap for
 // long-press recognizers.
 static const double RunnerTapHoldMs = 50;

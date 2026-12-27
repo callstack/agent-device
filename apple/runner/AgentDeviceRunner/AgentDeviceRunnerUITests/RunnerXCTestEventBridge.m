@@ -429,9 +429,9 @@ static Class<AgentDeviceForegroundElement> _Nullable RunnerForegroundElementClas
 // One screen's pixel bounds divided by its scale, in points, as the caller measured that screen.
 // Neither the runner's compatibility-mode `UIScreen` nor the system application's possibly empty AX
 // frame supplies this measurement. A screen that raises, or answers unusable bounds, a scale that is
-// not a finite positive number, or a division that leaves no measurable box, answers `CGSizeZero`;
+// not a finite positive number, or a division that leaves no measurable box, answers `points = CGSizeZero`;
 // the caller owns the rule that admitted the screen.
-static CGSize RunnerScreenSizeInPoints(id screen, NSString *stage) {
+static RunnerScreenMeasurement RunnerMeasureScreen(id screen, NSString *stage) {
   __block CGRect bounds = CGRectNull;
   __block CGFloat scale = 0;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
@@ -453,12 +453,12 @@ static CGSize RunnerScreenSizeInPoints(id screen, NSString *stage) {
       scale,
       exception != nil ? @"yes" : @"no"
     );
-    return CGSizeZero;
+    return (RunnerScreenMeasurement){ .bounds = bounds, .scale = scale, .points = CGSizeZero };
   }
-  return points;
+  return (RunnerScreenMeasurement){ .bounds = bounds, .scale = scale, .points = points };
 }
 
-CGSize RunnerSoleScreenSize(void) {
+RunnerScreenMeasurement RunnerSoleScreenMeasurement(void) {
   __block NSUInteger screenCount = 0;
   __block XCUIScreen *soleScreen = nil;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
@@ -473,14 +473,14 @@ CGSize RunnerSoleScreenSize(void) {
       (unsigned long)screenCount,
       exception != nil ? @"yes" : @"no"
     );
-    return CGSizeZero;
+    return (RunnerScreenMeasurement){ .bounds = CGRectNull, .scale = 0, .points = CGSizeZero };
   }
-  return RunnerScreenSizeInPoints(soleScreen, @"sole-screen");
+  return RunnerMeasureScreen(soleScreen, @"sole-screen");
 }
 
 CGSize RunnerScreenPortraitSize(id screen) {
   if (screen == nil) return CGSizeZero;
-  const CGSize size = RunnerScreenSizeInPoints(screen, @"routed-screen");
+  const CGSize size = RunnerMeasureScreen(screen, @"routed-screen").points;
   if (size.width <= 0 || size.height <= 0) return CGSizeZero;
   return CGSizeMake(MIN(size.width, size.height), MAX(size.width, size.height));
 }

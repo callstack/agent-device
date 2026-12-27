@@ -105,7 +105,25 @@ export type ClaimAcquisitionInspectionParams = {
   env: EnvMap;
   coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
   observeDeviceBoot?: DeviceBootObservationService;
+  /**
+   * #5129: the verified parent coverage a `test` attempt's bounded preflight inspects under. The
+   * attempt's own claim is covered by `session`; this lets the parent's claim cover too, but only
+   * when the record matches the parent's live ownership at check time. Absent for ordinary and
+   * observation callers.
+   */
+  attemptParent?: AttemptParentCoverage;
 };
+
+/**
+ * #5129: the verified parent coverage of a `test` attempt. `resolveOwnership` resolves the live
+ * parent's current ownership when the coverage check runs — under the claim lock — so a parent
+ * that retired or re-acquired while the request is in flight cannot authorize coverage from a
+ * snapshot taken earlier.
+ */
+export type AttemptParentCoverage = Readonly<{
+  parentSession: string;
+  resolveOwnership: () => DeviceClaimSessionOwnership | undefined;
+}>;
 
 async function inspectTransientExactClaim(
   params: ClaimAcquisitionInspectionParams,
@@ -114,7 +132,7 @@ async function inspectTransientExactClaim(
 ): Promise<InspectedClaimSettlement | undefined> {
   const local = await decideTransientLocalClaim(
     resolveDeviceClaimPath(deviceKey, params.env),
-    { ...params, coveredBySession: params.session },
+    { ...params, coveredBySessions: [params.session] },
     owner,
   );
   return local?.status === 'covered' ? { status: 'held', claim: local.claim } : local;
@@ -307,13 +325,13 @@ export async function acquireTransientDeviceClaim(params: {
   device: DeviceInfo;
   command: string;
   /**
-   * The session this command runs in, i.e. the session whose own claim covers it.
-   * Unlike {@link acquireDeviceClaim}, this is not the session the record gets: a
+   * The sessions whose own claim covers this command, starting with the session the command
+   * runs in. Unlike {@link acquireDeviceClaim}, this is not the session the record gets: a
    * command-scoped claim stays attributable to the command that took it.
    */
-  coveredBySession: string;
+  coveredBySessions: readonly string[];
   /**
-   * Whether the live claim under {@link coveredBySession} was taken by this request's
+   * Whether the live claim under {@link coveredBySessions} was taken by this request's
    * workspace rather than merely recorded under the same session string. Session
    * addresses are copyable (#3345), so session equality alone lets a caller that
    * pasted another workspace's address act as that workspace's owner. Only an
@@ -360,15 +378,45 @@ export async function acquireTransientDeviceClaim(params: {
 }
 
 /**
+ * The live `open-session` claim a caller may run under without taking one of its own (#5129): the
+ * record for this device must be recorded under the captured parent session address and be exactly
+ * the ownership the live parent session holds ({@link claimMatchesOwnership} on deviceKey, token,
+ * pid, and start), not abandoned, and accepted by the caller's scope check. A borrow reads the
+ * record; it never writes, so a borrower never holds a release token and cannot end the claim it
+ * runs under.
+ */
+export function findCoveringOpenSessionClaim(params: {
+  device: DeviceInfo;
+  parentSession: string;
+  parentOwnership: DeviceClaimSessionOwnership;
+  coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
+  env: EnvMap;
+}): DeviceClaim | undefined {
+  const deviceKey = canonicalLocalDeviceKey(deviceClaimIdentity(params.device));
+  const claim = readDeviceClaimEntry(resolveDeviceClaimPath(deviceKey, params.env))?.claim;
+  if (
+    !claim ||
+    claim.claimOwnerKind !== 'open-session' ||
+    claim.session !== params.parentSession ||
+    isAbandonedDeviceClaim(claim) ||
+    !claimMatchesOwnership(claim, params.parentOwnership)
+  ) {
+    return undefined;
+  }
+  return params.coveredClaimIsOwnedByRequest(claim) ? claim : undefined;
+}
+
+/**
  * What a claim of this daemon means for a transient command, or `undefined` when settlement has to
  * decide. The record alone proves coverage; only a refusal asks the host about the owner.
  */
 async function decideTransientLocalClaim(
   claimPath: string,
   params: {
-    coveredBySession: string;
+    coveredBySessions: readonly string[];
     coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
     stateDir: string;
+    attemptParent?: AttemptParentCoverage;
   },
   owner: ReturnType<typeof readCurrentOwnerIdentity>,
 ): Promise<
@@ -386,9 +434,28 @@ async function decideTransientLocalClaim(
     return undefined;
   }
   if (claim.claimOwnerKind === 'open-session') {
-    return claim.session === params.coveredBySession && params.coveredClaimIsOwnedByRequest(claim)
-      ? { status: 'covered', claim }
-      : undefined;
+    if (
+      params.coveredBySessions.includes(claim.session) &&
+      params.coveredClaimIsOwnedByRequest(claim)
+    ) {
+      return { status: 'covered', claim };
+    }
+    // #5129: a test attempt's bounded preflight covers its verified parent's claim with the
+    // parent's live ownership resolved at this check, so inspection and acquisition agree.
+    if (
+      params.attemptParent !== undefined &&
+      claim.session === params.attemptParent.parentSession
+    ) {
+      const liveOwnership = params.attemptParent.resolveOwnership();
+      if (
+        liveOwnership !== undefined &&
+        claimMatchesOwnership(claim, liveOwnership) &&
+        params.coveredClaimIsOwnedByRequest(claim)
+      ) {
+        return { status: 'covered', claim };
+      }
+    }
+    return undefined;
   }
   return { status: 'conflict', conflict: (await classifyDeviceClaimEntry(existing))! };
 }

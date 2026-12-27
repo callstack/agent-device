@@ -23,7 +23,7 @@ const FOLLOW_ARGS = ['logcat', '-f', 'droidsim-ctl:S', 'droidsim-ime:S'];
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 const ENDED: HostCommandResult = { stdout: '', stderr: '', exitCode: 0 };
 
-export type ApksimLogProcesses = Pick<ApksimProcesses, 'crashReport' | 'owns'>;
+export type ApksimLogProcesses = Pick<ApksimProcesses, 'attachment' | 'crashReport' | 'owns'>;
 
 /** Streams through a control socket the daemon holds, so a stopped daemon leaves no process. */
 export function apksimAppLogPlan(
@@ -33,12 +33,12 @@ export function apksimAppLogPlan(
 ) {
   return {
     resolvePid: async () => {
-      const socket = await runningApp(device);
+      const socket = await runningApp(device, processes);
       // Another package can take the instance while the session keeps this log.
       return socket && processes.owns(instanceOf(device), appBundleId) ? socket : '';
     },
     command: () => ({ kind: 'android-adb', serial: device.id, args: FOLLOW_ARGS }) as const,
-    start: followControlSocket(device),
+    start: followControlSocket(device, processes),
   };
 }
 
@@ -48,8 +48,9 @@ export async function doctorApksimAppLogs(
   signal: AbortSignal,
   processes: ApksimLogProcesses,
 ) {
+  const control = ownedApksimControl(root(device), attachmentOf(device, processes));
   const apksimControlAvailable = await bestEffortAppLogCheck(
-    async () => isPongReply(await ownedApksimControl(root(device))('ping', signal)),
+    async () => isPongReply(await control('ping', signal)),
     signal,
   );
   const crash = apksimControlAvailable
@@ -72,22 +73,34 @@ function root(device: DeviceInfo): string {
   return instanceRoot(instanceOf(device));
 }
 
-async function runningApp(device: DeviceInfo): Promise<string> {
+function attachmentOf(device: DeviceInfo, processes: ApksimLogProcesses) {
+  return () => processes.attachment(instanceOf(device));
+}
+
+async function runningApp(device: DeviceInfo, processes: ApksimLogProcesses): Promise<string> {
   try {
-    return await ownedApksimSocketId(root(device));
+    return await ownedApksimSocketId(root(device), attachmentOf(device, processes));
   } catch (error) {
     if (controlUnavailable(error)) return '';
     throw error;
   }
 }
 
-function followControlSocket(device: DeviceInfo): AppLogProcessStart {
+function followControlSocket(
+  device: DeviceInfo,
+  processes: ApksimLogProcesses,
+): AppLogProcessStart {
   return async ({ command, output }, signal) => {
     if (command.kind !== 'android-adb' || command.serial !== device.id)
       throw new AppError('INVALID_ARGS', 'APKSim app logs accept only their own logcat command.');
     try {
       return streamProcess(
-        await openOwnedApksimStream(root(device), command.args.join(' '), signal),
+        await openOwnedApksimStream(
+          root(device),
+          attachmentOf(device, processes),
+          command.args.join(' '),
+          signal,
+        ),
         output,
       );
     } catch (error) {

@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import {
   HARDWARE_BUTTON_NAMES,
@@ -428,7 +428,7 @@ test('admits both clipboard halves and the app switcher on every real Android ki
       createAndroidPlatformRuntime({
         ...host,
         androidTools: {
-          ...host.androidTools!,
+          ...host.androidTools,
           probeClipboardRead: async () => 'supported' as const,
         },
       }),
@@ -777,7 +777,7 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
   const probeClipboardRead = vi.fn(async () => 'supported' as const);
   const runtime = createAndroidPlatformRuntime({
     ...host,
-    androidTools: { ...host.androidTools!, probeClipboardRead },
+    androidTools: { ...host.androidTools, probeClipboardRead },
   });
   await runtime.inspectFacts(ANDROID_EMULATOR);
   await runtime.inspectFacts(ANDROID_EMULATOR, ['captureSnapshot']);
@@ -786,12 +786,37 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
   expect(probeClipboardRead.mock.calls).toEqual([[ANDROID_EMULATOR, 'live']]);
 });
 
+test('a launch state read asks for the exit records of that package only', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const execAdb = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+  bindAndroidAdbHostStub({ execAdb });
+  const binding = await bindOrdinary(
+    createAndroidPlatformRuntime(androidRuntimeHost()),
+    ANDROID_EMULATOR,
+  );
+  await expect(
+    binding.operations.appState?.({
+      appBundleId: 'com.example.app',
+      launchedAtMs: performance.now(),
+    }),
+  ).resolves.toEqual({});
+  expect(execAdb).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      command: ['shell', expect.stringContaining("dumpsys activity exit-info 'com.example.app'")],
+    }),
+    expect.objectContaining({ timeoutMs: 3_000, signal: expect.any(AbortSignal) }),
+  );
+});
+
 test('a missing IME artifact leaves unrelated operations available without blaming adb', async () => {
   const host = androidNavigationHost();
   const runtime = createAndroidPlatformRuntime({
     ...host,
     androidTools: {
-      ...host.androidTools!,
+      ...host.androidTools,
       probeClipboardRead: async () => 'setup-failed' as const,
     },
   });
@@ -812,7 +837,7 @@ test('clipboard read distinguishes an unsupported kind from a failed probe and r
     .mockResolvedValueOnce('supported');
   const runtime = createAndroidPlatformRuntime({
     ...host,
-    androidTools: { ...host.androidTools!, probeClipboardRead },
+    androidTools: { ...host.androidTools, probeClipboardRead },
   });
   const simulator = await runtime.inspectFacts({ ...ANDROID_EMULATOR, kind: 'simulator' }, [
     'readClipboard',
@@ -845,7 +870,7 @@ test('the clipboard read fact follows the live helper probe independently of she
     .mockResolvedValueOnce('unsupported');
   const runtime = createAndroidPlatformRuntime({
     ...host,
-    androidTools: { ...host.androidTools!, probeClipboardRead },
+    androidTools: { ...host.androidTools, probeClipboardRead },
   });
   const target = { ...ANDROID_EMULATOR, id: 'android-read-route', kind: 'device' as const };
   for (const available of [false, true, false]) {

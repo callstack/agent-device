@@ -61,6 +61,12 @@ export function createHostDiagnostics(
       device: DeviceInfo,
       context: HostDiagnosticsContext,
     ): Promise<readonly DoctorCheck[]> => {
+      if (device.platform === 'apple') {
+        const { applePhysicalDeviceReadinessCheck } =
+          await import('@agent-device/platform-apple/doctor');
+        const check = await applePhysicalDeviceReadinessCheck(device, context);
+        return check ? [check] : [];
+      }
       if (device.platform !== 'android') return [];
       const { androidDeviceChecks } = await loadAndroidMechanics();
       return await androidDeviceChecks(device, context);

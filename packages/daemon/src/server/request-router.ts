@@ -851,6 +851,7 @@ async function finalizeRequestBindingCleanup(
     if (
       response.ok &&
       (scope.command === 'screenshot' ||
+        scope.command === 'debug_crashes' ||
         (scope.command === 'record' &&
           response.data?.recording === 'stopped' &&
           response.data.artifacts?.some((artifact) => artifact.artifactId)))

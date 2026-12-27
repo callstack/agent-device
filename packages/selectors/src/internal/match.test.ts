@@ -243,8 +243,7 @@ const CHECKED_NODES: SnapshotState['nodes'] = [
     type: 'XCUIElementTypeButton',
     kind: resolveSnapshotRole({ type: 'XCUIElementTypeButton' }),
     label: 'Select all',
-    // iOS React Native value semantics can carry 'mixed' where the wire type narrows to boolean.
-    checked: 'mixed' as unknown as boolean,
+    checked: 'mixed',
   },
   {
     ref: 'btn1',
@@ -274,8 +273,8 @@ test('checked=false matches only an explicitly unchecked node', () => {
 
 test('mixed and absent checked facts match neither checked=true nor checked=false', () => {
   // Nearest negatives: the iOS 'mixed' checkbox (cb1) and the Android button without a
-  // `checked` fact (btn1) must not appear under either value, on either platform.
-  for (const platform of ['android', 'ios'] as const) {
+  // `checked` fact (btn1) must not appear under either value on any platform.
+  for (const platform of ['android', 'ios', 'web'] as const) {
     for (const selector of ['checked=true', 'checked=false']) {
       const listed = listSelectorChainMatches(CHECKED_NODES, parseSelectorChain(selector), {
         platform,

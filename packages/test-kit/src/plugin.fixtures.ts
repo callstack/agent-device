@@ -82,6 +82,15 @@ export function markPluginsSynced(home: string, coreVersion: string) {
   );
 }
 
+/** A plugin factory module that offers builds and no devices. `run` is the source of its builder. */
+export function buildOnlyPluginSource(provider: string, run = '() => {}') {
+  return `import fs from 'node:fs';
+    export default () => ({
+      apiVersion: 3,
+      contributes: [{ kind: 'provider', provider: ${JSON.stringify(provider)}, build: { run: ${run} } }]
+    });`;
+}
+
 /**
  * A plugin factory module. `extra` is spliced into the provider contribution, so a test can add
  * `connection` or override `credentials`; `shutdownFile` is written when the runtime shuts down.

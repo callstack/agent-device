@@ -24,7 +24,13 @@ function endpoint(value: string, protocol: 'https:' | 'wss:') {
   return url;
 }
 
-function attach(origin: URL, urlString: string, secret: string, expectedId?: string): Attach {
+function attach(
+  origin: URL,
+  urlString: string,
+  secret: string,
+  expectedId?: string,
+  protocol: 'adb' | 'hdc' = 'adb',
+): Attach {
   const token = bearer(secret);
   const url = endpoint(urlString, 'wss:');
   const id = url.pathname.split('/')[3];
@@ -32,7 +38,8 @@ function attach(origin: URL, urlString: string, secret: string, expectedId?: str
     !id ||
     !leaseIdPattern.test(id) ||
     id === token ||
-    url.pathname !== '/v2/leases/' + id + '/adb'
+    url.pathname !== '/v2/leases/' + id + '/' + protocol ||
+    (protocol === 'hdc' && !/^adc_lease\.hdc\.[\w-]+$/.test(token))
   )
     throw new AppError('INVALID_ARGS', 'Invalid ADC lease access.');
   if (origin.host !== url.host || (expectedId !== undefined && id !== expectedId))
@@ -59,7 +66,7 @@ export function credentials(env: Env): Credentials {
 }
 
 /**
- * The attachment of a cloud-booked ADC lease: an Android phone or TV, an API origin, and the lease's
+ * The attachment of a cloud-booked ADC lease: a phone or TV, an API origin, and the lease's
  * WebSocket endpoint on that origin. Account credentials never apply to it.
  */
 export function hostedAttachment(input: {
@@ -67,12 +74,17 @@ export function hostedAttachment(input: {
   token: string;
   data: Readonly<Record<string, unknown>>;
 }): { target: 'mobile' | 'tv'; credentials: Extract<Credentials, { kind: 'attached' }> } {
-  const { target, apiUrl, adbWebSocketUrl, ...unused } = input.data;
+  const { target, apiUrl, adbWebSocketUrl, hdcWebSocketUrl, ...unused } = input.data;
+  const harmony = input.platform === 'harmonyos';
+  const socket = harmony ? hdcWebSocketUrl : adbWebSocketUrl;
+  const unexpected = harmony ? adbWebSocketUrl : hdcWebSocketUrl;
   if (
-    input.platform !== 'android' ||
+    (input.platform !== 'android' && !harmony) ||
+    unexpected !== undefined ||
+    (harmony && target !== 'mobile') ||
     (target !== 'mobile' && target !== 'tv') ||
     typeof apiUrl !== 'string' ||
-    typeof adbWebSocketUrl !== 'string' ||
+    typeof socket !== 'string' ||
     Object.keys(unused).length > 0
   )
     throw new AppError('COMMAND_FAILED', 'Invalid ADC attachment.');
@@ -82,7 +94,10 @@ export function hostedAttachment(input: {
     if (origin.pathname !== '/') throw new Error('not an origin');
     return {
       target,
-      credentials: { kind: 'attached', access: attach(origin, adbWebSocketUrl, input.token) },
+      credentials: {
+        kind: 'attached',
+        access: attach(origin, socket, input.token, undefined, harmony ? 'hdc' : 'adb'),
+      },
     };
   } catch {
     throw new AppError('COMMAND_FAILED', 'Invalid ADC attachment.');

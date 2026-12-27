@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { androidSnapshotKeyboardFromTree } from '../snapshot.ts';
-import { parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 const APP_WINDOW =
   '<node window-index="1" window-type="1" window-layer="20" window-active="true" window-focused="true" window-bounds="[0,0][1080,2400]" class="android.widget.FrameLayout" package="com.example" bounds="[0,0][1080,2400]" />';
@@ -11,7 +11,7 @@ const GBOARD_WINDOW =
 const WINDOW_LIST = { captureMode: 'interactive-windows' } as const;
 
 function tree(...windows: string[]) {
-  return parseUiHierarchyTree(`<hierarchy rotation="0">${windows.join('')}</hierarchy>`);
+  return parseUiHierarchyXml(`<hierarchy rotation="0">${windows.join('')}</hierarchy>`);
 }
 
 test('an input method window on screen is the visible keyboard band', () => {
@@ -148,7 +148,7 @@ const FLOATING_GBOARD_WINDOW =
 
 test('the helper region mark parses as marked, unmarked, or absent', () => {
   const windowRegionRect = (attribute: string) =>
-    parseUiHierarchyTree(
+    parseUiHierarchyXml(
       `<hierarchy rotation="0"><node window-index="0" window-type="2" window-bounds="[0,1500][1080,2400]"${attribute} /></hierarchy>`,
     ).children[0]?.windowRegionRect;
   assert.equal(windowRegionRect(' window-region-rect="false"'), false);

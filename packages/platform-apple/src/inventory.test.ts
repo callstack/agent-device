@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { createAppleInventorySource } from './inventory.ts';
 import { commandResult, createInventoryHost, inventoryScope } from './inventory.fixtures.ts';
@@ -8,6 +8,8 @@ import {
   bindAbsentMacOsLeafFixture,
   bindMacOsLeafFixture,
 } from './__tests__/macos-leaf.fixtures.ts';
+
+vi.mock('./core/runner-client.ts', () => ({ listUsbmuxDeviceUdids: async () => [] }));
 
 test('Apple inventory projects the host Mac without loading native tools', async () => {
   bindMacOsLeafFixture();
@@ -177,15 +179,21 @@ test('unscoped Apple inventory starts simulator and physical discovery concurren
         await simulatorsBlocked;
         return commandResult(JSON.stringify({ devices: {} }));
       }
-      return commandResult(request.tool === 'xctrace' ? '== Devices ==' : '');
+      return commandResult();
     },
+    createTemporaryTextFile: async () => ({
+      path: '/tmp/devices.json',
+      readText: async () => '{"result":{"devices":[]}}',
+      writeText: async () => {},
+      [Symbol.asyncDispose]: async () => undefined,
+    }),
   });
 
   const discovery = createAppleInventorySource(host).discover({}, inventoryScope);
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.ok(calls.includes('simctl'));
-  assert.ok(calls.includes('xctrace'));
+  assert.ok(calls.includes('devicectl'));
   releaseSimulators();
   await discovery;
 });

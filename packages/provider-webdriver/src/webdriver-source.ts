@@ -303,11 +303,22 @@ function sourceStateFacts(
   }
   return {
     ...optionalBooleanFact('enabled', enabled),
-    ...optionalBooleanFact('selected', parseWebDriverBoolean(attrs.selected)),
+    ...optionalBooleanFact(
+      'selected',
+      parseWebDriverBoolean(attrs.selected) ?? iosSelectedTrait(attrs.traits),
+    ),
     ...optionalBooleanFact('focused', parseWebDriverBoolean(attrs.focused)),
     ...optionalBooleanFact('visibleToUser', visibleToUser),
     ...reportedHittabilityFact(attrs.hittable),
   };
+}
+
+/**
+ * Appium XCUITest reports selection only as a `Selected` entry in `traits="Selected, Button"`.
+ * Published as `true` only when present, the shape the Apple tree publishes.
+ */
+function iosSelectedTrait(traits: string | undefined): true | undefined {
+  return traits?.split(',').some((trait) => trait.trim() === 'Selected') ? true : undefined;
 }
 
 function optionalBooleanFact(

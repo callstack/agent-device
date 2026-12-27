@@ -199,7 +199,7 @@ test('the composed stop keeps a launch whose ownership cannot be answered', asyn
   const runs = createRoutedSession();
   // The session state the answer reads cannot be read, so nobody could say who owns the emulator.
   const unreadable = {
-    findByDevice: () => {
+    findDeviceConflictHolder: () => {
       throw new Error('session state unreadable');
     },
     resolveDaemonStateDir: () => runs.sessionStore.resolveDaemonStateDir(),

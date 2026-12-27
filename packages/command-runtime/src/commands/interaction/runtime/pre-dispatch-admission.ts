@@ -22,14 +22,16 @@ import {
   buildSnapshotNodeMap,
   findNearestScrollableAncestor,
   findSnapshotAncestor,
+  normalizeType,
 } from '@agent-device/contracts/snapshot';
-import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import { containsPoint, intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   areCapturedRectsAtSamePosition,
   isCapturedRectWithin,
 } from '@agent-device/kernel/rect-center';
 import {
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
+  type Point,
   type SnapshotCoveringNode,
   type SnapshotNode,
 } from '@agent-device/kernel/snapshot';
@@ -273,39 +275,102 @@ async function refuseUnreachedTarget(
       }),
     'deadline',
   );
-  switch (verdict.kind) {
-    case 'target':
-    case 'inapplicable':
-      return;
-    case 'other': {
-      const nodes = resolved.preAction?.nodes;
-      if (nodes && isVirtualContainerHost(nodes, node, verdict.receiver)) {
-        return;
-      }
-      if (!nodes || !isNestedTouchControl(nodes, node)) {
-        throw coveredRefusal(resolved, node, action, verdict.receiver);
-      }
-      throw targetRefusal(
-        resolved,
-        node,
-        INTERACTION_ERROR_REASONS.targetNotHittable.reason,
-        'is not hittable: a tap would land on another element.',
-        'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
-      );
-    }
-    case 'unknown': {
-      const recovery = unnamedTargetAtScrollEdge(resolved)
-        ? 'If the target is clipped, scroll it fully into view, then take a fresh snapshot -i and retry.'
-        : 'Take a fresh snapshot -i and retry.';
-      throw targetRefusal(
-        resolved,
-        node,
-        INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
-        'could not be confirmed as the element a tap would reach.',
-        `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
-      );
-    }
+  if (verdict.kind === 'target' || verdict.kind === 'inapplicable') return;
+  if (verdict.kind === 'other') {
+    const error = otherReceiverRefusal(resolved, node, point, action, verdict.receiver);
+    if (error) throw error;
+    return;
   }
+  throw unconfirmedReceiverRefusal(resolved, node);
+}
+
+function otherReceiverRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+  point: Point,
+  action: ResolveInteractionTargetParams['action'],
+  receiver: TouchReceiverElement,
+): AppError | undefined {
+  const nodes = resolved.preAction?.nodes;
+  if (resolved.kind === 'ref' && isCapturedCellButton(resolved.completeTree, node, receiver)) {
+    return undefined;
+  }
+  if (
+    nodes &&
+    (isVirtualContainerHost(nodes, node, receiver) ||
+      isNonOverlappingTabBarSibling(nodes, node, point, receiver))
+  ) {
+    return undefined;
+  }
+  if (!nodes || !isNestedTouchControl(nodes, node)) {
+    return coveredRefusal(resolved, node, action, receiver);
+  }
+  return targetRefusal(
+    resolved,
+    node,
+    INTERACTION_ERROR_REASONS.targetNotHittable.reason,
+    'is not hittable: a tap would land on another element.',
+    'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
+  );
+}
+
+function isCapturedCellButton(
+  completeTree: readonly SnapshotNode[] | undefined,
+  node: SnapshotNode,
+  receiver: TouchReceiverElement,
+): boolean {
+  if (!completeTree || node.type !== 'Cell' || normalizeReceiverText(node.identifier)) return false;
+  const label = normalizeReceiverText(node.label);
+  const identifier = normalizeReceiverText(receiver.identifier);
+  if (!label || !identifier) return false;
+  const cells = completeTree.filter(
+    (candidate) =>
+      candidate.type === 'Cell' && areCapturedRectsAtSamePosition(candidate.rect, node.rect),
+  );
+  const cell = cells[0];
+  if (
+    cells.length !== 1 ||
+    !cell ||
+    normalizeReceiverText(cell.label) !== label ||
+    normalizeReceiverText(cell.identifier)
+  )
+    return false;
+  const nodes = [...completeTree];
+  const byIndex = buildSnapshotNodeMap(nodes);
+  return (
+    nodes.filter((candidate) => {
+      if (candidate.type !== 'Button' || normalizeReceiverText(candidate.identifier) !== identifier)
+        return false;
+      if (
+        normalizeReceiverText(candidate.label) !== label ||
+        normalizeReceiverText(candidate.label) !== normalizeReceiverText(receiver.label) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, cell.rect) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, receiver.rect)
+      )
+        return false;
+      return (
+        findSnapshotAncestor(nodes, candidate, byIndex, (ancestor) =>
+          ancestor.type === 'Cell' || normalizeReceiverText(ancestor.identifier) ? ancestor : null,
+        ) === cell
+      );
+    }).length === 1
+  );
+}
+
+function unconfirmedReceiverRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+): AppError {
+  const recovery = unnamedTargetAtScrollEdge(resolved)
+    ? 'If the target is clipped, scroll it fully into view, then take a fresh snapshot -i and retry.'
+    : 'Take a fresh snapshot -i and retry.';
+  return targetRefusal(
+    resolved,
+    node,
+    INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
+    'could not be confirmed as the element a tap would reach.',
+    `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
+  );
 }
 
 function isVirtualContainerHost(
@@ -336,6 +401,75 @@ function isVirtualContainerHost(
       : null,
   );
   return matched !== null && matched !== undefined;
+}
+
+// iOS 27 detached prominent UITabBar items can answer hit-tests at a sibling tab's center;
+// admit only when the receiver matches a non-overlapping sibling under the same TabBar ancestor.
+function isNonOverlappingTabBarSibling(
+  nodes: SnapshotNode[],
+  node: SnapshotNode,
+  point: Point,
+  receiver: TouchReceiverElement,
+): boolean {
+  if (!isPositiveFiniteRect(node.rect) || !isPositiveFiniteRect(receiver.rect)) return false;
+  if (
+    !containsPoint(node.rect, point.x, point.y) ||
+    containsPoint(receiver.rect, point.x, point.y)
+  ) {
+    return false;
+  }
+  if (!isTabBarItemNode(node) || isNestedTouchControl(nodes, node)) return false;
+  const nodeByIndex = buildSnapshotNodeMap(nodes);
+  const tabBar = findTabBarAncestor(nodes, node, nodeByIndex);
+  if (!tabBar) return false;
+  const receiverId = normalizeReceiverText(receiver.identifier);
+  const receiverLabel = normalizeReceiverText(receiver.label);
+  if (!receiverId && !receiverLabel) return false;
+  return nodes.some((candidate) => {
+    if (candidate.index === node.index || !isPositiveFiniteRect(candidate.rect)) return false;
+    if (!isTabBarItemNode(candidate) || containsPoint(candidate.rect, point.x, point.y)) {
+      return false;
+    }
+    if (findTabBarAncestor(nodes, candidate, nodeByIndex)?.index !== tabBar.index) return false;
+    if (!areCapturedRectsAtSamePosition(receiver.rect, candidate.rect)) return false;
+    const candidateId = normalizeReceiverText(candidate.identifier);
+    if (receiverId !== candidateId) return false;
+    const candidateLabel = normalizeReceiverText(candidate.label);
+    return receiverId
+      ? !receiverLabel || !candidateLabel || receiverLabel === candidateLabel
+      : receiverLabel === candidateLabel;
+  });
+}
+
+function findTabBarAncestor(
+  nodes: SnapshotNode[],
+  candidate: SnapshotNode,
+  nodeByIndex: ReadonlyMap<number, SnapshotNode>,
+): SnapshotNode | null {
+  const result = findSnapshotAncestor<SnapshotNode | false>(
+    nodes,
+    candidate,
+    nodeByIndex,
+    (ancestor) => {
+      const type = normalizeType(ancestor.type ?? '');
+      const role = normalizeType(ancestor.role ?? '');
+      if (type === 'tabbar' || role === 'uitabbar') return ancestor;
+      return type === 'other' || type === 'group' ? null : false;
+    },
+  );
+  return result || null;
+}
+
+function isTabBarItemNode(node: SnapshotNode): boolean {
+  const type = normalizeType(node.type ?? '');
+  const role = normalizeType(node.role ?? '');
+  return (
+    type === 'button' || type === 'tab' || role === '_uitabbutton' || role === 'uitabbarbutton'
+  );
+}
+
+function normalizeReceiverText(text: string | undefined): string {
+  return text?.replaceAll(/\s+/g, ' ').trim() ?? '';
 }
 
 function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
