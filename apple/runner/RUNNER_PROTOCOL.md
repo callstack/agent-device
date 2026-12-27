@@ -188,7 +188,7 @@ and bar count answers `BACK_SWIPE_UNVERIFIED`; so can a pop on a back button who
 updates itself, misread as a navigation. Under an unlabeled button the same misread applies to a bar that retitles itself:
 after the tap, two reads in a row with a changed title answer `ok`. No change, or reads that fail, answer `BACK_SWIPE_UNVERIFIED`; a delivered tap is
 never followed by the swipe. Before and after the tap, reads start for up to 1 s each, checked
-before each query and each bar's snapshot; the live read before the tap counts as a read of
+before each button's and each bar's snapshot before the tap, and before each query after it; the live read before the tap counts as a read of
 its own. A query in flight finishes or ends at XCTest's own query timeout.
 After the tap, when the reads in the 1 s neither confirmed a pop nor hung, the runner starts one more
 read after the 1 s, with no deadline of its own. A pop that this read shows answers `ok` alone, because

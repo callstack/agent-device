@@ -253,8 +253,8 @@ extension RunnerTests {
     _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
     defer { endBackFixture() }
 
-    XCTAssertEqual(readBackButtons(app: app, phase: .lookup, deadlineMs: currentUptimeMs() + Self.navigationBarBackReadBudgetMs)?.labels.count, 1)
-    XCTAssertNil(readBackButtons(app: app, phase: .lookup, deadlineMs: currentUptimeMs() - 1))
+    XCTAssertEqual(readBackButtons(app: app, deadlineMs: currentUptimeMs() + Self.navigationBarBackReadBudgetMs)?.labels.count, 1)
+    XCTAssertNil(readBackButtons(app: app, deadlineMs: currentUptimeMs() - 1))
   }
 
   /// A back tap that presents an alert covers the bar's back button instead of popping: the button
