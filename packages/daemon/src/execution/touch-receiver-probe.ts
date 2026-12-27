@@ -38,7 +38,9 @@ export function classifyTouchReceiverReading(
   if (reachable.slice(0, coverAt).some((element) => isTargetElement(element, node))) {
     return { kind: 'target' };
   }
-  if (pastCoverConfirms(reachable.slice(coverAt), node)) return { kind: 'target' };
+  if (pastCoverConfirms(reachable.slice(0, coverAt), reachable.slice(coverAt), node)) {
+    return { kind: 'target' };
+  }
   if (touchOwnerConfirms(reachable, node)) return { kind: 'target' };
   if (unnamedNesting(reachable, node)) return { kind: 'unknown' };
   return { kind: 'other', receiver: hit };
@@ -91,8 +93,15 @@ function reachableReading(
 
 // The run past an unnamed cover confirms only the target's own identity: a matching nonempty
 // identifier at the target's own position within the capture band. A label alone, or the same
-// identifier at another position, never confirms (#5533).
-function pastCoverConfirms(run: readonly TouchReceiverElement[], node: TargetNode): boolean {
+// identifier at another position, never confirms (#5533). An accessibility element below the cover
+// can take the touch itself, so only static text there keeps the run.
+function pastCoverConfirms(
+  chain: readonly TouchReceiverElement[],
+  run: readonly TouchReceiverElement[],
+  node: TargetNode,
+): boolean {
+  const owner = chain.find((element) => element.isElement !== false);
+  if (owner && !(owner.isElement === true && owner.type === 'StaticText')) return false;
   const identifier = normalizedText(node.identifier);
   return identifier !== '' && run.some((element) => isPastCoverTarget(element, identifier, node));
 }

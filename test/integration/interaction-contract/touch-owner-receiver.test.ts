@@ -30,6 +30,29 @@ const pasteChain = [
 
 const tile = { label: 'Tile', rect: at(74, 564, 80, 50) };
 
+const wrapper = { rect: at(71, 561, 86, 56), ...plain };
+const deleteButton = { label: 'Delete', rect: at(102, 577, 24, 24), isElement: true };
+// A control that replaced the container's text after the snapshot, by what the hit reports first.
+const replacements = [
+  ['an empty button', [{ ...deleteButton, type: 'Button' }]],
+  [
+    'a button with text',
+    [
+      { label: 'X', rect: at(110, 582, 8, 14), type: 'StaticText', ...plain },
+      { ...deleteButton, type: 'Button' },
+    ],
+  ],
+  [
+    'a button with a plain view',
+    [
+      { rect: at(108, 583, 12, 12), type: 'Other', ...plain },
+      { ...deleteButton, type: 'Button' },
+    ],
+  ],
+  ['a control without a role', [{ ...deleteButton, type: 'Other' }]],
+  ['a control that reports no type', [deleteButton]],
+] as const;
+
 for (const { scenario, parent, target, chain, pastCover, admitted } of [
   {
     scenario: 'a label-only target under its own oversized hidden child',
@@ -193,11 +216,19 @@ for (const { scenario, parent, target, chain, pastCover, admitted } of [
     target: { type: 'Other', identifier: 'card', rect: tile.rect },
     chain: [
       { label: 'Go', rect: at(104, 579, 20, 20), isElement: true, type: 'StaticText' },
-      { rect: at(71, 561, 86, 56), ...plain },
+      wrapper,
     ],
     pastCover: [{ identifier: 'card', rect: tile.rect, ...plain }, screen],
     admitted: true,
   },
+  ...replacements.map(([control, controlChain]) => ({
+    scenario: `an identified container past ${control} in its oversized wrapper`,
+    parent: undefined,
+    target: { type: 'Other', identifier: 'card', rect: tile.rect },
+    chain: [...controlChain, wrapper],
+    pastCover: [{ identifier: 'card', rect: tile.rect, ...plain }, screen],
+    admitted: false,
+  })),
   {
     scenario: 'a cell under an unnamed same-frame sibling',
     target: { type: 'Other', ...tile },

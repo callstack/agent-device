@@ -215,7 +215,12 @@ function measuredPastCover(
   chain: Array<{ identifier?: string; label?: string; rect: typeof TARGET }>,
   pastCover: Array<{ identifier?: string; label?: string; rect: typeof TARGET }>,
 ) {
-  return { kind: 'measured', chain, pastCover } as const satisfies TouchReceiverReading;
+  return {
+    kind: 'measured',
+    // The live read reports that a hidden glyph or a plain overlay is no accessibility element.
+    chain: chain.map((element) => ({ ...element, isElement: false })),
+    pastCover,
+  } as const satisfies TouchReceiverReading;
 }
 
 test('classifyTouchReceiverReading: the parent run past an unnamed cover confirms only the target identifier', () => {
