@@ -16,7 +16,7 @@ import {
   postActionBaseline,
   surfaceScopedNodes,
 } from '@agent-device/capture-kit/snapshot-baseline';
-import { buildSnapshotDiff, markerOnlyRemovedLines } from '@agent-device/capture-kit/snapshot-diff';
+import { buildSnapshotDiff } from '@agent-device/capture-kit/snapshot-diff';
 import type { SnapshotDiffLine } from '@agent-device/contracts/capture';
 import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import {
@@ -311,11 +311,7 @@ function buildSettleDiffAndTail(
   const changed = diff.lines.filter((line) => line.kind !== 'unchanged');
   const kinds = classifySettleNodes(settledNodes, appBundleId);
   const additions = classifySettleAdditions(diff.lines, current, kinds, actionPoint);
-  const lines = capSettleDiffLines(
-    changed,
-    additions,
-    markerOnlyRemovedLines(previous, current, diff.lines),
-  ).map((line) => ({
+  const lines = capSettleDiffLines(changed, additions).map((line) => ({
     kind: line.kind as 'added' | 'removed',
     text: line.text,
     ...(line.ref ? { ref: line.ref } : {}),
@@ -330,7 +326,7 @@ function buildSettleDiffAndTail(
     // trigger or reappear as an unchanged tail. Self-echo, blocked, chrome and static
     // additions do not offer new targets, so only the surviving controls form the tail.
     ...(diff.summary.unchanged > 0 && additions.targets.size === 0
-      ? settleTailEntries(settledNodes, additions.refs, kinds)
+      ? buildSettleTailEntries(settledNodes, additions.refs, appBundleId)
       : {}),
   };
 }
@@ -430,18 +426,7 @@ export function buildSettleTailEntries(
   excludeRefs: ReadonlySet<string | undefined>,
   appBundleId?: string,
 ): Pick<SettleObservation, 'tail' | 'tailTruncated'> {
-  return settleTailEntries(
-    settledNodes,
-    excludeRefs,
-    classifySettleNodes(settledNodes, appBundleId),
-  );
-}
-
-function settleTailEntries(
-  settledNodes: SnapshotNode[],
-  excludeRefs: ReadonlySet<string | undefined>,
-  kinds: ReadonlyMap<SnapshotNode, SettleNodeKind>,
-): Pick<SettleObservation, 'tail' | 'tailTruncated'> {
+  const kinds = classifySettleNodes(settledNodes, appBundleId);
   const candidates = settledNodes.filter(hasSnapshotRef).filter((node) => {
     const kind = kinds.get(node);
     return !excludeRefs.has(node.ref) && (kind === 'target' || kind === 'non-target');
@@ -463,7 +448,6 @@ function settleTailEntries(
 function capSettleDiffLines(
   changed: SnapshotDiffLine[],
   additions: SettleAdditions,
-  markerRemovals: ReadonlySet<SnapshotDiffLine>,
 ): SnapshotDiffLine[] {
   const ordinary = changed.filter(
     (line) => line.kind === 'added' && !additions.targets.has(line) && !additions.blocked.has(line),
@@ -476,9 +460,9 @@ function capSettleDiffLines(
     ].slice(0, MAX_SETTLE_DIFF_LINES),
   );
   const removedBudget = Math.min(MAX_SETTLE_REMOVED_LINES, MAX_SETTLE_DIFF_LINES - kept.size);
-  const removals = changed.filter((line) => line.kind === 'removed' && !markerRemovals.has(line));
+  const removals = changed.filter((line) => line.kind === 'removed');
   for (const line of removals.slice(0, removedBudget)) kept.add(line);
-  // Preserve tree order in the displayed lines. Summary counts every change, even omitted pairs.
+  // Preserve tree order in the displayed lines. Summary counts every change, even omitted ones.
   return changed.filter((line) => kept.has(line));
 }
 

@@ -553,7 +553,7 @@ for (const [type, label, hittable, heading] of NON_TARGET_ROLE_CASES) {
 }
 
 test.each(['covered', 'unmeasured'] as const)(
-  'more than 80 %s rows cannot displace a new sheet button or real removals',
+  'more than 80 %s rows cannot displace a new sheet button',
   async (hint) => {
     const rows = Array.from({ length: 90 }, (_, index) => ({
       index,
@@ -603,10 +603,6 @@ test.each(['covered', 'unmeasured'] as const)(
     const added = diff.lines.filter((line) => line.kind === 'added');
     assert.equal(added.length, 9);
     assert.ok(added.some((line) => line.ref === 'e92' && line.text.includes('Sheet action')));
-    assert.deepEqual(
-      diff.lines.filter((line) => line.kind === 'removed').map((line) => line.text),
-      ['@e92 [text] "Previous status"'],
-    );
     assert.equal(diff.truncated, true);
     assert.equal(settle?.tail, undefined);
   },
