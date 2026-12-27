@@ -57,7 +57,14 @@ export function createCliDaemonTransport(
  * out of progress entirely, so it installs no sink.
  */
 function createCliProgressTransport(options: CliDaemonTransportSetup): AgentDeviceDaemonTransport {
-  const { command, flags, replayTestReporterRuntime, transport } = options;
+  const { command, flags, replayTestReporterRuntime } = options;
+  const transport: CliDaemonTransport = replayTestReporterRuntime
+    ? (req, context) => {
+        const sources = req.flags?.replayScriptSources;
+        if (sources) replayTestReporterRuntime.protectSources(sources);
+        return options.transport(req, context);
+      }
+    : options.transport;
   if (flags.json) return createClientDaemonTransport(transport);
   const onProgress =
     command === 'test' && replayTestReporterRuntime
