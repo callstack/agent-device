@@ -10,36 +10,14 @@ import { buildApi, buildMachine, quoteBuild, renderQuote } from '../connection/c
 import { parseMaxUsdMicros } from '../connection/cloud-session-api.ts';
 import { ensureDeviceRouterPlugins } from '../connection/device-router-plugins.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
-import {
-  AppError,
-  asAppError,
-  discloseDispatch,
-  errorMessage,
-  type ReasonTable,
-} from '@agent-device/kernel/errors';
+import { AppError, asAppError, discloseDispatch, errorMessage } from '@agent-device/kernel/errors';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { installCommand, keepDownload, prepareVerification, VERIFICATION } from './build-verify.ts';
+import { JOB, VERIFICATION } from './build-reasons.ts';
+import { installCommand, keepDownload, prepareVerification } from './build-verify.ts';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
 import type { BuildTimings } from './build-timings.ts';
 import type { BuildCleanup, Preview } from './build-source.ts';
-
-export const JOB = {
-  // Specify iOS. To use your own build account, also specify a builder, its key and a positive vendor time limit.
-  options: { reason: 'build_invalid_options' },
-  // Name an environment variable that holds the build account key.
-  key: { reason: 'build_key_required' },
-  // The selected provider has no installed builder.
-  provider: { reason: 'build_provider_unavailable' },
-  // The selected plugin could not load. Check pluginReason.
-  load: { reason: 'build_plugin_load_failed' },
-  // The provider refused the request before starting a job. Check pluginReason.
-  refused: { reason: 'build_not_started' },
-  // The provider did not confirm the end of compute. Check the build and job IDs. The vendor still enforces the time limit.
-  uncertain: { reason: 'build_end_unconfirmed' },
-  // Compute ended but the build or download failed.
-  failed: { reason: 'build_run_failed' },
-} as const satisfies ReasonTable<'build'>;
 
 const CANCEL_GRACE_MS = 10_000;
 

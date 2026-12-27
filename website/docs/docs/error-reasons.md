@@ -82,13 +82,6 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_not_started` | The provider refused the request before starting a job. Check pluginReason. |
 | `build_end_unconfirmed` | The provider did not confirm the end of compute. Check the build and job IDs. The vendor still enforces the time limit. |
 | `build_run_failed` | Compute ended but the build or download failed. |
-| `build_git_unavailable` | Git could not list the working tree or the index has unresolved conflicts. |
-| `build_submodule` | A tracked submodule requires a separate checkout. |
-| `build_invalid_path` | A source path is unsafe or an explicit file is missing. |
-| `build_link_escape` | A symbolic link leaves the source tree. |
-| `build_lfs_pointer` | The working file is a Git LFS pointer. Run git lfs pull. |
-| `build_source_changed` | A source file changed during staging. Retry after saving your work. |
-| `build_staging_failed` | The working files could not be staged. |
 | `build_output_unavailable` | The builder must return a regular file directly inside its private output directory. |
 | `build_canceled` | The caller canceled the build. After download, use artifactPath to retry install. |
 | `build_device_unavailable` | Device selection failed. Check the connection or select a booted iOS simulator with install, open and snapshot. |
@@ -96,6 +89,13 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_install_failed` | Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath. |
 | `build_open_unconfirmed` | Open did not capture the installed app without activating the target. The archive is at artifactPath. |
 | `build_foreground_unconfirmed` | The simulator supports prepare but the runner did not confirm the same app in the foreground. The archive is at artifactPath. |
+| `build_git_unavailable` | Git could not list the working tree or the index has unresolved conflicts. |
+| `build_submodule` | A tracked submodule requires a separate checkout. |
+| `build_invalid_path` | A source path is unsafe or an explicit file is missing. |
+| `build_link_escape` | A symbolic link leaves the source tree. |
+| `build_lfs_pointer` | The working file is a Git LFS pointer. Run git lfs pull. |
+| `build_source_changed` | A source file changed during staging. Retry after saving your work. |
+| `build_staging_failed` | The working files could not be staged. |
 | `build_not_enabled` | DeviceRouter builds are not enabled for this account. Use your own build account instead. |
 | `build_service_unavailable` | No builder can take the build now. Try again in a few minutes. |
 | `build_limit` | The account already runs its maximum number of builds. Wait for one to finish. |

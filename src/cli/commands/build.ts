@@ -13,12 +13,11 @@ import {
   approvedBuild,
   buildSecrets,
   checkBuildPlatform,
-  JOB,
   requestQuote,
   usesDeviceRouter,
 } from './build-run.ts';
 import { BUILD_REASONS, type Preview, withBuildSource } from './build-source.ts';
-import { VERIFICATION } from './build-verify.ts';
+import { JOB, VERIFICATION } from './build-reasons.ts';
 import { pluginConnectionInventory } from '@agent-device/plugins/connection';
 import { buildReceipt, type CloudBuildReceipt } from '../connection/build-receipt.ts';
 import { writeCommandOutput } from './shared.ts';
