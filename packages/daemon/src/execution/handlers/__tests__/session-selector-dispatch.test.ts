@@ -408,17 +408,19 @@ test.each([true, false])(
 );
 
 test.each([
-  ['enter', true, 'simulator', 0],
-  ['return', true, 'simulator', 0],
-  ['status', true, 'simulator', 1],
-  ['dismiss', true, 'simulator', 1],
-  ['enter', false, 'simulator', 1],
-  ['enter', true, 'device', 1],
+  ['enter', true, 'simulator', 0, false],
+  ['return', true, 'simulator', 0, false],
+  ['status', true, 'simulator', 1, false],
+  ['dismiss', true, 'simulator', 1, false],
+  ['enter', false, 'simulator', 1, false],
+  ['enter', true, 'device', 1, false],
+  ['enter', true, 'simulator', 1, true],
 ] as const)(
-  'keyboard %s with app=%s on %s runs readiness %i times',
-  async (action, app, kind, expected) => {
+  'keyboard %s with app=%s on %s runs readiness %i times (leased=%s)',
+  async (action, app, kind, expected, leased) => {
     const sessionStore = makeSessionStore();
     const sessionName = 'keyboard-ready';
+    const leaseId = '0123456789abcdef0123456789abcdef';
     const device: DeviceInfo = {
       platform: 'apple',
       appleOs: 'ios',
@@ -430,6 +432,16 @@ test.each([
     sessionStore.publish(sessionName, {
       ...makeSession(sessionName, device),
       appBundleId: app ? 'com.example.test' : undefined,
+      lease: leased
+        ? {
+            backend: 'ios-simulator',
+            leaseId,
+            leaseProvider: 'proxy',
+            tenantId: 'tenant',
+            runId: 'run',
+            deviceKey: device.id,
+          }
+        : undefined,
     });
     mockResolveTargetDevice.mockResolvedValue(device);
     const response = await handleSessionCommands({
@@ -441,7 +453,7 @@ test.each([
         session: sessionName,
         command: 'keyboard',
         positionals: [action],
-        flags: {},
+        flags: leased ? { leaseId } : {},
       },
       sessionName,
       logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),

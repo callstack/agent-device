@@ -25,7 +25,6 @@ import {
   type KeyboardAction,
 } from '@agent-device/session-journal/keyboard-actions';
 import { successText } from '@agent-device/kernel/success-text';
-import { isActiveProviderDevice } from '../core/provider-device-admission.ts';
 import type { DaemonCommandContext } from '../core/context.ts';
 import {
   admitRuntimeUse,
@@ -315,12 +314,8 @@ export async function resolveBoundKeyboardRuntime(
       (runtime, context) => executeKeyboardDismiss(runtime, context),
     );
   }
-  // A bound simulator app sends Return through the live runner, which owns reconnect
-  // and boot recovery.
-  const useRunnerReadiness =
-    params.hasLocalAppSession &&
-    isHandheldAppleSimulator(device) &&
-    !isActiveProviderDevice(device);
+  // Only Return has verified runner reconnect and boot recovery for a bound simulator app.
+  const useRunnerReadiness = params.hasLocalAppSession && isHandheldAppleSimulator(device);
   const resolved = await admitKeyboardAction(
     {
       command: 'keyboard enter',
