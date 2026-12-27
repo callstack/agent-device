@@ -71,7 +71,8 @@ typedef id (*RunnerAXObjectMsgSend)(id, SEL);
 typedef NSInteger (*RunnerAXIntegerMsgSend)(id, SEL);
 typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
-@interface RunnerAXSnapshotNode ()
+@interface RunnerAXSnapshotNode : NSObject
+@property(nonatomic, strong, nullable) id element;
 @property(nonatomic) NSInteger depth;
 @property(nonatomic) CGRect frame;
 @property(nonatomic) BOOL isRemote;

@@ -21,11 +21,6 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsCandidatesKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsTruncatedKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
-/// A capture node. Tests can supply its element to exercise extension and read failures.
-@interface RunnerAXSnapshotNode : NSObject
-@property(nonatomic, strong, nullable) id element;
-@end
-
 @interface RunnerAXSnapshotBridge : NSObject
 
 /// Captures the app's accessibility tree, then chains element-rooted follow-up requests from
@@ -70,17 +65,6 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 + (NSArray<NSString *> *)cappedActionNames:(NSArray<NSString *> *)names
                                  truncated:(BOOL *)truncated;
 
-/// The bounded read pass over merged leaves, exposed for the runner unit bundle: the containment
-/// contract (a hung read blocks the pass, is disclosed, and adds no further dispatches) is only
-/// executable from here. Returns {read, candidates, truncated, blocked}.
-+ (NSDictionary<NSString *, NSNumber *> *)
-    annotateCustomActionsOnMergedLeaves:(nullable NSArray<RunnerAXSnapshotNode *> *)leaves
-                       actionsByElement:(nullable NSMapTable<id, NSArray<NSString *> *> *)actionsByElement
-                               axClient:(id)axClient
-                                  limit:(NSInteger)limit
-                              rootFrame:(CGRect)rootFrame
-                               deadline:(nullable NSDate *)deadline;
-
 /// Reads dispatched but not yet returned. The AX call cannot be cancelled, so a read that blew its
 /// deadline stays counted here until it returns — the state in which further reads are refused
 /// rather than queued behind it.
@@ -120,19 +104,6 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
                                                                     targetFrame:(CGRect)targetFrame
                                                                    appProcessID:(NSInteger)appProcessID
   NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:appProcessID:));
-
-/// The frontier-extension loop, exposed for the runner unit bundle: a frontier whose element
-/// vanished or whose re-rooted request fails must count as missed, never as drained.
-+ (nullable NSDictionary *)extendSnapshotFrontiers:(NSMutableArray<RunnerAXSnapshotNode *> *)frontiers
-                                          axClient:(id)axClient
-                                        attributes:(NSArray *)attributes
-                                          maxDepth:(NSInteger)maxDepth
-                                          maxNodes:(NSInteger)maxNodes
-                                         nodeCount:(NSInteger *)nodeCount
-                                         truncated:(BOOL *)truncated
-                                      callsAllowed:(NSInteger)callsAllowed
-                                      mergedLeaves:(nullable NSMutableArray<RunnerAXSnapshotNode *> *)mergedLeaves
-                                          deadline:(nullable NSDate *)deadline;
 
 @end
 
