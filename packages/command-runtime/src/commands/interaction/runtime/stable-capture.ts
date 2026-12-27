@@ -38,6 +38,9 @@ import { withoutSettleChrome } from '@agent-device/capture-kit/snapshot-chrome';
 
 const STABLE_POLL_INTERVAL_MS = 300;
 const STABLE_MIN_POLL_MS = 25;
+// The wait for the second capture when the first one still shows the pre-action screen: it was read
+// before the app answered the action, and the change usually lands within a frame or two.
+const UNANSWERED_ACTION_POLL_MS = 100;
 // Never slower than the default poll, never faster than the minimum: a tight window gets a cadence
 // that can measure it, and a window the confirmation extends is not sampled on the caller's grid.
 function stableCapturePollMs(quietMs: number): number {
@@ -175,8 +178,15 @@ export async function runStableCaptureLoop(
     lastCapture = capture;
     const window = stableCaptureWindow(capture.snapshot, params.quietMs, confirmation);
     quietMs = window.quietMs;
-    const { requiredQuietMs, pollMs } = window;
+    const { requiredQuietMs } = window;
     const signal = stableCaptureSignal(capture.snapshot);
+    const pollMs = unansweredActionPollMs({
+      snapshot: capture.snapshot,
+      signal,
+      baseline: params.broadTransitionBaseline,
+      captures,
+      pollMs: window.pollMs,
+    });
     preferredBackend ??= preferredSnapshotBackendForVerdict(capture.snapshot.snapshotQuality);
     const nowMs = now(runtime);
     const nodeCount = capture.snapshot.nodes.length;
@@ -223,6 +233,25 @@ function stableCaptureWindow(
   const quietMs = requestedQuietMs ?? defaultQuietMsForCapture(snapshot);
   const requiredQuietMs = confirmation.requiredQuietMs(snapshot, quietMs);
   return { quietMs, requiredQuietMs, pollMs: stableCapturePollMs(requiredQuietMs) };
+}
+
+/**
+ * The cadence after the first two captures of a settle. While they show the pre-action screen the
+ * second capture comes early and the third returns to the regular grid. It only finds the change
+ * sooner: the quiet window, which starts over at that change, decides the verdict as before.
+ */
+function unansweredActionPollMs(params: {
+  snapshot: SnapshotState;
+  signal: StableCaptureSignal;
+  baseline: SurfaceScopedNodes | undefined;
+  captures: number;
+  pollMs: number;
+}): number {
+  const { snapshot, signal, baseline, captures, pollMs } = params;
+  if (captures > 2 || !baseline || pollMs <= UNANSWERED_ACTION_POLL_MS) return pollMs;
+  const before = stableCaptureSignal({ ...snapshot, nodes: baseline.nodes });
+  if (!stableCaptureSignalsEqual(before, signal)) return pollMs;
+  return captures === 1 ? UNANSWERED_ACTION_POLL_MS : pollMs - UNANSWERED_ACTION_POLL_MS;
 }
 
 /**
