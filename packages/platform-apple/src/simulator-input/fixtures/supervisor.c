@@ -28,6 +28,14 @@ static void moveForever(void) {
 }
 
 static void sender(const char *kind, int link) {
+  if (!strcmp(kind, "second-dies") || !strcmp(kind, "second-completes")) {
+    sayTo(link, "DER{\"delivery\":\"complete\"}\n");
+    char next;
+    if (read(link, &next, 1) != 1) _exit(9);
+    sayTo(link, "D");
+    if (!strcmp(kind, "second-completes")) sayTo(link, "E{\"delivery\":\"complete\"}\n");
+    _exit(0);
+  }
   if (!strcmp(kind, "refuses")) sayTo(link, "{\"delivery\":\"none\"}\n");
   if (!strcmp(kind, "takes-it-back")) sayTo(link, "DE{\"delivery\":\"none\"}\n");
   if (!strcmp(kind, "completes")) sayTo(link, "DE{\"delivery\":\"complete\"}\n");
@@ -49,7 +57,7 @@ static void sender(const char *kind, int link) {
   if (!strcmp(kind, "hangs-before-touch")) pause();
   if (!strcmp(kind, "stops") || !strcmp(kind, "stops-by-signal")) {
     sayTo(link, "D");
-    superviseAwaitStop(link, getppid());
+    superviseAwaitStop(link, getppid(), &stop);
     sayTo(link, "E{\"delivery\":\"cancelled\"}\n");
   }
   if (!strcmp(kind, "reports-then-lingers")) {
@@ -102,7 +110,12 @@ int main(int argc, char **argv) {
   const double began = nowMs();
   const Supervision plan = {.sender = child, .link = link[0], .host = host[0], .prepareMs = 300, .contactMs = 300,
                             .stopMs = 300, .stop = &stop, .cancel = cancelTouch};
-  const Supervised result = supervise(&plan);
+  Supervised result = supervise(&plan);
+  if (!strncmp(kind, "second-", 7)) {
+    if (!result.reusable || result.fenced || !result.ended || !result.reported) return 7;
+    sayTo(link[0], "N");
+    result = supervise(&plan);
+  }
   const double tookMs = nowMs() - began;
   usleep(50000);
   const int after = cancels ? atomic_load(moves) - movesAtCancel : 0;

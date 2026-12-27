@@ -5,7 +5,8 @@
 // a sender that was held up can then not go on with its moves.
 //
 // The sender writes to the link: 'D' right before the touch-down, 'E' after the event that ended the contact,
-// and one line with its report. A sender that refuses writes only the report, or 'E' first if it wrote 'D'.
+// optional 'R' when ready for another order, and one line with its report.
+// A sender that refuses writes only the report, or 'E' first if it wrote 'D'.
 // The supervisor writes one byte after its order. It means stop, and so does the end of the link.
 #pragma once
 
@@ -41,6 +42,7 @@ typedef struct {
   bool timedOut;      // the sender was killed at its deadline
   bool fenced;        // the sender is known to be gone
   bool cancelled;     // this process sent the cancel
+  bool reusable;      // the sender finished all work and is waiting for another plan
   bool reported;
   size_t length;
   char report[4096];
@@ -48,12 +50,14 @@ typedef struct {
 
 // The sender's side: returns once it must stop. It wakes by itself now and then, and looks whether its
 // supervisor still lives. A sender was seen to sleep through a shutdown of the link that met its own write.
-static inline void superviseAwaitStop(int link, pid_t supervisor) {
+static inline bool superviseAwaitStop(int link, pid_t supervisor, const _Atomic bool *finished) {
   struct pollfd input = {.fd = link, .events = POLLIN};
   while (getppid() == supervisor) {
-    const int ready = poll(&input, 1, 50);
-    if (ready > 0 || (ready < 0 && errno != EINTR)) return;
+    if (atomic_load(finished)) return false;
+    const int ready = poll(&input, 1, 5);
+    if (ready > 0 || (ready < 0 && errno != EINTR)) return true;
   }
+  return true;
 }
 
 static inline double nowMs(void) {
@@ -69,6 +73,7 @@ static inline bool superviseReceive(int link, int flags, Supervised *result) {
     const char byte = bytes[index];
     if (result->length == 0 && byte == 'D') result->armed = true;
     else if (result->length == 0 && byte == 'E') result->ended = true;
+    else if (result->length == 0 && byte == 'R') result->reusable = true;
     else if (byte == '\n') result->reported = true;
     else if (result->length < sizeof result->report - 1) result->report[result->length++] = byte;
   }
@@ -121,11 +126,13 @@ static inline Supervised supervise(const Supervision *plan) {
       if (result.armed && !wasArmed && !result.stopped) deadline = nowMs() + plan->contactMs;
     }
   }
+  if (result.reusable && result.reported && result.armed && result.ended && !result.stopped) return result;
   // A sender that reported exits by itself. Any other is dead, or must not go on.
   result.fenced = superviseReap(plan->sender, !result.reported, kReapLimitMs) ||
     (result.reported && superviseReap(plan->sender, true, kReapLimitMs));
   // It may have written 'D' between the deadline and its death.
   for (int read = 0; read < 16 && !result.reported && superviseReceive(plan->link, MSG_DONTWAIT, &result); read++) {}
+  result.reusable = false;  // A late R from a reaped sender cannot authorize another order.
   if (result.armed && !result.ended) {
     usleep(kDrainUs);
     plan->cancel(plan->context);

@@ -72,6 +72,8 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
     // A sender that refused never armed the supervisor, so no cancel may reach the app.
     ['refuses', { armed: 0, cancels: 0, fenced: 1 }, 'none'],
     ['takes-it-back', { armed: 1, ended: 1, cancels: 0, fenced: 1 }, 'none'],
+    ['second-completes', { armed: 1, ended: 1, cancels: 0, fenced: 1 }, 'complete'],
+    ['second-dies', { armed: 1, ended: 0, cancels: 1, fenced: 1 }, undefined],
     ['completes', { armed: 1, ended: 1, cancels: 0, fenced: 1 }, 'complete'],
     ['dies-after-lift', { armed: 1, ended: 1, cancels: 0, fenced: 1 }, undefined],
     ['dies-with-finger', { armed: 1, ended: 0, timedOut: 0, cancels: 1, fenced: 1 }, undefined],

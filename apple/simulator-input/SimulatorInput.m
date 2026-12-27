@@ -1,6 +1,6 @@
 // Sends serialized contacts from inside an iOS Simulator, without XCTest. Run it with `simctl spawn`.
 //
-// With the scroll argument, send the next line only after a complete reply. Each sender is single-use.
+// With the scroll argument, send the next line only after a complete reply.
 // stdin:  one JSON line {"expectedPid":pid,"points":[[x,y,ms],...],"settled":bool}, in portrait points. Keep
 //         stdin open: its end cancels the contact, so a host that dies leaves no finger down.
 // stdout: one JSON line {"ok","reason","message","delivery",...}. `delivery` is what the caller may assume:
@@ -70,6 +70,10 @@ typedef struct {
   _Atomic double frontAt;         // when that reading began
 } Shared;
 static Shared shared;
+static _Atomic bool finished;
+static dispatch_semaphore_t frontDone;
+static pthread_t watchers[3];
+static size_t watcherCount;
 static pid_t supervisor;  // the parent that this process started with, never signalled
 static uint64_t touchscreen;
 
@@ -179,8 +183,7 @@ static CFTypeRef createFrame(CGPoint at, uint32_t mask, Boolean touching) {
 }
 
 static void *watchLink(void *unused) {
-  superviseAwaitStop(kLink, supervisor);
-  atomic_store(&shared.stop, true);
+  if (superviseAwaitStop(kLink, supervisor, &finished)) atomic_store(&shared.stop, true);
   return unused;
 }
 static void onSignal(int signal) {
@@ -193,6 +196,11 @@ static void onSignal(int signal) {
 @end
 @implementation DeliveryObserver
 - (void)touchDeliveryDidObserveOccurrence:(id)occurrence {
+  @synchronized (self) {
+    [self record:occurrence];
+  }
+}
+- (void)record:(id)occurrence {
   const SEL kindSelector = sel_registerName("kind");
   const SEL identifierSelector = sel_registerName("touchIdentifier");
   if (![occurrence respondsToSelector:kindSelector] || ![occurrence respondsToSelector:identifierSelector]) return;
@@ -217,8 +225,9 @@ static void onSignal(int signal) {
 }
 @end
 
+static DeliveryObserver *observer;
 static BOOL observeDelivery(void) {
-  static DeliveryObserver *observer;
+  if (observer) return YES;
   id service = ask(NSClassFromString(@"BKSTouchDeliveryObservationService"), "sharedInstance");
   const SEL add = sel_registerName("addObserver:forOccurrenceKinds:");
   if (![service respondsToSelector:add]) return NO;
@@ -234,7 +243,7 @@ static BOOL observeDelivery(void) {
 // Asks the app for one attribute at a time. UIKit answers on the app's main thread, so the answer shows
 // that this thread ran after the question. It does not show that the app handled a touch.
 static void *watchApp(void *element) {
-  while (true) {
+  while (!atomic_load(&finished)) {
     const double asked = nowMs();
     atomic_store(&shared.askedAt, asked);
     CFTypeRef value = NULL;
@@ -250,6 +259,7 @@ static void *watchApp(void *element) {
     }
     usleep(3000);
   }
+  CFRelease(element);
   return NULL;
 }
 static void readFront(void) {
@@ -262,8 +272,7 @@ static void readFront(void) {
   }
 }
 static void *watchFront(void *unused) {
-  while (true) {
-    usleep(kFrontIntervalMs * 1000);
+  while (dispatch_semaphore_wait(frontDone, dispatch_time(DISPATCH_TIME_NOW, kFrontIntervalMs * NSEC_PER_MSEC))) {
     readFront();
   }
   return unused;
@@ -280,13 +289,14 @@ static BOOL takeAnswer(unsigned *seen, double *asked, double *answered) {
 }
 
 static BOOL start(void *(*body)(void *), void *argument) {
+  if (watcherCount >= sizeof watchers / sizeof *watchers) return false;
   pthread_attr_t attributes;
   pthread_attr_init(&attributes);
   pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
-  pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
   pthread_t thread;
   const int error = pthread_create(&thread, &attributes, body, argument);
   pthread_attr_destroy(&attributes);
+  if (!error) watchers[watcherCount++] = thread;
   return error == 0;
 }
 
@@ -370,6 +380,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   CFRelease(down);
   outcome.delivery = @"cancelled";
   // Without this thread the reading grows stale, and the contact is cancelled.
+  frontDone = dispatch_semaphore_create(0);
   start(watchFront, NULL);
   double travelAt = -1, travelEnded = -1, planned = 0;
   SettleGate gate = {0};
@@ -521,7 +532,7 @@ static NSData *reportLine(Outcome outcome) {
 static Outcome sendContact(void) {
   Outcome outcome = {.delivery = @"none", .failure = fail(@"unavailable", @"the contact could not be prepared; nothing was sent")};
   CGSize screen;
-  if (resolveFunctions() || !screenSize(&screen) || recv(kLink, &touchscreen, sizeof touchscreen, MSG_WAITALL) != sizeof touchscreen) return outcome;
+  if (!screenSize(&screen) || recv(kLink, &touchscreen, sizeof touchscreen, MSG_WAITALL) != sizeof touchscreen) return outcome;
   NSData *line = readLine(kLink);
   if (!line) return outcome;
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
@@ -529,6 +540,10 @@ static Outcome sendContact(void) {
   ContactPoint *points = parsePlan(plan, screen, &count);
   CFTypeRef client = createClient(NULL);
   if (!points || !client || !start(watchLink, NULL)) return outcome;
+  atomic_store(&shared.stranger, 0);
+  atomic_store(&shared.receipts, 0);
+  atomic_store(&shared.lifted, false);
+  atomic_store(&shared.answers, 0);
   const BOOL settled = [plan[@"settled"] boolValue];
   atomic_store(&shared.expected, [plan[@"expectedPid"] intValue]);
   atomic_store(&shared.askedAt, -1);
@@ -548,11 +563,22 @@ static Outcome sendContact(void) {
   CFTypeRef element = [wrapper respondsToSelector:raw] ? ((CFTypeRef (*)(id, SEL))objc_msgSend)(wrapper, raw) : NULL;
   if (settled && (!element || !start(watchApp, (void *)CFRetain(element)))) return outcome;
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  return perform(client, points, count, settled, screen);
+  outcome = perform(client, points, count, settled, screen);
+  @synchronized (observer) {
+    atomic_store(&shared.observing, false);
+  }
+  atomic_store(&finished, true);
+  if (frontDone) dispatch_semaphore_signal(frontDone);
+  while (watcherCount) {
+    if (pthread_join(watchers[--watcherCount], NULL)) _exit(1);
+  }
+  CFRelease(client);
+  free(points);
+  return outcome;
 }
 
 // Starts the child in its own session, so that the end of this process does not have to be its end.
-static pid_t spawnSender(int *link) {
+static pid_t spawnSender(int *link, BOOL sequence) {
   int ends[2];
   char path[PATH_MAX];
   uint32_t length = sizeof path;
@@ -570,7 +596,7 @@ static pid_t spawnSender(int *link) {
   posix_spawn_file_actions_adddup2(&files, far, kLink);
   extern char **environ;
   pid_t pid = -1;
-  const int error = far < 0 ? EMFILE : posix_spawn(&pid, path, &files, &attributes, (char *[]){path, "send", NULL}, environ);
+  const int error = far < 0 ? EMFILE : posix_spawn(&pid, path, &files, &attributes, (char *[]){path, "send", sequence ? "scroll" : NULL, NULL}, environ);
   posix_spawn_file_actions_destroy(&files);
   posix_spawnattr_destroy(&attributes);
   if (far >= 0) close(far);
@@ -602,7 +628,9 @@ static void dispatchCancel(void *context) {
   usleep(100000);
 }
 
-static NSData *superviseContact(NSData *line, CGSize screen, BOOL *ready) {
+typedef struct { pid_t pid; int link; BOOL sequence; } Sender;
+
+static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOOL *ready) {
   Outcome outcome = {.delivery = @"none"};
   size_t count = 0;
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
@@ -615,8 +643,9 @@ static NSData *superviseContact(NSData *line, CGSize screen, BOOL *ready) {
   Ending ending = {.client = createClient(NULL)};
   NSString *noSender = ending.client ? selectSender(ending.client, &touchscreen) : @"the simulator has no event system";
   if (!noSender) ending.cancel = createFrame(CGPointMake(points[0].x / screen.width, points[0].y / screen.height), kRange | kTouch | kCancel, false);
-  int link = -1;
-  const pid_t sender = ending.cancel ? spawnSender(&link) : -1;
+  if (ending.cancel && !worker->pid) worker->pid = spawnSender(&worker->link, worker->sequence);
+  const pid_t sender = ending.cancel ? worker->pid : -1;
+  const int link = worker->link;
   const double duration = points[count - 1].ms;
   free(points);
   if (sender <= 0) {
@@ -639,12 +668,15 @@ static NSData *superviseContact(NSData *line, CGSize screen, BOOL *ready) {
     .stopMs = kStopLimitMs,
   };
   const Supervised result = supervise(&supervision);
-  close(link);
+  if (!result.reusable) {
+    close(link);
+    worker->pid = 0;
+  }
   CFRelease(ending.cancel);
   CFRelease(ending.client);
-  *ready = result.fenced && result.reported && !result.stopped && !result.cancelled;
+  *ready = result.reusable;
   // A report from a contact that this process had to end is not the last word on it.
-  if (result.reported && result.fenced && !result.cancelled) {
+  if (result.reusable || (result.reported && result.fenced && !result.cancelled)) {
     NSMutableData *report = [NSMutableData dataWithBytes:result.report length:result.length];
     [report appendBytes:"\n" length:1];
     return report;
@@ -662,12 +694,22 @@ int main(int argc, char **argv) {
   @autoreleasepool {
     signal(SIGPIPE, SIG_IGN);
     const int stops[] = {SIGTERM, SIGINT, SIGHUP};
-    if (argc == 2 && !strcmp(argv[1], "send")) {
+    if (argc >= 2 && !strcmp(argv[1], "send")) {
       supervisor = getppid();
       // Only the link stops the child, so that it hears one voice.
       for (int index = 0; index < 3; index++) signal(stops[index], SIG_IGN);
-      NSData *line = reportLine(sendContact());
-      write(kLink, line.bytes, line.length);
+      if (resolveFunctions()) _exit(1);
+      while (true) {
+        @autoreleasepool {
+          atomic_store(&finished, false);
+          Outcome result = sendContact();
+          NSData *line = reportLine(result);
+          // Only a confirmed lift and joined watchers permit another order.
+          BOOL ready = argc == 3 && !result.failure.reason && [result.delivery isEqual:@"complete"] && !atomic_load(&shared.stop);
+          if (ready && !sendAll(kLink, "R", 1)) break;
+          if (!sendAll(kLink, line.bytes, line.length) || !ready) break;
+        }
+      }
       _exit(0);
     }
     // An inherited SIG_IGN would reap the child by itself and free its process id for others.
@@ -675,6 +717,7 @@ int main(int argc, char **argv) {
     struct sigaction action = {.sa_handler = onSignal};
     for (int index = 0; index < 3; index++) sigaction(stops[index], &action, NULL);
     const BOOL sequence = argc == 2 && !strcmp(argv[1], "scroll");
+    Sender worker = {.sequence = sequence};
     NSString *missing = resolveFunctions();
     do {
       @autoreleasepool {
@@ -689,10 +732,14 @@ int main(int argc, char **argv) {
           break;
         }
         BOOL ready = NO;
-        NSData *line = superviseContact(plan, screen, &ready);
+        NSData *line = superviseContact(plan, screen, &worker, &ready);
         if (fwrite(line.bytes, 1, line.length, stdout) != line.length || fflush(stdout) || !ready) break;
       }
     } while (sequence && !atomic_load(&shared.stop));
+    if (worker.pid > 0) {
+      close(worker.link);
+      superviseReap(worker.pid, true, kReapLimitMs);
+    }
     _exit(0);
   }
 }

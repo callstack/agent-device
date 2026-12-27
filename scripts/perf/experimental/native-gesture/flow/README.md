@@ -125,3 +125,44 @@ No runner was installed. The build shim saw only version queries.
 These timings exclude press and do not repeat the loaded-image audit.
 They cover one UIKit fixture on one host. Neither stock nor Oskar's driver
 ran in this comparison.
+
+## Reusing the sender during a search
+
+The control at `188fbefd78` kept the supervisor but spawned one sender per drag.
+The new helper also keeps the sender until the search ends or the helper
+expires. Only a confirmed lift and joined monitor threads allow the sender
+to accept a new plan. Each pass still reads the display and foreground app
+and checks its own down and lift receipts. Presses remain separate.
+
+Use one disposable portrait iPhone 17 on iOS 27.0. Let e2e at `7c5e40ba`
+boot it with `nativeDriver().bootDevice` before opening the fixture.
+On an earlier boot the driver refused to open because dtuhidd was active.
+Start each sequence from a fresh app launch. Use the targets above and
+check every selection against the app log. For e2e use the mobile engine
+with `screen.scrollUntilVisible(screen.getByTestId(id), { direction })`
+and then `screen.getByTestId(id).tap()`. For agent-device use the checkout
+CLI with a warm daemon and native-only mode. Time search and press separately.
+Exclude app launch, verification and the wait for the fixture log.
+
+Elapsed seconds for search alone / search plus press, summed over targets.
+
+| Targets | Previous | Reuse | e2e |
+| --- | ---: | ---: | ---: |
+| 4, 24, 48, 22, 1, 33, 5 | 16.847 / 27.177 | 13.972 / 24.311 | 15.435 / 17.031 |
+| 92, 3 | 17.949 / 21.050 | 12.558 / 15.809 | 16.691 / 17.301 |
+| 92, 3 in the same directions, reversed tool order | 17.672 / 20.745 | 12.476 / 15.635 | 16.447 / 17.153 |
+
+All three selected the intended row every time. Both agent-device builds
+used 16 drags for the short sequence and 20 per long sequence. The e2e
+engine used 19 and 26 respectively. These are task times on one UIKit
+fixture. The CLI includes client startup and the in-process engine does
+not. The result cannot isolate driver speed. Exclude the overloaded
+control before reboot. In an initial candidate run, the final standalone
+bounce logged its lift after the CLI returned. Wait 100 ms outside the
+timer before reading the log for both CLI builds.
+
+The new helper also selected row 24 with the keyboard visible and in both
+400 ms stall scenarios. Interrupting the second drag produced down, up,
+down, cancel with no further input for three seconds. A new search and
+press selected row 1. No runner was installed at the end. This comparison
+did not repeat the loaded-image audit.

@@ -159,7 +159,7 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined
 type Helper = Readonly<{ binary: string; toolchain: DisplayToolchain; plan: string }>;
 type Supervisor = ReturnType<typeof launchSupervisor>;
 
-// Only a single request can reuse its idle supervisor. The sender, display check,
+// Only a single request can reuse its idle supervisor and sender. The display check,
 // foreground check and delivery receipts are new for every pass.
 const idle = new WeakMap<AbortSignal, Supervisor>();
 const IDLE_MS = 2500;
