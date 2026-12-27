@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import type { SettleObservation } from '@agent-device/contracts/interaction';
 import { selector } from './selector-read-utils.ts';
 import {
   createFakeClock,
@@ -7,39 +8,87 @@ import {
   welcomeSnapshot,
 } from './__tests__/settle-device-fixtures.ts';
 
-// The screen answers the press `answersAfterMs` after it; until then a capture shows the old screen.
-for (const { answersAfterMs, waitedMs, captures } of [
-  { answersAfterMs: 0, waitedMs: 502, captures: 3 },
-  // Captured before the answer: the second capture comes at 100 ms, the third at 300 ms as before.
-  { answersAfterMs: 50, waitedMs: 602, captures: 4 },
-  { answersAfterMs: 200, waitedMs: 802, captures: 5 },
-  // Nothing changes: the quiet window is the same, with one more capture inside it.
-  { answersAfterMs: Infinity, waitedMs: 502, captures: 4 },
-]) {
-  test(`settle looks again early at a screen that answers after ${answersAfterMs} ms`, async () => {
-    const clock = createFakeClock();
-    let pressedAtMs = Infinity;
-    const answered = welcomeSnapshot();
-    answered.nodes[1]!.label = 'Next (1)';
-    const device = createSettleDevice({
-      stored: welcomeSnapshot(),
-      clock,
-      tap: async () => {
-        pressedAtMs = clock.now();
-        return { ok: true };
-      },
-      captureSnapshot: () => ({
-        snapshot: clock.now() - pressedAtMs >= answersAfterMs ? answered : welcomeSnapshot(),
-      }),
-    });
-
-    const { settle } = await device.interactions.press(selector('label=Home'), {
-      session: 'default',
-      settle: { quietMs: 500, timeoutMs: 10_000 },
-    });
-
-    assert.equal(settle?.settled, true);
-    assert.equal(settle?.waitedMs, waitedMs);
-    assert.equal(settle?.captures, captures);
+/**
+ * Settles a press on a screen that shows its answer from `answersAtMs` until `revertsAtMs` after it.
+ * A capture reads the screen when it starts and takes `captureMs`. Times count from the press.
+ */
+async function settlePress(params: {
+  quietMs?: number;
+  captureMs?: number;
+  answersAtMs?: number;
+  revertsAtMs?: number;
+}): Promise<{ settle: SettleObservation; captureTimes: number[]; settledOn: string }> {
+  const { quietMs = 500, captureMs = 0, answersAtMs = Infinity, revertsAtMs = Infinity } = params;
+  const answered = welcomeSnapshot();
+  answered.nodes[1]!.label = 'Next (1)';
+  const clock = createFakeClock();
+  let pressedAtMs: number | undefined;
+  let settledOn = '';
+  const captureTimes: number[] = [];
+  const device = createSettleDevice({
+    stored: welcomeSnapshot(),
+    clock,
+    tap: async () => {
+      pressedAtMs = clock.now();
+      return { ok: true };
+    },
+    captureSnapshot: () => {
+      let snapshot = welcomeSnapshot();
+      if (pressedAtMs !== undefined) {
+        const atMs = clock.now() - pressedAtMs;
+        captureTimes.push(atMs);
+        if (atMs >= answersAtMs && atMs < revertsAtMs) snapshot = answered;
+      }
+      settledOn = snapshot.nodes[1]!.label!;
+      clock.advance(captureMs);
+      return { snapshot };
+    },
   });
+  const { settle } = await device.interactions.press(selector('label=Home'), {
+    session: 'default',
+    settle: { quietMs, timeoutMs: 10_000 },
+  });
+  assert.equal(settle?.settled, true);
+  return { settle, captureTimes, settledOn };
 }
+
+test('settle finds an answer that lands right after its first capture', async () => {
+  const { settle, captureTimes, settledOn } = await settlePress({ answersAtMs: 50 });
+  assert.deepEqual(captureTimes, [0, 100, 300, 602]);
+  assert.equal(settle.waitedMs, 602);
+  assert.equal(settledOn, 'Next (1)');
+});
+
+test('settle takes no early look at a screen that already answered', async () => {
+  const { captureTimes } = await settlePress({ answersAtMs: 0 });
+  assert.deepEqual(captureTimes, [0, 300, 502]);
+});
+
+test('the early look adds no time when the action changes nothing', async () => {
+  const { settle, captureTimes } = await settlePress({});
+  assert.deepEqual(captureTimes, [0, 100, 300, 502]);
+  assert.equal(settle.waitedMs, 502);
+});
+
+test('the early look does not end a quiet window that it reaches', async () => {
+  const { captureTimes } = await settlePress({ quietMs: 100 });
+  assert.deepEqual(captureTimes, [0, 100, 102]);
+});
+
+test('a screen that returns to its old state keeps the regular capture times', async () => {
+  const { captureTimes, settledOn } = await settlePress({ answersAtMs: 50, revertsAtMs: 200 });
+  assert.deepEqual(captureTimes, [0, 100, 300, 600, 802]);
+  assert.equal(settledOn, 'Next');
+});
+
+test('captures too slow for an early look settle on an answer that comes between them', async () => {
+  const { captureTimes, settledOn } = await settlePress({ captureMs: 400, answersAtMs: 550 });
+  assert.deepEqual(captureTimes, [0, 700, 1400]);
+  assert.equal(settledOn, 'Next (1)');
+});
+
+test('captures too slow for an early look keep the regular captures when nothing changes', async () => {
+  const { settle, captureTimes } = await settlePress({ captureMs: 200 });
+  assert.deepEqual(captureTimes, [0, 500]);
+  assert.equal(settle.waitedMs, 700);
+});

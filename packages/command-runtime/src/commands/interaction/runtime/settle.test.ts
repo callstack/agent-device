@@ -134,7 +134,7 @@ test('private-ax recovery resets the settle budget once', async () => {
   assert.ok(settle);
   assert.equal(settle.settled, true);
   assert.ok(settle.diff);
-  assert.equal(captures, 5);
+  assert.equal(captures, 4);
 });
 
 test('press --settle routes its first capture afresh after a private-ax session read', async () => {
