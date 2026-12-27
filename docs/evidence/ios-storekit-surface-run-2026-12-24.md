@@ -4,7 +4,7 @@ Live run for #5923 (PR #5887): which process hosts the sheets of a StoreKit 2 Sa
 purchase, and what `snapshot` and `press` do with them at the PR base and head. Device:
 iPhone 12 Pro Max (iPhone13,4), iOS 18.1 (22B83), USB UDID `00008101-001E34993A7A001E`,
 system language English. App: 小蜜蜂 (`life.stringzhao.little-bee` 0.2.3, StoreKit 2,
-Sandbox account `moonwell-sb01@stringzhao.life`). The purchase is the ¥1.00 re-read of the
+Sandbox account `<sandbox account>`). The purchase is the ¥1.00 re-read of the
 book 《洗车房开门啦》 (家长 → 恢复购买 and 解锁完整重读 → 去支付 are the two triggers).
 
 Revisions: head `cf8cc9b00a` (tree identical to `1e1a944993`) and base `ae4ea9d06c` (the
@@ -96,7 +96,7 @@ $ agent-device snapshot -i --json
 @e6 [statictext]   "¥1.00"
 @e7 [statictext]   "One-time charge"
 @e8 [statictext]   "For testing purposes only. You will not be charged for confirming this purchase."
-@e9 [statictext]   "Account: moonwell-sb01@stringzhao.life"
+@e9 [statictext]   "Account: <sandbox account>"
 @e10 [other]       "Sandbox"                [id: header]
 @e11 [button]      "close"                   [id: dismiss]  (382, 518 30x30)
 @e12 [button]      "Purchase"                [id: footer]   (143, 847 142x34)
