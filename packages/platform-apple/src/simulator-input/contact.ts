@@ -156,16 +156,24 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined
   }
 }
 
-async function runHelper(
-  contact: SimulatorContact,
-  helper: Readonly<{ binary: string; toolchain: DisplayToolchain; plan: string }>,
-): Promise<Report> {
-  const { signal } = contact;
-  if (signal?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
+type Helper = Readonly<{ binary: string; toolchain: DisplayToolchain; plan: string }>;
+type Supervisor = ReturnType<typeof launchSupervisor>;
+
+// Only a single request can reuse its idle supervisor. The sender, display check,
+// foreground check and delivery receipts are new for every pass.
+const idle = new WeakMap<AbortSignal, Supervisor>();
+const IDLE_MS = 2500;
+
+function launchSupervisor(contact: SimulatorContact, helper: Helper, sequence: boolean) {
   const lifetime = new AbortController();
   const { child, wait } = runCmdBackground(
     'xcrun',
-    buildSimctlArgsForDevice(localSimulator(contact.udid), ['spawn', contact.udid, helper.binary]),
+    buildSimctlArgsForDevice(localSimulator(contact.udid), [
+      'spawn',
+      contact.udid,
+      helper.binary,
+      ...(sequence ? ['scroll'] : []),
+    ]),
     {
       stdio: ['pipe', 'pipe', 'ignore'],
       captureOutput: false,
@@ -175,36 +183,89 @@ async function runHelper(
       kill: { signal: 'SIGTERM', graceMs: KILL_GRACE_MS },
     },
   );
-  let output = '';
   child.stdout?.setEncoding('utf8');
-  child.stdout?.on('data', (chunk: string) => {
-    if (output.length < MAX_REPORT_CHARS) output += chunk;
-  });
-  // The helper may refuse and end before it read its input.
   child.stdin?.on('error', () => {});
-
   let killTimer: NodeJS.Timeout | undefined;
-  // The end of its input makes the helper cancel the contact. A kill is only for one that does not answer.
-  const stop = () => {
+  let idleTimer: NodeJS.Timeout | undefined;
+  let exited = false;
+  const done = wait
+    .catch(() => undefined)
+    .then(() => {
+      exited = true;
+      clearTimeout(killTimer);
+      detach();
+    });
+  const scope = sequence ? contact.signal : undefined;
+  // The active pass removes its own abort listener after parking.
+  const retire = () => stop();
+  function detach() {
+    clearTimeout(idleTimer);
+    scope?.removeEventListener('abort', retire);
+    if (scope && idle.get(scope) === supervisor) idle.delete(scope);
+  }
+  function stop() {
+    detach();
+    if (exited) return;
     child.stdin?.end();
     killTimer ??= setTimeout(() => lifetime.abort(), STOP_MS);
+  }
+  const supervisor = {
+    child,
+    done,
+    stop,
+    detach,
+    udid: contact.udid,
+    binary: helper.binary,
+    park() {
+      if (!scope || scope.aborted || exited || killTimer || idle.has(scope)) return stop();
+      idle.set(scope, supervisor);
+      idleTimer = setTimeout(stop, IDLE_MS);
+      scope.addEventListener('abort', retire, { once: true });
+    },
   };
+  return supervisor;
+}
+
+async function runHelper(contact: SimulatorContact, helper: Helper): Promise<Report> {
+  const { signal } = contact;
+  if (signal?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
+  const scope = contact.settledScroll ? signal : undefined;
+  const previous = scope && idle.get(scope);
+  previous?.detach();
+  let supervisor = previous;
+  if (!supervisor || supervisor.udid !== contact.udid || supervisor.binary !== helper.binary) {
+    previous?.stop();
+    supervisor = launchSupervisor(contact, helper, !!scope);
+  }
+  const { child, done, stop } = supervisor;
+  const line = Promise.withResolvers<void>();
+  let output = '';
+  function receive(chunk: string) {
+    if (output.length < MAX_REPORT_CHARS) output += chunk;
+    if (output.length > MAX_REPORT_CHARS) stop();
+    else if (scope && output.includes('\n')) line.resolve();
+  }
+  child.stdout?.on('data', receive);
   const deadline = setTimeout(stop, HELPER_MARGIN_MS + contact.points.at(-1)!.ms);
   signal?.addEventListener('abort', stop, { once: true });
   try {
     child.stdin?.write(`${helper.plan}\n`);
-    await wait;
-  } catch (error) {
-    // A process that never started sent nothing. Of any other end only its report can tell.
-    if (child.pid === undefined) {
-      return { ok: false, delivery: 'none', reason: 'helper-not-started', message: String(error) };
+    await Promise.race([done, line.promise]);
+    if (child.pid === undefined)
+      return { ok: false, delivery: 'none', reason: 'helper-not-started' };
+    const report = readReport(output);
+    if (scope && report.ok && report.delivery === 'complete' && !scope.aborted) {
+      supervisor.park();
+    } else {
+      stop();
+      await done;
     }
+    return report;
   } finally {
+    child.stdout?.off('data', receive);
     clearTimeout(deadline);
-    clearTimeout(killTimer);
     signal?.removeEventListener('abort', stop);
   }
-  return readReport(output);
 }
 
 function localSimulator(udid: string): DeviceInfo {

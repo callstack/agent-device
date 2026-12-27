@@ -50,6 +50,7 @@ function helper(options: { pid?: number } = { pid: 7 }) {
     started: started.promise,
     exit,
     sent: () => sent,
+    reply: (report: unknown) => stdout.write(JSON.stringify(report) + '\n'),
     inputEnded: () => stdin.writableEnded,
     wasKilled: () => lifetime?.aborted === true,
     async answer(report: unknown) {
@@ -255,4 +256,129 @@ test('a helper that ignores the end of its input is killed, and its touch may ha
   assert.equal(run.wasKilled(), true);
   const { details } = await contact;
   assert.deepEqual([details?.reason, details?.dispatched], ['no-report', 'unknown']);
+});
+
+function scroll(signal: AbortSignal, expectedPid = 42): Promise<void> {
+  return sendSimulatorContact({
+    ...TAP,
+    expectedPid,
+    signal,
+    settledScroll: true,
+    points: [
+      { x: 10, y: 80, ms: 0 },
+      { x: 10, y: 20, ms: 250 },
+    ],
+  });
+}
+
+test('two confirmed passes reuse one supervisor and send separate plans', async () => {
+  const request = new AbortController();
+  const run = helper();
+  const first = scroll(request.signal);
+  await run.started;
+  run.reply(COMPLETE);
+  await first;
+  const second = scroll(request.signal, 43);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 1);
+  assert.deepEqual(
+    run
+      .sent()
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).expectedPid),
+    [42, 43],
+  );
+  run.reply(COMPLETE);
+  await second;
+  assert.equal(run.inputEnded(), false);
+  request.abort();
+  assert.equal(run.inputEnded(), true);
+  await run.answer('');
+});
+
+test('a different request needs another supervisor even on the same device', async () => {
+  const a = new AbortController();
+  const b = new AbortController();
+  for (const request of [a, b]) {
+    const run = helper();
+    const pass = scroll(request.signal);
+    await run.started;
+    run.reply(COMPLETE);
+    await pass;
+    request.signal.addEventListener('abort', () => void run.answer(''));
+  }
+  assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 2);
+  a.abort();
+  b.abort();
+});
+
+test('a failed second pass retires the supervisor without retrying', async () => {
+  const request = new AbortController();
+  const run = helper();
+  const first = scroll(request.signal);
+  await run.started;
+  run.reply(COMPLETE);
+  await first;
+  const second = failureOf(scroll(request.signal));
+  await new Promise((resolve) => setImmediate(resolve));
+  run.reply({ ok: false, delivery: 'unconfirmed', reason: 'input-lost' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(run.inputEnded(), true);
+  await run.answer('');
+  assert.equal((await second).details?.dispatched, 'unknown');
+  const next = helper();
+  const third = scroll(request.signal);
+  await next.started;
+  await next.answer(COMPLETE);
+  await third;
+  request.abort();
+});
+
+test('an idle supervisor closes its input without sending another plan', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const run = helper();
+  const pass = scroll(new AbortController().signal);
+  await run.started;
+  run.reply(COMPLETE);
+  await pass;
+  await vi.advanceTimersByTimeAsync(2500);
+  assert.equal(run.inputEnded(), true);
+  assert.equal(run.sent().trim().split('\n').length, 1);
+  await run.answer('');
+});
+
+test('a supervisor that exited between passes is never reused', async () => {
+  const request = new AbortController();
+  const first = helper();
+  const pass = scroll(request.signal);
+  await first.started;
+  first.reply(COMPLETE);
+  await pass;
+  first.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
+  await new Promise((resolve) => setImmediate(resolve));
+  const next = helper();
+  const second = scroll(request.signal);
+  await next.started;
+  await next.answer(COMPLETE);
+  await second;
+  assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 2);
+  request.abort();
+});
+
+test('abort during a reused pass sends EOF and waits for cancellation', async () => {
+  const request = new AbortController();
+  const run = helper();
+  const first = scroll(request.signal);
+  await run.started;
+  run.reply(COMPLETE);
+  await first;
+  const second = failureOf(scroll(request.signal));
+  await new Promise((resolve) => setImmediate(resolve));
+  request.abort();
+  assert.equal(run.inputEnded(), true);
+  await run.answer({ ok: false, delivery: 'cancelled', reason: 'stopped' });
+  const error = await second;
+  assert(isRequestCanceledError(error));
+  assert.equal(error.details?.delivery, 'cancelled');
 });

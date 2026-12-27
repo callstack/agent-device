@@ -92,3 +92,36 @@ Wait one second after open. Remove the scenario file after close.
 Both stalls produced a freeze event and two drags. All three runs selected
 row 24 once. No runner was installed. The build shim saw only version
 queries. The extended runs did not repeat the loaded-image audit.
+
+## Reusing the supervisor during a search
+
+Repeat the seven targets above on a disposable portrait iPhone 17 with iOS 27.0.
+Time each `scroll --until` command separately from the next press.
+Count host launches of the simulator input helper. Keep a fresh sender for
+each contact. Check the selection header and the fixture contact log.
+
+The control launched a supervisor for each contact. It used the rebased
+native prototype with the updated AX owner method on main at 2315daf682.
+The candidate reused an idle supervisor within a search. Both used the
+same 250 ms travel. These are elapsed totals in seconds.
+
+| Search sequence | Control | Reuse |
+| --- | ---: | ---: |
+| Seven targets, control first | 20.169 | 16.771 |
+| Seven targets, reuse first | 20.218 | 17.095 |
+| Down to 92, then up to 3, reuse first | 23.954 | 17.667 |
+
+Each seven-target run took 16 passes and selected all seven rows.
+Including seven presses and two standalone drags, helper launches fell
+from 25 to 15. The long searches took ten passes each and selected both
+rows. Including presses, launches fell from 22 to 4.
+
+The candidate also passed the keyboard and both stall scenarios above.
+During a separate row 92 search, interrupt the CLI at the second touch-down.
+The fixture recorded down, up, down, cancel and no further touch for three
+seconds. A new search and press selected row 1.
+
+No runner was installed. The build shim saw only version queries.
+These timings exclude press and do not repeat the loaded-image audit.
+They cover one UIKit fixture on one host. Neither stock nor Oskar's driver
+ran in this comparison.

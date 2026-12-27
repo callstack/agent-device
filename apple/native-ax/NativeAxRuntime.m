@@ -56,7 +56,7 @@ static void *_Nullable openNonXCTestImage(const char *path, int mode)
     return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"AXRuntime has no coordinate hit test");
   }
   [self assertAutomationMode:YES];
-  NSError *ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES];
+  NSError *ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES secondaryPanel:nil];
   if (ownerFailure) {
     return captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
   }
@@ -72,7 +72,7 @@ static void *_Nullable openNonXCTestImage(const char *path, int mode)
     }
     hit = @{@"pid" : @([element pid]), @"node" : node};
   }
-  ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES];
+  ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES secondaryPanel:nil];
   if (ownerFailure) {
     return captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
   }

@@ -1,5 +1,6 @@
-// Sends one contact from inside an iOS Simulator, without XCTest. Run it with `simctl spawn`.
+// Sends serialized contacts from inside an iOS Simulator, without XCTest. Run it with `simctl spawn`.
 //
+// With the scroll argument, send the next line only after a complete reply. Each sender is single-use.
 // stdin:  one JSON line {"expectedPid":pid,"points":[[x,y,ms],...],"settled":bool}, in portrait points. Keep
 //         stdin open: its end cancels the contact, so a host that dies leaves no finger down.
 // stdout: one JSON line {"ok","reason","message","delivery",...}. `delivery` is what the caller may assume:
@@ -132,6 +133,17 @@ static BOOL serviceIs(CFTypeRef service, CFStringRef key, id wanted) {
 // CoreDevice service was made at boot and stays; the others come and go with their clients.
 static NSString *selectSender(CFTypeRef client, uint64_t *sender) {
   id display = ask(NSClassFromString(@"CADisplay"), "mainDisplay");
+  // The AX reader can now recognize a lit secondary panel. This sender only maps the main display.
+  NSArray *displays = ask(NSClassFromString(@"CADisplay"), "displays");
+  const SEL displayType = sel_registerName("displayType");
+  NSUInteger builtIn = 0;
+  for (id panel in displays) {
+    if (![panel respondsToSelector:displayType]) return @"the display type is unknown";
+    if (((long (*)(id, SEL))objc_msgSend)(panel, displayType) != 0) continue;
+    if (![display isEqual:panel]) return @"a secondary built-in panel is present";
+    builtIn++;
+  }
+  if (builtIn != 1) return @"a single built-in display is required";
   NSString *uuid = ask(display, "uniqueId");
   if (!uuid) return @"the main display has no identity";
   NSArray *services = CFBridgingRelease(copyServices(client));
@@ -511,7 +523,8 @@ static Outcome sendContact(void) {
   CGSize screen;
   if (resolveFunctions() || !screenSize(&screen) || recv(kLink, &touchscreen, sizeof touchscreen, MSG_WAITALL) != sizeof touchscreen) return outcome;
   NSData *line = readLine(kLink);
-  NSDictionary *plan = line ? [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL] : nil;
+  if (!line) return outcome;
+  NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
   size_t count = 0;
   ContactPoint *points = parsePlan(plan, screen, &count);
   CFTypeRef client = createClient(NULL);
@@ -589,21 +602,13 @@ static void dispatchCancel(void *context) {
   usleep(100000);
 }
 
-static NSData *superviseContact(void) {
+static NSData *superviseContact(NSData *line, CGSize screen, BOOL *ready) {
   Outcome outcome = {.delivery = @"none"};
-  CGSize screen;
-  NSString *missing = resolveFunctions() ?: screenSize(&screen) ? nil : @"a screen size";
-  if (missing) {
-    outcome.failure = fail(@"unavailable", [NSString stringWithFormat:@"this simulator runtime lacks %@; nothing was sent", missing]);
-    return reportLine(outcome);
-  }
-  NSData *line = readLine(STDIN_FILENO);
   size_t count = 0;
-  NSDictionary *plan = line ? [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL] : nil;
+  NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
   ContactPoint *points = parsePlan(plan, screen, &count);
   if (!points) {
-    outcome.failure = !line ? fail(@"stopped", @"the host ended before it named a contact; nothing was sent")
-      : fail(@"invalid-plan", [NSString stringWithFormat:@"a contact needs an app process and 2 or more points on the %gx%g screen, with rising times from 0; nothing was sent", screen.width, screen.height]);
+    outcome.failure = fail(@"invalid-plan", [NSString stringWithFormat:@"a contact needs an app process and 2 or more points on the %gx%g screen, with rising times from 0; nothing was sent", screen.width, screen.height]);
     return reportLine(outcome);
   }
   // The cancel exists before the child does. This process can then always end what the child began.
@@ -612,7 +617,11 @@ static NSData *superviseContact(void) {
   if (!noSender) ending.cancel = createFrame(CGPointMake(points[0].x / screen.width, points[0].y / screen.height), kRange | kTouch | kCancel, false);
   int link = -1;
   const pid_t sender = ending.cancel ? spawnSender(&link) : -1;
+  const double duration = points[count - 1].ms;
+  free(points);
   if (sender <= 0) {
+    if (ending.client) CFRelease(ending.client);
+    if (ending.cancel) CFRelease(ending.cancel);
     outcome.failure = fail(@"unavailable", [NSString stringWithFormat:@"%@; nothing was sent", noSender ?: @"the contact could not be prepared"]);
     return reportLine(outcome);
   }
@@ -625,13 +634,17 @@ static NSData *superviseContact(void) {
   const Supervision supervision = {
     .sender = sender, .link = link, .host = STDIN_FILENO, .stop = &shared.stop, .cancel = dispatchCancel, .context = &ending,
     .prepareMs = ordered ? kPrepareLimitMs : 0,
-    .contactMs = points[count - 1].ms + ([plan[@"settled"] boolValue] ? kStartLimitMs + kSettleLimitMs : 0) +
+    .contactMs = duration + ([plan[@"settled"] boolValue] ? kStartLimitMs + kSettleLimitMs : 0) +
       kReceiptLimitMs + kLiftReceiptLimitMs + kSupervisorMarginMs,
     .stopMs = kStopLimitMs,
   };
   const Supervised result = supervise(&supervision);
+  close(link);
+  CFRelease(ending.cancel);
+  CFRelease(ending.client);
+  *ready = result.fenced && result.reported && !result.stopped && !result.cancelled;
   // A report from a contact that this process had to end is not the last word on it.
-  if (result.reported && !result.cancelled) {
+  if (result.reported && result.fenced && !result.cancelled) {
     NSMutableData *report = [NSMutableData dataWithBytes:result.report length:result.length];
     [report appendBytes:"\n" length:1];
     return report;
@@ -661,9 +674,25 @@ int main(int argc, char **argv) {
     signal(SIGCHLD, SIG_DFL);
     struct sigaction action = {.sa_handler = onSignal};
     for (int index = 0; index < 3; index++) sigaction(stops[index], &action, NULL);
-    NSData *line = superviseContact();
-    fwrite(line.bytes, 1, line.length, stdout);
-    fflush(stdout);
+    const BOOL sequence = argc == 2 && !strcmp(argv[1], "scroll");
+    NSString *missing = resolveFunctions();
+    do {
+      @autoreleasepool {
+        NSData *plan = readLine(STDIN_FILENO);
+        if (!plan || atomic_load(&shared.stop)) break;
+        CGSize screen;
+        if (missing || !screenSize(&screen)) {
+          Outcome error = {.delivery = @"none", .failure = fail(@"unavailable", missing ?: @"no display")};
+          NSData *line = reportLine(error);
+          fwrite(line.bytes, 1, line.length, stdout);
+          fflush(stdout);
+          break;
+        }
+        BOOL ready = NO;
+        NSData *line = superviseContact(plan, screen, &ready);
+        if (fwrite(line.bytes, 1, line.length, stdout) != line.length || fflush(stdout) || !ready) break;
+      }
+    } while (sequence && !atomic_load(&shared.stop));
     _exit(0);
   }
 }
