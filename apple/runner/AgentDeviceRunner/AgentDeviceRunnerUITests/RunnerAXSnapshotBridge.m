@@ -559,9 +559,6 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 + (nullable NSArray<NSString *> *)customActionNamesForElement:(id)element
                                                     axClient:(id)axClient
 {
-  if (nil == element || nil == axClient) {
-    return nil;
-  }
   SEL selector = NSSelectorFromString(@"attributesForElement:attributes:error:");
   if (![axClient respondsToSelector:selector]) {
     return nil;
@@ -630,15 +627,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 + (NSArray<NSString *> *)cappedActionNames:(NSArray<NSString *> *)names
                                  truncated:(BOOL *)truncated
 {
-  if (NULL != truncated) {
-    *truncated = NO;
-  }
+  *truncated = NO;
   NSMutableArray<NSString *> *capped = [NSMutableArray array];
   for (NSString *name in names) {
     if (capped.count >= RunnerAXCustomActionsMaxPerElement) {
-      if (NULL != truncated) {
-        *truncated = YES;
-      }
+      *truncated = YES;
       break;
     }
     if (name.length > RunnerAXCustomActionNameMaxLength) {
@@ -647,9 +640,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       NSRange clip = [name rangeOfComposedCharacterSequencesForRange:
                              NSMakeRange(0, RunnerAXCustomActionNameMaxLength)];
       [capped addObject:[[name substringWithRange:clip] stringByAppendingString:@"…"]];
-      if (NULL != truncated) {
-        *truncated = YES;
-      }
+      *truncated = YES;
       continue;
     }
     [capped addObject:name];
