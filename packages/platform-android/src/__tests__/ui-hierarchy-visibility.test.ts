@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
-import { parseUiHierarchyTree } from '../ui-hierarchy.ts';
 import { buildUiHierarchySnapshot } from '../ui-hierarchy-builder.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 function presentedLabels(content: string, interactiveOnly = false): (string | undefined)[] {
-  const tree = parseUiHierarchyTree(`<hierarchy>${content}</hierarchy>`);
+  const tree = parseUiHierarchyXml(`<hierarchy>${content}</hierarchy>`);
   return buildUiHierarchySnapshot(tree, undefined, { interactiveOnly })
     .nodes.map((node) => node.label)
     .filter((label) => label !== undefined);

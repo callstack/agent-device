@@ -16,11 +16,7 @@ import { isAndroidInputMethodOwnedNode } from '@agent-device/contracts/android-i
 import { captureAndroidUiHierarchy } from './snapshot.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
-import {
-  androidUiNodes,
-  type AndroidUiHierarchySource,
-  type AndroidUiNodeMetadata,
-} from './ui-hierarchy.ts';
+import { type AndroidUiHierarchyEntry, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
 import { ANDROID_WINDOW_TYPE_INPUT_METHOD } from './ui-hierarchy-node.ts';
 import { androidRawClassMatchesPublishedType } from './ui-hierarchy-builder.ts';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
@@ -78,10 +74,10 @@ type AndroidFillObservation = {
 };
 
 function parseAndroidFillObservation(
-  source: AndroidUiHierarchySource,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   metadata?: AndroidSnapshotBackendMetadata,
 ): AndroidFillObservation {
-  const nodes = [...androidUiNodes(source)];
+  const nodes = Array.from(entries, ({ node }) => node);
   return { nodes, windowContext: androidFillWindowContext(nodes), metadata };
 }
 
@@ -301,7 +297,7 @@ export function buildAndroidFillUnconfirmedVerification(
 }
 
 export function verifyAndroidFilledTextInHierarchy(
-  xml: string,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   x: number,
   y: number,
   expected: string,
@@ -309,7 +305,7 @@ export function verifyAndroidFilledTextInHierarchy(
   beforeCapture?: AndroidFillTargetCapture | null,
 ): AndroidFillVerification {
   return verifyAndroidFilledTextInObservation(
-    parseAndroidFillObservation(xml, context.captureMetadata),
+    parseAndroidFillObservation(entries, context.captureMetadata),
     x,
     y,
     expected,
@@ -379,12 +375,12 @@ function verifyAndroidFilledTextInObservation(
 }
 
 export function readAndroidTextAtPointInHierarchy(
-  source: AndroidUiHierarchySource,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   x: number,
   y: number,
   target?: ElementTextTarget,
 ): string | null {
-  const observation = parseAndroidFillObservation(source);
+  const observation = parseAndroidFillObservation(entries);
   if (target?.identifier) {
     const matches = observation.nodes.filter((node) => androidNodeMatchesFillTarget(node, target));
     const candidates = matches.flatMap((node) => {

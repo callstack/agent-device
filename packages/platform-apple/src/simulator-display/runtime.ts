@@ -43,10 +43,16 @@ type ReadDisplay = (
 
 export const simulatorDisplay = createScopedProvider<ReadDisplay | undefined>(undefined);
 
+type DisplayState =
+  | Readonly<{ kind: 'idle' }>
+  | Readonly<{ kind: 'running'; reader: DisplayReader }>
+  | Readonly<{ kind: 'cooling-down'; until: number }>
+  | Readonly<{ kind: 'unsupported'; since: number; probeAt: number }>;
+
+const IDLE: DisplayState = { kind: 'idle' };
+
 export function createSimulatorDisplayRuntime() {
-  const readers = new Map<string, DisplayReader>();
-  const unsupportedSince = new Map<string, number>();
-  const retryAt = new Map<string, number>();
+  const displays = new Map<string, DisplayState>();
   const binaries = new Map<string, string>();
   const building = new Set<Promise<string>>();
   const attempts = createDetachedAttempts<string>({
@@ -67,16 +73,46 @@ export function createSimulatorDisplayRuntime() {
     return work;
   };
 
+  const markRunning = (key: string, reader: DisplayReader) => {
+    const running: DisplayState = { kind: 'running', reader };
+    displays.set(key, running);
+    void reader.stopped.then(() => {
+      if (displays.get(key) === running) displays.set(key, IDLE);
+    });
+  };
+  const coolDown = (key: string) =>
+    displays.set(key, { kind: 'cooling-down', until: Date.now() + RETRY_AFTER_MS });
+  const markUnsupported = (key: string) => {
+    const since = Date.now();
+    displays.set(key, { kind: 'unsupported', since, probeAt: since });
+  };
+
+  const leaveUnsupportedAfterReboot = async (
+    device: DeviceInfo,
+    key: string,
+    state: Extract<DisplayState, { kind: 'unsupported' }>,
+    signal?: AbortSignal,
+  ) => {
+    if (state.probeAt > Date.now()) throw new DisplayMiss('unsupported-layout');
+    displays.set(key, { ...state, probeAt: Date.now() + RETRY_AFTER_MS });
+    const boot = await observeSimulatorBootTimeMs(device);
+    if (closed || signal?.aborted) throw cancelled();
+    if (!boot.observed || boot.bootedAtMs <= state.since)
+      throw new DisplayMiss('unsupported-layout');
+    displays.set(key, IDLE);
+  };
+
   const acquire = async (
     selection: DisplayToolchain,
-    udid: string,
+    device: DeviceInfo,
     key: string,
     signal?: AbortSignal,
   ) => {
-    const previous = readers.get(key);
-    if (previous) return previous;
-    if ((retryAt.get(key) ?? 0) > Date.now()) throw new DisplayMiss('cooldown');
-    retryAt.delete(key);
+    const state = displays.get(key) ?? IDLE;
+    if (state.kind === 'running') return state.reader;
+    if (state.kind === 'cooling-down' && state.until > Date.now())
+      throw new DisplayMiss('cooldown');
+    if (state.kind === 'unsupported') await leaveUnsupportedAfterReboot(device, key, state, signal);
     const binary =
       binaries.get(selection.key) ??
       (await attempts.value(selection.key, {
@@ -87,43 +123,28 @@ export function createSimulatorDisplayRuntime() {
     if (closed || signal?.aborted) throw cancelled();
     let reader: DisplayReader;
     try {
-      reader = startDisplayReader(binary, selection.developerDir, udid);
+      reader = startDisplayReader(binary, selection.developerDir, device.id);
     } catch (error) {
       binaries.delete(selection.key);
-      retryAt.set(key, Date.now() + RETRY_AFTER_MS);
+      coolDown(key);
       throw error;
     }
-    readers.set(key, reader);
-    void reader.stopped.then(() => {
-      if (readers.get(key) === reader) readers.delete(key);
-    });
+    markRunning(key, reader);
     return reader;
   };
 
   const recordReaderFailure = (key: string, toolchainKey: string, error: unknown) => {
     const reason = error instanceof DisplayMiss ? error.reason : 'unavailable';
     if (reason === 'stale-display') return;
-    if (reason === 'unsupported-layout') {
-      unsupportedSince.set(key, Date.now());
-      return;
-    }
+    if (reason === 'unsupported-layout') return markUnsupported(key);
     if (reason === 'spawn-failed') binaries.delete(toolchainKey);
-    retryAt.set(key, Date.now() + RETRY_AFTER_MS);
+    coolDown(key);
   };
 
   const capture = async (device: DeviceInfo, density: number, signal?: AbortSignal) => {
     const selection = selectedDisplayToolchain();
-    const udid = device.id;
-    const key = JSON.stringify([selection.key, udid]);
-    const unsupported = unsupportedSince.get(key);
-    if (unsupported !== undefined) {
-      const boot = await observeSimulatorBootTimeMs(device);
-      if (closed || signal?.aborted) throw cancelled();
-      if (!boot.observed || boot.bootedAtMs <= unsupported)
-        throw new DisplayMiss('unsupported-layout');
-      unsupportedSince.delete(key);
-    }
-    const reader = await acquire(selection, udid, key, signal);
+    const key = JSON.stringify([selection.key, device.id]);
+    const reader = await acquire(selection, device, key, signal);
     try {
       return await reader.read(density, signal);
     } catch (error) {
@@ -174,11 +195,12 @@ export function createSimulatorDisplayRuntime() {
       attempts.close();
       await Promise.allSettled([
         ...building,
-        ...Array.from(readers.values(), (reader) => reader.close()),
+        ...Array.from(displays.values(), (state) =>
+          state.kind === 'running' ? state.reader.close() : undefined,
+        ),
       ]);
       binaries.clear();
-      retryAt.clear();
-      unsupportedSince.clear();
+      displays.clear();
     },
   };
 }

@@ -3,11 +3,7 @@ import type { AndroidContentRecoveryReason } from '@agent-device/contracts/andro
 import { hasAndroidSystemChromeProvenance } from '@agent-device/contracts/android-system-chrome';
 import { classifyAndroidAlertIdentifier } from './alert-detection.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
-import {
-  androidUiNodes,
-  type AndroidUiHierarchySource,
-  type AndroidUiNodeMetadata,
-} from './ui-hierarchy.ts';
+import { type AndroidUiHierarchyEntry, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
 import { ANDROID_WINDOW_TYPE_APPLICATION } from './ui-hierarchy-node.ts';
 import { isAndroidForegroundWindow } from './ui-hierarchy-visibility.ts';
 
@@ -46,12 +42,12 @@ export type AndroidHelperContentClassification =
   | { outcome: 'unusable'; decision: AndroidHelperContentRecoveryDecision };
 
 export function classifyAndroidHelperContent(
-  source: AndroidUiHierarchySource,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   metadata: AndroidSnapshotBackendMetadata,
   options: { foregroundAppPackage?: string } = {},
 ): AndroidHelperContentClassification & { foregroundWindowPackage?: string } {
   if (metadata.backend !== 'android-helper') return { outcome: 'ok' };
-  const summary = summarizeAndroidHelperXml(source, options.foregroundAppPackage);
+  const summary = summarizeAndroidHelperXml(entries, options.foregroundAppPackage);
   const content = classifyAndroidHelperSummary(summary, metadata);
   return summary.foregroundWindow
     ? { ...content, foregroundWindowPackage: summary.foregroundWindow.packageName }
@@ -230,12 +226,12 @@ type AndroidHelperXmlSummaryState = Omit<AndroidHelperXmlSummary, 'windowTypes'>
 };
 
 function summarizeAndroidHelperXml(
-  source: AndroidUiHierarchySource,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   foregroundAppPackage: string | undefined,
 ): AndroidHelperXmlSummary {
   const summary = createAndroidHelperXmlSummaryState(foregroundAppPackage);
 
-  for (const node of androidUiNodes(source)) {
+  for (const { node } of entries) {
     recordAndroidHelperSummaryNode(summary, node);
   }
 

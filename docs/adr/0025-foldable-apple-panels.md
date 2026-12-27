@@ -796,7 +796,7 @@ Use the frame's rotation and scale to save an upright image without a second Cor
 | The local runtime reads a display | Require one integrated panel in the default simulator set. Refuse scoped tool and runner providers. Bind the reader to the selected developer directory and the exact device UUID. |
 | A request uses the reader | Hold the simulator status-bar lock. Verify the boot and port inventory. Check each screen's power and the lit panel's scale. Copy only visible opaque pixels from a supported surface. Discard a frame if the surface, screen or orientation changes during the read. |
 | The reader returns a frame | Check the sequence, byte limit, payload length and PNG signature. The reader enforces upright PNG dimensions. Keep paths on the host. Write only to the reserved destination. |
-| The reader reports an unsupported surface layout | Skip that device and toolchain until a later simulator boot is observed. |
+| The reader reports an unsupported surface layout | Skip that device and toolchain until a later simulator boot is observed. Check for that boot at most once every 60 seconds. |
 | A read fails before the write | If the request is still active, use the standard capture path. On cancellation or a write error, stop. |
 
 Starting two tools per capture costs more than reading and encoding the frame.
