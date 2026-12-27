@@ -313,12 +313,7 @@ export function createAppleInteractor(
       };
     },
     readClipboard: () => readIosClipboardText(device),
-    writeClipboard: (text) =>
-      writeIosClipboardText(device, text, {
-        env,
-        appBundleId: runnerContext.appBundleId,
-        runnerOptions: runnerOpts,
-      }),
+    writeClipboard: (text) => writeIosClipboardText(device, text, runnerOpts),
     setSetting: (setting, state, appId, options) =>
       setIosSetting(device, setting, state, appId, options, env, runnerOpts),
     readSetting: (setting) => readIosSetting(device, setting),

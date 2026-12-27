@@ -21,7 +21,6 @@ extension RunnerTests {
     static let alertButtonAmbiguous = "ALERT_BUTTON_AMBIGUOUS"
     static let alertNotLaunchConfirmation = "ALERT_NOT_LAUNCH_CONFIRMATION"
     static let alertUnresolved = "ALERT_UNRESOLVED"
-    static let pasteboardWriteRefused = "PASTEBOARD_WRITE_REFUSED"
     static let noTextInputAtPoint = "NO_TEXT_INPUT_AT_POINT"
     static let textInputProbeUnavailable = "TEXT_INPUT_PROBE_UNAVAILABLE"
     static let synthesizedGestureNotDispatched = "SYNTHESIZED_GESTURE_NOT_DISPATCHED"

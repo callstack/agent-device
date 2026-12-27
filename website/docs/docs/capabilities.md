@@ -7,7 +7,7 @@ The target tables below are generated from the runtime command-admission facts t
 
 **Yes** means the facts admit every command in that row on the target and every operation the row advertises. **No** means at least one is refused. A qualified cell names the operations that answer there. Targets that share the same available operations print as one column.
 
-Physical iOS devices that `devicectl` does not return use the XCTest backend rather than CoreDevice, and `devices` can leave out one that macOS `usbmuxd` does not list. They support open/close, interactions, snapshots, and screenshots, while app inventory, installation, logs, performance sampling, recording, clipboard writes, deep links, and launch arguments need CoreDevice.
+Physical iOS devices that `devicectl` does not return use the XCTest backend rather than CoreDevice, and `devices` can leave out one that macOS `usbmuxd` does not list. They support open/close, interactions, snapshots, and screenshots, while app inventory, installation, logs, performance sampling, recording, deep links, and launch arguments need CoreDevice.
 
 One capability depends on the agent machine rather than the target: system audio sampling works only when the daemon runs on macOS, which is what this page assumes, and it needs the `@agent-device/macos` plugin on that host — the sampler lives there — for a macOS, iOS simulator, or Android emulator session.
 
@@ -268,7 +268,7 @@ What a **Yes** does not claim:
 | [Foldable pose](/docs/commands#navigation) | Foldable models only | No | Foldable models only | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported | Yes | Yes | Clear app state only; other settings and reads unsupported | Clear app state only; other settings and reads unsupported |
-| [Clipboard read and write](/docs/commands#clipboard) | Yes | Write only | Read with the test IME, write with `cmd clipboard` | Read with the test IME, write with `cmd clipboard` | No | No |
+| [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Read with the test IME, write with `cmd clipboard` | Read with the test IME, write with `cmd clipboard` | No | No |
 | [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | Yes | Yes | No | No | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | No | Yes | Yes | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No | No |
@@ -339,7 +339,7 @@ What a **Yes** does not claim:
 - **Phone hardware buttons**: Each button is a separate operation; a target that answers the row still refuses buttons it does not model.
 - **Lock screen**: Unlock refuses a lock that asks for a PIN, pattern, password, or passcode.
 - **System and app settings helpers**: Each helper admits on its own, and a target may run only a subset of the helpers.
-- **Clipboard read and write**: Android reads require the active agent-device test IME with clipboard support, and Android writes a build that implements `cmd clipboard`. A physical iPhone or iPad write goes through the test runner, which comes to the front and then returns to the session app.
+- **Clipboard read and write**: Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.
 
 ## Capabilities that are not per-device commands
 

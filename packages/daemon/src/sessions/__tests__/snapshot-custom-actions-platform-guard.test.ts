@@ -2,8 +2,7 @@ import { createTestDeviceInventoryGateways } from '@agent-device/device-selectio
 /**
  * Custom actions are read through the private-AX snapshot backend, which the
  * runner has on iOS simulators and on physical iPhones and iPads. Every other
- * target would accept
- * `--actions`, take an ordinary capture, and return nodes with no `actions` —
+ * target would accept `--actions`, take an ordinary capture, and return nodes with no `actions` —
  * indistinguishable from "this screen has no custom actions". The guard runs after the session device
  * is resolved but before any device work, so a seeded session exercises it
  * without a real device.
@@ -112,6 +111,7 @@ for (const device of supportedTargets) {
     // the platform guard.
     expect(response.ok).toBe(false);
     if (response.ok) return;
-    expect(response.error.message).not.toMatch(/requires an iOS simulator/);
+    expect(response.error.message).not.toMatch(/--actions requires/);
+    expect(response.error.details?.reason).not.toBe('unsupported-platform-leaf');
   });
 }

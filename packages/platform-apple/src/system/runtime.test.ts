@@ -25,54 +25,26 @@ function appleDevice(
  * The R55 parity cell table, restated as facts. The retired admission was the `clipboard`
  * capability bucket (`{ simulator: true, device: true }`) intersected with the Apple plugin's
  * `supportsHostOrSimulatorSurface` closure — `macos || simulator`. Every row below is that
- * verdict, widened by the runner's write on a physical iPhone and iPad. watchOS refuses clipboard in its own leaf (`os/watchos/facts.ts`).
+ * verdict. watchOS refuses clipboard in its own leaf (`os/watchos/facts.ts`).
  */
 test.each([
-  { appleOs: 'ios', kind: 'simulator', read: true, write: true },
-  { appleOs: 'ios', kind: 'device', read: false, write: true },
-  { appleOs: 'ipados', kind: 'simulator', read: true, write: true },
-  { appleOs: 'ipados', kind: 'device', read: false, write: true },
-  { appleOs: 'tvos', kind: 'simulator', read: true, write: true },
-  { appleOs: 'tvos', kind: 'device', read: false, write: false },
-  { appleOs: 'visionos', kind: 'simulator', read: true, write: true },
-  { appleOs: 'visionos', kind: 'device', read: false, write: false },
-  { appleOs: 'macos', kind: 'device', read: true, write: true },
+  { appleOs: 'ios', kind: 'simulator', expected: true },
+  { appleOs: 'ios', kind: 'device', expected: false },
+  { appleOs: 'ipados', kind: 'simulator', expected: true },
+  { appleOs: 'ipados', kind: 'device', expected: false },
+  { appleOs: 'tvos', kind: 'simulator', expected: true },
+  { appleOs: 'tvos', kind: 'device', expected: false },
+  { appleOs: 'visionos', kind: 'simulator', expected: true },
+  { appleOs: 'visionos', kind: 'device', expected: false },
+  { appleOs: 'macos', kind: 'device', expected: true },
 ] as const)(
-  'clipboard on an Apple $appleOs $kind reads: $read, writes: $write',
-  ({ appleOs, kind, read, write }) => {
+  'clipboard on an Apple $appleOs $kind is available: $expected',
+  ({ appleOs, kind, expected }) => {
     const facts = appleSystemFacts(appleDevice(appleOs, kind));
-    expect(facts.readClipboard.available).toBe(read);
-    expect(facts.writeClipboard.available).toBe(write);
+    expect(facts.readClipboard.available).toBe(expected);
+    expect(facts.writeClipboard.available).toBe(expected);
   },
 );
-
-test.each(['ios', 'ipados'] as const)(
-  'clipboard read on a physical %s device says how to check the text instead',
-  (appleOs) => {
-    expect(appleSystemFacts(appleDevice(appleOs, 'device')).readClipboard).toMatchObject({
-      available: false,
-      reason: 'unsupported-platform-leaf',
-      hint: expect.stringContaining('read that field with snapshot'),
-    });
-  },
-);
-
-test('an XCTest-only iPhone refuses both clipboard halves, since nothing can bring its runner forward', () => {
-  const facts = appleSystemFacts({
-    ...appleDevice('ios', 'device'),
-    iosPhysicalDeviceBackend: 'xctest',
-  });
-  expect(facts.readClipboard).toMatchObject({
-    available: false,
-    reason: 'unsupported-platform-leaf',
-    hint: expect.stringContaining('read that field with snapshot'),
-  });
-  expect(facts.writeClipboard).toMatchObject({
-    available: false,
-    reason: 'unsupported-platform-leaf',
-    hint: expect.stringContaining('needs CoreDevice'),
-  });
-});
 
 /**
  * `trigger-app-event` carried no Apple admission closure at all: its retired bucket was
@@ -230,9 +202,9 @@ test('a leaf that can set a setting can be refused the right to read one back', 
 });
 
 /**
- * `alert`'s retired admission was the host-or-simulator closure widened by the physical
- * iPhone and iPad, which share one runner profile. Every other physical Apple leaf stays closed
- * exactly as `supportsAlertSurface` left it.
+ * `alert`'s retired admission was the host-or-simulator closure widened by physical iOS. The
+ * physical iPad joins it, because it shares the iPhone's runner profile. Every other physical
+ * Apple leaf stays closed exactly as `supportsAlertSurface` left it.
  */
 test.each([
   { appleOs: 'ios', kind: 'simulator', expected: true },
@@ -297,7 +269,7 @@ test('binds the system operations for an admitted cell and none for a refused on
     signal,
   });
   expect(refused.readClipboard).toBeUndefined();
-  expect(refused.writeClipboard).toBeTypeOf('function');
+  expect(refused.writeClipboard).toBeUndefined();
   expect(refused.setSetting).toBeTypeOf('function');
   expect(refused.readSetting).toBeUndefined();
   expect(refused.readAlert).toBeTypeOf('function');

@@ -89,9 +89,6 @@ extension RunnerTests {
   /// Sets the device's general pasteboard to `text` from the runner's own process. A simulator's
   /// `simctl pbcopy` only promises the data from the short-lived `simctl` process, which exits before
   /// anything on the device reads it, so the runner is the writer that leaves the text in place.
-  /// A physical device drops a background process's write without an error, so the runner refuses
-  /// unless it is active, and a write counts only when the change count rises. A dropped write can also reset the
-  /// count, and a read-back could not tell a cleared pasteboard from a dropped write.
   @MainActor
   func executePasteboardWrite(command: Command) -> Response {
     guard let text = command.text else {
@@ -105,21 +102,7 @@ extension RunnerTests {
       )
     }
 #if os(iOS) || os(visionOS)
-    let refusal = Response(
-      ok: false,
-      error: ErrorPayload(
-        code: RunnerWireErrorCode.pasteboardWriteRefused,
-        message: "the device refused the pasteboard write",
-        hint: "iOS lets only the app in front of an unlocked device write the pasteboard. Unlock the device, or bring the test runner to the front, then retry."
-      )
-    )
-#if !targetEnvironment(simulator)
-    guard UIApplication.shared.applicationState == .active else { return refusal }
-#endif
-    let pasteboard = UIPasteboard.general
-    let changeCount = pasteboard.changeCount
-    pasteboard.string = text
-    guard pasteboard.changeCount > changeCount else { return refusal }
+    UIPasteboard.general.string = text
     return Response(ok: true, data: DataPayload(message: "pasteboard written"))
 #else
     return Response(

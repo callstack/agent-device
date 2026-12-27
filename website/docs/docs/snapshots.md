@@ -363,7 +363,7 @@ backends the XCTest runner tries.
 - `-d` still applies with `--raw`, where it counts traversal depth. `-i` narrows only the default
   view, so `--raw -i` returns the same tree as `--raw`.
 - Private-accessibility recovery and `--actions` work on iOS simulators and physical
-  iOS devices.
+  iPhones and iPads.
 
 ## Android capture behavior
 

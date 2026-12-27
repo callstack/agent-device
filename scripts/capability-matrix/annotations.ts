@@ -670,13 +670,8 @@ export const MATRIX_SECTIONS = defineSections([
         label: 'Clipboard read and write',
         commands: ['clipboard'],
         link: docs('commands', 'clipboard'),
-        note: 'Android reads require the active agent-device test IME with clipboard support, and Android writes a build that implements `cmd clipboard`. A physical iPhone or iPad write goes through the test runner, which comes to the front and then returns to the session app.',
+        note: 'Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.',
         cells: {
-          'ios-device': {
-            text: 'Write only',
-            admits: ['writeClipboard'],
-            refuses: ['readClipboard'],
-          },
           'limrun-android': {
             text: 'Write only with `cmd clipboard`',
             admits: ['writeClipboard'],

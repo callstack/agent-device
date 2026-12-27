@@ -61,7 +61,6 @@ export {
   resolveRunnerArchBuildSettings,
   resolveRunnerBundleBuildSettings,
   resolveRunnerContainerBundleIds,
-  resolveRunnerTestBundleId,
   resolveRunnerPerformanceBuildSettings,
   resolveRunnerSandboxBuildArgs,
   resolveRunnerSigningBuildSettings,
