@@ -263,14 +263,14 @@ async function refuseUnreachedTarget(
   const rect = node?.rect;
   if (!node || !rect || !point) return;
   const parent =
-    node.type === 'Button' && node.parentIndex !== undefined
+    (node.type === 'Button' || node.type === 'Link') && node.parentIndex !== undefined
       ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
       : undefined;
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
-        ...(parent?.type === 'PopUpButton' ? { parent } : {}),
+        ...(parent?.type === 'StaticText' || parent?.type === 'PopUpButton' ? { parent } : {}),
         point,
       }),
     'deadline',
@@ -516,6 +516,7 @@ function coveredRefusal(
     kind: 'element',
     ...(name ? { label: name.slice(0, SNAPSHOT_COVERING_LABEL_MAX_LENGTH) } : {}),
     rect: receiver.rect,
+    ...(isCapturedRectWithin(receiver.rect, node.rect) ? { insideTarget: true as const } : {}),
   };
   return buildCoveredInteractionError({
     label: selector !== undefined ? `Selector ${selector}` : `Ref ${ref ?? `@${node.ref}`}`,

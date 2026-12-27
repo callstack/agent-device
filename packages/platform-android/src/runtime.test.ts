@@ -428,7 +428,7 @@ test('admits both clipboard halves and the app switcher on every real Android ki
       createAndroidPlatformRuntime({
         ...host,
         androidTools: {
-          ...host.androidTools!,
+          ...host.androidTools,
           probeClipboardRead: async () => 'supported' as const,
         },
       }),
@@ -777,7 +777,7 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
   const probeClipboardRead = vi.fn(async () => 'supported' as const);
   const runtime = createAndroidPlatformRuntime({
     ...host,
-    androidTools: { ...host.androidTools!, probeClipboardRead },
+    androidTools: { ...host.androidTools, probeClipboardRead },
   });
   await runtime.inspectFacts(ANDROID_EMULATOR);
   await runtime.inspectFacts(ANDROID_EMULATOR, ['captureSnapshot']);
@@ -816,7 +816,7 @@ test('a missing IME artifact leaves unrelated operations available without blami
   const runtime = createAndroidPlatformRuntime({
     ...host,
     androidTools: {
-      ...host.androidTools!,
+      ...host.androidTools,
       probeClipboardRead: async () => 'setup-failed' as const,
     },
   });
@@ -837,7 +837,7 @@ test('clipboard read distinguishes an unsupported kind from a failed probe and r
     .mockResolvedValueOnce('supported');
   const runtime = createAndroidPlatformRuntime({
     ...host,
-    androidTools: { ...host.androidTools!, probeClipboardRead },
+    androidTools: { ...host.androidTools, probeClipboardRead },
   });
   const simulator = await runtime.inspectFacts({ ...ANDROID_EMULATOR, kind: 'simulator' }, [
     'readClipboard',
@@ -870,7 +870,7 @@ test('the clipboard read fact follows the live helper probe independently of she
     .mockResolvedValueOnce('unsupported');
   const runtime = createAndroidPlatformRuntime({
     ...host,
-    androidTools: { ...host.androidTools!, probeClipboardRead },
+    androidTools: { ...host.androidTools, probeClipboardRead },
   });
   const target = { ...ANDROID_EMULATOR, id: 'android-read-route', kind: 'device' as const };
   for (const available of [false, true, false]) {

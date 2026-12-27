@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ReplaySuiteResult, ReplaySuiteTestResult } from '@agent-device/contracts/replay';
+import { expandUserHomePath } from '@agent-device/host-kit/path-resolution';
 import { AppError } from '@agent-device/kernel/errors';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
 import type { ReplayTestReporter } from './types.ts';
@@ -29,7 +30,7 @@ export function createJunitReplayTestReporter(reportPath: string | undefined): R
 }
 
 function readJunitReportPath(reportPath: string | undefined): string {
-  if (reportPath && reportPath.trim().length > 0) return reportPath;
+  if (reportPath && reportPath.trim().length > 0) return expandUserHomePath(reportPath);
   throw new AppError(
     'INVALID_ARGS',
     'The junit test reporter requires an output path. Use --reporter junit:<path>.',

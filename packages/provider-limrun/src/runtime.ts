@@ -958,9 +958,9 @@ async function loadLimrunPlatformRuntime(
         name: app.name ?? app.id,
       }));
     },
-    getAppState: async (device, signal) => {
+    getAppState: async (device, app, signal) => {
       const { readLimrunAppState } = await import('./app-state-read.ts');
-      return await readLimrunAppState(runtime.getDeviceSession(device), signal);
+      return await readLimrunAppState(runtime.getDeviceSession(device), app, signal);
     },
     bindPerformance: (device) =>
       runtime.bindPerformance(host, device, providerRuntimeOwner(LIMRUN_PROVIDER, runtimeInstance)),

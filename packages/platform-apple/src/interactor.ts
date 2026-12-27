@@ -707,7 +707,7 @@ async function runAppleScreenshot(
       runnerOpts,
       env,
     );
-    return {};
+    return device.kind === 'simulator' ? { simulatorCaptureSource: 'xctest' } : {};
   }
   return await screenshotIos(device, outPath, {
     env,

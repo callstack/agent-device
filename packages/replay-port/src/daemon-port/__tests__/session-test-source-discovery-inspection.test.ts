@@ -51,6 +51,23 @@ test('replay-test source inspection leaves a native .ad without metadata unspeci
   assert.equal(entry?.manifest.title, undefined);
 });
 
+test('a malformed suite header identifies the failing source, field and line', async () => {
+  const valid = '/suite/login.ad';
+  const invalid = '/suite/checkout.ad';
+  const discover = await buildReplayTestSourceDiscovery(
+    [
+      { entry: valid, files: { [valid]: 'context timeout=4000' } },
+      { entry: invalid, files: { [invalid]: '# checkout\ncontext timeout=30s' } },
+    ],
+    undefined,
+  );
+
+  assert.throws(discover, {
+    code: 'INVALID_ARGS',
+    message: /^\/suite\/checkout\.ad: Invalid context timeout on line 2\./,
+  });
+});
+
 test('replay-test source inspection reads declared platform, target and attempt defaults', async () => {
   const root = mkdtempForTestSync('agent-device-test-inspect-metadata-');
   const scriptPath = path.join(root, 'flow.ad');

@@ -181,6 +181,8 @@ another frame. The session keeps serving the next connection:
 - `snapshot-short-idle <requestId>` — capture with at most a 100 ms idle wait, capped by the session's configured timeout
 - `input <requestId> <payloadBase64>` — inject a tap, key, or point-targeted text replacement
 - `focus <requestId>` — read the focused window type and root package after clearing the accessibility cache
+- `density <requestId>` — read the default display's effective density now, a `wm density` override
+  included, into `densityDpi`; omitted when the display could not be read
 - `screenshot <requestId>` — return a PNG of the default display in the `payloadBase64` header,
   with the number of logical displays the helper can see in `displayCount` and the default
   display's logical `Surface.ROTATION_*` index in `displayRotation`. `displayRotation` is omitted

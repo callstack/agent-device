@@ -18,6 +18,7 @@ import { parseReplayOpenFlags } from './open-script.ts';
 import type { SessionAction } from '@agent-device/contracts/session';
 import {
   isClickLikeCommand,
+  parseNonNegativeIntToken,
   parseReplayCommandFlags,
   parseReplaySeriesFlags,
   parseReplayRuntimeFlags,
@@ -115,7 +116,7 @@ export function parseReplayScriptDetailed(script: string): ParsedReplayScript {
       }
       continue;
     }
-    const parsed = parseReplayScriptLine(rawLine);
+    const parsed = parseReplayScriptLine(trimmed, index + 1);
     if (!parsed) {
       if (pending) rejectUnbound(pending, index, 'did not parse as an action');
       continue;
@@ -270,14 +271,23 @@ function assignReplayMetadataValue<Key extends keyof ReplayScriptMetadata>(
         : `Conflicting replay test metadata "${key}" in context header: ${String(previous)} vs ${String(value)}.`;
     throw new AppError('INVALID_ARGS', duplicateMessage);
   }
-  metadata[key] = value as ReplayScriptMetadata[Key];
+  metadata[key] = value;
+}
+
+function parseSnapshotDepth(value: string | undefined, lineNumber: number): number {
+  const depth = parseNonNegativeIntToken(value?.trim());
+  if (depth === null) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `snapshot --depth (-d) on line ${lineNumber} requires a finite, non-negative number.`,
+    );
+  }
+  return depth;
 }
 
 // fallow-ignore-next-line complexity
-function parseReplayScriptLine(line: string): SessionAction | null {
-  const trimmed = line.trim();
-  if (trimmed.length === 0 || trimmed.startsWith('#')) return null;
-  const [command, ...args] = tokenizeReplayAction(trimmed);
+function parseReplayScriptLine(line: string, lineNumber: number): SessionAction | null {
+  const [command, ...args] = tokenizeReplayAction(line);
   if (command === undefined) return null;
 
   const action: SessionAction = {
@@ -288,9 +298,8 @@ function parseReplayScriptLine(line: string): SessionAction | null {
   };
 
   if (command === 'snapshot') {
-    action.positionals = [];
     for (let index = 0; index < args.length; index += 1) {
-      const token = args[index];
+      const token = args[index]!;
       if (token === '-i') {
         action.flags.snapshotInteractiveOnly = true;
         continue;
@@ -303,12 +312,13 @@ function parseReplayScriptLine(line: string): SessionAction | null {
         action.flags.snapshotForceFull = true;
         continue;
       }
-      if ((token === '-d' || token === '--depth') && index + 1 < args.length) {
-        const parsedDepth = Number(args[index + 1]);
-        if (Number.isFinite(parsedDepth) && parsedDepth >= 0) {
-          action.flags.snapshotDepth = Math.floor(parsedDepth);
-        }
+      if (token === '-d' || token === '--depth') {
+        action.flags.snapshotDepth = parseSnapshotDepth(args[index + 1], lineNumber);
         index += 1;
+        continue;
+      }
+      if (token.startsWith('--depth=')) {
+        action.flags.snapshotDepth = parseSnapshotDepth(token.slice('--depth='.length), lineNumber);
         continue;
       }
       if ((token === '-s' || token === '--scope') && index + 1 < args.length) {

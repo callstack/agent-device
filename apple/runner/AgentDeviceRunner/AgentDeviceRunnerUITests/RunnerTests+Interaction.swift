@@ -539,10 +539,11 @@ extension RunnerTests {
     )
   }
 
-  /// The pre-dispatch touch receiver read: what testmanagerd hit-tests at the tap point, walked up to
-  /// the first element that holds the target's frame. Snapshot rects and tap points are in the app's
-  /// space and the hit test is in screen space, so the read is measured only while the app fills
-  /// the screen.
+  /// The pre-dispatch touch receiver read: what testmanagerd hit-tests at the tap point, walked up
+  /// to the first element that holds the target's frame, plus a bounded parent run past an unnamed
+  /// such element (#5533). Snapshot rects and tap points are in the app's
+  /// space and the hit test takes a portrait-native screen point, so the point and the frame box turn
+  /// with the app, and the read is measured only while the app fills the screen.
   @MainActor
   func probeTouchReceiver(app: XCUIApplication, point: CGPoint, targetFrame: CGRect) -> Response {
 #if os(iOS)
@@ -557,30 +558,51 @@ extension RunnerTests {
     }
     let appPid = Self.processIdentifier(of: app) ?? 0
     let interfaceOrientation = capturedInterfaceOrientation(app: app)
+    let screen = Self.touchReceiverGeometry(
+      fullScreenFrame: fullScreenFrame, interfaceOrientation: interfaceOrientation)
     if let chain = RunnerAXSnapshotBridge.touchReceiverChain(
-      at: point,
+      at: screen.digitizerPoint(from: SurfacePoint(point)).point,
       targetFrame: targetFrame,
       appProcessID: appPid
-    ), let elements = Self.normalizedTouchReceiverChain(
+    ), let reading = Self.normalizedTouchReceiverReading(
       chain,
       targetFrame: targetFrame,
-      viewport: .reported(box: fullScreenFrame, interfaceOrientation: interfaceOrientation)
+      viewport: .reported(box: screen.digitizerBasis.rect, interfaceOrientation: interfaceOrientation)
     ) {
-      return Response(ok: true, data: DataPayload(receiverRead: "measured", receiverChain: elements))
+      return Response(
+        ok: true,
+        data: DataPayload(
+          receiverRead: "measured",
+          receiverChain: reading.chain,
+          receiverPastCover: reading.pastCover.isEmpty ? nil : reading.pastCover
+        )
+      )
     }
 #endif
     return Response(ok: true, data: DataPayload(receiverRead: "failed"))
   }
 
+  /// The proof frame is the screen in its portrait-native space, also while the app is turned.
+  static func touchReceiverGeometry(fullScreenFrame: CGRect, interfaceOrientation: Int) -> SurfaceGeometry {
+    let size = fullScreenFrame.size
+    return SurfaceGeometry(
+      windowOnScreen: SurfaceRect(
+        SurfaceGeometry.panelFrame(nativeSize: size, orientation: interfaceOrientation) ?? fullScreenFrame),
+      panelNativeSize: size,
+      orientation: interfaceOrientation
+    )
+  }
+
   /// Normalizes a hit-first `touchReceiver` chain through `SnapshotGeometrySpace.normalized` so
   /// remote elements are compared in the same screen space as the published target rect, then
-  /// truncates at the first normalized frame that holds `targetFrame` and is larger than it.
-  static func normalizedTouchReceiverChain(
+  /// splits it after the first normalized frame that holds `targetFrame` and is larger than it. What
+  /// follows an unnamed cover is the parent run past it (#5533); a named cover has none.
+  static func normalizedTouchReceiverReading(
     _ chain: [[String: Any]],
     targetFrame: CGRect,
     viewport: SnapshotViewport
-  ) -> [TouchReceiverElementPayload]? {
-    if chain.isEmpty { return [] }
+  ) -> (chain: [TouchReceiverElementPayload], pastCover: [TouchReceiverElementPayload])? {
+    if chain.isEmpty { return ([], []) }
     let decoded = chain.compactMap(TouchReceiverElementPayload.init)
     guard decoded.count == chain.count else { return nil }
     let rawNodes = chain.reversed().enumerated().map { position, entry -> RawAXNode in
@@ -610,6 +632,7 @@ extension RunnerTests {
     let tolerance: CGFloat = 1.0
     var result: [TouchReceiverElementPayload] = []
     result.reserveCapacity(decoded.count)
+    var cover: Int?
     for (element, node) in zip(decoded, normalized.reversed()) {
       let dx = node.rect.x - element.rect.x
       let dy = node.rect.y - element.rect.y
@@ -630,15 +653,25 @@ extension RunnerTests {
           identifier: element.identifier,
           label: element.label,
           rect: node.rect,
-          virtualContainer: shiftedContainer
+          virtualContainer: shiftedContainer,
+          isElement: element.isElement,
+          type: node.type.isEmpty ? nil : node.type
         )
       )
-      if frameHoldsLargerThan(node.rect.cgRect, targetFrame: targetFrame, tolerance: tolerance) {
-        break
+      if cover == nil, frameHoldsLargerThan(node.rect.cgRect, targetFrame: targetFrame, tolerance: tolerance) {
+        cover = result.count - 1
       }
     }
-    return result
+    guard let cover else { return (result, []) }
+    let chain = Array(result[...cover])
+    guard !RunnerAXSnapshotBridge.hasNormalizedText(result[cover].identifier),
+      !RunnerAXSnapshotBridge.hasNormalizedText(result[cover].label)
+    else { return (chain, []) }
+    return (chain, Array(result[(cover + 1)...].prefix(touchReceiverPastCoverReads)))
   }
+
+  /// `RunnerAXTouchReceiverPastCoverReads`. A remote walk reads to the root, so the run is cut here.
+  private static let touchReceiverPastCoverReads = 8
 
   private static func frameHoldsLargerThan(
     _ frame: CGRect,

@@ -42,6 +42,8 @@ final class AutomationCommandHandler {
             screenshot(result, automation, context);
           } else if ("focus".equals(action)) {
             focus(result, automation);
+          } else if ("density".equals(action)) {
+            density(result, context);
           } else {
             input(automation, new JSONObject(new String(Base64.decode(payload, Base64.DEFAULT), StandardCharsets.UTF_8)), dispatch);
           }
@@ -410,6 +412,12 @@ final class AutomationCommandHandler {
         result.putString("densityDpi", Integer.toString(density));
       }
     }
+  }
+
+  /** Omits the density when the default display cannot be read. */
+  private static void density(Bundle result, Context context) {
+    int density = ScreenshotDisplay.densityDpi(ScreenshotDisplay.displays(context));
+    if (density > 0) result.putString("densityDpi", Integer.toString(density));
   }
 
   private static void focus(Bundle result, UiAutomation automation) throws Exception {

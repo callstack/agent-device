@@ -530,6 +530,7 @@ test('bound scroll --until reports the passes it spent and the selector it stopp
         };
       },
       scroll: async (direction, options) => {
+        expect(options).not.toHaveProperty('listPassRect');
         expect(options).toMatchObject({
           containerRect: { x: 0, y: 0, width: 400, height: 800 },
           startOccluders: [bar(scrolls.length)],
@@ -602,7 +603,8 @@ test('bound scroll --until stops at a smaller explicit pass budget', async () =>
         { until: 'label=Email', maxPasses: 2 },
         {
           captureSnapshot: async () => ({ nodes: [...untilNodes(2400 - scrolls * 100, true)] }),
-          scroll: async () => {
+          scroll: async (_, options) => {
+            expect(options).toHaveProperty('listPassRect.height', 800);
             scrolls += 1;
             return {};
           },

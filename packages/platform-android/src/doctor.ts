@@ -7,7 +7,7 @@ import { commandOutput, firstOutputLine } from '@agent-device/provision-kit/tool
 import { resolveAndroidAdbExecutor, runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
 import {
   isAndroidTestImeActive,
-  readAndroidDefaultInputMethod,
+  readAndroidDefaultInputMethodSetting,
   ANDROID_TEST_IME_SETTINGS_KEYS,
 } from './ime-lifecycle.ts';
 import { resolveAndroidImeHelperArtifact } from './ime-helper.ts';
@@ -79,7 +79,10 @@ async function probeAndroidTestIme(
   device: DeviceInfo,
 ): Promise<DoctorCheck> {
   try {
-    const currentIme = await readAndroidDefaultInputMethod(adb);
+    const currentIme = await readAndroidDefaultInputMethodSetting(adb);
+    if (currentIme === undefined) {
+      return buildTestImeProbeFailureCheck(new Error('Could not read the default input method'));
+    }
     const helperActiveInThisProcess = isAndroidTestImeActive(device);
     const isHelperCurrentIme = currentIme === (await resolveAndroidImeHelperServiceComponent());
     if (isHelperCurrentIme && !helperActiveInThisProcess) {

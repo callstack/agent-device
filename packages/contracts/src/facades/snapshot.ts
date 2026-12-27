@@ -39,6 +39,7 @@ export {
   collectViewportRects,
   createSnapshotVisibility,
   findNearestScrollableAncestor,
+  isIosApplicationElement,
   isUsefulVisibilityAnchor,
   isViewportRootNode,
   isTapPointInsideViewport,

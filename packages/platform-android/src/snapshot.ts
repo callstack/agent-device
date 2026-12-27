@@ -23,6 +23,7 @@ import { deriveMobileSnapshotHiddenContentHints } from '@agent-device/capture-ki
 import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
 import {
   buildUiHierarchySnapshot,
+  androidUiHierarchyEntries,
   parseUiHierarchyTree,
   type AndroidBuiltSnapshot,
   type AndroidUiHierarchySnapshotOptions,
@@ -76,6 +77,7 @@ import { parseAndroidSnapshotHelperManifest } from './snapshot-helper-artifact.t
 import type {
   AndroidSnapshotBackendMetadata,
   AndroidUiHierarchyCapture,
+  AndroidUiHierarchyReply,
 } from './snapshot-types.ts';
 import {
   classifyAndroidHelperContent,
@@ -150,13 +152,6 @@ export type AndroidSnapshotOptions = SnapshotOptions & {
   androidPresentation?: AndroidSnapshotPresentationOptions;
 };
 
-export async function captureAndroidUiHierarchyXml(
-  device: DeviceInfo,
-  options: AndroidSnapshotOptions = {},
-): Promise<string> {
-  return (await captureAndroidUiHierarchy(device, options)).xml;
-}
-
 export async function snapshotAndroid(
   device: DeviceInfo,
   options: AndroidSnapshotOptions = {},
@@ -167,8 +162,7 @@ export async function snapshotAndroid(
   // the same box the tree was measured against, and a display the helper could not address stays
   // absent rather than becoming a zero.
   const viewport = androidSnapshotViewportFromHelperMetadata(capture.helperMetadata);
-  const xml = capture.xml;
-  const tree = parseUiHierarchyTree(xml);
+  const tree = parseUiHierarchyTree(capture.entries);
   const androidSnapshot = withOcclusionScanDisclosure(capture.metadata, tree);
   const keyboard = androidSnapshotKeyboardFromTree(tree, capture.metadata);
   const presentationOptions: AndroidUiHierarchySnapshotOptions = {
@@ -188,7 +182,7 @@ export async function snapshotAndroid(
       applyHiddenContentHintsToInteractiveSnapshot({
         options: presentationOptions,
         tree,
-        xml,
+        entries: capture.entries,
         interactiveSnapshot: built,
       });
     }
@@ -298,12 +292,12 @@ function androidSnapshotTruncationFields(
 function applyHiddenContentHintsToInteractiveSnapshot(params: {
   options: AndroidSnapshotOptions;
   tree: AndroidUiHierarchy;
-  xml: string;
+  entries: AndroidUiHierarchyCapture['entries'];
   interactiveSnapshot: AndroidBuiltSnapshot;
 }): void {
   if (
     collectExistingHiddenContentHints(params.interactiveSnapshot.nodes).size > 0 ||
-    hasAndroidScrollActionAttributes(params.xml)
+    hasAndroidScrollActionAttributes(params.entries)
   ) {
     return;
   }
@@ -562,7 +556,7 @@ function formatAndroidHelperCaptureResult(
   capture: AndroidSnapshotHelperOutput,
   artifact: AndroidSnapshotHelperArtifact,
   installReason: AndroidSnapshotHelperInstallResult['reason'],
-): AndroidUiHierarchyCapture {
+): AndroidUiHierarchyReply {
   return {
     xml: capture.xml,
     helperMetadata: capture.metadata,
@@ -608,7 +602,7 @@ async function captureAndroidHelperContentAttempt(params: {
   previousContentReason: AndroidContentRecoveryReason | undefined;
 }): Promise<AndroidHelperContentAttempt> {
   const { options, adb, adbProvider, artifact, helperDeviceKey, attempt } = params;
-  let helperCapture: AndroidUiHierarchyCapture;
+  let helperCapture: AndroidUiHierarchyReply;
   try {
     const capture = await captureAndroidUiHierarchyFromHelper({
       idleWait: options.idleWait,
@@ -644,7 +638,8 @@ async function captureAndroidHelperContentAttempt(params: {
   // here, on the capture path, to keep the module out of this package's eager import closure.
   const { recordDisplayDensity } = await import('@agent-device/host-kit/display-density-scope');
   recordDisplayDensity(params.device.id, helperCapture.metadata.pixelDensity);
-  const content = classifyAndroidHelperContent(helperCapture.xml, helperCapture.metadata, {
+  const entries = [...androidUiHierarchyEntries(helperCapture.xml)];
+  const content = classifyAndroidHelperContent(entries, helperCapture.metadata, {
     foregroundAppPackage: options.appBundleId,
   });
   if (content.outcome === 'unusable') {
@@ -663,7 +658,7 @@ async function captureAndroidHelperContentAttempt(params: {
   return {
     outcome: 'captured',
     capture: {
-      xml: helperCapture.xml,
+      entries,
       helperMetadata: helperCapture.helperMetadata,
       metadata: {
         ...helperCapture.metadata,
@@ -872,8 +867,10 @@ function androidSnapshotHelperUnavailableError(errorReason: string | undefined):
 // therefore means the hints parsed from those attributes are already authoritative, and callers
 // fall back to guessing hidden content from geometry only when the helper reported no scrollable
 // node at all.
-function hasAndroidScrollActionAttributes(xml: string): boolean {
-  return xml.includes(' can-scroll-forward=') || xml.includes(' can-scroll-backward=');
+function hasAndroidScrollActionAttributes(entries: AndroidUiHierarchyCapture['entries']): boolean {
+  return entries.some(
+    ({ node }) => node.canScrollForward !== undefined || node.canScrollBackward !== undefined,
+  );
 }
 
 function collectExistingHiddenContentHints(

@@ -159,12 +159,7 @@ export function displayLabel(node: SnapshotNode, type: string): string {
   return identifier;
 }
 
-/**
- * The state markers every rendering path prints, and the states a snapshot diff compares: the diff
- * renders its lines without text-surface summarizing, and a fact it weighs has to be visible in the
- * line it prints, or a flip reads as a changed pair whose two lines look identical. An absent checked
- * state carries no marker.
- */
+/** Control states also used to compare interaction surfaces independently of presentation. */
 export function stateMarkers(node: SnapshotNode): string[] {
   const markers: string[] = [];
   if (node.enabled === false) markers.push('disabled');
@@ -172,6 +167,14 @@ export function stateMarkers(node: SnapshotNode): string[] {
   if (node.checked === 'mixed') markers.push('mixed');
   else if (node.checked !== undefined) markers.push(node.checked ? 'checked' : 'unchecked');
   return markers;
+}
+
+/** Keep the markers in the diff key and its unsummarized text in the same order. */
+export function snapshotLineMarkers(node: SnapshotNode, type: string): string[] {
+  const markers = [...stateMarkers(node), ...(node.presentationHints ?? [])];
+  const value = valueMarker(node, type);
+  if (value) markers.push(value);
+  return node.presentationHints?.length ? uniqueMetadata(markers) : markers;
 }
 
 /**
@@ -182,7 +185,7 @@ export function stateMarkers(node: SnapshotNode): string[] {
  * never printed. Shared with the diff key so a value-only change reads as a changed pair, not as
  * `+0 -0`.
  */
-export function valueMarker(node: SnapshotNode, type: string): string | undefined {
+function valueMarker(node: SnapshotNode, type: string): string | undefined {
   if (isEditableRole(node, type) || node.checked !== undefined) return undefined;
   const label = node.label?.trim();
   if (!label || shouldSuppressScrollContainerLabel(type, label)) return undefined;
@@ -240,12 +243,8 @@ function buildLineMetadata(
   options: SnapshotLineFormatOptions,
   textSurface: { text: string; isLargeSurface: boolean; shouldSummarize: boolean },
 ): string[] {
-  const metadata = [...stateMarkers(node), ...(node.presentationHints ?? [])];
-  const value = valueMarker(node, type);
-  if (value) metadata.push(value);
-  if (!options.summarizeTextSurfaces) {
-    return uniqueMetadata(metadata);
-  }
+  const metadata = snapshotLineMarkers(node, type);
+  if (!options.summarizeTextSurfaces) return metadata;
   if (node.focused === true) metadata.push('focused');
   if (isEditableRole(node, type)) metadata.push('editable');
   const placeholder = collapseControlCharacters(node.placeholder ?? '');

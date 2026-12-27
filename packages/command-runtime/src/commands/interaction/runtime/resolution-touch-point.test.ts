@@ -6,6 +6,7 @@ import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
 import {
   buildUiHierarchySnapshot,
+  androidUiHierarchyEntries,
   parseUiHierarchyTree,
 } from '@agent-device/platform-android/mechanics';
 import { createInteractionDevice } from './__tests__/test-utils/index.ts';
@@ -231,14 +232,16 @@ test('the scroll a zero-area target is pointed at survives the shell', async () 
 });
 
 test('runtime press on a Compose button dispatches its center only once its role node is folded', async () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyTree(
+    androidUiHierarchyEntries(`<hierarchy>
     <node class="android.view.View" resource-id="compose-container" bounds="[53,1856][1027,1982]"
       clickable="true" focusable="true" visible-to-user="true">
       <node class="android.widget.TextView" text="Continue with email" bounds="[352,1895][728,1943]"
         visible-to-user="true" />
       <node class="android.widget.Button" bounds="[53,1858][1027,1980]" visible-to-user="true" />
     </node>
-  </hierarchy>`);
+  </hierarchy>`),
+  );
   const press = async (raw: boolean) => {
     const taps: Point[] = [];
     const device = createInteractionDevice(

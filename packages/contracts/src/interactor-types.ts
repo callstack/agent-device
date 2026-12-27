@@ -1,5 +1,5 @@
 import type { SnapshotCaptureAnnotations } from './snapshot-capture-annotations.ts';
-import type { ScreenshotScreenMask } from './screenshot.ts';
+import type { ScreenshotScreenMask, SimulatorCaptureSource } from './screenshot.ts';
 import type { AppStateRuntimeResult } from './app-state-runtime.ts';
 import type { KeyboardPress, KeyboardReturnKey } from './keyboard.ts';
 import type { VoiceOverResult } from './voiceover.ts';
@@ -83,6 +83,7 @@ export type ScreenshotOptions = {
  */
 export type ScreenshotCaptureFacts = Readonly<{
   displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
   /** Actual physical iOS capture route, including any fallback from CoreDevice to XCTest. */
   iosPhysicalCaptureBackend?: 'coredevice' | 'xctest';
 }>;

@@ -135,6 +135,42 @@ extension RunnerTests {
     XCTAssertTrue(["moving", "unreadable"].contains(lastNavigationBarBackTraceForTesting?.found ?? ""), "the lookup never holds still")
   }
 
+  /// Back buttons under `backButtonDisplayMode = .minimal` all read "Back" on iOS 27, so a pop between
+  /// two pushed screens changes only the bar title. That is no proof of a pop, so back reports an
+  /// unknown outcome with both titles.
+  @MainActor
+  func testInAppBackReportsBothBarTitlesWhenTheBackButtonKeepsItsLabel() throws {
+    guard #available(iOS 27.0, *) else { throw XCTSkip("the minimal back button reads \"Back\" as measured on iOS 27") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--same-back-title"])
+    defer { endBackFixture() }
+
+    try assertBackReportsARetitle(from: "Third", to: "Detail")
+    XCTAssertTrue(app.navigationBars["Detail"].exists, "the screen did pop")
+  }
+
+  @MainActor
+  private func assertBackReportsARetitle(from before: String, to after: String) throws {
+    guard case .unconfirmed(let payload) = try performInAppBack(app: app) else {
+      return XCTFail("a bar title change alone must not confirm a back button tap")
+    }
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+    XCTAssertEqual(payload.barTitleBefore, before)
+    XCTAssertEqual(payload.barTitleAfter, after)
+    XCTAssertTrue(payload.message.contains("Only the bar title changed, from \"\(before)\" to \"\(after)\"."), payload.message)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "no")
+  }
+
+  /// A labeled back button under a bar that retitles itself every 0.02 s is still pressed: only an
+  /// unlabeled button needs still titles.
+  @MainActor
+  func testInAppBackPressesALabeledBackButtonUnderAFastTickingBarTitle() throws {
+    let status = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--fast-ticking-title"])
+    defer { endBackFixture() }
+
+    try assertBackPressesTheButtonAndPops(status, "a labeled back button under a ticking bar title must be pressed")
+  }
+
   /// An in-content button identified `BackButton` is no candidate: the bar's own back button is still
   /// the one pressed, not counted as ambiguous.
   @MainActor
@@ -252,6 +288,18 @@ extension RunnerTests {
     XCTAssertEqual(app.navigationBars.buttons.matching(identifier: Self.navigationBarBackButtonIdentifier).count, 1)
   }
 
+  /// A screen that refuses to close and changes its title once, which then holds, is not a navigation:
+  /// back reports an unknown outcome with both titles.
+  @MainActor
+  func testInAppBackDoesNotCreditAHeldRetitleToABlockedBackButton() throws {
+    guard #available(iOS 16.0, *) else { throw XCTSkip("UINavigationItem.backAction needs iOS 16") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--blocked-back", "--retitling-back"])
+    defer { endBackFixture() }
+
+    try assertBackReportsARetitle(from: "Detail", to: "Unsaved changes")
+    XCTAssertEqual(app.navigationBars.buttons.matching(identifier: Self.navigationBarBackButtonIdentifier).count, 1)
+  }
+
   /// A back button that only moves after the tap is not a navigation: a tap that navigates nowhere
   /// but shifts the bar, as a large-title collapse does, reports an unknown outcome.
   @MainActor
@@ -330,6 +378,26 @@ extension RunnerTests {
     guard case .unconfirmed(let payload) = outcome else { return XCTFail("a hung confirmation must not read as performed") }
     XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
+  }
+
+  /// A title change read before a query hangs is still reported with the hung answer.
+  @MainActor
+  func testInAppBackKeepsTheRetitleReadBeforeAHungQuery() throws {
+    guard #available(iOS 16.0, *) else { throw XCTSkip("UINavigationItem.backAction needs iOS 16") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--blocked-back", "--retitling-back"])
+    defer { endBackFixture() }
+    defer { navigationBarQueryForTesting = nil }
+
+    let outcome = try expectingHungQueryRecorded {
+      navigationBarQueryForTesting = { $0 == .finalConfirmation ? Self.hungQueryIssue : nil }
+      return try performInAppBack(app: app)
+    }
+
+    guard case .unconfirmed(let payload) = outcome else { return XCTFail("a hung confirmation must not read as performed") }
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+    XCTAssertEqual(payload.barTitleBefore, "Detail")
+    XCTAssertEqual(payload.barTitleAfter, "Unsaved changes")
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
   }
 
@@ -943,33 +1011,6 @@ extension RunnerTests {
     XCTAssertTrue(Self.navigationBarBackState(state, holdsButton: snapshotButton, geometry: fullScreen))
   }
 
-  /// After the tap, only a change of the bar count, the back button count, a back button label, or,
-  /// for a back button with no label, a bar title shows a pop. A back button that only moved, such as by a large-title collapse, shows none, but
-  /// it is never a still bar before the tap.
-  func testNavigationBarBackPoppedOnlyOnABarBackButtonOrUnlabeledBarTitleChange() {
-    let button = CGRect(x: 8, y: 54, width: 44, height: 44)
-    let detail = NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button])
-
-    let moved = NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button.offsetBy(dx: 0, dy: 30)])
-    XCTAssertFalse(Self.navigationBarBackPopped(from: detail, to: moved))
-    XCTAssertNotEqual(moved, detail)
-    let relabeled = NavigationBarBackState(barCount: 1, backButtonLabels: ["Settings"], backButtonFrames: [button])
-    XCTAssertTrue(Self.navigationBarBackPopped(from: detail, to: relabeled))
-    let atRoot = NavigationBarBackState(barCount: 1, backButtonLabels: [], backButtonFrames: [])
-    XCTAssertTrue(Self.navigationBarBackPopped(from: detail, to: atRoot))
-    let barGone = NavigationBarBackState(barCount: 0, backButtonLabels: [], backButtonFrames: [])
-    XCTAssertTrue(Self.navigationBarBackPopped(from: atRoot, to: barGone))
-
-    // A back button with no label shows a pop only through the bar title.
-    let unlabeled = NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: ["About"])
-    let unlabeledPopped = NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: ["General"])
-    XCTAssertTrue(Self.navigationBarBackPopped(from: unlabeled, to: unlabeledPopped))
-    XCTAssertTrue(unlabeled.canShowAPop)
-    // Without a bar title an unlabeled button could never confirm its pop, so it is not tapped.
-    XCTAssertFalse(NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: [""]).canShowAPop)
-    XCTAssertTrue(NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button]).canShowAPop)
-  }
-
   /// The candidates are some of the back buttons in tree order, so they can keep the labels before the
   /// tap only when those labels are a subsequence of every back button's labels.
   func testBackButtonLabelsCanHoldOnlyASubsequence() {
@@ -1013,6 +1054,24 @@ extension RunnerTests {
     XCTAssertEqual(Self.backButtonCandidates([inBar, below, content], barFrames: [bar], windowHeight: 874), [0])
     XCTAssertEqual(Self.backButtonCandidates([below, content], barFrames: [bar], windowHeight: 874), [0])
     XCTAssertEqual(Self.backButtonCandidates([content], barFrames: [bar], windowHeight: 874), [])
+  }
+
+  /// The reported title is the text the bar shows, not the identifier an app gave it. Button text is no
+  /// title, and two different texts name none.
+  @MainActor
+  func testVisibleBarTitleIsTheOneTextOutsideTheButtons() {
+    let frame = CGRect(x: 0, y: 54, width: 402, height: 54)
+    func bar(_ titles: [String]) -> ElementAttributesFixture {
+      let back = ElementAttributesFixture(
+        .button, frame, label: "Back", children: [ElementAttributesFixture(.staticText, frame, label: "Back")])
+      let texts = titles.map { ElementAttributesFixture(.staticText, frame, label: $0) }
+      return ElementAttributesFixture(
+        .navigationBar, frame, identifier: "app-bar", children: [back, ElementAttributesFixture(.other, frame, children: texts)])
+    }
+    XCTAssertEqual(Self.visibleBarTitle(of: bar(["Product"])), "Product")
+    XCTAssertEqual(Self.visibleBarTitle(of: bar(["Product", "Product"])), "Product")
+    XCTAssertNil(Self.visibleBarTitle(of: bar(["Product", "3 items"])))
+    XCTAssertNil(Self.visibleBarTitle(of: bar([""])))
   }
 
   /// The dismiss controls a no-change refusal names: hittable buttons in the window's top band whose
@@ -1076,6 +1135,74 @@ extension RunnerTests {
       [], "a Close in a second window shares the selector")
   }
 #endif
+
+  /// After the tap, only a change of the bar count, the back button count, a back button label, or,
+  /// for a back button with no label, a bar title shows a pop. A back button that only moved, such as by a large-title collapse, shows none, but
+  /// it is never a still bar before the tap.
+  func testNavigationBarBackPoppedOnlyOnABarBackButtonOrUnlabeledBarTitleChange() {
+    let button = CGRect(x: 8, y: 54, width: 44, height: 44)
+    let detail = NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button])
+
+    let moved = NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button.offsetBy(dx: 0, dy: 30)])
+    XCTAssertEqual(Self.navigationBarBackPop(from: detail, to: moved), .notPopped)
+    XCTAssertNotEqual(moved, detail)
+    let relabeled = NavigationBarBackState(barCount: 1, backButtonLabels: ["Settings"], backButtonFrames: [button])
+    XCTAssertEqual(Self.navigationBarBackPop(from: detail, to: relabeled), .popped(.bars))
+    let atRoot = NavigationBarBackState(barCount: 1, backButtonLabels: [], backButtonFrames: [])
+    XCTAssertEqual(Self.navigationBarBackPop(from: detail, to: atRoot), .popped(.bars))
+    let barGone = NavigationBarBackState(barCount: 0, backButtonLabels: [], backButtonFrames: [])
+    XCTAssertEqual(Self.navigationBarBackPop(from: atRoot, to: barGone), .popped(.bars))
+
+    // A back button with no label shows a pop only through the bar title.
+    let unlabeled = NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: ["About"])
+    let unlabeledPopped = NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: ["General"])
+    XCTAssertEqual(Self.navigationBarBackPop(from: unlabeled, to: unlabeledPopped), .popped(.bars))
+    XCTAssertTrue(unlabeled.canShowAPop)
+    // Without a bar title an unlabeled button could never confirm its pop, so it is not tapped.
+    XCTAssertFalse(NavigationBarBackState(barCount: 1, backButtonLabels: [""], backButtonFrames: [button], barTitles: [""]).canShowAPop)
+    XCTAssertTrue(NavigationBarBackState(barCount: 1, backButtonLabels: ["Root"], backButtonFrames: [button]).canShowAPop)
+  }
+
+  /// Back buttons that all read one label, as "Back" under `backButtonDisplayMode = .minimal` on iOS 27,
+  /// keep it across a pop between two pushed screens, so only the bar title changes. The state
+  /// of a labeled button holds the bar titles, and a change of them alone is a retitle, which is not a
+  /// pop; a structural change still is one.
+  func testABarTitleChangeUnderALabeledBackButtonIsARetitle() {
+    let button = CGRect(x: 8, y: 54, width: 44, height: 44)
+    let bar = CGRect(x: 0, y: 54, width: 402, height: 54)
+    let labeled = NavigationBarBackState(barCount: 0, backButtonLabels: ["Back"], backButtonFrames: [button])
+    let third = Self.addingBars([NavigationBarSnapshot(frame: bar, title: "third-bar", visibleTitle: "Third")], to: labeled)
+    let detail = Self.addingBars([NavigationBarSnapshot(frame: bar, title: "detail-bar", visibleTitle: "Detail")], to: labeled)
+
+    XCTAssertEqual(third.barTitles, ["third-bar"])
+    XCTAssertEqual(Self.navigationBarBackPop(from: third, to: detail), .retitled(NavigationBarRetitle(before: "Third", after: "Detail")))
+    let untitled = Self.addingBars([NavigationBarSnapshot(frame: bar, title: "untitled-bar", visibleTitle: nil)], to: labeled)
+    XCTAssertEqual(Self.navigationBarBackPop(from: third, to: untitled), .retitled(nil))
+    XCTAssertEqual(Self.navigationBarBackPop(from: third, to: third), .notPopped)
+    let root = Self.addingBars(
+      [NavigationBarSnapshot(frame: bar, title: "Root", visibleTitle: "Root")],
+      to: NavigationBarBackState(barCount: 0, backButtonLabels: [], backButtonFrames: []))
+    XCTAssertEqual(Self.navigationBarBackPop(from: third, to: root), .popped(.bars))
+  }
+
+  /// Before the tap the bar titles must agree only under a back button with no label, whose pop only a
+  /// title shows. A labeled button's state holds the titles too, but a bar that retitles itself, such
+  /// as a countdown, does not stop it holding still, so it is still pressed.
+  func testOnlyAnUnlabeledBackButtonNeedsItsBarTitlesStillBeforeTheTap() {
+    func state(label: String, title: String, buttonY: CGFloat = 54) -> NavigationBarBackState {
+      Self.addingBars(
+        [NavigationBarSnapshot(frame: CGRect(x: 0, y: 54, width: 402, height: 54), title: title, visibleTitle: title)],
+        to: NavigationBarBackState(
+          barCount: 0, backButtonLabels: [label], backButtonFrames: [CGRect(x: 8, y: buttonY, width: 44, height: 44)]))
+    }
+
+    let ticked = state(label: "Root", title: "0:58")
+    XCTAssertEqual(ticked.barTitles, ["0:58"])
+    XCTAssertTrue(ticked.isStill(as: state(label: "Root", title: "0:59")))
+    XCTAssertFalse(state(label: "Root", title: "0:59", buttonY: 84).isStill(as: state(label: "Root", title: "0:59")))
+    XCTAssertFalse(state(label: "", title: "0:58").isStill(as: state(label: "", title: "0:59")))
+    XCTAssertTrue(state(label: "", title: "0:59").isStill(as: state(label: "", title: "0:59")))
+  }
 
   /// A still screen settles before the budget runs out at any capture time: the settle loop's
   /// timeline, replayed with fixed captures, reaches the required still span first. On a simulator

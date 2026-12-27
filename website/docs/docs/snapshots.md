@@ -118,6 +118,8 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 - Run `diff snapshot` between UI changes to check what changed with less output. The first run
   records a baseline (`baselineInitialized: true` in JSON). Later runs print unified-style lines
   (`+` added, `-` removed, unchanged context) and update the baseline after each call.
+  When a node gains or loses `[covered]` or `[unmeasured]`, the diff removes the old line and
+  adds the new one. A change in position alone leaves the line unchanged.
 
 ## Example output
 

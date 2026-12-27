@@ -122,6 +122,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `MACOS_APP_TERMINATION_TIMEOUT` | The macOS app was still running after every termination attempt. |
 | `android_test_ime_restore_incomplete` | The IME could not be restored, so the device may still send test-helper text. |
+| `android-run-as-denied` | `adb shell run-as` refused the app sandbox, usually because the app is not debuggable. |
+| `android-runtime-hints-probe-failed` | The `run-as` probe of the app sandbox failed for another reason, such as an adb failure. |
+| `android-runtime-hints-write-failed` | The app sandbox answered the probe, but writing the dev-server preferences failed. |
 
 ### `connect`
 
@@ -343,11 +346,16 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `app_exited_after_launch` | The initial snapshot failed or did not show the app, and the platform confirmed that the app exited. The session remains open. |
 | `runtime-hints-operation-missing` | Runtime hints were requested, but the device runtime admitted no operation to apply or clear them. |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
+| `android-localhost-reverse-failed` | `adb reverse` for the Metro port or for the port of a localhost URL failed before the launch. |
 | `android_apksim_link_not_opened` | APKSim did not open the link in the app. The app may declare no activity for that link. |
 | `invalid-android-activity-component` | The `--activity` value is not an Android component name. |
 | `android-launch-not-foreground` | The app the helper launched never reached the foreground before the launch budget ran out. |
+| `android-helper-launch-failed` | The helper reported no started or dispatched launch for the application. |
+| `android-app-launch-failed` | Opening the target failed for no more specific reason, such as a failed `am start`. |
 | `android-app-close-timeout` | A stop fence ended before the app left the foreground or its killed processes exited. |
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
+| `android_test_ime_activation_failed` | An adb call failed while `open` activated the test IME, so the keyboard state is not confirmed. |
+| `android-readiness-probe-failed` | The boot state of the selected Android device could not be read, so the open did not start. |
 | `ios-simulator-openurl-timeout` | CoreSimulator did not answer `simctl openurl` in time, so the URL open failed. |
 | `ios-simulator-url-too-long` | `simctl openurl` would silently truncate the URL, so it is refused before the call. |
 | `system-surface-host-not-openable` | The bundle hosts an iOS system surface, which `open` refuses to launch as an app. |
@@ -359,6 +367,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `metro_unreachable` | A local port was requested but no dev server answered. |
 | `metro_project_unverified` | A service answered without proving it serves the requested project. |
 | `android_test_ime_recovery_fence_failed` | The recovery records that keep the IME switch safe could not be persisted, so the switch stays unsafe. |
+| `android-run-as-denied` | `adb shell run-as` refused the app sandbox, usually because the app is not debuggable. |
+| `android-runtime-hints-probe-failed` | The `run-as` probe of the app sandbox failed for another reason, such as an adb failure. |
+| `android-runtime-hints-write-failed` | The app sandbox answered the probe, but writing the dev-server preferences failed. |
 
 ### `orientation`
 
@@ -534,6 +545,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `scroll_until_edge_reached` | `--until` reached the end of the content before the selector was visible. |
 | `scroll_until_no_progress` | The `--until` gestures did not move the content. |
 | `scroll_until_capture_unreadable` | `--until` could not read the screen between passes. |
+| `scroll_until_app_not_foreground` | On Android, `--until` saw the launcher, or the foreground app changed between passes. |
 | `scroll_edge_pass_limit` | `scroll top` or `scroll bottom` reached its pass limit before the edge. |
 | `scroll_edge_no_progress` | The `scroll top` or `scroll bottom` gestures did not move the content. |
 | `scroll_edge_capture_unreadable` | `scroll top` or `scroll bottom` could not read the screen between passes. |
@@ -688,6 +700,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
+| `android-localhost-reverse-failed` | `adb reverse` for the Metro port or for the port of a localhost URL failed before the launch. |
 
 ### Android adb transport
 
@@ -1027,7 +1040,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `DEVICE_CLAIM_LIVE_OWNER` | A live session in another workspace or daemon owns the device. |
+| `DEVICE_CLAIM_LIVE_OWNER` | A live session in another workspace or daemon owns the device, or a failed operation left a claim that its running daemon can still release. |
 | `DEVICE_CLAIM_RECOVERY_PENDING` | The owner is reclaimable (its process exited, or a newer daemon replaced it, even if the replaced daemon still runs), and its resources still need settling before the claim is released. |
 | `DEVICE_CLAIM_OWNER_UNCERTAIN` | A claim exists, but its owner is neither verified live nor reclaimable, for example its PID was reused or its state directory is gone. |
 
