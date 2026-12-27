@@ -21,8 +21,10 @@ import { createPlatformRequestScope } from '../../core/platform-request-scope.ts
 import type { SessionRef, SessionState } from '../../core/session-state.ts';
 import { SessionStore } from '../../core/session-store.ts';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
-import { parseTimeout } from '@agent-device/command-registry/parse-timeout';
-import { MAX_ARMABLE_ALERT_WAIT_WINDOW_MS } from '@agent-device/command-registry/timeout-policy';
+import {
+  MAX_ARMABLE_WAIT_WINDOW_MS,
+  parseTimeout,
+} from '@agent-device/command-registry/timeout-policy';
 import { resolveRefFrameEffect } from '../../core/daemon-command-registry.ts';
 import { expireRefFrame } from '../../core/ref-frame.ts';
 import type {
@@ -195,14 +197,14 @@ function alertLabel(action: AlertAction, label: string | undefined): string | un
  */
 function alertTimeoutMs(action: AlertAction, rawTimeout: string | undefined): number {
   const timeoutMs = parseTimeout(rawTimeout) ?? DEFAULT_TIMEOUT_MS;
-  if (action === 'wait' && timeoutMs > MAX_ARMABLE_ALERT_WAIT_WINDOW_MS) {
+  if (action === 'wait' && timeoutMs > MAX_ARMABLE_WAIT_WINDOW_MS) {
     throw new AppError(
       'INVALID_ARGS',
-      `alert wait timeoutMs exceeds the maximum of ${MAX_ARMABLE_ALERT_WAIT_WINDOW_MS} ms`,
+      `alert wait timeoutMs exceeds the maximum of ${MAX_ARMABLE_WAIT_WINDOW_MS} ms`,
       {
         hint: 'Pass a shorter timeout, or run repeated alert waits.',
         reason: ALERT_WAIT_REASONS.windowTooLong.reason,
-        maxWaitWindowMs: MAX_ARMABLE_ALERT_WAIT_WINDOW_MS,
+        maxWaitWindowMs: MAX_ARMABLE_WAIT_WINDOW_MS,
       },
     );
   }

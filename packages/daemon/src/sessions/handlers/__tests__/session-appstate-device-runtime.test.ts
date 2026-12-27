@@ -76,6 +76,7 @@ test('appstate rejects web before Android app-state backend dispatch', async () 
             orientation: { available: false, reason: 'unsupported-platform-leaf' },
             tvRemote: { available: false, reason: 'unsupported-platform-leaf' },
             keyboard: { available: false, reason: 'unsupported-platform-leaf' },
+            voiceOver: { available: false, reason: 'unsupported-platform-leaf' },
             clipboard: { available: false, reason: 'unsupported-platform-leaf' },
             systemButton: { available: false, reason: 'unsupported-platform-leaf' },
             fold: { available: false, reason: 'unsupported-platform-leaf' },

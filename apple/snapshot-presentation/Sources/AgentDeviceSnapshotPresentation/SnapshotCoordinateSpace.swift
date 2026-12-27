@@ -162,6 +162,17 @@ public enum SnapshotContentTranslation {
     }
     return CGSize(width: viewportBox.minX, height: viewportBox.minY)
   }
+
+  /// Translates a window content-space frame into the screen's space by the window's screen origin
+  /// (#5798, ADR 0004). A placed iPad window reports its subtree from its own top-left, while the
+  /// live element frame and the tap are in the screen's space, so the window origin is the exact
+  /// vector — applied even to a small nonzero offset, never by a tolerance. A window frame that
+  /// cannot answer translates nothing: an unknown origin is never invented, so the frame is
+  /// returned unchanged.
+  public static func screenSpaceFrame(_ frame: CGRect, windowFrame: CGRect?) -> CGRect {
+    guard let windowFrame, SnapshotGeometry.isPositiveFinite(windowFrame) else { return frame }
+    return frame.offsetBy(dx: windowFrame.minX, dy: windowFrame.minY)
+  }
 }
 
 public enum SnapshotGeometrySpace: Equatable {
@@ -254,15 +265,39 @@ extension SnapshotGeometrySpace {
     var spaces = [SnapshotGeometrySpace](repeating: .appOrientation, count: nodes.count)
     var result: [RawAXNode] = []
     result.reserveCapacity(nodes.count)
+    let carriers = SnapshotVisibilityFold.visibilityExemptCarrierTypes
     for (position, node) in nodes.enumerated() {
       let parentIndex = node.parentIndex.flatMap { $0 >= 0 && $0 < position ? $0 : nil }
-      let nodeSpace = space(
+      let parentType = parentIndex.map { nodes[$0].type }
+      let parentSpace = parentIndex.map { spaces[$0] } ?? .appOrientation
+      let baseSpace = space(
         reportedType: node.type,
-        parentType: parentIndex.map { nodes[$0].type },
+        parentType: parentType,
         reportedFrame: node.rect.cgRect,
-        inheritedFrom: parentIndex.map { spaces[$0] } ?? .appOrientation,
+        inheritedFrom: parentSpace,
         viewport: viewport
       )
+      let nodeIsSurfaceHost = isSurfaceHost(
+        isWindow: carriers.contains(node.type),
+        parentIsWindow: parentType.map { carriers.contains($0) } ?? false
+      )
+      let nodeSpace: SnapshotGeometrySpace
+      if node.isRemote,
+        let parentIndex,
+        !nodes[parentIndex].isRemote,
+        !nodeIsSurfaceHost,
+        !hasWebViewAncestor(from: parentIndex, in: nodes),
+        let offset = remoteHostOffset(
+          for: node.rect.cgRect,
+          startingAt: parentIndex,
+          in: nodes,
+          spaces: spaces
+        )
+      {
+        nodeSpace = .windowContent(offset: offset)
+      } else {
+        nodeSpace = baseSpace
+      }
       spaces[position] = nodeSpace
       let frame = nodeSpace.orientedFrame(of: node.rect.cgRect)
       result.append(
@@ -279,5 +314,35 @@ extension SnapshotGeometrySpace {
       )
     }
     return result
+  }
+
+  private static func hasWebViewAncestor(from startIndex: Int, in nodes: [RawAXNode]) -> Bool {
+    var current: Int? = startIndex
+    while let index = current {
+      if nodes[index].type == "WebView" { return true }
+      current = nodes[index].parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
+    }
+    return false
+  }
+
+  private static func remoteHostOffset(
+    for reportedBox: CGRect,
+    startingAt startIndex: Int,
+    in nodes: [RawAXNode],
+    spaces: [SnapshotGeometrySpace]
+  ) -> CGSize? {
+    var current: Int? = startIndex
+    while let index = current {
+      let ancestor = nodes[index]
+      let orientedBox = spaces[index].orientedFrame(of: ancestor.rect.cgRect)
+      if let offset = SnapshotContentTranslation.offset(
+        reportedBox: reportedBox,
+        viewportBox: orientedBox
+      ) {
+        return offset
+      }
+      current = ancestor.parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
+    }
+    return nil
   }
 }

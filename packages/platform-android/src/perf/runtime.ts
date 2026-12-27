@@ -35,7 +35,7 @@ export function createAndroidPerfOperations(
       sampling: {
         method: 'adb-shell-dumpsys-gfxinfo-framestats',
         description:
-          'Rendered-frame health from the current adb shell dumpsys gfxinfo <package> framestats window. Dropped frames use Android gfxinfo janky-frame/frame-deadline data when available; this is not video recording FPS.',
+          'Rendered-frame health from the current adb shell dumpsys gfxinfo <package> framestats window. Dropped frames use Android gfxinfo janky-frame data, judged against the vsync deadline of each frame; refreshRateHz is the display rate from dumpsys display, omitted when it is unclear; this is not video recording FPS.',
         unit: 'percent',
         primaryField: 'droppedFramePercent',
         window: 'since previous Android gfxinfo reset or app process start',

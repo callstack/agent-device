@@ -1,5 +1,5 @@
 import type { BoundSnapshotCapture } from './snapshot-runtime-binding.ts';
-import { bindAdmittedSnapshotCapture } from './snapshot-runtime-binding.ts';
+import { bindAdmittedSnapshotCapture, hasActiveSessionTarget } from './snapshot-runtime-binding.ts';
 import { admitRuntimePlan } from './session-runtime-admission.ts';
 import {
   resolveSelectorCaptureRuntimePlan,
@@ -35,7 +35,7 @@ export async function resolveObservationCapture(
   params: Readonly<{ command: string; session: SessionState }> & RuntimeAdmissionBindings,
 ): Promise<ObservationCaptureOutcome> {
   const plan = resolveSelectorCaptureRuntimePlan({
-    hasActiveApp: params.session.appBundleId !== undefined,
+    hasActiveApp: hasActiveSessionTarget(params.session),
     intent: 'capture-only',
   });
   const admission = await admitObservationCapturePlan(params, plan);

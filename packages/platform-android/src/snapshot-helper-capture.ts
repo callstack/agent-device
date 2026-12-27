@@ -37,10 +37,9 @@ import type {
   AndroidSnapshotHelperOutput,
 } from './snapshot-helper-types.ts';
 import type { AndroidAdbProvider } from './adb-executor.ts';
-import {
-  recoverAndroidSnapshotHelperRetirement,
-  retireCanceledAndroidSnapshotHelperCommand,
-} from './snapshot-helper-retirement.ts';
+import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
+import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
+import type { AndroidSnapshotHelperSessionHelperIdentity } from './snapshot-helper-session-lifecycle.ts';
 
 type AndroidSnapshotHelperChunk = {
   index: number | undefined;
@@ -80,19 +79,19 @@ function readHelperMessage(helper: unknown): string | undefined {
   return message && message !== 'null' ? message : undefined;
 }
 
+/** A one-shot capture is a launch of helper instrumentation, so it awaits the command's install check. */
 export async function captureAndroidSnapshotWithHelper(
   options: AndroidSnapshotHelperCaptureOptions,
+  installCheck: AndroidSnapshotHelperInstallCheck,
+  checkAdmission?: () => void,
 ): Promise<AndroidSnapshotHelperOutput> {
+  const adb = await installCheck.forLaunch(options.adb, checkAdmission);
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
-  const deviceKey = options.deviceKey ?? 'android:default';
-  await recoverAndroidSnapshotHelperRetirement({
-    deviceKey,
-    adb: options.adb,
-    signal: options.signal,
-  });
+  const { deviceKey } = options;
+  const owner = { epoch: installCheck.epoch, revision: installCheck.revision() };
   let result: Awaited<ReturnType<AndroidSnapshotHelperCaptureOptions['adb']>>;
   try {
-    result = await options.adb(
+    result = await adb(
       buildAndroidSnapshotHelperArgs({
         ...resolved,
         waitForIdleTimeoutMs:
@@ -115,6 +114,7 @@ export async function captureAndroidSnapshotWithHelper(
   } catch (error) {
     if (!options.signal?.aborted) throw withoutRawStreams(error);
     await retireCanceledAndroidSnapshotHelperCommand({
+      ...owner,
       deviceKey,
       packageName: resolved.packageName,
       adb: options.adb,
@@ -125,6 +125,7 @@ export async function captureAndroidSnapshotWithHelper(
   }
   if (options.signal?.aborted) {
     await retireCanceledAndroidSnapshotHelperCommand({
+      ...owner,
       deviceKey,
       packageName: resolved.packageName,
       adb: options.adb,
@@ -519,3 +520,61 @@ function readOptionalCaptureMode(
 
 const readOptionalNumber = readInstrumentationResultNumber;
 const readOptionalBoolean = readInstrumentationResultBoolean;
+
+// Persistent capture is an optimization before the required one-shot path. Its native budget only
+// bounds the UiAutomation connect wait, so it stays short: a wedged connection must leave time for
+// a clean fallback. The traversal itself is unbounded device-side and gets its own share of the
+// helper-command budget (`resolveAndroidSnapshotHelperSessionBudgetMs`) rather than a fixed guess.
+const SESSION_CAPTURE_TIMEOUT_MS = 2_000;
+const SESSION_REQUEST_OVERHEAD_MS = 3_000;
+
+export function createSessionIdentity(
+  build: { deviceKey: string } & AndroidSnapshotHelperSessionHelperIdentity,
+  resolved: AndroidSnapshotHelperResolvedCaptureOptions,
+): string {
+  return JSON.stringify({
+    ...build,
+    waitForIdleTimeoutMs: resolved.waitForIdleTimeoutMs,
+    waitForIdleQuietMs: resolved.waitForIdleQuietMs,
+    timeoutMs: resolved.timeoutMs,
+    maxDepth: resolved.maxDepth,
+    maxNodes: resolved.maxNodes,
+  });
+}
+
+/**
+ * The budgets a session command runs under. `timeoutMs` is the device-side UiAutomation connect
+ * wait and stays capture-sized; `commandTimeoutMs` is the transport deadline the socket request
+ * waits for, and it is the session's share of the helper-command budget. Deriving that deadline from
+ * the connect wait instead (connect wait plus a fixed overhead, 5 s) is what made a screen that
+ * merely captures slowly look wedged (tester-army/e2e#841): a React Native debug build repainting a
+ * list every second answers ~500 accessibility nodes in 3-12 s, every such capture fell off the
+ * session into force-stop, one-shot instrumentation and a restart, and a 3 s read cost 20-40 s.
+ */
+export function resolveAndroidSnapshotHelperSessionCaptureOptions(
+  resolved: AndroidSnapshotHelperResolvedCaptureOptions,
+): AndroidSnapshotHelperResolvedCaptureOptions {
+  return {
+    ...resolved,
+    timeoutMs: Math.min(resolved.timeoutMs, SESSION_CAPTURE_TIMEOUT_MS),
+    commandTimeoutMs: resolveAndroidSnapshotHelperSessionBudgetMs(resolved.commandTimeoutMs),
+  };
+}
+
+/**
+ * What one session command (a start, a capture) gets out of the helper-command budget it was built
+ * with: half of it, so a helper that answers later than a capture-sized guess allows is not pushed
+ * off the persistent path, while the one-shot transport that answers a failed session command keeps
+ * the other half. Never less than one session command is worth, never more than the budget.
+ * Production builds that budget from `ANDROID_SNAPSHOT_HELPER_COMMAND_TIMEOUT_MS` (30 s today, so
+ * 15 s here) rather than from the CLI's `--timeout`, whose deadline reaches the wait as an abort.
+ */
+export function resolveAndroidSnapshotHelperSessionBudgetMs(commandTimeoutMs: number): number {
+  return Math.min(
+    commandTimeoutMs,
+    Math.max(
+      Math.floor(commandTimeoutMs / 2),
+      SESSION_CAPTURE_TIMEOUT_MS + SESSION_REQUEST_OVERHEAD_MS,
+    ),
+  );
+}

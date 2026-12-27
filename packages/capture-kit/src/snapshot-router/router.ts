@@ -675,6 +675,11 @@ function stampFallback(
   const served = result.systemSurface;
   return {
     ...result,
+    // A bridge skip cannot explain a recovery or failure inside XCTest.
+    quality:
+      result.quality?.state === 'healthy' && !result.quality.reasonCode
+        ? { ...result.quality, reasonCode: 'bridge-fallback' }
+        : result.quality,
     comparisonIdentity: runnerComparisonIdentity(
       served ? surfaceLineage(deviceId, served.bundleId) : lineage,
       request,

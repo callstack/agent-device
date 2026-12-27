@@ -158,6 +158,7 @@ test('daemon command registry preserves replay and recording traits', () => {
     PUBLIC_COMMANDS.type,
     PUBLIC_COMMANDS.uninstall,
     PUBLIC_COMMANDS.viewport,
+    PUBLIC_COMMANDS.voiceover,
     PUBLIC_COMMANDS.wait,
   ]) {
     assert.equal(canRunReplayScopedAction(command), true, `${command} replay scope`);
@@ -318,6 +319,7 @@ test('human-control admission derives existing semantics and treats unclassified
   for (const [command, positionals] of [
     ['clipboard', ['read']],
     ['keyboard', ['status']],
+    ['voiceover', []],
     ['alert', ['get']],
     ['find', ['text', 'Save', 'get', 'text']],
   ] as const) {

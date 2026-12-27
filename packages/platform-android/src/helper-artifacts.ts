@@ -13,6 +13,8 @@ export type AndroidImeHelperManifest = {
   versionCode: number;
   serviceComponent: string;
   broadcastProtocol: 'android-ime-helper-v2';
+  /** Only helpers that explicitly declare the read action can serve clipboard reads. */
+  clipboardRead?: boolean;
 };
 
 export type AndroidImeHelperArtifact = {

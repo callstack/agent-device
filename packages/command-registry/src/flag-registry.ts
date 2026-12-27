@@ -9,6 +9,8 @@ import type {
   RecordableFlagKey,
 } from './flag-types.ts';
 
+export { PROVIDER_PROFILE_FIELDS } from './flag-definitions-connection.ts';
+
 const FLAG_DEFINITIONS: readonly FlagDefinition[] = [
   ...CONNECTION_FLAG_DEFINITIONS,
   ...TARGET_FLAG_DEFINITIONS,

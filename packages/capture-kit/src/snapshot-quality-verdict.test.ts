@@ -89,6 +89,18 @@ test('readSnapshotQualityVerdict preserves a presentation failure reason', () =>
   assert.equal(verdict?.reasonCode, 'presentation-failed');
 });
 
+test('readSnapshotQualityVerdict preserves the typed bridge-fallback reason', () => {
+  // #3328: the route's skip decision arrives through this code, and the depth-frontier smoke
+  // reads it typed instead of classifying the fallback warning's wording.
+  const verdict = readSnapshotQualityVerdict({
+    state: 'healthy',
+    backend: 'tree',
+    reasonCode: 'bridge-fallback',
+  });
+
+  assert.equal(verdict?.reasonCode, 'bridge-fallback');
+});
+
 test('readSnapshotQualityVerdict accepts the Android helper backend', () => {
   const verdict = readSnapshotQualityVerdict({
     state: 'healthy',

@@ -121,6 +121,12 @@ test('reports warn instead of failing the doctor when the reverse probe errors',
   assert.match(check?.hint ?? '', /adb server died/);
 });
 
+test('warns when settings cannot read the default keyboard', async () => {
+  const check = await runImeCheck(async () => ({ exitCode: 1, stdout: '', stderr: 'denied' }));
+  assert.equal(check?.status, 'warn');
+  assert.equal(check?.summary, 'Could not inspect the Android test IME helper state.');
+});
+
 test('reports pass when the normal IME is active', async () => {
   const check = await runImeCheck(fakeAdb(NORMAL_IME));
   assert.equal(check?.status, 'pass');
@@ -238,4 +244,20 @@ test('passes the toolchain on a Windows host when adb only reports Running on Wi
   );
   assert.equal(check.status, 'pass');
   assert.equal(check.evidence?.reason, undefined);
+});
+
+test('doctor stops the ADB reverse probe without starting an IME read after cancellation', async () => {
+  const controller = new AbortController();
+  const calls: Array<AbortSignal | undefined> = [];
+  const adb: AndroidAdbExecutor = async (_, options) => {
+    calls.push(options?.signal);
+    controller.abort();
+    return { exitCode: 0, stdout: '', stderr: '' };
+  };
+  await androidDeviceChecks(ANDROID_EMULATOR, {
+    ...contextWith(adb),
+    signal: controller.signal,
+    shouldProbeMetro: true,
+  });
+  assert.deepEqual(calls, [controller.signal]);
 });

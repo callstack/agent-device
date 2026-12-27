@@ -47,11 +47,13 @@ async function startProxy(flags: CliFlags, clientHost: HostEnvironment): Promise
       throw new AppError('INVALID_ARGS', 'Invalid --public-origin', {}, error);
     }
   }
-  const daemon = await ensureProxyUpstreamDaemon({
-    stateDir: flags.stateDir,
-    host: clientHost,
-    onTakeover: writeDaemonTakeoverNotice,
-  });
+  const ensureUpstream = () =>
+    ensureProxyUpstreamDaemon({
+      stateDir: flags.stateDir,
+      host: clientHost,
+      onTakeover: writeDaemonTakeoverNotice,
+    });
+  let daemon = await ensureUpstream();
   const upstreamBaseUrl = resolveLocalDaemonBaseUrl(daemon.httpPort);
   const token = resolveProxyClientToken(flags);
   const server = createDaemonProxyServer({
@@ -59,6 +61,18 @@ async function startProxy(flags: CliFlags, clientHost: HostEnvironment): Promise
     upstreamToken: daemon.token,
     clientToken: token,
     publicOrigin,
+    upstreamIsCurrent: () => daemon.isCurrent(),
+    upstreamResolve: async () => {
+      if (!(await daemon.isCurrent())) {
+        const candidate = await ensureUpstream();
+        await candidate.assertCurrent();
+        daemon = candidate;
+      }
+      return {
+        baseUrl: resolveLocalDaemonBaseUrl(daemon.httpPort),
+        token: daemon.token,
+      };
+    },
   });
   const host = flags.proxyHost?.trim() || '127.0.0.1';
   const port = flags.proxyPort ?? 0;

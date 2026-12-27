@@ -4,6 +4,7 @@ import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboar
 import { elementTextRuntimeOperationFacts } from '@agent-device/contracts/element-text-runtime';
 import { gestureRuntimeOperationFacts } from '@agent-device/contracts/gesture-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import type {
   RuntimeOperationUnavailability,
   RuntimeOwnerRef,
@@ -31,6 +32,7 @@ const unavailableDeploymentOperationFacts = Object.freeze({
   materializeAppSource: unavailable,
   deployMaterializedApp: unavailable,
   sendPushNotification: unavailable,
+  pullAppGroupFile: unavailable,
   uninstallApp: unavailable,
 });
 
@@ -67,11 +69,13 @@ export const unavailableDeploymentSnapshotAndShutdownOperationFacts = Object.fre
   setOrientation: unavailable,
   unlockOrientation: unavailable,
   tvRemote: unavailable,
+  ...voiceOverRuntimeOperationFacts(unavailable),
   ...keyboardRuntimeOperationFacts({ unsupported: unavailable }),
   ...clipboardRuntimeOperationFacts({ unsupported: unavailable }),
   ...systemButtonRuntimeOperationFacts({ unsupported: unavailable }),
   setFoldPose: unavailable,
   sendTelephonyEvent: unavailable,
+  pullDebugCrashes: unavailable,
   triggerAppEvent: unavailable,
   setSetting: unavailable,
   readSetting: unavailable,

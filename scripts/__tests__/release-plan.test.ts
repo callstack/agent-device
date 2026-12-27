@@ -307,6 +307,9 @@ for (const sourceBranch of ['main', '0.22'] as const) {
 
 function runPlanner(
   options: {
+    fresh?: boolean;
+    producer?: Record<string, unknown>;
+    artifact?: Record<string, unknown>;
     schedule?: string;
     source?: string;
     ref?: string;
@@ -339,6 +342,37 @@ function runPlanner(
     { mode: 0o755 },
   );
   const responses = {
+    [`/repos/owner/repo/actions/workflows/release-companions.yml/runs?head_sha=${MAIN}&event=push&branch=main&per_page=1`]:
+      {
+        workflow_runs: [
+          {
+            id: 7,
+            run_attempt: 2,
+            head_sha: MAIN,
+            head_branch: 'main',
+            event: 'push',
+            path: '.github/workflows/release-companions.yml',
+            status: 'completed',
+            conclusion: 'success',
+            repository: { id: 3 },
+            head_repository: { id: 3 },
+            ...options.producer,
+          },
+        ],
+      },
+    '/repos/owner/repo/actions/runs/7/artifacts?name=companions-0.21.38-2': {
+      total_count: 1,
+      artifacts: [
+        {
+          id: 13,
+          name: 'companions-0.21.38-2',
+          workflow_run: { id: 7, head_sha: MAIN },
+          expired: false,
+          digest: 'sha256:' + 'a'.repeat(64),
+          ...options.artifact,
+        },
+      ],
+    },
     '/repos/owner/repo/commits/0.22': { sha: NIGHTLY_COMMIT },
     [`/repos/owner/repo/contents/package.json?ref=${NIGHTLY_COMMIT}`]: {
       content: Buffer.from(
@@ -435,6 +469,8 @@ globalThis.setTimeout = (callback) => { callback(); return 0; };
         GITHUB_RUN_NUMBER: '42',
         GITHUB_API_URL: 'https://api.github.test',
         GITHUB_REPOSITORY: 'owner/repo',
+        GITHUB_REPOSITORY_ID: '3',
+        FRESH_PACKAGES: String(options.fresh === true),
         GITHUB_TOKEN: 'fixture',
         GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: path.join(root, 'summary'),
@@ -554,3 +590,37 @@ for (const source of ['main', '0.22'] as const) {
     },
   );
 }
+
+test('stable uses only the successful main attempt at the tagged commit', () => {
+  const tag = { source: 'main', ref: 'refs/tags/v0.21.38' };
+  const result = runPlanner(tag);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.output, /companion_id=13\n/);
+  assert.match(result.output, /companion_digest=sha256:a{64}\n/);
+});
+
+test.each([
+  { producer: { head_repository: { id: 4 } } },
+  { producer: { repository: { id: 4 } } },
+  { producer: { head_sha: NIGHTLY_COMMIT } },
+  { artifact: { workflow_run: { id: 8, head_sha: MAIN } } },
+  { artifact: { name: 'companions-0.21.38-1' } },
+  { artifact: { digest: null } },
+])('stable rejects inconsistent package metadata %j', (options) => {
+  const invalid = runPlanner({ source: 'main', ref: 'refs/tags/v0.21.38', ...options });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /main package/);
+});
+
+test.each([
+  { producer: { status: 'in_progress' } },
+  { artifact: { expired: true } },
+  { ref: 'refs/tags/v0.21.39' },
+  { fresh: true },
+])('stable packs from source for %j', (options) => {
+  const result = runPlanner({ source: 'main', ref: 'refs/tags/v0.21.38', ...options });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.output, /companion_id=\n/);
+  if (options.fresh || options.ref)
+    assert.ok(!result.requests.some((request) => request.includes('release-companions.yml')));
+});

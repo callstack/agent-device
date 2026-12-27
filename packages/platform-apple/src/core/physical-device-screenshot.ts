@@ -4,7 +4,11 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { writeHostBinaryFile } from '@agent-device/host-kit/host-file';
-import { runIosDevicectl } from './devicectl.ts';
+import {
+  createIosDevicectlFailure,
+  type IosDevicectlError,
+  runIosDevicectlJsonRequest,
+} from './devicectl.ts';
 import { copyCoreDeviceRunnerFile } from './physical-device-files.ts';
 import type {
   AppleRunnerCommandExecutor,
@@ -28,19 +32,29 @@ export async function captureCoreDeviceScreenshot(
   options: IosPhysicalDeviceScreenshotOptions,
 ): Promise<ScreenshotCaptureFacts> {
   if (!options.preferRunner) {
-    try {
-      await runIosDevicectl(
-        ['device', 'capture', 'screenshot', '--device', device.id, '--destination', outPath],
-        {
-          action: 'capture iOS screenshot',
-          deviceId: device.id,
-        },
-      );
+    const outcome = await runIosDevicectlJsonRequest({
+      jsonPrefix: 'agent-device-ios-screenshot',
+      args: [
+        'devicectl',
+        'device',
+        'capture',
+        'screenshot',
+        '--device',
+        device.id,
+        '--destination',
+        outPath,
+      ],
+    });
+    if (outcome.ok || outcome.reason === 'unreadable-json') {
       return { iosPhysicalCaptureBackend: 'coredevice' };
-    } catch (error) {
-      if (!shouldFallbackToRunnerForIosScreenshot(error)) throw error;
-      emitPhysicalScreenshotFallbackDiagnostic(device, error);
     }
+    const failure = createIosDevicectlFailure(
+      'Failed to capture iOS screenshot',
+      device.id,
+      outcome,
+    );
+    if (!shouldFallbackToRunnerForIosScreenshot(failure, outcome.error)) throw failure;
+    emitPhysicalScreenshotFallbackDiagnostic(device, failure);
   }
 
   const result = await runRunnerScreenshot(device, options, false);
@@ -121,8 +135,20 @@ function emitPhysicalScreenshotFallbackDiagnostic(device: DeviceInfo, error: unk
   });
 }
 
-export function shouldFallbackToRunnerForIosScreenshot(error: unknown): boolean {
+const COREDEVICE_ERROR_DOMAIN = 'com.apple.dt.CoreDeviceError';
+const COREDEVICE_UNSUPPORTED_CAPABILITY_CODE = 1001;
+
+export function shouldFallbackToRunnerForIosScreenshot(
+  error: unknown,
+  devicectlError?: IosDevicectlError,
+): boolean {
   if (!(error instanceof AppError) || error.code !== 'COMMAND_FAILED') return false;
+  if (
+    devicectlError?.domain === COREDEVICE_ERROR_DOMAIN &&
+    devicectlError.code === COREDEVICE_UNSUPPORTED_CAPABILITY_CODE
+  ) {
+    return true;
+  }
   const combined = appleToolFailureText(error);
   return (
     combined.includes("unknown option '--device'") ||

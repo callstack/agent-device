@@ -53,6 +53,8 @@ export type SnapshotCaptureFreshness = {
 };
 
 export type SnapshotCaptureAnnotations = {
+  /** A proven foreground owner, or null when the capture cannot identify one. */
+  foregroundOwnerApp?: Readonly<{ bundleId: string }> | null;
   analysis?: SnapshotCaptureAnalysis;
   androidSnapshot?: AndroidSnapshotBackendMetadata;
   freshness?: SnapshotCaptureFreshness;
@@ -77,6 +79,9 @@ export function snapshotCaptureAnnotationsFrom(
 ): SnapshotCaptureAnnotations {
   const quality = readPublishedSnapshotQualityVerdict(source.quality);
   return {
+    ...(source.foregroundOwnerApp === undefined
+      ? {}
+      : { foregroundOwnerApp: source.foregroundOwnerApp }),
     ...(source.analysis ? { analysis: source.analysis } : {}),
     ...(source.androidSnapshot ? { androidSnapshot: source.androidSnapshot } : {}),
     ...(source.freshness ? { freshness: source.freshness } : {}),

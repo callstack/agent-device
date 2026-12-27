@@ -46,8 +46,8 @@ function appleDevice(overrides: Partial<DeviceInfo> = {}): DeviceInfo {
 }
 
 const leaves = {
-  ios: appleDevice(),
-  ipados: appleDevice({ appleOs: 'ipados' }),
+  ios: appleDevice({ osVersion: '27.0' }),
+  ipados: appleDevice({ appleOs: 'ipados', osVersion: '27.2.1' }),
   tvos: appleDevice({ appleOs: 'tvos', target: 'tv' }),
   macos: appleDevice({ appleOs: 'macos', kind: 'device', target: 'desktop' }),
   visionos: appleDevice({ appleOs: 'visionos' }),
@@ -579,11 +579,10 @@ function expectNavigationAndKeyboardFacts(
   expectOperationAvailability(binding, 'unlockOrientation', false);
   expectOperationAvailability(binding, 'keyboardDismiss', mobileInputEligible);
   expectOperationAvailability(binding, 'keyboardEnter', mobileInputEligible);
-  expectOperationAvailability(
-    binding,
-    'keyboardStatus',
-    mobileInputEligible && device.appleOs !== 'visionos',
-  );
+  const statusEligible = mobileInputEligible && device.appleOs !== 'visionos';
+  expectOperationAvailability(binding, 'keyboardStatus', statusEligible);
+  const voiceOverAvailable = device.appleOs === 'ios' || device.appleOs === 'ipados';
+  expectOperationAvailability(binding, 'voiceOver', voiceOverAvailable);
   expectTvRemoteFact(binding, device);
 }
 
@@ -602,16 +601,17 @@ function expectTvRemoteFact(
   }
 }
 
-const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
+type MacSurface = Exclude<SessionSurface, 'springboard'>;
+const MACOS_SURFACE_BACKENDS: Record<MacSurface, MacOsSurfaceBackend> = {
   app: 'xctest',
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
   menubar: 'macos-helper',
 };
-
-test.each([
-  ...SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
-  [undefined, 'xctest'] as const,
+const macSurfaces = SESSION_SURFACES.filter((s): s is MacSurface => s !== 'springboard');
+test.each<[MacSurface | undefined, MacOsSurfaceBackend]>([
+  ...macSurfaces.map((s): [MacSurface, MacOsSurfaceBackend] => [s, MACOS_SURFACE_BACKENDS[s]]),
+  [undefined, 'xctest'],
 ])(
   'the macOS %s surface captures and finds text through the %s backend',
   async (surface, backend) => {
@@ -701,10 +701,10 @@ test('readiness and boot keep the Apple automation helper warm inside the platfo
   await binding.operations.ensureReady?.({});
   await binding.operations.bootTarget?.({});
 
-  expect(keepHot).toHaveBeenCalledTimes(3);
-  expect(keepHot).toHaveBeenNthCalledWith(1, device);
-  expect(keepHot).toHaveBeenNthCalledWith(2, device);
-  expect(keepHot).toHaveBeenNthCalledWith(3, device);
+  expect(keepHot.mock.calls).toEqual([[device], [device], [device]]);
+  keepHot.mockClear();
+  await binding.operations.ensureReady?.({ skipRunnerWarmup: true });
+  expect(keepHot).not.toHaveBeenCalled();
 });
 
 test('bootTarget forwards a --timeout budget as the Simulator boot deadline (#3004)', async () => {
@@ -784,11 +784,12 @@ test('lists Apple apps through the package-owned resolver', async () => {
   listApps.mockClear();
   const runtime = createApplePlatformRuntime(platformRuntimeHostFixture());
   const device = appleDevice();
+  const scopeSignal = new AbortController().signal;
   const binding = await runtime.bind({
     device,
     intent: { kind: 'ordinary' },
     scope: {
-      signal: new AbortController().signal,
+      signal: scopeSignal,
       diagnostics: { emit: () => {} },
       progress: { report: () => {} },
     },
@@ -797,7 +798,8 @@ test('lists Apple apps through the package-owned resolver', async () => {
   await expect(binding.operations.listApps?.({ device, filter: 'all' })).resolves.toEqual([
     { id: 'com.example.app', name: 'Example' },
   ]);
-  expect(listApps).toHaveBeenCalledWith(device, 'all');
+  expect(listApps).toHaveBeenCalledWith(device, 'all', { signal: scopeSignal });
+  expect(listApps.mock.calls[0]?.[2]?.signal).toBe(scopeSignal);
 });
 
 type LegacyLifecycleCell = Readonly<{

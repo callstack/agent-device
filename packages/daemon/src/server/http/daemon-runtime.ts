@@ -614,12 +614,14 @@ async function startDaemonRuntimeOnHost(
     }
   });
 
+  const httpInstanceId = crypto.randomUUID();
   const publishDaemonInfo = (socketPort: number | undefined, httpPort: number | undefined) => {
     attachment?.assertCurrent();
     registration.publish({
       localSocket,
       socketPort,
       httpPort,
+      httpInstanceId: httpPort ? httpInstanceId : undefined,
       token,
       version,
       codeOrigin: codeIdentity.origin,
@@ -688,11 +690,15 @@ async function startDaemonRuntimeOnHost(
   });
   const { openDaemonServers, reconcileDeviceClaimsForDaemonStartup } =
     await import('./server-startup.ts');
+  const { sweepReservedOutputs } = await import('./daemon-startup-output-sweep.ts');
+  registration.assertHeld();
+  sweepReservedOutputs(daemonPaths, (diagnostic) => startupDiagnostics.push(diagnostic));
   options.startupProgress?.report('recovery-finished');
   const { servers, socketPort, httpPort, localSocket } = await openDaemonServers(
     daemonServerMode,
     {
       handleRequest,
+      instanceId: httpInstanceId,
       startupRecovered,
       hostAdminEnabled: !attachment,
       admitAuxiliary,

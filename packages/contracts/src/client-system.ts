@@ -136,6 +136,8 @@ export type ClipboardCommandOptions =
       text: string;
     });
 
+export type VoiceOverCommandOptions = DeviceCommandBaseOptions;
+
 export type ReactNativeCommandOptions = DeviceCommandBaseOptions & {
   action: 'dismiss-overlay';
 };

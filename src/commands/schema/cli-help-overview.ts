@@ -50,7 +50,7 @@ More commands (exact shapes: agent-device help <command>):
   open install devices apps boot close       app and device lifecycle
   screenshot record logs network perf trace react-devtools  evidence, React props/state
   replay test batch session                   scripted flows (replay/test plugins, install separately)
-  alert keyboard clipboard settings gesture  system and input
+  alert keyboard clipboard settings gesture voiceover  system and input
 
 Guides (agent-device help <topic>):
   workflow    full refs, selectors, waits, recovery, and platform limits

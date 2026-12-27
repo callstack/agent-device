@@ -6,10 +6,12 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { DaemonResponse } from '@agent-device/daemon-client';
 import {
   readRemoteConnectionState,
+  removeRemoteConnectionState,
   writeRemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import { runCliCapture } from './cli-capture.ts';
 import {
+  cloudAttachmentPath,
   readCloudConnection,
   writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
@@ -21,6 +23,7 @@ import {
   locationOf,
   proxyFrontDevice,
   stubCloudApi,
+  timeOutAllocation,
   withLeaseAllocation,
 } from './cli-cloud-session.fixtures.ts';
 
@@ -285,6 +288,30 @@ test('connect --force to another target keeps the committed booking', async () =
   expect(readRemoteConnectionState(location)?.target).toBe('mobile');
 });
 
+test('a late lookup cannot overwrite another generation or start a broker stop', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi();
+  const closing = await timeOutAllocation(env, broker);
+  const access = await resolveHostedCloudAccess({ stateDir: location.stateDir, env });
+  const abandoned = new AbortController();
+  const lookup = Promise.withResolvers<Response>();
+  const started = signal();
+  broker.mockImplementationOnce(async () => {
+    started.fire();
+    return await lookup.promise;
+  });
+  const cleanup = closeHostedGeneration(location, access, async () => {}, abandoned.signal);
+  await started.fired;
+  abandoned.abort();
+  const replacement = { ...closing, generation: 'replacement' };
+  writeCloudConnection(location, replacement);
+  lookup.resolve(Response.json({ id: proxyFrontDevice.id, state: 'allocating' }));
+  expect(await cleanup).toMatchObject({ kind: 'unconfirmed' });
+  expect(brokerCalls(broker)).toEqual(['POST', 'GET', 'GET']);
+  expect(readCloudConnection(location)).toEqual(replacement);
+});
+
 test('a broker end that fails after the cleanup cap is logged, not saved', async () => {
   const env = cloudEnv();
   const location = locationOf(env);
@@ -462,6 +489,109 @@ async function fencedConnect(env: ReturnType<typeof cloudEnv>) {
   return front;
 }
 
+test.each(['connect', 'disconnect'])(
+  '%s persists confirmed lease release before a failed local unlink',
+  async (owner) => {
+    const env = cloudEnv();
+    const location = locationOf(env);
+    await fencedConnect(env);
+    const attachment = cloudAttachmentPath(location);
+    const record = path.join(path.dirname(attachment), 'record.json');
+    const remove = fs.rmSync;
+    const unlink = vi.spyOn(fs, 'rmSync').mockImplementation((file, options) => {
+      if (file === record) throw Object.assign(new Error('Cannot remove record'), { code: 'EIO' });
+      remove(file, options);
+    });
+    const first = await runCliCapture(
+      owner === 'connect' ? connectArgs : ['disconnect', '--json'],
+      {
+        env,
+        defaultResponse: { ok: true, data: { released: true } },
+      },
+    );
+    unlink.mockRestore();
+    expect(first.code).toBe(1);
+    expect(first.calls.map((call) => call.command)).toEqual(['lease_release']);
+    expect(fs.existsSync(attachment)).toBe(false);
+    expect(readRemoteConnectionState(location)).toBeNull();
+    expect(readCloudConnection(location)).toMatchObject({
+      brokerReleased: true,
+      leaseReleased: true,
+      rollback: true,
+    });
+    const broker = stubCloudApi();
+    const retry = await runCliCapture(
+      owner === 'connect' ? ['disconnect', '--json'] : connectArgs,
+      { env },
+    );
+    expect(retry.code, retry.stdout).toBeNull();
+    expect(retry.calls.map((call) => call.command)).not.toContain('lease_release');
+    expect(brokerCalls(broker)).toEqual(owner === 'connect' ? [] : ['POST']);
+  },
+);
+
+test('an unbound proposal without state or attachment needs explicit local forget', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  await fencedConnect(env);
+  const {
+    accountBinding: _account,
+    brokerReleased: _released,
+    rollback: _rollback,
+    ...record
+  } = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...record, deadlineAt: new Date(0).toISOString() });
+  removeRemoteConnectionState(location);
+  fs.rmSync(cloudAttachmentPath(location));
+  const broker = stubCloudApi();
+  broker.mockResolvedValueOnce(Response.json({ id: record.id, state: 'settled' }));
+  const refused = await runCliCapture(['disconnect', '--json'], { env });
+  expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_connect_rollback_failed');
+  expect(readCloudConnection(location)).toMatchObject({ rollback: true, brokerReleased: true });
+  const forgotten = await runCliCapture(
+    ['disconnect', '--forget', '--session', location.session, '--json'],
+    { env },
+  );
+  expect(forgotten.code, forgotten.stdout).toBeNull();
+  expect(readCloudConnection(location)).toBeNull();
+  expect(brokerCalls(broker)).toEqual(['GET']);
+});
+
+test('an expired rollback retains the grant until the front confirms release', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  await fencedConnect(env);
+  const granted = readRemoteConnectionState(location)!.leaseId;
+  expect(granted).toBeTruthy();
+  const expired = {
+    ...readCloudConnection(location)!,
+    hostedLeaseId: 'different-proposal',
+    deadlineAt: new Date(0).toISOString(),
+  };
+  writeCloudConnection(location, expired);
+  const file = cloudAttachmentPath(location);
+  const attachment = fs.readFileSync(file);
+  const disconnect = (released: boolean) =>
+    runCliCapture(['disconnect', '--json'], {
+      env,
+      defaultResponse: { ok: true, data: { released } },
+    });
+  const refused = await disconnect(false);
+  expect(refused.code).toBe(1);
+  expect(refused.calls.map((call) => call.meta?.leaseId)).toEqual([granted]);
+  expect(fs.readFileSync(file)).toEqual(attachment);
+  fs.rmSync(file);
+  const missing = await disconnect(true);
+  expect(JSON.parse(missing.stdout).error.details.reason).toBe('cloud_connect_rollback_failed');
+  expect(readCloudConnection(location)).toEqual(expired);
+  fs.writeFileSync(file, attachment, { mode: 0o600 });
+  const ended = await disconnect(true);
+  expect(ended.code, ended.stdout).toBeNull();
+  expect(ended.calls.map((call) => call.meta?.leaseId)).toEqual([granted]);
+  expect(readCloudConnection(location)).toBeNull();
+  expect(fs.existsSync(file)).toBe(false);
+});
+
 test.each(['LEASE_SCOPE_REQUIRED', 'LEASE_SCOPE_MISMATCH'])(
   'disconnect keeps a failed connect fenced when the front refuses the release with %s',
   async (reason) => {
@@ -492,7 +622,11 @@ test('disconnect marks a pending connect it closes, so a retry keeps the connect
   const front = await fencedConnect(env);
   // A connect that stopped before its own cleanup leaves a pending record without the marker.
   const { rollback: _marker, ...leftover } = readCloudConnection(location)!;
-  writeCloudConnection(location, { ...leftover, phase: 'pending' });
+  writeCloudConnection(location, {
+    ...leftover,
+    phase: 'pending',
+    deadlineAt: new Date(0).toISOString(),
+  });
   const unconfirmed = async (req: Parameters<typeof front>[0]): Promise<DaemonResponse> =>
     req.command === 'lease_release' ? { ok: true, data: { released: false } } : await front(req);
 
@@ -502,6 +636,7 @@ test('disconnect marks a pending connect it closes, so a retry keeps the connect
       sendToDaemon: unconfirmed,
     });
     expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_connect_rollback_failed');
+    expect(refused.calls.map((call) => call.command)).toEqual(['lease_release']);
     expect(readCloudConnection(location)).toMatchObject({ phase: 'closing', rollback: true });
   }
 });
@@ -524,7 +659,7 @@ test('disconnect fences a markerless failed connect from an earlier build until 
   expect(readRemoteConnectionState(location)?.leaseId).toBeUndefined();
   // An earlier 0.22 build closed the failed connect without the rollback marker.
   const { rollback: _marker, ...leftover } = readCloudConnection(location)!;
-  writeCloudConnection(location, leftover);
+  writeCloudConnection(location, { ...leftover, deadlineAt: new Date(0).toISOString() });
 
   const refused = await runCliCapture(['disconnect', '--json'], {
     env,
@@ -533,6 +668,8 @@ test('disconnect fences a markerless failed connect from an earlier build until 
   });
   expect(refused.code).toBe(1);
   expect(JSON.parse(refused.stdout).error.details.reason).toBe('cloud_connect_rollback_failed');
+  expect(refused.calls.map((call) => call.meta?.leaseId)).toEqual([proposed]);
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
   expect(readCloudConnection(location)).toMatchObject({ phase: 'closing', rollback: true });
   expect(readRemoteConnectionState(location)).not.toBeNull();
 
@@ -643,12 +780,7 @@ const echoingRelease: DaemonResponse = {
 test('a leftover cleanup failure reports only recognized codes and the status', async () => {
   const env = cloudEnv();
   const location = locationOf(env);
-  const first = await failedConnect(env, async () => new Response(null, { status: 503 }));
-  expect(JSON.parse((await first.result).stdout).error.details.cleanup).toBe('unconfirmed');
-  vi.unstubAllGlobals();
-
-  const broker = stubCloudApi(proxyFrontDevice);
-  broker.mockImplementationOnce(async () => new Response(null, { status: 204 }));
+  await fencedConnect(env);
   const forced = await runCliCapture([...connectArgs, '--force'], {
     env,
     sendToDaemon: async (req) =>

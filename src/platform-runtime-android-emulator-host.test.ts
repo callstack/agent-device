@@ -40,11 +40,13 @@ const { readProcessIdentityFacts, stopProcessAndConfirmExit } = vi.hoisted(() =>
   })),
   stopProcessAndConfirmExit: vi.fn(async () => ({ status: 'stopped' as const })),
 }));
-vi.mock('@agent-device/host-kit/process', () => ({
+vi.mock('@agent-device/host-kit/process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/process')>()),
   readProcessIdentityFacts,
   stopProcessAndConfirmExit,
 }));
 
+import { judgeProcessIdentity } from '@agent-device/host-kit/process';
 import { createAndroidEmulatorHost } from './platform-runtime-android-emulator-host.ts';
 
 beforeEach(() => {
@@ -154,7 +156,7 @@ test('terminate stops only the emulator this host launched, by its recorded iden
   const host = createAndroidEmulatorHost('linux');
   await host.launch('Pixel_9', true, 90_000);
 
-  await host.terminate(4242);
+  await expect(host.terminate(4242)).resolves.toBe('stopped');
 
   expect(stopProcessAndConfirmExit).toHaveBeenCalledOnce();
   const [target, budget] = stopProcessAndConfirmExit.mock.calls[0] as unknown as [
@@ -174,12 +176,52 @@ test('terminate signals nothing for a pid this host did not launch', async () =>
   const host = createAndroidEmulatorHost('linux');
   await host.launch('Pixel_9', true, 90_000);
 
-  await host.terminate(5151);
+  await expect(host.terminate(5151)).resolves.toBe('not_confirmed');
   expect(stopProcessAndConfirmExit).not.toHaveBeenCalled();
 
-  await host.terminate(4242);
-  await host.terminate(4242);
+  // A proven stop forgets the record: the second terminate signals nothing again.
+  await expect(host.terminate(4242)).resolves.toBe('stopped');
+  await expect(host.terminate(4242)).resolves.toBe('not_confirmed');
   expect(stopProcessAndConfirmExit).toHaveBeenCalledOnce();
+});
+
+test('a launch whose start time was never read signals nothing and stays unconfirmed', async () => {
+  // A pid this host may have reused cannot be named against a lifetime that was never read, so
+  // the stop refuses to signal it: a command match alone is not proof of the launch's lifetime.
+  readAndroidEmulatorLaunchStartTime.mockResolvedValueOnce(null);
+  const host = createAndroidEmulatorHost('linux');
+  await host.launch('Pixel_9', true, 90_000);
+
+  await expect(host.terminate(4242)).resolves.toBe('not_confirmed');
+
+  expect(stopProcessAndConfirmExit).not.toHaveBeenCalled();
+  expect(emitDiagnostic).toHaveBeenCalledWith(
+    expect.objectContaining({
+      phase: 'android_emulator_terminate_unproven_identity',
+      data: { pid: 4242 },
+    }),
+  );
+});
+
+test('a replacement process under the recorded start time is refused by the identity terminate passes', async () => {
+  // A pid reused before the start-time read settled records the replacement's lifetime; the
+  // launched-AVD match in the identity is what refuses it (host-kit pins the verdict to no signal).
+  const host = createAndroidEmulatorHost('linux');
+  await host.launch('Pixel_9', true, 90_000);
+
+  await host.terminate(4242);
+
+  const [target] = stopProcessAndConfirmExit.mock.calls[0] as unknown as [
+    { pid: number; identity: { startTime?: string; matches: (command: string) => boolean } },
+  ];
+  expect(target.identity.matches('/usr/bin/other --serve')).toBe(false);
+  expect(
+    judgeProcessIdentity(target.identity, {
+      startTime: 'Mon Nov  9 10:00:00 2026',
+      command: '/usr/bin/other --serve',
+      zombie: false,
+    }),
+  ).toBe('unverified');
 });
 
 test('a denied device-shutdown policy keeps the launched emulator and signals nothing', async () => {
@@ -231,8 +273,8 @@ test('a terminate that could not prove the exit keeps the launch for a retry', a
     signal: 'SIGKILL',
   } as never);
 
-  await host.terminate(4242);
-  await host.terminate(4242);
+  await expect(host.terminate(4242)).resolves.toBe('not_confirmed');
+  await expect(host.terminate(4242)).resolves.toBe('stopped');
 
   expect(stopProcessAndConfirmExit).toHaveBeenCalledTimes(2);
 });

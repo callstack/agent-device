@@ -1,7 +1,12 @@
+import type { ScreenshotRuntimeOptions } from '@agent-device/contracts/capture';
+import type { GestureCommandInput } from '@agent-device/contracts/gesture-plan-types';
+import type { SettingsMutation } from '@agent-device/contracts/settings';
+import type { RuntimeOperationFact } from '@agent-device/contracts/platform-runtime';
+import type { RuntimeOperationName } from '@agent-device/contracts/runtime-operation-names';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { ProviderRuntimeFacets } from '@agent-device/contracts/device';
-import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment';
+import type { AttachmentInput, CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import type { PluginDormancy } from '@agent-device/contracts/plugin-inventory';
 import type {
   ConnectionProviderCapabilities,
@@ -21,6 +26,8 @@ export const PLUGIN_REASONS = {
   duplicateProvider: { reason: 'duplicate_provider' },
   // Two plugins claim the same replay backend.
   duplicateReplayBackend: { reason: 'duplicate_replay_backend' },
+  // The cloud session's provider package does not supply the requested replay backend.
+  hostedReplayUnavailable: { reason: 'hosted_replay_unavailable', commands: ['replay', 'test'] },
   // A request tries to load a plugin after the registry closed.
   registryClosed: { reason: 'plugin-registry-closed' },
   // The package exports no plugin entry or declares no provider contract this build can load.
@@ -85,10 +92,20 @@ export type PluginConnectionResolution = {
   extraFlags?: Partial<CliFlags>;
 };
 
+type PluginProfileInput =
+  | { kind: 'settings'; value: SettingsMutation }
+  | { kind: 'gesture'; value: GestureCommandInput }
+  | { kind: 'screenshot'; value: ScreenshotRuntimeOptions };
+
 /** What `agent-device connect <provider>` asks the plugin; the host owns the connection state. */
 export type PluginConnection = Readonly<{
   /** Local provider capabilities; `requiresRemoteDaemon` must be false. */
   capabilities: ConnectionProviderCapabilities;
+  /** May refuse a known unsupported input. Unspecified operations require device admission. */
+  profileFacts?(
+    platform: NonNullable<CliFlags['platform']>,
+    input?: PluginProfileInput,
+  ): Promise<Partial<Record<RuntimeOperationName, RuntimeOperationFact>>>;
   resolve(
     context: PluginConnectionContext,
   ): Promise<PluginConnectionResolution> | PluginConnectionResolution;
@@ -127,6 +144,11 @@ export type HostedAttachmentSupport = Readonly<{
    */
   attachMode?: 'direct';
   /**
+   * The platforms this provider can attach. Without it, core offers the plugin for `ios` and
+   * `android` only.
+   */
+  platforms?: readonly CloudPlatform[];
+  /**
    * Validates the input without I/O and returns the facts core cannot read from the booking: the
    * target, and `assignment`, a stable identity of the assigned device built from nonsecret `data`.
    * A renewal must answer with the same assignment. Throw a typed error for input this provider
@@ -144,13 +166,64 @@ export type HostedAttachmentSupport = Readonly<{
   ): Promise<PluginRuntimeSetup> | PluginRuntimeSetup;
 }>;
 
-/** A `provider` contribution declares an id and builds a runtime with a provider host. */
-export type ProviderContribution = Readonly<{
+export type BuildRequest = Readonly<{
+  buildId: string;
+  sourceDir: string;
+  projectDir: string;
+  platform: 'ios';
+  target?: string;
+  configuration?: 'debug' | 'release';
+  /**
+   * The vendor must enforce this limit on the build even if the client loses contact.
+   * Queueing and preparation may add time. A builder whose vendor cannot enforce the limit must
+   * refuse the request before it contacts the vendor, with AppError.details.dispatched set to 'no'.
+   * A timer in the builder does not replace the vendor's limit.
+   */
+  maxMinutes: number;
+  outDir: string;
+}>;
+
+export const BUILDER_STAGES = [
+  'uploading',
+  'queued',
+  'preparing',
+  'compiling',
+  'downloading',
+] as const;
+
+export type BuildContext = Readonly<{
+  /** Only the explicitly selected account key, under AGENT_DEVICE_BUILD_KEY. */
+  env: Readonly<Record<string, string | undefined>>;
+  /** After abort the CLI waits up to 10 seconds for the builder to stop compute and report ended(). */
+  signal: AbortSignal;
+  /** End the previous stage. Supply a name to start the next observed stage. */
+  stage?(name?: (typeof BUILDER_STAGES)[number]): void;
+  /** Report progress and retained files separately from compute. Never log credentials. */
+  log(line: string): void;
+  /** Report the vendor identity once, including while queued. */
+  started(job: Readonly<{ id: string }>): void;
+  /** Confirm that compute and billing have stopped, including on cancellation. */
+  ended(): void;
+}>;
+
+export type BuildSupport = Readonly<{
+  /**
+   * Later CLI versions may add platforms and values. Before contacting the vendor,
+   * refuse any platform, field or value the builder does not support. Send only sourceDir.
+   * Return a regular file directly inside outDir with a file extension that matches its contents.
+   * Only a definite refusal before a job starts may set AppError.details.dispatched to 'no'.
+   */
+  run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;
+}>;
+
+/** Offers devices, and optionally builds: declares an id and builds a runtime with a provider host. */
+export type DeviceProviderContribution = Readonly<{
   kind: 'provider';
   /** Lowercase id; `cloud` and `proxy` are reserved routing identities. */
   provider: string;
   credentials: PluginCredentials;
   connection?: PluginConnection;
+  build?: BuildSupport;
   /** Lets core drive a cloud-booked session through this provider. */
   hostedAttachment?: HostedAttachmentSupport;
   /** Builds the runtime or reports an absent prerequisite. Keep it free of network I/O and device allocation. */
@@ -158,6 +231,25 @@ export type ProviderContribution = Readonly<{
     host: ProviderPluginHost,
   ): Promise<PluginRuntimeSetup | PluginDormantSetup> | PluginRuntimeSetup | PluginDormantSetup;
 }>;
+
+/**
+ * Offers builds without devices. `agent-device build --builder <provider>` runs it; the daemon sets
+ * nothing up for it. It declares no `credentials`, because those guard a device lease: a build gets
+ * its account key in {@link BuildContext}.
+ */
+type BuildOnlyProviderContribution = Readonly<{
+  kind: 'provider';
+  /** Lowercase id; `cloud` and `proxy` are reserved routing identities. */
+  provider: string;
+  build: BuildSupport;
+  credentials?: never;
+  connection?: never;
+  hostedAttachment?: never;
+  setup?: never;
+}>;
+
+/** A `provider` contribution claims one provider id for devices, for builds, or for both. */
+export type ProviderContribution = DeviceProviderContribution | BuildOnlyProviderContribution;
 
 export type {
   MacOsPlatformLeafContribution,
@@ -179,7 +271,7 @@ export type Contribution =
 /**
  * The object a plugin factory returns: the contract version plus every contribution the package
  * claims. Each contribution activates and cleans up independently of the others. A package that
- * declares a single kind may narrow `C` (e.g. to `ProviderContribution`) so its published types
+ * declares a single kind may narrow `C` (e.g. to `DeviceProviderContribution`) so its published types
  * stay within that kind's branch of the union.
  */
 export type AgentDevicePlugin<C extends Contribution = Contribution> = Readonly<{
@@ -188,8 +280,8 @@ export type AgentDevicePlugin<C extends Contribution = Contribution> = Readonly<
 }>;
 
 /**
- * A plugin whose only contribution is a `provider` claim. Provider packages declare this as the
- * factory return type so their published declarations stay within the provider branch of the
- * union.
+ * A plugin whose only contribution is a `provider` claim that offers devices. Provider packages
+ * declare this as the factory return type so their published declarations stay within that branch
+ * of the union.
  */
-export type ProviderOnlyPlugin = AgentDevicePlugin<ProviderContribution>;
+export type ProviderOnlyPlugin = AgentDevicePlugin<DeviceProviderContribution>;

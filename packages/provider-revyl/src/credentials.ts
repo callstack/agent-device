@@ -8,6 +8,10 @@ import type { AttachmentInput } from 'agent-device/plugins';
 export const REVYL_API_KEY_VARIABLE = 'REVYL_API_KEY';
 export const REVYL_API_URL_VARIABLE = 'REVYL_API_URL';
 export const REVYL_DEFAULT_BACKEND_URL = 'https://backend.revyl.ai';
+/** The Revyl web app that pairs with the public backend: its session pages and API key settings. */
+const REVYL_DEFAULT_APP_URL = 'https://app.revyl.ai';
+/** Where a person signs in to Revyl, or signs up, and creates an API key. */
+const REVYL_API_KEYS_URL = `${REVYL_DEFAULT_APP_URL}/settings/api-keys`;
 /**
  * The DeviceRouter API origin that answers a direct attachment's upload URL and install requests.
  * The Router names this one origin for every session, so it is pinned like the Revyl origin.
@@ -63,9 +67,19 @@ export function requireRevylCredentials(
   }
   throw new AppError('INVALID_ARGS', `${command} requires a Revyl API key.`, {
     reason: PROVIDER_CREDENTIAL_REASONS.missing.reason,
-    hint: `Set ${REVYL_API_KEY_VARIABLE} to a Revyl API key. Revyl issues keys to its customers; a partner integration gets one through Revyl's partner program.`,
+    hint: `Set ${REVYL_API_KEY_VARIABLE} to a Revyl API key. A person creates one at ${REVYL_API_KEYS_URL}, after signing in or signing up.`,
     variables: [REVYL_API_KEY_VARIABLE],
   });
+}
+
+/**
+ * The Revyl page that shows one session: the device live while it runs, then its recording and steps.
+ * It opens for a signed-in member of the organization the API key belongs to. Only the public backend
+ * has a known web app, so another backend gets no link.
+ */
+export function revylSessionViewerUrl(backendUrl: string, sessionId: string): string | undefined {
+  if (new URL(backendUrl).origin !== REVYL_DEFAULT_BACKEND_URL) return undefined;
+  return `${REVYL_DEFAULT_APP_URL}/sessions/${encodeURIComponent(sessionId)}`;
 }
 
 /**

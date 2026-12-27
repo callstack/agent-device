@@ -168,7 +168,7 @@ test('perf forwards shared perf kind values through CLI parsing', async () => {
       ok: false,
       error: {
         code: 'INVALID_ARGS',
-        message: 'perf memory snapshot --kind must be android-hprof or memgraph',
+        message: 'perf memory snapshot --kind must be android-hprof, memgraph, or memory-report',
       },
     }),
   );
@@ -477,4 +477,22 @@ test('perf memory prints a compact memory summary', async () => {
 
   assert.equal(result.code, null);
   assert.equal(result.stdout, 'Performance: memory 244MB\n');
+});
+
+test('perf memory names a physical footprint as footprint, not resident memory', async () => {
+  const result = await runCliCapture(['perf', 'memory', 'sample'], async () => ({
+    ok: true,
+    data: {
+      metrics: {
+        memory: {
+          available: true,
+          footprintBytes: 52_428_800,
+          peakFootprintBytes: 62_914_560,
+        },
+      },
+    },
+  }));
+
+  assert.equal(result.code, null);
+  assert.equal(result.stdout, 'Performance: memory footprint 50MB\n');
 });

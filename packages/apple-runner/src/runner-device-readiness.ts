@@ -54,6 +54,9 @@ export async function preflightIosRunnerDeviceReadiness(
     developerMode: readiness.developerMode,
     developerDiskImage: readiness.developerDiskImage,
     developerDiskImageHint: readiness.remedies.developerDiskImageUnavailable,
+    ...(readiness.passcodeRequired !== undefined
+      ? { passcodeRequired: readiness.passcodeRequired }
+      : {}),
   };
 }
 

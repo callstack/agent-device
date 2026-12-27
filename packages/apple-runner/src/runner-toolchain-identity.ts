@@ -130,7 +130,7 @@ export function readRunnerXcodeVersion(): string | undefined {
  * the Xcode.app bundle behind a stable path, so the real path is the one that names the toolchain.
  * Like `xcrun`, it accepts an `Xcode.app` bundle for its `Contents/Developer`.
  */
-function resolveSelectedDeveloperDir(chosenDir: string | undefined): string {
+export function resolveSelectedDeveloperDir(chosenDir: string | undefined): string {
   const candidate = chosenDir?.trim() || selectionLinkTarget() || DEFAULT_DEVELOPER_DIR;
   const resolved = realPath(candidate) ?? candidate;
   const bundleDeveloperDir = path.join(resolved, 'Contents', 'Developer');

@@ -15,23 +15,25 @@ import { inlineCode } from '../site/markup';
 ---
 
 <Site
-  title="Cloud iOS simulators and Android emulators"
-  description="Cloud iOS simulators and Android emulators for AI agents through DeviceRouter, like OpenRouter for mobile devices. Or use your own device cloud account."
+  title="DeviceRouter – iOS simulators and Android emulators from Linux CI"
+  description="Use one DeviceRouter account to run iOS simulators and Android emulators from Linux CI. Compare providers by price, connect time and capabilities."
 >
   <Nav />
   <main class="frame">
     <section class="page-head" aria-labelledby="cloud-title">
-      <p class="section-head label"><b>[01]</b> DeviceRouter by Callstack</p>
+      <p class="section-head label"><b>[01]</b> Cloud devices by Callstack</p>
       <div class="split router-head">
         <div class="split-copy">
           <span class="chip chip--line chip--agent">Early Access</span>
-          <h1 class="h2" id="cloud-title">{cloud.headline[0]} <em>{cloud.headline[1]}</em></h1>
-          <p class="lede">{cloud.lede}</p>
+          <h1 class="h2" id="cloud-title">DeviceRouter <em>for agents and CI.</em></h1>
+          <p class="lede">{cloud.routerIntro}</p>
           <div class="actions">
-            <a class="btn" href={router.href}>Join the waitlist <span aria-hidden="true">→</span></a>
+            <a class="btn" href={router.providers}>Compare providers <span aria-hidden="true">↗</span></a>
             <a class="btn btn--dark" href="#quickstart-title">See the quickstart</a>
           </div>
-          <p class="label status">{cloud.status}</p>
+          <p class="label status">
+            {cloud.status} <a href={router.href}>Join the waitlist</a>
+          </p>
         </div>
         <img
           class="poster"
@@ -62,13 +64,13 @@ import { inlineCode } from '../site/markup';
       <p class="section-head label"><b>[02]</b> Quickstart</p>
       <div class="split quickstart">
         <div class="split-copy">
-          <h2 class="h2" id="quickstart-title">Book a device, <em>drive it, end it.</em></h2>
+          <h2 class="h2" id="quickstart-title">Run an iOS simulator <em>from Linux.</em></h2>
           <ul class="notes">
             {cloud.quickstart.notes.map((note) => <li class="body" set:html={inlineCode(note)} />)}
           </ul>
           <div class="links">
-            <a class="label more" href={router.href}>See pricing <span aria-hidden="true">→</span></a>
-            <a class="label more" href={router.docs}>Read the guide <span aria-hidden="true">→</span></a>
+            <a class="label more" href={router.pricing}>See pricing <span aria-hidden="true">→</span></a>
+            <a class="label more" href={router.docs}>Test your own app <span aria-hidden="true">→</span></a>
           </div>
         </div>
         <Window title={cloud.quickstart.file}>
@@ -113,7 +115,7 @@ import { inlineCode } from '../site/markup';
           ))
         }
       </ul>
-      <a class="label more pad" href={docs.clouds}>Compare the providers <span aria-hidden="true">→</span></a>
+      <a class="label more pad" href={docs.clouds}>Use your own account <span aria-hidden="true">→</span></a>
     </section>
 
     <section aria-labelledby="anywhere-title">
@@ -170,6 +172,10 @@ import { inlineCode } from '../site/markup';
     color: var(--faint);
     text-transform: none;
     letter-spacing: 0.02em;
+  }
+  .status a {
+    color: var(--accent);
+    text-decoration: underline;
   }
   .poster {
     width: 100%;

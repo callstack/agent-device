@@ -15,8 +15,13 @@ import {
   mkdtempForTestSync,
   createTestHostEnvironment,
 } from '@agent-device/test-kit';
-import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import {
+  createTestDeviceInventoryGateways,
+  testRequestScope,
+} from '@agent-device/device-selection/inventory-gateways-fixtures';
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import { makeIosSession } from '../../__tests__/support/session-factories.ts';
+import type { SessionState } from '../session-state.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { parseDaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import { acquireDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
@@ -53,7 +58,7 @@ function makeHandler(
     inventory?: readonly DeviceInfo[];
     providerInventory?: readonly DeviceInfo[];
     leaseRegistry?: LeaseRegistry;
-    bootedByOpen?: true;
+    bootOwnership?: SessionState['bootOwnership'];
   } = {},
 ) {
   const sessionStore = makeSessionStore('agent-device-daemon-policy-');
@@ -64,7 +69,7 @@ function makeHandler(
     'default',
     makeIosSession('default', {
       appBundleId: 'com.example.app',
-      bootedByOpen: options.bootedByOpen,
+      bootOwnership: options.bootOwnership,
     }),
   );
   const bind = vi.fn(lifecycleDeviceRuntimeGateway.bind);
@@ -428,6 +433,28 @@ test('a policy that allows one app of the Mac admits that app only, never the wh
   expect(bind).not.toHaveBeenCalled();
 });
 
+test('app simulator discovery sees only the device ids the policy allows', async () => {
+  const requests: DeviceInventoryRequest[] = [];
+  const gateways = restrictDeviceInventoryToDaemonPolicy(
+    createTestDeviceInventoryGateways({
+      local: async (request) => {
+        requests.push(request);
+        return [];
+      },
+    }),
+    policy({ devices: { allow: [{ serial: 'phone' }, { serial: 'apksim:demo' }] } }),
+  );
+  await gateways.localOnly.discover(
+    { platform: 'android', includeAppSimulators: true },
+    testRequestScope,
+  );
+  await gateways.localOnly.discover({ platform: 'android' }, testRequestScope);
+  expect(requests.map((request) => request.appSimulatorAllowlist)).toEqual([
+    ['phone', 'apksim:demo'],
+    undefined,
+  ]);
+});
+
 test('on a Mac the policy does not allow, app resolution reports nothing the Mac has installed', async () => {
   const gateways = restrictDeviceInventoryToDaemonPolicy(
     createTestDeviceInventoryGateways({
@@ -517,7 +544,7 @@ test('a policy that allows one web session device admits that session only, neve
 test('plain close uses the loaded policy dependency and releases a boot-owned session without shutdown', async () => {
   const { handler, sessionStore, host } = makeHandler(
     policy({ capabilities: { deny: ['device-shutdown'] } }),
-    { bootedByOpen: true },
+    { bootOwnership: 'proved' },
   );
   const session = sessionStore.get('default')!;
   const claim = await acquireDeviceClaim({

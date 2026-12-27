@@ -41,7 +41,7 @@ test('a vetted external plugin installs its pinned release on every core', () =>
   for (const coreVersion of [NIGHTLY_0_22, MAIN_NIGHTLY_0_22, '0.22.0-dev', '0.22.1', '0.0.0']) {
     assert.equal(
       providerPluginInstallCommand(declaration('runcloud'), coreVersion),
-      'agent-device plugins add @run-cloud/agent-device@0.2.0-next.4',
+      'agent-device plugins add @run-cloud/agent-device@0.2.0-next.5',
     );
   }
   // It is not published by this repository, so the release install-hint check leaves it out.

@@ -57,7 +57,8 @@ extension RunnerTests {
     }
     guard let portraitSize = simulatorTouchDisplayPortraitSize(
       routedScreen: routedScreen,
-      interfaceOrientation: planned.orientation
+      interfaceOrientation: planned.orientation,
+      fallbackPortraitSize: planned.fallbackDisplayPortraitSize
     ) else {
       // A routed window's own screen refused to measure itself: naming the sole screen here would
       // point at a display the touch was never going to use.
@@ -101,11 +102,15 @@ extension RunnerTests {
   /// The routed box answers a portrait turn only. A turned turn rotates its point against a panel
   /// basis first (`digitizerGeometry`), and that basis needs the sole screen; a turned gesture whose
   /// panel basis the host cannot give must keep refusing, because normalizing an unrotated point by
-  /// the routed portrait box would swap its axes and land the contact elsewhere.
+  /// the routed portrait box would swap its axes and land the contact elsewhere. When
+  /// `digitizerGeometry` fell back to the admitted window on a turned single-screen gesture,
+  /// `fallbackPortraitSize` supplies that window's portrait box so HID normalization divides by the
+  /// same box rotation used.
   @MainActor
   func simulatorTouchDisplayPortraitSize(
     routedScreen: AnyObject? = nil,
-    interfaceOrientation: Int
+    interfaceOrientation: Int,
+    fallbackPortraitSize: CGSize? = nil
   ) -> CGSize? {
     if let panel = requestLitPanel {
       return CGSize(width: min(panel.widthPt, panel.heightPt), height: max(panel.widthPt, panel.heightPt))
@@ -113,6 +118,10 @@ extension RunnerTests {
     if let routedScreen, interfaceOrientation == RunnerInterfaceOrientation.portrait {
       let size = RunnerScreenPortraitSize(routedScreen)
       return size.width > 0 && size.height > 0 ? size : nil
+    }
+    if let size = fallbackPortraitSize,
+       size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 {
+      return size
     }
     return soleDisplayPortraitSize()
   }

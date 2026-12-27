@@ -21,11 +21,13 @@ import {
   ANDROID_INSTALL_SOURCE_CONTRACT_EVIDENCE,
   ANDROID_LIFECYCLE_CONTRACT_EVIDENCE,
   ANDROID_LOCK_SCREEN_CONTRACT_EVIDENCE,
+  ANDROID_PULL_CONTRACT_EVIDENCE,
   ANDROID_SHAKE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_UNINSTALL_CONTRACT_EVIDENCE,
   ANDROID_VIEWPORT_RUNTIME_CONTRACT_EVIDENCE,
+  ANDROID_VOICEOVER_CONTRACT_EVIDENCE,
   APPLE_ACTION_BUTTON_FACT_EVIDENCE,
   APPLE_HARDWARE_BUTTON_FACT_EVIDENCE,
   APPLE_HOVER_DENIAL_EVIDENCE,
@@ -448,6 +450,37 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'packages/platform-linux/src/__tests__/clipboard.test.ts',
       'writeLinuxClipboard pipes the text to xclip on X11',
       'Linux clipboard writes through the supported X11 host-tool seam',
+    ),
+  },
+  [C.voiceover]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_VOICEOVER_CONTRACT_EVIDENCE,
+      'Android does not expose VoiceOver',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'packages/platform-apple/src/__tests__/interactor-runner-provider.test.ts',
+      'VoiceOver returns the enabled state and observed speech',
+      'the iOS runner reports the VoiceOver setting and latest speech',
+    ),
+    macos: macos.contract(
+      APPLE_NAVIGATION_FACTS_EVIDENCE.path,
+      APPLE_NAVIGATION_FACTS_EVIDENCE.test,
+      'macOS does not expose the iOS VoiceOver operation',
+    ),
+    tvos: tvos.contract(
+      APPLE_NAVIGATION_FACTS_EVIDENCE.path,
+      APPLE_NAVIGATION_FACTS_EVIDENCE.test,
+      'tvOS does not expose the iOS VoiceOver operation',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'back/home/orientation/tv-remote/keyboard never carried a web capability bucket',
+      'the web runtime refuses the native VoiceOver operation',
+    ),
+    linux: linux.contract(
+      LINUX_RUNTIME_EVIDENCE.path,
+      LINUX_RUNTIME_EVIDENCE.test,
+      'Linux does not bind VoiceOver',
     ),
   },
   [C.keyboard]: {
@@ -1587,6 +1620,36 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       LINUX_RUNTIME_EVIDENCE.path,
       LINUX_RUNTIME_EVIDENCE.test,
       'the exact-owner runtime fact refuses a simulated call or SMS on the Linux desktop',
+    ),
+  },
+  [C.pull]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_PULL_CONTRACT_EVIDENCE,
+      'Android deployment facts refuse iOS App Group container pulls',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'test/integration/provider-scenarios/ios-lifecycle.test.ts',
+      'Provider-backed integration iOS Settings flow uses scripted simctl and runner providers',
+      'provider scenario verifies daemon-routed iOS simulator App Group file pull via simctl container lookup',
+    ),
+    macos: macos.contract(
+      'packages/platform-apple/src/deployment/runtime.test.ts',
+      'classifies deployment facts for the %s denominator cell',
+      'Apple deployment facts close App Group pulls on the macOS host',
+    ),
+    tvos: tvos.contract(
+      'packages/platform-apple/src/deployment/runtime.test.ts',
+      'classifies deployment facts for the %s denominator cell',
+      'shared Apple deployment facts admit App Group file pulls for tvOS simulators',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'push reports the runtime-owned unavailable readiness and push facts',
+      'the web runtime fact rejects iOS App Group container pulls',
+    ),
+    linux: linux.accepted(
+      'No Linux-specific App Group pull evidence exists',
+      'The Linux runtime declares App Group container pull unavailable (unsupported-platform-leaf): Linux has no iOS App Group container, so the command refuses at admission.',
     ),
   },
   [C.installFromSource]: {

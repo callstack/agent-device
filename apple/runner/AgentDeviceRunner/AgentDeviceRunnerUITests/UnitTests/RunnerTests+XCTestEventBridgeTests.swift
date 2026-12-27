@@ -114,7 +114,7 @@ extension RunnerTests {
 
   /// The routed screen's own read, not the sole screen's: an attached display makes the sole-screen
   /// read answer nothing while the window's screen still reports its box.
-  #if targetEnvironment(simulator)
+  #if os(iOS) && targetEnvironment(simulator)
   func testRoutedScreenPortraitSizeOrdersSidesAndRefusesAnUnmeasurableScreen() {
     let portrait = RunnerScreenPortraitSize(SizedScreenFixture(widthPx: 1170, heightPx: 2532, scale: 3))
     XCTAssertEqual(portrait, CGSize(width: 390, height: 844))

@@ -55,6 +55,7 @@ export type RunnerCommand = {
     // Reads the software keyboard and the focused field's return key. A read: it reports what is on
     // screen, and presses nothing.
     | 'keyboardStatus'
+    | 'voiceover'
     | 'alert'
     | 'sequence'
     | 'recordStart'
@@ -76,6 +77,7 @@ export type RunnerCommand = {
   commandId?: string;
   statusCommandId?: string;
   appBundleId?: string;
+  surface?: 'springboard';
   keyboardPress?: KeyboardPress;
   text?: string;
   selectorKey?: ElementSelectorKey;
@@ -105,6 +107,8 @@ export type RunnerCommand = {
   amount?: number;
   pixels?: number;
   scrollReleaseBehavior?: ScrollReleaseBehavior;
+  scrollContainerRect?: Rect;
+  scrollStartOccluders?: Rect[];
   orientation?: DeviceRotation;
   /** Canonical pointer samples planned by the portable gesture runtime. */
   gesturePlan?: GesturePlan;

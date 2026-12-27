@@ -4,17 +4,31 @@ import {
   leaseScopeFromOptions,
   leaseScopeToCommandFlags,
 } from '@agent-device/contracts/lease-scope';
+import type { ProviderProfileField } from '@agent-device/contracts/provider-profile-fields';
+import type { CloudProviderProfileFields } from '@agent-device/contracts/remote';
 import { stripUndefined } from '@agent-device/kernel/record';
 import {
   SNAPSHOT_COMMAND_OPTION_KEYS,
   snapshotFlagsFromOptions,
 } from '@agent-device/kernel/snapshot';
-import { getFlagDefinitions } from '@agent-device/command-registry/flag-registry';
+import {
+  getFlagDefinitions,
+  PROVIDER_PROFILE_FIELDS,
+} from '@agent-device/command-registry/flag-registry';
 import type { CommandMetadata } from './command-contract.ts';
 
 const CLI_FLAG_KEYS: ReadonlySet<string> = new Set(
   getFlagDefinitions().map((definition) => definition.key),
 );
+
+function providerProfileFlags(options: CloudProviderProfileFields): CloudProviderProfileFields {
+  const flags: CloudProviderProfileFields = {};
+  PROVIDER_PROFILE_FIELDS.forEach(<Key extends ProviderProfileField>(key: Key) => {
+    const value = options[key];
+    if (value !== undefined) flags[key] = value;
+  });
+  return flags;
+}
 
 function buildFlags(options: InternalRequestOptions): CommandFlags {
   const leaseScope = leaseScopeFromOptions(options);
@@ -28,28 +42,7 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     ...leaseScopeToCommandFlags(leaseScope),
     provider: options.provider,
     providerSessionId: options.providerSessionId,
-    providerApp: options.providerApp,
-    providerOsVersion: options.providerOsVersion,
-    providerDeviceType: options.providerDeviceType,
-    providerProject: options.providerProject,
-    providerBuild: options.providerBuild,
-    providerSessionName: options.providerSessionName,
-    providerDeviceOrientation: options.providerDeviceOrientation,
-    providerGeoLocation: options.providerGeoLocation,
-    providerTimezone: options.providerTimezone,
-    providerAppiumVersion: options.providerAppiumVersion,
-    providerLanguage: options.providerLanguage,
-    providerLocale: options.providerLocale,
-    providerNetworkProfile: options.providerNetworkProfile,
-    providerCustomNetwork: options.providerCustomNetwork,
-    providerNoResignApp: options.providerNoResignApp,
-    providerNetworkLogs: options.providerNetworkLogs,
-    providerNetworkHosts: options.providerNetworkHosts,
-    awsProjectArn: options.awsProjectArn,
-    awsDeviceArn: options.awsDeviceArn,
-    awsAppArn: options.awsAppArn,
-    awsRegion: options.awsRegion,
-    awsInteractionMode: options.awsInteractionMode,
+    ...providerProfileFlags(options),
     sessionIsolation: options.sessionIsolation,
     platform: options.platform,
     target: options.target,
@@ -74,6 +67,7 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     relaunch: options.relaunch,
     shutdown: options.shutdown,
     saveScript: options.saveScript,
+    metroReverse: options.metroReverse,
     testIme: options.testIme,
     noRecord: options.noRecord,
     recordAs: options.recordAs,

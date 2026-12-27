@@ -5,7 +5,7 @@ import {
   DEFAULT_ALERT_TIMEOUT_MS,
   MAX_ALERT_WINDOW_MS,
 } from '@agent-device/contracts/alert-contract';
-import { MAX_ARMABLE_ALERT_WAIT_WINDOW_MS } from '@agent-device/command-registry/timeout-policy';
+import { MAX_ARMABLE_WAIT_WINDOW_MS } from '@agent-device/command-registry/timeout-policy';
 import type { SessionState } from '../../../core/session-state.ts';
 import { SessionStore } from '../../../core/session-store.ts';
 import { handleSnapshotCommands as handleProductionSnapshotCommands } from '../../../sessions/handlers/snapshot.ts';
@@ -256,12 +256,12 @@ test('alert wait refuses a window the request envelope cannot be armed for, nami
 
   const refusal = await handleSnapshotCommands(sessionName, sessionStore, [
     'wait',
-    String(MAX_ARMABLE_ALERT_WAIT_WINDOW_MS + 1),
+    String(MAX_ARMABLE_WAIT_WINDOW_MS + 1),
   ]).catch((error: unknown) => error);
   expect(refusal).toBeInstanceOf(AppError);
   expect((refusal as AppError).code).toBe('INVALID_ARGS');
   expect((refusal as AppError).details?.reason).toBe('alert-wait-window-too-long');
-  expect((refusal as AppError).details?.maxWaitWindowMs).toBe(MAX_ARMABLE_ALERT_WAIT_WINDOW_MS);
+  expect((refusal as AppError).details?.maxWaitWindowMs).toBe(MAX_ARMABLE_WAIT_WINDOW_MS);
   // The contract's own larger ceiling is refused for the same typed reason: the command never
   // accepts a window it cannot honour and shortens it on the way down.
   await expect(
@@ -270,7 +270,7 @@ test('alert wait refuses a window the request envelope cannot be armed for, nami
     code: 'INVALID_ARGS',
     details: {
       reason: 'alert-wait-window-too-long',
-      maxWaitWindowMs: MAX_ARMABLE_ALERT_WAIT_WINDOW_MS,
+      maxWaitWindowMs: MAX_ARMABLE_WAIT_WINDOW_MS,
     },
   });
   expect(mockRunnerCommand).not.toHaveBeenCalled();
@@ -280,7 +280,7 @@ test('alert wait refuses a window the request envelope cannot be armed for, nami
   mockRunnerCommand.mockResolvedValueOnce({ status: 'visible' });
   const waited = await handleSnapshotCommands(sessionName, sessionStore, [
     'wait',
-    String(MAX_ARMABLE_ALERT_WAIT_WINDOW_MS),
+    String(MAX_ARMABLE_WAIT_WINDOW_MS),
   ]);
   expect(waited?.ok).toBe(true);
   expect(mockRunnerCommand.mock.calls.at(-1)?.[1]).toMatchObject({

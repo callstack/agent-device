@@ -22,7 +22,10 @@ import { withDeviceInventoryContext } from './device-inventory-context.ts';
 
 export type TestDeviceInventoryOptions = Readonly<{
   provider?: ProviderDeviceInventorySource;
-  local?: (request: Readonly<DeviceInventoryRequest>) => Promise<readonly DeviceInfo[]>;
+  local?: (
+    request: Readonly<DeviceInventoryRequest>,
+    signal: AbortSignal,
+  ) => Promise<readonly DeviceInfo[]>;
   findInstalledApp?: InstalledAppProbe;
   resolveAppDevice?: AppDeviceResolver;
 }>;
@@ -56,11 +59,11 @@ export const testInventoryHost: DeviceInventoryHost = Object.freeze({
 });
 
 function testInventoryModules(
-  discover: (request: Readonly<DeviceInventoryRequest>) => Promise<readonly DeviceInfo[]>,
+  discover: NonNullable<TestDeviceInventoryOptions['local']>,
 ): readonly InventoryPlatformModule[] {
   const source = (family: Platform): DeviceInventorySource => ({
-    discover: async (request) =>
-      (await discover(request)).filter((device) => device.platform === family),
+    discover: async (request, scope) =>
+      (await discover(request, scope.signal)).filter((device) => device.platform === family),
   });
   return [
     { family: 'apple', loadInventory: async () => source('apple') },

@@ -1,5 +1,5 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
 import { execFailureDetails, type ExecResult } from '@agent-device/host-kit/command';
 import type {
   IosDeveloperDiskImageState,
@@ -7,10 +7,16 @@ import type {
   IosDeviceReadiness,
   IosDeviceReadinessRemedies,
 } from '@agent-device/apple-runner';
-import { IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from './config.ts';
+import {
+  IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
+  IOS_DEVICE_READY_TIMEOUT_MS,
+  IOS_DEVICECTL_MIN_TIMEOUT_SECONDS,
+} from './config.ts';
+import { completeDevicectlSections, isCoreDeviceReachable } from './devicectl-device.ts';
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
   IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
+  IOS_DEVICE_UNREACHABLE_HINT,
   IOS_DEVICECTL_DEFAULT_HINT,
   resolveIosDevicectlHint,
   runIosDevicectl,
@@ -25,13 +31,8 @@ const IOS_RADIO_CONNECTION_REASONS = {
   },
 } as const satisfies ReasonTable<'settings'>;
 
-import {
-  IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
-  IOS_DEVICE_READY_TIMEOUT_MS,
-  isCoreDeviceReachable,
-} from './physical-device-constants.ts';
-
 const IOS_RUNNER_DEVICE_INFO_TIMEOUT_MS = 10_000;
+const IOS_DEVICE_LOCK_STATE_TIMEOUT_MS = 5_000;
 
 export async function launchCoreDeviceApp(
   device: DeviceInfo,
@@ -87,7 +88,7 @@ export async function ensureCoreDeviceReady(
           kind: 'not_ready',
           deviceId: device.id,
           tunnelState,
-          hint: 'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.',
+          hint: IOS_DEVICE_UNREACHABLE_HINT,
         });
       }
       return;
@@ -103,7 +104,7 @@ export async function ensureCoreDeviceReady(
       }),
     );
   } catch (error) {
-    throw normalizeCoreDeviceReadyError(device.id, error);
+    throw discloseDispatch(normalizeCoreDeviceReadyError(device.id, error), 'no');
   }
 }
 
@@ -292,6 +293,7 @@ export type IosDeviceDetails = {
 type ReportedSections = {
   connectionProperties?: Record<string, unknown>;
   deviceProperties?: Record<string, unknown>;
+  properties?: unknown;
 };
 
 function readReportedSections(result: object): ReportedSections {
@@ -299,6 +301,7 @@ function readReportedSections(result: object): ReportedSections {
     device?: unknown;
     connectionProperties?: unknown;
     deviceProperties?: unknown;
+    properties?: unknown;
   };
   const nested = asRecord(source.device);
   return {
@@ -310,6 +313,7 @@ function readReportedSections(result: object): ReportedSections {
       asRecord(source.deviceProperties),
       asRecord(nested?.deviceProperties),
     ),
+    properties: source.properties ?? nested?.properties,
   };
 }
 
@@ -334,7 +338,9 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 export function parseIosDeviceDetailsPayload(payload: unknown): IosDeviceDetails {
   const result = asRecord((payload as { result?: unknown } | undefined)?.result);
   if (!result) return {};
-  const { connectionProperties, deviceProperties } = readReportedSections(result);
+  const { connectionProperties, deviceProperties } = completeDevicectlSections(
+    readReportedSections(result),
+  );
   return {
     ...withValue(
       'outcome',
@@ -426,12 +432,17 @@ export async function readIosDeviceReadiness(
   timeoutBudgetMs = IOS_DEVICE_READINESS_TIMEOUT_MS,
   signal?: AbortSignal,
 ): Promise<IosDeviceReadiness> {
-  const details = await readIosDeviceDetails(device, timeoutBudgetMs, signal);
+  const [details, lockState] = await Promise.all([
+    readIosDeviceDetails(device, timeoutBudgetMs, signal),
+    readIosDeviceLockState(device, timeoutBudgetMs, signal),
+  ]);
+  const metadata = buildIosReadinessMetadata(details, lockState);
   if (!details) {
     return {
       available: false,
       reason: 'device_readiness_unreadable',
       hint: IOS_DEVICE_READINESS_UNREADABLE_HINT,
+      ...metadata,
     };
   }
   const developerMode = readDeveloperModeState(details.developerModeStatus);
@@ -447,13 +458,26 @@ export async function readIosDeviceReadiness(
       available: false,
       reason: 'device_readiness_unreadable',
       hint: buildUnobservableDiskImageHint(details),
+      ...metadata,
     };
   }
   return {
     available: true,
     developerMode,
     developerDiskImage,
+    ...metadata,
     remedies: IOS_DEVICE_READINESS_REMEDIES,
+  };
+}
+
+function buildIosReadinessMetadata(
+  details: IosDeviceDetails | null,
+  lockState: IosDeviceLockState | null,
+) {
+  return {
+    ...(details?.transportType ? { transportType: details.transportType } : {}),
+    ...(details?.tunnelState ? { tunnelState: details.tunnelState } : {}),
+    ...lockState,
   };
 }
 
@@ -473,6 +497,60 @@ function readDeveloperDiskImageState(available: boolean | undefined): IosDevelop
   if (available === true) return 'available';
   if (available === false) return 'unavailable';
   return 'unknown';
+}
+
+type IosDeviceLockState = {
+  passcodeRequired?: boolean;
+  unlockedSinceBoot?: boolean;
+};
+
+export function parseIosDeviceLockStatePayload(payload: unknown): IosDeviceLockState {
+  const result = asRecord((payload as { result?: unknown } | undefined)?.result);
+  if (!result) return {};
+  const passcodeRequired = readBoolean(result.passcodeRequired);
+  const unlockedSinceBoot = readBoolean(result.unlockedSinceBoot);
+  return {
+    ...(passcodeRequired !== undefined ? { passcodeRequired } : {}),
+    ...(unlockedSinceBoot !== undefined ? { unlockedSinceBoot } : {}),
+  };
+}
+
+/** Reads `devicectl device info lockState`; returns `null` on failure, timeout, or empty payload. */
+async function readIosDeviceLockState(
+  device: DeviceInfo,
+  timeoutBudgetMs = IOS_DEVICE_LOCK_STATE_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<IosDeviceLockState | null> {
+  if (!(timeoutBudgetMs > 0)) return null;
+  const timeoutMs = Math.max(1, Math.min(IOS_DEVICE_LOCK_STATE_TIMEOUT_MS, timeoutBudgetMs));
+  const timeoutSeconds = Math.max(IOS_DEVICECTL_MIN_TIMEOUT_SECONDS, Math.ceil(timeoutMs / 1000));
+  try {
+    const outcome = await runIosDevicectlJsonRequest({
+      jsonPrefix: 'agent-device-coredevice-lockstate',
+      args: [
+        'devicectl',
+        'device',
+        'info',
+        'lockState',
+        '--device',
+        device.id,
+        '--timeout',
+        String(timeoutSeconds),
+      ],
+      signal,
+      timeoutMs,
+    });
+    if (!outcome.ok) return null;
+    const infoOutcome = readNonEmptyString(
+      (outcome.payload as { info?: { outcome?: unknown } } | undefined)?.info?.outcome,
+    );
+    if (infoOutcome && infoOutcome !== 'success') return null;
+    const state = parseIosDeviceLockStatePayload(outcome.payload);
+    return Object.keys(state).length > 0 ? state : null;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
 }
 
 export function resolveIosReadyHint(stdout: string, stderr: string): string {

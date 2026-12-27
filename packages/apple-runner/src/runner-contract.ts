@@ -186,6 +186,8 @@ export const RUNNER_ERROR_REASONS = {
   backSwipeUnverified: { reason: 'back_swipe_unverified', commands: ['back'] },
   // The back swipe was refused before it reached the device.
   backSwipeNotDispatched: { reason: 'back_swipe_not_dispatched', commands: ['back'] },
+  // The runner could not verify that the session app was full screen without a system prompt.
+  voiceOverAppNotForeground: { reason: 'voiceover_app_not_foreground', commands: ['voiceover'] },
   // A Return on the focused input could not be confirmed; a tap on the field may have landed.
   keyboardReturnUnavailable: { reason: 'keyboard_return_unavailable' },
   // XCTest could not confirm whether a hardware key reached the app.
@@ -300,6 +302,11 @@ export const RUNNER_ERROR_CODES = {
   BACK_SWIPE_NOT_DISPATCHED: {
     dispatched: 'no',
     reason: RUNNER_ERROR_REASONS.backSwipeNotDispatched.reason,
+    diagnosticOnly: {},
+  },
+  VOICEOVER_APP_NOT_FOREGROUND: {
+    dispatched: 'no',
+    reason: RUNNER_ERROR_REASONS.voiceOverAppNotForeground.reason,
     diagnosticOnly: {},
   },
   // The Apple runner left the visible keyboard alone: it exposes no dismiss key, and a background tap

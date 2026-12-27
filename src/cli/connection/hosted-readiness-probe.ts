@@ -1,3 +1,5 @@
+import { type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError } from '@agent-device/kernel/errors';
 import { sleep } from '@agent-device/host-kit/retry';
 import { TEXT_SIZE_CATEGORIES } from '@agent-device/contracts/settings-catalog';
@@ -67,7 +69,7 @@ class NotReady extends Error {}
 export async function observeHostedGuest(
   client: ProbeClient,
   options: {
-    platform: 'ios' | 'android';
+    platform: CloudPlatform;
     scope: ProbeScope;
     budget: ConnectBudget;
   } & ({ leasedId: string | undefined } | { expectedId: string | undefined }),
@@ -100,7 +102,7 @@ export async function observeHostedGuest(
   });
 }
 
-type ReadTarget = ProbeScope & { platform: 'ios' | 'android'; udid?: string; serial?: string };
+type ReadTarget = ProbeScope & { platform: CloudPlatform; udid?: string; serial?: string };
 
 /**
  * The readiness reads, in order: the OS text-size setting, then an accessibility snapshot that is
@@ -134,14 +136,14 @@ function assertSnapshotReply(reply: unknown): void {
   throw invalidReadinessReply();
 }
 
-function selector(platform: 'ios' | 'android', id: string | undefined) {
+function selector(platform: CloudPlatform, id: string | undefined) {
   if (!id) return {};
   return platform === 'ios' ? { udid: id } : { serial: id };
 }
 
 async function resolveSingleTarget(
   client: ProbeClient,
-  platform: 'ios' | 'android',
+  platform: CloudPlatform,
   scope: ProbeScope,
   signal: AbortSignal,
   expectedId: string | undefined,
@@ -226,7 +228,8 @@ async function retryProbe<T>(
     budget.assertOpen('probe');
     try {
       const timeoutMs = Math.min(PROBE_ATTEMPT_TIMEOUT_MS, Math.max(1, budget.remainingMs()));
-      return await attempt(AbortSignal.any([budget.signal, AbortSignal.timeout(timeoutMs)]));
+      const signal = AbortSignal.any([budget.signal, AbortSignal.timeout(timeoutMs)]);
+      return await awaitWithSignal(attempt(signal), budget.signal);
     } catch (error) {
       lastError = error;
       const stop = budget.stopError('probe', error);

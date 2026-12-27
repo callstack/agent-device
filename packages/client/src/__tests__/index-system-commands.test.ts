@@ -58,6 +58,12 @@ const SYSTEM_COMMAND_CALLS: readonly {
     positionals: ['write', 'hi'],
   },
   {
+    method: 'voiceover',
+    invoke: async (client) => await client.command.voiceover(),
+    command: 'voiceover',
+    positionals: [],
+  },
+  {
     method: 'tvRemote',
     invoke: async (client) => await client.command.tvRemote({ button: 'select' }),
     command: 'tv-remote',

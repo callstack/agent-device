@@ -26,6 +26,8 @@ export function recordingRunnerProvider(
 
 export function runnerResultFor(sent: Pick<RunnerCommand, 'command' | 'orientation'>) {
   switch (sent.command) {
+    case 'voiceover':
+      return { enabled: true };
     case 'snapshot':
       return {
         nodes: [

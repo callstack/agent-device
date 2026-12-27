@@ -2,7 +2,10 @@ import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
-import type { RuntimeHintValues } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  RUNTIME_HINT_WRITE_REASONS,
+  type RuntimeHintValues,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import { execFailureDetails, type ExecResult } from '@agent-device/host-kit/command';
 import {
   resolveRuntimeTransportHints,
@@ -22,6 +25,11 @@ const IOS_JS_LOCATION_KEY = 'RCT_jsLocation';
 const IOS_PACKAGER_SCHEME_KEY = 'RCT_packager_scheme';
 const ANDROID_RUN_AS_HINT =
   'React Native runtime hints require adb run-as access to the app sandbox. Verify the app is debuggable and the selected package/device are correct.';
+const ANDROID_RUN_AS_PRIVILEGE_HINT =
+  'adb run-as cannot drop privileges on this device. Run Metro on port 8081 and open with --metro-port 8081, or use a device image where run-as works for debuggable apps.';
+/** The privilege drop run-as makes for every package, which AOSP reports as `run-as: <call> failed`. */
+const ANDROID_RUN_AS_PRIVILEGE_FAILURE =
+  /^run-as: (?:(?:setegid|setresgid|setresuid|setgroups)\b.* failed|could not set capabilities)/m;
 const ANDROID_WRITE_HINT =
   'adb run-as succeeded, but writing React Native dev-server preferences failed. Inspect stderr/details for the failing shell command.';
 const ANDROID_PROBE_HINT =
@@ -155,6 +163,17 @@ async function assertAndroidAppSandboxAccessible(
   const probeArgs = deviceShellArgv('adb', 'shell', ['run-as', packageName, 'id']);
   const probeResult = await runRuntimeHintsAndroidAdb(device, probeArgs, { allowFailure: true });
   if (probeResult.exitCode === 0) return;
+  if (ANDROID_RUN_AS_PRIVILEGE_FAILURE.test(probeResult.stderr)) {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      `Cannot write React Native dev-server preferences for ${packageName}: adb run-as cannot drop privileges on this device`,
+      execFailureDetails(probeResult, {
+        package: packageName,
+        reason: RUNTIME_HINT_WRITE_REASONS.androidRunAsUnavailable.reason,
+        hint: ANDROID_RUN_AS_PRIVILEGE_HINT,
+      }),
+    );
+  }
   throw androidRuntimeHintsProbeError(probeResult, packageName, probeArgs);
 }
 

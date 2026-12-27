@@ -139,12 +139,20 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
     self.rejectedEdits += 1;
     UITextPosition *start = textField.beginningOfDocument;
     textField.selectedTextRange = [textField textRangeFromPosition:start toPosition:start];
-    if ([arguments containsObject:@"--agent-device-text-entry-witness-resign-on-refusal"]) {
+    if ([arguments containsObject:@"--agent-device-text-entry-witness-resign-on-refusal"] ||
+        (self.rejectedEdits == 4 && [arguments containsObject:@"--agent-device-text-entry-witness-resign-on-fourth-refusal"])) {
       dispatch_async(dispatch_get_main_queue(), ^{
         [textField resignFirstResponder];
       });
     }
     return NO;
+  }
+  if ((range.length > 0 && range.length == textField.text.length && string.length == 0 &&
+       [arguments containsObject:@"--agent-device-text-entry-witness-resign-on-empty"]) ||
+      (string.length > 0 && [arguments containsObject:@"--agent-device-text-entry-witness-resign-on-insert"])) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [textField resignFirstResponder];
+    });
   }
   return YES;
 }

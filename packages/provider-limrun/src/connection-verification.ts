@@ -3,6 +3,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { ProviderConnectionVerification } from '@agent-device/contracts/remote';
 import type { LimrunIosModel } from './device.ts';
 import type { LimrunInstanceAccess } from './instance-access.ts';
+import { readErrorStatus } from './error-text.ts';
 import {
   LIMRUN_INSTANCE_PROBE_OPTIONS,
   LIMRUN_ORG_CLIENT_LOGGING,
@@ -65,7 +66,7 @@ export async function verifyLimrunConnection(
       await client.iosInstances.list(query);
     }
   } catch (error) {
-    const status = readStatus(error);
+    const status = readErrorStatus(error);
     if (status === 401 || status === 403) {
       throw new AppError('UNAUTHORIZED', 'Limrun rejected connection verification.', {
         status,
@@ -96,12 +97,6 @@ export async function verifyLimrunConnection(
       message: 'Run apps to choose an uploaded asset before allocation.',
     },
   };
-}
-
-function readStatus(error: unknown): number | undefined {
-  if (!error || typeof error !== 'object') return undefined;
-  const status = (error as { status?: unknown }).status;
-  return typeof status === 'number' ? status : undefined;
 }
 
 function connectAttachedInstance(

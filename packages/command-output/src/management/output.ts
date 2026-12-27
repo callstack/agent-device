@@ -18,6 +18,7 @@ import type {
   CloudArtifactsResult,
   DaemonArtifactsResult,
 } from '@agent-device/contracts/observability';
+import { isApksimSerial } from '@agent-device/kernel/device';
 import { readCommandMessage } from '@agent-device/kernel/success-text';
 import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { snapshotCliOutput } from '../capture/output.ts';
@@ -43,12 +44,20 @@ async function capabilitiesCliOutput(result: AgentDeviceCapabilitiesResult): Pro
   const data = {
     device: serializeDevice(result.device),
     availableCommands: result.availableCommands,
+    // The `clipboard` halves ride independent routes on Android (#2685): a listed command alone
+    // cannot say whether a read or a write will run, so the CLI carries the per-leg keys.
+    ...(result.clipboardActions === undefined ? {} : { clipboardActions: result.clipboardActions }),
   };
   return {
     data,
     text: [
       `${formatDeviceLine(result.device)} supports ${result.availableCommands.length} commands:`,
       result.availableCommands.join(' '),
+      ...(result.clipboardActions === undefined
+        ? []
+        : [
+            `clipboard actions: read=${String(result.clipboardActions.read)} write=${String(result.clipboardActions.write)}`,
+          ]),
     ].join('\n'),
   };
 }
@@ -99,6 +108,11 @@ export async function openCliOutput(
   const lines = [readCommandMessage(data)].filter((line): line is string => Boolean(line));
   if (reader === 'terminal' && typeof data.sessionStateDir === 'string') {
     lines.push(`Session state: ${data.sessionStateDir}`);
+  }
+  if (result.metroForwardedPort) {
+    lines.push(
+      `Metro forwarded from device localhost:${result.metroForwardedPort} to host localhost:${result.metroForwardedPort} until close or disconnect.`,
+    );
   }
   // An open with a target: the composed initial snapshot renders through the SAME
   // path `snapshot -i` uses (label dedupe + interactive tree text), after the
@@ -277,10 +291,12 @@ function formatDeviceLine(device: AgentDeviceDevice): string {
   const model = device.model ? ` model=${JSON.stringify(device.model)}` : '';
   const osVersion = device.osVersion ? ` os=${device.osVersion}` : '';
   const booted = typeof device.booted === 'boolean' ? ` booted=${device.booted}` : '';
+  // Commands select an app simulator only by its serial, which its name does not show.
+  const serial = isApksimSerial(device.id) ? ` serial=${device.id}` : '';
   const claimed = device.claimedBy
     ? ` claimed by session "${device.claimedBy.session}" in ${device.claimedBy.workspace}`
     : '';
-  return `${device.name} (${device.platform}${kind}${target}${model}${osVersion})${booted}${claimed}`;
+  return `${device.name} (${device.platform}${kind}${target}${model}${osVersion})${booted}${serial}${claimed}`;
 }
 
 function formatCloudArtifactLine(artifact: CloudArtifactsResult['cloudArtifacts'][number]): string {

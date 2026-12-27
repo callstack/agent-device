@@ -13,6 +13,7 @@ import {
 } from '../cli/connection/cloud-connection-record.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
 import { runCliCapture } from './cli-capture.ts';
+import { attachmentDaemon } from './cli-cloud-attachment-daemon.fixtures.ts';
 import { cloudEnv, hostedDevice, locationOf, stubCloudApi } from './cli-cloud-session.fixtures.ts';
 
 const { stop } = vi.hoisted(() => ({ stop: vi.fn(async () => undefined) }));
@@ -158,6 +159,8 @@ test.each([
       leaseBackend: 'android-instance',
     });
     expect(allocation?.flags?.target).toBe(target);
+    expect(allocation?.flags?.device).toBeUndefined();
+    expect(allocation?.flags?.osVersion).toBeUndefined();
     // ADC reads text size, so the readiness check never falls back to a snapshot.
     expect(connected.calls.map(({ command }) => command)).not.toContain('snapshot');
     expect(browser).toHaveBeenCalledExactlyOnceWith(viewerUrl);
@@ -216,3 +219,18 @@ test.each([
     expect(fs.existsSync(attachmentFile)).toBe(false);
   },
 );
+
+test('the booked ADC runtime refuses a provider OS version', async () => {
+  const env = adcEnv('installed');
+  const broker = stubCloudApi();
+  broker.mockResolvedValueOnce(Response.json(adcSession('mobile'), { status: 201 }));
+  const result = await runCliCapture([...connectAdc, '--provider-os-version', '14'], {
+    env,
+    sendToDaemon: attachmentDaemon(env),
+  });
+  expect(result.code, result.stdout).toBe(1);
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    code: 'INVALID_ARGS',
+    details: { provider: 'adc', flags: ['--provider-os-version'], stage: 'lease' },
+  });
+});

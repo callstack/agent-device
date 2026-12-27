@@ -241,17 +241,32 @@ export async function resolveIosSimulatorDeepLinkBundleId(
 
   const { remainingLookupBudget } = await import('./simulator-app-budget.ts');
   const remaining = remainingLookupBudget(options);
-  const apps = await listSimulatorAppMetadata(device, remaining());
-  const matches: SimulatorAppMetadata[] = [];
-  for (const app of apps) {
-    if (app.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX)) continue;
-    const schemes = await readInstalledAppUrlSchemes(device, app.bundleId, remaining(), app.path);
-    if (schemes.has(scheme)) matches.push(app);
+  const apps = (await listSimulatorAppMetadata(device, remaining())).filter(
+    (app) => !app.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX),
+  );
+  // User apps take precedence. Avoid downloading every system plist over a remote lease.
+  for (const user of [true, false]) {
+    const candidates = apps.filter((app) => (app.applicationType === 'User') === user);
+    const matches = await findSchemeOwners(device, candidates, scheme, remaining);
+    if (matches.length) return matches.length === 1 ? matches[0] : undefined;
   }
-  const userMatches = matches.filter((app) => app.applicationType === 'User');
-  if (userMatches.length === 1) return userMatches[0]?.bundleId;
-  if (userMatches.length > 1) return undefined;
-  return matches.length === 1 ? matches[0]?.bundleId : undefined;
+  return undefined;
+}
+
+async function findSchemeOwners(
+  device: DeviceInfo,
+  candidates: SimulatorAppMetadata[],
+  scheme: string,
+  remaining: () => SimulatorAppListOptions,
+): Promise<string[]> {
+  const matches: string[] = [];
+  for (const app of candidates) {
+    const schemes = await readInstalledAppUrlSchemes(device, app.bundleId, remaining(), app.path);
+    if (!schemes.has(scheme)) continue;
+    matches.push(app.bundleId);
+    if (matches.length === 2) break;
+  }
+  return matches;
 }
 
 const EXPO_DEV_CLIENT_SCHEME_PREFIX = 'exp+';
@@ -310,15 +325,24 @@ function parseUrlScheme(url: string): string | undefined {
   return match?.[1]?.toLowerCase();
 }
 
-export async function listIosApps(device: DeviceInfo, filter: AppsFilter): Promise<IosAppInfo[]> {
+/**
+ * `timeoutMs` bounds a simulator's `simctl listapps` read; `signal` cancels an iOS read: a
+ * physical read refuses an already-aborted signal or ends an in-flight `devicectl` read. The
+ * macOS host ignores both.
+ */
+export async function listIosApps(
+  device: DeviceInfo,
+  filter: AppsFilter,
+  options?: SimulatorAppListOptions,
+): Promise<IosAppInfo[]> {
   if (isMacOs(device)) {
     return await macOsDesktop().listApps(filter);
   }
   if (device.kind === 'simulator') {
-    const apps = await listSimulatorApps(device);
+    const apps = await listSimulatorApps(device, options);
     return filterAppleAppsByBundlePrefix(apps, filter);
   }
-  return await resolveIosPhysicalDeviceControl(device).listApps(device, filter);
+  return await resolveIosPhysicalDeviceControl(device).listApps(device, filter, options?.signal);
 }
 
 async function listSimulatorApps(

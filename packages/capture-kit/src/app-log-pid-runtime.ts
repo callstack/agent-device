@@ -83,6 +83,8 @@ export type PidScopedAppLogRuntimeOptions<
   Descriptor extends PidScopedDescriptorPaths,
 > = Readonly<{
   family: Family;
+  /** The owner its envelopes name for recovery; the local family owner when absent. */
+  owner?: RuntimeOwnerRef;
   backend: LogBackend;
   label: string;
   codec: DurableDescriptorCodec<Descriptor, 'app-log'>;
@@ -98,6 +100,7 @@ export type PidScopedAppLogRuntimeOptions<
     artifacts: AppLogSessionArtifacts;
     lifetimeId: string;
     transport: AppLogProcessTransport;
+    device: DeviceInfo;
   }): Descriptor;
   envelope(input: PidScopedAppLogEnvelopeInput<Descriptor>): DurableResourceEnvelope<'app-log'>;
 }>;
@@ -130,13 +133,13 @@ export function createPidScopedAppLogRuntimeOwner<
   host: AppLogRuntimeHost,
   options: PidScopedAppLogRuntimeOptions<Family, Descriptor>,
 ): DeviceRuntimeOwner<AppLogRuntimeOperations> {
-  const owner = localRuntimeOwner(options.family);
+  const owner = options.owner ?? localRuntimeOwner(options.family);
   return Object.freeze({
     owner,
     ownsDevice: (device) => device.platform === options.family,
     inspectFacts: async (device) => {
       const transport = await host.processTransports.resolve(device);
-      return createFacts(device, transport, options);
+      return createFacts(device, transport, owner, options);
     },
     bind: async (request) => {
       if (request.intent.kind === 'exact-owner' && !sameRuntimeOwner(request.intent.owner, owner)) {
@@ -204,7 +207,7 @@ function createBinding<Family extends Platform, Descriptor extends PidScopedDesc
   return Object.freeze({
     device,
     owner,
-    facts: createFacts(device, transport, options),
+    facts: createFacts(device, transport, owner, options),
     operations,
     [Symbol.asyncDispose]: async () => undefined,
   });
@@ -213,6 +216,7 @@ function createBinding<Family extends Platform, Descriptor extends PidScopedDesc
 function createFacts<Family extends Platform, Descriptor extends PidScopedDescriptorPaths>(
   device: DeviceInfo,
   transport: AppLogProcessTransport,
+  owner: RuntimeOwnerRef,
   options: PidScopedAppLogRuntimeOptions<Family, Descriptor>,
 ): RuntimeFacts<AppLogRuntimeOperations> {
   const start = transport.start
@@ -227,7 +231,7 @@ function createFacts<Family extends Platform, Descriptor extends PidScopedDescri
       family: options.family,
       kind: device.kind,
       ...(device.target === undefined ? {} : { target: device.target }),
-      providerMode: transport.mode,
+      providerMode: owner.kind === 'provider-runtime' ? owner.kind : transport.mode,
     },
     operations: {
       appLogInspect: available,
@@ -273,6 +277,11 @@ async function startPidScopedAppLogs<
     command: plan.command,
     cleanupFailureMessage: options.cleanupFailureMessage,
   });
-  const descriptor = options.descriptor({ artifacts, lifetimeId: input.lifetimeId, transport });
+  const descriptor = options.descriptor({
+    artifacts,
+    lifetimeId: input.lifetimeId,
+    transport,
+    device,
+  });
   return createAppLogStartResult(handle, options.envelope({ input, device, owner, descriptor }));
 }

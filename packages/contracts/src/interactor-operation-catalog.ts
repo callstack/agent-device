@@ -12,14 +12,28 @@ import {
   SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
 } from './system-button-runtime.ts';
 import { TV_REMOTE_INTERACTOR_OPERATIONS } from './tv-remote-runtime.ts';
+import type { VoiceOverRuntimeOperations } from './voiceover-runtime.ts';
+
+// Keep the catalog synchronous without loading the VoiceOver runtime on import (ADR 0027).
+export const VOICE_OVER_INTERACTOR_OPERATIONS = [
+  {
+    operation: 'voiceOver',
+    label: 'voiceover',
+    bind: (signal, resolve) => ({
+      voiceOver: async (input) => {
+        const { executeVoiceOver } = await import('./voiceover-runtime.ts');
+        return executeVoiceOver(signal, resolve, input);
+      },
+    }),
+  },
+] as const satisfies readonly InteractorOperationDefinition<VoiceOverRuntimeOperations>[];
 
 /**
  * Every operation whose whole binding is "one fact, one bind call, no owner mechanics in between"
  * — the navigation/keyboard leaves and the system-surface leaves that joined them in Wave 6.
  *
- * Each family declares its own rows beside its binders, and this is all of them, for an owner that
- * implements every family. An owner that implements a few passes those families' rows to the
- * adapters in `interactor-operation-binding.ts` instead, and so never evaluates the rest.
+ * Owners can bind the full catalog or pass selected families to the adapters in
+ * `interactor-operation-binding.ts`. Only operations their facts admit are bound.
  */
 const ALL_FAMILY_OPERATIONS = [
   ...BACK_INTERACTOR_OPERATIONS,
@@ -28,6 +42,7 @@ const ALL_FAMILY_OPERATIONS = [
   ...ORIENTATION_INTERACTOR_OPERATIONS,
   ...TV_REMOTE_INTERACTOR_OPERATIONS,
   ...KEYBOARD_INTERACTOR_OPERATIONS,
+  ...VOICE_OVER_INTERACTOR_OPERATIONS,
   ...CLIPBOARD_INTERACTOR_OPERATIONS,
   ...APP_EVENT_INTERACTOR_OPERATIONS,
   ...SETTINGS_INTERACTOR_OPERATIONS,

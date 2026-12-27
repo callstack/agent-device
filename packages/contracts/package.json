@@ -408,6 +408,10 @@
       "types": "./src/platform-runtime-unavailable.ts",
       "default": "./src/platform-runtime-unavailable.ts"
     },
+    "./debug-crash-summary": {
+      "types": "./src/debug-crash-summary.ts",
+      "default": "./src/debug-crash-summary.ts"
+    },
     "./runtime-contract": {
       "types": "./src/runtime-contract.ts",
       "default": "./src/runtime-contract.ts"
@@ -583,6 +587,14 @@
     "./viewport-runtime": {
       "types": "./src/viewport-runtime.ts",
       "default": "./src/viewport-runtime.ts"
+    },
+    "./voiceover": {
+      "types": "./src/voiceover.ts",
+      "default": "./src/voiceover.ts"
+    },
+    "./voiceover-runtime": {
+      "types": "./src/voiceover-runtime.ts",
+      "default": "./src/voiceover-runtime.ts"
     },
     "./wait": {
       "types": "./src/wait.ts",

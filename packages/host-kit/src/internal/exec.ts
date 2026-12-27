@@ -41,7 +41,7 @@ export type {
  * The refusals this module answers with when a host command cannot run or its result cannot be
  * attributed to a host.
  */
-const HOST_COMMAND_REASONS = {
+export const HOST_COMMAND_REASONS = {
   // A subprocess exceeded the maximum output the host buffers.
   outputLimit: { reason: 'command_output_limit' },
   // A command needed the host environment and no `withCommandHost` scope wrapped the call.
@@ -238,6 +238,8 @@ function runSpawnedCommand(
   options: ExecStreamOptions = {},
 ): Promise<ExecResult> {
   const executable = normalizeExecutableCommand(cmd);
+  if (options.signal?.aborted)
+    return Promise.reject(createRequestCanceledError({ cmd, args, executable }));
   const execTrace = createExecTraceContext(
     cmd,
     normalizeTimeoutMs(options.timeoutMs),
@@ -402,27 +404,35 @@ function execResult(ended: { signalCode: string | null }, result: ExecResult): E
 }
 
 export async function whichCmd(cmd: string, env: EnvMap): Promise<boolean> {
+  return !(await executablePaths(cmd, env).next()).done;
+}
+
+/** Every executable that `cmd` names on the PATH of the host bound to this command. */
+export function commandExecutablePaths(cmd: string): AsyncGenerator<string, void> {
+  return executablePaths(cmd, commandHostEnvironment().env);
+}
+
+/** Every executable that `cmd` names, in PATH order. An absolute path names only itself. */
+export async function* executablePaths(cmd: string, env: EnvMap): AsyncGenerator<string, void> {
   const candidate = normalizeExecutableLookup(cmd);
-  if (!candidate) return false;
+  if (!candidate) return;
 
   if (path.isAbsolute(candidate)) {
-    return isExecutablePath(candidate);
+    if (await isExecutablePath(candidate)) yield candidate;
+    return;
   }
 
   const pathValue = readPathVariable(env, 'PATH');
-  if (!pathValue) return false;
+  if (!pathValue) return;
   const pathExtensions = resolvePathExtensions(env);
   for (const directory of pathValue.split(path.delimiter)) {
     const trimmedDirectory = directory.trim();
     if (!trimmedDirectory) continue;
     for (const entry of resolveExecutableCandidates(candidate, pathExtensions)) {
-      if (await isExecutablePath(path.join(trimmedDirectory, entry))) {
-        return true;
-      }
+      const executable = path.resolve(trimmedDirectory, entry);
+      if (await isExecutablePath(executable)) yield executable;
     }
   }
-
-  return false;
 }
 
 export async function resolveExecutableOverridePath(
@@ -735,6 +745,14 @@ export function isCommandTimeoutError(error: unknown): error is AppError {
   );
 }
 
+/** Whether the host refused to start the command at all, as a sandbox does; it then never ran. */
+export function isCommandStartRefused(error: unknown): boolean {
+  // Node throws an `EPERM` spawn synchronously, so it can arrive without this module's wrapper.
+  const cause = error instanceof AppError ? error.cause : error;
+  const { code, syscall } = (cause ?? {}) as NodeJS.ErrnoException;
+  return (code === 'EPERM' || code === 'EACCES') && syscall?.startsWith('spawn') === true;
+}
+
 function createExitError(
   executable: string,
   cmd: string,
@@ -754,7 +772,11 @@ function createExitError(
 const XCRUN_TOOL_NOT_FOUND_STDERR = /xcrun: error: unable to find utility "([^"]+)"/;
 
 function xcrunToolNotFoundDetails(stderr: string): Record<string, unknown> {
-  const tool = XCRUN_TOOL_NOT_FOUND_STDERR.exec(stderr)?.[1];
+  const tool =
+    XCRUN_TOOL_NOT_FOUND_STDERR.exec(stderr)?.[1] ??
+    (/xcrun: error: (?:missing|invalid) (?:DEVELOPER_DIR|active developer) path/.test(stderr)
+      ? 'the developer tools'
+      : undefined);
   if (!tool) return {};
   const developerDir = commandDeveloperDir();
   const source = developerDir

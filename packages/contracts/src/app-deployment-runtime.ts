@@ -63,6 +63,13 @@ export type PushNotificationResult = Readonly<{
   extrasCount?: number;
 }>;
 
+export type PullAppGroupFileInput = Readonly<{
+  appGroup: string;
+  remotePath: string;
+  outPath: string;
+  appBundleId?: string;
+}>;
+
 export type AppUninstallInput = Readonly<{ app: string }>;
 
 /** `wasInstalled: false` means the target names no installed app, so nothing was removed. */
@@ -77,6 +84,7 @@ export type AppDeploymentRuntimeOperations = Readonly<{
   materializeAppSource(input: MaterializeAppSourceInput): Promise<MaterializedAppSource>;
   deployMaterializedApp(input: DeployMaterializedAppInput): Promise<AppDeploymentResult>;
   sendPushNotification(input: PushNotificationInput): Promise<PushNotificationResult>;
+  pullAppGroupFile(input: PullAppGroupFileInput): Promise<void>;
   uninstallApp(input: AppUninstallInput): Promise<AppUninstallResult>;
 }>;
 

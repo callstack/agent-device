@@ -139,9 +139,10 @@ vi.mock('@limrun/api/instance-client', () => ({
     openUrl: limrunMockState.androidOpenUrl,
     sendAsset: limrunMockState.androidSendAsset,
     syncApp: limrunMockState.androidSyncApp,
-    startAdbTunnel: limrunMockState.androidStartAdbTunnel,
   })),
 }));
+// The session raises its ADB tunnel itself and publishes it with a host `adb connect`.
+vi.mock('@limrun/api/tunnel', () => ({ startTcpTunnel: limrunMockState.androidStartAdbTunnel }));
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
@@ -214,7 +215,7 @@ test('Limrun refuses a refused field on a repeat allocation of its live lease', 
   }
 });
 
-test('Limrun iOS uses shared deep-link classification', async () => {
+test('Limrun iOS resolves a user deep link without fetching system plists', async () => {
   const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
   const metadata = new Map([
     ['com.apple.Preferences', '<plist version="1.0"><dict/></plist>'],
@@ -242,7 +243,6 @@ test('Limrun iOS uses shared deep-link classification', async () => {
     await interactor.open('example://screen');
 
     assert.deepEqual(fetchMetadata.mock.calls.map(([input]) => String(input)).sort(), [
-      'https://ios.example/files?name=Info.plist&bundleId=com.apple.Preferences&containerType=app',
       'https://ios.example/files?name=Info.plist&bundleId=com.example.ios&containerType=app',
     ]);
     assert.deepEqual(limrunMockState.iosLaunchApp.mock.calls, []);
@@ -395,14 +395,16 @@ async function allocateLimrunDevice(
 function assertAndroidTunnelLifecycle(openUrl: string): void {
   assert.equal(limrunMockState.androidStartAdbTunnel.mock.calls.length, 1);
   assert.equal(limrunMockState.androidOpenUrl.mock.calls.length, 0);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[0]?.[1], [
+  // The tunnel was published on the host adb first.
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[0]?.[1], ['connect', '127.0.0.1:62001']);
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[1]?.[1], [
     '-s',
     '127.0.0.1:62001',
     'reverse',
     'tcp:8081',
     'tcp:8081',
   ]);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[1]?.[1], [
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[2]?.[1], [
     '-s',
     '127.0.0.1:62001',
     'shell',
@@ -414,20 +416,20 @@ function assertAndroidTunnelLifecycle(openUrl: string): void {
     '-d',
     openUrl,
   ]);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[2]?.[1], [
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[3]?.[1], [
     '-s',
     '127.0.0.1:62001',
     'reverse',
     '--list',
   ]);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[3]?.[1], [
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[4]?.[1], [
     '-s',
     '127.0.0.1:62001',
     'reverse',
     '--remove',
     'tcp:8081',
   ]);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[4]?.[1], ['disconnect', '127.0.0.1:62001']);
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[5]?.[1], ['disconnect', '127.0.0.1:62001']);
   assert.equal(limrunMockState.androidTunnelClose.mock.calls.length, 1);
 }
 
@@ -596,7 +598,8 @@ test('Limrun Android configures an explicit port reverse', async () => {
         name: 'react-devtools',
       },
     );
-    assert.deepEqual(vi.mocked(runCmd).mock.calls[0]?.[1], [
+    assert.deepEqual(vi.mocked(runCmd).mock.calls[0]?.[1], ['connect', '127.0.0.1:62001']);
+    assert.deepEqual(vi.mocked(runCmd).mock.calls[1]?.[1], [
       '-s',
       '127.0.0.1:62001',
       'reverse',

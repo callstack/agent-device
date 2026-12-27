@@ -154,6 +154,92 @@ extension RunnerTests {
     XCTAssertFalse(textField.exists)
   }
 
+  @MainActor
+  func testAppendReportsUnconfirmedWhenAutoSubmitClearsTheField() throws {
+    let textField = try launchHardwareKeyboardFixture("--agent-device-text-entry-auto-submit-and-clear")
+    try tapHardwareKeyboardInput(commandId: "tap-auto-submit-and-clear")
+    try skipUnlessSoftwareKeyboardIsHidden()
+
+    let response = try executeOnMainPrepared(
+      command: try runnerCommandFixture(
+        #"{"command":"type","commandId":"type-auto-submit-and-clear","text":"123456","textEntryMode":"append"}"#
+      ),
+      activeApp: app
+    )
+
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-events"].label, "1")
+    XCTAssertEqual(editableTextValue(for: textField, treatingPlaceholderAsEmpty: true), "")
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertEqual(response.error?.hint, "Inspect the resulting screen before entering more text.")
+  }
+
+  @MainActor
+  func testAppendWithSubmitKeyReportsUnconfirmedWhenPrefilledFieldClearsToPlaceholder() throws {
+    let textField = try launchHardwareKeyboardFixture(
+      "--agent-device-text-entry-auto-submit-and-clear",
+      "--agent-device-text-entry-prefilled-code"
+    )
+    try tapHardwareKeyboardInput(commandId: "tap-prefilled-code")
+    try skipUnlessSoftwareKeyboardIsHidden()
+
+    let response = try executeTypeCommand(
+      activeApp: app,
+      command: try runnerCommandFixture(
+        #"{"command":"type","commandId":"type-prefilled-code","text":"3456\n","textEntryMode":"append"}"#
+      )
+    )
+
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-events"].label, "1")
+    XCTAssertEqual(textField.value as? String, "12345")
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+  }
+
+  @MainActor
+  func testAppendRepairsNonemptyDroppedCharacterReadBack() throws {
+    let textField = try launchHardwareKeyboardFixture("--agent-device-text-entry-drop-final-digit-once")
+    try tapHardwareKeyboardInput(commandId: "tap-drop-final-digit")
+    try skipUnlessSoftwareKeyboardIsHidden()
+
+    let response = try executeTypeCommand(
+      activeApp: app,
+      command: try runnerCommandFixture(
+        #"{"command":"type","commandId":"type-drop-final-digit","text":"123456","textEntryMode":"append"}"#
+      )
+    )
+
+    XCTAssertEqual(textField.value as? String, "123456")
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(response.data?.message, "typed after repair")
+    XCTAssertEqual(response.data?.textEntryRoute, "xctest-element")
+  }
+
+  // The app shows the text only at the second read, as a controlled input that renders late does.
+  @MainActor
+  func testAppendVerifiesTextThatShowsAfterAnEmptyFirstRead() throws {
+    let textField = try launchHardwareKeyboardFixture()
+    try tapHardwareKeyboardInput(commandId: "tap-late-echo")
+    try skipUnlessSoftwareKeyboardIsHidden()
+    let target = TextEntryTarget(
+      element: textField, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none
+    )
+    var reads = 0
+    var reader = TextEntryReader(target: target) { _ in
+      reads += 1
+      if reads == 2 {
+        textField.typeText("123456")
+      }
+      return ResolvedTextEntryInput(reading: textField, contentTranslation: .none)
+    }
+
+    let result = try verifyAppendTextEntryWithRepairIfNeeded(app: app, reader: &reader, expectedText: "123456")
+
+    XCTAssertEqual(result.verified, true)
+    XCTAssertFalse(result.repaired)
+    XCTAssertNil(result.failure)
+    XCTAssertEqual(textField.value as? String, "123456")
+  }
+
   // An auto-submitting code field: the last digit navigates to a screen with its own input where the
   // code field was. Every character was delivered, so the fill succeeds unverified, without an
   // XCTest failure (XCTEST_RECORDED_FAILURE and a session restart), and without verifying or
@@ -473,19 +559,7 @@ extension RunnerTests {
   // unverified and this test reads the field itself to show every character arrived.
   @MainActor
   func testOverBudgetTypeWithoutResolvableElementTypesApplicationWide() throws {
-    app.launchArguments = [
-      "--agent-device-text-entry-regression",
-      "--agent-device-text-entry-soft-keyboard",
-    ]
-    app.launch()
-    addTeardownBlock { [self] in
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
-    }
-    XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
-
-    let textField = app.textFields["agent-device-hardware-keyboard-input"]
-    XCTAssertTrue(textField.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let textField = try launchHardwareKeyboardFixture("--agent-device-text-entry-soft-keyboard")
     let tapCommand = try runnerCommandFixture(
       #"{"command":"tap","commandId":"tap-soft-keyboard-input","selectorKey":"id","selectorValue":"agent-device-hardware-keyboard-input"}"#
     )
@@ -546,18 +620,7 @@ extension RunnerTests {
   // show/hide toggle commonly sits (tester-army/e2e#872).
   @MainActor
   func testFillIntoMaskedTextFieldIsUnverifiedRatherThanAMismatch() throws {
-    app.launchArguments = [
-      "--agent-device-text-entry-regression",
-      "--agent-device-text-entry-masked-value",
-    ]
-    app.launch()
-    addTeardownBlock { [self] in
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
-    }
-    XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
-    let textField = app.textFields["agent-device-hardware-keyboard-input"]
-    XCTAssertTrue(textField.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let textField = try launchHardwareKeyboardFixture("--agent-device-text-entry-masked-value")
     let togglePresses = app.staticTexts["agent-device-masked-toggle-presses"]
     XCTAssertTrue(togglePresses.waitForFixtureExistence(timeout: appExistenceTimeout))
     XCTAssertEqual(togglePresses.label, "presses=0")
@@ -780,8 +843,8 @@ extension RunnerTests {
     }
   }
 
-  private func launchHardwareKeyboardFixture() throws -> XCUIElement {
-    app.launchArguments = ["--agent-device-text-entry-regression"]
+  private func launchHardwareKeyboardFixture(_ arguments: String...) throws -> XCUIElement {
+    app.launchArguments = ["--agent-device-text-entry-regression"] + arguments
     app.launch()
     addTeardownBlock { [self] in
       invalidateCachedTarget(reason: "unit_test_cleanup")

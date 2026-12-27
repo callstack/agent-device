@@ -357,6 +357,7 @@ function expectLinuxNavigationAndKeyboardFacts(
   for (const operation of [
     'setOrientation',
     'tvRemote',
+    'voiceOver',
     'keyboardStatus',
     'keyboardDismiss',
     'keyboardEnter',

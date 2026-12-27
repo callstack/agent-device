@@ -258,6 +258,10 @@ function vegaFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> 
     acceptAlert: alertUnavailable,
     dismissAlert: alertUnavailable,
     keyboard: keyboardUnavailable,
+    voiceOver: unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+      'VoiceOver is not supported on Vega OS.',
+    ),
     audioProbeCapture: audioProbeUnavailable,
     audioProbeQuery: audioProbeUnavailable,
     perf: unsupportedPlatformLeaf,

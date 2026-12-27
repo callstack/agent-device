@@ -55,6 +55,13 @@ test('a find step is planned from its positionals the way the handler parses the
   assert.deepEqual(unparsed, defaultClick);
 });
 
+test('structured orientation plans the sensor or the explicit positional override', () => {
+  const step = { command: 'orientation', input: { orientation: ' Auto ' } };
+  assert.deepEqual(resolvePlannedRuntimeOperations([step]), ['unlockOrientation']);
+  const fixed = { ...step, positionals: ['left'] };
+  assert.deepEqual(resolvePlannedRuntimeOperations([fixed]), ['setOrientation']);
+});
+
 test('an interaction command contributes its required touch operations', () => {
   const operations = resolvePlannedRuntimeOperations(steps('snapshot', 'click'));
   assert.ok(operations);
@@ -78,13 +85,13 @@ test('every step selector returns a non-empty subset of the alternatives its com
     { positionals: ['text="x"'], flags: {} },
     { flags: {} },
   ];
-  let selectors = 0;
+  const selectors = new Set<string>();
   for (const descriptor of commandDescriptors) {
     const execution = descriptor.platformExecution;
     if (execution.kind !== 'device-runtime' || !('uses' in execution) || !execution.selectUses) {
       continue;
     }
-    selectors += 1;
+    selectors.add(descriptor.name);
     for (const probe of probes) {
       const selected = execution.selectUses(probe);
       assert.ok(selected.length > 0, `${descriptor.name} selected no use`);
@@ -93,6 +100,7 @@ test('every step selector returns a non-empty subset of the alternatives its com
       }
     }
   }
-  // The commands whose declared alternatives differ in what they execute on a device.
-  assert.equal(selectors, 3);
+  for (const command of ['snapshot', 'diff', 'find', 'orientation']) {
+    assert.ok(selectors.has(command), `${command} lost its step selector`);
+  }
 });

@@ -330,15 +330,11 @@ extension RunnerTests {
       var framesAtStop: Int?
     }
     let observation = Observation()
-    let observed = expectation(description: "stop returned during the timed-out capture")
-    source.armWedge()
-    DispatchQueue(label: "agent-device.runner.tests.recording-stop").async {
-      defer {
-        source.releaseWedge.signal()
-        observed.fulfill()
-      }
-      guard source.wedgeEntered.wait(timeout: .now() + 3) == .success else { return }
-      guard self.waitOffMain(until: { self.hasAbandonedMainThreadWork() }) else { return }
+    runOffMainWhileMainThreadIsWedged(
+      source: source,
+      label: "agent-device.runner.tests.recording-stop",
+      description: "stop returned during the timed-out capture"
+    ) {
       do {
         try recorder.stop()
       } catch {
@@ -347,8 +343,6 @@ extension RunnerTests {
       observation.stopReturnedWhileWedged = self.hasAbandonedMainThreadWork()
       observation.framesAtStop = recorder.appendedFrameSnapshotForTesting().count
     }
-    wait(for: [observed], timeout: 20)
-    XCTAssertTrue(pumpMainThread(until: { !self.hasAbandonedMainThreadWork() }))
     sleepFor(0.3)
 
     XCTAssertNil(observation.stopError)
@@ -393,19 +387,13 @@ extension RunnerTests {
     let firstRecorder = ScreenRecorder(outputPath: recordingTestOutputPath(), fps: 10)
     try startRecording(firstRecorder, from: first)
     XCTAssertTrue(pumpMainThread(until: { firstRecorder.appendedFrameSnapshotForTesting().count >= 2 }))
-    let stopped = expectation(description: "first recording stopped during its timed-out capture")
-    first.armWedge()
-    DispatchQueue(label: "agent-device.runner.tests.recording-restart").async {
-      defer {
-        first.releaseWedge.signal()
-        stopped.fulfill()
-      }
-      guard first.wedgeEntered.wait(timeout: .now() + 3) == .success else { return }
-      guard self.waitOffMain(until: { self.hasAbandonedMainThreadWork() }) else { return }
+    runOffMainWhileMainThreadIsWedged(
+      source: first,
+      label: "agent-device.runner.tests.recording-restart",
+      description: "first recording stopped during its timed-out capture"
+    ) {
       try? firstRecorder.stop()
     }
-    wait(for: [stopped], timeout: 20)
-    XCTAssertTrue(pumpMainThread(until: { !self.hasAbandonedMainThreadWork() }))
     let firstFrames = firstRecorder.appendedFrameSnapshotForTesting()
 
     let second = RecordingFrameSource()
@@ -499,6 +487,91 @@ extension RunnerTests {
     XCTAssertTrue(occupancy.sampled)
     XCTAssertFalse(occupancy.sawAbandoned, "an ordinary slow capture is not abandoned work")
     XCTAssertFalse(occupancy.sawBusy, "an ordinary slow capture keeps the runner available")
+  }
+
+  func testRecordStopCommandFinalizesClipWhileMainThreadIsWedged() throws {
+    try assertOffMainCommandStopsRecordingWhileMainThreadIsWedged(
+      commandName: "recordStop",
+      expectedMessage: "recording stopped"
+    )
+  }
+
+  func testShutdownCommandStopsRecordingWhileMainThreadIsWedged() throws {
+    try assertOffMainCommandStopsRecordingWhileMainThreadIsWedged(
+      commandName: "shutdown",
+      expectedMessage: "shutdown"
+    )
+  }
+
+  private func assertOffMainCommandStopsRecordingWhileMainThreadIsWedged(
+    commandName: String,
+    expectedMessage: String
+  ) throws {
+    let source = RecordingFrameSource()
+    let outputPath = recordingTestOutputPath()
+    defer { try? FileManager.default.removeItem(atPath: outputPath) }
+    let recorder = ScreenRecorder(outputPath: outputPath, fps: 10)
+    try startRecording(recorder, from: source)
+    activeRecording = recorder
+    defer { activeRecording = nil }
+    XCTAssertTrue(pumpMainThread(until: { recorder.appendedFrameSnapshotForTesting().count >= 2 }))
+
+    final class Observation {
+      var response: Response?
+      var error: Error?
+      var returnedWhileWedged = false
+    }
+    let observation = Observation()
+    runOffMainWhileMainThreadIsWedged(
+      source: source,
+      label: "agent-device.runner.tests.\(commandName)-command",
+      description: "\(commandName) command finished while main thread was wedged"
+    ) {
+      do {
+        let json = #"{"command":"\#(commandName)","commandId":"\#(commandName)-while-wedged"}"#
+        let command = try JSONDecoder().decode(Command.self, from: Data(json.utf8))
+        guard case .execute = self.commandJournal.accept(command: command) else {
+          return
+        }
+        observation.response = try self.executeAccepted(command: command)
+      } catch {
+        observation.error = error
+      }
+      observation.returnedWhileWedged = self.hasAbandonedMainThreadWork()
+    }
+
+    XCTAssertNil(observation.error)
+    XCTAssertTrue(
+      observation.returnedWhileWedged,
+      "\(commandName) must stop recording off the main thread"
+    )
+    XCTAssertEqual(observation.response?.ok, true)
+    XCTAssertEqual(observation.response?.data?.message, expectedMessage)
+    XCTAssertNil(activeRecording)
+    let attributes = try FileManager.default.attributesOfItem(atPath: outputPath)
+    let fileSize = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+    XCTAssertGreaterThan(fileSize, 0, "finalized recording file must be non-empty")
+  }
+
+  private func runOffMainWhileMainThreadIsWedged(
+    source: RecordingFrameSource,
+    label: String,
+    description: String,
+    _ work: @escaping () -> Void
+  ) {
+    let observed = expectation(description: description)
+    source.armWedge()
+    DispatchQueue(label: label).async {
+      defer {
+        source.releaseWedge.signal()
+        observed.fulfill()
+      }
+      guard source.wedgeEntered.wait(timeout: .now() + 3) == .success else { return }
+      guard self.waitOffMain(until: { self.hasAbandonedMainThreadWork() }) else { return }
+      work()
+    }
+    wait(for: [observed], timeout: 20)
+    XCTAssertTrue(pumpMainThread(until: { !self.hasAbandonedMainThreadWork() }))
   }
 
   private func startRecording(_ recorder: ScreenRecorder, from source: RecordingFrameSource) throws {

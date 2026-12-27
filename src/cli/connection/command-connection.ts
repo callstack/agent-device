@@ -35,6 +35,8 @@ export type CommandSession = {
   flags: CliFlags;
   /** The record `disconnect` claimed while selecting, which its lookup then tears down. */
   claimed?: RemoteConnectionState | null;
+  /** A reservation can select disconnect before a candidate connection exists. */
+  claimedCloudGeneration?: string;
   /** The `default` record that selected the session, which the lookup then reads from. */
   selected?: RemoteConnectionState;
 };
@@ -43,9 +45,9 @@ export type CommandSession = {
  * Admits the state root and names the session for a command that names none.
  *
  * `connect cloud` books `default`. Any other command that takes a session acts on `default` while it
- * holds a current hosted booking, exactly as `--session default` does. Otherwise the command keeps the
- * unnamed lookup: the default session, then the active-session pointer, with leased connections
- * refused.
+ * holds a current hosted booking. Disconnect also targets a pending default booking or its rollback.
+ * Otherwise the command keeps the unnamed lookup: the default session, then the active-session
+ * pointer, with leased connections refused.
  */
 export function selectCommandSession(options: {
   host: HostEnvironment;
@@ -58,25 +60,31 @@ export function selectCommandSession(options: {
   const paths = resolveDaemonPaths(flags.stateDir, host);
   const establishes = command === 'connect' || command === 'disconnect';
   admitDaemonStateRoot({ paths, mode: establishes ? 'establish' : 'repair' });
-  if (flags.session !== undefined || flags.remoteConfig || !options.takesSession) {
-    return { paths, flags };
-  }
+  if (!options.takesSession || flags.remoteConfig) return { paths, flags };
+  if (command === 'disconnect' && !flags.forget) return selectDisconnectSession(paths, flags);
+  if (flags.session !== undefined) return { paths, flags };
   const named = { ...flags, session: DEFAULT_CLOUD_SESSION };
   if (command === 'connect') {
     return { paths, flags: selectCloudSessionPath(options.positionals[0], flags) ? named : flags };
   }
   const stateDir = paths.baseDir;
-  // The unnamed claim tries the default session first, so a booking it finds is the one it ends.
-  const claimed =
-    command === 'disconnect' && !flags.forget
-      ? claimRemoteConnectionState({ stateDir, session: undefined })
-      : undefined;
-  const record =
-    claimed === undefined
-      ? readRemoteConnectionState({ stateDir, session: DEFAULT_CLOUD_SESSION })
-      : claimed;
-  if (!record || !holdsCurrentBooking(stateDir, record)) return { paths, flags, claimed };
-  return { paths, flags: named, claimed, selected: record };
+  const record = readRemoteConnectionState({ stateDir, session: DEFAULT_CLOUD_SESSION });
+  if (!record || !holdsCurrentBooking(stateDir, record)) return { paths, flags };
+  return { paths, flags: named, selected: record };
+}
+
+function selectDisconnectSession(paths: CommandSession['paths'], flags: CliFlags): CommandSession {
+  const stateDir = paths.baseDir;
+  const session = flags.session ?? DEFAULT_CLOUD_SESSION;
+  const booking = readCloudConnection({ stateDir, session });
+  if (booking?.accountBinding && (booking.phase === 'pending' || booking.rollback)) {
+    return { paths, flags: { ...flags, session }, claimedCloudGeneration: booking.generation };
+  }
+  if (flags.session !== undefined) return { paths, flags };
+  // The unnamed claim tries the default session first, then the active-session pointer.
+  const claimed = claimRemoteConnectionState({ stateDir, session: undefined });
+  if (!claimed || !holdsCurrentBooking(stateDir, claimed)) return { paths, flags, claimed };
+  return { paths, flags: { ...flags, session }, claimed, selected: claimed };
 }
 
 /**

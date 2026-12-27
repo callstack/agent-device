@@ -293,9 +293,10 @@ test('legacy hosted profiles do not refresh credentials or dispatch device comma
   }
 });
 
-test('a pending hosted session takes teardown precedence over a legacy profile', async () => {
+async function disconnectPendingBesideLegacy(hostedLeaseId?: string) {
   const { stateDir, session, cloudBaseUrl } = seedLegacyConnection('fixture-legacy-lease');
   const location = { stateDir, session };
+  const legacy = readRemoteConnectionState(location);
   const record = prepareCloudConnection(
     session,
     {
@@ -308,7 +309,7 @@ test('a pending hosted session takes teardown precedence over a legacy profile',
     null,
   );
   record.id = '00000000-0000-4000-8000-000000000001';
-  writeCloudConnection(location, record);
+  writeCloudConnection(location, { ...record, hostedLeaseId });
   const fetchMock = vi.fn(async (_url: URL, init: RequestInit) =>
     init.method === 'GET'
       ? Response.json({ id: record.id, state: 'running' })
@@ -325,16 +326,39 @@ test('a pending hosted session takes teardown precedence over a legacy profile',
         AGENT_DEVICE_CLOUD_API_KEY: 'fixture-cloud-key',
       },
     });
-    expect(disconnected.code, disconnected.stdout).toBeNull();
+    expect(readRemoteConnectionState(location)).toEqual(legacy);
     expect(disconnected.calls).toEqual([]);
     expect(fetchMock.mock.calls.map(([url, init]) => [url.pathname, init.method])).toEqual([
       ['/v1/sessions', 'GET'],
       [`/v1/sessions/${record.id}`, 'DELETE'],
     ]);
-    expect(readCloudConnection(location)).toBeNull();
+    expect(fetchMock.mock.calls[0]![0].searchParams.get('idempotencyKey')).toBe(record.generation);
+    return { disconnected, location };
   } finally {
     vi.unstubAllGlobals();
   }
+}
+
+test('a pending hosted session takes teardown precedence over a legacy profile', async () => {
+  const { disconnected, location } = await disconnectPendingBesideLegacy();
+  expect(disconnected.code, disconnected.stdout).toBeNull();
+  expect(readCloudConnection(location)).toBeNull();
+});
+
+test('a legacy lease cannot settle the proposed lease of a pending booking', async () => {
+  const hostedLeaseId = 'proposed-hosted-lease';
+  const { disconnected, location } = await disconnectPendingBesideLegacy(hostedLeaseId);
+  expect(disconnected.code).toBe(1);
+  expect(JSON.parse(disconnected.stdout).error.details).toMatchObject({
+    reason: 'cloud_connect_rollback_failed',
+    cleanup: 'unconfirmed',
+  });
+  expect(readCloudConnection(location)).toMatchObject({
+    hostedLeaseId,
+    brokerReleased: true,
+    rollback: true,
+    phase: 'closing',
+  });
 });
 
 test('a credential-bound legacy record without a lease clears locally', async () => {

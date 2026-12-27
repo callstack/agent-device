@@ -1,6 +1,8 @@
-import type { ScreenshotScreenMask } from './screenshot.ts';
+import type { SnapshotCaptureAnnotations } from './snapshot-capture-annotations.ts';
+import type { ScreenshotScreenMask, SimulatorCaptureSource } from './screenshot.ts';
 import type { AppStateRuntimeResult } from './app-state-runtime.ts';
 import type { KeyboardPress, KeyboardReturnKey } from './keyboard.ts';
+import type { VoiceOverResult } from './voiceover.ts';
 import type { ElementTextTarget } from './element-text-target.ts';
 import type { BackMode } from './back-mode.ts';
 import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
@@ -35,6 +37,7 @@ export type RunnerContext = {
   requestId?: string;
   signal?: AbortSignal;
   appBundleId?: string;
+  surface?: SessionSurface;
   verbose?: boolean;
   logPath?: string;
   traceLogPath?: string;
@@ -52,6 +55,7 @@ export type RunnerCallOptions = Pick<
   | 'logPath'
   | 'traceLogPath'
   | 'requestId'
+  | 'surface'
   | 'iosXctestrunFile'
   | 'iosXctestDerivedDataPath'
   | 'iosXctestEnvDir'
@@ -79,6 +83,7 @@ export type ScreenshotOptions = {
  */
 export type ScreenshotCaptureFacts = Readonly<{
   displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
   /** Actual physical iOS capture route, including any fallback from CoreDevice to XCTest. */
   iosPhysicalCaptureBackend?: 'coredevice' | 'xctest';
 }>;
@@ -188,6 +193,7 @@ export type SnapshotOptions = BaseSnapshotOptions & {
   signal?: AbortSignal;
   includeRects?: boolean;
   includeHiddenContentHints?: boolean;
+  keepVerticalScrollers?: true;
   surface?: SessionSurface;
   /** Internal capture purpose; action outcomes always require the full tree. */
   acquisitionIntent?: 'full' | 'surface-observation';
@@ -329,9 +335,8 @@ export type SnapshotResult = Omit<InteractorSnapshotCapture, 'backend' | 'nodes'
    * something else held it and an earlier observation described that instead (#2682).
    */
   targetActivation?: IosTargetActivation;
-  /** The app an `attachForegroundOwner` capture proved owned the screen for the whole read. */
-  foregroundOwnerApp?: Readonly<{ bundleId: string }>;
-} & SnapshotProvenance;
+} & SnapshotProvenance &
+  Pick<SnapshotCaptureAnnotations, 'foregroundOwnerApp'>;
 
 export type SnapshotRuntimeAcquiredResult = Readonly<{
   stage: 'acquired';
@@ -341,7 +346,13 @@ export type SnapshotRuntimeAcquiredResult = Readonly<{
 export type SnapshotRuntimeResult = SnapshotResult | SnapshotRuntimeAcquiredResult;
 
 /** The application an owner's launch reports it started, when the launch names one. */
-export type ApplicationLaunchReport = Readonly<{ launchedAppBundleId?: string }>;
+export type ApplicationLaunchReport = Readonly<{
+  launchedAppBundleId?: string;
+  /** Android: the app's launcher activities other than the one just opened, when it has any. */
+  otherLauncherActivities?: readonly string[];
+  /** Android: the app crashed before its first screen and the system shows its crash dialog. */
+  endedBy?: 'crash-dialog';
+}>;
 
 export type InteractorAppActions = {
   tap(x: number, y: number): Promise<Record<string, unknown> | void>;
@@ -379,6 +390,7 @@ export type Interactor = InteractorAppActions & {
       appBundleId?: string;
       launchConsole?: string;
       launchArgs?: string[];
+      metroRoutePort?: number;
       terminateRunningApp?: boolean;
       url?: string;
     },
@@ -554,6 +566,7 @@ export type Interactor = InteractorAppActions & {
   /** Optional: owners with no live keyboard status read leave it undefined. Each owner answers with
    *  its own {@link KeyboardStatusResult} kind. */
   keyboardStatus?(): Promise<KeyboardStatusResult>;
+  voiceOver?(): Promise<VoiceOverResult>;
   /** Optional: platforms with no keyboard-dismiss concept leave it undefined. */
   keyboardDismiss?(): Promise<KeyboardDismissResult>;
   /** Optional: platforms with no keyboard-return concept leave it undefined. */

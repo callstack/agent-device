@@ -10,7 +10,7 @@ import type { AndroidAdbExecutor } from './adb-transport.ts';
 import { selectAndroidImeHelperArtifact } from './ime-helper.ts';
 import {
   clearPersistedRebindDisplacement,
-  readAndroidDefaultInputMethod,
+  readAndroidDefaultInputMethodSetting,
   writePersistedRebindDisplacement,
 } from './ime-settings-record.ts';
 import { getAndroidTestImeOwnership, withAndroidTestImeRecoveryLock } from './ime-state.ts';
@@ -51,7 +51,7 @@ export async function rebindAndroidTestIme(
         if (result.exitCode !== 0) return unconfirmed(device.id, cause);
       }
       cause = 'read-failed';
-      const activeIme = await readAndroidDefaultInputMethod(adb);
+      const activeIme = await readAndroidDefaultInputMethodSetting(adb);
       if (activeIme !== manifest.serviceComponent) {
         return unconfirmed(device.id, activeIme ? 'helper-not-selected' : 'read-failed');
       }

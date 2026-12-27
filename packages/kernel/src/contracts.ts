@@ -189,6 +189,8 @@ export type DaemonRequestMeta = {
    */
   coordinateDensity?: number;
   cwd?: string;
+  /** Caller project for local Metro verification only. Does not select a session. */
+  metroProjectRoot?: string;
   /** The client's `DEVELOPER_DIR`, applied to the commands a local daemon spawns for this request. */
   developerDir?: string;
   /**

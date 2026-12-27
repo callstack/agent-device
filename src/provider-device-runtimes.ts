@@ -48,7 +48,8 @@ export async function createDaemonProviderRuntimeComposition(
     : stored;
   return await composeProviderRuntime(host, candidates, {
     platformHost,
-    assertSelectionCurrent: createPluginSelectionGuard(candidates, host.env),
+    // The guard stamps every installed package, so a package this daemon never loaded is not stale.
+    assertSelectionCurrent: createPluginSelectionGuard(stored, host.env),
     hostedAttachment,
   });
 }

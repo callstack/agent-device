@@ -127,11 +127,16 @@ test('connect revyl verifies credentials and stores a profile without renting a 
   const stateDir = path.join(tempRoot, '.state');
 
   try {
-    await connectWithGeneratedProviderProfile({
+    const printed = await connectWithGeneratedProviderProfile({
       stateDir,
       positionals: ['revyl'],
       flags: connectFlags,
     });
+    const output = (JSON.parse(printed) as { data: Record<string, any> }).data;
+    assert.deepEqual(output.notes, [
+      'Use the installed package or bundle identifier in open, not the app artifact name.',
+      `After close, run agent-device artifacts --json --session ${output.session} to check which provider artifacts are available.`,
+    ]);
 
     // Verification is the cheap authenticated call: a profile is saved, no device is started.
     assert.deepEqual(backend.paths(), ['GET /api/v1/entity/users/get_user_uuid']);

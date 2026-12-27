@@ -65,18 +65,22 @@ function harmonyPlatformPlugin() {
           return {
             family: 'harmonyos',
             inventoryModule,
+            async bindProvider(endpoint) {
+              const { bindHarmonyProvider } = await import('./provider.ts');
+              return bindHarmonyProvider(host, endpoint);
+            },
             runtimeModule,
             createInteractor: async (device, runnerContext) => {
               const { createHarmonyInteractor } = await import('./interactor.ts');
               return createHarmonyInteractor(await toolbox(), device, runnerContext);
             },
             operations: {
-              toolchainCheck: async () => {
+              toolchainCheck: async (signal) => {
                 const [{ harmonyToolchainCheck }, { commands }] = await Promise.all([
                   import('./doctor.ts'),
                   toolbox(),
                 ]);
-                return await harmonyToolchainCheck(commands);
+                return await harmonyToolchainCheck(commands, signal);
               },
             } satisfies HarmonyPlatformOperations,
           };

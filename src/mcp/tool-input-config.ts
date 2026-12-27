@@ -2,6 +2,7 @@ import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
 import type { CliFlags } from '@agent-device/contracts/command';
 import {
+  getCommandSchema,
   isFlagSupportedForCommand,
   mergeDefinedFlags,
   resolveBindingSettings,
@@ -27,11 +28,14 @@ export function resolveMcpConfigDefaults(
   });
   const defaults = configDefaults.flags;
   const devicePin = configDefaults.devicePin;
+  // Same rule as the CLI parser: an explicit-only flag comes from the call itself, never a default.
+  const explicitOnly: readonly FlagKey[] = getCommandSchema(name)?.explicitOnlyFlags ?? [];
   const applicableDefaults: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(defaults)) {
     if (
       Object.hasOwn(supportedProperties, key) &&
-      isFlagSupportedForCommand(key as FlagKey, name)
+      isFlagSupportedForCommand(key as FlagKey, name) &&
+      !explicitOnly.includes(key as FlagKey)
     ) {
       applicableDefaults[key] = value;
     }

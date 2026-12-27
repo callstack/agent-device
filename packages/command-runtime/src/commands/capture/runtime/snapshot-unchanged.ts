@@ -96,6 +96,7 @@ type ComparableSnapshotNode = Omit<
   | 'selectionStart'
   | 'selectionEnd'
   | 'visibleToUser'
+  | 'importantForAccessibility'
   | 'userInteractionEnabled'
   | 'inheritsLabel'
   | 'inheritsIdentifier'

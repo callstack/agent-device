@@ -1,5 +1,7 @@
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import {
+  getDiagnosticsMeta,
+  getRequestSignal,
   runnerRuntimeSlot,
   withKeyedLock,
   Deadline,
@@ -65,6 +67,7 @@ import {
   canWorkWithRunnerSession,
   isRunnerMainThreadOccupied,
   resolveRunnerSessionLiveness,
+  runnerListenerWatchProvedLost,
   RunnerCommandAccounting,
   type RunnerSession,
   type RunnerSessionLiveness,
@@ -98,6 +101,8 @@ export async function ensureRunnerSession(
   device: DeviceInfo,
   options: RunnerSessionOptions,
 ): Promise<RunnerSession> {
+  options = { buildRequest: getRequestSignal(options.requestId), ...options };
+  options = { ...options, logPath: options.logPath ?? getDiagnosticsMeta().runnerLogPath };
   // This start's admission: the loop that owns the start across retries supplies one, and every
   // other start takes a token for itself. Both are taken synchronously, before the first await and
   // registered with the device, so a teardown beginning in this same turn closes it even while
@@ -428,8 +433,21 @@ async function isRunnerSessionServing(
     await stopRunnerSessionInternal(device.id, existing, { graceful: false });
     return false;
   }
+  const listenerProvedLost = runnerListenerWatchProvedLost(existing);
   const liveness = readRunnerSessionLivenessFor(existing);
   if (liveness === 'gone') {
+    // A live-process `gone` comes only from proved listener loss; name the reason (#5276).
+    if (listenerProvedLost) {
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'ios_runner_session_invalidated',
+        data: {
+          deviceId: device.id,
+          sessionId: existing.sessionId,
+          reason: 'runner_listener_lost',
+        },
+      });
+    }
     await measureRunnerStartupStep({}, 'stop_stale_session', async () => {
       await stopRunnerSessionInternal(device.id, existing, {
         graceful: false,
@@ -581,6 +599,8 @@ function readRunnerSessionLivenessFor(session: RunnerSession): RunnerSessionLive
   return resolveRunnerSessionLiveness({
     state: session.state,
     processRunning: session.launch.isRunning(),
+    // Read through the one resolver, so reuse and recycle admission cannot disagree (#5276).
+    listenerLost: runnerListenerWatchProvedLost(session),
   });
 }
 

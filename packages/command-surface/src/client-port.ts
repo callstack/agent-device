@@ -19,6 +19,7 @@ import type {
   AppListOptions,
   AppOpenOptions,
   AppOpenResult,
+  AppPullOptions,
   AppPushOptions,
   ActionButtonCommandOptions,
   FoldCommandOptions,
@@ -102,6 +103,7 @@ import type {
   LockScreenCommandOptions,
   TypeTextOptions,
   ViewportCommandOptions,
+  VoiceOverCommandOptions,
   WaitCommandOptions,
 } from '@agent-device/contracts/client';
 import type {
@@ -116,6 +118,8 @@ import type { BatchRunResult } from '@agent-device/command-registry/batch';
 import type {
   AgentArtifactsResult,
   CloudProviderSessionResult,
+  DebugCrashesOptions,
+  DebugCrashesResult,
   DebugSymbolsOptions,
   DebugSymbolsResult,
 } from '@agent-device/contracts/observability';
@@ -140,6 +144,7 @@ export type AgentDeviceCommandClient = {
   appState: (options?: AppStateCommandOptions) => Promise<CommandResult<'appstate'>>;
   keyboard: (options?: KeyboardCommandOptions) => Promise<CommandResult<'keyboard'>>;
   clipboard: (options: ClipboardCommandOptions) => Promise<CommandResult<'clipboard'>>;
+  voiceover: (options?: VoiceOverCommandOptions) => Promise<CommandResult<'voiceover'>>;
   reactNative: (options: ReactNativeCommandOptions) => Promise<CommandRequestResult>;
   doctor: (options?: DoctorCommandOptions) => Promise<CommandResult<'doctor'>>;
   /**
@@ -191,6 +196,7 @@ export type AgentDeviceClient = {
     open: (options: AppOpenOptions) => Promise<AppOpenResult>;
     close: (options?: AppCloseOptions) => Promise<AppCloseResult>;
     push: (options: AppPushOptions) => Promise<CommandResult<'push'>>;
+    pull: (options: AppPullOptions) => Promise<CommandResult<'pull'>>;
     triggerEvent: (options: AppTriggerEventOptions) => Promise<CommandResult<'trigger-app-event'>>;
   };
   materializations: {
@@ -265,6 +271,7 @@ export type AgentDeviceClient = {
   };
   debug: {
     symbols: (options: DebugSymbolsOptions) => Promise<DebugSymbolsResult>;
+    crashes: (options?: DebugCrashesOptions) => Promise<DebugCrashesResult>;
   };
   recording: {
     record: (options: RecordOptions) => Promise<CommandResult<'record'>>;

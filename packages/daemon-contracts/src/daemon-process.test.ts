@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { isAgentDeviceDaemonCommand } from './daemon-process.ts';
+import { test, vi } from 'vitest';
+import {
+  isAgentDeviceDaemonCommand,
+  isAgentDeviceDaemonProcess,
+  stopDaemonProcess,
+} from './daemon-process.ts';
+
+const spawnSync = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  spawnSync,
+}));
 
 test('isAgentDeviceDaemonCommand matches expected daemon command', () => {
   assert.equal(isAgentDeviceDaemonCommand('node /tmp/agent-device/dist/src/daemon.js'), true);
@@ -56,4 +66,48 @@ test('isAgentDeviceDaemonCommand rejects commands that only resemble a daemon en
     false,
   );
   assert.equal(isAgentDeviceDaemonCommand('vim src/daemon.ts'), false);
+});
+
+test('Windows stop must verify both identity fields in one CIM row', async () => {
+  const pid = 4242;
+  const startTime = '202610081234567890129';
+  const daemon = String.raw`node C:\app\dist\src\internal\daemon.js`;
+  const row = (birth: string, command: string) => ({
+    stdout: `${pid}|4321|${birth}|${command}\r\n`,
+    stderr: '',
+    status: 0,
+  });
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    // The first exit probe sees the original process. At verification its command
+    // is unreadable. The next query sees a new daemon that inherited the PID.
+    spawnSync
+      .mockReturnValueOnce(row(startTime, daemon))
+      .mockReturnValueOnce(row(startTime, ''))
+      .mockReturnValue(row('202611081234567890129', daemon));
+    const result = await stopDaemonProcess(
+      { pid, startTime },
+      { mode: 'force', termTimeoutMs: 0, killTimeoutMs: 0 },
+    );
+    assert.deepEqual(
+      kill.mock.calls.filter(([, signal]) => signal !== 0),
+      [],
+    );
+    assert.deepEqual(result, {
+      status: 'exited',
+      mode: 'already-exited',
+      identity: { pid, startTime },
+    });
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
+
+    spawnSync.mockReset().mockReturnValue(row(startTime, daemon));
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
+    assert.equal(spawnSync.mock.calls.length, 1);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+    kill.mockRestore();
+    spawnSync.mockReset();
+  }
 });

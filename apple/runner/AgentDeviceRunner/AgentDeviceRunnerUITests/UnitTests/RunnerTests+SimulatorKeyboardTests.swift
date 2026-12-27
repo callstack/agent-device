@@ -2,23 +2,17 @@ import XCTest
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
-  func testKeyboardThatCannotBePreparedRefusesWithTheHIDHint() {
-    XCTAssertThrowsError(
-      try preparedSimulatorKeyboard { failure in
-        failure.pointee = "simulator HID dispatch is unavailable: IOHIDEventCreateKeyboardEvent is missing"
-        return nil
-      }
-    ) { error in
-      guard let refusal = error as? RunnerUnsupportedOperationRefusal else {
-        return XCTFail("unexpected error: \(error)")
-      }
-      XCTAssertEqual(refusal.kind, .simulatorKeyboardUnavailable)
-      XCTAssertEqual(
-        refusal.message,
-        "simulator text clear could not send keyboard HID events: simulator HID dispatch is unavailable: IOHIDEventCreateKeyboardEvent is missing"
-      )
-      XCTAssertEqual(refusal.hint, Self.simulatorHIDRefusalHint)
-    }
+  func testUnavailableKeyboardFallsBackToTheXCTestClearRoute() {
+    let keys = Self.simulatorClearKeys { _ in nil }
+    var events: [String] = []
+    XCTAssertNil(keys.send(selectAll: { events.append("select") }, delete: { events.append("delete") }))
+    XCTAssertEqual(events, ["select", "delete"])
+  }
+
+  func testFailedHIDDeleteNeverRepeatsTheKeyThroughXCTest() {
+    let keys = ClearKeys.simulatorHIDDelete { "dispatch failed" }
+    let failure = keys.send(selectAll: {}) { XCTFail("HID may already have sent key-down") }
+    XCTAssertEqual(failure, "dispatch failed")
   }
 
   func testDeleteKeyGoesDownAndUpFromTheKeyboardSender() {

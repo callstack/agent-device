@@ -33,10 +33,14 @@ export type AndroidClipboardShellVerdict = 'executed' | 'no-shell-command' | 'ca
 /** Which clipboard subcommand was called, shared by the refusal wording and the reason. */
 export type AndroidClipboardOperation = 'read' | 'write';
 
-/** Why an Android shell clipboard call refuses at all. */
-const ANDROID_CLIPBOARD_REASONS = {
+/** Why an Android clipboard read or write refuses. */
+export const ANDROID_CLIPBOARD_REASONS = {
   // This Android build ships no shell command for the clipboard service.
   shellCommandUnavailable: { reason: 'android_clipboard_shell_command_unavailable' },
+  // The Android clipboard contains items but none has explicit text.
+  readNoText: { reason: 'android_clipboard_read_no_text', commands: ['clipboard'] },
+  // The clipboard text exceeds the test IME's single-response limit of 48,000 UTF-8 bytes.
+  readTooLarge: { reason: 'android_clipboard_read_too_large', commands: ['clipboard'] },
 } as const satisfies ReasonTable<'clipboard'>;
 
 /**
@@ -46,9 +50,32 @@ const ANDROID_CLIPBOARD_REASONS = {
 const ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT =
   'This Android build ships no shell implementation for the clipboard service, so adb cannot read or write the clipboard on it. Verify a copy flow by pasting into a focused field and reading that field back.';
 
+/**
+ * The read-route refusal's advice. It names the install or activation step that installs the
+ * route — the test IME, activated when a session opens — and never another adb attempt.
+ */
+const ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT =
+  'Open a session with a current agent-device test IME using `open --test-ime`, then retry.';
+
 export const clipboardShellUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
   ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT,
+);
+
+export const clipboardReadSetupFailed = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
+  'Could not prepare clipboard reads. Check the Android provider configuration and the installed test IME helper artifact.',
+);
+
+export const clipboardReadProbeFailed = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadProbeFailed.reason,
+  'Could not verify the active Android input method. Check the adb connection and retry.',
+);
+
+/** The admission fact for a device with no read route at all. */
+export const clipboardReadRouteUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
+  ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT,
 );
 
 /**
@@ -122,6 +149,47 @@ export function androidClipboardShellCommandUnavailableError(
     {
       reason: ANDROID_CLIPBOARD_REASONS.shellCommandUnavailable.reason,
       hint: ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT,
+    },
+  );
+}
+
+/**
+ * The refusal for a read with no route that could answer it: not the clipboard's contents, never
+ * an empty string — the device was not asked, or no component that may answer was present.
+ * `helperActive` records whether the test IME was active and only the installed helper's version
+ * kept the read from being answered.
+ */
+export function androidClipboardReadRouteUnavailableError(
+  detail?: Readonly<{ helperActive?: boolean }>,
+): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    'This Android device cannot answer a clipboard read.',
+    {
+      reason: PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
+      hint: ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT,
+      ...detail,
+    },
+  );
+}
+
+/** The denial's advice: the read route answered nothing it could prove, so re-establish it. */
+const ANDROID_CLIPBOARD_READ_DENIED_HINT =
+  'The active test IME could not verify clipboard access. Re-open the session with `open --test-ime` to reinstall and re-activate the helper, then retry.';
+
+/**
+ * The refusal for a read the active test IME could not establish (#2685): the helper reached the
+ * clipboard access but got no definite answer — a missing service, an unknown IME, a contradictory
+ * presence check, or a denied or thrown framework access. Fails closed: never an empty clipboard.
+ */
+export function androidClipboardReadDeniedError(detail?: string): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    'The active Android test IME could not verify clipboard access, so the read failed closed.',
+    {
+      reason: PLATFORM_RUNTIME_REASONS.androidClipboardReadDenied.reason,
+      hint: ANDROID_CLIPBOARD_READ_DENIED_HINT,
+      ...(detail === undefined ? {} : { detail }),
     },
   );
 }

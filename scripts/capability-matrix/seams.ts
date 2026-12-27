@@ -61,14 +61,17 @@ const localProcessTransport = Object.freeze({
  * transport built from the same agent-browser provider the daemon composes, a
  * web interactor through the production web interactor factory, and the local
  * app-log process transport the daemon hands every non-Android device and the
- * unscoped Android path alike. The Android clipboard probe answers the AOSP
- * behaviour the row's note marks; no real device backs it. Every other seam is
+ * unscoped Android path alike. The Android clipboard probes model a read-capable
+ * active test IME and a working shell write command. Every other seam is
  * inert, and reading one fails the run.
  */
 export function createStubHost(): PlatformRuntimeHost {
   const real = {
     hostEnvironment: HOST_ENVIRONMENT,
-    androidTools: { probeClipboardShellSupport: async () => 'supported' as const },
+    androidTools: {
+      probeClipboardRead: async () => 'supported' as const,
+      probeClipboardShellSupport: async () => 'supported' as const,
+    },
     processTransports: { resolve: async () => localProcessTransport },
     networkTransports: {
       // Scoped exactly like the web recording seam: inside a web request the
@@ -138,7 +141,7 @@ export class NotFoundError extends Error {}
 
 const limrunInstanceClientStub = `
 const handlers = {
-  deviceInfo: { model: "iPhone", screenWidth: 393, screenHeight: 852 },
+  deviceInfo: { model: "iPhone", osVersion: "27.0", screenWidth: 393, screenHeight: 852 },
   disconnect: async () => {},
 };
 export const createInstanceClient = async () => handlers;

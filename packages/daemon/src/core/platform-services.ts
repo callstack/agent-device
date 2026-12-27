@@ -33,11 +33,17 @@ export type DaemonPlatformServices = Readonly<{
     openTarget: string | undefined;
     existingSurface?: SessionSurface;
   }): SessionSurface;
+  requireLocalMetro(port: number, projectRoot: string): Promise<void>;
   validateOpenRelaunchTarget(params: {
     target: string | undefined;
     platform: string | undefined;
     surface?: SessionSurface;
   }): Promise<string | undefined>;
+  readIosInstallBundleId(
+    appPath: string,
+    appIdentifierHint?: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
   resolveSessionAppBundleIdForTarget(
     device: DeviceInfo,
     openTarget: string | undefined,

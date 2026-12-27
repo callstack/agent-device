@@ -41,6 +41,8 @@ export function observeRunnerListener(
   connectTimer.unref();
   const watch: RunnerListenerWatch = {
     lost: false,
+    // Set on connect: only a connected watch's close proves the listener died.
+    connected: false,
     ready,
     close() {
       clearTimeout(connectTimer);
@@ -54,6 +56,7 @@ export function observeRunnerListener(
   session.listenerWatch = watch;
   socket.on('connect', () => {
     clearTimeout(connectTimer);
+    watch.connected = true;
     settle(true);
   });
   socket.on('error', () => {});

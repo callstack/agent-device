@@ -230,6 +230,25 @@ test.each([
   },
 );
 
+test('fold closed reports the outer panel while the inner backlight is still on', async () => {
+  // Measured on iPhone Duo (iOS 27.2): after closing, the inner panel reports a lit backlight for
+  // 3-4 s while it captures black, so the table is ambiguous but the outer panel already shows content.
+  const bothLit = buildInventory([
+    panel({}),
+    panel({ name: 'LCD-1', displayId: 3, primary: false }),
+  ]);
+  expect(bothLit.ambiguous).toBe(true);
+  mockInventory.mockResolvedValueOnce(duoInventory('inner')).mockResolvedValue(bothLit);
+  mockHinge.mockResolvedValue(0);
+
+  await expect(foldOnFakeClock({ pose: 'closed' })).resolves.toEqual({
+    pose: 'closed',
+    hingeAngleDegrees: 0,
+    screen: { display: 'LCD', coordinateSpace: 'native-panel', widthPt: 466, heightPt: 678 },
+  });
+  expect(mockInventory).toHaveBeenCalledTimes(2);
+});
+
 test('omits the screen when the panel lit before the fold is still lit at the deadline', async () => {
   // The hinge verified open, but the table never lit the inner panel: the outer panel is stale
   // evidence, so the pose is reported without a screen rather than with the pre-fold panel.

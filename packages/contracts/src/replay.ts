@@ -273,6 +273,8 @@ export type ReplayDispatchOptions = Readonly<{
    * `WAIT_LANDMARK_MISMATCH_REASON` as an identity mismatch.
    */
   replayLandmarkGuard?: TargetAnnotationV1;
+  /** Maestro carries the resolved plan hints even when this open inherited its session route. */
+  inheritedOpenRuntime?: true;
   openLifecycle?: ReplayOpenLifecycle;
   /** Terminate the targeted app without ending the owning daemon session. */
   closeAppOnly?: boolean;

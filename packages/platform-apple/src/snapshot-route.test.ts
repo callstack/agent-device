@@ -399,13 +399,17 @@ test('a runner session change leaves the local bridge circuit open for the retir
     targets: targetsResolvedBy(vi.fn(async () => target)),
     systemSurfaceForeground: async () => ({ foreground: 'background', sessionId }),
   });
-  const fallback = vi.fn(async () => runnerResult());
-
-  await route.capture(ios, input, signal(), fallback);
+  const capture = (state: 'healthy' | 'recovered') =>
+    route.capture(ios, input, signal(), async () => ({
+      ...runnerResult(),
+      quality: { state, backend: 'tree' as const },
+    }));
+  const first = await capture('recovered');
   sessionId = 'runner-session-2';
-  const second = await route.capture(ios, input, signal(), fallback);
-
+  const second = await capture('healthy');
   expect(source.acquire).toHaveBeenCalledOnce();
+  expect(first.quality?.reasonCode).toBeUndefined();
+  expect(second.quality?.reasonCode).toBe('bridge-fallback');
   expect(second.warnings).toEqual([
     'Simulator AX snapshot unavailable (circuit-disabled); used XCTest for this app generation.',
   ]);

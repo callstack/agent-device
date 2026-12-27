@@ -132,6 +132,19 @@ test('an unreachable receipt endpoint never fails connect, and the committed rec
   expect(broker.receipts().map(({ body }) => body)).toEqual([saved, saved]);
 });
 
+test('the receipt switch suppresses saved readiness retries during use and disconnect', async () => {
+  const env = cloudEnv();
+  const broker = stubBroker({ receipt: () => new Response(null, { status: 503 }) });
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  expect(readCloudConnection(locationOf(env))?.receipt).toBeDefined();
+  const disabled = { ...env, AGENT_DEVICE_NO_CLOUD_RECEIPTS: '1' };
+  for (const command of ['devices', 'disconnect']) {
+    const result = await runCliCapture([command, '--json'], { env: disabled });
+    expect(result.code, result.stdout).toBeNull();
+  }
+  expect(broker.receipts()).toHaveLength(1);
+});
+
 test('a receipt response held open delays neither connect nor disconnect', async () => {
   const env = cloudEnv();
   const broker = stubBroker({ receipt: () => new Promise<never>(() => {}) as never });
@@ -508,12 +521,21 @@ test('a proxy front leases inside connect, probes the leased device, and the fir
   const env = cloudEnv();
   proxyFrontBroker();
   const front = withLeaseAllocation();
-  const args = [...connectArgs, '--vendor', 'provider-a', '--device', 'iPhone 17 Pro'];
+  const args = [
+    ...connectArgs,
+    '--vendor',
+    'provider-a',
+    '--device',
+    'iPhone 17 Pro',
+    '--os',
+    '26',
+  ];
   const connected = await runCliCapture(args, { env, sendToDaemon: front });
   expect(connected.code, connected.stdout).toBeNull();
   expect(connected.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'settings']);
   // The front grants the requested model, not its default one.
   expect(connected.calls[0]?.flags?.device).toBe('iPhone 17 Pro');
+  expect(connected.calls[0]?.flags?.osVersion).toBe('26');
   const leaseId = connected.calls[0]?.meta?.leaseId;
   expect(connected.calls[1]).toMatchObject({
     session: 'cloud-qa',

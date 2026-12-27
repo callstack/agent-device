@@ -37,7 +37,12 @@ export function bindAppleQuerySelectorRuntime(
       signal.throwIfAborted();
       // Same projection bindAppleFindTextRuntime builds: the execution context is exactly the
       // runner-call fields, with the composed signal replacing the caller's own.
-      const options: RunnerCallOptions = { ...input.execution, signal };
+      const surface = input.options?.surface ?? input.execution?.surface;
+      const options: RunnerCallOptions = {
+        ...input.execution,
+        ...(surface === undefined ? {} : { surface }),
+        signal,
+      };
       // Deferred exactly like the retired daemon-side edge: the runner client binds its host at
       // evaluation, so mechanics load on the first read, never with the runtime façade.
       const { queryAppleRunnerSelector, readAppleRunnerTouchReceiver } =
@@ -100,14 +105,27 @@ function readTouchReceiver(data: Record<string, unknown>): TouchReceiverReading 
 
 function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefined {
   if (!entry || typeof entry !== 'object') return undefined;
-  const { identifier, label, rect } = entry as Record<string, unknown>;
+  const { identifier, label, rect, virtualContainer } = entry as Record<string, unknown>;
   const frame = parseRect(rect);
   if (!frame) return undefined;
+  const container = readVirtualContainer(virtualContainer);
   return Object.freeze({
     ...(typeof identifier === 'string' ? { identifier } : {}),
     ...(typeof label === 'string' ? { label } : {}),
     rect: frame,
+    ...(container ? { virtualContainer: container } : {}),
   });
+}
+
+function readVirtualContainer(
+  value: unknown,
+): TouchReceiverElement['virtualContainer'] | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { identifier, rect } = value as Record<string, unknown>;
+  if (typeof identifier !== 'string' || !identifier.trim()) return undefined;
+  const frame = parseRect(rect);
+  if (!frame) return undefined;
+  return Object.freeze({ identifier, rect: frame });
 }
 
 function readQuerySelectorNode(

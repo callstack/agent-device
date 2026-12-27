@@ -18,6 +18,7 @@ import { alertRuntimeOperationFacts } from '@agent-device/contracts/alert-runtim
 import { systemButtonRuntimeOperationFacts } from '@agent-device/contracts/system-button-runtime';
 import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboard-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
 import { tvRemoteRuntimeOperationFacts } from '@agent-device/contracts/tv-remote-runtime';
 import {
@@ -28,10 +29,7 @@ import {
   bindProviderTouchInteractor,
   touchRuntimeOperationFacts,
 } from '@agent-device/contracts/touch-runtime';
-import {
-  bindProviderScreenshotInteractor,
-  defaultCaptureOnly,
-} from '@agent-device/contracts/screenshot-runtime';
+import { bindProviderScreenshotInteractor } from '@agent-device/contracts/screenshot-runtime';
 import {
   bindProviderSnapshotInteractor,
   type SnapshotRuntimePresenter,
@@ -43,6 +41,7 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { revylCaptureCapabilities } from './interaction-support.ts';
 
 export const available = Object.freeze({ available: true } as const);
 
@@ -213,6 +212,13 @@ export function revylNavigationOperationFacts(
 /** The cells with no per-device split, refused on every Revyl session. */
 export function revylUnsupportedOperationFacts(liveSession?: RuntimeOperationUnavailability) {
   return Object.freeze({
+    ...voiceOverRuntimeOperationFacts(
+      liveSession ??
+        unavailableFact(
+          PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+          'Revyl does not expose VoiceOver.',
+        ),
+    ),
     ...keyboardRuntimeOperationFacts({
       unsupported: liveSession ?? keyboardUnavailable,
     }),
@@ -230,6 +236,10 @@ export function revylUnsupportedOperationFacts(liveSession?: RuntimeOperationUna
     }),
     setFoldPose: liveSession ?? REVYL_FOLD_UNAVAILABLE,
     sendTelephonyEvent: liveSession ?? REVYL_TELEPHONY_UNAVAILABLE,
+    pullDebugCrashes: unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+      'debug crashes targets physical iOS devices.',
+    ),
   });
 }
 
@@ -266,18 +276,25 @@ export function bindRevylInteractionOperations(
 ) {
   const { device, signal } = params;
   const resolveInteractor = (runner: RunnerContext) => params.getInteractor(device, runner);
+  const snapshots = bindProviderSnapshotInteractor({
+    device,
+    signal,
+    resolveInteractor,
+    presentIosAcquisition: params.presentIosAcquisition,
+  });
+  const captureSnapshot: typeof snapshots.captureSnapshot = async (input) => ({
+    ...(await snapshots.captureSnapshot(input)),
+    foregroundOwnerApp: null,
+  });
   return Object.freeze({
-    ...bindProviderSnapshotInteractor({
-      device,
-      signal,
-      resolveInteractor,
-      presentIosAcquisition: params.presentIosAcquisition,
-    }),
+    captureSnapshot,
+    captureSnapshotWithCustomActions: captureSnapshot,
+    captureSnapshotWithoutActiveApp: captureSnapshot,
     ...bindProviderScreenshotInteractor({
       device,
       signal,
       resolveInteractor,
-      captureCapabilities: defaultCaptureOnly('Revyl captures through its provider endpoint'),
+      captureCapabilities: revylCaptureCapabilities,
     }),
     ...bindProviderFocusInteractor({ device, signal, resolveInteractor }),
     ...bindProviderTypeTextInteractor({ device, signal, resolveInteractor }),

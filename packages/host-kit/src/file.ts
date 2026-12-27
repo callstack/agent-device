@@ -3,6 +3,7 @@ import { untrustedAncestryExposure } from './internal/script-destination.ts';
 
 export {
   isAtomicPublishTemporaryPath,
+  isHardLinkRefusal,
   publishDurableFileSync,
   publishFileSync,
   type DurableFilePublishMode,
