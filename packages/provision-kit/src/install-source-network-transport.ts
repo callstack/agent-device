@@ -35,7 +35,7 @@ export async function requestApprovedUrl(params: {
   const proxy = resolveProxyForUrl(url, params.environment);
   const authority =
     params.family === 6 ? `[${approvedAddress}]:${port}` : `${approvedAddress}:${port}`;
-  const tunnel = proxy ? await connectThroughProxy(new URL(proxy), authority, signal) : undefined;
+  const tunnel = proxy ? await connectThroughProxy(proxy, authority, signal) : undefined;
   const socket = secure
     ? tls.connect({
         ...(tunnel ? { socket: tunnel } : { host: approvedAddress, port }),
@@ -102,19 +102,53 @@ export async function requestApprovedUrl(params: {
   }
 }
 
-/** The SOCKS5 proxy schemes this transport dials, matching the proxy selectors that name them. */
-const SOCKS5_PROTOCOLS = new Set(['socks:', 'socks5:']);
-/** The port a SOCKS proxy URL means when it names none. */
-const DEFAULT_SOCKS_PORT = 1080;
+const DEFAULT_PROXY_PORTS = { socks5: 1080, http: 80, https: 443 };
+
+type InstallSourceProxy = {
+  kind: keyof typeof DEFAULT_PROXY_PORTS;
+  host: string;
+  port: number;
+  credentials: { username: string; password: string } | undefined;
+};
+
+function parseProxyUrl(raw: string): InstallSourceProxy {
+  const url = new URL(raw);
+  const kind = proxyKind(url.protocol);
+  return {
+    kind,
+    host: stripBrackets(url.hostname),
+    port: Number(url.port || DEFAULT_PROXY_PORTS[kind]),
+    credentials:
+      url.username || url.password
+        ? { username: unescape(url.username), password: unescape(url.password) }
+        : undefined,
+  };
+}
+
+function proxyKind(protocol: string): InstallSourceProxy['kind'] {
+  switch (protocol) {
+    case 'socks:':
+    case 'socks5:':
+      return 'socks5';
+    case 'http:':
+      return 'http';
+    case 'https:':
+      return 'https';
+    default:
+      throw new Error('Unsupported install source proxy protocol');
+  }
+}
+
 /** The SOCKS5 client's own proxy-type discriminator. */
 const SOCKS5_PROXY_TYPE = 5 as const;
 
 async function connectThroughProxy(
-  proxy: URL,
+  proxyUrl: string,
   authority: string,
   signal: AbortSignal,
 ): Promise<Socket> {
-  if (SOCKS5_PROTOCOLS.has(proxy.protocol)) {
+  const proxy = parseProxyUrl(proxyUrl);
+  if (proxy.kind === 'socks5') {
     return await connectThroughSocks5Proxy(proxy, authority, signal);
   }
   return await connectThroughHttpProxy(proxy, authority, signal);
@@ -130,14 +164,13 @@ async function connectThroughProxy(
  * that names no SOCKS proxy never evaluates it.
  */
 async function connectThroughSocks5Proxy(
-  proxy: URL,
+  proxy: InstallSourceProxy,
   authority: string,
   signal: AbortSignal,
 ): Promise<Socket> {
   const { SocksClient } = await import('socks');
-  const proxyHost = stripBrackets(proxy.hostname);
-  const proxyPort = Number(proxy.port || DEFAULT_SOCKS_PORT);
-  const socket = net.connect({ host: proxyHost, port: proxyPort });
+  const { host, port, credentials } = proxy;
+  const socket = net.connect({ host, port });
   // Destroying a dial that never connected can still report a late socket error, and `once` drops
   // its own error listener as soon as the abort wins the race. The dial keeps one so the abandoned
   // socket cannot raise an unhandled error after its await already settled.
@@ -152,10 +185,10 @@ async function connectThroughSocks5Proxy(
     const established = await SocksClient.createConnection({
       command: 'connect',
       proxy: {
-        host: proxyHost,
-        port: proxyPort,
+        host,
+        port,
         type: SOCKS5_PROXY_TYPE,
-        ...socksProxyCredentials(proxy),
+        ...(credentials ? { userId: credentials.username, password: credentials.password } : {}),
       },
       destination: parseSocksDestination(authority),
       existing_socket: socket,
@@ -169,14 +202,6 @@ async function connectThroughSocks5Proxy(
   } finally {
     signal.removeEventListener('abort', onAbort);
   }
-}
-
-function socksProxyCredentials(proxy: URL): { userId?: string; password?: string } {
-  if (!proxy.username && !proxy.password) return {};
-  return {
-    userId: unescape(proxy.username),
-    password: unescape(proxy.password),
-  };
 }
 
 /** Splits a tunnel authority into the SOCKS destination the transport hands the connector. */
@@ -193,7 +218,7 @@ function parseSocksDestination(authority: string): SocksRemoteHost {
 }
 
 async function connectThroughHttpProxy(
-  proxy: URL,
+  proxy: InstallSourceProxy,
   authority: string,
   signal: AbortSignal,
 ): Promise<Socket> {
@@ -223,20 +248,20 @@ async function connectThroughHttpProxy(
   }
 }
 
-function createProxyConnectRequest(proxy: URL, authority: string): http.ClientRequest {
-  const secure = proxy.protocol === 'https:';
-  if (!secure && proxy.protocol !== 'http:') {
-    throw new Error('Unsupported install source proxy protocol');
-  }
+function createProxyConnectRequest(
+  proxy: InstallSourceProxy,
+  authority: string,
+): http.ClientRequest {
+  const { host: hostname, port, credentials } = proxy;
+  const secure = proxy.kind === 'https';
   const headers: Record<string, string> = { host: authority };
-  if (proxy.username || proxy.password) {
-    const credentials = `${unescape(proxy.username)}:${unescape(proxy.password)}`;
-    headers['proxy-authorization'] = `Basic ${Buffer.from(credentials).toString('base64')}`;
+  if (credentials) {
+    const userinfo = `${credentials.username}:${credentials.password}`;
+    headers['proxy-authorization'] = `Basic ${Buffer.from(userinfo).toString('base64')}`;
   }
-  const hostname = stripBrackets(proxy.hostname);
   return (secure ? https : http).request({
     hostname,
-    port: Number(proxy.port || (secure ? 443 : 80)),
+    port,
     method: 'CONNECT',
     path: authority,
     headers,

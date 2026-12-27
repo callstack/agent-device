@@ -108,6 +108,11 @@ test('a socks proxy whose URL names credentials authenticates the handshake', as
 
 test.for([
   {
+    name: 'escaped percent signs alongside a literal plus and stray percent',
+    userinfo: 'u%2540:p%2540+%',
+    expected: { user: 'u%40', password: 'p%40+%' },
+  },
+  {
     name: 'stray percent in username and password',
     userinfo: 'user%ZZ:pass%1',
     expected: { user: 'user%ZZ', password: 'pass%1' },

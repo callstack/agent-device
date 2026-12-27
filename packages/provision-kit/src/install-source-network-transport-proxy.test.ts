@@ -127,6 +127,11 @@ test('an authenticated http-scheme proxy tunnels TLS to the approved origin unde
 
 test.for([
   {
+    name: 'escaped percent signs alongside a literal plus and stray percent',
+    userinfo: ':p%2540+%',
+    expected: ':p%40+%',
+  },
+  {
     name: 'stray percent in username and password',
     userinfo: 'user%ZZ:pass%1',
     expected: 'user%ZZ:pass%1',
