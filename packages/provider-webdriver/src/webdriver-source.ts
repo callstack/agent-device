@@ -180,14 +180,7 @@ function sourceNodeFromAttributes(
     rect,
     ...sourceStateFacts(attrs, rect, platform, iosTraits),
     ...nativeStateFacts(type, attrs, platform),
-    ...optionalFact(
-      'heading',
-      attrs.heading === undefined
-        ? iosTraits?.has('Header')
-          ? true
-          : undefined
-        : parseWebDriverBoolean(attrs.heading),
-    ),
+    ...optionalFact('heading', attributeOrIosTrait(attrs.heading, iosTraits, 'Header')),
     ...optionalFact(
       'roleDescription',
       firstWebDriverAttribute(attrs, ['roleDescription', 'role-description']) ??
@@ -263,7 +256,9 @@ function optionalFact<Key extends keyof RawSnapshotNode>(
   key: Key,
   value: RawSnapshotNode[Key] | undefined,
 ): Partial<Pick<RawSnapshotNode, Key>> {
-  return value === undefined ? {} : ({ [key]: value } as Pick<RawSnapshotNode, Key>);
+  const fact: Partial<Pick<RawSnapshotNode, Key>> = {};
+  if (value !== undefined) fact[key] = value;
+  return fact;
 }
 
 /** Android classes that are checkable when the page source names no `checkable` attribute. */
@@ -312,14 +307,7 @@ function sourceStateFacts(
   }
   return {
     ...optionalFact('enabled', enabled),
-    ...optionalFact(
-      'selected',
-      attrs.selected === undefined
-        ? iosTraits?.has('Selected')
-          ? true
-          : undefined
-        : parseWebDriverBoolean(attrs.selected),
-    ),
+    ...optionalFact('selected', attributeOrIosTrait(attrs.selected, iosTraits, 'Selected')),
     ...optionalFact('focused', parseWebDriverBoolean(attrs.focused)),
     ...optionalFact('visibleToUser', visibleToUser),
     ...optionalFact('hittable', parseWebDriverBoolean(attrs.hittable)),
@@ -329,10 +317,22 @@ function sourceStateFacts(
 /**
  * Appium XCUITest reports selection and the heading flag only as entries in the traits
  * attribute, `traits="Selected, Button"` and `traits="Header, StaticText"`, never as a
- * `selected` or `heading` attribute. Both facts read the one parse: an explicit attribute
- * wins alone, and the trait publishes `true` only when its entry is present and the
- * attribute is absent, the shape the Apple tree publishes.
+ * `selected` or `heading` attribute. An explicit attribute wins alone: it parses on its
+ * own and an unparseable value stays unknown. Otherwise the trait publishes `true`, the
+ * shape the Apple tree publishes.
  */
+function attributeOrIosTrait(
+  reported: string | undefined,
+  iosTraits: ReadonlySet<string> | undefined,
+  trait: 'Header' | 'Selected',
+): boolean | undefined {
+  return reported === undefined
+    ? iosTraits?.has(trait)
+      ? true
+      : undefined
+    : parseWebDriverBoolean(reported);
+}
+
 function parseIosTraits(traits: string | undefined): ReadonlySet<string> | undefined {
   return traits === undefined ? undefined : new Set(traits.split(',').map((trait) => trait.trim()));
 }
