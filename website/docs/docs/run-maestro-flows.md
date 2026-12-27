@@ -76,6 +76,8 @@ agent-device replay export ./workflows/checkout.ad --out ./maestro/checkout.yaml
 
 `replay export` only converts the file: it does not start the daemon or contact a device. Without `--out`, it prints the YAML to stdout.
 
+Choose a different file for `--out`. If the destination refers to the input script, even through a symbolic link or hard link, the CLI returns `INVALID_ARGS` and leaves the script intact. A separate existing output file is overwritten.
+
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
 
 Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can switch between apps and return to the original app. The first app remains the flow's default `appId`; relaunch options and app-specific deep links stay attached to their authored targets.
