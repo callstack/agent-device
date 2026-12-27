@@ -352,6 +352,8 @@ extension RunnerTests {
       XCTAssertEqual(response.data?.receiverRead, "measured")
       let chain = try XCTUnwrap(response.data?.receiverChain)
       XCTAssertTrue(chain.contains { $0.label == element.label }, "\(chain)")
+      XCTAssertTrue(chain.contains { $0.isElement == true }, "\(chain)")
+      XCTAssertNil(response.data?.receiverPastCover, "an uncovered press reads no parent run")
     }
 
     /// Probes the centre of the cover-lab container with `identifier`: the measured chain that
@@ -406,7 +408,7 @@ extension RunnerTests {
       XCTAssertGreaterThan(hit.rect.width, targetFrame.width)
       XCTAssertGreaterThan(hit.rect.height, targetFrame.height)
       XCTAssertNil(hit.identifier, "the hit is the overflowing glyph: \(chain)")
-      XCTAssertNil(hit.isElement, "a hidden glyph is no accessibility element: \(chain)")
+      XCTAssertEqual(hit.isElement, false, "a hidden glyph reports that it is no accessibility element: \(chain)")
       let run = try XCTUnwrap(pastCover)
       XCTAssertFalse(run.isEmpty)
       XCTAssertEqual(chain.count, 1, "the chain keeps exactly the walk that ends at the cover: \(chain)")
@@ -526,6 +528,8 @@ extension RunnerTests {
       XCTAssertEqual(normalized[1].label, "Options")
       XCTAssertEqual(normalized[1].rect.x, 120.67, accuracy: 0.01)
       XCTAssertEqual(normalized[1].rect.y, 468.5, accuracy: 0.01)
+      XCTAssertEqual(normalized.map(\.type), ["StaticText", "Button", "NavigationBar"])
+      XCTAssertEqual(normalized.map(\.isElement), [nil, nil, nil], "an unreported element is not a proven container")
       XCTAssertEqual(normalized[2].identifier, "Example Domain")
       XCTAssertEqual(normalized[2].rect, SnapshotRect(x: 9, y: 390.67, width: 410, height: 130))
     }

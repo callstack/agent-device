@@ -111,12 +111,13 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
 /// The element that testmanagerd hit-tests at a screen point, then its accessibility ancestors,
 /// nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
-/// (`XCUIElement.ElementType` raw value), `isElement` (when it is an accessibility element, not a
-/// container of them), and `isRemote` (when the element belongs to a process other than
+/// (`XCUIElement.ElementType` raw value), `isElement` (whether it is an accessibility element; absent
+/// when unreported), and `isRemote` (when the element belongs to a process other than
 /// `appProcessID`). While no remote element has been seen, the walk ends at the first
 /// element larger than `targetFrame` that holds it; once a remote element is seen, it keeps
 /// walking up through in-process ancestors to the root so host offsets match snapshots. When the
-/// element that holds the target has no identifier or label, the walk reads up to
+/// element that holds the target has no identifier or label, and no accessibility element came
+/// before it, the walk reads up to
 /// `RunnerAXTouchReceiverPastCoverReads` (8) more parents, because the target's own child can
 /// overflow it (#5533). That run is best-effort: a failed read or the deadline ends it, and the
 /// elements read so far still answer. Call it on the main thread. Nil when the hit test or a read

@@ -6,16 +6,18 @@ import { runnerSnapshotEntry, runnerTapEntry, withIosContractDaemon } from './da
 
 // Receiver readings recorded from a React Native screen on an iPhone 17 simulator (iOS 26.2).
 const at = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
-const screen = { rect: at(0, 0, 402, 874) };
+const plain = { isElement: false };
+const screen = { rect: at(0, 0, 402, 874), ...plain };
 
 const accept = { label: 'Accept', rect: at(67, 236, 18, 18) };
-const glyph = { rect: at(64.3, 233.3, 23.3, 23.3) };
-const plainCover = { rect: at(16, 215, 120, 60) };
+const glyph = { rect: at(64.3, 233.3, 23.3, 23.3), ...plain };
+const plainCover = { rect: at(16, 215, 120, 60), ...plain };
 
 const paragraph = {
   label: 'By continuing you agree to the Terms of Use.',
   rect: at(16, 285, 370, 36),
 };
+const paragraphHit = { ...paragraph, isElement: true, type: 'StaticText' };
 const link = { type: 'Link', label: 'Terms of Use', rect: at(228.9, 285, 90.8, 17.9) };
 
 const pasteText = { label: 'Paste', rect: at(36, 148, 38, 18) };
@@ -33,14 +35,14 @@ for (const { scenario, parent, target, chain, pastCover, admitted } of [
     scenario: 'a label-only target under its own oversized hidden child',
     target: { type: 'Other', ...accept },
     chain: [glyph],
-    pastCover: [{ rect: accept.rect }, { ...accept, isElement: true }, screen],
+    pastCover: [{ rect: accept.rect, ...plain }, { ...accept, isElement: true }, screen],
     admitted: true,
   },
   {
     scenario: 'a label-only target under an overlay in a parent with its label and frame',
     target: { type: 'Other', ...accept },
     chain: [plainCover],
-    pastCover: [accept, screen],
+    pastCover: [{ ...accept, ...plain }, screen],
     admitted: false,
   },
   {
@@ -64,7 +66,7 @@ for (const { scenario, parent, target, chain, pastCover, admitted } of [
     scenario: 'a link drawn by its paragraph',
     parent: { type: 'StaticText', ...paragraph },
     target: link,
-    chain: [{ ...paragraph, isElement: true }],
+    chain: [paragraphHit],
     admitted: true,
   },
   {
@@ -83,10 +85,87 @@ for (const { scenario, parent, target, chain, pastCover, admitted } of [
     admitted: false,
   },
   {
-    scenario: 'a button inside a labelled text',
+    scenario: 'a button drawn by its paragraph',
     parent: { type: 'StaticText', ...paragraph },
     target: { ...link, type: 'Button' },
+    chain: [paragraphHit],
+    admitted: true,
+  },
+  {
+    scenario: 'other text drawn by its paragraph',
+    parent: { type: 'StaticText', ...paragraph },
+    target: { ...link, type: 'Other' },
+    chain: [paragraphHit],
+    admitted: false,
+  },
+  {
+    scenario: 'a link under a button with the label and frame of the paragraph',
+    parent: { type: 'StaticText', ...paragraph },
+    target: link,
+    chain: [{ ...paragraphHit, type: 'Button' }],
+    admitted: false,
+  },
+  {
+    scenario: 'a link whose hit reports no type',
+    parent: { type: 'StaticText', ...paragraph },
+    target: link,
     chain: [{ ...paragraph, isElement: true }],
+    admitted: false,
+  },
+  {
+    scenario: 'a link whose hit does not report whether it is an element',
+    parent: { type: 'StaticText', ...paragraph },
+    target: link,
+    chain: [{ ...paragraph, type: 'StaticText' }],
+    admitted: false,
+  },
+  {
+    scenario: 'a link in a paragraph with its own identifier',
+    parent: { type: 'StaticText', identifier: 'legal', ...paragraph },
+    target: link,
+    chain: [{ ...paragraphHit, identifier: 'legal' }],
+    admitted: true,
+  },
+  {
+    scenario: 'a link in a paragraph whose identifier only its container reports',
+    parent: { type: 'StaticText', identifier: 'legal', ...paragraph },
+    target: link,
+    chain: [paragraphHit],
+    admitted: true,
+  },
+  {
+    scenario: 'a link under identified text with the label of an unidentified paragraph',
+    parent: { type: 'StaticText', ...paragraph },
+    target: link,
+    chain: [{ ...paragraphHit, identifier: 'toast' }],
+    admitted: false,
+  },
+  {
+    scenario: 'a link under text with another identifier',
+    parent: { type: 'StaticText', identifier: 'legal', ...paragraph },
+    target: link,
+    chain: [{ ...paragraphHit, identifier: 'toast' }],
+    admitted: false,
+  },
+  {
+    scenario: 'a link in a partly scrolled paragraph',
+    parent: { type: 'StaticText', ...paragraph, rect: at(16, 285, 370, 24) },
+    target: link,
+    chain: [paragraphHit],
+    admitted: true,
+  },
+  {
+    scenario: 'a link under same-label text that does not hold the paragraph',
+    parent: { type: 'StaticText', ...paragraph },
+    target: link,
+    chain: [{ ...paragraphHit, rect: link.rect }],
+    admitted: false,
+  },
+  {
+    scenario: 'a label-only target past an element that does not report whether it is one',
+    target: { type: 'Other', ...accept },
+    chain: [{ rect: glyph.rect }],
+    pastCover: [{ ...accept, isElement: true }],
     admitted: false,
   },
   {

@@ -641,7 +641,8 @@ extension RunnerTests {
           label: element.label,
           rect: node.rect,
           virtualContainer: shiftedContainer,
-          isElement: element.isElement
+          isElement: element.isElement,
+          type: node.type.isEmpty ? nil : node.type
         )
       )
       if cover == nil, frameHoldsLargerThan(node.rect.cgRect, targetFrame: targetFrame, tolerance: tolerance) {

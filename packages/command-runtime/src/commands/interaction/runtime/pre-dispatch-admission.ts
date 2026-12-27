@@ -270,9 +270,7 @@ async function refuseUnreachedTarget(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
-        ...(parent?.type === (node.type === 'Link' ? 'StaticText' : 'PopUpButton')
-          ? { parent }
-          : {}),
+        ...(parent?.type === 'StaticText' || parent?.type === 'PopUpButton' ? { parent } : {}),
         point,
       }),
     'deadline',

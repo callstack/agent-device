@@ -33,12 +33,13 @@ export function classifyTouchReceiverReading(
   if (!hit) return { kind: 'unknown' };
   const menuWrapper = menuWrapperVerdict(hit, chain, node, parent);
   if (menuWrapper) return menuWrapper;
+  if (drawnByHitText(hit, node, parent)) return { kind: 'target' };
   const { reachable, coverAt } = reachableReading(chain, pastCover ?? [], node);
   if (reachable.slice(0, coverAt).some((element) => isTargetElement(element, node))) {
     return { kind: 'target' };
   }
   if (pastCoverConfirms(reachable.slice(coverAt), node)) return { kind: 'target' };
-  if (touchOwnerConfirms(reachable, node, parent)) return { kind: 'target' };
+  if (touchOwnerConfirms(reachable, node)) return { kind: 'target' };
   if (unnamedNesting(reachable, node)) return { kind: 'unknown' };
   return { kind: 'other', receiver: hit };
 }
@@ -96,36 +97,39 @@ function pastCoverConfirms(run: readonly TouchReceiverElement[], node: TargetNod
   return identifier !== '' && run.some((element) => isPastCoverTarget(element, identifier, node));
 }
 
-// An accessibility element hides its descendants from the snapshot. So the first one on the walk is
-// what the snapshot lists for the touch: the target itself, or the text that draws a link target.
-// A container that only shares the target's label is no accessibility element, so an overlay inside
-// it stays a cover (#5758).
-function touchOwnerConfirms(
-  reachable: readonly TouchReceiverElement[],
-  node: TargetNode,
-  parent: TouchReceiverTarget['parent'],
-): boolean {
-  const owner = reachable.find((element) => element.isElement);
-  if (!owner) return false;
-  if (isSameNamedElement(owner, node)) return true;
+// An accessibility element hides its descendants from the snapshot, so the first one on the walk is
+// what the snapshot lists for the touch. A container that only shares the target's label is proven no
+// element, so an overlay inside it stays a cover. An element that does not report which it is may be
+// the owner, so it ends the search (#5758).
+function touchOwnerConfirms(reachable: readonly TouchReceiverElement[], node: TargetNode): boolean {
+  const owner = reachable.find((element) => element.isElement !== false);
   return (
-    owner === reachable[0] &&
-    node.type === 'Link' &&
-    parent?.type === 'StaticText' &&
-    isSameNamedElement(owner, parent) &&
-    isCapturedRectWithin(node.rect, owner.rect)
+    owner?.isElement === true &&
+    hasName(node) &&
+    normalizedText(owner.identifier) === normalizedText(node.identifier) &&
+    normalizedText(owner.label) === normalizedText(node.label) &&
+    areCapturedRectsAtSamePosition(owner.rect, node.rect)
   );
 }
 
-function isSameNamedElement(
-  element: TouchReceiverElement,
-  node: NonNullable<TouchReceiverTarget['parent']>,
+// Static text draws its inline links and buttons, so a touch on them hits the text itself. React
+// Native reports the text's identifier on its container only. The snapshot clips partly scrolled-out
+// text, and the live frame is whole.
+function drawnByHitText(
+  hit: TouchReceiverElement,
+  node: TargetNode,
+  parent: TouchReceiverTarget['parent'],
 ): boolean {
+  const identifier = normalizedText(hit.identifier);
   return (
-    hasName(node) &&
-    normalizedText(element.identifier) === normalizedText(node.identifier) &&
-    normalizedText(element.label) === normalizedText(node.label) &&
-    areCapturedRectsAtSamePosition(element.rect, node.rect)
+    parent?.type === 'StaticText' &&
+    hit.type === 'StaticText' &&
+    hit.isElement === true &&
+    (identifier === '' || identifier === normalizedText(parent.identifier)) &&
+    normalizedText(hit.label) !== '' &&
+    normalizedText(hit.label) === normalizedText(parent.label) &&
+    isCapturedRectWithin(parent.rect, hit.rect) &&
+    isCapturedRectWithin(node.rect, hit.rect)
   );
 }
 

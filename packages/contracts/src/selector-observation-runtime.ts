@@ -89,8 +89,10 @@ export type TouchReceiverElement = Readonly<{
   label?: string;
   rect: Rect;
   virtualContainer?: TouchReceiverVirtualContainer;
-  /** An accessibility element, which hides its descendants from snapshots. Absent for a container. */
-  isElement?: true;
+  /** Whether it is an accessibility element, which hides its descendants. Absent when unreported. */
+  isElement?: boolean;
+  /** The type as snapshots publish it. Absent when unreported. */
+  type?: string;
 }>;
 
 export type QuerySelectorResult = SelectorObservationResult &

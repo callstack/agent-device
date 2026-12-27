@@ -698,21 +698,25 @@ struct TouchReceiverElementPayload: Codable, Equatable {
   let label: String?
   let rect: SnapshotRect
   let virtualContainer: TouchReceiverVirtualContainerPayload?
-  /// True for an accessibility element, which hides its descendants. Absent for a container.
+  /// Whether this is an accessibility element, which hides its descendants. Nil when unreported.
   let isElement: Bool?
+  /// The element type as snapshots publish it. Nil when unreported.
+  let type: String?
 
   init(
     identifier: String?,
     label: String?,
     rect: SnapshotRect,
     virtualContainer: TouchReceiverVirtualContainerPayload? = nil,
-    isElement: Bool? = nil
+    isElement: Bool? = nil,
+    type: String? = nil
   ) {
     self.identifier = identifier
     self.label = label
     self.rect = rect
     self.virtualContainer = virtualContainer
     self.isElement = isElement
+    self.type = type
   }
 
   init?(_ entry: [String: Any]) {
@@ -724,6 +728,7 @@ struct TouchReceiverElementPayload: Codable, Equatable {
       TouchReceiverVirtualContainerPayload.init
     )
     self.isElement = entry["isElement"] as? Bool
+    self.type = nil
   }
 }
 

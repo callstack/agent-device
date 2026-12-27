@@ -216,7 +216,7 @@ test('the touch receiver probe forwards the point and target, and projects a mea
 test('the touch receiver probe projects the parent run past an unnamed cover apart from the chain', async () => {
   const result = await readTouchReceiver({
     receiverRead: 'measured',
-    receiverChain: [{ rect: TARGET_RECT }],
+    receiverChain: [{ rect: TARGET_RECT, isElement: false, type: 'Other' }],
     receiverPastCover: [{ identifier: 'terms', rect: TARGET_RECT, isElement: true }],
   });
 
@@ -224,7 +224,7 @@ test('the touch receiver probe projects the parent run past an unnamed cover apa
     found: false,
     touchReceiver: {
       kind: 'measured',
-      chain: [{ rect: TARGET_RECT }],
+      chain: [{ rect: TARGET_RECT, isElement: false, type: 'Other' }],
       pastCover: [{ identifier: 'terms', rect: TARGET_RECT, isElement: true }],
     },
   });
