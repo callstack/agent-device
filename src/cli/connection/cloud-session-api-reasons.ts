@@ -10,23 +10,23 @@ export const CLOUD_SESSION_API_REASONS = {
   // The cloud provider could not preload the app before the session started.
   appPreloadFailed: { reason: 'app_preload_failed', commands: ['connect'] },
   // The spend cap is not a positive decimal in micro-USD precision.
-  budgetFormat: { reason: 'cloud_invalid_max_usd', commands: ['connect'] },
+  budgetFormat: { reason: 'cloud_invalid_max_usd', commands: ['connect', 'build'] },
   // The cloud API has no route that can enforce a spend cap.
   budgetUnsupported: { reason: 'budget_cap_unsupported', commands: ['connect'] },
-  // The requested spend cap cannot cover the cost to start the session.
-  budgetExceeded: { reason: 'budget_exceeded', commands: ['connect'] },
-  // The account balance cannot cover the cost to start the session.
-  insufficientBalance: { reason: 'insufficient_balance', commands: ['connect'] },
-  // The cloud service limits the account for a while, so it cannot start a session until the limit lifts.
-  accountThrottled: { reason: 'account_throttled', commands: ['connect'] },
+  // The requested spend cap cannot cover the cost to start the session or build.
+  budgetExceeded: { reason: 'budget_exceeded', commands: ['connect', 'build'] },
+  // The account balance cannot cover the cost to start the session or build.
+  insufficientBalance: { reason: 'insufficient_balance', commands: ['connect', 'build'] },
+  // The cloud service limits the account for a while, so it cannot start a session or build until the limit lifts.
+  accountThrottled: { reason: 'account_throttled', commands: ['connect', 'build'] },
   // The account already runs its maximum number of cloud sessions.
-  concurrencyLimit: { reason: 'concurrency_limit', commands: ['connect'] },
+  concurrencyLimit: { reason: 'concurrency_limit', commands: ['connect', 'build'] },
   // The account reached its spending cap.
-  accountCapExceeded: { reason: 'account_cap_exceeded', commands: ['connect'] },
+  accountCapExceeded: { reason: 'account_cap_exceeded', commands: ['connect', 'build'] },
   // The API key reached its spending limit.
-  keyBudgetExceeded: { reason: 'key_budget_exceeded', commands: ['connect'] },
-  // The sponsored budget the session would draw on is used up.
-  sponsoredBudgetExceeded: { reason: 'sponsored_budget_exceeded', commands: ['connect'] },
+  keyBudgetExceeded: { reason: 'key_budget_exceeded', commands: ['connect', 'build'] },
+  // The sponsored budget the session or build would draw on is used up.
+  sponsoredBudgetExceeded: { reason: 'sponsored_budget_exceeded', commands: ['connect', 'build'] },
   // The cloud reported an account blocker this client does not know; details.blockers names it.
   unknownBlocker: { reason: 'unknown_blocker', commands: ['connect'] },
   // The cloud service rate limited session starts for longer than the connect budget allows.

@@ -9,7 +9,14 @@ import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { asAppError, isRequestCanceledDetails, AppError } from '@agent-device/kernel/errors';
 import { writeStderr } from '../process-exit.ts';
 import { startBuildTimings } from './build-timings.ts';
-import { approvedBuild, checkBuildPlatform, JOB } from './build-run.ts';
+import {
+  approvedBuild,
+  buildSecrets,
+  checkBuildPlatform,
+  JOB,
+  requestQuote,
+  usesDeviceRouter,
+} from './build-run.ts';
 import { BUILD_REASONS, type Preview, withBuildSource } from './build-source.ts';
 import { VERIFICATION } from './build-verify.ts';
 import { pluginConnectionInventory } from '@agent-device/plugins/connection';
@@ -96,6 +103,7 @@ export function sendBuild(
   };
   return withBuildSignal(async (signal) => {
     const extra = flags.sendFile ?? [];
+    const observed = { ...flags };
     const { leaseId } = flags;
     const renew = leaseId
       ? (signal: AbortSignal) =>
@@ -106,7 +114,10 @@ export function sendBuild(
             signal,
           })
       : undefined;
-    const { result, clock } = await keepLeaseDuring(signal, renew, async () => {
+    const {
+      result: { cost, ...result },
+      clock,
+    } = await keepLeaseDuring(signal, renew, async () => {
       const receipt = await prepareReceipt?.();
       if (signal.aborted) {
         const failure = new AppError('COMMAND_FAILED', 'Build canceled before staging.', {
@@ -114,7 +125,7 @@ export function sendBuild(
           job: { state: 'not-started' },
           timings: [],
         });
-        if (receipt) reportBuild(receipt, host, flags, undefined, failure);
+        if (receipt) reportBuild(receipt, host, observed, undefined, failure);
         throw failure;
       }
       const clock = startBuildTimings();
@@ -127,7 +138,7 @@ export function sendBuild(
           return approvedBuild({
             cloudSelectors,
             flags,
-            env: host.env,
+            host,
             preview,
             sourceDir,
             signal,
@@ -135,16 +146,19 @@ export function sendBuild(
             approval: `Approved ${summary(preview, flags.builder).total}. ${warning}`,
             cleanup,
             timings: clock,
+            named: (builder) => {
+              observed.builder = builder;
+            },
           }).finally(clock.end);
         },
         clock.end,
       ).catch((error: unknown) => {
         const failure = asAppError(error);
         failure.details = { ...failure.details, timings: clock.entries() };
-        if (receipt) reportBuild(receipt, host, flags, clock, failure);
+        if (receipt) reportBuild(receipt, host, observed, clock, failure);
         throw failure;
       });
-      if (receipt && result.stage !== 'built') reportBuild(receipt, host, flags, clock);
+      if (receipt && result.stage !== 'built') reportBuild(receipt, host, observed, clock);
       return { result, clock };
     });
     const data = { ...result, timings: clock.entries() };
@@ -156,7 +170,22 @@ export function sendBuild(
         ? `Build ${data.buildId}. ${data.message}`
         : `Build ${data.buildId} confirmed ${data.bundleId} in ${data.session}.`;
     });
+    const paid = await cost?.();
+    if (paid) writeStderr(paid + '\n');
   });
+}
+
+/** A preview still lists the files when no price is available, for example without a login. */
+async function previewQuote(host: HostEnvironment, flags: CliFlags) {
+  try {
+    const { quote, payment } = await requestQuote(host, flags, buildSecrets());
+    const { funding, maxUsdMicros, maxMinutes } = quote;
+    return { quote: { payment, funding, maxUsdMicros, maxMinutes } };
+  } catch (error) {
+    const { code, message, details } = asAppError(error);
+    if (code === 'INVALID_ARGS') throw error;
+    return { quoteError: { code, message, reason: details?.reason, hint: details?.hint } };
+  }
 }
 
 export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
@@ -165,31 +194,40 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
     const extra = flags.sendFile ?? [];
     const preview = await withBuildSource(host, extra, signal, async (data) => data);
     const { bytes, total } = summary(preview, flags.builder);
+    const quoted = usesDeviceRouter(flags) ? await previewQuote(host, flags) : undefined;
     const groups: Partial<Record<(typeof preview.omitted)[number]['reason'], string[]>> = {};
     for (const f of preview.omitted) (groups[f.reason] ??= []).push(f.path);
     const npm = groups.secret?.find((f) => path.basename(f).toLowerCase() === '.npmrc');
-    await writeCommandOutput(flags, { ...preview, bytes, builder: flags.builder, warning }, () =>
-      [
-        ...preview.files
-          .filter((f) => f.edited || extra.includes(f.path))
-          .map((f) => `${JSON.stringify(f.path)} (${size(f.bytes)})${f.edited ? ' [edited]' : ''}`),
-        ...Object.entries(groups).flatMap(([reason, files]) => [
-          `Omitted ${files.length} (${reason})`,
-          ...files.slice(0, reason === 'missing' ? 0 : 20).map((f) => JSON.stringify(f)),
-        ]),
-        npm &&
-          `${JSON.stringify(npm)} may hold a registry token. If it only has settings such as node-linker, add --send-file ${shellQuoteIfNeeded(npm)}.`,
-        groups.secret &&
-          'Review sensitive files first. Use --send-file <path> for each one you need.',
-        groups['hidden-edits'] &&
-          'Git filters, ident, --skip-worktree and --assume-unchanged can hide local edits. Use --send-file <path> to include a reviewed file.',
-        preview.untracked.length > 0 &&
-          `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
-        warning,
-        `Would send ${total}. Use --json for the full list. Nothing sent or billed.`,
-      ]
-        .filter(Boolean)
-        .join('\n'),
+    await writeCommandOutput(
+      flags,
+      { ...preview, bytes, builder: flags.builder, warning, ...quoted },
+      () =>
+        [
+          ...preview.files
+            .filter((f) => f.edited || extra.includes(f.path))
+            .map(
+              (f) => `${JSON.stringify(f.path)} (${size(f.bytes)})${f.edited ? ' [edited]' : ''}`,
+            ),
+          ...Object.entries(groups).flatMap(([reason, files]) => [
+            `Omitted ${files.length} (${reason})`,
+            ...files.slice(0, reason === 'missing' ? 0 : 20).map((f) => JSON.stringify(f)),
+          ]),
+          npm &&
+            `${JSON.stringify(npm)} may hold a registry token. If it only has settings such as node-linker, add --send-file ${shellQuoteIfNeeded(npm)}.`,
+          groups.secret &&
+            'Review sensitive files first. Use --send-file <path> for each one you need.',
+          groups['hidden-edits'] &&
+            'Git filters, ident, --skip-worktree and --assume-unchanged can hide local edits. Use --send-file <path> to include a reviewed file.',
+          preview.untracked.length > 0 &&
+            `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
+          warning,
+          `Would send ${total}. Use --json for the full list. ${quoted ? 'No source was sent. Nothing was billed.' : 'Nothing sent or billed.'}`,
+          quoted?.quote && `${quoted.quote.payment} To build, add --platform ios --send-source.`,
+          quoted?.quoteError &&
+            `${quoted.quoteError.message} ${quoted.quoteError.hint ?? ''}`.trim(),
+        ]
+          .filter(Boolean)
+          .join('\n'),
     );
   });
 }

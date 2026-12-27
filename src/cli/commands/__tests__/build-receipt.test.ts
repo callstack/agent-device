@@ -375,10 +375,10 @@ test('a replaced booking cannot receive the previous build receipt', async () =>
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test('a preview on a saved cloud session stays offline', async () => {
+test('a preview for a named builder on a saved cloud session stays offline', async () => {
   const { fetch, options } = await booking();
   fetch.mockClear();
-  const result = await runCliCapture(['build', '--json'], options);
+  const result = await runCliCapture(['build', '--builder', 'fake', '--json'], options);
   expect(result.code, result.stdout).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });

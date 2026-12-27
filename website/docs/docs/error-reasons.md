@@ -75,7 +75,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `build_invalid_options` | Specify --send-source, a builder, iOS and a positive vendor time limit. |
+| `build_invalid_options` | Specify iOS. To use your own build account, also specify a builder, its key and a positive vendor time limit. |
 | `build_key_required` | Name an environment variable that holds the build account key. |
 | `build_provider_unavailable` | The selected provider has no installed builder. |
 | `build_plugin_load_failed` | The selected plugin could not load. Check pluginReason. |
@@ -96,6 +96,20 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_install_failed` | Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath. |
 | `build_open_unconfirmed` | Open did not capture the installed app without activating the target. The archive is at artifactPath. |
 | `build_foreground_unconfirmed` | The simulator supports prepare but the runner did not confirm the same app in the foreground. The archive is at artifactPath. |
+| `build_not_enabled` | DeviceRouter builds are not enabled for this account. Use your own build account instead. |
+| `build_service_unavailable` | No builder can take the build now. Try again in a few minutes. |
+| `build_limit` | The account already runs its maximum number of builds. Wait for one to finish. |
+| `member_budget_exceeded` | The team member reached their spending limit. |
+| `build_quote_changed` | The quote expired and the new one is higher or has another payer. Nothing was started. |
+| `build_machine_lost` | The build machine stopped before the app was ready. The CLI does not start another one. |
+| `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
+| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session or build. |
+| `insufficient_balance` | The account balance cannot cover the cost to start the session or build. |
+| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session or build until the limit lifts. |
+| `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
+| `account_cap_exceeded` | The account reached its spending cap. |
+| `key_budget_exceeded` | The API key reached its spending limit. |
+| `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
 
 ### `click`
 
@@ -155,13 +169,13 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `app_preload_failed` | The cloud provider could not preload the app before the session started. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
-| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
-| `insufficient_balance` | The account balance cannot cover the cost to start the session. |
-| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session until the limit lifts. |
+| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session or build. |
+| `insufficient_balance` | The account balance cannot cover the cost to start the session or build. |
+| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session or build until the limit lifts. |
 | `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
 | `account_cap_exceeded` | The account reached its spending cap. |
 | `key_budget_exceeded` | The API key reached its spending limit. |
-| `sponsored_budget_exceeded` | The sponsored budget the session would draw on is used up. |
+| `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
 | `unknown_blocker` | The cloud reported an account blocker this client does not know; details.blockers names it. |
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
@@ -915,13 +929,13 @@ These reasons can come from more than one command.
 | `app_preload_failed` | The cloud provider could not preload the app before the session started. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
-| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
-| `insufficient_balance` | The account balance cannot cover the cost to start the session. |
-| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session until the limit lifts. |
+| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session or build. |
+| `insufficient_balance` | The account balance cannot cover the cost to start the session or build. |
+| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session or build until the limit lifts. |
 | `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
 | `account_cap_exceeded` | The account reached its spending cap. |
 | `key_budget_exceeded` | The API key reached its spending limit. |
-| `sponsored_budget_exceeded` | The sponsored budget the session would draw on is used up. |
+| `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
 | `unknown_blocker` | The cloud reported an account blocker this client does not know; details.blockers names it. |
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
@@ -1187,14 +1201,16 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |
-| `limrun_build_input_unreadable` | Check that the staged project is readable and its package.json is valid JSON. |
 | `limrun_build_custom_headers` | Clear LIMRUN_CUSTOM_HEADERS so the SDK cannot override the selected build account. |
 | `limrun_build_missing_id` | Limrun returned no usable machine ID. Check the build ID before retrying. |
 | `limrun_build_time_limit` | The Xcode machine reached the hard time limit. Increase --max-build-minutes to retry. |
 | `limrun_build_stopped` | The machine stopped or the SDK stopped receiving build results. |
 | `limrun_build_failed` | The Xcode workspace could not sync or compile the project. |
 | `limrun_build_asset_unavailable` | The build account needs permission to upload and download the app. |
+| `limrun_build_app_not_found` | The build passed, but the machine has no single app to return. Name the app's scheme with --scheme. |
+| `limrun_build_download_failed` | The finished app could not be downloaded from the build machine. |
+| `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |
+| `limrun_build_input_unreadable` | Check that the staged project is readable and its package.json is valid JSON. |
 | `limrun_api_unauthorized` | The account key was refused or lacks access to what was asked for. |
 | `limrun_api_not_found` | The account API has nothing under the identifier the request named. |
 | `limrun_api_rate_limited` | The account API is taking this key's requests too fast to answer them. |

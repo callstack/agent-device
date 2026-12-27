@@ -153,7 +153,8 @@ test('lists all tracked omissions and accepts only explicit overrides through th
   assert.ok(text.includes('"ignored" (1 byte) [edited]'));
   assert.deepEqual((await preview(['extra'])).untracked, ['cached']);
   assert.ok(text.includes('".env.test" (7 bytes)'));
-  assert.match(text, /Nothing sent or billed/);
+  assert.match(text, /No source was sent. Nothing was billed./);
+  assert.match(text, /API key or CLI login is required. Run agent-device auth login/);
   assert.equal(sendToDaemon.mock.calls.length, 0);
   await assert.rejects(preview(['../x']), {
     details: { reason: 'build_invalid_path', path: '../x' },
@@ -347,7 +348,7 @@ test.each([
   };
   await withCapturedStderrAsync(async () => {
     const { signal } = controller;
-    const options = { flags, env: host.env, signal, client, approval: 'approved', timings };
+    const options = { flags, host, signal, client, approval: 'approved', timings };
     const result = withBuildSource(host, [], signal, (preview, sourceDir, cleanup) =>
       approvedBuild({ ...options, preview, sourceDir, cleanup }),
     );
@@ -678,7 +679,7 @@ test('bounds cancellation but keeps both directories until the builder settles',
     const { client } = fakeDevice();
     const result = withBuildSource(host, [], signal, async (preview, sourceDir, cleanup) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const options = { flags: approval, env: host.env, signal, client, approval: 'ok' };
+      const options = { flags: approval, host, signal, client, approval: 'ok' };
       const timings = startBuildTimings();
       return approvedBuild({ ...options, preview, sourceDir, cleanup, timings });
     });
