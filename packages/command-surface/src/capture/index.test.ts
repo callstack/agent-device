@@ -19,6 +19,10 @@ test('snapshot, diff and wait accept zero depth and reject negative depth', () =
   }
 });
 
+test('structured diff rejects the CLI-only screenshot kind', () => {
+  expectInvalidArgs(() => diffCommandFacet.metadata.readInput({ kind: 'screenshot' }), 'kind');
+});
+
 function flags(overrides: Partial<CliFlags> = {}): CliFlags {
   return overrides as CliFlags;
 }

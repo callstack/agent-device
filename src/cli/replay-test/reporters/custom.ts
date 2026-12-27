@@ -23,8 +23,19 @@ const OPTIONAL_REPORTER_HOOKS = [
 export async function createCustomReplayTestReporter(
   spec: Extract<ReplayTestReporterSpec, { kind: 'custom' }>,
 ): Promise<ReplayTestReporter> {
-  const modulePath = resolveCustomReporterModulePath(spec.modulePath);
-  const module = await importCustomReporterModule(modulePath);
+  const isFileUrl = spec.modulePath.startsWith('file:');
+  const modulePath = isFileUrl ? spec.modulePath : path.resolve(expandUserHomePath(spec.modulePath));
+  let module: CustomReporterModule;
+  try {
+    const href = isFileUrl ? modulePath : pathToFileURL(modulePath).href;
+    module = await import(href);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new AppError(
+      'INVALID_ARGS',
+      `Failed to load custom test reporter ${modulePath}: ${message}`,
+    );
+  }
   const factory = readCustomReporterFactory(module, spec.modulePath);
   const reporter = await factory({ spec: spec.raw, modulePath });
   return validateCustomReplayTestReporter(reporter, spec.modulePath);
@@ -44,24 +55,6 @@ function readCustomReporterFactory(
   return typeof exported === 'function'
     ? (exported as ReplayTestReporterFactory)
     : () => exported as ReplayTestReporter;
-}
-
-function resolveCustomReporterModulePath(modulePath: string): string {
-  if (modulePath.startsWith('file:')) return modulePath;
-  return path.resolve(expandUserHomePath(modulePath));
-}
-
-async function importCustomReporterModule(modulePath: string): Promise<CustomReporterModule> {
-  try {
-    const href = modulePath.startsWith('file:') ? modulePath : pathToFileURL(modulePath).href;
-    return (await import(href)) as CustomReporterModule;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new AppError(
-      'INVALID_ARGS',
-      `Failed to load custom test reporter ${modulePath}: ${message}`,
-    );
-  }
 }
 
 function validateCustomReplayTestReporter(

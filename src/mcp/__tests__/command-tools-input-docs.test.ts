@@ -27,7 +27,6 @@ const UNDESCRIBED_TOOL_INPUTS = new Set([
   'events.cursor',
   'events.limit',
   'find.action',
-  'find.depth',
   'find.first',
   'find.last',
   'find.locator',
