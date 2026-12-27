@@ -191,10 +191,7 @@ test('WebDriver iOS facts derive heading and selected from the Appium traits tog
   assert.equal('selected' in section!, false);
   assert.deepEqual([home?.heading, home?.selected], [true, true]);
   assert.equal(explicit?.heading, false);
-  assert.deepEqual(
-    ['heading' in plain!, 'selected' in plain!],
-    [false, false],
-  );
+  assert.deepEqual(['heading' in plain!, 'selected' in plain!], [false, false]);
 });
 
 test('the Appium traits attribute stays an iOS fact on Android', () => {
