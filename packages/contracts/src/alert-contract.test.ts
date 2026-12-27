@@ -113,7 +113,6 @@ type AlertChoiceCase = {
   labels: string[];
   action: 'accept' | 'dismiss';
   expected: number | null;
-  xctestPopupMarkerExpected?: number | null;
 };
 const alertChoiceCases = JSON.parse(
   fs.readFileSync(

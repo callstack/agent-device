@@ -571,33 +571,46 @@ function readProviderContribution(value: Record<string, unknown>): string {
     throw invalidPlugin('Plugin provider must be a lowercase id such as "example"');
   }
   const provider = value.provider;
-  assertCredentials(value.credentials);
-  if (value.connection !== undefined) assertConnection(value.connection);
   if (
     value.build !== undefined &&
-    (!isRecord(value.build) || typeof value.build.run !== 'function')
+    !(isRecord(value.build) && typeof value.build.run === 'function')
   )
     throw invalidPlugin('Plugin build must provide run(request, context)');
   if (
-    value.hostedAttachment !== undefined &&
-    (!isRecord(value.hostedAttachment) ||
-      typeof value.hostedAttachment.inspect !== 'function' ||
-      typeof value.hostedAttachment.bind !== 'function' ||
-      (value.hostedAttachment.attachMode !== undefined &&
-        value.hostedAttachment.attachMode !== 'direct') ||
-      // A later contract can name platforms that this core does not know.
-      (value.hostedAttachment.platforms !== undefined &&
-        !(
-          Array.isArray(value.hostedAttachment.platforms) &&
-          value.hostedAttachment.platforms.every((platform) => typeof platform === 'string')
-        )))
+    value.build !== undefined &&
+    value.setup === undefined &&
+    value.credentials === undefined &&
+    value.connection === undefined &&
+    value.hostedAttachment === undefined
+  )
+    return provider;
+  assertCredentials(value.credentials);
+  if (value.connection !== undefined) assertConnection(value.connection);
+  if (value.hostedAttachment !== undefined) assertHostedAttachment(value.hostedAttachment);
+  if (typeof value.setup !== 'function')
+    throw invalidPlugin(
+      'Plugin must provide setup(host), or only build.run(request, context) to offer builds only',
+    );
+  return provider;
+}
+
+function assertHostedAttachment(attachment: unknown): void {
+  if (
+    !isRecord(attachment) ||
+    typeof attachment.inspect !== 'function' ||
+    typeof attachment.bind !== 'function' ||
+    (attachment.attachMode !== undefined && attachment.attachMode !== 'direct') ||
+    // A later contract can name platforms that this core does not know.
+    (attachment.platforms !== undefined &&
+      !(
+        Array.isArray(attachment.platforms) &&
+        attachment.platforms.every((platform) => typeof platform === 'string')
+      ))
   ) {
     throw invalidPlugin(
       'Plugin hostedAttachment must provide inspect and bind, attachMode may only be "direct", and platforms must be an array of names',
     );
   }
-  if (typeof value.setup !== 'function') throw invalidPlugin('Plugin must provide setup(host)');
-  return provider;
 }
 
 function assertCredentials(credentials: unknown): void {

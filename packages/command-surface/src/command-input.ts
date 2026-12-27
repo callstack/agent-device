@@ -383,9 +383,13 @@ function readPointArray(record: Record<string, unknown>, key: string): PointInpu
   });
 }
 
+export function snapshotDepthField() {
+  return integerField('Snapshot traversal depth.', { min: 0 });
+}
+
 export function selectorSnapshotFields() {
   return {
-    depth: integerField('Snapshot traversal depth.', { min: 0 }),
+    depth: snapshotDepthField(),
     scope: stringField('Snapshot scope selector used before resolution.'),
     raw: booleanField('Use raw snapshot data during selector resolution.'),
   };

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { loadProviderPlugin } from '../connection/provider-policy.ts';
@@ -11,7 +12,7 @@ import { writeStderr } from '../process-exit.ts';
 import type { BuildTimings } from './build-timings.ts';
 import type { BuildCleanup, Preview } from './build-source.ts';
 
-const JOB = {
+export const JOB = {
   // Specify --send-source, a builder, iOS and a positive vendor time limit.
   options: { reason: 'build_invalid_options' },
   // Name an environment variable that holds the build account key.
@@ -138,6 +139,7 @@ async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, key: stri
 }
 
 export type ApprovedBuild = {
+  cloudSelectors?: DeviceSelector;
   flags: CliFlags;
   env: NodeJS.ProcessEnv;
   preview: Preview;
@@ -206,9 +208,11 @@ export async function approvedBuild(options: ApprovedBuild) {
     )
       throw new AppError(
         error.code,
-        `No build was started. ${failure.message}`,
+        signal.aborted
+          ? 'Build canceled before dispatch.'
+          : `No build was started. ${failure.message}`,
         {
-          ...JOB.refused,
+          ...(signal.aborted ? VERIFICATION.canceled : JOB.refused),
           job: { state: 'not-started' },
           pluginReason: failure.pluginReason,
           dispatched: 'no',

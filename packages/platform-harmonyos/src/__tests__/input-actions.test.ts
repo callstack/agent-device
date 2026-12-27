@@ -101,8 +101,29 @@ test('HarmonyOS scroll derives a viewport-aware swipe plan', async () => {
     plan.y1,
     plan.x2,
     plan.y2,
-    456,
+    219,
   ]);
+});
+
+test('HarmonyOS scroll converts the requested duration to a uiInput swipe velocity', async () => {
+  readHarmonyGestureViewport.mockResolvedValue({ x: 0, y: 0, width: 402, height: 874 });
+
+  for (const durationMs of [2_000, 500, 0, 10_000]) {
+    await scrollHarmony(hdc, DEVICE, 'down', { pixels: 600, durationMs });
+  }
+
+  assert.deepEqual(
+    hdc.calls.map((call) => call.args.at(-1)),
+    [300, 1_200, 40_000, 200],
+  );
+});
+
+test('HarmonyOS scroll keeps its default velocity without a requested duration', async () => {
+  readHarmonyGestureViewport.mockResolvedValue({ x: 0, y: 0, width: 402, height: 874 });
+
+  await scrollHarmony(hdc, DEVICE, 'down', { pixels: 600 });
+
+  assert.equal(hdc.calls[0]?.args.at(-1), 300);
 });
 
 const PHONE = { x: 0, y: 0, width: 402, height: 874 };

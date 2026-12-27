@@ -88,7 +88,7 @@ A missing installation returns `plugin-not-installed` with the package and insta
 
 `source` is `builtin`, `store`, or `embedder` for a plugin supplied by an embedding host.
 
-- **Active** means the claim is available.
+- **Active** means the claim is available. An entry with `"buildsOnly": true` offers builds and no devices.
 - **Dormant** means the provider is installed and needs a prerequisite such as credentials. The JSON entry includes `dormant.reason`, `dormant.message`, and a hint when supplied. A lease or app catalog request that selects the provider returns that reason and hint. Follow the hint on the daemon host, then restart the daemon.
 - **Failed** means the claim encountered an error. The JSON entry includes an `error` with `code`, `message`, and a `reason` such as `invalid_plugin`, `incompatible-plugin-api`, or `duplicate_provider`. Fix or remove the package, then stop the daemon so the next command starts a new one.
 
@@ -96,7 +96,7 @@ When a daemon's `daemon.json` cannot be used, `daemon status` says so instead of
 
 When the daemon stops, it closes every plugin once: each runtime shuts down, then its `dispose` runs. A step that fails is logged as `provider_plugin_cleanup_failed` with the provider and step, and the other plugins still close.
 
-`plugins list --json` works without a daemon. It lists your installed plugins with their provider and whether their factory loads and validates; whether `setup` succeeds shows only in a running daemon's inventory. When a daemon is running for the same `--state-dir`, it also reports that daemon's inventory under `daemon`.
+`plugins list --json` works without a daemon. It lists your installed plugins with their provider and whether their factory loads and validates; whether `setup` succeeds shows only in a running daemon's inventory. A plugin that offers builds and no devices is marked `builds only`, or `"buildsOnly": true` in JSON. When a daemon is running for the same `--state-dir`, it also reports that daemon's inventory under `daemon`.
 
 When two plugins claim the same provider, the first one wins: bundled providers, then installed plugins in package-name order, then plugins supplied by an embedding host. The others are `failed` with `duplicate_provider`. The first claim holds through both dormant and failed setup outcomes. `cloud` and `proxy` are reserved and can't be claimed.
 
@@ -125,11 +125,11 @@ The interface is experimental. A plugin package exports a factory at `./agent-de
 ```
 
 ```ts
-import type { AgentDevicePlugin } from 'agent-device/plugins';
+import type { ProviderAgentDevicePlugin } from 'agent-device/plugins';
 
 type ExampleOptions = { credentials?: { username: string; accessKey: string } };
 
-const example = (options: ExampleOptions = {}): AgentDevicePlugin => ({
+const example = (options: ExampleOptions = {}): ProviderAgentDevicePlugin => ({
   apiVersion: 3,
   contributes: [
     {
@@ -146,6 +146,8 @@ const example = (options: ExampleOptions = {}): AgentDevicePlugin => ({
 
 export default example;
 ```
+
+A provider that offers devices uses the `ProviderAgentDevicePlugin` type.
 
 The `agent-device` field in `package.json` declares the contract version and the static claims: `provider` and `replayBackend` name their id, and `replayExecution: true` claims native `ad` execution. Before any import, the host checks the package identity, that the resolved entry stays inside the package, the `apiVersion`, the Node floor from `engines.node`, and that each declared claim is unreserved. The first claim of a kind and id wins, and the claim holds even when that package then fails to load. After the factory runs with its options, the returned claims must equal the declared ones, in any order; a mismatch invalidates the package.
 
@@ -181,6 +183,30 @@ Incompatible contract changes require a new `apiVersion`; there is no compatibil
 ### Credentials
 
 List the environment variables the provider reads in `credentials.variables`. A local daemon keeps the values it started with; when the shell holds different ones, the first command that allocates a lease refuses with reason `provider-credentials-changed` until the daemon is stopped. The check treats a whitespace-only value as unset. If a lease reads fewer variables on one backend, narrow them with `credentials.byBackend`, for example `{ "android-instance": ["EXAMPLE_API_KEY"] }`. The Limrun plugin declares its account variables and each platform's instance variables this way, so a change to the iOS instance variables does not invalidate an Android lease. Credentials the caller passes as factory options are not in the environment, so list no variable for them.
+
+### Offer builds only
+
+To offer cloud builds without devices, return a provider contribution with `build` and no `setup`. The `package.json` fields stay the same, with `"provider": "example-builds"`:
+
+```ts
+import type { AgentDevicePlugin } from 'agent-device/plugins';
+import { runBuild } from './build.js';
+
+const exampleBuilds = (): AgentDevicePlugin => ({
+  apiVersion: 3,
+  contributes: [{ kind: 'provider', provider: 'example-builds', build: { run: runBuild } }],
+});
+
+export default exampleBuilds;
+```
+
+Your users select it with `agent-device build --builder example-builds`. Leave out `credentials`, `connection` and `hostedAttachment`: they apply to devices, and a build receives its account key in `context.env.AGENT_DEVICE_BUILD_KEY`. `agent-device connect example-builds` returns `provider-builds-only`.
+
+An agent-device release without support for build-only plugins lists the plugin as `failed` with reason `invalid_plugin`. Other plugins keep working.
+
+### Build time limit
+
+The vendor must enforce `request.maxMinutes` on the build, even if the CLI loses contact. A timer in your plugin is not enough. If the vendor can't enforce the limit, refuse before you contact it. Throw an `AppError` with `details.dispatched` set to `'no'`, and the CLI reports `No build was started.` followed by your message. Set `dispatched: 'no'` only when no job can exist.
 
 ### Build cancellation
 

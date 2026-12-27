@@ -9,6 +9,7 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { readSerializedSnapshotCaptureAnnotations } from '@agent-device/contracts/capture';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import { openSnapshotFailureUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import type { OpenApplicationOutcome } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import { dispatchSnapshotViaRuntime } from '../../snapshot-runtime.ts';
 import type { SessionRef } from '../../../core/session-state.ts';
@@ -45,6 +46,8 @@ type OpenSnapshotParams = {
   sessionStore: SessionStore;
   openResponse: DaemonResponse;
   launchedAtMs: number | undefined;
+  /** The launch already proved how it ended, so the exit needs no state read. */
+  endedBy?: OpenApplicationOutcome['endedBy'];
   inspectFacts: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice: BindDeviceRuntime;
@@ -126,25 +129,23 @@ function lacksOpenedAndroidApp(
 }
 
 async function confirmedExit(
-  { ref, req, bindDevice, launchedAtMs }: OpenSnapshotParams,
+  { ref, req, bindDevice, launchedAtMs, endedBy }: OpenSnapshotParams,
   data: Record<string, unknown> | undefined,
 ): Promise<ConfirmedExit | undefined> {
   const session = ref.session;
   if (!session.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
   if (hasUnresolvedAppTarget(ref, req, data)) return;
   // Only an owner that reports the launch can confirm how it ended on Android.
-  if (session.device.platform === 'android' && launchedAtMs === undefined) return;
+  if (session.device.platform === 'android' && launchedAtMs === undefined && !endedBy) return;
   try {
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
-    const state = await operations.appState?.({
-      appBundleId: session.appBundleId,
-      launchedAtMs,
-    });
-    if (state?.applicationState === 'notRunning') {
+    const { appBundleId } = session;
+    const readState = async () => await operations.appState?.({ appBundleId, launchedAtMs });
+    if (endedBy || (await readState())?.applicationState === 'notRunning') {
       return {
         hint: exitEvidenceHint(
           ref.address,
-          session.appBundleId,
+          appBundleId,
           facts.pullDebugCrashes.available,
           facts.appLogStart.available,
         ),

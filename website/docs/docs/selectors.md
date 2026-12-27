@@ -35,6 +35,9 @@ Actions:
 - `wait [timeoutMs]`
 - `get text`, `get attrs`
 
+Extra arguments after an action return `INVALID_ARGS` before dispatch. For example,
+`find "Save" click list` sends no click. Only `fill` and `type` combine multiple words into a text value.
+
 `list` is read-only: it returns every match with its `@ref` and never taps, so use it to inspect
 matches before you act. `find` has no `longpress` or `swipe` action; run `list`, then run the gesture
 on the ref you picked, for example `longpress @e14`.
@@ -81,6 +84,11 @@ contains `=` or `||`, looks like a `@ref`, or is two numbers such as `10 20` (re
 `text="..."`, for example `agent-device press 'text="Hidden"'`.
 If more than one actionable element matches, the command refuses before dispatch. Use a current
 `@ref` or a more specific selector to choose the target.
+
+On iOS, the app and its back button can share a label. When they match on one ancestor chain,
+`press`, `click`, `fill`, and `longpress` ignore the non-hittable `UIApplication` root when choosing
+the control. For example, `press 'label="Settings"'` can select the Settings back button.
+Two separate buttons with that label still give `AMBIGUOUS_MATCH`.
 
 A selector expression is one or more terms separated by spaces, and an element must match every
 term. A term is `key=value`, or a boolean key alone, which means `key=true`: `role=switch checked`

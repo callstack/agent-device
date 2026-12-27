@@ -7,6 +7,7 @@ import {
   discloseDispatch,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
 import { sleep } from '@agent-device/host-kit/retry';
 import {
   fromLimrunOrgApi,
@@ -73,7 +74,10 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
   const errors = new Set<string>();
   let tail = '';
   let remaining = 4000;
-  function collect(line: string) {
+  function collect(redacted: string) {
+    const line = redacted
+      .replaceAll('/Users/limrun/work/source/', '')
+      .replaceAll('/Users/limrun/work/', '');
     if (!line) return;
     tail = (tail ? tail + '\n' + line : line).slice(-4000);
     if (remaining <= 0 || errors.size >= 20 || !/error:|^\s*\[x\]\s/i.test(line)) return;
@@ -233,7 +237,7 @@ function createFailure(error: unknown, key: string) {
   const status = failure.details?.status;
   if (typeof status !== 'number' || ![400, 401, 402, 403, 404, 422, 429].includes(status))
     return failure;
-  const message = (error as { error?: { message?: unknown } }).error?.message;
+  const message = isRecord(error) && isRecord(error.error) ? error.error.message : undefined;
   const reason =
     typeof message === 'string' ? safeTerminationReason(message, [key]) : failure.details?.reason;
   return new AppError(failure.code, `${failure.message} ${reason}`, {

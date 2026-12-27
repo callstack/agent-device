@@ -1,6 +1,7 @@
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { AppError } from '@agent-device/kernel/errors';
-import { loginWithDeviceAuth, removeCliSession, summarizeCliSession } from '../auth-session.ts';
+import { loginWithDeviceAuth, summarizeCliSession } from '../auth-session.ts';
+import { removeCliSession } from '../auth-session-logout.ts';
 import { readReusableCliSession } from '../auth-session-reuse.ts';
 import { writeCommandOutput } from './shared.ts';
 import type { ClientCommandHandler } from './router-types.ts';
@@ -50,10 +51,21 @@ export const authCommand: ClientCommandHandler = async ({ positionals, flags, ho
     return true;
   }
   if (subcommand === 'logout') {
-    const removed = await removeCliSession({ stateDir });
-    await writeCommandOutput(flags, { authenticated: false, removed }, () =>
-      removed ? 'Removed stored cloud CLI session.' : 'No stored cloud CLI session.',
-    );
+    const result = await removeCliSession({ stateDir, env: host.env });
+    const data = {
+      authenticated: result.changed ? summarizeCliSession({ stateDir }).authenticated : false,
+      ...result,
+      ...(result.removed && !result.cloudSessionEnded
+        ? { hint: 'Revoke the session in the cloud dashboard.' }
+        : {}),
+    };
+    await writeCommandOutput(flags, data, () => {
+      if (result.changed) return 'The stored login changed. Logout skipped.';
+      if (!result.removed) return 'No stored cloud CLI session.';
+      return result.cloudSessionEnded
+        ? 'Removed the local login. The cloud session has ended.'
+        : 'Removed the local login, but could not end the cloud session. Revoke it in the cloud dashboard.';
+    });
     return true;
   }
   throw new AppError('INVALID_ARGS', 'auth accepts only: status, login, logout');

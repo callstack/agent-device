@@ -9,7 +9,7 @@ import {
   booleanSchema,
   constSchema,
   enumSchema,
-  integerField,
+  snapshotDepthField,
   jsonSchemaField,
   numberSchema,
   objectSchema,
@@ -65,12 +65,12 @@ export const DIFF_COMMAND_OUTPUT_SCHEMAS = {
 } satisfies Pick<Record<keyof CommandResultMap, JsonSchema>, 'diff'>;
 
 const diffCommandDescription =
-  'Compare accessibility snapshots or screenshots to identify UI changes. Snapshot comparisons report semantic tree changes; screenshot comparisons report pixel differences.';
+  'Compare accessibility snapshots or screenshots to identify UI changes. Snapshot comparisons use the session baseline and take no file arguments. They report semantic tree changes. Screenshot comparisons report pixel differences.';
 
 const diffCommandMetadata = defineFieldCommandMetadata(DIFF_COMMAND_NAME, diffCommandDescription, {
   kind: requiredField(jsonSchemaField<'snapshot'>({ type: 'string', const: 'snapshot' })),
   interactiveOnly: booleanField(),
-  depth: integerField(),
+  depth: snapshotDepthField(),
   scope: stringField(),
   raw: booleanField(),
 });
@@ -97,6 +97,12 @@ export const diffCliReader: CliReader = (positionals, flags) => {
   if (positionals[0] !== 'snapshot') {
     throw new AppError('INVALID_ARGS', 'Only diff snapshot is available through this parser.');
   }
+  if (positionals.length > 1) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'diff snapshot uses the session baseline. Remove the extra positional argument.',
+    );
+  }
   return {
     ...commonInputFromFlags(flags),
     kind: 'snapshot',
@@ -116,8 +122,9 @@ export const diffCommandFacet = defineCommandFacet({
   effect: 'write',
   text: {
     summary: 'Diff snapshot or screenshot',
-    searchHint: 'visual regression baseline',
+    searchHint: 'visual regression',
     cliDetail:
+      'For screenshot comparisons, choose an --out path that keeps the diff and its current overlay separate from both input images. ' +
       'Snapshot comparisons report text only: --out is the diff PNG path screenshot comparisons write, and `diff snapshot` never writes a file. Screenshot --threshold is a per-pixel RGB tolerance: 0 requires exact colors and 1 ignores color differences; the current image scales proportionally to the baseline width and aligns top-left. Scaled height rounds to the nearest pixel (minimum 1). Extra or missing bottom rows always count as differences, even at threshold 1. The originals remain unchanged. When dimensions differ, normalization metadata reports original, scaled and compared sizes; region coordinates use comparison pixels. Both screenshot inputs are decoded from their bytes, so a baseline or current image may be PNG or JPEG, and the diff image is always PNG. JPEG is lossy, so keep --threshold above 0 whenever either input is JPEG. Live iOS simulator screenshot diffs normalize status-bar chrome by default; use screenshot --normalize-status-bar when capturing reusable baselines. Use --screen-mask black for a live iOS simulator capture with a black screen outline, and use the same option when creating its baseline. --screen-mask is refused when current.png is supplied; saved images are compared unchanged.',
   },
   metadata: diffCommandMetadata,

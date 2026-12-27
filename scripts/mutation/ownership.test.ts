@@ -84,7 +84,7 @@ test('barrel re-exports reach the module each imported name comes from, and only
       fs.writeFileSync(path.join(root, file), source);
     };
     write('package.json', JSON.stringify({ name: 'barrel-fixture', type: 'module' }));
-    write('src/kernel.ts', 'export const value = 1;');
+    write('src/kernel.ts', 'export const value = 1;\nexport type KernelShape = object;');
     write('src/other.ts', 'export const unrelated = 2;');
     write('src/renamed.ts', "export { value as renamed } from './kernel.ts';");
     write('src/star.ts', "export * from './other.ts';\nexport * from './kernel.ts';");
@@ -98,6 +98,26 @@ test('barrel re-exports reach the module each imported name comes from, and only
     write('src/star-other.test.ts', "import { unrelated } from './star.ts';");
     write('src/forwarded.test.ts', "import { value } from './forwarded.ts';");
     write('src/helper.test.ts', "import { run } from './__tests__/helper.ts';");
+    write(
+      'src/hub.ts',
+      "export const own = 3;\nexport default own;\nexport type Shape = object;\nexport { value } from './kernel.ts';",
+    );
+    write('src/hub-own.test.ts', "import { own } from './hub.ts';");
+    write('src/hub-forwarded.test.ts', "import { type Shape, value } from './hub.ts';");
+    write('src/hub-namespace.test.ts', "import * as hub from './hub.ts';");
+    write('src/hub-rest.test.ts', "const { value, ...rest } = await import('./hub.ts');");
+    write('src/hub-computed.test.ts', "const { value, [key]: other } = await import('./hub.ts');");
+    write('src/hub-default.test.ts', "import hub, { value } from './hub.ts';");
+    write('src/hub-default-name.test.ts', "import { default as hub, value } from './hub.ts';");
+    write(
+      'src/mixed.ts',
+      [
+        "export type { KernelShape } from './kernel.ts';",
+        "export { value } from './kernel.ts';",
+        "export { unrelated } from './other.ts';",
+      ].join('\n'),
+    );
+    write('src/mixed.test.ts', "import { type KernelShape, unrelated } from './mixed.ts';");
     runCmdSync('git', ['add', '.'], { cwd: root });
     const reaches = (testFile: string) => importedBy(testFile, root).has('src/kernel.ts');
     assert.equal(reaches('src/renamed.test.ts'), true, 'export { a as b } from');
@@ -105,6 +125,16 @@ test('barrel re-exports reach the module each imported name comes from, and only
     assert.equal(reaches('src/star-other.test.ts'), false, 'export * of a name the kernel lacks');
     assert.equal(reaches('src/forwarded.test.ts'), true, 'import then export');
     assert.equal(reaches('src/helper.test.ts'), true, 'test support code');
+    const reachesHub = (testFile: string) => importedBy(testFile, root).has('src/hub.ts');
+    assert.equal(reachesHub('src/hub-own.test.ts'), true, 'a name the module declares');
+    assert.equal(reachesHub('src/hub-forwarded.test.ts'), false, 'only a forwarded value');
+    assert.equal(reaches('src/hub-forwarded.test.ts'), true, 'the forwarded value');
+    assert.equal(reachesHub('src/hub-namespace.test.ts'), true, 'an import that names nothing');
+    assert.equal(reachesHub('src/hub-rest.test.ts'), true, 'a dynamic import with a rest element');
+    assert.equal(reachesHub('src/hub-computed.test.ts'), true, 'a computed property');
+    assert.equal(reachesHub('src/hub-default.test.ts'), true, 'a default beside a name');
+    assert.equal(reachesHub('src/hub-default-name.test.ts'), true, 'the default it declares');
+    assert.equal(reaches('src/mixed.test.ts'), false, 'a type beside a value through a barrel');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

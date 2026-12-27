@@ -204,7 +204,13 @@ function admitPerfOperation(req: DaemonRequest): void {
     kind: req.flags?.kind,
     outPath: req.flags?.out,
   });
-  const plan = resolvePerfRuntimePlan(request);
+  // An omitted kind changes nothing here: every native stop and report is refused.
+  const plan = resolvePerfRuntimePlan(request, (action) =>
+    refuseBoundedCompositeResourceOperation(
+      req,
+      action === 'stop' ? 'perf:capture-stop' : 'perf:profile-report',
+    ),
+  );
   refuseBoundedCompositeResourceOperation(req, `perf:${plan.kind}`);
 }
 

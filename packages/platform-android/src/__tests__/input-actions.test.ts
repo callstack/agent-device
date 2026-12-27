@@ -2,6 +2,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   backAndroid,
+  getAndroidScreenSize,
   homeAndroid,
   longPressAndroid,
   pressAndroid,
@@ -198,6 +199,30 @@ test('scrollAndroid leaves a swipe that already fits its container unchanged', a
     assert.deepEqual(result, unclamped);
   });
 });
+
+test.each([
+  { list: 'inset', keyboard: undefined, y: 400, height: 1000, pixels: 875 },
+  { list: 'full-height', keyboard: undefined, y: 100, height: 2100, pixels: 1824 },
+  { list: 'part-covered', keyboard: LOWER_HALF_KEYBOARD, y: 100, height: 2000, pixels: 1270 },
+])(
+  'scrollAndroid sizes a default pass to the $list list, capped at 0.8 of the viewport',
+  async ({ keyboard, y, height, pixels }) => {
+    const listPassRect = { x: 0, y, width: 1080, height };
+    await withFakeAdb(
+      helperRouteAdb({ ...PORTRAIT_WINDOW, ...(keyboard ? { keyboard } : {}) }),
+      async ({ device }) => {
+        const result = await scrollAndroid(device, 'down', { listPassRect });
+        assert.equal(result.pixels, pixels);
+        assert.ok(strictlyInsideRows(swipeSpan(result), listPassRect));
+        const fling = await scrollAndroid(device, 'down', {
+          listPassRect,
+          releaseBehavior: 'inertial',
+        });
+        assert.deepEqual(fling, await scrollAndroid(device, 'down'));
+      },
+    );
+  },
+);
 
 test('scrollAndroid refuses rather than flinging into a keyboard that owns the window', async () => {
   // A landscape IME leaves 40px of a 900px window: a swipe there reads as a stuck surface, so the
@@ -451,6 +476,25 @@ test('pressAndroidHardwareButton presses each named key as its own one keyevent'
       },
     );
   }
+});
+
+test.each([
+  {
+    stdout: '  Display: mDisplayId=0\n    init=1440x3120 560dpi cur=1440x3120\n',
+    size: { width: 1440, height: 3120 },
+  },
+  {
+    stdout:
+      '  Display: mDisplayId=0\n    init=1440x3120 560dpi base=1080x2340 560dpi cur=2340x1080\n',
+    size: { width: 2340, height: 1080 },
+  },
+])('getAndroidScreenSize reads $size.width x $size.height', async ({ stdout, size }) => {
+  await withFakeAdb(
+    () => ({ stdout, stderr: '', exitCode: 0 }),
+    async () => {
+      assert.deepEqual(await getAndroidScreenSize(ANDROID_EMULATOR), size);
+    },
+  );
 });
 
 test('pressAndroidEnter presses the ENTER keyevent', async () => {

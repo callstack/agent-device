@@ -1,14 +1,23 @@
 import { describe, expect, test } from 'vitest';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { alertCliReader, alertDaemonWriter } from './alert.ts';
-import { diffCliReader } from './diff.ts';
+import { diffCommandFacet, diffCliReader } from './diff.ts';
 import {
   screenshotCliReader,
   screenshotDaemonWriter,
   screenshotCommandFacet,
 } from './screenshot.ts';
-import { snapshotCliReader } from './snapshot.ts';
-import { waitCliReader, waitDaemonWriter } from './wait.ts';
+import { snapshotCommandFacet, snapshotCliReader } from './snapshot.ts';
+import { waitCommandFacet, waitCliReader, waitDaemonWriter } from './wait.ts';
+
+test('snapshot, diff and wait accept zero depth and reject negative depth', () => {
+  for (const { metadata } of [snapshotCommandFacet, diffCommandFacet, waitCommandFacet]) {
+    const input = metadata.name === 'diff' ? { kind: 'snapshot' } : {};
+    expect(metadata.inputSchema.properties?.depth).toMatchObject({ minimum: 0 });
+    expect(metadata.readInput({ ...input, depth: 0 })).toMatchObject({ depth: 0 });
+    expectInvalidArgs(() => metadata.readInput({ ...input, depth: -1 }), 'depth');
+  }
+});
 
 function flags(overrides: Partial<CliFlags> = {}): CliFlags {
   return overrides as CliFlags;
@@ -143,7 +152,42 @@ describe('capture command interface', () => {
       command: 'wait',
       positionals: ['text', 'Ready', '5000'],
     });
+    expect(waitDaemonWriter({ durationMs: 0 }).positionals).toEqual(['0']);
+    expect(waitDaemonWriter({ ref: '@e1', timeoutMs: 5000 }).positionals).toEqual(['@e1', '5000']);
+    expect(waitDaemonWriter({ selector: 'id=a' }).positionals).toEqual(['id=a']);
+    expectInvalidArgs(() => waitDaemonWriter({ selector: '' }), 'Invalid wait selector');
+    expectInvalidArgs(() => waitDaemonWriter({ absent: '' }), 'Invalid wait absent selector');
     expectInvalidArgs(() => waitDaemonWriter({ text: 'Ready', ref: '@e1' }), 'exactly one');
+  });
+
+  test.each([
+    { args: ['0', 'label="Ready"'] },
+    { args: ['1', '200'] },
+    { args: ['-1'] },
+    { args: ['   '] },
+  ])('refuses invalid fixed waits $args', ({ args }) => {
+    expectInvalidArgs(() => waitCliReader(args, flags()), 'wait <ms>');
+  });
+
+  test.each([
+    { args: ['@e12', '2s'] },
+    { args: ['@e12', '-1'] },
+    { args: ['@e12', '   '] },
+    { args: ['@e12', 'extra', '2000'] },
+    { args: ['@e12', '1000', '2000'] },
+  ])('refuses invalid ref waits $args', ({ args }) => {
+    expectInvalidArgs(() => waitCliReader(args, flags()), 'wait @ref [timeoutMs]');
+  });
+
+  test.each([
+    { args: ['0'] },
+    { args: ['1500'] },
+    { args: ['@e12'] },
+    { args: ['@e12-s3', '0'] },
+    { args: ['@e12', '2000'] },
+    { args: ['text', '0042', '2000'] },
+  ])('preserves wait arguments $args through the CLI', ({ args }) => {
+    expect(waitDaemonWriter(waitCliReader(args, flags())).positionals).toEqual(args);
   });
 
   test('reads and writes strict wait absent targets', () => {
@@ -214,6 +258,14 @@ describe('capture command interface', () => {
 
   test('rejects wait stable combined with another target', () => {
     expectInvalidArgs(() => waitDaemonWriter({ stable: true, text: 'Ready' }), 'exactly one');
+  });
+
+  test('treats stable: false as inactive rather than a wait stable target', () => {
+    expectInvalidArgs(() => waitDaemonWriter({ stable: false }), 'exactly one');
+    expect(waitDaemonWriter({ stable: false, text: 'Ready', timeoutMs: 5000 })).toMatchObject({
+      command: 'wait',
+      positionals: ['text', 'Ready', '5000'],
+    });
   });
 
   test('rejects wait stable timeoutMs without quietMs', () => {

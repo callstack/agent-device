@@ -31,7 +31,8 @@ import type {
   DaemonResponse,
   DaemonResponseData,
 } from '@agent-device/kernel/contracts';
-import { isDeviceRotation, type DeviceRotation } from '@agent-device/contracts/device';
+import { isDeviceRotation } from '@agent-device/contracts/capture';
+import type { DeviceRotation } from '@agent-device/contracts/device';
 import {
   claimRequestDiagnosticsRecord,
   requestArtifactOwner,

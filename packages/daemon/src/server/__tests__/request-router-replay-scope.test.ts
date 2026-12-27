@@ -48,7 +48,11 @@ import {
 // Readiness is package-owned; hold the open at the fixture's platform-neutral readiness gate.
 import { awaitFixtureReadiness } from '../../__tests__/support/application-lifecycle-runtime-fixture.ts';
 import { parseDaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
-import { acquireDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
+import {
+  abandonDeviceClaim,
+  acquireDeviceClaim,
+  inspectDeviceClaims,
+} from '@agent-device/daemon-contracts/device-claims';
 import { platformResourceCleanupFixture } from '../../__tests__/support/platform-resource-cleanup-fixture.ts';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 import { toReplayTestAttemptOutcome } from '@agent-device/replay-port/session-test-outcome';
@@ -324,6 +328,73 @@ test('fresh replay retains a dynamically selected device through finalization', 
   await expect(replayResponse).resolves.toMatchObject({ ok: true });
   await externalResponse;
   expect(externalRequestSettled).toBe(true);
+});
+
+test('a replayed close waits for the device before it releases an abandoned claim', async () => {
+  const root = mkdtempForTestSync('agent-device-replay-close-lock-');
+  const replayPath = path.join(root, 'flow.ad');
+  fs.writeFileSync(replayPath, 'close\n');
+  const sessionStore = makeSessionStore('agent-device-replay-close-lock-');
+  const host = createTestHostEnvironment({
+    env: { ...process.env, AGENT_DEVICE_CLAIMS_DIR: path.join(root, 'claims') },
+  });
+  const claim = await acquireDeviceClaim({
+    env: host.env,
+    device: IOS_SIMULATOR,
+    session: 'default',
+    workspace: root,
+    stateDir: sessionStore.resolveDaemonStateDir(),
+    unleasedLocal: true,
+    reconcileOrphanedDeviceClaim: async () => ({ status: 'reconciled' as const }),
+  });
+  if (claim.status !== 'acquired') throw new Error('Expected an owned device claim');
+  await abandonDeviceClaim(claim.ownership, host.env);
+  sessionStore.publish('external', makeIosSession('external'));
+  let releaseDevice: () => void = () => {};
+  const deviceReleased = new Promise<void>((resolve) => {
+    releaseDevice = resolve;
+  });
+  let markDeviceBusy: () => void = () => {};
+  const deviceBusy = new Promise<void>((resolve) => {
+    markDeviceBusy = resolve;
+  });
+  systemRuntimeSpies.appSwitcher.mockImplementationOnce(async () => {
+    markDeviceBusy();
+    await deviceReleased;
+  });
+  const handler = createRequestHandler({
+    host,
+    createCommandSurface: testCreateCommandSurface,
+    logPath: path.join(root, 'daemon.log'),
+    token: 'test-token',
+    sessionStore,
+    leaseRegistry: new LeaseRegistry(),
+    deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
+    deviceInventoryGateways: createTestDeviceInventoryGateways(),
+    trackDownloadableArtifact: () => 'artifact-id',
+  });
+  const external = handler({
+    token: 'test-token',
+    session: 'external',
+    command: 'app-switcher',
+    positionals: [],
+    meta: { cwd: root, requestId: 'external-busy', sessionExplicit: true },
+  });
+  await deviceBusy;
+  const replay = handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'replay',
+    positionals: [replayPath],
+    meta: { cwd: root, requestId: 'replay-close-lock', sessionExplicit: true },
+  });
+  await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  expect(inspectDeviceClaims({}, host.env)).toHaveLength(1);
+
+  releaseDevice();
+  await external;
+  await expect(replay).resolves.toMatchObject({ ok: true });
+  expect(inspectDeviceClaims({}, host.env)).toEqual([]);
 });
 
 test('test runs a one-case suite whose script leaves a session open, passes, and closes the session', async () => {

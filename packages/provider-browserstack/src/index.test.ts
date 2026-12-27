@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
-import type { ProviderPluginHost, AgentDevicePlugin } from 'agent-device/plugins';
+import type {
+  AgentDevicePlugin,
+  ProviderAgentDevicePlugin,
+  ProviderPluginHost,
+} from 'agent-device/plugins';
 import { AppError } from '@agent-device/kernel/errors';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
 import browserstack from './index.ts';
@@ -50,7 +54,7 @@ function capturedAuthorization(): { read(): string | undefined } {
 }
 
 async function allocate(
-  provider: Extract<AgentDevicePlugin['contributes'][number], { kind: 'provider' }>,
+  provider: ProviderAgentDevicePlugin['contributes'][number],
   env: Record<string, string>,
 ) {
   const setup = await provider.setup(host(env));
