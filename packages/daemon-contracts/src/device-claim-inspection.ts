@@ -3,10 +3,9 @@ import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
   canonicalDeviceId,
+  deviceIdentityFlag,
   devicesOverlap,
   hostDeviceIdOf,
-  isApplePlatform,
-  isSerialAddressablePlatform,
   matchesPlatformSelector,
   type PlatformSelector,
 } from '@agent-device/kernel/device';
@@ -32,7 +31,9 @@ export const INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE =
 
 /**
  * The `close` that releases an abandoned claim, addressed to its recorded session and device in the
- * owning daemon. Undefined where that daemon would refuse it, or where no client can reach it.
+ * owning daemon. It also ends a session of that name on that device, and is refused while the name
+ * belongs to a session elsewhere. Undefined where no client can reach that daemon, or where it would
+ * refuse the caller.
  */
 export function abandonedDeviceClaimReleaseCommand(
   claim: DeviceClaim,
@@ -44,23 +45,14 @@ export function abandonedDeviceClaimReleaseCommand(
     stateDir: claim.stateDir,
   };
   if (!claim.unleasedLocal || !isDaemonOwnerReachable(owner)) return undefined;
+  const { family, id } = claim.device;
+  const identityFlag = deviceIdentityFlag(family);
   return [
     'agent-device close',
-    ...deviceIdentityFlag(claim.device, quoteWord),
+    identityFlag ? `--${identityFlag} ${quoteWord(id)}` : `--platform ${family}`,
     `--session ${quoteWord(claim.session)}`,
     `--state-dir ${quoteWord(claim.stateDir)}`,
   ].join(' ');
-}
-
-/** Empty for a host app, web session or desktop, whose claim id no device selector accepts. */
-function deviceIdentityFlag(
-  device: DeviceClaim['device'],
-  quoteWord: (value: string) => string,
-): string[] {
-  if (hostDeviceIdOf(device.id) !== device.id || device.appleOs === 'macos') return [];
-  if (isApplePlatform(device.family)) return [`--udid ${quoteWord(device.id)}`];
-  if (isSerialAddressablePlatform(device.family)) return [`--serial ${quoteWord(device.id)}`];
-  return [];
 }
 
 /**

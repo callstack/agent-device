@@ -205,7 +205,12 @@ function abandonedConflict(overrides: Partial<DeviceClaim> = {}): InspectedDevic
 test.each([
   ['an Android device', { family: 'android', id: 'emulator-5554' }, '--serial emulator-5554 '],
   ['an iOS simulator', { family: 'apple', appleOs: 'ios', id: 'SIM-1' }, '--udid SIM-1 '],
-  ['a Mac', { family: 'apple', appleOs: 'macos', id: 'host-macos-local' }, ''],
+  [
+    'a Mac',
+    { family: 'apple', appleOs: 'macos', id: 'host-macos-local' },
+    '--udid host-macos-local ',
+  ],
+  ['a web session', { family: 'web', id: 'agent-browser:session:checkout' }, '--platform web '],
 ] as const)('an abandoned claim of %s names the close that releases it', (_label, target, flag) => {
   const abandoned = abandonedConflict({ device: { name: 'x', kind: 'device', ...target } });
   const visible = buildDeviceClaimConflictError(device, abandoned, () => true);
@@ -213,7 +218,10 @@ test.each([
   assert.ok(!visible.ok && !hidden.ok);
   const command = `agent-device close ${flag}--session checkout --state-dir '${abandoned.claim!.stateDir}'`;
   assert.deepEqual(visible.error.details?.recovery, { command });
-  assert.equal(visible.error.hint, `Release the claim with: ${command}`);
+  assert.equal(
+    visible.error.hint,
+    `Release the claim with: ${command} (this also ends a session of that name on this device)`,
+  );
   assert.doesNotMatch(visible.error.message, /owned by/);
   assert.doesNotMatch(JSON.stringify(hidden.error), /state dir|agent-device close/);
 });

@@ -98,7 +98,7 @@ export function deviceClaimConflictError(
     ...buildDeviceClaimDiagnosticDetails(conflict),
     recovery: { command: recoveryCommand },
     hint: releaseCommand
-      ? `Release the claim with: ${releaseCommand}`
+      ? `Release the claim with: ${releaseCommand} (this also ends a session of that name on this device)`
       : buildDeviceClaimConflictHint(conflict, recoveryCommand),
     retriable: false,
     dispatched: 'no',

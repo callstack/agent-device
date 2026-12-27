@@ -255,7 +255,7 @@ function abandonedRefusalHint({ claim }: DeviceClaimStaleReleaseOutcome): string
   if (!claim) return NOTHING_RELEASED_NOTE;
   const close = abandonedDeviceClaimReleaseCommand(claim, shellQuoteIfNeeded);
   return close
-    ? `no session holds it; release it with: ${close}`
+    ? `no session holds it; release it with: ${close} (this also ends a session of that name on this device)`
     : `no session holds it and close cannot release it; stop its daemon: agent-device daemon stop --state-dir ${shellQuoteIfNeeded(claim.stateDir)}`;
 }
 
