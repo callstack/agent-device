@@ -407,24 +407,22 @@ test('fresh named sessions reject incompatible selector combinations before bind
       conflict: /--target=desktop/i,
     },
     {
-      name: 'macos-simulator-set',
-      flags: { iosSimulatorDeviceSet: '/tmp/tenant-a/set' },
+      name: 'macos-udid',
+      flags: { udid: 'SIM-001', iosSimulatorDeviceSet: '/tmp/tenant-a/set' },
       meta: { lockPolicy: 'reject', lockPlatform: 'macos' },
-      conflict: /--ios-simulator-device-set=\/tmp\/tenant-a\/set/i,
+      conflict: /--udid=SIM-001/i,
     },
     {
-      name: 'macos-other-udid',
-      flags: { udid: 'SIM-001' },
-      meta: { lockPolicy: 'reject', lockPlatform: 'macos' },
-      code: 'DEVICE_NOT_FOUND',
-      conflict: /No Apple device with UDID SIM-001/,
-    },
-    {
-      name: 'apple-macos-other-udid',
+      name: 'apple-macos-udid',
       flags: { platform: 'macos', udid: 'SIM-001' },
       meta: { lockPolicy: 'reject', lockPlatform: 'apple' },
-      code: 'DEVICE_NOT_FOUND',
-      conflict: /No Apple device with UDID SIM-001/,
+      conflict: /--udid=SIM-001/i,
+    },
+    {
+      name: 'macos-apple-simulator-udid',
+      flags: { platform: 'apple', udid: 'SIM-001' },
+      meta: { lockPolicy: 'reject', lockPlatform: 'macos' },
+      conflict: /--udid=SIM-001/i,
     },
     {
       name: 'apple-macos-simulator-set',
@@ -463,7 +461,7 @@ test('fresh named sessions reject incompatible selector combinations before bind
 
     expect(response.ok).toBe(false);
     if (!response.ok) {
-      expect(response.error.code).toBe('code' in testCase ? testCase.code : 'INVALID_ARGS');
+      expect(response.error.code).toBe('INVALID_ARGS');
       expect(response.error.message).toMatch(testCase.conflict);
     }
     expect(legacyDispatchCapture).not.toHaveBeenCalled();

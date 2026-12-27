@@ -203,12 +203,20 @@ function abandonedConflict(overrides: Partial<DeviceClaim> = {}): InspectedDevic
 }
 
 test.each([
-  ['an Android device', { family: 'android', id: 'emulator-5554' }, '--serial emulator-5554 '],
-  ['an iOS simulator', { family: 'apple', appleOs: 'ios', id: 'SIM-1' }, '--udid SIM-1 '],
+  [
+    'an Android device',
+    { family: 'android', id: 'emulator-5554' },
+    '--platform android --serial emulator-5554 ',
+  ],
+  [
+    'an iOS simulator',
+    { family: 'apple', appleOs: 'ios', id: 'SIM-1' },
+    '--platform apple --udid SIM-1 ',
+  ],
   [
     'a Mac',
     { family: 'apple', appleOs: 'macos', id: 'host-macos-local' },
-    '--udid host-macos-local ',
+    '--platform apple --udid host-macos-local ',
   ],
   [
     'a web session',

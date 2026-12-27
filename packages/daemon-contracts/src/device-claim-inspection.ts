@@ -49,10 +49,10 @@ export function abandonedDeviceClaimReleaseCommand(
   const identityFlag = deviceIdentityFlag(family);
   return [
     'agent-device close',
-    // A strip lock from the environment would replace the platform with the live session's.
-    identityFlag
-      ? `--${identityFlag} ${quoteWord(id)}`
-      : `--platform ${family} --session-lock reject`,
+    // The explicit platform overrides an environment default that would refuse the device flag.
+    `--platform ${family}`,
+    // A strip lock never drops a device flag, but it would replace a platform on its own.
+    identityFlag ? `--${identityFlag} ${quoteWord(id)}` : '--session-lock reject',
     `--session ${quoteWord(claim.session)}`,
     `--state-dir ${quoteWord(claim.stateDir)}`,
   ].join(' ');

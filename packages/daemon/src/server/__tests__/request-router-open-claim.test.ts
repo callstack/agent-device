@@ -58,7 +58,7 @@ import {
   dispatchApplicationLifecycleEffect,
 } from '../../__tests__/support/application-lifecycle-runtime-fixture.ts';
 import { ensureDeviceReady } from '../../core/device/device-ready.ts';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { hostAppDevice, type DeviceInfo } from '@agent-device/kernel/device';
 import { buildAppNotInstalledError } from '@agent-device/platform-apple/app-resolution';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { inspectDeviceClaims } from '@agent-device/daemon-contracts/device-claims';
@@ -359,3 +359,32 @@ test.each([
     }
   },
 );
+
+const MAC_APP = hostAppDevice(MACOS_DEVICE, 'com.apple.TextEdit');
+
+test.each([
+  ['a Mac app', MAC_APP, MACOS_DEVICE],
+  ['the Mac', MACOS_DEVICE, MAC_APP],
+])('a close leaves the abandoned claim of %s to its own ID', async (_label, claimed, other) => {
+  vi.stubEnv('AGENT_DEVICE_CLAIMS_DIR', mkdtempForTestSync('agent-device-router-mac-app-'));
+  const handler = createOpenHandler(makeSessionStore('agent-device-router-mac-app-'));
+  mockResolveTargetDevice.mockResolvedValue(claimed);
+  vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(
+    buildAppNotInstalledError('FixtureApp'),
+  );
+  const named = { sessionExplicit: true };
+  const close = async (udid: string) =>
+    await handler({
+      ...openRequest('mac', { platform: 'apple', udid }, `req-${udid}`, named),
+      command: 'close',
+    });
+  try {
+    await handler(openRequest('mac', {}, 'req-failed', named, ['FixtureApp']));
+    expect(await close(other.id)).toMatchObject({ error: { code: 'SESSION_NOT_FOUND' } });
+    expect(inspectDeviceClaims({}, process.env)).toMatchObject([{ classification: 'abandoned' }]);
+    expect(await close(claimed.id)).toMatchObject({ ok: true });
+    expect(inspectDeviceClaims({}, process.env)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

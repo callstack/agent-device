@@ -259,9 +259,9 @@ To free a device:
   stop its daemon with `agent-device daemon stop --state-dir <owner state dir>`.
 - If a failed `open` left the claim, no session holds it and its classification is `abandoned`. Run
   the `agent-device close` command that `DEVICE_IN_USE` and `device release --stale` print. It names
-  the recorded session, the owner's state directory and the device: `--udid` for Apple devices,
-  `--serial` for Android, HarmonyOS and Vega OS, and `--platform` with
-  `--session-lock reject` for web and Linux. The command also ends a session of that name on this device. While a session of that name runs on another device,
+  the recorded session, the owner's state directory, the platform and the device: `--udid` for Apple
+  devices, `--serial` for Android, HarmonyOS and Vega OS, and `--session-lock reject` for web and
+  Linux, which have no device flag. The command also ends a session of that name on this device. While a session of that name runs on another device,
   the command is refused and changes nothing. Only the owning daemon releases the claim. When a lease or tenant took the claim, or the owner's daemon can't be reached,
   `device release --stale` prints `agent-device daemon stop --state-dir <owner state dir>` instead.
 - If the owner is reclaimable (its process exited, or a newer daemon replaced it, even if the

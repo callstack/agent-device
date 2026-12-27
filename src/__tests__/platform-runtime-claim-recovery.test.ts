@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
+import { onTestFinished, test } from 'vitest';
+import { startDaemonRuntime } from '@agent-device/daemon';
+import { hostAppDevice } from '@agent-device/kernel/device';
+import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
+import { postToDaemon } from './cli-cloud-attachment-daemon.fixtures.ts';
 import * as hostProcess from '@agent-device/host-kit/process';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
@@ -12,6 +16,8 @@ import { runStaleDeviceClaimRelease } from '../platform-runtime-claim-recovery.t
 import { runCliCapture } from './cli-capture.ts';
 import {
   createLiveTestHostEnvironment,
+  createTestHostEnvironment,
+  MACOS_DEVICE,
   mkdtempForTestSync,
   pinOwnProcessStartTime,
   staleBirthTokenLike,
@@ -36,7 +42,7 @@ function writeClaim(
     stateDir: string;
     abandonedAtMs?: number;
     unleasedLocal?: boolean;
-    family?: 'web';
+    device?: { family: string; appleOs?: string };
   },
 ): void {
   fs.writeFileSync(
@@ -47,11 +53,12 @@ function writeClaim(
         : { schemaVersion: 1 }),
       deviceKey: params.deviceKey,
       device: {
-        family: params.family ?? 'android',
-        platform: params.family ?? 'android',
+        family: 'android',
+        platform: 'android',
         id: params.id,
         name: params.name,
         kind: 'emulator',
+        ...params.device,
       },
       session: params.session,
       workspace: '/worktrees/release-test',
@@ -153,7 +160,7 @@ test.each([
   [
     'a local caller',
     true,
-    /agent-device close --serial emulator-5554 --session failed-open --state-dir/,
+    /agent-device close --platform android --serial emulator-5554 --session failed-open --state-dir/,
   ],
   [
     'a leased or unrecorded caller',
@@ -193,36 +200,78 @@ test.each([
   },
 );
 
-test('the close printed for a web claim keeps its platform when the environment strips selectors', async () => {
-  const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
-  const owner = readCurrentOwnerIdentity();
-  writeClaim(claimsDir, {
-    deviceKey: 'local:web:none:agent-browser-chrome',
-    family: 'web',
-    id: 'agent-browser-chrome',
-    name: 'Agent Browser Chrome',
-    session: 'reused',
-    ownerPid: owner.pid,
-    ownerStartTime: owner.startTime,
-    stateDir: mkdtempForTestSync('agent-device-cli-release-state-'),
-    abandonedAtMs: 1,
-    unleasedLocal: true,
-  });
-  const env = {
-    AGENT_DEVICE_CLAIMS_DIR: claimsDir,
-    AGENT_DEVICE_SESSION_LOCK: 'strip',
-    AGENT_DEVICE_PLATFORM: 'android',
-  };
-  const { stdout } = await runCliCapture(['device', 'release', '--stale'], { env });
-  const command = /agent-device (close .*?) \(this also ends/.exec(stdout)?.[1];
-  assert.ok(command, stdout);
+const PRINTED_CLOSE_CLAIMS = [
+  { family: 'apple', appleOs: 'ios', id: 'SIM-1', otherPlatform: 'android' },
+  { family: 'apple', appleOs: 'macos', id: MACOS_DEVICE.id, otherPlatform: 'macos' },
+  {
+    family: 'apple',
+    appleOs: 'macos',
+    id: hostAppDevice(MACOS_DEVICE, 'com.apple.TextEdit').id,
+    otherPlatform: 'web',
+  },
+  { family: 'android', id: 'emulator-5554', otherPlatform: 'ios' },
+  { family: 'web', id: 'agent-browser-chrome', otherPlatform: 'android' },
+] as const;
 
-  const { calls } = await runCliCapture(command.split(' '), { env });
-  const close = calls.find((call) => call.command === 'close');
-  assert.equal(close?.flags?.platform, 'web');
-  assert.equal(close?.meta?.lockPlatform, 'web');
-  assert.equal(close?.meta?.lockPolicy, 'reject');
-});
+test.each(PRINTED_CLOSE_CLAIMS)(
+  'the close printed for $id frees it when the environment sets $otherPlatform and strip',
+  async ({ otherPlatform, ...device }) => {
+    const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
+    const stateDir = mkdtempForTestSync('agent-device-cli-release-state-');
+    const owner = readCurrentOwnerIdentity();
+    const deviceKey = `local:${device.family}:${'appleOs' in device ? device.appleOs : 'none'}:${device.id}`;
+    writeClaim(claimsDir, {
+      deviceKey,
+      id: device.id,
+      name: 'Abandoned device',
+      device,
+      session: 'reused',
+      ownerPid: owner.pid,
+      ownerStartTime: owner.startTime,
+      stateDir,
+      abandonedAtMs: 1,
+      unleasedLocal: true,
+    });
+    const runtime = await startDaemonRuntime({
+      host: createTestHostEnvironment({
+        env: {
+          AGENT_DEVICE_CLAIMS_DIR: claimsDir,
+          AGENT_DEVICE_STATE_DIR: stateDir,
+          AGENT_DEVICE_DAEMON_SERVER_MODE: 'http',
+          AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0',
+        },
+      }),
+      ownership: 'embedded',
+      composeDeps: createDaemonRuntimeDeps,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    onTestFinished(async () => {
+      await runtime.close();
+    });
+    const env = {
+      AGENT_DEVICE_CLAIMS_DIR: claimsDir,
+      AGENT_DEVICE_SESSION_LOCK: 'strip',
+      AGENT_DEVICE_PLATFORM: otherPlatform,
+    };
+    const { stdout } = await runCliCapture(['device', 'release', '--stale'], { env });
+    const command = /agent-device (close .*?) \(this also ends/.exec(stdout)?.[1];
+    assert.ok(command, stdout);
+    assert.equal(fs.existsSync(hashedClaimPath(claimsDir, deviceKey)), true);
+
+    const closed = await runCliCapture(command.split(' '), {
+      env,
+      // Without progress events the daemon answers with one plain reply.
+      sendToDaemon: async ({ meta, ...request }) =>
+        await postToDaemon(runtime, { ...request, meta: { ...meta, requestProgress: undefined } }),
+    });
+    assert.equal(closed.code, null, closed.stdout + closed.stderr);
+    assert.equal(fs.existsSync(hashedClaimPath(claimsDir, deviceKey)), false);
+    // A platform flag alone survives a live session's strip lock only under reject.
+    const close = closed.calls.find((call) => call.command === 'close');
+    assert.equal(close?.meta?.lockPolicy, device.family === 'web' ? 'reject' : 'strip');
+  },
+);
 
 test('device release --stale renders per-claim outcomes with refusal hints in text mode', async () => {
   const claimsDir = mkdtempForTestSync('agent-device-cli-release-');

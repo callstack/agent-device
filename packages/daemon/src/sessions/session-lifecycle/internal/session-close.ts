@@ -38,7 +38,6 @@ import {
   clearDeviceClaim,
   findAbandonedDeviceClaims,
   ownershipFromClaim,
-  type DeviceClaim,
   type DeviceClaimSelectors,
 } from '@agent-device/daemon-contracts/device-claims';
 import { namesSessionExplicitly } from '@agent-device/kernel/record';
@@ -427,11 +426,7 @@ export async function handleSessionCloseCommands(
   if (closed.kind === 'response') return closed.response;
   // A session that a snapshot started after the failed open holds no claim of its own.
   const { id, platform } = session.device;
-  await releaseAbandonedClaims(
-    { ...params, env: params.host.env },
-    { platform },
-    (claim) => claim.device.id === id,
-  );
+  await releaseAbandonedClaims({ ...params, env: params.host.env }, { platform }, id);
   const response = buildCloseSuccessResponse({
     session,
     repair,
@@ -824,19 +819,21 @@ async function releaseAbandonedClaimsOfSession(
   // A script or a shutdown needs the session this address no longer has.
   if (req.positionals?.length || req.flags?.shutdown || req.flags?.saveScript) return undefined;
   const { platform, device, udid, serial } = req.flags ?? {};
-  if (!(await releaseAbandonedClaims(params, { platform, device, udid, serial }))) return undefined;
+  if (!(await releaseAbandonedClaims(params, { platform, device }, udid ?? serial)))
+    return undefined;
   const session = callerSessionName(req, sessionName);
   return { ok: true, data: { session, ...successText(`Closed: ${session}`) } };
 }
 
 /**
  * Clears the claims a failed open left in this daemon under this session name. The device lock is
- * waited for first, so an operation that may still reach the device keeps its fence.
+ * waited for first, so an operation that may still reach the device keeps its fence. `deviceId`
+ * names one claim exactly: a host and its app devices hold separate claims.
  */
 async function releaseAbandonedClaims(
   params: AbandonedClaimRelease,
-  selectors: DeviceClaimSelectors,
-  selectsClaim: (claim: DeviceClaim) => boolean = () => true,
+  selectors: Pick<DeviceClaimSelectors, 'platform' | 'device'>,
+  deviceId: string | undefined,
 ): Promise<boolean> {
   const { req, sessionName, env, sessionStore, retainDeviceExecutionLock } = params;
   if (!retainDeviceExecutionLock) return false;
@@ -845,7 +842,11 @@ async function releaseAbandonedClaims(
     stateDir: sessionStore.resolveDaemonStateDir(),
     selectors,
     env,
-  }).filter((claim) => selectsClaim(claim) && claimOwnerVisible(req, sessionStore, claim));
+  }).filter(
+    (claim) =>
+      (deviceId === undefined || claim.device.id === deviceId) &&
+      claimOwnerVisible(req, sessionStore, claim),
+  );
   let released = false;
   for (const claim of claims) {
     await retainDeviceExecutionLock(claim.device.id);
