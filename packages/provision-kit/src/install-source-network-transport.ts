@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
 import net, { type Socket } from 'node:net';
+import { unescape } from 'node:querystring';
 import tls from 'node:tls';
 import type { SocksRemoteHost } from 'socks';
 
@@ -170,19 +171,11 @@ async function connectThroughSocks5Proxy(
   }
 }
 
-function decodeProxyCredential(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
 function socksProxyCredentials(proxy: URL): { userId?: string; password?: string } {
   if (!proxy.username && !proxy.password) return {};
   return {
-    userId: decodeProxyCredential(proxy.username),
-    password: decodeProxyCredential(proxy.password),
+    userId: unescape(proxy.username),
+    password: unescape(proxy.password),
   };
 }
 
@@ -237,7 +230,7 @@ function createProxyConnectRequest(proxy: URL, authority: string): http.ClientRe
   }
   const headers: Record<string, string> = { host: authority };
   if (proxy.username || proxy.password) {
-    const credentials = `${decodeProxyCredential(proxy.username)}:${decodeProxyCredential(proxy.password)}`;
+    const credentials = `${unescape(proxy.username)}:${unescape(proxy.password)}`;
     headers['proxy-authorization'] = `Basic ${Buffer.from(credentials).toString('base64')}`;
   }
   const hostname = stripBrackets(proxy.hostname);
