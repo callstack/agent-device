@@ -1,0 +1,228 @@
+import { runCmdBackground } from '@agent-device/host-kit/command';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import {
+  AppError,
+  createRequestCanceledError,
+  discloseDispatch,
+  type AppErrorDetails,
+} from '@agent-device/kernel/errors';
+import { buildSimctlArgsForDevice } from '../core/simctl.ts';
+import { hasScopedAppleToolProvider } from '../core/tool-provider.ts';
+import { selectedDisplayToolchain, type DisplayToolchain } from '../simulator-display/build.ts';
+import { buildSimulatorInput } from './build.ts';
+
+export type SimulatorContact = Readonly<{
+  udid: string;
+  /** The process of the app that must be in front and must get the touch. No other app gets a contact. */
+  expectedPid: number;
+  /** Portrait points of the screen. `ms` counts from the touch-down, which is the first point, at 0. */
+  points: readonly Readonly<{ x: number; y: number; ms: number }>[];
+  /** Ends a scroll so that its content rests where the finger left it. Only the two end points count. */
+  settledScroll: boolean;
+  signal?: AbortSignal;
+}>;
+
+/** What the helper proved. Anything but `none` may have acted on the app. */
+type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete';
+type Report = Readonly<{ ok: boolean; delivery: Delivery; reason?: string; message?: string }>;
+
+const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete'];
+const MAX_POINTS = 2_000;
+const MAX_DURATION_MS = 10_000;
+const MAX_REPORT_CHARS = 16_384;
+/** Above every limit of the helper itself: its start, its preparation, a settled scroll and its last report. */
+const HELPER_MARGIN_MS = 25_000;
+/** The helper ends its contact within 1.5 seconds of the end of its input, then reaps the sender. */
+const STOP_MS = 5_000;
+const KILL_GRACE_MS = 3_000;
+
+const builds = new Map<string, Promise<string>>();
+
+/**
+ * Sends one contact to a local iOS Simulator without XCTest. It resolves only when the simulator reported
+ * that the expected app got the touch and its lift. Every other end rejects and nothing is sent again:
+ * `details.dispatched` is `no` when no touch was sent, and `unknown` when the app may have acted.
+ *
+ * An abort during the contact cancels the touch. The promise rejects once the helper has ended, not at once.
+ */
+export async function sendSimulatorContact(contact: SimulatorContact): Promise<void> {
+  const plan = contactPlan(contact);
+  const { signal } = contact;
+  if (hasScopedAppleToolProvider()) {
+    throw notSent(
+      new AppError('UNSUPPORTED_OPERATION', 'a native contact needs a simulator on this Mac', {
+        reason: 'simulator-contact-not-local',
+      }),
+    );
+  }
+  if (signal?.aborted) throw notSent(canceled());
+  let toolchain: DisplayToolchain;
+  let binary: string;
+  try {
+    toolchain = selectedDisplayToolchain();
+    binary = await untilAborted(helperFor(toolchain), signal);
+  } catch (error) {
+    throw error instanceof AppError ? notSent(error) : error;
+  }
+  const report = await runHelper(contact, { binary, toolchain, plan });
+  if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
+  if (report.ok && report.delivery === 'complete') return;
+  throw failureOf(
+    report,
+    new AppError('COMMAND_FAILED', report.message ?? 'the simulator contact failed', {
+      reason: report.reason ?? 'no-report',
+      delivery: report.delivery,
+      retriable: false,
+    }),
+  );
+}
+
+function notSent(error: AppError): AppError {
+  return discloseDispatch(error, 'no');
+}
+
+function failureOf(report: Report, error: AppError): AppError {
+  return discloseDispatch(error, report.delivery === 'none' ? 'no' : 'unknown');
+}
+
+function canceled(details: AppErrorDetails = {}): AppError {
+  return createRequestCanceledError({ phase: 'simulator-contact', ...details });
+}
+
+function contactPlan(contact: SimulatorContact): string {
+  const { udid, expectedPid, points, settledScroll } = contact;
+  const first = points[0];
+  const last = points.at(-1);
+  const isValid =
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(udid) &&
+    Number.isInteger(expectedPid) &&
+    expectedPid > 0 &&
+    expectedPid < 2 ** 31 &&
+    points.length <= MAX_POINTS &&
+    first?.ms === 0 &&
+    last !== undefined &&
+    last.ms > 0 &&
+    last.ms <= MAX_DURATION_MS &&
+    points.every(
+      ({ x, y, ms }, index) =>
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        x >= 0 &&
+        y >= 0 &&
+        ms >= (points[index - 1]?.ms ?? 0),
+    ) &&
+    !(settledScroll && first.x === last.x && first.y === last.y);
+  if (!isValid) {
+    throw notSent(
+      new AppError(
+        'INVALID_ARGS',
+        'A simulator contact needs a UDID, an app process id, and 2 or more points with rising times from 0 to 10000 ms',
+        { reason: 'invalid-plan' },
+      ),
+    );
+  }
+  return JSON.stringify({
+    expectedPid,
+    points: points.map(({ x, y, ms }) => [x, y, ms]),
+    settled: settledScroll,
+  });
+}
+
+/** One build per toolchain, shared by its callers. An abort ends one wait and not the build of the others. */
+function helperFor(toolchain: DisplayToolchain): Promise<string> {
+  const running = builds.get(toolchain.key);
+  if (running) return running;
+  const build = buildSimulatorInput(toolchain);
+  builds.set(toolchain.key, build);
+  build.catch(() => builds.delete(toolchain.key));
+  return build;
+}
+
+async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return await work;
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = () => aborted.reject(canceled());
+  signal.addEventListener('abort', onAbort, { once: true });
+  if (signal.aborted) onAbort();
+  try {
+    return await Promise.race([work, aborted.promise]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function runHelper(
+  contact: SimulatorContact,
+  helper: Readonly<{ binary: string; toolchain: DisplayToolchain; plan: string }>,
+): Promise<Report> {
+  const { signal } = contact;
+  if (signal?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
+  const lifetime = new AbortController();
+  const { child, wait } = runCmdBackground(
+    'xcrun',
+    buildSimctlArgsForDevice(localSimulator(contact.udid), ['spawn', contact.udid, helper.binary]),
+    {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      captureOutput: false,
+      allowFailure: true,
+      envOverrides: { DEVELOPER_DIR: helper.toolchain.developerDir },
+      signal: lifetime.signal,
+      kill: { signal: 'SIGTERM', graceMs: KILL_GRACE_MS },
+    },
+  );
+  let output = '';
+  child.stdout?.setEncoding('utf8');
+  child.stdout?.on('data', (chunk: string) => {
+    if (output.length < MAX_REPORT_CHARS) output += chunk;
+  });
+  // The helper may refuse and end before it read its input.
+  child.stdin?.on('error', () => {});
+
+  let killTimer: NodeJS.Timeout | undefined;
+  // The end of its input makes the helper cancel the contact. A kill is only for one that does not answer.
+  const stop = () => {
+    child.stdin?.end();
+    killTimer ??= setTimeout(() => lifetime.abort(), STOP_MS);
+  };
+  const deadline = setTimeout(stop, HELPER_MARGIN_MS + contact.points.at(-1)!.ms);
+  signal?.addEventListener('abort', stop, { once: true });
+  try {
+    child.stdin?.write(`${helper.plan}\n`);
+    await wait;
+  } catch (error) {
+    // A process that never started sent nothing. Of any other end only its report can tell.
+    if (child.pid === undefined) {
+      return { ok: false, delivery: 'none', reason: 'helper-not-started', message: String(error) };
+    }
+  } finally {
+    clearTimeout(deadline);
+    clearTimeout(killTimer);
+    signal?.removeEventListener('abort', stop);
+  }
+  return readReport(output);
+}
+
+function localSimulator(udid: string): DeviceInfo {
+  return { platform: 'apple', appleOs: 'ios', kind: 'simulator', id: udid, name: udid };
+}
+
+/** Without a whole report nothing is known, so the touch counts as sent. */
+function readReport(output: string): Report {
+  const unknown: Report = {
+    ok: false,
+    delivery: 'unconfirmed',
+    reason: 'no-report',
+    message: 'the simulator contact ended without a report; it may have acted',
+  };
+  if (!output.endsWith('\n')) return unknown;
+  try {
+    const report = JSON.parse(output) as Partial<Report> | null;
+    const isReport =
+      typeof report?.ok === 'boolean' &&
+      DELIVERIES.includes(report.delivery) &&
+      (report.ok || typeof report.reason === 'string');
+    return isReport ? (report as Report) : unknown;
+  } catch {
+    return unknown;
+  }
+}

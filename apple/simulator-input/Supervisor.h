@@ -1,0 +1,124 @@
+// Owns the process that sends a contact, free of any simulator API.
+//
+// The sender is a direct child that only this file reaps. The system cannot give its process id to another
+// process before that, so a signal can reach nothing else. A cancel is sent only after the sender is gone:
+// a sender that was held up can then not go on with its moves.
+//
+// The sender writes to the link: 'D' right before the touch-down, 'E' after the event that ended the contact,
+// and one line with its report. A sender that refuses writes only the report, or 'E' first if it wrote 'D'.
+#pragma once
+
+#include <errno.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static const double kReapLimitMs = 1000;
+// The input system takes events of two processes from two queues. The last event of the sender goes first.
+static const useconds_t kDrainUs = 50000;
+
+typedef struct {
+  pid_t sender;
+  int link, host;  // the socket to the sender, and the input whose end stops the contact
+  double prepareMs, contactMs, stopMs;
+  const _Atomic bool *stop;
+  void (*cancel)(void *context);
+  void *context;
+} Supervision;
+
+typedef struct {
+  bool armed, ended;  // 'D' and 'E' arrived
+  bool stopped;       // the host asked for the end
+  bool timedOut;      // the sender was killed at its deadline
+  bool fenced;        // the sender is known to be gone
+  bool cancelled;     // this process sent the cancel
+  bool reported;
+  size_t length;
+  char report[4096];
+} Supervised;
+
+static inline double nowMs(void) {
+  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6;
+}
+
+// Reads what the sender wrote. Returns false at the end of the link.
+static inline bool superviseReceive(int link, int flags, Supervised *result) {
+  char bytes[512];
+  const ssize_t count = recv(link, bytes, sizeof bytes, flags);
+  if (count < 0) return errno == EINTR || errno == EAGAIN;
+  for (ssize_t index = 0; index < count && !result->reported; index++) {
+    const char byte = bytes[index];
+    if (result->length == 0 && byte == 'D') result->armed = true;
+    else if (result->length == 0 && byte == 'E') result->ended = true;
+    else if (byte == '\n') result->reported = true;
+    else if (result->length < sizeof result->report - 1) result->report[result->length++] = byte;
+  }
+  return count > 0;
+}
+
+// Waits for the sender to be gone. `force` kills it, and only while the system says that it is our child.
+static inline bool superviseReap(pid_t sender, bool force, double limitMs) {
+  const double limit = nowMs() + limitMs;
+  while (true) {
+    const pid_t gone = waitpid(sender, NULL, WNOHANG);
+    if (gone == sender) return true;
+    if (gone < 0 && errno != EINTR) return false;
+    if (gone == 0 && force) {
+      kill(sender, SIGKILL);
+      force = false;
+    }
+    if (nowMs() >= limit) return false;
+    usleep(1000);
+  }
+}
+
+static inline Supervised supervise(const Supervision *plan) {
+  Supervised result = {0};
+  double deadline = nowMs() + plan->prepareMs;
+  bool hostEnded = false, open = true;
+  while (open && !result.reported) {
+    if (!result.stopped && (hostEnded || atomic_load(plan->stop))) {
+      result.stopped = true;
+      // The sender hears the end of the link and ends its own contact.
+      shutdown(plan->link, SHUT_WR);
+      deadline = fmin(deadline, nowMs() + plan->stopMs);
+    }
+    const double left = deadline - nowMs();
+    if (left <= 0) {
+      result.timedOut = true;
+      break;
+    }
+    struct pollfd inputs[2] = {{.fd = plan->link, .events = POLLIN},
+                               {.fd = result.stopped ? -1 : plan->host, .events = POLLIN}};
+    if (poll(inputs, 2, (int)ceil(fmin(left, 50))) <= 0) continue;
+    if (inputs[1].revents) {
+      char ignored[256];
+      const ssize_t count = read(plan->host, ignored, sizeof ignored);
+      hostEnded = count == 0 || (count < 0 && errno != EINTR && errno != EAGAIN);
+    }
+    if (inputs[0].revents) {
+      const bool wasArmed = result.armed;
+      open = superviseReceive(plan->link, 0, &result);
+      if (result.armed && !wasArmed && !result.stopped) deadline = nowMs() + plan->contactMs;
+    }
+  }
+  // A sender that reported exits by itself. Any other is dead, or must not go on.
+  result.fenced = superviseReap(plan->sender, !result.reported, kReapLimitMs) ||
+    (result.reported && superviseReap(plan->sender, true, kReapLimitMs));
+  // It may have written 'D' between the deadline and its death.
+  for (int read = 0; read < 16 && !result.reported && superviseReceive(plan->link, MSG_DONTWAIT, &result); read++) {}
+  if (result.armed && !result.ended) {
+    usleep(kDrainUs);
+    plan->cancel(plan->context);
+    result.cancelled = true;
+  }
+  return result;
+}

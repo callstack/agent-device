@@ -1,37 +1,39 @@
 // Sends one contact from inside an iOS Simulator, without XCTest. Run it with `simctl spawn`.
 //
-// stdin:  one JSON line {"points":[[x,y,ms],...],"settled":bool}, in portrait points. Keep stdin open:
-//         its end cancels the contact, so a host that dies leaves no finger down.
+// stdin:  one JSON line {"expectedPid":pid,"points":[[x,y,ms],...],"settled":bool}, in portrait points. Keep
+//         stdin open: its end cancels the contact, so a host that dies leaves no finger down.
 // stdout: one JSON line {"ok","reason","message","delivery",...}. `delivery` is what the caller may assume:
-//         none (no touch was sent), cancelled, unconfirmed or complete.
+//         none (no touch was sent), cancelled, unconfirmed (it may have acted) or complete.
 //
-// Every exit after touch-down ends the contact, and nothing is sent twice. A second process, the guard, waits
-// beside the contact: if this one is killed or hangs, the guard sends the touch-cancel.
+// Two processes run. This one supervises (Supervisor.h), and its child sends the contact. Either one ends the
+// contact when the other dies. Nothing is sent again after a failure.
 //
 // Build it with Entitlements.plist as its __TEXT,__entitlements section. Without that entitlement the
-// simulator does not say whether it delivered a touch, and nothing is sent.
+// simulator does not say whether it delivered a touch, and the observation service ends the sender.
 
 #import "Contact.h"
+#import "Supervisor.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
+#import <fcntl.h>
 #import <mach/mach_time.h>
 #import <objc/message.h>
 #import <mach-o/dyld.h>
-#import <poll.h>
 #import <pthread.h>
-#import <signal.h>
 #import <spawn.h>
-#import <stdatomic.h>
-#import <sys/socket.h>
-#import <unistd.h>
 
 enum { kRange = 1 << 0, kTouch = 1 << 1, kPosition = 1 << 2, kCancel = 1 << 7 };
 enum { kDigitizerEvent = 11, kHand = 3, kFinger = 2, kDigitizerPage = 13, kTouchScreen = 4 };
 static const uint32_t kFieldMajorRadius = (kDigitizerEvent << 16) | 20, kFieldMinorRadius = (kDigitizerEvent << 16) | 21;
 static const uint32_t kFieldDisplayIntegrated = (kDigitizerEvent << 16) | 25;
-static const double kReceiptLimitMs = 500, kGuardMarginMs = 1000, kOwnerIntervalMs = 40;
+// The simulator must report the touch-down before the finger may lift, and well before a long press.
+static const double kReceiptLimitMs = 250, kLiftReceiptLimitMs = 500;
+// The app in front: how often it is read, how old a reading may be, and how long the last one before the touch may take.
+static const double kFrontIntervalMs = 40, kFrontStaleMs = 1000, kFrontReadLimitMs = 100;
+static const double kPrepareLimitMs = 10000, kStopLimitMs = 1500, kSupervisorMarginMs = 1000;
+static const int kLink = 3;
 static const size_t kMaxPoints = 2000;
 static const double kMaxDurationMs = 10000;
 
@@ -52,28 +54,22 @@ static void (*dispatchEvent)(CFTypeRef, CFTypeRef);
 static int (*copyAttribute)(CFTypeRef, long, CFTypeRef *);
 
 typedef struct {
-  _Atomic bool stop;              // the host closed stdin, or a signal came
-  _Atomic int receiver;           // the process that the simulator gave our touch to
-  _Atomic unsigned receipts;      // how many deliveries it reported since the touch-down
-  _Atomic double receiptAt;       // when it reported the newest one
-  _Atomic bool lifted;            // it reported that the finger went up
+  _Atomic bool stop;              // the other side ended, or a signal came
+  _Atomic int expected;           // the only process that may get the touch
+  _Atomic bool observing;         // reports from before the touch-down do not count
+  _Atomic unsigned receipts;      // deliveries to the expected process
+  _Atomic double receiptAt;       // when the first of them was reported
+  _Atomic int stranger;           // another process that got a touch, or 0
+  _Atomic bool lifted;            // the expected process was told that the finger went up
   _Atomic double askedAt;         // the open question to the app, or -1
   _Atomic double answer[2];       // the newest answer: asked, answered
   _Atomic unsigned answers;       // odd while `answer` changes
-  _Atomic int owner;              // the app in front, or 0
+  _Atomic int front;              // the app in front, or 0
+  _Atomic double frontAt;         // when that reading began
 } Shared;
 static Shared shared;
 static uint64_t touchscreen;
 
-static double nowMs(void) {
-  static double ticksToMs;
-  if (ticksToMs == 0) {
-    mach_timebase_info_data_t timebase;
-    mach_timebase_info(&timebase);
-    ticksToMs = (double)timebase.numer / timebase.denom / 1e6;
-  }
-  return mach_absolute_time() * ticksToMs;
-}
 static void waitUntil(double ms) {
   mach_timebase_info_data_t timebase;
   mach_timebase_info(&timebase);
@@ -168,10 +164,10 @@ static CFTypeRef createFrame(CGPoint at, uint32_t mask, Boolean touching) {
   return finger ? hand : NULL;
 }
 
-static void *watchHost(void *unused) {
+static void *watchLink(void *unused) {
   char byte;
   ssize_t count;
-  while ((count = read(STDIN_FILENO, &byte, 1)) > 0 || (count < 0 && errno == EINTR)) {}
+  while ((count = read(kLink, &byte, 1)) > 0 || (count < 0 && errno == EINTR)) {}
   atomic_store(&shared.stop, true);
   return unused;
 }
@@ -185,13 +181,19 @@ static void onSignal(int signal) {
 @end
 @implementation DeliveryObserver
 - (void)touchDeliveryDidObserveOccurrence:(id)occurrence {
-  atomic_store(&shared.receiver, ((int (*)(id, SEL))objc_msgSend)(occurrence, sel_registerName("pid")));
-  atomic_store(&shared.receiptAt, nowMs());
-  atomic_fetch_add(&shared.receipts, 1);
+  if (![self isExpected:((int (*)(id, SEL))objc_msgSend)(occurrence, sel_registerName("pid"))]) return;
+  if (atomic_fetch_add(&shared.receipts, 1) == 0) atomic_store(&shared.receiptAt, nowMs());
 }
 - (void)touchUpOccuredForIdentifier:(unsigned)identifier detached:(BOOL)detached context:(unsigned)context pid:(int)pid {
-  (void)identifier, (void)detached, (void)context, (void)pid;
-  atomic_store(&shared.lifted, true);
+  (void)identifier, (void)detached, (void)context;
+  if ([self isExpected:pid]) atomic_store(&shared.lifted, true);
+}
+// A report without a process proves nothing, neither for the contact nor against it.
+- (BOOL)isExpected:(int)pid {
+  if (!atomic_load(&shared.observing) || pid <= 0) return NO;
+  if (pid == atomic_load(&shared.expected)) return YES;
+  atomic_store(&shared.stranger, pid);
+  return NO;
 }
 @end
 
@@ -207,60 +209,6 @@ static BOOL observeDelivery(void) {
   } @catch (NSException *exception) {
     return NO;
   }
-}
-
-// The guard. It reports that it is ready, learns of the touch-down, and hears when the contact ended.
-typedef struct {
-  uint64_t sender;
-  double x, y, limitMs;
-} GuardOrder;
-
-static int guardContact(int link) {
-  setsid();
-  signal(SIGTERM, SIG_IGN), signal(SIGINT, SIG_IGN), signal(SIGHUP, SIG_IGN);
-  CFTypeRef client = resolveFunctions() ? NULL : createClient(NULL);
-  if (!client || write(link, "r", 1) != 1) return 1;
-  GuardOrder order;
-  if (recv(link, &order, sizeof order, MSG_WAITALL) != sizeof order) return 0;
-  touchscreen = order.sender;
-  CFTypeRef cancel = createFrame(CGPointMake(order.x, order.y), kRange | kTouch | kCancel, false);
-  if (!cancel || write(link, "a", 1) != 1) return 1;
-  struct pollfd wait = {.fd = link, .events = POLLIN};
-  char ended = 0;
-  int ready;
-  while ((ready = poll(&wait, 1, (int)order.limitMs)) < 0 && errno == EINTR) {}
-  if (ready > 0 && recv(link, &ended, 1, 0) == 1) return 0;
-  // The process that sends the contact died, or it hangs and must not go on.
-  if (ready == 0) kill(getppid(), SIGKILL);
-  setTimeStamp(cancel, mach_absolute_time());
-  dispatchEvent(client, cancel);
-  usleep(100000);
-  return 0;
-}
-
-static int startGuard(void) {
-  int link[2];
-  char path[PATH_MAX];
-  uint32_t length = sizeof path;
-  if (socketpair(AF_UNIX, SOCK_STREAM, 0, link) || _NSGetExecutablePath(path, &length)) return -1;
-  fcntl(link[0], F_SETFD, FD_CLOEXEC);
-  const struct timeval limit = {.tv_sec = 5};
-  setsockopt(link[0], SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-  posix_spawn_file_actions_t files;
-  posix_spawn_file_actions_init(&files);
-  // The guard outlives this process, so it must not hold the pipes that the host reads.
-  for (int fd = 0; fd < 3; fd++) posix_spawn_file_actions_addopen(&files, fd, "/dev/null", O_RDWR, 0);
-  posix_spawn_file_actions_adddup2(&files, link[1], 3);
-  extern char **environ;
-  pid_t pid;
-  const int error = posix_spawn(&pid, path, &files, NULL, (char *[]){path, "guard", NULL}, environ);
-  posix_spawn_file_actions_destroy(&files);
-  close(link[1]);
-  return error ? -1 : link[0];
-}
-static BOOL hears(int link, char wanted) {
-  char byte = 0;
-  return recv(link, &byte, 1, 0) == 1 && byte == wanted;
 }
 
 // Asks the app for one attribute at a time. UIKit answers on the app's main thread, so the answer shows
@@ -284,14 +232,19 @@ static void *watchApp(void *element) {
   }
   return NULL;
 }
-static void *watchOwner(void *unused) {
+static void readFront(void) {
+  @autoreleasepool {
+    const double began = nowMs();
+    int pid = 0;
+    frontApp(&pid);
+    atomic_store(&shared.front, pid);
+    atomic_store(&shared.frontAt, began);
+  }
+}
+static void *watchFront(void *unused) {
   while (true) {
-    @autoreleasepool {
-      int pid = 0;
-      frontApp(&pid);
-      atomic_store(&shared.owner, pid);
-    }
-    usleep(kOwnerIntervalMs * 1000);
+    usleep(kFrontIntervalMs * 1000);
+    readFront();
   }
   return unused;
 }
@@ -306,14 +259,15 @@ static BOOL takeAnswer(unsigned *seen, double *asked, double *answered) {
   return YES;
 }
 
-static void start(void *(*body)(void *), void *argument) {
+static BOOL start(void *(*body)(void *), void *argument) {
   pthread_attr_t attributes;
   pthread_attr_init(&attributes);
   pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
   pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
   pthread_t thread;
-  pthread_create(&thread, &attributes, body, argument);
+  const int error = pthread_create(&thread, &attributes, body, argument);
   pthread_attr_destroy(&attributes);
+  return error == 0;
 }
 
 typedef struct {
@@ -323,7 +277,25 @@ typedef struct {
   unsigned moves, late;
 } Outcome;
 
-static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t count, BOOL settled, CGSize screen, int owner, int guard) {
+// Why a contact with its finger down may not go on. It is asked before every event, so nothing follows a reason.
+static Failure stopReason(double began) {
+  const double now = nowMs();
+  if (atomic_load(&shared.stop)) return fail(@"stopped", @"the host stopped the contact; it was cancelled");
+  const int stranger = atomic_load(&shared.stranger);
+  if (stranger) return fail(@"wrong-receiver", [NSString stringWithFormat:@"process %d got the touch; the contact was cancelled", stranger]);
+  if (atomic_load(&shared.front) != atomic_load(&shared.expected)) {
+    return fail(@"foreground-changed", @"the expected app is no longer in front; the contact was cancelled");
+  }
+  if (now - atomic_load(&shared.frontAt) > kFrontStaleMs) {
+    return fail(@"foreground-unproven", @"the simulator stopped naming the app in front; the contact was cancelled");
+  }
+  if (!atomic_load(&shared.receipts) && now - began > kReceiptLimitMs) {
+    return fail(@"input-lost", @"the simulator did not report the touch-down; the contact was cancelled");
+  }
+  return (Failure){0};
+}
+
+static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t count, BOOL settled, CGSize screen) {
   Outcome outcome = {.delivery = @"none"};
   const ContactPoint from = points[0], to = points[count - 1];
   const double distance = hypot(to.x - from.x, to.y - from.y);
@@ -331,63 +303,81 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   double asked = 0, answered = 0;
   if (settled) {
     const double limit = nowMs() + kStartLimitMs;
+    int answers = 0;
     // The first answer also pays for the connection, so the second one is the measure.
-    for (int answers = 0; answers < 2; waitUntil(nowMs() + 1)) {
+    while (answers < 2 && nowMs() < limit && !atomic_load(&shared.stop)) {
       if (takeAnswer(&seen, &asked, &answered)) answers++;
-      else if (nowMs() > limit || atomic_load(&shared.stop)) break;
+      waitUntil(nowMs() + 1);
     }
-    if (seen < 4) {
+    if (answers < 2) {
       outcome.failure = fail(@"app-unresponsive", @"the app in front did not answer before the scroll; nothing was sent");
       return outcome;
     }
     outcome.promptMs = contactPromptLimit(answered - asked);
   }
   CGPoint (^place)(double, double) = ^(double x, double y) { return CGPointMake(x / screen.width, y / screen.height); };
-  const GuardOrder order = {touchscreen, from.x / screen.width, from.y / screen.height,
-                            to.ms + (settled ? kStartLimitMs + kSettleLimitMs : 0) + kGuardMarginMs};
-  const BOOL guarded = write(guard, &order, sizeof order) == sizeof order && hears(guard, 'a');
   CFTypeRef cancel = createFrame(place(from.x, from.y), kRange | kTouch | kCancel, false);
+
+  // The last steps before the touch-down. The app in front is read here, not taken from an earlier reading.
+  readFront();
+  const double readMs = nowMs() - atomic_load(&shared.frontAt);
   CFTypeRef down = createFrame(place(from.x, from.y), kRange | kTouch | kPosition, true);
-  if (!guarded || !cancel || !down || atomic_load(&shared.stop) || atomic_load(&shared.owner) != owner) {
-    outcome.failure = !guarded || !cancel || !down ? fail(@"unavailable", @"the contact could not be prepared; nothing was sent")
-      : atomic_load(&shared.stop) ? fail(@"stopped", @"the host stopped the contact; nothing was sent")
-                                  : fail(@"foreground-changed", @"another app came to the front; nothing was sent");
+  if (!cancel || !down) outcome.failure = fail(@"unavailable", @"the touch events could not be created; nothing was sent");
+  else if (atomic_load(&shared.front) != atomic_load(&shared.expected)) {
+    outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
+  } else if (readMs > kFrontReadLimitMs) {
+    outcome.failure = fail(@"foreground-unproven", @"the simulator took too long to name the app in front; nothing was sent");
+  } else if (atomic_load(&shared.stop)) {
+    outcome.failure = fail(@"stopped", @"the host stopped the contact; nothing was sent");
+  } else {
+    atomic_store(&shared.observing, true);
+    // From here on the supervisor ends the contact if this process cannot.
+    if (write(kLink, "D", 1) != 1) outcome.failure = fail(@"unavailable", @"the supervisor is gone; nothing was sent");
+    else if (nowMs() - atomic_load(&shared.frontAt) > kFrontReadLimitMs) {
+      // This process was held up here, so the reading is old. 'E' takes the supervisor's order back.
+      outcome.failure = fail(@"foreground-unproven", @"the host held the contact up before its touch-down; nothing was sent");
+      write(kLink, "E", 1);
+    }
+  }
+  if (outcome.failure.reason) {
     if (cancel) CFRelease(cancel);
     if (down) CFRelease(down);
     return outcome;
   }
 
-  atomic_store(&shared.receipts, 0);
-  atomic_store(&shared.lifted, false);
   const double began = outcome.downAt = nowMs();
   dispatchEvent(client, down);
   CFRelease(down);
   outcome.delivery = @"cancelled";
+  // Without this thread the reading grows stale, and the contact is cancelled.
+  start(watchFront, NULL);
   double travelAt = -1, travelEnded = -1, planned = 0;
   SettleGate gate = {0};
   ContactPoint at = from;
-  BOOL lifts = NO;
-  while (!lifts && !outcome.failure.reason) {
-    planned += kFrameMs;
-    if (!settled) planned = fmin(planned, to.ms - from.ms);
+  while (true) {
+    planned = !settled && planned < to.ms ? fmin(planned + kFrameMs, to.ms) : planned + kFrameMs;
     waitUntil(began + planned);
     const double now = nowMs(), late = now - began - planned;
     outcome.maxLateMs = fmax(outcome.maxLateMs, late);
-    if (late > kStallLimitMs) {
-      outcome.failure = fail(@"host-stalled", @"the host held the contact up; it was cancelled");
-      break;
+    outcome.failure = late > kStallLimitMs ? fail(@"host-stalled", @"the host held the contact up; it was cancelled") : stopReason(began);
+    if (!outcome.failure.reason && settled && travelAt < 0 && now - began > kStartLimitMs) {
+      outcome.failure = fail(@"app-unresponsive", @"the app did not answer after the touch-down; the contact was cancelled");
     }
+    if (!outcome.failure.reason && travelEnded >= 0 && now - travelEnded > kSettleLimitMs) {
+      outcome.failure = fail(@"app-unresponsive", @"the app did not keep up with the scroll; the contact was cancelled, and the content may have moved");
+    }
+    if (outcome.failure.reason) break;
     // A missed frame is not made up for: that would send a burst of moves.
     planned = fmax(planned, floor((now - began) / kFrameMs) * kFrameMs);
+
     ContactPoint next = at;
     if (!settled) {
-      next = contactPointAt(points, count, from.ms + now - began);
-      lifts = now - began >= to.ms - from.ms;
+      next = contactPointAt(points, count, now - began);
     } else {
       double along = contactEdge(distance);
       if (travelAt >= 0 && travelEnded < 0) {
-        along = contactTravel(distance, to.ms - from.ms, now - travelAt);
-        if (now - travelAt >= to.ms - from.ms) {
+        along = contactTravel(distance, to.ms, now - travelAt);
+        if (now - travelAt >= to.ms) {
           travelEnded = now;
           gate = settleGate(outcome.promptMs, now);
         }
@@ -416,21 +406,10 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
         settleAnswer(&gate, asked, answered);
       }
     }
-    if (settled) lifts = travelEnded >= 0 && settleMayLift(&gate, atomic_load(&shared.askedAt), nowMs());
-
-    const double sinceDown = nowMs() - began;
-    if (!outcome.receiptMs && atomic_load(&shared.receipts)) outcome.receiptMs = atomic_load(&shared.receiptAt) - began;
-    if (atomic_load(&shared.stop)) {
-      outcome.failure = fail(@"stopped", @"the host stopped the contact; it was cancelled");
-    } else if (atomic_load(&shared.owner) != owner) {
-      outcome.failure = fail(@"foreground-changed", @"another app came to the front; the contact was cancelled");
-    } else if (!outcome.receiptMs && sinceDown > kReceiptLimitMs) {
-      outcome.failure = fail(@"input-lost", @"the simulator gave the touch to no app; the contact was cancelled");
-    } else if (settled && travelAt < 0 && sinceDown > kStartLimitMs) {
-      outcome.failure = fail(@"app-unresponsive", @"the app did not answer after the touch-down; the contact was cancelled");
-    } else if (settled && !lifts && travelEnded >= 0 && nowMs() - travelEnded > kSettleLimitMs) {
-      outcome.failure = fail(@"app-unresponsive", @"the app did not keep up with the scroll; the contact was cancelled, and the content may have moved");
-    }
+    const BOOL done = settled ? travelEnded >= 0 && settleMayLift(&gate, atomic_load(&shared.askedAt), nowMs()) : now - began >= to.ms;
+    if (!done || !atomic_load(&shared.receipts)) continue;
+    outcome.failure = stopReason(began);
+    break;
   }
 
   CFTypeRef lift = outcome.failure.reason ? NULL : createFrame(place(at.x, at.y), kRange | kTouch, false);
@@ -438,27 +417,27 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   setTimeStamp(cancel, mach_absolute_time());
   const double ended = outcome.upAt = nowMs();
   dispatchEvent(client, lift ?: cancel);
+  write(kLink, "E", 1);
   if (lift) CFRelease(lift);
   CFRelease(cancel);
-  write(guard, "e", 1);
-  while (!atomic_load(&shared.lifted) && nowMs() - ended < kReceiptLimitMs) waitUntil(nowMs() + 1);
-  const BOOL confirmed = atomic_load(&shared.receipts) && atomic_load(&shared.lifted);
-  if (!outcome.failure.reason) {
-    outcome.delivery = confirmed ? @"complete" : @"unconfirmed";
-    if (!confirmed) outcome.failure = fail(@"input-lost", @"the simulator did not confirm the touch; it may have acted");
-  } else if (!confirmed) {
-    outcome.delivery = @"unconfirmed";
+  while (!atomic_load(&shared.lifted) && nowMs() - ended < kLiftReceiptLimitMs) waitUntil(nowMs() + 1);
+  const BOOL confirmed = atomic_load(&shared.receipts) && atomic_load(&shared.lifted) && !atomic_load(&shared.stranger);
+  if (!confirmed) outcome.delivery = @"unconfirmed";
+  else if (!outcome.failure.reason) outcome.delivery = @"complete";
+  if (!confirmed && !outcome.failure.reason) {
+    outcome.failure = fail(@"input-lost", @"the simulator did not confirm that the expected app got the touch and its lift; it may have acted");
   }
+  if (atomic_load(&shared.receipts)) outcome.receiptMs = atomic_load(&shared.receiptAt) - began;
   if (travelAt >= 0) outcome.startMs = travelAt - began;
   if (travelEnded >= 0) outcome.tailMs = ended - travelEnded;
   outcome.late = gate.late;
   return outcome;
 }
 
-static NSData *readLine(void) {
+static NSData *readLine(int input) {
   NSMutableData *line = [NSMutableData data];
   char byte;
-  while (line.length < 1 << 20 && read(STDIN_FILENO, &byte, 1) == 1) {
+  while (line.length < 1 << 20 && read(input, &byte, 1) == 1) {
     if (byte == '\n') return line;
     [line appendBytes:&byte length:1];
   }
@@ -466,7 +445,11 @@ static NSData *readLine(void) {
 }
 
 static ContactPoint *parsePlan(NSDictionary *plan, CGSize screen, size_t *count) {
-  NSArray *rows = [plan isKindOfClass:NSDictionary.class] ? plan[@"points"] : nil;
+  if (![plan isKindOfClass:NSDictionary.class]) return NULL;
+  NSArray *rows = plan[@"points"];
+  NSNumber *expected = plan[@"expectedPid"], *settled = plan[@"settled"];
+  if (![expected isKindOfClass:NSNumber.class] || expected.intValue <= 0 || expected.doubleValue != expected.intValue ||
+      ![settled isKindOfClass:NSNumber.class]) return NULL;
   if (![rows isKindOfClass:NSArray.class] || rows.count < 2 || rows.count > kMaxPoints) return NULL;
   ContactPoint *points = calloc(rows.count, sizeof *points);
   for (NSUInteger index = 0; index < rows.count; index++) {
@@ -485,87 +468,187 @@ static ContactPoint *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
   *count = rows.count;
   const ContactPoint last = points[*count - 1];
   const BOOL still = last.x == points[0].x && last.y == points[0].y;
-  if (last.ms <= 0 || ([plan[@"settled"] boolValue] && still)) {
+  if (last.ms <= 0 || (settled.boolValue && still)) {
     free(points);
     return NULL;
   }
   return points;
 }
 
-static Outcome run(void) {
-  Outcome outcome = {.delivery = @"none"};
-  const int guard = startGuard();
-  NSString *missing = guard < 0 ? @"a guard process" : resolveFunctions();
-  if (missing) {
-    outcome.failure = fail(@"unavailable", [NSString stringWithFormat:@"this simulator runtime lacks %@", missing]);
-    return outcome;
-  }
+static BOOL screenSize(CGSize *screen) {
   NSDictionary *environment = NSProcessInfo.processInfo.environment;
   const double scale = [environment[@"SIMULATOR_MAINSCREEN_SCALE"] doubleValue];
-  const CGSize screen = CGSizeMake([environment[@"SIMULATOR_MAINSCREEN_WIDTH"] doubleValue] / scale,
-                                   [environment[@"SIMULATOR_MAINSCREEN_HEIGHT"] doubleValue] / scale);
-  if (!(screen.width > 0 && screen.height > 0 && isfinite(screen.width))) {
-    outcome.failure = fail(@"unavailable", @"the simulator names no screen size");
-    return outcome;
-  }
-  NSData *line = readLine();
+  *screen = CGSizeMake([environment[@"SIMULATOR_MAINSCREEN_WIDTH"] doubleValue] / scale,
+                       [environment[@"SIMULATOR_MAINSCREEN_HEIGHT"] doubleValue] / scale);
+  return screen->width > 0 && screen->height > 0 && isfinite(screen->width) && isfinite(screen->height);
+}
+
+static NSData *reportLine(Outcome outcome) {
+  NSMutableDictionary *report = [@{
+    @"ok": outcome.failure.reason ? @NO : @YES, @"delivery": outcome.delivery, @"stranger": @(atomic_load(&shared.stranger)),
+    @"downMs": @(outcome.downAt), @"fingerMs": @(outcome.upAt - outcome.downAt), @"startMs": @(outcome.startMs),
+    @"tailMs": @(outcome.tailMs), @"promptMs": @(outcome.promptMs), @"receiptMs": @(outcome.receiptMs),
+    @"maxLateMs": @(outcome.maxLateMs), @"moves": @(outcome.moves), @"lateAnswers": @(outcome.late),
+  } mutableCopy];
+  report[@"reason"] = outcome.failure.reason;
+  report[@"message"] = outcome.failure.message;
+  NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:report options:0 error:NULL] mutableCopy];
+  [line appendBytes:"\n" length:1];
+  return line;
+}
+
+// The child. It reads the touchscreen and the plan from the link, which its supervisor has checked.
+static Outcome sendContact(void) {
+  Outcome outcome = {.delivery = @"none", .failure = fail(@"unavailable", @"the contact could not be prepared; nothing was sent")};
+  CGSize screen;
+  if (resolveFunctions() || !screenSize(&screen) || recv(kLink, &touchscreen, sizeof touchscreen, MSG_WAITALL) != sizeof touchscreen) return outcome;
+  NSData *line = readLine(kLink);
   NSDictionary *plan = line ? [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL] : nil;
   size_t count = 0;
   ContactPoint *points = parsePlan(plan, screen, &count);
-  if (!points) {
-    outcome.failure = fail(@"invalid-plan", [NSString stringWithFormat:@"a contact needs 2 or more points on the %gx%g screen, with rising times from 0", screen.width, screen.height]);
-    return outcome;
-  }
-  start(watchHost, NULL);
   CFTypeRef client = createClient(NULL);
-  uint64_t sender = 0;
-  NSString *noSender = client ? selectSender(client, &sender) : @"the simulator has no event system";
-  int owner = 0;
-  id app = frontApp(&owner);
-  CFTypeRef element = NULL;
-  id wrapper = ask(app, "uiElement");
-  const SEL raw = sel_registerName("axElement");
-  if ([wrapper respondsToSelector:raw]) element = ((CFTypeRef (*)(id, SEL))objc_msgSend)(wrapper, raw);
-  if (noSender || !element || owner <= 0) {
-    outcome.failure = fail(@"unavailable", noSender ?: @"the simulator names no app in front");
-    free(points);
-    return outcome;
-  }
-  touchscreen = sender;
-  atomic_store(&shared.owner, owner);
+  if (!points || !client || !start(watchLink, NULL)) return outcome;
+  const BOOL settled = [plan[@"settled"] boolValue];
+  atomic_store(&shared.expected, [plan[@"expectedPid"] intValue]);
   atomic_store(&shared.askedAt, -1);
-  if (!observeDelivery() || !hears(guard, 'r')) {
-    outcome.failure = fail(@"unavailable", @"touch delivery cannot be observed or guarded; nothing was sent");
-    free(points);
+  int front = 0;
+  id wrapper = ask(frontApp(&front), "uiElement");
+  if (front != atomic_load(&shared.expected)) {
+    outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
     return outcome;
   }
-  start(watchOwner, NULL);
-  if ([plan[@"settled"] boolValue]) start(watchApp, (void *)CFRetain(element));
+  const SEL raw = sel_registerName("axElement");
+  CFTypeRef element = [wrapper respondsToSelector:raw] ? ((CFTypeRef (*)(id, SEL))objc_msgSend)(wrapper, raw) : NULL;
+  if (!observeDelivery() || (settled && (!element || !start(watchApp, (void *)CFRetain(element))))) return outcome;
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  outcome = perform(client, points, count, [plan[@"settled"] boolValue], screen, owner, guard);
-  free(points);
-  return outcome;
+  return perform(client, points, count, settled, screen);
+}
+
+// Starts the child in its own session, so that the end of this process does not have to be its end.
+static pid_t spawnSender(int *link) {
+  int ends[2];
+  char path[PATH_MAX];
+  uint32_t length = sizeof path;
+  if (_NSGetExecutablePath(path, &length) || socketpair(AF_UNIX, SOCK_STREAM, 0, ends)) return -1;
+  // Above every descriptor that the child gets, so that the copy to kLink is a real one.
+  const int far = fcntl(ends[1], F_DUPFD, 10);
+  close(ends[1]);
+  posix_spawnattr_t attributes;
+  posix_spawnattr_init(&attributes);
+  // The child must not hold this end of the link: it would then never hear that this process ended.
+  posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT);
+  posix_spawn_file_actions_t files;
+  posix_spawn_file_actions_init(&files);
+  for (int fd = 0; fd < 3; fd++) posix_spawn_file_actions_addopen(&files, fd, "/dev/null", O_RDWR, 0);
+  posix_spawn_file_actions_adddup2(&files, far, kLink);
+  extern char **environ;
+  pid_t pid = -1;
+  const int error = far < 0 ? EMFILE : posix_spawn(&pid, path, &files, &attributes, (char *[]){path, "send", NULL}, environ);
+  posix_spawn_file_actions_destroy(&files);
+  posix_spawnattr_destroy(&attributes);
+  if (far >= 0) close(far);
+  if (error) {
+    close(ends[0]);
+    return -1;
+  }
+  *link = ends[0];
+  return pid;
+}
+
+static BOOL sendAll(int link, const void *bytes, size_t length) {
+  for (size_t sent = 0; sent < length;) {
+    const ssize_t count = send(link, (const char *)bytes + sent, length - sent, 0);
+    if (count > 0) sent += count;
+    else if (count == 0 || errno != EINTR || atomic_load(&shared.stop)) return NO;
+  }
+  return YES;
+}
+
+typedef struct {
+  CFTypeRef client, cancel;
+} Ending;
+static void dispatchCancel(void *context) {
+  const Ending *ending = context;
+  setTimeStamp(ending->cancel, mach_absolute_time());
+  dispatchEvent(ending->client, ending->cancel);
+  // The event leaves with the client's queue, not with the call.
+  usleep(100000);
+}
+
+static NSData *superviseContact(void) {
+  Outcome outcome = {.delivery = @"none"};
+  CGSize screen;
+  NSString *missing = resolveFunctions() ?: screenSize(&screen) ? nil : @"a screen size";
+  if (missing) {
+    outcome.failure = fail(@"unavailable", [NSString stringWithFormat:@"this simulator runtime lacks %@; nothing was sent", missing]);
+    return reportLine(outcome);
+  }
+  NSData *line = readLine(STDIN_FILENO);
+  size_t count = 0;
+  NSDictionary *plan = line ? [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL] : nil;
+  ContactPoint *points = parsePlan(plan, screen, &count);
+  if (!points) {
+    outcome.failure = !line ? fail(@"stopped", @"the host ended before it named a contact; nothing was sent")
+      : fail(@"invalid-plan", [NSString stringWithFormat:@"a contact needs an app process and 2 or more points on the %gx%g screen, with rising times from 0; nothing was sent", screen.width, screen.height]);
+    return reportLine(outcome);
+  }
+  // The cancel exists before the child does. This process can then always end what the child began.
+  Ending ending = {.client = createClient(NULL)};
+  NSString *noSender = ending.client ? selectSender(ending.client, &touchscreen) : @"the simulator has no event system";
+  if (!noSender) ending.cancel = createFrame(CGPointMake(points[0].x / screen.width, points[0].y / screen.height), kRange | kTouch | kCancel, false);
+  int link = -1;
+  const pid_t sender = ending.cancel ? spawnSender(&link) : -1;
+  if (sender <= 0) {
+    outcome.failure = fail(@"unavailable", [NSString stringWithFormat:@"%@; nothing was sent", noSender ?: @"the contact could not be prepared"]);
+    return reportLine(outcome);
+  }
+  const struct timeval limit = {.tv_sec = 2};
+  setsockopt(link, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+  NSMutableData *order = [NSMutableData dataWithBytes:&touchscreen length:sizeof touchscreen];
+  [order appendData:line];
+  [order appendBytes:"\n" length:1];
+  const BOOL ordered = sendAll(link, order.bytes, order.length);
+  const Supervision supervision = {
+    .sender = sender, .link = link, .host = STDIN_FILENO, .stop = &shared.stop, .cancel = dispatchCancel, .context = &ending,
+    .prepareMs = ordered ? kPrepareLimitMs : 0,
+    .contactMs = points[count - 1].ms + ([plan[@"settled"] boolValue] ? kStartLimitMs + kSettleLimitMs : 0) +
+      kReceiptLimitMs + kLiftReceiptLimitMs + kSupervisorMarginMs,
+    .stopMs = kStopLimitMs,
+  };
+  const Supervised result = supervise(&supervision);
+  // A report from a contact that this process had to end is not the last word on it.
+  if (result.reported && !result.cancelled) {
+    NSMutableData *report = [NSMutableData dataWithBytes:result.report length:result.length];
+    [report appendBytes:"\n" length:1];
+    return report;
+  }
+  outcome.delivery = result.armed ? @"unconfirmed" : @"none";
+  outcome.failure = fail(result.stopped ? @"stopped" : result.timedOut ? @"sender-hung" : @"sender-died",
+                         [NSString stringWithFormat:@"the process that sends the contact %@; %@", result.timedOut ? @"hung" : @"ended early",
+                          !result.armed ? @"nothing was sent" : result.cancelled ? @"the contact was cancelled, and it may have acted"
+                                                                                 : @"the contact ended, and it may have acted"]);
+  if (!result.fenced) outcome.failure.message = [outcome.failure.message stringByAppendingString:@". Its end was not confirmed"];
+  return reportLine(outcome);
 }
 
 int main(int argc, char **argv) {
   @autoreleasepool {
-    if (argc == 2 && !strcmp(argv[1], "guard")) return guardContact(3);
-    struct sigaction action = {.sa_handler = onSignal};
-    for (int index = 0; index < 3; index++) sigaction((int[]){SIGTERM, SIGINT, SIGHUP}[index], &action, NULL);
     signal(SIGPIPE, SIG_IGN);
-    const Outcome outcome = run();
-    NSMutableDictionary *report = [@{
-      @"ok": outcome.failure.reason ? @NO : @YES, @"delivery": outcome.delivery, @"owner": @(atomic_load(&shared.owner)),
-      @"downMs": @(outcome.downAt), @"fingerMs": @(outcome.upAt - outcome.downAt), @"startMs": @(outcome.startMs),
-      @"tailMs": @(outcome.tailMs), @"promptMs": @(outcome.promptMs), @"receiptMs": @(outcome.receiptMs), @"receiver": @(atomic_load(&shared.receiver)),
-      @"maxLateMs": @(outcome.maxLateMs), @"moves": @(outcome.moves), @"lateAnswers": @(outcome.late),
-    } mutableCopy];
-    report[@"reason"] = outcome.failure.reason;
-    report[@"message"] = outcome.failure.message;
-    NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:report options:0 error:NULL] mutableCopy];
-    [line appendBytes:"\n" length:1];
+    const int stops[] = {SIGTERM, SIGINT, SIGHUP};
+    if (argc == 2 && !strcmp(argv[1], "send")) {
+      // Only the end of the link stops the child, so that it hears one voice.
+      for (int index = 0; index < 3; index++) signal(stops[index], SIG_IGN);
+      NSData *line = reportLine(sendContact());
+      write(kLink, line.bytes, line.length);
+      _exit(0);
+    }
+    // An inherited SIG_IGN would reap the child by itself and free its process id for others.
+    signal(SIGCHLD, SIG_DFL);
+    struct sigaction action = {.sa_handler = onSignal};
+    for (int index = 0; index < 3; index++) sigaction(stops[index], &action, NULL);
+    NSData *line = superviseContact();
     fwrite(line.bytes, 1, line.length, stdout);
     fflush(stdout);
-    _exit(outcome.failure.reason ? 1 : 0);
+    _exit(0);
   }
 }
