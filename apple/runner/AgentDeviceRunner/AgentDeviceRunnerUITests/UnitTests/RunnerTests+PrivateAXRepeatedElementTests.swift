@@ -77,6 +77,22 @@ extension RunnerTests {
       "App[Card{Reply} Group[Updated{Reply}]]")
   }
 
+  func testPrivateAXSharesLeafActionsWithAContainerForTheSameElement() {
+    let leaf = RepeatSnapshot("Card", element: RepeatElement(1))
+    let container = RepeatSnapshot("Card", element: RepeatElement(1), children: [RepeatSnapshot("")])
+    XCTAssertEqual(
+      publishedTree([container, leaf], actions: [["Reply"]], expectedCandidates: 1),
+      "App[Card{Reply}[] Card{Reply}]")
+  }
+
+  func testPrivateAXCountsEachUnresolvedLeafAndEachDistinctReference() {
+    let card = { RepeatSnapshot("Card", element: RepeatElement(1)) }
+    let leaves = [card(), card(), RepeatSnapshot("Missing"), RepeatSnapshot("Missing")]
+    XCTAssertEqual(
+      publishedTree(leaves, actions: [["Reply"]], expectedCandidates: 3),
+      "App[Card{Reply} Missing Missing]")
+  }
+
   private func publishedTree(
     _ children: [RepeatSnapshot], extensions: [[String]] = [], actions: [[String]] = [],
     expectedCandidates: Int? = nil

@@ -12,9 +12,10 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionNodesAddedKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionPendingKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionMissedKey;
 
-/// Keys of the `customActions` dictionary in the snapshot response: how many merged elements were
-/// eligible for an action read, and how many the bounded pass actually reached. Present only when
-/// the capture asked for actions.
+/// When actions are requested, `candidates` counts distinct native references among labelled
+/// leaves plus each labelled leaf without a reference. Missing references cannot be grouped
+/// and remain unread. `read` counts completed reads, including empty action lists.
+/// Every copy of a read element shares its actions, including copies with children.
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsReadKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsCandidatesKey;
