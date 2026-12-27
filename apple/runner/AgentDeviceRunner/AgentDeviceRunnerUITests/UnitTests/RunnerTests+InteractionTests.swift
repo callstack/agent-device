@@ -354,28 +354,33 @@ extension RunnerTests {
       let restoreOrientation = landscape ? try rotateHostApp(landscape: true) : {}
       defer { restoreOrientation() }
       let element = app.descendants(matching: .any).matching(identifier: label).firstMatch
-      let deadline = Date().addingTimeInterval(appExistenceTimeout)
-      var frame = CGRect.zero
-      var started = Date()
-      var response: Response
-      // An iPad app does not fill the screen until its turn ends.
-      repeat {
-        frame = element.frame
-        started = Date()
-        response = probeTouchReceiver(
-          app: app,
-          point: CGPoint(x: frame.midX, y: frame.midY),
-          targetFrame: frame
-        )
-      } while landscape && response.data?.receiverRead == "windowed" && Date() < deadline
+      let (response, frame, seconds) = settledTouchReceiverProbe(of: element)
 
-      XCTAssertLessThan(Date().timeIntervalSince(started), 1.5)
+      XCTAssertLessThan(seconds, 1.5)
       XCTAssertEqual(response.data?.receiverRead, "measured")
       let chain = try XCTUnwrap(response.data?.receiverChain)
       let receiver = try XCTUnwrap(chain.first { $0.label == label }, "\(chain)")
       XCTAssertEqual(receiver.rect.x, frame.minX, accuracy: 1)
       XCTAssertEqual(receiver.rect.y, frame.minY, accuracy: 1)
       XCTAssertTrue(chain.contains { $0.isElement == true }, "\(chain)")
+    }
+
+    /// Probes the centre of `element` once its frame holds still. A turning app moves its views, and
+    /// an iPad app does not fill the screen until its turn ends.
+    @MainActor
+    private func settledTouchReceiverProbe(
+      of element: XCUIElement
+    ) -> (response: Response, frame: CGRect, seconds: TimeInterval) {
+      let deadline = Date().addingTimeInterval(appExistenceTimeout)
+      while true {
+        let frame = element.frame
+        let started = Date()
+        let response = probeTouchReceiver(
+          app: app, point: CGPoint(x: frame.midX, y: frame.midY), targetFrame: frame)
+        let seconds = Date().timeIntervalSince(started)
+        let settled = response.data?.receiverRead != "windowed" && element.frame == frame
+        if settled || Date() >= deadline { return (response, frame, seconds) }
+      }
     }
 
     /// Probes the centre of the cover-lab container with `identifier`: the measured chain that
@@ -391,12 +396,7 @@ extension RunnerTests {
     ) {
       let container = app.descendants(matching: .any)[identifier]
       XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
-      let targetFrame = container.frame
-      let response = probeTouchReceiver(
-        app: app,
-        point: CGPoint(x: targetFrame.midX, y: targetFrame.midY),
-        targetFrame: targetFrame
-      )
+      let (response, targetFrame, _) = settledTouchReceiverProbe(of: container)
       XCTAssertEqual(response.data?.receiverRead, "measured")
       return (
         try XCTUnwrap(response.data?.receiverChain),
@@ -440,26 +440,6 @@ extension RunnerTests {
       )
     }
 
-    /// The same shape in a turned app: the chain and the parent run report frames in the app's space.
-    @MainActor
-    func testTouchReceiverReadPastAnOversizedHiddenChildInARotatedAppReachesItsContainer() throws {
-      try XCTSkipUnless(XCUIScreen.screens.count == 1, "a foldable does not follow XCUIDevice.orientation")
-      app.launchArguments = ["--agent-device-cover-lab"]
-      app.launch()
-      defer {
-        invalidateCachedTarget(reason: "unit_test_cleanup")
-        app.terminate()
-      }
-      XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
-      let restoreOrientation = try rotateHostApp(landscape: true)
-      defer { restoreOrientation() }
-      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(identifier: "cover-lab-descendant")
-      XCTAssertTrue(try XCTUnwrap(chain.first).rect.cgRect.contains(targetFrame), "\(chain)")
-      let container = try XCTUnwrap(pastCover?.first { $0.identifier == "cover-lab-descendant" }, "\(chain)")
-      XCTAssertEqual(container.rect.x, targetFrame.minX, accuracy: 1)
-      XCTAssertEqual(container.rect.y, targetFrame.minY, accuracy: 1)
-    }
-
     /// An accessible text inside the overflowing wrapper does not end the walk: the identified
     /// container that takes the tap sits above the wrapper.
     @MainActor
@@ -478,6 +458,26 @@ extension RunnerTests {
       XCTAssertEqual(chain.first?.isElement, true, "\(chain)")
       XCTAssertEqual(chain.last?.rect, SnapshotRect(x: 117, y: 197, width: 46, height: 46), "\(chain)")
       XCTAssertEqual(response.data?.receiverPastCover?.first?.identifier, "cover-lab-text-container")
+    }
+
+    /// The same shape in a turned app: the chain and the parent run report frames in the app's space.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedWrapperInARotatedAppReachesItsContainer() throws {
+      try XCTSkipUnless(XCUIScreen.screens.count == 1, "a foldable does not follow XCUIDevice.orientation")
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let restoreOrientation = try rotateHostApp(landscape: true)
+      defer { restoreOrientation() }
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(identifier: "cover-lab-text-container")
+      XCTAssertEqual(chain.first?.label, "Go", "\(chain)")
+      let container = try XCTUnwrap(pastCover?.first { $0.identifier == "cover-lab-text-container" }, "\(chain)")
+      XCTAssertEqual(container.rect.x, targetFrame.minX, accuracy: 1)
+      XCTAssertEqual(container.rect.y, targetFrame.minY, accuracy: 1)
     }
 
     /// The same shape under a named independent overlay: the walk ends at that named cover, so no
