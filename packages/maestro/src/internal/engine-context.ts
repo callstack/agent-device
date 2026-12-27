@@ -1,5 +1,4 @@
 import { AppError } from '@agent-device/kernel/errors';
-import { tryEvaluateMaestroBooleanExpression } from './engine-expression.ts';
 import type { MaestroObservation } from './engine-types.ts';
 
 export type MaestroExecutionContext = ReturnType<typeof createMaestroExecutionContext>;
@@ -143,17 +142,9 @@ function resolveValue(
 function assertNoUnsupportedInterpolation(value: string): void {
   const interpolation = /\$\{[^{}]*\}/g;
   for (const match of value.matchAll(interpolation)) {
-    if (isMaestroPlatformExpression(match[0])) continue;
     throw new AppError(
       'INVALID_ARGS',
       `Maestro interpolation "${match[0]}" is unresolved or unsupported.`,
     );
   }
-}
-
-function isMaestroPlatformExpression(value: string): boolean {
-  return (
-    /\bmaestro\.platform\b/.test(value) &&
-    tryEvaluateMaestroBooleanExpression(value, undefined) !== undefined
-  );
 }
