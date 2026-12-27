@@ -406,11 +406,12 @@ extension RunnerTests {
       XCTAssertGreaterThan(hit.rect.width, targetFrame.width)
       XCTAssertGreaterThan(hit.rect.height, targetFrame.height)
       XCTAssertNil(hit.identifier, "the hit is the overflowing glyph: \(chain)")
+      XCTAssertNil(hit.isElement, "a hidden glyph is no accessibility element: \(chain)")
       let run = try XCTUnwrap(pastCover)
       XCTAssertFalse(run.isEmpty)
       XCTAssertEqual(chain.count, 1, "the chain keeps exactly the walk that ends at the cover: \(chain)")
       XCTAssertTrue(
-        run.contains { $0.identifier == "cover-lab-descendant" },
+        run.contains { $0.identifier == "cover-lab-descendant" && $0.isElement == true },
         "the parent run must reach the container above the glyph: \(run)"
       )
     }

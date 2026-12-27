@@ -640,7 +640,8 @@ extension RunnerTests {
           identifier: element.identifier,
           label: element.label,
           rect: node.rect,
-          virtualContainer: shiftedContainer
+          virtualContainer: shiftedContainer,
+          isElement: element.isElement
         )
       )
       if cover == nil, frameHoldsLargerThan(node.rect.cgRect, targetFrame: targetFrame, tolerance: tolerance) {

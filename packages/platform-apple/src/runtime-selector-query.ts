@@ -129,7 +129,7 @@ function readTouchReceiverElementList(value: unknown): TouchReceiverElement[] | 
 
 function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefined {
   if (!entry || typeof entry !== 'object') return undefined;
-  const { identifier, label, rect, virtualContainer } = entry as Record<string, unknown>;
+  const { identifier, label, rect, virtualContainer, isElement } = entry as Record<string, unknown>;
   const frame = parseRect(rect);
   if (!frame) return undefined;
   const container = readVirtualContainer(virtualContainer);
@@ -138,6 +138,7 @@ function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefi
     ...(typeof label === 'string' ? { label } : {}),
     rect: frame,
     ...(container ? { virtualContainer: container } : {}),
+    ...(isElement === true ? { isElement } : {}),
   });
 }
 

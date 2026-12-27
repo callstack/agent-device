@@ -698,17 +698,21 @@ struct TouchReceiverElementPayload: Codable, Equatable {
   let label: String?
   let rect: SnapshotRect
   let virtualContainer: TouchReceiverVirtualContainerPayload?
+  /// True for an accessibility element, which hides its descendants. Absent for a container.
+  let isElement: Bool?
 
   init(
     identifier: String?,
     label: String?,
     rect: SnapshotRect,
-    virtualContainer: TouchReceiverVirtualContainerPayload? = nil
+    virtualContainer: TouchReceiverVirtualContainerPayload? = nil,
+    isElement: Bool? = nil
   ) {
     self.identifier = identifier
     self.label = label
     self.rect = rect
     self.virtualContainer = virtualContainer
+    self.isElement = isElement
   }
 
   init?(_ entry: [String: Any]) {
@@ -719,6 +723,7 @@ struct TouchReceiverElementPayload: Codable, Equatable {
     self.virtualContainer = (entry["virtualContainer"] as? [String: Any]).flatMap(
       TouchReceiverVirtualContainerPayload.init
     )
+    self.isElement = entry["isElement"] as? Bool
   }
 }
 

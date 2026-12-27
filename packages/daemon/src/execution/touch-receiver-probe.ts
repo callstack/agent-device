@@ -17,8 +17,9 @@ type TargetNode = TouchReceiverTarget['node'];
 /**
  * The touch reaches the target when an element of the walked chain is the target and no element
  * below it carries another identifier. The parent run past an unnamed cover (#5533) confirms only
- * a matching nonempty identifier at the target's own position within the capture band. An unnamed
- * target that only nests with an unnamed element is unknown.
+ * a matching nonempty identifier at the target's own position within the capture band. The first
+ * accessibility element of the whole walk owns the touch, so it confirms the target by label too
+ * (#5758). An unnamed target that only nests with an unnamed element is unknown.
  */
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
@@ -37,6 +38,7 @@ export function classifyTouchReceiverReading(
     return { kind: 'target' };
   }
   if (pastCoverConfirms(reachable.slice(coverAt), node)) return { kind: 'target' };
+  if (touchOwnerConfirms(reachable, node, parent)) return { kind: 'target' };
   if (unnamedNesting(reachable, node)) return { kind: 'unknown' };
   return { kind: 'other', receiver: hit };
 }
@@ -92,6 +94,39 @@ function reachableReading(
 function pastCoverConfirms(run: readonly TouchReceiverElement[], node: TargetNode): boolean {
   const identifier = normalizedText(node.identifier);
   return identifier !== '' && run.some((element) => isPastCoverTarget(element, identifier, node));
+}
+
+// An accessibility element hides its descendants from the snapshot. So the first one on the walk is
+// what the snapshot lists for the touch: the target itself, or the text that draws a link target.
+// A container that only shares the target's label is no accessibility element, so an overlay inside
+// it stays a cover (#5758).
+function touchOwnerConfirms(
+  reachable: readonly TouchReceiverElement[],
+  node: TargetNode,
+  parent: TouchReceiverTarget['parent'],
+): boolean {
+  const owner = reachable.find((element) => element.isElement);
+  if (!owner) return false;
+  if (isSameNamedElement(owner, node)) return true;
+  return (
+    owner === reachable[0] &&
+    node.type === 'Link' &&
+    parent?.type === 'StaticText' &&
+    isSameNamedElement(owner, parent) &&
+    isCapturedRectWithin(node.rect, owner.rect)
+  );
+}
+
+function isSameNamedElement(
+  element: TouchReceiverElement,
+  node: NonNullable<TouchReceiverTarget['parent']>,
+): boolean {
+  return (
+    hasName(node) &&
+    normalizedText(element.identifier) === normalizedText(node.identifier) &&
+    normalizedText(element.label) === normalizedText(node.label) &&
+    areCapturedRectsAtSamePosition(element.rect, node.rect)
+  );
 }
 
 // An unnamed target that only nests with an unnamed element cannot be told apart from it.

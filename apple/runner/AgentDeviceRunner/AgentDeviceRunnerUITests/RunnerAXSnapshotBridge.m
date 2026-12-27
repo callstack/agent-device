@@ -839,6 +839,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   NSString *elementTypeKey = @"XC_kAXXCAttributeElementType";
   NSString *automationTypeKey = @"XC_kAXXCAttributeAutomationType";
   NSString *elementBaseTypeKey = @"XC_kAXXCAttributeElementBaseType";
+  NSString *isElementKey = @"XC_kAXXCAttributeIsElement";
   NSArray *attributes = @[
     identifierKey,
     labelKey,
@@ -846,6 +847,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     parentKey,
     elementTypeKey,
     automationTypeKey,
+    isElementKey,
   ];
   // One deadline bounds the hit test and every read of the walk.
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
@@ -897,6 +899,10 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
     if (isRemote) {
       entry[@"isRemote"] = @YES;
+    }
+    id isElement = values[isElementKey];
+    if ([isElement isKindOfClass:NSNumber.class] && [isElement boolValue]) {
+      entry[@"isElement"] = @YES;
     }
     // Metal-backed virtual accessibility trees (such as PHPickerViewController's grid canvas)
     // hit-test to an unnamed MTKView whose AX parent is the identified UIAccessibilityElement

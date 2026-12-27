@@ -217,7 +217,7 @@ test('the touch receiver probe projects the parent run past an unnamed cover apa
   const result = await readTouchReceiver({
     receiverRead: 'measured',
     receiverChain: [{ rect: TARGET_RECT }],
-    receiverPastCover: [{ identifier: 'terms', rect: TARGET_RECT }],
+    receiverPastCover: [{ identifier: 'terms', rect: TARGET_RECT, isElement: true }],
   });
 
   expect(result).toEqual({
@@ -225,7 +225,7 @@ test('the touch receiver probe projects the parent run past an unnamed cover apa
     touchReceiver: {
       kind: 'measured',
       chain: [{ rect: TARGET_RECT }],
-      pastCover: [{ identifier: 'terms', rect: TARGET_RECT }],
+      pastCover: [{ identifier: 'terms', rect: TARGET_RECT, isElement: true }],
     },
   });
   // An empty run carries no evidence: the reading stays the chain alone.
