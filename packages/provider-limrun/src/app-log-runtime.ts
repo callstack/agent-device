@@ -98,7 +98,12 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
       filter: AppsFilter,
       signal: AbortSignal,
     ): Promise<readonly { id: string; name: string }[]>;
-    getAppState(device: DeviceInfo, signal: AbortSignal): Promise<AppStateRuntimeResult>;
+    /** Reads app state from the live session, scoped to `app` when the read names one. */
+    getAppState(
+      device: DeviceInfo,
+      app: string | undefined,
+      signal: AbortSignal,
+    ): Promise<AppStateRuntimeResult>;
     configurePortReverse(
       options: ProviderPortReverseOptions,
     ): Promise<Record<string, unknown> | undefined>;
@@ -256,7 +261,7 @@ function bindLimrunAppLogs(
       // A stopped runner returns no state; still prove the remote instance can answer.
       return state?.applicationState !== undefined
         ? state
-        : await options.getAppState(device, signal);
+        : await options.getAppState(device, input?.appBundleId, signal);
     },
     ...bindAdmittedProviderInteractorOperations({
       operations: INTERACTOR_OPERATIONS,
