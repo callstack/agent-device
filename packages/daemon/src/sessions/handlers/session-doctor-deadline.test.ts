@@ -10,6 +10,7 @@ import type { DoctorCheck } from '@agent-device/contracts/observability';
 import { createDoctorDeadline } from './session-doctor-deadline.ts';
 import { handleDoctorCommand } from './session-doctor.ts';
 import { hostDiagnosticsFixture } from '../../__tests__/support/host-diagnostics-fixture.ts';
+import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 
 const registrations: NonNullable<ReturnType<typeof registerRequestAbort>>[] = [];
@@ -163,6 +164,7 @@ test('doctor answers at its deadline without waiting for a toolchain check that 
         sessionName: 'default',
         sessionStore: makeSessionStore('agent-device-doctor-deadline-'),
         hostDiagnostics: hostDiagnosticsFixture({ toolchainCheck }),
+        platformServices: daemonPlatformServicesFixture(),
       }),
   );
 
@@ -188,6 +190,8 @@ test('work queued before the deadline does not start at the cutoff', async () =>
   const waiting = deadline.within(work);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(deadline.atMs!);
   try {
+    assert.equal(deadline.remainingMs(), 0);
+    assert.equal(deadline.signal.aborted, false);
     assert.deepEqual(await waiting, { kind: 'deadline' });
     assert.equal(work.mock.calls.length, 0);
   } finally {

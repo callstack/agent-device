@@ -18,7 +18,7 @@ import {
   type MacOsAppBackend,
   type SessionSurface,
 } from '@agent-device/contracts/session';
-import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { hasSimulatorBridge } from './snapshot-observability.ts';
 import type { AppleSnapshotRoute } from './snapshot-route.ts';
 
@@ -53,6 +53,12 @@ export function bindAppleSnapshotRuntime(
   const captureSnapshot = async (input: CaptureSnapshotInput) => {
     if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
     if (input.options?.observeOnly === true) return await appSnapshot.captureSnapshot(input);
+    if (
+      isIosFamily(request.device) &&
+      (input.options?.surface ?? input.execution?.surface) === 'springboard'
+    ) {
+      return await appSnapshot.captureSnapshot(input);
+    }
     const helperSurface = isMacOs(request.device)
       ? macOsHelperSurface(input.options?.surface, request.appBackend)
       : undefined;

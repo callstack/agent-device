@@ -51,7 +51,6 @@ export {
   deviceRotationOrientation,
   deviceRotationSurfaceDegrees,
   foldPoseForHingeAngle,
-  isDeviceRotation,
   ORIENTATION_REQUESTS,
   parseOrientationRequest,
   parseFoldPose,

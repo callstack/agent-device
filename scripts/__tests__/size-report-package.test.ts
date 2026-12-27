@@ -886,9 +886,11 @@ test('release compression preserves the complete npm tar and reports final bytes
   const temp = await mkdtempForTest('pack-release-');
   const root = join(temp, 'source');
   await mkdir(root);
+  // Linking the whole workspace makes both npm pack runs traverse unrelated dependencies.
+  await mkdir(join(root, 'node_modules', '@gfx'), { recursive: true });
   await symlink(
-    join(import.meta.dirname, '../../node_modules'),
-    join(root, 'node_modules'),
+    await realpath(join(import.meta.dirname, '../../node_modules/@gfx/zopfli')),
+    join(root, 'node_modules', '@gfx', 'zopfli'),
     'junction',
   );
   await writeFile(

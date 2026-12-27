@@ -21,6 +21,7 @@ import {
   ACCOUNT_LIMIT_ACTION,
   CONCURRENCY_LIMIT_MESSAGE,
   LIMIT_REFUSAL_MESSAGES,
+  MAX_RETRY_AFTER_SECONDS,
   accountNextStep,
   readBalanceRefusal,
   readMicroUsd,
@@ -34,7 +35,6 @@ import { HOSTED_READINESS_REASONS } from './hosted-readiness.ts';
 const READINESS_PATH = '/v1/sessions/readiness';
 const READINESS_REQUEST_TIMEOUT_MS = 10_000;
 const MAX_READINESS_RESPONSE_BYTES = 64 * 1024;
-const MAX_RETRY_AFTER_SECONDS = 86_400;
 const POLL_INTERVAL_MS = 5_000;
 /** The longest a terminal waits for the account, across every check of one connect. */
 export const READINESS_MAX_WAIT_MS = 30 * 60_000;

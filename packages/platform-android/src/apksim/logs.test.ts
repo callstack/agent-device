@@ -211,6 +211,7 @@ describe.skipIf(process.platform === 'win32')('apksim app logs', () => {
 
 async function bind(host: ReturnType<typeof hostFixture>, signal = new AbortController().signal) {
   return await createAndroidAppLogRuntime(host.host, {
+    attachment: () => undefined,
     crashReport: async (_instance, name) =>
       name === undefined || name === crash?.packageName ? crash : undefined,
     owns: (_instance, name) => name === runningPackage,

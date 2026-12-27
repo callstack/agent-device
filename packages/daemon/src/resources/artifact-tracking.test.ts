@@ -187,6 +187,8 @@ test.each(['cleanup', 'expiry'] as const)(
     });
     let listing: ReturnType<typeof listDownloadableArtifacts> | undefined;
     try {
+      // The expiry delay is read from the clock twice; a still clock keeps it exactly 15 minutes.
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
       const timers = vi.spyOn(globalThis, 'setTimeout');
       let id: string;
       let expire: (() => void) | undefined;
@@ -195,6 +197,7 @@ test.each(['cleanup', 'expiry'] as const)(
         expire = timers.mock.calls.find(([, delay]) => delay === 15 * 60 * 1000)?.[0];
       } finally {
         timers.mockRestore();
+        now.mockRestore();
       }
       listing = runtime.run(() => listDownloadableArtifacts({}, process.env));
       await started;

@@ -51,12 +51,20 @@ export type IosDeviceReadiness =
       available: true;
       developerMode: IosDeveloperModeState;
       developerDiskImage: IosDeveloperDiskImageState;
+      transportType?: string;
+      tunnelState?: string;
+      passcodeRequired?: boolean;
+      unlockedSinceBoot?: boolean;
       remedies: IosDeviceReadinessRemedies;
     }>
   | Readonly<{
       available: false;
       reason: 'device_readiness_unreadable';
       hint: string;
+      transportType?: string;
+      tunnelState?: string;
+      passcodeRequired?: boolean;
+      unlockedSinceBoot?: boolean;
     }>;
 
 /**

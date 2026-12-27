@@ -192,7 +192,7 @@ test('connect aws-device-farm JSON exposes verification, device, app, live-sessi
   ]);
   assert.deepEqual(output.leasePreparation.nextSteps, output.nextSteps);
   assert.deepEqual(output.notes, [
-    `After close, run agent-device artifacts --json --session ${output.session} for provider video and logs.`,
+    `After close, run agent-device artifacts --json --session ${output.session} to check which provider artifacts are available.`,
   ]);
 });
 

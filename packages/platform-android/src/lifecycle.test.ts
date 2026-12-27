@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { fakeActivityQuery } from './__tests__/test-utils/fake-adb.ts';
 import type {
   CloseApplicationFinalizationInput,
   CloseApplicationInput,
@@ -60,6 +61,7 @@ function createLifecycle(
     ) => Promise<void>;
     shutdownTarget?: () => Promise<unknown>;
     open?: Interactor['open'];
+    onResolve?: (signal?: AbortSignal) => void;
     setSetting?: Interactor['setSetting'];
     close?: Interactor['close'];
   }> = {},
@@ -68,8 +70,9 @@ function createLifecycle(
   const framePerfResets: string[] = [];
   const launchReports: Array<string | undefined> = [];
   const localInteractors: LocalApplicationInteractorHost = {
-    resolve: async () =>
-      ({
+    resolve: async (_, runner) => {
+      params.onResolve?.(runner.signal);
+      return {
         open:
           params.open ??
           (async (app: string, options?: { terminateRunningApp?: boolean }) => {
@@ -90,7 +93,8 @@ function createLifecycle(
           calls.push(`observe:${options.appBundleId}`);
           return await (params.snapshot?.(options) ?? Promise.resolve({ nodes: [] }));
         },
-      }) as unknown as Interactor,
+      } as unknown as Interactor;
+    },
   };
   const host = {
     localInteractors,
@@ -393,6 +397,34 @@ test('an Android relaunch closes the requested package before opening it', async
   expect(calls.slice(0, 2)).toEqual(['close:com.android.settings', 'open:com.android.settings']);
 });
 
+test('a missing serial during relaunch stops before open and stays verifiable on close', async () => {
+  bindAndroidAdbHostStub({});
+  const { calls, lifecycle } = createLifecycle({
+    close: async (app) => await closeAndroidApp(device, app),
+  });
+  await withAndroidAdbProvider(
+    {
+      exec: async () => ({
+        exitCode: 1,
+        stdout: '',
+        stderr: `adb: device '${device.id}' not found`,
+      }),
+    },
+    { serial: device.id },
+    async () => {
+      await expect(lifecycle.closeApplication(closeInput())).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: { reason: 'android-process-probe-unavailable' },
+      });
+      await expect(lifecycle.openApplication(openInput({ relaunch: true }))).rejects.toMatchObject({
+        code: 'DEVICE_NOT_FOUND',
+        details: { serial: device.id, adbFailure: 'device_not_found', adbHostRefusal: true },
+      });
+    },
+  );
+  expect(calls).toEqual(['close:com.example.app', 'close:com.example.app']);
+});
+
 test('a bad second argument after the relaunch close carries no dispatch verdict', async () => {
   const { calls, lifecycle } = createLifecycle({ openedAppBundleId: 'com.example.app' });
 
@@ -446,6 +478,50 @@ test('the owner inference receives the package the primary launch reported', asy
   );
 
   expect(launchReports).toEqual(['com.android.settings']);
+});
+
+test.each<[string, string | undefined, string[], boolean]>([
+  ['the opened app', 'com.example.app', [], true],
+  ['the system resolver', 'android', [], false],
+  ['another app', 'com.example.other', [], false],
+  ['no app', undefined, [], false],
+  ['the opened app for a chosen user', 'com.example.app', ['--user', '10'], false],
+])('a launch that started %s is launch evidence only for the opened app', async (...row) => {
+  const [, launchedAppBundleId, launchArgs, evidence] = row;
+  const fixture = createLifecycle({ launchedAppBundleId });
+  const outcome = await fixture.lifecycle.openApplication(
+    openInput({
+      target: 'com.example.app',
+      positionals: ['com.example.app'],
+      appBundleId: 'com.example.app',
+      execution: { ...openInput().execution, launchArgs },
+    }),
+  );
+  expect(outcome.launchedAtMs !== undefined).toBe(evidence);
+});
+
+test('a launch that ended in a crash dialog dispatches nothing more to the crashed app', async () => {
+  const { calls, framePerfResets, lifecycle } = createLifecycle({
+    open: async (app) => {
+      calls.push(`open:${app}`);
+      return {
+        launchedAppBundleId: 'com.example.app',
+        endedBy: 'crash-dialog',
+        otherLauncherActivities: ['com.example.app/.Second'],
+      };
+    },
+  });
+  const outcome = await lifecycle.openApplication(
+    openInput({ runtimeLaunchUrl: 'example://after-open', enableTestIme: true }),
+  );
+  expect(calls).toEqual(['open:com.example.app', 'activate-test-ime']);
+  expect(framePerfResets).toEqual([]);
+  expect(outcome).toMatchObject({
+    appBundleId: 'com.example.app',
+    endedBy: 'crash-dialog',
+    otherLauncherActivities: ['com.example.app/.Second'],
+    timing: { postOpenObservation: 'unobservable' },
+  });
 });
 
 test('an Android intent relaunch that resumes no app closes nothing and stays unidentified', async () => {
@@ -593,7 +669,7 @@ test.each(['direct', 'app-bound', 'follow-up', 'unrelated', 'ipv6'])(
           commands.push(args.join(' '));
           return {
             exitCode: 0,
-            stdout: args[1] === 'pm' ? 'package:com.example.app' : '',
+            stdout: args[1] === 'pm' ? 'package:com.example.app' : (fakeActivityQuery(args) ?? ''),
             stderr: '',
           };
         },
@@ -694,4 +770,58 @@ test('explicit localhost URL creates a reverse and the same lease can borrow it 
     'reverse --list',
   ]);
   expect(await reverse.list?.()).toMatchObject([{ ownerId: 'localhost-url' }]);
+});
+
+test('a result deadline alone stops the relaunch before it can open', async () => {
+  vi.useFakeTimers();
+  let signal: AbortSignal | undefined;
+  const { calls, lifecycle } = createLifecycle({
+    onResolve: (bound) => {
+      signal = bound;
+    },
+    close: async () => {
+      await vi.advanceTimersByTimeAsync(80);
+      if (signal?.aborted) throw createRequestCanceledError();
+    },
+  });
+  await expect(
+    lifecycle.openApplication(
+      openInput({
+        relaunch: true,
+        execution: { requestDeadlineAtMs: Date.now() + 75 },
+      }),
+    ),
+  ).rejects.toMatchObject({ details: { reason: 'daemon_request_timeout' } });
+  expect(signal?.aborted).toBe(true);
+  expect(calls).toEqual(['close:com.example.app']);
+});
+
+test('an expired result deadline admits neither the stop nor the launch', async () => {
+  const { calls, lifecycle } = createLifecycle();
+  await expect(
+    lifecycle.openApplication(
+      openInput({
+        relaunch: true,
+        execution: { requestDeadlineAtMs: Date.now() },
+      }),
+    ),
+  ).rejects.toMatchObject({ details: { reason: 'daemon_request_timeout' } });
+  expect(calls).toEqual([]);
+});
+
+test('a completed launch keeps its original signal for post-open observation', async () => {
+  vi.useFakeTimers();
+  const { signal } = new AbortController();
+  const { lifecycle } = createLifecycle({
+    signal,
+    snapshot: async (options) => {
+      await vi.advanceTimersByTimeAsync(90);
+      expect(options.signal).toBe(signal);
+      return { nodes: [] };
+    },
+  });
+  const result = await lifecycle.openApplication(
+    openInput({ execution: { requestDeadlineAtMs: Date.now() + 75 } }),
+  );
+  expect(result.timing.postOpenObservation).toBe('observable');
 });

@@ -213,6 +213,45 @@ test('a synchronous private startup failure removes its never-started owned dire
   assert.equal(spawn.mock.calls.length, 1);
 });
 
+test.for(['shared', 'private'])(
+  'a refused process table ends a %s start at once and leaves no daemon',
+  async (scope) => {
+    const refusal = new AppError('COMMAND_FAILED', 'refused', { reason: 'process-table-refused' });
+    let launched: { exited: Promise<ExecDetachedExit> } | undefined;
+    let stateDir = '';
+    spawn.mockImplementation(
+      planRegisteredDaemonLaunches([
+        (options) => {
+          stateDir = String(options?.env?.AGENT_DEVICE_STATE_DIR);
+          return {
+            kind: 'registered',
+            paths: resolveDaemonPaths(stateDir),
+            fields: fields(1),
+            observe(child) {
+              launched = child;
+            },
+          };
+        },
+      ]),
+    );
+    vi.mocked(readProcessStartTime).mockImplementation((_pid, throwRefusal) => {
+      if (throwRefusal) throw refusal;
+      return null;
+    });
+    const shared = resolveDaemonPaths(mkdtempForTestSync('daemon-start-refused-'));
+    const input =
+      scope === 'shared'
+        ? request(shared)
+        : { session: 'default', command: 'test', positionals: [], flags: {} };
+    await assert.rejects(sendToDaemon(input), refusal).finally(() => {
+      vi.mocked(readProcessStartTime).mockReset();
+    });
+    assert.equal(spawn.mock.calls.length, 1);
+    assert.equal((await launched!.exited).signal, 'SIGKILL');
+    assert.equal(fs.existsSync(stateDir), scope === 'shared');
+  },
+);
+
 test.for(['early exit', 'timeout'] as const)(
   'a private startup $0 retires its owned directory after joining the child',
   async (failure) => {
@@ -388,6 +427,49 @@ test('a client-held claim is waited out before a fresh daemon attempt', async (t
     if (!released) await claim.acquisition.release();
     await closeLoopbackServer(http.server);
   }
+});
+
+async function hintBesideStandingGuard(
+  launch: Parameters<typeof planRegisteredDaemonLaunches>[0][number],
+): Promise<string> {
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-standing-guard-'));
+  fs.writeFileSync(path.join(paths.baseDir, 'daemon.reclaim.lock'), '');
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  pause.mockImplementation(async () => {
+    now += 10_000;
+  });
+  spawn.mockImplementation(planRegisteredDaemonLaunches([launch]));
+  let hint = '';
+  await assert.rejects(sendToDaemon(request(paths)), (error: unknown) => {
+    if (!(error instanceof AppError)) return false;
+    hint = String(error.details?.hint);
+    return error.details?.reason === 'startup-exited';
+  });
+  return hint;
+}
+
+test.each([
+  { launch: 'its guard refused', exitCode: DAEMON_STARTUP_EXIT_CODES.busy, named: true },
+  { launch: 'a live owner refused', exitCode: DAEMON_STARTUP_EXIT_CODES.busy, named: false },
+  { launch: 'that never registered', exitCode: 1, named: false },
+])('a launch $launch names the standing reclaim guard: $named', async (row) => {
+  const hint = await hintBesideStandingGuard({
+    kind: 'exit',
+    exit: { pid: 999_998, exitCode: row.exitCode },
+    startupMessage: row.named
+      ? { type: 'daemon-startup-phase', phase: 'guard-refused' }
+      : undefined,
+  });
+  assert.match(hint, row.named ? /standing daemon\.reclaim\.lock/ : /^Daemon startup did not/);
+});
+
+test('a launch that throws beside a standing reclaim guard keeps the generic hint', async () => {
+  const hint = await hintBesideStandingGuard({
+    kind: 'refuse',
+    error: new Error('spawn refused'),
+  });
+  assert.match(hint, /^Daemon startup did not/);
 });
 
 for (const exit of [

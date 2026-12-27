@@ -1,4 +1,4 @@
-import { parseRawArgs, usage } from './cli/parser/args.ts';
+import { readDiagnosticFlags, usage } from './cli/parser/args.ts';
 import {
   asAppError,
   AppError,
@@ -20,6 +20,7 @@ import { createCommandProgressState } from './commands/command-progress.ts';
 import { createAgentDeviceClient } from '@agent-device/client';
 import type { BatchStep, LeaseDevice } from '@agent-device/contracts/client';
 import { tryRunClientBackedCommand } from './cli/commands/router.ts';
+import type { PrepareBuildReceipt } from './cli/commands/build.ts';
 import type { ClientCommandParams } from './cli/commands/router-types.ts';
 import { runAgentCdpCommand } from './cli/commands/agent-cdp.ts';
 import {
@@ -112,8 +113,9 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
   // command client, so a run ensures the daemon once.
   const requestId = createRequestId();
   const version = readVersion();
-  const debugEnabled = isDebugRequested(argv);
-  const jsonRequested = argv.includes('--json');
+  const { command: rawCommand, providedFlags } = readDiagnosticFlags(argv);
+  const debugEnabled = isParsedDebugRequested(rawCommand ?? '', providedFlags);
+  const jsonRequested = providedFlags.some(({ key }) => key === 'json');
   // Best-effort session guess used only for pre-parse diagnostics scope.
   // After parse succeeds, request dispatch uses parsed flags/session resolution.
   const sessionGuess = guessSessionFromArgv(argv) ?? host.env.AGENT_DEVICE_SESSION ?? 'default';
@@ -156,6 +158,10 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
       let logTailStopper: (() => void) | null = null;
       try {
+        if (isBuildPreview(command, parsed.flags)) {
+          const { previewBuild } = await import('./cli/commands/build.ts');
+          return await previewBuild(host, parsed.flags);
+        }
         if (command === 'react-devtools') {
           if (ctx.cloudSession) {
             throw new AppError('INVALID_ARGS', 'This command is unavailable on a cloud session.');
@@ -218,6 +224,17 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 cloudLocation: { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName },
               }),
             });
+            if (command === 'build') {
+              const { sendBuild } = await import('./cli/commands/build.ts');
+              const { stateDir, remoteConfig, daemonBaseUrl } = parsed.flags;
+              return await sendBuild(
+                host,
+                { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
+                client,
+                ctx.prepareBuildReceipt,
+                ctx.cloudSession && (ctx.leaseAdmission?.flagsBefore ?? ctx.effectiveFlags),
+              );
+            }
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
               clientFor: (config, clientHost, attachment) => {
                 const raw = resolveRunTransport(deps, clientHost);
@@ -246,11 +263,14 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
             });
           },
         });
+        logTailStopper?.();
+        logTailStopper = null;
+        await ctx.afterBuild?.();
       } catch (error) {
         await handleRunCliFailure(error, ctx, logTailStopper);
       } finally {
         if (logTailStopper) logTailStopper();
-        await pendingReadinessReceipt;
+        await ctx.pendingReadinessReceipt;
       }
     },
   );
@@ -343,6 +363,9 @@ type CliRunContext = {
   claimedCloudGeneration?: string;
   commandConnection: CommandConnection | null;
   cloudSession?: CloudSessionBinding;
+  pendingReadinessReceipt?: Promise<unknown>;
+  prepareBuildReceipt?: PrepareBuildReceipt;
+  afterBuild?: () => Promise<void>;
   cloudAttachmentToken?: string;
   cloudDaemonStateDir?: string;
   hostedLease?: import('./cli/commands/connection-lease-policy.ts').HostedConnectionLease;
@@ -359,6 +382,14 @@ type CliRunContext = {
   devicePin: DevicePin | undefined;
 };
 
+function isBuildPreview(command: string, flags: CliFlags) {
+  return command === 'build' && !flags.sendSource;
+}
+
+function readsConnectionDefaults(command: string) {
+  return command !== 'connect' && command !== 'connection';
+}
+
 async function resolveRunContextOrExit(
   parsed: ReturnType<typeof resolveCliOptions>,
   base: {
@@ -373,10 +404,12 @@ async function resolveRunContextOrExit(
   try {
     const { resolveCommandConnection, selectCommandSession } =
       await import('./cli/connection/command-connection.ts');
+    const usesSessions =
+      !isBuildPreview(base.command, parsed.flags) && runsOnRemoteConnection(base.command);
     const session = selectCommandSession({
       ...base,
       flags: parsed.flags,
-      takesSession: runsOnRemoteConnection(base.command),
+      takesSession: usesSessions,
     });
     const binding = resolveBindingSettings({
       env: base.host.env,
@@ -396,8 +429,7 @@ async function resolveRunContextOrExit(
     }
     // A leased remote config, or a connect without one (it always leases through a provider), needs
     // an explicit session before anything is resolved or leased (#3931).
-    const leasedRemoteConfig =
-      parsed.remoteConfigLeaseProvider && runsOnRemoteConnection(base.command);
+    const leasedRemoteConfig = parsed.remoteConfigLeaseProvider && usesSessions;
     const leasedConnect = base.command === 'connect' && !flags.remoteConfig;
     if (flags.session === undefined && (leasedRemoteConfig || leasedConnect)) {
       throw remoteSessionRequiredError(parsed.remoteConfigLeaseProvider);
@@ -407,11 +439,8 @@ async function resolveRunContextOrExit(
       session,
       flags,
       explicitFlagKeys,
-      readDefaults:
-        base.command !== 'connect' &&
-        base.command !== 'connection' &&
-        runsOnRemoteConnection(base.command),
-      materializes: shouldMaterializeRemoteConnection(base.command),
+      readDefaults: usesSessions && readsConnectionDefaults(base.command),
+      materializes: usesSessions && shouldMaterializeRemoteConnection(base.command),
       command: base.command,
     });
     const cloud = await import('./cli/connection/active-connection.ts');
@@ -422,7 +451,7 @@ async function resolveRunContextOrExit(
           module.releaseExpiredProxyFrontLease(base.host, state, attachment),
         ),
       command: base.command,
-      usesSessions: runsOnRemoteConnection(base.command),
+      usesSessions,
       forget: effectiveFlags.forget,
       stateDir: daemonPaths.baseDir,
       host: base.host,
@@ -502,6 +531,14 @@ async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
 async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
   const session = ctx.cloudSession;
   if (!session || ctx.command === 'disconnect' || ctx.command === 'auth') return;
+  if (ctx.command === 'build' && ctx.effectiveFlags.iosSimulatorDeviceSet) {
+    const { VERIFICATION } = await import('./cli/commands/build-verify.ts');
+    throw new AppError(
+      'INVALID_ARGS',
+      'A cloud booking cannot select a local --ios-simulator-device-set.',
+      VERIFICATION.device,
+    );
+  }
   const { bindCloudAttachment } = await import('./cli/connection/cloud-attachment.ts');
   const location = { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName };
   const attachment = await bindCloudAttachment({
@@ -510,7 +547,22 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     location,
     session,
   });
-  sendSavedReadinessReceipts(ctx.host, location);
+  const { host, command } = ctx;
+  const prepare: PrepareBuildReceipt = async () => {
+    const receipts = await import('./cli/connection/cloud-receipts.ts')
+      .then(({ startSessionReceipts }) =>
+        startSessionReceipts(host, location, session, command === 'build'),
+      )
+      .catch(() => undefined);
+    ctx.pendingReadinessReceipt = receipts?.readiness;
+    const send = await receipts?.build;
+    if (send)
+      return (receipt) => {
+        ctx.afterBuild = () => send(receipt);
+      };
+  };
+  if (command === 'build') ctx.prepareBuildReceipt = prepare;
+  else await prepare();
   ctx.host = attachment.host;
   ctx.cloudAttachmentToken = attachment.token;
   ctx.cloudDaemonStateDir = attachment.daemonStateDir;
@@ -520,20 +572,6 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     ctx.connectionMetadata = undefined;
     ctx.commandConnection = null;
   }
-}
-
-/**
- * Retries the session's committed readiness receipt beside the command. The command's exit waits
- * for it within its one-second cap.
- */
-let pendingReadinessReceipt: Promise<void> | undefined;
-function sendSavedReadinessReceipts(
-  host: HostEnvironment,
-  location: { stateDir: string; session: string },
-): void {
-  pendingReadinessReceipt = import('./cli/connection/cloud-connect.ts')
-    .then(({ retryHostedReceipt }) => retryHostedReceipt(location, host))
-    .catch(() => undefined);
 }
 
 async function resolveRemoteContext(
@@ -661,6 +699,7 @@ function buildClientConfig(ctx: CliRunContext): InternalClientConfig {
     providerNoResignApp: currentFlags.providerNoResignApp,
     providerNetworkLogs: currentFlags.providerNetworkLogs,
     providerNetworkHosts: currentFlags.providerNetworkHosts,
+    providerEgressHosts: currentFlags.providerEgressHosts,
     awsProjectArn: currentFlags.awsProjectArn,
     awsDeviceArn: currentFlags.awsDeviceArn,
     awsAppArn: currentFlags.awsAppArn,
@@ -808,21 +847,13 @@ async function handleRunCliFailure(
         : undefined,
     });
   }
+  await ctx.afterBuild?.();
   // #1596: a bare `process.exit()` right after these writes can drop them —
   // Node flushes stdout/stderr synchronously only to a file or TTY, and this
   // CLI is commonly piped by whatever is driving it. `exitAfterFlush` waits
   // for the writes above to actually reach the pipe first.
   const { exitCodeForFailure } = await import('./cli/connection/hosted-readiness.ts');
   await exitAfterFlush(exitCodeForFailure(appErr));
-}
-
-function isDebugRequested(argv: string[]): boolean {
-  try {
-    const parsed = parseRawArgs(argv);
-    return isParsedDebugRequested(parsed.command ?? '', parsed.providedFlags);
-  } catch {
-    return argv.includes('--debug') || argv.includes('-v') || argv.includes('--verbose');
-  }
 }
 
 function formatUnhandledCommandMessage(command: string): string {

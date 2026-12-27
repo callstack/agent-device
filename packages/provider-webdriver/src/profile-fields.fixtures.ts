@@ -26,6 +26,7 @@ export function consumeAllProfileFields(provider: string): ProviderProfileFieldD
       providerNoResignApp: 'consumed',
       providerNetworkLogs: 'consumed',
       providerNetworkHosts: 'consumed',
+      providerEgressHosts: 'consumed',
       awsProjectArn: 'consumed',
       awsDeviceArn: 'consumed',
       awsAppArn: 'consumed',

@@ -1,5 +1,6 @@
 import type { DaemonFailureResponse, DaemonResponse } from '@agent-device/kernel/contracts';
 import type {
+  FindCommandResponseData,
   PreresolvedInteractionTarget,
   SurfaceScopedNodes,
 } from '@agent-device/contracts/interaction';
@@ -20,6 +21,7 @@ import {
 } from '@agent-device/selectors/interaction-error';
 import {
   resolveFocusTarget,
+  describeTapBesideFloatingBar,
   resolveNodeTouchPoint,
 } from '@agent-device/selectors/node-touch-point';
 import {
@@ -57,7 +59,10 @@ import { executeFocusPoint } from '../../focus-runtime.ts';
 import { confirmIosOffscreenTargetVisible } from '../../offscreen-target-probe.ts';
 import { executeBoundTypeText, parseTypeTextRequest } from '../../type-text-runtime.ts';
 import { dispatchFindReadOnlyViaRuntime } from '../../selector-runtime.ts';
-import { admitAndBindSnapshotCapture } from '../../../core/snapshot-runtime-binding.ts';
+import {
+  admitAndBindSnapshotCapture,
+  hasActiveSessionTarget,
+} from '../../../core/snapshot-runtime-binding.ts';
 import type { BoundSelectorQuery } from '../../../core/selector-operation-binding.ts';
 import { runtimeExecutionFromContext } from '../../../core/snapshot-runtime-capture-input.ts';
 import type { FocusPointInput } from '@agent-device/contracts/focus-runtime';
@@ -157,7 +162,7 @@ export async function handleFindCommands(params: FindRouteInput): Promise<Daemon
     device,
     sessionAddress: sessionRef.address,
     plan: resolveSelectorCaptureRuntimePlan({
-      hasActiveApp: admittedTarget.appBundleId !== undefined,
+      hasActiveApp: hasActiveSessionTarget(admittedTarget),
       intent: findRuntimeIntent(action),
     }),
     inspectFacts: params.inspectFacts,
@@ -302,6 +307,29 @@ function preresolvedTarget(match: ResolvedMatch): PreresolvedInteractionTarget {
   };
 }
 
+/**
+ * What the inner click says about its tap and the screen. Its other fields describe how it resolved
+ * the ref find handed it, and would replace find's account of its own match.
+ */
+const CLICK_DISCLOSURE_FIELDS = [
+  'warning',
+  'warningReason',
+  'warnings',
+  'targetActivation',
+  'postGestureOutcome',
+  'targetHittable',
+  'hint',
+] as const satisfies readonly (keyof FindCommandResponseData)[];
+
+function tappedPoint({ x, y }: Record<string, unknown>): Point | undefined {
+  return typeof x === 'number' && typeof y === 'number' ? { x, y } : undefined;
+}
+
+function matchedCenter(match: ResolvedMatch): Point | undefined {
+  const rect = match.resolvedNode.rect ?? match.node.rect;
+  return rect ? centerOfRect(rect) : undefined;
+}
+
 async function handleFindClick(ctx: FindContext, match: ResolvedMatch): Promise<DaemonResponse> {
   const { req, sessionName, invoke, locator, query } = ctx;
   const response = await invoke({
@@ -313,20 +341,24 @@ async function handleFindClick(ctx: FindContext, match: ResolvedMatch): Promise<
     internal: { findResolvedTarget: preresolvedTarget(match) },
   });
   if (!response.ok) return response;
-  const matchCoords = match.resolvedNode.rect
-    ? centerOfRect(match.resolvedNode.rect)
-    : match.node.rect
-      ? centerOfRect(match.node.rect)
-      : null;
-  const matchData: Record<string, unknown> = { ref: match.ref, locator, query };
-  if (matchCoords) {
-    matchData.x = matchCoords.x;
-    matchData.y = matchCoords.y;
-  }
-  const clickMessage =
-    readCommandMessage(response.data as Record<string, unknown>) ??
-    `Tapped ${match.ref}${matchCoords ? ` (${matchCoords.x}, ${matchCoords.y})` : ''}`;
-  Object.assign(matchData, successText(clickMessage));
+  const click = response.data ?? {};
+  const point = tappedPoint(click) ?? matchedCenter(match);
+  const message =
+    readCommandMessage(click) ?? `Tapped ${match.ref}${point ? ` (${point.x}, ${point.y})` : ''}`;
+  const disclosures = Object.fromEntries(
+    CLICK_DISCLOSURE_FIELDS.filter((field) => click[field] !== undefined).map((field) => [
+      field,
+      click[field],
+    ]),
+  );
+  const matchData = {
+    ref: match.ref,
+    locator,
+    query,
+    ...point,
+    ...successText(message),
+    ...disclosures,
+  };
   recordFindAction(ctx, match, 'click', { ref: match.ref, action: 'click', locator, query });
   return { ok: true, data: matchData };
 }
@@ -397,7 +429,8 @@ type FindFocusDispatch =
   | {
       ok: true;
       data: Record<string, unknown>;
-      targetAnnotation: ReturnType<typeof describeNonHittableTarget>;
+      targetAnnotation: ReturnType<typeof describeNonHittableTarget> &
+        ReturnType<typeof describeTapBesideFloatingBar>;
     };
 
 async function dispatchFocusForFindMatch(
@@ -479,7 +512,14 @@ async function dispatchFocusForFindMatch(
     coords,
     contextFromTargetContext(ctx),
   );
-  return { ok: true, data: response, targetAnnotation: describeNonHittableTarget(target, 'focus') };
+  return {
+    ok: true,
+    data: response,
+    targetAnnotation: {
+      ...describeNonHittableTarget(target, 'focus'),
+      ...describeTapBesideFloatingBar([{ node: target, point: coords }]),
+    },
+  };
 }
 
 function directIdentityFindSelector(
@@ -546,7 +586,10 @@ function contextFromTargetContext(
   ctx: FindContext,
   target: SessionTargetContext = ctx.mutations.requireTargetContext(),
 ) {
-  return contextFromFlags(ctx.logPath, ctx.req.flags, target.appBundleId, target.traceLogPath);
+  return {
+    ...contextFromFlags(ctx.logPath, ctx.req.flags, target.appBundleId, target.traceLogPath),
+    ...(target.surface === undefined ? {} : { surface: target.surface }),
+  };
 }
 
 /**

@@ -14,6 +14,7 @@ export type VegaCommandResult = Readonly<{
 export type VegaCommandOptions = Readonly<{
   allowFailure?: boolean;
   timeoutMs?: number;
+  detached?: true;
   signal?: AbortSignal;
 }>;
 
@@ -26,7 +27,7 @@ export type VegaCommandOptions = Readonly<{
 export type VegaInputSurface = Readonly<{ deviceId: string; appName: string }>;
 
 export type VegaToolProvider = Readonly<{
-  isAvailable(): Promise<boolean>;
+  isAvailable(signal?: AbortSignal): Promise<boolean>;
   version(options?: VegaCommandOptions): Promise<VegaCommandResult>;
   listDevices(options?: VegaCommandOptions): Promise<VegaCommandResult>;
   checkConnected(deviceId: string, options?: VegaCommandOptions): Promise<VegaCommandResult>;

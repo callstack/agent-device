@@ -254,6 +254,7 @@ async function limrunSupport(
   const environment = { env: {}, cwd: process.cwd() };
   const capabilities = createProviderHostCapabilities(environment);
   const pluginHost = await createPluginHost(environment, undefined, capabilities);
+  const androidHost = await capabilities.loadAndroid();
   const runtime = createLimrunRuntime(
     {
       instances: {
@@ -267,7 +268,13 @@ async function limrunSupport(
     },
     {
       clientVersion: '0.0.0',
-      android: { createPortReverse: async () => ({}) },
+      // Each provider session takes a route from the Android host capabilities, as at runtime.
+      android: {
+        createPortReverse: async () => ({}),
+        createAdbRoute: () => androidHost.createAdbRoute(),
+        closeAdbRoute: androidHost.closeAdbRoute,
+        excludeHostSerial: androidHost.excludeHostSerial,
+      },
       host: {},
       ios: {
         createRunner: async (session: Parameters<typeof createLimrunIosRunner>[0]) =>

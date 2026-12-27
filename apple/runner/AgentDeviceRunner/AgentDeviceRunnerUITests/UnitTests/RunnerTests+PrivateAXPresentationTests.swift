@@ -258,5 +258,65 @@ extension RunnerTests {
     XCTAssertFalse(nodes.contains { $0.type == "Other" })
     XCTAssertTrue(nodes.allSatisfy { $0.hiddenContentAbove == nil && $0.hiddenContentBelow == nil })
   }
+
+  /// A remote picker presented in an offset modal sheet reports local `(0, 0)`-anchored bounds;
+  /// normalization translates the remote content subtree by the host sheet origin while leaving
+  /// full-screen remote keyboard windows in screen space.
+  func testPrivateAXTranslatesLocalRemoteSubtreeByHostSheetOrigin() throws {
+    let frame = Self.privateAXFrame
+    let searchField: [String: Any] = [
+      "type": Int(XCUIElement.ElementType.searchField.rawValue),
+      "label": "Search",
+      "frame": frame(16, 705, 398, 44),
+      "isRemote": true,
+      "children": [],
+    ]
+    let remoteRoot: [String: Any] = [
+      "type": Int(XCUIElement.ElementType.other.rawValue),
+      "frame": frame(0, 0, 430, 797),
+      "isRemote": true,
+      "children": [searchField],
+    ]
+    let remoteKeyboardWindow: [String: Any] = [
+      "type": Int(XCUIElement.ElementType.window.rawValue),
+      "frame": frame(0, 0, 430, 932),
+      "isRemote": true,
+      "children": [[
+        "type": Int(XCUIElement.ElementType.key.rawValue),
+        "label": "A",
+        "frame": frame(20, 650, 39, 54),
+        "isRemote": true,
+        "children": [],
+      ]],
+    ]
+    let rawRoot: [String: Any] = [
+      "type": Int(XCUIElement.ElementType.application.rawValue),
+      "label": "App",
+      "frame": frame(0, 0, 430, 932),
+      "children": [[
+        "type": Int(XCUIElement.ElementType.window.rawValue),
+        "frame": frame(0, 0, 430, 932),
+        "children": [[
+          "type": Int(XCUIElement.ElementType.other.rawValue),
+          "frame": frame(0, 135, 430, 797),
+          "children": [[
+            "type": Int(XCUIElement.ElementType.other.rawValue),
+            "frame": frame(0, 0, 430, 932),
+            "children": [remoteRoot, remoteKeyboardWindow],
+          ]],
+        ]],
+      ]],
+    ]
+
+    let nodes = try privateAXRegularPresentation(
+      rawRoot: rawRoot,
+      viewport: CGRect(x: 0, y: 0, width: 430, height: 932)
+    )
+    let presentedSearch = try XCTUnwrap(nodes.first { $0.type == "SearchField" })
+    XCTAssertEqual(presentedSearch.rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
+    XCTAssertTrue(presentedSearch.hittable == true)
+    let presentedKey = try XCTUnwrap(nodes.first { $0.type == "Key" })
+    XCTAssertEqual(presentedKey.rect, SnapshotRect(x: 20, y: 650, width: 39, height: 54))
+  }
 }
 #endif

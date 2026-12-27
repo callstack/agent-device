@@ -6,6 +6,8 @@ public final class SnapshotHelperTestSuite {
   public static void main(String[] args) throws Exception {
     PointerEventScheduleTest.run();
     PressSequenceTest.run();
+    GestureInjectionRefusalTest.run();
+    FillSequenceTest.run();
     FillTextEntryTimeTest.run();
     AccessibilityCaptureStabilizerTest.run();
     AccessibilityReadBatchTest.run();

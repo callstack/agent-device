@@ -1,6 +1,7 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
+import { AppError } from '@agent-device/kernel/errors';
 import { execFailureDetails, withCommandHost } from '@agent-device/host-kit/command';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import type {
@@ -23,11 +24,20 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
  */
 export function createProviderHostCapabilities(host: HostEnvironment): ProviderHostCapabilities {
   const runOnHost: RunOnHost = (task) => withCommandHost({ host, requestEnv: undefined }, task);
+  const stateDir = resolveDaemonPaths(host.env.AGENT_DEVICE_STATE_DIR, host).baseDir;
   return Object.freeze({
-    stateDir: resolveDaemonPaths(host.env.AGENT_DEVICE_STATE_DIR, {
-      env: host.env,
-      cwd: host.cwd,
-    }).baseDir,
+    stateDir,
+    async loadHarmony(endpoint) {
+      const { startHostedHarmony } = await import('./platform-runtime/hosted-harmony.ts');
+      const installed = await startHostedHarmony(host);
+      try {
+        const binding = await installed.bindProvider(endpoint);
+        return { ...binding, close: installed.close };
+      } catch (error) {
+        await installed.close();
+        throw error;
+      }
+    },
     loadAndroid: once(async () => await createProviderAndroidHost(runOnHost)),
     loadApple: once(async () => await createProviderAppleHost(host, runOnHost)),
     loadHostKit: once(async () => {
@@ -76,8 +86,11 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
           ? { command: `adb ${mechanics.serializeAndroidAdbInvocation(invocation).join(' ')}` }
           : undefined,
       ),
-    createLeaseInteractor: (device, adb) =>
-      withMethodScope(createAndroidInteractor(device, adb), runOnHost),
+    createAdbRoute: (options) => mechanics.createAndroidAdbRoute(options),
+    closeAdbRoute: async (route) => await runOnHost(() => mechanics.closeAndroidAdbRoute(route)),
+    excludeHostSerial: (serial) => mechanics.excludeAndroidHostSerial(serial),
+    createLeaseInteractor: (device, adb, runner) =>
+      withMethodScope(createAndroidInteractor(device, adb, runner), runOnHost),
     bindRuntimeHints: (device, adb) =>
       withMethodScope<ReturnType<ProviderAndroidHost['bindRuntimeHints']>>(
         {
@@ -92,13 +105,34 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
       ),
     bindPerformance: async (device, adb, runtimeHost, owner) => {
       const scopedHost = withMethodScope({ ...runtimeHost }, scoped(device, adb));
-      const { perfFrames, perfMemorySample, perfMemorySnapshot } =
-        await mechanics.createAndroidPerfOperations({
-          device,
-          owner,
-          resolveHost: () => scopedHost,
-        });
-      return { perfFrames, perfMemorySample, perfMemorySnapshot };
+      return await mechanics.createAndroidPerfOperations({
+        device,
+        owner,
+        resolveHost: () => scopedHost,
+      });
+    },
+    bindAppLogs: async (adb, runtimeHost, owner, request) => {
+      const run = scoped(request.device, adb) as RunOnHost;
+      // Bound in the lease scope, so the logcat spawner and PID lookup it keeps answer through this
+      // lease for every later step.
+      const logs = await run(
+        async () =>
+          await (await mechanics.createLeaseAndroidAppLogRuntime(runtimeHost, owner)).bind(request),
+      );
+      const refuse = async (): Promise<never> => {
+        throw new AppError('UNSUPPORTED_OPERATION', 'This Android lease cannot stream app logs.');
+      };
+      const log = logs.operations;
+      return withMethodScope(
+        {
+          appLogInspect: log.appLogInspect ?? refuse,
+          appLogDoctor: log.appLogDoctor ?? refuse,
+          appLogStart: log.appLogStart ?? refuse,
+          appLogReattach: log.appLogReattach ?? refuse,
+          appLogCleanup: log.appLogCleanup ?? refuse,
+        },
+        run,
+      );
     },
     bindDeployment: async (device, adb, request) => {
       const operations = await mechanics.createAndroidAppDeploymentOperations({

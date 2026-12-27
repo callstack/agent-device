@@ -51,7 +51,7 @@ export const pluginsCommand: ClientCommandHandler = async ({ host, positionals, 
           ]
         : plugins.map((plugin) =>
             plugin.compatible
-              ? `${plugin.name}@${plugin.version} (${plugin.provider ?? pluginPlatformLabel(plugin) ?? plugin.backend})`
+              ? `${plugin.name}@${plugin.version} (${plugin.provider ?? pluginPlatformLabel(plugin) ?? plugin.backend}${plugin.buildsOnly ? ', builds only' : ''})`
               : plugin.name === undefined
                 ? `Plugin config unavailable: ${plugin.error?.message}`
                 : `${plugin.name}: unavailable; run plugins update ${plugin.name} or plugins remove ${plugin.name}`,

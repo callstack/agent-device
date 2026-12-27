@@ -113,6 +113,7 @@ async function openRelaunch(params: {
   flags?: Record<string, unknown>;
   onOpenApplication?: (input: OpenApplicationInput) => Promise<void> | void;
   openOutcome?: LaunchConfirmationOutcome | LaunchConfirmationAbsent;
+  commit?: () => void;
   requestId?: string;
 }) {
   const opened: OpenApplicationInput[] = [];
@@ -130,7 +131,8 @@ async function openRelaunch(params: {
         openApplication: async (input: OpenApplicationInput) => {
           opened.push(input);
           await params.onOpenApplication?.(input);
-          return { appBundleId: input.appBundleId, timing: {}, ...params.openOutcome };
+          const { commit, openOutcome } = params;
+          return { appBundleId: input.appBundleId, commit, timing: {}, ...openOutcome };
         },
       },
     };
@@ -310,14 +312,17 @@ test('a canceled relaunch after lifecycle completion allows daemon idle reap', a
   const sessionStore = makeSessionStore();
   const requestId = 'relaunch-canceled-after-dispatch';
   publishSession(sessionStore, 'android-session', ANDROID_EMULATOR);
+  const commit = vi.fn();
   try {
     const { response } = await openRelaunch({
       sessionStore,
       sessionName: 'android-session',
       requestId,
       onOpenApplication: () => markRequestCanceled(requestId),
+      commit,
     });
     expect(response?.ok).toBe(false);
+    expect(commit).not.toHaveBeenCalled();
     expect(isDaemonIdle({ sessionStore, inFlightRequestCount: 0 })).toBe(true);
   } finally {
     clearRequestCanceled(requestId);
@@ -353,15 +358,18 @@ test('open --relaunch does not let an ambient provider claim suppress the relaun
 test('open --relaunch without a session relaunches the requested app on the resolved device', async () => {
   const sessionStore = makeSessionStore();
   mockResolveTargetDevice.mockResolvedValue(IOS_DEVICE);
+  const commit = vi.fn(() => expect(sessionStore.get('ios-new-session')).toBeDefined());
 
   const { response, opened, boundDevices } = await openRelaunch({
     sessionStore,
     sessionName: 'ios-new-session',
     positionals: ['com.example.app'],
     flags: { platform: 'ios' },
+    commit,
   });
 
   expect(response?.ok).toBe(true);
+  expect(commit).toHaveBeenCalledOnce();
   expect(boundDevices).toEqual([IOS_DEVICE]);
   expect(opened).toEqual([
     expect.objectContaining({

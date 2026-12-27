@@ -1,0 +1,20 @@
+{
+  "name": "agent-device",
+  "description": "Test iOS and Android apps, reproduce bugs, and capture screenshots with agent-device. Use a local simulator or emulator, or book a paid hosted device through DeviceRouter.",
+  "author": { "name": "Callstack" },
+  "homepage": "https://agent-device.dev",
+  "repository": "https://github.com/callstack/agent-device",
+  "license": "MIT",
+  "logo": "website/docs/public/logo.svg",
+  "keywords": [
+    "ios",
+    "android",
+    "react-native",
+    "expo",
+    "simulator",
+    "emulator",
+    "mobile-testing",
+    "devicerouter"
+  ],
+  "skills": "./skills/"
+}

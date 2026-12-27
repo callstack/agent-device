@@ -1,5 +1,6 @@
 import {
   bindDirectApplicationLifecycle,
+  followUpRuntimeLaunchUrl,
   bindProviderApplicationLifecycleInteractor,
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import type { ApplicationLifecycleRuntimeOperations } from '@agent-device/contracts/application-lifecycle-runtime';
@@ -39,7 +40,14 @@ export function bindRevylApplicationLifecycle(
         const interactor = await binding.resolveInteractor(input.execution, input.appBundleId);
         await interactor.close('');
       }
-      return await lifecycle.openApplication(input);
+      const outcome = await lifecycle.openApplication(input);
+      if (
+        params.device.platform === 'apple' &&
+        (input.positionals.length === 2 || followUpRuntimeLaunchUrl(input))
+      ) {
+        return { ...outcome, mayRestartRunningApp: true as const };
+      }
+      return outcome;
     },
   });
 }

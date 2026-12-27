@@ -1,5 +1,6 @@
 import {
   closeApplicationRuntimePlanUses,
+  closeAppOnlyRuntimeUse,
   closeApplicationRuntimeUse,
   closeApplicationWithRuntimeHintClearUse,
   resolveCloseTargetRuntimeUse,
@@ -19,6 +20,7 @@ test('close descriptor declares its native plans, including runtime-hint cleanup
       closeApplicationRuntimeUse,
       closeApplicationWithRuntimeHintClearUse,
       resolveCloseTargetRuntimeUse,
+      closeAppOnlyRuntimeUse,
     ]),
   );
 });

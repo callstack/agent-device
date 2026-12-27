@@ -441,6 +441,8 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
       'Bundle provisioning from a source build; the job installs a cached Release fixture.',
     [C.push]:
       'The fixture holds no notification authorization, so simctl refuses the payload; iOS push coverage is contract-only.',
+    [C.pull]:
+      'Reads from an app-group container on iOS; the performance fixture exercises no shared container, so coverage is unit and live-device.',
     [C.audio]:
       'Host audio capture needs a macOS audio permission that hosted runners do not grant.',
     [C.hover]: 'The iOS runtime refuses hover; it is a web pointer contract.',
@@ -466,6 +468,7 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
       'APK provisioning from a source build; the job installs a cached Release fixture.',
     [C.prepare]:
       'prepare has only the ios-runner action; the snapshot helper installs on first use.',
+    [C.pull]: 'iOS App Group containers only; Android has no App Group pull.',
     [C.actionButton]: 'Android has no key event for the Action button.',
     [C.shake]:
       'What a shake does is app-defined, and the fixture handles none, so there is no outcome to wait on.',

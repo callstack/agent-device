@@ -10,6 +10,12 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import { AppError } from '@agent-device/kernel/errors';
+import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
+import type { PerfNativeCaptureLiveHandle } from '@agent-device/contracts/perf-runtime';
+import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
+import { createPerfCaptureAdmissionLedger } from '@agent-device/capture-kit/perf-capture-admission-ledger';
+import { perfCaptureDurableResource } from '@agent-device/capture-kit/perf-capture-session-resource';
+import { deviceIdentity } from '@agent-device/kernel/device';
 import {
   bindTestCommandHost,
   createTestHostEnvironment,
@@ -346,4 +352,105 @@ test('local finalization failure retires the session instead of offering a provi
   });
   expect(world.sessionStore.get('test')).toBeUndefined();
   expect(world.release).not.toHaveBeenCalled();
+});
+
+test('close --shutdown settles a provider perf capture before releasing the lease', async () => {
+  const world = scenario('android', true);
+  const handle: PerfNativeCaptureLiveHandle = {
+    inspect: () => ({ kind: 'simpleperf', mode: 'cpu-profile', state: 'running' }),
+    setOutputPath: vi.fn(),
+    finish: async () => {
+      world.events.push('perf_capture');
+      return {
+        status: 'completed',
+        result: { kind: 'simpleperf', mode: 'cpu-profile', state: 'stopped' },
+      };
+    },
+    forceCleanup: async () => {
+      world.events.push('perf_capture');
+      return { status: 'cleaned' };
+    },
+    [Symbol.asyncDispose]: async () => {},
+  };
+  await startPerfCapture(world, handle);
+
+  expect(await world.run()).toMatchObject({ ok: true, data: { shutdown: { success: true } } });
+  // The capture's device cleanup needs the lease connection, so it runs before the release.
+  expect(world.events).toEqual(['perf_capture', 'close', 'finalize', 'release']);
+});
+
+async function startPerfCapture(
+  world: ReturnType<typeof scenario>,
+  handle: PerfNativeCaptureLiveHandle,
+): Promise<void> {
+  const perfNativeCaptureStart: PlatformRuntimeOperations['perfNativeCaptureStart'] = async (
+    input,
+  ) => ({
+    pendingHandle: new PendingTransferGuard(handle),
+    envelope: createDurableResourceEnvelope({
+      resourceKind: 'perf-capture',
+      sessionId: input.sessionId,
+      device: deviceIdentity(world.binding.device),
+      owner: world.binding.owner,
+      fence: input.fence,
+      lifecycle: 'open',
+      descriptor: { version: 1, body: { kind: 'fixture' } },
+    }),
+    response: { kind: 'simpleperf', mode: 'cpu-profile', state: 'running' },
+  });
+  Object.assign(world.binding.operations, { perfNativeCaptureStart });
+  Object.assign(world.binding.facts.operations, {
+    perfNativeCaptureStart: { available: true },
+  });
+  const perfCaptureAdmissionLedger = createPerfCaptureAdmissionLedger();
+  const started = await handleSessionCommands({
+    host: createTestHostEnvironment(),
+    req: { ...world.req, command: 'perf', positionals: ['cpu', 'profile', 'start', 'simpleperf'] },
+    sessionName: 'test',
+    sessionStore: world.sessionStore,
+    platformServices: daemonPlatformServicesFixture(),
+    inspectFacts: async () => world.binding.facts,
+    bindDevice: async (_device, use) => narrowDeviceBinding(world.binding, use),
+    perfCaptureAdmissionLedger,
+    logPath: 'unused.log',
+    createCommandSurface: fakeCreateCommandSurface,
+    invoke: async () => ({ ok: true, data: {} }),
+  });
+  expect(started).toMatchObject({ ok: true });
+  expect(world.sessionStore.get('test')?.perfCapture).toBeDefined();
+}
+
+test('close after the lease connection ended keeps the perf capture record cleanup-pending', async () => {
+  const world = scenario('android', true);
+  const lost = new Error('ADC lease is closed.');
+  await startPerfCapture(world, {
+    inspect: () => ({ kind: 'simpleperf', mode: 'cpu-profile', state: 'running' }),
+    setOutputPath: vi.fn(),
+    finish: async () => {
+      throw lost;
+    },
+    forceCleanup: async () => ({
+      status: 'cleanup-pending',
+      reason: 'cleanup-unconfirmed',
+      message: lost.message,
+    }),
+    [Symbol.asyncDispose]: async () => {},
+  });
+  const probe = new AppError('COMMAND_FAILED', 'Could not read process state for com.example.app', {
+    reason: 'android-process-probe-unavailable',
+  });
+  vi.spyOn(world.binding.operations, 'closeApplication').mockRejectedValueOnce(probe);
+
+  const response = await world.run().catch((error: unknown) => error);
+  // The first failed step decides the close error, here the app close that also needs the lease.
+  expect(response).toMatchObject({ details: { reason: 'android-process-probe-unavailable' } });
+  const store = perfCaptureDurableResource.store;
+  const record = store.read(store.resolvePath(world.sessionStore.resolveSessionDir('test')));
+  expect(record).toMatchObject({
+    status: 'decoded',
+    envelope: {
+      lifecycle: 'open',
+      metadata: { cleanupStatus: 'cleanup-pending', cleanupPendingReason: 'cleanup-unconfirmed' },
+    },
+  });
 });

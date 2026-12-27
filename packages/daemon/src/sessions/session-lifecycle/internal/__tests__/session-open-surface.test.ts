@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { buildOpenResult } from '../session-open-surface.ts';
-import { IOS_SIMULATOR } from '@agent-device/test-kit';
+import { IOS_SIMULATOR, TVOS_SIMULATOR } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 
 test('buildOpenResult exposes the Vega serial without leaking an internal platform alias', () => {
@@ -106,10 +106,34 @@ test('buildOpenResult reports an answered launch confirmation and omits one that
       launchConfirmationReason: 'alert-unrecognized',
     },
   });
+  expect(unanswered.warnings).toEqual([expect.stringContaining('iOS shows an alert')]);
   assert.equal(unanswered.launchConfirmation, 'unanswered');
   assert.equal(unanswered.launchConfirmationReason, 'alert-unrecognized');
   assert.equal('launchConfirmation' in buildOpenResult(base), false);
   assert.equal('launchConfirmationReason' in buildOpenResult(base), false);
+});
+
+test('tvOS launch warnings name the device OS and stay absent without a prompt', () => {
+  const base = { ...IOS_OPEN_RESULT_BASE, device: TVOS_SIMULATOR, hidePreviousClaimOwner: false };
+  for (const reason of ['alert-unrecognized', 'url-owner-unresolved'] as const) {
+    const result = buildOpenResult({
+      ...base,
+      outcome: { timing: {}, launchConfirmation: 'unanswered', launchConfirmationReason: reason },
+    });
+    expect(result).toMatchObject({
+      launchConfirmation: 'unanswered',
+      launchConfirmationReason: reason,
+      warnings: [expect.stringContaining('tvOS')],
+    });
+  }
+  const failed = buildOpenResult({
+    ...base,
+    outcome: { timing: {}, launchConfirmationProbeFailure: 'alert-read' },
+  });
+  expect(failed.warnings).toEqual([expect.stringContaining('whether tvOS is asking')]);
+  const clear = buildOpenResult({ ...base, outcome: { timing: {} } });
+  expect(clear).not.toHaveProperty('warnings');
+  expect(clear).not.toHaveProperty('launchConfirmation');
 });
 
 test('buildOpenResult orders the claim, runtime hint cleanup, and launch confirmation warnings', () => {

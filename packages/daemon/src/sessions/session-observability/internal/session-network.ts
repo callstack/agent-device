@@ -4,6 +4,7 @@ import {
   networkAdmissionUse,
   resolveNetworkRuntimePlan,
 } from '@agent-device/contracts/network-runtime-plan';
+import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
 import {
   type DaemonFailureResponse,
   NETWORK_INCLUDE_MODES,
@@ -12,6 +13,7 @@ import {
   type DaemonResponse,
 } from '@agent-device/kernel/contracts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   RUNTIME_GATEWAY_REASONS,
   unsupportedOperationResponse,
@@ -30,6 +32,7 @@ export type NetworkHandlerParams = Readonly<{
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  host: HostEnvironment;
   bindDevice?: BindDeviceRuntime;
   platformServices: DaemonPlatformServices;
 }>;
@@ -48,6 +51,9 @@ export async function handleNetworkCommand(params: NetworkHandlerParams): Promis
   const session = ref.session;
 
   try {
+    // An invalid redaction rule refuses the request before any binding that can query the
+    // device: the rules protect what the dump reads, so a scan they cannot compile never binds.
+    resolveAppLogRedactionPatterns(params.host.env);
     const bindDevice = requireNetworkBindDevice(params.bindDevice);
     const admission = await bindDevice(session.device, networkAdmissionUse);
     const networkFact = admission.facts.networkDump;

@@ -149,6 +149,13 @@ export function serializeInstallFromSourceResult(
   );
 }
 
+function serializeOpenMetro({ metroForwardedPort, metroPreferencesNotWritten }: AppOpenResult) {
+  return {
+    ...(metroForwardedPort ? { metroForwardedPort } : {}),
+    ...(metroPreferencesNotWritten ? { metroPreferencesNotWritten } : {}),
+  };
+}
+
 export function serializeOpenResult(result: AppOpenResult): Record<string, unknown> {
   const target = result.appName ?? result.appBundleId ?? result.session;
   return withSuccessText(
@@ -156,9 +163,12 @@ export function serializeOpenResult(result: AppOpenResult): Record<string, unkno
       session: result.session,
       ...serializeScriptDeliveryDisclosure(result),
       ...serializeOpenSessionPaths(result),
-      ...(result.metroForwardedPort ? { metroForwardedPort: result.metroForwardedPort } : {}),
+      ...serializeOpenMetro(result),
       ...(result.appName ? { appName: result.appName } : {}),
       ...(result.appBundleId ? { appBundleId: result.appBundleId } : {}),
+      ...(result.otherLauncherActivities
+        ? { otherLauncherActivities: result.otherLauncherActivities }
+        : {}),
       ...(result.selection ? { selection: result.selection } : {}),
       ...(result.startup ? { startup: result.startup } : {}),
       ...(result.runtime ? { runtime: result.runtime } : {}),

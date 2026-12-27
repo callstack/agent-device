@@ -44,6 +44,7 @@
 | [0040 Daemon ownership and request state machines](0040-daemon-ownership-state-machines.md) | lifetime-scoped authority, lease expiry and settlement, device claims, request locks, session visibility, and producer-owned outputs |
 | [0041 Credential Transport](0041-credential-transport.md) | URLs that receive a first-party credential, the HTTPS-or-loopback admission rule, `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT`, the supported remote setup, upload tickets, proxy upstreams, and redirects as a credential concern |
 | [0042 Cloud sessions through installed plugins](0042-cloud-sessions-through-installed-plugins.md) | the two cloud session routes, package-name plugin selection, `hostedAttachment`, the private attachment sidecar, renewal by booking id, and the vendor-neutral core |
+| [0043 Route-owned Android helper sessions](0043-route-owned-android-helper-sessions.md) | adb route ownership of helper state, operation-local route-less providers, managed tunnel alias exclusion, typed session send outcomes, the per-launch byte check and its frequency, owner-bound teardown, and when a ready session skips the install check |
 
 ADRs record rationale.
 The registries and gates they describe are the current source of truth.

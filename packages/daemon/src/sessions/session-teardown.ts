@@ -49,7 +49,7 @@ async function stopSessionSnapshotHelper(
   session: SessionState,
   platformCleanup: PlatformResourceCleanup,
 ): Promise<void> {
-  await platformCleanup.stopSnapshotHelper(session.device);
+  await platformCleanup.stopSnapshotHelper(session.device, session.lease ? 'lease' : 'local-claim');
 }
 
 // Shutdown and expiry close the browser here instead of waiting for its idle timer.

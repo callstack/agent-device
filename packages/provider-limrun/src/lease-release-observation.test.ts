@@ -82,6 +82,13 @@ vi.mock('@limrun/api', () => ({
   },
 }));
 
+// The session raises its ADB tunnel itself and publishes it through the host adb.
+vi.mock('@limrun/api/tunnel', () => ({
+  startTcpTunnel: vi.fn(async () => ({
+    address: { address: '127.0.0.1', port: 62001 },
+    close: () => {},
+  })),
+}));
 vi.mock('@limrun/api/instance-client', () => ({
   createInstanceClient: vi.fn(async () => {
     state.clientStarts += 1;
@@ -97,10 +104,6 @@ vi.mock('@limrun/api/instance-client', () => ({
       pressKey: vi.fn(),
       setText: vi.fn(),
       tap: vi.fn(),
-      startAdbTunnel: vi.fn(async () => ({
-        address: { address: '127.0.0.1', port: 62001 },
-        close: () => {},
-      })),
       startTunnel: vi.fn(async (options: { onInspectionEvent: (event: unknown) => void }) => {
         state.onInspectionEvent = options.onInspectionEvent;
         return {

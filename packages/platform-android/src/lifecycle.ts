@@ -12,10 +12,13 @@ import {
   invokeApplicationOpen,
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { withRequiredAdbDevice } from './adb-failure.ts';
 import { observeAndroidLaunch } from './launch-observation.ts';
 import { confirmAndroidDeviceOnline, ensureAndroidReady } from './readiness/runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import type { Interactor } from '@agent-device/contracts/interactor-types';
+import { openScope } from '@agent-device/host-kit/retry';
+import { AppError, createRequestDeadlineError } from '@agent-device/kernel/errors';
 
 /** The Android package receives only the ports its lifecycle binding consumes. */
 type AndroidLifecycleHost = Pick<
@@ -114,6 +117,40 @@ async function openAndroidApplication(
   binding: ReturnType<typeof bindLocalApplicationLifecycleInteractor>,
   input: OpenApplicationInput,
 ): Promise<OpenApplicationOutcome> {
+  // A transport result deadline need not have a daemon execution timer. Bind each
+  // launch to that same absolute deadline, leaving post-launch observation alone.
+  async function dispatch<T>(
+    execution: OpenApplicationInput['execution'],
+    run: (interactor: Interactor) => Promise<T>,
+  ): Promise<T> {
+    binding.signal.throwIfAborted();
+    const deadline = execution.requestDeadlineAtMs;
+    if (deadline === undefined)
+      return await run(await binding.resolveInteractor(execution, input.appBundleId));
+    const scope = openScope(binding.signal, {
+      maxMs: deadline - Date.now(),
+      expired: () => createRequestDeadlineError(),
+    });
+    try {
+      const interactor = await scope.commit(() =>
+        bindLocalApplicationLifecycleInteractor({
+          device: binding.device,
+          signal: scope.signal,
+          resolveInteractor: host.localInteractors.resolve,
+        }).resolveInteractor(execution, input.appBundleId),
+      );
+      const result = await scope.commit(() => run(interactor));
+      return scope.commit(() => result);
+    } catch (error) {
+      // Preserve a helper's dispatch evidence even if cancellation won the race.
+      if (error instanceof AppError && error.details?.dispatched) throw error;
+      scope.signal.throwIfAborted();
+      throw error;
+    } finally {
+      scope.close();
+    }
+  }
+
   if (input.runtimeHints) {
     const { prepareAndroidMetro } = await import('./metro-forward.ts');
     input = await prepareAndroidMetro(binding.device, input);
@@ -123,11 +160,15 @@ async function openAndroidApplication(
   const relaunchOwner = relaunching ? input.appBundleId : undefined;
   if (relaunchOwner) {
     const closeStartedAtMs = Date.now();
-    await invokeApplicationClose({
-      device: binding.device,
-      interactor: await binding.resolveInteractor(input.execution, relaunchOwner),
-      positionals: [relaunchOwner],
-    });
+    await withRequiredAdbDevice(binding.device.id, () =>
+      dispatch(input.execution, (interactor) =>
+        invokeApplicationClose({
+          device: binding.device,
+          interactor,
+          positionals: [relaunchOwner],
+        }),
+      ),
+    );
     timing.relaunchCloseDurationMs = elapsed(closeStartedAtMs);
   }
   const runtimeHints = input.runtimeHints;
@@ -136,15 +177,18 @@ async function openAndroidApplication(
     await runtimeHints.apply({ appId: input.appBundleId, values: runtimeHints.values });
     timing.runtimeHintsDurationMs = elapsed(hintsStartedAtMs);
   }
+  const launchedAtMs = performance.now();
   const openStartedAtMs = Date.now();
-  const launch = await invokeApplicationOpen({
-    device: binding.device,
-    interactor: await binding.resolveInteractor(input.execution, input.appBundleId),
-    positionals: input.positionals,
-    appBundleId: input.appBundleId,
-    execution: input.execution,
-    terminateRunningApp: relaunching && !relaunchOwner,
-  });
+  const launch = await dispatch(input.execution, (interactor) =>
+    invokeApplicationOpen({
+      device: binding.device,
+      interactor,
+      positionals: input.positionals,
+      appBundleId: input.appBundleId,
+      execution: input.execution,
+      terminateRunningApp: relaunching && !relaunchOwner,
+    }),
+  );
   timing.openDispatchDurationMs = elapsed(openStartedAtMs);
   if (input.enableTestIme) {
     // Only a failed durable-record fence rejects here; the tool reports an unobtainable helper as
@@ -153,29 +197,35 @@ async function openAndroidApplication(
       stateDir: input.stateDir,
     });
   }
+  if (launch?.endedBy === 'crash-dialog') {
+    // The crashed process still exists but answers nothing, so no later step may ask it.
+    return {
+      appBundleId: launch.launchedAppBundleId,
+      endedBy: launch.endedBy,
+      ...(launch.otherLauncherActivities
+        ? { otherLauncherActivities: launch.otherLauncherActivities }
+        : {}),
+      timing: { ...timing, postOpenObservation: 'unobservable' },
+    };
+  }
   const runtimeLaunchUrl = followUpRuntimeLaunchUrl(input);
   if (runtimeLaunchUrl) {
     const launchUrlStartedAtMs = Date.now();
-    await invokeApplicationOpen({
-      device: binding.device,
-      interactor: await binding.resolveInteractor(
-        {
-          ...input.execution,
-          clearAppState: undefined,
-          launchConsole: undefined,
-          launchArgs: undefined,
-        },
-        input.appBundleId,
-      ),
-      positionals: [runtimeLaunchUrl],
-      appBundleId: input.appBundleId,
-      execution: {
-        ...input.execution,
-        clearAppState: undefined,
-        launchConsole: undefined,
-        launchArgs: undefined,
-      },
-    });
+    const execution = {
+      ...input.execution,
+      clearAppState: undefined,
+      launchConsole: undefined,
+      launchArgs: undefined,
+    };
+    await dispatch(execution, (interactor) =>
+      invokeApplicationOpen({
+        device: binding.device,
+        interactor,
+        positionals: [runtimeLaunchUrl],
+        appBundleId: input.appBundleId,
+        execution,
+      }),
+    );
     timing.launchUrlDurationMs = elapsed(launchUrlStartedAtMs);
   } else {
     timing.launchUrlDurationMs = 0;
@@ -192,7 +242,18 @@ async function openAndroidApplication(
   const settleStartedAtMs = Date.now();
   Object.assign(timing, await observeOpenedApp(binding, input, appBundleId));
   timing.postOpenSettleDurationMs = elapsed(settleStartedAtMs);
-  return { appBundleId, timing };
+  // Only a launch that `am` reports for this app and the current user tells how the app ended.
+  const launchedApp =
+    launch?.launchedAppBundleId === appBundleId &&
+    !input.execution.launchArgs?.some((arg) => arg.startsWith('--user'));
+  return {
+    appBundleId,
+    launchedAtMs: launchedApp ? launchedAtMs : undefined,
+    ...(launch?.otherLauncherActivities
+      ? { otherLauncherActivities: launch.otherLauncherActivities }
+      : {}),
+    timing,
+  };
 }
 
 /** A URL or deep-link open has no launched app of its own to observe, so it reports nothing. */

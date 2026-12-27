@@ -20,16 +20,21 @@ export function resolveSortedAndroidSerialAllowlist(
 /**
  * The readiness input of a request that readies the device its selector names. It carries the
  * request's `--serial` and Android serial allowlist, so readiness only accepts a device the
- * request may use.
+ * request may use, and the request's composed launch stop, so a boot that fails settles its own
+ * launch through the one proof-before-signal stop (#4993).
  */
 export function resolveDeviceReadinessInput(params: {
   flags: Pick<RequestFlags, 'serial' | 'androidDeviceAllowlist'>;
   env: EnvMap;
   deadlineAtMs?: number;
+  stopUnownedAndroidEmulatorLaunch: NonNullable<
+    EnsureReadyInput['stopUnownedAndroidEmulatorLaunch']
+  >;
 }): EnsureReadyInput {
   return {
     serial: params.flags.serial,
     androidSerialAllowlist: resolveSortedAndroidSerialAllowlist(params.flags, params.env),
     ...(params.deadlineAtMs === undefined ? {} : { deadlineAtMs: params.deadlineAtMs }),
+    stopUnownedAndroidEmulatorLaunch: params.stopUnownedAndroidEmulatorLaunch,
   };
 }

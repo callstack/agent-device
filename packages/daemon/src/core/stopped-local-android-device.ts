@@ -1,5 +1,8 @@
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
-import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
+import type {
+  AndroidEmulatorLaunchIdentity,
+  EnsureReadyInput,
+} from '@agent-device/contracts/device-readiness-runtime';
 import { ensureReadyUse } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
@@ -17,6 +20,12 @@ type RequestFlags = NonNullable<DaemonRequest['flags']>;
  *
  * The resolved device is the boot target, so the request's `--serial` does not reach readiness.
  * Only the Android serial allowlist does: it bounds which serial the boot may come up on.
+ *
+ * The composed launch stop is required: after serial discovery, a boot that fails stops the
+ * emulator it launched only through the stop's proof that no other session or claim owns it
+ * (#4993). Before discovery names a serial there is no ownership to ask about, and the readiness
+ * runtime keeps the launch running instead of settling it without that proof (#5759). A caller
+ * with no stop to compose has no boot path here to give one.
  */
 export async function bootStoppedLocalAndroidDevice(params: {
   device: DeviceInfo;
@@ -26,7 +35,9 @@ export async function bootStoppedLocalAndroidDevice(params: {
   env: EnvMap;
   deadlineAtMs: number | undefined;
   onAndroidEmulatorLaunch?: (identity: AndroidEmulatorLaunchIdentity | undefined) => void;
-  isAndroidEmulatorHeldByOther?: ((device: DeviceInfo) => Promise<boolean>) | undefined;
+  stopUnownedAndroidEmulatorLaunch: NonNullable<
+    EnsureReadyInput['stopUnownedAndroidEmulatorLaunch']
+  >;
 }): Promise<DeviceInfo | undefined> {
   const { device, owner } = params;
   if (owner.kind !== 'local-family' || device.platform !== 'android' || device.booted === true) {
@@ -37,8 +48,6 @@ export async function bootStoppedLocalAndroidDevice(params: {
     androidSerialAllowlist: resolveSortedAndroidSerialAllowlist(params.flags, params.env),
     deadlineAtMs: params.deadlineAtMs,
     onAndroidEmulatorLaunch: params.onAndroidEmulatorLaunch,
-    ...(params.isAndroidEmulatorHeldByOther
-      ? { isAndroidEmulatorHeldByOther: params.isAndroidEmulatorHeldByOther }
-      : {}),
+    stopUnownedAndroidEmulatorLaunch: params.stopUnownedAndroidEmulatorLaunch,
   });
 }

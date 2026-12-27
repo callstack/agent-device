@@ -59,6 +59,7 @@ Recovery:
   A target that should be gone/disappear: use wait absent <selector>; wait exists ... is rejected in favor of the plain selector wait.
   Keyboard visible over the next target: a tap point under a measured keyboard frame returns tap_keyboard_occludes_target. Press a visible Hide Keyboard key or the app's dismissal control. In apps that support drag dismissal, use gesture pan from inside the scrollable content. Use keyboard enter only to send Return. Missing keyboard nodes never prove absence. A raw coordinate behind the keys taps anyway and reports a warning.
   Target covered by other visible UI: refused with target_covered. When the occlusion scan identified the covering element, error.details.coveredBy and the hint name it (role, label, rect); the cover is diagnosis only -- never target its ref. Follow the hint's recovery: dismiss or close the cover only when it is dismissible (sheet, dialog, alert); under a persistent bar (tab bar, toolbar, navigation bar, bottom navigation) use a different visible target or inspect with snapshot/screenshot before retrying.
+  On iOS 27, a sheet with nested navigation can report two empty floating toolbar containers. A focused editable field in the aligned form remains usable even without a navigation bar. When the snapshot links both containers to the same navigation bar and aligned form, their controls remain usable even without focus. If a sibling scroll view makes ownership ambiguous, those other controls stay blocked. A separate overlay at the target point still blocks the action.
   iOS hit test (iPhone and iPad): a ref or selector press first checks what a touch at its point reaches, so a cover the snapshot missed also refuses with target_covered, not dispatched. The hint names the cover by label or identifier; an unnamed cover has only its rect. target_receiver_unconfirmed means the check could not tell. If an unnamed target is clipped at a scroll edge, scroll it fully into view first. Take a fresh snapshot -i and retry; if it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered. find ... click, guarded replay steps and Maestro replay taps also skip it.
   Sparse or recovered accessibility snapshot: use screenshot as visual truth, leave the bad screen if needed, then retry snapshot -i.
   Non-hittable success hint: verify with the settled diff or snapshot; retarget by a better ref/selector if the UI did not change.
@@ -85,7 +86,8 @@ Logs:
   logs clear --restart is the compact command to clear old logs and start a fresh capture; do not split it into logs stop, logs clear, logs start.
   On iOS simulators, logs scope by bundle id and resolved app executable, so use this instead of raw simctl log stream predicates.
   On iOS physical devices, logs start and logs clear --restart relaunch the session app through devicectl process launch --console so stdout/stderr can be captured; logs start reports relaunched: true. logs stop ends the app.
-  On apksim, logs start first writes the lines the running app already logged, then follows the app across relaunches. It mutes the simulator tags that repeat typed text. After the app crashes, commands and logs doctor name the crash report.
+  On apksim, logs start first writes the lines the running app already logged, then follows the app across relaunches. It mutes the simulator tags that repeat typed text. After an app that agent-device launched crashes, commands and logs doctor name the crash report. After an attached app crashes, interactions return android_apksim_control_unavailable, and agent-device does not name a crash report for that app.
+  If the ADC tunnel drops, logs doctor and logs start fail without probing local ADB. Reconnect to ADC before retrying.
   For iOS simulator launch-time stdout/stderr, use --launch-console on the direct app launch:
     agent-device open MyApp --platform ios --relaunch --launch-console ./artifacts/app.console.log
   --launch-console is only for local or Limrun iOS simulator app launches, not URL opens.
@@ -124,6 +126,10 @@ Crash symbolication:
     Use logs when you need the lead-up timeline before a failure.
     Use debug symbols when you have crash.ips/crash.log plus a matching dSYM/build directory and need the failing frame.
     Use Xcode/LLDB when you need live state, breakpoints, variables, memory, or stepping.
+  Use debug crashes to list or pull Apple .ips/.crash reports (including Retired/, JetsamEvent, and cpu_resource reports) from a physical iOS device:
+    agent-device debug crashes --limit 10 --out ./crashes
+    agent-device debug crashes --udid <device-udid> --match JetsamEvent --out ./crashes
+  With --out, each report has an outcome: pulled, failed, or not-attempted, with a reason when it was not copied. The command succeeds if at least one report was pulled, so check the outcomes. It fails if it selected reports and pulled none. If --match selects no report, it succeeds and says that there are no matching reports. The time limit ends the pull and keeps the reports already copied.
   Use debug symbols when you already have an Apple crash artifact and local dSYMs and need the failing code path, not a full log dump:
     agent-device debug symbols --artifact crash.log --dsym MyApp.dSYM --out crash-symbolicated.log
     agent-device debug symbols --artifact crash.ips --search-path ./build --out crash-symbolicated.ips
@@ -148,6 +154,7 @@ Diagnostics and traces:
   "May have reached the device" means the action can already have run. Run snapshot to check the screen before you retry it. "Not dispatched" means a retry is safe. A summary with neither does not prove the action did not run; check the screen before you retry an action.
   The Log line names the failing request's diagnostics file. Use --json to read hint, logPath, and details.dispatched.
   Use --debug for the raw error details and the daemon log tail.
+  Put --json and --debug before the -- separator. After it, the CLI treats them as arguments even when reporting a parse error.
   Use AGENT_DEVICE_EXEC_TRACE=1 when you need host-tool spawn timing without full debug streaming; it flushes the full request diagnostics file on successful requests that spawn host tools.
   Open output includes Session state; JSON also includes runnerLogPath and requestLogPath.
   For open timing under --debug, run open --debug --json and inspect requestLogPath for the open_timing event.

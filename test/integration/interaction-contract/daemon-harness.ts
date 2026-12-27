@@ -1,5 +1,5 @@
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import { onTestFailed } from 'vitest';
+import { beforeAll, onTestFailed } from 'vitest';
 import { assertRpcOk } from '../provider-scenarios/assertions.ts';
 import {
   FIRST_SCREEN_NODES,
@@ -7,6 +7,7 @@ import {
 } from '../provider-scenarios/fixtures.ts';
 import {
   createProviderScenarioHarness,
+  PROVIDER_SCENARIO_SETUP_TIMEOUT_MS,
   withProviderScenarioResource,
   type ProviderScenarioHarness,
 } from '../provider-scenarios/harness.ts';
@@ -30,6 +31,56 @@ const CONTRACT_DEVICE_ID = PROVIDER_SCENARIO_IOS_SIMULATOR.id;
 // Each scenario's conversation with the runner follows, exactly as scripted.
 const SETTLING_CAPTURE_READS = 1;
 
+// The first daemon in a file also loads the daemon, open, capture and interaction modules, which can
+// take most of a scenario's time limit. Loading them here keeps that cost out of the first scenario.
+// `find … click` takes both the find and the press route.
+beforeAll(async () => {
+  const transcript = createProviderTranscript([
+    runnerSnapshotEntry(FIRST_SCREEN_NODES),
+    runnerSnapshotEntry(FIRST_SCREEN_NODES),
+    runnerTapEntry({}),
+  ]);
+  await withProviderScenarioResource(
+    async () => await createContractDaemon(transcript),
+    async (daemon) => {
+      await openContractApp(daemon);
+      assertRpcOk(await daemon.callCommand('find', ['label', 'Row 0', 'click']));
+      transcript.assertComplete();
+    },
+  );
+}, PROVIDER_SCENARIO_SETUP_TIMEOUT_MS);
+
+async function openContractApp(
+  daemon: Pick<ProviderScenarioHarness, 'callCommand'>,
+): Promise<void> {
+  const open = await daemon.callCommand('open', [CONTRACT_APP], {
+    platform: 'ios',
+    udid: CONTRACT_DEVICE_ID,
+    // The transcript scripts its own snapshot next; the open composes none.
+    snapshot: false,
+    postGestureStabilization: false,
+  });
+  assertRpcOk(open);
+  assertRpcOk(await daemon.callCommand('snapshot'));
+}
+
+async function createContractDaemon(
+  transcript: ProviderScenarioTranscript,
+): Promise<ProviderScenarioHarness> {
+  const appleRunnerProvider = createAppleRunnerProviderFromTranscript(transcript, 'ios.runner');
+  const appleTool = createRecordingAppleToolProvider({
+    simctl: simctlDeviceLifecycleHandler('com.apple.CoreSimulator.SimRuntime.iOS-18-0', [
+      { name: PROVIDER_SCENARIO_IOS_SIMULATOR.name, udid: CONTRACT_DEVICE_ID },
+    ]),
+  });
+  return await createProviderScenarioHarness({
+    appleRunnerProvider: () => appleRunnerProvider,
+    appleToolProvider: () => appleTool.provider,
+    deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
+    env: { AGENT_DEVICE_CLAIMS_DIR: mkdtempForTestSync('interaction-contract-claims-') },
+  });
+}
+
 /**
  * Provider-transcript harness for contract scenarios whose path involves the
  * iOS runner (maestro-non-hittable-fallback) or that
@@ -41,7 +92,6 @@ const SETTLING_CAPTURE_READS = 1;
 export async function withIosContractDaemon(
   entries: readonly ProviderScenarioProviderEntry[],
   run: (daemon: ProviderScenarioHarness, transcript: ProviderScenarioTranscript) => Promise<void>,
-  options: { saveScript?: boolean | string } = {},
 ): Promise<void> {
   const startedAt = performance.now();
   const timings: Array<{ stage: string; startMs: number; endMs: number }> = [];
@@ -85,21 +135,9 @@ export async function withIosContractDaemon(
     assertComplete: () => transcript.assertComplete(),
     next: (command, request, scope) => transcript.next(command, request, scope),
   };
-  const appleRunnerProvider = createAppleRunnerProviderFromTranscript(transcript, 'ios.runner');
-  const appleTool = createRecordingAppleToolProvider({
-    simctl: simctlDeviceLifecycleHandler('com.apple.CoreSimulator.SimRuntime.iOS-18-0', [
-      { name: PROVIDER_SCENARIO_IOS_SIMULATOR.name, udid: CONTRACT_DEVICE_ID },
-    ]),
-  });
-
   await withProviderScenarioResource(
     async () => {
-      const daemon = await createProviderScenarioHarness({
-        appleRunnerProvider: () => appleRunnerProvider,
-        appleToolProvider: () => appleTool.provider,
-        deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
-        env: { AGENT_DEVICE_CLAIMS_DIR: mkdtempForTestSync('interaction-contract-claims-') },
-      });
+      const daemon = await createContractDaemon(transcript);
       return {
         ...daemon,
         callCommand: async (...args: Parameters<ProviderScenarioHarness['callCommand']>) => {
@@ -113,16 +151,7 @@ export async function withIosContractDaemon(
       };
     },
     async (daemon) => {
-      const open = await daemon.callCommand('open', [CONTRACT_APP], {
-        platform: 'ios',
-        udid: CONTRACT_DEVICE_ID,
-        // The transcript scripts its own snapshot next; the open composes none.
-        snapshot: false,
-        postGestureStabilization: false,
-        ...(options.saveScript !== undefined ? { saveScript: options.saveScript } : {}),
-      });
-      assertRpcOk(open);
-      assertRpcOk(await daemon.callCommand('snapshot'));
+      await openContractApp(daemon);
       enter('scenario');
       await run(daemon, scenarioTranscript);
       transcript.assertComplete();

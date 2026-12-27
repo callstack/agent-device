@@ -60,6 +60,7 @@ export type SnapshotTextInputGeometry = Readonly<{ rects: readonly Rect[] }>;
 
 type SnapshotPrivateEvidence = {
   viewport?: IosViewportEvidence;
+  completeTree?: readonly RawSnapshotNode[];
   textInputGeometry?: SnapshotTextInputGeometry;
   clickability?: SnapshotClickabilityEvidence;
   occlusionContext?: SnapshotOcclusionContextEvidence;
@@ -103,7 +104,22 @@ export function copySnapshotViewportEvidence<T extends object>(
   target: T,
 ): T {
   const viewport = readSnapshotViewportEvidence(source);
+  const completeTree = readSnapshotCompleteTree(source);
+  if (completeTree) attachSnapshotCompleteTree(target, completeTree);
   return viewport ? attachSnapshotViewportEvidence(target, viewport) : target;
+}
+
+export function attachSnapshotCompleteTree<T extends object>(
+  owner: T,
+  completeTree: readonly RawSnapshotNode[],
+): T {
+  return attachSnapshotPrivateEvidence(owner, { completeTree });
+}
+
+export function readSnapshotCompleteTree(
+  owner: object | null | undefined,
+): readonly RawSnapshotNode[] | undefined {
+  return owner ? privateEvidenceBySnapshotObject.get(owner)?.completeTree : undefined;
 }
 
 function attachSnapshotPrivateEvidence<T extends object>(

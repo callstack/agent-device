@@ -2,12 +2,13 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { tarballName } from './release-package-smoke.mjs';
 import readline from 'node:readline';
 
 const root = process.cwd();
 const [command, ...options] = process.argv.slice(2);
-if (!['sync', 'pack'].includes(command) || options.length > 0) {
-  throw new Error('Usage: node scripts/release-workspace.mjs <sync|pack>');
+if (!['sync', 'companions', 'verify'].includes(command) || options.length > 0) {
+  throw new Error('Usage: node scripts/release-workspace.mjs <sync|companions|verify>');
 }
 const packages = JSON.parse(
   execFileSync('pnpm', ['list', '--recursive', '--depth', '-1', '--json'], {
@@ -38,7 +39,15 @@ if (command === 'sync') {
     }
   }
   checkInstallHints();
-  await packWorkspacePackages();
+  const destination = path.join(root, '.tmp', 'release');
+  const targets = publicPackages.filter((pkg) => command === 'verify' || pkg !== rootPackage);
+  if (command === 'companions') {
+    fs.mkdirSync(destination, { recursive: true });
+    const archive = process.env.RELEASE_COMPANIONS_ZIP;
+    if (archive) restoreCompanions(archive, targets, destination);
+    else await packWorkspacePackages([...targets], destination);
+  }
+  for (const pkg of targets) verifyPackage(pkg, destination);
 }
 
 /**
@@ -77,13 +86,16 @@ function syncVersions() {
  * Each `prepack` builds only its own package, from sources and the root build that are already in
  * place, so packs run side by side. The bound keeps the builds within the release runner's cores.
  */
-async function packWorkspacePackages() {
-  const destination = path.join(root, '.tmp', 'release');
-  fs.mkdirSync(destination, { recursive: true });
-  const pending = [...publicPackages];
+async function packWorkspacePackages(pending, destination) {
   const worker = async () => {
     for (let pkg = pending.shift(); pkg; pkg = pending.shift()) {
-      await packWorkspacePackage(pkg, destination);
+      const name = pkg.manifest.name;
+      await runPrefixed(
+        name,
+        'pnpm',
+        ['pack', '--out', path.join(destination, tarballName(name, version))],
+        pkg.directory,
+      );
     }
   };
   const concurrency = Math.min(3, os.availableParallelism());
@@ -98,14 +110,27 @@ async function packWorkspacePackages() {
   }
 }
 
-async function packWorkspacePackage(pkg, destination) {
-  const tarball = path.join(
-    destination,
-    `${pkg.manifest.name.replace('@', '').replace('/', '-')}-${version}.tgz`,
-  );
-  if (pkg.directory !== root) {
-    await runPrefixed(pkg.manifest.name, 'pnpm', ['pack', '--out', tarball], pkg.directory);
+function restoreCompanions(archive, targets, destination) {
+  const expected = targets.map((pkg) => tarballName(pkg.manifest.name, version)).sort();
+  const entries = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' })
+    .trimEnd()
+    .split('\n')
+    .sort();
+  if (entries.length !== expected.length || entries.some((entry, i) => entry !== expected[i])) {
+    throw new Error('Main build does not match the release workspace.');
   }
+  for (const name of expected) {
+    const fd = fs.openSync(path.join(destination, name), 'wx');
+    try {
+      execFileSync('unzip', ['-p', archive, name], { stdio: ['ignore', fd, 'inherit'] });
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+}
+
+function verifyPackage(pkg, destination) {
+  const tarball = path.join(destination, tarballName(pkg.manifest.name, version));
   const packed = JSON.parse(
     execFileSync('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' }),
   );

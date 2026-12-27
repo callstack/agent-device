@@ -1,5 +1,10 @@
 import { asAppError } from '@agent-device/kernel/errors';
-import { daemonStartupExitCode, reportDaemonClose, startDaemonRuntime } from '@agent-device/daemon';
+import {
+  daemonRegistrationRefusalHint,
+  daemonStartupExitCode,
+  reportDaemonClose,
+  startDaemonRuntime,
+} from '@agent-device/daemon';
 import {
   isStandaloneDaemon,
   openDaemonStartupProgress,
@@ -69,6 +74,8 @@ async function runDaemon(): Promise<void> {
 }
 
 runDaemon().catch((error) => {
-  process.stderr.write(`Daemon error: ${asAppError(error).message}\n`);
+  const { message, details } = asAppError(error);
+  const hint = daemonRegistrationRefusalHint(details);
+  process.stderr.write(`Daemon error: ${message}\n${hint === undefined ? '' : `${hint}\n`}`);
   process.exit(daemonStartupExitCode(error));
 });

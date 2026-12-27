@@ -6,6 +6,8 @@
 const DAEMON_STARTUP_PHASES = Object.freeze([
   'modules-loaded',
   'composition-loaded',
+  // The end of a startup that found `daemon.reclaim.lock` standing with no lock directory.
+  'guard-refused',
   'lock-acquired',
   'recovery-finished',
   'listening',

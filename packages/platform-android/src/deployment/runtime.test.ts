@@ -52,7 +52,9 @@ test.each([
 ] as const)(
   'classifies Android deployment facts for the %s denominator cell',
   (_name, runtimeDevice, available) => {
-    for (const fact of Object.values(androidAppDeploymentFacts(runtimeDevice))) {
+    const { pullAppGroupFile, ...androidFacts } = androidAppDeploymentFacts(runtimeDevice);
+    expect(pullAppGroupFile.available).toBe(false);
+    for (const fact of Object.values(androidFacts)) {
       expect(fact.available).toBe(available);
       if (!available) expect(fact).toMatchObject({ reason: 'unsupported-device-kind' });
     }

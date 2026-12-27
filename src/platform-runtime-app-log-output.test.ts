@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 import path from 'node:path';
 import { withCommandHost } from '@agent-device/host-kit/command';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import { openAppLogOutput, readAppLogOutputTail } from './platform-runtime-app-log-output.ts';
 import { readRecentAppLogLines } from './platform-runtime-network-host.ts';
@@ -187,6 +187,85 @@ test('a brace that is not a quantifier does not hide the next redaction pattern'
   expect(fs.readFileSync(outputPath, 'utf8')).toBe(
     '[REDACTED] [REDACTED] [REDACTED] [REDACTED] kept\n',
   );
+});
+
+// A batch the rules cannot finish drops its lines, and the sink says so once per sink: the host
+// hears the owner's reason, never the dropped text or the protecting patterns. The stream keeps
+// serving — the refused batch's tail stays pending and joins the next batch that answers.
+async function refusedBatchFixture(label: string) {
+  const root = mkdtempForTestSync(`agent-device-app-log-${label}-`);
+  roots.push(root);
+  const sessionsDir = path.join(root, 'sessions');
+  const outputPath = path.join(sessionsDir, 'one', 'app.log');
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const bounded = await import('@agent-device/capture-kit/bounded-redaction');
+  const diagnostics = await import('@agent-device/host-kit/diagnostics');
+  return {
+    sessionsDir,
+    outputPath,
+    host: { env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'secret-\\d+' }, cwd: root },
+    redact: vi.spyOn(bounded, 'redactAppLogTextsBounded'),
+    emit: vi.spyOn(diagnostics, 'emitDiagnostic'),
+  };
+}
+
+test('a refused batch drops its lines, reports once per sink, and the stream keeps serving', async () => {
+  const fixture = await refusedBatchFixture('refused-');
+  const { redact, emit } = fixture;
+  try {
+    const sink = await openAppLogOutput(fixture.sessionsDir, fixture.outputPath, fixture.host);
+    // The refused batch drops its lines; the unterminated tail stays pending.
+    redact.mockResolvedValueOnce(undefined);
+    await sink.write('secret-42 dropped\npartial');
+    // The next batch answers for real, and the preserved tail joins it.
+    await sink.write('more\n');
+    // A second refusal adds no second report.
+    redact.mockResolvedValueOnce(undefined);
+    await sink.write('secret-43 again\n');
+    await sink[Symbol.asyncDispose]();
+
+    expect(emit.mock.calls).toHaveLength(1);
+    expect(emit.mock.calls[0]?.[0]).toMatchObject({
+      level: 'warn',
+      phase: 'app_log_output_lines_dropped',
+      data: { reason: 'app_log_redaction_incomplete' },
+    });
+    // The report carries the owner's reason, never the dropped text or the protecting pattern.
+    expect(JSON.stringify(emit.mock.calls)).not.toMatch(/secret/);
+  } finally {
+    redact.mockRestore();
+    emit.mockRestore();
+  }
+  // The real batch redacted the preserved tail joined with the new write.
+  expect(fs.readFileSync(fixture.outputPath, 'utf8')).toBe('partialmore\n');
+});
+
+// A refused pending fragment at disposal reports the same bounded diagnostic and closes safely:
+// the fragment never reaches disk unredacted, and the sink leaves nothing behind.
+test('a refused pending fragment at disposal reports once and closes safely', async () => {
+  const fixture = await refusedBatchFixture('refused-dispose-');
+  const { redact, emit } = fixture;
+  try {
+    const sink = await openAppLogOutput(fixture.sessionsDir, fixture.outputPath, fixture.host);
+    // The unterminated tail stays pending without meeting the rules yet.
+    await sink.write('secret-42 tail');
+    // The disposal flush is refused: the fragment is reported, never written, and the sink closes.
+    redact.mockResolvedValueOnce(undefined);
+    await sink[Symbol.asyncDispose]();
+
+    expect(emit.mock.calls).toHaveLength(1);
+    expect(emit.mock.calls[0]?.[0]).toMatchObject({
+      level: 'warn',
+      phase: 'app_log_output_lines_dropped',
+      data: { reason: 'app_log_redaction_incomplete' },
+    });
+    expect(JSON.stringify(emit.mock.calls)).not.toMatch(/secret/);
+  } finally {
+    redact.mockRestore();
+    emit.mockRestore();
+  }
+  // The refused fragment never reached disk; the file stays as it was.
+  expect(fs.readFileSync(fixture.outputPath, 'utf8')).toBe('');
 });
 
 test('rotates app.log when an open sink crosses the size cap', async () => {

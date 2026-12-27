@@ -70,7 +70,7 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerEdgeContactDispatches(
     @{ @"x": @100, @"y": @50, @"offsetMs": @48 },
   ];
   NSString *result =
-    RunnerDispatchEdgeContact(&functions, (__bridge CFTypeRef)samples, 1, samples, CGSizeMake(100, 100), touchDown);
+    RunnerDispatchMovingContact(&functions, (__bridge CFTypeRef)samples, 1, samples, CGSizeMake(100, 100), YES, touchDown);
   if (failure != NULL) *failure = result;
   return [RunnerTestingDispatched copy];
 }

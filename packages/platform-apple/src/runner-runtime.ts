@@ -62,8 +62,11 @@ export function createAppleRunnerRuntime(options: {
     return {
       ...interactor,
       snapshot: async (input) => {
-        // Remote XCTest products target Runner.app; only the caller can name the app under test.
-        if (!(input?.appBundleId ?? context.appBundleId)) {
+        // Remote XCTest products target Runner.app; only the caller can name the app or iOS surface under test.
+        if (
+          !(input?.appBundleId ?? context.appBundleId) &&
+          (input?.surface ?? context.surface) !== 'springboard'
+        ) {
           throw new AppError('INVALID_ARGS', 'Remote Apple snapshots require an app bundle ID', {
             hint: 'Open an app in this session or pass snapshot({ appBundleId }).',
           });

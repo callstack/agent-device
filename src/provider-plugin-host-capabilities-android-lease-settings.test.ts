@@ -44,3 +44,25 @@ test('a lease interactor writes settings through the lease ADB only', async () =
   ).rejects.toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
   expect(calls).toHaveLength(2);
 });
+
+test('cancelling a lease request interrupts the Android locale probe', async () => {
+  const android = await createProviderHostCapabilities({
+    env: process.env,
+    cwd: process.cwd(),
+  }).loadAndroid();
+  const controller = new AbortController();
+  const cancelled = new Error('request cancelled');
+  const interactor = android.createLeaseInteractor(
+    device,
+    {
+      exec: async (args, options) => {
+        expect(args).toEqual(['shell', 'getprop', 'ro.build.version.sdk']);
+        controller.abort(cancelled);
+        options?.signal?.throwIfAborted();
+        throw new Error('The locale probe missed the request cancellation');
+      },
+    },
+    { signal: controller.signal },
+  );
+  await expect(interactor.setSetting('locale', 'fr-FR')).rejects.toBe(cancelled);
+});

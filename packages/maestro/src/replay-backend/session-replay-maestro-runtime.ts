@@ -345,6 +345,7 @@ function createMaestroReplayPort(params: {
 }) {
   const { command, device, platform, runtimeHints, sourcePath, publicNetworkOnly } = params;
   const { request: req, invoke } = command;
+  const readLaunchArgumentRefusal = command.readLaunchArgumentRefusal;
   const replay: ReplayDispatchRequest = {
     ...req,
     ...(command.dispatch ? { dispatch: command.dispatch } : {}),
@@ -361,6 +362,9 @@ function createMaestroReplayPort(params: {
     publicNetworkOnly,
     platform,
     sourcePath,
+    // The owner's launch-argument capability, forwarded as-is: the host reads the device lazily,
+    // so an explicit platform without a session still meets the refusal before its first launch.
+    ...(readLaunchArgumentRefusal ? { readLaunchArgumentRefusal } : {}),
     dependencies: {
       now: Date.now,
       sleep: async (milliseconds, abortSignal) => {

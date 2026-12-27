@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
 import { createVegaHostStub } from '../command-host.fixtures.ts';
+import { createVegaToolbox } from '../toolbox.ts';
 import { withVegaToolProvider } from '../tool-provider.ts';
 import { vegaToolchainCheck } from '../doctor.ts';
 
@@ -208,3 +209,54 @@ function makeVegaProvider(): VegaToolProvider {
 async function unexpected(): Promise<never> {
   throw new Error('unexpected Vega operation');
 }
+
+test('Vega groups probes independently of cancellation and stops before inventory', async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const { host } = createVegaHostStub();
+  const runCommand = vi.fn(host.runCommand);
+  const tools = createVegaToolbox({ ...host, runCommand });
+  const inventory = vi.fn(async () => []);
+  const context = contextWith(inventory);
+  await vegaToolchainCheck(context, tools);
+  await tools.commands.run(['device', 'is-connected', '--device', 'tv'], { signal });
+  runCommand.mockImplementationOnce(async () => {
+    controller.abort();
+    return { exitCode: 0, stdout: '', stderr: '' };
+  });
+  await assert.rejects(
+    vegaToolchainCheck({ ...context, signal }, tools),
+    (error) => error === signal.reason,
+  );
+  assert.equal(inventory.mock.calls.length, 1);
+  assert.deepEqual(
+    runCommand.mock.calls.map(([, , options]) => [options.detached, options.signal]),
+    [
+      [true, undefined],
+      [undefined, signal],
+      [true, signal],
+    ],
+  );
+});
+
+test('Vega availability honors cancellation before lookup and before reporting a missing tool', async () => {
+  const controller = new AbortController();
+  const signal = controller.signal;
+  let probes = 0;
+  const provider: VegaToolProvider = {
+    ...makeVegaProvider(),
+    isAvailable: async (probeSignal) => {
+      probes++;
+      assert.equal(probeSignal, signal);
+      controller.abort();
+      return false;
+    },
+  };
+  const check = () =>
+    withVegaToolProvider(provider, async () =>
+      vegaToolchainCheck({ ...contextWith(unexpected), signal }, doctorCommands()),
+    );
+  await assert.rejects(check(), (error) => error === signal.reason);
+  await assert.rejects(check(), (error) => error === signal.reason);
+  assert.equal(probes, 1);
+});

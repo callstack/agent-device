@@ -6,6 +6,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import './test-utils/android-host-test-setup.ts';
+import { fakeActivityQuery, withFakeAdb } from './test-utils/fake-adb.ts';
 
 test('closeAndroidApp waits until package is no longer foreground', async () => {
   const device: DeviceInfo = {
@@ -306,7 +307,10 @@ test('openAndroidApp relaunches as soon as a slow app leaves the foreground', as
           const focus =
             Date.now() < 3_000 ? 'com.example.app/.MainActivity' : 'com.android.launcher/.Launcher';
           return {
-            stdout: args[1] === 'dumpsys' ? `mCurrentFocus=Window{42 u0 ${focus}}\n` : '',
+            stdout:
+              args[1] === 'dumpsys'
+                ? `mCurrentFocus=Window{42 u0 ${focus}}\n`
+                : (fakeActivityQuery(args) ?? ''),
             stderr: '',
             exitCode: 0,
           };
@@ -376,7 +380,7 @@ test('openAndroidApp relaunches a package that Android restarts right after the 
                 : '67890\n'
               : args[1] === 'dumpsys'
                 ? 'mCurrentFocus=Window{42 u0 com.android.launcher/.Launcher}\n'
-                : '';
+                : (fakeActivityQuery(args) ?? '');
           return { stdout, stderr: '', exitCode: 0 };
         },
       },
@@ -664,4 +668,109 @@ test('foreground probe failure retains bounded history in request diagnostics an
   } finally {
     vi.useRealTimers();
   }
+});
+
+function assertMissingDevice(error: unknown, serial: string): true {
+  assert.ok(error instanceof AppError);
+  assert.equal(error.code, 'DEVICE_NOT_FOUND');
+  assert.equal(error.details?.serial, serial);
+  assert.equal(error.details?.adbFailure, 'device_not_found');
+  assert.equal(error.details?.adbHostRefusal, true);
+  assert.match(String(error.details?.hint), /adb devices/);
+  return true;
+}
+
+test.each([
+  ['activity', 1],
+  ['resolution', 2],
+  ['launch', 3],
+  ['package check', 3],
+] as const)('openAndroidApp stops at a missing serial during %s', async (stage, count) => {
+  const serial = '192.0.2.1:5555';
+  await withFakeAdb(
+    (args) => {
+      if (stage === 'launch' && args.includes('query-activities')) return fakeActivityQuery(args);
+      if (stage === 'package check' && args.includes('query-activities'))
+        return 'No activities found';
+      return { exitCode: 1, stderr: `adb: device '${serial}' not found\n` };
+    },
+    async ({ calls, device }) => {
+      const activity = stage === 'activity' ? '.Main' : undefined;
+      await assert.rejects(openAndroidApp(device, 'com.example.app', { activity }), (error) =>
+        assertMissingDevice(error, serial),
+      );
+      assert.equal(calls.length, count);
+    },
+    { device: { ...ANDROID_EMULATOR, kind: 'device', target: 'mobile', id: serial } },
+  );
+});
+
+test.each([
+  ['Clock', 'pm list packages', false],
+  ['Clock', 'pm list packages', true],
+  ['com.example.app', 'pidof com.example.app', false],
+  ['com.example.app', 'am force-stop com.example.app', false],
+  ['com.example.app', 'am force-stop com.example.app', true],
+] as const)(
+  'openAndroidApp reports a missing device during %s setup at %s (returned failure: %s)',
+  async (app, probe, returnFailedResults) => {
+    const serial = '127.0.0.1:5556';
+    await withFakeAdb(
+      (args) => {
+        if (args.slice(1).join(' ') === probe) {
+          return { exitCode: 1, stderr: `adb: device '${serial}' not found\n` };
+        }
+        if (args.includes('pidof')) return { exitCode: 1 };
+        throw new Error(`Unexpected command after missing device: ${args.join(' ')}`);
+      },
+      async ({ calls, device }) => {
+        await assert.rejects(
+          openAndroidApp(device, app, { terminateRunningApp: app !== 'Clock' }),
+          (error) => assertMissingDevice(error, serial),
+        );
+        assert.equal(calls.at(-1)?.slice(1).join(' '), probe);
+      },
+      { device: { ...ANDROID_EMULATOR, id: serial }, returnFailedResults },
+    );
+  },
+);
+
+test('openAndroidApp keeps a no-devices refusal when the transport redacts stderr', async () => {
+  await withFakeAdb(
+    () => ({
+      exitCode: 1,
+      failure: { reason: 'no_devices', hostRefusal: true, hint: 'Check the device connection.' },
+    }),
+    async ({ device, calls }) => {
+      await assert.rejects(openAndroidApp(device, 'com.example.app'), (error) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.code, 'DEVICE_NOT_FOUND');
+        assert.equal(error.details?.adbFailure, 'no_devices');
+        assert.equal(error.details?.adbHostRefusal, true);
+        assert.equal(error.details?.hint, 'Check the device connection.');
+        return true;
+      });
+      assert.equal(calls.filter((args) => args[2] === 'start').length, 0);
+    },
+  );
+});
+
+test('a device-side "error: device not found" is not a missing adb device', async () => {
+  await withFakeAdb(
+    (args) => {
+      if (args.includes('android.intent.category.INFO')) {
+        return {
+          exitCode: 1,
+          stdout: 'Activity Resolver Table:',
+          stderr: 'error: device not found',
+        };
+      }
+      return fakeActivityQuery(args) ?? 'Status: ok\nActivity: com.example.app/.Main';
+    },
+    async ({ calls, device }) => {
+      const opened = await openAndroidApp(device, 'com.example.app');
+      assert.equal(opened.launchedAppBundleId, 'com.example.app');
+      assert.deepEqual(calls.at(-1)?.slice(-2), ['-p', 'com.example.app']);
+    },
+  );
 });

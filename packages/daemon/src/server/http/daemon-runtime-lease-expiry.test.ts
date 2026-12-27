@@ -7,7 +7,11 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { readDaemonShutdownReport } from '@agent-device/daemon-contracts/daemon-shutdown-report';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
-import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
+import {
+  PLATFORM_RUNTIME_REASONS,
+  providerRuntimeOwner,
+  unavailableFact,
+} from '@agent-device/contracts/platform-runtime';
 
 const leaseProbe = vi.hoisted(() => ({
   registries: [] as import('../../resources/lease-registry.ts').LeaseRegistry[],
@@ -72,7 +76,6 @@ import {
   applicationLifecycleResourceFixture,
   daemonRuntimeDepsFixture,
 } from '../../__tests__/support/daemon-runtime-deps-fixture.ts';
-import { applicationLifecycleRuntimeFixture } from '../../__tests__/support/application-lifecycle-runtime-fixture.ts';
 import { createLifecycleDeviceRuntimeGatewaySpies } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { platformResourceCleanupFixture } from '../../__tests__/support/platform-resource-cleanup-fixture.ts';
 import { makeRecordingSession } from '../../__tests__/support/session-teardown.fixtures.ts';
@@ -83,6 +86,7 @@ import { startDaemonRuntime } from './daemon-runtime.ts';
 import {
   mkdtempForTestSync,
   createTestHostEnvironment,
+  createUnavailableRuntimeFactsForTest,
   deviceClaimFilePath,
 } from '@agent-device/test-kit';
 
@@ -516,6 +520,51 @@ test.each([undefined, 'proxy', 'cloud'])(
   },
 );
 
+test.each([false, true])(
+  'heartbeat retires a disconnected provider session without rebinding its device (stored hints=%s)',
+  async (storedHints) => {
+    const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
+    const { gateway, bind } = createLifecycleDeviceRuntimeGatewaySpies();
+    const { runtime, registry, store } = await startProviderDaemon({
+      deviceRuntimeGateway: {
+        ...gateway,
+        applicationLifecycle: applicationLifecycleResourceFixture(),
+        inspectFacts: async (device) =>
+          createUnavailableRuntimeFactsForTest(
+            device,
+            providerRuntimeOwner('limrun', 'fixture'),
+            unavailableFact(PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason),
+          ),
+      },
+      leaseLifecycleProvider: {
+        heartbeat: async () => {
+          throw endedInstance();
+        },
+        release,
+      },
+    });
+    const lease = registry.allocateLease(providerLease);
+    store.publish('leased', {
+      ...makeIosSession('leased'),
+      appBundleId: 'com.example.active',
+      lease,
+    });
+    if (storedHints) store.setRuntimeHints('leased', { metroHost: 'dev.example' });
+    try {
+      await heartbeatEnded(runtime, lease.leaseId);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.get('leased')).toBeUndefined();
+      expect(bind).not.toHaveBeenCalled();
+      expect(release.mock.calls.map(([entry]) => entry.leaseId)).toEqual([lease.leaseId]);
+      expect(registry.allocateLease({ ...providerLease, runId: 'run-2' }).leaseId).not.toBe(
+        lease.leaseId,
+      );
+    } finally {
+      await closeProviderDaemon(runtime);
+    }
+  },
+);
+
 test('a provider-ended heartbeat fences its exact lease through disposal refusal and retry', async () => {
   const dispose = barrier();
   const release = vi.fn(async (_lease: DeviceLease) => {
@@ -675,52 +724,6 @@ test('shutdown releases expired leases after in-flight teardown and retained-hos
     expect(hostStopped).toBeLessThan(providerReleased);
   } finally {
     finish.open();
-    await closeProviderDaemon(runtime);
-  }
-});
-
-test('expiry clears the hints for the app they were set for once across cleanup retries', async () => {
-  const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
-  const clearRuntimeHints = vi.fn(async () => {});
-  const { gateway, bind } = createLifecycleDeviceRuntimeGatewaySpies(async (device, signal) => ({
-    ...(await applicationLifecycleRuntimeFixture(device, signal)),
-    clearRuntimeHints,
-  }));
-  const bindRuntime = bind.getMockImplementation()!;
-  bind.mockImplementationOnce(async (input) => ({
-    ...(await bindRuntime(input)),
-    [Symbol.asyncDispose]: async () => {
-      throw new Error('binding disposal failed');
-    },
-  }));
-  const { runtime, registry, store } = await startProviderDaemon({
-    deviceRuntimeGateway: {
-      ...gateway,
-      applicationLifecycle: applicationLifecycleResourceFixture(),
-    },
-    leaseLifecycleProvider: { release },
-  });
-  const lease = registry.allocateLease(providerLease);
-  store.publish('leased', {
-    ...makeIosSession('leased'),
-    appBundleId: 'com.example.active',
-    lease,
-  });
-  store.setRuntimeHints(
-    'leased',
-    { metroHost: 'scoped.example', metroPort: 8082 },
-    'com.example.bound',
-  );
-  try {
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(release).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(release.mock.calls.map(([entry]) => entry.leaseId)).toEqual([lease.leaseId]);
-    expect(clearRuntimeHints).toHaveBeenCalledExactlyOnceWith({
-      appId: 'com.example.bound',
-      values: { metroHost: 'scoped.example', metroPort: '8082' },
-    });
-  } finally {
     await closeProviderDaemon(runtime);
   }
 });

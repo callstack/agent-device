@@ -35,7 +35,7 @@ const LIMRUN_ANDROID_REASONS = {
   adbTunnelCleanedUp: { reason: 'limrun_adb_tunnel_cleaned_up' },
 } as const satisfies ReasonTable<'limrun provider'>;
 
-type LimrunAdbTunnel = Awaited<ReturnType<LimrunAndroidClient['startAdbTunnel']>>;
+type LimrunAdbTunnel = import('./host-adb-tunnel.ts').LimrunHostAdbTunnel;
 
 type LimrunAndroidAdbSession = {
   platform: 'android';
@@ -48,7 +48,10 @@ type LimrunAndroidAdbSession = {
   /** Instance bearer token; the recording download the SDK would run inline is done by the host instead. */
   readonly token: string;
   readonly apiUrl: string;
+  readonly adbUrl: string;
   adbTunnel?: LimrunAdbTunnel;
+  /** Ends the host exclusion of this session's tunnel serial; set from before the connect until after the disconnect. */
+  releaseHostSerial?: () => void;
   adbSerial?: string;
   adbTunnelPromise?: Promise<string>;
   /**
@@ -98,11 +101,13 @@ export async function createLimrunAndroidSession(
     device: options.device,
     client,
     apiUrl: options.apiUrl,
+    adbUrl: options.adbUrl,
     token: options.token,
     dependencies,
   };
   const adbProvider: LimrunAdbProvider = {
     exec: async (args, execOptions) => await runLimrunAndroidAdb(session, args, execOptions),
+    route: dependencies.android.createAdbRoute(),
     text: async (request) => {
       // Loaded on the text-entry path to keep this provider's declared import-time closure budget.
       const { createLimrunAndroidTextInjector } = await import('./android-text-entry.ts');
@@ -177,6 +182,8 @@ export async function cleanupLimrunAndroidAdbTunnel(session: LimrunAndroidSessio
   // Retire first, before yielding: the host ADB endpoint is process-wide, so from this step on no retained
   // interactor can raise a tunnel, and a tunnel already in flight ends where it lands.
   session.adbTunnelRetired = true;
+  // The helper state this session's route holds is closed first; its later commands keep none.
+  await session.dependencies.android.closeAdbRoute(session.adbProvider.route).catch(() => {});
   // Cleanup keeps the serial it finds, or the one the in-flight start publishes while this step waits on it:
   // a start answering into a retired session records its endpoint here first, because this cleanup is the only
   // route left that can reach it.
@@ -214,12 +221,17 @@ export async function cleanupLimrunAndroidAdbTunnel(session: LimrunAndroidSessio
  * Ends the tunnel this session holds, once. A tunnel that answered only after its session was retired
  * lands here, because retirement alone cannot reach it; nothing else is left to end it.
  */
-function closeLimrunAndroidAdbTunnel(session: LimrunAndroidSession): void {
+function closeLimrunAndroidAdbTunnel(session: LimrunAndroidAdbSession): void {
   const tunnel = session.adbTunnel;
-  if (tunnel === undefined) return;
+  const releaseHostSerial = session.releaseHostSerial;
   session.adbTunnel = undefined;
   session.adbSerial = undefined;
-  tunnel.close();
+  session.releaseHostSerial = undefined;
+  try {
+    tunnel?.close();
+  } finally {
+    releaseHostSerial?.();
+  }
 }
 
 async function cleanupAndroidPortReverse(session: LimrunAndroidSession): Promise<void> {
@@ -335,6 +347,19 @@ export async function readLimrunAndroidLogs(
   return safeInstanceErrorText(await dependencies.android.readLogs(adb, lineLimit), [token]);
 }
 
+/** Publishes a tunnel serial on the host adb server: a server-level `adb connect`. */
+export async function connectLimrunHostAdbSerial(
+  dependencies: Pick<LimrunRuntimeDependencies, 'android' | 'host'>,
+  token: string,
+  serial: string,
+): Promise<void> {
+  const connect = dependencies.android.hostAdbInvocation(['connect', serial]);
+  const result = await runLimrunAndroidAdbCommand(dependencies, token, connect, {
+    timeoutMs: 30_000,
+  });
+  await requireSuccessfulLimrunAndroidAdb(connect, result, false, dependencies);
+}
+
 async function requireSuccessfulLimrunAndroidAdb(
   invocation: AndroidAdbInvocation,
   result: LimrunAdbCommandResult,
@@ -369,16 +394,24 @@ async function ensurePersistentAndroidAdbSerial(session: LimrunAndroidAdbSession
 }
 
 async function startAndroidAdbTunnel(session: LimrunAndroidAdbSession): Promise<string> {
-  const tunnel = await session.client.startAdbTunnel();
-  const serial = `${tunnel.address.address}:${tunnel.address.port}`;
+  const { publishLimrunHostAdbTunnel } = await import('./host-adb-tunnel.ts');
+  const published = await publishLimrunHostAdbTunnel({
+    adbUrl: session.adbUrl,
+    token: session.token,
+    dependencies: session.dependencies,
+    connect: async (serial) =>
+      await connectLimrunHostAdbSerial(session.dependencies, session.token, serial),
+    retired: () => session.adbTunnelRetired === true,
+  });
   // Nothing between this call's start and the publication below lets a second tunnel be raised, so a session
   // retired while this tunnel was being raised records it all the same: its cleanup is the one route that can
   // still reach it, and it is awaiting this promise. Refusal alone would leave the endpoint on the host with
   // nobody left to disconnect it.
-  session.adbTunnel = tunnel;
-  session.adbSerial = serial;
+  session.adbTunnel = published.tunnel;
+  session.adbSerial = published.serial;
+  session.releaseHostSerial = published.releaseHostSerial;
   if (session.adbTunnelRetired) throw alreadyCleanedUp(session);
-  return serial;
+  return published.serial;
 }
 
 function alreadyCleanedUp(session: LimrunAndroidAdbSession): AppError {

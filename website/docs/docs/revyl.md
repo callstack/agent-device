@@ -5,8 +5,9 @@ description: Drive Revyl cloud iOS simulators and Android emulators with agent-d
 
 Use [Revyl](https://revyl.com) to run agent-device on hosted iOS simulators and Android emulators.
 You need the `@agent-device/revyl` plugin. To rent devices on your own Revyl account with
-`connect revyl`, you also need a Revyl API key. Revyl issues keys to its customers; a partner
-integration gets one through Revyl's partner program. To book a Revyl device without a key, see
+`connect revyl`, you also need a Revyl API key. A person creates one in Revyl at
+[Settings > API keys](https://app.revyl.ai/settings/api-keys), after signing in or signing up. To book a
+Revyl device without a key, see
 [Book a Revyl device through DeviceRouter](#book-a-revyl-device-through-devicerouter).
 
 Revyl is not a WebDriver grid. agent-device rents a device from Revyl's execution API and drives it
@@ -80,10 +81,41 @@ agent-device close
 agent-device disconnect
 ```
 
+With a direct Revyl profile, the CLI refuses `clipboard`, `open --launch-args` and iOS `back`
+before it rents a device. It also checks the requested command options. For example, it refuses
+`snapshot --actions`, `orientation auto`, `settings wifi off`, multi-touch gestures, Android
+`boot --headless` and `open --bundle-url` before rental. For `batch`, this check applies to the first step.
+
+Revyl uses its own screenshot endpoint. Before rental, the CLI refuses `screenshot --capture-backend runner`
+and `--screen-mask black` on both `screenshot` and live `diff screenshot` captures.
+
+On iOS, `open <app> <url>` and `open <app> --launch-url <url>` launch the app before sending the URL.
+The result warns that launching an already running app can restart it.
+
+Revyl cannot identify the foreground app. Standalone snapshots and the snapshot inside `open`
+omit `appName` and `appBundleId`. With `open <url>`, the result and startup metrics also omit
+`appBundleId`. The Node client leaves `appId` unset. The session keeps the previous app for `close`.
+
 `close` ends the app on the device. `disconnect`, and any daemon shutdown, ends the Revyl session, so
 the device is returned. While the session is connected, the plugin tells Revyl it is still in use
 once a minute, so a pause between commands does not end it. If the process exits without
 disconnecting, Revyl releases the session after five idle minutes.
+
+## Watch the session
+
+For a session that `connect revyl` rents, `artifacts` names the session's Revyl page while the
+session runs and after `close`. A session attached through DeviceRouter has no link:
+
+```bash
+agent-device artifacts --json
+```
+
+The page shows the device live while the session runs, then the session's recording and steps. It
+opens for a signed-in member of the Revyl organization that the API key belongs to. `close` reports
+the same link as `viewerUrl`. Revyl links sessions only on its public backend, so a backend whose
+origin is not `https://backend.revyl.ai` gets no link. After `close`, `artifacts` finds the page only
+while the same daemon runs and the lease is among its last 64; the link never changes, so keep the
+`viewerUrl` that `close` reports.
 
 ## What works on a Revyl session
 
@@ -107,6 +139,13 @@ A Revyl session runs the commands that reach a device through Revyl's device act
 - `install` of a local build, `install-from-source` from a URL or CI artifact, `open` with the app's
   bundle identifier or package name, `open` with a deep link or URL, and `close` for the app the
   session opened.
+  `open <app> <url>` and `open <app> --launch-url <url>` launch the app, then open the URL. When
+  this session already launched the app and has not closed it, `open <app> <url>` sends only the
+  URL. Otherwise Revyl may restart a running iOS app when it is launched; to open a link without
+  that risk, run `open <url>`, which sends only the URL. With `--relaunch`, the app is ended
+  first.
+  Revyl does not report which app is in front, so the `appBundleId` in a `snapshot` result is the
+  app this session opened, not evidence that it is on screen. Read the tree to confirm.
 - `home`, and `back` on Android. iOS has no system back button; click the app's own back control.
 - `orientation`. A worker that reports precise orientation, as Revyl's Android emulators do, rotates
   to all four sides. Any other worker, such as an iOS simulator, rotates to `portrait` and
@@ -123,18 +162,21 @@ A Revyl session runs the commands that reach a device through Revyl's device act
 The plugin refuses every other command with a reason that names the substitute. It does not
 report a refused command as a success:
 
+- Revyl refuses `open --launch-args` with `unsupported-provider-mode` before it clears app data,
+  stops the app or opens a URL. To open a deep link, use `open <url>` without launch arguments.
 - `type` refuses and points at `fill`, because Revyl enters text at a point rather than into the
   field the platform happens to focus.
 - `gesture pinch`, `rotate`, `transform`, `tap`, and `drag`, two-finger `gesture pan`, and
   `gesture pan --hold-ms` refuse, because Revyl has no multi-touch or held-drag action.
   `gesture swipe split-view-left|split-view-right|split-view-exit` refuses with
   `split_view_unavailable`, because a straight drag cannot enter or leave Split View.
-- `keyboard`, `clipboard`, `alert`, `fold`, `telephony`, and `tv-remote` are not supported.
+- `keyboard`, `clipboard` (read and write), `alert`, `fold`, `telephony`, and `tv-remote` are not
+  supported. Revyl has no pasteboard action.
 - The other `settings` refuse: `wifi`, `airplane`, `mobile-data`, `bluetooth`, `animations`,
   `text-size`, `locale`, `timezone`, `faceid`, `touchid`, and `fingerprint`. Revyl's devices refuse airplane mode, and the
   worker has no action for the rest.
 - `reinstall` refuses, as described above.
-- `uninstall`, `apps`, `push`, `logs`, `network dump`, `artifacts`, and `recordings` are not
+- `uninstall`, `apps`, `push`, `logs`, `network dump`, and `recordings` are not
   supported by this version of the plugin.
 - `port reverse` is unavailable. Publish your app server at a public HTTPS URL instead of pointing
   Metro at `localhost`.
@@ -170,6 +212,8 @@ private or staging backend that returns private storage URLs cannot install loca
 
 ## Book a Revyl device through DeviceRouter
 
+[Compare Revyl with other hosted providers](https://router.agent-device.dev/providers) by price, connect time and supported features.
+
 `agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter)
 without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through
 DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device
@@ -178,6 +222,10 @@ actions straight to Revyl with that token. For `install`, it asks DeviceRouter a
 works only there. The app uploads to the returned URL without either token, and the plugin checks
 the install status on Revyl with the session token. Each token goes only to its own destination.
 DeviceRouter books Revyl only for agent-device 0.22.2 or later.
+
+A booked Revyl device can expire after any five-minute pause between device commands. Run
+`agent-device disconnect` in that session, then connect again. If the device expired during a
+build, the CLI keeps the app. Run the printed install command after connecting.
 
 The token can end before the session does. Device commands then fail with
 `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
@@ -197,9 +245,11 @@ reached Revyl, so check whether the app installed before you retry.
   `disconnect` and book again.
 - `client_upgrade_required` from `connect cloud`: this agent-device is too old to book Revyl
   through DeviceRouter. Run `npm install -g agent-device@latest`, then connect again.
-- `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new
-  booking nothing was booked; connect again or pick another `--vendor`. On a renewal the session
-  keeps running; connect again later, or run `disconnect` to end it.
+- `vendor_unavailable` can mean a busy device or a provider outage. A refused booking starts no
+  session. Wait the reported delay and run `connect` again, or choose another `--vendor`.
+  If renewal of an established session returns `vendor_unavailable`, the session keeps running.
+  Run `connect` again later or `disconnect` to end it. If renewal fails during the first connection
+  check, `connect` rolls back the new session.
 
 ## Use it from JavaScript
 

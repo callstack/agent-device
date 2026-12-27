@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { PassThrough } from 'node:stream';
 import type { AndroidAdbProcess, AndroidAdbProvider } from '../adb-executor.ts';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
 import {
   androidHelperRuntimeProbeResult,
   isAndroidHelperRuntimeProbe,
@@ -73,6 +74,8 @@ export function createFakeTouchHelperSessionProvider(
   options: { stallCleanup?: boolean; runtimeRelease?: FakeAndroidHelperRuntimeRelease } = {},
 ): AndroidAdbProvider {
   return {
+    // A lease route of its own, as a provider that runs helper sessions has.
+    route: createAndroidAdbRoute(),
     exec: async (args, execOptions) => {
       const signal = execOptions?.signal;
       if (options.stallCleanup && signal && isTouchCleanupCommand(args)) {

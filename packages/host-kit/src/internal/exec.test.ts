@@ -442,6 +442,22 @@ test('an allowFailure xcrun result guarded by requireExecSuccess gets the toolch
   );
 });
 
+test.each([
+  'missing DEVELOPER_DIR path: /old',
+  'invalid active developer path (/old)',
+  'invalid DEVELOPER_DIR path (/old), missing xcrun at: /old/usr/bin/xcrun',
+])('classifies xcrun: error: %s as a missing toolchain', (message) => {
+  assert.throws(
+    () =>
+      requireExecSuccess(
+        { ...XCRUN_DEVICECTL_NOT_FOUND, stderr: 'xcrun: error: ' + message },
+        'Failed to list devices',
+      ),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'xcrun-tool-not-found',
+  );
+});
+
 test('without a developer dir the toolchain hint points at xcode-select', async () => {
   await withCommandHost(
     { host: hostWith({ DEVELOPER_DIR: undefined }), requestEnv: undefined },

@@ -37,6 +37,7 @@ const REMOTE_PROVIDER_FLAG_KEYS = [
   'providerNoResignApp',
   'providerNetworkLogs',
   'providerNetworkHosts',
+  'providerEgressHosts',
   'awsProjectArn',
   'awsDeviceArn',
   'awsAppArn',

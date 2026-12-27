@@ -116,7 +116,9 @@ test('cancellation during host log launch rolls back the acquired process and si
   expect(fixture.outputDisposed()).toBe(true);
 });
 
-test('simulator start resolves its app container through appleTools and keeps plutil generic', async () => {
+// The live stream is scoped by the install path the container lookup names — the same scope
+// history uses — and no executable-name lookup runs: a shared executable name admits no namesake.
+test('simulator start scopes the stream by the install path and runs no plist lookup', async () => {
   const appleToolRun = vi.fn(async () => ({
     stdout: '/tmp/Example.app\n',
     stderr: '',
@@ -124,7 +126,7 @@ test('simulator start resolves its app container through appleTools and keeps pl
   }));
   const commandRun = vi.fn(async (request) => {
     if (request.executable === 'xcrun') throw new Error('raw foreground xcrun must not run');
-    return { stdout: 'Example\n', stderr: '', exitCode: 0 };
+    return { stdout: '', stderr: '', exitCode: 0 };
   });
   const fixture = hostFixture({ appleToolRun, commandRun, failProcessStart: true });
 
@@ -152,26 +154,46 @@ test('simulator start resolves its app container through appleTools and keeps pl
     },
     undefined,
   );
-  expect(commandRun).toHaveBeenCalledWith(
-    {
-      executable: 'plutil',
-      args: ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', '/tmp/Example.app/Info.plist'],
-      allowFailure: true,
-      timeoutMs: 4_000,
-    },
-    undefined,
-  );
-  expect(fixture.backgroundCommands[0]?.slice(0, 5)).toEqual([
+  expect(commandRun).not.toHaveBeenCalled();
+  expect(fixture.backgroundCommands[0]).toEqual([
     'xcrun',
     'simctl',
     'spawn',
     'apple-1',
     'log',
+    'stream',
+    '--style',
+    'compact',
+    '--level',
+    'info',
+    '--predicate',
+    'processImagePath BEGINSWITH "/tmp/Example.app/"',
   ]);
 });
 
+// An unreadable install path refuses the stream: a scope of app id or executable name alone
+// would admit another installed app's lines into this session's log.
+test('simulator start refuses when the install path cannot be read', async () => {
+  const fixture = hostFixture({
+    appleToolRun: async () => ({ stdout: '', stderr: '', exitCode: 1 }),
+    failProcessStart: true,
+  });
+
+  await expect(
+    startAppleAppLogs(fixture.host, appleDevice(), startInput(), localRuntimeOwner('apple')),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: 'simulator-log-scope-unavailable' },
+  });
+  expect(fixture.backgroundCommands).toHaveLength(0);
+});
+
 test('simulator log stream takes the set of the device it streams from', async () => {
-  const appleToolRun = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 1 }));
+  const appleToolRun = vi.fn(async () => ({
+    stdout: '/tmp/Example.app\n',
+    stderr: '',
+    exitCode: 0,
+  }));
   const fixture = hostFixture({ appleToolRun, failProcessStart: true });
 
   await expect(
