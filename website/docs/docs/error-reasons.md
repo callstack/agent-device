@@ -534,6 +534,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `scroll_until_edge_reached` | `--until` reached the end of the content before the selector was visible. |
 | `scroll_until_no_progress` | The `--until` gestures did not move the content. |
 | `scroll_until_capture_unreadable` | `--until` could not read the screen between passes. |
+| `scroll_until_app_not_foreground` | On Android, `--until` saw the launcher, or the foreground app changed between passes. |
 | `scroll_edge_pass_limit` | `scroll top` or `scroll bottom` reached its pass limit before the edge. |
 | `scroll_edge_no_progress` | The `scroll top` or `scroll bottom` gestures did not move the content. |
 | `scroll_edge_capture_unreadable` | `scroll top` or `scroll bottom` could not read the screen between passes. |

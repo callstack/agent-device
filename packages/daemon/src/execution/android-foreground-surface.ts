@@ -72,6 +72,10 @@ export function looksLikeAndroidEscapeSurface(packageName: string): boolean {
   return (
     packageName === 'com.android.settings' ||
     packageName === 'com.android.systemui' ||
-    packageName.includes('launcher')
+    isAndroidLauncherPackage(packageName)
   );
+}
+
+export function isAndroidLauncherPackage(packageName: string): boolean {
+  return packageName.includes('launcher');
 }
