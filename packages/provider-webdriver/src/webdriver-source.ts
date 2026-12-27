@@ -182,7 +182,11 @@ function sourceNodeFromAttributes(
     ...nativeStateFacts(type, attrs, platform),
     ...optionalFact(
       'heading',
-      parseWebDriverBoolean(attrs.heading) ?? (iosTraits?.has('Header') ? true : undefined),
+      attrs.heading === undefined
+        ? iosTraits?.has('Header')
+          ? true
+          : undefined
+        : parseWebDriverBoolean(attrs.heading),
     ),
     ...optionalFact(
       'roleDescription',
@@ -310,7 +314,11 @@ function sourceStateFacts(
     ...optionalFact('enabled', enabled),
     ...optionalFact(
       'selected',
-      parseWebDriverBoolean(attrs.selected) ?? (iosTraits?.has('Selected') ? true : undefined),
+      attrs.selected === undefined
+        ? iosTraits?.has('Selected')
+          ? true
+          : undefined
+        : parseWebDriverBoolean(attrs.selected),
     ),
     ...optionalFact('focused', parseWebDriverBoolean(attrs.focused)),
     ...optionalFact('visibleToUser', visibleToUser),
@@ -321,8 +329,9 @@ function sourceStateFacts(
 /**
  * Appium XCUITest reports selection and the heading flag only as entries in the traits
  * attribute, `traits="Selected, Button"` and `traits="Header, StaticText"`, never as a
- * `selected` or `heading` attribute. Both facts read the one parse, and each is published
- * as `true` only when its entry is present, the shape the Apple tree publishes.
+ * `selected` or `heading` attribute. Both facts read the one parse: an explicit attribute
+ * wins alone, and the trait publishes `true` only when its entry is present and the
+ * attribute is absent, the shape the Apple tree publishes.
  */
 function parseIosTraits(traits: string | undefined): ReadonlySet<string> | undefined {
   return traits === undefined ? undefined : new Set(traits.split(',').map((trait) => trait.trim()));

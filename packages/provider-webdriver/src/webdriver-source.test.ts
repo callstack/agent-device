@@ -194,6 +194,22 @@ test('WebDriver iOS facts derive heading and selected from the Appium traits tog
   assert.deepEqual(['heading' in plain!, 'selected' in plain!], [false, false]);
 });
 
+// An explicit attribute blocks the trait even when its value cannot parse: an invalid or
+// empty `heading` or `selected` stays unknown instead of inheriting the trait's `true`.
+test('WebDriver iOS facts keep an invalid or empty explicit attribute unknown beside the trait', () => {
+  const [invalidHeading, emptyHeading, invalidSelected, emptySelected] = parseWebDriverSourceFacts(
+    '<AppiumAUT>' +
+      '<XCUIElementTypeStaticText name="Intro" heading="invalid" traits="Header, StaticText" />' +
+      '<XCUIElementTypeStaticText name="Title" heading="" traits="Header, StaticText" />' +
+      '<XCUIElementTypeButton name="Home" selected="invalid" traits="Selected, Button" />' +
+      '<XCUIElementTypeButton name="Tab" selected="" traits="Selected, Button" />' +
+      '</AppiumAUT>',
+  ).nodes;
+
+  assert.deepEqual(['heading' in invalidHeading!, 'heading' in emptyHeading!], [false, false]);
+  assert.deepEqual(['selected' in invalidSelected!, 'selected' in emptySelected!], [false, false]);
+});
+
 test('the Appium traits attribute stays an iOS fact on Android', () => {
   const [node] = parseWebDriverSourceFacts(
     '<hierarchy><node class="android.widget.TextView" text="Terms" traits="Header, Selected" /></hierarchy>',
