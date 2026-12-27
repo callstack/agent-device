@@ -38,7 +38,6 @@ static NSString *const kAttributeTraits = @"XC_kAXXCAttributeTraits";
 static NSString *const kAttributeChildren = @"XC_kAXXCAttributeChildren";
 static NSString *const kAttributeIsUserInteractionEnabled = @"XC_kAXXCAttributeIsUserInteractionEnabled";
 static NSString *const kPresentationDimmingViewClass = @"UIDimmingView";
-static NSString *const kSnapshotAttributes = @"UIAccessibilitySnapshotKeyAttributes";
 
 /// The wire refusal for a reader error. A tree that changed between two reads and a foreground that
 /// changed during a continuation describe the screen at that moment, so their codes are capture-scoped;
@@ -60,8 +59,6 @@ static NSDictionary *captureFailureResponse(NSString *requestId, SnapshotCapture
   }
   return failureResponse(requestId, @"malformed_tree", @"snapshot-tree-malformed", message);
 }
-static NSString *const kSnapshotChildren = @"UIAccessibilitySnapshotKeyChildren";
-static NSString *const kSnapshotElement = @"UIAccessibilitySnapshotKeyElement";
 static NSString *const kXctAutomationSupportPath =
     @"/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework/XCTAutomationSupport";
 static NSString *const kAxRuntimePath =
@@ -285,7 +282,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 - (nullable NSNumber *)userInteractionEnabledForSnapshot:(NSDictionary *)snapshot
                                                  options:(nullable NSDictionary *)options
 {
-  id element = snapshot[kSnapshotElement];
+  id element = SnapshotNodeElement(snapshot);
   NSNumber *attribute = [options[@"attributes"] firstObject];
   if (!element || ![attribute isKindOfClass:NSNumber.class]) return nil;
   @try {
@@ -328,8 +325,8 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
                               interactionOptions:interactionOptions];
     // An app can list one element twice under one parent. Only equal element references prove that:
     // distinct controls can share every published fact.
-    id element = child[kSnapshotElement];
-    if (element && element != [NSNull null]) {
+    id element = SnapshotNodeElement(child);
+    if (element) {
       if ([[builtByElement objectForKey:element] isEqual:built]) continue;
       [builtByElement setObject:built forKey:element];
     }

@@ -153,10 +153,11 @@ static NSArray *siblingNodes(NSString *scenario)
                 @"UIAccessibilitySnapshotKeyChildrenCount": @(i < 6 ? 1 : 0),
                 @"UIAccessibilitySnapshotKeyChildren": tree ? @[tree] : @[]} mutableCopy];
     }
-    if ([@[@"depth-missing-element", @"depth-missing-count", @"depth-invalid-count", @"depth-fractional-count", @"depth-nan-count", @"depth-negative-count"] containsObject:captureScenario] || ([captureScenario isEqual:@"depth-continuation-count"] && level > 0)) {
+    if ([@[@"depth-missing-element", @"depth-null-element", @"depth-missing-count", @"depth-invalid-count", @"depth-fractional-count", @"depth-nan-count", @"depth-negative-count"] containsObject:captureScenario] || ([captureScenario isEqual:@"depth-continuation-count"] && level > 0)) {
       NSMutableDictionary *frontier = tree;
       while ([frontier[@"UIAccessibilitySnapshotKeyChildren"] count]) frontier = [frontier[@"UIAccessibilitySnapshotKeyChildren"] firstObject];
       if ([captureScenario isEqual:@"depth-missing-element"]) [frontier removeObjectForKey:@"UIAccessibilitySnapshotKeyElement"];
+      else if ([captureScenario isEqual:@"depth-null-element"]) frontier[@"UIAccessibilitySnapshotKeyElement"] = [NSNull null];
       else if ([captureScenario isEqual:@"depth-missing-count"] || [captureScenario isEqual:@"depth-continuation-count"]) [frontier removeObjectForKey:@"UIAccessibilitySnapshotKeyChildrenCount"];
       else frontier[@"UIAccessibilitySnapshotKeyChildrenCount"] = [captureScenario isEqual:@"depth-fractional-count"] ? @0.5 : [captureScenario isEqual:@"depth-nan-count"] ? @(NAN) : [captureScenario isEqual:@"depth-negative-count"] ? @(-1) : [NSNull null];
     }
@@ -299,7 +300,7 @@ int main(int argc, const char *argv[])
       expectedCaptures = [scenario isEqual:@"wide-continuation"] ? 2 : 1;
     } else if ([scenario hasPrefix:@"depth-"]) {
       expectedCaptures = [scenario isEqual:@"depth-bound"] ? 5 : [scenario isEqual:@"depth-nodes"] ? 2 : 3;
-      if ([@[@"depth-missing-element", @"depth-incomplete", @"depth-malformed-continuation", @"depth-missing-count", @"depth-invalid-count", @"depth-continuation-count", @"depth-fractional-count", @"depth-nan-count", @"depth-negative-count"] containsObject:scenario]) {
+      if ([@[@"depth-missing-element", @"depth-null-element", @"depth-incomplete", @"depth-malformed-continuation", @"depth-missing-count", @"depth-invalid-count", @"depth-continuation-count", @"depth-fractional-count", @"depth-nan-count", @"depth-negative-count"] containsObject:scenario]) {
         expectedCode = @"snapshot-tree-malformed";
         if (![scenario isEqual:@"depth-incomplete"] && ![scenario isEqual:@"depth-malformed-continuation"] && ![scenario isEqual:@"depth-continuation-count"]) expectedCaptures = 2;
         // The continuation found fewer children than the first read counted: the tree changed.

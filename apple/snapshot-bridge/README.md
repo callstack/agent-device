@@ -140,7 +140,11 @@ An app can list one element twice under one parent.
 The reader publishes such an element once.
 It compares the native element references, because distinct controls can have equal types, labels, identifiers, and frames.
 If the references differ, or a node has no reference, the reader publishes both nodes.
-If two nodes with one reference differ in a published fact, the reader also publishes both.
+The reader compares a node only with the last different node that it read under the same parent for the same reference.
+The two nodes must be equal in every published fact, and their descendants must also be equal.
+If they are not equal, the reader publishes both.
+Thus, if one reference gives content A, then B, then A, the reader publishes all three nodes, because no read proves which content is current.
+The runner applies the same rule to its private accessibility fallback.
 
 ## Trait typing
 
