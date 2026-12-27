@@ -351,6 +351,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-launch-not-foreground` | The app the helper launched never reached the foreground before the launch budget ran out. |
 | `android-helper-launch-failed` | The helper reported no started or dispatched launch for the application. |
 | `android-localhost-reverse-failed` | `adb reverse` for the port of a localhost URL failed before the URL was opened. |
+| `android-app-launch-failed` | Opening the target failed for no more specific reason, such as a failed `am start`. |
 | `android-app-close-timeout` | A stop fence ended before the app left the foreground or its killed processes exited. |
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `ios-simulator-openurl-timeout` | CoreSimulator did not answer `simctl openurl` in time, so the URL open failed. |

@@ -350,11 +350,19 @@ test('applyRuntimeHintValues keeps the adb classification hint when the probe fa
   });
 });
 
+const createProviderLeaseError = () =>
+  new AppError('UNKNOWN', 'The device lease ended', {
+    reason: 'lease_lost',
+    hint: 'Allocate the device again.',
+  });
+
 for (const [step, name, createError] of [
   ['id', 'probe cancellation', createRequestCanceledError],
   ['id', 'probe deadline', createRequestDeadlineError],
   ['mkdir', 'write cancellation', createRequestCanceledError],
   ['mkdir', 'write deadline', createRequestDeadlineError],
+  ['id', 'probe provider refusal', createProviderLeaseError],
+  ['mkdir', 'write provider refusal', createProviderLeaseError],
 ] as const) {
   test(`applyRuntimeHintValues passes a ${name} through unchanged`, async () => {
     const thrown = createError();
@@ -383,6 +391,7 @@ for (const [step, name, createError] of [
           }),
           (error: unknown) => {
             assert.ok(error instanceof AppError);
+            assert.equal(error.code, thrown.code);
             assert.equal(error.message, thrown.message);
             assert.equal(error.details?.reason, thrown.details?.reason);
             assert.equal(error.details?.hint, thrown.details?.hint);

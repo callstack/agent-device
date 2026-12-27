@@ -230,8 +230,8 @@ function androidRuntimeHintsError(
 ): AppError {
   const appErr = asAppError(error);
   // A cancellation, deadline or other typed error keeps its own message, reason and hint.
-  if (appErr.code !== 'UNKNOWN' && (appErr.code !== 'COMMAND_FAILED' || appErr.details?.reason))
-    return appErr;
+  if (appErr.details?.reason) return appErr;
+  if (appErr.code !== 'UNKNOWN' && appErr.code !== 'COMMAND_FAILED') return appErr;
   const stdout = typeof appErr.details?.stdout === 'string' ? appErr.details.stdout : '';
   const stderr = typeof appErr.details?.stderr === 'string' ? appErr.details.stderr : '';
   // A command timeout keeps its own message and hint: the killed process's partial output is

@@ -375,6 +375,29 @@ test('openAndroidApp types a failed localhost reverse and keeps its adb classifi
   );
 });
 
+test('openAndroidApp types a failed am start of a launch URL and keeps its adb evidence', async () => {
+  const details = { exitCode: 1, adbFailure: 'connection_dropped', hint: 'Retry the connection.' };
+  await withAndroidAdbProvider(
+    {
+      exec: async (args) => {
+        if (args.includes('start')) throw new AppError('COMMAND_FAILED', 'adb exited', details);
+        return { stdout: '', stderr: '', exitCode: 0 };
+      },
+    },
+    { serial: ANDROID_EMULATOR.id },
+    async () => {
+      await assert.rejects(
+        () => openAndroidApp(ANDROID_EMULATOR, 'com.example.app', { url: 'demo://home' }),
+        {
+          code: 'COMMAND_FAILED',
+          message: 'adb exited',
+          details: { ...details, reason: 'android-app-launch-failed', phase: 'app-launch' },
+        },
+      );
+    },
+  );
+});
+
 test('openAndroidApp binds deep link URLs to the requested package', async () => {
   await withFakeAdb(androidOpenFakeAdb, async ({ calls, device }) => {
     await openAndroidApp(device, 'com.example.app', { url: 'example://bottom-tabs' });
