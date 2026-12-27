@@ -8,12 +8,12 @@ import {
   booleanField,
   booleanSchema,
   constSchema,
+  enumField,
   enumSchema,
-  snapshotDepthField,
-  jsonSchemaField,
   numberSchema,
   objectSchema,
   requiredField,
+  snapshotDepthField,
   stringArraySchema,
   stringField,
   stringSchema,
@@ -68,7 +68,7 @@ const diffCommandDescription =
   'Compare accessibility snapshots or screenshots to identify UI changes. Snapshot comparisons use the session baseline and take no file arguments. They report semantic tree changes. Screenshot comparisons report pixel differences.';
 
 const diffCommandMetadata = defineFieldCommandMetadata(DIFF_COMMAND_NAME, diffCommandDescription, {
-  kind: requiredField(jsonSchemaField<'snapshot'>({ type: 'string', const: 'snapshot' })),
+  kind: requiredField(enumField(['snapshot'])),
   interactiveOnly: booleanField(),
   depth: snapshotDepthField(),
   scope: stringField(),

@@ -112,3 +112,17 @@ test.each([
     expect(metadata.readInput(input)).toHaveProperty(field, input[field as keyof typeof input]);
   },
 );
+
+test('find accepts zero depth and rejects negative depth', () => {
+  const find = interactionCommandMetadata.find((entry) => entry.name === 'find');
+  if (!find) throw new Error('expected find metadata');
+  const input = { query: 'Email' };
+  expect(find.readInput({ ...input, depth: 0 })).toMatchObject({ depth: 0 });
+  expect(() => find.readInput({ ...input, depth: -1 })).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      message: expect.stringContaining('depth'),
+    }),
+  );
+  expect(find.inputSchema.properties?.depth).toMatchObject({ minimum: 0 });
+});
