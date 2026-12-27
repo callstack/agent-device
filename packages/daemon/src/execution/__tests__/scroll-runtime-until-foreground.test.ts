@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { expect, test } from 'vitest';
+import type { BoundDeviceRuntime, RuntimeFacts } from '@agent-device/contracts/platform-runtime';
+import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
+import { AppError } from '@agent-device/kernel/errors';
+import { unavailableDeploymentSnapshotAndShutdownOperationFacts } from '@agent-device/test-kit';
+import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
+import { makeAndroidSession } from '../../__tests__/support/session-factories.ts';
+import type { DaemonCommandContext } from '../../core/context.ts';
+import type { GenericPlatformExecutionParams } from '../../core/generic-leaf-execution.ts';
+import type { BindDeviceRuntime } from '../../core/request-runtime-binding.ts';
+import { resolveBoundScrollRuntime } from '../scroll-runtime.ts';
+import { untilNodes } from './scroll-runtime.fixtures.ts';
+
+/** Scrolls an Android list whose target is on screen from the second capture on. */
+async function runAndroidUntil(
+  appBundleId: string | undefined,
+  foregrounds: (string | undefined)[],
+) {
+  const counts = { captures: 0, scrolls: 0 };
+  const available = { available: true } as const;
+  const facts = {
+    device: { family: 'android', kind: 'emulator', providerMode: 'local' },
+    operations: {
+      ...unavailableDeploymentSnapshotAndShutdownOperationFacts,
+      scrollDirection: available,
+      captureSnapshot: available,
+    },
+  } as unknown as RuntimeFacts<PlatformRuntimeOperations>;
+  const operations = {
+    scrollDirection: async () => {
+      counts.scrolls += 1;
+      return { report: {} };
+    },
+    captureSnapshot: async () => {
+      const foregroundWindowPackage = foregrounds[counts.captures];
+      counts.captures += 1;
+      return {
+        backend: 'android',
+        nodes: untilNodes(counts.captures === 1 ? 2400 : 300, true),
+        androidSnapshot: {
+          backend: 'android-helper',
+          ...(foregroundWindowPackage === undefined ? {} : { foregroundWindowPackage }),
+        },
+      };
+    },
+  };
+  const session = makeAndroidSession('scroll-foreground', { appBundleId });
+  const context = { until: 'label=Email', appBundleId } as DaemonCommandContext;
+  const resolved = await resolveBoundScrollRuntime({
+    platformServices: daemonPlatformServicesFixture(),
+    device: session.device,
+    positionals: ['down'],
+    context,
+    session,
+    flags: undefined,
+    inspectFacts: async () => facts,
+    bindDevice: (async () =>
+      ({
+        facts,
+        operations,
+      }) as unknown as BoundDeviceRuntime<never>) as unknown as BindDeviceRuntime,
+  });
+  assert.ok(resolved.ok);
+  const outcome = await resolved
+    .execute({
+      session,
+      sessionName: session.name,
+      command: 'scroll',
+      positionals: ['down'],
+      dispatchContext: context,
+    } as unknown as GenericPlatformExecutionParams)
+    .catch((error: unknown) => error);
+  return { ...counts, outcome };
+}
+
+test.each([
+  { when: 'before the first swipe', shown: ['com.launcher'], passes: 0, dispatched: 'no' },
+  { when: 'after a swipe', shown: ['com.example.app', 'com.launcher'], passes: 1 },
+])(
+  'bound scroll --until refuses another foreground Android app $when',
+  async ({ shown, passes, dispatched }) => {
+    const { outcome, captures, scrolls } = await runAndroidUntil('com.example.app', shown);
+
+    assert.ok(outcome instanceof AppError);
+    expect(outcome.details).toMatchObject({
+      reason: 'scroll_until_app_not_foreground',
+      expectedPackage: 'com.example.app',
+      foregroundPackage: 'com.launcher',
+      passes,
+    });
+    assert.equal(outcome.details?.dispatched, dispatched);
+    assert.equal(scrolls, passes);
+    assert.equal(captures, passes + 1);
+  },
+);
+
+test.each([
+  ['the session app is in front', 'com.example.app', 'com.example.app'],
+  ['the session has no app', undefined, 'com.launcher'],
+  ['the capture names no foreground app', 'com.example.app', undefined],
+])('bound scroll --until keeps scrolling Android when %s', async (_when, app, foreground) => {
+  const { outcome, scrolls } = await runAndroidUntil(app, [foreground, foreground]);
+
+  expect(outcome).toMatchObject({ until: 'label=Email', passes: 1 });
+  assert.equal(scrolls, 1);
+});
