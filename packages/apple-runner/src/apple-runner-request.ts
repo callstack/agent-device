@@ -1,4 +1,5 @@
 import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
+import type { SessionSurface } from '@agent-device/contracts/session';
 
 /**
  * Request-scoped options shared across daemon routing and Apple runner adapters.
@@ -11,6 +12,7 @@ export type AppleRunnerRequestOptions = Readonly<{
   logPath?: string;
   traceLogPath?: string;
   requestId?: string;
+  surface?: SessionSurface;
   runnerLeaseContext?: RunnerLogicalLeaseContext;
   iosXctestrunFile?: string;
   iosXctestDerivedDataPath?: string;

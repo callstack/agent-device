@@ -436,7 +436,7 @@ extension RunnerTests {
     }
   }
 
-  private func verifyAppendTextEntryWithRepairIfNeeded(
+  func verifyAppendTextEntryWithRepairIfNeeded(
     app: XCUIApplication,
     reader: inout TextEntryReader,
     expectedText: String?
@@ -456,7 +456,7 @@ extension RunnerTests {
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_INPUT_REMOVED_AFTER_DELIVERY")
       return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil)
     }
-    let initialResult = try verifyTextEntry(
+    let initialResult = try verifyAppendTextEntry(
       reader: &reader,
       expectedText: expectedText,
       repaired: false
@@ -471,7 +471,7 @@ extension RunnerTests {
       reader: &reader,
       expectedText: expectedText
     ) else {
-      return try verifyTextEntry(
+      return try verifyAppendTextEntry(
         reader: &reader,
         expectedText: expectedText,
         repaired: false
@@ -479,7 +479,7 @@ extension RunnerTests {
     }
     guard Self.textEntryRepairCanTarget(boundIdentity: reader.target.boundIdentity) else {
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_REPAIR_REFUSED reason=unidentified-input")
-      return try verifyTextEntry(
+      return try verifyAppendTextEntry(
         reader: &reader,
         expectedText: expectedText,
         repaired: false
@@ -489,11 +489,14 @@ extension RunnerTests {
     guard let repairTarget = try reader.input() else {
       return initialResult
     }
-    let observedText = editableTextValue(for: repairTarget.attributes) ?? ""
+    let observedText = appendTextEntryValue(for: repairTarget)
+    if observedText == "" {
+      return try verifyAppendTextEntry(reader: &reader, expectedText: expectedText, repaired: false)
+    }
     NSLog(
       "AGENT_DEVICE_RUNNER_REPAIR_TEXT_ENTRY expectedLength=%d observedLength=%d",
       expectedText.count,
-      observedText.count
+      observedText?.count ?? 0
     )
     return try repairAppendTextEntry(app: app, reader: &reader, expectedText: expectedText)
 #else
@@ -518,45 +521,47 @@ extension RunnerTests {
     } catch is ClearFocusLost {
       return unconfirmed
     }
-    return try verifyTextEntry(reader: &reader, expectedText: expectedText, repaired: true)
+    return try verifyAppendTextEntry(reader: &reader, expectedText: expectedText, repaired: true)
   }
 #endif
 
-  private func verifyTextEntry(
+  private func verifyAppendTextEntry(
     reader: inout TextEntryReader,
     expectedText: String?,
     repaired: Bool
   ) throws -> TextEntryResult {
-    let targetInput = try reader.input()
-    guard let expectedText else {
+    var targetInput = try reader.input()
+    var observedText = appendTextEntryValue(for: targetInput)
+#if os(iOS)
+    // The app may show the text a moment after it was typed, so one empty read is not a cleared field.
+    let echoDeadline = Date().addingTimeInterval(TextEntryTiming.verificationStabilityWindow)
+    while expectedText?.isEmpty == false, observedText == "", Date() < echoDeadline {
+      reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
+      targetInput = try reader.input()
+      observedText = appendTextEntryValue(for: targetInput)
+    }
+#endif
+    guard let expectedText, let observedText else {
       return TextEntryResult(
         verified: nil,
         repaired: repaired,
-        expectedText: nil,
-        observedText: editableTextValue(for: targetInput?.attributes)
+        expectedText: expectedText,
+        observedText: observedText
       )
-    }
-    guard let observedText = editableTextValue(for: targetInput?.attributes) else {
-      return TextEntryResult(verified: nil, repaired: repaired, expectedText: expectedText, observedText: nil)
     }
     guard textEntryValueMatchesExpected(
       targetInput?.attributes.elementType,
       observedText: observedText,
       expectedText: expectedText
     ) else {
-      return TextEntryResult(
-        verified: false,
-        repaired: repaired,
-        expectedText: expectedText,
-        observedText: observedText
-      )
+      return appendTextEntryMismatch(expectedText: expectedText, observedText: observedText, repaired: repaired)
     }
     let stableDeadline = Date().addingTimeInterval(TextEntryTiming.verificationStabilityWindow)
     var latestObservedText = observedText
     while Date() < stableDeadline {
       reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
       let nextInput = try reader.input()
-      guard let nextObservedText = editableTextValue(for: nextInput?.attributes) else {
+      guard let nextObservedText = appendTextEntryValue(for: nextInput) else {
         return TextEntryResult(verified: nil, repaired: repaired, expectedText: expectedText, observedText: nil)
       }
       latestObservedText = nextObservedText
@@ -565,12 +570,7 @@ extension RunnerTests {
         observedText: nextObservedText,
         expectedText: expectedText
       ) else {
-        return TextEntryResult(
-          verified: false,
-          repaired: repaired,
-          expectedText: expectedText,
-          observedText: nextObservedText
-        )
+        return appendTextEntryMismatch(expectedText: expectedText, observedText: nextObservedText, repaired: repaired)
       }
     }
     return TextEntryResult(
@@ -578,6 +578,37 @@ extension RunnerTests {
       repaired: repaired,
       expectedText: expectedText,
       observedText: latestObservedText
+    )
+  }
+
+  private func appendTextEntryValue(for input: ResolvedTextEntryInput?) -> String? {
+#if os(iOS)
+    switch textValueForClear(input?.attributes) {
+    case .empty: return ""
+    case .text(let value): return value
+    case .unreadable: return nil
+    }
+#else
+    return editableTextValue(for: input?.attributes)
+#endif
+  }
+
+  private func appendTextEntryMismatch(
+    expectedText: String,
+    observedText: String,
+    repaired: Bool
+  ) -> TextEntryResult {
+#if os(iOS)
+    // CONSERVATIVE: The app may have consumed and cleared the text. Repair could submit it again.
+    if observedText.isEmpty {
+      return TextEntryResult(
+        verified: nil, repaired: repaired, expectedText: expectedText,
+        observedText: observedText, failure: .emptyAppendReadBack
+      )
+    }
+#endif
+    return TextEntryResult(
+      verified: false, repaired: repaired, expectedText: expectedText, observedText: observedText
     )
   }
 
@@ -613,67 +644,24 @@ extension RunnerTests {
     }
   }
 
+#if os(iOS)
   private func shouldRepairAppendTextEntry(
     reader: inout TextEntryReader,
     expectedText: String
   ) throws -> Bool {
-#if os(iOS)
-    var latestObservedText: String?
-    var latestElementType: XCUIElement.ElementType?
     let deadline = Date().addingTimeInterval(TextEntryTiming.verificationStabilityWindow)
     repeat {
       let input = try reader.input()
-      guard let observedText = editableTextValue(for: input?.attributes) else {
-        return false
-      }
-      latestElementType = input?.attributes.elementType
-      if textEntryValueMatchesExpected(
-        latestElementType,
-        observedText: observedText,
-        expectedText: expectedText
-      ) {
-        return false
-      }
-      latestObservedText = observedText
-      if !isRepairableAppendTextEntryMismatch(
-        observedText: observedText,
-        expectedText: expectedText
-      ) {
+      guard let observedText = appendTextEntryValue(for: input),
+            !observedText.isEmpty,
+            !textEntryValueMatchesExpected(input?.attributes.elementType, observedText: observedText, expectedText: expectedText),
+            isLikelyDroppedCharacterTextEntryMismatch(observedText: observedText, expectedText: expectedText)
+      else {
         return false
       }
       reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
     } while Date() < deadline
-
-    guard let latestObservedText else {
-      return false
-    }
-    guard !textEntryValueMatchesExpected(
-      latestElementType,
-      observedText: latestObservedText,
-      expectedText: expectedText
-    ) else {
-      return false
-    }
-    return isRepairableAppendTextEntryMismatch(
-      observedText: latestObservedText,
-      expectedText: expectedText
-    )
-#else
-    return false
-#endif
-  }
-
-  private func isRepairableAppendTextEntryMismatch(
-    observedText: String,
-    expectedText: String
-  ) -> Bool {
-    guard observedText != expectedText else {
-      return false
-    }
-    return observedText.isEmpty || isLikelyDroppedCharacterTextEntryMismatch(
-      observedText: observedText,
-      expectedText: expectedText
-    )
+    return true
   }
 
   private func isLikelyDroppedCharacterTextEntryMismatch(observedText: String, expectedText: String) -> Bool {
@@ -686,4 +674,5 @@ extension RunnerTests {
     }
     return Self.isOrderedSubsequence(observedText, of: expectedText)
   }
+#endif
 }

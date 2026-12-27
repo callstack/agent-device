@@ -28,6 +28,7 @@ export async function startInstalledPlatforms(
   host: HostEnvironment,
   stateDir: string | undefined,
   family?: OptionalPlatform,
+  selection: 'managed' | 'all' = 'all',
 ): Promise<InstalledPlatforms> {
   const [
     { resolveProviderPlugins, startProviderRegistry },
@@ -44,10 +45,12 @@ export async function startInstalledPlatforms(
   const candidates = installed.filter(
     (candidate) =>
       packages.has(candidate.package) ||
-      candidate.declaredClaims?.some(
-        ({ kind, id, appleOs }) =>
-          kind === 'platform' && (family === undefined || (id === family && appleOs === undefined)),
-      ),
+      (selection === 'all' &&
+        candidate.declaredClaims?.some(
+          ({ kind, id, appleOs }) =>
+            kind === 'platform' &&
+            (family === undefined || (id === family && appleOs === undefined)),
+        )),
   );
   const resolved = await resolveProviderPlugins([...builtinPlatformCandidates(), ...candidates]);
   const assertSelectionCurrent = createPluginSelectionGuard(installed, host.env);

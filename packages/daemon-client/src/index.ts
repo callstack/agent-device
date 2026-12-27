@@ -1,4 +1,4 @@
-import type { DaemonConnection, EnsureDaemonOptions } from '@agent-device/contracts/client';
+import type { DaemonConnection, EnsureDaemonOptions, Lease } from '@agent-device/contracts/client';
 import type { RecordedDaemonStopOptions } from './daemon-client-stop.ts';
 import {
   assertDpCoordinatesCapability,
@@ -50,6 +50,38 @@ const REMOTE_PROXY_LEASE_ALLOCATE_TIMEOUT_MS = 405_000;
 export type { DaemonRequest, DaemonResponse, DaemonTransport };
 export { readRegisteredDaemon };
 export { formatDaemonTakeoverNotice } from './daemon-client-metadata.ts';
+
+/**
+ * Renew the device during paid work. Losing the device ends renewal, but the
+ * caller still needs the result of the work it already started.
+ */
+export async function keepLeaseDuring<T>(
+  callerSignal: AbortSignal,
+  renew: ((signal: AbortSignal) => Promise<Lease>) | undefined,
+  run: () => Promise<T>,
+) {
+  if (!renew) return await run();
+  const { runProtectedLeaseWork } = await import('./daemon-client-lease-beat.ts');
+  const work = run();
+  if (callerSignal.aborted) return await work;
+  try {
+    await runProtectedLeaseWork({
+      callerSignal,
+      heartbeat: (budget, signal) => renew(AbortSignal.any([signal, AbortSignal.timeout(budget)])),
+      // Only a failed heartbeat should reject the wrapper. The caller gets the work's own result.
+      task: () => Promise.allSettled([work]),
+    });
+  } catch (error) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'lease_heartbeat_failed',
+      data: {
+        reason: error instanceof AppError ? (error.details?.reason ?? error.code) : 'unknown',
+      },
+    });
+  }
+  return await work;
+}
 
 /** The released default: a process-level client, which reads the process's own host. */
 export async function sendToDaemon(
@@ -445,6 +477,26 @@ function isInstallLikeCommand(command: string | undefined): boolean {
  * stay out of `cli.ts`'s eager closure, which every command pays for. Both are cheap and local: the
  * lease scope is read from the request the caller already built.
  */
+function localHttpArtifactEndpoint(
+  info: DaemonInfo,
+  settings: DaemonClientSettings,
+  request: Omit<DaemonRequest, 'token'>,
+  endpoint: DaemonInfo & { uploadHandoff?: <T>(start: () => Promise<T>) => Promise<T> },
+): DaemonInfo & { uploadHandoff?: <T>(start: () => Promise<T>) => Promise<T> } {
+  if (
+    request.command !== INTERNAL_COMMANDS.debugCrashes ||
+    isRemoteDaemon(info) ||
+    !info.httpPort
+  ) {
+    return endpoint;
+  }
+  const usesHttp =
+    settings.transportPreference === 'http' ||
+    (settings.transportPreference === 'auto' &&
+      (!info.port || (info.transport !== 'socket' && info.transport !== 'dual')));
+  return usesHttp ? { ...endpoint, baseUrl: `http://127.0.0.1:${info.httpPort}` } : endpoint;
+}
+
 async function protectArtifactUploadWithLeaseBeats(
   info: DaemonInfo,
   settings: DaemonClientSettings,
@@ -452,7 +504,7 @@ async function protectArtifactUploadWithLeaseBeats(
   { dispatch, onProgress, signal: callerSignal }: DaemonTransportOptions,
 ): Promise<PreparedRemoteRequest> {
   const leaseScope = leaseScopeFromRequest(request);
-  const endpoint = dispatch
+  const baseEndpoint = dispatch
     ? {
         ...info,
         uploadHandoff: async <T>(start: () => Promise<T>) => {
@@ -461,6 +513,7 @@ async function protectArtifactUploadWithLeaseBeats(
         },
       }
     : info;
+  const endpoint = localHttpArtifactEndpoint(info, settings, request, baseEndpoint);
   // A checked request uploads nothing (`remoteCheckedRpc`), so it has no phase for a beat to cover.
   if (!isRemoteDaemon(info) || !leaseScope.leaseId || settings.remoteCheckedRpc) {
     return await prepareRemoteRequestArtifacts(

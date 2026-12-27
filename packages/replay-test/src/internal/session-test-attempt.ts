@@ -163,6 +163,7 @@ async function runSingleReplayTestAttempt(
     ...replayTestProgressShardMetadata(shard),
   };
 
+  const artifactNames = new Map<string, string>();
   const outcome = await runReplayTestAttempt({
     filePath: entry.path,
     sessionName: testSessionName,
@@ -189,22 +190,27 @@ async function runSingleReplayTestAttempt(
         ...(step.value !== undefined ? { stepValue: step.value } : {}),
       });
     },
-    runReplay: params.runReplay,
+    runReplay: (input) =>
+      params.runReplay({
+        ...input,
+        onArtifactName: (source, name) => artifactNames.set(source, name),
+      }),
     cleanupSession: params.cleanupSession,
     finalizeAttempt: params.finalizeAttempt,
     emitDiagnostic: params.emitDiagnostic,
     bindAttemptCancellation: params.bindAttemptCancellation,
   });
   const durationMs = Date.now() - startedAt;
-  materializeReplayTestAttemptArtifacts({
+  const materialized = materializeReplayTestAttemptArtifacts({
     outcome,
+    artifactNames,
     filePath: entry.path,
     sessionName: testSessionName,
     attempts: attempt,
     maxAttempts: context.maxAttempts,
     attemptArtifactsDir,
   });
-  return { outcome, sessionName: testSessionName, attempt, durationMs };
+  return { outcome: materialized, sessionName: testSessionName, attempt, durationMs };
 }
 
 /** The per-attempt reporter context every progress event for that attempt shares. */

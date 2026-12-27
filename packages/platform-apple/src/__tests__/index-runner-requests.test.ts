@@ -206,6 +206,10 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
     IOS_SIMULATOR,
     (i) => i.writeClipboard!('one-time code 246810'),
   ],
+  'ios-simulator.interactor-snapshot.springboard': [
+    IOS_SIMULATOR,
+    (i) => i.snapshot({ appBundleId: APP, surface: 'springboard' }),
+  ],
   'ios-simulator.interactor-snapshot.every-option': [
     IOS_SIMULATOR,
     (i) =>

@@ -37,7 +37,12 @@ export function bindAppleQuerySelectorRuntime(
       signal.throwIfAborted();
       // Same projection bindAppleFindTextRuntime builds: the execution context is exactly the
       // runner-call fields, with the composed signal replacing the caller's own.
-      const options: RunnerCallOptions = { ...input.execution, signal };
+      const surface = input.options?.surface ?? input.execution?.surface;
+      const options: RunnerCallOptions = {
+        ...input.execution,
+        ...(surface === undefined ? {} : { surface }),
+        signal,
+      };
       // Deferred exactly like the retired daemon-side edge: the runner client binds its host at
       // evaluation, so mechanics load on the first read, never with the runtime façade.
       const { queryAppleRunnerSelector, readAppleRunnerTouchReceiver } =

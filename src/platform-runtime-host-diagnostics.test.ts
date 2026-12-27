@@ -5,6 +5,7 @@ import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagno
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   ANDROID_EMULATOR,
+  IOS_DEVICE,
   IOS_SIMULATOR,
   createLiveTestHostEnvironment,
   mkdtempForTestSync,
@@ -15,13 +16,15 @@ import { composePlatformPlugins } from './platform-runtime/platform-plugins.ts';
 import { vegaSelectionFixture } from './platform-runtime-vega-provider.fixtures.ts';
 import { linuxPlatformCompositionFixture } from './platform-runtime-linux-provider.fixtures.ts';
 
-const { mockAppleRunnerWarmupCheck } = vi.hoisted(() => ({
+const { mockAppleRunnerWarmupCheck, mockApplePhysicalDeviceReadinessCheck } = vi.hoisted(() => ({
   mockAppleRunnerWarmupCheck: vi.fn(),
+  mockApplePhysicalDeviceReadinessCheck: vi.fn(),
 }));
 
 vi.mock('@agent-device/platform-apple/doctor', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/platform-apple/doctor')>()),
   appleRunnerWarmupCheck: mockAppleRunnerWarmupCheck,
+  applePhysicalDeviceReadinessCheck: mockApplePhysicalDeviceReadinessCheck,
 }));
 
 const context: HostDiagnosticsContext = Object.freeze({
@@ -37,6 +40,23 @@ const context: HostDiagnosticsContext = Object.freeze({
 
 beforeEach(() => {
   mockAppleRunnerWarmupCheck.mockReset();
+  mockApplePhysicalDeviceReadinessCheck.mockReset();
+});
+
+test('deviceChecks delegates Apple physical devices to applePhysicalDeviceReadinessCheck', async () => {
+  const check = {
+    id: 'ios-physical-device',
+    status: 'pass',
+    summary: 'Physical iOS device iPhone: lock=unlocked',
+  };
+  mockApplePhysicalDeviceReadinessCheck
+    .mockResolvedValueOnce(check)
+    .mockResolvedValueOnce(undefined);
+  const diagnostics = createHostDiagnostics(createLiveTestHostEnvironment());
+
+  expect(await diagnostics.deviceChecks(IOS_DEVICE, context)).toEqual([check]);
+  expect(await diagnostics.deviceChecks(IOS_DEVICE, context)).toEqual([]);
+  expect(mockApplePhysicalDeviceReadinessCheck).toHaveBeenCalledWith(IOS_DEVICE, context);
 });
 
 test('warmup hands an Apple device to the Apple runner warmup and returns its check', async () => {

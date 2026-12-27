@@ -265,15 +265,39 @@ extension SnapshotGeometrySpace {
     var spaces = [SnapshotGeometrySpace](repeating: .appOrientation, count: nodes.count)
     var result: [RawAXNode] = []
     result.reserveCapacity(nodes.count)
+    let carriers = SnapshotVisibilityFold.visibilityExemptCarrierTypes
     for (position, node) in nodes.enumerated() {
       let parentIndex = node.parentIndex.flatMap { $0 >= 0 && $0 < position ? $0 : nil }
-      let nodeSpace = space(
+      let parentType = parentIndex.map { nodes[$0].type }
+      let parentSpace = parentIndex.map { spaces[$0] } ?? .appOrientation
+      let baseSpace = space(
         reportedType: node.type,
-        parentType: parentIndex.map { nodes[$0].type },
+        parentType: parentType,
         reportedFrame: node.rect.cgRect,
-        inheritedFrom: parentIndex.map { spaces[$0] } ?? .appOrientation,
+        inheritedFrom: parentSpace,
         viewport: viewport
       )
+      let nodeIsSurfaceHost = isSurfaceHost(
+        isWindow: carriers.contains(node.type),
+        parentIsWindow: parentType.map { carriers.contains($0) } ?? false
+      )
+      let nodeSpace: SnapshotGeometrySpace
+      if node.isRemote,
+        let parentIndex,
+        !nodes[parentIndex].isRemote,
+        !nodeIsSurfaceHost,
+        !hasWebViewAncestor(from: parentIndex, in: nodes),
+        let offset = remoteHostOffset(
+          for: node.rect.cgRect,
+          startingAt: parentIndex,
+          in: nodes,
+          spaces: spaces
+        )
+      {
+        nodeSpace = .windowContent(offset: offset)
+      } else {
+        nodeSpace = baseSpace
+      }
       spaces[position] = nodeSpace
       let frame = nodeSpace.orientedFrame(of: node.rect.cgRect)
       result.append(
@@ -290,5 +314,35 @@ extension SnapshotGeometrySpace {
       )
     }
     return result
+  }
+
+  private static func hasWebViewAncestor(from startIndex: Int, in nodes: [RawAXNode]) -> Bool {
+    var current: Int? = startIndex
+    while let index = current {
+      if nodes[index].type == "WebView" { return true }
+      current = nodes[index].parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
+    }
+    return false
+  }
+
+  private static func remoteHostOffset(
+    for reportedBox: CGRect,
+    startingAt startIndex: Int,
+    in nodes: [RawAXNode],
+    spaces: [SnapshotGeometrySpace]
+  ) -> CGSize? {
+    var current: Int? = startIndex
+    while let index = current {
+      let ancestor = nodes[index]
+      let orientedBox = spaces[index].orientedFrame(of: ancestor.rect.cgRect)
+      if let offset = SnapshotContentTranslation.offset(
+        reportedBox: reportedBox,
+        viewportBox: orientedBox
+      ) {
+        return offset
+      }
+      current = ancestor.parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
+    }
+    return nil
   }
 }

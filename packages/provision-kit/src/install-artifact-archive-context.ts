@@ -8,7 +8,7 @@ export async function withInstallArtifactArchiveScope<T>(action: () => Promise<T
   return await ARCHIVE_STATE.run({ budget: new ArchiveBudget(), depth: 0 }, action);
 }
 
-export function installArtifactArchiveBudget(): object | undefined {
+export function installArtifactArchiveBudget(): ArchiveBudget | undefined {
   return ARCHIVE_STATE.getStore()?.budget;
 }
 

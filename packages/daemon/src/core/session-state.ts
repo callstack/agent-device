@@ -10,6 +10,7 @@ import type {
 import type { ScreenRecordingLiveHandle } from '@agent-device/contracts/screen-recording-runtime';
 import type { SessionAction, SessionScope, SessionSurface } from '@agent-device/contracts/session';
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
+import type { DeviceClaimSessionOwnership } from '@agent-device/daemon-contracts/device-claims';
 import type { SessionRuntimeHints as PublicSessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type {
@@ -138,6 +139,19 @@ export type DeferredSurface =
 export type SessionRef = SessionLifetimeRef & Readonly<{ session: SessionState }>;
 
 /**
+ * #5129: the live parent facts the attempt gates read from the session store. A parent that is
+ * not the live session behind the request's binding resolves to no facts, so `device` is present
+ * in every returned record.
+ */
+export type TestAttemptParentFacts = Readonly<{
+  parentSession: string;
+  claimOwnership: DeviceClaimSessionOwnership | undefined;
+  lease: SessionState['lease'];
+  device: DeviceInfo;
+  appBundleId: SessionState['appBundleId'];
+}>;
+
+/**
  * Whether a session's `open` owns stopping the device it holds, and whether it must say why not.
  * The four answers are exclusive by type: an open either proved its boot, inferred one the platform
  * did not disprove, disproved the inference it started from, or has no claim at all. #4791: only
@@ -176,12 +190,7 @@ export type SessionState = {
    */
   closeEffectsUnconfirmed?: true;
   /** Enforced host-global local-device claim owned by this session, if acquired. */
-  deviceClaim?: {
-    deviceKey: string;
-    ownerToken: string;
-    ownerPid: number;
-    ownerStartTime: string | null;
-  };
+  deviceClaim?: DeviceClaimSessionOwnership;
   /**
    * #5129: this session's `open` borrowed its suite creator's parent claim instead of taking
    * one of its own. Set only by that borrowed-open decision at publish time and scoped to this
@@ -191,22 +200,15 @@ export type SessionState = {
   borrowedAttemptParent?: true;
   device: DeviceInfo;
   /**
-   * #4162: this session's `open` booted the local simulator or emulator it now holds, so a plain
-   * `close` stops it and leaves the device as the session found it. Recorded when device selection
-   * reports the boot (`selection.bootOccurred`) or the platform's own boot step reports performing
-   * it (#4791), neither of which happens for a provider or physical target, nor for a device that
-   * was already running. The open-state publisher sets it through `SessionStore.updateOpenDevice`;
-   * changing device identity clears it. Close only reads it.
+   * #4162/#4791: what this session's `open` owns stopping on the device it holds. A plain `close`
+   * requests the implicit stop for a `proved` or `inferred` boot on local-family devices only,
+   * through the normal claim-renewal and policy gates, and reports the kept-running device for a
+   * `disproved` one. Absence is the stored no-ownership state — `'none'` is an open input that
+   * records as absence. `resolveSessionBootOwnership` decides the member,
+   * `SessionStore.updateOpenDevice` records it against the current device identity, and close
+   * only reads it; changing device identity starts the record over.
    */
-  bootedByOpen?: true;
-  /**
-   * #4791: this session's `open` inferred a boot from a pre-open snapshot that said the device was
-   * stopped, and the platform then answered its own boot step with "this call did not boot it". The
-   * session therefore owns no stop, and a plain `close` reports in `warnings` that it left the device
-   * running rather than stopping a boot it never caused. Recorded and cleared by the same
-   * `SessionStore.updateOpenDevice` write as `bootedByOpen`; close only reads it.
-   */
-  bootOwnerUnverified?: true;
+  bootOwnership?: Exclude<CloseBootOwnership, 'none'>;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
   createdAt: number;
   surface?: SessionSurface;

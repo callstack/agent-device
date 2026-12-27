@@ -42,7 +42,8 @@ extension SnapshotPresentation {
       projection: projection,
       maximumDepth: projection == .regular ? options.depth : nil
     )
-    let qualityNodes: [PresentedNode]? = SnapshotScopePolicy.isActive(options.scope)
+    let cutsRegularDepth = projection == .regular && options.depth != nil
+    let qualityNodes: [PresentedNode]? = SnapshotScopePolicy.isActive(options.scope) || cutsRegularDepth
       ? presentedNodes(from: projectionNodes, projection: projection, maximumDepth: nil)
       : nil
     return SnapshotPresentationResult(

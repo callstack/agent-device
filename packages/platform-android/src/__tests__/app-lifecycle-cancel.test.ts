@@ -1,21 +1,25 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { openAndroidApp } from '../app-lifecycle.ts';
-import { withFakeAdb } from './test-utils/fake-adb.ts';
+import { fakeActivityQuery, withFakeAdb } from './test-utils/fake-adb.ts';
 
-test('openAndroidApp shares the request signal across resolution and fallback', async () => {
-  const { signal } = new AbortController();
+test('openAndroidApp shares the request cancellation across resolution and launch', async () => {
+  const controller = new AbortController();
+  const signals: Array<AbortSignal | undefined> = [];
   await withFakeAdb(
     (args, options) => {
-      assert.equal(options?.signal, signal);
-      if (args.includes('-p')) return { exitCode: 1 };
-      if (args.includes('resolve-activity')) return 'com.example.app/.Main';
-      return 'Status: timeout\nActivity: com.example.app/.Main';
+      signals.push(options?.signal);
+      return fakeActivityQuery(args) ?? 'Status: timeout\nActivity: com.example.app/.Main';
     },
     async ({ device, calls }) => {
-      const opened = await openAndroidApp(device, 'com.example.app', { signal });
-      assert.equal(opened, 'com.example.app');
-      assert.equal(calls.length, 3);
+      const opened = await openAndroidApp(device, 'com.example.app', {
+        signal: controller.signal,
+      });
+      assert.equal(opened.launchedAppBundleId, 'com.example.app');
+      assert.equal(calls.filter((args) => args[2] === 'start').length, 1);
+      assert.equal(signals.length, calls.length);
+      controller.abort();
+      assert.ok(signals.every((signal) => signal?.aborted));
     },
   );
 });
@@ -37,7 +41,7 @@ test('an aborted open does not start a boot poll', async () => {
 });
 
 test('activity launch and its missing-package probe share cancellation', async () => {
-  const { signal } = new AbortController();
+  const controller = new AbortController();
   const signals: Array<AbortSignal | undefined> = [];
   await withFakeAdb(
     (args, options) => {
@@ -46,10 +50,17 @@ test('activity launch and its missing-package probe share cancellation', async (
     },
     async ({ device }) => {
       await assert.rejects(
-        openAndroidApp(device, 'com.example.app', { activity: '.Main', signal }),
+        openAndroidApp(device, 'com.example.app', {
+          activity: '.Main',
+          signal: controller.signal,
+        }),
         { code: 'APP_NOT_INSTALLED' },
       );
-      assert.deepEqual(signals, [signal, signal]);
+      controller.abort();
+      assert.deepEqual(
+        signals.map((signal) => signal?.aborted),
+        [true, true],
+      );
     },
   );
 });
@@ -86,16 +97,15 @@ test('openAndroidApp does not launch a component resolved after cancellation', a
   const canceled = new DOMException('Canceled', 'AbortError');
   await withFakeAdb(
     (args) => {
-      if (args.includes('-p')) return { exitCode: 1 };
       controller.abort(canceled);
-      return 'com.example.app/.Main';
+      return fakeActivityQuery(args);
     },
     async ({ calls, device }) => {
       await assert.rejects(
         openAndroidApp(device, 'com.example.app', { signal: controller.signal }),
         (error) => error === canceled,
       );
-      assert.equal(calls.length, 2);
+      assert.equal(calls.filter((args) => args[2] === 'start').length, 0);
     },
   );
 });

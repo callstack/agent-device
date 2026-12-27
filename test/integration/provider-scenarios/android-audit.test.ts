@@ -20,10 +20,10 @@ const PIXEL_DENSITY = 2.625;
 const AUDIT_SCREEN_XML = [
   '<?xml version="1.0" encoding="UTF-8"?>',
   '<hierarchy rotation="0">',
-  '  <node index="0" text="" class="android.widget.FrameLayout" package="com.android.settings" content-desc="" bounds="[0,0][1080,1920]" clickable="false" enabled="true">',
-  '    <node index="0" text="Save" class="android.widget.Button" package="com.android.settings" content-desc="" bounds="[100,200][200,300]" clickable="true" enabled="true" />',
-  '    <node index="1" text="Continue" class="android.widget.Button" package="com.android.settings" content-desc="" bounds="[100,400][260,560]" clickable="true" enabled="true" />',
-  '    <node index="2" text="" class="android.widget.ImageButton" package="com.android.settings" content-desc="" bounds="[400,400][560,560]" clickable="true" enabled="true" />',
+  '  <node index="0" ax-id="0" important="false" text="" class="android.widget.FrameLayout" package="com.android.settings" content-desc="" bounds="[0,0][1080,1920]" clickable="false" enabled="true">',
+  '    <node index="0" ax-id="1" important="false" text="Save" class="android.widget.Button" package="com.android.settings" content-desc="" bounds="[100,200][200,300]" clickable="true" enabled="true" />',
+  '    <node index="1" ax-id="2" important="true" text="Continue" class="android.widget.Button" package="com.android.settings" content-desc="" bounds="[100,400][260,560]" clickable="true" enabled="true" />',
+  '    <node index="2" ax-id="3" important="true" text="" class="android.widget.ImageButton" package="com.android.settings" content-desc="" bounds="[400,400][560,560]" clickable="true" enabled="true" />',
   '  </node>',
   '</hierarchy>',
 ].join('\n');
@@ -147,6 +147,12 @@ test('Provider-backed integration Android audit converts captured pixels to dp b
       recommendedSize: 48,
     });
     assert.deepEqual(audit.limitations, []);
+
+    const raw = await daemon.client().capture.snapshot({ ...selection, raw: true });
+    assert.deepEqual(
+      raw.nodes.map((node) => node.importantForAccessibility),
+      [false, false, true, true],
+    );
   } finally {
     await daemon.close();
   }

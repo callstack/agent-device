@@ -167,7 +167,7 @@ The same session and evidence model works at every step: the agent explores the 
 
 **One endpoint. Every simulator.** [DeviceRouter by Callstack](https://agent-device.dev/router) gives AI agents a wide variety of hosted iOS and Android devices from the same CLI.
 
-- **Many providers, one booking:** `connect cloud` picks a provider by price, availability, and capabilities (`--device`, `--os`, `--needs`).
+- **Choose your provider:** Add `--vendor <id>` to `connect cloud` to use only that provider. Otherwise, DeviceRouter tries matching providers from lowest to highest price per minute. Narrow the matches with `--device`, `--os` and `--needs`.
 - **One API key, one prepaid balance:** each session costs the provider's list price per minute, with no markup. [See pricing](https://agent-device.dev/router).
 - **Spending caps built in:** `--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge.
 - **Virtual devices only:** every device is a simulator or an emulator. Capabilities differ by provider; see [Device clouds](https://agent-device.dev/docs/device-clouds#devicerouter).

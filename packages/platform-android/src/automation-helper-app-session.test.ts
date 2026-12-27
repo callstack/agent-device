@@ -11,6 +11,7 @@ import {
 } from './__tests__/snapshot-helper-session.fixtures.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT as artifact } from './__tests__/test-utils/android-snapshot-helper.ts';
 import { ANDROID_EMULATOR as device } from './__tests__/test-utils/device-fixtures.ts';
+import { fakeActivityQuery } from './__tests__/test-utils/fake-adb.ts';
 afterEach(resetAndroidSnapshotHelperSessions);
 
 test.each(['advertised', 'unsupported', 'ended', 'non-native-name'] as const)(
@@ -50,6 +51,8 @@ test.each(['advertised', 'unsupported', 'ended', 'non-native-name'] as const)(
               exitCode: 0,
             };
           }
+          const query = fakeActivityQuery(args);
+          if (query) return { stdout: query, stderr: '', exitCode: 0 };
           return await exec(args, options);
         },
       },
@@ -63,7 +66,9 @@ test.each(['advertised', 'unsupported', 'ended', 'non-native-name'] as const)(
           processes[0]!.kill();
           await exited;
         }
-        await expect(openAndroidApp(device, ` ${pkg} `)).resolves.toBe(pkg);
+        await expect(openAndroidApp(device, ` ${pkg} `)).resolves.toEqual({
+          launchedAppBundleId: pkg,
+        });
       },
     );
     const appRequests = requests.filter((request) => request.startsWith('app '));

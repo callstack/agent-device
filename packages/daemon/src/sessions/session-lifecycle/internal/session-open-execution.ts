@@ -10,7 +10,10 @@ import {
   type DeviceSelectionResult,
 } from '@agent-device/device-selection/device-selection-resolver';
 import type { SessionSurface } from '@agent-device/contracts/session';
-import type { OpenApplicationTiming } from '@agent-device/contracts/application-lifecycle-runtime';
+import type {
+  OpenApplicationOutcome,
+  OpenApplicationTiming,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import { resolveSessionBootOwnership } from './session-boot-ownership.ts';
 import { canHostScopedDevices, type DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
@@ -99,7 +102,13 @@ const OPEN_CLAIM_REASONS = {
 } as const satisfies ReasonTable<'open'>;
 
 export type SessionOpenResult =
-  | Readonly<{ type: 'opened'; response: DaemonResponse; ref: SessionRef }>
+  | Readonly<{
+      type: 'opened';
+      response: DaemonResponse;
+      ref: SessionRef;
+      launchedAtMs: number | undefined;
+      endedBy: OpenApplicationOutcome['endedBy'];
+    }>
   | Readonly<{ type: 'response'; response: DaemonResponse }>;
 
 type OpenTiming = OpenApplicationTiming & { totalDurationMs?: number };
@@ -429,6 +438,7 @@ async function dispatchAndPublishOpen(
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
+  outcome.commit?.();
   await forward.commit();
   const openResult = buildOpenResult({
     sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
@@ -465,6 +475,8 @@ async function dispatchAndPublishOpen(
   return {
     type: 'opened',
     ref: nextRef,
+    launchedAtMs: outcome.launchedAtMs,
+    endedBy: outcome.endedBy,
     response: {
       ok: true,
       data: { ...openResult, ...forward.report },
@@ -645,14 +657,14 @@ function findBorrowedAttemptParentClaim(params: {
   device: DeviceInfo;
   sessionStore: SessionStore;
 }): DeviceClaim | undefined {
-  const parentRef = params.req.internal?.testAttemptParent;
-  if (parentRef === undefined || canHostScopedDevices(params.device)) return undefined;
-  const parentOwnership = params.sessionStore.resolveTestAttemptParent(parentRef).claimOwnership;
+  const parent = params.sessionStore.resolveTestAttemptParent(params.req);
+  if (parent === undefined || canHostScopedDevices(params.device)) return undefined;
+  const parentOwnership = parent.claimOwnership;
   if (parentOwnership === undefined) return undefined;
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   return findCoveringOpenSessionClaim({
     device: params.device,
-    parentSession: parentRef.address,
+    parentSession: parent.parentSession,
     parentOwnership,
     coveredClaimIsOwnedByRequest: (claim) =>
       resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,

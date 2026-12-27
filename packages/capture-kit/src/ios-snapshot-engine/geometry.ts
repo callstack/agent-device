@@ -1,5 +1,14 @@
 import type { Rect, RawSnapshotNode, SnapshotQualityNote } from '@agent-device/kernel/snapshot';
-import { isGeometricallyActionable, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import {
+  intersectRects,
+  isGeometricallyActionable,
+  isPositiveFiniteRect,
+} from '@agent-device/kernel/rect';
+import {
+  areRectsApproximatelyEqual,
+  attachSnapshotNodeFloatingBars,
+} from '@agent-device/kernel/rect-center';
+import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
 import {
   collectModalContainedIndexes,
@@ -8,6 +17,11 @@ import {
   type BranchState,
   type GeometryDecision,
 } from './geometry-policy.ts';
+import {
+  collectChildrenByParent,
+  collectSubtreeByParentLinks,
+  isScrollableSnapshotType,
+} from './tree.ts';
 import type {
   IosSnapshotFoldOptions,
   IosSnapshotFoldPolicy,
@@ -226,4 +240,96 @@ function sameRect(left: Rect, right: Rect): boolean {
     left.width === right.width &&
     left.height === right.height
   );
+}
+
+/** A toolbar taller than any bar hosts floating bars over content; its frame is not a bar's frame. */
+const MAX_BAR_HEIGHT = 100;
+/**
+ * How far a tap stays from a floating toolbar's frame, which takes touches outside it. The measured
+ * reach follows how the touch is sent, one tap per launch: 19 pt for an XCTest touch, on an
+ * iPhone 17 Pro (iOS 27.3) and an iPhone 17 simulator (iOS 27.0), and 29 pt for the simulator's HID
+ * tap. The touch's contact size is the likely reason, which is not proven. One value covers both.
+ */
+const FLOATING_BAR_TOUCH_CLEARANCE = 32;
+
+type FloatingBar = { index: number; area: Rect; frames: Rect[] };
+
+/**
+ * Marks the areas where a floating toolbar takes touches. Only whole-tree indexes give drawing
+ * order. A bar listed before a node is beneath it. A reduced tree can be renumbered.
+ * A node sharing a frame with a bar's content belongs to that bar. Tab bars take no touches
+ * outside their frames.
+ */
+export function markIosFloatingBarAreas(tree: {
+  whole: readonly RawSnapshotNode[];
+  reduced?: readonly RawSnapshotNode[];
+}): RawSnapshotNode[] {
+  const nodes = tree.reduced ?? tree.whole;
+  const bars = collectFloatingBars(tree.whole);
+  if (bars.length === 0) return [...nodes];
+  const childrenByParent = collectChildrenByParent(tree.whole);
+  const innerByFrame = new Map<string, readonly RawSnapshotNode[]>();
+  return nodes.map((node) => {
+    const { rect } = node;
+    if (!isPositiveFiniteRect(rect)) return node;
+    const areas = bars
+      .filter((bar) => tree.reduced !== undefined || bar.index > node.index)
+      .filter(({ frames }) => !frames.some((frame) => areRectsApproximatelyEqual(frame, rect)))
+      .filter(({ area }) => intersectRects(area, rect))
+      .map(({ area }) => area);
+    if (areas.length === 0) return node;
+    // Owners match approximately, but clipping depends on the exact frame. Bar order still
+    // depends on the node, even across wrappers that share the same frame.
+    const key = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+    const known = innerByFrame.get(key);
+    if (known) return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner: known });
+    const owners = tree.whole.filter((owner) => areRectsApproximatelyEqual(owner.rect, rect));
+    if (owners.length === 0) return attachSnapshotNodeFloatingBars({ ...node }, { areas });
+    const held = owners.flatMap((owner) => collectSubtreeByParentLinks(owner, childrenByParent));
+    const inner = held.flatMap((child) => {
+      if (!isPositiveFiniteRect(child.rect) || areRectsApproximatelyEqual(child.rect, rect))
+        return [];
+      const clipped = intersectRects(rect, child.rect);
+      return clipped ? [{ ...child, rect: clipped }] : [];
+    });
+    innerByFrame.set(key, inner);
+    return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner });
+  });
+}
+
+/** Each outermost bar-sized node a toolbar host draws outside its scroll and tab content. */
+function collectFloatingBars(nodes: readonly RawSnapshotNode[]): FloatingBar[] {
+  const hosts = new Set<number | undefined>();
+  const barByIndex = new Map<number | undefined, FloatingBar>();
+  for (const node of nodes) {
+    const { index, parentIndex } = node;
+    const frame = isPositiveFiniteRect(node.rect) ? node.rect : undefined;
+    const parentBar = barByIndex.get(parentIndex);
+    if (parentBar) {
+      barByIndex.set(index, parentBar);
+      if (frame) parentBar.frames.push(frame);
+    } else if (hostsFloatingBars(node.type, frame, hosts.has(parentIndex))) {
+      hosts.add(index);
+    } else if (frame && hosts.has(parentIndex) && !isBarContent(node.type)) {
+      barByIndex.set(index, { index, area: touchReachOf(frame), frames: [frame] });
+    }
+  }
+  return [...new Set(barByIndex.values())];
+}
+
+/** A toolbar host, or a layout wrapper inside one, which can report no frame at all. */
+function hostsFloatingBars(type: string | undefined, frame: Rect | undefined, inHost: boolean) {
+  if (frame && frame.height <= MAX_BAR_HEIGHT) return false;
+  if (inHost) return !isBarContent(type);
+  return frame !== undefined && normalizeType(type ?? '') === 'toolbar';
+}
+
+/** What a toolbar host can present that is not one of its bars. */
+function isBarContent(type: string | undefined): boolean {
+  return normalizeType(type ?? '') === 'tabbar' || isScrollableSnapshotType(type);
+}
+
+function touchReachOf({ x, y, width, height }: Rect): Rect {
+  const reach = FLOATING_BAR_TOUCH_CLEARANCE;
+  return { x: x - reach, y: y - reach, width: width + 2 * reach, height: height + 2 * reach };
 }

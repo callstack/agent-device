@@ -147,7 +147,9 @@ extension RunnerTests {
       return TextEntryTarget(element: focused, refreshPoint: nil, prefersFocusedElement: true, contentTranslation: contentTranslation)
     }
 
-    let candidates = try textInputCandidatesAt(app: app, point: CGPoint(x: x, y: y), contentTranslation: contentTranslation)
+    let candidates = try textInputCandidatesAt(
+      app: app, point: CGPoint(x: x, y: y), contentTranslation: contentTranslation, forFill: reusingFocusedInput
+    )
     let input = candidates.first
     let requestedPoint = CGPoint(x: x, y: y)
 #if os(iOS)
@@ -188,7 +190,7 @@ extension RunnerTests {
         )
         return focusedTextEntryTarget(
           read.element, read: read, requestedPoint: requestedPoint, contentTranslation: contentTranslation,
-          boundIdentity: identity, clearPreparation: textValueForClear(read.attributes) == .unreadable ? .positionCaret : .recheckFocus
+          boundIdentity: identity
         )
       }
 #endif
@@ -338,9 +340,21 @@ extension RunnerTests {
     read: ResolvedTextEntryInput?,
     requestedPoint: CGPoint,
     contentTranslation: TextEntryContentTranslation,
-    boundIdentity: TextEntryInputIdentity? = nil,
-    clearPreparation: ClearPreparation = .positionCaret
+    boundIdentity: TextEntryInputIdentity? = nil
   ) -> TextEntryTarget {
+    let clearPreparation: ClearPreparation
+#if os(iOS) && targetEnvironment(simulator)
+    // The tap still establishes focus for unnamed fields. Select All needs
+    // focus, but does not depend on the caret position or the pre-keyboard frame.
+    if let snapshot = read?.snapshot, snapshotHasKeyboardFocus(snapshot),
+       textValueForClear(snapshot) != .unreadable {
+      clearPreparation = .recheckFocus
+    } else {
+      clearPreparation = .positionCaret
+    }
+#else
+    clearPreparation = .positionCaret
+#endif
     return TextEntryTarget(
       element: element,
       refreshPoint: textEntryRefreshPoint(frame: read?.frameOnScreen, fallbackTo: requestedPoint),

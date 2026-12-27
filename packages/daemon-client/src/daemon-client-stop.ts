@@ -17,7 +17,7 @@ import {
   ownerRefusal,
   type DaemonStopResult,
 } from '@agent-device/daemon-contracts/daemon-stop';
-import type { OwnerIdentity } from '@agent-device/host-kit/process';
+import { assertProcessTableNotRefused, type OwnerIdentity } from '@agent-device/host-kit/process';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { daemonRecordUnreadableError } from './daemon-lifecycle-errors.ts';
@@ -58,6 +58,8 @@ export async function stopRecordedDaemon(
     throw daemonCleanRefusedForUnprovenOwner(target.paths, record);
   }
   if (record.ownership === 'unreadable') throw daemonRecordUnreadableError(target.paths);
+  // Retirement can remove state on a dead pid alone, so a refusal has to end the stop before it.
+  if (record.identity) assertProcessTableNotRefused();
   let stopped: DaemonStopResult;
   try {
     stopped = await stopDaemon({

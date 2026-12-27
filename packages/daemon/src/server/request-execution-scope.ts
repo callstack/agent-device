@@ -50,7 +50,7 @@ import { isBoundedCompositeRequest, resolveLeaseScope } from '../core/lease-cont
 import {
   admitRequestLeaseForLockedScope,
   inspectSessionProviderReleaseOnClose,
-  verifiedParentHoldsSessionLease,
+  parentLeaseHold,
 } from '../sessions/lease-lifecycle.ts';
 import {
   applyRequestCommandDefaults,
@@ -271,6 +271,7 @@ export async function createRequestExecutionScope(params: {
     session: sessionName,
     logPath: requestLog.path,
     logRecord: requestLog.ref,
+    runnerLogPath,
   });
   emitDiagnostic({
     level: 'info',
@@ -605,12 +606,12 @@ export async function createRequestExecutionScope(params: {
           if (
             !shutdownRequested &&
             existingRef &&
-            verifiedParentHoldsSessionLease({
+            parentLeaseHold({
               req: scopedReq,
               ref: existingRef,
               session,
               sessionStore,
-            })
+            }) !== 'none'
           )
             return false;
           return inspectSessionProviderReleaseOnClose({

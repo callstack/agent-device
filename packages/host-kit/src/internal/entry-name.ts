@@ -148,7 +148,7 @@ export function resolveScriptDestination(
   }
 
   let expanded = spelled;
-  if (spelled.startsWith('~/')) {
+  if (spelled.startsWith('~/') || spelled.startsWith('~\\')) {
     const home = resolveHomeDirectory(options.env);
     if (rules.isAbsolute(home) || /^[a-z]:/i.test(home)) requireWindowsScriptVolume(spelled, home);
     expanded = rules.join(home, spelled.slice(2));

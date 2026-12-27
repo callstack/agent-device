@@ -6,6 +6,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { type EnvMap } from '@agent-device/kernel/source-value';
 import { parseCliSessionRecord, type CliSessionRecord } from './cli-session-format.ts';
+import { isCloudText } from './cloud-response.ts';
 import { readDeviceAuthApproval, type DeviceAuthPollResponse } from './device-auth-approval.ts';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 
@@ -15,7 +16,7 @@ const postCloudAuthJson: typeof import('./cloud-auth-request.ts').postCloudAuthJ
 export const DEFAULT_CLOUD_BASE_URL = 'https://cloud.agent-device.dev';
 const DEVICE_AUTH_START_PATH = '/api/control-plane/device-auth/start';
 const DEVICE_AUTH_POLL_PATH = '/api/control-plane/device-auth/poll';
-const CLI_SESSION_REFRESH_PATH = '/api/control-plane/cli-session/refresh';
+export const CLI_SESSION_REFRESH_PATH = '/api/control-plane/cli-session/refresh';
 const API_KEYS_PATH = '/api-keys';
 const DEVICE_POLL_TIMEOUT_MS = 10 * 60 * 1000;
 const MIN_POLL_INTERVAL_MS = 1_000;
@@ -107,8 +108,8 @@ export async function resolveRemoteAuth(options: {
 }): Promise<RemoteAuthResolution> {
   const { env } = options;
   if (!options.flags.daemonBaseUrl) return { flags: options.flags, source: 'none' };
-  if (hasToken(options.flags.daemonAuthToken)) return { flags: options.flags, source: 'flag' };
-  if (hasToken(env.AGENT_DEVICE_DAEMON_AUTH_TOKEN)) {
+  if (isCloudText(options.flags.daemonAuthToken)) return { flags: options.flags, source: 'flag' };
+  if (isCloudText(env.AGENT_DEVICE_DAEMON_AUTH_TOKEN)) {
     return { flags: options.flags, source: 'env' };
   }
   if (!shouldUseCloudAuth(options.flags.daemonBaseUrl, env)) {
@@ -284,15 +285,7 @@ export function writeCliSession(options: { stateDir: string; session: CliSession
   });
 }
 
-export async function removeCliSession(options: { stateDir: string }): Promise<boolean> {
-  const filePath = resolveCliSessionPath(options.stateDir);
-  if (!fs.existsSync(filePath)) return false;
-  return await withCliSessionLock(options.stateDir, () => {
-    if (!fs.existsSync(filePath)) return false;
-    fs.rmSync(filePath, { force: true });
-    return true;
-  });
-}
+type SessionLockOptions = { io?: AuthIo; keepWaiting?: boolean; skipIfBusy?: boolean };
 
 /**
  * Serializes the changes to the session file: a login's write, a logout's removal, and the read,
@@ -303,10 +296,10 @@ export async function removeCliSession(options: { stateDir: string }): Promise<b
  * sibling. A change that took effect is reported as done even when the lock is not given back
  * cleanly: that release failure is a warning, and the next contender reclaims the spent claim.
  */
-async function withCliSessionLock<Result>(
+export async function withCliSessionLock<Result>(
   stateDir: string,
   task: () => Result | Promise<Result>,
-  options: { io?: AuthIo; keepWaiting?: boolean } = {},
+  options: SessionLockOptions = {},
 ): Promise<Result> {
   const sessionPath = resolveCliSessionPath(stateDir);
   const release = await acquireCliSessionLock(sessionPath, options);
@@ -328,7 +321,7 @@ async function withCliSessionLock<Result>(
 
 async function acquireCliSessionLock(
   sessionPath: string,
-  options: { io?: AuthIo; keepWaiting?: boolean },
+  options: SessionLockOptions,
 ): Promise<Awaited<ReturnType<typeof acquireProcessLock>>> {
   const { io } = options;
   const authDir = path.dirname(sessionPath);
@@ -337,7 +330,7 @@ async function acquireCliSessionLock(
     acquireProcessLock({
       lockDirPath: `${sessionPath}.lock`,
       owner: { pid: owner.pid, startTime: owner.startTime, acquiredAtMs: Date.now() },
-      timeoutMs: CLI_SESSION_LOCK_TIMEOUT_MS,
+      timeoutMs: options.skipIfBusy ? 0 : CLI_SESSION_LOCK_TIMEOUT_MS,
       description: 'cloud CLI session file',
     });
   let release: Awaited<ReturnType<typeof acquire>> | undefined;
@@ -428,6 +421,8 @@ export async function resolveCliSessionAccess(options: {
   env: EnvMap;
   io?: AuthIo;
   catalog?: true;
+  /** Optional lookups take the lock once and start no exchange after this time. */
+  optionalUntil?: number;
   strict?: true;
 }): Promise<{
   accessToken: string;
@@ -440,7 +435,8 @@ export async function resolveCliSessionAccess(options: {
   catalogCredentials?: ReadonlySet<string>;
   credentialSaved: boolean;
 } | null> {
-  const { env, flags, io, stateDir, strict } = options;
+  const { env, flags, io, stateDir, strict, optionalUntil } = options;
+  if (optionalUntil !== undefined && Date.now() > optionalUntil) return null;
   // This read only asks whether there is a session to exchange, so a command that has none takes no
   // lock and writes nothing. The credential is read again once the lock is held.
   const stored = readExchangeableCliSession(stateDir);
@@ -464,9 +460,10 @@ export async function resolveCliSessionAccess(options: {
         io,
         catalogCredentials,
         strict,
+        optionalUntil,
       });
     },
-    { io },
+    { io, skipIfBusy: optionalUntil !== undefined },
   );
   if (!exchanged) return null;
   return {
@@ -477,7 +474,7 @@ export async function resolveCliSessionAccess(options: {
     sessionExpiresAt: exchanged.session.expiresAt,
     catalogCredentials,
     credentialSaved: exchanged.credentialSaved,
-    ...(hasToken(exchanged.expiresAt) ? { expiresAt: exchanged.expiresAt } : {}),
+    ...(isCloudText(exchanged.expiresAt) ? { expiresAt: exchanged.expiresAt } : {}),
     // The refresh went to the stored URL. A same-origin override still names the connection.
     cloudBaseUrl: await resolveCloudBaseUrl(env, exchanged.session.cloudBaseUrl),
   };
@@ -531,6 +528,7 @@ type CliSessionExchangeOptions = {
   flags: CliFlags;
   io?: AuthIo;
   catalogCredentials?: Set<string>;
+  optionalUntil?: number;
   strict?: true;
 };
 
@@ -544,7 +542,7 @@ type CliSessionExchangeOptions = {
  * as the stored record: a rotation can carry a session expiry that is already past.
  */
 async function exchangeCliSessionAccess(
-  options: CliSessionExchangeOptions & { strict?: undefined },
+  options: CliSessionExchangeOptions & { strict?: undefined; optionalUntil?: undefined },
 ): Promise<CliSessionExchange>;
 async function exchangeCliSessionAccess(
   options: CliSessionExchangeOptions,
@@ -559,6 +557,7 @@ async function exchangeCliSessionAccess(
   let saved = options.session;
   let received: { accessToken: string; expiresAt?: string } | undefined;
   for (let exchange = 1; ; exchange += 1) {
+    if (options.optionalUntil !== undefined && Date.now() > options.optionalUntil) return null;
     catalogCredentials?.add(asked.refreshCredential);
     let refreshed;
     try {
@@ -614,7 +613,7 @@ function acceptRefresh(
   }
   const received: { accessToken: string; expiresAt?: string } = {
     accessToken: refreshed.accessToken,
-    ...(hasToken(refreshed.expiresAt) ? { expiresAt: refreshed.expiresAt } : {}),
+    ...(isCloudText(refreshed.expiresAt) ? { expiresAt: refreshed.expiresAt } : {}),
   };
   return { asked, saved, received };
 }
@@ -638,13 +637,13 @@ function readCredentialRotation(
   sentCredential: string,
 ): { refreshCredential: string; expiresAt?: string } | null {
   const refreshCredential = refreshed.refreshCredential;
-  if (!hasToken(refreshCredential) || refreshCredential === sentCredential) return null;
+  if (!isCloudText(refreshCredential) || refreshCredential === sentCredential) return null;
   // A timestamp that cannot be read would make `isExpired` call the session expired, so one bad
   // response would lock the CLI out of a working session. It is kept out of the record.
   const readable = (value: string) => Number.isFinite(Date.parse(value));
   return {
     refreshCredential,
-    ...(hasToken(refreshed.sessionExpiresAt) && readable(refreshed.sessionExpiresAt)
+    ...(isCloudText(refreshed.sessionExpiresAt) && readable(refreshed.sessionExpiresAt)
       ? { expiresAt: refreshed.sessionExpiresAt }
       : {}),
   };
@@ -740,14 +739,14 @@ async function refreshAgentToken(options: {
   // response-supplied text and can echo a credential back into the command's output.
   const revoked = readCliSessionRevocation(response);
   if (revoked) throw revoked;
-  if (hasToken(response.accessToken)) {
+  if (isCloudText(response.accessToken)) {
     return {
       accessToken: response.accessToken.trim(),
       expiresAt: response.expiresAt,
-      ...(hasToken(response.refreshCredential)
+      ...(isCloudText(response.refreshCredential)
         ? { refreshCredential: response.refreshCredential }
         : {}),
-      ...(hasToken(response.cliSession?.expiresAt)
+      ...(isCloudText(response.cliSession?.expiresAt)
         ? { sessionExpiresAt: response.cliSession.expiresAt }
         : {}),
     };
@@ -819,7 +818,7 @@ async function pollDeviceAuth(options: {
 
 function isDeviceAuthApproved({ status, error, accessToken }: DeviceAuthPollResponse): boolean {
   if (status === 'approved') return error === undefined || error === null || error === '';
-  return status === undefined && error === undefined && hasToken(accessToken);
+  return status === undefined && error === undefined && isCloudText(accessToken);
 }
 
 type UnusableDeviceAuthStartField =
@@ -833,13 +832,13 @@ type UnusableDeviceAuthStartField =
  * as it arrives rather than at each use.
  */
 async function assertDeviceAuthStart(response: DeviceAuthStartResponse): Promise<void> {
-  if (!hasToken(response.deviceCode)) {
+  if (!isCloudText(response.deviceCode)) {
     throw unusableDeviceAuthStartResponse('deviceCode');
   }
-  if (!hasToken(response.userCode)) {
+  if (!isCloudText(response.userCode)) {
     throw unusableDeviceAuthStartResponse('userCode');
   }
-  if (!hasToken(response.verificationUri)) {
+  if (!isCloudText(response.verificationUri)) {
     throw unusableDeviceAuthStartResponse('verificationUri');
   }
   const { isSafeBrowserUrl } = await import('./browser-launch.ts');
@@ -847,7 +846,7 @@ async function assertDeviceAuthStart(response: DeviceAuthStartResponse): Promise
     throw unusableDeviceAuthStartResponse('verificationUri');
   }
   if (
-    hasToken(response.verificationUriComplete) &&
+    isCloudText(response.verificationUriComplete) &&
     !isSafeBrowserUrl(response.verificationUriComplete)
   ) {
     throw unusableDeviceAuthStartResponse('verificationUriComplete');
@@ -909,7 +908,7 @@ async function resolveCloudBaseUrl(env: EnvMap, fallback?: string): Promise<stri
 
 function shouldUseCloudAuth(daemonBaseUrl: string, env: EnvMap): boolean {
   if (env.AGENT_DEVICE_CLOUD_AUTH === '1' || env.AGENT_DEVICE_CLOUD_AUTH === 'true') return true;
-  if (hasToken(env.AGENT_DEVICE_CLOUD_BASE_URL)) return true;
+  if (isCloudText(env.AGENT_DEVICE_CLOUD_BASE_URL)) return true;
   try {
     const hostname = new URL(daemonBaseUrl).hostname.toLowerCase();
     return hostname === 'agent-device.dev' || hostname.endsWith('.agent-device.dev');
@@ -931,7 +930,7 @@ async function presentVerificationUrl(
     );
     return;
   }
-  const verificationUrl = hasToken(start.verificationUriComplete)
+  const verificationUrl = isCloudText(start.verificationUriComplete)
     ? start.verificationUriComplete
     : start.verificationUri;
   writeStderr(io, `Opening ${verificationUrl}\n${describeUserCode(start.userCode)}`);
@@ -974,10 +973,6 @@ function isExpired(expiresAt: string | undefined, now: (() => number) | undefine
   const timestamp = Date.parse(expiresAt);
   if (!Number.isFinite(timestamp)) return true;
   return timestamp <= (now?.() ?? Date.now());
-}
-
-function hasToken(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
 }
 
 async function sleep(ms: number): Promise<void> {

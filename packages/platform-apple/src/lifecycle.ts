@@ -62,6 +62,7 @@ type AppleLifecycleParams = Readonly<{
   signal: AbortSignal;
   /** The Simulator bridge's launch observation, when the runtime binds one (local Simulators). */
   observation?: LaunchObservationPort;
+  prewarmDisplay?: (device: DeviceInfo) => void;
 }>;
 
 type AppleLifecycleServices = Pick<
@@ -134,8 +135,11 @@ export function bindAppleApplicationLifecycleWithServices(
       });
       adoptReadiedDevice(readied);
     },
-    openApplication: async (input) =>
-      await openAppleApplication(params.host, binding, input, params.observation),
+    openApplication: async (input) => {
+      const result = await openAppleApplication(params.host, binding, input, params.observation);
+      params.prewarmDisplay?.(device);
+      return result;
+    },
     applyRuntimeHints: async (input) =>
       await params.host.appleApplications.applyRuntimeHints(device, input),
     clearRuntimeHints: async (input) =>
@@ -166,6 +170,17 @@ async function openAppleApplication(
   observation: LaunchObservationPort | undefined,
 ): Promise<OpenApplicationOutcome> {
   const timing: MutableOpenTiming = {};
+  if (isIosFamily(binding.device) && input.surface === 'springboard') {
+    const startedAtMs = Date.now();
+    await invokeApplicationOpen({
+      device: binding.device,
+      interactor: await binding.resolveInteractor(input.execution, undefined),
+      positionals: [],
+      execution: input.execution,
+    });
+    timing.openDispatchDurationMs = elapsed(startedAtMs);
+    return { timing };
+  }
   const localIosSimulator = isIosSimulator(binding.device);
   const runner = createRunnerPrewarm(host, binding, input, timing);
   const policy = resolveRunnerPrewarmPolicy(binding.device, input, host.runnerFreeObservation);

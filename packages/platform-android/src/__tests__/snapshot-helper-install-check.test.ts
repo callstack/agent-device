@@ -231,10 +231,15 @@ for (const outcome of [
     const exec = builds.wrapExec(provider.exec);
     provider.exec = async (args, options) => {
       const result = await exec(args, options);
-      // The old APK has been pulled. On a shared route the replacement queues before launch.
+      // The old APK has been pulled, and another build lands before the launch. The check and the
+      // launch share one turn, so only a replacement outside the route's queue can land there.
       if (args[0] === 'pull' && !replacement) {
-        replacement = installStep(provider, newerHelper).prepare();
-        if (outcome === 'route-less') await replacement;
+        replacement = ensureAndroidSnapshotHelper({
+          adb: provider.exec,
+          adbProvider: provider,
+          artifact: newerHelper,
+        });
+        await replacement;
       }
       return result;
     };

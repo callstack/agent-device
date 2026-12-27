@@ -4,17 +4,18 @@ import {
   type Rect,
   type SnapshotNode,
 } from '@agent-device/kernel/snapshot';
-import { intersectRects } from '@agent-device/kernel/rect';
+import { containsPoint, intersectRects } from '@agent-device/kernel/rect';
 import {
   areRectsApproximatelyEqual,
   normalizeRect,
   pointInsideRect,
+  readSnapshotNodeFloatingBars,
   readSnapshotNodeInteractionBounds,
 } from '@agent-device/kernel/rect-center';
 import { isSemanticTouchTarget } from './touch-semantics.ts';
 
 export type InteractionTouchPointResolution =
-  | { kind: 'resolved'; point: Point; strategy: 'center' | 'parent-owned' }
+  | { kind: 'resolved'; point: Point; strategy: 'center' | 'parent-owned' | 'beside-bar' }
   /**
    * The descendants that own the blocked area: `competitorCount` is the total, and
    * `competitorRefs` names them as far as the capture made that possible.
@@ -24,15 +25,76 @@ export type InteractionTouchPointResolution =
 
 const MIN_COMPETITOR_CLEARANCE = 12;
 const MAX_PARENT_EDGE_CLEARANCE = 12;
+/** How close to the target's edge a step out of a floating bar's area may end. */
+const BAR_STEP_EDGE_CLEARANCE = 2;
 
 type InteractiveDescendantRect = { ref?: string; index: number; rect: Rect };
 type RankedPoint = { point: Point; distanceSquared: number; clearance: number };
 type PointClearance = { parentEdge: number; competitor: number };
 
+type TouchPointOptions = { parentOwnedBounds?: readonly Rect[] };
+
+/**
+ * The usual touch point, unless a floating bar takes touches there and one step inside the target
+ * clears every bar. Without such a step the usual point stands, and the command discloses it through
+ * {@link isPointBesideFloatingBar}.
+ */
 export function resolveInteractionTouchPoint(
   nodes: readonly SnapshotNode[],
   node: SnapshotNode,
-  options: { parentOwnedBounds?: readonly Rect[] } = {},
+  options: TouchPointOptions = {},
+): InteractionTouchPointResolution {
+  const usual = resolveUsualTouchPoint(nodes, node, options);
+  if (usual.kind !== 'resolved' || !isPointBesideFloatingBar(node, usual.point)) return usual;
+  const point = stepClearOfFloatingBars(node, usual.point, options);
+  return point ? { kind: 'resolved', point, strategy: 'beside-bar' } : usual;
+}
+
+/** Whether a touch within `spread` of the point can land where a floating bar takes touches. */
+export function isPointBesideFloatingBar(node: SnapshotNode, point: Point, spread = 0): boolean {
+  const areas = readSnapshotNodeFloatingBars(node)?.areas ?? [];
+  return areas.some(
+    ({ x, y, width, height }) =>
+      point.x >= x - spread &&
+      point.x <= x + width + spread &&
+      point.y >= y - spread &&
+      point.y <= y + height + spread,
+  );
+}
+
+function stepClearOfFloatingBars(
+  node: SnapshotNode,
+  from: Point,
+  options: TouchPointOptions,
+): Point | undefined {
+  const targetRect = normalizeRect(node.rect);
+  const bars = readSnapshotNodeFloatingBars(node);
+  if (!targetRect || !bars?.inner) return undefined;
+  const controls = bars.inner
+    .filter(isSemanticTouchTarget)
+    .flatMap(({ rect }) => (rect ? [{ rect }] : []));
+  return bars.areas
+    .flatMap(({ x, y, width, height }) => [
+      { x: from.x, y: Math.ceil(y) - 1 },
+      { x: from.x, y: Math.floor(y + height) + 1 },
+      { x: Math.ceil(x) - 1, y: from.y },
+      { x: Math.floor(x + width) + 1, y: from.y },
+    ])
+    .filter((point) => !isPointBesideFloatingBar(node, point))
+    .filter((point) =>
+      (options.parentOwnedBounds ?? []).every((bound) => containsPoint(bound, point.x, point.y)),
+    )
+    .flatMap(
+      (point) =>
+        rankParentOwnedPoint(point, targetRect, from, controls, BAR_STEP_EDGE_CLEARANCE) ?? [],
+    )
+    .sort(compareRankedPoints)[0]?.point;
+}
+
+function resolveUsualTouchPoint(
+  nodes: readonly SnapshotNode[],
+  node: SnapshotNode,
+  options: TouchPointOptions,
 ): InteractionTouchPointResolution {
   const targetRect = normalizeRect(node.rect);
   if (!targetRect || !hasArea(targetRect)) return { kind: 'invalid' };
@@ -165,7 +227,7 @@ function rankParentOwnedPoint(
   point: Point,
   targetRect: Rect,
   center: Point,
-  competitors: readonly InteractiveDescendantRect[],
+  competitors: readonly { rect: Rect }[],
   parentEdgeClearance: number,
 ): RankedPoint | null {
   const clearance = pointClearance(point, targetRect, competitors);
@@ -217,7 +279,7 @@ function candidateAxisCoordinates(
 function pointClearance(
   point: Point,
   targetRect: Rect,
-  competitors: readonly InteractiveDescendantRect[],
+  competitors: readonly { rect: Rect }[],
 ): PointClearance {
   const parentEdge = Math.min(
     point.x - targetRect.x,
