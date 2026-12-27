@@ -10,7 +10,7 @@ import { macOsDesktop } from './macos-desktop.ts';
 import { runSimctlForDevice } from './simctl-execution.ts';
 import { runAppleRunnerCommand } from './runner-client.ts';
 import {
-  resolveRunnerContainerBundleIds,
+  resolveRunnerTestBundleId,
   type AppleRunnerCommandOptions,
 } from '@agent-device/apple-runner';
 import type { EnvMap } from '@agent-device/kernel/source-value';
@@ -93,15 +93,12 @@ async function writePhysicalDeviceClipboardText(
     await write();
     return;
   } catch (error) {
-    if (!isPasteboardWriteRefused(error) || device.iosPhysicalDeviceBackend === 'xctest') {
-      throw error;
-    }
+    if (!isPasteboardWriteRefused(error)) throw error;
   }
-  const [runnerBundleId] = resolveRunnerContainerBundleIds(env);
   const returnToApp = async () => {
     if (appBundleId) await launchCoreDeviceApp(device, appBundleId);
   };
-  await launchCoreDeviceApp(device, runnerBundleId!);
+  await launchCoreDeviceApp(device, `${resolveRunnerTestBundleId(env)}.xctrunner`);
   try {
     // `devicectl` can answer before iOS has made the runner active.
     await retryWithPolicy(

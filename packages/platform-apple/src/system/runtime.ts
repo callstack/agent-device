@@ -87,7 +87,13 @@ const clipboardLeafUnavailable = Object.freeze({
 const clipboardReadPhysicalHandheldUnavailable = Object.freeze({
   available: false,
   reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  hint: 'A physical iPhone or iPad supports clipboard write only. To check what an app copied, paste it into a text field and read that field with snapshot.',
+  hint: 'A physical iPhone or iPad does not support clipboard read. To check what an app copied, paste it into a text field and read that field with snapshot.',
+} as const);
+/** iOS refuses a background write, and only CoreDevice can bring the runner to the front. */
+const clipboardXctestBackendUnavailable = Object.freeze({
+  available: false,
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  hint: 'clipboard write on a physical iPhone or iPad needs CoreDevice, and devicectl does not list this device. Type the text into a field with fill instead.',
 } as const);
 
 /**
@@ -130,8 +136,12 @@ function appleClipboardReadFact(device: DeviceInfo): RuntimeOperationFact {
 
 /** Wider than the read by one leaf: the runner writes a physical iPhone's or iPad's pasteboard. */
 function appleClipboardWriteFact(device: DeviceInfo): RuntimeOperationFact {
-  if (device.kind === 'device' && isHandheldAppleDevice(device)) return available;
-  return appleClipboardReadFact(device);
+  if (device.kind !== 'device' || !isHandheldAppleDevice(device)) {
+    return appleClipboardReadFact(device);
+  }
+  return device.iosPhysicalDeviceBackend === 'xctest'
+    ? clipboardXctestBackendUnavailable
+    : available;
 }
 
 const appEventKindUnavailable = Object.freeze({

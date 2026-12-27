@@ -7,7 +7,7 @@ The target tables below are generated from the runtime command-admission facts t
 
 **Yes** means the facts admit every command in that row on the target and every operation the row advertises. **No** means at least one is refused. A qualified cell names the operations that answer there. Targets that share the same available operations print as one column.
 
-Physical iOS devices that `devicectl` does not return use the XCTest backend rather than CoreDevice, and `devices` can leave out one that macOS `usbmuxd` does not list. They support open/close, interactions, snapshots, and screenshots, while app inventory, installation, logs, performance sampling, recording, deep links, and launch arguments need CoreDevice.
+Physical iOS devices that `devicectl` does not return use the XCTest backend rather than CoreDevice, and `devices` can leave out one that macOS `usbmuxd` does not list. They support open/close, interactions, snapshots, and screenshots, while app inventory, installation, logs, performance sampling, recording, clipboard writes, deep links, and launch arguments need CoreDevice.
 
 One capability depends on the agent machine rather than the target: system audio sampling works only when the daemon runs on macOS, which is what this page assumes, and it needs the `@agent-device/macos` plugin on that host — the sampler lives there — for a macOS, iOS simulator, or Android emulator session.
 
@@ -339,7 +339,7 @@ What a **Yes** does not claim:
 - **Phone hardware buttons**: Each button is a separate operation; a target that answers the row still refuses buttons it does not model.
 - **Lock screen**: Unlock refuses a lock that asks for a PIN, pattern, password, or passcode.
 - **System and app settings helpers**: Each helper admits on its own, and a target may run only a subset of the helpers.
-- **Clipboard read and write**: Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.
+- **Clipboard read and write**: Android reads require the active agent-device test IME with clipboard support, and Android writes a build that implements `cmd clipboard`. A physical iPhone or iPad write goes through the test runner, which comes to the front and then returns to the session app.
 
 ## Capabilities that are not per-device commands
 

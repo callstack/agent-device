@@ -47,15 +47,32 @@ test.each([
 );
 
 test.each(['ios', 'ipados'] as const)(
-  'clipboard read on a physical %s device says that only the write is served',
+  'clipboard read on a physical %s device says how to check the text instead',
   (appleOs) => {
     expect(appleSystemFacts(appleDevice(appleOs, 'device')).readClipboard).toMatchObject({
       available: false,
       reason: 'unsupported-platform-leaf',
-      hint: expect.stringContaining('supports clipboard write only'),
+      hint: expect.stringContaining('read that field with snapshot'),
     });
   },
 );
+
+test('an XCTest-only iPhone refuses both clipboard halves, since nothing can bring its runner forward', () => {
+  const facts = appleSystemFacts({
+    ...appleDevice('ios', 'device'),
+    iosPhysicalDeviceBackend: 'xctest',
+  });
+  expect(facts.readClipboard).toMatchObject({
+    available: false,
+    reason: 'unsupported-platform-leaf',
+    hint: expect.stringContaining('read that field with snapshot'),
+  });
+  expect(facts.writeClipboard).toMatchObject({
+    available: false,
+    reason: 'unsupported-platform-leaf',
+    hint: expect.stringContaining('needs CoreDevice'),
+  });
+});
 
 /**
  * `trigger-app-event` carried no Apple admission closure at all: its retired bucket was

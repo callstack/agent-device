@@ -268,8 +268,8 @@
   {
     "id": "ios-runner.reply.PASTEBOARD_WRITE_REFUSED",
     "producer": "ios-runner",
-    "trigger": "structured runner reply with code PASTEBOARD_WRITE_REFUSED: the runner was not in front or iOS dropped the write, so the text did not land",
-    "dispatched": "no"
+    "trigger": "structured runner reply with code PASTEBOARD_WRITE_REFUSED: the runner was not in front, or it set the pasteboard and the change count did not rise",
+    "dispatched": "unknown"
   },
   {
     "id": "ios-runner.reply.ELEMENT_NOT_FOUND",

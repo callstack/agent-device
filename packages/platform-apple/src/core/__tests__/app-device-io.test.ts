@@ -30,16 +30,23 @@ async function writeThroughBothRoutes(
       return { exitCode: 0, stdout: '', stderr: '' };
     },
   });
-  await withAppleToolProvider(tools, () =>
+  const error = await withAppleToolProvider(tools, () =>
     withAppleRunnerProvider(recordingRunnerProvider(runnerCalls), { deviceId: device.id }, () =>
-      writeIosClipboardText(device, text, { env: {}, runnerOptions: { signal } }),
+      writeIosClipboardText(device, text, { env: {}, runnerOptions: { signal } }).then(
+        () => undefined,
+        (error: unknown) => error,
+      ),
     ),
   );
-  return { runnerCommands: runnerCalls.map(({ command }) => command), toolCalls };
+  return { error, runnerCommands: runnerCalls.map(({ command }) => command), toolCalls };
 }
 
 test('an iOS simulator clipboard write is the runner setting the pasteboard, not simctl', async () => {
-  const { runnerCommands, toolCalls } = await writeThroughBothRoutes(IOS_SIMULATOR, 'code 246810');
+  const { error, runnerCommands, toolCalls } = await writeThroughBothRoutes(
+    IOS_SIMULATOR,
+    'code 246810',
+  );
+  assert.equal(error, undefined);
   assert.equal(runnerCommands.length, 1);
   assert.equal(runnerCommands[0]?.command, 'pasteboardWrite');
   assert.equal(runnerCommands[0]?.text, 'code 246810');
@@ -48,11 +55,12 @@ test('an iOS simulator clipboard write is the runner setting the pasteboard, not
 
 test('a tvOS simulator, whose runner has no pasteboard, writes through simctl pbcopy', async () => {
   const signal = new AbortController().signal;
-  const { runnerCommands, toolCalls } = await writeThroughBothRoutes(
+  const { error, runnerCommands, toolCalls } = await writeThroughBothRoutes(
     TVOS_SIMULATOR,
     'code 246810',
     signal,
   );
+  assert.equal(error, undefined);
   assert.deepEqual(runnerCommands, []);
   assert.equal(toolCalls.length, 1);
   assert.deepEqual(toolCalls[0]?.args.slice(-2), ['pbcopy', TVOS_SIMULATOR.id]);
@@ -90,7 +98,10 @@ async function writeToPhysicalDevice(
   const error = await withAppleToolProvider(tools, () =>
     withAppleRunnerProvider(runner, { deviceId: device.id }, () =>
       writeIosClipboardText(device, 'héllo', {
-        env: { AGENT_DEVICE_IOS_BUNDLE_ID: 'com.example.runner' },
+        env: {
+          AGENT_DEVICE_IOS_BUNDLE_ID: 'com.example.runner',
+          AGENT_DEVICE_IOS_RUNNER_CONTAINER_BUNDLE_ID: 'com.example.old.xctrunner',
+        },
         ...(sessionless ? {} : { appBundleId }),
       }).then(
         () => undefined,
@@ -142,9 +153,15 @@ test.each([false, true])(
 );
 
 test('a write that lands but cannot return to the app reports the failed launch', async () => {
-  const { error } = await writeToPhysicalDevice(1, {}, { restoreFails: true });
+  const { steps, error } = await writeToPhysicalDevice(1, {}, { restoreFails: true });
   assert.ok(error instanceof AppError);
-  assert.equal(error.details?.runnerErrorCode, undefined);
+  assert.equal(error.details?.exitCode, 1);
+  assert.deepEqual(steps, [
+    'pasteboardWrite héllo',
+    RUNNER_LAUNCH,
+    'pasteboardWrite héllo',
+    'launch com.example.app',
+  ]);
 });
 
 test('a write without a session leaves the runner in front', async () => {
@@ -153,17 +170,14 @@ test('a write without a session leaves the runner in front', async () => {
   assert.deepEqual(steps, ['pasteboardWrite héllo', RUNNER_LAUNCH, 'pasteboardWrite héllo']);
 });
 
-test('an XCTest-only device reports the refusal, since nothing can bring its runner forward', async () => {
-  const { steps, error } = await writeToPhysicalDevice(1, { iosPhysicalDeviceBackend: 'xctest' });
-  assert.ok(error instanceof AppError);
-  assert.equal(error.details?.runnerErrorCode, 'PASTEBOARD_WRITE_REFUSED');
-  assert.deepEqual(steps, ['pasteboardWrite héllo']);
-});
-
 test.each(['tvos', 'visionos'] as const)(
   'a physical %s device refuses the clipboard write before any route runs',
   async (appleOs) => {
     const device = { ...IOS_TEST_DEVICE, appleOs };
-    await assert.rejects(writeThroughBothRoutes(device, 'code'), { code: 'UNSUPPORTED_OPERATION' });
+    const { error, runnerCommands, toolCalls } = await writeThroughBothRoutes(device, 'code');
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, 'UNSUPPORTED_OPERATION');
+    assert.deepEqual(runnerCommands, []);
+    assert.deepEqual(toolCalls, []);
   },
 );
