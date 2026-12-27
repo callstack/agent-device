@@ -316,6 +316,13 @@ function createStableCapturePacing(start: number) {
   let quietSinceMs = start;
   // The time of the regular second capture while the early look runs ahead of it.
   let regularCaptureAtMs: number | undefined;
+  /** The wait for the regular second capture after an early look, whatever that look found. */
+  const takeRegularCaptureDelayMs = (nowMs: number): number | undefined => {
+    if (regularCaptureAtMs === undefined) return undefined;
+    const delayMs = Math.max(1, regularCaptureAtMs - nowMs);
+    regularCaptureAtMs = undefined;
+    return delayMs;
+  };
   return {
     /** Node count of the most recent capture, reported on every result shape. */
     get lastNodeCount(): number {
@@ -341,11 +348,8 @@ function createStableCapturePacing(start: number) {
         lastNodeCount = params.nodeCount;
         quietSinceMs = nowMs;
       }
-      if (regularCaptureAtMs !== undefined) {
-        const delayMs = Math.max(1, regularCaptureAtMs - nowMs);
-        regularCaptureAtMs = undefined;
-        return { settled: false, delayMs };
-      }
+      const regularDelayMs = takeRegularCaptureDelayMs(nowMs);
+      if (regularDelayMs !== undefined) return { settled: false, delayMs: regularDelayMs };
       if (!changed && nowMs - quietSinceMs >= params.requiredQuietMs) {
         return { settled: true, delayMs: 0 };
       }
@@ -368,7 +372,6 @@ function createStableCapturePacing(start: number) {
       lastSignal = params.signal;
       lastNodeCount = params.nodeCount;
       quietSinceMs = params.nowMs;
-      regularCaptureAtMs = undefined;
     },
     /** The wait before the next capture, given the window currently in force. */
     delayMs(params: {
@@ -377,6 +380,8 @@ function createStableCapturePacing(start: number) {
       pollMs: number;
       deadlineMs: number;
     }): number {
+      const regularDelayMs = takeRegularCaptureDelayMs(params.nowMs);
+      if (regularDelayMs !== undefined) return regularDelayMs;
       return stableCaptureDelayMs({
         nowMs: params.nowMs,
         quietSinceMs,

@@ -11,16 +11,21 @@ import {
 /**
  * Settles a press on a screen that shows its answer from `answersAtMs` until `revertsAtMs` after it.
  * A capture reads the screen when it starts and takes `captureMs`. Times count from the press.
+ * `labelAt` replaces the answer with a label per time, and `recoversFromMs` makes the captures from
+ * that time on private-AX recoveries.
  */
 async function settlePress(params: {
   quietMs?: number;
   captureMs?: number;
   answersAtMs?: number;
   revertsAtMs?: number;
+  labelAt?: (atMs: number) => string;
+  recoversFromMs?: number;
 }): Promise<{ settle: SettleObservation; captureTimes: number[]; settledOn: string }> {
   const { quietMs = 500, captureMs = 0, answersAtMs = Infinity, revertsAtMs = Infinity } = params;
-  const answered = welcomeSnapshot();
-  answered.nodes[1]!.label = 'Next (1)';
+  const labelAt =
+    params.labelAt ??
+    ((atMs: number) => (atMs >= answersAtMs && atMs < revertsAtMs ? 'Next (1)' : 'Next'));
   const clock = createFakeClock();
   let pressedAtMs: number | undefined;
   let settledOn = '';
@@ -33,11 +38,19 @@ async function settlePress(params: {
       return { ok: true };
     },
     captureSnapshot: () => {
-      let snapshot = welcomeSnapshot();
+      const snapshot = welcomeSnapshot();
       if (pressedAtMs !== undefined) {
         const atMs = clock.now() - pressedAtMs;
         captureTimes.push(atMs);
-        if (atMs >= answersAtMs && atMs < revertsAtMs) snapshot = answered;
+        snapshot.nodes[1]!.label = labelAt(atMs);
+        if (atMs >= (params.recoversFromMs ?? Infinity)) {
+          snapshot.snapshotQuality = {
+            state: 'recovered',
+            backend: 'private-ax',
+            reasonCode: 'budget',
+            reason: 'tree backend was too slow',
+          };
+        }
       }
       settledOn = snapshot.nodes[1]!.label!;
       clock.advance(captureMs);
@@ -91,4 +104,17 @@ test('captures too slow for an early look keep the regular captures when nothing
   const { settle, captureTimes } = await settlePress({ captureMs: 200 });
   assert.deepEqual(captureTimes, [0, 500]);
   assert.equal(settle.waitedMs, 700);
+});
+
+test('an early look that recovers on private AX keeps the regular capture time', async () => {
+  const { captureTimes, settledOn } = await settlePress({
+    captureMs: 50,
+    recoversFromMs: 100,
+    labelAt: (atMs) => {
+      if (atMs >= 770) return 'Final';
+      return atMs >= 330 && atMs < 480 ? 'Loading' : 'Next';
+    },
+  });
+  assert.equal(settledOn, 'Final');
+  assert.deepEqual(captureTimes.slice(0, 3), [0, 150, 350]);
 });
