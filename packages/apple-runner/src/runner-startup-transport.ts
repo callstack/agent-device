@@ -20,6 +20,7 @@ import {
   shouldRetainRunnerSession,
   isUsbmuxDeviceUnattachedError,
   RUNNER_CACHE_RECOVERY_HINT,
+  RUNNER_EXCHANGE_REASONS,
   runnerConnectFailureDetails,
   shouldRetryRunnerConnectError,
   type RunnerStartupFailureReason,
@@ -36,11 +37,7 @@ import {
   runnerSimulatorSetFailureDetails,
 } from './runner-device-set.ts';
 import { canFallBackFromUsbmux, postRunnerCommandOverRoute } from './runner-transport.ts';
-import {
-  readPhysicalTestmanagerdControlSessionStall,
-  RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT,
-  RUNNER_TESTMANAGERD_REASONS,
-} from './runner-testmanagerd-stall.ts';
+import type { TestmanagerdControlSessionStallResult } from './runner-testmanagerd-stall.ts';
 
 type RunnerProcessConnectionSession = Pick<
   RunnerSession,
@@ -184,6 +181,7 @@ export async function waitForRunner(
       commandMayHaveBeenWritten,
     );
   }
+  const testmanagerdStall = await resolveTimedOutTestmanagerdStall(device, session);
   throw withRunnerWriteEvidence(
     buildRunnerConnectError({
       device,
@@ -192,9 +190,31 @@ export async function waitForRunner(
       logPath,
       lastError,
       session,
+      testmanagerdStall,
     }),
     commandMayHaveBeenWritten,
   );
+}
+
+async function resolveTimedOutTestmanagerdStall(
+  device: DeviceInfo,
+  session?: RunnerConnectionSession,
+): Promise<{ stall: TestmanagerdControlSessionStallResult; hint: string } | undefined> {
+  if (device.kind !== 'device' || !session?.xctestrunArtifact?.derived || !session.launchedAtMs) {
+    return undefined;
+  }
+  const {
+    readPhysicalTestmanagerdControlSessionStall,
+    RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT,
+  } = await import('./runner-testmanagerd-stall.ts');
+  const stall = readPhysicalTestmanagerdControlSessionStall({
+    device,
+    derivedPath: session.xctestrunArtifact.derived,
+    launchedAtMs: session.launchedAtMs,
+  });
+  return stall.stalled
+    ? { stall, hint: RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT }
+    : undefined;
 }
 
 function canceledRunnerConnect(commandMayHaveBeenWritten: boolean): AppError {
@@ -496,7 +516,7 @@ function resolveRunnerConnectCause(params: {
   device: DeviceInfo;
   message: string;
   output: string;
-  session?: RunnerConnectionSession;
+  testmanagerdStall?: { stall: TestmanagerdControlSessionStallResult; hint: string };
 }):
   | Readonly<{
       message: string;
@@ -520,18 +540,13 @@ function resolveRunnerConnectCause(params: {
   if (launchLogCause) {
     return { ...launchLogCause, source: 'launch_log' };
   }
-  const stall = readPhysicalTestmanagerdControlSessionStall({
-    device: params.device,
-    derivedPath: params.session?.xctestrunArtifact?.derived,
-    launchedAtMs: params.session?.launchedAtMs,
-  });
-  if (!stall.stalled) return undefined;
+  if (!params.testmanagerdStall?.stall.stalled) return undefined;
   return {
     message: `${params.message}: physical iOS device testmanagerd stopped replying to control session initiation`,
-    reason: RUNNER_TESTMANAGERD_REASONS.controlSessionStalled.reason,
-    hint: RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT,
+    reason: RUNNER_EXCHANGE_REASONS.testmanagerdControlSessionStalled.reason,
+    hint: params.testmanagerdStall.hint,
     source: 'testmanagerd_stall',
-    testmanagerdLogPath: stall.testmanagerdLogPath,
+    testmanagerdLogPath: params.testmanagerdStall.stall.testmanagerdLogPath,
   };
 }
 
@@ -544,6 +559,8 @@ function buildRunnerConnectError(params: {
   session?: RunnerConnectionSession;
   /** The launch tail already read for this decision; read here when it is absent. */
   launchLogOutput?: string;
+  /** Post-deadline testmanagerd control-session stall read; never populated mid-handshake. */
+  testmanagerdStall?: { stall: TestmanagerdControlSessionStallResult; hint: string };
 }): AppError {
   const { device, port, url, logPath, lastError, session } = params;
   const message = 'Runner did not accept connection';
@@ -552,7 +569,7 @@ function buildRunnerConnectError(params: {
     message,
     output:
       params.launchLogOutput ?? session?.launch.readLogTail(RUNNER_EARLY_EXIT_LOG_TAIL_BYTES) ?? '',
-    session,
+    testmanagerdStall: params.testmanagerdStall,
   });
   if (!cause && lastError instanceof AppError && shouldRetainRunnerSession(lastError))
     return lastError;

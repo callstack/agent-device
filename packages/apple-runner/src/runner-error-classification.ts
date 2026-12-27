@@ -19,7 +19,6 @@ import {
   RUNNER_ERROR_REASONS,
 } from './runner-contract.ts';
 import { isReadOnlyRunnerCommand } from './runner-command-traits.ts';
-import { RUNNER_TESTMANAGERD_REASONS } from './runner-testmanagerd-stall.ts';
 
 export const RUNNER_CACHE_RECOVERY_HINT =
   'If runner build products look stale or corrupted, run `pnpm clean:xcuitest` in a local checkout, or remove ~/.agent-device/apple-runner/derived, then retry.';
@@ -57,6 +56,8 @@ export const RUNNER_EXCHANGE_REASONS = {
   replyLost: { reason: 'runner_reply_lost' },
   // The HTTP forwarder in front of the runner answered 502, 503 or 504.
   forwardingUnavailable: { reason: 'runner_forwarding_unavailable' },
+  // Physical iOS testmanagerd accepted the connection and stopped replying to control session initiation.
+  testmanagerdControlSessionStalled: { reason: 'testmanagerd_control_session_stalled' },
 } as const satisfies ReasonTable<'apple runner'>;
 
 type RunnerErrorMatch = {
@@ -103,7 +104,7 @@ const hasRunnerConnectFailureReason =
 const hasLaunchLogCauseFailure: RunnerErrorDetailsMatch = (details) =>
   details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorServiceHubUnavailable.reason ||
   details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorSetDestinationNotFound.reason ||
-  details.reason === RUNNER_TESTMANAGERD_REASONS.controlSessionStalled.reason;
+  details.reason === RUNNER_EXCHANGE_REASONS.testmanagerdControlSessionStalled.reason;
 /**
  * The preflight marks whatever it was waiting on when it stopped, and one of the things it waits on
  * is a caller that stopped waiting. A canceled request is not a wedged runner: the restart this

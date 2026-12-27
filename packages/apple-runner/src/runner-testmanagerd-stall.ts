@@ -1,12 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
-import type { ReasonTable } from '@agent-device/kernel/errors';
-
-export const RUNNER_TESTMANAGERD_REASONS = {
-  // Physical iOS testmanagerd accepted the connection and stopped replying to control session initiation.
-  controlSessionStalled: { reason: 'testmanagerd_control_session_stalled' },
-} as const satisfies ReasonTable<'apple runner'>;
+import { isMacOs, resolveDeviceAppleOs, type DeviceInfo } from '@agent-device/kernel/device';
 
 export const RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT =
   'Physical iOS device testmanagerd accepted the connection but stopped replying to control session initiation. Reboot the physical iOS device and retry.';
@@ -43,15 +37,20 @@ export function readPhysicalTestmanagerdControlSessionStall(params: {
   launchedAtMs?: number;
 }): TestmanagerdControlSessionStallResult {
   const { device, derivedPath, launchedAtMs } = params;
-  if (!derivedPath || device.kind !== 'device' || isMacOs(device)) {
+  if (!derivedPath || launchedAtMs === undefined || device.kind !== 'device' || isMacOs(device)) {
     return { stalled: false };
   }
+  const appleOs = resolveDeviceAppleOs(device);
+  if (appleOs !== 'ios' && appleOs !== 'ipados') {
+    return { stalled: false };
+  }
+  const minMtimeMs = launchedAtMs - LAUNCH_MTIME_SKEW_MS;
   const testLogsDir = path.join(derivedPath, 'Logs', 'Test');
-  const candidates = listRecentXcresultBundles(testLogsDir, launchedAtMs);
+  const candidates = listRecentXcresultBundles(testLogsDir, minMtimeMs);
   const deviceSuffix = `_${device.id.toLowerCase()}`;
   for (const bundlePath of candidates) {
     const diagnosticsDir = path.join(bundlePath, 'Staging', '1_Test', 'Diagnostics');
-    const logPath = findDeviceTestmanagerdLog(diagnosticsDir, deviceSuffix);
+    const logPath = findDeviceTestmanagerdLog(diagnosticsDir, deviceSuffix, minMtimeMs);
     if (!logPath) continue;
     const text = readBoundedUtf8(logPath, MAX_TESTMANAGERD_LOG_BYTES);
     if (text && isTestmanagerdControlSessionStallLog(text)) {
@@ -63,14 +62,13 @@ export function readPhysicalTestmanagerdControlSessionStall(params: {
   return { stalled: false };
 }
 
-function listRecentXcresultBundles(testLogsDir: string, launchedAtMs?: number): string[] {
+function listRecentXcresultBundles(testLogsDir: string, minMtimeMs: number): string[] {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(testLogsDir, { withFileTypes: true });
   } catch {
     return [];
   }
-  const minMtimeMs = launchedAtMs === undefined ? 0 : launchedAtMs - LAUNCH_MTIME_SKEW_MS;
   const bundles: Array<{ fullPath: string; mtimeMs: number }> = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.endsWith('.xcresult')) continue;
@@ -90,6 +88,7 @@ function listRecentXcresultBundles(testLogsDir: string, launchedAtMs?: number): 
 function findDeviceTestmanagerdLog(
   diagnosticsDir: string,
   lowerDeviceSuffix: string,
+  minMtimeMs: number,
 ): string | undefined {
   let entries: fs.Dirent[];
   try {
@@ -101,7 +100,12 @@ function findDeviceTestmanagerdLog(
     if (!entry.isDirectory()) continue;
     if (!entry.name.toLowerCase().endsWith(lowerDeviceSuffix)) continue;
     const logPath = path.join(diagnosticsDir, entry.name, 'testmanagerd.log');
-    if (fs.existsSync(logPath)) return logPath;
+    try {
+      const stat = fs.statSync(logPath);
+      if (stat.isFile() && stat.mtimeMs >= minMtimeMs) return logPath;
+    } catch {
+      continue;
+    }
   }
   return undefined;
 }
