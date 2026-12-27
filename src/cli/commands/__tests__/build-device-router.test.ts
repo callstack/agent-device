@@ -194,17 +194,23 @@ test('a free preview does not approve a build that is paid from the balance late
   assert.equal(sent('POST ').length, 0);
 });
 
-test('Ctrl-C while the login is refreshed for the create sends none', async () => {
-  const login = json(200, {
-    accessToken: 'login-access-token',
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-  });
-  const { sent } = service({ refresh: [login, () => (cancel(), login())] });
-  const { error } = await build(builder(), '', true);
-  assert.equal(error!.message, 'Build canceled. No machine was started.');
-  assert.equal(sent('POST /quote').length, 1);
-  assert.equal(sent('POST ').length, 0);
-});
+test.each([0, 1])(
+  'Ctrl-C while the login is refreshed after %i refused creates sends none',
+  async (creates) => {
+    const login = json(200, {
+      accessToken: 'login-access-token',
+      expiresAt: new Date(Date.now() + 30_000).toISOString(),
+    });
+    const { sent } = service({
+      refresh: [login, ...Array<Reply>(creates).fill(login), () => (cancel(), login())],
+      'POST ': [json(503, { error: 'builder_unavailable' }), machine('ready', { access })],
+    });
+    const { error } = await build(builder(), '', true);
+    assert.equal(error!.message, 'Build canceled. No machine was started.');
+    assert.equal(sent('POST /quote').length, 1);
+    assert.equal(sent('POST ').length, creates);
+  },
+);
 
 test('a preview lists the files without a price or with a cap that is too low', async () => {
   service();

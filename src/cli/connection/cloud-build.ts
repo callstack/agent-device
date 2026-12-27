@@ -269,6 +269,7 @@ export function buildMachine(
     // After Ctrl-C, only a machine that may already exist is asked for again, and once.
     for (let left = CREATE_ATTEMPTS; left > 0 && (!signal.aborted || creating.uncertain); left--) {
       if (signal.aborted) left = 1;
+      sent = false;
       const answer = await call('POST', '', request, 30_000);
       const id = answer?.body?.id;
       if (answer && isBuildId(id)) return accept(id, answer);
