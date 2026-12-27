@@ -86,19 +86,23 @@ function parseProfileFieldValue(
   return parseSourceValue(spec, rawValue, `remote config file ${configPath}`, spec.key);
 }
 
-function readRemoteConfigEnvDefaults(env: EnvMap): RemoteConfigProfile {
+function readRemoteConfigEnvDefaults(env: EnvMap, cwd: string): RemoteConfigProfile {
   const profile: RemoteConfigProfile = {};
   for (const spec of REMOTE_CONFIG_PROFILE_FIELD_SPECS) {
     const envMatch = getRemoteConfigEnvNames(spec.key)
       .map((name) => ({ name, value: env[name] }))
       .find((entry) => typeof entry.value === 'string' && entry.value.trim().length > 0);
     if (!envMatch) continue;
-    (profile as Record<string, unknown>)[spec.key] = parseSourceValue(
+    const parsedValue = parseSourceValue(
       spec,
       envMatch.value,
       `environment variable ${envMatch.name}`,
       envMatch.name,
     );
+    (profile as Record<string, unknown>)[spec.key] =
+      typeof parsedValue === 'string' && 'path' in spec && spec.path
+        ? resolveUserPath(parsedValue, { cwd, env })
+        : parsedValue;
   }
   return profile;
 }
@@ -130,6 +134,9 @@ export function resolveRemoteConfigProfile(
   const loaded = readRemoteConfigFile(options);
   return {
     resolvedPath: loaded.resolvedPath,
-    profile: mergeRemoteConfigProfile(readRemoteConfigEnvDefaults(options.env), loaded.profile),
+    profile: mergeRemoteConfigProfile(
+      readRemoteConfigEnvDefaults(options.env, options.cwd),
+      loaded.profile,
+    ),
   };
 }
