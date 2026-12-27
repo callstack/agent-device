@@ -174,6 +174,39 @@ test('WebDriver iOS facts read selection from the Appium Selected trait', () => 
   assert.equal(profile?.selected, false);
 });
 
+// Appium XCUITest reports the heading flag only as a `Header` entry in the same `traits`
+// attribute that carries `Selected`, so a heading over WebDriver lost its flag while the
+// Apple tree publishes one. One traits parse derives both facts.
+test('WebDriver iOS facts derive heading and selected from the Appium traits together', () => {
+  const [section, home, explicit, plain] = parseWebDriverSourceFacts(
+    '<AppiumAUT>' +
+      '<XCUIElementTypeStaticText name="Terms" traits="Header, StaticText" />' +
+      '<XCUIElementTypeButton name="Home" traits="Header, Selected, Button" />' +
+      '<XCUIElementTypeStaticText name="Intro" heading="false" traits="Header, StaticText" />' +
+      '<XCUIElementTypeButton name="Search" traits="Button" />' +
+      '</AppiumAUT>',
+  ).nodes;
+
+  assert.equal(section?.heading, true);
+  assert.equal('selected' in section!, false);
+  assert.deepEqual([home?.heading, home?.selected], [true, true]);
+  assert.equal(explicit?.heading, false);
+  assert.deepEqual(
+    ['heading' in plain!, 'selected' in plain!],
+    [false, false],
+  );
+});
+
+test('the Appium traits attribute stays an iOS fact on Android', () => {
+  const [node] = parseWebDriverSourceFacts(
+    '<hierarchy><node class="android.widget.TextView" text="Terms" traits="Header, Selected" /></hierarchy>',
+    'android',
+  ).nodes;
+
+  assert.equal('heading' in node!, false);
+  assert.equal(node?.selected, false);
+});
+
 test('WebDriver iOS facts preserve explicitly reported hittability', () => {
   const node = parseWebDriverSourceFacts(
     '<AppiumAUT><XCUIElementTypeButton name="Continue" hittable="true" /></AppiumAUT>',

@@ -166,6 +166,7 @@ function sourceNodeFromAttributes(
   rect: RawSnapshotNode['rect'],
   platform: WebDriverSourcePlatform,
 ): RawSnapshotNode {
+  const iosTraits = platform === 'ios' ? parseIosTraits(attrs.traits) : undefined;
   return {
     index,
     type,
@@ -177,9 +178,12 @@ function sourceNodeFromAttributes(
     identifier: firstWebDriverAttribute(attrs, ['resource-id', 'id', 'accessibility-id', 'name']),
     ...(platform === 'android' && attrs.package ? { bundleId: attrs.package } : {}),
     rect,
-    ...sourceStateFacts(attrs, rect, platform),
+    ...sourceStateFacts(attrs, rect, platform, iosTraits),
     ...nativeStateFacts(type, attrs, platform),
-    ...optionalFact('heading', parseWebDriverBoolean(attrs.heading)),
+    ...optionalFact(
+      'heading',
+      parseWebDriverBoolean(attrs.heading) ?? (iosTraits?.has('Header') ? true : undefined),
+    ),
     ...optionalFact(
       'roleDescription',
       firstWebDriverAttribute(attrs, ['roleDescription', 'role-description']) ??
@@ -288,6 +292,7 @@ function sourceStateFacts(
   attrs: Record<string, string>,
   rect: RawSnapshotNode['rect'],
   platform: WebDriverSourcePlatform,
+  iosTraits: ReadonlySet<string> | undefined,
 ): Partial<RawSnapshotNode> {
   const defaultValue = platform === 'android' ? true : undefined;
   const enabled = parseWebDriverBoolean(attrs.enabled, defaultValue);
@@ -302,37 +307,25 @@ function sourceStateFacts(
     };
   }
   return {
-    ...optionalBooleanFact('enabled', enabled),
-    ...optionalBooleanFact(
+    ...optionalFact('enabled', enabled),
+    ...optionalFact(
       'selected',
-      parseWebDriverBoolean(attrs.selected) ?? iosSelectedTrait(attrs.traits),
+      parseWebDriverBoolean(attrs.selected) ?? (iosTraits?.has('Selected') ? true : undefined),
     ),
-    ...optionalBooleanFact('focused', parseWebDriverBoolean(attrs.focused)),
-    ...optionalBooleanFact('visibleToUser', visibleToUser),
-    ...reportedHittabilityFact(attrs.hittable),
+    ...optionalFact('focused', parseWebDriverBoolean(attrs.focused)),
+    ...optionalFact('visibleToUser', visibleToUser),
+    ...optionalFact('hittable', parseWebDriverBoolean(attrs.hittable)),
   };
 }
 
 /**
- * Appium XCUITest reports selection only as a `Selected` entry in `traits="Selected, Button"`.
- * Published as `true` only when present, the shape the Apple tree publishes.
+ * Appium XCUITest reports selection and the heading flag only as entries in the traits
+ * attribute, `traits="Selected, Button"` and `traits="Header, StaticText"`, never as a
+ * `selected` or `heading` attribute. Both facts read the one parse, and each is published
+ * as `true` only when its entry is present, the shape the Apple tree publishes.
  */
-function iosSelectedTrait(traits: string | undefined): true | undefined {
-  return traits?.split(',').some((trait) => trait.trim() === 'Selected') ? true : undefined;
-}
-
-function optionalBooleanFact(
-  key: 'enabled' | 'selected' | 'focused' | 'visibleToUser',
-  value: boolean | undefined,
-): Partial<Pick<RawSnapshotNode, 'enabled' | 'selected' | 'focused' | 'visibleToUser'>> {
-  return value === undefined ? {} : { [key]: value };
-}
-
-function reportedHittabilityFact(
-  reported: string | undefined,
-): Partial<Pick<RawSnapshotNode, 'hittable'>> {
-  const reportedHittable = parseWebDriverBoolean(reported);
-  return reportedHittable === undefined ? {} : { hittable: reportedHittable };
+function parseIosTraits(traits: string | undefined): ReadonlySet<string> | undefined {
+  return traits === undefined ? undefined : new Set(traits.split(',').map((trait) => trait.trim()));
 }
 
 function rectStatus(
