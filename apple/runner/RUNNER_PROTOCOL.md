@@ -172,8 +172,9 @@ labels before the tap are not a subsequence of every `BackButton` label in tree 
 keep them, so the read answers `ok` without a bar query, and a bar read that would fail or hang
 cannot turn that answer into `BACK_SWIPE_UNVERIFIED`.
 When only a bar title changed under a labeled button, the read is never evidence of a pop. The
-runner answers `BACK_SWIPE_UNVERIFIED` with `barTitleBefore` and `barTitleAfter`, the first title that
-differs between the state before the tap and the last readable state after it. Under
+runner answers `BACK_SWIPE_UNVERIFIED` with `barTitleBefore` and `barTitleAfter`, and the message names
+both. They are the text the first changed bar shows, before the tap and in the last readable read after
+it, also when a later query hangs. Both keys are absent when the bar did not show one title in each read. Under
 `backButtonDisplayMode = .minimal` on iOS 27, every back button reads "Back", so a pop between two
 pushed screens changes nothing else. A screen that refuses to close and retitles itself reads the
 same. The daemon publishes both titles in `details`.

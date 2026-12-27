@@ -156,6 +156,7 @@ extension RunnerTests {
     XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
     XCTAssertEqual(payload.barTitleBefore, before)
     XCTAssertEqual(payload.barTitleAfter, after)
+    XCTAssertTrue(payload.message.contains("Only the bar title changed, from \"\(before)\" to \"\(after)\"."), payload.message)
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "no")
   }
@@ -377,6 +378,26 @@ extension RunnerTests {
     guard case .unconfirmed(let payload) = outcome else { return XCTFail("a hung confirmation must not read as performed") }
     XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
+  }
+
+  /// A title change read before a query hangs is still reported with the hung answer.
+  @MainActor
+  func testInAppBackKeepsTheRetitleReadBeforeAHungQuery() throws {
+    guard #available(iOS 16.0, *) else { throw XCTSkip("UINavigationItem.backAction needs iOS 16") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--blocked-back", "--retitling-back"])
+    defer { endBackFixture() }
+    defer { navigationBarQueryForTesting = nil }
+
+    let outcome = try expectingHungQueryRecorded {
+      navigationBarQueryForTesting = { $0 == .finalConfirmation ? Self.hungQueryIssue : nil }
+      return try performInAppBack(app: app)
+    }
+
+    guard case .unconfirmed(let payload) = outcome else { return XCTFail("a hung confirmation must not read as performed") }
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+    XCTAssertEqual(payload.barTitleBefore, "Detail")
+    XCTAssertEqual(payload.barTitleAfter, "Unsaved changes")
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
   }
 
@@ -1035,6 +1056,24 @@ extension RunnerTests {
     XCTAssertEqual(Self.backButtonCandidates([content], barFrames: [bar], windowHeight: 874), [])
   }
 
+  /// The reported title is the text the bar shows, not the identifier an app gave it. Button text is no
+  /// title, and two different texts name none.
+  @MainActor
+  func testVisibleBarTitleIsTheOneTextOutsideTheButtons() {
+    let frame = CGRect(x: 0, y: 54, width: 402, height: 54)
+    func bar(_ titles: [String]) -> ElementAttributesFixture {
+      let back = ElementAttributesFixture(
+        .button, frame, label: "Back", children: [ElementAttributesFixture(.staticText, frame, label: "Back")])
+      let texts = titles.map { ElementAttributesFixture(.staticText, frame, label: $0) }
+      return ElementAttributesFixture(
+        .navigationBar, frame, identifier: "app-bar", children: [back, ElementAttributesFixture(.other, frame, children: texts)])
+    }
+    XCTAssertEqual(Self.visibleBarTitle(of: bar(["Product"])), "Product")
+    XCTAssertEqual(Self.visibleBarTitle(of: bar(["Product", "Product"])), "Product")
+    XCTAssertNil(Self.visibleBarTitle(of: bar(["Product", "3 items"])))
+    XCTAssertNil(Self.visibleBarTitle(of: bar([""])))
+  }
+
   /// The dismiss controls a no-change refusal names: hittable buttons in the window's top band whose
   /// label or identifier is a dismiss name and no other button shares. An iPhone 17 Pro window: the band
   /// ends at 180 pt.
@@ -1132,14 +1171,16 @@ extension RunnerTests {
     let button = CGRect(x: 8, y: 54, width: 44, height: 44)
     let bar = CGRect(x: 0, y: 54, width: 402, height: 54)
     let labeled = NavigationBarBackState(barCount: 0, backButtonLabels: ["Back"], backButtonFrames: [button])
-    let third = Self.addingBars([NavigationBarSnapshot(frame: bar, title: "Third")], to: labeled)
-    let detail = Self.addingBars([NavigationBarSnapshot(frame: bar, title: "Detail")], to: labeled)
+    let third = Self.addingBars([NavigationBarSnapshot(frame: bar, title: "third-bar", visibleTitle: "Third")], to: labeled)
+    let detail = Self.addingBars([NavigationBarSnapshot(frame: bar, title: "detail-bar", visibleTitle: "Detail")], to: labeled)
 
-    XCTAssertEqual(third.barTitles, ["Third"])
+    XCTAssertEqual(third.barTitles, ["third-bar"])
     XCTAssertEqual(Self.navigationBarBackPop(from: third, to: detail), .retitled(NavigationBarRetitle(before: "Third", after: "Detail")))
+    let untitled = Self.addingBars([NavigationBarSnapshot(frame: bar, title: "untitled-bar", visibleTitle: nil)], to: labeled)
+    XCTAssertEqual(Self.navigationBarBackPop(from: third, to: untitled), .retitled(nil))
     XCTAssertEqual(Self.navigationBarBackPop(from: third, to: third), .notPopped)
     let root = Self.addingBars(
-      [NavigationBarSnapshot(frame: bar, title: "Root")],
+      [NavigationBarSnapshot(frame: bar, title: "Root", visibleTitle: "Root")],
       to: NavigationBarBackState(barCount: 0, backButtonLabels: [], backButtonFrames: []))
     XCTAssertEqual(Self.navigationBarBackPop(from: third, to: root), .popped(.bars))
   }
@@ -1150,7 +1191,7 @@ extension RunnerTests {
   func testOnlyAnUnlabeledBackButtonNeedsItsBarTitlesStillBeforeTheTap() {
     func state(label: String, title: String, buttonY: CGFloat = 54) -> NavigationBarBackState {
       Self.addingBars(
-        [NavigationBarSnapshot(frame: CGRect(x: 0, y: 54, width: 402, height: 54), title: title)],
+        [NavigationBarSnapshot(frame: CGRect(x: 0, y: 54, width: 402, height: 54), title: title, visibleTitle: title)],
         to: NavigationBarBackState(
           barCount: 0, backButtonLabels: [label], backButtonFrames: [CGRect(x: 8, y: buttonY, width: 44, height: 44)]))
     }

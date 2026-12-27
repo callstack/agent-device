@@ -263,7 +263,7 @@ extension RunnerTests {
       trace.poppedBy = evidence
       return .performed
     case .unchanged(let retitle): return .unconfirmed(Self.navigationBarBackUnverified(retitle: retitle))
-    case .hung: return .unconfirmed(Self.navigationBarBackHungConfirmation)
+    case .hung(let retitle): return .unconfirmed(Self.navigationBarBackHungConfirmation(retitle: retitle))
     }
   }
 
@@ -302,20 +302,27 @@ extension RunnerTests {
 
   /// `retitle` is the bar title change the reads after the tap saw, when it was the only change.
   static func navigationBarBackUnverified(retitle: NavigationBarRetitle?) -> ErrorPayload {
-    ErrorPayload(
+    let change = retitle.map { " Only the bar title changed, from \"\($0.before)\" to \"\($0.after)\"." } ?? ""
+    return ErrorPayload(
       code: RunnerWireErrorCode.backSwipeUnverified,
-      message: "back pressed the navigation bar back button, but the navigation bar's back buttons did not change within 1 s or on one more read after it. This is an unknown outcome.",
+      message: "back pressed the navigation bar back button, but the navigation bar's back buttons did not change within 1 s or on one more read after it.\(change) This is an unknown outcome.",
       hint: "Take a snapshot to see where the app is.",
       barTitleBefore: retitle?.before,
       barTitleAfter: retitle?.after
     )
   }
 
-  static let navigationBarBackHungConfirmation = ErrorPayload(
-    code: RunnerWireErrorCode.backSwipeUnverified,
-    message: "back pressed the navigation bar back button, but an XCTest query on the navigation bar hung afterwards. This is an unknown outcome.",
-    hint: "Take a snapshot to see where the app is."
-  )
+  /// `retitle` is the bar title change the reads before the hung one saw.
+  static func navigationBarBackHungConfirmation(retitle: NavigationBarRetitle?) -> ErrorPayload {
+    let change = retitle.map { " Before that, only the bar title changed, from \"\($0.before)\" to \"\($0.after)\"." } ?? ""
+    return ErrorPayload(
+      code: RunnerWireErrorCode.backSwipeUnverified,
+      message: "back pressed the navigation bar back button, but an XCTest query on the navigation bar hung afterwards.\(change) This is an unknown outcome.",
+      hint: "Take a snapshot to see where the app is.",
+      barTitleBefore: retitle?.before,
+      barTitleAfter: retitle?.after
+    )
+  }
 
   static let navigationBarBackHungLookup = ErrorPayload(
     code: RunnerWireErrorCode.backSwipeNotDispatched,
@@ -432,7 +439,7 @@ extension RunnerTests {
   enum NavigationBarBackConfirmation {
     case changed(NavigationBarBackPopEvidence)
     case unchanged(NavigationBarRetitle?)
-    case hung
+    case hung(NavigationBarRetitle?)
 
     var logToken: String {
       switch self {
@@ -448,7 +455,7 @@ extension RunnerTests {
   /// of a bar that vanishes mid-pop can spend the whole budget in XCTest's retries. A read in
   /// flight ends at XCTest's own query timeout, which is a hung query. A read that fails proves
   /// nothing, so it never confirms. A retitle never confirms either: the last one read is reported
-  /// with the unchanged answer.
+  /// with the unchanged or hung answer.
   @MainActor
   private func navigationBarBackConfirmation(
     app: XCUIApplication,
@@ -467,7 +474,7 @@ extension RunnerTests {
       case .read(.popped(let evidence)): return .changed(evidence)
       case .read(.retitled(let read)): retitle = read
       case .read(.notPopped): retitle = nil
-      case .hung: return .hung
+      case .hung: return .hung(retitle)
       case .unreadable: break
       }
       if isFinalRead { return .unchanged(retitle) }
@@ -672,9 +679,27 @@ extension RunnerTests {
     for bar in bars {
       guard currentUptimeMs() < deadlineMs, let snapshot = try? bar.snapshot() else { return nil }
       snapshots.append(
-        NavigationBarSnapshot(frame: snapshot.frame, title: snapshot.identifier.isEmpty ? snapshot.label : snapshot.identifier))
+        NavigationBarSnapshot(
+          frame: snapshot.frame,
+          title: snapshot.identifier.isEmpty ? snapshot.label : snapshot.identifier,
+          visibleTitle: Self.visibleBarTitle(of: snapshot)
+        ))
     }
     return snapshots
+  }
+
+  /// The one text a bar shows outside its buttons and search field. Nil when it shows none, or
+  /// several that differ, such as a title and a subtitle.
+  static func visibleBarTitle(of bar: XCUIElementSnapshot) -> String? {
+    func texts(in element: XCUIElementSnapshot) -> [String] {
+      switch element.elementType {
+      case .button, .searchField: return []
+      case .staticText: return [element.label.trimmingCharacters(in: .whitespacesAndNewlines)]
+      default: return element.children.flatMap(texts)
+      }
+    }
+    let shown = Set(texts(in: bar).filter { !$0.isEmpty })
+    return shown.count == 1 ? shown.first : nil
   }
 
   /// A dismiss control's label or identifier, compared as `selectorText`. These words only leave a
@@ -930,6 +955,8 @@ extension RunnerTests {
     let backButtonLabels: [String]
     let backButtonFrames: [CGRect]
     var barTitles: [String] = []
+    /// What each bar shows as its title. Reported, never compared.
+    var visibleBarTitles: [String?] = []
 
     var hasUnlabeledBackButton: Bool { backButtonLabels.contains(where: \.isEmpty) }
 
@@ -965,8 +992,11 @@ extension RunnerTests {
     }
     if after.barTitles == before.barTitles { return .notPopped }
     if before.hasUnlabeledBackButton { return .popped(.bars) }
-    let changed = zip(before.barTitles, after.barTitles).first { $0 != $1 }
-    return changed.map { .retitled(NavigationBarRetitle(before: $0.0, after: $0.1)) } ?? .notPopped
+    let changed = zip(before.barTitles, after.barTitles).enumerated().first { $0.element.0 != $0.element.1 }?.offset
+    guard let changed, let shownBefore = before.visibleBarTitles[changed], let shownAfter = after.visibleBarTitles[changed],
+      shownBefore != shownAfter
+    else { return .retitled(nil) }
+    return .retitled(NavigationBarRetitle(before: shownBefore, after: shownAfter))
   }
 
   /// What showed a pop after the tap: the back buttons alone, or the state with the bars read.
@@ -978,12 +1008,12 @@ extension RunnerTests {
   /// What one read after the tap found.
   enum NavigationBarBackPopRead: Equatable {
     case popped(NavigationBarBackPopEvidence)
-    /// Only a bar title changed, under a labeled back button.
-    case retitled(NavigationBarRetitle)
+    /// Only a bar title changed, under a labeled back button. Nil when the bar did not show both titles.
+    case retitled(NavigationBarRetitle?)
     case notPopped
   }
 
-  /// The first bar title that differs between the state before the tap and a read after it.
+  /// The visible title of the first bar that differs, before the tap and in a read after it.
   struct NavigationBarRetitle: Equatable {
     let before: String
     let after: String
@@ -993,6 +1023,7 @@ extension RunnerTests {
     let frame: CGRect
     /// The bar's identifier, which UIKit sets to the title, or its label when the identifier is empty.
     let title: String
+    let visibleTitle: String?
   }
 
   /// `state` with the bars read: their count and their titles.
@@ -1000,6 +1031,7 @@ extension RunnerTests {
     var state = state
     state.barCount = bars.count
     state.barTitles = bars.map(\.title)
+    state.visibleBarTitles = bars.map(\.visibleTitle)
     return state
   }
 
