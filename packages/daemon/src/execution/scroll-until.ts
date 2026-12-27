@@ -99,7 +99,7 @@ export async function runScrollUntilVisible<TResult>(params: {
         return read.nodes;
       },
       decide: async (nodes) => {
-        if (await isSelectorVisible(nodes, selector, platform)) return { stop: true };
+        if (await isSelectorVisible(nodes, selector, platform, direction)) return { stop: true };
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
         const state = await readScrollEdgeState(nodes, edge, {
@@ -164,7 +164,9 @@ export function formatScrollUntilMessage(
 /**
  * Does this selector match a node that is visible right now?
  *
- * Two questions, not one: the `wait` pipeline row answers presence and ignores off-screen, then
+ * A known cover can leave a row inside the viewport while preventing a press.
+ * Continue only when the capture proves scrolling can reveal the row.
+ * The `wait` pipeline row answers presence and ignores off-screen, then
  * `is visible`'s own predicate answers the rest. Borrowing that predicate rather than a narrower
  * geometry check is what keeps `scroll --until X` from stopping on a node that `is visible X` would
  * then reject — it carries the Android `visibleToUser` rule, non-positive rects, the hittable
@@ -175,6 +177,7 @@ async function isSelectorVisible(
   nodes: SnapshotNode[],
   selector: string,
   platform: Platform | PublicPlatform,
+  direction: ScrollDirection,
 ): Promise<boolean> {
   const outcome = await resolveSelectorPipeline(SELECTOR_PIPELINE_POLICIES.wait, nodes, selector, {
     platform,
@@ -188,9 +191,17 @@ async function isSelectorVisible(
   // One index for every candidate from this capture, so the rows a shared selector matched do not
   // each rebuild the node map and viewport rects of the same tree (#1970).
   const visibility = createSnapshotVisibility(nodes);
-  return matched.some(
-    (node) => evaluateIsPredicate({ predicate: 'visible', node, visibility, platform }).pass,
-  );
+  return matched.some((node) => {
+    if (!evaluateIsPredicate({ predicate: 'visible', node, visibility, platform }).pass)
+      return false;
+    const bar = node.coveredBy;
+    if (platform !== 'ios' || !bar?.scrollCanReveal || !bar.rect) return true;
+    const viewport = visibility.resolveEffectiveViewport(node);
+    if (!viewport) return true;
+    if (direction === 'up') return bar.rect.y > viewport.y;
+    if (direction === 'down') return bar.rect.y + bar.rect.height < viewport.y + viewport.height;
+    return true;
+  });
 }
 
 /**

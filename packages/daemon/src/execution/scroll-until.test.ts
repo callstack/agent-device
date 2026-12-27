@@ -432,3 +432,77 @@ test('only a default pass over an uncovered measured list is offered for sizing'
     assert.deepEqual(defaultListPass(explicit, { containerRect }), {});
   }
 });
+
+test('a row entering under a scroll-revealable bar does not end the search until uncovered', async () => {
+  const covered = {
+    ...row(2, 0),
+    hittable: false,
+    interactionBlocked: 'covered' as const,
+    coveredBy: {
+      kind: 'navigationBar',
+      rect: { x: 0, y: 0, width: 400, height: 60 },
+      persistentBar: true as const,
+      scrollCanReveal: true as const,
+    },
+  };
+  let reads = 0;
+  const { passes } = await runScrollUntilVisible({
+    selector: 'label=Email',
+    direction: 'up',
+    platform: 'ios',
+    avoidOverlays: true,
+    capture: async () => capture({ nodes: reads++ === 0 ? scrollable(covered) : tree(480) }),
+    scroll: async () => ({ pixels: 480 }),
+  });
+  assert.equal(passes, 1);
+  assert.equal(reads, 2);
+});
+test('an uncovered twin still ends the search on the first read', async () => {
+  const covered = {
+    ...row(2, 0),
+    hittable: false,
+    interactionBlocked: 'covered' as const,
+    coveredBy: {
+      kind: 'navigationBar',
+      rect: { x: 0, y: 0, width: 400, height: 60 },
+      persistentBar: true as const,
+      scrollCanReveal: true as const,
+    },
+  };
+  const result = await runScrollUntilVisible({
+    selector: 'label=Email',
+    direction: 'up',
+    platform: 'ios',
+    avoidOverlays: true,
+    capture: async () => capture({ nodes: scrollable(covered, row(3, 260)) }),
+    scroll: async () => assert.fail('unnecessary swipe'),
+  });
+  assert.equal(result.passes, 0);
+});
+
+test('a fixed overlay does not trigger a speculative swipe', async () => {
+  const covered = {
+    ...row(2, 200),
+    hittable: false,
+    interactionBlocked: 'covered' as const,
+    coveredBy: { kind: 'button' },
+  };
+  const result = await run({ captures: [capture({ nodes: scrollable(covered) })] });
+  assert.equal(result.passes, 0);
+});
+
+test('scrolling away from the bar does not help a target already leaving the viewport', async () => {
+  const covered: SnapshotNode = {
+    ...row(2, 0),
+    hittable: false,
+    interactionBlocked: 'covered',
+    coveredBy: {
+      kind: 'navigationBar',
+      rect: { x: 0, y: 0, width: 400, height: 60 },
+      persistentBar: true,
+      scrollCanReveal: true,
+    },
+  };
+  const result = await run({ captures: [capture({ nodes: scrollable(covered) })] });
+  assert.equal(result.passes, 0);
+});
