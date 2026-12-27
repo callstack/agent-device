@@ -33,7 +33,11 @@ export function bindNativeSimulatorPress(
       readSignal.throwIfAborted();
       const { prepareSimulatorContact } = await import('./simulator-input/contact.ts');
       await prepareSimulatorContact(readSignal);
-      const snapshot = await route.captureForegroundOwner(device, {}, readSignal);
+      const snapshot = await route.captureForegroundOwner(
+        device,
+        { options: { appBundleId: app } },
+        readSignal,
+      );
       const pid = snapshot.nodes?.[0]?.pid;
       const { point } = input;
       if (

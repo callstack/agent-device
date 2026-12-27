@@ -173,3 +173,27 @@ test('a route source without an owner reader refuses the owner capture', async (
   );
   expect(source.acquire).not.toHaveBeenCalled();
 });
+
+test('named contacts verify the owner PID without listing all installed apps', async () => {
+  appsForPid.mockClear();
+  const { route, source } = routeWith(fullScreenOwner);
+  const options = { appBundleId: 'com.example.app' };
+  const result = await route.captureForegroundOwner(ios, { options }, signal());
+  expect(result.foregroundOwnerApp?.bundleId).toBe(options.appBundleId);
+  expect(appsForPid).not.toHaveBeenCalled();
+  expect(source.acquire).toHaveBeenCalledWith(
+    expect.objectContaining({
+      target,
+      requireFullScreenWindow: true,
+      surfaceHostExecutables: IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable),
+    }),
+  );
+});
+
+test('named contacts reject a different app before reading its tree', async () => {
+  const { route, source } = routeWith(fullScreenOwner, bridgeAcquisition(), { ...target, pid: 84 });
+  await expect(
+    route.captureForegroundOwner(ios, { options: { appBundleId: 'com.example.app' } }, signal()),
+  ).rejects.toMatchObject(refusedFor('bridge-fallback'));
+  expect(source.acquire).not.toHaveBeenCalled();
+});

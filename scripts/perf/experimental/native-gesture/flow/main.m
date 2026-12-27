@@ -4,6 +4,8 @@
 
 static NSFileHandle *trace;
 static __weak UITableView *list;
+static NSString *scenario;
+static BOOL stalled;
 static NSArray *images(void) {
     NSMutableArray *names = [NSMutableArray array];
     for(uint32_t i=0;i<_dyld_image_count();i++) {
@@ -30,6 +32,13 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     for(UITouch *touch in event.allTouches) {
         if (touch.phase==UITouchPhaseStationary) continue;
         CGPoint p=[touch locationInView:self];
+        BOOL landing = [scenario isEqual:@"landing"] && touch.phase == UITouchPhaseBegan;
+        BOOL travel = [scenario isEqual:@"travel"] && touch.phase == UITouchPhaseMoved && p.y < 380;
+        if (!stalled && (landing || travel)) {
+            stalled = YES;
+            logEvent(@"freeze", @{@"scenario":scenario});
+            [NSThread sleepForTimeInterval:0.4];
+        }
         logEvent(@"touch",@{@"phase":@(touch.phase),@"x":@(p.x),@"y":@(p.y),@"timestamp":@(touch.timestamp)});
     }
     [super sendEvent:event];
@@ -67,6 +76,13 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    if ([scenario isEqual:@"keyboard"]) {
+        UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(12, 65, 92, 40)];
+        field.accessibilityIdentifier = @"field";
+        field.placeholder = @"Input";
+        [self.view addSubview:field];
+        [field becomeFirstResponder];
+    }
     logEvent(@"ready",@{@"images":images(),@"table":NSStringFromCGRect(self.table.frame)});
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 100; }
@@ -111,6 +127,8 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     if (![NSFileManager.defaultManager fileExistsAtPath:path]) [NSFileManager.defaultManager createFileAtPath:path contents:nil attributes:nil];
     trace=[NSFileHandle fileHandleForWritingAtPath:path];
     [trace seekToEndOfFile];
+    NSString *config = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/scenario"];
+    scenario = [NSString stringWithContentsOfFile:config encoding:NSUTF8StringEncoding error:nil];
     logEvent(@"launch",@{@"images":images()});
     return YES;
 }

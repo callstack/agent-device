@@ -40,7 +40,12 @@ export async function captureForegroundOwner(
   input: CaptureSnapshotInput,
   signal: AbortSignal,
 ): Promise<SnapshotResult> {
-  const { appBundleId, pid } = await resolveForegroundOwnerApp(deps, device, signal);
+  const { appBundleId, pid } = await resolveForegroundOwnerApp(
+    deps,
+    device,
+    signal,
+    input.options?.appBundleId,
+  );
   const result = await deps.router.capture(
     device,
     {
@@ -68,6 +73,7 @@ async function resolveForegroundOwnerApp(
   deps: ForegroundOwnerCaptureDeps,
   device: DeviceInfo,
   signal: AbortSignal,
+  expectedApp?: string,
 ): Promise<Readonly<{ appBundleId: string; pid: number }>> {
   if (!hasSimulatorBridge(device) || !deps.readOwner) {
     throw foregroundOwnerUnprovenError('no-simulator-bridge');
@@ -76,7 +82,15 @@ async function resolveForegroundOwnerApp(
   if (owner.windowGeometry !== 'fullScreen') {
     throw foregroundOwnerUnprovenError(`app-window-${owner.windowGeometry}`);
   }
-  const { listRunningIosSimulatorAppsForPid } = await import('./core/app-resolution.ts');
+  const { isSimulatorAppOwner, listRunningIosSimulatorAppsForPid } =
+    await import('./core/app-resolution.ts');
+  // For a named action the router already resolves the bundle and checks its PID
+  // against foregroundOwnerProof before acquisition. Only attach needs reverse discovery.
+  if (expectedApp !== undefined) {
+    if (!isSimulatorAppOwner(expectedApp))
+      throw foregroundOwnerUnprovenError('foreground-owner-not-an-app');
+    return { appBundleId: expectedApp, pid: owner.pid };
+  }
   let apps: readonly string[];
   try {
     apps = await listRunningIosSimulatorAppsForPid(device, owner.pid);

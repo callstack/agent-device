@@ -419,7 +419,12 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
                   return scrollOnSimulator(
                     input,
                     signal,
-                    () => snapshotRoute.captureForegroundOwner(device, {}, signal),
+                    () =>
+                      snapshotRoute.captureForegroundOwner(
+                        device,
+                        { options: { appBundleId: input.target?.appBundleId } },
+                        signal,
+                      ),
                     (points, expectedPid) =>
                       sendSimulatorContact({
                         udid: simulatorAddressFor(device).udid,

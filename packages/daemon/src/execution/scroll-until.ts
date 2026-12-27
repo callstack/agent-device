@@ -96,10 +96,14 @@ export async function runScrollUntilVisible<TResult>(params: {
         }
         const read = readScrollCapture(captured);
         if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
-        return read.nodes;
+        return {
+          nodes: read.nodes,
+          keyboard: captured.producer === 'simulator-ax-bridge' ? captured.keyboard : undefined,
+        };
       },
-      decide: async (nodes) => {
-        if (await isSelectorVisible(nodes, selector, platform, direction)) return { stop: true };
+      decide: async ({ nodes, keyboard }) => {
+        if (await isSelectorVisible(nodes, selector, platform, direction, keyboard))
+          return { stop: true };
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
         const state = await readScrollEdgeState(nodes, edge, {
@@ -161,6 +165,21 @@ export function formatScrollUntilMessage(
   return `Scrolled ${direction} ${passes} ${passes === 1 ? 'pass' : 'passes'} until ${selector} was visible`;
 }
 
+// The prediction strip is a sibling of the key plane on iOS 27. Only include a
+// measured system strip that abuts the keys and spans exactly the same columns.
+function scrollKeyboardBand(nodes: SnapshotNode[], keys: Rect): Rect {
+  const strip = nodes.find(
+    ({ role, rect }) =>
+      role === 'TUISystemInputAssistantView' &&
+      rect &&
+      rect.x === keys.x &&
+      rect.width === keys.width &&
+      rect.height > 0 &&
+      rect.y + rect.height === keys.y,
+  )?.rect;
+  return strip ? { ...keys, y: strip.y, height: keys.height + strip.height } : keys;
+}
+
 /**
  * Does this selector match a node that is visible right now?
  *
@@ -178,6 +197,7 @@ async function isSelectorVisible(
   selector: string,
   platform: Platform | PublicPlatform,
   direction: ScrollDirection,
+  keyboard: SnapshotResult['keyboard'],
 ): Promise<boolean> {
   const outcome = await resolveSelectorPipeline(SELECTOR_PIPELINE_POLICIES.wait, nodes, selector, {
     platform,
@@ -191,8 +211,29 @@ async function isSelectorVisible(
   // One index for every candidate from this capture, so the rows a shared selector matched do not
   // each rebuild the node map and viewport rects of the same tree (#1970).
   const visibility = createSnapshotVisibility(nodes);
+  const keys =
+    platform === 'ios' && direction === 'down' && keyboard?.kind === 'derived' && keyboard.treeBound
+      ? keyboard.frame
+      : undefined;
+  const band = keys && scrollKeyboardBand(nodes, keys);
+  const occlusion = band
+    ? await import('@agent-device/contracts/tap-keyboard-occlusion')
+    : undefined;
   return matched.some((node) => {
     if (!evaluateIsPredicate({ predicate: 'visible', node, visibility, platform }).pass)
+      return false;
+    if (
+      band &&
+      occlusion &&
+      node.rect &&
+      occlusion.resolveKeyboardTapOcclusion({
+        nodes,
+        node,
+        viewport: null,
+        keyboard: { kind: 'derived', derivation: 'docked-tree', treeBound: true, frame: band },
+        point: { x: node.rect.x + node.rect.width / 2, y: node.rect.y + node.rect.height / 2 },
+      }).kind === 'occluded'
+    )
       return false;
     const bar = node.coveredBy;
     if (platform !== 'ios' || !bar?.scrollCanReveal || !bar.rect) return true;

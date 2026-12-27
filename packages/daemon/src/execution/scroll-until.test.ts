@@ -506,3 +506,39 @@ test('scrolling away from the bar does not help a target already leaving the vie
   const result = await run({ captures: [capture({ nodes: scrollable(covered) })] });
   assert.equal(result.passes, 0);
 });
+
+for (const [y, passes] of [
+  [510, 0],
+  [550, 1],
+  [630, 1],
+] as const) {
+  test('search checks the row center against the prediction strip and keys at y=' + y, async () => {
+    let reads = 0;
+    const result = await runScrollUntilVisible({
+      selector: 'label=Email',
+      direction: 'down',
+      platform: 'ios',
+      avoidOverlays: true,
+      capture: async () =>
+        capture({
+          producer: 'simulator-ax-bridge',
+          keyboard: {
+            kind: 'derived',
+            derivation: 'docked-tree',
+            treeBound: true,
+            frame: { x: 0, y: 590, width: 400, height: 210 },
+          },
+          nodes: [
+            ...tree(reads++ ? 250 : y),
+            {
+              ...row(3, 546, 'Predictions'),
+              role: 'TUISystemInputAssistantView',
+              rect: { x: 0, y: 546, width: 400, height: 44 },
+            },
+          ],
+        }),
+      scroll: async () => ({ pixels: 300 }),
+    });
+    assert.equal(result.passes, passes);
+  });
+}

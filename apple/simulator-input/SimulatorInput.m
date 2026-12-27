@@ -519,6 +519,12 @@ static Outcome sendContact(void) {
   const BOOL settled = [plan[@"settled"] boolValue];
   atomic_store(&shared.expected, [plan[@"expectedPid"] intValue]);
   atomic_store(&shared.askedAt, -1);
+  // Subscribe before the first AX round trip. A tap has no scroll preparation
+  // window between registering with backboardd and dispatching the down event.
+  if (!observeDelivery()) {
+    outcome.failure = fail(@"unavailable", @"touch delivery observation is unavailable; nothing was sent");
+    return outcome;
+  }
   int front = 0;
   id wrapper = ask(frontApp(&front), "uiElement");
   if (front != atomic_load(&shared.expected)) {
@@ -527,7 +533,7 @@ static Outcome sendContact(void) {
   }
   const SEL raw = sel_registerName("axElement");
   CFTypeRef element = [wrapper respondsToSelector:raw] ? ((CFTypeRef (*)(id, SEL))objc_msgSend)(wrapper, raw) : NULL;
-  if (!observeDelivery() || (settled && (!element || !start(watchApp, (void *)CFRetain(element))))) return outcome;
+  if (settled && (!element || !start(watchApp, (void *)CFRetain(element)))) return outcome;
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
   return perform(client, points, count, settled, screen);
 }

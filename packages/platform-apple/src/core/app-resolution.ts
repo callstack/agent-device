@@ -19,6 +19,14 @@ const ALIASES: Record<string, string> = {
 };
 const AGENT_DEVICE_RUNNER_BUNDLE_PREFIX = 'com.callstack.agentdevice.runner';
 
+export function isSimulatorAppOwner(bundleId: string): boolean {
+  return (
+    !!bundleId &&
+    !bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX) &&
+    !iosSystemSurfaceHost(bundleId)
+  );
+}
+
 const iosAppResolutionCache = createAppResolutionCache<string>();
 
 function iosAppResolutionScope(device: DeviceInfo): AppResolutionCacheScope {
@@ -198,8 +206,7 @@ export async function listRunningIosSimulatorAppsForPid(
   const owners = new Set<string>();
   for (const job of jobs) {
     if (job.pid !== pid || !installed.has(job.bundleId)) continue;
-    if (job.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX)) continue;
-    if (iosSystemSurfaceHost(job.bundleId)) continue;
+    if (!isSimulatorAppOwner(job.bundleId)) continue;
     owners.add(job.bundleId);
   }
   return [...owners];
