@@ -100,6 +100,27 @@ test('a live session binds the interactor-backed operations and refuses the rest
   assert.equal(binding.operations.appLogInspect, undefined);
 });
 
+test('a live iOS session binds no back or clipboard operation, so the worker is never asked', async () => {
+  const requested: string[] = [];
+  const interactor = new Proxy(
+    {},
+    {
+      get: (_target, name) => async () => {
+        requested.push(String(name));
+      },
+    },
+  ) as unknown as Interactor;
+  const binding = await bind(owner({ hasLiveSession: true, interactor }));
+  for (const fact of [binding.facts.operations.back, binding.facts.operations.readClipboard]) {
+    assert.equal(fact.available, false);
+    assert.equal(fact.available ? '' : fact.reason, 'unsupported-provider-mode');
+    assert.notEqual(fact.available ? '' : fact.hint, undefined);
+  }
+  assert.equal(binding.operations.back, undefined);
+  assert.equal(binding.operations.readClipboard, undefined);
+  assert.deepEqual(requested, []);
+});
+
 test('a live session binds settings and reaches the interactor with the setting and its state', async () => {
   const calls: unknown[][] = [];
   const interactor = {

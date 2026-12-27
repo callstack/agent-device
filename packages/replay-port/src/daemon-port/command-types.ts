@@ -102,6 +102,13 @@ export type ReplayTestVideoOwner = Readonly<{
 export type ReplayTestCommand = ReplayCommand &
   Readonly<{
     createSession: ReplayTestSessionFactory;
+    /**
+     * Builds one attempt's launch-argument capability probe over that attempt's own session
+     * view, so a nested launch consults the device the attempt runs on (#5733).
+     */
+    createLaunchArgumentRefusal?: (
+      session: ReplaySession,
+    ) => NonNullable<ReplayCommand['readLaunchArgumentRefusal']>;
     runAttempt: <T>(
       sessionName: string,
       requestId: string | undefined,

@@ -44,7 +44,9 @@ export type TouchReceiverVerdict =
   | Readonly<{ kind: 'unknown' }>;
 
 export type TouchReceiverTarget = Readonly<{
-  node: Pick<SnapshotNode, 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
+  node: Pick<SnapshotNode, 'type' | 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
+  /** The menu that wraps a button, or the static text that draws an inline link or button. */
+  parent?: Pick<SnapshotNode, 'type' | 'identifier' | 'label' | 'rect'>;
   point: Point;
 }>;
 

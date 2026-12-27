@@ -1,3 +1,4 @@
+import { type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { AppError } from '@agent-device/kernel/errors';
 import { cloudSessionEnded } from './cloud-connection-record.ts';
 import {
@@ -33,7 +34,7 @@ export async function reattachCloudSession(
   access: CloudAccess,
   booking: {
     id: string;
-    platform: 'ios' | 'android';
+    platform: CloudPlatform;
     plugin: string;
     deadlineAt: string;
     attachMode?: 'direct';

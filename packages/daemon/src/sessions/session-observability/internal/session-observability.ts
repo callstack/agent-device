@@ -1,5 +1,6 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
+import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
 import { readAppLogEndCursor, readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { LogBackend } from '@agent-device/contracts/observability';
@@ -43,8 +44,10 @@ import {
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { handleAudioCommand } from './session-audio.ts';
+import { handleDebugCrashesCommand } from './session-debug-crashes.ts';
 import { handlePerfRuntimeCommand } from './session-perf-runtime.ts';
 import { handleNetworkCommand } from './session-network.ts';
+import type { ResolveRequestSessionRef } from '../../request-admission.ts';
 import {
   type DaemonFailureResponse,
   errorResponse,
@@ -56,6 +59,7 @@ export type SessionObservabilityCommandInput = {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   bindDevice?: BindDeviceRuntime;
   bindExactDevice?: BindExactDeviceRuntime;
   requestScope?: PlatformRequestScope;
@@ -127,9 +131,6 @@ export async function handleSessionObservabilityCommands(
       throwIfCanceled: params.throwIfCanceled ?? (() => {}),
     });
   }
-  if (req.command === 'logs') {
-    return handleLogsCommand(params);
-  }
   if (req.command === 'events') {
     return await handleEventsCommand(req);
   }
@@ -138,6 +139,12 @@ export async function handleSessionObservabilityCommands(
   }
   if (req.command === 'audio') {
     return await handleAudioCommand(requireAudioSeams(params));
+  }
+  if (req.command === 'logs' || req.command === 'debug_crashes') {
+    const ref = params.sessionStore.lookup(params.sessionName);
+    return req.command === 'logs'
+      ? handleLogsCommand(params, ref)
+      : await handleDebugCrashesCommand(params, ref);
   }
 
   return null;
@@ -163,14 +170,28 @@ async function handleEventsCommand(req: DaemonRequest): Promise<DaemonResponse> 
 // logs
 // ---------------------------------------------------------------------------
 
-async function handleLogsCommand(params: ObservabilityInput): Promise<DaemonResponse> {
-  const { req, sessionName, sessionStore } = params;
-  const ref = sessionStore.lookup(sessionName);
+async function handleLogsCommand(
+  params: ObservabilityInput,
+  ref: SessionRef | undefined,
+): Promise<DaemonResponse> {
+  const { req, sessionStore } = params;
   if (!ref) {
     return errorResponse('SESSION_NOT_FOUND', 'logs requires an active session');
   }
   try {
     const session = sessionStore.requireCurrent(ref);
+    // An invalid rule refuses the actions that stream, restart, or mark before the first
+    // binding that can query the device or change log state, as the network handler's
+    // admission does. The action reads as the plan will read it; an unsupported device
+    // still answers first, because its admission fact precedes the plan.
+    const action = (req.positionals?.[0] ?? 'path').toLowerCase();
+    if (
+      action === 'start' ||
+      action === 'mark' ||
+      (action === 'clear' && Boolean(req.flags?.restart))
+    ) {
+      resolveAppLogRedactionPatterns(params.host.env);
+    }
     const logsParams = requireLogsHandlerParams({ ...params, session, ref });
     const admission = await logsParams.bindDevice(session.device, appLogAdmissionUse);
     const inspectFact = admission.facts.appLogInspect;
@@ -310,14 +331,14 @@ async function handleLogsDoctor(
   };
 }
 
-function handleLogsMark(
+async function handleLogsMark(
   marker: string,
   ref: SessionRef,
   sessionStore: SessionStore,
   env: NodeJS.ProcessEnv,
-): DaemonResponse {
+): Promise<DaemonResponse> {
   const logPath = sessionStore.resolveAppLogPath(ref);
-  appendAppLogMarker(logPath, marker, env);
+  await appendAppLogMarker(logPath, marker, env);
   return { ok: true, data: { path: logPath, marked: true, ...currentLogCursor(logPath) } };
 }
 

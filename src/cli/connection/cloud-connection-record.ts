@@ -1,3 +1,8 @@
+import {
+  isCanonicalPackageName,
+  isCloudPlatform,
+  type CloudPlatform,
+} from '@agent-device/contracts/hosted-attachment';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -18,10 +23,10 @@ import {
   type CloudSessionBinding,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { asCloudRecord } from '../cloud-response.ts';
 import type { CloudReadinessReceipt, CloudSessionRequest } from './cloud-session-api.ts';
 import { cloudReceiptDevice } from './cloud-session-labels.ts';
+import { readCloudCharge, type CloudCharge } from './cloud-session-charge.ts';
 import { toReceiptTimings } from './connect-timings.ts';
 import { parseCloudAttachment, type CloudAttachment } from './cloud-attachment-schema.ts';
 
@@ -85,9 +90,11 @@ export type CloudConnectionRecord = {
    */
   rollback?: true;
   /** The device that answered the readiness check. */
-  target?: { platform: 'ios' | 'android'; id: string };
+  target?: { platform: CloudPlatform; id: string };
   /** The committed readiness observation, kept until the hosted broker answers for good. */
   receipt?: CloudReadinessReceipt;
+  /** The charge the broker returned with its confirmed release. */
+  charge?: CloudCharge;
 };
 
 // Larger than any record or attachment the client writes; a larger file is read as invalid.
@@ -318,9 +325,20 @@ function isCloudConnectionRecord(
       (field) => record[field] === undefined || record[field] === true,
     ) &&
     hasValidReadinessFields(record) &&
+    (record.charge === undefined || readCloudCharge(record.charge, []) !== undefined) &&
     hasValidStoredAccepts(record.accepts) &&
     (record.phase === 'pending' || record.phase === 'committed' || record.phase === 'closing')
   );
+}
+
+export function readCloudConnectionQuietly(
+  location: ConnectionLocation,
+): CloudConnectionRecord | null {
+  try {
+    return readCloudConnection(location);
+  } catch {
+    return null;
+  }
 }
 
 export function readCloudConnection(location: ConnectionLocation): CloudConnectionRecord | null {
@@ -386,9 +404,7 @@ function normalizeReceipt(record: CloudConnectionRecord): void {
 
 function isProbedTarget(value: unknown): boolean {
   const target = asCloudRecord(value);
-  return (
-    (target?.platform === 'ios' || target?.platform === 'android') && typeof target.id === 'string'
-  );
+  return isCloudPlatform(target?.platform) && typeof target.id === 'string';
 }
 
 function hasValidStoredAccepts(accepts: unknown): boolean {
@@ -800,7 +816,7 @@ export const CLOUD_CONNECTION_FORGET_HINT =
 
 /** How a caller whose credential forget refuses still clears local state. */
 export const CLOUD_CONNECTION_DROP_CREDENTIAL_HINT =
-  'If forget refuses your credential, first unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout with the same --state-dir.';
+  'If forget refuses your credential, unset AGENT_DEVICE_CLOUD_API_KEY and retry disconnect --forget. If a stored login still blocks it, revoking that login ends devices booked with it. Run agent-device auth logout with the same --state-dir, then run disconnect --forget again.';
 
 function cloudConnectionRecoveryHint(
   reason: Parameters<typeof cloudConnectionUnavailable>[0],
@@ -812,7 +828,7 @@ function cloudConnectionRecoveryHint(
     case CLOUD_CONNECTION_REASONS.credentialStoreUnsafe.reason:
       return 'Verify the allocation with the hosted broker under the original account. End any active session there before repairing the local record or credential store.';
     case CLOUD_CONNECTION_REASONS.credentialMismatch.reason:
-      return `Use the API key or the CLI login that booked it. Without it, unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout with the same --state-dir as this command, then continue. ${CLOUD_CONNECTION_FORGET_HINT}`;
+      return `Use the API key or the CLI login that booked it. ${CLOUD_CONNECTION_FORGET_HINT} ${CLOUD_CONNECTION_DROP_CREDENTIAL_HINT}`;
     case CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason:
       return `Check the allocation with the hosted broker under the original account and retry. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.rollbackFailed.reason:

@@ -34,16 +34,18 @@ runs:
       id: boot
       env:
         WAIT_FOR_BOOT: ${{ inputs.wait-for-boot }}
+        RUNTIME_VERSION: ${{ inputs.runtime-version }}
+        PREFERRED_DEVICE_NAME: ${{ inputs.preferred-device-name }}
+        BOOT_TIMEOUT_SECONDS: ${{ inputs.boot-timeout-seconds }}
       run: |
         set -euo pipefail
         if [[ "$WAIT_FOR_BOOT" != 'true' && "$WAIT_FOR_BOOT" != 'false' ]]; then
           echo 'wait-for-boot must be true or false' >&2
           exit 1
         fi
-        RUNTIME_VERSION="${{ inputs.runtime-version }}"
         RUNTIME_TOKEN="SimRuntime.iOS-${RUNTIME_VERSION//./-}"
         export RUNTIME_TOKEN
-        export PREFERRED_DEVICE_NAME="${{ inputs.preferred-device-name }}"
+        export PREFERRED_DEVICE_NAME
         UDID="$(
           xcrun simctl list devices -j | node -e '
             const fs = require("node:fs");
@@ -73,6 +75,6 @@ runs:
         xcrun simctl shutdown all || true
         xcrun simctl boot "$UDID" || true
         if [ "$WAIT_FOR_BOOT" = 'true' ]; then
-          bash scripts/wait-for-ios-simulator.sh "$UDID" "${{ inputs.boot-timeout-seconds }}"
+          bash scripts/wait-for-ios-simulator.sh "$UDID" "$BOOT_TIMEOUT_SECONDS"
         fi
       shell: bash

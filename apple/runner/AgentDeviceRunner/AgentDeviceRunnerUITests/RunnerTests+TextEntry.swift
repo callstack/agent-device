@@ -8,19 +8,19 @@ extension RunnerTests {
     case notFocused = "TEXT_INPUT_NOT_FOCUSED"
     case synthesisUnavailable = "TEXT_INPUT_SYNTHESIS_UNAVAILABLE"
     case commitNotObserved = "TEXT_INPUT_COMMIT_NOT_OBSERVED"
+    case emptyAppendReadBack
     case clearNotObserved = "TEXT_INPUT_CLEAR_NOT_OBSERVED"
     case synthesisBudgetExceeded = "TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED"
 
-    /// The code this refusal puts on the wire: always the `RunnerPassThroughErrorCode` member that
-    /// shares the raw value. The raw value stays for test assertions; only this property may carry
-    /// the code, so the literal guard sees one constant per code.
+    /// Only this property selects the wire code. An empty append read-back shares the
+    /// unconfirmed commit code and gives the caller different recovery advice.
     var wireCode: String {
       switch self {
       case .notFocused:
         return RunnerPassThroughErrorCode.textInputNotFocused
       case .synthesisUnavailable:
         return RunnerPassThroughErrorCode.textInputSynthesisUnavailable
-      case .commitNotObserved:
+      case .commitNotObserved, .emptyAppendReadBack:
         return RunnerPassThroughErrorCode.textInputCommitNotObserved
       case .clearNotObserved:
         return RunnerPassThroughErrorCode.textInputClearNotObserved
@@ -37,6 +37,8 @@ extension RunnerTests {
         return "Reliable text synthesis is unavailable while the software keyboard is hidden."
       case .commitNotObserved:
         return "The runner could not confirm the typed text reached the field."
+      case .emptyAppendReadBack:
+        return "The field read back empty after typing. The result is unconfirmed."
       case .clearNotObserved:
         return "The runner could not clear the field before typing, so it typed nothing."
       case .synthesisBudgetExceeded:
@@ -52,6 +54,8 @@ extension RunnerTests {
         return "Show the software keyboard, then retry type."
       case .commitNotObserved:
         return "The field may hold none, part, or all of the text. Run snapshot -i and inspect the field: if it already matches, continue; otherwise retry fill with the full text quoted and --delay-ms \(TextEntryTiming.recoveryDelayMilliseconds). Do not use type, which appends to whatever committed."
+      case .emptyAppendReadBack:
+        return "Inspect the resulting screen before entering more text."
       case .clearNotObserved:
         return "The field may still hold some or all of its old text. Run snapshot -i and inspect the field, then retry fill. Do not use type, which appends to whatever the field holds."
       case .synthesisBudgetExceeded:
@@ -177,13 +181,31 @@ extension RunnerTests {
     case unknown
   }
 
+  enum ClearPreparation {
+    case positionCaret
+    case alreadyFocused
+    case recheckFocus
+  }
+
+  struct ClearInput {
+    enum Value: Equatable {
+      case unreadable
+      case empty
+      case text(String)
+    }
+
+    let input: ResolvedTextEntryInput
+    let value: Value
+  }
+
   struct TextEntryTarget {
     let element: XCUIElement?
     let refreshPoint: CGPoint?
     let prefersFocusedElement: Bool
     let contentTranslation: TextEntryContentTranslation
     let fromTapWitness: Bool
-    let reusesCurrentFocus: Bool
+    /// Only position the caret before Select All when focus has not been confirmed.
+    let clearPreparation: ClearPreparation
     /// The input the first resolved element was. Once bound, resolution refuses any other input.
     let boundIdentity: TextEntryInputIdentity?
     /// The text input that sat under `refreshPoint` before the focus tap, which binds the target to
@@ -195,6 +217,8 @@ extension RunnerTests {
     /// `element` as the focus step read it after its last dispatch: a `TextEntryReader` hands it
     /// out as its first read. A target moved to another read has none.
     let postFocusRead: ResolvedTextEntryInput?
+    /// Set only by `notificationReply()`: only `element` itself, still focused, can answer for it.
+    let isNotificationReply: Bool
 
     init(
       element: XCUIElement?,
@@ -202,20 +226,22 @@ extension RunnerTests {
       prefersFocusedElement: Bool,
       contentTranslation: TextEntryContentTranslation,
       fromTapWitness: Bool = false,
-      reusesCurrentFocus: Bool = false,
+      clearPreparation: ClearPreparation = .positionCaret,
       boundIdentity: TextEntryInputIdentity? = nil,
       inputAtRefreshPoint: TextInputAtPoint? = nil,
-      postFocusRead: ResolvedTextEntryInput? = nil
+      postFocusRead: ResolvedTextEntryInput? = nil,
+      isNotificationReply: Bool = false
     ) {
       self.element = element
       self.refreshPoint = refreshPoint
       self.prefersFocusedElement = prefersFocusedElement
       self.contentTranslation = contentTranslation
       self.fromTapWitness = fromTapWitness
-      self.reusesCurrentFocus = reusesCurrentFocus
+      self.clearPreparation = clearPreparation
       self.boundIdentity = boundIdentity ?? inputAtRefreshPoint?.identity
       self.inputAtRefreshPoint = inputAtRefreshPoint
       self.postFocusRead = postFocusRead
+      self.isNotificationReply = isNotificationReply
     }
 
     /// The target moved to the input a resolution read: its element, a refresh point at its center,
@@ -231,9 +257,10 @@ extension RunnerTests {
         prefersFocusedElement: prefersFocusedElement,
         contentTranslation: contentTranslation,
         fromTapWitness: fromTapWitness,
-        reusesCurrentFocus: reusesCurrentFocus,
+        clearPreparation: clearPreparation,
         boundIdentity: boundIdentity ?? input.identity,
-        inputAtRefreshPoint: inputAtRefreshPoint
+        inputAtRefreshPoint: inputAtRefreshPoint,
+        isNotificationReply: isNotificationReply
       )
     }
   }
@@ -281,6 +308,16 @@ extension RunnerTests {
       self.init(element: element, snapshot: snapshot, contentTranslation: contentTranslation)
     }
 
+    /// Reads the only match of `query`, which spans input types under `root`; nil when it has none or
+    /// several, or cannot be read. The handle for later reads is the first input of the type read.
+    init?(soleMatchOf query: XCUIElementQuery, in root: XCUIElement, contentTranslation: TextEntryContentTranslation) {
+      guard let snapshot = Self(reading: query.element, contentTranslation: contentTranslation)?.snapshot else { return nil }
+      self.init(
+        element: root.descendants(matching: snapshot.elementType).element(boundBy: 0),
+        snapshot: snapshot, contentTranslation: contentTranslation
+      )
+    }
+
     var identity: TextEntryInputIdentity? {
       snapshot.map { TextEntryInputIdentity(elementType: $0.elementType, identifier: $0.identifier) }
     }
@@ -319,6 +356,23 @@ extension RunnerTests {
       self.target = target.withResolvedInput(target.postFocusRead)
       lastRead = target.postFocusRead
       self.resolve = resolve
+    }
+
+    mutating func inputForClear(using runner: RunnerTests) throws -> ClearInput? {
+      guard let current = try input() else { return nil }
+      let existing = runner.textValueForClear(current.attributes)
+      guard target.clearPreparation == .recheckFocus, existing != .empty else {
+        return ClearInput(input: current, value: existing)
+      }
+      // Keyboard presentation can transfer focus between the tap and the first key.
+      lastRead = nil
+      guard let fresh = try input(), let snapshot = fresh.snapshot,
+            runner.snapshotHasKeyboardFocus(snapshot) else {
+        throw ClearFocusLost()
+      }
+      let value = runner.textValueForClear(snapshot)
+      guard value != .unreadable else { throw ClearFocusLost() }
+      return ClearInput(input: fresh, value: value)
     }
 
     mutating func input() throws -> ResolvedTextEntryInput? {
@@ -445,23 +499,10 @@ extension RunnerTests {
   }
 
   private func clearBoundInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
-    guard let input = try reader.input() else {
-      return nil
-    }
-    // Skip the clear (edge-tap, select all, delete bursts) ONLY when we can confirm the
-    // field is empty. Why skip: the edge-tap computes a point from the element frame, which can
-    // be stale after the field repositions on focus (e.g. the Settings search bar jumps
-    // bottom->top and reveals a "Suggestions" list) — tapping there navigates away instead of
-    // clearing; and replacing into an already-empty field is a no-op anyway.
-    // textValueForClear returns nil for secure (and unknown) fields, and for a placeholder that is
-    // itself a mask, where we CANNOT confirm emptiness — those must still be cleared, or
-    // replace would concatenate stale + new text. So distinguish nil (clear) from "" (skip). On iOS
-    // the masked route below can still prove a masked field empty.
-    let existing = textValueForClear(input.attributes)
-    if existing?.isEmpty == true {
-      return nil
-    }
-    let defersCaretTap = reader.target.reusesCurrentFocus
+    // Skip the clear only for confirmed empty text. A masked or unknown value still needs it.
+    guard let clear = try reader.inputForClear(using: self), clear.value != .empty else { return nil }
+    let input = clear.input
+    let defersCaretTap = reader.target.clearPreparation != .positionCaret
     var valueLength = normalizedElementText(input.attributes.value).count
 #if os(iOS)
     // A masked value cannot aim the caret tap, which lands at the field's right edge, where an app
@@ -508,7 +549,7 @@ extension RunnerTests {
     // bursts from there reach only what is before the caret (#3851). Select all reaches all of it, but
     // only a read can show it took: a masked field can ignore it, so an unreadable value keeps the
     // bursts alone.
-    if existing != nil {
+    if case .text = clear.value {
       var passes = 0
       var clearStopped = false
 #if targetEnvironment(simulator)
@@ -744,6 +785,15 @@ extension RunnerTests {
         input.identity == boundIdentity else { return nil }
       return input
     }
+#if os(iOS) && targetEnvironment(simulator)
+    // The keyboard moves the reply bar. Only the original accessibility element can keep the
+    // binding, never another unnamed text view that now occupies the same point.
+    if target.isNotificationReply {
+      guard let editor = target.element, let input = boundInput(editor), let snapshot = input.snapshot,
+            snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot) else { return nil }
+      return input
+    }
+#endif
     if target.prefersFocusedElement, let focused = focusedTextInput(app: app), let input = boundInput(focused) {
       return input
     }
@@ -947,18 +997,13 @@ extension RunnerTests {
     return value
   }
 
-  /// The text a clear can trust in the input `attributes` describe, with a placeholder read as empty;
-  /// nil when unreadable. A placeholder that is itself a mask is nil too, since text of its length shows
-  /// it as well, so that field is cleared instead of skipped. Only the clear reads it this way: the
-  /// shared read keeps such a placeholder empty for verification, as a PIN field that shows its digits needs.
-  func textValueForClear(_ attributes: (any XCUIElementAttributes)?) -> String? {
+  /// A masked placeholder can hide text of the same length, so it cannot prove emptiness.
+  func textValueForClear(_ attributes: (any XCUIElementAttributes)?) -> ClearInput.Value {
     guard let value = editableTextValue(for: attributes, treatingPlaceholderAsEmpty: true) else {
-      return nil
+      return .unreadable
     }
-    if value.isEmpty, Self.isMaskedTextValue(normalizedElementText(attributes?.value)) {
-      return nil
-    }
-    return value
+    if !value.isEmpty { return .text(value) }
+    return Self.isMaskedTextValue(normalizedElementText(attributes?.value)) ? .unreadable : .empty
   }
 
   /// Whether an accessibility value is a masked rendering of a secure field: one or more

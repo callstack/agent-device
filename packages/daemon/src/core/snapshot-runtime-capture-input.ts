@@ -48,7 +48,7 @@ export function buildRuntimeCaptureInput(
       includeRects: params.includeRects,
       surface,
     },
-    execution: runtimeExecutionFromContext(context),
+    execution: runtimeExecutionFromContext({ ...context, surface }),
     ...(params.signal === undefined ? {} : { signal: params.signal }),
   };
 }
@@ -64,6 +64,7 @@ export function buildRuntimeCaptureInput(
 export function runtimeExecutionFromContext(
   context: Readonly<{
     requestId?: string;
+    surface?: SnapshotRuntimeExecution['surface'];
     verbose?: boolean;
     logPath?: string;
     traceLogPath?: string;
@@ -75,6 +76,7 @@ export function runtimeExecutionFromContext(
 ): SnapshotRuntimeExecution {
   return {
     requestId: context.requestId,
+    ...(context.surface === undefined ? {} : { surface: context.surface }),
     verbose: context.verbose,
     logPath: context.logPath,
     traceLogPath: context.traceLogPath,

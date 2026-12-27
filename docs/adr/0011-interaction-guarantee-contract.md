@@ -16,7 +16,7 @@ Completed process history is in git history.
 - On the native-ref path, before `tapTarget`/`fillTarget`, check offscreen, occlusion, and non-hittable against the node from the daemon snapshot.
 - Explicitly unanchored capture geometry cannot authorize input. Check its viewport authority before point resolution, visibility rescue, or native-ref dispatch. Mutating find, Maestro selector coordinates, and snapshot-derived gesture bounds use the same check.
 - The Apple runner does not resend a mutating command whose first send may have run.
-- Multiple mutating selector matches collapse only if they form one ancestor–descendant chain and every member resolves to the same actionable node. Otherwise, the mutation fails with `AMBIGUOUS_MATCH`. Maestro's explicit expected-point/non-hittable compatibility path stays separate.
+- Multiple mutating selector matches collapse only if they form one ancestor–descendant chain and every match resolves to the same actionable node after excluding a proven non-hittable iOS application root above a matched control. Otherwise, the mutation fails with `AMBIGUOUS_MATCH`. Maestro's explicit expected-point/non-hittable compatibility path stays separate.
 - Keep synthesized iOS gesture policy outside the element dispatch-path matrix.
 - On Android, the press/click moving-target guard samples fresh geometry until the target remains on one surface at one position for 100 ms, within a 1,500 ms transition window. A target that cannot establish that evidence is refused. Other platforms retain their existing guard schedule.
 
@@ -346,7 +346,10 @@ Its visible/depth/area ranking silently chose a different semantic target.
 Mutating selectors no longer use geometry to choose among distinct subtrees.
 
 The replacement contract is structural.
-Multiple matches collapse only if all matches form one ancestor–descendant chain and every member resolves to the same actionable node.
+Multiple matches collapse only if all matches form one ancestor–descendant chain and the action candidates resolve to the same node.
+On iOS, a depth-zero, parentless `UIApplication` with explicit `hittable: false` can carry the same label as a descendant control, such as the Settings back button.
+After verifying the full chain, exclude that root from the action candidates when the chain contains a control.
+Keep the root in the match count and alternatives.
 Otherwise, the mutation fails with `AMBIGUOUS_MATCH`, a bounded list of snapshot candidate lines, and a partial ref frame generation.
 Thus, the caller can immediately retry one listed candidate.
 On the direct XCTest path, this applies only to mutating dispatches.

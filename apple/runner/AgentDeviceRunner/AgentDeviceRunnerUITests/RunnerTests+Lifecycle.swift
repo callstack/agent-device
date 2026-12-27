@@ -167,13 +167,12 @@ extension RunnerTests {
   }
 
   func stopRecordingIfNeeded() {
-    guard let recorder = activeRecording else { return }
+    guard let recorder = takeActiveRecording() else { return }
     do {
       try recorder.stop()
     } catch {
       NSLog("AGENT_DEVICE_RUNNER_RECORD_STOP_FAILED=%@", String(describing: error))
     }
-    activeRecording = nil
   }
 
   func resolveRecordingOutPath(_ requestedOutPath: String) -> String {
@@ -439,7 +438,9 @@ extension RunnerTests {
     let announcedRelaunchCoversBinding =
       !performedActivation
       && firstInteractionWindow?.origin.announcesRelaunch(of: bundleId) == true
-    if !announcedRelaunchCoversBinding {
+    if announcedRelaunchCoversBinding {
+      snapshotXCTestPenaltyWarmupExemption.isPending = true
+    } else {
       beginFirstInteractionStabilization(origin: .activation)
     }
     return target

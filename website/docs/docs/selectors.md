@@ -35,6 +35,9 @@ Actions:
 - `wait [timeoutMs]`
 - `get text`, `get attrs`
 
+Extra arguments after an action return `INVALID_ARGS` before dispatch. For example,
+`find "Save" click list` sends no click. Only `fill` and `type` combine multiple words into a text value.
+
 `list` is read-only: it returns every match with its `@ref` and never taps, so use it to inspect
 matches before you act. `find` has no `longpress` or `swipe` action; run `list`, then run the gesture
 on the ref you picked, for example `longpress @e14`.
@@ -66,6 +69,7 @@ Tips:
   - Several enabled on-screen fields inside the match refuse with `AMBIGUOUS_MATCH` and the field candidates.
   - A disabled target refuses with `COMMAND_FAILED` and reason `target_disabled`. This includes a match whose only on-screen fields are disabled.
   - A match or field covered by another visible element refuses with `COMMAND_FAILED` and reason `target_covered`.
+  - On iOS 27, a sheet with nested navigation can report two empty floating toolbar containers. A focused editable field in the aligned form remains usable even without a navigation bar. When the snapshot links both containers to the same navigation bar and aligned form, their controls remain usable even without focus. If a sibling scroll view makes ownership ambiguous, those other controls stay blocked. A separate overlay at the target point still blocks the action.
   - A target outside the screen refuses with `COMMAND_FAILED` and reason `offscreen_ref`, as `click @ref` does. `find` prefers an on-screen match, so this happens only when the chosen target is off screen.
   - A target that still reports `hittable: false` is focused, and the response adds `targetHittable: false` and a `hint`, as `press`, `click`, and `fill` do.
   - Web text boxes are not recognized as text fields, so a web match keeps its own aim.
@@ -80,6 +84,11 @@ contains `=` or `||`, looks like a `@ref`, or is two numbers such as `10 20` (re
 `text="..."`, for example `agent-device press 'text="Hidden"'`.
 If more than one actionable element matches, the command refuses before dispatch. Use a current
 `@ref` or a more specific selector to choose the target.
+
+On iOS, the app and its back button can share a label. When they match on one ancestor chain,
+`press`, `click`, `fill`, and `longpress` ignore the non-hittable `UIApplication` root when choosing
+the control. For example, `press 'label="Settings"'` can select the Settings back button.
+Two separate buttons with that label still give `AMBIGUOUS_MATCH`.
 
 A selector expression is one or more terms separated by spaces, and an element must match every
 term. A term is `key=value`, or a boolean key alone, which means `key=true`: `role=switch checked`
@@ -119,6 +128,11 @@ ones that do.
 Text values match the whole field, ignoring case and extra whitespace: `label="sign in"` matches
 `Sign In` but not `Sign In Now`. For partial matches, use `find`.
 
+On web, `agent-device click id=reply-beta` targets a button such as
+`<button data-testid="reply-beta">Reply</button>`. Web snapshots with bounds use
+`data-testid` as the identifier. DOM `id` values can change on reload and are ignored.
+For reads that skip bounds, such as `get attrs`, use a label or a current ref.
+
 On Android, `id=` matches the element's full resource-id, which keeps its `pkg:id/name` form for
 native XML ids, while a React Native `testID` arrives bare (`id="login"`). A Jetpack Compose
 `Modifier.testTag` is exposed to agent-device only when the app sets
@@ -127,9 +141,11 @@ native XML ids, while a React Native `testID` arrives bare (`id="login"`). A Jet
 Boolean keys: `visible`, `hidden`, `editable`, `selected`, `checked`, `focused`, `enabled`, `hittable`. Write
 `visible=true` or `visible=false`; a bare `visible` means `visible=true`.
 
-`checked` (and `is checked`) reads the state of a checkable control (switch, checkbox, radio).
+`checked` (and `is checked`) reads the state of a checkable control (switch, checkbox, radio, or checkable menu item).
 `checked=true` matches only an explicitly checked control and `checked=false` only an explicitly
-unchecked one; an iOS `mixed` state and a control with no checked state match neither.
+unchecked one. A `mixed` state and a control with no checked state match neither.
+Web snapshots show `[checked]`, `[unchecked]`, or `[mixed]` when the browser reports the state.
+`get attrs` returns `checked` as `true`, `false`, or `"mixed"`, respectively.
 
 `editable` (and `is editable`) uses the node's native `editable` fact when the snapshot carries one,
 so a custom text view can match and a read-only field cannot. Without the fact it is inferred from

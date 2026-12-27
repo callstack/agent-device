@@ -60,6 +60,9 @@ import type { PlatformRuntimeProviderRegistration } from '../../../src/platform-
 import { createProviderPlatformRuntimeRegistrations } from './provider-platform-registrations.ts';
 import type { PlatformHost } from '@agent-device/plugins/contract';
 
+// The first daemon start and app open in a worker also transform their lazy module graphs.
+export const PROVIDER_SCENARIO_SETUP_TIMEOUT_MS = 30_000;
+
 const PROVIDER_SCENARIO_TEMP_REMOVE_OPTIONS = {
   recursive: true,
   force: true,

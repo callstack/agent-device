@@ -168,7 +168,7 @@ extension RunnerTests {
   }
 #endif
 
-  private func keyboardElementExists(app: XCUIApplication) -> Bool {
+  func keyboardElementExists(app: XCUIApplication) -> Bool {
 #if os(iOS)
     return safely("KEYBOARD_EXISTS", false) { app.keyboards.firstMatch.exists }
 #else

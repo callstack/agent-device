@@ -5,20 +5,20 @@ extension RunnerTests {
   /// Runs a `type` command. A focus step that could not confirm its input typed nothing, so it
   /// answers as `TEXT_INPUT_NOT_FOCUSED`.
   @MainActor
-  func executeTypeCommand(activeApp: XCUIApplication, command: Command) throws -> Response {
+  func executeTypeCommand(activeApp: XCUIApplication, command: Command, notificationReply: TextEntryTarget? = nil) throws -> Response {
     do {
-      return try typeCommandResponse(activeApp: activeApp, command: command)
+      return try typeCommandResponse(activeApp: activeApp, command: command, notificationReply: notificationReply)
     } catch is TextEntryFocusNotConfirmed {
       return textEntryFailureResponse(.notFocused)
     }
   }
 
-  private func textEntryFailureResponse(_ failure: TextEntryFailure) -> Response {
+  func textEntryFailureResponse(_ failure: TextEntryFailure) -> Response {
     Response(ok: false, error: ErrorPayload(code: failure.wireCode, message: failure.message, hint: failure.hint))
   }
 
   @MainActor
-  private func typeCommandResponse(activeApp: XCUIApplication, command: Command) throws -> Response {
+  private func typeCommandResponse(activeApp: XCUIApplication, command: Command, notificationReply: TextEntryTarget?) throws -> Response {
     guard let text = command.text else {
       return Response(ok: false, error: ErrorPayload(message: "type requires text"))
     }
@@ -104,15 +104,20 @@ extension RunnerTests {
     let treeContext: SynthesizedCoordinateContext? = nil
     let resolvedCoordinateTarget: TextEntryTarget? = nil
 #endif
+    var keyboardUpAtFocus = false
     if let resolvedCoordinateTarget {
       target = resolvedCoordinateTarget
+    } else if let notificationReply {
+      clearRememberedTextEntryTap()
+      target = notificationReply
     } else {
       target = try focusTextInputForTextEntry(
         app: activeApp,
         x: command.x,
         y: command.y,
         reusingFocusedInput: textEntryMode == .replacement,
-        tapContext: treeContext
+        tapContext: treeContext,
+        onSoftwareKeyboard: { keyboardUpAtFocus = true }
       )
     }
     NSLog(
@@ -140,6 +145,16 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(message: message))
       }
     }
+#if os(iOS) && targetEnvironment(simulator)
+    let observeKeyboard = !xCTestUnavailable && Self.textEntryKeyboardSettleApplies(
+      repairMode: textEntryMode, text: text
+    )
+    let keyboardBaseline = observeKeyboard ? textEntryKeyboardFrame(app: activeApp) : nil
+    // A cold focus tap can expose a keyboard before XCTest can read its frame.
+    if observeKeyboard && keyboardBaseline == nil && !keyboardUpAtFocus {
+      keyboardUpAtFocus = keyboardElementExists(app: activeApp)
+    }
+#endif
     let textResult = try typeTextReliably(
       app: activeApp,
       target: target,
@@ -148,7 +163,7 @@ extension RunnerTests {
       repairMode: textEntryMode,
       xCTestUnavailable: xCTestUnavailable,
       synthesizer: PrivateXCTestTextEntrySynthesizer(),
-      commandId: command.commandId
+      command: command
     )
     if let failure = textResult.failure {
       return textEntryFailureResponse(failure)
@@ -165,6 +180,16 @@ extension RunnerTests {
         )
       )
     }
+#if os(iOS) && targetEnvironment(simulator)
+    if observeKeyboard {
+      settleTextEntryKeyboard(
+        app: activeApp,
+        baseline: keyboardBaseline,
+        keyboardUpAtFocus: keyboardUpAtFocus,
+        commandId: command.commandId
+      )
+    }
+#endif
     let point = target.refreshPoint
     let frame: CGRect
     if let resolvedCoordinateContext {

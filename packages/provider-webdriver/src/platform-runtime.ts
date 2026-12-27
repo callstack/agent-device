@@ -661,6 +661,10 @@ function webDriverFacts(
       }),
       setFoldPose: foldUnavailable,
       sendTelephonyEvent: telephonyUnavailable,
+      pullDebugCrashes: unavailableFact(
+        PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+        'debug crashes targets physical iOS devices.',
+      ),
       // The deep link opens through the same reachable interactor `open` every lifecycle command
       // drives on this provider.
       ...appEventRuntimeOperationFacts({

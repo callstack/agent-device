@@ -601,16 +601,17 @@ function expectTvRemoteFact(
   }
 }
 
-const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
+type MacSurface = Exclude<SessionSurface, 'springboard'>;
+const MACOS_SURFACE_BACKENDS: Record<MacSurface, MacOsSurfaceBackend> = {
   app: 'xctest',
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
   menubar: 'macos-helper',
 };
-
-test.each([
-  ...SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
-  [undefined, 'xctest'] as const,
+const macSurfaces = SESSION_SURFACES.filter((s): s is MacSurface => s !== 'springboard');
+test.each<[MacSurface | undefined, MacOsSurfaceBackend]>([
+  ...macSurfaces.map((s): [MacSurface, MacOsSurfaceBackend] => [s, MACOS_SURFACE_BACKENDS[s]]),
+  [undefined, 'xctest'],
 ])(
   'the macOS %s surface captures and finds text through the %s backend',
   async (surface, backend) => {
@@ -700,10 +701,10 @@ test('readiness and boot keep the Apple automation helper warm inside the platfo
   await binding.operations.ensureReady?.({});
   await binding.operations.bootTarget?.({});
 
-  expect(keepHot).toHaveBeenCalledTimes(3);
-  expect(keepHot).toHaveBeenNthCalledWith(1, device);
-  expect(keepHot).toHaveBeenNthCalledWith(2, device);
-  expect(keepHot).toHaveBeenNthCalledWith(3, device);
+  expect(keepHot.mock.calls).toEqual([[device], [device], [device]]);
+  keepHot.mockClear();
+  await binding.operations.ensureReady?.({ skipRunnerWarmup: true });
+  expect(keepHot).not.toHaveBeenCalled();
 });
 
 test('bootTarget forwards a --timeout budget as the Simulator boot deadline (#3004)', async () => {

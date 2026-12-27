@@ -144,7 +144,7 @@ test('daemon session teardown stops Android snapshot helper session', async () =
     platformCleanup,
   });
 
-  expect(platformCleanup.stopSnapshotHelper).toHaveBeenCalledWith(session.device);
+  expect(platformCleanup.stopSnapshotHelper).toHaveBeenCalledWith(session.device, 'local-claim');
 });
 
 test('daemon session teardown attempts every resource after an earlier cleanup rejects', async () => {
@@ -187,7 +187,7 @@ test('daemon session teardown attempts every resource after an earlier cleanup r
   });
 
   // The later resource still runs despite the earlier rejection.
-  expect(platformCleanup.stopSnapshotHelper).toHaveBeenCalledWith(session.device);
+  expect(platformCleanup.stopSnapshotHelper).toHaveBeenCalledWith(session.device, 'local-claim');
 });
 
 test('close finalizes an active iOS simulator recording before deleting the session', async () => {

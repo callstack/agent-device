@@ -83,8 +83,11 @@ test('usageForCommand explains focused perf evidence', async () => {
   const help = await usageForCommand('perf');
   assert.equal(help === null, false);
   assert.match(help ?? '', /agent-device perf frames/);
-  assert.match(help ?? '', /report --kind xctrace \[--template <name>\] --out <report\.json>/);
-  assert.match(help ?? '', /profile report --kind simpleperf --out <cpu-report\.json>/);
+  assert.ok(
+    help?.includes(
+      'agent-device perf cpu profile report [--kind xctrace|simpleperf] [--template <name>] [--out <report.json>]',
+    ),
+  );
   assert.match(help ?? '', /report produces bounded agent-readable evidence/);
   assert.match(help ?? '', /raw artifacts on disk/);
 });
@@ -167,10 +170,11 @@ test('workflow help keeps common copyable command forms', async () => {
   assert.match(help, /help remote/);
 });
 
-test('debug command help stays scoped to symbolication', async () => {
+test('debug command help stays scoped to symbolication and crash reports', async () => {
   const help = await usageForCommand('debug');
   if (help === null) throw new Error('Expected debug help text');
   assert.match(help, /debug symbols --artifact/);
+  assert.match(help, /debug crashes/);
   assert.doesNotMatch(help, /agent-device debug perf/);
   assert.doesNotMatch(help, /agent-device debug logs/);
 });
@@ -333,7 +337,8 @@ test('back command usage documents explicit mode flags', async () => {
 test('open command usage documents surface and console log flags', async () => {
   const help = await usageForCommand('open');
   if (help === null) throw new Error('Expected command help text');
-  assert.match(help, /--surface app\|frontmost-app\|desktop\|menubar/);
+  assert.match(help, /--surface app\|frontmost-app\|springboard\|desktop\|menubar/);
+  assert.match(help, /iOS supports --surface app\|springboard/);
   assert.match(help, /macOS also supports --surface/);
   assert.match(help, /--launch-console <path>/);
   assert.match(help, /iOS simulator launch console/);

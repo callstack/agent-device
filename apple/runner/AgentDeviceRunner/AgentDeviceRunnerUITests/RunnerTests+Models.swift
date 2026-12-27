@@ -68,8 +68,7 @@ enum CommandLaunchPolicy: Equatable {
   case noApp
   /// Answers from the surface that already has focus, where activating an app would cancel exactly
   /// what the command is about: an in-place system surface, or a press that belongs to the system.
-  /// Only iOS registers surfaces that can be served in place, and
-  /// `prepareActiveCommandContext` is where that one platform exception is written.
+  /// When PineBoard hosts the prompt, alert commands inspect or answer it without activating the app behind it.
   case presentedSurface
   /// Refuses with `APP_NOT_RUNNING` rather than starting a stopped app, because `activate()` on a
   /// not-running app is a bare launch (#2852). The refusal is about a session app, so it answers an
@@ -246,11 +245,17 @@ struct RunnerLitPanelFact: Codable {
   let heightPt: Double
 }
 
+/// Explicit non-default iOS session surface addressed directly by the runner.
+enum RunnerSurface: String, Codable, Equatable {
+  case springboard
+}
+
 struct Command: Codable {
   let command: CommandType
   let commandId: String?
   let statusCommandId: String?
   let appBundleId: String?
+  let surface: String?
   let keyboardPress: RunnerKeyboardPress?
   let text: String?
   let selectorKey: String?
@@ -303,6 +308,17 @@ struct Command: Codable {
 }
 
 extension Command {
+  /// Validated non-default iOS surface when `surface` names `"springboard"`.
+  /// Absent or `"app"` returns `nil` so app-session routing stays unchanged.
+  var resolvedIosSurface: RunnerSurface? {
+    guard let raw = surface?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      !raw.isEmpty, raw != "app"
+    else {
+      return nil
+    }
+    return RunnerSurface(rawValue: raw)
+  }
+
   /// How the runner classifies this request. Exhaustive by construction: a new CommandType cannot
   /// compile without choosing a group, and the facts that depend on the payload are settled here
   /// rather than re-read by each consumer.
@@ -539,8 +555,8 @@ struct DataPayload: Codable {
   var text: String?
   var found: Bool?
   var items: [String]?
-  /// Set on an alert read that is SpringBoard's `Open in “<App>”?` launch confirmation, in the
-  /// device's language; absent otherwise.
+  /// Set on an alert read that is the system-modal host's `Open in “<App>”?` launch confirmation, in
+  /// the device's language; absent otherwise.
   var launchConfirmationPrompt: Bool?
   var nodes: [PresentedNode]?
   var truncated: Bool?
@@ -555,6 +571,9 @@ struct DataPayload: Codable {
   /// positive evidence and `unknown` otherwise; `absent` belongs to a producer that can read window
   /// structure, and a tier that classified nothing publishes no key at all.
   var presentedSurface: PresentedSurface?
+  /// True when the post-alert physical-iOS probe saw SpringBoard owning central screen points over
+  /// a full-screen session app. Disclosure only: the app tree remains intact.
+  var springboardOverlay: Bool? = nil
   /// The keyboard band this capture measured, when the tier that answered reads keyboards at all
   /// (#2660). Absent means the query-sweep or private-AX tier answered, and the daemon's tap guard
   /// keeps deriving the band from the tree.
@@ -634,8 +653,43 @@ struct DataPayload: Codable {
   /// not fill the screen, or `failed` when the hit test or a read failed.
   var receiverRead: String?
   /// The element hit-tested at the point, then its ancestors, nearest first, up to the first
-  /// one whose frame holds the target's frame.
+  /// one whose frame holds the target's frame. The chain never grows past that element.
   var receiverChain: [TouchReceiverElementPayload]?
+  /// The bounded parent run read past an unnamed element that holds the target's frame (#5533):
+  /// a child of the target can overflow it, and the target then sits above the cover. Reported
+  /// apart from `receiverChain`, which keeps exactly the walk that ends at the cover.
+  var receiverPastCover: [TouchReceiverElementPayload]?
+}
+
+private func decodeTouchReceiverRect(_ raw: Any?) -> SnapshotRect? {
+  guard let rect = raw as? [String: Any],
+    let x = (rect["x"] as? NSNumber)?.doubleValue,
+    let y = (rect["y"] as? NSNumber)?.doubleValue,
+    let width = (rect["width"] as? NSNumber)?.doubleValue,
+    let height = (rect["height"] as? NSNumber)?.doubleValue
+  else { return nil }
+  return SnapshotRect(x: x, y: y, width: width, height: height)
+}
+
+/// The identified virtual accessibility container backed by a Metal canvas (e.g. PHPicker's
+/// `photos_layout` `UIAccessibilityElement` over its `MTKView` surface).
+struct TouchReceiverVirtualContainerPayload: Codable, Equatable {
+  let identifier: String
+  let rect: SnapshotRect
+
+  init(identifier: String, rect: SnapshotRect) {
+    self.identifier = identifier
+    self.rect = rect
+  }
+
+  init?(_ entry: [String: Any]) {
+    guard let identifier = entry["identifier"] as? String,
+      !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let rect = decodeTouchReceiverRect(entry["rect"])
+    else { return nil }
+    self.identifier = identifier
+    self.rect = rect
+  }
 }
 
 /// One element of a `touchReceiver` chain, in screen points.
@@ -643,17 +697,38 @@ struct TouchReceiverElementPayload: Codable, Equatable {
   let identifier: String?
   let label: String?
   let rect: SnapshotRect
+  let virtualContainer: TouchReceiverVirtualContainerPayload?
+  /// Whether this is an accessibility element, which hides its descendants. Nil when unreported.
+  let isElement: Bool?
+  /// The element type as snapshots publish it. Nil when unreported.
+  let type: String?
+
+  init(
+    identifier: String?,
+    label: String?,
+    rect: SnapshotRect,
+    virtualContainer: TouchReceiverVirtualContainerPayload? = nil,
+    isElement: Bool? = nil,
+    type: String? = nil
+  ) {
+    self.identifier = identifier
+    self.label = label
+    self.rect = rect
+    self.virtualContainer = virtualContainer
+    self.isElement = isElement
+    self.type = type
+  }
 
   init?(_ entry: [String: Any]) {
-    guard let rect = entry["rect"] as? [String: Any],
-      let x = (rect["x"] as? NSNumber)?.doubleValue,
-      let y = (rect["y"] as? NSNumber)?.doubleValue,
-      let width = (rect["width"] as? NSNumber)?.doubleValue,
-      let height = (rect["height"] as? NSNumber)?.doubleValue
-    else { return nil }
+    guard let rect = decodeTouchReceiverRect(entry["rect"]) else { return nil }
     self.identifier = entry["identifier"] as? String
     self.label = entry["label"] as? String
-    self.rect = SnapshotRect(x: x, y: y, width: width, height: height)
+    self.rect = rect
+    self.virtualContainer = (entry["virtualContainer"] as? [String: Any]).flatMap(
+      TouchReceiverVirtualContainerPayload.init
+    )
+    self.isElement = entry["isElement"] as? Bool
+    self.type = nil
   }
 }
 
@@ -785,6 +860,10 @@ struct ErrorPayload: Codable {
   /// buttons' labels, so the caller can name one with `--label`.
   var alertTitle: String? = nil
   var alertButtons: [String]? = nil
+  /// Only on an iOS `BACK_SWIPE_UNVERIFIED` after a back button tap whose only visible effect was a
+  /// new navigation bar title: that title before the tap and after it.
+  var barTitleBefore: String? = nil
+  var barTitleAfter: String? = nil
   private enum CodingKeys: String, CodingKey {
     case code
     case message
@@ -792,6 +871,8 @@ struct ErrorPayload: Codable {
     case dismissControls
     case alertTitle
     case alertButtons
+    case barTitleBefore
+    case barTitleAfter
   }
 
   static func targetAppUnavailable(bundleId: String?) -> ErrorPayload {

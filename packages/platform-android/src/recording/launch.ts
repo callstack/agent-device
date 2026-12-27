@@ -9,12 +9,20 @@ import {
   candidateRemotePaths,
   rollbackChunks,
   startChunkAt,
+  type ChunkLaunch,
 } from './chunks.ts';
 import { createNativeManifest, type NativeChunk } from './manifest.ts';
 import { persistNativeManifest, removeNativeManifest } from './manifest-store.ts';
 import { reconcileStartEvidence } from './start-reconciliation.ts';
 
 type Transport = Awaited<ReturnType<PlatformRuntimeHost['screenRecording']['android']['resolve']>>;
+
+/**
+ * Whether a launch may still dispatch the chunk's one reduced-size recorder after an encoder
+ * refusal. A launch beside a live recorder may not: its refusal can mean only that the device has no
+ * second encoder.
+ */
+export type ReducedSizeRetry = { state: 'available' | 'unavailable' };
 
 export async function startInitialTransaction(params: {
   transport: Transport;
@@ -29,7 +37,11 @@ export async function startInitialTransaction(params: {
   await prepareOutput();
   let last: unknown;
   let startupRefusal: unknown;
-  for (const remotePath of candidateRemotePaths(undefined)) {
+  const reducedRetry: ReducedSizeRetry = { state: 'available' };
+  let launches = nativeLaunches(undefined);
+  while (launches.length > 0) {
+    const [launch, ...remaining] = launches as [ChunkLaunch, ...ChunkLaunch[]];
+    const { remotePath } = launch;
     const manifestPath = transport.manifestPathFor(remotePath);
     await persistNativeManifest(
       transport,
@@ -43,7 +55,7 @@ export async function startInitialTransaction(params: {
       // Timestamp immediately before launching, the way the stop signal is timestamped, so the
       // window a short clip is measured against holds only the recording.
       startedAtMs = Date.now();
-      chunk = await startChunkAt(transport, remotePath, input, signal);
+      chunk = await startChunkAt(transport, launch, input, signal);
     } catch (error) {
       if (signal.aborted) {
         await retireCanceledLaunchMarker(transport, manifestPath, error);
@@ -54,6 +66,7 @@ export async function startInitialTransaction(params: {
       // the recorder's own verdict outranks the last candidate's wrap when none of them records.
       if (isRecorderStartupRefusal(error)) startupRefusal ??= error;
       last = error;
+      launches = launchesAfter(error, launch, remaining, reducedRetry);
       continue;
     }
     try {
@@ -70,6 +83,26 @@ export async function startInitialTransaction(params: {
     return { chunk, manifestPath, startedAtMs };
   }
   throw startupRefusal ?? last ?? new Error('Android screenrecord did not begin producing frames');
+}
+
+function nativeLaunches(preferredDir: string | undefined): readonly ChunkLaunch[] {
+  return candidateRemotePaths(preferredDir).map((remotePath) => ({ remotePath }));
+}
+
+/**
+ * What a chunk may still launch after a failure. Another directory cannot change what the encoder
+ * refused, so that refusal leads only to the reduced size; any other failure leads to the next one.
+ */
+function launchesAfter(
+  error: unknown,
+  { remotePath }: ChunkLaunch,
+  remaining: readonly ChunkLaunch[],
+  reducedRetry: ReducedSizeRetry,
+): readonly ChunkLaunch[] {
+  if (!(error instanceof AppError) || error.details?.encoderRefused !== true) return remaining;
+  if (reducedRetry.state === 'unavailable') return [];
+  reducedRetry.state = 'unavailable';
+  return [{ remotePath, size: 'reduced' }, ...remaining];
 }
 
 async function retireCanceledLaunchMarker(
@@ -106,6 +139,7 @@ export async function startPendingChunk(params: {
   chunks: readonly NativeChunk[];
   manifestPath: string;
   preferredDir: string;
+  reducedRetry: ReducedSizeRetry;
   // Refuses a device start once the recording's stop has been claimed.
   launchAdmission: AbortSignal;
 }): Promise<NativeChunk> {
@@ -117,22 +151,25 @@ export async function startPendingChunk(params: {
     chunks,
     manifestPath,
     preferredDir,
+    reducedRetry,
     launchAdmission,
   } = params;
   let last: unknown;
   let startupRefusal: unknown;
-  for (const remotePath of candidateRemotePaths(preferredDir)) {
+  let launches = nativeLaunches(preferredDir);
+  while (launches.length > 0) {
+    const [launch, ...remaining] = launches as [ChunkLaunch, ...ChunkLaunch[]];
     if (launchAdmission.aborted) throw new AndroidScreenRecordingStopClaimed();
     await persistNativeManifest(
       transport,
       manifestPath,
-      createNativeManifest(device, input, startedAt, chunks, remotePath, transport.mode),
+      createNativeManifest(device, input, startedAt, chunks, launch.remotePath, transport.mode),
     );
     try {
       // The pending evidence is on the device, but the stop may have been claimed while it was being
       // written. Refuse here rather than dispatch a recorder the recording has already given up.
       if (launchAdmission.aborted) throw new AndroidScreenRecordingStopClaimed();
-      return await startChunkAt(transport, remotePath, input);
+      return await startChunkAt(transport, launch, input);
     } catch (error) {
       if (error instanceof AndroidScreenRecordingStartRollbackUnconfirmed) throw error;
       await clearPendingLaunchEvidence({
@@ -146,6 +183,7 @@ export async function startPendingChunk(params: {
       });
       if (isRecorderStartupRefusal(error)) startupRefusal ??= error;
       last = error;
+      launches = launchesAfter(error, launch, remaining, reducedRetry);
     }
   }
   throw startupRefusal ?? last ?? new Error('failed to start next Android recording chunk');

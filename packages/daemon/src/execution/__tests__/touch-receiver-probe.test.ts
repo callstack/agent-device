@@ -202,6 +202,116 @@ test('classifyTouchReceiverReading: the recorded child that owns the touch ends 
   });
 });
 
+// The `--agent-device-cover-lab` fixture lane measured these geometries on an iOS 26.5 simulator:
+// an 18x18 container whose accessibility-hidden decoration overflows it by a 23.6x23.6 glyph, and
+// an independent 60x60 overlay over the same point. The walk reports the parent run past an
+// unnamed cover as `pastCover`, apart from the chain, which keeps exactly the walk that ends at
+// the cover (#5533).
+const COVER_LAB_CONTAINER = { x: 40, y: 200, width: 18, height: 18 };
+const COVER_LAB_GLYPH = { x: 37.2, y: 197.2, width: 23.6, height: 23.6 };
+const COVER_LAB_OVERLAY = { x: 19, y: 179, width: 60, height: 60 };
+
+function measuredPastCover(
+  chain: Array<{ identifier?: string; label?: string; rect: typeof TARGET }>,
+  pastCover: Array<{ identifier?: string; label?: string; rect: typeof TARGET }>,
+) {
+  return {
+    kind: 'measured',
+    // The live read reports that a hidden glyph or a plain overlay is no accessibility element.
+    chain: chain.map((element) => ({ ...element, isElement: false })),
+    pastCover,
+  } as const satisfies TouchReceiverReading;
+}
+
+test('classifyTouchReceiverReading: the parent run past an unnamed cover confirms only the target identifier', () => {
+  const target = { identifier: 'terms', label: 'Terms', rect: COVER_LAB_CONTAINER };
+  // The run reaches the target container: a matching nonempty identifier at the target's own
+  // position within the capture band. The overflowing glyph is the chain entry above the run.
+  assert.deepEqual(
+    classifyTouchReceiverReading(
+      measuredPastCover([{ rect: COVER_LAB_GLYPH }], [{ ...target }]),
+      target,
+    ),
+    { kind: 'target' },
+  );
+  // A larger element carrying the target's identifier at another position — a duplicate-identifier
+  // host or a full-screen ancestor — does not confirm the run: the frame must report the target's
+  // own position.
+  assert.equal(
+    classifyTouchReceiverReading(
+      measuredPastCover(
+        [{ rect: COVER_LAB_OVERLAY }],
+        [{ identifier: 'terms', label: 'Terms', rect: SCREEN }],
+      ),
+      target,
+    ).kind,
+    'other',
+  );
+  const inner = {
+    x: COVER_LAB_CONTAINER.x + 7,
+    y: COVER_LAB_CONTAINER.y + 7,
+    width: 3,
+    height: 3,
+  };
+  assert.equal(
+    classifyTouchReceiverReading(
+      measuredPastCover([{ rect: COVER_LAB_GLYPH }], [{ identifier: 'terms', rect: inner }]),
+      target,
+    ).kind,
+    'other',
+  );
+  // A common parent can carry the target's label at the target's own position and no identifier:
+  // a label alone never confirms the run, whatever the position.
+  assert.equal(
+    classifyTouchReceiverReading(
+      measuredPastCover(
+        [{ rect: COVER_LAB_OVERLAY }],
+        [{ label: 'Terms', rect: COVER_LAB_CONTAINER }],
+      ),
+      target,
+    ).kind,
+    'other',
+  );
+  // A conflicting control between the cover and the match ends the run.
+  assert.equal(
+    classifyTouchReceiverReading(
+      measuredPastCover(
+        [{ rect: COVER_LAB_GLYPH }],
+        [
+          { identifier: 'terms-cover-control', rect: { x: 100, y: 100, width: 20, height: 20 } },
+          { ...target },
+        ],
+      ),
+      target,
+    ).kind,
+    'other',
+  );
+  // The chain alone keeps the ordinary rules: an unnamed cover is not the target.
+  assert.equal(
+    classifyTouchReceiverReading(measured({ rect: COVER_LAB_GLYPH }), target).kind,
+    'other',
+  );
+});
+
+test('classifyTouchReceiverReading: an independent overlay above the same shape stays the receiver', () => {
+  const target = {
+    identifier: 'cover-lab-overlay-target',
+    label: 'Cover lab overlay target',
+    rect: COVER_LAB_CONTAINER,
+  };
+  const root = { identifier: 'cover-lab-root', rect: SCREEN };
+  const namedOverlay = { identifier: 'cover-lab-overlay', rect: COVER_LAB_OVERLAY };
+  assert.equal(
+    classifyTouchReceiverReading(measuredPastCover([namedOverlay], [root]), target).kind,
+    'other',
+  );
+  assert.equal(
+    classifyTouchReceiverReading(measuredPastCover([{ rect: COVER_LAB_OVERLAY }], [root]), target)
+      .kind,
+    'other',
+  );
+});
+
 test('classifyTouchReceiverReading: a windowed app is inapplicable, a failed read unknown', () => {
   assert.deepEqual(classifyTouchReceiverReading({ kind: 'windowed' }, INCREMENT), {
     kind: 'inapplicable',
@@ -247,4 +357,51 @@ test('probeIosTouchReceiver: a failed read is unknown', async () => {
   });
 
   assert.deepEqual(verdict, { kind: 'unknown' });
+});
+
+test('a same-frame menu must be the identified hit or the anonymous hit’s immediate parent', () => {
+  const button = { type: 'Button', rect: TARGET };
+  const menu = {
+    type: 'PopUpButton',
+    identifier: 'league.page',
+    label: ' Portfolio  options ',
+    rect: { ...TARGET, x: 23, width: 355 },
+  };
+  const hit = {
+    identifier: ' league.page ',
+    label: 'Portfolio options',
+    rect: { ...TARGET, y: 211 },
+  };
+  assert.equal(classifyTouchReceiverReading(measured(hit), button, menu).kind, 'target');
+  assert.equal(
+    classifyTouchReceiverReading(measured({ rect: TARGET }, hit), button, menu).kind,
+    'target',
+  );
+  assert.equal(
+    classifyTouchReceiverReading(measured({ rect: TARGET }), button, { ...menu, rect: SCREEN })
+      .kind,
+    'target',
+  );
+  for (const other of [
+    { ...hit, identifier: 'cover' },
+    { ...hit, identifier: '' },
+    { ...hit, label: 'other' },
+    { ...hit, rect: SCREEN },
+    { rect: SCREEN },
+  ]) {
+    assert.equal(classifyTouchReceiverReading(measured(other, hit), button, menu).kind, 'other');
+  }
+  for (const parent of [
+    { ...menu, rect: SCREEN },
+    { ...menu, rect: undefined },
+    { ...menu, type: 'Other' },
+    { ...menu, identifier: '' },
+    undefined,
+  ]) {
+    assert.equal(classifyTouchReceiverReading(measured(hit), button, parent).kind, 'other');
+  }
+  assert.equal(
+    classifyTouchReceiverReading(measured(hit), { ...button, identifier: 'edit' }, menu).kind,
+    'other',
+  );
 });

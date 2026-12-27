@@ -15,7 +15,12 @@ import {
   filterDeviceInventoryProjection,
   type DeviceInventoryRequest,
 } from '@agent-device/contracts/device';
-import { androidDiscoveryCommandError, attachAndroidDiscoveryTimeout } from './adb-failure.ts';
+import {
+  androidDiscoveryCommandError,
+  assertAndroidHostSerialAvailable,
+  attachAndroidDiscoveryTimeout,
+  isAndroidHostSerialExcluded,
+} from './adb-failure.ts';
 import type { AndroidInventoryConfig } from './inventory-config.ts';
 import {
   inferAndroidAvdTarget,
@@ -228,6 +233,11 @@ async function listDeviceEntries(
   const accepted: AndroidDeviceEntry[] = [];
   for (const entry of entries) {
     if (allowlist && !allowlist.has(entry.serial)) continue;
+    // A provider's published tunnel belongs to its lease, not to the host.
+    if (isAndroidHostSerialExcluded(entry.serial)) {
+      if (entry.serial === context.selectedSerial) assertAndroidHostSerialAvailable(entry.serial);
+      continue;
+    }
     if (entry.rawModel !== 'droidsim' || !(await isApksimEndpoint(context, entry.serial))) {
       accepted.push(entry);
       continue;

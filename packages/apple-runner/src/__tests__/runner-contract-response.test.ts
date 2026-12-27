@@ -176,3 +176,26 @@ test('VoiceOver refuses to read while it cannot verify the session app owns the 
   assert.equal(error.details?.reason, 'voiceover_app_not_foreground');
   assert.equal(error.details?.dispatched, 'no');
 });
+
+describe('back bar titles', () => {
+  const titles = { barTitleBefore: 'Product', barTitleAfter: 'Automation' };
+  const refusal = (code: string, error: object) =>
+    buildRunnerResponseError({ ok: false, error: { code, message: 'back', ...error } }).details;
+
+  test('an unverified back publishes the title before and after the tap', () => {
+    const details = refusal('BACK_SWIPE_UNVERIFIED', titles);
+    assert.equal(details?.reason, 'back_swipe_unverified');
+    assert.equal(details?.barTitleBefore, 'Product');
+    assert.equal(details?.barTitleAfter, 'Automation');
+  });
+
+  test('another code, or a missing title, publishes neither', () => {
+    for (const details of [
+      refusal('BACK_SWIPE_NO_CHANGE', titles),
+      refusal('BACK_SWIPE_UNVERIFIED', { barTitleBefore: 'Product' }),
+    ]) {
+      assert.equal(details !== undefined && 'barTitleBefore' in details, false);
+      assert.equal(details !== undefined && 'barTitleAfter' in details, false);
+    }
+  });
+});

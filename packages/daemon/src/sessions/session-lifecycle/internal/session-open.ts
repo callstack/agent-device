@@ -4,6 +4,7 @@ import type { DaemonPlatformServices } from '../../../core/platform-services.ts'
 import { claimOwnerVisible } from '../../session-routing.ts';
 import { resolveRequestTargetDeviceSelection } from '../../../core/request-device-resolution.ts';
 import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import { OPEN_LAUNCH_ARGUMENTS_SUBJECT } from '@agent-device/contracts/application-lifecycle-runtime';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import {
   isAndroidAppSimulator,
@@ -58,13 +59,13 @@ import {
 import {
   completeOpenCommand,
   openNewSessionWithDeviceClaim,
+  resolveBorrowedAttemptClaim,
   renewOpenSessionClaim,
+  settleOpenOwnershipAfterPreparation,
   type SessionOpenResult,
 } from './session-open-execution.ts';
-import {
-  openSeesDeviceHeldByOtherUnderClaimLock,
-  withFailedOpenLaunchCleanup,
-} from './session-open-launch-cleanup.ts';
+import { withFailedOpenLaunchCleanup } from './session-open-launch-cleanup.ts';
+import { composeAndroidEmulatorLaunchStop } from '../../android-emulator-launch-stop.ts';
 import { resolveOpenRuntimeHintPlan } from '../../session-runtime.ts';
 import { admitOpenMetro } from './session-metro-forward.ts';
 import { requireOpenSessionAdmission } from './session-open-state.ts';
@@ -104,6 +105,7 @@ async function admitOpenRuntime(
   const admitted = await admitRuntimeUse<typeof use.required, readonly [], readonly []>({
     device,
     command: 'open',
+    subject: req.flags?.launchArgs?.length ? OPEN_LAUNCH_ARGUMENTS_SUBJECT : undefined,
     use,
     bindDevice: params.bindDevice,
     inspectFacts: params.inspectFacts,
@@ -233,6 +235,17 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
     const admitted = await admitOpenRuntime(params, req, device, session);
     if (admitted.type === 'response') return admitted;
     const { lifecycle, runtimeHintPlan } = admitted;
+    // #5129: a reopened attempt re-proves the parent claim it borrowed at open — the fact the
+    // record carries, never an inference — and re-verifies it after preparation, before effects.
+    const borrowed = resolveBorrowedAttemptClaim({
+      req,
+      host: params.host,
+      device,
+      sessionStore,
+      borrowedAtOpen: session.borrowedAttemptParent === true,
+    });
+    if (borrowed.kind === 'lost') return { type: 'response', response: borrowed.response };
+    const borrowedParentClaim = borrowed.kind === 'held' ? borrowed.claim : undefined;
     // The preparation can boot a device, clear native hints, or warm a runner. An existing
     // frame becomes stale before those effects, rather than after the later visible launch.
     requireOpenSessionAdmission(req, sessionStore, existingRef);
@@ -250,13 +263,15 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
     });
 
     requireOpenSessionAdmission(req, sessionStore, existingRef);
-    const reclaimed = await renewOpenSessionClaim(
+    const ownershipRefused = await settleOpenOwnershipAfterPreparation({
+      req,
+      host: params.host,
       device,
-      sessionStore.requireCurrent(existingRef).deviceClaim,
-      params.host.env,
-      (owner) => claimOwnerVisible(req, sessionStore, owner),
-    );
-    if (reclaimed) return { type: 'response', response: reclaimed };
+      ownClaim: sessionStore.requireCurrent(existingRef).deviceClaim,
+      borrowedClaim: borrowedParentClaim,
+      sessionStore,
+    });
+    if (ownershipRefused) return ownershipRefused;
 
     return await completeOpenCommand({
       req,
@@ -338,15 +353,14 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       launchReported = true;
       androidLaunchIdentity = identity;
     },
-    // #4867: while this open is still booting, a second open can bind to the booting serial and
-    // become the emulator's owner. Readiness asks this before it stops its own launch.
-    isAndroidEmulatorHeldByOther: (device) =>
-      openSeesDeviceHeldByOtherUnderClaimLock({
-        sessionStore,
-        sessionName,
-        workspace: requestCwd(req, params.host),
-        device,
-      }),
+    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+      sessionStore,
+      sessionName,
+      workspace: requestCwd(req, params.host),
+      command: req.command,
+      callerCwd: req.meta?.cwd,
+      deviceShutdownDenied: params.deviceShutdownDenied === true,
+    }),
   });
   const selection = booted ? { ...markSelectionBootOccurred(resolved), device: booted } : resolved;
   const device = selection.device;
@@ -404,5 +418,7 @@ export async function handleSessionOpenCommands(
     bindDevice: requireRuntimeBinding(params.bindDevice),
     openResponse,
     ref: result.ref,
+    launchedAtMs: result.launchedAtMs,
+    endedBy: result.endedBy,
   });
 }

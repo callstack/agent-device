@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import type { Server } from 'node:net';
-import { afterEach, test } from 'vitest';
+import net, { type Server } from 'node:net';
+import { afterEach, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { createUsbmuxRunnerTransport } from '../runner-usbmux.ts';
+import { createUsbmuxRunnerTransport, listUsbmuxDeviceUdids } from '../runner-usbmux.ts';
+import { readUsbmuxDevices } from '../runner-usbmux-protocol.ts';
 import { IOS_DEVICE } from './device-fixtures.ts';
 import {
   buildPacket,
@@ -324,4 +325,66 @@ test('reports a refused runner port as the runner not listening, not a cable pro
   assert.equal(appError.details?.usbmuxDeviceAttached, undefined);
   assert.match(appError.message, /not listening on the device port/);
   assert.doesNotMatch(String(appError.details?.hint), /cable/);
+});
+
+test.each([
+  [
+    'every listed device, over cable or Wi-Fi sync',
+    `<key>DeviceList</key><array>
+      <dict><key>DeviceID</key><integer>1</integer><key>Properties</key><dict>
+        <key>ConnectionType</key><string>USB</string>
+        <key>SerialNumber</key><string>${DEVICE_UDID}</string></dict></dict>
+      <dict><key>DeviceID</key><integer>2</integer><key>Properties</key><dict>
+        <key>ConnectionType</key><string>Network</string>
+        <key>SerialNumber</key><string>00000000-0000000000000002</string></dict></dict>
+    </array>`,
+    [DEVICE_UDID, '00000000-0000000000000002'],
+  ],
+  ['no device', '<key>DeviceList</key><array/>', []],
+  [
+    'a device the runner would select, wherever it is in the answer',
+    `<key>DeviceList</key><array/><key>DeviceList</key><array><dict><key>DeviceID</key>
+      <integer>1</integer><key>Properties</key><dict><key>SerialNumber</key>
+      <string>${DEVICE_UDID}</string></dict></dict></array>`,
+    [DEVICE_UDID],
+  ],
+  ['an unusable list as unknown', '<key>DeviceList</key><string/>', undefined],
+  ['an answer without a list as unknown', '<key>Number</key><integer>1</integer>', undefined],
+])('the usbmuxd device list reports %s', async (_name, body, expected) => {
+  const socketPath = await createSocketPath(socketDirectories);
+  await createFakeUsbmuxd(openServers, socketPath, async (socket) => {
+    assert.match(await readPacket(socket), /<string>ListDevices<\/string>/);
+    socket.end(buildPacket(`<plist><dict>${body}</dict></plist>`));
+  });
+  assert.deepEqual(await listUsbmuxDeviceUdids(undefined, socketPath), expected);
+});
+
+test('connecting and reading the usbmuxd device list share one time limit', async () => {
+  const limitMs = 1_000;
+  const connectMs = 100;
+  const socketPath = await createSocketPath(socketDirectories);
+  await createFakeUsbmuxd(openServers, socketPath, async (socket) => {
+    await readPacket(socket);
+  });
+  const connect = vi.spyOn(net, 'createConnection').mockImplementation(() => {
+    const socket = new net.Socket();
+    setTimeout(() => socket.connect(socketPath), connectMs);
+    return socket;
+  });
+  try {
+    await assert.rejects(readUsbmuxDevices(socketPath, limitMs), (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.match(error.message, /Timed out reading/);
+      assert.ok(Number(error.details?.timeoutMs) <= limitMs - connectMs / 2);
+      return true;
+    });
+  } finally {
+    connect.mockRestore();
+  }
+});
+
+test('a missing usbmuxd socket and a cancelled read reject', async () => {
+  const socketPath = await createSocketPath(socketDirectories);
+  await assert.rejects(listUsbmuxDeviceUdids(undefined, socketPath), { code: 'ENOENT' });
+  await assert.rejects(listUsbmuxDeviceUdids(AbortSignal.abort(), socketPath), /cancel/i);
 });

@@ -300,7 +300,7 @@ test.each(['ENOTSUP', 'EXDEV', 'EPERM'])(
       updatedAt: null,
     });
     const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
-      throw Object.assign(new Error(`${code}: link refused`), { code });
+      throw Object.assign(new Error(`${code}: link refused`), { code, syscall: 'link' });
     });
     try {
       for (const run of [
@@ -627,17 +627,13 @@ test.each([
     const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-code-');
     writeRecordFile(stateDir, ACTIVE_SESSION_FILE, recordFor('.active-session'));
     const unreadable = writeRecordFile(stateDir, 'demo.json', '{"session":');
-    const refusal = Object.assign(new Error(`${code}: refused`), { code });
-    const openSync = fs.openSync;
-    const spy =
-      refused === 'the guard'
-        ? vi.spyOn(fs, 'openSync').mockImplementation((file, ...rest) => {
-            if (String(file).endsWith('.records.reclaim.lock')) throw refusal;
-            return openSync(file, ...rest);
-          })
-        : vi.spyOn(fs, 'linkSync').mockImplementation(() => {
-            throw refusal;
-          });
+    const refusal = Object.assign(new Error(`${code}: refused`), { code, syscall: 'link' });
+    const linkSync = fs.linkSync;
+    const spy = vi.spyOn(fs, 'linkSync').mockImplementation((source, target) => {
+      const isGuard = String(target).endsWith('.records.reclaim.lock');
+      if (isGuard === (refused === 'the guard')) throw refusal;
+      linkSync(source, target);
+    });
     try {
       const failure = captureRefusal(() =>
         writeRemoteConnectionState({ stateDir, state: recordFor('demo') }),
@@ -656,8 +652,10 @@ test.each(['EROFS', 'EACCES'])(
   (code) => {
     const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-link-');
     writeRecordFile(stateDir, 'Demo.json', recordFor('Demo'));
-    const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
-      throw Object.assign(new Error(`${code}: refused`), { code });
+    const linkSync = fs.linkSync;
+    const link = vi.spyOn(fs, 'linkSync').mockImplementation((source, target) => {
+      if (String(target).endsWith('.records.reclaim.lock')) return linkSync(source, target);
+      throw Object.assign(new Error(`${code}: refused`), { code, syscall: 'link' });
     });
     try {
       assert.throws(() => removeRemoteConnectionState({ stateDir, session: 'Demo' }), { code });

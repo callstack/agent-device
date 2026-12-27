@@ -7,9 +7,21 @@ import {
   CONNECT_METRO_HINT_FLAGS,
   LEASE_DEVICE_SPEC_FLAGS,
   METRO_PREPARE_FLAGS,
+  PROVIDER_PROFILE_FLAG_KEYS,
 } from '@agent-device/command-registry/flag-groups';
 
 type SchemaOnlyCliCommandName = Exclude<LocalCliCommandName, CommandName>;
+
+const BUILD_FLAGS = [
+  'platform',
+  'builder',
+  'scheme',
+  'configuration',
+  'maxBuildMinutes',
+  'buildKeyEnv',
+  'sendSource',
+  'sendFile',
+] as const;
 
 const CONNECT_ALLOWED_FLAGS = [
   'target',
@@ -19,29 +31,7 @@ const CONNECT_ALLOWED_FLAGS = [
   'runId',
   'leaseId',
   'leaseBackend',
-  'providerApp',
-  'providerOsVersion',
-  'providerDeviceType',
-  'providerProject',
-  'providerBuild',
-  'providerSessionName',
-  'providerDeviceOrientation',
-  'providerGeoLocation',
-  'providerTimezone',
-  'providerAppiumVersion',
-  'providerLanguage',
-  'providerLocale',
-  'providerNetworkProfile',
-  'providerCustomNetwork',
-  'providerNoResignApp',
-  'providerNetworkLogs',
-  'providerNetworkHosts',
-  'providerEgressHosts',
-  'awsProjectArn',
-  'awsDeviceArn',
-  'awsAppArn',
-  'awsRegion',
-  'awsInteractionMode',
+  ...PROVIDER_PROFILE_FLAG_KEYS,
   ...LEASE_DEVICE_SPEC_FLAGS,
   'force',
   'noLogin',
@@ -65,6 +55,18 @@ const CONNECT_SUPPORTED_FLAGS = [
 ] as const;
 
 const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
+  build: {
+    text: {
+      summary: 'Preview sources or request an iOS build',
+      description:
+        'Stage tracked working files from the Git repository, including edits and tracked files that match ignore rules. Show edited and explicitly included files, tracked omissions, the count of omitted nonignored untracked files and totals. Use --json for the full list. Without --send-source the preview stays offline. To approve a paid build, specify --builder, --platform ios, --max-build-minutes, --build-key-env and --send-source. The secret check uses file names only. Before upload, the CLI says whether it will install the app. A selected target, session, saved connection or lease requires a booted iOS simulator with install, open and snapshot. With no selection, build uses a booted iPhone or iPad simulator. If several are booted, select one. If none are booted, build saves the app and prints an install command (built). For hosted devices, build first, then connect and install. When installing, the app must open with a successful first snapshot. On simulators with prepare, the runner must also confirm the app in the foreground (confirmed). Other simulators report opened without foreground confirmation. The CLI renews an existing daemon lease during the build. Vendor idle limits still apply. If the lease ends, disconnect, connect again and install the saved download. While the builder runs, Ctrl-C waits up to 10 seconds for cancellation confirmation. Press it again to stop waiting. If install or verification fails, retry with the printed install command and saved file. The vendor enforces --max-build-minutes on the build even if contact is lost. Queueing and preparation may add time. Only on a saved connect cloud session, the CLI sends a build receipt with a random attempt ID, builder and version, CLI version, platform, configuration, outcome, total and stage times and, when applicable, failed stage and reason code, excluding project names, paths, file names, bundle IDs, schemes, messages, vendor job IDs and keys. Set AGENT_DEVICE_NO_CLOUD_RECEIPTS=1 to disable build and readiness receipts.',
+      cliDetail:
+        'Before checking the simulator, build restores the lease for an existing cloud booking. It never books a new device. If the selected name or UDID does not match the booked device, the build stops before upload. Omit --ios-simulator-device-set for cloud bookings. Git filters other than lfs, ident, --skip-worktree and --assume-unchanged can hide local changes. The preview omits these files (hidden-edits) or marks them edited if included. Use --send-file once per hidden, untracked or sensitive file to include it. Paths start at the repository root. Sensitive names include .env, .env.*, .envrc, *.env, credentials.json, .npmrc, .netrc, id_rsa, id_ecdsa, id_ed25519 and files ending in .pem, .key, .p8, .p12, .pfx, .mobileprovision, .keystore or .jks. A link needs a staged target. External links, submodules and Git LFS pointers stop the preview.',
+    },
+    allowedFlags: BUILD_FLAGS,
+    explicitOnlyFlags: BUILD_FLAGS,
+    supportedFlags: COMMON_COMMAND_SUPPORTED_FLAG_KEYS,
+  },
   plugins: {
     text: {
       summary: 'Manage installed provider plugins',
@@ -93,7 +95,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Manage cloud login state',
       description:
-        'Manage cloud login state used by remote daemon and cloud device workflows. login keeps a stored, unexpired CLI session for the configured cloud and reports it; use --force to sign in again.',
+        'Manage cloud login state used by remote daemon and cloud device workflows. login keeps a stored, unexpired CLI session for the configured cloud and reports it; use --force to sign in again. logout removes the local login first, then tries to end the cloud session. Revoking the login ends all devices booked with it. If logout cannot end the session, revoke it in the cloud dashboard.',
     },
     usageOverride: 'auth status|login [--force]|logout',
     listUsageOverride: 'auth',
@@ -144,7 +146,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
         'List cloud offerings or start a hosted session with a CLI login or AGENT_DEVICE_CLOUD_API_KEY. After sign-in, connect cloud installs the DeviceRouter vendor plugins (@agent-device/router) whenever one is missing. If that install fails, it prints the plugins add command to run on stderr and books from the providers it has. For a custom cloud API, set AGENT_DEVICE_CLOUD_API_KEY_ORIGIN to the same origin as AGENT_DEVICE_CLOUD_BASE_URL. Use AGENT_DEVICE_DAEMON_AUTH_TOKEN for direct remote daemon connections. Direct providers validate credentials and resources before saving state and print any preparation needed before open.',
     },
     usageOverride:
-      'connect [cloud] list [--platform ios|android] [--form <form>] [--device <model>] [--os <version>] [--vendor <id>] [--live] [--json] | connect cloud [--platform ios|android] [--vendor <id>] [--max-minutes <minutes>] [--max-usd <decimal>] [--app-url <url>] [--needs <capability,...>] [--device <model>] [--os <version>] [--show-viewer] | connect [provider] [--target <target>] [--remote-config <path>] [--daemon-base-url <url>] [--tenant <id>] [--run-id <id>] [--lease-id <id>] [--lease-backend <backend>] [--force] [--no-login]',
+      'connect [cloud] list [--platform ios|android|harmonyos] [--form <form>] [--device <model>] [--os <version>] [--vendor <id>] [--live] [--json] | connect cloud [--platform ios|android|harmonyos] [--vendor <id>] [--max-minutes <minutes>] [--max-usd <decimal>] [--app-url <url>] [--needs <capability,...>] [--device <model>] [--os <version>] [--show-viewer] | connect [provider] [--target <target>] [--remote-config <path>] [--daemon-base-url <url>] [--tenant <id>] [--run-id <id>] [--lease-id <id>] [--lease-backend <backend>] [--force] [--no-login]',
     usageFlags: [],
     listUsageOverride: 'connect',
     positionalArgs: ['provider?|list'],
@@ -155,18 +157,20 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
   },
   connection: {
     text: {
-      summary: 'Inspect the saved remote connection',
-      description: 'Inspect active remote connection state',
+      summary: 'Inspect a saved connection or hosted session cost',
+      description:
+        'Read local state with status. Use cost with the cloud session ID and original cloud account to read a receipt, including after disconnect.',
     },
-    usageOverride: 'connection status',
+    usageOverride: 'connection status | connection cost <cloud-session-id>',
     listUsageOverride: 'connection',
-    positionalArgs: ['status'],
+    positionalArgs: ['status|cost', '[cloud-session-id]'],
     supportedFlags: ['remoteConfig', 'stateDir', 'session'],
   },
   disconnect: {
     text: {
       summary: 'Clear remote connection state and release leases',
-      description: 'Disconnect remote daemon state, stop owned Metro companion, and release lease',
+      description:
+        'Disconnect remote daemon state, stop owned Metro companion, and release lease. Hosted sessions report the cost when available. A pending stop waits up to two minutes and keeps the connection for retry',
     },
     listUsageOverride: 'disconnect',
     allowedFlags: ['shutdown', 'forget'],

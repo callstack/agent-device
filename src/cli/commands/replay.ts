@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
 import { parseReplayScriptDetailed, readReplayScriptMetadata } from '@agent-device/ad-script';
+import { readFileIdentity } from '@agent-device/host-kit/file';
 import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { writeCommandOutput } from './shared.ts';
 import type { ClientCommandHandler } from './router-types.ts';
@@ -57,6 +58,12 @@ async function handleReplayExportCommand({
     typeof flags.out === 'string' ? resolveUserPath(flags.out, { cwd: host.cwd }) : undefined;
   if (outputPath) {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    const outputIdentity = readFileIdentity(outputPath);
+    if (outputIdentity !== undefined && outputIdentity === readFileIdentity(sourcePath)) {
+      throw new AppError('INVALID_ARGS', 'replay export cannot overwrite its input script.', {
+        hint: 'Choose a different file for --out or omit --out to print the YAML.',
+      });
+    }
     fs.writeFileSync(outputPath, result.yaml);
   }
   // One folded `Warning:` line per export warning, like every other response warning.

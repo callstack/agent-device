@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
   canonicalDeviceId,
+  deviceIdentityFlag,
   devicesOverlap,
   hostDeviceIdOf,
   matchesPlatformSelector,
@@ -16,15 +17,57 @@ import {
   readHostProcessIdentityObservationsAsync,
 } from '@agent-device/host-kit/process';
 
-import { isSupersededDaemonOwner } from './daemon-registration.ts';
+import { isDaemonOwnerReachable, isSupersededDaemonOwner } from './daemon-registration.ts';
 import { resolveDeviceClaimRoot } from '@agent-device/host-kit/path-resolution';
 import { claimFileNameMatchesDeviceSelector } from './device-claim-paths.ts';
-import { decodeStoredDeviceClaimResult, type DeviceClaim } from './device-claim-record.ts';
+import {
+  decodeStoredDeviceClaimResult,
+  isAbandonedDeviceClaim,
+  type DeviceClaim,
+} from './device-claim-record.ts';
 
 export const INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE =
   'No supported automatic repair; inspect or move this file only after all users stopped.';
 
-export type DeviceClaimClassification = OwnerLiveness | 'inconsistent' | 'owner-daemon-superseded';
+/**
+ * The `close` that releases an abandoned claim, addressed to its recorded session and device in the
+ * owning daemon. It also ends a session of that name on that device, and is refused while the name
+ * belongs to a session elsewhere. Undefined where no client can reach that daemon, or where it would
+ * refuse the caller.
+ */
+export function abandonedDeviceClaimReleaseCommand(
+  claim: DeviceClaim,
+  quoteWord: (value: string) => string,
+): string | undefined {
+  const owner = {
+    pid: claim.ownerPid,
+    startTime: claim.ownerStartTime,
+    stateDir: claim.stateDir,
+  };
+  if (!claim.unleasedLocal || !isDaemonOwnerReachable(owner)) return undefined;
+  const { family, id } = claim.device;
+  const identityFlag = deviceIdentityFlag(family);
+  return [
+    'agent-device close',
+    // The explicit platform overrides an environment default that would refuse the device flag.
+    `--platform ${family}`,
+    ...(identityFlag ? [`--${identityFlag} ${quoteWord(id)}`] : []),
+    // A strip lock from the environment would move the close to a live session on another platform.
+    '--session-lock reject',
+    `--session ${quoteWord(claim.session)}`,
+    `--state-dir ${quoteWord(claim.stateDir)}`,
+  ].join(' ');
+}
+
+/**
+ * Whose the device is. `live` holds it for a session or a running request; `abandoned` holds it for
+ * neither, in a daemon that can still release it.
+ */
+export type DeviceClaimClassification =
+  | OwnerLiveness
+  | 'abandoned'
+  | 'inconsistent'
+  | 'owner-daemon-superseded';
 
 /** One inspected claim file. */
 export type InspectedDeviceClaim = {
@@ -272,9 +315,10 @@ function classifyInspectedClaim(
   // release it. #2031: a replaced daemon keeps running and keeps its claim, but
   // clients reach the successor published for its state dir instead, so the
   // claim names a session no `session list` reports and no `close` can reach.
-  const superseded =
-    liveness === 'live' && isSupersededDaemonOwner({ ...owner, stateDir: claim.stateDir });
-  return { ...entry, classification: superseded ? 'owner-daemon-superseded' : liveness };
+  if (liveness !== 'live') return { ...entry, classification: liveness };
+  if (isSupersededDaemonOwner({ ...owner, stateDir: claim.stateDir }))
+    return { ...entry, classification: 'owner-daemon-superseded' };
+  return { ...entry, classification: isAbandonedDeviceClaim(claim) ? 'abandoned' : 'live' };
 }
 
 /** Claims hidden by the default status view and exposed through `device status --stale`. */
@@ -288,6 +332,7 @@ export function deviceClaimRequiresStaleInspection(
     case 'owner-daemon-superseded':
       return true;
     case 'live':
+    case 'abandoned':
     case 'unknown':
     case 'inconsistent':
       return false;
@@ -312,6 +357,7 @@ const DEVICE_CLAIM_REFUSAL_REASONS: Readonly<
   Record<DeviceClaimClassification, DeviceClaimRefusalReason>
 > = Object.freeze({
   live: 'live-owner',
+  abandoned: 'live-owner',
   'owner-process-reused': 'owner-pid-reused',
   'owner-state-dir-gone': 'owner-process-still-running',
   unknown: 'owner-liveness-unknown',
@@ -349,6 +395,7 @@ export function deviceClaimOwnerCannotRelease(classification: DeviceClaimClassif
     case 'owner-daemon-superseded':
       return true;
     case 'live':
+    case 'abandoned':
     case 'owner-process-reused':
     case 'owner-state-dir-gone':
     case 'unknown':

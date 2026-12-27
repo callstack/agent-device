@@ -136,6 +136,56 @@ test('isolates thrown live-hook failures so later reporters and final rendering 
   assert.deepEqual(output.stderr, ['Reporter throwing onTestResult failed: sync boom\n']);
 });
 
+test('an unprintable live hook error still reports the hook and reaches the next reporter', () => {
+  const unprintable = Object.create(null);
+  for (const error of [unprintable, Object.assign(new Error(), { message: unprintable })]) {
+    const output = createRecordingContext();
+    const calls: string[] = [];
+    runReplayTestReporterProgress(
+      [
+        {
+          name: 'throwing',
+          onTestResult() {
+            throw error;
+          },
+        },
+        { name: 'later', onTestResult: () => calls.push('later') },
+      ],
+      { type: 'replay-test', file: 'flow.ad', status: 'pass', index: 1, total: 1 },
+      output.context,
+    );
+    assert.deepEqual(calls, ['later']);
+    assert.deepEqual(output.stderr, ['Reporter throwing onTestResult failed: Unprintable error\n']);
+  }
+});
+
+test('a failed diagnostic write does not interrupt later live reporters', () => {
+  const calls: string[] = [];
+  runReplayTestReporterProgress(
+    [
+      {
+        name: 'throwing',
+        onTestResult() {
+          throw new Error('hook failed');
+        },
+      },
+      { name: 'later', onTestResult: () => calls.push('later') },
+    ],
+    { type: 'replay-test', file: 'flow.ad', status: 'pass', index: 1, total: 1 },
+    {
+      ...context,
+      stderr: {
+        isTTY: false,
+        write() {
+          calls.push('write');
+          throw new Error('write failed');
+        },
+      },
+    },
+  );
+  assert.deepEqual(calls, ['write', 'later']);
+});
+
 test('reports rejected live hooks and never awaits pending live promises', async () => {
   const output = createRecordingContext();
   const calls: string[] = [];

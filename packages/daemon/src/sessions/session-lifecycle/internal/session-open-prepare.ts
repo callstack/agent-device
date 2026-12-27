@@ -2,6 +2,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import type {
   ApplicationLifecycleRuntimeOperations,
+  OpenTargetResolution,
   RuntimeHintsApplicationInput,
   StartMetroForward,
 } from '@agent-device/contracts/application-lifecycle-runtime';
@@ -18,10 +19,8 @@ import type { SessionSurface } from '@agent-device/contracts/session';
 import { resolveRunnerLogicalLeaseContext } from '../../../core/lease-context.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 
-export type OpenCommandDetails = {
+export type OpenCommandDetails = OpenTargetResolution & {
   startMetroForward?: StartMetroForward;
-  appBundleId?: string;
-  appName?: string;
   runtimeHints: SessionRuntimeHints | undefined;
   storedOptOut?: boolean;
   replacedRuntimeHints?: ReplacedRuntimeHints;
@@ -139,7 +138,8 @@ export async function prepareOpenCommandDetails(params: {
       runnerLeaseContext: resolveRunnerLogicalLeaseContext(req),
     },
   });
-  const { appBundleId, appName } = await runtime.operations.resolveOpenTarget(target);
+  const { appBundleId, appName, urlHandlerUnknown } =
+    await runtime.operations.resolveOpenTarget(target);
   const replacedRuntimeHints = await prepareRuntimeHintCleanup(
     runtimeHintPlan,
     runtime.operations.clearRuntimeHints,
@@ -150,6 +150,7 @@ export async function prepareOpenCommandDetails(params: {
   return {
     appBundleId,
     appName,
+    urlHandlerUnknown,
     startMetroForward: prepared?.startMetroForward,
     storedOptOut: existingSession && previous?.metroReverse === false,
     runtimeHints: applies ? runtimeHintPlan.runtime : undefined,

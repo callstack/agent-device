@@ -260,7 +260,7 @@ agent-device network dump 25 --include all
 - `network dump` reads recent HTTP(S) entries from one of three sources. On a Limrun session connected with `--provider-network-logs`, it reads the live tunnel capture. On other app and device sessions, and on a Limrun session without a live capture, it parses the session app log. On web sessions, it reads the managed `agent-browser` request history.
 - When the source is the app log, results depend on what the app writes to the platform log.
 - On Android, results include logcat timestamps, and status and duration can be filled in from adjacent GIBSDK packet lines when the URL is logged separately. Log streaming reattaches to the app's new process after a restart.
-- On iOS simulators, logs stream from inside the simulator, and `network dump` reads recent simulator log history when the live window is sparse. History reads only the processes under the app's own install path, so another installed app adds nothing, even one with the same executable name or an overlapping bundle id. Two installs of a byte-identical binary are not told apart. If the install path cannot be read, history is skipped and a note says so. History keeps the newest lines within the scan limit. `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` applies to history too. With an invalid pattern, history is skipped and a note says so.
+- On iOS simulators, logs stream from inside the simulator, and `network dump` reads recent simulator log history when the live window is sparse. History reads only the processes under the app's own install path, so another installed app adds nothing, even one with the same executable name or an overlapping bundle id. Two installs of a byte-identical binary are not told apart. If the install path cannot be read, history is skipped and a note says so. The live stream is scoped by the same install path and fails with `simulator-log-scope-unavailable` when that path cannot be read. History keeps the newest lines within the scan limit. `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` applies to history too. With an invalid pattern, `network dump` fails with `app_log_redact_pattern_invalid` before it queries the device.
 - On iOS, an entry from simulator history takes its status and duration from the system's task summary when the log holds one. The system log has no request method or body, so those fields stay empty unless the app logs them.
 - On iOS, `network dump` can return zero entries for real traffic when the app does not log request metadata to Unified Logging. The response notes tell an empty repro window apart from a log window with no network lines. Unified Logging holds no response bodies unless the app logs them, so the note on an empty dump points a React Native app to `react-devtools inspect` for the value a screen received. When the simulator log history does not answer within 4 seconds, the dump covers the live session log only and says so in a note.
 - On iOS, the system logs a request URL only when it opens a connection. Requests that reuse a keep-alive connection are reported against that connection's origin with `pathUnavailable: true`, their status, and timing. Requests whose connection opened before the scanned window are only counted in `unnamedRequests`. Treat an endpoint missing from an iOS dump as unproven, not as never called.
@@ -292,14 +292,16 @@ agent-device perf memory sample --json
 agent-device perf memory snapshot --kind android-hprof --out app.hprof
 agent-device perf memory snapshot --kind memgraph --out app.memgraph
 agent-device perf cpu profile start --kind xctrace --template "Time Profiler" --out app.trace
-agent-device perf cpu profile stop --kind xctrace --out app.trace
-agent-device perf cpu profile report --kind xctrace --out app-profile.json
+agent-device perf cpu profile stop --out app.trace
+agent-device perf cpu profile report --out app-profile.json
 agent-device perf cpu profile start --kind simpleperf --out cpu.perf.data
-agent-device perf cpu profile stop --kind simpleperf --out cpu.perf.data
-agent-device perf cpu profile report --kind simpleperf --out cpu-report.json
+agent-device perf cpu profile stop --out cpu.perf.data
+agent-device perf cpu profile report --out cpu-report.json
 agent-device perf trace start --kind perfetto --out app.perfetto-trace
-agent-device perf trace stop --kind perfetto --out app.perfetto-trace
+agent-device perf trace stop --out app.perfetto-trace
 ```
+
+Specify `--kind` when you start a CPU profile or trace. In the same session, `stop` uses the active capture’s kind. After you stop the capture, `perf cpu profile report` uses the last stopped CPU profile’s kind. If you supply `--kind` for either command, it must match.
 
 Keep the saved Simpleperf profile at its stop output path until you generate the report.
 
@@ -318,6 +320,7 @@ Keep the saved Simpleperf profile at its stop output path until you generate the
 - `open` returns app startup duration as `startup`.
 - On Android and supported Apple targets, use `metrics.fps.droppedFramePercent` for the health check and `metrics.fps.worstWindows` to line up jank clusters with logs, network activity, or recent actions.
 - Android frame health comes from `dumpsys gfxinfo <package> framestats` and memory from `dumpsys meminfo <package>`. Apple frame health comes from the xctrace Animation Hitches template, and memory from process RSS. Memory values are in kilobytes. Limrun iOS reports the physical footprint in bytes as `footprintBytes` and `peakFootprintBytes`. Footprint is the figure Xcode's memory gauge shows; it is not RSS, so do not compare it with local simulator samples.
+- `metrics.fps.refreshRateHz` and `frameDeadlineMs` describe the display the frame deadlines are measured against. Android reads the active rate from `dumpsys display` and omits both fields when the dump names several rates or the sampled frame intervals disagree with it. gfxinfo counts a frame as dropped when it misses its own vsync deadline, so a 30 Hz display allows about 33 ms per frame and a 60 Hz display about 17 ms. Apple devices report the display's maximum refresh rate from the xctrace trace. `droppedFramePercent` is dropped frames divided by rendered frames in the window, not a rate against a fixed 60 Hz budget.
 - Android frame health resets after each successful `perf frames` read and after `open <app>`. For a focused window, run `perf frames`, perform the interaction, then run `perf frames` again.
 - On physical iOS devices, `perf frames` records a short xctrace sample. Keep the device unlocked and connected, with the app in the foreground.
 - After an Android URL or deep-link `open`, including Expo Go and dev-client shells, agent-device tries to detect the foreground package. If the session still has no package, package-bound metrics stay unavailable until you run `open <app>`.

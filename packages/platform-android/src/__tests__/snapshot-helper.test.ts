@@ -623,6 +623,7 @@ test('captureAndroidSnapshotWithHelper gives adb command overhead and an output 
   let maxBuffer: number | undefined;
   await captureAndroidSnapshotWithHelper(
     {
+      deviceKey: 'android:emulator-5554',
       adb: async (args, options) => {
         if (args[0] === 'shell' && args[1] === 'rm') {
           return { exitCode: 0, stdout: '', stderr: '' };
@@ -657,6 +658,7 @@ test('captureAndroidSnapshotWithHelper wraps unparseable failed output with adb 
     () =>
       captureAndroidSnapshotWithHelper(
         {
+          deviceKey: 'android:emulator-5554',
           adb: async () => ({
             exitCode: 1,
             stdout: '',

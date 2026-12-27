@@ -31,7 +31,7 @@ async function pressThatLeftTheApp(): Promise<unknown> {
     async () => {
       await assertAndroidPressStayedInApp(
         session,
-        { command: 'press', targetLabel: '@e1' },
+        { command: 'press', targetLabel: '@e1', readAfterAction: async () => undefined },
         observation,
       );
       return null;

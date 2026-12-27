@@ -328,30 +328,393 @@ extension RunnerTests {
     /// deadline. Each read is a bounded testmanagerd request, not the AX client's synchronous read.
     @MainActor
     func testTouchReceiverReadAtALabeledElementNamesThatElement() throws {
+      try assertTouchReceiverReadNamesALabeledElement(landscape: false)
+    }
+
+    @MainActor
+    func testTouchReceiverReadAtALabeledElementInARotatedAppNamesThatElement() throws {
+      try XCTSkipUnless(XCUIScreen.screens.count == 1, "a foldable does not follow XCUIDevice.orientation")
+      try assertTouchReceiverReadNamesALabeledElement(landscape: true)
+    }
+
+    @MainActor
+    private func assertTouchReceiverReadNamesALabeledElement(landscape: Bool) throws {
       app.launch()
       defer {
         invalidateCachedTarget(reason: "unit_test_cleanup")
         app.terminate()
       }
       XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
-      let element = try XCTUnwrap(
+      let label = try XCTUnwrap(
         app.descendants(matching: .any).allElementsBoundByIndex.lazy
           .filter { $0.elementType != .application && $0.elementType != .window }
-          .first { !$0.label.isEmpty && $0.isHittable },
+          .first { !$0.label.isEmpty && $0.isHittable }?.label,
         "the fixture must show a labeled hittable element"
       )
-      let frame = element.frame
-      let started = Date()
-      let response = probeTouchReceiver(
-        app: app,
-        point: CGPoint(x: frame.midX, y: frame.midY),
-        targetFrame: frame
-      )
+      let restoreOrientation = landscape ? try rotateHostApp(landscape: true) : {}
+      defer { restoreOrientation() }
+      let element = app.descendants(matching: .any).matching(identifier: label).firstMatch
+      let (response, frame, seconds) = settledTouchReceiverProbe(of: element)
 
-      XCTAssertLessThan(Date().timeIntervalSince(started), 1.5)
+      XCTAssertLessThan(seconds, 1.5)
       XCTAssertEqual(response.data?.receiverRead, "measured")
       let chain = try XCTUnwrap(response.data?.receiverChain)
-      XCTAssertTrue(chain.contains { $0.label == element.label }, "\(chain)")
+      let receiver = try XCTUnwrap(chain.first { $0.label == label }, "\(chain)")
+      XCTAssertEqual(receiver.rect.x, frame.minX, accuracy: 1)
+      XCTAssertEqual(receiver.rect.y, frame.minY, accuracy: 1)
+      XCTAssertTrue(chain.contains { $0.isElement == true }, "\(chain)")
+    }
+
+    /// Probes the centre of `element` once its frame holds still. A turning app moves its views, and
+    /// an iPad app does not fill the screen until its turn ends.
+    @MainActor
+    private func settledTouchReceiverProbe(
+      of element: XCUIElement
+    ) -> (response: Response, frame: CGRect, seconds: TimeInterval) {
+      let deadline = Date().addingTimeInterval(appExistenceTimeout)
+      while true {
+        let frame = element.frame
+        let started = Date()
+        let response = probeTouchReceiver(
+          app: app, point: CGPoint(x: frame.midX, y: frame.midY), targetFrame: frame)
+        let seconds = Date().timeIntervalSince(started)
+        let settled = response.data?.receiverRead != "windowed" && element.frame == frame
+        if settled || Date() >= deadline { return (response, frame, seconds) }
+      }
+    }
+
+    /// Probes the centre of the cover-lab container with `identifier`: the measured chain that
+    /// ends at the first element holding the target frame, the parent run past an unnamed cover,
+    /// and the target frame the probe means to reach.
+    @MainActor
+    func measuredCoverLabReading(
+      identifier: String
+    ) throws -> (
+      chain: [TouchReceiverElementPayload],
+      pastCover: [TouchReceiverElementPayload]?,
+      targetFrame: CGRect
+    ) {
+      let container = app.descendants(matching: .any)[identifier]
+      XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let (response, targetFrame, _) = settledTouchReceiverProbe(of: container)
+      XCTAssertEqual(response.data?.receiverRead, "measured")
+      return (
+        try XCTUnwrap(response.data?.receiverChain),
+        response.data?.receiverPastCover,
+        targetFrame
+      )
+    }
+
+    /// #5533: a child that overflows its container and is hidden from accessibility answers the hit
+    /// test at the container's centre. The walk reports the bounded parent run past that unnamed
+    /// cover apart from the chain, and the run reaches the container that carries the target's
+    /// identity.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedHiddenChildReachesItsContainer() throws {
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(
+        identifier: "cover-lab-descendant"
+      )
+      let hit = try XCTUnwrap(chain.first)
+      // Explicit evidence the hit is the overflowing glyph: it holds the container's frame and is
+      // larger, carries no identifier, and the run past it is nonempty.
+      XCTAssertTrue(
+        hit.rect.cgRect.contains(targetFrame),
+        "the hit must hold the target frame: \(hit.rect)"
+      )
+      XCTAssertGreaterThan(hit.rect.width, targetFrame.width)
+      XCTAssertGreaterThan(hit.rect.height, targetFrame.height)
+      XCTAssertNil(hit.identifier, "the hit is the overflowing glyph: \(chain)")
+      XCTAssertEqual(hit.isElement, false, "a hidden glyph reports that it is no accessibility element: \(chain)")
+      let run = try XCTUnwrap(pastCover)
+      XCTAssertFalse(run.isEmpty)
+      XCTAssertEqual(chain.count, 1, "the chain keeps exactly the walk that ends at the cover: \(chain)")
+      XCTAssertTrue(
+        run.contains { $0.identifier == "cover-lab-descendant" && $0.isElement == true },
+        "the parent run must reach the container above the glyph: \(run)"
+      )
+    }
+
+    /// An accessible text inside the overflowing wrapper does not end the walk: the identified
+    /// container that takes the tap sits above the wrapper.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedWrapperWithAccessibleTextReachesItsContainer() throws {
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      XCTAssertTrue(app.staticTexts["Go"].waitForFixtureExistence(timeout: appExistenceTimeout))
+      let response = probeTouchReceiver(
+        app: app, point: CGPoint(x: 140, y: 220), targetFrame: CGRect(x: 120, y: 200, width: 40, height: 40))
+      let chain = try XCTUnwrap(response.data?.receiverChain)
+      XCTAssertEqual(chain.first?.label, "Go", "\(chain)")
+      XCTAssertEqual(chain.first?.isElement, true, "\(chain)")
+      XCTAssertEqual(chain.last?.rect, SnapshotRect(x: 117, y: 197, width: 46, height: 46), "\(chain)")
+      XCTAssertEqual(response.data?.receiverPastCover?.first?.identifier, "cover-lab-text-container")
+    }
+
+    /// The same shape in a turned app: the chain and the parent run report frames in the app's space.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedWrapperInARotatedAppReachesItsContainer() throws {
+      try XCTSkipUnless(XCUIScreen.screens.count == 1, "a foldable does not follow XCUIDevice.orientation")
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let restoreOrientation = try rotateHostApp(landscape: true)
+      defer { restoreOrientation() }
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(identifier: "cover-lab-text-container")
+      XCTAssertEqual(chain.first?.label, "Go", "\(chain)")
+      let container = try XCTUnwrap(pastCover?.first { $0.identifier == "cover-lab-text-container" }, "\(chain)")
+      XCTAssertEqual(container.rect.x, targetFrame.minX, accuracy: 1)
+      XCTAssertEqual(container.rect.y, targetFrame.minY, accuracy: 1)
+    }
+
+    /// The same shape under a named independent overlay: the walk ends at that named cover, so no
+    /// parent run is read at all, and the press stays refused as covered.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedHiddenChildStopsAtAnIndependentOverlay() throws {
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(
+        identifier: "cover-lab-overlay-target"
+      )
+      let hit = try XCTUnwrap(chain.first)
+      // The overlay holds the target frame, and the named cover ends the search: the chain keeps
+      // exactly that one element and no parent run is read past it.
+      XCTAssertTrue(
+        hit.rect.cgRect.contains(targetFrame),
+        "the overlay must hold the target frame: \(hit.rect)"
+      )
+      XCTAssertEqual(hit.identifier ?? "", "cover-lab-overlay")
+      XCTAssertEqual(chain.count, 1, "the named cover ends the walk: \(chain)")
+      XCTAssertTrue(
+        (pastCover ?? []).isEmpty,
+        "a named cover reads no parent run: \(pastCover ?? [])"
+      )
+    }
+  }
+#endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+  extension RunnerTests {
+    /// #5744: the walk's name test trims like the classifier's normalizedText: a whitespace-only
+    /// attribute is no name and does not end the search past a cover.
+    func testHasNormalizedTextTrimsWhitespaceTheWayTheClassifierDoes() {
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText("terms"))
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText(" terms "))
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText("\n\tterms \r"))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText("   "))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText("\n\t"))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText(nil))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText(NSNull()))
+    }
+  }
+#endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+  extension RunnerTests {
+    private static let remoteSheetViewport = SnapshotViewport.reported(
+      box: CGRect(x: 0, y: 0, width: 428, height: 926),
+      interfaceOrientation: RunnerInterfaceOrientation.portrait
+    )
+
+    /// The hit test takes a portrait-native point; the frames it answers with are in the app's space.
+    func testTouchReceiverGeometryTurnsThePointAndTheBoxWithTheApp() {
+      let proofFrame = CGRect(x: 0, y: 0, width: 402, height: 874)
+      let turned = CGRect(x: 0, y: 0, width: 874, height: 402)
+      let cases: [(String, Int, CGPoint, CGPoint, CGRect)] = [
+        ("unknown", 0, CGPoint(x: 100, y: 300), CGPoint(x: 100, y: 300), proofFrame),
+        ("portrait", RunnerInterfaceOrientation.portrait, CGPoint(x: 100, y: 300), CGPoint(x: 100, y: 300), proofFrame),
+        (
+          "upside down", RunnerInterfaceOrientation.portraitUpsideDown,
+          CGPoint(x: 100, y: 300), CGPoint(x: 302, y: 574), proofFrame
+        ),
+        (
+          "landscape left", RunnerInterfaceOrientation.landscapeLeft,
+          CGPoint(x: 399, y: 244), CGPoint(x: 244, y: 475), turned
+        ),
+        (
+          "landscape right", RunnerInterfaceOrientation.landscapeRight,
+          CGPoint(x: 399, y: 244), CGPoint(x: 158, y: 399), turned
+        ),
+      ]
+      for (name, orientation, point, native, box) in cases {
+        let geometry = Self.touchReceiverGeometry(fullScreenFrame: proofFrame, interfaceOrientation: orientation)
+        XCTAssertEqual(geometry.digitizerPoint(from: SurfacePoint(point)).point, native, name)
+        XCTAssertEqual(geometry.digitizerBasis.rect, box, name)
+      }
+    }
+
+    private static let remoteSheetOptionsTarget = CGRect(x: 120.67, y: 468.5, width: 94.33, height: 36)
+
+    private static func touchReceiverEntry(
+      automationType: XCUIElement.ElementType,
+      x: Double,
+      y: Double,
+      width: Double,
+      height: Double,
+      identifier: String? = nil,
+      label: String? = nil,
+      isRemote: Bool = false,
+      virtualContainer: [String: Any]? = nil
+    ) -> [String: Any] {
+      var entry: [String: Any] = [
+        "automationType": NSNumber(value: automationType.rawValue),
+        "rect": ["x": x, "y": y, "width": width, "height": height],
+      ]
+      if let identifier { entry["identifier"] = identifier }
+      if let label { entry["label"] = label }
+      if isRemote { entry["isRemote"] = true }
+      if let virtualContainer { entry["virtualContainer"] = virtualContainer }
+      return entry
+    }
+
+    private static func normalizedRemoteSheetChain(
+      _ leading: [[String: Any]],
+      targetFrame: CGRect = remoteSheetOptionsTarget
+    ) -> [TouchReceiverElementPayload]? {
+      let ancestors: [[String: Any]] = [
+        touchReceiverEntry(automationType: .navigationBar, x: 0, y: 0, width: 410, height: 130, identifier: "Example Domain", isRemote: true),
+        touchReceiverEntry(automationType: .other, x: 0, y: 0, width: 410, height: 526.33, isRemote: true),
+        touchReceiverEntry(automationType: .other, x: 9, y: 390.67, width: 410, height: 526.33, identifier: "ShareSheet.RemoteContainerView"),
+      ]
+      return normalizedTouchReceiverReading(
+        leading + ancestors,
+        targetFrame: targetFrame,
+        viewport: remoteSheetViewport
+      )?.chain
+    }
+
+    /// A target's own child inside a remote sheet reports local coordinates in the raw hit test;
+    /// normalizing through `SnapshotGeometrySpace.normalized` aligns both to the target rect and
+    /// stops at the first normalized ancestor larger than the target.
+    func testTouchReceiverChainTranslatesChildOfTargetInRemoteSheet() throws {
+      let normalized = try XCTUnwrap(
+        Self.normalizedRemoteSheetChain([
+          Self.touchReceiverEntry(automationType: .staticText, x: 123.67, y: 85.5, width: 70.33, height: 20.33, label: "Options", isRemote: true),
+          Self.touchReceiverEntry(automationType: .button, x: 111.67, y: 77.83, width: 94.33, height: 36, label: "Options", isRemote: true),
+        ])
+      )
+      XCTAssertEqual(normalized.count, 3)
+      XCTAssertEqual(normalized[0].label, "Options")
+      XCTAssertEqual(normalized[0].rect.x, 132.67, accuracy: 0.01)
+      XCTAssertEqual(normalized[0].rect.y, 476.17, accuracy: 0.01)
+      XCTAssertEqual(normalized[1].label, "Options")
+      XCTAssertEqual(normalized[1].rect.x, 120.67, accuracy: 0.01)
+      XCTAssertEqual(normalized[1].rect.y, 468.5, accuracy: 0.01)
+      XCTAssertEqual(normalized.map(\.type), ["StaticText", "Button", "NavigationBar"])
+      XCTAssertEqual(normalized.map(\.isElement), [nil, nil, nil], "an unreported element is not a proven container")
+      XCTAssertEqual(normalized[2].identifier, "Example Domain")
+      XCTAssertEqual(normalized[2].rect, SnapshotRect(x: 9, y: 390.67, width: 410, height: 130))
+    }
+
+    /// A separate element covering a target inside a translated sheet keeps its distinct identity
+    /// and translated screen frame so admission still classifies the touch as covered.
+    func testTouchReceiverChainPreservesCoveringElementInTranslatedSheet() throws {
+      let normalized = try XCTUnwrap(
+        Self.normalizedRemoteSheetChain([
+          Self.touchReceiverEntry(automationType: .other, x: 110, y: 70, width: 120, height: 48, identifier: "toast-cover", label: "Copied", isRemote: true),
+        ])
+      )
+      XCTAssertEqual(normalized.count, 1)
+      XCTAssertEqual(normalized[0].identifier, "toast-cover")
+      XCTAssertEqual(normalized[0].label, "Copied")
+      XCTAssertEqual(normalized[0].rect, SnapshotRect(x: 119, y: 460.67, width: 120, height: 48))
+    }
+
+    /// Remote web content under a `WebView` ancestor (identified via `automationType`, matching
+    /// the snapshot's published type table) stays in screen coordinates instead of shifting twice.
+    func testTouchReceiverChainDoesNotTranslateUnderWebViewAncestor() throws {
+      let viewport = SnapshotViewport.reported(
+        box: CGRect(x: 0, y: 0, width: 402, height: 874),
+        interfaceOrientation: RunnerInterfaceOrientation.portrait
+      )
+      let targetFrame = CGRect(x: 20, y: 640, width: 120, height: 24)
+      let chain: [[String: Any]] = [
+        Self.touchReceiverEntry(automationType: .link, x: 20, y: 640, width: 120, height: 24, label: "Learn more", isRemote: true),
+        Self.touchReceiverEntry(automationType: .other, x: 0, y: 0, width: 402, height: 317, isRemote: true),
+        Self.touchReceiverEntry(automationType: .webView, x: 0, y: 557.67, width: 402, height: 316.33),
+        Self.touchReceiverEntry(automationType: .window, x: 0, y: 0, width: 402, height: 874),
+      ]
+      let normalized = try XCTUnwrap(
+        Self.normalizedTouchReceiverReading(chain, targetFrame: targetFrame, viewport: viewport)?.chain
+      )
+      XCTAssertEqual(normalized[0].label, "Learn more")
+      XCTAssertEqual(normalized[0].rect, SnapshotRect(x: 20, y: 640, width: 120, height: 24))
+    }
+
+    /// When a full-screen in-process bridge separates the remote root from its host container,
+    /// keeping the full ancestor chain translates the field to the host's screen position.
+    func testTouchReceiverChainTranslatesAcrossFullScreenBridgeToHost() throws {
+      let viewport = SnapshotViewport.reported(
+        box: CGRect(x: 0, y: 0, width: 430, height: 932),
+        interfaceOrientation: RunnerInterfaceOrientation.portrait
+      )
+      let targetFrame = CGRect(x: 16, y: 840, width: 398, height: 44)
+      let chain: [[String: Any]] = [
+        Self.touchReceiverEntry(automationType: .searchField, x: 16, y: 705, width: 398, height: 44, label: "Search", isRemote: true),
+        Self.touchReceiverEntry(automationType: .other, x: 0, y: 0, width: 430, height: 797, isRemote: true),
+        Self.touchReceiverEntry(automationType: .other, x: 0, y: 0, width: 430, height: 932),
+        Self.touchReceiverEntry(automationType: .other, x: 0, y: 135, width: 430, height: 797, identifier: "Sheet.Host"),
+        Self.touchReceiverEntry(automationType: .window, x: 0, y: 0, width: 430, height: 932),
+      ]
+      let normalized = try XCTUnwrap(
+        Self.normalizedTouchReceiverReading(chain, targetFrame: targetFrame, viewport: viewport)?.chain
+      )
+      XCTAssertEqual(normalized[0].label, "Search")
+      XCTAssertEqual(normalized[0].rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
+    }
+
+    /// A Metal canvas `virtualContainer` inside a remote sheet shifts by the same delta and is
+    /// kept only when the translated container holds `targetFrame`.
+    func testTouchReceiverChainShiftsVirtualContainerInRemoteSheet() throws {
+      let targetFrame = CGRect(x: 20, y: 420, width: 100, height: 100)
+      let chain: [[String: Any]] = [
+        Self.touchReceiverEntry(
+          automationType: .other,
+          x: 0,
+          y: 0,
+          width: 410,
+          height: 500,
+          isRemote: true,
+          virtualContainer: [
+            "identifier": "photos_layout",
+            "rect": ["x": 0, "y": 0, "width": 410, "height": 500],
+          ]
+        ),
+        Self.touchReceiverEntry(automationType: .other, x: 9, y: 390, width: 410, height: 500, identifier: "PHPicker.Host"),
+      ]
+
+      let normalized = try XCTUnwrap(
+        Self.normalizedTouchReceiverReading(chain, targetFrame: targetFrame, viewport: Self.remoteSheetViewport)?.chain
+      )
+      XCTAssertEqual(
+        normalized[0].virtualContainer,
+        TouchReceiverVirtualContainerPayload(
+          identifier: "photos_layout",
+          rect: SnapshotRect(x: 9, y: 390, width: 410, height: 500)
+        )
+      )
+      let outsideTarget = CGRect(x: 20, y: 120, width: 100, height: 100)
+      let dropped = try XCTUnwrap(
+        Self.normalizedTouchReceiverReading(chain, targetFrame: outsideTarget, viewport: Self.remoteSheetViewport)?.chain
+      )
+      XCTAssertNil(dropped[0].virtualContainer)
     }
   }
 #endif

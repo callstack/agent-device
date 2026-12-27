@@ -64,6 +64,8 @@ import {
   appsRuntimeUse,
 } from '@agent-device/contracts/platform-runtime-operations';
 import { ensureAppsRuntimeReady, listAppsFromRuntime } from '../../../execution/apps-runtime.ts';
+import { composeAndroidEmulatorLaunchStop } from '../../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../../core/context.ts';
 import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
@@ -88,6 +90,8 @@ export type SessionInventoryCommandInput = Readonly<{
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   providerAppCatalog?: ProviderAppCatalog;
+  /** This daemon's policy denies `device-shutdown`, so a failed boot's launch stop may not signal. */
+  deviceShutdownDenied?: boolean;
 }>;
 
 export async function handleSessionInventoryCommands(
@@ -112,6 +116,7 @@ export async function handleSessionInventoryCommands(
         platformServices: params.platformServices,
         inspectFacts: params.inspectFacts,
         providerAppCatalog: params.providerAppCatalog,
+        deviceShutdownDenied: params.deviceShutdownDenied,
       });
     default:
       return null;
@@ -369,23 +374,20 @@ function isSessionOwnedAppStateAvailable(
   if (!session) return false;
   if (!isIosFamily(device) && !isMacOs(device)) return false;
   if (!selectorTargetsSessionDevice(flags, session)) return false;
-  return hasSessionAppIdentity(session) || hasMacSessionSurface(device, session);
+  return hasSessionAppIdentity(session) || hasAppleSessionSurface(device, session);
 }
 
 function hasSessionAppIdentity(session: NonNullable<ReturnType<SessionStore['get']>>): boolean {
   return Boolean(session.appName || session.appBundleId);
 }
 
-function hasMacSessionSurface(
+function hasAppleSessionSurface(
   device: DeviceInfo,
   session: NonNullable<ReturnType<SessionStore['get']>>,
 ): boolean {
-  return Boolean(
-    isMacOs(device) &&
-    session.surface !== undefined &&
-    session.surface !== 'app' &&
-    session.surface !== 'frontmost-app',
-  );
+  if (session.surface === undefined || session.surface === 'app') return false;
+  if (isMacOs(device)) return session.surface !== 'frontmost-app';
+  return isIosFamily(device) && session.surface === 'springboard';
 }
 
 async function handleAppsInventory(params: {
@@ -398,6 +400,7 @@ async function handleAppsInventory(params: {
   platformServices: DaemonPlatformServices;
   providerAppCatalog?: ProviderAppCatalog;
   inspectFacts?: InspectDeviceRuntimeFacts;
+  deviceShutdownDenied?: boolean;
 }): Promise<DaemonResponse> {
   const { req, bindDevice, inspectFacts, platformServices } = params;
   const providerCatalogResponse = await resolveProviderAppCatalogResponse(
@@ -420,7 +423,18 @@ async function handleAppsInventory(params: {
   const runtime = runtimeResolution.runtime;
   const readyDevice = await ensureAppsRuntimeReady(
     runtime,
-    resolveDeviceReadinessInput({ flags: req.flags ?? {}, env: params.env }),
+    resolveDeviceReadinessInput({
+      flags: req.flags ?? {},
+      env: params.env,
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore: params.sessionStore,
+        sessionName: params.sessionName,
+        workspace: requestCwd(req, params.sessionStore.host),
+        command: req.command,
+        callerCwd: req.meta?.cwd,
+        deviceShutdownDenied: params.deviceShutdownDenied === true,
+      }),
+    }),
   );
   const apps = await listAppsFromRuntime(runtime, readyDevice, appsFilter);
   return appsInventoryResponse(apps);

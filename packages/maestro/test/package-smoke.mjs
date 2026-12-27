@@ -1,3 +1,4 @@
+import { stagePluginTarball } from '../../../scripts/release-package-smoke.mjs';
 import { run } from './package-test-support.mjs';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -27,7 +28,10 @@ test('packed core excludes the engine and the managed plugin works without works
       ).trim(),
     );
     const pluginTarball = path.join(scratch, 'maestro.tgz');
-    run('pnpm', ['pack', '--out', pluginTarball], path.join(root, 'packages/maestro'));
+    const directory = path.join(root, 'packages/maestro');
+    stagePluginTarball(directory, pluginTarball, () =>
+      run('pnpm', ['pack', '--out', pluginTarball], directory),
+    );
     const integrity = `sha512-${crypto
       .createHash('sha512')
       .update(fs.readFileSync(pluginTarball))

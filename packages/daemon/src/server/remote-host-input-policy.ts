@@ -45,7 +45,7 @@ export function restrictRemoteHostInputs(request: DaemonRequest): DaemonRequest 
   if (command === 'test') {
     return { ...request, flags, ...(request.input ? { input } : {}), meta };
   }
-  if (!['screenshot', 'record', 'perf', 'trace'].includes(command)) {
+  if (!['screenshot', 'record', 'perf', 'trace', 'pull'].includes(command)) {
     if (fields.some((record) => record && Object.hasOwn(record, 'out'))) {
       throw remoteHostInputDenied('out');
     }
@@ -201,6 +201,7 @@ function remoteCapturePositionals(request: DaemonRequest): string[] {
       return [];
     case 'record':
     case 'trace':
+    case 'pull':
       return positionals.slice(0, 1);
     case 'perf':
       if (positionals[0]?.toLowerCase() === 'cpu') return positionals.slice(0, 5);

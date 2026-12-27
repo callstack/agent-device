@@ -10,7 +10,11 @@ import type {
   StartMetroForward,
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { AppsFilter } from '@agent-device/contracts/device';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
+import type {
+  HarmonyProviderBinding,
+  HarmonyServerEndpoint,
+} from '@agent-device/contracts/platform-plugin';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type {
   DeviceBindingRequest,
@@ -27,6 +31,7 @@ import type { ProviderPluginHost } from '@agent-device/plugins/host';
 
 type AndroidMechanics = typeof import('@agent-device/platform-android/mechanics');
 type AndroidAdbProvider = import('@agent-device/platform-android/mechanics').AndroidAdbProvider;
+type AndroidAdbRoute = import('@agent-device/platform-android/mechanics').AndroidAdbRoute;
 type AndroidAdbInvocation = import('@agent-device/platform-android/mechanics').AndroidAdbInvocation;
 type AndroidAdbExecutor = Parameters<AndroidMechanics['runAdbShell']>[0];
 type AndroidPerfOperations = Awaited<ReturnType<AndroidMechanics['createAndroidPerfOperations']>>;
@@ -62,10 +67,31 @@ export type ProviderAndroidHost = Readonly<{
     invocation?: AndroidAdbInvocation,
   ): AppError;
   /**
-   * The Android interactor for one leased device, bound to that lease's executor. The platform owns
-   * the interactor; the provider owns only the executor it answers through.
+   * The Android interactor for one leased device, bound to that lease's executor. Pass the current
+   * request's runner for cancellation and app-scoped helper sessions. The platform owns the
+   * interactor and the provider owns the executor.
    */
-  createLeaseInteractor(device: DeviceInfo, adb: AndroidAdbProvider): Interactor;
+  createLeaseInteractor(
+    device: DeviceInfo,
+    adb: AndroidAdbProvider,
+    runner?: Pick<RunnerContext, 'signal' | 'appBundleId'>,
+  ): Interactor;
+  /**
+   * A new adb route for one lease or provider session, to set on the provider it hands out. Helper
+   * state is keyed by it. `teardown` reaches the lease's device without the public executor, which
+   * stops answering before the lease ends; only {@link ProviderAndroidHost.closeAdbRoute} uses it.
+   */
+  createAdbRoute(options?: { teardown?: AndroidAdbExecutor }): AndroidAdbRoute;
+  /**
+   * Closes a route before its lease is released or its tunnel disconnects: its helper stops through
+   * the teardown transport, and its helper state is dropped. A lease shared by sessions closes once.
+   */
+  closeAdbRoute(route: AndroidAdbRoute): Promise<void>;
+  /**
+   * Keeps a serial this provider publishes on the host adb server out of host discovery and host
+   * use until the returned release runs. Exclude before the connect; release after the disconnect.
+   */
+  excludeHostSerial(serial: string): () => void;
   bindRuntimeHints(
     device: DeviceInfo,
     adb: AndroidAdbProvider,
@@ -165,6 +191,13 @@ export type ProviderHostKit = Readonly<{
 export type ProviderHostCapabilities = Readonly<{
   /** The daemon's own state directory. */
   stateDir: string;
+  /**
+   * Binds the installed HarmonyOS plugin to the HDC server that `endpoint` names at each command.
+   * The provider runs that server and calls `close` when its runtime ends.
+   */
+  loadHarmony(
+    endpoint: () => HarmonyServerEndpoint,
+  ): Promise<HarmonyProviderBinding & { close(): Promise<void> }>;
   loadAndroid(): Promise<ProviderAndroidHost>;
   loadApple(): Promise<ProviderAppleHost>;
   loadHostKit(): Promise<ProviderHostKit>;

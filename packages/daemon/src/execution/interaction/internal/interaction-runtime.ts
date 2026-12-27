@@ -134,6 +134,17 @@ export async function createInteractionRuntimeForRoute(
  * the macOS desktop, and every other platform never hold the hook — their guard refuses on the
  * bulk-tree verdict unchanged.
  */
+function sessionContextWithSurface(
+  contextFromFlags: InteractionRouteInput['contextFromFlags'],
+  flags: InteractionRuntimeInput['flags'],
+  session: InteractionRuntimeInput['session'],
+): DaemonCommandContext {
+  return {
+    ...contextFromFlags(flags, session.appBundleId, session.trace?.outPath),
+    ...(session.surface === undefined ? {} : { surface: session.surface }),
+  };
+}
+
 function readOffscreenTargetRescue(
   params: InteractionRouteInput & {
     touchExecutor?: BoundTouchExecutor;
@@ -150,7 +161,7 @@ function readOffscreenTargetRescue(
       rootViewport,
       querySelector,
       execution: runtimeExecutionFromContext(
-        params.contextFromFlags(params.req.flags, session.appBundleId, session.trace?.outPath),
+        sessionContextWithSurface(params.contextFromFlags, params.req.flags, session),
       ),
     });
 }
@@ -176,7 +187,7 @@ function readTouchReceiverProbe(
       signal,
       querySelector,
       execution: runtimeExecutionFromContext(
-        params.contextFromFlags(params.req.flags, session.appBundleId, session.trace?.outPath),
+        sessionContextWithSurface(params.contextFromFlags, params.req.flags, session),
       ),
     });
 }
@@ -235,8 +246,7 @@ function createInteractionAgentDevice(params: InteractionRuntimeInput) {
 
 function createInteractionBackend(params: InteractionRuntimeInput): AgentDeviceBackend {
   const { flags, session } = params;
-  const gestureContext = () =>
-    params.contextFromFlags(flags, session.appBundleId, session.trace?.outPath);
+  const gestureContext = () => sessionContextWithSurface(params.contextFromFlags, flags, session);
   return {
     platform: publicPlatformString(session.device),
     captureSnapshot: async (context, options): Promise<BackendSnapshotResult> => ({

@@ -525,6 +525,30 @@ test('scoped modal capture admits complete unscoped evidence without inventing a
   await assert.rejects(capture(wire).snapshot(), { code: 'COMMAND_FAILED' });
 });
 
+test('snapshot warns about a SpringBoard overlay without replacing the app tree', async () => {
+  const interactor = createAppleInteractor(IOS_SIMULATOR, {}, createLiveTestHostEnvironment(), {
+    hasLiveSession: () => true,
+    runCommand: async () => ({
+      nodes: [
+        {
+          index: 0,
+          type: 'Application',
+          label: 'App',
+          rect: { x: 0, y: 0, width: 390, height: 844 },
+        },
+      ],
+      springboardOverlay: true,
+    }),
+  });
+  const snap = presentedSnapshot(await interactor.snapshot());
+  assert.equal(snap.nodes?.[0]?.label, 'App');
+  assert.equal(snap.systemSurface, undefined);
+  assert.equal(
+    snap.warnings?.some((warning) => warning.includes('open --surface springboard')),
+    true,
+  );
+});
+
 // #1634 P2: the backend pin must actually reach the wire — the daemon test
 // stops at the dispatch context and the Swift test starts at the parsed
 // command, so this is the assertion that fails if the interactor stops

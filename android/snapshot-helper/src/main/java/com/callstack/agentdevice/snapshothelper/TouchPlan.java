@@ -19,7 +19,7 @@ final class TouchPlan {
   final int durationMs;
   final PointerPath[] pointers;
 
-  private TouchPlan(String kind, int durationMs, PointerPath[] pointers) {
+  TouchPlan(String kind, int durationMs, PointerPath[] pointers) {
     this.kind = kind;
     this.durationMs = durationMs;
     this.pointers = pointers;

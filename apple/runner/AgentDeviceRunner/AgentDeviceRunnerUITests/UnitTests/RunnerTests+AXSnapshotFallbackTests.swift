@@ -60,39 +60,15 @@ extension RunnerTests {
   /// present a capped capture as complete. Goes red if either miss-path
   /// increment in extendSnapshotFrontiers is removed.
   func testDeepExtensionCountsMissedFrontiers() {
-    // Element vanished (list churn between serialization and extension): the
-    // fabricated snapshot answers nil for accessibilityElement — missed, and
-    // no request call is consumed. (An explicit nil property: bare NSObject
-    // resolves the key through a UIKit category and would take the call path.)
-    let orphan = RunnerAXSnapshotFrontier()
-    orphan.snapshot = FrontierSnapshotWithoutElementForTesting()
-    orphan.node = NSMutableDictionary()
-    // Re-rooted request fails: the element resolves but the client cannot
-    // serve requestSnapshotForElement — one consumed call AND a miss.
-    let unreachable = RunnerAXSnapshotFrontier()
-    unreachable.snapshot = FrontierSnapshotWithElementForTesting()
-    unreachable.node = NSMutableDictionary()
-
-    var nodeCount = 0
-    var truncated = ObjCBool(false)
-    let outcome = RunnerAXSnapshotBridge.extend(
-      NSMutableArray(array: [orphan, unreachable]),
-      axClient: NSObject(),
-      attributes: [],
-      maxDepth: 56,
-      maxNodes: 5_000,
-      nodeCount: &nodeCount,
-      truncated: &truncated,
-      callsAllowed: 8,
-      mergedLeaves: nil,
-      deadline: nil
-    )
-
+    let response = RootOnlyAXClient().capture(
+      children: [["label": "orphan"], ["label": "unreachable", "accessibilityElement": NSObject()]],
+      extensionLimit: 8)
+    let outcome = response[RunnerAXSnapshotDeepExtensionKey] as? [String: Any]
     XCTAssertEqual(outcome?[RunnerAXSnapshotDeepExtensionMissedKey] as? Int, 2)
     XCTAssertEqual(outcome?[RunnerAXSnapshotDeepExtensionCallsKey] as? Int, 1)
     XCTAssertEqual(outcome?[RunnerAXSnapshotDeepExtensionPendingKey] as? Int, 0)
     XCTAssertEqual(outcome?[RunnerAXSnapshotDeepExtensionNodesAddedKey] as? Int, 0)
-    XCTAssertFalse(truncated.boolValue)
+    XCTAssertEqual(response["truncated"] as? Bool, false)
     // And the consumer verdict over exactly this outcome: still depth-limited.
     XCTAssertTrue(
       Self.privateAXDepthLimited(
@@ -288,11 +264,9 @@ extension RunnerTests {
 
     // 3. A capture in that state discloses the skip rather than presenting the
     //    unread elements as action-free — and spends no read budget doing it.
-    let leaf = RunnerAXSnapshotFrontier()
-    leaf.snapshot = FrontierSnapshotWithElementForTesting()
-    leaf.node = NSMutableDictionary(dictionary: ["label": "feedItem", "children": []])
-    let coverage = RunnerAXSnapshotBridge.annotateCustomActions(
-      onMergedLeaves: [leaf], axClient: hung, limit: 12, rootFrame: .zero, deadline: nil)
+    let response = hung.capture(
+      children: [["label": "feedItem", "accessibilityElement": element]], actionLimit: 12)
+    let coverage = response[RunnerAXSnapshotCustomActionsKey] as? [String: Any] ?? [:]
     XCTAssertEqual(coverage[RunnerAXSnapshotCustomActionsBlockedKey] as? Bool, true)
     XCTAssertEqual(coverage[RunnerAXSnapshotCustomActionsReadKey] as? Int, 0)
     XCTAssertEqual(coverage[RunnerAXSnapshotCustomActionsCandidatesKey] as? Int, 1)
@@ -517,10 +491,33 @@ extension RunnerTests {
   }
 }
 
+/// Only the application request succeeds. Re-rooting at a child returns no snapshot.
+private class RootOnlyAXClient: NSObject {
+  private let application = NSObject()
+  private var children: [[String: Any]] = []
+
+  func capture(
+    children: [[String: Any]], extensionLimit: Int = 0, actionLimit: Int = 0
+  ) -> [String: Any] {
+    self.children = children
+    return RunnerAXSnapshotBridge.snapshotTree(
+      withClient: self, target: application, maxDepth: 2, maxNodes: 100,
+      deepExtensionCallLimit: extensionLimit, customActionLimit: actionLimit, deadline: nil)
+  }
+
+  @objc(requestSnapshotForElement:attributes:parameters:error:)
+  func requestSnapshot(
+    forElement element: NSObject, attributes: Any, parameters: [String: Any], error: NSErrorPointer
+  ) -> Any? {
+    guard element === application else { return nil }
+    return ["children": children]
+  }
+}
+
 /// Stands in for an AX client whose `attributesForElement:` never returns —
 /// the wedged-server case the containment exists for. `release()` lets the
 /// hung call finish so recovery is observable.
-private final class HungAXClientForTesting: NSObject {
+private final class HungAXClientForTesting: RootOnlyAXClient {
   private let gate = DispatchSemaphore(value: 0)
   private let releasedOnce = NSLock()
   private var released = false
@@ -546,17 +543,5 @@ private final class HungAXClientForTesting: NSObject {
     released = true
     gate.signal()
   }
-}
-
-/// Minimal snapshot stand-in whose accessibilityElement resolves (so the
-/// extension proceeds to the request) while the paired fake client cannot
-/// serve it — the failed-re-root miss path.
-private final class FrontierSnapshotWithElementForTesting: NSObject {
-  @objc let accessibilityElement = NSObject()
-}
-
-/// The vanished-element case: KVC resolves the property and gets nil.
-private final class FrontierSnapshotWithoutElementForTesting: NSObject {
-  @objc let accessibilityElement: NSObject? = nil
 }
 #endif

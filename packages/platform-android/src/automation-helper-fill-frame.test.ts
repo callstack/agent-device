@@ -3,15 +3,17 @@ import { beforeEach, expect, test, vi } from 'vitest';
 const SESSION_HELPER = { packageName: 'snapshot-helper', runner: 'runner' };
 
 vi.mock('./snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(async () => ({
     helper: SESSION_HELPER,
     port: 1234,
     commands: new Set(['input']),
   })),
   stopAndroidSnapshotHelperSession: vi.fn(),
+  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 vi.mock('./automation-helper-artifact.ts', () => ({
-  prepareAndroidAutomationHelper: vi.fn(async () => ({ artifact: {} })),
+  planAndroidAutomationHelper: vi.fn(async () => ({ artifact: {} })),
   androidAutomationHelperIdentity: vi.fn(() => SESSION_HELPER),
 }));
 // The real encoder, frame builder and byte cap own this scenario; only the socket is doubled.

@@ -6,6 +6,8 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { asAppError } from '@agent-device/kernel/errors';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { resolveDeviceReadinessInput } from '../../core/device-readiness-input.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../core/context.ts';
 import {
   markSelectionBootOccurred,
   type DeviceSelectionResult,
@@ -127,6 +129,14 @@ export async function handleBootCommand(
     flags,
     env: params.host.env,
     deadlineAtMs: startupDeadlineAtMs(flags.timeoutMs),
+    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+      sessionStore: params.sessionStore,
+      sessionName: params.sessionName,
+      workspace: requestCwd(params.req, params.host),
+      command: params.req.command,
+      callerCwd: params.req.meta?.cwd,
+      deviceShutdownDenied: params.deviceShutdownDenied === true,
+    }),
   });
   const device =
     plan.kind === 'boot-target-headless'

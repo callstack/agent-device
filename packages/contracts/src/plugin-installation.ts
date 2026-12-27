@@ -85,6 +85,20 @@ export function pluginInstallationHint(
     hint: `Install:\n  ${installCommand}\nThen retry your original command. If a local daemon is already running, close its sessions and run agent-device daemon stop with the same --state-dir before retrying.`,
   };
 }
+
+/** Refuses a device request for a provider whose plugin offers builds only. */
+export function buildsOnlyProviderError(provider: string): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    `Provider "${provider}" offers builds only, not devices.`,
+    {
+      reason: PLUGIN_INSTALLATION_REASONS.buildsOnly.reason,
+      provider,
+      hint: `Use agent-device build --builder ${provider}. To connect to a device, choose another provider.`,
+    },
+  );
+}
+
 /**
  * Engine-free install-hint catalog for the optional platform families (ADR 0034): each family
  * maps to its package in the maintainer-controlled `@agent-device/*` scope. It is vetted

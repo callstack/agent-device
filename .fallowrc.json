@@ -10,7 +10,7 @@
     // which dependency analysis cannot follow from the exec's path string.
     "scripts/release-install-hints.ts",
     "packages/provider-aws-device-farm/test/package-smoke.mjs",
-    "packages/provider-adc/src/adb-server.mjs",
+    "packages/provider-adc/src/device-server.mjs",
     "packages/provider-adc/tsdown.config.ts",
     "packages/provider-limrun/test/package-smoke.mjs",
     "packages/provider-browserstack/test/package-smoke.mjs",
@@ -57,6 +57,7 @@
     "packages/react-native/src/companion/companion-tunnel.ts",
     "src/daemon.ts",
     "packages/capture-kit/src/png-worker.ts",
+    "packages/capture-kit/src/app-log-redaction-worker.ts",
     "packages/maestro/src/daemon-port/run-script-child.ts",
     "packages/maestro/src/daemon-port/run-script-http-child.ts",
     "scripts/patch-xcuitest-runner-icon.ts",

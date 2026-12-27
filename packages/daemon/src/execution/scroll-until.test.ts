@@ -4,7 +4,11 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import { DEFAULT_SCROLL_UNTIL_PASSES } from '@agent-device/contracts/scroll-command';
-import { formatScrollUntilMessage, runScrollUntilVisible } from './scroll-until.ts';
+import {
+  defaultListPass,
+  formatScrollUntilMessage,
+  runScrollUntilVisible,
+} from './scroll-until.ts';
 
 /** The provenance every `SnapshotResult` carries; the fields under test are the rest. */
 function capture(fields: Partial<SnapshotResult>): SnapshotResult {
@@ -79,6 +83,7 @@ async function run(params: {
     selector: params.selector ?? 'label=Email',
     direction: 'down',
     platform: 'ios',
+    avoidOverlays: true,
     ...(params.passLimit === undefined ? {} : { passLimit: params.passLimit }),
     capture: async () => params.captures[Math.min(index++, params.captures.length - 1)]!,
     scroll: async () => {
@@ -199,7 +204,9 @@ test('a vertical scroll that moves nothing gives up early instead of spending th
       assert.ok(error instanceof AppError);
       assert.equal(error.details?.reason, 'scroll_until_no_progress');
       assert.equal(error.details?.passes, 3);
-      assert.match(String(error.details?.hint), /may not be reaching this container/);
+      const hint = String(error.details?.hint);
+      assert.match(hint, /may have ended, or the scroll may not be reaching this container/);
+      assert.match(hint, /Check the selector.*gesture pan.*swipe x1 y1 x2 y2.*fling can coast/);
       return true;
     },
   );
@@ -293,6 +300,7 @@ test('a horizontal scroll has no edge signal and is bounded by the budget alone'
         selector: 'label=Missing',
         direction: 'right',
         platform: 'ios',
+        avoidOverlays: true,
         passLimit: 3,
         capture: async () => capture({ nodes: tree(200) }),
         scroll: async () => {
@@ -317,6 +325,7 @@ test('the default budget is the shared constant', async () => {
         selector: 'label=Missing',
         direction: 'right',
         platform: 'ios',
+        avoidOverlays: true,
         capture: async () => capture({ nodes: tree(200) }),
         scroll: async () => ({}),
       }),
@@ -411,4 +420,15 @@ test('the success message distinguishes an already visible target from a scrolle
     formatScrollUntilMessage('down', 'id=email', 3),
     'Scrolled down 3 passes until id=email was visible',
   );
+});
+
+test('only a default pass over an uncovered measured list is offered for sizing', () => {
+  const containerRect = { x: 0, y: 100, width: 400, height: 640 };
+  const bar = { x: 0, y: 680, width: 400, height: 60 };
+  assert.deepEqual(defaultListPass({}, { containerRect }), { listPassRect: containerRect });
+  assert.deepEqual(defaultListPass({}, { containerRect, startOccluders: [bar] }), {});
+  assert.deepEqual(defaultListPass({}, undefined), {});
+  for (const explicit of [{ amount: 0.5 }, { pixels: 300 }, { durationMs: 16 }]) {
+    assert.deepEqual(defaultListPass(explicit, { containerRect }), {});
+  }
 });

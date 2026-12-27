@@ -145,6 +145,12 @@ export type SnapshotCoveringNode = {
    */
   persistentBar?: true;
   /**
+   * Set only by the touch receiver check, when the element a touch reaches lies inside the target's
+   * rect. That element can be the target's own content, a nested control or an overlay. The
+   * occlusion scan never sets it, because a cover it finds is a separate element.
+   */
+  insideTarget?: true;
+  /**
    * Set when the cover is a persistent bar and scrolling can reveal the covered node clear of the
    * bar: a scrollable ancestor of the node reports hidden content toward the bar
    * (`hiddenContentBelow` with its frame reaching above the bar, or `hiddenContentAbove` with its
@@ -197,7 +203,7 @@ type SnapshotNodeFields = {
   enabled?: boolean;
   selected?: boolean;
   /** Checked state of a checkable control (switch, checkbox, radio); absent means not checkable or unavailable. */
-  checked?: boolean;
+  checked?: boolean | 'mixed';
   focused?: boolean;
   /** Accessibility heading flag an app set on the node; absent means not a heading or unavailable. */
   heading?: boolean;
@@ -216,6 +222,8 @@ type SnapshotNodeFields = {
   selectionStart?: number;
   selectionEnd?: number;
   visibleToUser?: boolean;
+  /** Raw Android snapshots only. Absent when the helper did not report accessibility importance. */
+  importantForAccessibility?: boolean;
   /** UIKit `isUserInteractionEnabled`; absent means the producer did not read it, not false. */
   userInteractionEnabled?: boolean;
   hittable?: boolean;

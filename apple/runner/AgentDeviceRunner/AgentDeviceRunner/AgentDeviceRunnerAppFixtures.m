@@ -37,6 +37,26 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
   return alert;
 }
 
+static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel *answer) {
+  UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"Delete this draft?"
+                                                                  message:nil
+                                                           preferredStyle:UIAlertControllerStyleActionSheet];
+  [dialog addAction:[UIAlertAction actionWithTitle:@"Delete"
+                                             style:UIAlertActionStyleDestructive
+                                           handler:^(UIAlertAction *action) {
+                                             (void)action;
+                                             answer.text = @"Deleted";
+                                           }]];
+  [dialog addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                             style:UIAlertActionStyleCancel
+                                           handler:^(UIAlertAction *action) {
+                                             (void)action;
+                                             answer.text = @"Cancelled";
+                                           }]];
+  dialog.popoverPresentationController.sourceView = anchor;
+  return dialog;
+}
+
 @interface AgentDeviceRunnerFixtureViewController : AgentDeviceRunnerViewController
 @end
 
@@ -44,7 +64,7 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
 // so the bar shows UIKit's system back button; the interactive pop is off, so only that button can
 // pop it. `--blocked-back` keeps that button but replaces its action, so pressing it navigates
 // nowhere. `--shifting-back` makes that press move the bar down instead, so the back button moves
-// without any navigation. `--ticking-title` counts the detail screen's title down every 0.2 s, as a timer does (`--fast-ticking-title`: every 0.02 s),
+// without any navigation, and `--retitling-back` makes it change the title once instead. `--ticking-title` counts the detail screen's title down every 0.2 s, as a timer does (`--fast-ticking-title`: every 0.02 s),
 // so its bar changes without any navigation. `--custom-back-item` instead puts a bar button titled
 // "Back" on the root, which is not the system back button and must never be pressed.
 // `--floating-back` hides the bar's back button and floats an unlabeled one in the screen's content
@@ -54,6 +74,9 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
 // bottom of the detail screen, which is not the system back button; `--moving-content-back` also moves
 // it every 0.05 s; `--top-content-back` puts it just below the bar instead. The root's label reports
 // what happened. `--alert-back` makes the back press present an alert over the screen instead of popping.
+// `--same-back-title` sets `backButtonDisplayMode = .minimal` on the root and the detail screen and
+// pushes a third screen. On iOS 27 every such back button reads "Back", so a pop between the two
+// pushed screens keeps the back button's label and only the bar title changes.
 @interface AgentDeviceBackNavigationFixture : UINavigationController <UINavigationControllerDelegate>
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) NSTimer *titleTimer;
@@ -89,9 +112,12 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
     if (blockedBack) {
       if (@available(iOS 16.0, *)) {
         BOOL shifting = [NSProcessInfo.processInfo.arguments containsObject:@"--shifting-back"];
+        BOOL retitling = [NSProcessInfo.processInfo.arguments containsObject:@"--retitling-back"];
         __weak UINavigationController *weakSelf = self;
+        __weak UIViewController *weakDetail = detail;
         detail.navigationItem.backAction = [UIAction actionWithHandler:^(__kindof UIAction *action) {
           if (shifting) weakSelf.additionalSafeAreaInsets = UIEdgeInsetsMake(30, 0, 0, 0);
+          if (retitling) weakDetail.title = @"Unsaved changes";
         }];
       }
     }
@@ -172,6 +198,14 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
       }];
     }
     [self pushViewController:detail animated:NO];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--same-back-title"]) {
+      root.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      detail.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      UIViewController *third = [UIViewController new];
+      third.title = @"Third";
+      third.view.backgroundColor = UIColor.systemIndigoColor;
+      [self pushViewController:third animated:NO];
+    }
   }
   return self;
 }
@@ -243,6 +277,9 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
 @property(nonatomic, assign) NSUInteger replacementAlertActions;
 @property(nonatomic, strong) UILabel *textEntryWriteBackStatus;
 @property(nonatomic, strong) UILabel *textEntryDigitSlots;
+@property(nonatomic, strong) UILabel *textEntrySubmitStatus;
+@property(nonatomic, assign) NSUInteger textEntrySubmits;
+@property(nonatomic, assign) BOOL textEntryDroppedFinalDigit;
 // Counts presses a gesture landed on a control that is not a text input, so a test can tell a
 // refusal that ran nothing from one that dispatched its gesture first and refused afterwards.
 @property(nonatomic, strong) UILabel *tapWitnessStatus;
@@ -575,6 +612,49 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
   completionHandler(UNNotificationPresentationOptionBanner);
 }
 
+- (void)postReplyNotification {
+  UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+  center.delegate = self;
+  UNTextInputNotificationAction *reply = [UNTextInputNotificationAction actionWithIdentifier:@"reply"
+                                                                                    title:@"Reply"
+                                                                                  options:0
+                                                                     textInputButtonTitle:@"Send"
+                                                                     textInputPlaceholder:@"Reply"];
+  UNNotificationCategory *category = [UNNotificationCategory categoryWithIdentifier:@"message"
+                                                                            actions:@[reply]
+                                                                  intentIdentifiers:@[]
+                                                                            options:0];
+  [center setNotificationCategories:[NSSet setWithObject:category]];
+  [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
+    if (!granted) return;
+    UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+    content.title = @"Reply test";
+    content.categoryIdentifier = category.identifier;
+    UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"reply" content:content trigger:nil];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--background-reply"]) {
+      [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                     object:nil
+                                                      queue:nil
+                                                 usingBlock:^(NSNotification *note) {
+        [center addNotificationRequest:request withCompletionHandler:nil];
+      }];
+      dispatch_async(dispatch_get_main_queue(), ^{ self.label.text = @"Ready to background"; });
+    } else {
+      [center addNotificationRequest:request withCompletionHandler:nil];
+    }
+  }];
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+    didReceiveNotificationResponse:(UNNotificationResponse *)response
+             withCompletionHandler:(void (^)(void))completionHandler {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if ([response isKindOfClass:UNTextInputNotificationResponse.class]) {
+      self.label.text = [@"Reply: " stringByAppendingString:((UNTextInputNotificationResponse *)response).userText];
+    }
+    completionHandler();
+  });
+}
 
 - (void)updateAlertActionStatus {
   self.alertActionStatus.text = [NSString stringWithFormat:@"First actions: %lu; replacement actions: %lu",
@@ -591,6 +671,70 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
                      (unsigned long)llround(burstSpan * 1000),
                      (unsigned long)llround(self.textEntryBurstMinGap * 1000),
                      (unsigned long)self.textEntryTotalEdits];
+}
+
+// One 18x18 container carrying an identity, with an accessibility-hidden 18x18 decoration box
+// inside it that holds a 23.6x23.6 glyph centered on the container: the glyph overflows the
+// container by 2.8 pt on every side, so the hit test at the container's centre answers the glyph,
+// which carries no identity of its own. The container takes the tap through its gesture
+// recognizer, as a Pressable takes a tap on its own decoration. `withOverlay` adds an independent
+// 60x60 control over the container's centre, so the overlay, not the container, receives the tap.
+- (void)addCoverLabContainerWithIdentifier:(NSString *)identifier
+                                     label:(NSString *)label
+                                   originY:(CGFloat)originY
+                               withOverlay:(BOOL)withOverlay {
+  UIView *container = [[UIView alloc] initWithFrame:CGRectMake(40, originY, 18, 18)];
+  container.isAccessibilityElement = YES;
+  container.accessibilityIdentifier = identifier;
+  container.accessibilityLabel = label;
+  [container addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabContainerTapped:)]];
+  [self.view addSubview:container];
+
+  UIView *decoration = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
+  decoration.accessibilityElementsHidden = YES;
+  [container addSubview:decoration];
+
+  UIView *glyph = [[UIView alloc] initWithFrame:CGRectMake(-2.8, -2.8, 23.6, 23.6)];
+  glyph.layer.borderColor = UIColor.separatorColor.CGColor;
+  glyph.layer.borderWidth = 0.42;
+  [decoration addSubview:glyph];
+
+  if (withOverlay) {
+    UIView *overlay = [[UIView alloc] initWithFrame:CGRectMake(19, originY - 21, 60, 60)];
+    overlay.isAccessibilityElement = YES;
+    overlay.accessibilityIdentifier = @"cover-lab-overlay";
+    overlay.accessibilityLabel = @"Cover lab overlay";
+    [overlay addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabOverlayTapped:)]];
+    [self.view addSubview:overlay];
+  }
+}
+
+// A 40x40 container with an identifier and a tap handler that is no accessibility element. Its small
+// accessible text sits in an unnamed 46x46 wrapper that overflows the container by 3 pt on every side.
+- (void)addCoverLabTextContainer {
+  UIView *container = [[UIView alloc] initWithFrame:CGRectMake(120, 200, 40, 40)];
+  container.accessibilityIdentifier = @"cover-lab-text-container";
+  [container addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabContainerTapped:)]];
+  UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(-3, -3, 46, 46)];
+  UILabel *text = [[UILabel alloc] initWithFrame:CGRectMake(13, 13, 20, 20)];
+  text.text = @"Go";
+  [wrapper addSubview:text];
+  [container addSubview:wrapper];
+  [self.view addSubview:container];
+}
+
+- (void)agentDeviceCoverLabContainerTapped:(UITapGestureRecognizer *)recognizer {
+  self.label.text = @"container tapped";
+}
+
+- (void)agentDeviceCoverLabOverlayTapped:(UITapGestureRecognizer *)recognizer {
+  self.label.text = @"overlay tapped";
 }
 
 - (void)presentAlertFixtureReplacement:(BOOL)replacement {
@@ -635,12 +779,21 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
 - (void)presentAlertDeclineChoiceFixture {
   BOOL affirmativeOnly =
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-affirmative-only"];
-  UIAlertController *alert = RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
+  UIAlertController *alert =
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
+          ? RunnerAlertPopupDialogFixture(self.label, self.alertDeclineAnswer)
+          : RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
   [self presentViewController:alert animated:NO completion:nil];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  if (!self.alertFixtureStarted &&
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-notification"]) {
+    self.alertFixtureStarted = YES;
+    self.textEntryField.text = @"draft";
+    [self postReplyNotification];
+  }
   if (!self.alertFixtureStarted &&
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-back-navigation-bar"]) {
     self.alertFixtureStarted = YES;
@@ -657,6 +810,20 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
        [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-affirmative-only"])) {
     self.alertFixtureStarted = YES;
     [self presentAlertDeclineChoiceFixture];
+  }
+  // Two buttons share one label, the first disabled: the labeled choice must resolve the enabled
+  // button, not the first handle the label query answers.
+  if (!self.alertFixtureStarted &&
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-duplicate-label"]) {
+    self.alertFixtureStarted = YES;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Duplicate labels"
+                                                                 message:@"Two buttons share one label"
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *disabled = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil];
+    disabled.enabled = NO;
+    [alert addAction:disabled];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:NO completion:nil];
   }
   if (!self.alertFixtureStarted &&
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-replacement-regression"]) {
@@ -778,6 +945,19 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
   BOOL codeComplete = textField.text.length >= AgentDeviceTextEntryAutoSubmitLength;
   if (textField.superview == nil) {
     return;
+  }
+  if (codeComplete && !self.textEntryDroppedFinalDigit &&
+      [arguments containsObject:@"--agent-device-text-entry-drop-final-digit-once"]) {
+    self.textEntryDroppedFinalDigit = YES;
+    textField.text = [textField.text substringToIndex:AgentDeviceTextEntryAutoSubmitLength - 1];
+    return;
+  }
+  if (self.textEntrySubmitStatus != nil &&
+      AgentDeviceDigitCount(textField.text, textField.text.length) == AgentDeviceTextEntryAutoSubmitLength &&
+      textField.text.length == AgentDeviceTextEntryAutoSubmitLength) {
+    self.textEntrySubmits += 1;
+    self.textEntrySubmitStatus.text = [NSString stringWithFormat:@"%lu", (unsigned long)self.textEntrySubmits];
+    textField.text = @"";
   }
   if ((codeComplete && [arguments containsObject:@"--agent-device-text-entry-auto-submit"]) ||
       (textField.text.length > 0 && [arguments containsObject:@"--agent-device-text-entry-replace-after-input"]) ||
@@ -1118,6 +1298,24 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
     }
   }
 
+  // `--agent-device-cover-lab` builds the #5533 descendant shape twice: an 18x18 container whose
+  // accessibility-hidden decoration overflows it by a 23.6x23.6 glyph, once alone, where the
+  // glyph is the target's own child, and once under an independent overlay control, whose name
+  // ends the search before any parent run is read.
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-cover-lab"]) {
+    self.label.accessibilityIdentifier = @"cover-lab-status";
+    self.label.text = @"cover lab";
+    [self addCoverLabContainerWithIdentifier:@"cover-lab-descendant"
+                                       label:@"Cover lab descendant"
+                                     originY:200
+                                 withOverlay:NO];
+    [self addCoverLabContainerWithIdentifier:@"cover-lab-overlay-target"
+                                       label:@"Cover lab overlay target"
+                                     originY:320
+                                 withOverlay:YES];
+    [self addCoverLabTextContainer];
+  }
+
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-regression"]) {
     BOOL digitCountValue =
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-digit-count-value"];
@@ -1127,6 +1325,8 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-currency-value"];
     BOOL submitClears =
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-submit-clears"];
+    BOOL autoSubmitClears =
+        [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-auto-submit-and-clear"];
     BOOL maskedValue =
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-masked-value"];
     // A native secure field, which iOS clears on the first delete after it takes focus.
@@ -1172,6 +1372,11 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
     if (![NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-unnamed-input"]) {
       textField.accessibilityIdentifier = @"agent-device-hardware-keyboard-input";
     }
+    if (autoSubmitClears &&
+        [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-prefilled-code"]) {
+      textField.text = @"12";
+      textField.placeholder = @"12345";
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-long-prefill"]) {
       // Longer than one clear burst and far wider than the field, so its end is scrolled out of view.
       textField.text = [@"" stringByPaddingToLength:300 withString:@"stale long value " startingAtIndex:0];
@@ -1198,6 +1403,29 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       [textField.widthAnchor constraintEqualToConstant:240],
       [textField.heightAnchor constraintEqualToConstant:AgentDeviceTextEntryFieldHeight],
     ]];
+    // `-agent-device-text-entry-extra-fields <n>` stacks n more text fields under the field.
+    NSInteger extraFields = [NSUserDefaults.standardUserDefaults integerForKey:@"agent-device-text-entry-extra-fields"];
+    for (NSInteger index = 1; index <= extraFields; index += 1) {
+      UITextField *extra = [[UITextField alloc] init];
+      extra.accessibilityIdentifier = [NSString stringWithFormat:@"agent-device-extra-input-%ld", (long)index];
+      extra.borderStyle = UITextBorderStyleRoundedRect;
+      extra.translatesAutoresizingMaskIntoConstraints = NO;
+      [self.view addSubview:extra];
+      [NSLayoutConstraint activateConstraints:@[
+        [extra.centerXAnchor constraintEqualToAnchor:textField.centerXAnchor],
+        [extra.widthAnchor constraintEqualToAnchor:textField.widthAnchor],
+        [extra.topAnchor constraintEqualToAnchor:textField.bottomAnchor constant:12 + (index - 1) * 48],
+        [extra.heightAnchor constraintEqualToConstant:36],
+      ]];
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-insert-text-view-on-focus"]) {
+      __weak UIView *container = self.view;
+      [textField addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+        UITextView *inserted = [[UITextView alloc] initWithFrame:CGRectMake(10, 64, 130, 44)];
+        inserted.accessibilityIdentifier = @"inserted-text-view";
+        [container insertSubview:inserted atIndex:0];
+      }] forControlEvents:UIControlEventEditingDidBegin];
+    }
     if (countsValueReads || witnessesReplacement) {
       AgentDeviceValueReadCountLabel *valueReads = [[AgentDeviceValueReadCountLabel alloc] init];
       valueReads.countedField = textField;
@@ -1210,7 +1438,7 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
         [valueReads.topAnchor constraintEqualToAnchor:textField.bottomAnchor constant:12],
       ]];
     }
-    if (currencyValue || submitClears) {
+    if (currencyValue || submitClears || autoSubmitClears) {
       UILabel *entryStatus = [[UILabel alloc] init];
       entryStatus.accessibilityIdentifier = @"agent-device-text-entry-events";
       entryStatus.text = @"0";
@@ -1222,8 +1450,10 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       ]];
       if (currencyValue) {
         ((AgentDeviceCurrencyTextField *)textField).entryStatus = entryStatus;
-      } else {
+      } else if (submitClears) {
         ((AgentDeviceSubmitClearingTextField *)textField).entryStatus = entryStatus;
+      } else {
+        self.textEntrySubmitStatus = entryStatus;
       }
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-tap-witness"]) {

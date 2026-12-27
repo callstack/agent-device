@@ -63,6 +63,10 @@
       "types": "./src/capture-admission/audio-probe-session-resource.ts",
       "default": "./src/capture-admission/audio-probe-session-resource.ts"
     },
+    "./bounded-redaction": {
+      "types": "./src/bounded-redaction.ts",
+      "default": "./src/bounded-redaction.ts"
+    },
     "./capture-fact-grace": {
       "types": "./src/capture-fact-grace.ts",
       "default": "./src/capture-fact-grace.ts"

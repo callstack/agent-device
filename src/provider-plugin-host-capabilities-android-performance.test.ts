@@ -33,6 +33,7 @@ test('Limrun performance reads use the provider ADB and collect heap artifacts',
   const operations = await dependencies.android.bindPerformance(
     device,
     {
+      route: { androidAdbRoute: true },
       exec: async (args) => {
         const ok = { exitCode: 0, stdout: '', stderr: '' };
         switch (args.join(' ')) {
@@ -46,6 +47,8 @@ test('Limrun performance reads use the provider ADB and collect heap artifacts',
               ...ok,
               stdout: 'Total frames rendered: 100\nJanky frames: 5 (5.0%)',
             };
+          case 'shell dumpsys display':
+            return { ...ok, stdout: '  mActiveRenderFrameRate=30.000002\n' };
           case 'shell dumpsys gfxinfo com.example.app reset':
             frameWindowCleared = true;
             return ok;
@@ -75,7 +78,13 @@ test('Limrun performance reads use the provider ADB and collect heap artifacts',
     sampling: { method: 'adb-shell-dumpsys-meminfo' },
   });
   await expect(operations.perfFrames!({ appId: 'com.example.app' })).resolves.toMatchObject({
-    metric: { available: true, totalFrameCount: 100, droppedFrameCount: 5 },
+    metric: {
+      available: true,
+      totalFrameCount: 100,
+      droppedFrameCount: 5,
+      refreshRateHz: 30,
+      frameDeadlineMs: 33.3,
+    },
   });
   expect(frameWindowCleared).toBe(true);
   const heap = `${dir}/heap.hprof`;

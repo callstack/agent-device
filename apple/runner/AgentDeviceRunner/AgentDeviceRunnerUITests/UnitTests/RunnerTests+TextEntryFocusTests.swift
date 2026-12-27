@@ -35,11 +35,15 @@ extension RunnerTests {
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "second")
     XCTAssertEqual(neighbour.value as? String, "neighbour")
+#if targetEnvironment(simulator)
+    XCTAssertEqual(try textEntryWitnessCounts().taps, 2)
+#else
     XCTAssertEqual(try textEntryWitnessCounts().taps, 3)
+#endif
   }
 
   @MainActor
-  func testFocusedUnidentifiedReplacementKeepsFocusAndCaretPreparation() throws {
+  func testFocusedUnidentifiedReplacementKeepsTheFocusTap() throws {
     let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-unnamed-input"])
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     field.tap()
@@ -47,17 +51,26 @@ extension RunnerTests {
 
     let counts = try assertWitnessEntry(field, text: "hello")
 
+#if targetEnvironment(simulator)
+    XCTAssertEqual(counts.taps, 2)
+#else
     XCTAssertEqual(counts.taps, 3)
+#endif
   }
 
   @MainActor
-  func testNewlyFocusedReplacementKeepsCaretPreparation() throws {
+  func testNewlyFocusedReplacementDefersCaretWhenSimulatorConfirmsFocus() throws {
     let field = try launchTextEntryWitness(prefilled: true)
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
 
     let counts = try assertWitnessEntry(field, text: "hello")
+#if targetEnvironment(simulator)
+    XCTAssertEqual(counts.taps, 1)
+    XCTAssertEqual(counts.selections, 1)
+#else
     XCTAssertEqual(counts.taps, 2)
+#endif
   }
 
   @MainActor
@@ -88,6 +101,307 @@ extension RunnerTests {
   }
 
 #if targetEnvironment(simulator)
+  @MainActor
+  func testUnnamedFieldMovingOnFocusClearsWithoutACaretTap() throws {
+    let field = try launchTextEntryWitness(extra: [
+      "--agent-device-text-entry-unnamed-input",
+      "--agent-device-text-entry-moves-on-focus",
+      "--agent-device-text-entry-soft-keyboard",
+    ])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let before = field.frame
+    XCTAssertEqual(field.value as? String, "stale")
+    XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
+
+    let counts = try assertWitnessEntry(field, text: "hello")
+
+    XCTAssertLessThan(field.frame.minY, before.minY)
+    XCTAssertEqual(counts.taps, 1)
+    XCTAssertGreaterThan(counts.selections, 0)
+    XCTAssertEqual(app.textFields["agent-device-text-entry-neighbour"].value as? String, "neighbour")
+  }
+
+  @MainActor
+  private func newlyFocusedClearTarget(_ field: XCUIElement) throws -> TextEntryTarget {
+    field.tap()
+    let initial = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    return TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      clearPreparation: .recheckFocus, postFocusRead: initial
+    )
+  }
+
+  @MainActor
+  func testConfirmedEmptyClearNeedsNoFocusRecheck() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let target = try newlyFocusedClearTarget(field)
+    var reader = TextEntryReader(target: target) { _ in
+      XCTFail("An empty field needs no clear keys or focus recheck")
+      return nil
+    }
+    XCTAssertNil(try clearTextInput(app: app, reader: &reader))
+  }
+
+  @MainActor
+  func testClearUsesTheRefreshedFieldAndValueTogether() throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let target = try newlyFocusedClearTarget(field)
+    field.typeText("!")
+    var reads = 0
+    var reader = TextEntryReader(target: target) { bound in
+      reads += 1
+      return try self.resolveTextEntryInput(app: self.app, target: bound)
+    }
+    let fresh = try XCTUnwrap(reader.inputForClear(using: self))
+    let value = "seedvalue!"
+    XCTAssertEqual(fresh.value, .text(value))
+    XCTAssertEqual(fresh.input.snapshot?.value as? String, value)
+    XCTAssertEqual(try reader.input()?.snapshot?.value as? String, value)
+    XCTAssertEqual(reads, 1)
+  }
+
+  @MainActor
+  func testSimulatorFillChecksFocusAfterKeyboardObservationBeforeSelecting() throws {
+    try assertFillStopsWhenFocusMovesBeforeSelection(extra: [])
+  }
+
+  @MainActor
+  func testUnnamedFieldLosingFocusBeforeClearDoesNotRetapOrEdit() throws {
+    try assertFillStopsWhenFocusMovesBeforeSelection(extra: ["--agent-device-text-entry-unnamed-input"])
+  }
+
+  @MainActor
+  private func assertFillStopsWhenFocusMovesBeforeSelection(extra: [String]) throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-moves-on-focus"] + extra)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let neighbour = app.textFields["agent-device-text-entry-neighbour"]
+    textEntryKeyboardSettleReadForTesting = {
+      neighbour.tap()
+      return nil
+    }
+    defer { textEntryKeyboardSettleReadForTesting = nil }
+
+    let response = try executeWitnessEntry(field, text: "replacement")
+
+    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.wireCode)
+    let counts = try textEntryWitnessCounts()
+    XCTAssertEqual(counts.taps, 1)
+    XCTAssertEqual(counts.selections, 0)
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: neighbour))
+    XCTAssertEqual(field.value as? String, "stale")
+    XCTAssertEqual(neighbour.value as? String, "neighbour")
+  }
+
+  @MainActor
+  private func typeNowCountingNotificationQueries(bundleId: String) throws -> (Response, Int) {
+    let type = try runnerCommandFixture(
+      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"append"}"#
+    )
+    let selector = #selector(XCUIElementQuery.matching(identifier:))
+    let method = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, selector))
+    let original = method_getImplementation(method)
+    typealias Match = @convention(c) (AnyObject, Selector, NSString) -> XCUIElementQuery
+    let match = unsafeBitCast(original, to: Match.self)
+    var queries = 0
+    let counted = imp_implementationWithBlock({ (query: AnyObject, identifier: NSString) -> XCUIElementQuery in
+      if identifier == "notification-expanded-view" { queries += 1 }
+      return match(query, selector, identifier)
+    } as @convention(block) (AnyObject, NSString) -> XCUIElementQuery)
+    method_setImplementation(method, counted)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(counted)
+    }
+    let response = try executeAccepted(command: type)
+    return (response, queries)
+  }
+
+  @MainActor
+  func testTypeIntoFocusedAppFieldSkipsNotificationQuery() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let bundleId = "com.callstack.agentdevice.runner"
+    mainOwned.app = app
+    mainOwned.bundleId = bundleId
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    rememberTextEntryTap(field)
+
+    let (typed, queries) = try typeNowCountingNotificationQueries(bundleId: bundleId)
+    XCTAssertTrue(typed.ok, String(describing: typed.error))
+    XCTAssertEqual(queries, 0)
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "Now")
+  }
+
+  @MainActor
+  func testTypeReachesTheNotificationReplyAndLeavesTheAppFieldAlone() throws {
+    try assertNotificationReply(.foreground)
+  }
+
+  @MainActor
+  func testNotificationReplyTakesPrecedenceOverAnUnfocusedAppTap() throws {
+    try assertNotificationReply(.staleTap)
+  }
+
+  @MainActor
+  func testNotificationReplyDoesNotActivateTheBackgroundSessionApp() throws {
+    try assertNotificationReply(.background)
+  }
+
+  @MainActor
+  func testUnreadableNotificationReplyDoesNotActivateOrEditTheApp() throws {
+    try assertNotificationReply(.unreadableWindows)
+  }
+
+  /// A SpringBoard session passes `springboard` as its app for every fill, so an ordinary target there
+  /// resolves as in any other app. The fixture app stands in for SpringBoard.
+  @MainActor
+  func testSpringboardSessionFillWithoutAnElementResolvesTheInputAtItsPoint() throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    let realSpringboard = springboard
+    springboard = app
+    defer {
+      springboard = realSpringboard
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: springboard, element: field))
+    let frame = field.frame
+
+    let result = try typeTextReliably(
+      app: springboard,
+      target: TextEntryTarget(
+        element: nil,
+        refreshPoint: CGPoint(x: frame.midX, y: frame.midY),
+        prefersFocusedElement: false,
+        contentTranslation: .none,
+        inputAtRefreshPoint: try requireTextInputAtPoint(app: springboard, x: frame.midX, y: frame.midY)
+      ),
+      text: "fresh",
+      delaySeconds: 0,
+      repairMode: .replacement,
+      xCTestUnavailable: true,
+      synthesizer: PrivateXCTestTextEntrySynthesizer()
+    )
+
+    XCTAssertNil(result.failure)
+    XCTAssertEqual(field.value as? String, "fresh")
+  }
+
+  /// A reply target whose field is gone refuses, although another search would reach an input with the
+  /// same identity. The mark stays when the target moves to a resolved input.
+  @MainActor
+  func testNotificationReplyTargetRefusesWhenItsFieldIsGone() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    let input = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    func goneTarget(isNotificationReply: Bool) -> TextEntryTarget {
+      TextEntryTarget(
+        element: app.textFields["agent-device-gone-reply"],
+        refreshPoint: nil,
+        prefersFocusedElement: false,
+        contentTranslation: .none,
+        boundIdentity: input.identity,
+        isNotificationReply: isNotificationReply
+      )
+    }
+
+    XCTAssertNotNil(try resolveTextEntryInput(app: app, target: goneTarget(isNotificationReply: false)))
+    let reply = goneTarget(isNotificationReply: true)
+    XCTAssertNil(try resolveTextEntryInput(app: app, target: reply))
+    XCTAssertTrue(reply.withResolvedInput(input).isNotificationReply)
+  }
+
+  private enum ReplyScenario { case foreground, staleTap, background, unreadableWindows }
+
+  @MainActor
+  private func assertNotificationReply(_ scenario: ReplyScenario) throws {
+    let background = scenario == .background || scenario == .unreadableWindows
+    let flags = ["--agent-device-text-entry-notification"] + (background ? ["--background-reply"] : [])
+    let field = try launchTextEntryWitness(extra: flags)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let bundleId = "com.callstack.agentdevice.runner"
+    mainOwned.app = app
+    mainOwned.bundleId = bundleId
+    let banner = springboard.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "NotificationShortLookView", "Reply test")
+    ).firstMatch
+    let deadline = Date().addingTimeInterval(appExistenceTimeout)
+    let ready = background ? app.staticTexts["Ready to background"] : banner
+    while Date() < deadline, !ready.exists {
+      if springboard.alerts.firstMatch.exists {
+        let alert = try requireResolvedAlert(deadline: deadline)
+        let response = try handleAlert(alert, action: "accept", deadline: deadline)
+        XCTAssertTrue(response.ok, String(describing: response.error))
+      }
+      sleepFor(TextEntryTiming.pollInterval)
+    }
+    guard ready.exists else { return XCTFail("The reply fixture did not start") }
+    XCTAssertEqual(field.value as? String, "draft")
+    if scenario == .staleTap {
+      field.tap()
+      rememberTextEntryTap(field)
+    }
+    if background {
+      XCUIDevice.shared.press(.home)
+      XCTAssertTrue(app.wait(for: .runningBackground, timeout: appExistenceTimeout))
+    }
+    guard banner.waitForFixtureExistence(timeout: appExistenceTimeout) else { return XCTFail("Missing Reply test banner") }
+    banner.press(forDuration: 1)
+    let reply = springboard.buttons["Reply"]
+    if reply.exists { reply.tap() }
+    let input = springboard.windows.containing(.button, identifier: "Send").textViews.element
+    let focusDeadline = Date().addingTimeInterval(appExistenceTimeout)
+    while true {
+      if input.exists, let snapshot = try? input.snapshot(), snapshotHasKeyboardFocus(snapshot) { break }
+      guard Date() < focusDeadline else { return XCTFail("Reply did not take keyboard focus") }
+      sleepFor(TextEntryTiming.pollInterval)
+    }
+    if scenario == .staleTap {
+      XCTAssertEqual(keyboardFocus(of: try field.snapshot()), false)
+    }
+    XCTAssertEqual(app.state == .runningForeground, !background)
+
+    if scenario == .unreadableWindows {
+      let type = try runnerCommandFixture(
+        #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"append","litPanel":{"displayId":1,"widthPt":393,"heightPt":852}}"#
+      )
+      let before = input.value as? String
+      litPanelWindowWalkIssueForTesting = true
+      defer { litPanelWindowWalkIssueForTesting = false }
+      let response = try executeAccepted(command: type)
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, TextEntryFailure.notFocused.wireCode)
+      XCTAssertNil(response.data?.targetActivation)
+      XCTAssertNotEqual(app.state, .runningForeground)
+      XCTAssertTrue(input.exists)
+      if input.exists { XCTAssertEqual(input.value as? String, before) }
+      app.activate()
+      XCTAssertEqual(field.value as? String, "draft")
+      return
+    }
+
+    let (typed, queries) = try typeNowCountingNotificationQueries(bundleId: bundleId)
+    XCTAssertGreaterThan(queries, 0)
+    XCTAssertNil(typed.data?.targetActivation)
+    XCTAssertTrue(typed.ok, String(describing: typed.error))
+    if background { XCTAssertNotEqual(app.state, .runningForeground) }
+    guard typed.ok else { return }
+    XCTAssertEqual(input.value as? String, "Now")
+    springboard.buttons["Send"].tap()
+    if background {
+      XCTAssertNotEqual(app.state, .runningForeground)
+      app.activate()
+    }
+    XCTAssertTrue(app.staticTexts["Reply: Now"].waitForFixtureExistence(timeout: appExistenceTimeout))
+    XCTAssertEqual(field.value as? String, "draft")
+  }
+
   @MainActor
   func testSimulatorFillWhoseTouchLeavesTheNeighbourFocusedDoesNotEdit() throws {
     let field = try launchTextEntryWitness(extra: ["--agent-device-text-entry-moves-on-focus"])
@@ -186,7 +500,7 @@ extension RunnerTests {
     XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
     let target = TextEntryTarget(
       element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
-      reusesCurrentFocus: true
+      clearPreparation: .alreadyFocused
     )
     var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: self.app, target: $0) }
     let failures = currentXCTestFailureCount()
@@ -582,7 +896,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  private func launchTextEntryWitness(prefilled: Bool = false, extra: [String] = []) throws -> XCUIElement {
+  func launchTextEntryWitness(prefilled: Bool = false, extra: [String] = []) throws -> XCUIElement {
     app.launchArguments = ["--agent-device-text-entry-regression", "--agent-device-text-entry-witness"]
       + (prefilled ? ["--agent-device-text-entry-witness-prefill"] : []) + extra
     app.launch()
@@ -594,7 +908,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  private func executeWitnessEntry(
+  func executeWitnessEntry(
     _ field: XCUIElement,
     text: String,
     mode: String = "replace",
@@ -621,7 +935,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  private func textEntryWitnessCounts() throws -> (taps: Int, selections: Int, rejected: Int) {
+  func textEntryWitnessCounts() throws -> (taps: Int, selections: Int, rejected: Int) {
     let hint = app.staticTexts["agent-device-text-entry-value-reads"].label
     let counts = try hint.split(separator: " ").map { field in
       try XCTUnwrap(Int(try XCTUnwrap(field.split(separator: "=").last).description))

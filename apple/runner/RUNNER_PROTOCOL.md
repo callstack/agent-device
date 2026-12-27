@@ -155,27 +155,33 @@ synthesized tap only when all of these hold:
 No other button counts, whatever its label.
 
 The state is the number of navigation bars, the labels of the candidates in tree order,
-and the frames of those buttons. The runner reads one XCTest snapshot per button. Bar titles are not
-part of the state, because a bar can retitle itself (a countdown) without navigating. One exception
-applies: a state with a candidate that has no label, such as the Duo's, also holds the title of
-each bar. The title is the bar's identifier, which UIKit sets to the title, or its label when the
-identifier is empty. The label of such a button cannot show a pop. The state read applies this rule
-itself, so the state before the tap and each state after it follow it. The state before the tap must
+the frames of those buttons, and the title of each bar. The runner reads one XCTest snapshot per
+button. For a labeled button, bar titles are not evidence of a pop, because a bar can retitle itself
+(a countdown) without navigating. A
+candidate that has no label, such as the Duo's, cannot show a pop by its label, so its bar titles
+count. The title is the bar's identifier, which UIKit sets to the title, or its label when the
+identifier is empty. The state before the tap must
 hold still: the bar count and, with an unlabeled button, the titles must agree between the first
 round and the live read, so a title that changes on its own is never still. When such a state has no
 non-empty title, the pop could not be confirmed, so nothing is tapped and the runner swipes
 (`found=unprovable`). After the tap the runner reads that state again with a 0.05 s pause between
-reads. Only these changes from the state read before the tap answer `ok`: the number of bars, the
-number of `BackButton` buttons (such as none at the root), a `BackButton` label, or, for an
+reads. Only these changes from the state read before the tap answer `ok`: the number of bars,
+the number of `BackButton` buttons (such as none at the root), a `BackButton` label, or, for an
 unlabeled button, a bar title. Each read takes the `BackButton` buttons first. When the candidates'
 labels before the tap are not a subsequence of every `BackButton` label in tree order, no bars can
 keep them, so the read answers `ok` without a bar query, and a bar read that would fail or hang
 cannot turn that answer into `BACK_SWIPE_UNVERIFIED`.
+When only a bar title changed under a labeled button, the read is never evidence of a pop. The
+runner answers `BACK_SWIPE_UNVERIFIED` with `barTitleBefore` and `barTitleAfter`, and the message names
+both. They are the text the first changed bar shows, before the tap and in the last readable read after
+it, also when a later query hangs. Both keys are absent when the bar did not show one title in each read. Under
+`backButtonDisplayMode = .minimal` on iOS 27, every back button reads "Back", so a pop between two
+pushed screens changes nothing else. A screen that refuses to close and retitles itself reads the
+same. The daemon publishes both titles in `details`.
 Frames are left out after the tap, because a tap that navigates nowhere can still move the button
 (a large-title collapse, a bar button that appears). A pop that keeps the same `BackButton` labels
-and bar count, such as one between two screens whose back buttons have the same title, answers
-`BACK_SWIPE_UNVERIFIED`; so can a pop on a back button whose title updates itself, misread as a
-navigation. Under an unlabeled button the same misread applies to a bar that retitles itself:
+and bar count answers `BACK_SWIPE_UNVERIFIED`; so can a pop on a back button whose title
+updates itself, misread as a navigation. Under an unlabeled button the same misread applies to a bar that retitles itself:
 after the tap, any single changed title read within the confirmation window answers `ok`. No change, or reads that fail, answer `BACK_SWIPE_UNVERIFIED`; a delivered tap is
 never followed by the swipe. Before and after the tap, reads start for up to 1 s each, checked
 before each button's snapshot and each bar's snapshot; the live read before the tap counts as a read of
@@ -355,11 +361,13 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
 `HARDWARE_CONTROL_UNAVAILABLE` before pressing anything.
 
 An `alert` request with `action` `accept` or `dismiss` can carry `text`, the exact label of the
-button to activate. Without it, the runner ranks English labels only; the one other choice is the
-close element of a popover marked "dismiss popup", for `dismiss`. With `text`, the runner looks only
-at SpringBoard's own blocking system alert, never at an app's alert, and refuses a modal mirrored
+button to activate. Without it, the runner ranks English labels only. With `text`, the runner looks only
+at the platform's system-modal host's own blocking system alert — SpringBoard on iOS, iPadOS, and
+visionOS, PineBoard on tvOS, and no probe at all where a platform names no host (macOS, watchOS) —
+never at an app's alert, and refuses a modal mirrored
 from a remote host as `ALERT_UNRESOLVED`. It matches the alert's enabled buttons before it checks
-hittability. When no button ranks or carries the label, the runner returns
+hittability. On tvOS the activation presses select only while the chosen button holds focus, and
+refuses otherwise: tvOS has no coordinate tap. When no button ranks or carries the label, the runner returns
 `ALERT_BUTTON_NOT_FOUND`. When several buttons rank equally or carry the label, it returns
 `ALERT_BUTTON_AMBIGUOUS`. Both refusals activate nothing and carry `alertTitle` and `alertButtons`,
 the labels of the alert's enabled buttons. The host publishes them as `details.alertTitle` and
@@ -374,8 +382,12 @@ button, it returns `ALERT_BUTTON_NOT_FOUND` and sends no event. After a tap with
 alert is a success; changed content returns `ALERT_CONFIRMATION_UNAVAILABLE`. The host retries a
 labeled `accept` or `dismiss` only while no alert is found, never after `ALERT_UNRESOLVED`.
 
-An `alert` `get` on SpringBoard's `Open in “<App>”?` launch confirmation returns
-`launchConfirmationPrompt: true`. `open` answers it with `accept` and `launchConfirmationOnly: true`.
+An `alert` `get` marks the system-modal host's `Open in “<App>”?` launch confirmation with
+`launchConfirmationPrompt: true`, and marks it only when the alert's title and both buttons are
+exactly one language's open and cancel wording — an app alert that only resembles it is never
+marked. `open` answers a marked confirmation with `accept` and `launchConfirmationOnly: true` only
+when the launch URL's scheme belongs to the session app; a URL another app owns fails the open and
+leaves the prompt for the caller.
 The runner then presses the confirmation's open button by its label in the simulator's language.
 It reads the alert again just before the tap. When the alert is not the marked confirmation, for
 example a permission prompt that replaced it, it returns `ALERT_NOT_LAUNCH_CONFIRMATION` and taps
@@ -396,15 +408,14 @@ Its shape is `{kind: "reported" | "derived", rect: {x, y, width, height}}` or
 `derived` and `missing` establish no screen origin.
 A root box used to validate presented nodes does not upgrade this evidence.
 
-A synthesized tap, long press, scroll, or planned gesture reports how far it got; on iOS the CLI `swipe` is
-a planned fling `gesture` that runs as a synthesized drag, so it reports the same way.
-`SYNTHESIZED_GESTURE_NOT_DISPATCHED` means the iOS event synthesis refused before its event record was
-handed to XCTest, so the command sent nothing. It also covers a planned gesture refused on iOS while
-its window or display is resolved (the window cannot be named, or the sole display cannot be
-measured), before any synthesis. Any other refusal keeps `UNSUPPORTED_OPERATION`. `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` means it failed after its event
-record was handed to XCTest. That is not confirmed delivery: the record can still fail before its
-events run. The gesture may have run, so the runner does not repeat it. A synthesized gesture that
-fails refuses: the runner never replaces it with an XCTest coordinate gesture. A sequence long-press step reports the same two codes as the step's `errorCode`. The runner does not
+A synthesized tap, long press, scroll or planned gesture reports how far it got.
+On iOS, the CLI `swipe` runs as a planned fling through a synthesized drag.
+For XCTest, the dispatch boundary is handing the event record to XCTest.
+For simulator HID scrolls, the boundary is touch-down.
+Before that boundary, a synthesis failure, unavailable HID service or unresolved gesture window or display
+reports `SYNTHESIZED_GESTURE_NOT_DISPATCHED`. Other refusals keep `UNSUPPORTED_OPERATION`.
+After that boundary, a failure reports `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` because delivery is uncertain.
+The runner never retries a failed HID scroll through XCTest or replaces failed synthesis with a coordinate gesture. A sequence long-press step reports the same two codes as the step's `errorCode`. The runner does not
 report a dispatch for the whole sequence: the daemon derives it from the step code when
 `completedSteps` is 0, and reports `dispatched: unknown` once an earlier step completed.
 

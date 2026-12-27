@@ -100,6 +100,15 @@ describe.skipIf(process.platform === 'win32')('listApksimInstances', () => {
     expect(await listApksimInstances(home, createScope())).toEqual([row('demo', false)]);
   });
 
+  test('lists an instance whose launch link takes the last byte that fits', async () => {
+    const base = await createHome();
+    const longest = process.platform === 'linux' ? 107 : 103;
+    const link = path.join(base, '/', '.apksim', '.ad-' + '0'.repeat(24), 'd');
+    const home = path.join(base, 'h'.repeat(longest - link.length - 1));
+    await createInstance(home, 'd');
+    expect(await listApksimInstances(home, createScope())).toEqual([row('d', false)]);
+  });
+
   test('does not contact an instance outside the allowed serials', async () => {
     const home = await createHome();
     const other = await listen(await createInstance(home, 'other'), 'OK 5\npong\n');

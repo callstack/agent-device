@@ -1,3 +1,7 @@
+import type { CloudPlatform } from '@agent-device/contracts/hosted-attachment';
+import { writeCommandOutput } from './shared.ts';
+import { CloudBookingRefused } from '../connection/cloud-create-rejection.ts';
+import { renderCharge } from '../connection/cloud-session-charge.ts';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
 import { sanitizeErrorCause } from '@agent-device/kernel/redaction';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
@@ -19,7 +23,10 @@ import {
   type HostedCloudAccess,
 } from '../connection/cloud-access.ts';
 import {
+  assertCloudPlatform,
   readCloudSessionRequest,
+  isSessionId,
+  lookupCloudCharge,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from '../connection/cloud-session-api.ts';
@@ -38,6 +45,7 @@ import {
   CLOUD_CONNECTION_REASONS,
   cloudSessionEnded,
   readCloudConnection,
+  readCloudConnectionQuietly,
   refuseContendedConnection,
   removeCloudConnection,
   withConnectionLock,
@@ -45,8 +53,8 @@ import {
   type CloudConnectionRecord,
   type ConnectionLocation,
 } from '../connection/cloud-connection-record.ts';
+import { cloudReceiptsEnabled, sendReceiptWithin } from '../connection/cloud-receipts.ts';
 import {
-  sendReceiptWithin,
   cleanupFailureCodes,
   closeHostedGeneration,
   commitHostedGeneration,
@@ -257,7 +265,7 @@ async function connectSignedIn(
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
     if (committed) {
-      await timings.measure('receipt', () => sendReceiptWithin(location, committed, access));
+      await timings.measure('receipt', () => sendReceiptWithin(host, location, committed, access));
     }
     return connected === true;
   } finally {
@@ -371,15 +379,6 @@ function refuseForcedTargetSwitch(flags: CliFlags, previous: RemoteConnectionSta
   );
 }
 
-function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnectionRecord | null {
-  try {
-    return readCloudConnection(location);
-  } catch {
-    // The locked read reports an unusable record.
-    return null;
-  }
-}
-
 /** The same options on a committed generation that the current account owns. */
 function isSameCommittedIntent(
   record: CloudConnectionRecord,
@@ -418,7 +417,11 @@ function unconfirmedCleanupHint(error: AppError): string {
   }
   // An account refusal's step follows the cleanup guidance in the terminal only (see failure-output.ts).
   if (error.code === 'ACCOUNT_ACTION_REQUIRED') return UNCONFIRMED_CLEANUP_HINT;
-  return showsCloudServerProse(error) && typeof hint === 'string'
+  const keepHint =
+    error instanceof CloudBookingRefused ||
+    showsCloudServerProse(error) ||
+    typeof error.details?.retryAfterSeconds === 'number';
+  return keepHint && typeof hint === 'string'
     ? `${hint} ${UNCONFIRMED_CLEANUP_HINT}`
     : UNCONFIRMED_CLEANUP_HINT;
 }
@@ -561,10 +564,8 @@ async function connectCloudProfile(
         error: ownsCleanup ? error : disconnectCancellation(budget, error),
       });
     }
-    const { kind: cleanup } = await timings.measure('cleanup', () =>
-      closeWithin(params, location, access),
-    );
-    if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
+    const cleanup = await timings.measure('cleanup', () => closeWithin(params, location, access));
+    if (record && cleanup.kind === 'released') forgetUncommittedGeneration(location, record);
     throw withCleanupResult(error, cleanup);
   }
 }
@@ -579,17 +580,19 @@ function closePendingConnect(
   } catch (writeError) {
     const primary = asAppError(failure.error);
     primary.details = { ...primary.details, cleanupError: sanitizeErrorCause(writeError) };
-    throw failure.ownsCleanup ? withCleanupResult(primary, 'unconfirmed') : primary;
+    throw failure.ownsCleanup ? withCleanupResult(primary, { kind: 'unconfirmed' }) : primary;
   }
   if (!failure.ownsCleanup) throw failure.error;
 }
 
-function withCleanupResult(error: unknown, cleanup: HostedGenerationClose['kind']): unknown {
+function withCleanupResult(error: unknown, cleanup: HostedGenerationClose): unknown {
   if (error instanceof AppError) {
     error.details = {
       ...error.details,
-      cleanup,
-      ...(cleanup === 'unconfirmed' ? { hint: unconfirmedCleanupHint(error) } : {}),
+      cleanup: cleanup.kind,
+      ...(cleanup.kind === 'unconfirmed'
+        ? { hint: unconfirmedCleanupHint(error) }
+        : cleanup.charge && { charge: cleanup.charge }),
     };
   }
   return error;
@@ -667,10 +670,17 @@ async function publishHostedGeneration(options: {
       leaseId: observed.state.leaseId,
       budget,
     });
-    commitHostedGeneration(location, minted, observed.state, {
-      device: observed.device,
-      timings: timings.receiptTimings(),
-    });
+    commitHostedGeneration(
+      location,
+      minted,
+      observed.state,
+      cloudReceiptsEnabled(params.host)
+        ? {
+            device: observed.device,
+            timings: timings.receiptTimings(),
+          }
+        : undefined,
+    );
     return minted;
   });
   return {
@@ -742,9 +752,7 @@ async function observeBoundGuest(
   options: { onGranted?: (state: RemoteConnectionState) => void; expectedId?: string } = {},
 ) {
   const platform = params.flags.platform;
-  if (platform !== 'ios' && platform !== 'android') {
-    throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.');
-  }
+  assertCloudPlatform(platform);
   const client = boundClient(params, bound, state);
   const leased = bound.proxyFront || bound.hostedLease !== undefined;
   let nextState = state;
@@ -791,7 +799,7 @@ function grantedDevice(
 function readinessLeaseScope(
   bound: BoundCloudAttachment,
   savedState: RemoteConnectionState,
-  platform: 'ios' | 'android',
+  platform: CloudPlatform,
 ) {
   const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
   // As in command dispatch: a saved lease that the generation no longer names is not renewed.
@@ -809,7 +817,7 @@ async function acquireReadinessLease(
   client: AgentDeviceClient,
   bound: BoundCloudAttachment,
   savedState: RemoteConnectionState,
-  platform: 'ios' | 'android',
+  platform: CloudPlatform,
   budget: ConnectBudget,
   options: { onRefusedGrant?: (state: RemoteConnectionState) => void } = {},
 ): Promise<{ state: RemoteConnectionState; flags: CliFlags }> {
@@ -972,4 +980,20 @@ async function revalidateHostedConnection(
     ...(observed.device ? { device: observed.device } : {}),
     timings: timings.entries(),
   });
+}
+
+export async function hostedSessionCost(
+  { positionals, flags, host }: ConnectionCommandParams,
+  stateDir: string,
+) {
+  const id = positionals[1];
+  if (positionals.length !== 2 || !isSessionId(id))
+    throw new AppError('INVALID_ARGS', 'Use connection cost <cloud-session-id>.');
+  const access = await resolveHostedCloudAccess({ stateDir, env: host.env, interactive: false });
+  const cloudSessionId = id.toLowerCase();
+  const charge = await lookupCloudCharge(access, cloudSessionId);
+  await writeCommandOutput(flags, { cloudSessionId, charge }, () =>
+    renderCharge(cloudSessionId, charge),
+  );
+  return true;
 }

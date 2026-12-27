@@ -819,7 +819,7 @@ function bindReplayDeviceExecutionLock(
   req: DaemonRequest,
   parentScope: LockedRequestScope,
 ): DaemonRequest {
-  if (req.command !== 'open') return req;
+  if (req.command !== 'open' && req.command !== 'close') return req;
   const retainDeviceExecutionLock = req.internal?.retainDeviceExecutionLock;
   return {
     ...req,
@@ -851,6 +851,7 @@ async function finalizeRequestBindingCleanup(
     if (
       response.ok &&
       (scope.command === 'screenshot' ||
+        scope.command === 'debug_crashes' ||
         (scope.command === 'record' &&
           response.data?.recording === 'stopped' &&
           response.data.artifacts?.some((artifact) => artifact.artifactId)))

@@ -6,7 +6,7 @@ import {
   selectorChainArb,
 } from './__tests__/property-arbitraries.ts';
 import { PROPERTY_RUNS } from '../snapshot-geometry.fixtures.ts';
-import { parseSelectorChain } from './parse.ts';
+import { isSelectorToken, parseSelectorChain, splitSelectorFromArgs } from './parse.ts';
 import type { SelectorTerm } from './parse.ts';
 
 function chainTerms(expression: string): SelectorTerm[][] {
@@ -95,4 +95,33 @@ test('parseSelectorChain preserves literal escaped control sequences when double
   const chain = parseSelectorChain(String.raw`label="foo\\nbar"`);
 
   assert.equal(chain.selectors[0]!.terms[0]!.value, String.raw`foo\nbar`);
+});
+
+test('isSelectorToken and splitSelectorFromArgs accept quoted multi-term selectors starting with bare boolean keys', () => {
+  for (const expr of [
+    'visible label="Allow"',
+    'enabled role=button label="Continue"',
+    'editable || label="Email"',
+    'hittable label="Allow" || label="Allow While Using App"',
+    'visible||label="Allow"',
+    'visible enabled',
+    'visible || enabled',
+  ]) {
+    assert.equal(isSelectorToken(expr), true, expr);
+    assert.deepEqual(splitSelectorFromArgs([expr]), { selectorExpression: expr, rest: [] }, expr);
+  }
+});
+
+test('isSelectorToken and splitSelectorFromArgs reject bare text with boolean words and unknown keys', () => {
+  for (const expr of [
+    'Click visible button',
+    'visible email address',
+    'button="Submit"',
+    'visible button="Submit"',
+    'editable ||',
+    'Sign in || Log in',
+  ]) {
+    assert.equal(isSelectorToken(expr), false, expr);
+    assert.equal(splitSelectorFromArgs([expr]), null, expr);
+  }
 });

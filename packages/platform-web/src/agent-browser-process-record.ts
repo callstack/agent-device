@@ -132,8 +132,13 @@ function isChromeExecutable(executable: string): boolean {
 export async function inspectManagedAgentBrowserProcesses(
   status: AgentBrowserToolStatus,
   toolbox: WebToolbox,
+  signal?: AbortSignal,
 ): Promise<AgentBrowserProcessSummary> {
-  return summarizeAgentBrowserProcesses(await listRealHostProcesses(toolbox), status, toolbox.host);
+  return summarizeAgentBrowserProcesses(
+    await listRealHostProcesses(toolbox, signal),
+    status,
+    toolbox.host,
+  );
 }
 
 export async function recordManagedAgentBrowserProcesses(
@@ -261,9 +266,14 @@ function readDaemonManagedWebBrowserRecords(store: OwnedProcessRecordStore): Own
     .filter((record) => record.purpose === MANAGED_WEB_BROWSER_PROCESS_PURPOSE);
 }
 
-async function listRealHostProcesses(toolbox: WebToolbox): Promise<HostProcessInfo[]> {
+async function listRealHostProcesses(
+  toolbox: WebToolbox,
+  signal?: AbortSignal,
+): Promise<HostProcessInfo[]> {
   // The host reports the table; the fleet matchers below work on their own copies.
-  return [...(await toolbox.host.processes.list({ timeoutMs: HOST_PROCESS_LIST_TIMEOUT_MS }))];
+  return [
+    ...(await toolbox.host.processes.list({ timeoutMs: HOST_PROCESS_LIST_TIMEOUT_MS, signal })),
+  ];
 }
 
 function summarizeMatches(

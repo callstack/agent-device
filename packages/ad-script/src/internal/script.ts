@@ -18,6 +18,7 @@ import { parseReplayOpenFlags } from './open-script.ts';
 import type { SessionAction } from '@agent-device/contracts/session';
 import {
   isClickLikeCommand,
+  parseNonNegativeIntToken,
   parseReplayCommandFlags,
   parseReplaySeriesFlags,
   parseReplayRuntimeFlags,
@@ -50,7 +51,7 @@ export const REPLAY_METADATA_PLATFORMS = PLATFORM_SELECTORS.filter(
 );
 
 // Consume quoted values as a unit so a device label can contain text like "timeout=1".
-const CONTEXT_FIELD_RE = /\s([^\s=]+)=("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
+const CONTEXT_FIELD_RE = /\s([^\s=]+)=("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S*)/g;
 
 export type ParsedReplayScript = {
   actions: SessionAction[];
@@ -115,7 +116,7 @@ export function parseReplayScriptDetailed(script: string): ParsedReplayScript {
       }
       continue;
     }
-    const parsed = parseReplayScriptLine(rawLine);
+    const parsed = parseReplayScriptLine(trimmed, index + 1);
     if (!parsed) {
       if (pending) rejectUnbound(pending, index, 'did not parse as an action');
       continue;
@@ -162,26 +163,42 @@ export function readReplayScriptMetadata(script: string): ReplayScriptMetadata {
       ingestEnvLine(metadata, trimmed, index + 1);
       continue;
     }
-    if (!trimmed.startsWith('context ')) break;
+    if (!/^context\s/.test(trimmed)) break;
     for (const field of trimmed.matchAll(CONTEXT_FIELD_RE)) {
-      ingestContextField(metadata, field[1]!, field[2]!);
+      ingestContextField(metadata, field[1]!, field[2]!, index + 1);
     }
   }
   return metadata;
 }
 
-function ingestContextField(metadata: ReplayScriptMetadata, key: string, value: string): void {
+function ingestContextField(
+  metadata: ReplayScriptMetadata,
+  key: string,
+  value: string,
+  lineNumber: number,
+): void {
   if (key === 'platform') {
     const platform = REPLAY_METADATA_PLATFORMS.find((candidate) => candidate === value);
     if (platform) assignReplayMetadataValue(metadata, 'platform', platform);
   } else if (key === 'target' && isDeviceTarget(value)) {
     assignReplayMetadataValue(metadata, 'target', value);
   } else if (key === 'timeout' || key === 'retries') {
-    const count = Number(/^\d+/.exec(value)?.[0]);
-    if (!Number.isFinite(count)) return;
-    if (key === 'retries') assignReplayMetadataValue(metadata, 'retries', count);
-    else if (count >= 1) assignReplayMetadataValue(metadata, 'timeoutMs', count);
+    const count = parseContextCount(key, value, lineNumber);
+    assignReplayMetadataValue(metadata, key === 'timeout' ? 'timeoutMs' : 'retries', count);
   }
+}
+
+function parseContextCount(key: 'timeout' | 'retries', value: string, lineNumber: number): number {
+  const count = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(count) || (key === 'timeout' && count === 0)) {
+    const expected =
+      key === 'timeout' ? 'a positive integer in milliseconds' : 'a nonnegative integer';
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid context ${key} on line ${lineNumber}. Expected ${expected}.`,
+    );
+  }
+  return count;
 }
 
 function isReplayEnvLine(trimmed: string): boolean {
@@ -254,17 +271,24 @@ function assignReplayMetadataValue<Key extends keyof ReplayScriptMetadata>(
         : `Conflicting replay test metadata "${key}" in context header: ${String(previous)} vs ${String(value)}.`;
     throw new AppError('INVALID_ARGS', duplicateMessage);
   }
-  metadata[key] = value as ReplayScriptMetadata[Key];
+  metadata[key] = value;
+}
+
+function parseSnapshotDepth(value: string | undefined, lineNumber: number): number {
+  const depth = parseNonNegativeIntToken(value?.trim());
+  if (depth === null) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `snapshot --depth (-d) on line ${lineNumber} requires a finite, non-negative number.`,
+    );
+  }
+  return depth;
 }
 
 // fallow-ignore-next-line complexity
-function parseReplayScriptLine(line: string): SessionAction | null {
-  const trimmed = line.trim();
-  if (trimmed.length === 0 || trimmed.startsWith('#')) return null;
-  const tokens = tokenizeReplayLine(trimmed);
-  const [command, ...args] = tokens;
+function parseReplayScriptLine(line: string, lineNumber: number): SessionAction | null {
+  const [command, ...args] = tokenizeReplayAction(line);
   if (command === undefined) return null;
-  if (command === 'context') return null;
 
   const action: SessionAction = {
     ts: Date.now(),
@@ -274,9 +298,8 @@ function parseReplayScriptLine(line: string): SessionAction | null {
   };
 
   if (command === 'snapshot') {
-    action.positionals = [];
     for (let index = 0; index < args.length; index += 1) {
-      const token = args[index];
+      const token = args[index]!;
       if (token === '-i') {
         action.flags.snapshotInteractiveOnly = true;
         continue;
@@ -289,12 +312,13 @@ function parseReplayScriptLine(line: string): SessionAction | null {
         action.flags.snapshotForceFull = true;
         continue;
       }
-      if ((token === '-d' || token === '--depth') && index + 1 < args.length) {
-        const parsedDepth = Number(args[index + 1]);
-        if (Number.isFinite(parsedDepth) && parsedDepth >= 0) {
-          action.flags.snapshotDepth = Math.floor(parsedDepth);
-        }
+      if (token === '-d' || token === '--depth') {
+        action.flags.snapshotDepth = parseSnapshotDepth(args[index + 1], lineNumber);
         index += 1;
+        continue;
+      }
+      if (token.startsWith('--depth=')) {
+        action.flags.snapshotDepth = parseSnapshotDepth(token.slice('--depth='.length), lineNumber);
         continue;
       }
       if ((token === '-s' || token === '--scope') && index + 1 < args.length) {
@@ -521,7 +545,7 @@ function isNumericToken(token: string | undefined): token is string {
   return !Number.isNaN(Number(token));
 }
 
-function tokenizeReplayLine(line: string): string[] {
+function tokenizeReplayAction(line: string): string[] {
   const tokens: string[] = [];
   let cursor = 0;
   while (cursor < line.length) {
@@ -531,6 +555,8 @@ function tokenizeReplayLine(line: string): string[] {
       line[cursor] === '"'
         ? readQuotedReplayToken(line, cursor)
         : (readSingleQuotedReplayToken(line, cursor) ?? readBareReplayToken(line, cursor));
+    // Only the metadata reader understands quotes inside fields such as device="Pixel QA ".
+    if (tokens.length === 0 && parsed.value === 'context') return [];
     tokens.push(parsed.value);
     cursor = parsed.nextCursor;
   }

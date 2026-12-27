@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'vitest';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
-import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
+import {
+  resetAndroidSnapshotHelperSessions,
+  runAndroidHelperOneShot,
+} from '../snapshot-helper-session-lifecycle.ts';
 import { isAndroidSnapshotHelperRuntimeOccupiedError } from '../snapshot-helper-retirement.ts';
 import {
   createSessionProvider,
@@ -226,7 +229,7 @@ test('release the transport could not confirm falls back instead of failing the 
   assert.equal(processes.length, 1);
 });
 
-test('capture refuses a device the previous teardown found the helper still running', async () => {
+test('the next launch refuses a device the previous teardown found the helper still running', async () => {
   const calls: (readonly string[])[] = [];
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({
@@ -247,17 +250,19 @@ test('capture refuses a device the previous teardown found the helper still runn
   );
   assert.equal(failed, undefined);
 
+  // The failed build is backed off, so the one-shot launch that answers instead recovers the
+  // release in its turn, and refuses before it launches anything.
+  let launched = false;
   await assert.rejects(
-    captureAndroidSnapshotWithHelperSession(
-      {
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: 'android:emulator-5554',
+    runAndroidHelperOneShot(
+      { deviceKey: 'android:emulator-5554', adb: provider.exec, command: 'snapshot' },
+      async () => {
+        launched = true;
       },
-      currentInstallCheck(),
     ),
     isAndroidSnapshotHelperRuntimeOccupiedError,
   );
+  assert.equal(launched, false);
 });
 
 test('allows device retirement beyond host-process grace before falling back', async () => {

@@ -94,6 +94,18 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
     platformExecution: NO_PLATFORM_EXECUTION,
   },
   {
+    name: 'build',
+    deviceClaimPolicy: 'none',
+    pluginSync: false,
+    ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/build.ts'] as const } : {}),
+    catalog: { group: 'local-cli' },
+    recordsSessionAction: false,
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    mcpExposed: false,
+    platformExecution: NO_PLATFORM_EXECUTION,
+  },
+  {
     name: 'plugins',
     deviceClaimPolicy: 'none',
     pluginSync: false,

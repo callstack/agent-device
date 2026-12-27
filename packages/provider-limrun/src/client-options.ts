@@ -145,7 +145,7 @@ const LIMRUN_ORG_HTTP_ERRORS = new Map<number, { code: AppErrorCode; reason: str
   [429, { code: 'COMMAND_FAILED', reason: LIMRUN_ORG_API_REASONS.rateLimited.reason }],
 ]);
 
-function limrunOrgApiError(error: unknown): unknown {
+export function limrunOrgApiError(error: unknown): unknown {
   const status = readHttpStatus(error);
   if (status === undefined) {
     if (

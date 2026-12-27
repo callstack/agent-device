@@ -411,3 +411,26 @@ test('a cancelled multi-finger tap series records its kind and how many repetiti
     pauseMs: 100,
   });
 });
+
+test('find display positionals match parseFindArgs for leading any (#5973)', () => {
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'list'] })).positionals,
+    ['<query>', '<arg>'],
+  );
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'exists'] })).positionals,
+    ['<query>', 'exists'],
+  );
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'wait', '5'] })).positionals,
+    ['<query>', 'wait', '<arg>'],
+  );
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'text', 'exists'] })).positionals,
+    ['any', '<query>', 'exists'],
+  );
+  assert.deepEqual(
+    buildActionDetails(action('find', {}, { positionals: ['any', 'label', 'list'] })).positionals,
+    ['any', '<query>', '<arg>'],
+  );
+});

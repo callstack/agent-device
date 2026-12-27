@@ -20,6 +20,7 @@ import {
   refuseBoundedCompositeResourceOperation,
 } from './lease-context.ts';
 import type {
+  AttemptParentCoverage,
   DeviceClaim,
   InspectedDeviceClaim,
 } from '@agent-device/daemon-contracts/device-claims';
@@ -79,6 +80,8 @@ export async function admitBoundedCompositeResourceRequest(params: {
     observeDeviceBoot?: DeviceBootObservationService;
     claimConflictError: (device: DeviceInfo, conflict: InspectedDeviceClaim) => AppError;
     hasInMemorySessionOwner: (device: DeviceInfo) => boolean;
+    /** #5129: the verified parent coverage an attempt's bounded step inspects under, if any. */
+    attemptParent?: AttemptParentCoverage;
   };
 }): Promise<void> {
   const { req, session } = params;
@@ -137,6 +140,7 @@ async function assertBoundedClaimRecovery(
     coveredClaimIsOwnedByRequest: params.coveredClaimIsOwnedByRequest,
     inspectRecovery: (claim) => inspectBoundedClaimBeforeGateway(req, claim),
     ...(policy === 'acquire-session' ? { observeDeviceBoot: params.observeDeviceBoot } : {}),
+    ...(params.attemptParent === undefined ? {} : { attemptParent: params.attemptParent }),
   });
   if (admission.status === 'refused') throw params.claimConflictError(device, admission.conflict);
 }
@@ -200,7 +204,13 @@ function admitPerfOperation(req: DaemonRequest): void {
     kind: req.flags?.kind,
     outPath: req.flags?.out,
   });
-  const plan = resolvePerfRuntimePlan(request);
+  // An omitted kind changes nothing here: every native stop and report is refused.
+  const plan = resolvePerfRuntimePlan(request, (action) =>
+    refuseBoundedCompositeResourceOperation(
+      req,
+      action === 'stop' ? 'perf:capture-stop' : 'perf:profile-report',
+    ),
+  );
   refuseBoundedCompositeResourceOperation(req, `perf:${plan.kind}`);
 }
 

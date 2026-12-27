@@ -149,12 +149,13 @@ export async function conditionTruthMatches(
 ): Promise<boolean> {
   if (truth === undefined) return true;
   if (typeof truth === 'boolean') return truth;
+  const restricted = tryEvaluateMaestroBooleanExpression(
+    context.resolveDeferred(truth),
+    options.platform,
+  );
+  if (restricted !== undefined) return restricted;
   const resolved = resolveWithoutScript(truth, context);
-  if (resolved !== undefined) {
-    const restricted = tryEvaluateMaestroBooleanExpression(resolved, options.platform);
-    if (restricted !== undefined) return restricted;
-    if (!resolved.includes('${')) return isMaestroConditionTruthy(resolved);
-  }
+  if (resolved !== undefined && !resolved.includes('${')) return isMaestroConditionTruthy(resolved);
   assertMaestroScriptsTrusted(options, field);
   // ponytail: function-scoped import keeps engine-eval-script (and node:vm) out of the maestro eager closure.
   const { evaluateMaestroConditionScript } = await import('./engine-eval-script.ts');

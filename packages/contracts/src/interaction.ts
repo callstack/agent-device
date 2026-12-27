@@ -1,6 +1,8 @@
 import type {
+  IosTargetActivation,
   PresentedSurface,
   Point,
+  RawSnapshotNode,
   SnapshotKeyboardBandFact,
   SnapshotNode,
   SnapshotPresentation,
@@ -8,6 +10,7 @@ import type {
 import type { ResponseCoordinates, ResponseCost } from '@agent-device/kernel/contracts';
 import type { ClickButton } from './click-button.ts';
 import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
+import type { PostGestureOutcome } from './snapshot-model.ts';
 
 export type InteractionSelectorTarget = {
   kind: 'selector';
@@ -195,6 +198,8 @@ export type ResolvedInteractionTarget =
        * (#1654), which no reconciliation chose.
        */
       adoptedFrom?: RefObservationSource;
+      /** Private complete capture that issued the ref, not a later observation. */
+      completeTree?: readonly RawSnapshotNode[];
     }
   | {
       kind: 'selector';
@@ -336,6 +341,9 @@ export type SettleObservation = {
   hint?: string;
 };
 
+/** Why a delivered touch may have missed its target. `warning` says what to do about it. */
+export type TouchWarningReason = 'floating_bar_may_take_touch';
+
 /**
  * Press, click, fill, and long press identify the target with `targetKind` and the corresponding
  * `ref`, `selector`, `x`, or `y` fields.
@@ -343,6 +351,7 @@ export type SettleObservation = {
 type TouchResponseDataBase = {
   message?: string;
   warning?: string;
+  warningReason?: TouchWarningReason;
   x?: number;
   y?: number;
   referenceWidth?: number;
@@ -460,6 +469,7 @@ export type PressCommandResult = ResolvedInteractionTarget & {
   backendResult?: Record<string, unknown>;
   message?: string;
   warning?: string;
+  warningReason?: TouchWarningReason;
   evidence?: InteractionEvidence;
   settle?: SettleObservation;
   sequence?: PressSequenceSummary;
@@ -472,6 +482,7 @@ export type PressCommandResult = ResolvedInteractionTarget & {
 export type FillCommandResult = ResolvedInteractionTarget & {
   text: string;
   warning?: string;
+  warningReason?: TouchWarningReason;
   backendResult?: Record<string, unknown>;
   message?: string;
   evidence?: InteractionEvidence;
@@ -487,6 +498,7 @@ export type LongPressCommandResult = ResolvedInteractionTarget & {
   backendResult?: Record<string, unknown>;
   message?: string;
   warning?: string;
+  warningReason?: TouchWarningReason;
   settle?: SettleObservation;
 };
 
@@ -523,6 +535,12 @@ export type FindCommandResponseData = {
   x?: number;
   y?: number;
   message?: string;
+  warning?: string;
+  warningReason?: TouchWarningReason;
+  /** Sentences about the screen the command read. The next two fields hold the same facts as data. */
+  warnings?: string[];
+  targetActivation?: IosTargetActivation;
+  postGestureOutcome?: PostGestureOutcome;
   targetHittable?: boolean;
   hint?: string;
   settle?: SettleObservation;

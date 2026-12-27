@@ -9,6 +9,8 @@ import type { DoctorCheck } from './doctor.ts';
  */
 export type HostDiagnosticsContext = Readonly<{
   signal?: AbortSignal;
+  /** Time a background phase may still spend when it takes over from doctor. */
+  remainingMs?(): number | undefined;
   stateDir: string;
   metroPort: number;
   shouldProbeMetro: boolean;

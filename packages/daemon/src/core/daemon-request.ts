@@ -9,6 +9,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DeviceInfo, WebSessionIdentity } from '@agent-device/kernel/device';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { RequestDispatchLedger } from './request-dispatch-ledger.ts';
+import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import type { EndedLeaseLedger } from './request-ended-leases.ts';
 import type { ScriptDeliveryLedger } from './request-script-delivery-ledger.ts';
 import type { LeaseClaims } from '@agent-device/contracts/lease-scope';
@@ -102,6 +103,14 @@ type DaemonRequestInternal = ReplayDispatchOptions & {
   scriptDelivery?: ScriptDeliveryLedger;
   /** Authority minted only by the test suite for its own attempt-session cleanup. */
   cleanupIntent?: 'suite-owned-test-session';
+  /**
+   * #5129: the parent coverage the `test` suite creator stamped onto the nested dispatch of its
+   * own attempt sessions — the parent session's ref, captured against the live session at suite
+   * start. A claim gate borrows only the claim that the ref's session still holds for the
+   * device, and re-verifies the ref is current at every gate, so a stale binding or a forged
+   * name borrows nothing. `internal` never crosses the transport, so no caller supplies it.
+   */
+  testAttemptParent?: SessionLifetimeRef;
 };
 
 /**

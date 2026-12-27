@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {
+  hostPlatform,
   isProcessAlive,
   processStartTimesDiffer,
   isProcessZombie,
@@ -44,6 +45,15 @@ export async function readCurrentOwnerIdentityAsync(): Promise<OwnerIdentity> {
     rememberedOwnerIdentity() ??
     rememberOwnerIdentity((await readProcessIdentityFacts(process.pid)).startTime)
   );
+}
+
+/**
+ * {@link readCurrentOwnerIdentity} before a caller changes daemon state: it throws
+ * `process-table-refused` where a later identity read would only stay unknown.
+ */
+export function assertProcessTableNotRefused(): void {
+  if (hostPlatform() !== 'darwin' || rememberedOwnerIdentity()) return;
+  rememberOwnerIdentity(readProcessStartTime(process.pid, true));
 }
 
 function rememberedOwnerIdentity(): OwnerIdentity | undefined {
