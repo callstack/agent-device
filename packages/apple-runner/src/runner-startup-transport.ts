@@ -492,6 +492,49 @@ function resolveRunnerLaunchLogCause(params: {
   };
 }
 
+function resolveRunnerConnectCause(params: {
+  device: DeviceInfo;
+  message: string;
+  output: string;
+  session?: RunnerConnectionSession;
+}):
+  | Readonly<{
+      message: string;
+      reason: string;
+      hint: string;
+      source: 'launch_log';
+    }>
+  | Readonly<{
+      message: string;
+      reason: string;
+      hint: string;
+      source: 'testmanagerd_stall';
+      testmanagerdLogPath: string;
+    }>
+  | undefined {
+  const launchLogCause = resolveRunnerLaunchLogCause({
+    message: params.message,
+    output: params.output,
+    device: params.device,
+  });
+  if (launchLogCause) {
+    return { ...launchLogCause, source: 'launch_log' };
+  }
+  const stall = readPhysicalTestmanagerdControlSessionStall({
+    device: params.device,
+    derivedPath: params.session?.xctestrunArtifact?.derived,
+    launchedAtMs: params.session?.launchedAtMs,
+  });
+  if (!stall.stalled) return undefined;
+  return {
+    message: `${params.message}: physical iOS device testmanagerd stopped replying to control session initiation`,
+    reason: RUNNER_TESTMANAGERD_REASONS.controlSessionStalled.reason,
+    hint: RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT,
+    source: 'testmanagerd_stall',
+    testmanagerdLogPath: stall.testmanagerdLogPath,
+  };
+}
+
 function buildRunnerConnectError(params: {
   device: DeviceInfo;
   port: number;
@@ -504,57 +547,33 @@ function buildRunnerConnectError(params: {
 }): AppError {
   const { device, port, url, logPath, lastError, session } = params;
   const message = 'Runner did not accept connection';
-  const launchLogCause = resolveRunnerLaunchLogCause({
+  const cause = resolveRunnerConnectCause({
+    device,
     message,
     output:
       params.launchLogOutput ?? session?.launch.readLogTail(RUNNER_EARLY_EXIT_LOG_TAIL_BYTES) ?? '',
-    device,
+    session,
   });
-  const testmanagerdStall = !launchLogCause
-    ? readPhysicalTestmanagerdControlSessionStall({
-        device,
-        derivedPath: session?.xctestrunArtifact?.derived,
-        launchedAtMs: session?.launchedAtMs,
-      })
-    : ({ stalled: false } as const);
-  if (
-    !launchLogCause &&
-    !testmanagerdStall.stalled &&
-    lastError instanceof AppError &&
-    shouldRetainRunnerSession(lastError)
-  )
+  if (!cause && lastError instanceof AppError && shouldRetainRunnerSession(lastError))
     return lastError;
-  const resolvedMessage =
-    launchLogCause?.message ??
-    (testmanagerdStall.stalled
-      ? `${message}: physical iOS device testmanagerd stopped replying to control session initiation`
-      : message);
-  const resolvedReason =
-    launchLogCause?.reason ??
-    (testmanagerdStall.stalled
-      ? RUNNER_TESTMANAGERD_REASONS.controlSessionStalled.reason
-      : classifyBootFailure({
-          error: lastError,
-          message,
-          context: { platform: 'ios', phase: 'connect' },
-        }));
-  const resolvedHint =
-    launchLogCause?.hint ??
-    (testmanagerdStall.stalled
-      ? RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT
-      : bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT'));
-  const error = new AppError('COMMAND_FAILED', resolvedMessage, {
+  const error = new AppError('COMMAND_FAILED', cause?.message ?? message, {
     port,
     url,
     // A cause read from the launch log has to name the file the reader can check it against; the
     // request's own log is not necessarily that file (#2681).
-    logPath: launchLogCause ? (session?.runnerLogPath ?? logPath) : logPath,
-    ...(testmanagerdStall.stalled
-      ? { testmanagerdLogPath: testmanagerdStall.testmanagerdLogPath }
+    logPath: cause?.source === 'launch_log' ? (session?.runnerLogPath ?? logPath) : logPath,
+    ...(cause?.source === 'testmanagerd_stall'
+      ? { testmanagerdLogPath: cause.testmanagerdLogPath }
       : {}),
     lastError: lastError ? String(lastError) : undefined,
-    reason: resolvedReason,
-    hint: resolvedHint,
+    reason:
+      cause?.reason ??
+      classifyBootFailure({
+        error: lastError,
+        message,
+        context: { platform: 'ios', phase: 'connect' },
+      }),
+    hint: cause?.hint ?? bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT'),
     ...runnerConnectFailureDetails('runner_connect_refused'),
   });
   // The other way the connect stage gives up: `xcodebuild` is still alive at the deadline. It gets

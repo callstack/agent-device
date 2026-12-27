@@ -846,6 +846,7 @@ These reasons can come from more than one command.
 | `runner_phase_budget_exhausted` | The Apple runner's budget ran out before the step in `details.phase` began; retry. |
 | `runner_sequence_orientation_unavailable` | The runner did not report the orientation of a press series; inspect the screen before continuing. |
 | `runner_start_budget_exhausted` | Starting the Apple runner took longer than its start budget; the next request starts over. |
+| `testmanagerd_control_session_stalled` | Physical iOS testmanagerd accepted the connection and stopped replying to control session initiation. |
 | `apple_toolchain_unreadable` | The Xcode toolchain version files the runner cache is keyed on could not be read. |
 | `apple_runner_host_unbound` | The Apple runner was asked for its host before the daemon bound one. |
 
