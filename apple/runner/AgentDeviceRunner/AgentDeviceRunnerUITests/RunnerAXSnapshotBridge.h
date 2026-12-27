@@ -111,17 +111,26 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
 /// The element that testmanagerd hit-tests at a screen point, then its accessibility ancestors,
 /// nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
-/// (`XCUIElement.ElementType` raw value), and `isRemote` (when the element belongs to a process
-/// other than `appProcessID`). While no remote element has been seen, the walk ends at the first
+/// (`XCUIElement.ElementType` raw value), `isElement` (whether it is an accessibility element; absent
+/// when unreported), and `isRemote` (when the element belongs to a process other than
+/// `appProcessID`). While no remote element has been seen, the walk ends at the first
 /// element larger than `targetFrame` that holds it; once a remote element is seen, it keeps
-/// walking up through in-process ancestors to the root so host offsets match snapshots. Call it
-/// on the main thread. Nil when the hit test or any read fails, when the walk visits
-/// `RunnerAXTouchReceiverMaxElements` (128) elements without ending, or when it does not end
-/// within one second.
+/// walking up through in-process ancestors to the root so host offsets match snapshots. When the
+/// element that holds the target has no identifier or label, the walk reads up to
+/// `RunnerAXTouchReceiverPastCoverReads` (8) more parents, because the target's own child can
+/// overflow it (#5533). That run is best-effort: a failed read or the deadline ends it, and the
+/// elements read so far still answer. Call it on the main thread. Nil when the hit test or a read
+/// before that run fails, when the walk visits `RunnerAXTouchReceiverMaxElements` (128) elements
+/// without ending, or when it does not end within one second.
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
                                                                     targetFrame:(CGRect)targetFrame
                                                                    appProcessID:(NSInteger)appProcessID
   NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:appProcessID:));
+
+/// Whether an attribute value carries a name: an NSString that trims to something. The walk uses
+/// it so a whitespace-only identifier or label does not end the search past a cover, matching the
+/// classifier's trimmed comparison.
++ (BOOL)hasNormalizedText:(nullable id)value NS_SWIFT_NAME(hasNormalizedText(_:));
 
 /// The frontier-extension loop, exposed for the runner unit bundle: a frontier whose element
 /// vanished or whose re-rooted request fails must count as missed, never as drained.

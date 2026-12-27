@@ -653,8 +653,12 @@ struct DataPayload: Codable {
   /// not fill the screen, or `failed` when the hit test or a read failed.
   var receiverRead: String?
   /// The element hit-tested at the point, then its ancestors, nearest first, up to the first
-  /// one whose frame holds the target's frame.
+  /// one whose frame holds the target's frame. The chain never grows past that element.
   var receiverChain: [TouchReceiverElementPayload]?
+  /// The bounded parent run read past an unnamed element that holds the target's frame (#5533):
+  /// a child of the target can overflow it, and the target then sits above the cover. Reported
+  /// apart from `receiverChain`, which keeps exactly the walk that ends at the cover.
+  var receiverPastCover: [TouchReceiverElementPayload]?
 }
 
 private func decodeTouchReceiverRect(_ raw: Any?) -> SnapshotRect? {
@@ -694,17 +698,25 @@ struct TouchReceiverElementPayload: Codable, Equatable {
   let label: String?
   let rect: SnapshotRect
   let virtualContainer: TouchReceiverVirtualContainerPayload?
+  /// Whether this is an accessibility element, which hides its descendants. Nil when unreported.
+  let isElement: Bool?
+  /// The element type as snapshots publish it. Nil when unreported.
+  let type: String?
 
   init(
     identifier: String?,
     label: String?,
     rect: SnapshotRect,
-    virtualContainer: TouchReceiverVirtualContainerPayload? = nil
+    virtualContainer: TouchReceiverVirtualContainerPayload? = nil,
+    isElement: Bool? = nil,
+    type: String? = nil
   ) {
     self.identifier = identifier
     self.label = label
     self.rect = rect
     self.virtualContainer = virtualContainer
+    self.isElement = isElement
+    self.type = type
   }
 
   init?(_ entry: [String: Any]) {
@@ -715,6 +727,8 @@ struct TouchReceiverElementPayload: Codable, Equatable {
     self.virtualContainer = (entry["virtualContainer"] as? [String: Any]).flatMap(
       TouchReceiverVirtualContainerPayload.init
     )
+    self.isElement = entry["isElement"] as? Bool
+    self.type = nil
   }
 }
 
