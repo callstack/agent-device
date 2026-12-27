@@ -654,11 +654,9 @@ extension RunnerTests {
     guard !RunnerAXSnapshotBridge.hasNormalizedText(result[cover].identifier),
       !RunnerAXSnapshotBridge.hasNormalizedText(result[cover].label)
     else { return (chain, []) }
-    return (chain, Array(result[(cover + 1)...].prefix(touchReceiverPastCoverReads)))
+    // A remote walk reads to the root, so apply the bridge's bound here.
+    return (chain, Array(result[(cover + 1)...].prefix(Int(RunnerAXTouchReceiverPastCoverReads))))
   }
-
-  /// `RunnerAXTouchReceiverPastCoverReads`. A remote walk reads to the root, so the run is cut here.
-  private static let touchReceiverPastCoverReads = 8
 
   private static func frameHoldsLargerThan(
     _ frame: CGRect,

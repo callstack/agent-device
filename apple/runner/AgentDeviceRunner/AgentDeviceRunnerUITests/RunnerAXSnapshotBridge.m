@@ -39,7 +39,7 @@ static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 // Bounded so a real cover above the target stays a short read; at the bound the run is cut short
 // and the chain still answers — a target reached within the reads made is still confirmed, and one
 // beyond them leaves the refusal the cover earned.
-static const NSUInteger RunnerAXTouchReceiverPastCoverReads = 8;
+const NSUInteger RunnerAXTouchReceiverPastCoverReads = 8;
 
 // The AX call is a synchronous XPC round trip that cannot be cancelled once issued, so the
 // timeout above only frees the caller — the call keeps running. Containment needs both parts:
@@ -488,7 +488,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                               rootFrame:(CGRect)rootFrame
                                deadline:(nullable NSDate *)deadline
 {
-  if (limit <= 0 || leaves.count == 0) {
+  if (leaves.count == 0) {
     return @{};
   }
   NSMutableArray<RunnerAXSnapshotNode *> *onScreen = [NSMutableArray array];
@@ -528,16 +528,13 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     // The budget buys attempts; only a completed read counts as read, so a timed-out element stays
     // in the undisclosed remainder.
     attempts += 1;
-    BOOL completed = NO;
-    NSArray<NSString *> *names = [self customActionNamesForElement:element
-                                                          axClient:axClient
-                                                         completed:&completed];
-    if (!completed) {
+    NSArray<NSString *> *names = [self customActionNamesForElement:element axClient:axClient];
+    if (!names) {
       continue;
     }
     reads += 1;
     BOOL truncated = NO;
-    NSArray<NSString *> *capped = [self cappedActionNames:names ?: @[] truncated:&truncated];
+    NSArray<NSString *> *capped = [self cappedActionNames:names truncated:&truncated];
     if (truncated) {
       truncatedElements += 1;
     }
@@ -548,8 +545,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   }
   NSLog(
     @"AGENT_DEVICE_RUNNER_PRIVATE_AX_CUSTOM_ACTIONS reads=%ld attempts=%ld annotated=%ld "
-     "candidates=%ld onScreen=%ld truncated=%ld blocked=%d dispatches=%ld",
-    (long)reads, (long)attempts, (long)annotated, (long)candidates, (long)onScreen.count,
+     "candidates=%ld truncated=%ld blocked=%d dispatches=%ld",
+    (long)reads, (long)attempts, (long)annotated, (long)candidates,
     (long)truncatedElements, (int)blocked, (long)[self customActionReadDispatchCount]);
   return @{
     RunnerAXSnapshotCustomActionsReadKey: @(reads),
@@ -561,11 +558,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
 + (nullable NSArray<NSString *> *)customActionNamesForElement:(id)element
                                                     axClient:(id)axClient
-                                                   completed:(BOOL *)completed
 {
-  if (NULL != completed) {
-    *completed = NO;
-  }
   if (nil == element || nil == axClient) {
     return nil;
   }
@@ -610,16 +603,13 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     NSLog(@"AGENT_DEVICE_RUNNER_PRIVATE_AX_CUSTOM_ACTIONS_READ_TIMEOUT");
     return nil;
   }
-  if (NULL != completed) {
-    *completed = YES;
-  }
   id values = box.firstObject;
   if (![values isKindOfClass:NSDictionary.class]) {
-    return nil;
+    return @[];
   }
   id actions = ((NSDictionary *)values)[RunnerAXCustomActionsAttribute];
   if (![actions isKindOfClass:NSArray.class]) {
-    return nil;
+    return @[];
   }
   NSMutableArray<NSString *> *names = [NSMutableArray array];
   for (id action in (NSArray *)actions) {
@@ -631,7 +621,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       [names addObject:name];
     }
   }
-  return names.count > 0 ? names.copy : nil;
+  return names.copy;
 }
 
 // Bounds what one element can contribute to the response. The names come from the app, so their
@@ -1083,6 +1073,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
   }
   result.children = children;
+  // At the depth limit even an unlabelled leaf can extend the tree. Only labelled leaves
+  // qualify for action reads, and the pass skips any that gained children during extension.
   if (children.count == 0 && result.label.length > 0) [mergedLeaves addObject:result];
   if (children.count == 0 && depth >= maxDepth - 1) [frontiers addObject:result];
   return result;
