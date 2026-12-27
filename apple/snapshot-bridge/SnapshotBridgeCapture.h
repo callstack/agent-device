@@ -7,6 +7,13 @@ extern const NSUInteger kMaximumRequestLevels;
 /// Requests one acquisition may issue before it fails as continuation-budget-exhausted.
 extern const NSUInteger kMaximumRequestsPerCapture;
 
+/// Keys of one native snapshot node. `SnapshotNodeElement` reads the element.
+extern NSString *const kSnapshotAttributes;
+extern NSString *const kSnapshotChildren;
+
+/// The native element reference of a snapshot node, or nil when the node carries none.
+id _Nullable SnapshotNodeElement(NSDictionary *node);
+
 /// The domain of the failures the tree reader raises itself. A failure of a native read keeps the
 /// native read's own domain.
 extern NSErrorDomain const SnapshotCaptureErrorDomain;

@@ -493,7 +493,7 @@ Exact behavior: `agent-device help lock-screen`.
 - `back` uses the app's own back navigation: the back key on Android, the visible back control on macOS, and the Menu button on tvOS. On macOS, an app with no back control by identifier or "Back" label refuses with `in_app_back_control_unavailable` and nothing is pressed; press the app's control by its ref.
 - iOS has no system back. `back` presses the navigation bar's system back button when it finds exactly one, and otherwise swipes from the left edge. It never presses a custom "Back" button, and it does not dismiss a modal or sheet: press that screen's Close or Cancel control. On Android, system back also closes dialogs.
 - `back_swipe_no_change` means the swipe did not change the screen. `details.dismissControls` lists the Back, Close, and Cancel buttons at the top of the app window as selectors, for example `agent-device press 'role=button label="Close"'`. `back` never presses them itself, because they can discard a draft.
-- `back_swipe_unverified` means `back` cannot tell whether it navigated, for example because the screen kept changing. Check with `snapshot`.
+- `back_swipe_unverified` means `back` cannot tell whether it navigated, for example because the screen kept changing. Check with `snapshot`. When the back button was pressed and only the navigation bar title changed, `details.barTitleBefore` and `details.barTitleAfter` give the title. The screen may have popped, or it may have refused to close and changed its own title.
 - `back_swipe_not_dispatched` means nothing reached the device, so a retry is safe.
 - An app with a left-edge drawer can open the drawer instead of going back. When the app shows its own back or close control, press it by its ref.
 - `back --system` sends system back: the Android back key or the tvOS Menu button. macOS has no system back and refuses it. visionOS refuses `back`.
@@ -1026,7 +1026,7 @@ agent-device get attrs @e1
 - A source checkout must run `pnpm build:android` before Android verification, because Android snapshots install a bundled helper.
 - `truncated: true` means the capture hit a backend node limit and the last elements are missing; see [Truncated captures](/docs/snapshots#truncated-captures).
 - For `viewport`, `--scope`, and `--actions`, see [Snapshots](/docs/snapshots).
-- `diff snapshot` compares with the previous snapshot in the session, then makes the new one the baseline. A snapshot read with different flags starts a new baseline instead of listing changes.
+- `diff snapshot` (also `snapshot --diff`) compares with the previous snapshot in the session, then makes the new one the baseline. Both forms reject extra positional arguments, such as a filename, and leave the baseline unchanged on that error. A snapshot read with different flags starts a new baseline instead of listing changes.
 
 ### Audit the current screen
 
@@ -1108,10 +1108,10 @@ agent-device alert dismiss
 agent-device alert accept --label "Beim Verwenden der App erlauben"
 ```
 
-- Prefer `wait text` or a selector wait over a fixed `wait <ms>`. Selector waits resolve selectors the same way as `click` and `is`.
+- Prefer `wait text` or a selector wait over a fixed `wait <ms>`. A fixed wait takes one nonnegative duration in milliseconds. Selector waits resolve selectors the same way as `click` and `is`.
 - `wait absent <selector>` is strict absence: it passes only when a complete, readable capture has zero matches, so hidden or off-screen matches keep it pending. It refuses `--scope` and `--depth`.
 - `wait text <value>` never matches an editable field by its current value. So `wait text` after `fill` waits until the app shows that text elsewhere, for example after Save. To check the field itself, use `is text <selector> <value>` or `get text`.
-- `wait @ref` waits for the ref's label text, so a duplicate label can match another element. To wait for one field, use a selector such as `wait 'id="email"'`.
+- `wait @ref` waits for the ref's label text, so a duplicate label can match another element. You can add one nonnegative timeout in milliseconds, as in `wait @e12 2000`. To wait for one field, use a selector such as `wait 'id="email"'`.
 - Wait failures carry `error.details.reason`; see [error reasons](/docs/error-reasons#wait). Retry `wait_capture_stalled` and `wait_runner_restart_exhausted`. Retry `wait_readiness_exhausted` with a timeout that covers the iOS runner start. `wait_target_absent`, `wait_target_present`, `wait_stable_timeout`, and `wait_deadline_exceeded` mean the screen did not reach the expected state in time. `wait_landmark_identity_mismatch` comes from a replay guard. `predicate_failed` means strict `wait absent` could not prove absence because no valid capture arrived.
 - Branch on `readableCaptures`, `waitedMs`, `matches`, and `firstMatch` instead of parsing error text. A timed-out wait also lists its `polls` and a `logPath` to the full request log.
 
@@ -1504,7 +1504,8 @@ Things to know:
 - `scroll refresh` is one slow pull down. On Android and iOS, it starts inside the scroll container when the current snapshot identifies one.
 - On touch platforms (not the watchOS Digital Crown or desktop wheel scrolls), a directional scroll keeps its length and moves its start out of the outer 20% of the screen on its axis, where bottom bars, tab bars, and floating composers sit. It moves only as far as the edge padding allows, and a scroll container can still clamp, shorten, or move the swipe. On iOS, the built-in Apple runner uses the captured list and overlapping controls to choose a clear start for vertical scrolls, including refresh and repeated passes. WebDriver, Appium, and Revyl do not use this overlap information. When an `up` or `down` scroll moves nothing and its start lay on an element over the list, the `scroll_no_progress` refusal names that element in `details.swipeStartedOn`. Start a `swipe x1 y1 x2 y2` inside the list instead.
 - With a keyboard up, the scroll stays above the keyboard and leaves it open. If too little room is left, end editing first: on Android, use `keyboard dismiss`; on iOS, use a visible dismissal control.
-- A refused scroll names its cause in `details.reason`, and the hint gives the next step; see [error reasons](/docs/error-reasons#scroll). Run `scroll top` after `scroll_refresh_not_at_top`. Other reasons: `scroll_keyboard_occludes_surface`, `scroll_no_progress`, `scroll_until_pass_limit`, `scroll_until_edge_reached`, `scroll_until_no_progress`, `scroll_until_capture_unreadable`, `scroll_edge_pass_limit`, `scroll_edge_no_progress`, `scroll_edge_capture_unreadable`, `scroll_max_passes_requires_until`, and `scroll_max_passes_invalid`.
+- A refused scroll names its cause in `details.reason`, and the hint gives the next step; see [error reasons](/docs/error-reasons#scroll). Run `scroll top` after `scroll_refresh_not_at_top`. Other reasons: `scroll_keyboard_occludes_surface`, `scroll_no_progress`, `scroll_until_pass_limit`, `scroll_until_edge_reached`, `scroll_until_no_progress`, `scroll_until_capture_unreadable`, `scroll_until_app_not_foreground`, `scroll_edge_pass_limit`, `scroll_edge_no_progress`, `scroll_edge_capture_unreadable`, `scroll_max_passes_requires_until`, and `scroll_max_passes_invalid`.
+- On Android, in a session with an app, `scroll --until` fails with `scroll_until_app_not_foreground` when a capture shows the launcher, or when the foreground app changes between passes, for example after a crash. It can start in another app, such as a browser tab, photo picker, or Settings screen that the app opened.
 - `--no-post-gesture-stabilization` is for a caller that polls the screen itself, such as a test runner. Without your own polling, the next read can return a tree that is still moving. In the Node client or a batch step, pass `postGestureStabilization: false`. To apply it to every command, set `postGestureStabilization` to `false` in your user config, or set `AGENT_DEVICE_POST_GESTURE_STABILIZATION=0`.
 
 ## Retry after a failed command
@@ -2303,14 +2304,12 @@ agent-device perf frames --json
 agent-device perf memory sample --json
 agent-device perf memory snapshot [--kind android-hprof|memgraph|memory-report] [--out <path>]
 agent-device perf cpu profile start --kind xctrace [--template <name>] --out <profile.trace>
-agent-device perf cpu profile stop --kind xctrace --out <profile.trace>
-agent-device perf cpu profile report --kind xctrace [--template <name>] --out <report.json>
-agent-device perf trace start --kind xctrace [--template <name>] --out <path>
-agent-device perf trace stop --kind xctrace --out <path>
 agent-device perf cpu profile start --kind simpleperf --out <cpu.perf.data>
-agent-device perf cpu profile stop --kind simpleperf
-agent-device perf cpu profile report --kind simpleperf --out <cpu-report.json>
-agent-device perf trace start|stop --kind perfetto [--out <path>]
+agent-device perf cpu profile stop [--kind xctrace|simpleperf] [--out <path>]
+agent-device perf cpu profile report [--kind xctrace|simpleperf] [--template <name>] [--out <report.json>]
+agent-device perf trace start --kind xctrace [--template <name>] --out <path>
+agent-device perf trace start --kind perfetto [--out <path>]
+agent-device perf trace stop [--kind xctrace|perfetto] [--out <path>]
 ```
 
 **`perf frames`**
@@ -2650,7 +2649,7 @@ agent-device diff snapshot [-i] [-d <depth>] [-s <scope>] [--raw] | diff screens
 | `--out <path>` | Output path |
 | `--overlay-refs` | Screenshot: draw current snapshot refs and target rectangles onto the saved PNG; diff screenshot: also write a separate current-screen overlay guide |
 | `--screen-mask <black>` | Screenshot or live screenshot diff: fill the iOS simulator screen outline with black; requires simctl capture |
-| `--baseline, -b <path>` | Diff screenshot: path to baseline image file |
+| `--baseline, -b <path>` | Baseline image for diff screenshot. Omit current.png for a live capture. An empty current path is invalid. |
 | `--threshold <0-1>` | Diff screenshot: color distance threshold (default 0.1) |
 
 Supported targets: [Accessibility snapshot, snapshot diff, and audit](/docs/capabilities#inspect-and-verify-the-ui).
@@ -2660,6 +2659,7 @@ Exact behavior: `agent-device help diff`.
 <!-- /generated -->
 
 - `diff screenshot` compares a live capture, or a saved `current.png` with no session, against `--baseline`. It ranks changed regions; `--out` writes a diff PNG with changed pixels tinted red. It reads no text, so look at the images yourself for a qualitative review.
+- Choose an `--out` file distinct from both input images. With `--overlay-refs`, `--out diff.png` also reserves `diff.current-overlay.png`. Reusing an input for either output returns `INVALID_ARGS`, even when the images match.
 - Keep `--threshold` above `0` when either input is JPEG.
 - An image of another size is scaled to the baseline width. Extra or missing rows at the bottom count as differences, and system bars are not cropped.
 - `--overlay-refs` also lists the refs under changed regions. It needs a live capture.

@@ -122,6 +122,7 @@ close
 - A token quoted with `"` or `'` is one argument. Single quotes keep a `"` literal, so `'id="far-button"'` and `"id=\"far-button\""` are the same selector — write whichever matches how you typed the command at the shell.
 - Values in double quotes are JSON strings, so escape `\\`, `\"`, `\t`, and `\n`. Values in single quotes are literal, as at the shell: a backslash keeps its own character, and the only escape is `\'` for an apostrophe.
 - A script line keeps only the flags that command records; CLI-only spellings and per-request options are not part of a step. The common flags a script does not carry are `--settle`, `--verify`, `scroll --duration-ms`, and the device-selection flags (`--platform`, `--serial`, `--device`).
+- `snapshot --depth 2`, `snapshot --depth=2`, and `snapshot -d 2` set the same depth limit. Use a finite number greater than or equal to zero. Replay rounds fractions down and reports `INVALID_ARGS` with the script line number if the value is missing or invalid.
 - `help <command>` prints the flags each command accepts. `help scripting` prints this grammar.
 
 To reach an off-screen element, use a stop condition rather than a fixed scroll amount. A fixed amount passes on one screen size and fails on another:
@@ -192,6 +193,7 @@ agent-device test ./workflows --record-video --hide-touches
 ```
 
 - `test` discovers `.ad` files from files, directories, or globs and runs them serially.
+- An empty path or glob, even alongside a valid file, stops the run with `INVALID_ARGS`. Use `agent-device test .` to search the working directory and its subdirectories.
 - Quote globs so `agent-device test` expands them on the machine running the CLI. For example, `agent-device test '@(login|logout).ad'` selects `login.ad` and `logout.ad` in the working directory. Use `agent-device test '~/flows/*.ad'` to select scripts under your home directory. Both directory names are treated literally, even when they contain glob characters such as `[` or `{`. A missing file input without glob characters reports an error.
 - The `context platform=...` header inside each `.ad` file decides which platform that file runs on. You can use spaces or tabs after `context` and between fields.
 - `--platform` filters which files run; with a filter, files without a `context platform=` header are skipped. When filtering leaves no runnable sources, the no-match error reports how many sources were skipped for having no `context platform=` header versus how many declared another platform. Add the header to run a file under a filter, or omit `--platform` and let the selected device decide.
@@ -207,6 +209,7 @@ agent-device test ./workflows --record-video --hide-touches
 - The default text reporter streams live progress on stderr while a suite runs, then prints the final summary, failed tests, and passed-on-retry flaky tests. Use `--verbose` to include step traces in completed-test progress output.
 - The default reporter prints a `Warnings:` section after the summary when any test accumulated composable warnings — for example a Maestro step with `optional: true` that was skipped — whether that test passed or failed. A failing `replay` run repeats the warnings it accumulated as `Warning:` lines after the error. `--json` carries the same strings in each test result's `warnings` array.
 - `--reporter` is repeatable. Built-ins are `default` for the console summary and `junit:<path>` for JUnit XML. Passing any explicit reporter list replaces the implicit default reporter, so include `--reporter default` when you also want terminal output. `--report-junit <path>` is an alias for `--reporter junit:<path>`. Both require a non-empty output path. If a variable such as `"$JUNIT_PATH"` expands to an empty string, the CLI reports `INVALID_ARGS` before running the suite.
+- In both JUnit options, a leading `~/` refers to the home directory on the machine running the CLI. For example, `--reporter 'junit:~/reports/results.xml'` writes to `reports/results.xml` under that directory.
 - With `--json`, stdout carries a single JSON result. If you also request `--reporter default`, its summary and failure details go to stderr. Custom reporters should use the supplied streams. Both `context.stdout` and `context.stderr` write to stderr in JSON mode. Writing directly to `process.stdout` can break JSON parsing.
 - After an early stop, the JUnit total counts the test cases in the report, including explicit skips. The JSON result retains the planned `total` and counts unstarted tests in `notRun`.
 - JUnit reports preserve legal Unicode and whitespace, and replace characters forbidden by XML 1.0 (such as terminal ESC or NUL) with `U+FFFD` (`�`) so CI parsers can read the report. JSON and other reporters retain the original suite values.

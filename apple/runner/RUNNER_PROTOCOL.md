@@ -155,27 +155,33 @@ synthesized tap only when all of these hold:
 No other button counts, whatever its label.
 
 The state is the number of navigation bars, the labels of the candidates in tree order,
-and the frames of those buttons. The runner reads one XCTest snapshot per button. Bar titles are not
-part of the state, because a bar can retitle itself (a countdown) without navigating. One exception
-applies: a state with a candidate that has no label, such as the Duo's, also holds the title of
-each bar. The title is the bar's identifier, which UIKit sets to the title, or its label when the
-identifier is empty. The label of such a button cannot show a pop. The state read applies this rule
-itself, so the state before the tap and each state after it follow it. The state before the tap must
+the frames of those buttons, and the title of each bar. The runner reads one XCTest snapshot per
+button. For a labeled button, bar titles are not evidence of a pop, because a bar can retitle itself
+(a countdown) without navigating. A
+candidate that has no label, such as the Duo's, cannot show a pop by its label, so its bar titles
+count. The title is the bar's identifier, which UIKit sets to the title, or its label when the
+identifier is empty. The state before the tap must
 hold still: the bar count and, with an unlabeled button, the titles must agree between the first
 round and the live read, so a title that changes on its own is never still. When such a state has no
 non-empty title, the pop could not be confirmed, so nothing is tapped and the runner swipes
 (`found=unprovable`). After the tap the runner reads that state again with a 0.05 s pause between
-reads. Only these changes from the state read before the tap answer `ok`: the number of bars, the
-number of `BackButton` buttons (such as none at the root), a `BackButton` label, or, for an
+reads. Only these changes from the state read before the tap answer `ok`: the number of bars,
+the number of `BackButton` buttons (such as none at the root), a `BackButton` label, or, for an
 unlabeled button, a bar title. Each read takes the `BackButton` buttons first. When the candidates'
 labels before the tap are not a subsequence of every `BackButton` label in tree order, no bars can
 keep them, so the read answers `ok` without a bar query, and a bar read that would fail or hang
 cannot turn that answer into `BACK_SWIPE_UNVERIFIED`.
+When only a bar title changed under a labeled button, the read is never evidence of a pop. The
+runner answers `BACK_SWIPE_UNVERIFIED` with `barTitleBefore` and `barTitleAfter`, and the message names
+both. They are the text the first changed bar shows, before the tap and in the last readable read after
+it, also when a later query hangs. Both keys are absent when the bar did not show one title in each read. Under
+`backButtonDisplayMode = .minimal` on iOS 27, every back button reads "Back", so a pop between two
+pushed screens changes nothing else. A screen that refuses to close and retitles itself reads the
+same. The daemon publishes both titles in `details`.
 Frames are left out after the tap, because a tap that navigates nowhere can still move the button
 (a large-title collapse, a bar button that appears). A pop that keeps the same `BackButton` labels
-and bar count, such as one between two screens whose back buttons have the same title, answers
-`BACK_SWIPE_UNVERIFIED`; so can a pop on a back button whose title updates itself, misread as a
-navigation. Under an unlabeled button the same misread applies to a bar that retitles itself:
+and bar count answers `BACK_SWIPE_UNVERIFIED`; so can a pop on a back button whose title
+updates itself, misread as a navigation. Under an unlabeled button the same misread applies to a bar that retitles itself:
 after the tap, any single changed title read within the confirmation window answers `ok`. No change, or reads that fail, answer `BACK_SWIPE_UNVERIFIED`; a delivered tap is
 never followed by the swipe. Before and after the tap, reads start for up to 1 s each, checked
 before each button's snapshot and each bar's snapshot; the live read before the tap counts as a read of

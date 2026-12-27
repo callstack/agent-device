@@ -130,6 +130,14 @@ export function isViewportRootNode(node: Pick<SnapshotNode, 'type' | 'role' | 's
   return kind.includes('application') || kind.includes('window');
 }
 
+export function isIosApplicationElement(
+  node: Pick<SnapshotNode, 'type' | 'role' | 'subrole'>,
+): boolean {
+  return (
+    node.type === 'Application' || node.role === 'UIApplication' || node.subrole === 'UIApplication'
+  );
+}
+
 /**
  * The Application/Window rects a target's viewport resolves against — the
  * whole-tree scan `resolveViewportRect` does per call when no

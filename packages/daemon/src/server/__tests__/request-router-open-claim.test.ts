@@ -53,13 +53,27 @@ import {
   lifecycleDeviceRuntimeGateway,
 } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
-import { awaitFixtureReadiness } from '../../__tests__/support/application-lifecycle-runtime-fixture.ts';
+import {
+  awaitFixtureReadiness,
+  dispatchApplicationLifecycleEffect,
+} from '../../__tests__/support/application-lifecycle-runtime-fixture.ts';
 import { ensureDeviceReady } from '../../core/device/device-ready.ts';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { hostAppDevice, type DeviceInfo } from '@agent-device/kernel/device';
+import { buildAppNotInstalledError } from '@agent-device/platform-apple/app-resolution';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { inspectDeviceClaims } from '@agent-device/daemon-contracts/device-claims';
-import { makeIosDevice, openRequest, storedClaimUpdatedAt } from './request-router-open-harness.ts';
-import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
+import {
+  makeAndroidDevice,
+  makeIosDevice,
+  openRequest,
+  storedClaimUpdatedAt,
+} from './request-router-open-harness.ts';
+import {
+  createTestHostEnvironment,
+  MACOS_DEVICE,
+  mkdtempForTestSync,
+  WEB_DESKTOP_DEVICE,
+} from '@agent-device/test-kit';
 
 const mockResolveTargetDevice = vi.mocked(getResolveTargetDeviceMock());
 const mockEnsureDeviceReady = vi.mocked(ensureDeviceReady);
@@ -245,5 +259,174 @@ test('an owner reopen that lost the device mid-flight reports the loss instead o
     else process.env.AGENT_DEVICE_CLAIMS_DIR = previousClaimsDir;
     fs.rmSync(claimsDir, { recursive: true, force: true });
     fs.rmSync(foreignStateDir, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  [
+    'another device',
+    makeIosDevice('SIM-ABANDONED'),
+    makeIosDevice('SIM-LIVE'),
+    { udid: 'SIM-ABANDONED' },
+  ],
+  ['another platform', WEB_DESKTOP_DEVICE, makeAndroidDevice('emulator-5554'), { platform: 'web' }],
+])(
+  'a close never ends a session of the same name on %s',
+  async (_label, abandoned, live, flags) => {
+    const sessionStore = makeSessionStore('agent-device-router-open-failed-');
+    vi.stubEnv('AGENT_DEVICE_CLAIMS_DIR', mkdtempForTestSync('agent-device-router-open-failed-'));
+    const classifications = () =>
+      Object.fromEntries(
+        inspectDeviceClaims({}, process.env).map((entry) => [
+          entry.claim?.device.id,
+          entry.classification,
+        ]),
+      );
+    try {
+      const handler = createOpenHandler(sessionStore);
+      const run = async (command: string, requestId: string, flags: Record<string, unknown>) =>
+        await handler({
+          ...openRequest('reused', flags, requestId, { sessionExplicit: true }),
+          command,
+          positionals: command === 'open' ? ['FixtureApp'] : [],
+        });
+      mockResolveTargetDevice.mockResolvedValue(abandoned);
+      vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(
+        buildAppNotInstalledError('FixtureApp'),
+      );
+      expect(await run('open', 'req-failed', {})).toMatchObject({
+        error: { code: 'APP_NOT_INSTALLED' },
+      });
+      mockResolveTargetDevice.mockResolvedValue(live);
+      expect(await run('open', 'req-live', {})).toMatchObject({ ok: true });
+      const both = { [abandoned.id]: 'abandoned', [live.id]: 'live' };
+      expect(classifications()).toEqual(both);
+
+      expect(await run('close', 'req-refused', flags)).toMatchObject({ ok: false });
+      expect(sessionStore.get('reused')?.device.id).toBe(live.id);
+      expect(classifications()).toEqual(both);
+
+      expect(await run('close', 'req-close-live', {})).toMatchObject({ ok: true });
+      expect(await run('close', 'req-close-abandoned', flags)).toMatchObject({ ok: true });
+      expect(classifications()).toEqual({});
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+test.each([
+  ['an iOS simulator', makeIosDevice('SIM-SNAPSHOT'), { udid: 'SIM-SNAPSHOT' }],
+  ['a Mac', MACOS_DEVICE, { udid: MACOS_DEVICE.id }],
+  ['an Android emulator', makeAndroidDevice('emulator-5554'), { serial: 'emulator-5554' }],
+])(
+  'the printed close frees %s after a snapshot reused the failed session',
+  async (_label, device, flags) => {
+    vi.stubEnv('AGENT_DEVICE_CLAIMS_DIR', mkdtempForTestSync('agent-device-router-snapshot-'));
+    const ownerStore = makeSessionStore('agent-device-router-snapshot-owner-');
+    const owner = createOpenHandler(ownerStore);
+    const other = createOpenHandler(makeSessionStore('agent-device-router-snapshot-other-'));
+    mockResolveTargetDevice.mockResolvedValue(device);
+    vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(
+      buildAppNotInstalledError('FixtureApp'),
+    );
+    const named = { sessionExplicit: true };
+    try {
+      const failed = await owner(openRequest('reused', {}, 'req-failed', named, ['FixtureApp']));
+      expect(failed.ok).toBe(false);
+      // A snapshot publishes its session without a device claim.
+      ownerStore.publish('reused', { name: 'reused', device, createdAt: Date.now(), actions: [] });
+
+      const blocked = await other(openRequest('next', {}, 'req-blocked', named, ['FixtureApp']));
+      const [[flag, value]] = Object.entries(flags) as [[string, string]];
+      expect(blocked).toMatchObject({
+        error: {
+          code: 'DEVICE_IN_USE',
+          details: {
+            recovery: {
+              command: expect.stringContaining(
+                `--${flag} ${value} --session-lock reject --session reused`,
+              ),
+            },
+          },
+        },
+      });
+
+      const close = { ...openRequest('reused', flags, 'req-close', named), command: 'close' };
+      expect(await owner(close)).toMatchObject({ ok: true });
+      expect(ownerStore.get('reused')).toBeUndefined();
+      expect(await other(openRequest('next', {}, 'req-next', named, ['FixtureApp']))).toMatchObject(
+        { ok: true },
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+const MAC_APP = hostAppDevice(MACOS_DEVICE, 'com.apple.TextEdit');
+
+test.each([
+  ['a Mac app', MAC_APP, MACOS_DEVICE],
+  ['the Mac', MACOS_DEVICE, MAC_APP],
+])('a close leaves the abandoned claim of %s to its own ID', async (_label, claimed, other) => {
+  vi.stubEnv('AGENT_DEVICE_CLAIMS_DIR', mkdtempForTestSync('agent-device-router-mac-app-'));
+  const handler = createOpenHandler(makeSessionStore('agent-device-router-mac-app-'));
+  mockResolveTargetDevice.mockResolvedValue(claimed);
+  vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(
+    buildAppNotInstalledError('FixtureApp'),
+  );
+  const named = { sessionExplicit: true };
+  const close = async (udid: string) =>
+    await handler({
+      ...openRequest('mac', { platform: 'apple', udid }, `req-${udid}`, named),
+      command: 'close',
+    });
+  try {
+    await handler(openRequest('mac', {}, 'req-failed', named, ['FixtureApp']));
+    expect(await close(other.id)).toMatchObject({ error: { code: 'SESSION_NOT_FOUND' } });
+    expect(inspectDeviceClaims({}, process.env)).toMatchObject([{ classification: 'abandoned' }]);
+    expect(await close(claimed.id)).toMatchObject({ ok: true });
+    expect(inspectDeviceClaims({}, process.env)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('the printed close of an Android claim never moves to a Vega session with its serial', async () => {
+  vi.stubEnv('AGENT_DEVICE_CLAIMS_DIR', mkdtempForTestSync('agent-device-router-vega-'));
+  const ownerStore = makeSessionStore('agent-device-router-vega-owner-');
+  const owner = createOpenHandler(ownerStore);
+  const other = createOpenHandler(makeSessionStore('agent-device-router-vega-other-'));
+  const claimed = makeAndroidDevice('192.0.2.10:5555');
+  const live: DeviceInfo = { ...claimed, platform: 'vega', target: 'tv' };
+  mockResolveTargetDevice.mockResolvedValue(claimed);
+  vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(
+    buildAppNotInstalledError('FixtureApp'),
+  );
+  const named = { sessionExplicit: true };
+  try {
+    await owner(openRequest('reused', {}, 'req-failed', named, ['FixtureApp']));
+    ownerStore.publish('reused', {
+      name: 'reused',
+      device: live,
+      createdAt: Date.now(),
+      actions: [],
+    });
+    const blocked = await other(openRequest('next', {}, 'req-blocked', named, ['FixtureApp']));
+    if (blocked.ok) throw new Error('Expected the claim to block another daemon');
+    const command = blocked.error.hint ?? '';
+    expect(command).toContain(`--platform android --serial ${claimed.id}`);
+
+    // The environment asks for strip, so only a lock mode in the command itself overrides it.
+    const lockPolicy = /--session-lock (\w+)/.exec(command)?.[1] ?? 'strip';
+    const flags = { platform: 'android', serial: claimed.id };
+    const meta = { ...named, lockPolicy, lockPlatform: 'android' };
+    const close = { ...openRequest('reused', flags, 'req-close', meta), command: 'close' };
+    expect(await owner(close)).toMatchObject({ error: { code: 'INVALID_ARGS' } });
+    expect(ownerStore.get('reused')?.device.platform).toBe('vega');
+    expect(inspectDeviceClaims({}, process.env)).toMatchObject([{ classification: 'abandoned' }]);
+  } finally {
+    vi.unstubAllEnvs();
   }
 });

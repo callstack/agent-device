@@ -398,7 +398,8 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--baseline', '-b'],
     type: 'string',
     usageLabel: '--baseline, -b <path>',
-    usageDescription: 'Diff screenshot: path to baseline image file',
+    usageDescription:
+      'Baseline image for diff screenshot. Omit current.png for a live capture. An empty current path is invalid.',
     projectConfig: true,
     recorded: false,
   },

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
 import {
   ANDROID_TEST_IME_SETTINGS_KEYS,
-  readAndroidDefaultInputMethod,
+  readAndroidDefaultInputMethodSetting,
   readAndroidTestImeDeviceRecord,
   readPersistedPreviousIme,
   restorePriorPersistedIme,
@@ -38,7 +38,7 @@ test('the restore target only counts as persisted when it reads back', async () 
   const store = new Map<string, string>([['default_input_method', 'com.samsung/.Keyboard']]);
   const adb = fakeImeDeviceAdb({ settings: store });
 
-  expect(await readAndroidDefaultInputMethod(adb)).toBe('com.samsung/.Keyboard');
+  expect(await readAndroidDefaultInputMethodSetting(adb)).toBe('com.samsung/.Keyboard');
   expect(await readPersistedPreviousIme(adb)).toBeUndefined();
 
   expect(await writePersistedPreviousIme(adb, 'com.samsung/.Keyboard')).toBe(true);

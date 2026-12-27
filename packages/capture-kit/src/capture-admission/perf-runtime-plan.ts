@@ -1,4 +1,5 @@
 import { AppError } from '@agent-device/kernel/errors';
+import type { PerfNativeCaptureSnapshot } from '@agent-device/contracts/perf-runtime';
 import { isPerfMemoryKind, type PerfKind } from '@agent-device/contracts/observability';
 import {
   perfFramesUse,
@@ -34,6 +35,18 @@ export type PerfRuntimeRequest =
       outPath?: string;
     }>;
 
+type NativeRequest = Extract<PerfRuntimeRequest, { area: 'cpu' | 'trace' }>;
+type WithoutKind<T extends NativeRequest> = Omit<T, 'action' | 'kind'> &
+  Readonly<{ action: Exclude<T['action'], 'start'>; kind?: undefined }>;
+type ParsedPerfRequest =
+  | PerfRuntimeRequest
+  | WithoutKind<Extract<NativeRequest, { area: 'cpu' }>>
+  | WithoutKind<Extract<NativeRequest, { area: 'trace' }>>;
+type SessionCapture = (action: 'stop' | 'report') => PerfNativeCaptureSnapshot | undefined;
+
+const CPU_KIND_REQUIRED = 'perf cpu profile requires --kind xctrace or simpleperf';
+const TRACE_KIND_REQUIRED = 'perf trace requires --kind xctrace or perfetto';
+
 export type PerfRuntimePlan =
   | Readonly<{
       kind: 'frames';
@@ -65,7 +78,11 @@ export type PerfRuntimePlan =
       use: typeof perfProfileReportUse;
     }>;
 
-export function resolvePerfRuntimePlan(request: PerfRuntimeRequest): PerfRuntimePlan {
+export function resolvePerfRuntimePlan(
+  input: ParsedPerfRequest,
+  sessionCapture?: SessionCapture,
+): PerfRuntimePlan {
+  const request = resolveCaptureKind(input, sessionCapture);
   if (request.area === 'frames') {
     return Object.freeze({ kind: 'frames', request, use: perfFramesUse });
   }
@@ -89,15 +106,30 @@ export function resolvePerfRuntimePlan(request: PerfRuntimeRequest): PerfRuntime
   }
 }
 
+function resolveCaptureKind(
+  request: ParsedPerfRequest,
+  sessionCapture?: SessionCapture,
+): PerfRuntimeRequest {
+  if (request.area === 'memory' || request.area === 'frames' || request.kind !== undefined)
+    return request;
+  const capture = sessionCapture?.(request.action);
+  if (request.area === 'cpu') {
+    if (capture?.mode !== 'cpu-profile') throw new AppError('INVALID_ARGS', CPU_KIND_REQUIRED);
+    return Object.freeze({ ...request, kind: capture.kind });
+  }
+  if (capture?.mode !== 'trace') throw new AppError('INVALID_ARGS', TRACE_KIND_REQUIRED);
+  return Object.freeze({ ...request, kind: capture.kind });
+}
+
 export { perfNativeCaptureRecoveryUse };
 
 export function parsePerfRuntimeRequest(
   input: Readonly<{
     positionals?: readonly string[];
-    kind?: string;
+    kind?: unknown;
     outPath?: string;
   }>,
-): PerfRuntimeRequest {
+): ParsedPerfRequest {
   const values = input.positionals ?? [];
   const area = values[0]?.toLowerCase();
   if (area === 'frames') {
@@ -115,8 +147,8 @@ export function parsePerfRuntimeRequest(
     return Object.freeze({ area, action: 'sample' });
   }
   if (area === 'memory') return parseMemoryRequest(values, input);
-  if (area === 'cpu') return parseCpuRequest(values, input.outPath);
-  if (area === 'trace') return parseTraceRequest(values, input.outPath);
+  if (area === 'cpu') return parseCpuRequest(values, input.outPath, input.kind);
+  if (area === 'trace') return parseTraceRequest(values, input.outPath, input.kind);
   throw new AppError('INVALID_ARGS', 'perf requires frames, memory, cpu, or trace');
 }
 
@@ -124,7 +156,7 @@ export function parsePerfRuntimeRequest(
 // fallow-ignore-next-line complexity
 function parseMemoryRequest(
   values: readonly string[],
-  input: Readonly<{ kind?: string; outPath?: string }>,
+  input: Readonly<{ kind?: unknown; outPath?: string }>,
 ): PerfRuntimeRequest {
   const action = (values[1] ?? 'sample').toLowerCase();
   if (action !== 'sample' && action !== 'snapshot') {
@@ -140,7 +172,7 @@ function parseMemoryRequest(
     throw new AppError('INVALID_ARGS', 'perf memory snapshot accepts at most one positional kind');
   }
   const kind = input.kind ?? values[2];
-  if (kind !== undefined && !isPerfMemoryKind(kind)) {
+  if (kind !== undefined && (typeof kind !== 'string' || !isPerfMemoryKind(kind))) {
     throw new AppError(
       'INVALID_ARGS',
       'perf memory snapshot --kind must be android-hprof, memgraph, or memory-report',
@@ -154,12 +186,26 @@ function parseMemoryRequest(
   });
 }
 
+function readNativeKind(positional: string | undefined, flagged: unknown): string | undefined {
+  const positionalKind = positional ? positional.toLowerCase() : undefined;
+  if (flagged === undefined) return positionalKind;
+  if (typeof flagged !== 'string' || flagged.length === 0) {
+    throw new AppError('INVALID_ARGS', '--kind must be a nonempty string');
+  }
+  const flaggedKind = flagged.toLowerCase();
+  if (positionalKind !== undefined && positionalKind !== flaggedKind) {
+    throw new AppError('INVALID_ARGS', 'Positional capture kind and --kind must agree');
+  }
+  return flaggedKind;
+}
+
 // This is the finite CLI grammar boundary; each branch rejects one unsupported surface form.
 // fallow-ignore-next-line complexity
 function parseCpuRequest(
   values: readonly string[],
   flaggedOut: string | undefined,
-): PerfRuntimeRequest {
+  flaggedKind: unknown,
+): ParsedPerfRequest {
   if (values[1]?.toLowerCase() !== 'profile') {
     throw new AppError('INVALID_ARGS', 'perf cpu requires profile');
   }
@@ -167,40 +213,39 @@ function parseCpuRequest(
   if (action !== 'start' && action !== 'stop' && action !== 'report') {
     throw new AppError('INVALID_ARGS', 'perf cpu profile action must be start, stop, or report');
   }
-  const kind = values[3]?.toLowerCase();
-  if (kind !== 'xctrace' && kind !== 'simpleperf') {
-    throw new AppError('INVALID_ARGS', 'perf cpu profile requires --kind xctrace or simpleperf');
-  }
+  const kind = readNativeKind(values[3], flaggedKind);
   const outPath = flaggedOut ?? values[5];
-  return Object.freeze({
+  const fields = {
     area: 'cpu',
     subject: 'profile',
-    action,
-    kind,
     ...(values[4] ? { template: values[4] } : {}),
     ...(outPath ? { outPath } : {}),
     ...(values[6] ? { tracePath: values[6] } : {}),
-  });
+  } as const;
+  if (kind === undefined && action !== 'start') return Object.freeze({ ...fields, action });
+  if (kind !== 'xctrace' && kind !== 'simpleperf')
+    throw new AppError('INVALID_ARGS', CPU_KIND_REQUIRED);
+  return Object.freeze({ ...fields, action, kind });
 }
 
 function parseTraceRequest(
   values: readonly string[],
   flaggedOut: string | undefined,
-): PerfRuntimeRequest {
+  flaggedKind: unknown,
+): ParsedPerfRequest {
   const action = values[1]?.toLowerCase();
   if (action !== 'start' && action !== 'stop') {
     throw new AppError('INVALID_ARGS', 'perf trace action must be start or stop');
   }
-  const kind = values[2]?.toLowerCase();
-  if (kind !== 'xctrace' && kind !== 'perfetto') {
-    throw new AppError('INVALID_ARGS', 'perf trace requires --kind xctrace or perfetto');
-  }
+  const kind = readNativeKind(values[2], flaggedKind);
   const outPath = flaggedOut ?? values[4];
-  return Object.freeze({
+  const fields = {
     area: 'trace',
-    action,
-    kind,
     ...(values[3] ? { template: values[3] } : {}),
     ...(outPath ? { outPath } : {}),
-  });
+  } as const;
+  if (kind === undefined && action === 'stop') return Object.freeze({ ...fields, action });
+  if (kind !== 'xctrace' && kind !== 'perfetto')
+    throw new AppError('INVALID_ARGS', TRACE_KIND_REQUIRED);
+  return Object.freeze({ ...fields, action, kind });
 }

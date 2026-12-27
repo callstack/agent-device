@@ -122,6 +122,18 @@ describe('cli diff commands', () => {
     assert.equal(result.stderr, '');
   });
 
+  test.each([
+    ['diff', 'snapshot'],
+    ['snapshot', '--diff'],
+  ])('%s %s rejects a file argument before dispatch', async (command, mode) => {
+    const result = await runCliCapture([command, mode, 'before.json', '--json']);
+    assert.equal(result.calls.length, 0);
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.error.code, 'INVALID_ARGS');
+    assert.match(payload.error.message, /session baseline/);
+  });
+
   test('diff decline path falls through to generic diff validation', async () => {
     const result = await runCliCapture(['diff', 'unknown']);
     assert.equal(result.code, 1);
@@ -241,6 +253,26 @@ describe('cli diff commands', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('diff screenshot rejects an empty current path before requesting a live capture', async () => {
+    const dir = mkdtempForTestSync('cli-diff-test-');
+    const baseline = path.join(dir, 'baseline.png');
+    fs.writeFileSync(baseline, solidPngBuffer(10, 10, { r: 255, g: 255, b: 255 }));
+
+    const result = await runCliCapture([
+      'diff',
+      'screenshot',
+      '--baseline',
+      baseline,
+      '',
+      '--json',
+    ]);
+    assert.equal(result.calls.length, 0);
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.error.code, 'INVALID_ARGS');
+    assert.match(payload.error.message, /omit .*live capture/i);
   });
 
   test('diff screenshot uses supplied current image instead of capturing from daemon', async () => {

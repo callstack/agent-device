@@ -12,7 +12,6 @@ import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
-import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { sparseCaptureQuality } from '@agent-device/selectors/absence-observation';
 import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
 import { evaluateIsPredicate } from '@agent-device/selectors';
@@ -32,7 +31,7 @@ import {
  *
  * One module beside the route that runs it. `scroll` reaches a device in exactly one place (ADR
  * 0019, `scroll-runtime.ts`), so there is no second caller to keep in agreement and no reason for
- * this to be a package surface. `scroll top`/`scroll bottom` borrow `scrollCaptureRefusal` from
+ * this to be a package surface. `scroll top`/`scroll bottom` borrow `readScrollCapture` from
  * here so both loops share one definition of readable without loading another module.
  */
 
@@ -53,6 +52,12 @@ export async function runScrollUntilVisible<TResult>(params: {
   selector: string;
   direction: ScrollDirection;
   platform: Platform | PublicPlatform;
+  /**
+   * The session app. With one, the loop ends when a capture shows the Android launcher or a
+   * different foreground application than the first one named. It may start in another
+   * application, such as a browser tab the session app opened.
+   */
+  appBundleId?: string;
   /** Whether each pass measures the siblings that cover the list it hands to `scroll`. */
   avoidOverlays: boolean;
   signal?: AbortSignal;
@@ -60,9 +65,14 @@ export async function runScrollUntilVisible<TResult>(params: {
   capture: () => Promise<SnapshotResult>;
   scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
 }): Promise<{ passes: number; result?: TResult }> {
-  const { selector, direction, platform, capture, scroll } = params;
+  const { selector, direction, platform, appBundleId, capture, scroll } = params;
   const edge = verticalEdgeFor(direction);
-  let scrolled = false;
+  const isLauncherPackage =
+    platform === 'android' && appBundleId
+      ? (await import('./android-foreground-surface.ts')).isAndroidLauncherPackage
+      : undefined;
+  let gestures = 0;
+  let searchedPackage: string | undefined;
   let previousFingerprint: string | undefined;
   let previousContainer: string | undefined;
   let observedMovement = false;
@@ -71,9 +81,22 @@ export async function runScrollUntilVisible<TResult>(params: {
       signal: params.signal,
       observe: capture,
       accept: (captured) => {
-        const refusal = scrollCaptureRefusal(captured);
-        if (refusal) throw scrollUntilCaptureError(direction, selector, refusal);
-        return captured.nodes as SnapshotNode[];
+        const foregroundPackage = captured.androidSnapshot?.foregroundWindowPackage;
+        if (appBundleId && isLauncherPackage && foregroundPackage) {
+          const expectedPackage =
+            searchedPackage ??
+            (isLauncherPackage(foregroundPackage) ? appBundleId : foregroundPackage);
+          if (foregroundPackage !== expectedPackage) {
+            throw scrollUntilAppNotForegroundError(direction, selector, gestures, {
+              expectedPackage,
+              foregroundPackage,
+            });
+          }
+          searchedPackage = foregroundPackage;
+        }
+        const read = readScrollCapture(captured);
+        if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
+        return read.nodes;
       },
       decide: async (nodes) => {
         if (await isSelectorVisible(nodes, selector, platform)) return { stop: true };
@@ -104,13 +127,13 @@ export async function runScrollUntilVisible<TResult>(params: {
           ? scrollUntilEdgeError(direction, selector, passes)
           : scrollUntilNoProgressError(direction, selector, passes),
       scroll: async (target) => {
-        scrolled = true;
+        gestures += 1;
         return await scroll(target);
       },
     });
     return { passes, ...(result === undefined ? {} : { result }) };
   } catch (error) {
-    if (!scrolled && error instanceof AppError) throw discloseDispatch(error, 'no');
+    if (gestures === 0 && error instanceof AppError) throw discloseDispatch(error, 'no');
     throw error;
   }
 }
@@ -171,33 +194,31 @@ async function isSelectorVisible(
 }
 
 /**
- * Whether a scroll capture can answer anything at all, for every scroll loop. Sparseness is the
+ * The nodes a scroll loop may read, or why the capture cannot answer at all. Sparseness is the
  * question absence assertions ask, answered by the same helper rather than a second definition of
  * readable. Truncation is deliberately NOT refused: a truncated tree is real and readable with its
  * tail missing, and refusing it would fail large screens where the answer is plainly in view.
  */
-export function scrollCaptureRefusal(result: SnapshotResult): ScrollCaptureRefusal | undefined {
-  const nodes = result.nodes;
+export function readScrollCapture(
+  result: SnapshotResult,
+): { refused: ScrollCaptureRefusal } | { nodes: SnapshotNode[] } {
+  const { nodes, backend, quality } = result;
   // Sparseness first: a backend that names why its tree is unusable (the Android helper's
   // presentation failure ships no nodes and a sparse verdict) gives the better answer.
-  const sparse = sparseCaptureQuality({
-    backend: result.backend as SnapshotState['backend'],
-    nodes: (nodes ?? []) as SnapshotNode[],
-    ...(result.quality ? { snapshotQuality: result.quality } : {}),
-  });
+  const sparse = sparseCaptureQuality({ backend, nodes: nodes ?? [], snapshotQuality: quality });
   if (sparse) {
-    return {
-      reason: 'sparse-tree',
-      detail: sparse.reason ?? 'the capture backend reported a sparse tree',
-    };
+    const detail = sparse.reason ?? 'the capture backend reported a sparse tree';
+    return { refused: { reason: 'sparse-tree', detail } };
   }
   if (nodes === undefined) {
-    return { reason: 'no-capture', detail: 'the capture returned no accessibility tree' };
+    const detail = 'the capture returned no accessibility tree';
+    return { refused: { reason: 'no-capture', detail } };
   }
   if (nodes.length === 0) {
-    return { reason: 'no-capture', detail: 'the capture returned an empty accessibility tree' };
+    const detail = 'the capture returned an empty accessibility tree';
+    return { refused: { reason: 'no-capture', detail } };
   }
-  return undefined;
+  return { nodes };
 }
 
 function scrollUntilNotFoundError(
@@ -251,6 +272,28 @@ function scrollUntilNoProgressError(
       direction,
       passes,
       hint: `The content may have ended, or the scroll may not be reaching this container. Check the selector and run snapshot -i to inspect the screen. If a field is focused, dismiss the keyboard; if the container is nested, target it directly. ${SCROLL_GESTURE_HINT}`,
+    },
+  );
+}
+
+function scrollUntilAppNotForegroundError(
+  direction: ScrollDirection,
+  selector: string,
+  passes: number,
+  packages: { expectedPackage: string; foregroundPackage: string },
+): AppError {
+  const { expectedPackage, foregroundPackage } = packages;
+  return new AppError(
+    'COMMAND_FAILED',
+    `scroll ${direction} --until ${selector} stopped after ${passes} ${passes === 1 ? 'pass' : 'passes'}: ${foregroundPackage} is in the foreground instead of ${expectedPackage}`,
+    {
+      reason: SCROLL_REASONS.untilAppNotForeground.reason,
+      selector,
+      direction,
+      passes,
+      expectedPackage,
+      foregroundPackage,
+      hint: `The app may have crashed or another app may have opened. Run snapshot -i to inspect the screen. Answer a permission dialog with alert. To return to the app, use open.`,
     },
   );
 }

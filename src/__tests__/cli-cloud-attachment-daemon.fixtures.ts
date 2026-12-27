@@ -44,33 +44,41 @@ export function attachmentDaemon(env: ReturnType<typeof cloudEnv>) {
         stderr: { write: () => {} },
       });
     }
-    const reply = await realFetch(`http://127.0.0.1:${runtime.httpPort}/rpc`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${runtime.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: String(request.meta?.requestId ?? 'probe'),
-        method: 'agent_device.command',
-        params: request,
-      }),
-    });
-    const body = (await reply.json()) as {
-      result?: DaemonResponse;
-      error?: { message?: string; data?: Record<string, unknown> };
-    };
-    if (body.result) return body.result;
-    // A JSON-RPC error carries the daemon failure in `data`, as the daemon client reads it.
-    const data = body.error?.data ?? {};
-    return {
-      ok: false,
-      error: {
-        code: String(data.code ?? 'COMMAND_FAILED'),
-        message: String(data.message ?? body.error?.message ?? 'Daemon RPC request failed'),
-        ...(data.details && typeof data.details === 'object'
-          ? { details: data.details as Record<string, unknown> }
-          : {}),
-        ...(typeof data.hint === 'string' ? { hint: data.hint } : {}),
-      },
-    } as DaemonResponse;
+    return await postToDaemon(runtime, request);
   };
+}
+
+/** Sends one captured CLI request to a running HTTP daemon and reads its answer as the client does. */
+export async function postToDaemon(
+  runtime: DaemonRuntimeController,
+  request: CapturedDaemonRequest,
+): Promise<DaemonResponse> {
+  const reply = await realFetch(`http://127.0.0.1:${runtime.httpPort}/rpc`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: String(request.meta?.requestId ?? 'probe'),
+      method: 'agent_device.command',
+      params: request,
+    }),
+  });
+  const body = (await reply.json()) as {
+    result?: DaemonResponse;
+    error?: { message?: string; data?: Record<string, unknown> };
+  };
+  if (body.result) return body.result;
+  // A JSON-RPC error carries the daemon failure in `data`, as the daemon client reads it.
+  const data = body.error?.data ?? {};
+  return {
+    ok: false,
+    error: {
+      code: String(data.code ?? 'COMMAND_FAILED'),
+      message: String(data.message ?? body.error?.message ?? 'Daemon RPC request failed'),
+      ...(data.details && typeof data.details === 'object'
+        ? { details: data.details as Record<string, unknown> }
+        : {}),
+      ...(typeof data.hint === 'string' ? { hint: data.hint } : {}),
+    },
+  } as DaemonResponse;
 }

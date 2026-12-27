@@ -124,7 +124,7 @@ Snapshots and refs:
 
 Selectors:
   id="field-email", label="Allow", role=button label="Search" -- not bare role keys (button="Search"); no CSS selectors/--selector/--text/raw x-y when refs/selectors exist. Full syntax: help selectors.
-  Mutating selector ambiguity: press/click/fill/longpress collapse duplicate accessibility wrappers only when every match is one ancestor-descendant chain resolving to the same actionable node. Matches in distinct subtrees fail with AMBIGUOUS_MATCH and a bounded candidate list; geometry never chooses a winner. Retry one printed candidate ref (pinned to refsGeneration) or narrow the selector with role/id/longer text. Unique-match reads (is except exists/absent, get attrs, find get text/attrs) fail the same way.
+  Mutating selector ambiguity: press/click/fill/longpress collapse an ancestor chain only when it resolves to one actionable node. A non-hittable iOS app root yields to its matched control. Distinct subtrees fail with AMBIGUOUS_MATCH; geometry never chooses a winner. Retry a printed ref (pinned to refsGeneration) or narrow by role/id/text. Unique-match reads (is except exists/absent, get attrs, find get text/attrs) also refuse ambiguity.
   hittable: false on a resolved element does not block dispatch (iOS AX flags are unreliable on deep RN trees); press/fill/click and find click/fill/focus/type return targetHittable: false plus a hint -- verify or re-target, not a failure.
 
 Text entry:
@@ -184,6 +184,7 @@ Script paths are the caller's:
 
 Script line grammar:
   A .ad line is <command> [positional...] [flag...]. Whitespace splits tokens; a token quoted with " or ' is one argument, and single quotes keep a double quote literal, exactly as at the shell (press 'id="far"' is one selector). Values in double quotes are JSON strings (escape \\\\, \\", \\t, \\n). Values in single quotes are literal, as at the shell: a backslash keeps its own character and the only escape is \\' for an apostrophe. A script carries only the flags declared for that command and marked recorded, so the script form of a step matches the CLI form: scroll down --until 'id="x"', scroll down --pixels 316, wait 'label="Sign in"' --raw. CLI-only spellings and per-request options are not part of a step: --settle, --verify, scroll --duration-ms, and the device-selection flags (--platform, --serial, --device) are the common ones a script does not carry.
+  For a snapshot step, use --depth 2, --depth=2 or -d 2. The depth must be a finite, non-negative number. Fractions round down.
   Reaching an off-screen target is viewport-independent in a script the same way it is at the CLI: write scroll down --until <selector>, not a fixed scroll amount that passes on one screen size and fails on another.
   A recorded element step writes its target as a selector. An id unique on the recorded screen is written alone (press 'id="submit"'); otherwise it writes alternatives such as role+label and label, joined with || (press 'role="button" label="Submit" || label="Submit"').
   press/click/longpress resolve their target once. Before interacting with a loading screen, add an explicit landmark wait: wait 'label="Continue"' 5000, then press 'label="Continue"'.

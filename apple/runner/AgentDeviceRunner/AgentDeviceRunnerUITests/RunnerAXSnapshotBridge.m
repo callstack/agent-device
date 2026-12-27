@@ -8,6 +8,8 @@ static NSString *const RunnerAXSnapshotOkKey = @"ok";
 static NSString *const RunnerAXSnapshotErrorKey = @"error";
 static NSString *const RunnerAXSnapshotRootKey = @"root";
 static NSString *const RunnerAXSnapshotTruncatedKey = @"truncated";
+// The native element reference of a node, present only until dropRepeatedChildrenOfNode: runs.
+static NSString *const RunnerAXSnapshotElementKey = @"element";
 
 NSString *const RunnerAXSnapshotDeepExtensionKey = @"deepExtension";
 NSString *const RunnerAXSnapshotDeepExtensionCallsKey = @"calls";
@@ -35,6 +37,12 @@ static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
 static const NSUInteger RunnerAXTouchReceiverMaxElements = 128;
 // Points by which an element's frame may miss the target's and still hold it.
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
+// Parent reads the walk makes past an unnamed element that holds a larger-than-target frame: the
+// target's own overflowing child can be that element (#5533), and the target then sits above it.
+// Bounded so a real cover above the target stays a short read; at the bound the run is cut short
+// and the chain still answers — a target reached within the reads made is still confirmed, and one
+// beyond them leaves the refusal the cover earned.
+static const NSUInteger RunnerAXTouchReceiverPastCoverReads = 8;
 
 // The AX call is a synchronous XPC round trip that cannot be cancelled once issued, so the
 // timeout above only frees the caller — the call keeps running. Containment needs both parts:
@@ -172,6 +180,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                                       limit:customActionLimit
                                                                   rootFrame:rootFrame
                                                                    deadline:deadline];
+    // Frontier extension and action reads add published facts to nodes, so nodes compare only now.
+    [self dropRepeatedChildrenOfNode:rootNode];
 
     NSMutableDictionary *response = [NSMutableDictionary dictionaryWithDictionary:@{
       RunnerAXSnapshotOkKey: @YES,
@@ -188,6 +198,30 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   } @catch (NSException *exception) {
     return [self failure:exception.reason ?: exception.name ?: @"AX snapshot bridge exception"];
   }
+}
+
+// An app can list one element twice under one parent. Only equal element references prove that:
+// distinct controls can share every published fact. A child is dropped when it equals the last kept
+// sibling with its reference, descendants included.
++ (void)dropRepeatedChildrenOfNode:(NSMutableDictionary *)node
+{
+  [node removeObjectForKey:RunnerAXSnapshotElementKey];
+  NSArray<NSMutableDictionary *> *children = node[@"children"];
+  NSMutableArray<NSMutableDictionary *> *kept = [NSMutableArray arrayWithCapacity:children.count];
+  NSMapTable<id, NSMutableDictionary *> *keptByElement =
+      children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
+  for (NSMutableDictionary *child in children) {
+    id element = child[RunnerAXSnapshotElementKey];
+    [self dropRepeatedChildrenOfNode:child];
+    if (nil != element) {
+      if ([[keptByElement objectForKey:element] isEqual:child]) {
+        continue;
+      }
+      [keptByElement setObject:child forKey:element];
+    }
+    [kept addObject:child];
+  }
+  node[@"children"] = kept;
 }
 
 // Chains element-rooted snapshot requests from depth-capped frontier nodes. The AX server's depth
@@ -805,6 +839,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   NSString *elementTypeKey = @"XC_kAXXCAttributeElementType";
   NSString *automationTypeKey = @"XC_kAXXCAttributeAutomationType";
   NSString *elementBaseTypeKey = @"XC_kAXXCAttributeElementBaseType";
+  NSString *isElementKey = @"XC_kAXXCAttributeIsElement";
   NSArray *attributes = @[
     identifierKey,
     labelKey,
@@ -812,20 +847,29 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     parentKey,
     elementTypeKey,
     automationTypeKey,
+    isElementKey,
   ];
   // One deadline bounds the hit test and every read of the walk.
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
   NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
   NSString *stage = @"limit";
   BOOL seenRemote = NO;
+  BOOL pastCover = NO;
+  NSUInteger pastCoverReads = 0;
   id current = [self elementAtPoint:point before:deadline];
   if (nil == current) {
     stage = @"hit-test";
   }
   while (nil != current && chain.count < RunnerAXTouchReceiverMaxElements) {
+    if (pastCover && ++pastCoverReads > RunnerAXTouchReceiverPastCoverReads) {
+      return chain;
+    }
     NSDictionary *values = [self attributes:attributes ofElement:current before:deadline];
     CGRect frame = CGRectNull;
     if (nil == values || ![self readFrame:values[frameKey] into:&frame]) {
+      if (pastCover) {
+        return chain;
+      }
       stage = deadline.timeIntervalSinceNow <= 0 ? @"timeout" : @"read";
       break;
     }
@@ -855,6 +899,10 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
     if (isRemote) {
       entry[@"isRemote"] = @YES;
+    }
+    id isElement = values[isElementKey];
+    if ([isElement isKindOfClass:NSNumber.class]) {
+      entry[@"isElement"] = @([isElement boolValue]);
     }
     // Metal-backed virtual accessibility trees (such as PHPickerViewController's grid canvas)
     // hit-test to an unnamed MTKView whose AX parent is the identified UIAccessibilityElement
@@ -892,18 +940,39 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       }
     }
     [chain addObject:entry];
-    // While no remote element has been seen, stop at the first element larger than `targetFrame`
-    // that holds it. Once a remote element is seen, keep walking up through in-process ancestors
-    // so the snapshot rule sees any non-fullscreen host behind a full-screen bridge.
-    if ((!seenRemote && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) || nil == parent ||
-        [parent isKindOfClass:NSNull.class]) {
+    if (nil == parent || [parent isKindOfClass:NSNull.class]) {
       return chain;
     }
+    // While no remote element has been seen, stop at the first element larger than `targetFrame`
+    // that holds it. Once a remote element is seen, keep walking up through in-process ancestors
+    // so the snapshot rule sees any non-fullscreen host behind a full-screen bridge. An unnamed
+    // element can be the target's own overflowing child (#5533), so a bounded parent run follows
+    // it. Whether that run holds the target is the classifier's call, made from identity.
+    if (!seenRemote && !pastCover && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) {
+      if ([self hasNormalizedText:identifier] || [self hasNormalizedText:label]) {
+        return chain;
+      }
+      pastCover = YES;
+    }
     current = parent;
+  }
+  if (pastCover) {
+    return chain;
   }
   NSLog(@"AGENT_DEVICE_RUNNER_TOUCH_RECEIVER_FAILED stage=%@ read=%lu", stage,
         (unsigned long)chain.count);
   return nil;
+}
+
+// The walk's name test, matching the classifier's normalizedText: a value that trims to nothing is
+// no name, so a whitespace-only identifier or label does not end the search past a cover.
++ (BOOL)hasNormalizedText:(nullable id)value
+{
+  if (![value isKindOfClass:NSString.class]) {
+    return NO;
+  }
+  return [[(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+             length] > 0;
 }
 
 + (BOOL)readFrame:(id)value into:(CGRect *)frame
@@ -972,6 +1041,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
   *nodeCount += 1;
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  result[RunnerAXSnapshotElementKey] = [self accessibilityElementForSnapshot:snapshot];
   result[@"type"] = [self numberValueForKey:@"elementType" snapshot:snapshot] ?: @0;
   result[@"identifier"] = [self stringValueForKey:@"identifier" snapshot:snapshot] ?: @"";
   result[@"label"] = [self stringValueForKey:@"label" snapshot:snapshot] ?: @"";

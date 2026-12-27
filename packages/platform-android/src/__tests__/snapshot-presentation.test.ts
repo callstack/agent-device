@@ -9,7 +9,8 @@ import {
   validateAndroidRegularPresentation,
 } from '../snapshot-presentation.ts';
 import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
-import { parseUiHierarchyXml, parseUiHierarchy } from './ui-hierarchy-fixtures.ts';
+import { parseUiHierarchy } from '../ui-hierarchy.fixtures.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 test('regular Android snapshots publish cumulative effective geometry while raw keeps reported bounds', () => {
   const xml = `<hierarchy>

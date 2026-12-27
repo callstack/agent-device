@@ -38,8 +38,8 @@ import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import {
   defaultListPass,
   formatScrollUntilMessage,
+  readScrollCapture,
   runScrollUntilVisible,
-  scrollCaptureRefusal,
 } from './scroll-until.ts';
 import {
   isHandheldAppleDevice,
@@ -445,6 +445,7 @@ async function executeUntilScroll(
     selector,
     direction: target.direction,
     platform: publicPlatformString(device),
+    appBundleId: context.appBundleId,
     avoidOverlays,
     passLimit: context.maxPasses,
     signal: context.signal,
@@ -497,8 +498,8 @@ async function captureEdgeState(
       return lastCapture.nodes ?? [];
     },
   });
-  const refused = lastCapture && scrollCaptureRefusal(lastCapture);
-  return refused ? { refused } : state;
+  const read = lastCapture && readScrollCapture(lastCapture);
+  return read && 'refused' in read ? read : state;
 }
 
 /** The single lexical owner of the bound call (R53); the edge binding satisfies this shape too. */
