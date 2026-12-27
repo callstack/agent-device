@@ -630,10 +630,17 @@ static void dispatchCancel(void *context) {
 
 typedef struct { pid_t pid; int link; BOOL sequence; } Sender;
 
+#include "TextInput.h"
+
 static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOOL *ready) {
   Outcome outcome = {.delivery = @"none"};
   size_t count = 0;
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
+  if ([plan isKindOfClass:NSDictionary.class] && plan[@"text"]) {
+    outcome = typeText(plan);
+    *ready = !outcome.failure.reason;
+    return reportLine(outcome);
+  }
   ContactPoint *points = parsePlan(plan, screen, &count);
   if (!points) {
     outcome.failure = fail(@"invalid-plan", [NSString stringWithFormat:@"a contact needs an app process and 2 or more points on the %gx%g screen, with rising times from 0; nothing was sent", screen.width, screen.height]);

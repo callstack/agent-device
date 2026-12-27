@@ -446,11 +446,13 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               }),
         ),
         ...whenAdmitted(facts.operations.typeText, () =>
-          bindLocalTypeTextInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-          }),
+          nativePress
+            ? { typeText: nativePress.typeText }
+            : bindLocalTypeTextInteractor({
+                device: request.device,
+                signal: request.scope.signal,
+                resolveInteractor: host.localInteractors.resolve,
+              }),
         ),
         ...whenAdmitted(facts.operations.tapPoint, () =>
           nativePress

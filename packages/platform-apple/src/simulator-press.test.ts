@@ -3,11 +3,12 @@ import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { ios } from './snapshot-route.fixtures.ts';
 import { bindNativeSimulatorPress } from './simulator-press.ts';
-import { sendSimulatorContact } from './simulator-input/contact.ts';
+import { sendSimulatorContact, sendSimulatorText } from './simulator-input/contact.ts';
 
 vi.mock('./simulator-input/contact.ts', () => ({
   prepareSimulatorContact: vi.fn(),
   sendSimulatorContact: vi.fn(),
+  sendSimulatorText: vi.fn(),
 }));
 
 const appBundleId = 'dev.example';
@@ -89,4 +90,22 @@ test('a UIKit cell proxy needs the same identifier, label and frame as its concr
   await querySelector(probe);
   await tapPoint(tap);
   expect(sendSimulatorContact).toHaveBeenCalledTimes(1);
+});
+
+test('typing requires a named foreground app and invalidates outstanding tap proof', async () => {
+  const { querySelector, tapPoint, typeText } = setup();
+  const input = { text: 'Café', delayMs: 0, options: { appBundleId } };
+  await expect(typeText({ ...input, options: {} })).rejects.toMatchObject(refused);
+  await expect(typeText({ ...input, delayMs: 1 })).rejects.toMatchObject(refused);
+  await expect(typeText({ ...input, options: { appBundleId: 'dev.other' } })).rejects.toMatchObject(
+    refused,
+  );
+  expect(sendSimulatorText).not.toHaveBeenCalled();
+  await querySelector(probe);
+  await typeText(input);
+  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+    input.text,
+  );
 });

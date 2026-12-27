@@ -76,14 +76,26 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if ([scenario isEqual:@"keyboard"]) {
+    if ([scenario isEqual:@"keyboard"] || [scenario hasPrefix:@"type"]) {
         UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(12, 65, 92, 40)];
         field.accessibilityIdentifier = @"field";
         field.placeholder = @"Input";
+        field.secureTextEntry = [scenario isEqual:@"type-secure"];
+        if ([scenario isEqual:@"type-seeded"]) field.text = @"Seed";
+        [field addTarget:self action:@selector(edited:) forControlEvents:UIControlEventEditingChanged];
         [self.view addSubview:field];
-        [field becomeFirstResponder];
+        if (![scenario isEqual:@"type-tap"]) [field becomeFirstResponder];
+        if ([scenario isEqual:@"type-selected"]) {
+            field.text = @"Replace";
+            [field selectAll:nil];
+        }
     }
     logEvent(@"ready",@{@"images":images(),@"table":NSStringFromCGRect(self.table.frame)});
+}
+- (void)edited:(UITextField *)field {
+    if ([scenario isEqual:@"type-filter"]) field.text = field.text.uppercaseString;
+    if ([scenario isEqual:@"type-blur"]) [field resignFirstResponder];
+    logEvent(@"edited", @{@"value": field.secureTextEntry ? @"redacted" : field.text});
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 100; }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {

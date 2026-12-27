@@ -11,18 +11,21 @@ import { hasScopedAppleToolProvider } from '../core/tool-provider.ts';
 import { selectedDisplayToolchain, type DisplayToolchain } from '../simulator-display/build.ts';
 import { buildSimulatorInput } from './build.ts';
 
-export type SimulatorContact = Readonly<{
+type InputTarget = Readonly<{
   udid: string;
   /** The process of the app that must be in front and must get the touch. No other app gets a contact. */
   expectedPid: number;
-  /** Portrait points of the screen. `ms` counts from the touch-down, which is the first point, at 0. */
-  points: readonly Readonly<{ x: number; y: number; ms: number }>[];
-  /** Ends a scroll so that its content rests where the finger left it. Only the two end points count. */
-  settledScroll: boolean;
   signal?: AbortSignal;
-  /** A local runtime may keep one idle sender between commands until shutdown. */
   runtimeLifetime?: AbortSignal;
 }>;
+
+export type SimulatorContact = InputTarget &
+  Readonly<{
+    /** Portrait points of the screen. `ms` counts from the touch-down, which is the first point, at 0. */
+    points: readonly Readonly<{ x: number; y: number; ms: number }>[];
+    /** Ends a scroll so that its content rests where the finger left it. Only the two end points count. */
+    settledScroll: boolean;
+  }>;
 
 /** What the helper proved. Anything but `none` may have acted on the app. */
 type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete';
@@ -53,7 +56,32 @@ export async function prepareSimulatorContact(signal: AbortSignal): Promise<void
  * An abort during the contact cancels the touch. The promise rejects once the helper has ended, not at once.
  */
 export async function sendSimulatorContact(contact: SimulatorContact): Promise<void> {
-  const plan = contactPlan(contact);
+  return sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms, contact.settledScroll);
+}
+
+export async function sendSimulatorText(target: InputTarget, text: string): Promise<void> {
+  if (
+    !validTarget(target) ||
+    !text ||
+    text.length > 1024 ||
+    /[\p{Cs}\p{Cc}\p{Zl}\p{Zp}]/u.test(text)
+  ) {
+    throw notSent(
+      new AppError(
+        'INVALID_ARGS',
+        'Native typing requires up to 1024 UTF-16 units of plain text without control characters.',
+      ),
+    );
+  }
+  return sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text }), 0, false);
+}
+
+async function sendPlan(
+  contact: InputTarget,
+  plan: string,
+  durationMs: number,
+  settledScroll: boolean,
+): Promise<void> {
   const { signal } = contact;
   if (hasScopedAppleToolProvider()) {
     throw notSent(
@@ -71,7 +99,7 @@ export async function sendSimulatorContact(contact: SimulatorContact): Promise<v
   } catch (error) {
     throw error instanceof AppError ? notSent(error) : error;
   }
-  const report = await runHelper(contact, { binary, toolchain, plan });
+  const report = await runHelper(contact, { binary, toolchain, plan, durationMs, settledScroll });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
   if (report.ok && report.delivery === 'complete') return;
   throw failureOf(
@@ -96,15 +124,21 @@ function canceled(details: AppErrorDetails = {}): AppError {
   return createRequestCanceledError({ phase: 'simulator-contact', ...details });
 }
 
-function contactPlan(contact: SimulatorContact): string {
-  const { udid, expectedPid, points, settledScroll } = contact;
-  const first = points[0];
-  const last = points.at(-1);
-  const isValid =
+function validTarget({ udid, expectedPid }: InputTarget): boolean {
+  return (
     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(udid) &&
     Number.isInteger(expectedPid) &&
     expectedPid > 0 &&
-    expectedPid < 2 ** 31 &&
+    expectedPid < 2 ** 31
+  );
+}
+
+function contactPlan(contact: SimulatorContact): string {
+  const { expectedPid, points, settledScroll } = contact;
+  const first = points[0];
+  const last = points.at(-1);
+  const isValid =
+    validTarget(contact) &&
     points.length <= MAX_POINTS &&
     first?.ms === 0 &&
     last !== undefined &&
@@ -158,7 +192,13 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined
   }
 }
 
-type Helper = Readonly<{ binary: string; toolchain: DisplayToolchain; plan: string }>;
+type Helper = Readonly<{
+  binary: string;
+  toolchain: DisplayToolchain;
+  plan: string;
+  durationMs: number;
+  settledScroll: boolean;
+}>;
 type Supervisor = ReturnType<typeof launchSupervisor>;
 
 // A parked process holds no pending command. Each new plan needs fresh display,
@@ -166,11 +206,7 @@ type Supervisor = ReturnType<typeof launchSupervisor>;
 const idle = new WeakMap<AbortSignal, Supervisor>();
 const IDLE_MS = 2500;
 
-function launchSupervisor(
-  contact: SimulatorContact,
-  helper: Helper,
-  scope: AbortSignal | undefined,
-) {
+function launchSupervisor(contact: InputTarget, helper: Helper, scope: AbortSignal | undefined) {
   const lifetime = new AbortController();
   const { child, wait } = runCmdBackground(
     'xcrun',
@@ -232,10 +268,10 @@ function launchSupervisor(
   return supervisor;
 }
 
-async function runHelper(contact: SimulatorContact, helper: Helper): Promise<Report> {
+async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> {
   const { signal } = contact;
   if (signal?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
-  const scope = contact.runtimeLifetime ?? (contact.settledScroll ? signal : undefined);
+  const scope = contact.runtimeLifetime ?? (helper.settledScroll ? signal : undefined);
   if (scope?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
   const previous = scope && idle.get(scope);
   previous?.detach();
@@ -258,7 +294,7 @@ async function runHelper(contact: SimulatorContact, helper: Helper): Promise<Rep
     else if (scope && output.includes('\n')) line.resolve();
   }
   child.stdout?.on('data', receive);
-  const deadline = setTimeout(stop, HELPER_MARGIN_MS + contact.points.at(-1)!.ms);
+  const deadline = setTimeout(stop, HELPER_MARGIN_MS + helper.durationMs);
   signal?.addEventListener('abort', stop, { once: true });
   contact.runtimeLifetime?.addEventListener('abort', stop, { once: true });
   try {

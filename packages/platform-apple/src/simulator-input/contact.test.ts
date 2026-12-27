@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { buildSimulatorInput } from './build.ts';
-import { sendSimulatorContact, type SimulatorContact } from './contact.ts';
+import { sendSimulatorContact, sendSimulatorText, type SimulatorContact } from './contact.ts';
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
@@ -445,3 +445,31 @@ test.each([{ expectedPid: 43 }, { udid: UDID.replace(/1$/, '2') }])(
     await second.answer('');
   },
 );
+
+test('Unicode typing sends one private stdin plan without putting the value on argv', async () => {
+  const run = helper();
+  const text = 'Café 日本語 👋🏽';
+  const typing = sendSimulatorText(TAP, text);
+  await run.started;
+  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text });
+  assert.equal(JSON.stringify(vi.mocked(runCmdBackground).mock.calls).includes(text), false);
+  await run.answer(COMPLETE);
+  await typing;
+});
+
+test.each(['', 'abc\n', '\u0000', '\ud800', 'a'.repeat(1025)])(
+  'invalid text is refused before launch %#',
+  async (text) => {
+    const error = await failureOf(sendSimulatorText(TAP, text), 0);
+    assert.equal(error.details?.dispatched, 'no');
+  },
+);
+
+test('typing never retries an edit with missing confirmation', async () => {
+  const run = helper();
+  const error = failureOf(sendSimulatorText(TAP, 'foo'));
+  await run.started;
+  await run.answer({ ok: false, delivery: 'unconfirmed', reason: 'edit-unconfirmed' });
+  assert.equal((await error).details?.dispatched, 'unknown');
+  assert.equal(run.sent().trim().split('\n').length, 1);
+});

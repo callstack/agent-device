@@ -207,3 +207,45 @@ a load spike. Do not infer a general speed ranking from one UIKit screen.
 The keyboard and both 400 ms stall scenarios selected row 24. Interrupting
 the second drag cancelled it and the subsequent row 1 press worked.
 No runner was installed at teardown. The loaded-image audit was not repeated.
+
+## Focused text entry on iOS 27.0
+
+Install the fixture as above. Before each launch, write one scenario name
+without a newline to `Documents/scenario` in the fixture data container.
+Use a fresh state directory per launch. For `type-tap`, focus the field
+with `flow press id=field` after the snapshot. For `type`, `type-seeded`
+and `type-selected`, the fixture sets focus at launch.
+
+```bash
+flow open dev.agentdevice.flowfixture27
+flow snapshot
+# For type-tap only, run: flow press id=field
+flow type 'Café'
+flow type ' 日本語'
+flow type '👋🏽'
+flow type '123'
+flow scroll down --until id=row-24
+flow press id=row-24
+flow snapshot
+flow close
+```
+
+Check for four `edited` events in the new launch's trace. Each event
+must contain the cumulative text. Only `type-seeded` retains a prefix
+(`Seed`). In `type-selected`, the first edit must replace `Replace`.
+Check that the only selected row is 24. A nonzero `--delay-ms` must fail
+without a new edit.
+
+For the negative cases, run only `flow type abc` between the initial
+snapshot and close. Expect no edits in `plain` (no focus) or `type-secure`.
+Expect one edit and `edit-unconfirmed` in `type-filter` (ABC) and
+`type-blur` (abc). Check that neither command resends the text.
+
+On a disposable iPhone 17 with iOS 27.0, all eight scenarios passed.
+The four successful flows each made four edits and selected row 24.
+The first type command took 435–969 ms. The next three per flow took
+244–367 ms (median 272 ms across 12 CLI calls). This sample includes
+client startup and excludes the separate loaded-image audit. The audit
+of `type-tap` showed one snapshot bridge and two input processes across
+the field press, typing, four scroll passes and the final row press.
+None loaded XCT or XCUI images. The fixture loaded XCTTargetBootstrap.

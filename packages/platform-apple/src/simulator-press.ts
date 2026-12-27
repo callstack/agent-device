@@ -19,11 +19,62 @@ export function bindNativeSimulatorPress(
   signal: AbortSignal,
   route: Pick<AppleSnapshotRoute, 'captureForegroundOwner' | 'nativeHitTest'>,
   runtimeLifetime?: AbortSignal,
-): Pick<PlatformRuntimeOperations, 'tapPoint' | 'querySelector'> {
+): Pick<PlatformRuntimeOperations, 'tapPoint' | 'querySelector' | 'typeText'> {
+  async function portraitOwner(app: string, readSignal: AbortSignal, kind: 'press' | 'type') {
+    const { prepareSimulatorContact } = await import('./simulator-input/contact.ts');
+    await prepareSimulatorContact(readSignal);
+    const snapshot = await route.captureForegroundOwner(
+      device,
+      { options: { appBundleId: app } },
+      readSignal,
+    );
+    const pid = snapshot.nodes?.[0]?.pid;
+    if (
+      !pid ||
+      !Number.isSafeInteger(pid) ||
+      pid <= 0 ||
+      snapshot.foregroundOwnerApp?.bundleId !== app ||
+      snapshot.truncated ||
+      snapshot.systemSurface ||
+      snapshot.targetActivation ||
+      !snapshot.viewport ||
+      snapshot.viewport.width >= snapshot.viewport.height
+    ) {
+      if (kind === 'press') refuse('foreground portrait owner is unknown');
+      throw discloseDispatch(
+        new AppError('COMMAND_FAILED', 'Native input requires a confirmed portrait app.', {
+          reason: 'simulator_input_owner_unproven',
+        }),
+        'no',
+      );
+    }
+    return { snapshot, pid, viewport: snapshot.viewport };
+  }
+
   // The shared press guard compares the measured receiver with the requested target.
   // Bind its reading to one dispatch and recheck the receiver before contact.
   let pending: { point: Point; app: string; hit: NativeAxHit } | undefined;
   return {
+    typeText: async ({ text, delayMs, options, execution }) => {
+      pending = undefined;
+      const app = options?.appBundleId;
+      if (!app || delayMs !== 0 || execution?.surface === 'springboard') {
+        throw discloseDispatch(
+          new AppError(
+            'UNSUPPORTED_OPERATION',
+            'Native typing requires an app session and zero delay.',
+          ),
+          'no',
+        );
+      }
+      const { simulatorAddressFor } = await import('./core/simctl.ts');
+      const { sendSimulatorText } = await import('./simulator-input/contact.ts');
+      const { pid } = await portraitOwner(app, signal, 'type');
+      await sendSimulatorText(
+        { udid: simulatorAddressFor(device).udid, expectedPid: pid, signal, runtimeLifetime },
+        text,
+      );
+    },
     querySelector: async (input) => {
       pending = undefined;
       if (input.probe !== 'touchReceiver') return { found: false };
@@ -32,32 +83,9 @@ export function bindNativeSimulatorPress(
         refuse('an app session is required');
       const readSignal = input.signal ? AbortSignal.any([signal, input.signal]) : signal;
       readSignal.throwIfAborted();
-      const { prepareSimulatorContact } = await import('./simulator-input/contact.ts');
-      await prepareSimulatorContact(readSignal);
-      const snapshot = await route.captureForegroundOwner(
-        device,
-        { options: { appBundleId: app } },
-        readSignal,
-      );
-      const pid = snapshot.nodes?.[0]?.pid;
+      const { snapshot, pid, viewport } = await portraitOwner(app, readSignal, 'press');
       const { point } = input;
-      if (
-        !pid ||
-        !Number.isSafeInteger(pid) ||
-        pid <= 0 ||
-        snapshot.foregroundOwnerApp?.bundleId !== app ||
-        snapshot.truncated ||
-        snapshot.systemSurface ||
-        snapshot.targetActivation ||
-        !snapshot.viewport ||
-        snapshot.viewport.width >= snapshot.viewport.height ||
-        !(
-          point.x >= 0 &&
-          point.x < snapshot.viewport.width &&
-          point.y >= 0 &&
-          point.y < snapshot.viewport.height
-        )
-      )
+      if (!(point.x >= 0 && point.x < viewport.width && point.y >= 0 && point.y < viewport.height))
         refuse('foreground portrait owner is unknown');
       const hit = await route.nativeHitTest(device, pid, point, readSignal);
       if (
