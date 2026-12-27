@@ -142,16 +142,9 @@ function resolveValue(
 function assertNoUnsupportedInterpolation(value: string): void {
   const interpolation = /\$\{[^{}]*\}/g;
   for (const match of value.matchAll(interpolation)) {
-    if (isMaestroPlatformExpression(match[0])) continue;
     throw new AppError(
       'INVALID_ARGS',
       `Maestro interpolation "${match[0]}" is unresolved or unsupported.`,
     );
   }
-}
-
-function isMaestroPlatformExpression(value: string): boolean {
-  const expression =
-    /^\$\{\s*maestro\.platform\s*(?:==|!=)\s*(['"]).*\1(?:\s*(?:&&|\|\|).*)?\s*\}$/;
-  return expression.test(value);
 }
