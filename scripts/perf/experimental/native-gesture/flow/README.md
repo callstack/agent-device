@@ -323,3 +323,34 @@ For the placeholder regression, use `type-placeholder` and
 `type-secure-placeholder`. The caret starts at zero and the visible
 value matches the placeholder. Run `flow fill id=field ""` and check for
 an edit that clears the field. Both cases passed on the same simulator.
+
+## iOS 26.2 comparison with experimental touch delivery
+
+On INV-0292, use a disposable iPhone 17 with the flow fixture.
+The unmodified helper at `cbb0897055` refused with `sender-not-ready`.
+The measurements below used a separate patch for display discovery and
+lift-only delivery observation. The patched helper initially found no
+touchscreen. It worked after the first run of e2e at `7c5e40ba`.
+This sample cannot establish independent cold-start reliability.
+
+Each cell gives p50 / p95 in milliseconds. Use a fresh CLI process for
+each command with a persistent daemon. Run the SDK and e2e in process.
+Verify the selection in the app after the timed operation.
+
+| Operation | Trials per path | CLI | SDK | e2e |
+| --- | ---: | ---: | ---: | ---: |
+| Visible press | 16 | 269 / 818 | 200 / 722 | 129 / 226 |
+| Short scroll | 14 | 1764 / 1802 | 1654 / 1748 | 2324 / 2918 |
+| Short scroll and press | 14 | 2593 / 2651 | 2115 / 2213 | 2739 / 3217 |
+| Far scroll and press | 4 | 6740 / 7032 | 6395 / 6829 | 8332 / 8984 |
+
+The short scroll is part of the short scroll and press trial. Each path
+selected all 34 expected rows across two passes. The four far trials
+give little information about tail latency.
+
+For Return, use the `type` and `type-secure` scenarios. Fill `id=field`
+with the synthetic value `Sample7!`. Read keyboard status and send
+`keyboard enter`. Check for one `return` event with `matched` true and
+the expected secure flag. The fixture resigns focus. Send Return again
+and check that the command refuses without another event.
+Both scenarios passed once on this simulator.
