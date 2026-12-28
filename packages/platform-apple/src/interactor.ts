@@ -84,6 +84,7 @@ export function createAppleInteractor(
         launchConsole: options?.launchConsole,
         launchArgs: options?.launchArgs,
         terminateRunningApp: options?.terminateRunningApp,
+        bootConfirmed: options?.bootConfirmed,
         url: options?.url,
         runnerOptions: runnerOpts,
       }),

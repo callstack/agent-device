@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { BOOT_TIMEOUT_REASON } from '@agent-device/contracts/device-readiness-runtime';
 import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -17,6 +18,7 @@ export type AppleReadinessHost = Pick<
 const BOOT_TIMEOUT_MS = 120_000;
 const LIST_TIMEOUT_MS = 15_000;
 const COLD_OPEN_LIST_TIMEOUT_MS = 60_000;
+const FEW_CORES = 4;
 
 export type AppleReadinessOptions = Readonly<{
   skipRunnerWarmup?: true;
@@ -80,8 +82,9 @@ export async function ensureAppleReady(
   const state = await simulatorState(host, device, signal, options);
   let bootPerformed: DeviceBootPerformance | undefined;
   if (state !== 'Booted') {
-    options.onColdBootStart?.();
-    keepHot();
+    // On few cores a build beside the boot slows both and every step after them, so it waits.
+    const buildBesideBoot = !options.coldOpen || os.availableParallelism() > FEW_CORES;
+    if (buildBesideBoot) (options.onColdBootStart ?? keepHot)();
     const startedBoot = await bootSimulator(host, device, signal, options);
     bootPerformed = startedBoot
       ? { performed: true }

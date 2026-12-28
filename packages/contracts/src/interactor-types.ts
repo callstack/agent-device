@@ -392,6 +392,8 @@ export type Interactor = InteractorAppActions & {
       launchArgs?: string[];
       metroRoutePort?: number;
       terminateRunningApp?: boolean;
+      /** This open booted the simulator itself, so the launch does not check that again. */
+      bootConfirmed?: boolean;
       url?: string;
     },
   ): Promise<ApplicationLaunchReport | void>;

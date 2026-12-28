@@ -328,7 +328,7 @@ async function prewarmAppleRunnerBeforeOpen(
 
 async function dispatchAppleOpen(
   binding: BoundAppleInteractor,
-  input: OpenApplicationInput,
+  input: AppleOpenInput,
   launch: AppleLaunchPlan,
   localIosSimulator: boolean,
   timing: MutableOpenTiming,
@@ -340,6 +340,7 @@ async function dispatchAppleOpen(
     positionals: launch.positionals,
     appBundleId: input.appBundleId,
     execution: input.execution,
+    bootConfirmed: input.coldDeadlineAtMs !== undefined,
     ...(localIosSimulator && input.relaunch && !input.execution.clearAppState
       ? { terminateRunningApp: true }
       : {}),

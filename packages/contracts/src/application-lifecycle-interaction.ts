@@ -165,6 +165,7 @@ export async function invokeApplicationOpen(
     appBundleId?: string;
     execution: ApplicationLifecycleExecution;
     terminateRunningApp?: boolean;
+    bootConfirmed?: boolean;
   }>,
 ): Promise<ApplicationLaunchReport | void> {
   const { device, positionals, execution } = params;
@@ -185,6 +186,7 @@ type DirectOpenParameters = Readonly<{
   appBundleId?: string;
   execution: ApplicationLifecycleExecution;
   terminateRunningApp?: boolean;
+  bootConfirmed?: boolean;
 }>;
 
 /**
@@ -245,6 +247,7 @@ async function invokeApplicationUrlOpen(
     appBundleId: params.appBundleId,
     launchArgs: params.execution.launchArgs ? [...params.execution.launchArgs] : undefined,
     terminateRunningApp: params.terminateRunningApp,
+    bootConfirmed: params.bootConfirmed,
     url,
   });
 }
@@ -273,6 +276,7 @@ async function invokeApplicationTargetOpen(
     launchConsole: execution.launchConsole,
     launchArgs: execution.launchArgs ? [...execution.launchArgs] : undefined,
     terminateRunningApp: params.terminateRunningApp,
+    bootConfirmed: params.bootConfirmed,
   });
 }
 

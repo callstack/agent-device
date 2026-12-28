@@ -69,6 +69,7 @@ export async function openIosApp(
     launchConsole?: string;
     launchArgs?: string[];
     terminateRunningApp?: boolean;
+    bootConfirmed?: boolean;
     url?: string;
     runnerOptions?: AppleRunnerCommandOptions;
   },
@@ -167,6 +168,7 @@ export async function openIosApp(
       ...(launchConsole ? { launchConsole } : {}),
       ...(launchArgs ? { launchArgs } : {}),
       ...(options?.terminateRunningApp ? { terminateRunningApp: true } : {}),
+      bootConfirmed: options?.bootConfirmed,
     });
     return;
   }
@@ -352,10 +354,15 @@ async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): P
 async function launchIosSimulatorApp(
   device: DeviceInfo,
   bundleId: string,
-  options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
+  options?: {
+    launchConsole?: string;
+    launchArgs?: string[];
+    terminateRunningApp?: boolean;
+    bootConfirmed?: boolean;
+  },
 ): Promise<void> {
   await assertNotSystemSurfaceHost(bundleId);
-  await ensureBootedSimulator(device);
+  if (!options?.bootConfirmed) await ensureBootedSimulator(device);
   await prepareIosSimulatorForLaunch(device, { keyboard: true });
 
   let consecutiveFBSFailures = 0;
