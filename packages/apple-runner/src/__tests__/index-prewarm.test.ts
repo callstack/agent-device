@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
 import { makeRunnerSession } from './runner-session-fixtures.ts';
-import { Deadline } from '../host.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 
 const {
@@ -56,25 +55,11 @@ test('prewarmIosRunnerSession proves cached runner health with uptime', async ()
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
   assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.buildTimeoutMs, 300_000);
   assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.requestId, 'prewarm-request');
+  assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.healthTimeoutMs, 45_000);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[1], session);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[2].command, 'uptime');
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[4], 45_000);
-});
-
-test('a prewarm gives a launched runner the rest of its own readiness window', async () => {
-  const session = {
-    ...makeRunnerSession({ port: 8100 }),
-    state: 'starting' as const,
-    launchDeadline: Deadline.fromTimeoutMs(120_000),
-  };
-  mockEnsureRunnerSession.mockResolvedValueOnce(session);
-  mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ uptimeMs: 42 });
-
-  await prewarmIosRunnerSession(IOS_SIMULATOR);
-
-  const timeoutMs = mockExecuteRunnerCommandWithSession.mock.calls[0]?.[4];
-  assert.ok(timeoutMs > 110_000 && timeoutMs <= 120_000, String(timeoutMs));
 });
 
 test('prewarmIosRunnerSession can start a session without a redundant health command', async () => {

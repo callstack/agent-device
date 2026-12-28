@@ -8,7 +8,6 @@ import {
 import {
   COMPOSITE_TIMEOUT_POLICIES,
   DEFAULT_TIMEOUT_POLICY,
-  OPEN_TIMEOUT_POLICY,
   PREPARE_REQUEST_TIMEOUT_MS,
 } from '../timeout-policy.ts';
 import {
@@ -458,7 +457,8 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
       appLease: 'allowed',
       androidAvdSelection: 'include-stopped',
     },
-    timeoutPolicy: OPEN_TIMEOUT_POLICY,
+    // --timeout is a startup budget: it reaches the Simulator boot wait (#2324).
+    timeoutPolicy: { ...DEFAULT_TIMEOUT_POLICY, budget: { source: 'flag', envelope: 'margin' } },
     batchable: true,
     compositeResource: 'session-lifecycle',
     platformExecution: { kind: 'device-runtime', uses: openApplicationRuntimePlanUses },

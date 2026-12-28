@@ -5,18 +5,61 @@ import type { DaemonRequest } from './daemon-request.ts';
 import { resolveOpenTargetDeviceOptions } from './open-target-device-resolution.ts';
 import { resolveRequestTargetDeviceSelection } from './request-device-resolution.ts';
 
-const simulator = (id: string, name: string, osVersion: string, booted = false): DeviceInfo => ({
+const simulator = (
+  id: string,
+  appleOs: DeviceInfo['appleOs'],
+  osVersion: string,
+  booted = false,
+): DeviceInfo => ({
   platform: 'apple',
-  appleOs: 'ios',
-  target: 'mobile',
+  appleOs,
+  target: appleOs === 'tvos' ? 'tv' : 'mobile',
   kind: 'simulator',
   id,
-  name,
+  name: id,
   osVersion,
   booted,
 });
 
-async function openSelection(devices: DeviceInfo[], flags: DaemonRequest['flags']) {
+const STOPPED_IPHONES = [
+  simulator('iPhone 16', 'ios', '26.2'),
+  simulator('iPhone 17 Pro', 'ios', '26.5'),
+  simulator('iPhone 17', 'ios', '26.5'),
+];
+const STOPPED_TVS = [simulator('TV', 'tvos', '26.5'), simulator('TV 4K', 'tvos', '26.5')];
+const IPADS = [simulator('iPad Air', 'ipados', '26.5'), simulator('iPad Pro', 'ipados', '26.5')];
+const PHYSICAL = ['a', 'b'].map((id) => ({ ...simulator(id, 'ios', '26.5'), kind: 'device' }));
+
+test.each<[string, DeviceInfo[], DaemonRequest['flags'], string | undefined]>([
+  [
+    'nothing booted',
+    [...STOPPED_TVS, ...IPADS, ...STOPPED_IPHONES],
+    { platform: 'ios' },
+    'iPhone 17',
+  ],
+  [
+    'one booted iPhone',
+    [...STOPPED_IPHONES, simulator('mine', 'ios', '26.2', true)],
+    { platform: 'ios' },
+    'mine',
+  ],
+  [
+    'two booted iPads and stopped iPhones',
+    [...STOPPED_IPHONES, ...IPADS.map((ipad) => ({ ...ipad, booted: true }))],
+    { platform: 'ios' },
+    undefined,
+  ],
+  ['stopped TVs only', STOPPED_TVS, { platform: 'ios' }, undefined],
+  [
+    'stopped TVs by target',
+    [...STOPPED_TVS, ...STOPPED_IPHONES],
+    { platform: 'ios', target: 'tv' },
+    undefined,
+  ],
+  ['stopped iPads only', IPADS, { platform: 'ios' }, undefined],
+  ['unreachable physical iPhones', PHYSICAL as DeviceInfo[], { platform: 'ios' }, undefined],
+  ['no platform', STOPPED_IPHONES, {}, undefined],
+])('open with %s', async (_label, devices, flags, picked) => {
   const req: DaemonRequest = {
     token: 't',
     session: 'default',
@@ -24,42 +67,9 @@ async function openSelection(devices: DeviceInfo[], flags: DaemonRequest['flags'
     positionals: ['com.apple.Preferences'],
     flags,
   };
-  return await withTestDeviceInventory({ local: async () => devices }, () =>
+  const selection = withTestDeviceInventory({ local: async () => devices }, () =>
     resolveRequestTargetDeviceSelection(req, resolveOpenTargetDeviceOptions(req, {})),
   );
-}
-
-const SHUT_DOWN = [
-  simulator('old', 'iPhone 16', '26.2'),
-  simulator('pro', 'iPhone 17 Pro', '26.5'),
-  simulator('plain', 'iPhone 17', '26.5'),
-];
-
-test('an iOS open that names no device picks the newest shut-down simulator', async () => {
-  const selection = await openSelection(SHUT_DOWN, { platform: 'ios' });
-  expect(selection.device.id).toBe('plain');
-  expect(selection.reason).toBe('newest-bootable-local');
-});
-
-test('an iOS open uses the one booted simulator and refuses a booted tie', async () => {
-  const booted = simulator('booted', 'iPhone 16', '26.2', true);
-  const single = await openSelection([...SHUT_DOWN, booted], { platform: 'ios' });
-  expect(single.device.id).toBe('booted');
-  await expect(
-    openSelection([booted, { ...booted, id: 'booted-2' }], { platform: 'ios' }),
-  ).rejects.toMatchObject({ code: 'AMBIGUOUS_MATCH' });
-});
-
-test('an Android open still refuses a tie', async () => {
-  const emulator = (id: string): DeviceInfo => ({
-    platform: 'android',
-    kind: 'emulator',
-    target: 'mobile',
-    id,
-    name: id,
-    booted: false,
-  });
-  await expect(
-    openSelection([emulator('a'), emulator('b')], { platform: 'android' }),
-  ).rejects.toMatchObject({ code: 'AMBIGUOUS_MATCH' });
+  if (picked) expect((await selection).device.id).toBe(picked);
+  else await expect(selection).rejects.toMatchObject({ code: 'AMBIGUOUS_MATCH' });
 });

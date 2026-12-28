@@ -74,10 +74,10 @@ import {
   isRequestCanceledError,
 } from '@agent-device/kernel/errors';
 import { abortAllIosRunnerSessions, readRunnerSessionLiveness } from '../runner-session.ts';
-import {
-  DEFAULT_RUNNER_START_BUDGET_MS,
-  SIMULATOR_RUNNER_READINESS_MS,
-} from '../runner-start-budget.ts';
+import { DEFAULT_RUNNER_START_BUDGET_MS } from '../runner-start-budget.ts';
+import { RUNNER_STARTUP_TIMEOUT_MS } from '../runner-startup-transport.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { RunnerCommand } from '../runner-contract.ts';
 import type { RunnerLease } from '../runner-lease.ts';
 import { executeRunnerCommand, prepareLocalIosRunner } from '../runner-lifecycle.ts';
 import {
@@ -91,6 +91,8 @@ const SNAPSHOT = { command: 'snapshot', appBundleId: 'com.example.demo' } as con
 function callerDeadline(): DOMException {
   return new DOMException('Wait deadline exceeded', 'TimeoutError');
 }
+
+const PRESS: RunnerCommand = { command: 'tap', x: 1, y: 1 };
 
 function readinessCanceled(error: unknown): boolean {
   return (
@@ -206,6 +208,30 @@ test('direct command cancellation reaches runner launch without a registered req
   assert.equal(readRunnerSessionLiveness(device.id), null);
 });
 
+test.each<[string, number, string, (device: DeviceInfo) => Promise<unknown>]>([
+  [
+    'an ordinary press',
+    45_000,
+    '20',
+    // Only the start is under test: no runner listens for the press itself.
+    async (device) => await executeRunnerCommand(device, PRESS, {}).catch(() => {}),
+  ],
+  [
+    'the open that booted the simulator',
+    120_000,
+    '60',
+    async (device) =>
+      await prepareLocalIosRunner(device, { healthTimeoutMs: 120_000, coldSimulatorBoot: true }),
+  ],
+])('%s waits its own time for a new runner', async (_label, readinessMs, seconds, start) => {
+  await start({ ...IOS_SIMULATOR, id: `runner-window-${seconds}-sim` });
+
+  const waitedMs = mockWaitForRunner.mock.calls[0]?.[4] as number;
+  assert.ok(waitedMs <= readinessMs && waitedMs > readinessMs - 20_000, String(waitedMs));
+  const args = mockRunCmdBackground.mock.calls[0]?.[1] as string[];
+  assert.equal(args[args.indexOf('-destination-timeout') + 1], seconds);
+});
+
 /**
  * A `wait` poll bounds each attempt with a `TimeoutError` deadline. When that deadline lands while the
  * runner is still starting, the start it interrupts is the one the retry needs: the launch must not be
@@ -244,7 +270,7 @@ test('a caller deadline during runner start leaves the starting runner for the n
     assert.equal(mockRunCmdBackground.mock.calls.length, 1, 'the retry did not launch again');
     assert.equal(
       mockWaitForRunner.mock.calls[1]?.[4],
-      SIMULATOR_RUNNER_READINESS_MS - 10_000,
+      RUNNER_STARTUP_TIMEOUT_MS - 10_000,
       'the joiner measures readiness from the launch, not from its own arrival',
     );
     assert.equal(readRunnerSessionLiveness(device.id)?.liveness, 'ready');
@@ -278,7 +304,7 @@ test('a request joining a start past its launch budget retires the runner and la
     const hung = readRunnerSessionLiveness(device.id);
     assert.equal(hung?.liveness, 'starting');
 
-    vi.setSystemTime(Date.now() + SIMULATOR_RUNNER_READINESS_MS + 1);
+    vi.setSystemTime(Date.now() + RUNNER_STARTUP_TIMEOUT_MS + 1);
     const second = new AbortController();
     const diagnostics = await captureDiagnostics(async () => {
       await executeRunnerCommand(device, SNAPSHOT, {

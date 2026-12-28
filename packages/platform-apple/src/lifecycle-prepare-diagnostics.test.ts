@@ -44,7 +44,7 @@ for (const failed of [false, true]) {
     expect(
       rows
         .filter((row) => row.phase === 'simulator_state')
-        .every((row) => row.data.timeoutMs === 60_000),
+        .every((row) => row.data.timeoutMs === 15_000),
     ).toBe(true);
     expect(prepareRunner).toHaveBeenCalledTimes(failed ? 0 : 1);
     expect(rows.at(-1).durationMs).toBeGreaterThanOrEqual(0);

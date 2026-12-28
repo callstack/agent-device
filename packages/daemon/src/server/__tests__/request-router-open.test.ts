@@ -193,6 +193,7 @@ test('fresh open uses app-aware device selection for advisory locking and dispat
         appDeviceTarget: 'com.example.demo',
         webSession: { name: 'session-app-aware' },
         env: process.env,
+        pickStoppedIphone: true,
       },
     ],
     [
@@ -203,6 +204,7 @@ test('fresh open uses app-aware device selection for advisory locking and dispat
         appDeviceTarget: 'com.example.demo',
         webSession: { name: 'session-app-aware' },
         env: process.env,
+        pickStoppedIphone: true,
       },
     ],
   ]);

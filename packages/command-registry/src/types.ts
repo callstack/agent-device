@@ -75,8 +75,6 @@ export type CommandTimeoutPolicy = {
   /** Default daemon wall-clock budget. Its envelope is the effective budget plus the result margin. */
   daemonDeadlineMs?: number;
   envelopeMs: number | 'unbounded';
-  /** Replaces `envelopeMs` for a request that names an iOS platform and passes no `--timeout`. */
-  iosEnvelopeMs?: number;
   onTimeout: 'preserve-daemon' | 'reset-daemon';
 };
 

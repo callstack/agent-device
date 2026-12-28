@@ -16,6 +16,7 @@ import {
   readDaemonHttpProgressResponse,
   readDaemonSocketProgressResponse,
   shouldReadDaemonProgressStream,
+  watchColdStart,
 } from './daemon-client-progress.ts';
 import {
   buildDaemonHttpAuthHeaders,
@@ -665,10 +666,12 @@ async function sendSocketRequest(
         socket.write(requestLine);
       }).catch(fail);
     });
-    const timeoutHandle =
+    const coldStart = watchColdStart(info, req, options.onProgress);
+    const timeoutHandle: NodeJS.Timeout | undefined =
       typeof timeoutMs === 'number'
         ? setTimeout(() => {
             if (settled) return;
+            if (coldStart.extends()) return void timeoutHandle?.refresh();
             settled = true;
             detachCallerAbort();
             reject(requestTimeoutError(timeoutMs, req.meta?.requestId, requestWritten));
@@ -695,7 +698,7 @@ async function sendSocketRequest(
 
     readDaemonSocketProgressResponse(socket, {
       req,
-      onProgress: options.onProgress,
+      onProgress: coldStart.onProgress,
       isSettled: () => settled,
       clearTimeout: () => {
         if (timeoutHandle) clearTimeout(timeoutHandle);
@@ -859,7 +862,7 @@ async function sendHttpRequest(
           }
           readDaemonHttpProgressResponse(res, {
             req,
-            onProgress: options.onProgress,
+            onProgress: coldStart.onProgress,
             reject: rejectOnce,
             clearTimeout: () => {
               if (timeoutHandle) clearTimeout(timeoutHandle);
@@ -892,10 +895,12 @@ async function sendHttpRequest(
     );
 
     const remote = isRemoteDaemon(info);
-    const timeoutHandle =
+    const coldStart = watchColdStart(info, req, options.onProgress);
+    const timeoutHandle: NodeJS.Timeout | undefined =
       typeof timeoutMs === 'number'
         ? setTimeout(
             () => {
+              if (coldStart.extends()) return void timeoutHandle?.refresh();
               rejectOnce(
                 budget && !handedOff
                   ? budget.unavailable()

@@ -53,6 +53,8 @@ export type CommandProgressEvent = {
    * that renders color colors the marker after escaping the text.
    */
   marker?: 'pass' | 'fail' | 'warn' | 'skip';
+  /** An iPhone simulator boot or runner build started: a local `open` may now need minutes. */
+  coldStart?: boolean;
 };
 
 export type RequestProgressEvent =

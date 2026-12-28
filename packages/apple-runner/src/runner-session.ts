@@ -351,6 +351,7 @@ async function startRunnerSessionWithLease(
           logPath: runnerLogPath,
           traceLogPath: options.traceLogPath,
           verbose: options.verbose,
+          coldSimulatorBoot: options.coldSimulatorBoot,
         });
       },
     );
@@ -370,7 +371,7 @@ async function startRunnerSessionWithLease(
     commandCharges: new RunnerCommandAccounting(),
     startupRetryWake: runnerProcess.startupRetryWake,
     launchDeadline: Deadline.fromTimeoutMs(
-      (await import('./runner-start-budget.ts')).resolveRunnerLaunchReadinessMs(budget, device),
+      (await import('./runner-start-budget.ts')).resolveRunnerLaunchReadinessMs(budget),
     ),
     startupTimings,
     startupDeviceStates: deviceStates,

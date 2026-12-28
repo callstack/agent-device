@@ -275,27 +275,55 @@ test('without a startup deadline the boot wait keeps its default budget', async 
 
     await ensureAppleReady(host, simulator(), new AbortController().signal);
 
-    expect(calls.find((call) => call.args.includes('bootstatus'))?.timeoutMs).toBe(300_000);
+    expect(calls.find((call) => call.args.includes('bootstatus'))?.timeoutMs).toBe(120_000);
   } finally {
     vi.useRealTimers();
   }
 });
 
-test('a Simulator window that is slow to show does not fail a finished boot', async () => {
-  const { host, markBooted } = coldSimulatorHost({});
+test('only a cold open waits past 15 s for the state check, and never past its deadline', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(1_000_000);
+    const listTimeout = async (options: Parameters<typeof ensureAppleReady>[3]) => {
+      const { host, calls } = coldSimulatorHost({});
+      await ensureAppleReady(host, simulator(), new AbortController().signal, options);
+      return calls[0]?.timeoutMs;
+    };
+
+    expect(await listTimeout({})).toBe(15_000);
+    expect(await listTimeout({ deadlineAtMs: 1_300_000 })).toBe(15_000);
+    expect(await listTimeout({ coldOpen: true, deadlineAtMs: 1_300_000 })).toBe(60_000);
+    expect(await listTimeout({ coldOpen: true, deadlineAtMs: 1_020_000 })).toBe(20_000);
+
+    const { host, calls } = coldSimulatorHost({});
+    const spent = { coldOpen: true, deadlineAtMs: 1_000_000 };
+    await expect(
+      ensureAppleReady(host, simulator(), new AbortController().signal, spent),
+    ).rejects.toMatchObject({ details: { reason: 'boot_timeout' } });
+    expect(calls).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each([
+  ['a cold open keeps its finished boot', { coldOpen: true }, false],
+  ['another command reports the failure', {}, true],
+])('a Simulator window that is slow to show: %s', async (_label, options, fails) => {
+  const { host } = coldSimulatorHost({});
   const run = vi.fn(async () => {
     throw new Error('open timed out after 10000ms');
   });
-
-  const readied = await ensureAppleReady(
+  const readied = ensureAppleReady(
     { ...host, commands: { ...host.commands, run } },
     simulator(),
     new AbortController().signal,
+    options,
   );
 
-  expect(run).toHaveBeenCalledOnce();
-  expect(readied.booted).toBe(true);
-  expect(markBooted).toHaveBeenCalled();
+  if (fails) await expect(readied).rejects.toThrow('open timed out');
+  else await expect(readied).resolves.toMatchObject({ booted: true });
 });
 
 test('physical readiness forwards the request signal to the focused host port', async () => {

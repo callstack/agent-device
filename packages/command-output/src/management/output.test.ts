@@ -68,9 +68,7 @@ describe('openCliOutput', () => {
       identifiers: { session: 'default' },
     });
 
-    expect(output.text).toBe(
-      'Opened: default\nDevice: iPhone 17 (newest available; no simulator was booted)',
-    );
+    expect(output.text).toBe('Opened: default\nDevice: iPhone 17 (booted automatically)');
   });
 
   test('leaves the session state directory out of the text a model reads', async () => {

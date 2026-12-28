@@ -264,23 +264,6 @@ test('boot --pick newest settles a tie between shut-down devices that otherwise 
   assert.equal(selection.candidateCount, 3);
 });
 
-test('a pick never settles a tie between unreachable physical devices', async () => {
-  const phone = (id: string): DeviceInfo => ({
-    ...shutDownSimulator(id, `iPhone ${id}`, '26.5'),
-    kind: 'device',
-  });
-  await assert.rejects(
-    () =>
-      resolveInventoryDeviceSelection({
-        devices: [phone('a'), phone('b')],
-        selector: { platform: 'ios' },
-        source: 'local',
-        boot: { pick: 'newest' },
-      }),
-    (error: unknown) => error instanceof AppError && error.code === 'AMBIGUOUS_MATCH',
-  );
-});
-
 test('boot --pick newest orders OS versions numerically before names', async () => {
   const selection = await resolveInventoryDeviceSelection({
     devices: [

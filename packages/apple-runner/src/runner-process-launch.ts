@@ -18,8 +18,7 @@ import {
 import { createRunnerListenerReadySignal } from './runner-listener-ready.ts';
 
 const RUNNER_DESTINATION_TIMEOUT_SECONDS = 20;
-/** A host busy with a simulator's first boot can need over 20 s to list it; a listed one never waits. */
-const RUNNER_SIMULATOR_DESTINATION_TIMEOUT_SECONDS = 60;
+const COLD_DESTINATION_SECONDS = 60;
 
 type LaunchRunnerProcessInput = Readonly<{
   device: DeviceInfo;
@@ -30,6 +29,7 @@ type LaunchRunnerProcessInput = Readonly<{
   signal?: AbortSignal;
   traceLogPath?: string;
   verbose?: boolean;
+  coldSimulatorBoot?: boolean;
 }>;
 
 export type LaunchedRunnerProcess = ExecBackgroundResult &
@@ -83,11 +83,7 @@ export function launchRunnerProcess(input: LaunchRunnerProcessInput): LaunchedRu
         resolveRunnerMaxConcurrentDestinationsFlag(input.device),
         '1',
         '-destination-timeout',
-        String(
-          input.device.kind === 'simulator'
-            ? RUNNER_SIMULATOR_DESTINATION_TIMEOUT_SECONDS
-            : RUNNER_DESTINATION_TIMEOUT_SECONDS,
-        ),
+        `${input.coldSimulatorBoot ? COLD_DESTINATION_SECONDS : RUNNER_DESTINATION_TIMEOUT_SECONDS}`,
         '-xctestrun',
         input.xctestrunPath,
         '-derivedDataPath',

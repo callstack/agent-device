@@ -115,20 +115,6 @@ export const FOLD_TIMEOUT_POLICY: CommandTimeoutPolicy = {
   onTimeout: 'reset-daemon',
 };
 
-/**
- * A first iOS open can boot a simulator that was never used, build the Apple runner and launch it.
- * Each step has its own shorter limit (`DEFAULT_RUNNER_START_BUDGET_MS`, the boot wait), so the
- * request must not end first.
- */
-const FIRST_IOS_OPEN_REQUEST_TIMEOUT_MS = 600_000;
-
-export const OPEN_TIMEOUT_POLICY: CommandTimeoutPolicy = {
-  ...DEFAULT_TIMEOUT_POLICY,
-  // --timeout is a startup budget: it reaches the Simulator boot wait (#2324).
-  budget: { source: 'flag', envelope: 'margin' },
-  iosEnvelopeMs: FIRST_IOS_OPEN_REQUEST_TIMEOUT_MS,
-};
-
 type BoundedTimeoutPolicy = CommandTimeoutPolicy & { envelopeMs: number };
 type FlagTimeoutBudget = Extract<CommandTimeoutBudget, { source: 'flag' }>;
 type RequestTimeoutInput = Readonly<{
@@ -137,7 +123,6 @@ type RequestTimeoutInput = Readonly<{
     timeoutMs?: number;
     settle?: boolean;
     waitMs?: number;
-    platform?: string;
   }>;
 }>;
 
@@ -149,13 +134,7 @@ export function resolveCommandRequestTimeoutMs(
   if (policy.envelopeMs === 'unbounded') return undefined;
   const daemonBudgetMs = resolveCommandDaemonTimeoutMs(policy, input);
   if (daemonBudgetMs !== undefined) return daemonBudgetMs + REQUEST_TIMEOUT_BUDGET_MARGIN_MS;
-  const { platform, timeoutMs } = input.flags ?? {};
-  const usesDefaultIosLimit =
-    (platform === 'ios' || platform === 'apple') && timeoutMs === undefined;
-  const boundedPolicy: BoundedTimeoutPolicy = {
-    ...policy,
-    envelopeMs: (usesDefaultIosLimit && policy.iosEnvelopeMs) || policy.envelopeMs,
-  };
+  const boundedPolicy: BoundedTimeoutPolicy = { ...policy, envelopeMs: policy.envelopeMs };
   return (
     resolvePositionalBudgetTimeoutMs(boundedPolicy, input.positionals ?? []) ??
     resolveFlagBudgetTimeoutMs(boundedPolicy, input.flags) ??

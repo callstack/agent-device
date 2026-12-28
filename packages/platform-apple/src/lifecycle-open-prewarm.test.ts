@@ -44,11 +44,39 @@ test.each([
       expect(prewarmRunnerCache).toHaveBeenCalledWith(
         expect.objectContaining({ id: simulator.id }),
         { requestId: 'open-request' },
-        signal,
+        expect.any(AbortSignal),
       );
     }
   },
 );
+
+test('a failed boot ends the runner build that ran beside it', async () => {
+  const { host } = coldSimulatorLifecycleHost({ bootstatusExitCode: 1 });
+  let buildSignal: AbortSignal | undefined;
+  const prewarmRunnerCache = vi.fn(async (_device, _execution, signal: AbortSignal) => {
+    buildSignal = signal;
+  });
+  const lifecycle = bindAppleApplicationLifecycle({
+    host: {
+      ...host,
+      appleApplications: { ...host.appleApplications, prewarmRunnerCache },
+    } as unknown as PlatformRuntimeHost,
+    device: { ...simulator, booted: false },
+    signal: new AbortController().signal,
+  });
+
+  await expect(
+    lifecycle.prepareApplicationOpen({
+      target: 'com.example.app',
+      hasExistingSession: false,
+      surface: 'app',
+      prewarmRunnerOnColdBoot: true,
+      execution: {},
+    }),
+  ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+
+  expect(buildSignal?.aborted).toBe(true);
+});
 
 test('a Maestro app link on a Simulator resets the runner target it prewarmed before the URL dispatch', async () => {
   const events: string[] = [];

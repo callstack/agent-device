@@ -1,10 +1,11 @@
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import type { RequestProgressSink } from '@agent-device/contracts/progress';
+import type { RequestProgressEvent, RequestProgressSink } from '@agent-device/contracts/progress';
 // Type-only: importing `node:http` for a value eagerly initializes undici
 // (~9ms in a fresh process), which the default socket transport never needs.
 import type http from 'node:http';
 import type { Socket } from 'node:net';
+import type { DaemonInfo } from './daemon-client-metadata.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { consumeTextLines } from '@agent-device/host-kit/transport';
 import { DAEMON_TRANSPORT_REASONS } from './daemon-client-transport-reasons.ts';
@@ -85,6 +86,33 @@ function createProgressLineReader(options: {
         ),
       );
     },
+  };
+}
+
+const COLD_OPEN_REQUEST_TIMEOUT_MS = 600_000;
+
+/** Only a local `open` without `--timeout` may outlast its limit, so it always asks for progress. */
+export function mayExtendForColdStart(
+  info: Pick<DaemonInfo, 'baseUrl'>,
+  req: Pick<DaemonWireRequest, 'command' | 'flags'>,
+): boolean {
+  return !info.baseUrl && req.command === 'open' && req.flags?.timeoutMs === undefined;
+}
+
+/** Watches progress for a cold start; from then on `extends()` holds until 10 minutes have passed. */
+export function watchColdStart(
+  info: DaemonInfo,
+  req: DaemonWireRequest,
+  onProgress?: RequestProgressSink,
+) {
+  const deadline = performance.now() + COLD_OPEN_REQUEST_TIMEOUT_MS;
+  let cold = false;
+  return {
+    onProgress: (event: RequestProgressEvent): void => {
+      cold ||= event.type === 'command' && event.coldStart === true;
+      onProgress?.(event);
+    },
+    extends: () => cold && mayExtendForColdStart(info, req) && performance.now() < deadline,
   };
 }
 

@@ -760,6 +760,7 @@ async function buildXctestrunArtifact(params: {
     type: 'command',
     status: 'progress',
     message: 'Building Apple runner (one-time per agent-device version)...',
+    coldStart: device.kind === 'simulator' && device.appleOs === 'ios',
   });
   // A fresh products directory per build: no build writes over a tree another session resolved.
   const productsDir = path.join(
