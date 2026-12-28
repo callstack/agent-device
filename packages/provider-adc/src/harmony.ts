@@ -106,7 +106,7 @@ function isConnected(targets: string, serial: string) {
   });
 }
 
-/** A cloud-booked OpenHarmony phone. The cloud service owns its billing and release. */
+/** A cloud-booked HarmonyOS phone. The cloud service owns its billing and release. */
 export async function harmonyRegistration(
   access: Attach,
   loadHarmony: ProviderHostCapabilities['loadHarmony'],
@@ -129,7 +129,8 @@ export async function harmonyRegistration(
           target: 'mobile',
           id,
           booted: true,
-          name: 'ADC OpenHarmony phone',
+          name:
+            access.apiLevel === 22 ? 'ADC Huawei HarmonyOS NEXT phone' : 'ADC OpenHarmony phone',
         };
         return { session: { leaseId, device } };
       },

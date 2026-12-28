@@ -2,7 +2,7 @@
 title: ADC
 ---
 
-ADC provides Android phones and Android TVs, and [OpenHarmony phones](#openharmony-through-devicerouter) through DeviceRouter. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
+ADC provides Android phones and Android TVs, [OpenHarmony phones](#openharmony-through-devicerouter) and [Huawei HarmonyOS NEXT phones](#huawei-harmonyos-next-through-devicerouter) through DeviceRouter. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
 
 The private server sets `ADB_BURST_MODE=1` regardless of your shell setting. When both ends support `delayed_ack`, ADB can send multiple chunks of an APK before waiting for a reply. This setting leaves your local ADB server unchanged.
 
@@ -36,8 +36,18 @@ The guest supports HAPs and has loopback-only networking. Use the same session f
 
 Each lease uses a private HDC server, so the phone is absent from your own `hdc list targets`. The server stops when you disconnect, when the connection drops or when the daemon ends.
 
-- **Shared machines:** HDC accepts only TCP, so the private server listens on a loopback port. Another user of the same machine can connect to it and control the leased phone. Book OpenHarmony phones only from a machine whose users you trust.
+- **Shared machines:** HDC accepts only TCP, so the private server listens on a loopback port. Another user of the same machine can connect to it and control the leased phone. Book HarmonyOS phones only from a machine whose users you trust.
 - **A phone on USB:** every HDC server looks for USB phones. Run `hdc start` before you connect if your own HDC server must keep a phone that is plugged in.
+
+### Huawei HarmonyOS NEXT through DeviceRouter
+
+When `agent-device connect cloud list --live` lists `harmonyos-next-phone`, select that device to run HAPs on Huawei's ARM64 6.0 image (API 22). Use the matching ADC and HarmonyOS plugins with SDK HDC. The same private HDC server and loopback network limits apply. A booking without a device or OS still selects OpenHarmony 7.0.
+
+```sh
+agent-device connect cloud --platform harmonyos --vendor adc --device harmonyos-next-phone --os 6.0 --needs device-eu --max-minutes 10 --max-usd 0.50 --session next
+agent-device screenshot --session next
+agent-device disconnect --session next
+```
 
 ### Rent a device
 

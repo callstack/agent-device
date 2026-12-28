@@ -2,7 +2,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 
 type Env = Readonly<Record<string, string | undefined>>;
-export type Attach = Readonly<{ url: URL; token: string }>;
+export type Attach = Readonly<{ url: URL; token: string; apiLevel?: 22 }>;
 export type Credentials =
   | { kind: 'direct'; origin: URL; key: string }
   | { kind: 'attached'; access: Attach };
@@ -74,13 +74,14 @@ export function hostedAttachment(input: {
   token: string;
   data: Readonly<Record<string, unknown>>;
 }): { target: 'mobile' | 'tv'; credentials: Extract<Credentials, { kind: 'attached' }> } {
-  const { target, apiUrl, adbWebSocketUrl, hdcWebSocketUrl, ...unused } = input.data;
+  const { target, apiUrl, adbWebSocketUrl, hdcWebSocketUrl, apiLevel, ...unused } = input.data;
   const harmony = input.platform === 'harmonyos';
   const socket = harmony ? hdcWebSocketUrl : adbWebSocketUrl;
   const unexpected = harmony ? adbWebSocketUrl : hdcWebSocketUrl;
   if (
     (input.platform !== 'android' && !harmony) ||
     unexpected !== undefined ||
+    (apiLevel !== undefined && (!harmony || apiLevel !== 22)) ||
     (harmony && target !== 'mobile') ||
     (target !== 'mobile' && target !== 'tv') ||
     typeof apiUrl !== 'string' ||
@@ -92,11 +93,12 @@ export function hostedAttachment(input: {
   try {
     const origin = endpoint(apiUrl, 'https:');
     if (origin.pathname !== '/') throw new Error('not an origin');
+    const access = attach(origin, socket, input.token, undefined, harmony ? 'hdc' : 'adb');
     return {
       target,
       credentials: {
         kind: 'attached',
-        access: attach(origin, socket, input.token, undefined, harmony ? 'hdc' : 'adb'),
+        access: apiLevel === 22 ? { ...access, apiLevel } : access,
       },
     };
   } catch {

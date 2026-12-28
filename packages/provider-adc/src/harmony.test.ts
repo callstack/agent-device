@@ -71,7 +71,7 @@ if (args[0] === '-m') {
 }
 `;
 
-async function phone(options: { takenPorts?: number } = {}) {
+async function phone(options: { takenPorts?: number; apiLevel?: 22 } = {}) {
   const tools = await mkdtempForTest('adc-hdc-');
   const script = path.join(tools, 'hdc.cjs');
   await writeFile(script, FAKE_HDC);
@@ -90,7 +90,8 @@ async function phone(options: { takenPorts?: number } = {}) {
   const close = vi.fn(async () => {});
   const getInteractor = vi.fn<HarmonyProviderBinding['getInteractor']>();
   const loadRuntime = vi.fn<HarmonyProviderBinding['loadRuntime']>();
-  const registration = await harmonyRegistration({ url, token }, async (current) => {
+  const access = { url, token, apiLevel: options.apiLevel };
+  const registration = await harmonyRegistration(access, async (current) => {
     endpoint = current;
     return {
       async serverCommand() {
@@ -159,7 +160,10 @@ it('binds only the mobile HDC endpoint on the lease origin', () => {
   const attachment = { token, platform: 'harmonyos', data };
   const attached = hostedAttachment(attachment);
   expect(attached.credentials.access.url.pathname).toBe(leasePath);
+  const next = hostedAttachment({ ...attachment, data: { ...data, apiLevel: 22 } });
+  expect(next.credentials.access.apiLevel).toBe(22);
   for (const bad of [
+    { ...attachment, data: { ...data, apiLevel: 21 } },
     { ...attachment, token: 'adc_lease.adb.phone' },
     { ...attachment, platform: 'android' },
     { ...attachment, data: { ...data, target: 'tv' } },
@@ -171,7 +175,7 @@ it('binds only the mobile HDC endpoint on the lease origin', () => {
 });
 
 unix('scopes the leased phone to its lease and removes its private server on release', async () => {
-  const oh = await phone();
+  const oh = await phone({ apiLevel: 22 });
   const { runtime, platformModule, binding } = oh;
   try {
     expect(await runtime.leaseLifecycle.allocate!(adbLease)).toBeUndefined();
@@ -180,6 +184,7 @@ unix('scopes the leased phone to its lease and removes its private server on rel
     const device = inventory?.[0];
     if (!device) throw new Error('No leased device');
     expect(allocated?.device).toEqual(device);
+    expect(device.name).toBe('ADC Huawei HarmonyOS NEXT phone');
     expect(device).toMatchObject({ platform: 'harmonyos', target: 'mobile', booted: true });
     expect(oh.authorized).toEqual(['Bearer ' + token]);
     expect(await oh.echoed()).toBe('HDC bytes');

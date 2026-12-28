@@ -38,7 +38,7 @@ Available providers:
 | Limrun | iOS and Android | `@agent-device/router` |
 | Revyl | iOS and Android | `@agent-device/router` |
 | ADC | Android, including Android TV | `@agent-device/router` |
-| ADC | [OpenHarmony](/docs/adc#openharmony-through-devicerouter) (when enabled) | `@agent-device/router`, `@agent-device/harmonyos` and `hdc` |
+| ADC | [OpenHarmony](/docs/adc#openharmony-through-devicerouter) and [Huawei HarmonyOS NEXT](/docs/adc#huawei-harmonyos-next-through-devicerouter) | `@agent-device/router`, `@agent-device/harmonyos` and `hdc` |
 | run.cloud | iOS and Android | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
 
