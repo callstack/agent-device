@@ -758,6 +758,7 @@ First-slice loop:
   agent-device get text @e2 --platform web
   agent-device is visible 'label="Welcome"' --platform web
   agent-device find text "Welcome" exists --platform web
+  agent-device find text "Continue" click --platform web
   agent-device click @e12 --platform web
   agent-device hover @e14 --settle --platform web
   agent-device fill @e13 "qa@example.com" --platform web

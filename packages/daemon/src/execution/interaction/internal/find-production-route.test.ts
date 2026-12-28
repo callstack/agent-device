@@ -1,6 +1,7 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { FillCommandResult, PressCommandResult } from '@agent-device/contracts/interaction';
+import { WEB_DESKTOP_DEVICE } from '@agent-device/test-kit';
 import { test, expect, vi, beforeEach } from 'vitest';
 import { handleInteractionCommands } from '../index.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
@@ -12,6 +13,7 @@ import {
   findTouchRuntimeBindings,
   mockDispatch,
   resetFindTouchRuntimeFixture,
+  runFindClickScenario,
 } from './__tests__/find-touch-runtime-fixture.ts';
 import { invokeFindHandler } from './__tests__/find-handler-fixture.ts';
 
@@ -150,4 +152,48 @@ test('#1654 production route: find fill carries its resolved node into the inter
   expect(invokeCalls[0]?.internal?.findResolvedTarget?.node?.label).toBe('Save');
   expect(invokeCalls[0]?.internal?.findResolvedTarget?.ref).toBe('@e2');
   expect(forwarded).toEqual([{ ref: '@e2', label: 'Save' }]);
+});
+
+function runWebFind(positionals: string[], flags?: CommandFlags) {
+  mockDispatch.mockImplementation(async (_device, command, _args, _out, context) => {
+    if (command !== 'snapshot') return {};
+    const nodes = ['Repeat', 'Repeat', 'City'].map((label, index) => ({
+      index,
+      ref: `e${index + 1}`,
+      type: label === 'City' ? 'textbox' : 'button',
+      label,
+      rect: context?.snapshotIncludeRects
+        ? { x: index * 100, y: 10, width: 80, height: 30 }
+        : undefined,
+    }));
+    return { nodes, backend: 'web' };
+  });
+  return runFindClickScenario({
+    session: makeSession('default', { device: WEB_DESKTOP_DEVICE }),
+    positionals,
+    flags,
+  });
+}
+
+test('web find fill requests bounds for the matching input', async () => {
+  const { response, invokeCalls } = await runWebFind(['label', 'City', 'fill', 'Paris']);
+  expect(response.ok).toBe(true);
+  expect(invokeCalls[0]?.internal?.findResolvedTarget?.ref).toBe('@e3');
+});
+
+test('web find click keeps both buttons when the first node is a match', async () => {
+  const { response, invokeCalls } = await runWebFind(['text', 'Repeat', 'click']);
+  expect(response).toMatchObject({
+    ok: false,
+    error: { code: 'AMBIGUOUS_MATCH', details: { matches: 2 } },
+  });
+  expect(invokeCalls).toHaveLength(0);
+});
+
+test('web find --last clicks the second matching button in snapshot order', async () => {
+  const { response, invokeCalls } = await runWebFind(['label="Repeat"', 'click'], {
+    findLast: true,
+  });
+  expect(response.ok).toBe(true);
+  expect(invokeCalls[0]?.internal?.findResolvedTarget?.ref).toBe('@e2');
 });
