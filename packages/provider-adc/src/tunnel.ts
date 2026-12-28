@@ -80,8 +80,8 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
         const { stdout } = await run(['-s', serial, 'get-state']);
         if (stdout.trim() !== 'device') lose('device not ready');
       } catch (error) {
-        if (budget.aborted) throw error;
-        lose('device not ready');
+        if (!budget.aborted) lose('device not ready');
+        throw error;
       }
     });
   }

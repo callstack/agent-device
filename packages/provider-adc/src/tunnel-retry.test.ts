@@ -152,21 +152,33 @@ unix('frees the only connection of the lease before it dials again', async () =>
   const adc = await phone((handshake) => (handshake === 1 ? 'close' : 'accept'));
   try {
     await adc.tunnel.connect();
-    expect(adc.answers[0]).toBe('close');
-    expect(adc.answers.at(-1)).toBe('accept');
+    expect(adc.answers).toEqual(['close', 'accept']);
   } finally {
     await adc.stop();
   }
 });
 
-unix('connects again when ADB reports the device offline right after it was ready', async () => {
-  const adc = await phone(() => 'accept');
-  await writeFile(path.join(adc.tools, 'states'), JSON.stringify(['offline', 'device']));
+unix('connects again when ADB reports the device offline, and keeps the ADB error', async () => {
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now');
+  const recovered = await phone(() => 'accept');
+  await writeFile(path.join(recovered.tools, 'states'), JSON.stringify(['offline', 'device']));
+  const offline = await phone(() => 'accept');
+  await writeFile(path.join(offline.tools, 'states'), JSON.stringify(['offline']));
   try {
-    await adc.tunnel.connect();
-    expect(adc.directories()).toHaveLength(2);
+    await recovered.tunnel.connect();
+    expect(recovered.directories()).toHaveLength(2);
+    vi.mocked(delay).mockImplementationOnce(async () => {
+      clock.mockReturnValue(now + 60_000);
+    });
+    await expect(offline.tunnel.connect()).rejects.toMatchObject({
+      details: { connection: 'device not ready' },
+      cause: { code: 1, stderr: 'error: device offline' },
+    });
   } finally {
-    await adc.stop();
+    clock.mockRestore();
+    await recovered.stop();
+    await offline.stop();
   }
 });
 
