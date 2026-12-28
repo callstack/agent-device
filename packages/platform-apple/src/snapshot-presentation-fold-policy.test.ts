@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { readSnapshotNodeInnerSwitch } from '@agent-device/kernel/rect-center';
 import { presentAppleRunnerSnapshot } from './snapshot-presentation.ts';
 
 // The Apple runner compiles its fold policy per runtime and never states it on the wire
@@ -93,6 +94,27 @@ for (const { device, clipsToScrollContainers } of LEAVES) {
       return;
     }
     assert.equal(present().nodes.find((node) => node.focused === true)?.hittable, true);
+  });
+
+  test(`a switch inside a wider one is ${clipsToScrollContainers ? '' : 'not '}marked on ${device.appleOs}`, () => {
+    const screen = { x: 0, y: 0, width: 402, height: 874 };
+    const inner = { x: 309, y: 111, width: 63, height: 28 };
+    const { nodes } = presentAppleRunnerSnapshot(device, undefined, {
+      nodes: [
+        { index: 0, type: 'Application', rect: screen },
+        {
+          index: 1,
+          parentIndex: 0,
+          type: 'Switch',
+          label: 'Wi-Fi',
+          rect: { ...screen, height: 150 },
+        },
+        { index: 2, parentIndex: 1, type: 'Switch', label: '0', value: '0', rect: inner },
+      ],
+      viewportEvidence: { kind: 'reported', rect: screen },
+    });
+    const marks = nodes.map(readSnapshotNodeInnerSwitch);
+    assert.deepEqual(marks, [undefined, clipsToScrollContainers ? inner : undefined, undefined]);
   });
 }
 

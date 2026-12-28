@@ -11,6 +11,9 @@
  * Once the target is at rest, a backend with a live hit test reads what receives a touch at the tap
  * point (`refuseUnreachedTarget` below). Another receiver refuses here, since the tap would land on
  * it, and so does a read that cannot tell.
+ *
+ * A tap on a SwiftUI Toggle then moves to the switch inside it, and that point is read the same way.
+ * The first read proves the Toggle by name. A held touch can mean the row, so it stays there.
  */
 import type {
   InteractionRequestTarget,
@@ -55,7 +58,10 @@ import {
   type MovingTargetObservation,
 } from './moving-target-gate.ts';
 import type { ResolveInteractionTargetParams } from './interaction-resolution-request.ts';
-import { buildCoveredInteractionError } from './target-visibility-stages.ts';
+import {
+  buildCoveredInteractionError,
+  resolveInnerSwitchTarget,
+} from './target-visibility-stages.ts';
 
 /**
  * `allowNonHittableCoordinateFallback` is the Maestro replay policy: replay taps resolved bounds even
@@ -64,6 +70,7 @@ import { buildCoveredInteractionError } from './target-visibility-stages.ts';
 type AdmissionOptions = CommandContext & {
   target: InteractionRequestTarget;
   allowNonHittableCoordinateFallback?: boolean;
+  holdMs?: number;
 };
 
 export async function admitResolvedTarget(
@@ -75,7 +82,13 @@ export async function admitResolvedTarget(
   if (resolved.kind === 'point') return resolved;
   const node = resolved.node;
   if (!node?.rect) return resolved;
-  if (params.expectedResolvedTarget || params.preresolvedTarget) return resolved;
+  const innerSwitchOf = async (target: ResolvedInteractionTarget) =>
+    options.holdMs === undefined
+      ? await resolveInnerSwitchTarget(target, params.action)
+      : undefined;
+  if (params.expectedResolvedTarget || params.preresolvedTarget) {
+    return tapAt(resolved, await innerSwitchOf(resolved));
+  }
   const budget = requestBudget(runtime, options);
   const screening = await budget.read(() => screenMotion(runtime, options, resolved));
   const admitted =
@@ -83,8 +96,19 @@ export async function admitResolvedTarget(
       ? resolved
       : await awaitRest(runtime, options, params, resolved, screening.wait, budget);
   await refuseUnreachedTarget(runtime, options, params.action, admitted, budget.read);
+  const innerSwitch = await innerSwitchOf(admitted);
+  if (innerSwitch) {
+    await refuseUnreachedTarget(runtime, options, params.action, innerSwitch, budget.read);
+  }
   assertWithinBudget(budget);
-  return admitted;
+  return tapAt(admitted, innerSwitch);
+}
+
+function tapAt(
+  resolved: ResolvedInteractionTarget,
+  innerSwitch: ResolvedInteractionTarget | undefined,
+): ResolvedInteractionTarget {
+  return innerSwitch?.point ? { ...resolved, point: innerSwitch.point } : resolved;
 }
 
 /**

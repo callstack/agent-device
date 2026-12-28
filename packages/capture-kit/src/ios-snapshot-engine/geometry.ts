@@ -7,6 +7,7 @@ import {
 import {
   areRectsApproximatelyEqual,
   attachSnapshotNodeFloatingBars,
+  attachSnapshotNodeInnerSwitch,
 } from '@agent-device/kernel/rect-center';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
@@ -332,4 +333,50 @@ function isBarContent(type: string | undefined): boolean {
 function touchReachOf({ x, y, width, height }: Rect): Rect {
   const reach = FLOATING_BAR_TOUCH_CLEARANCE;
   return { x: x - reach, y: y - reach, width: width + 2 * reach, height: height + 2 * reach };
+}
+
+/**
+ * Marks a switch with the frame of the one unnamed switch inside it. SwiftUI reports a Toggle as wide
+ * as its row, and only the switch inside takes the tap. The presented tree can lack that switch. An
+ * inner switch with a name is a control of its own.
+ */
+export function markIosInnerSwitches(
+  nodes: readonly RawSnapshotNode[],
+  whole: readonly RawSnapshotNode[] = nodes,
+): RawSnapshotNode[] {
+  const switches = whole.filter(isSwitch);
+  if (switches.length < 2) return [...nodes];
+  const childrenByParent = collectChildrenByParent(whole);
+  const owners = switches.map((owner) => {
+    const [inner, ...others] = collectSubtreeByParentLinks(owner, childrenByParent).filter(
+      isSwitch,
+    );
+    const isOnlyPart = inner && others.length === 0 && isUnnamedSwitch(inner);
+    const isInside = owner.rect && inner?.rect && intersectRects(owner.rect, inner.rect);
+    return { owner, inner: isOnlyPart && isInside ? inner.rect : undefined };
+  });
+  return nodes.map((node) => {
+    if (!isSwitch(node)) return node;
+    const [match, ...others] = owners.filter(({ owner }) => isSameSwitch(owner, node));
+    if (!match?.inner || others.length > 0) return node;
+    return attachSnapshotNodeInnerSwitch({ ...node }, match.inner);
+  });
+}
+
+function isSwitch(node: RawSnapshotNode): boolean {
+  return normalizeType(node.type ?? '') === 'switch';
+}
+
+/** XCTest labels an unnamed switch with its value. */
+function isUnnamedSwitch({ identifier, label, value }: RawSnapshotNode): boolean {
+  return !identifier?.trim() && (!label?.trim() || label === value);
+}
+
+/** A reduced tree can be renumbered, so a switch is found again by its name and frame. */
+function isSameSwitch(left: RawSnapshotNode, right: RawSnapshotNode): boolean {
+  return (
+    left.identifier === right.identifier &&
+    left.label === right.label &&
+    areRectsApproximatelyEqual(left.rect, right.rect)
+  );
 }

@@ -1,7 +1,15 @@
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { assertSnapshotScreenOrigin } from '@agent-device/contracts/capture';
+import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
+import { intersectRects } from '@agent-device/kernel/rect';
+import {
+  attachSnapshotNodeFloatingBars,
+  readSnapshotNodeFloatingBars,
+  readSnapshotNodeInnerSwitch,
+} from '@agent-device/kernel/rect-center';
 import type {
   Point,
+  Rect,
   SnapshotAddressableNode,
   SnapshotKeyboardBandFact,
   SnapshotNode,
@@ -18,7 +26,12 @@ import {
 } from '@agent-device/selectors/selector-pipeline';
 import type { ActingPipelinePolicy } from '@agent-device/selectors/selector-pipeline-policy';
 import { coveredInteractionDetails } from '@agent-device/selectors/interaction-error';
-import { throwIfOffscreenTarget } from '@agent-device/selectors/interaction-offscreen';
+import {
+  offscreenRefFailure,
+  offscreenSelectorFailure,
+  throwIfOffscreenTarget,
+} from '@agent-device/selectors/interaction-offscreen';
+import { resolveInteractionTouchPoint } from '@agent-device/selectors/interaction-touch-point';
 import { toBackendContext } from '../../runtime-common.ts';
 import { assertTapTargetClearOfVisibleKeyboard } from '@agent-device/selectors/keyboard-occlusion';
 import {
@@ -64,6 +77,8 @@ export function buildCoveredInteractionError(params: {
  * comes back, so the keyboard guard measures the coordinate the interaction is actually made of and no
  * path derives a second one. A path whose point can fail to exist — the native-ref fast path taps by
  * ref, reading the rect center the platform aims at — says so in its resolver's return type.
+ * {@link resolveInnerSwitchTarget} is the one later point: it lies beside this one in the same row,
+ * and the docked keyboard this guard knows is as wide as the screen.
  */
 export async function runInteractionPipelineStages<TPoint extends Point | null>(params: {
   policy: ActingPipelinePolicy;
@@ -146,4 +161,61 @@ export function pointObservationOf(
 ): SurfaceScopedNodes | undefined {
   if (target.kind === 'point' || !target.node || !target.preAction) return undefined;
   return target.preAction.nodes.includes(target.node) ? target.preAction : undefined;
+}
+
+type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
+
+/**
+ * The switch inside a SwiftUI Toggle, as a target of its own. A Toggle can be as wide as its row,
+ * and only a touch on the switch flips it. The switch has no name, so only its place identifies it.
+ */
+export async function resolveInnerSwitchTarget(
+  resolved: ResolvedInteractionTarget,
+  action: InteractionAction,
+): Promise<ResolvedElementTarget | undefined> {
+  if (resolved.kind === 'point' || !resolved.node || !resolved.preAction) return undefined;
+  const { nodes } = resolved.preAction;
+  const { node: row } = resolved;
+  const marked = readSnapshotNodeInnerSwitch(row);
+  if (!marked || !row.rect) return undefined;
+  const visibility = createSnapshotVisibility(nodes);
+  // A live read can put a row back on screen that the snapshot shows elsewhere (#1542).
+  const captured = nodes.find(({ index }) => index === row.index) ?? row;
+  const rect = moveWithRow(marked, captured.rect ?? row.rect, row.rect);
+  const node = { ...row, label: undefined, identifier: undefined, rect };
+  const visible = [
+    visibility.resolveEffectiveViewport(node),
+    visibility.resolveViewport(rect),
+  ].reduce<Rect | undefined>(
+    (part, bound) => (part && bound ? intersectRects(part, bound) : part),
+    rect,
+  );
+  if (!visible) {
+    await throwIfOffscreenTarget(node, nodes, offscreenSwitchFailure(resolved, action));
+    return undefined;
+  }
+  const touch = resolveInteractionTouchPoint([], withoutRowControls({ ...node, rect: visible }), {
+    parentOwnedBounds: [visible],
+  });
+  return touch.kind === 'resolved' ? { ...resolved, node, point: touch.point } : undefined;
+}
+
+function moveWithRow(rect: Rect, from: Rect, to: Rect): Rect {
+  return { ...rect, x: rect.x + to.x - from.x, y: rect.y + to.y - from.y };
+}
+
+/** A floating bar's mark lists the controls inside the row. None of them lies on the switch. */
+function withoutRowControls(node: SnapshotNode): SnapshotNode {
+  const bars = readSnapshotNodeFloatingBars(node);
+  return bars?.inner ? attachSnapshotNodeFloatingBars(node, { ...bars, inner: [] }) : node;
+}
+
+/** `scroll --until` would stop at once, because the row already shows a part. */
+function offscreenSwitchFailure({ target }: ResolvedElementTarget, action: InteractionAction) {
+  if (target.kind === 'ref') return offscreenRefFailure(target.ref, action);
+  return {
+    ...offscreenSelectorFailure(target.selector, action),
+    hint: (direction: string | null) =>
+      `Scroll ${direction ? `${direction} ` : ''}toward it, then retry ${action} with the same selector.`,
+  };
 }

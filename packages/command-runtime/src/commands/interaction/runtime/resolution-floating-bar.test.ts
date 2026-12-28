@@ -1,41 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'vitest';
-import type { Point, RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
-import {
-  presentIosRunnerSnapshot,
-  presentIosSnapshot,
-} from '@agent-device/capture-kit/ios-snapshot-engine';
-import {
-  buildIosSnapshotPresentationKey,
-  createIosSnapshotRequest,
-  deriveIosCaptureHint,
-} from '@agent-device/capture-kit/ios-snapshot-planning';
+import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
 import { createInteractionDevice } from './__tests__/test-utils/index.ts';
+import {
+  pressDevice,
+  runnerSnapshot,
+  runnerTree,
+  simulatorSnapshot,
+  type Shape,
+} from './ios-press-tree.fixtures.ts';
 import { ref, selector } from './selector-read-utils.ts';
 
 const SCREEN: Rect = { x: 0, y: 0, width: 402, height: 874 };
 const ROW: Rect = { x: 16, y: 755, width: 370, height: 52 };
 const SEARCH_BAR: Rect = { x: 28, y: 798, width: 346, height: 48 };
-
-type Shape = Pick<RawSnapshotNode, 'type' | 'label' | 'rect'> & { parent?: number };
-
-function runnerTree(shapes: readonly Shape[]): RawSnapshotNode[] {
-  const nodes: RawSnapshotNode[] = [];
-  for (const [index, { parent, ...shape }] of shapes.entries()) {
-    const depth = parent === undefined ? 0 : (nodes[parent]!.depth ?? 0) + 1;
-    nodes.push({
-      index,
-      depth,
-      ...(parent === undefined ? {} : { parentIndex: parent }),
-      ...shape,
-      enabled: true,
-      hittable: index > 0 && (shape.rect?.height ?? 0) > 0,
-    });
-  }
-  return nodes;
-}
 
 // The ancestry the runner delivered for the Settings root on a physical iPhone 17 Pro, iOS 27.3.
 function listTree(row: Rect, bar: readonly Shape[]): RawSnapshotNode[] {
@@ -60,95 +40,6 @@ const FLOATING_SEARCH: readonly Shape[] = [
     parent: 7,
   },
 ];
-
-/** The runner's answer to a snapshot request: a cut one carries the whole tree beside it. */
-function runnerSnapshot(
-  tree: RawSnapshotNode[],
-  options: { scope?: string; depth?: number; full?: boolean } = {},
-) {
-  const request = createIosSnapshotRequest({
-    interactiveOnly: options.full !== true,
-    scope: options.scope,
-    depth: options.depth,
-  });
-  const isWhole = options.scope === undefined && options.depth === undefined;
-  const nodes = isWhole ? tree : cutNodes(tree, options);
-  return presentIosRunnerSnapshot(
-    {
-      stage: 'presented',
-      presentation: {
-        producer: 'apple-runner',
-        intent: 'full',
-        payload: { nodes, truncated: false },
-        ...(isWhole ? {} : { qualityPayload: { nodes: tree, truncated: false, scope: null } }),
-      },
-      validation: {
-        presentationKey: buildIosSnapshotPresentationKey(request),
-        viewport: { kind: 'reported', rect: tree[0]!.rect! },
-        hittability: { kind: 'available' },
-        lineage: { targetId: 'phone' },
-        residue: [],
-      },
-    },
-    request,
-  ).nodes;
-}
-
-function simulatorSnapshot(
-  tree: RawSnapshotNode[],
-  limits: { scope?: string; depth?: number } = {},
-) {
-  const request = createIosSnapshotRequest({ interactiveOnly: true, ...limits });
-  return presentIosSnapshot(
-    {
-      stage: 'acquired',
-      acquisition: {
-        producer: 'simulator-ax-bridge',
-        intent: 'full',
-        nodes: tree,
-        truncated: false,
-        viewport: { kind: 'reported', rect: tree[0]!.rect! },
-        hint: { ...deriveIosCaptureHint(request), acquisitionIntent: 'full' },
-        lineage: { targetId: 'simulator' },
-        residue: [],
-      },
-    },
-    request,
-  ).nodes;
-}
-
-function cutNodes(
-  tree: RawSnapshotNode[],
-  { scope, depth = Infinity }: { scope?: string; depth?: number },
-): RawSnapshotNode[] {
-  const start = scope === undefined ? 0 : tree.findIndex((node) => node.label === scope);
-  const kept = new Map([[start, 0]]);
-  for (const node of tree.slice(start + 1)) {
-    if (kept.has(node.parentIndex!) && node.depth! - tree[start]!.depth! <= depth)
-      kept.set(node.index, kept.size);
-  }
-  return [...kept].map(([from, index]) => {
-    const { parentIndex, ...node } = tree[from]!;
-    return {
-      ...node,
-      index,
-      depth: node.depth! - tree[start]!.depth!,
-      ...(index === 0 ? {} : { parentIndex: kept.get(parentIndex!) }),
-    };
-  });
-}
-
-function pressDevice(nodes: RawSnapshotNode[]) {
-  const taps: Point[] = [];
-  const snapshot = makeSnapshotState(nodes);
-  const device = createInteractionDevice(snapshot, {
-    tap: async (_context, point) => {
-      taps.push(point);
-      return { ok: true };
-    },
-  });
-  return { device, nodes: snapshot.nodes, taps };
-}
 
 async function press(nodes: RawSnapshotNode[], label = 'General', jitterPx?: number) {
   const { device, taps } = pressDevice(nodes);
