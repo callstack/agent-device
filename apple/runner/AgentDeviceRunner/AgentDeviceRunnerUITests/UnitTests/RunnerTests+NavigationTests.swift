@@ -695,7 +695,7 @@ extension RunnerTests {
       case .finalConfirmation:
         finalReads += 1
         return nil
-      case .dismissControlLookup: return nil
+      case .dismissControlLookup, .windowCardLookup: return nil
       }
     }
     defer { navigationBarBackReadForTesting = nil }
@@ -1161,28 +1161,17 @@ extension RunnerTests {
   }
 
 #if os(iOS)
-  /// #6073: a placed iPad window that the swipe only squeezed springs back, so its change is no back.
-  @MainActor
-  func testLastingObservationCreditsOnlyAChangeThatOutlastsTheHold() {
-    var clockMs = 0.0
-    var reads = 0
-    func observe(_ answers: [NavigationVisualObservation], captureMs: Double = 100) -> NavigationVisualObservation {
-      clockMs = 0
-      reads = 0
-      return Self.lastingObservation(untilMs: 300, nowMs: { clockMs }) {
-        defer { reads += 1 }
-        clockMs += captureMs
-        return answers[min(reads, answers.count - 1)]
-      }
-    }
-    XCTAssertEqual(observe([.changed, .unchanged]), .unchanged)
-    XCTAssertEqual(reads, 2)
-    XCTAssertEqual(observe([.changed]), .changed)
-    XCTAssertEqual(reads, 4, "the last sample starts at the end of the hold")
-    // A capture that stalls past the hold may still show the squeezed window.
-    XCTAssertEqual(observe([.changed, .unchanged], captureMs: 1000), .unchanged)
-    let refused = NavigationVisualObservation.unobserved(refusal: .unresolvedWindow)
-    XCTAssertEqual(observe([.changed, refused]), refused)
+  /// #6073: iPadOS takes a swipe from the edge of a window it lets the user resize. Frames measured on
+  /// an iPad Air 11-inch simulator, iPadOS 26.5.
+  func testOnlyAWindowWithItsCardsFrameIsPlaced() {
+    let leftHalf = CGRect(x: 0, y: 0, width: 405, height: 1057)
+    let otherWindow = CGRect(x: 223, y: 130, width: 375, height: 805)
+    XCTAssertTrue(Self.isPlacedWindow(leftHalf, cardFrames: [otherWindow, leftHalf]))
+    XCTAssertFalse(Self.isPlacedWindow(leftHalf, cardFrames: [otherWindow]))
+    XCTAssertFalse(Self.isPlacedWindow(leftHalf, cardFrames: []), "no card proves nothing")
+    // An iPhone-only app under Full-Screen Apps: its card fills the screen, and it gets the swipe.
+    let iPhoneApp = CGRect(x: 222.5, y: 256.5, width: 375, height: 667)
+    XCTAssertFalse(Self.isPlacedWindow(iPhoneApp, cardFrames: [CGRect(x: 0, y: 0, width: 820, height: 1180)]))
   }
 #endif
 
