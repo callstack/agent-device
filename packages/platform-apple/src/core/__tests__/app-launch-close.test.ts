@@ -8,7 +8,7 @@ import { withFakeAppleTool, type FakeAppleToolResponse } from '../../__tests__/f
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { closeIosApp, openIosApp } from '../app-launch.ts';
-import { markSimulatorBooted } from '../simulator.ts';
+import { markSimulatorBooted, wasSimulatorRecentlyObservedBooted } from '../simulator.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../tool-provider.ts';
 
 const APP_BUNDLE_ID = 'com.example.demo';
@@ -174,6 +174,7 @@ test('closeIosApp succeeds when the simulator shut down after a recent Booted ob
   const commands = await closeOnSimulator(['Shutdown'], TERMINATE_FAILURE);
 
   assert.deepEqual(commands, ['terminate', 'list']);
+  assert.equal(wasSimulatorRecentlyObservedBooted(IOS_SIMULATOR), false);
 });
 
 test.for<[string, FakeAppleToolResponse]>([
@@ -197,8 +198,9 @@ test.for<[string, FakeAppleToolResponse]>([
   ['fails', { exitCode: 1 }],
   ['throws', new AppError('COMMAND_FAILED', 'xcrun timed out')],
   ['omits the simulator', '{"devices":{}}'],
-])('closeIosApp readies the simulator when its state listing %s', async ([, unreadable]) => {
-  const commands = await closeOnSimulator([unreadable, 'Shutdown', 'Booted']);
+  ['reports Shutting Down', 'Shutting Down'],
+])('closeIosApp readies the simulator when its state listing %s', async ([, listing]) => {
+  const commands = await closeOnSimulator([listing, 'Shutdown', 'Booted']);
 
   assert.deepEqual(commands, ['list', 'list', 'boot', 'bootstatus', 'list', 'open', 'terminate']);
 });
@@ -242,7 +244,7 @@ async function runOnSimulator(
       if (args[1] === 'terminate') return terminate;
       if (args[1] !== 'list') return '';
       const listing = pending.length > 1 ? pending.shift() : pending[0];
-      if (listing !== 'Booted' && listing !== 'Shutdown') return listing;
+      if (typeof listing !== 'string' || listing.startsWith('{')) return listing;
       return JSON.stringify({ devices: { ios: [{ udid: IOS_SIMULATOR.id, state: listing }] } });
     },
     async ({ calls, device }) => {

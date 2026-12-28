@@ -18,6 +18,7 @@ import {
 import {
   buildSimctlArgsForDevice,
   readSimctlDeviceState,
+  SIMCTL_SHUTDOWN_STATE,
   simctlBootRefusedAlreadyBooted,
 } from './simctl.ts';
 import { runAppleToolCommand, runXcrun } from './tool-provider.ts';
@@ -194,6 +195,7 @@ export async function ensureBootedSimulator(
 /**
  * Reads fresh simctl state within the caller's budget.
  * Unknown state returns null; process timeouts and cancellation throw.
+ * Shutdown drops the booted memo, so the next boot check cannot skip the boot.
  */
 export async function readSimulatorBootState(
   device: DeviceInfo,
@@ -206,7 +208,9 @@ export async function readSimulatorBootState(
     timeoutMs: options.timeoutMs,
   });
   if (result.exitCode !== 0) return null;
-  return readSimctlDeviceState(result.stdout, device.id);
+  const state = readSimctlDeviceState(result.stdout, device.id);
+  if (state === SIMCTL_SHUTDOWN_STATE) simulatorBootedMemo.delete(simulatorBootedMemoKey(device));
+  return state;
 }
 
 async function getSimulatorState(device: DeviceInfo, signal?: AbortSignal): Promise<string | null> {
