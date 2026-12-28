@@ -762,6 +762,7 @@ extension RunnerTests {
     ) {
       return text
     }
+    guard Date() < deadline else { return "Alert" }
     let label = element.label.trimmingCharacters(in: .whitespacesAndNewlines)
     if !label.isEmpty && !isGenericAlertLabel(label) {
       return label
