@@ -27,9 +27,9 @@ extension RunnerTests {
         window.descendants(matching: type).matching(NSPredicate(format: "label == %@", chosen.label))
           .allElementsBoundByIndex
       }
-      let expected = candidates.count == 1 ? nil : SnapshotContentTranslation.screenSpaceFrame(
+      let expected = candidates.count > 1 ? SnapshotContentTranslation.screenSpaceFrame(
         chosen.frame, windowFrame: try readModalValue(deadline: deadline) { window.frame }
-      )
+      ) : nil
       for candidate in candidates {
         let frame = try readModalValue(deadline: deadline) { candidate.frame }
         // One point is less than any control, so a match cannot name a neighbour.
