@@ -283,11 +283,14 @@ test('the façade exposes no resolver at all, and the engine door exposes only t
   }
 });
 
-test('selector recovery hints suggest a find that still lists once the shell drops its quotes', () => {
-  const diagnostics = [[], [{ selector: 'label="Save"', matches: 2 }]];
-  for (const entry of diagnostics) {
-    const hint = selectorsFacade.selectorFailureHint(entry);
+test('recovery hints suggest a find that still lists once the shell drops its quotes', () => {
+  const selectorHints = [[], [{ selector: 'label="Save"', matches: 2 }]].map((entry) =>
+    selectorsFacade.selectorFailureHint(entry),
+  );
+  for (const hint of selectorHints) {
     assert.doesNotMatch(hint, /\bfind (?!text "<text>" list)/);
+  }
+  for (const hint of [...selectorHints, selectorsFacade.UNSUPPORTED_FIND_ACTION_HINT]) {
     const [suggested] = /find text "<text>" list/.exec(hint) ?? [];
     assert.ok(suggested, hint);
     // `text` is also a locator name, the query that a shorter form would misread.

@@ -91,17 +91,17 @@ describe('Provider-backed integration Android find flow', () => {
     const query = { locator: 'label' as const, query: 'Nowhere' };
     const selectorMiss = `Selector did not match: ${selector}`;
     const rows = [
-      ['is', ['visible', selector], { predicate: 'visible', selector }, selectorMiss],
-      ['is', ['exists', selector], { predicate: 'exists', selector }, selectorMiss],
-      ['get', ['text', selector], { format: 'text', selector }, selectorMiss],
-      ['find', ['label', 'Nowhere', 'exists'], { ...query, action: 'exists' }],
-      ['find', ['label', 'Nowhere', 'get', 'text'], { ...query, action: 'getText' }],
-      ['find', ['label', 'Nowhere', 'get', 'attrs'], { ...query, action: 'getAttrs' }],
-      ['find', ['label', 'Nowhere'], query],
-      ['find', ['label', 'Nowhere', 'focus'], { ...query, action: 'focus' }],
+      ['is', ['visible', selector], { predicate: 'visible', selector }, false, selectorMiss],
+      ['is', ['exists', selector], { predicate: 'exists', selector }, false, selectorMiss],
+      ['get', ['text', selector], { format: 'text', selector }, false, selectorMiss],
+      ['find', ['label', 'Nowhere', 'exists'], { ...query, action: 'exists' }, false],
+      ['find', ['label', 'Nowhere', 'get', 'text'], { ...query, action: 'getText' }, false],
+      ['find', ['label', 'Nowhere', 'get', 'attrs'], { ...query, action: 'getAttrs' }, false],
+      ['find', ['label', 'Nowhere'], query, true],
+      ['find', ['label', 'Nowhere', 'focus'], { ...query, action: 'focus' }, true],
     ] as const;
 
-    for (const [command, args, input, message = 'find did not match any element'] of rows) {
+    for (const [command, args, input, acts, message = 'find did not match any element'] of rows) {
       const label = `${command} ${args.join(' ')}`;
       const cli = await runCliCapture(
         [command, ...args, '--json', '--session', 'default', '--serial', selection.serial],
@@ -117,15 +117,14 @@ describe('Provider-backed integration Android find flow', () => {
         assert.equal(error?.message, message, label);
         assert.equal(error?.details?.reason, 'selector_not_found', label);
       }
-      const acts = command === 'find' && (args.length === 2 || args.includes('focus' as never));
-      if (acts) assert.match(JSON.stringify(tool.structuredContent), /"dispatched":"no"/, label);
+      if (acts) {
+        assert.match(JSON.stringify(tool.structuredContent), /"dispatched":"no"/, label);
+        continue;
+      }
       // Following a read's hint must not tap: the only `find` it may suggest is the list.
-      else
-        assert.doesNotMatch(
-          String(tool.structuredContent?.hint),
-          /\bfind (?!text "<text>" list)/,
-          label,
-        );
+      const hint = tool.structuredContent?.hint;
+      assert.ok(typeof hint === 'string', label);
+      assert.doesNotMatch(hint, /\bfind (?!text "<text>" list)/, label);
     }
 
     const list = await daemon

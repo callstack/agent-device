@@ -1,6 +1,4 @@
 import {
-  FIND_NO_MATCH_HINT,
-  FIND_NO_MATCH_MESSAGE,
   FIND_VALUE_REQUIRED_MESSAGE,
   findAmbiguousMatchMessage,
   findBestMatchesByLocator,
@@ -22,7 +20,7 @@ import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapsh
 import { elementMatchCandidateDetails } from '@agent-device/capture-kit/snapshot-lines';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
 import { AppError } from '@agent-device/kernel/errors';
-import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
+import { findNoMatchRefusal } from '@agent-device/selectors/interaction-error';
 import type {
   InteractionElementTarget,
   FindReadResult,
@@ -303,10 +301,8 @@ async function findValueReadMatch(
 }
 
 function findNoMatchFailure(): AppError {
-  return new AppError('COMMAND_FAILED', FIND_NO_MATCH_MESSAGE, {
-    reason: INTERACTION_ERROR_REASONS.selectorNotFound.reason,
-    hint: FIND_NO_MATCH_HINT,
-  });
+  const { message, details } = findNoMatchRefusal();
+  return new AppError('COMMAND_FAILED', message, details);
 }
 
 /** One stored, unscoped capture: `list` and the value reads both need every match in it. */
