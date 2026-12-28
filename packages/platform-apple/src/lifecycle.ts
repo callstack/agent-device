@@ -216,6 +216,7 @@ async function openAppleApplication(
     );
     await prewarmAppleRunnerBeforeOpen(runner, shouldPrewarmRunner, input.prewarmRunnerBeforeOpen);
     const runnerTargetPredatesOpen = runner.wasAwaited();
+    const launchedAtMs = localIosSimulator ? performance.now() : undefined;
     await dispatchAppleOpen(binding, input, launch, localIosSimulator, timing);
     await finishAppleRunnerPrewarm(runner, shouldPrewarmRunner, policy.awaitPrewarmAfterOpen);
     await notifyAppleRunnerRelaunch(
@@ -240,6 +241,7 @@ async function openAppleApplication(
     );
     return {
       appBundleId: input.appBundleId,
+      launchedAtMs,
       timing,
       ...(launchConfirmationReport ?? {}),
     };

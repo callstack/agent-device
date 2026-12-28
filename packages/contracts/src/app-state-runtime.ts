@@ -3,7 +3,7 @@ import type { LocalInteractorOperationResolver } from './interactor-operation-bi
 
 /**
  * A named app requests its live state. Android answers it only for one launch, which
- * `launchedAtMs` of the open outcome identifies. An unscoped Android read asks for the foreground app.
+ * `launchedAtMs` of the open outcome identifies. A local iOS simulator uses it to find `exitReason`. An unscoped Android read asks for the foreground app.
  */
 export type AppStateRuntimeInput = Readonly<{ appBundleId?: string; launchedAtMs?: number }>;
 
@@ -17,6 +17,8 @@ export type AppStateRuntimeResult = Readonly<{
    * that it crashed and waits for the system's crash dialog.
    */
   applicationState?: AppleApplicationState;
+  /** One redacted line that tells why the named launch ended, with `notRunning` only. */
+  exitReason?: string;
 }>;
 
 export type AppStateRuntimeOperations = Readonly<{

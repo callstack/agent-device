@@ -13,14 +13,18 @@ const device: DeviceInfo = {
   booted: true,
 };
 
-function bind(liveRunner: boolean, interactor?: Interactor) {
+function bind(
+  liveRunner: boolean,
+  interactor?: Interactor,
+  readExitReason?: () => Promise<string>,
+) {
   const appState = vi.fn(async () => ({ applicationState: 'runningBackground' as const }));
   const resolved: Interactor = interactor ?? ({ appState } as unknown as Interactor);
   const resolveInteractor = vi.fn(async () => resolved);
   const hasLiveRunnerSession = vi.fn(async () => liveRunner);
   const operations = bindAppleAppStateRuntime(
     { appleApplications: { hasLiveRunnerSession } as never },
-    { device, signal: new AbortController().signal, resolveInteractor },
+    { device, signal: new AbortController().signal, resolveInteractor, readExitReason },
   );
   return { operations, appState, resolveInteractor, hasLiveRunnerSession };
 }
@@ -60,6 +64,26 @@ test('an advertised appState with no interactor implementation fails as a contra
     details: { reason: 'runtime-contract-invalid' },
   });
 });
+
+test.each([
+  ['notRunning', 100, 1],
+  ['notRunning', undefined, 0],
+  ['runningForeground', 100, 0],
+] as const)(
+  'a %s app launched at %s reads the exit reason %i times',
+  async (applicationState, launchedAtMs, reads) => {
+    const readExitReason = vi.fn(async () => 'Fatal error: boom');
+    const interactor = { appState: async () => ({ applicationState }) } as unknown as Interactor;
+    const { operations } = bind(true, interactor, readExitReason);
+    await expect(
+      operations.appState({ appBundleId: 'com.example.app', launchedAtMs }),
+    ).resolves.toEqual({
+      applicationState,
+      ...(reads ? { exitReason: 'Fatal error: boom' } : {}),
+    });
+    expect(readExitReason).toHaveBeenCalledTimes(reads);
+  },
+);
 
 test('a session with no bundle id has no app for the runner to read', async () => {
   const { operations, hasLiveRunnerSession, resolveInteractor } = bind(true);

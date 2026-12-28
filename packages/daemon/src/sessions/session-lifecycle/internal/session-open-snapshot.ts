@@ -95,7 +95,7 @@ export async function composeOpenWithInitialSnapshot(
   return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error, exit);
 }
 
-type ConfirmedExit = { hint: string | undefined };
+type ConfirmedExit = { hint: string | undefined; exitReason: string | undefined };
 
 async function openWithCapturedSnapshot(
   params: OpenSnapshotParams,
@@ -141,8 +141,10 @@ async function confirmedExit(
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
     const { appBundleId } = session;
     const readState = async () => await operations.appState?.({ appBundleId, launchedAtMs });
-    if (endedBy || (await readState())?.applicationState === 'notRunning') {
+    const state = endedBy ? undefined : await readState();
+    if (endedBy || state?.applicationState === 'notRunning') {
       return {
+        exitReason: state?.exitReason,
         hint: exitEvidenceHint(
           ref.address,
           appBundleId,
@@ -186,6 +188,12 @@ function exitEvidenceHint(
   return `Run agent-device logs clear --restart${target}, then agent-device open ${app} --relaunch${target}, then agent-device logs path${target} (or agent-device logs read${target} for a remote daemon).`;
 }
 
+function exitMessage(exitReason: string | undefined): string {
+  const message = 'The session is open, but the app exited after launch';
+  if (!exitReason) return `${message}.`;
+  return `${message}: ${exitReason}${/[.!?]$/.test(exitReason) ? '' : '.'}`;
+}
+
 function openWithInitialSnapshotFailure(
   openData: Record<string, unknown> | undefined,
   error: NormalizedError,
@@ -199,6 +207,7 @@ function openWithInitialSnapshotFailure(
           ...error.details,
           ...(error.details?.reason ? { snapshotReason: error.details.reason } : {}),
           reason: OPEN_SNAPSHOT_REASONS.exited.reason,
+          ...(exit.exitReason ? { exitReason: exit.exitReason } : {}),
         },
       }
     : error;
@@ -209,9 +218,7 @@ function openWithInitialSnapshotFailure(
       warnings: [
         ...readResponseWarnings(openData),
         exit
-          ? ['The session is open, but the app exited after launch.', exit.hint]
-              .filter(Boolean)
-              .join(' ')
+          ? [exitMessage(exit.exitReason), exit.hint].filter(Boolean).join(' ')
           : `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,
       ],
       initialSnapshotError,

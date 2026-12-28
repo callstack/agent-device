@@ -246,6 +246,24 @@ test.each([
   },
 );
 
+test.each([
+  ['Fatal error: boom', 'app exited after launch: Fatal error: boom. Run agent-device'],
+  ['Scenes are required.', 'app exited after launch: Scenes are required. Run agent-device'],
+])('a confirmed exit shows the reason that the platform read: %s', async (exitReason, warning) => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
+  bindDevice.mockResolvedValue({
+    operations: { appState: async () => ({ applicationState: 'notRunning', exitReason }) },
+    facts: { pullDebugCrashes: { available: true }, appLogStart: { available: false } },
+  });
+  expect(await openedApp()).toMatchObject({
+    ok: true,
+    data: {
+      warnings: ['earlier', expect.stringContaining(warning)],
+      initialSnapshotError: { details: { reason: 'app_exited_after_launch', exitReason } },
+    },
+  });
+});
+
 test('a thrown capture error also reports a confirmed exit without a prior reason', async () => {
   dispatchSnapshotViaRuntime.mockRejectedValue(new AppError('COMMAND_FAILED', 'capture failed'));
   bindDevice.mockResolvedValue({
