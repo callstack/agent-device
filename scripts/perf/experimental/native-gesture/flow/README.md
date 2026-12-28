@@ -454,3 +454,11 @@ At `7c5e40ba`, the e2e simulator input check in `ios_sim/session.rs`
 uses screen frame changes after a drag and volume key events. A passed
 check cannot confirm delivery to the fixture. Verify both the touch
 events and the selected row before counting a press.
+
+The final control used Xcode 26.2 (17C52), CoreSimulator 1174.9.2
+and iOS 26.2 (23C54) on another disposable iPhone 17. The e2e driver
+reported active dtuhidd and refused to open before and after a restart.
+On the same simulator, the SDK at `e8042aa7ca` selected row 4. The app
+recorded touch phases 0 and 3. This verifies one press on the final
+build. It supplies no paired timing and does not establish why the
+earlier comparison succeeded.
