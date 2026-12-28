@@ -3,11 +3,9 @@ import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
-import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
-import { readVersion } from '@agent-device/host-kit/version';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
-import { loadProviderPlugin } from '../connection/provider-policy.ts';
+import { loadProviderPlugin, preparePluginProvider } from '../connection/provider-policy.ts';
 import { resolveHostedCloudAccess } from '../connection/cloud-access.ts';
 import {
   buildApi,
@@ -122,9 +120,19 @@ export function checkBuildPlatform(flags: CliFlags) {
     throw new AppError('INVALID_ARGS', 'Build supports --platform ios only.', JOB.options);
 }
 
-async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, secrets: Secrets) {
+const buildCanceled = () =>
+  new AppError('COMMAND_FAILED', 'Build canceled.', VERIFICATION.canceled);
+
+async function resolveBuilder(
+  builder: string,
+  env: NodeJS.ProcessEnv,
+  secrets: Secrets,
+  signal: AbortSignal,
+  canceled: () => AppError,
+) {
   // `build` skips the startup sync so that a preview never runs npm.
-  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins({ env });
+  await preparePluginProvider(builder, env, signal);
+  if (signal.aborted) throw canceled();
   // A saved connection can have loaded the store before the sync.
   (await import('@agent-device/plugins/connection')).forgetPrimedPluginConnections(env);
   const lookup = await loadProviderPlugin(builder, env);
@@ -160,8 +168,7 @@ type SelectedBuilder = {
 };
 
 async function ownBuilder(
-  flags: CliFlags,
-  env: NodeJS.ProcessEnv,
+  { host, flags, signal }: ApprovedBuild,
   secrets: Secrets,
 ): Promise<SelectedBuilder> {
   const { builder, maxBuildMinutes: maxMinutes, buildKeyEnv, maxUsd } = flags;
@@ -173,9 +180,9 @@ async function ownBuilder(
         : 'Your own build account cannot enforce --max-usd. Use --max-build-minutes.',
       JOB.options,
     );
-  const key = accountKey(env, buildKeyEnv);
+  const key = accountKey(host.env, buildKeyEnv);
   secrets.add(key);
-  const support = await resolveBuilder(builder, env, secrets);
+  const support = await resolveBuilder(builder, host.env, secrets, signal, buildCanceled);
   const account = { AGENT_DEVICE_BUILD_KEY: key };
   return {
     maxMinutes,
@@ -201,19 +208,22 @@ export async function requestQuote(host: HostEnvironment, flags: CliFlags, secre
 }
 
 async function deviceRouterBuilder(
-  { host, flags, named }: ApprovedBuild,
+  { host, flags, named, signal }: ApprovedBuild,
   secrets: Secrets,
 ): Promise<SelectedBuilder> {
   const { api, quote, maxUsdMicros, fits } = await requestQuote(host, flags, secrets);
   if (!fits) throw overBudget(quote);
   named?.(quote.builder);
   await ensureDeviceRouterPlugins(host.env, writeStderr);
-  const support = await resolveBuilder(quote.builder, host.env, secrets);
-  if (!support.prepareOnMachine) {
-    // `add` also replaces a pinned version, which `update` keeps.
+  const support = await resolveBuilder(quote.builder, host.env, secrets, signal, () =>
+    canceledMachine({ state: 'unknown' }, randomUUID(), true),
+  );
+  const prepareOnMachine = support.prepareOnMachine?.bind(support);
+  if (!prepareOnMachine) {
+    // A bare `add` replaces a pinned version, which `update` keeps.
     const declaration = getProviderPluginDeclaration(quote.builder);
     const hint = declaration
-      ? `Run ${pluginInstallCommand(declaration, readVersion())} and retry.`
+      ? `Run agent-device plugins add ${declaration.package} and retry.`
       : 'Run agent-device plugins list and update the builder plugin.';
     throw new AppError(
       'COMMAND_FAILED',
@@ -230,7 +240,7 @@ async function deviceRouterBuilder(
       const { stage, log } = context;
       let build: MachineBuild;
       try {
-        build = await support.prepareOnMachine!(request);
+        build = await prepareOnMachine(request);
       } catch (error) {
         throw discloseDispatch(asAppError(error), 'no');
       }
@@ -257,21 +267,20 @@ export type ApprovedBuild = {
 };
 
 export async function approvedBuild(options: ApprovedBuild) {
-  const { flags, host, preview, sourceDir, signal, approval, cleanup, timings } = options;
+  const { flags, preview, sourceDir, signal, approval, cleanup, timings } = options;
   const { platform } = flags;
   if (platform !== 'ios')
     throw new AppError('INVALID_ARGS', 'Specify --platform ios.', JOB.options);
   const secrets = buildSecrets();
   const selected: SelectedBuilder = usesDeviceRouter(flags)
     ? await deviceRouterBuilder(options, secrets)
-    : await ownBuilder(flags, host.env, secrets);
+    : await ownBuilder(options, secrets);
   const { maxMinutes, payment, cost } = selected;
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(secrets);
   if (signal.aborted && payment) throw canceledMachine(current(), buildId, true);
   const plan = await prepareVerification(options);
-  if (signal.aborted)
-    throw new AppError('COMMAND_FAILED', 'Build canceled.', VERIFICATION.canceled);
+  if (signal.aborted) throw buildCanceled();
   const next =
     plan.kind === 'install'
       ? 'Will install on the selected simulator.'

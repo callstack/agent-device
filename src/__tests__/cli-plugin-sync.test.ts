@@ -168,25 +168,39 @@ test('a providerless hosted connect refuses access before any plugin install', a
   expect(npmCalls()).toBe(0);
 });
 
-const failingBuild = (message: string) =>
-  `async () => { throw new Error(${JSON.stringify(message)}); }`;
 // The older release builds on the caller's account only, so DeviceRouter finds it too old.
 const OLD_BUILDER = pluginSource('limrun', {
-  extra: `build: { run: ${failingBuild('old plugin ran')} },`,
+  extra: `build: { run: async () => { throw new Error('old plugin ran'); } },`,
 });
 const NEW_BUILDER = pluginSource('limrun', {
-  extra: `build: { run: ${failingBuild('new plugin ran')}, prepareOnMachine: ${failingBuild('new plugin ran')} },`,
+  extra: `build: {
+    run: async () => { throw new Error('new plugin ran'); },
+    prepareOnMachine: async () => { throw new Error('new plugin ran'); },
+  },`,
 });
 const OWN_ACCOUNT = ['--builder', 'limrun', '--max-build-minutes', '5', '--build-key-env', 'KEY'];
 
 /** An older Limrun plugin, a source checkout, and a DeviceRouter that only quotes. */
-async function runBuild(argv: string[], options: { pinned?: boolean; primed?: boolean } = {}) {
+async function runBuild(
+  argv: string[],
+  options: { pinned?: boolean; primed?: boolean; interrupted?: boolean } = {},
+) {
   const { home, env, previous } = olderLimrunHome(OLD_BUILDER, NEW_BUILDER);
   if (options.pinned) {
     const config = path.join(home, 'config.json');
     const selection = JSON.parse(fs.readFileSync(config, 'utf8'));
     selection.plugins[LIMRUN].version = '2.0.0';
     fs.writeFileSync(config, JSON.stringify(selection));
+  }
+  // Ctrl-C while npm runs: the build sees the signal, and npm exits with an error.
+  if (options.interrupted) {
+    const npm = vi.mocked(runCmd);
+    const install = npm.getMockImplementation()!;
+    npm.mockImplementation(async (command, args, spawn) => {
+      if (command !== 'npm') return await install(command, args, spawn);
+      process.listeners('SIGINT').at(-1)!('SIGINT');
+      throw new Error('npm interrupted');
+    });
   }
   // As a connected session does before the command runs.
   if (options.primed)
@@ -206,7 +220,9 @@ async function runBuild(argv: string[], options: { pinned?: boolean; primed?: bo
     env: { ...env, ...cloud, KEY: 'build-account-key' },
     sendToDaemon: device.deviceTransport,
   });
-  return { ...result, home, previous, body: JSON.parse(result.stdout) };
+  const requests = fetched.mock.calls.map(([url]) => url.pathname);
+  const body = JSON.parse(result.stdout);
+  return { ...result, home, previous, body, requests, deviceCalls: device.calls };
 }
 
 test.each([
@@ -225,6 +241,7 @@ test.each([
 
 test.each([
   ['a preview', []],
+  ['a mistyped --builder', ['--send-source', '--builder', 'limrn', ...OWN_ACCOUNT.slice(2)]],
   ['a build refused at the quote', ['--send-source', '--max-usd', '0.5']],
 ])('%s does not run npm', async (_, argv) => {
   const { home, previous } = await runBuild(argv);
@@ -239,4 +256,21 @@ test('a pinned plugin that is too old names the command that replaces it', async
   expect(body.error.message).toContain('too old');
   expect(body.error.hint).toBe('Run agent-device plugins add @agent-device/limrun and retry.');
   expect(npmCalls()).toBe(0);
+});
+
+test.each([
+  ['a DeviceRouter login', [], 'Build canceled. No machine was started.'],
+  ['--builder', OWN_ACCOUNT, 'Build canceled.'],
+])('Ctrl-C during the sync of a build with %s cancels it', async (_, argv, message) => {
+  const { body, home, previous, requests, deviceCalls } = await runBuild(
+    ['--send-source', ...argv],
+    { interrupted: true },
+  );
+
+  expect(body.error.message).toBe(message);
+  expect(body.error.details.reason).toBe('build_canceled');
+  expect(readLimrunInstallation(home)).toBe(previous);
+  expect(fs.existsSync(path.join(home, 'plugin-sync.json'))).toBe(false);
+  expect(requests.filter((route) => !route.endsWith('/quote'))).toEqual([]);
+  expect(deviceCalls).toEqual([]);
 });
