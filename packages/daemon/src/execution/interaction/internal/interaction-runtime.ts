@@ -178,14 +178,15 @@ function readTouchReceiverProbe(
   },
   session: Parameters<typeof probeIosTouchReceiver>[0]['session'],
 ): InteractionRuntimeInput['probeTouchReceiver'] {
-  const querySelector = params.touchExecutor?.querySelector ?? params.gestures?.querySelector;
-  if (!querySelector || !isHandheldAppleDevice(session.device)) return undefined;
+  const readTouchReceiver =
+    params.touchExecutor?.readTouchReceiver ?? params.gestures?.readTouchReceiver;
+  if (!readTouchReceiver || !isHandheldAppleDevice(session.device)) return undefined;
   return async (target, signal) =>
     await probeIosTouchReceiver({
       session,
       target,
       signal,
-      querySelector,
+      readTouchReceiver,
       execution: runtimeExecutionFromContext(
         sessionContextWithSurface(params.contextFromFlags, params.req.flags, session),
       ),

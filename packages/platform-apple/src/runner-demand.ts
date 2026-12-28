@@ -82,6 +82,7 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   captureScreenshot: 'simulator',
   findText: 'runner',
   querySelector: 'runner',
+  readTouchReceiver: 'runner',
   readTextAtPoint: 'runner',
   // Every interaction and runner-driven capture.
   tapPoint: 'runner',

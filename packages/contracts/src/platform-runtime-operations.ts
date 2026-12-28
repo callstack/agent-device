@@ -226,24 +226,24 @@ export const tapPointUse = defineUse({ required: ['tapPoint'] });
 export const capturedTapUse = defineUse({
   required: ['captureSnapshot', 'tapPoint'],
   preferred: ['tapRef'],
-  conditional: ['tapElementSelector', 'querySelector'],
+  conditional: ['tapElementSelector', 'querySelector', 'readTouchReceiver'],
 });
 export const longPressPointUse = defineUse({ required: ['longPressPoint'] });
 export const capturedLongPressUse = defineUse({
   required: ['captureSnapshot', 'longPressPoint'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 export const hoverPointUse = defineUse({ required: ['hoverPoint'] });
 export const capturedHoverUse = defineUse({
   required: ['captureSnapshot', 'hoverPoint'],
   preferred: ['hoverRef'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 export const fillPointUse = defineUse({ required: ['fillPoint'] });
 export const capturedFillUse = defineUse({
   required: ['captureSnapshot', 'fillPoint'],
   preferred: ['fillRef'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 
 export const clickRuntimeUses = Object.freeze([tapPointUse, capturedTapUse] as const);
@@ -312,22 +312,22 @@ export function resolveTouchRuntimePlan(
 const gesturePlanUse = defineUse({
   required: ['performGesturePlan', 'captureSnapshot'],
   preferred: ['gestureViewport'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 const gestureDirectionalFlingUse = defineUse({
   required: ['performDirectionalFlingPlan', 'captureSnapshot'],
   preferred: ['gestureViewport'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 const gestureMultiTouchUse = defineUse({
   required: ['performMultiTouchGesturePlan', 'captureSnapshot'],
   preferred: ['gestureViewport'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 const gestureTargetAuthoredDragUse = defineUse({
   required: ['performTargetAuthoredDrag', 'captureSnapshot'],
   preferred: ['gestureViewport'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 
 /**
@@ -560,19 +560,19 @@ export const selectorTextCaptureRuntimePlanUses = Object.freeze([
  */
 const findFocusCaptureUse = defineUse({
   required: ['captureSnapshot', 'focusPoint'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 const findFocusCaptureWithoutActiveAppUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithoutActiveApp', 'focusPoint'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 const findTypeCaptureUse = defineUse({
   required: ['captureSnapshot', 'focusPoint', 'typeText'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 const findTypeCaptureWithoutActiveAppUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithoutActiveApp', 'focusPoint', 'typeText'],
-  conditional: ['querySelector'],
+  conditional: ['querySelector', 'readTouchReceiver'],
 });
 
 /**

@@ -1,4 +1,5 @@
-import type { Point, Rect } from '@agent-device/kernel/snapshot';
+import type { Rect } from '@agent-device/kernel/snapshot';
+import type { TouchReceiverTarget, TouchReceiverVerdict } from './backend.ts';
 import type { ElementSelectorKey } from './interactor-types.ts';
 import type { RuntimeOperationFact } from './platform-runtime.ts';
 import type { SessionSurface } from './session-surface.ts';
@@ -13,22 +14,19 @@ type ObservationInput = Readonly<{
 export type FindTextInput = ObservationInput & Readonly<{ text: string }>;
 
 export type QuerySelectorInput = ObservationInput &
-  (
-    | Readonly<{
-        selector: Readonly<{ key: ElementSelectorKey; value: string }>;
-        /**
-         * `hittability` swaps the read for the lean one-element probe: no property enumeration, no
-         * hittable preference among matches. The answer is `QuerySelectorResult.hittability`.
-         */
-        probe?: 'hittability';
-      }>
-    | Readonly<{
-        /** The live hit test at `point` before a press. The answer is `touchReceiver`. */
-        probe: 'touchReceiver';
-        point: Point;
-        targetRect: Rect;
-      }>
-  );
+  Readonly<{
+    selector: Readonly<{ key: ElementSelectorKey; value: string }>;
+    /**
+     * `hittability` swaps the read for the lean one-element probe: no property enumeration, no
+     * hittable preference among matches. The answer is `QuerySelectorResult.hittability`.
+     */
+    probe?: 'hittability';
+  }>;
+
+export type ReadTouchReceiverInput = ObservationInput &
+  Readonly<{
+    target: TouchReceiverTarget;
+  }>;
 
 /**
  * Positive native observations are authoritative and preserve matches that an advertising owner's
@@ -99,22 +97,27 @@ export type QuerySelectorResult = SelectorObservationResult &
   Readonly<{
     node?: QuerySelectorNodeReading;
     hittability?: HittabilityProbeReading;
-    touchReceiver?: TouchReceiverReading;
   }>;
 
 export type SelectorObservationRuntimeOperations = Readonly<{
   findText(input: FindTextInput): Promise<FindTextResult>;
   querySelector(input: QuerySelectorInput): Promise<QuerySelectorResult>;
+  readTouchReceiver(input: ReadTouchReceiverInput): Promise<TouchReceiverVerdict>;
 }>;
 export type FindTextRuntimeOperations = Pick<SelectorObservationRuntimeOperations, 'findText'>;
 export type QuerySelectorRuntimeOperations = Pick<
   SelectorObservationRuntimeOperations,
   'querySelector'
 >;
+export type ReadTouchReceiverRuntimeOperations = Pick<
+  SelectorObservationRuntimeOperations,
+  'readTouchReceiver'
+>;
 
 export type SelectorObservationRuntimeOperationFacts = Readonly<{
   findText: RuntimeOperationFact;
   querySelector: RuntimeOperationFact;
+  readTouchReceiver: RuntimeOperationFact;
 }>;
 
 export function selectorObservationRuntimeOperationFacts(
@@ -123,5 +126,6 @@ export function selectorObservationRuntimeOperationFacts(
   return Object.freeze({
     findText: input.findText,
     querySelector: input.querySelector,
+    readTouchReceiver: input.readTouchReceiver,
   });
 }

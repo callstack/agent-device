@@ -64,7 +64,10 @@ import { createAppleNavigationOperations } from './navigation/runtime.ts';
 import { createAppleSystemOperations } from './system/runtime.ts';
 import { appleFoldableFacts, createAppleFoldableOperations } from './foldable/runtime.ts';
 import { bindAppleFindTextRuntime, bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
-import { bindAppleQuerySelectorRuntime } from './runtime-selector-query.ts';
+import {
+  bindAppleQuerySelectorRuntime,
+  bindAppleReadTouchReceiverRuntime,
+} from './runtime-selector-query.ts';
 import {
   macOsHelperSurface,
   readMacOsAppBackend,
@@ -279,6 +282,14 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             signal: request.scope.signal,
           }),
       );
+      const touchReceiverOperations: Partial<SelectorObservationRuntimeOperations> = whenAdmitted(
+        facts.operations.readTouchReceiver,
+        () =>
+          bindAppleReadTouchReceiverRuntime({
+            device: request.device,
+            signal: request.scope.signal,
+          }),
+      );
       const nativeAuditOperations: Partial<AccessibilityAuditRuntimeOperations> = whenAdmitted(
         facts.operations.accessibilityAudit,
         () => ({
@@ -303,6 +314,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
         ...debugCrashesOperations,
         ...appStateOperations,
         ...selectorQueryOperations,
+        ...touchReceiverOperations,
         ...logs.operations,
         ...createAppleAppDeploymentOperations({
           host,

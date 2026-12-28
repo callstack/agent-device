@@ -380,6 +380,7 @@ function webRuntimeFacts(
       ...selectorObservationRuntimeOperationFacts({
         findText: openTargetKindUnavailable,
         querySelector: openTargetKindUnavailable,
+        readTouchReceiver: openTargetKindUnavailable,
       }),
       ...screenshotRuntimeOperationFacts({ capture: browserDevice }),
       ...focusRuntimeOperationFacts({ focus: browserDevice }),

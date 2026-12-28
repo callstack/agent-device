@@ -28,7 +28,10 @@ import {
   type RuntimeAdmissionBindings,
 } from './runtime-admission.ts';
 import { runtimeExecutionFromContext } from './snapshot-runtime-capture-input.ts';
-import type { QuerySelectorRuntimeOperations } from '@agent-device/contracts/selector-observation-runtime';
+import type {
+  QuerySelectorRuntimeOperations,
+  ReadTouchReceiverRuntimeOperations,
+} from '@agent-device/contracts/selector-observation-runtime';
 import type { DaemonFailureResponse } from '@agent-device/kernel/contracts';
 
 /**
@@ -55,6 +58,7 @@ export type BoundGestureExecutor = Readonly<{
    * off-screen guard the touch rows do. Absence refuses on the capture's verdict unchanged.
    */
   querySelector?: QuerySelectorRuntimeOperations['querySelector'];
+  readTouchReceiver?: ReadTouchReceiverRuntimeOperations['readTouchReceiver'];
 }>;
 
 export type ResolvedGestureRuntime =
@@ -197,6 +201,9 @@ async function bindGestureTier(
         ...(runtime.operations.querySelector
           ? { querySelector: runtime.operations.querySelector }
           : {}),
+        ...(runtime.operations.readTouchReceiver
+          ? { readTouchReceiver: runtime.operations.readTouchReceiver }
+          : {}),
       };
     }
     case 'directional-fling': {
@@ -209,6 +216,9 @@ async function bindGestureTier(
         ...selectGestureFrame(runtime),
         ...(runtime.operations.querySelector
           ? { querySelector: runtime.operations.querySelector }
+          : {}),
+        ...(runtime.operations.readTouchReceiver
+          ? { readTouchReceiver: runtime.operations.readTouchReceiver }
           : {}),
       };
     }
@@ -223,6 +233,9 @@ async function bindGestureTier(
         ...(runtime.operations.querySelector
           ? { querySelector: runtime.operations.querySelector }
           : {}),
+        ...(runtime.operations.readTouchReceiver
+          ? { readTouchReceiver: runtime.operations.readTouchReceiver }
+          : {}),
       };
     }
     case 'target-authored-drag': {
@@ -236,6 +249,9 @@ async function bindGestureTier(
         ...selectGestureFrame(runtime, scope),
         ...(runtime.operations.querySelector
           ? { querySelector: runtime.operations.querySelector }
+          : {}),
+        ...(runtime.operations.readTouchReceiver
+          ? { readTouchReceiver: runtime.operations.readTouchReceiver }
           : {}),
       };
     }
