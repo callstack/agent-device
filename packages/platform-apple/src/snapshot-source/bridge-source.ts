@@ -251,7 +251,7 @@ function createAcquisition(
     });
   }
   const nodes = Object.freeze(
-    decoded.nodes.map((node) => Object.freeze({ ...node, pid: target.pid })),
+    decoded.nodes.map((node) => Object.freeze({ ...node, pid: node.pid ?? target.pid })),
   );
   const residue = createAcquisitionResidue(hint, truncated, decoded.viewport);
   const lineage = Object.freeze({

@@ -86,8 +86,24 @@ export function createSimulatorSnapshotSource(
           'bridge-preparation-deadline',
           readinessDeadline,
         );
-        return async (read) =>
-          await manager.request({ ...read, target, bridge, readinessDeadline });
+        return async (read) => {
+          // A new WebContent process can reject AX reads until it is ready. Reacquire
+          // from the owner under the original deadline, never reuse the old page reference.
+          for (let attempt = 0; ; attempt++) {
+            try {
+              return await manager.request({ ...read, target, bridge, readinessDeadline });
+            } catch (error) {
+              if (
+                !options.nativeAx ||
+                !(error instanceof SnapshotSourceError) ||
+                error.failureCode !== 'web-content-pending' ||
+                attempt >= 6
+              )
+                throw error;
+              await waitForSnapshotSourceDelay(deadline, 250, 'web-content-deadline');
+            }
+          }
+        };
       },
       close: async () => {
         closed = true;

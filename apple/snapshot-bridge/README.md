@@ -79,14 +79,25 @@ Provider Simulators, physical devices, and the other Apple platforms do not chan
   It opens no circuit, so the next capture reads the bridge again.
 - A capture joins a bridge build that is still running. The build's deadline or the request's cancellation ends the wait.
 
+Use `open --surface springboard` and `snapshot -i` when SpringBoard owns the foreground.
+The native route reads Home and the app switcher. It refuses a press on this surface.
+The alert command still uses its separate dialog checks.
+
+On iOS 27, a WKContentView can expose a page through its own AXRemoteElement.
+The reader checks the referenced WebContent executable, simulator UDID and process start time.
+It reacquires the app tree if WebContent returns AX error -25215 during startup.
+Page nodes keep the WebContent PID and report `hittable: false`.
+For a shifted viewport, a live hit must match a visible label by reference, PID and frame.
+An unverified page can still cause the entire snapshot to refuse.
+
 These captures have no source in this mode:
 
-- An app with visible remote content, such as a web view (`remote-content-boundary`).
+- An app with unresolved visible remote content, such as a nested remote frame (`remote-content-boundary`).
 - A registered system surface, or its host process that outlives its sheet (`system-surface-presented`).
 - An app under a system alert or another foreground owner (`foreground-owner-unverified`).
 - An app in an iPadOS window (`app-window-not-full-screen`).
 - An app whose orientation differs from its window geometry (`window-coordinate-space-unresolved`).
-- SpringBoard, observe-only, and custom-action captures.
+- Observe-only and custom-action captures.
 
 An `open` of a custom-scheme URL cannot read or answer the simulator's `Open in` prompt.
 If the app is not observable afterwards, `open` reports `launchConfirmationProbeFailure: runner`.

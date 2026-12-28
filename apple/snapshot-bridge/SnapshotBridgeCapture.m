@@ -1,4 +1,9 @@
 #import "SnapshotBridgeCapture.h"
+#if AGENT_DEVICE_NATIVE_AX
+#import "SnapshotBridgeRuntime.h"
+#import "SnapshotBridgeSurfaceHosts.h"
+#import <dlfcn.h>
+#endif
 
 NSErrorDomain const SnapshotCaptureErrorDomain = @"agent-device.snapshot";
 
@@ -30,11 +35,49 @@ id SnapshotNodeElement(NSDictionary *node)
 @property(nonatomic) NSUInteger requests;
 @property(nonatomic) NSUInteger rejected;
 @property(nonatomic) BOOL truncated;
+#if AGENT_DEVICE_NATIVE_AX
+@property(nonatomic) BOOL readingPage;
+#endif
 - (nullable NSDictionary *)read:(id)element depth:(NSUInteger)depth error:(NSError **)error;
 - (nullable NSDictionary *)materialize:(NSDictionary *)tree depth:(NSUInteger)depth nativeLevels:(NSUInteger)nativeLevels error:(NSError **)error;
 @end
 
 @implementation SnapshotTreeCapture
+#if AGENT_DEVICE_NATIVE_AX
+// AXRuntime's element class attribute. Only follow the actual leaf reference, never a parallel array.
+static NSString *elementClass(NSDictionary *tree)
+{
+  return tree[kSnapshotAttributes][@5003];
+}
+
+- (NSDictionary *)webPage:(NSDictionary *)leaf depth:(NSUInteger)depth error:(NSError **)error
+{
+  if (![elementClass(leaf) isEqual:@"AXRemoteElement"] || [leaf[kSnapshotChildren] count]) return leaf;
+  id element = SnapshotNodeElement(leaf);
+  int (*getPid)(const void *, pid_t *) = dlsym(RTLD_DEFAULT, "AXUIElementGetPid");
+  pid_t pid = 0;
+  if (!element || !getPid || getPid((__bridge const void *)element, &pid) || pid <= 0) return leaf;
+  NSString *start = SnapshotBridgeProcessStartTime(pid);
+  if (!start || !isSimulatorWebContent(pid)) return leaf;
+  NSError *failure = nil;
+  NSDictionary *root = [self read:element depth:depth error:&failure];
+  if (!root && [failure.userInfo[@"accessibility-error"] isEqual:@(-25215)]) {
+    if (error) *error = [NSError errorWithDomain:@"agent-device.web-content" code:-25215 userInfo:nil];
+    return nil;
+  }
+  if (![start isEqual:SnapshotBridgeProcessStartTime(pid)] ||
+      ![elementClass(root) isEqual:@"AXRemoteElement"]) return leaf;
+  NSArray *children = root[kSnapshotChildren];
+  if (children.count != 1 || ![elementClass(children.firstObject) isEqual:@"WKAccessibilityWebPageObject"] ||
+      ![children.firstObject[kSnapshotChildren] count]) return leaf;
+  NSMutableDictionary *page = [leaf mutableCopy];
+  page[kSnapshotChildren] = children;
+  page[childCountKey] = @1;
+  page[@"webContentPid"] = @(pid);
+  return page;
+}
+#endif
+
 - (nullable NSDictionary *)read:(id)element depth:(NSUInteger)depth error:(NSError **)error
 {
   NSUInteger attemptDepth = MIN(depth, self.acceptedDepth);
@@ -49,6 +92,12 @@ id SnapshotNodeElement(NSDictionary *node)
     id tree = self.reader(element, attemptDepth, MIN(self.maximumNodes, self.remainingNodes + 1), &failure);
     if (tree) return tree;
     NSNumber *nativeCode = failure.userInfo[@"accessibility-error"];
+#if AGENT_DEVICE_NATIVE_AX
+    if ([nativeCode isEqual:@(-25215)]) {
+      if (error) *error = failure;
+      return nil;
+    }
+#endif
     BOOL rejected = ([nativeCode isKindOfClass:NSNumber.class] && nativeCode.integerValue == -25201) ||
         ([failure.domain isEqualToString:@"com.apple.dt.xctest.automation-support.error"] && failure.code == 5);
     if (rejected) self.rejected++;
@@ -93,6 +142,12 @@ id SnapshotNodeElement(NSDictionary *node)
     bounded[kSnapshotChildren] = @[];
     return bounded;
   }
+#if AGENT_DEVICE_NATIVE_AX
+  if (self.readingPage && (withheld || (!tree[@"webContentPid"] && [elementClass(tree) isEqual:@"AXRemoteElement"]))) {
+    if (error) *error = [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorMalformedContinuation userInfo:nil];
+    return nil;
+  }
+#endif
   if (withheld && children.count < self.remainingNodes) {
     id element = SnapshotNodeElement(tree);
     if (!element) {
@@ -124,7 +179,20 @@ id SnapshotNodeElement(NSDictionary *node)
       if (!materialized) materialized = [[children subarrayWithRange:NSMakeRange(0, index)] mutableCopy];
       break;
     }
-    NSDictionary *node = [self materialize:child depth:depth - 1 nativeLevels:(nativeLevels > 0 ? nativeLevels - 1 : 0) error:error];
+    NSDictionary *source = child;
+    NSUInteger levels = nativeLevels > 0 ? nativeLevels - 1 : 0;
+#if AGENT_DEVICE_NATIVE_AX
+    if (!self.readingPage && depth > 3 && self.remainingNodes > 2 && [elementClass(tree) isEqual:@"WKContentView"]) {
+      source = [self webPage:child depth:depth - 1 error:error];
+      if (!source) return nil;
+      if (source != child) levels = MIN(depth - 1, self.acceptedDepth);
+    }
+    if (source != child) self.readingPage = YES;
+#endif
+    NSDictionary *node = [self materialize:source depth:depth - 1 nativeLevels:levels error:error];
+#if AGENT_DEVICE_NATIVE_AX
+    if (source != child) self.readingPage = NO;
+#endif
     if (!node) return nil;
     if (node != child && !materialized) materialized = [[children subarrayWithRange:NSMakeRange(0, index)] mutableCopy];
     [materialized addObject:node];

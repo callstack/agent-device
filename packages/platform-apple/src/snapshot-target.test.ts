@@ -22,7 +22,7 @@ function targetFixture(
   const state = { pid: 42, launch: 'launch-a', start: 'start-a' as string | null };
   const run = vi.fn(async (args: readonly string[], _options?: { timeoutMs?: number }) => ({
     stdout: args.includes('spawn')
-      ? `90\t0\tUIKitApplication:com.example.app.beta[wrong][rb-legacy]\n${state.pid}\t0\tUIKitApplication:${app}[${state.launch}][rb-legacy]`
+      ? `72\t0\tcom.apple.SpringBoard.other\n73\t0\tcom.apple.SpringBoard\n90\t0\tUIKitApplication:com.example.app.beta[wrong][rb-legacy]\n${state.pid}\t0\tUIKitApplication:${app}[${state.launch}][rb-legacy]`
       : JSON.stringify({
           devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-26-0': [{ udid: ios.id }] },
         }),
@@ -356,5 +356,18 @@ test('guest proof avoids ps only on a verified generation and refreshes a replac
     expect((await fixture.resolve(ios, app, signal())).generation).not.toBe(first.generation);
     expect(fixture.discoveryCount()).toBe(2);
     expect(fixture.runCommand).toHaveBeenCalledTimes(3);
+  });
+});
+
+test('SpringBoard resolves the exact system job, never a similarly named service', async () => {
+  const fixture = targetFixture();
+  await withAppleToolProvider(fixture.provider, async () => {
+    await expect(fixture.resolve(ios, 'com.apple.springboard', signal())).rejects.toMatchObject({
+      details: { reason: 'simulator-target-unavailable' },
+    });
+    const native = createSimulatorSnapshotTargetResolver(undefined, () => true);
+    expect(await native.resolveTarget(ios, 'com.apple.springboard', signal())).toMatchObject({
+      pid: 73,
+    });
   });
 });

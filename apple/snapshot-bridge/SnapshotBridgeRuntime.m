@@ -721,6 +721,20 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     }
     [builtChildren addObject:built];
   }
+#if AGENT_DEVICE_NATIVE_AX
+  NSNumber *pid = snapshot[@"webContentPid"];
+  if (pid) {
+    node[@"webContentPid"] = pid;
+    NSDictionary *wrapper = [builtChildren.firstObject[kAttributeChildren] firstObject];
+    NSDictionary *frame = wrapper[kAttributeFrame];
+    NSDictionary *hostFrame = node[kAttributeFrame];
+    CGRect box, host;
+    if (frame && hostFrame && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)frame, &box) &&
+        CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)hostFrame, &host) &&
+        !CGPointEqualToPoint(box.origin, host.origin) && !CGPointEqualToPoint(box.origin, CGPointZero) &&
+        [self verifyScrolledPage:snapshot host:host pid:pid.intValue]) node[@"webScreenCoordinates"] = @YES;
+  }
+#endif
   node[kAttributeChildren] = builtChildren;
   return node;
 }
@@ -894,6 +908,12 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     return nil;
   }
+#if AGENT_DEVICE_NATIVE_AX
+  if (!snapshot && [runtimeError.domain isEqualToString:@"agent-device.web-content"]) {
+    *error = failureResponse(requestId, @"unsupported", @"web-content-pending", @"WebContent accessibility is not ready");
+    return nil;
+  }
+#endif
   if (!snapshot && [runtimeError.domain isEqualToString:SnapshotCaptureErrorDomain]) {
     *error = captureFailureResponse(requestId, (SnapshotCaptureError)runtimeError.code, runtimeError.localizedDescription);
     return nil;

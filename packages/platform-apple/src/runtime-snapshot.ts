@@ -68,7 +68,18 @@ export function bindAppleSnapshotRuntime(
       isIosFamily(request.device) &&
       (input.options?.surface ?? input.execution?.surface) === 'springboard'
     ) {
-      if (nativeOnly) throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
+      if (nativeOnly) {
+        if (!route || input.forPress)
+          throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
+        return route.capture(
+          request.device,
+          { ...input, options: { ...input.options, appBundleId: 'com.apple.springboard' } },
+          captureSnapshotSignal(request.signal, input),
+          async (_input, cause) => {
+            throw nativeOnlySnapshotRefusal(cause);
+          },
+        );
+      }
       return await appSnapshot.captureSnapshot(input);
     }
     const helperSurface = isMacOs(request.device)

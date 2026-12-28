@@ -110,6 +110,14 @@ static SurfaceHostScan scanProcess(pid_t pid, const char *executable, const char
   return sawOtherScope && walkedToEnd ? SurfaceHostAbsent : SurfaceHostUnverified;
 }
 
+BOOL isSimulatorWebContent(pid_t pid)
+{
+  NSString *udid = NSProcessInfo.processInfo.environment[@"SIMULATOR_UDID"];
+  if (!udid.length || pid <= 0) return NO;
+  NSString *scope = [@"SIMULATOR_UDID=" stringByAppendingString:udid];
+  return scanProcess(pid, "WebContentExtension.appex/com.apple.WebKit.WebContent", scope.UTF8String) == SurfaceHostPresent;
+}
+
 /*
  * The first registered host running for this Simulator, or nil. The kernel keeps the executable's
  * basename cut to MAXCOMLEN as the process name, so the name selects the few candidates whose

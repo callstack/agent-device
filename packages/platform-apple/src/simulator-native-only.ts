@@ -156,6 +156,18 @@ function needsRunner(device: DeviceInfo, operation: RuntimeOperationName): boole
 
 /** The answer for a snapshot the bridge cannot serve, in place of the XCTest fallback. */
 export function nativeOnlySnapshotRefusal(cause: SnapshotFallbackCause): AppError {
+  if (cause.code === 'springboard-surface') {
+    return new AppError(
+      'COMMAND_FAILED',
+      'SpringBoard snapshots are read-only in native-only mode.',
+      {
+        reason: NATIVE_ONLY_SIMULATOR_REASONS.snapshotRefused.reason,
+        snapshotRefusal: cause.code,
+        dispatched: 'no',
+        hint: 'Use snapshot -i while SpringBoard is in front. Open an app to interact with it.',
+      },
+    );
+  }
   const notRunning = isSimulatorTargetNotRunning(cause.error);
   const retriable = notRunning || cause.retriable === true;
   return new AppError(

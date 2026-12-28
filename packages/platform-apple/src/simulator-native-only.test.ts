@@ -335,14 +335,12 @@ test('a snapshot of an app with no process is a retriable refusal', async () => 
   expect(runner).not.toHaveBeenCalled();
 });
 
-test.for([
-  ['observe-only', { ...input.options, observeOnly: true }],
-  ['springboard-surface', { surface: 'springboard' }],
-] as const)('a %s capture is refused before any source runs', async ([code, options]) => {
+test('an observe-only capture is refused before any source runs', async () => {
+  const options = { ...input.options, observeOnly: true };
   const source = sourceReturning(bridgeAcquisition());
   const { captureSnapshot, runner } = snapshots(source);
-  await expect(captureSnapshot({ options } as never)).rejects.toMatchObject({
-    details: { snapshotRefusal: code },
+  await expect(captureSnapshot({ options })).rejects.toMatchObject({
+    details: { snapshotRefusal: 'observe-only' },
   });
   expect(source.acquire).not.toHaveBeenCalled();
   expect(runner).not.toHaveBeenCalled();
@@ -522,4 +520,18 @@ test('native iPhone navigation sends one or two Home presses without consulting 
   } finally {
     helper.mockRestore();
   }
+});
+
+test('explicit SpringBoard reads pin the system target and refuse a press capture', async () => {
+  const resolve = vi.fn(async () => target);
+  const { captureSnapshot, runner } = snapshots(sourceReturning(bridgeAcquisition()), {
+    targets: targetsResolvedBy(resolve),
+  });
+  const options = { surface: 'springboard' as const, appBundleId: 'dev.example' };
+  await captureSnapshot({ options });
+  expect(resolve).toHaveBeenCalledWith(ios, 'com.apple.springboard', expect.any(AbortSignal));
+  await expect(captureSnapshot({ options, forPress: true })).rejects.toMatchObject({
+    details: { snapshotRefusal: 'springboard-surface', dispatched: 'no' },
+  });
+  expect(runner).not.toHaveBeenCalled();
 });

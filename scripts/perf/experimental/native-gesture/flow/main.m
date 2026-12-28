@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <mach-o/dyld.h>
 #import <unistd.h>
@@ -69,6 +70,20 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     self.table.accessibilityIdentifier=@"rows";
     [self.view addSubview:self.table];
     list=self.table;
+    if ([scenario hasPrefix:@"web"]) {
+        self.table.hidden = YES;
+        CGRect area = CGRectInset(self.view.bounds, 0, 130);
+        if ([scenario isEqual:@"web-pair"]) {
+            area.size.height = 260;
+            WKWebView *second = [[WKWebView alloc] initWithFrame:CGRectOffset(area, 0, 300)];
+            [self.view addSubview:second];
+            [second loadHTMLString:@"<meta name=viewport content='width=device-width'><button>Second page</button>" baseURL:nil];
+        }
+        WKWebView *page = [[WKWebView alloc] initWithFrame:area];
+        page.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:page];
+        [page loadHTMLString:@"<meta name=viewport content='width=device-width'><h1>Local page</h1><button onclick='this.textContent=&quot;Confirmed&quot;'>Web choice</button><a href='#details'>Details</a><div style='height:1000px'></div><button>Bottom</button>" baseURL:nil];
+    }
     if ([scenario isEqual:@"multi"]) {
         self.table.hidden = YES;
         self.view.multipleTouchEnabled = YES;

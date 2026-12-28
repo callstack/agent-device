@@ -76,6 +76,7 @@ export function createSimulatorSnapshotTargetResolver(
     target: SimulatorSnapshotTarget,
     signal: AbortSignal,
   ) => Promise<boolean | undefined>,
+  servesSpringBoard?: (device: DeviceInfo) => boolean,
 ): SimulatorSnapshotTargetResolver {
   const targets = new Map<string, SimulatorSnapshotTarget>();
   const runtimeByDevice = new Map<string, Promise<string>>();
@@ -91,7 +92,14 @@ export function createSimulatorSnapshotTargetResolver(
     targets.delete(key);
     return await discoveries.value(key, {
       start: async () => {
-        const target = await resolveSimulatorSnapshotTarget(device, appBundleId, runtimeByDevice);
+        const target = await resolveSimulatorSnapshotTarget(
+          device,
+          appBundleId,
+          runtimeByDevice,
+          appBundleId === 'com.apple.springboard' && servesSpringBoard?.(device)
+            ? 'com.apple.SpringBoard'
+            : undefined,
+        );
         targets.set(key, target);
         return target;
       },
@@ -168,6 +176,7 @@ async function resolveSimulatorSnapshotTarget(
   device: DeviceInfo,
   appBundleId: string,
   runtimeByDevice: Map<string, Promise<string>>,
+  systemJob?: string,
 ): Promise<SimulatorSnapshotTarget> {
   const deadline = Date.now() + TARGET_DISCOVERY_TIMEOUT_MS;
   // Both probes settle before this discovery does: a discovery that gave up on the first
@@ -187,7 +196,7 @@ async function resolveSimulatorSnapshotTarget(
   if (jobs.exitCode !== 0) {
     throw targetError(SIMULATOR_TARGET_REASONS.probeFailed.reason, device, appBundleId);
   }
-  const job = readApplicationJob(jobs.stdout, appBundleId);
+  const job = readApplicationJob(jobs.stdout, appBundleId, systemJob);
   if (!job) {
     throw targetError(SIMULATOR_TARGET_REASONS.notRunning.reason, device, appBundleId);
   }
@@ -238,10 +247,13 @@ async function readSimulatorRuntime(
 function readApplicationJob(
   output: string,
   appBundleId: string,
+  systemJob?: string,
 ): { pid: number; label: string } | undefined {
   for (const line of output.split('\n')) {
     const [pidText, , label] = line.trim().split(/\s+/);
-    if (!pidText || !label || !label.startsWith(`UIKitApplication:${appBundleId}[`)) continue;
+    if (!pidText || !label) continue;
+    if (systemJob ? label !== systemJob : !label.startsWith(`UIKitApplication:${appBundleId}[`))
+      continue;
     const pid = Number(pidText);
     if (Number.isSafeInteger(pid) && pid > 0) return { pid, label };
   }

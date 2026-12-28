@@ -35,6 +35,7 @@ export function buildNativeAxCompileArgv(
     input.architecture,
     '-mios-simulator-version-min=15.0',
     '-fobjc-arc',
+    '-DAGENT_DEVICE_NATIVE_AX=1',
     '-Wall',
     '-Wextra',
     '-framework',

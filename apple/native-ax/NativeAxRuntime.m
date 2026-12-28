@@ -29,6 +29,32 @@ static void *_Nullable openNonXCTestImage(const char *path, int mode)
 
 @implementation BridgeRuntime (NativeAxHitTest)
 
+// A scrolled WebKit root can move above its host. Check one visible label against
+// the exact AX reference and screen frame before publishing those coordinates.
+- (BOOL)verifyScrolledPage:(NSDictionary *)page host:(CGRect)host pid:(pid_t)pid
+{
+  NSMutableArray *stack = [NSMutableArray arrayWithObject:page];
+  while (stack.count) {
+    NSDictionary *node = stack.lastObject;
+    [stack removeLastObject];
+    [stack addObjectsFromArray:node[kSnapshotChildren]];
+    NSDictionary *attributes = node[kSnapshotAttributes];
+    if (![attributes[@2001] isKindOfClass:NSString.class] || ![attributes[@2001] length]) continue;
+    id raw = attributes[@2003];
+    CGRect box = CGRectZero;
+    if (!raw || _valueGetType((__bridge const void *)raw) != 3 ||
+        !_valueGetValue((__bridge const void *)raw, 3, &box) || CGRectIsEmpty(box)) continue;
+    CGPoint point = CGPointMake(CGRectGetMidX(box), CGRectGetMidY(box));
+    if (!CGRectContainsPoint(host, point)) continue;
+    Class<NativeAxHitElement> cls = (Class<NativeAxHitElement>)objc_lookUpClass("AXElement");
+    if (![cls respondsToSelector:@selector(elementAtCoordinate:withVisualPadding:)]) return NO;
+    id<NativeAxHitElement> hit = [cls elementAtCoordinate:point withVisualPadding:NO];
+    return [hit pid] == pid && [SnapshotNodeElement(node) isEqual:(__bridge id)[hit elementRef]] &&
+        CGRectEqualToRect(box, [hit frame]);
+  }
+  return NO;
+}
+
 - (nullable NSDictionary *)factsOfElement:(id)element error:(NSError **)error
 {
   NSArray<NSString *> *names = @[

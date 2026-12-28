@@ -24,6 +24,8 @@ const ATTRIBUTE = Object.freeze({
   traits: 'XC_kAXXCAttributeTraits',
   userInteractionEnabled: 'XC_kAXXCAttributeIsUserInteractionEnabled',
   visiblePoint: 'XC_kAXXCAttributeVisiblePoint',
+  webContentPid: 'webContentPid',
+  webScreenCoordinates: 'webScreenCoordinates',
   children: 'XC_kAXXCAttributeChildren',
 });
 
@@ -246,6 +248,7 @@ export function decodeSnapshotBridgeTree(
     parentIndex: number | undefined,
     depth: number,
     underRemoteHost: boolean,
+    page?: WebPage,
   ): void {
     if (nodes.length >= limits.maxNodes) {
       throw snapshotSourceError('malformed-tree', 'node-limit-exceeded', {
@@ -263,6 +266,28 @@ export function decodeSnapshotBridgeTree(
     }
     const index = nodes.length;
     const node = nodeFacts(value, index, parentIndex, depth);
+    if (page) {
+      if (node.role === REMOTE_ELEMENT_CLASS)
+        throw snapshotSourceError('unsupported', 'remote-content-boundary');
+      node.pid = page.pid;
+      if (node.role === 'WKAccessibilityWebPageObject') node.rect = page.host;
+      else if (node.rect)
+        node.rect = { ...node.rect, x: node.rect.x + page.dx, y: node.rect.y + page.dy };
+    }
+    const pid = value[ATTRIBUTE.webContentPid];
+    if (pid !== undefined) {
+      const parent = parentIndex === undefined ? undefined : nodes[parentIndex];
+      if (
+        page ||
+        parent?.role !== 'WKContentView' ||
+        parent.type !== WEB_VIEW_TYPE ||
+        node.role !== REMOTE_ELEMENT_CLASS
+      ) {
+        throw snapshotSourceError('malformed-tree', 'web-content-invalid');
+      }
+      page = webPage(pid, node.rect, children, value[ATTRIBUTE.webScreenCoordinates] === true);
+      node.pid = page.pid;
+    }
     nodes.push(interpretIosNode(node));
     maxTraversalDepth = Math.max(maxTraversalDepth, depth);
     if (isHostedRemoteLeaf(node, children.length, underRemoteHost)) {
@@ -271,9 +296,43 @@ export function decodeSnapshotBridgeTree(
     const hostsRemote = underRemoteHost || isRemoteContentHost(node);
     for (const child of children) {
       if (!isRecord(child)) throw snapshotSourceError('malformed-tree', 'child-invalid');
-      visitNode(child, index, depth + 1, hostsRemote);
+      visitNode(child, index, depth + 1, hostsRemote, page);
     }
   }
+}
+
+type WebPage = Readonly<{ pid: number; host: Rect; dx: number; dy: number }>;
+
+// The WebKit page object stays local. Its first wrapper and descendants can switch
+// to screen coordinates after a hit test. Accept only a measured viewport in either space.
+function webPage(
+  pid: unknown,
+  host: Rect | undefined,
+  children: unknown[],
+  screen: boolean,
+): WebPage {
+  const page = children.length === 1 && isRecord(children[0]) ? children[0] : undefined;
+  const roots = page?.[ATTRIBUTE.children];
+  const wrapper =
+    Array.isArray(roots) && roots.length === 1 && isRecord(roots[0]) ? roots[0] : undefined;
+  const frame = frameFromGuest(wrapper?.[ATTRIBUTE.frame]);
+  if (
+    typeof pid !== 'number' ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    pid > 2147483647 ||
+    page?.[ATTRIBUTE.elementType] !== 'WKAccessibilityWebPageObject' ||
+    wrapper?.[ATTRIBUTE.elementType] !== 'WebAccessibilityObjectWrapper' ||
+    !host ||
+    !isPositiveFiniteRect(host) ||
+    !frame ||
+    frame.width !== host.width ||
+    frame.height !== host.height ||
+    !(screen || (frame.x === 0 && frame.y === 0) || (frame.x === host.x && frame.y === host.y))
+  ) {
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  }
+  return { pid, host, dx: screen ? 0 : host.x - frame.x, dy: screen ? 0 : host.y - frame.y };
 }
 
 // fallow-ignore-next-line complexity
@@ -418,6 +477,7 @@ function isWindowRoot(node: RawSnapshotNode): boolean {
 function publishDerivedHittability(nodes: RawSnapshotNode[], viewport: Rect): void {
   for (const node of nodes) {
     node.hittable =
+      node.pid === undefined &&
       node.parentIndex !== undefined &&
       isGeometricallyActionable(node.enabled !== false, node.rect, viewport);
   }

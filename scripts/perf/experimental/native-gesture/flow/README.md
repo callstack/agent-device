@@ -834,3 +834,27 @@ and three restores returned a snapshot. All three presses after restore selected
 The new retry applies only to the smaller window during native iPhone launch.
 The AX server already had a separate wait. These runs do not establish that the server
 will always be available on a fresh boot.
+
+### Web content and SpringBoard reads, iOS 27.0
+
+A disposable portrait iPhone 17 ran the checkout CLI and a private native-only
+daemon. The fixture loaded Apple's XCTTargetBootstrap. The installed apps and
+launch jobs had no XCTest runner at the end of the run.
+
+- Set `Documents/scenario` to `web` and relaunch. The initial interactive tree
+  contained Local page, Web choice and Details. Scroll down and take another
+  interactive snapshot. Bottom was at y=715. Scroll up. Web choice returned to
+  y=198. Live AX hits confirmed both frames. A new WebContent process returned
+  AX error -25215 during startup. Four consecutive relaunches included the page
+  in the initial snapshot after bounded reacquisition was added.
+- Use `web-pair` for two independent pages. Web choice at y=198 and Second page
+  at y=438 had different WebContent PIDs. Live hits matched both. A selector
+  press on Web choice refused with `target_receiver_unconfirmed` before dispatch.
+- Open the SpringBoard surface while the fixture is in front. Snapshot refused
+  with `foreground-owner-unverified`. After Home, the interactive snapshot had
+  41 nodes. After app-switcher, it had 7. A press on Settings refused with
+  `springboard-surface` before dispatch. Counts depend on device state.
+
+These checks cover local HTML and the simulator's default Home layout.
+They do not cover page zoom, cross-process frames, third-party widgets,
+navigation during capture, or other OS versions.
