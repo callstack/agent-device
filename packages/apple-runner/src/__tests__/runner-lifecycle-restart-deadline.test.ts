@@ -278,25 +278,23 @@ const SCENARIOS: readonly Scenario[] = [
           await sleep(45_000);
           throw firstError;
         })
-        .mockImplementationOnce(async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-          assert.ok(signal instanceof AbortSignal);
-          return await rejectOnAbort(signal);
-        });
+        .mockImplementationOnce(
+          async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
+            assert.ok(signal instanceof AbortSignal);
+            return await rejectOnAbort(signal);
+          },
+        );
 
       let commandError: unknown;
-      const deadlineError = withRequestDeadline(
-        requestId,
-        NORMAL_REQUEST_DEADLINE_MS,
-        async () => {
-          try {
-            await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' }, { requestId });
-          } catch (error) {
-            commandError = error;
-            throw error;
-          }
-          return { ok: true, data: {} };
-        },
-      ).then(
+      const deadlineError = withRequestDeadline(requestId, NORMAL_REQUEST_DEADLINE_MS, async () => {
+        try {
+          await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' }, { requestId });
+        } catch (error) {
+          commandError = error;
+          throw error;
+        }
+        return { ok: true, data: {} };
+      }).then(
         () => undefined,
         (error: unknown) => error,
       );
@@ -348,10 +346,12 @@ const SCENARIOS: readonly Scenario[] = [
           await sleep(20_000);
           throw firstError;
         })
-        .mockImplementationOnce(async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-          assert.ok(signal instanceof AbortSignal);
-          return await rejectOnAbort(signal);
-        });
+        .mockImplementationOnce(
+          async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
+            assert.ok(signal instanceof AbortSignal);
+            return await rejectOnAbort(signal);
+          },
+        );
 
       const cancelTimer = setTimeout(() => {
         canceled = true;
