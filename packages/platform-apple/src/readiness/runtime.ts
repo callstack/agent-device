@@ -16,6 +16,7 @@ export type AppleReadinessHost = Pick<
 
 const BOOT_TIMEOUT_MS = 120_000;
 const LIST_TIMEOUT_MS = 15_000;
+const COLD_OPEN_LIST_TIMEOUT_MS = 60_000;
 
 export type AppleReadinessOptions = Readonly<{
   skipRunnerWarmup?: true;
@@ -25,6 +26,8 @@ export type AppleReadinessOptions = Readonly<{
    * 120-second default preempting it (#2324). Without a deadline the default applies.
    */
   deadlineAtMs?: number;
+  /** Set by `open` on an iPhone simulator, maybe the first on a fresh, still busy host. */
+  coldOpen?: boolean;
   /**
    * Runs when this call is about to cold-boot the simulator. `open` uses it to start warming the
    * runner cache in parallel with the boot, which is the whole reason the hook exists.
@@ -74,7 +77,7 @@ export async function ensureAppleReady(
     reportBoot({ performed: false, reason: 'already-booted' });
     return { ...device, booted: true };
   }
-  const state = await simulatorState(host, device, signal);
+  const state = await simulatorState(host, device, signal, options);
   let bootPerformed: DeviceBootPerformance | undefined;
   if (state !== 'Booted') {
     options.onColdBootStart?.();
@@ -116,7 +119,9 @@ async function bootSimulator(
     started = await startSimulatorBoot(host, device, signal, deadlineAtMs);
     await waitForSimulatorBoot(host, device, signal, deadlineAtMs);
     bootComplete = true;
-    await showSimulator(host, signal);
+    await showSimulator(host, signal).catch((error: unknown) => {
+      if (!options.coldOpen) throw error;
+    });
     signal.throwIfAborted();
   } catch (error) {
     if (started && !bootComplete && signal.aborted) await shutdownSimulator(host, device);
@@ -160,6 +165,7 @@ async function waitForSimulatorBoot(
     type: 'command',
     status: 'progress',
     message: 'Waiting for the Simulator to finish booting...',
+    coldStart: device.appleOs === 'ios',
   });
   const status = await host.appleTools.run(
     {
@@ -198,8 +204,13 @@ async function simulatorState(
   host: AppleReadinessHost,
   device: DeviceInfo,
   signal: AbortSignal,
+  { coldOpen, deadlineAtMs }: AppleReadinessOptions,
 ): Promise<string | null> {
-  return await getSimulatorState(host.appleTools, device, signal, LIST_TIMEOUT_MS);
+  const timeoutMs =
+    coldOpen && deadlineAtMs !== undefined
+      ? Math.min(COLD_OPEN_LIST_TIMEOUT_MS, remainingBootBudgetMs(deadlineAtMs, device))
+      : LIST_TIMEOUT_MS;
+  return await getSimulatorState(host.appleTools, device, signal, timeoutMs);
 }
 
 async function showSimulator(host: AppleReadinessHost, signal: AbortSignal): Promise<void> {

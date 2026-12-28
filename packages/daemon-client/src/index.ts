@@ -1,5 +1,6 @@
 import type { DaemonConnection, EnsureDaemonOptions, Lease } from '@agent-device/contracts/client';
 import type { RecordedDaemonStopOptions } from './daemon-client-stop.ts';
+import { mayExtendForColdStart } from './daemon-client-progress.ts';
 import {
   assertDpCoordinatesCapability,
   assertLeaseAdmissionCapability,
@@ -306,6 +307,7 @@ function buildTransportRequest(
     flags: preparedRemoteRequest.flags,
     token: info.token,
     meta: {
+      ...(mayExtendForColdStart(info, request) ? { requestProgress: 'command' as const } : {}),
       ...buildTransportRequestMeta(request, preparedRemoteRequest, requestId, debug),
       ...buildLocalHostEnvMeta(info, env),
       providerCredentialFingerprint,

@@ -76,6 +76,8 @@ import {
 import { abortAllIosRunnerSessions, readRunnerSessionLiveness } from '../runner-session.ts';
 import { DEFAULT_RUNNER_START_BUDGET_MS } from '../runner-start-budget.ts';
 import { RUNNER_STARTUP_TIMEOUT_MS } from '../runner-startup-transport.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { RunnerCommand } from '../runner-contract.ts';
 import type { RunnerLease } from '../runner-lease.ts';
 import { executeRunnerCommand, prepareLocalIosRunner } from '../runner-lifecycle.ts';
 import {
@@ -89,6 +91,8 @@ const SNAPSHOT = { command: 'snapshot', appBundleId: 'com.example.demo' } as con
 function callerDeadline(): DOMException {
   return new DOMException('Wait deadline exceeded', 'TimeoutError');
 }
+
+const PRESS: RunnerCommand = { command: 'tap', x: 1, y: 1 };
 
 function readinessCanceled(error: unknown): boolean {
   return (
@@ -202,6 +206,30 @@ test('direct command cancellation reaches runner launch without a registered req
   );
 
   assert.equal(readRunnerSessionLiveness(device.id), null);
+});
+
+test.each<[string, number, string, (device: DeviceInfo) => Promise<unknown>]>([
+  [
+    'an ordinary press',
+    45_000,
+    '20',
+    // Only the start is under test: no runner listens for the press itself.
+    async (device) => await executeRunnerCommand(device, PRESS, {}).catch(() => {}),
+  ],
+  [
+    'the open that booted the simulator',
+    120_000,
+    '60',
+    async (device) =>
+      await prepareLocalIosRunner(device, { healthTimeoutMs: 120_000, coldBoot: true }),
+  ],
+])('%s waits its own time for a new runner', async (_label, readinessMs, seconds, start) => {
+  await start({ ...IOS_SIMULATOR, id: `runner-window-${seconds}-sim` });
+
+  const waitedMs = mockWaitForRunner.mock.calls[0]?.[4] as number;
+  assert.ok(waitedMs <= readinessMs && waitedMs > readinessMs - 20_000, String(waitedMs));
+  const args = mockRunCmdBackground.mock.calls[0]?.[1] as string[];
+  assert.equal(args[args.indexOf('-destination-timeout') + 1], seconds);
 });
 
 /**

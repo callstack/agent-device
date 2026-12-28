@@ -78,6 +78,7 @@ export type ResolveTargetDeviceOptions = {
   webSession?: WebSessionIdentity;
   /** Only `boot` sets this; every other command keeps refusing a tie. */
   boot?: BootSelectionIntent;
+  pickStoppedIphone?: InventoryDeviceSelectionParams['pickStoppedIphone'];
 };
 
 function canFallbackAfterAppleDeviceNotFound(
@@ -149,6 +150,7 @@ export async function resolveTargetDeviceSelection(
             simulatorSetPath: iosSimulatorSetPath,
             appleSimulatorAppTarget: options.appleSimulatorAppTarget,
             boot: options.boot,
+            pickStoppedIphone: options.pickStoppedIphone,
           },
         );
         return await selectScopedDevice(cacheResolvedTargetDevice(cacheKey, selection), options);
@@ -195,6 +197,7 @@ async function resolveLocalAppleDeviceSelection(
     simulatorSetPath?: string;
     appleSimulatorAppTarget?: string;
     boot?: BootSelectionIntent;
+    pickStoppedIphone?: boolean;
   },
 ): Promise<DeviceSelectionResult> {
   let selection: DeviceSelectionResult | undefined;
@@ -205,6 +208,7 @@ async function resolveLocalAppleDeviceSelection(
       source: 'local',
       appleSimulatorAppTarget: context.appleSimulatorAppTarget,
       boot: context.boot,
+      pickStoppedIphone: context.pickStoppedIphone,
     });
   } catch (error) {
     if (!canFallbackAfterAppleDeviceNotFound(error, selector)) throw error;
