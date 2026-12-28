@@ -463,6 +463,7 @@ const daemon = '--daemon-auth-token daemon-token';
 test.each<[string, string, string, string?, string?]>([
   ['a value', 'API_TOKEN=api-token-value', 'invalid'],
   ['a value from the shell', 'api-token.value', 'invalid'],
+  ['a repeated name', 'API_TOKEN', 'invalid'],
   ['an unset name', 'Unset_1234', 'unset'],
   ['an empty variable', 'EMPTY', 'unset'],
   ['the account key', 'AGENT_DEVICE_CLOUD_API_KEY', 'credential'],

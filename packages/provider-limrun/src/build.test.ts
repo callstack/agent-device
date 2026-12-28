@@ -532,20 +532,28 @@ test('reports invalid project metadata before connecting', async () => {
   expect(sdk.connect).not.toHaveBeenCalled();
 });
 
-test.each([true, false])(
-  'reports an interrupted SDK result (incomplete=%s)',
-  async (incomplete) => {
-    const { run, xcodebuild, stream } = setup();
+test.each([
+  [true, undefined, 'Lost stream [REDACTED]'],
+  // This value is a part of the machine token.
+  [true, { PART: 'ce-value' }, 'Lost stream [redacted]'],
+  [false, undefined, 'The SDK timed out waiting for the build.'],
+])(
+  'reports an interrupted SDK result (incomplete=%s, variables=%o)',
+  async (incomplete, variables, message) => {
+    const { run, context, xcodebuild, stream } = setup();
+    Object.assign(context, { variables });
     xcodebuild.mockReturnValue({
       stdout: stream,
       stderr: stream,
       exitCode: 1,
       status: 'FAILED',
-      ...(incomplete ? { incomplete: { message: 'Lost stream fixture' } } : { timedOut: true }),
+      ...(incomplete
+        ? { incomplete: { message: 'Lost stream instance-value' } }
+        : { timedOut: true }),
     });
     await expect(run()).rejects.toMatchObject({
       details: { reason: 'limrun_build_stopped' },
-      message: incomplete ? 'Lost stream [REDACTED]' : 'The SDK timed out waiting for the build.',
+      message,
     });
   },
 );

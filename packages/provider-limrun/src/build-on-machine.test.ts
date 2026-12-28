@@ -190,6 +190,8 @@ test.each<[string, Record<string, string>, string[], string]>([
   ['with a bare CR', { T: 'first-line\rab\nlast' }, ['ab\rlast\n'], '[redacted]\n[redacted]'],
   ['inside the machine token', { T: 'e-secret' }, ['bad machine-secret\n'], 'bad [redacted]'],
   ['of a few lines', { T: '{\nfirst-line\n}' }, ["{ can't first-line }\n"], "{ can't [redacted] }"],
+  ['line of symbols', { T: 'release-user\n!@#$%^&*()_+' }, ['!@#$%^&*()_+\n'], '[redacted]'],
+  ['after its own half', { T: 'k9P2wB7xk9P2wB7x' }, ['k9P2wB7x'.repeat(3) + '\n'], '[redacted]'],
   ['after its prefix', { A: 'secret-1', T: 'secret-1-more' }, ['secret-1-more\n'], '[redacted]'],
 ])('hides a value %s', async (_, variables, records, want) => {
   expect(await failedOutput(records, variables)).toBe(want);

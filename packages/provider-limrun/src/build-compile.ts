@@ -97,7 +97,7 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
       if (overflow)
         return new AppError(
           'COMMAND_FAILED',
-          'Xcode build failed. Its output is too long to hide the values of --env, so it is not shown.',
+          'Xcode build failed. Its output is too long to hide the values of --env, so it is not shown. Print less from the build scripts.',
           BUILD.compile,
         );
       stdout.flush();

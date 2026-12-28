@@ -25,24 +25,33 @@ export const MIN_HIDDEN_LENGTH = 8;
 
 /**
  * Each line of the values that are long enough to hide, because output can repeat only one line. A
- * line with punctuation only, such as `{`, is no secret unless the whole value is like that.
+ * short line with punctuation only, such as `{`, is no secret unless the whole value is like that.
  */
 export function linesToHide(values: Iterable<string>): string[] {
   const readable = /[\p{L}\p{N}]/u;
   return [...values]
     .filter((value) => value.trim().length >= MIN_HIDDEN_LENGTH)
     .flatMap((value) =>
-      value.split(/[\r\n]+/).filter((line) => readable.test(line) || !readable.test(value)),
+      value
+        .split(/[\r\n]+/)
+        .map((line) => line.trim())
+        .filter(
+          (line) =>
+            line.length >= MIN_HIDDEN_LENGTH || readable.test(line) || !readable.test(value),
+        ),
     )
-    .map((line) => line.trim())
     .filter(Boolean);
 }
 
 function findLiteral(text: string, literal: string): [start: number, end: number][] {
   const found: [number, number][] = [];
   if (!literal) return found;
-  for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + literal.length))
-    found.push([at, at + literal.length]);
+  for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + 1)) {
+    const last = found.at(-1);
+    // A value that repeats itself also matches inside its own match.
+    if (last && at <= last[1]) last[1] = at + literal.length;
+    else found.push([at, at + literal.length]);
+  }
   return found;
 }
 
