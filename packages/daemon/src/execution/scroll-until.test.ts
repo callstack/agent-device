@@ -507,38 +507,34 @@ test('scrolling away from the bar does not help a target already leaving the vie
   assert.equal(result.passes, 0);
 });
 
-for (const [y, passes] of [
-  [510, 0],
-  [550, 1],
-  [630, 1],
-] as const) {
-  test('search checks the row center against the prediction strip and keys at y=' + y, async () => {
-    let reads = 0;
-    const result = await runScrollUntilVisible({
-      selector: 'label=Email',
-      direction: 'down',
-      platform: 'ios',
-      avoidOverlays: true,
-      capture: async () =>
-        capture({
-          producer: 'simulator-ax-bridge',
-          keyboard: {
-            kind: 'derived',
-            derivation: 'docked-tree',
-            treeBound: true,
-            frame: { x: 0, y: 590, width: 400, height: 210 },
-          },
-          nodes: [
-            ...tree(reads++ ? 250 : y),
-            {
-              ...row(3, 546, 'Predictions'),
-              role: 'TUISystemInputAssistantView',
-              rect: { x: 0, y: 546, width: 400, height: 44 },
-            },
-          ],
-        }),
-      scroll: async () => ({ pixels: 300 }),
-    });
-    assert.equal(result.passes, passes);
+function keyboardCapture(nodes: SnapshotNode[]) {
+  return capture({
+    producer: 'simulator-ax-bridge',
+    nodes,
+    keyboard: {
+      kind: 'derived',
+      derivation: 'docked-tree',
+      treeBound: true,
+      frame: { x: 0, y: 546, width: 400, height: 254 },
+    },
   });
 }
+test('search uses the acquired keyboard band even after the strip was pruned', async () => {
+  const result = await run({ captures: [keyboardCapture(tree(550)), keyboardCapture(tree(250))] });
+  assert.equal(result.passes, 1);
+  assert.equal((await run({ captures: [keyboardCapture(twinTree(630, 250))] })).passes, 0);
+});
+test('a stalled search reports the keyboard only if it still covers the target', async () => {
+  await assert.rejects(
+    run({ captures: [keyboardCapture(tree(550))] }),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'tap_keyboard_occludes_target' &&
+      error.details.passes === 3,
+  );
+  await assert.rejects(
+    run({ captures: [keyboardCapture(tree(550)), keyboardCapture(tree(550, 'Other'))] }),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'scroll_until_edge_reached',
+  );
+});

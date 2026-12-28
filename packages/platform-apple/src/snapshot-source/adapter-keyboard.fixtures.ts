@@ -56,7 +56,7 @@ export const ADAPTER_KEYBOARD_CASES: readonly Readonly<{
     keyboard: {
       kind: 'derived',
       derivation: 'docked-tree',
-      frame: { x: 0, y: 553, width: 390, height: 291 },
+      frame: { x: 0, y: 509, width: 390, height: 335 },
       treeBound: true,
     },
   },

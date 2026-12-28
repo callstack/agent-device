@@ -314,3 +314,30 @@ test('only a complete tree with the whole non-hittable keyboard below the viewpo
   assert.notEqual(read([keyboard, { ...key, rect: { ...rect, y: 810 } }]), 'absent');
   assert.notEqual(read([keyboard]), 'absent');
 });
+
+test('the acquired docked keyboard includes only an aligned, adjacent prediction strip', () => {
+  const viewport = { x: 0, y: 0, width: 390, height: 844 };
+  for (const [y, width, expected] of [
+    [556, 390, 556],
+    [555.75, 390, 555.75],
+    [552, 390, 600],
+    [556, 320, 600],
+  ] as const) {
+    const fact = observeCompleteTreeKeyboard({
+      viewport,
+      complete: true,
+      nodes: [
+        { index: 0, type: 'Keyboard', rect: { x: 0, y: 600, width: 390, height: 244 } },
+        {
+          index: 1,
+          type: 'Other',
+          role: 'TUISystemInputAssistantView',
+          rect: { x: 0, y, width, height: 44 },
+        },
+      ],
+    });
+    assert.equal(fact.kind, 'derived');
+    assert.equal(fact.frame.y, expected);
+    assert.equal(fact.frame.y + fact.frame.height, 844);
+  }
+});

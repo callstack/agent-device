@@ -367,6 +367,23 @@ export function observeCompleteTreeKeyboard(
   params: Readonly<{ nodes: readonly RawSnapshotNode[]; viewport: Rect | null; complete: boolean }>,
 ): SnapshotKeyboardBandFact {
   const fact = observeProviderKeyboard(params);
+  // On iOS 27 the prediction strip is a sibling of the key plane. Measure it
+  // before projection, while the complete capture still has both frames.
+  if (fact.kind === 'derived') {
+    const keys = fact.frame;
+    const strip = params.nodes.find(
+      ({ role, rect }) =>
+        role === 'TUISystemInputAssistantView' &&
+        isPositiveFiniteRect(rect) &&
+        rect.x === keys.x &&
+        rect.width === keys.width &&
+        Math.abs(rect.y + rect.height - keys.y) <= 0.5 &&
+        rect.y < keys.y &&
+        rect.y >= (params.viewport?.y ?? 0),
+    )?.rect;
+    if (strip)
+      return { ...fact, frame: { ...keys, y: strip.y, height: keys.y + keys.height - strip.y } };
+  }
   // After hardware dismissal UIKit can retain the entire keyboard below the screen.
   if (params.complete && params.viewport && fact.kind === 'tree-rejected') {
     const bottom = params.viewport.y + params.viewport.height;

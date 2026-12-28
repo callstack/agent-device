@@ -76,6 +76,7 @@ export async function runScrollUntilVisible<TResult>(params: {
   let previousFingerprint: string | undefined;
   let previousContainer: string | undefined;
   let observedMovement = false;
+  let keyboardCover: Readonly<{ reason: string; hint: string }> | undefined;
   try {
     const { passes, result } = await runScrollPasses({
       signal: params.signal,
@@ -102,8 +103,9 @@ export async function runScrollUntilVisible<TResult>(params: {
         };
       },
       decide: async ({ nodes, keyboard }) => {
-        if (await isSelectorVisible(nodes, selector, platform, direction, keyboard))
-          return { stop: true };
+        const visibility = await selectorVisibility(nodes, selector, platform, direction, keyboard);
+        if (visibility === 'visible') return { stop: true };
+        keyboardCover = visibility;
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
         const state = await readScrollEdgeState(nodes, edge, {
@@ -127,9 +129,15 @@ export async function runScrollUntilVisible<TResult>(params: {
       passLimit: params.passLimit ?? DEFAULT_SCROLL_UNTIL_PASSES,
       passLimitError: (passes) => scrollUntilNotFoundError(direction, selector, passes),
       noProgressError: (passes) =>
-        observedMovement
-          ? scrollUntilEdgeError(direction, selector, passes)
-          : scrollUntilNoProgressError(direction, selector, passes),
+        keyboardCover
+          ? new AppError(
+              'COMMAND_FAILED',
+              `The keyboard covers ${selector} and scrolling did not reveal it.`,
+              { ...keyboardCover, selector, direction, passes },
+            )
+          : observedMovement
+            ? scrollUntilEdgeError(direction, selector, passes)
+            : scrollUntilNoProgressError(direction, selector, passes),
       scroll: async (target) => {
         gestures += 1;
         return await scroll(target);
@@ -165,21 +173,6 @@ export function formatScrollUntilMessage(
   return `Scrolled ${direction} ${passes} ${passes === 1 ? 'pass' : 'passes'} until ${selector} was visible`;
 }
 
-// The prediction strip is a sibling of the key plane on iOS 27. Only include a
-// measured system strip that abuts the keys and spans exactly the same columns.
-function scrollKeyboardBand(nodes: SnapshotNode[], keys: Rect): Rect {
-  const strip = nodes.find(
-    ({ role, rect }) =>
-      role === 'TUISystemInputAssistantView' &&
-      rect &&
-      rect.x === keys.x &&
-      rect.width === keys.width &&
-      rect.height > 0 &&
-      rect.y + rect.height === keys.y,
-  )?.rect;
-  return strip ? { ...keys, y: strip.y, height: keys.height + strip.height } : keys;
-}
-
 /**
  * Does this selector match a node that is visible right now?
  *
@@ -192,13 +185,13 @@ function scrollKeyboardBand(nodes: SnapshotNode[], keys: Rect): Rect {
  * fallback and anchor resolution too. SOME match, not the first: a list whose rows share a selector
  * can hold an off-screen twin above the fold.
  */
-async function isSelectorVisible(
+async function selectorVisibility(
   nodes: SnapshotNode[],
   selector: string,
   platform: Platform | PublicPlatform,
   direction: ScrollDirection,
   keyboard: SnapshotResult['keyboard'],
-): Promise<boolean> {
+) {
   const outcome = await resolveSelectorPipeline(SELECTOR_PIPELINE_POLICIES.wait, nodes, selector, {
     platform,
   });
@@ -211,30 +204,32 @@ async function isSelectorVisible(
   // One index for every candidate from this capture, so the rows a shared selector matched do not
   // each rebuild the node map and viewport rects of the same tree (#1970).
   const visibility = createSnapshotVisibility(nodes);
-  const keys =
-    platform === 'ios' && direction === 'down' && keyboard?.kind === 'derived' && keyboard.treeBound
-      ? keyboard.frame
+  const occlusion =
+    matched.length &&
+    platform === 'ios' &&
+    direction === 'down' &&
+    keyboard?.kind === 'derived' &&
+    keyboard.treeBound
+      ? await import('@agent-device/contracts/tap-keyboard-occlusion')
       : undefined;
-  const band = keys && scrollKeyboardBand(nodes, keys);
-  const occlusion = band
-    ? await import('@agent-device/contracts/tap-keyboard-occlusion')
-    : undefined;
-  return matched.some((node) => {
+  let covered = false;
+  const visible = matched.some((node) => {
     if (!evaluateIsPredicate({ predicate: 'visible', node, visibility, platform }).pass)
       return false;
     if (
-      band &&
       occlusion &&
       node.rect &&
       occlusion.resolveKeyboardTapOcclusion({
         nodes,
         node,
         viewport: null,
-        keyboard: { kind: 'derived', derivation: 'docked-tree', treeBound: true, frame: band },
+        keyboard,
         point: { x: node.rect.x + node.rect.width / 2, y: node.rect.y + node.rect.height / 2 },
       }).kind === 'occluded'
-    )
+    ) {
+      covered = true;
       return false;
+    }
     const bar = node.coveredBy;
     if (platform !== 'ios' || !bar?.scrollCanReveal || !bar.rect) return true;
     const viewport = visibility.resolveEffectiveViewport(node);
@@ -243,6 +238,8 @@ async function isSelectorVisible(
     if (direction === 'down') return bar.rect.y + bar.rect.height < viewport.y + viewport.height;
     return true;
   });
+  if (visible) return 'visible' as const;
+  return covered ? occlusion?.TAP_KEYBOARD_OCCLUDES_TARGET_DETAILS : undefined;
 }
 
 /**
