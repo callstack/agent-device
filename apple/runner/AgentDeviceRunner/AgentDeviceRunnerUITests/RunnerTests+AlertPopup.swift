@@ -31,12 +31,12 @@ extension RunnerTests {
         chosen.frame, windowFrame: try readModalValue(deadline: deadline) { window.frame }
       )
       for candidate in candidates {
-        let (isEnabled, frame) = try readModalValue(deadline: deadline) { (candidate.isEnabled, candidate.frame) }
+        let frame = try readModalValue(deadline: deadline) { candidate.frame }
         // One point is less than any control, so a match cannot name a neighbour.
         let isExpected = expected.map {
           frame.insetBy(dx: -1, dy: -1).contains($0) && $0.insetBy(dx: -1, dy: -1).contains(frame)
         } ?? true
-        guard isEnabled, isExpected else { continue }
+        guard isExpected else { continue }
         return .labeledButton(
           candidate, label: labels[index], acquiredFrame: frame, presentation: popup.presentation
         )

@@ -189,7 +189,7 @@ extension RunnerTests {
       guard let original = carriedPresentation ?? captureAlertPresentation(alert.root) else {
         return alertVerificationResponse(.unconfirmed, action: action, activated: false)
       }
-      let observesApplicationRoot = alert.root.elementType == .application
+      let observesApplicationRoot = alert.popup == nil && alert.root.elementType == .application
       guard Date() < deadline else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
       }
@@ -224,7 +224,7 @@ extension RunnerTests {
       NSLog(
         "AGENT_DEVICE_RUNNER_ALERT_ACTIVATION action=%@ label=%@ frame=(%.1f,%.1f,%.1f,%.1f) point=(%.1f,%.1f)",
         action,
-        button.label,
+        chosenLabel,
         buttonFrame.origin.x, buttonFrame.origin.y, buttonFrame.size.width, buttonFrame.size.height,
         buttonFrame.midX, buttonFrame.midY
       )
@@ -689,7 +689,9 @@ extension RunnerTests {
         .map { SnapshotContentTranslation.screenSpaceFrame($0.frame, windowFrame: alert.windowFrame) }
       guard matchingFrames == [frame] else { return false }
     } else if let popup = alert.popup {
+      // An equal snapshot already proves the button's label and enabled state.
       guard (try? readAlertPopup(in: alert.root, deadline: deadline)) == popup else { return false }
+      return (try? readModalValue(deadline: deadline) { button.isHittable && button.frame == frame }) ?? false
     } else if alert.root.elementType != .application {
       guard captureAlertPresentation(alert.root) == original else { return false }
     }
