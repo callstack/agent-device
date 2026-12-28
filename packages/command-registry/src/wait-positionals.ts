@@ -22,6 +22,7 @@ export type WaitParsed =
   | { kind: 'ref'; rawRef: string; timeoutMs: number | null }
   | { kind: 'selector'; selectorExpression: string; timeoutMs: number | null }
   | { kind: 'absent'; selectorExpression: string; timeoutMs: number | null }
+  | { kind: 'absent-text'; text: string; timeoutMs: number | null }
   | { kind: 'text'; text: string; timeoutMs: number | null }
   | { kind: 'stable'; quietMs: number | null; timeoutMs: number | null }
   | { kind: 'invalid'; reason: WaitInvalidReason; message: string };
@@ -107,6 +108,16 @@ function parseStableKeyword(args: string[]): WaitParsed {
 }
 
 function parseAbsentKeyword(args: string[], timeoutMs: number | null): WaitParsed {
+  if (args[1] === 'text') {
+    const textTimeout = args.length > 3 ? parseTimeout(args.at(-1)) : null;
+    const text = (textTimeout !== null ? args.slice(2, -1) : args.slice(2)).join(' ').trim();
+    if (text.length > 0) return { kind: 'absent-text', text, timeoutMs: textTimeout };
+    return {
+      kind: 'invalid',
+      reason: 'absent-selector-required',
+      message: formatAbsentSelectorMessage(args.slice(1)),
+    };
+  }
   const selectorArgs = timeoutMs !== null ? args.slice(1, -1) : args.slice(1);
   const split = splitSelectorFromArgs(selectorArgs);
   if (

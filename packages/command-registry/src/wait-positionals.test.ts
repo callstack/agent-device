@@ -52,6 +52,29 @@ test('wait absent parses a selector and optional timeout', () => {
   });
 });
 
+test('wait absent text parses a substring target and optional timeout while keeping numeric text', () => {
+  assert.deepEqual(parseWaitPositionals(['absent', 'text', 'Refreshing content']), {
+    kind: 'absent-text',
+    text: 'Refreshing content',
+    timeoutMs: null,
+  });
+  assert.deepEqual(parseWaitPositionals(['absent', 'text', 'Refreshing content', '2500']), {
+    kind: 'absent-text',
+    text: 'Refreshing content',
+    timeoutMs: 2500,
+  });
+  assert.deepEqual(parseWaitPositionals(['absent', 'text', '0042']), {
+    kind: 'absent-text',
+    text: '0042',
+    timeoutMs: null,
+  });
+  assert.equal(resolveWaitBudgetMs(['absent', 'text', 'Refreshing content', '2500']), 2500);
+  // Bare `wait absent @e10` stays refused.
+  assertInvalid(['absent', '@e10'], 'wait absent requires one valid selector');
+  // Bare `wait absent text` with no text stays refused.
+  assertInvalid(['absent', 'text'], 'wait absent requires a selector');
+});
+
 test('unknown selector key is rejected with the supported-key list, not read as text', () => {
   const result = parseWaitPositionals(['lbl="x"', '100']);
   assert.ok(result);

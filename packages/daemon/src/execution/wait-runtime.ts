@@ -107,7 +107,7 @@ function parseWaitRequest(
   const parsed = parseWaitPositionals(req.positionals ?? []);
   if (!parsed) return errorResponse('INVALID_ARGS', 'wait requires a duration or text');
   if (parsed.kind === 'invalid') return errorResponse('INVALID_ARGS', parsed.message);
-  if (parsed.kind !== 'absent') return parsed;
+  if (parsed.kind !== 'absent' && parsed.kind !== 'absent-text') return parsed;
   const refusedOption = absenceCaptureOptionRefusal({
     depth: req.flags?.snapshotDepth,
     scope: req.flags?.snapshotScope,
@@ -226,6 +226,15 @@ function toWaitTarget(
         selector: parsed.selectorExpression,
         timeoutMs: parsed.timeoutMs,
       };
+    case 'absent-text': {
+      const waitText = checkWaitText(parsed.text);
+      if (!waitText.ok) throw new AppError(waitText.code, waitText.message);
+      return {
+        kind: 'absent-text' as const,
+        text: waitText.text,
+        timeoutMs: parsed.timeoutMs,
+      };
+    }
     case 'ref':
       return toRefWaitTarget(parsed, session);
     case 'stable':

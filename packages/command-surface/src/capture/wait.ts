@@ -71,6 +71,7 @@ const waitCommandMetadata = defineFieldCommandMetadata(WAIT_COMMAND_NAME, waitCo
   ref: stringField(),
   selector: stringField(),
   absent: stringField(),
+  absentText: stringField(),
   stable: booleanField(),
   quietMs: integerField(),
   timeoutMs: integerField(),
@@ -133,6 +134,11 @@ function readWaitOptionsFromPositionals(
   switch (parsed.kind) {
     case 'absent':
       return readAbsentWaitOptions(base, parsed, timeoutMs);
+    case 'absent-text': {
+      const refusedOption = absenceCaptureOptionRefusal(base);
+      if (refusedOption) throw absenceCaptureOptionError(refusedOption, 'wait');
+      return { ...base, absentText: parsed.text, ...readTimeoutOption(timeoutMs) };
+    }
     case 'sleep':
       return { ...base, durationMs: parsed.durationMs };
     case 'text':
@@ -208,7 +214,7 @@ function readTextWaitOptions(
 
 // fallow-ignore-next-line complexity
 function waitPositionals(input: CommandInput): string[] {
-  const { durationMs, text, ref, selector, absent, quietMs, timeoutMs } = input;
+  const { durationMs, text, ref, selector, absent, absentText, quietMs, timeoutMs } = input;
   const stable = input.stable === true;
   const timeout = optionalNumber(timeoutMs);
   const [target, ...otherTargets] = [
@@ -217,13 +223,18 @@ function waitPositionals(input: CommandInput): string[] {
     ref !== undefined && [ref, ...timeout],
     selector !== undefined && [selector, ...timeout],
     absent !== undefined && ['absent', absent, ...timeout],
+    absentText !== undefined && ['absent', 'text', String(absentText), ...timeout],
     stable && ['stable', ...optionalNumber(quietMs), ...timeout],
   ].filter((positionals) => positionals !== false);
   if (!target || otherTargets.length > 0) {
     throw new AppError(
       'INVALID_ARGS',
-      'wait command requires exactly one of durationMs, text, ref, selector, absent, or stable.',
+      'wait command requires exactly one of durationMs, text, ref, selector, absent, absentText, or stable.',
     );
+  }
+  if (absentText !== undefined) {
+    const refusedOption = absenceCaptureOptionRefusal(input);
+    if (refusedOption) throw absenceCaptureOptionError(refusedOption, 'wait');
   }
   if (absent !== undefined) {
     const refusedOption = absenceCaptureOptionRefusal(input);

@@ -57,6 +57,18 @@ export type WaitCommandTarget =
     })
   | (SelectorSnapshotCommandOptions & {
       absent: string;
+      absentText?: never;
+      durationMs?: never;
+      text?: never;
+      ref?: never;
+      selector?: never;
+      stable?: never;
+      quietMs?: never;
+      timeoutMs?: number;
+    })
+  | (SelectorSnapshotCommandOptions & {
+      absentText: string;
+      absent?: never;
       durationMs?: never;
       text?: never;
       ref?: never;

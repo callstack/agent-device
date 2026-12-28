@@ -13,6 +13,8 @@ import {
 } from '@agent-device/selectors/absence-observation-errors';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import { observeAbsence } from './selector-capture-policy.ts';
+import { checkWaitText, matchesWaitText } from '@agent-device/selectors';
+import { deriveSelectorCapturePolicy } from './selector-capture-policy.ts';
 import type {
   SelectorWaitOperations,
   SelectorWaitRuntime,
@@ -102,6 +104,73 @@ export async function waitForAbsent<Runtime extends SelectorWaitRuntime>(
     polling,
     deadline,
   );
+}
+
+export async function waitForAbsentText<Runtime extends SelectorWaitRuntime>(
+  operations: SelectorWaitOperations<Runtime>,
+  runtime: Runtime,
+  options: WaitCommandOptions,
+  text: string,
+  timeoutMs: number | null | undefined,
+): Promise<Extract<WaitCommandResult, { kind: 'absent' }>> {
+  const waitText = checkWaitText(text);
+  if (!waitText.ok) throw new AppError(waitText.code, waitText.message);
+  const refusedOption = absenceCaptureOptionRefusal(options);
+  if (refusedOption) throw absenceCaptureOptionError(refusedOption, 'wait');
+
+  const polling = createWaitPolling(runtime, options, timeoutMs, SELECTOR_PIPELINE_POLICIES.wait, {
+    isUnreadableError: isWaitAbsentUnreadableError,
+    preserveUnreadableOnStall: true,
+  });
+  let present = false;
+  let deadline: WaitPollDeadline | undefined;
+
+  while (polling.hasTimeRemaining()) {
+    const poll = await polling.capture(async (signal) => {
+      try {
+        const capture = await operations.captureSnapshot(
+          runtime,
+          { ...options, signal },
+          {
+            updateSession: true,
+            includeHiddenContentHints: false,
+            ...deriveSelectorCapturePolicy(),
+          },
+        );
+        return capture.snapshot.nodes.some((node) =>
+          matchesWaitText(node, waitText.text, runtime.backend.platform),
+        );
+      } catch (error) {
+        if (isUnreadableCaptureContentError(error)) {
+          throw absenceUnreadableError(`text ${waitText.text}`, error, 'wait');
+        }
+        throw error;
+      }
+    });
+    if (poll.timedOut) {
+      deadline = poll.deadline;
+      break;
+    }
+    if (!poll.value) return { kind: 'absent', waitedMs: polling.waitedMs() };
+    present = true;
+    await polling.sleepUntilNextPoll();
+  }
+
+  if (isSelfReportedWaitDeadline(deadline)) {
+    throw waitTimeoutError(`wait absent text timed out for text: ${waitText.text}`, polling, deadline);
+  }
+  if (present) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `wait absent text timed out for text ${waitText.text}: text remains present`,
+      {
+        reason: WAIT_REASONS.targetPresent.reason,
+        text: waitText.text,
+        ...polling.failureEvidence(),
+      },
+    );
+  }
+  throw waitTimeoutError(`wait absent text timed out for text: ${waitText.text}`, polling, deadline);
 }
 
 function waitTargetPresentError(
