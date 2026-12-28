@@ -20,7 +20,7 @@ extension RunnerTests {
     XCTAssertFalse(shouldProbeCoordinateTapTextInput(xCTestChannelPenalized: true, evidence: nil, point: nil, targetBundleId: nil))
   }
 
-  func testCoordinateTapTextInputProbeSkipsSpringboardTarget() {
+  func testCoordinateTapTextInputProbeSkipsSpringboardTargetWithoutMatchingTextInputEvidence() {
     let point = CGPoint(x: 188, y: 752)
     XCTAssertFalse(
       shouldProbeCoordinateTapTextInput(
@@ -29,7 +29,7 @@ extension RunnerTests {
         point: point,
         targetBundleId: RunnerTests.springboardBundleId
       ),
-      "raw coordinate taps routed to SpringBoard must not crawl SpringBoard's AX tree"
+      "raw coordinate taps routed to SpringBoard without evidence must not crawl SpringBoard's AX tree"
     )
     let appEvidence = CoordinateTapTextInputEvidence(
       targetBundleId: "com.example.app",
@@ -44,6 +44,34 @@ extension RunnerTests {
         targetBundleId: RunnerTests.springboardBundleId
       ),
       "mismatched app evidence over SpringBoard must still skip probing SpringBoard"
+    )
+    let springboardSearchEvidence = CoordinateTapTextInputEvidence(
+      targetBundleId: RunnerTests.springboardBundleId,
+      point: RunnerGesturePoint(x: 188, y: 120),
+      textInputRects: [RunnerGestureViewport(x: 20, y: 96, width: 335, height: 44)]
+    )
+    XCTAssertTrue(
+      shouldProbeCoordinateTapTextInput(
+        xCTestChannelPenalized: false,
+        evidence: springboardSearchEvidence,
+        point: CGPoint(x: 188, y: 120),
+        targetBundleId: RunnerTests.springboardBundleId
+      ),
+      "matching SpringBoard evidence with a text field at the tap point must still probe for bare typing"
+    )
+    let springboardNonInputEvidence = CoordinateTapTextInputEvidence(
+      targetBundleId: RunnerTests.springboardBundleId,
+      point: RunnerGesturePoint(x: 188, y: 752),
+      textInputRects: [RunnerGestureViewport(x: 20, y: 96, width: 335, height: 44)]
+    )
+    XCTAssertFalse(
+      shouldProbeCoordinateTapTextInput(
+        xCTestChannelPenalized: false,
+        evidence: springboardNonInputEvidence,
+        point: point,
+        targetBundleId: RunnerTests.springboardBundleId
+      ),
+      "matching SpringBoard evidence with no text field at the tap point must skip probing"
     )
     XCTAssertTrue(
       shouldProbeCoordinateTapTextInput(

@@ -63,10 +63,12 @@ struct SynthesizedCoordinateContext {
 
 /// Whether a coordinate tap may run the optional pre-tap XCTest text-input witness probe.
 ///
-/// SpringBoard targets (in-place taps over a Screen Time Shield, notification banner, Home Screen,
-/// Control Center, blocking system modal, or `--surface springboard`) never bind a session-app
-/// typing witness, and crawling `springboard.descendants` on physical iOS can exceed the 30s
-/// main-thread execution watchdog.
+/// Without matching snapshot evidence, SpringBoard targets (raw coordinate taps over a Screen Time
+/// Shield, notification banner, Home Screen, Control Center, or blocking system modal) skip the
+/// probe so crawling `springboard.descendants` on physical iOS cannot exceed the 30s main-thread
+/// execution watchdog. When a SpringBoard snapshot carries matching evidence for a text input at
+/// the tap point (for example, a system search field), probing still runs so bare `type` keeps its
+/// hardware-keyboard witness.
 func shouldProbeCoordinateTapTextInput(
   xCTestChannelPenalized: Bool,
   evidence: CoordinateTapTextInputEvidence?,
@@ -74,11 +76,10 @@ func shouldProbeCoordinateTapTextInput(
   targetBundleId: String?
 ) -> Bool {
   if xCTestChannelPenalized { return false }
-  if targetBundleId == RunnerTests.springboardBundleId { return false }
   guard let evidence, let point, point.x.isFinite, point.y.isFinite,
     !evidence.targetBundleId.isEmpty, evidence.targetBundleId == targetBundleId,
     evidence.point.x == point.x, evidence.point.y == point.y
-  else { return true }
+  else { return targetBundleId != RunnerTests.springboardBundleId }
   for input in evidence.textInputRects {
     let rect = CGRect(x: input.x, y: input.y, width: input.width, height: input.height)
     guard SnapshotGeometry.isPositiveFinite(rect) else { return true }

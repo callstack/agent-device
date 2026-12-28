@@ -92,17 +92,9 @@ extension RunnerTests {
       return inputs.first?.element
     }
 #endif
-    // Bound quiescence waits on physical devices and iPads so an animating screen cannot stall the
-    // optional bare-typing witness probe past the 30s main-thread execution watchdog.
-    var outcome: Result<TextInputProbeOutcome, Error> = .success(.absent)
-    withBoundedInteractionIdleTimeoutIfSupported(app, waits: .bothSkipped) {
-      outcome = Result {
-        try probeTextInputs(
-          app: app, point: point, contentTranslation: liveContentTranslation(app: app)
-        )
-      }
-    }
-    guard case .matches(let inputs) = try outcome.get() else { return nil }
+    guard case .matches(let inputs) = try probeTextInputs(
+      app: app, point: point, contentTranslation: liveContentTranslation(app: app)
+    ) else { return nil }
     return inputs.first?.element
   }
 
