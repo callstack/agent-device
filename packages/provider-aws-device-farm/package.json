@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/aws-device-farm",
-  "version": "0.22.19-dev",
+  "version": "0.22.20-dev",
   "engines": {
     "node": ">=22.12"
   },
