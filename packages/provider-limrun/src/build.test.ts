@@ -411,12 +411,17 @@ async function nestedApp(manifest = '{"dependencies":{"expo":"*"}}') {
 }
 
 test('installs a nested app before the compile and syncs the entire staged repo', async () => {
-  const { run, sync, install, xcodebuild } = setup();
+  const { run, context, sync, install, xcodebuild } = setup();
   const source = await nestedApp();
   await run(source);
   expect(sync).toHaveBeenCalledWith(source.sourceDir, expect.anything());
   expect(install).toHaveBeenCalledExactlyOnceWith('npm ci', { cwd: 'demo', env: [] });
   expect(install).toHaveBeenCalledBefore(xcodebuild);
+  const stages = context.stage.mock.calls.map(([name]) => name);
+  expect(stages.filter((name) => name === 'compiling')).toHaveLength(1);
+  expect(context.stage.mock.invocationCallOrder[stages.indexOf('compiling')]).toBeLessThan(
+    install.mock.invocationCallOrder[0]!,
+  );
   expect(xcodebuild.mock.calls[0]![1]).toMatchObject({ reactNative: { expoAppDir: 'demo' } });
 });
 
@@ -438,6 +443,16 @@ test('cancels a nested install and releases the machine', async () => {
   await expect(run(await nestedApp())).rejects.toHaveProperty('name', 'AbortError');
   expect(kill).toHaveBeenCalledOnce();
   expect(api.delete).toHaveBeenCalledOnce();
+  expect(xcodebuild).not.toHaveBeenCalled();
+});
+
+test('starts no install after a cancellation during the discovery', async () => {
+  const { run, controller, context, install, xcodebuild } = setup();
+  context.log.mockImplementation((line: string) => {
+    if (line === 'Source sent.') controller.abort();
+  });
+  await expect(run(await nestedApp())).rejects.toHaveProperty('name', 'AbortError');
+  expect(install).not.toHaveBeenCalled();
   expect(xcodebuild).not.toHaveBeenCalled();
 });
 

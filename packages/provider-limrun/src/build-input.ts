@@ -95,49 +95,36 @@ async function selectProject(sourceDir: string, dir: string): Promise<BuildInput
   );
 }
 
-/** React Native keeps package.json next to the ios folder. */
-function appFolder(dir: string) {
-  return path.posix.basename(dir) === 'ios' ? path.posix.dirname(dir) : dir;
-}
-
-const INSTALLS = {
-  'bun.lock': 'bun install --frozen-lockfile',
-  'bun.lockb': 'bun install --frozen-lockfile',
-  'pnpm-lock.yaml': 'pnpm install --frozen-lockfile',
-  'yarn.lock': 'yarn install --frozen-lockfile',
-  'package-lock.json': 'npm ci',
-  'npm-shrinkwrap.json': 'npm ci',
-};
+const INSTALLS = [
+  [/^bun\.lockb?$/, 'bun install --frozen-lockfile'],
+  [/^pnpm-lock\.yaml$/, 'pnpm install --frozen-lockfile'],
+  [/^yarn\.lock$/, 'yarn install --frozen-lockfile'],
+  [/^(package-lock|npm-shrinkwrap)\.json$/, 'npm ci'],
+] as const;
 
 /**
- * The install that a React Native or Expo app below the Git root needs. The machine itself installs
- * only at the Git root, which covers the members of a workspace there.
+ * The machine installs only at the Git root. A React Native or Expo app below it with its own
+ * lockfile needs this install too, unless a folder above declares a workspace.
  */
-export async function nestedInstall(request: MachineBuildRequest, expoAppDir?: string) {
-  const { sourceDir, projectDir } = request;
-  if (projectDir === '.') return;
-  const app = expoAppDir ?? appFolder(stagedDir(projectDir));
-  // A selected native project builds even when the package.json next to it is broken.
-  const manifest = await readManifest(sourceDir, app).catch(() => undefined);
-  if (!(manifest?.dependencies?.expo ?? manifest?.dependencies?.['react-native'])) return;
-  let install: { cwd: string; command: string } | undefined;
-  for (let dir = app; ; dir = path.posix.dirname(dir)) {
-    const files = await fs.readdir(path.join(sourceDir, dir));
-    const locks = Object.entries(INSTALLS).filter(([lockfile]) => files.includes(lockfile));
-    const member = path.posix.relative(dir, app).replaceAll(/[^\w/]/g, String.raw`\$&`);
-    // How npm and Bun, pnpm, and Yarn 2 or later name the folder of a workspace member.
-    const names = `^\\s+"${member}": \\{|^ {2}'?${member}'?:(?: \\{\\})?\\s*$|@workspace:${member}[",]`;
-    if (install) {
-      const read = locks.map(([file]) => fs.readFile(path.join(sourceDir, dir, file), 'utf8'));
-      if (new RegExp(names, 'm').test((await Promise.all(read)).join('\n'))) return;
-    } else if (locks[0] && dir !== '.') {
-      const [lockfile, command] = locks[0];
-      // Without its own workspace file, pnpm would install the workspace above and skip this folder.
-      const alone = lockfile === 'pnpm-lock.yaml' && !files.includes('pnpm-workspace.yaml');
-      install = { cwd: dir, command: command + (alone ? ' --ignore-workspace' : '') };
-    }
-    if (dir === '.') return install;
+export async function nestedInstall({ sourceDir, projectDir }: MachineBuildRequest) {
+  // A selected native project builds even when a package.json near it is broken.
+  const read = (dir: string) => readManifest(sourceDir, dir).catch(() => undefined);
+  const isApp = async (dir: string) => {
+    const { expo, 'react-native': native } = (await read(dir))?.dependencies ?? {};
+    return Boolean(expo ?? native);
+  };
+  let cwd = stagedDir(projectDir);
+  if (path.posix.basename(cwd) === 'ios' && !(await isApp(cwd))) cwd = path.posix.dirname(cwd);
+  if (cwd === '.' || !(await isApp(cwd))) return;
+  const files = await fs.readdir(path.join(sourceDir, cwd));
+  const command = INSTALLS.find(([lockfile]) => files.some((file) => lockfile.test(file)))?.[1];
+  if (!command) return;
+  for (let dir = cwd; dir !== '.' && !files.includes('pnpm-workspace.yaml');) {
+    dir = path.posix.dirname(dir);
+    if (await exists(sourceDir, dir, 'pnpm-workspace.yaml')) return;
+    if ((await read(dir))?.workspaces) return;
   }
+  return { cwd, command };
 }
 
 type MachineInput = BuildInput & {
@@ -155,7 +142,8 @@ export async function machineInput(request: MachineBuildRequest): Promise<Machin
   if (request.platform !== 'ios') refuse('This builder supports only iOS.');
   checkFlag(request.configuration);
   const dir = stagedDir(projectDir);
-  const root = appFolder(dir);
+  // React Native keeps package.json next to the ios folder.
+  const root = path.posix.basename(dir) === 'ios' ? path.posix.dirname(dir) : dir;
   const manifest = await readable(root, () => readManifest(sourceDir, root));
   const { expo, 'react-native': native } = manifest?.dependencies ?? {};
   const reactNative = Boolean(expo ?? native);

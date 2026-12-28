@@ -112,49 +112,32 @@ test.each<[string, Record<string, string>, Partial<MachineBuildRequest>, object]
   },
 );
 
+const folder = 'apps/my.app';
 const lock = { 'package.json': '{}', 'package-lock.json': '' };
-const app = { ...lock, 'apps/my.app/package.json': expo };
-const nested = { ...app, 'apps/my.app/package-lock.json': '' };
-const install = (command: string, cwd = 'apps/my.app') => [command, { cwd, env: [] }];
-const pnpm = 'pnpm install --frozen-lockfile';
+const app = { ...lock, [folder + '/package.json']: expo };
+const nested = { ...app, [folder + '/package-lock.json']: '' };
+const pnpm = { ...app, [folder + '/pnpm-lock.yaml']: '' };
 
-test.each<[string, Record<string, string>, string, unknown[] | undefined]>([
-  ['npm', nested, 'apps/my.app', install('npm ci')],
+test.each<[string, Record<string, string>, string, string?, string?]>([
+  ...Object.entries({
+    'package-lock.json': 'npm ci',
+    'npm-shrinkwrap.json': 'npm ci',
+    'yarn.lock': 'yarn install --frozen-lockfile',
+    'pnpm-lock.yaml': 'pnpm install --frozen-lockfile',
+    'bun.lock': 'bun install --frozen-lockfile',
+    'bun.lockb': 'bun install --frozen-lockfile',
+  }).map(([file, command]): [string, Record<string, string>, string, string] => [
+    file,
+    { ...app, [`${folder}/${file}`]: '' },
+    folder,
+    command,
+  ]),
+  ['a broken package.json above', { ...nested, 'package.json': '{' }, folder, 'npm ci'],
   [
-    'npm shrinkwrap',
-    { ...app, 'apps/my.app/npm-shrinkwrap.json': '' },
-    'apps/my.app',
-    install('npm ci'),
-  ],
-  [
-    'Yarn',
-    { ...app, 'apps/my.app/yarn.lock': '' },
-    'apps/my.app',
-    install('yarn install --frozen-lockfile'),
-  ],
-  [
-    'Bun',
-    { ...app, 'apps/my.app/bun.lock': '' },
-    'apps/my.app',
-    install('bun install --frozen-lockfile'),
-  ],
-  [
-    'pnpm outside the workspace above',
-    { ...app, 'apps/my.app/pnpm-lock.yaml': '', 'pnpm-lock.yaml': 'importers:\n\n  .: {}\n' },
-    'apps/my.app',
-    install(pnpm + ' --ignore-workspace'),
-  ],
-  [
-    'pnpm with its own workspace file',
-    { ...app, 'apps/my.app/pnpm-lock.yaml': '', 'apps/my.app/pnpm-workspace.yaml': '' },
-    'apps/my.app',
-    install(pnpm),
-  ],
-  [
-    'a workspace below the Git root',
-    { ...app, 'apps/yarn.lock': '' },
-    'apps/my.app',
-    install('yarn install --frozen-lockfile', 'apps'),
+    'its own pnpm workspace below another one',
+    { ...pnpm, 'pnpm-workspace.yaml': '', [folder + '/pnpm-workspace.yaml']: '' },
+    folder,
+    'pnpm install --frozen-lockfile',
   ],
   [
     'bare React Native from its ios folder',
@@ -164,33 +147,38 @@ test.each<[string, Record<string, string>, string, unknown[] | undefined]>([
       ...Object.fromEntries(Object.entries(bare).map(([name, text]) => ['app/' + name, text])),
     },
     'app/ios',
-    install('yarn install --frozen-lockfile', 'app'),
+    'yarn install --frozen-lockfile',
+    'app',
   ],
-  ...Object.entries({
-    'package-lock.json': '{\n  "packages": {\n    "apps/my.app": {\n',
-    'bun.lock': '{\n  "workspaces": {\n    "apps/my.app": {\n',
-    'pnpm-lock.yaml': 'importers:\n\n  apps/my.app:\n    dependencies:\n',
-    'yarn.lock': '"demo@workspace:*, demo@workspace:apps/my.app":\n',
-  }).map(([file, text]): [string, Record<string, string>, string, undefined] => [
-    `no install for a member in ${file}`,
-    { ...nested, [file]: text },
-    'apps/my.app',
-    undefined,
-  ]),
-  ['no install for one lockfile at the root', app, 'apps/my.app', undefined],
-  ['no install for a root app', { ...lock, 'package.json': expo }, '.', undefined],
-  ['no install for a root app from its ios folder', { ...bare, 'yarn.lock': '' }, 'ios', undefined],
+  [
+    'an app folder named ios',
+    {
+      ...lock,
+      'apps/ios/package.json': native,
+      'apps/ios/yarn.lock': '',
+      'apps/ios/Demo.xcodeproj/project.pbxproj': settings('Debug'),
+    },
+    'apps/ios',
+    'yarn install --frozen-lockfile',
+  ],
+  ['no install in a pnpm workspace', { ...pnpm, 'pnpm-workspace.yaml': '' }, folder],
+  [
+    'no install in a package.json workspace',
+    { ...nested, 'apps/package.json': '{"workspaces":["*"]}' },
+    folder,
+  ],
+  ['no install without a lockfile in the app folder', { ...app, 'apps/yarn.lock': '' }, folder],
+  ['no install for a root app', { ...lock, 'package.json': expo }, '.'],
+  ['no install for a root app from its ios folder', { ...bare, 'yarn.lock': '' }, 'ios'],
   [
     'no install for a native app',
     { ...lock, 'app/yarn.lock': '', 'app/Demo.xcodeproj/project.pbxproj': settings('Debug') },
     'app',
-    undefined,
   ],
-])('installs below the Git root: %s', async (_, files, projectDir, want) => {
+])('installs below the Git root: %s', async (_, files, projectDir, command, cwd = projectDir) => {
   const { run } = await staged(files, { projectDir });
   await run();
-  const before = sdk.run.mock.calls.slice(0, -2);
-  expect(before).toEqual(want ? [want] : []);
+  expect(sdk.run.mock.calls.slice(0, -2)).toEqual(command ? [[command, { cwd, env: [] }]] : []);
   expect(sdk.run.mock.calls.at(-2)![0]).toBe(MARK_START);
   expect(sdk.xcodebuild).toHaveBeenCalledOnce();
 });

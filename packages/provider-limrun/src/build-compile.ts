@@ -38,9 +38,9 @@ const MAX_HELD_CHARACTERS = 4 * 1024 * 1024;
 function buildDiagnostics(
   secrets: (string | undefined)[],
   hidden: string[],
-  title = 'Xcode build failed.',
-  reason: { reason: string } = BUILD.compile,
+  failed = { title: 'Xcode build failed.', reason: BUILD.compile.reason as string },
 ) {
+  const { title, reason } = failed;
   const errors = new Set<string>();
   let tail = '';
   let remaining = 4000;
@@ -105,14 +105,13 @@ function buildDiagnostics(
       if (overflow)
         return new AppError(
           'COMMAND_FAILED',
-          title +
-            ' Its output is too long to hide the values of --env, so it is not shown. Print less from the build scripts.',
-          reason,
+          `${title} Its output is too long to hide the values of --env, so it is not shown. Print less from the build scripts.`,
+          { reason },
         );
       stdout.flush();
       stderr.flush();
       const message = errors.size ? [...errors].join('\n') : tail;
-      return new AppError('COMMAND_FAILED', `${title} ${message}`, reason);
+      return new AppError('COMMAND_FAILED', `${title} ${message}`, { reason });
     },
   };
 }
@@ -176,18 +175,20 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
     });
     signal.throwIfAborted();
     log('Source sent.');
-    context.stage?.('compiling');
-    const install = await nestedInstall(request, build.options?.reactNative?.expoAppDir);
+    const install = await nestedInstall(request);
+    signal.throwIfAborted();
     if (install) {
-      const { cwd, command } = install;
-      const title = `${command} failed in ${JSON.stringify(cwd)}.`;
-      diagnostics = buildDiagnostics(secrets, hidden, title, BUILD.install);
-      log(`Installing dependencies in ${JSON.stringify(cwd)}.`);
+      const folder = JSON.stringify(install.cwd);
+      const title = `${install.command} failed in ${folder}.`;
+      diagnostics = buildDiagnostics(secrets, hidden, { title, ...BUILD.install });
+      context.stage?.('compiling');
+      log(`Installing dependencies in ${folder}.`);
     }
     if (!install || (await finished(xcode.run(install.command, { cwd: install.cwd, env })))) {
       signal.throwIfAborted();
-      diagnostics = buildDiagnostics(secrets, hidden);
+      if (install) diagnostics = buildDiagnostics(secrets, hidden);
       await build.beforeCompile?.(xcode);
+      if (!install) context.stage?.('compiling');
       log('Compiling app.');
       if (await finished(xcode.xcodebuild({ ...project, sdk: 'iphonesimulator' }, options)))
         return xcode;
