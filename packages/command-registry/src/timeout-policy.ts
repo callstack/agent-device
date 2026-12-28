@@ -150,7 +150,8 @@ export function resolveCommandRequestTimeoutMs(
   const daemonBudgetMs = resolveCommandDaemonTimeoutMs(policy, input);
   if (daemonBudgetMs !== undefined) return daemonBudgetMs + REQUEST_TIMEOUT_BUDGET_MARGIN_MS;
   const { platform, timeoutMs } = input.flags ?? {};
-  const usesDefaultIosLimit = (platform === 'ios' || platform === 'apple') && timeoutMs === undefined;
+  const usesDefaultIosLimit =
+    (platform === 'ios' || platform === 'apple') && timeoutMs === undefined;
   const boundedPolicy: BoundedTimeoutPolicy = {
     ...policy,
     envelopeMs: (usesDefaultIosLimit && policy.iosEnvelopeMs) || policy.envelopeMs,
