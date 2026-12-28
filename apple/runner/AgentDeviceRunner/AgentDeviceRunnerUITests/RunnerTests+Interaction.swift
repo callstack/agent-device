@@ -30,6 +30,28 @@ private struct RunnerUnsupportedOperationError: LocalizedError {
   var errorDescription: String? { message }
 }
 
+#if os(iOS)
+/// The hit tests take a portrait-native point. The type keeps a point in the app's own orientation
+/// from being passed by mistake.
+extension RunnerAXSnapshotBridge {
+  static func processIdentifierOfElement(at point: SurfacePoint<NativeDigitizerSpace>) -> Int {
+    __processIdentifierOfElement(at: point.point)
+  }
+
+  static func touchReceiverChain(
+    at point: SurfacePoint<NativeDigitizerSpace>, targetFrame: CGRect, appProcessID: Int
+  ) -> [[String: Any]]? {
+    __touchReceiverChain(at: point.point, targetFrame: targetFrame, appProcessID: appProcessID)
+  }
+
+  static func focusedInput(
+    in container: Any, at points: [SurfacePoint<NativeDigitizerSpace>], before deadline: Date
+  ) -> XCUIElementSnapshot? {
+    __focusedInput(in: container, at: points.map { NSValue(cgPoint: $0.point) }, before: deadline)
+  }
+}
+#endif
+
 extension RunnerTests {
   /// How a planned gesture reaches the device, with the one-pointer motion schedule that route runs.
   enum PlannedGestureExecution: Equatable {
@@ -558,10 +580,10 @@ extension RunnerTests {
     }
     let appPid = Self.processIdentifier(of: app) ?? 0
     let interfaceOrientation = capturedInterfaceOrientation(app: app)
-    let screen = Self.touchReceiverGeometry(
-      fullScreenFrame: fullScreenFrame, interfaceOrientation: interfaceOrientation)
+    let screen = Self.screenGeometry(
+      portraitSize: fullScreenFrame.size, interfaceOrientation: interfaceOrientation)
     if let chain = RunnerAXSnapshotBridge.touchReceiverChain(
-      at: screen.digitizerPoint(from: SurfacePoint(point)).point,
+      at: screen.digitizerPoint(from: SurfacePoint(point)),
       targetFrame: targetFrame,
       appProcessID: appPid
     ), let reading = Self.normalizedTouchReceiverReading(
@@ -582,12 +604,14 @@ extension RunnerTests {
     return Response(ok: true, data: DataPayload(receiverRead: "failed"))
   }
 
-  /// The proof frame is the screen in its portrait-native space, also while the app is turned.
-  static func touchReceiverGeometry(fullScreenFrame: CGRect, interfaceOrientation: Int) -> SurfaceGeometry {
-    let size = fullScreenFrame.size
+  /// The whole screen as a surface turned to `interfaceOrientation` sees it. The hit test takes a
+  /// portrait-native point, so every point sent to it is turned with this geometry. An unknown
+  /// orientation reads as portrait.
+  static func screenGeometry(portraitSize size: CGSize, interfaceOrientation: Int) -> SurfaceGeometry {
     return SurfaceGeometry(
       windowOnScreen: SurfaceRect(
-        SurfaceGeometry.panelFrame(nativeSize: size, orientation: interfaceOrientation) ?? fullScreenFrame),
+        SurfaceGeometry.panelFrame(nativeSize: size, orientation: interfaceOrientation)
+          ?? CGRect(origin: .zero, size: size)),
       panelNativeSize: size,
       orientation: interfaceOrientation
     )

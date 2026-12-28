@@ -55,12 +55,12 @@ extension RunnerTests {
           responder.isEqual(RunnerAXSnapshotBridge.accessibilityElement(of: $0))
         })
       else { return nil }
-      let screen = Self.touchReceiverGeometry(
-        fullScreenFrame: fullScreenFrame,
+      let screen = Self.screenGeometry(
+        portraitSize: fullScreenFrame.size,
         interfaceOrientation: interfaceOrientation
       )
       let points = Self.hiddenInputProbePoints(in: container.frame).map {
-        NSValue(cgPoint: screen.digitizerPoint(from: SurfacePoint($0)).point)
+        screen.digitizerPoint(from: SurfacePoint($0))
       }
       // Focus can move between the reads, so the returned input must still hold it, and an input that
       // the tree holds is not added again.

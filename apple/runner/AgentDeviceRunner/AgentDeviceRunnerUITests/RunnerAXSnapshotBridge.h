@@ -87,9 +87,9 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 + (NSArray<NSNumber *> *)activeApplicationProcessIdentifiers;
 
 /// Pid of the accessibility element that testmanagerd hit-tests at a portrait-native screen point, or
-/// 0 when the hit test does not answer within one second.
+/// 0 when the hit test does not answer within one second. Swift calls the typed `processIdentifierOfElement(at:)`.
 + (NSInteger)processIdentifierOfElementAtPoint:(CGPoint)point
-  NS_SWIFT_NAME(processIdentifierOfElement(at:));
+  NS_SWIFT_NAME(__processIdentifierOfElement(at:));
 
 /// The element that testmanagerd hit-tests at a portrait-native screen point, then its accessibility
 /// ancestors, nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
@@ -103,11 +103,12 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// overflow it (#5533). That run is best-effort: a failed read or the deadline ends it, and the
 /// elements read so far still answer. Call it on the main thread. Nil when the hit test or a read
 /// before that run fails, when the walk visits `RunnerAXTouchReceiverMaxElements` (128) elements
-/// without ending, or when it does not end within one second.
+/// without ending, or when it does not end within one second. Swift calls the typed
+/// `touchReceiverChain(at:targetFrame:appProcessID:)`.
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
                                                                     targetFrame:(CGRect)targetFrame
                                                                    appProcessID:(NSInteger)appProcessID
-  NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:appProcessID:));
+  NS_SWIFT_NAME(__touchReceiverChain(at:targetFrame:appProcessID:));
 
 /// The element that the app reports as its responder, or nil when it reports none or only itself. An
 /// accessible container answers for a focused input inside it, because the input is not in the tree.
@@ -118,11 +119,11 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// The input that holds keyboard focus inside `container`, hit-tested at portrait-native screen
 /// `points` in order (each value wraps a CGPoint). A hit counts only when it has keyboard focus, runs in the process of
 /// `container`, and reaches `container` through its accessibility parents. Nil when no point passes
-/// before `deadline`.
+/// before `deadline`. Swift calls the typed `focusedInput(in:at:before:)`.
 + (nullable id<XCUIElementSnapshot>)focusedInputInContainer:(id)container
                                                    atPoints:(NSArray<NSValue *> *)points
                                                      before:(NSDate *)deadline
-  NS_SWIFT_NAME(focusedInput(in:at:before:));
+  NS_SWIFT_NAME(__focusedInput(in:at:before:));
 
 /// The accessibility element that a snapshot describes.
 + (nullable id)accessibilityElementForSnapshot:(id)snapshot
