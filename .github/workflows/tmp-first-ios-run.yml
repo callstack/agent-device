@@ -1,0 +1,82 @@
+name: tmp-first-ios-run # round 5
+on:
+  push:
+    branches: [fix/ios-first-run]
+    paths: ['.github/workflows/tmp-first-ios-run.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tmp-first-ios-run-branch
+  cancel-in-progress: true
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm build && node scripts/package-apple-runner-source.mjs && npm pack --ignore-scripts
+      - uses: actions/upload-artifact@v6
+        with:
+          name: package
+          path: agent-device-*.tgz
+  branch:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [booted, cold]
+        n: [1, 2]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      AGENT_DEVICE_STATE_DIR: ${{ github.workspace }}/out/state
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: package
+      - run: |
+          mkdir -p out
+          npm install -g ./agent-device-*.tgz
+          ls /Applications | grep Xcode || true
+          (while true; do echo "== $(date -u +%T) $(sysctl -n vm.loadavg)"; ps -Arco pcpu,pid,etime,comm | head -9; sleep 5; done) > out/load.log 2>&1 &
+          cat > "$RUNNER_TEMP/t.sh" <<'SH'
+          s=$(date +%s); echo "[$(date -u +%T)] start: $*"
+          "$@" 2>&1 | while IFS= read -r l; do echo "  $(date -u +%T) ${l:0:500}"; done; rc=${PIPESTATUS[0]}
+          echo "[$(date -u +%T)] end rc=$rc after $(( $(date +%s) - s ))s: $1 $2 $3"
+          exit $rc
+          SH
+        shell: bash
+      - name: Run
+        shell: bash
+        run: |
+          set +e
+          t() { bash "$RUNNER_TEMP/t.sh" "$@"; }
+          sysctl -n hw.ncpu hw.memsize; sw_vers
+          if [ "$MODE" = booted ]; then
+            t xcodebuild -version
+            t xcrun simctl list devices available
+            udid=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/{print $2; exit}')
+            t xcrun simctl bootstatus "$udid" -b | grep -v "Elapsed\|Migration\|Waiting\|Reason\|^  [0-9:]* $"
+          else
+            true
+          fi
+          for i in 1 2 3; do
+            t agent-device open com.apple.Preferences --platform ios || continue
+            t agent-device screenshot settings.png && break
+          done
+          true
+      - name: Collect
+        if: always()
+        shell: bash
+        run: |
+          cp -R ~/.agent-device/logs out/home-logs || true
+          find out ~/.agent-device -maxdepth 6 -not -path '*/Products*' | head -100
+          rm -rf out/state/daemon.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: out-${{ matrix.mode }}-${{ matrix.n }}
+          path: out
+          include-hidden-files: true
