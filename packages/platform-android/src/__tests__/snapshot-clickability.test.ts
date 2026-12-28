@@ -237,6 +237,7 @@ function helperOutput(): string {
 
 test('focused AndroidX drawer carries background source indexes across interactive projection', () => {
   const xml = `<hierarchy>
+    <node class="android.widget.Button" text="Outside" clickable="true" bounds="[0,0][80,48]" />
     <node class="androidx.drawerlayout.widget.DrawerLayout" bounds="[0,48][720,1600]">
       <node class="android.widget.ScrollView" bounds="[0,48][720,1600]" drawing-order="1">
         <node class="android.widget.Button" text="Search" clickable="true" bounds="[520,48][640,128]" />
@@ -259,6 +260,24 @@ test('focused AndroidX drawer carries background source indexes across interacti
       .map((n) => n.label)
       .filter(Boolean);
   }
+  const { nodes, occlusionContext } = buildUiHierarchySnapshot(
+    parseUiHierarchyXml(xml),
+    undefined,
+    {
+      interactiveOnly: true,
+      scope: 'Search',
+    },
+  );
+  assert.deepEqual(
+    nodes.map((n) => n.label),
+    ['Search'],
+  );
+  const projected = nodes[0]!.index;
+  const source = occlusionContext.sourceIndexByNodeIndex.get(projected);
+  assert.ok(source !== undefined && source !== projected);
+  assert.equal(occlusionContext.nodes[source]?.label, 'Search');
+  assert.ok(occlusionContext.androidDrawerBackground?.has(source));
+  assert.equal(occlusionContext.androidDrawerBackground?.has(projected), false);
   assert.deepEqual(covered(xml), ['Search']);
   assert.deepEqual(covered(xml.replace('[0,48][560,1600]', '[160,48][720,1600]')), ['Search']);
   assert.deepEqual(covered(xml, true), []);
