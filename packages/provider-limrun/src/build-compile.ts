@@ -2,6 +2,7 @@ import path from 'node:path';
 import type Limrun from '@limrun/api';
 import type { BuildContext, MachineBuildRequest } from 'agent-device/plugins';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { redactableForms } from '@agent-device/kernel/redaction';
 import { createInstanceRecordScrubber, safeTerminationReason } from './error-text.ts';
 
 export const BUILD = {
@@ -33,7 +34,8 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
     const line = redacted
       .replaceAll('/Users/limrun/work/source/', '')
       .replaceAll('/Users/limrun/work/', '');
-    if (!line) return;
+    // Xcode lists the environment of a script with escaped values, which no literal matches.
+    if (!line || /^\s*(?:export|setenv) /.test(line)) return;
     tail = (tail ? tail + '\n' + line : line).slice(-4000);
     if (remaining <= 0 || errors.size >= 20 || !/error:|^\s*\[x\]\s/i.test(line)) return;
     const message = line.trim();
@@ -90,7 +92,7 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
 type CompileOptions = {
   connect(): Promise<XcodeClient>;
   request: MachineBuildRequest;
-  context: Pick<BuildContext, 'signal' | 'stage' | 'log'>;
+  context: Pick<BuildContext, 'signal' | 'stage' | 'log' | 'variables'>;
   secrets: (string | undefined)[];
   project: XcodeProjectConfig;
   options?: XcodeBuildOptions;
@@ -102,7 +104,12 @@ type CompileOptions = {
 
 /** Syncs the staged source and compiles it. The caller owns the machine. */
 export async function compileProject(build: CompileOptions): Promise<XcodeClient> {
-  const { request, context, secrets, project, options } = build;
+  const { request, context, project } = build;
+  const variables = Object.entries(context.variables ?? {});
+  const secrets = [...build.secrets, ...variables.flatMap(([, value]) => redactableForms(value))];
+  // The machine gives these only to dependency install, project generation and compile.
+  const env = variables.map(([name, value]) => `${name}=${value}`);
+  const options = env.length ? { ...build.options, env } : build.options;
   const { signal, log } = context;
   const diagnostics = buildDiagnostics(secrets);
   let interrupted: string | undefined;

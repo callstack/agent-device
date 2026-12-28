@@ -18,7 +18,9 @@ import { parseMaxUsdMicros } from '../connection/cloud-session-api.ts';
 import { ensureDeviceRouterPlugins } from '../connection/device-router-plugins.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, asAppError, discloseDispatch, errorMessage } from '@agent-device/kernel/errors';
+import { redactableForms } from '@agent-device/kernel/redaction';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
+import { credentialRefusal, type BuildVariables } from './build-env.ts';
 import { JOB, VERIFICATION } from './build-reasons.ts';
 import { installCommand, keepDownload, prepareVerification } from './build-verify.ts';
 import type { BuildContext, BuildSupport, MachineBuild } from '@agent-device/plugins/contract';
@@ -60,15 +62,26 @@ async function waitForBuild(
   }
 }
 
-export function buildSecrets() {
+export function buildSecrets(variables: BuildVariables = {}) {
   const values = new Set<string>();
+  const hide = (value: string) => {
+    registerDiagnosticSensitiveValue(value);
+    values.add(value);
+  };
+  const passed = Object.values(variables);
+  passed.flatMap(redactableForms).forEach(hide);
   return {
+    variables,
+    /** Takes an account credential, and refuses one that the caller also passes to the build. */
     add(value: string) {
-      registerDiagnosticSensitiveValue(value);
-      values.add(value);
+      hide(value);
+      if (passed.some((other) => other.trim() === value.trim())) throw credentialRefusal();
     },
+    // The longest first, so no part of a value stays when a shorter one is inside it.
     redact: (text: string) =>
-      [...values].reduce((clean, value) => clean.replaceAll(value, '[redacted]'), text),
+      [...values]
+        .sort((a, b) => b.length - a.length)
+        .reduce((clean, value) => clean.replaceAll(value, '[redacted]'), text),
   };
 }
 type Secrets = ReturnType<typeof buildSecrets>;
@@ -121,7 +134,14 @@ export function checkBuildPlatform(flags: CliFlags) {
 
 async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, secrets: Secrets) {
   const lookup = await loadProviderPlugin(builder, env);
-  if (lookup.kind === 'ready') return lookup.build;
+  if (lookup.kind === 'ready') {
+    if (!lookup.build.variables && Object.keys(secrets.variables).length)
+      throw new AppError('INVALID_ARGS', `The ${builder} plugin does not support --env.`, {
+        ...JOB.provider,
+        hint: 'Run agent-device plugins list and update the plugin, or remove --env.',
+      });
+    return lookup.build;
+  }
   if (lookup.kind === 'no-builder')
     throw new AppError('INVALID_ARGS', `The ${builder} plugin does not support builds.`, {
       ...JOB.provider,
@@ -217,7 +237,7 @@ async function deviceRouterBuilder(
     payment: renderQuote(quote),
     cost: async () => await machine?.cost(),
     async run({ maxMinutes: _, ...request }, context) {
-      const { stage, log } = context;
+      const { stage, log, variables } = context;
       let build: MachineBuild;
       try {
         build = await support.prepareOnMachine!(request);
@@ -226,7 +246,9 @@ async function deviceRouterBuilder(
       }
       stage?.('preparing');
       machine = buildMachine(api, quote, context, maxUsdMicros);
-      return await machine.use(async (access, signal) => build(access, { signal, stage, log }));
+      return await machine.use(async (access, signal) =>
+        build(access, { signal, stage, log, variables }),
+      );
     },
   };
 }
@@ -242,6 +264,7 @@ export type ApprovedBuild = {
   approval: string;
   cleanup: BuildCleanup;
   timings: BuildTimings;
+  variables?: BuildVariables;
   /** Receives the builder that DeviceRouter chose. */
   named?: (builder: string) => void;
 };
@@ -251,7 +274,7 @@ export async function approvedBuild(options: ApprovedBuild) {
   const { platform } = flags;
   if (platform !== 'ios')
     throw new AppError('INVALID_ARGS', 'Specify --platform ios.', JOB.options);
-  const secrets = buildSecrets();
+  const secrets = buildSecrets(options.variables);
   const selected: SelectedBuilder = usesDeviceRouter(flags)
     ? await deviceRouterBuilder(options, secrets)
     : await ownBuilder(flags, host.env, secrets);
@@ -283,6 +306,7 @@ export async function approvedBuild(options: ApprovedBuild) {
     ...callbacks,
     stage: timings.pluginStage,
     env: {},
+    variables: secrets.variables,
     signal,
   };
   const run = () =>

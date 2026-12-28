@@ -49,6 +49,8 @@ It checks the staged project before core creates the machine.
 Core then gives the returned build step the machine as only its URL and token, and a context with the abort signal, the stage report and the log.
 Core alone starts, keeps alive and ends the machine.
 A plugin without this member is refused before the machine is created.
+A builder declares `build.variables` if it passes the variables that the caller names to install and compile.
+Core refuses named variables for a builder without this member, because an ignored variable would fail only after paid compute starts.
 A provider that offers no devices declares `build` without credentials, connection, hosted attachment, or setup.
 The registry holds the claim of a build-only provider and sets nothing up for it, so version 3 needs no new kind or metadata field.
 A separate plugin kind would duplicate claim selection.

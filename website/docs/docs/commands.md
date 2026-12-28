@@ -1741,7 +1741,7 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 Preview sources or request an iOS build.
 
 ```bash
-agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>]
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>] [--env <name>]
 ```
 
 | Option | What it does |
@@ -1755,6 +1755,7 @@ agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos]
 | `--build-key-env <name>` | build: with --builder, name the environment variable holding the build account key |
 | `--send-source` | build: approve uploading the staged source and starting a billable build |
 | `--send-file <path>` | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
+| `--env <name>` | build: pass this environment variable to dependency install and compile. Name only, never a value (repeatable) |
 
 Exact behavior: `agent-device help build`.
 
@@ -1777,6 +1778,26 @@ The first command is a preview. It shows the files, who pays, the most the build
 The CLI ends the build machine after success, failure or Ctrl-C. If it cannot confirm that, the output says that the machine may still run. If the CLI is killed, DeviceRouter ends the machine within a few minutes. `build_machine_lost` means that the machine stopped early. Run the command again to start a new build.
 
 The secret check looks at file names only. With `--send-source`, the CLI stages the working files again and tells you before upload whether it will install the app. It never books a simulator.
+
+### Pass environment variables to a build
+
+If a build needs a private package token or an upload key, name its environment variable with `--env`. Repeat the option for each variable:
+
+```bash
+agent-device build --platform ios --env GITHUB_TOKEN --env SENTRY_AUTH_TOKEN
+```
+
+The CLI reads the values from the environment of the command. It does not read `.env` files. `--env` takes only names, because a value in an argument can stay in your shell history. An unset or empty variable stops the command before a machine starts. The preview lists the names, and its next command includes them.
+
+Pass only what the build needs:
+
+- The values go to the build provider. Every script in the build can read them, including scripts from packages.
+- A value that the app bundles, such as `EXPO_PUBLIC_*`, ends up in the app.
+- The CLI hides the values in its output. It can't hide an encoded or changed form, or a value under 8 characters. The preview warns about short values.
+
+agent-device credentials and the build account key are refused. If the builder plugin does not support `--env`, the CLI stops before the build starts.
+
+### Build with your own provider account
 
 To build with your own provider account, add `--builder`, `--scheme`, `--max-build-minutes` and the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. A preview with `--builder` stays offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example.
 
@@ -1804,7 +1825,7 @@ A successful build can still have a job warning. Check the build and job IDs bef
 Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview uploads no source and incurs no charges.
 
 - The source includes the whole repository. `projectDir` gives the current directory relative to its root. The preview uses your working files, marks edits and keeps tracked files even when they match an ignore rule.
-- The preview counts omitted untracked files. With `--json`, `data.untracked` lists their paths. Both exclude ignored files. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
+- The preview counts omitted untracked files. With `--json`, `data.untracked` lists their paths. Both exclude ignored files. The preview also names untracked and ignored `.env` files, without reading them. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
 - Git filters other than `lfs` and the `ident` attribute can hide local edits, as can `--skip-worktree` and `--assume-unchanged`. The preview omits these files as `hidden-edits`. If you include one with `--send-file`, the preview marks it edited without comparing its contents.
 - The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
 - Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.

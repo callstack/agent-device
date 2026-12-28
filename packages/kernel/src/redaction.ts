@@ -11,6 +11,15 @@ const REDACTED_STDERR_MAX_LENGTH = 8192;
 const REDACTED_HINT_MAX_LENGTH = 8192;
 const TRUNCATION_SUFFIX = '...<truncated>';
 
+/** A shorter value also matches ordinary output, such as a line number, so it is not redacted. */
+export const MIN_REDACTED_LENGTH = 8;
+
+/** The literals that hide one caller-supplied value. Output can repeat a long value line by line. */
+export function redactableForms(value: string): string[] {
+  const forms = [value, ...value.split(/\r?\n/)].map((form) => form.trim());
+  return [...new Set(forms)].filter((form) => form.length >= MIN_REDACTED_LENGTH);
+}
+
 export function redactDiagnosticData<T>(input: T): T {
   return redactValue(input, {
     ancestors: new WeakSet(),

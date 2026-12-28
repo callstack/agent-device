@@ -61,10 +61,14 @@ const CREDENTIAL_VARIABLES = [
 ];
 const CREDENTIAL_NAME = /^AGENT_DEVICE_\w*(?:KEY|TOKEN|SECRET|PASSWORD)$/;
 
+export function isCredentialVariable(name: string): boolean {
+  return CREDENTIAL_NAME.test(name);
+}
+
 function withoutCredentials(): NodeJS.ProcessEnv {
   const names = new Set([
     ...CREDENTIAL_VARIABLES,
-    ...Object.keys(process.env).filter((name) => CREDENTIAL_NAME.test(name)),
+    ...Object.keys(process.env).filter(isCredentialVariable),
   ]);
   return Object.fromEntries([...names].map((name) => [name, undefined]));
 }

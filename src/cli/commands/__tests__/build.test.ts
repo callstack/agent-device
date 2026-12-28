@@ -161,6 +161,20 @@ test('lists all tracked omissions and accepts only explicit overrides through th
   });
 });
 
+test('names local .env files that stay behind, but none in installed or built folders', async () => {
+  const { host, cwd, preview } = checkout({ '.gitignore': '.env*\nnode_modules/\n', app: 'x' });
+  for (const dir of ['node_modules/x', 'build', 'apps/a b'])
+    fs.mkdirSync(path.join(cwd, dir), { recursive: true });
+  for (const file of ['.env', 'node_modules/x/.env', 'build/.env', 'apps/a b/.env.local'])
+    fs.writeFileSync(path.join(cwd, file), 'NAME=unread-value');
+  const text = await withCapturedStdoutAsync(() =>
+    runCli(['build', '--builder', 'fake'], { sendToDaemon: vi.fn() }, host),
+  );
+  assert.match(text, /add --send-file \.env or --send-file 'apps\/a b\/\.env\.local'\n/);
+  assert.doesNotMatch(text, /unread-value|build\/\.env|node_modules/);
+  assert.deepEqual((await preview(['.env'])).envFiles, ['apps/a b/.env.local']);
+});
+
 test('limits text omissions and keeps every path in JSON', async () => {
   const { host, preview } = checkout(
     Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`key${i}.pem`, 'x'])),

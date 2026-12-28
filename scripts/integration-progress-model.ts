@@ -398,6 +398,7 @@ function summarizeProviderScenarioFlagExclusions() {
         'buildKeyEnv',
         'sendSource',
         'sendFile',
+        'buildEnv',
         'stepsFile',
         'textStdin',
         'proxyHost',

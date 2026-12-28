@@ -146,6 +146,18 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
   expect(sdk.assets.delete).toHaveBeenCalledWith('asset', expect.anything());
 });
 
+test('gives named variables only to the compile call', async () => {
+  const { run, api, context, sync, xcodebuild } = setup();
+  Object.assign(context, { variables: { TOKEN: 'variable-secret' } });
+  await run();
+  expect(xcodebuild.mock.calls[0]![1]).toEqual({
+    upload: { signedUploadUrl: 'upload' },
+    env: ['TOKEN=variable-secret'],
+  });
+  const others = [api.create, api.createClient, sync, sdk.assets.getOrCreate, context.log];
+  expect(JSON.stringify(others.map((call) => call.mock.calls))).not.toContain('variable-secret');
+});
+
 test('reports the machine while queued and waits for termination after delete', async () => {
   const { run, api, context } = setup();
   const status = (state: string) => ({ metadata: { id: 'machine' }, status: { state } });

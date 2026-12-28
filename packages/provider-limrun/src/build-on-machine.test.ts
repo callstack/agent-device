@@ -55,7 +55,11 @@ async function staged(files: Record<string, string>, options: Partial<MachineBui
   };
   const prepare = () =>
     limrunPlugin().contributes[0]!.build!.prepareOnMachine!({ ...request, ...options });
-  return { log, prepare, stream, run: async () => await (await prepare())(machine, context) };
+  const run = async (variables?: Record<string, string>) =>
+    await (
+      await prepare()
+    )(machine, { ...context, variables });
+  return { log, prepare, stream, run };
 }
 
 const project = 'ios/Demo.xcodeproj/project.pbxproj';
@@ -150,6 +154,28 @@ test('redacts the machine token from compiler output and names a missing app', a
     status: 'FAILED',
   });
   await expect(run()).rejects.toThrow('Xcode build failed. error: bad [REDACTED]');
+});
+
+test('gives named variables only to the compile call and hides them in its errors', async () => {
+  const { run, stream } = await staged({ 'package.json': expo });
+  const variables = { TOKEN: 'variable-secret==', PEM: 'first-line-value\nsecond-line-value' };
+  await run(variables);
+  expect(sdk.xcodebuild.mock.calls[0]![1]).toEqual({
+    env: ['TOKEN=variable-secret==', 'PEM=first-line-value\nsecond-line-value'],
+  });
+  const others = [sdk.createClient, sdk.sync, sdk.run, sdk.download].map((call) => call.mock.calls);
+  expect(JSON.stringify(others)).not.toMatch(/variable-secret|-line-value/);
+  const lines =
+    'bad variable-secret==\nsecond-line-value\n    export TOKEN\\=variable-secret\\=\\=\n';
+  stream.on.mockImplementation((_event: string, append: (text: string) => void) => append(lines));
+  sdk.xcodebuild.mockReturnValue({
+    stdout: stream,
+    stderr: { on: vi.fn() },
+    exitCode: 65,
+    status: 'FAILED',
+  });
+  const failure: Error = await run(variables).catch((error) => error);
+  expect(failure.message).toBe('Xcode build failed. bad [REDACTED]\n[REDACTED]');
 });
 
 test('packs only the simulator app that this build produced', async () => {

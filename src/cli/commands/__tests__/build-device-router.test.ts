@@ -10,7 +10,7 @@ import { cloudEnv } from '../../../__tests__/cli-cloud-session.fixtures.ts';
 import * as plugins from '../../connection/device-router-plugins.ts';
 import { parseArgs } from '../../parser/args.ts';
 import { previewBuild, sendBuild } from '../build.ts';
-import { approval, artifact, fakeBuilder, fakeDevice } from './build.fixtures.ts';
+import { approval, approvalArgs, artifact, fakeBuilder, fakeDevice } from './build.fixtures.ts';
 
 const clock = vi.hoisted(() => ({ beat: Promise.withResolvers<void>() }));
 vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
@@ -91,10 +91,15 @@ function builder(work?: MachineBuild) {
   return { run: () => assert.fail('own account'), prepareOnMachine };
 }
 
-async function build(support: BuildSupport = builder(), args = '', login = false) {
+async function build(
+  support: BuildSupport = builder(),
+  args = '',
+  login = false,
+  env: Record<string, string> = {},
+) {
   const host = fakeBuilder(support);
   const { AGENT_DEVICE_SESSION: _, ...cloud } = cloudEnv();
-  Object.assign(host.env, cloud, login && { AGENT_DEVICE_CLOUD_API_KEY: undefined });
+  Object.assign(host.env, cloud, env, login && { AGENT_DEVICE_CLOUD_API_KEY: undefined });
   if (login)
     writeCliSession({
       stateDir: cloud.AGENT_DEVICE_STATE_DIR,
@@ -118,7 +123,8 @@ async function build(support: BuildSupport = builder(), args = '', login = false
     });
   });
   const failed = inspect(failure, { depth: Infinity, maxStringLength: Infinity });
-  assert.ok(![stdout, stderr, failed].join().includes(token));
+  for (const hidden of [token, ...Object.values(env)])
+    assert.ok(![stdout, stderr, failed].join().includes(hidden), hidden);
   return { host, stdout, stderr, calls, error: failure, details: failure?.details };
 }
 
@@ -447,4 +453,94 @@ test('the own-account path keeps its object, never contacts DeviceRouter and ref
   });
   await withCapturedStdoutAsync(() => previewBuild(host, { ...approval, sendSource: undefined }));
   assert.equal(calls.length, 0);
+});
+
+const variables = { API_TOKEN: 'api-token-value', SIGNING: 'first-line-value\nsecond-line-value' };
+const named = '--env API_TOKEN --env SIGNING';
+
+test.each([
+  ['a value', 'API_TOKEN=api-token-value', 'build_env_invalid'],
+  ['a value from the shell', 'api-token-value', 'build_env_invalid'],
+  ['an unset name', 'Unset_1234', 'build_env_unset'],
+  ['an empty variable', 'EMPTY', 'build_env_unset'],
+  ['the account key', 'AGENT_DEVICE_CLOUD_API_KEY', 'build_env_credential'],
+  ['another credential', 'AGENT_DEVICE_DAEMON_AUTH_TOKEN', 'build_env_credential'],
+  ['the build key', 'KEY', 'build_env_credential', '--build-key-env KEY'],
+  ['a copy of the account key', 'COPY', 'build_env_credential'],
+])('refuses %s in --env before any request', async (_, name, reason, more = '') => {
+  const { calls } = service();
+  const { AGENT_DEVICE_CLOUD_API_KEY: COPY } = cloudEnv();
+  const env = { ...variables, KEY: 'build-account-key', COPY: COPY! };
+  const args = `--env ${name} ${more}`.trim();
+  const { host, error, details } = await build(builder(), args, false, env);
+  expect(details).toMatchObject({ reason });
+  assert.ok(!error!.message.includes(name));
+  Object.assign(host.env, { EMPTY: '' });
+  await expect(preview(host, args)).rejects.toMatchObject({ details: { reason } });
+  assert.equal(calls.length, 0);
+});
+
+test('a login token under another name stops the build before a machine starts', async () => {
+  const { sent } = service();
+  const env = { COPY: 'login-access-token' };
+  const { details } = await build(builder(), '--env COPY', true, env);
+  expect(details).toMatchObject({ reason: 'build_env_credential' });
+  assert.equal(sent('POST ').length, 0);
+});
+
+test('the preview and its next command name the variables and never show a value', async () => {
+  service();
+  const { host } = await build(builder(), '--max-usd x', false, variables);
+  Object.assign(host.env, { MODE: 'qa' });
+  const text = await preview(host, `${named} --env MODE`);
+  assert.match(text, /can read API_TOKEN, SIGNING, MODE\. Build errors can show MODE: .* under 8/);
+  assert.match(text, /--max-usd 1.25 --env API_TOKEN --env SIGNING --env MODE$/m);
+  const json = await preview(host, `${named} --json`);
+  expect(JSON.parse(json).data.variables).toEqual(Object.keys(variables));
+  for (const value of ['api-token-value', 'first-line', 'second-line'])
+    assert.ok(![text, json].join().includes(value));
+});
+
+test.each(['success', 'failure', 'Ctrl-C'])(
+  'gives the values to the build only and hides them after %s',
+  async (scenario) => {
+    const { calls } = service();
+    const work =
+      (outDir: string): MachineBuild =>
+      async (_, { signal, log, variables: given }) => {
+        expect(given).toEqual(variables);
+        log(`read ${variables.API_TOKEN} and second-line-value`);
+        if (scenario === 'success') return artifact(outDir);
+        const text = `bad ${variables.API_TOKEN}: second-line-value`;
+        if (scenario === 'failure') throw Object.assign(new Error(text), { cause: text });
+        const stopped = untilAborted(signal);
+        cancel();
+        return await stopped.catch(() => assert.fail(text));
+      };
+    const prepareOnMachine = vi.fn<NonNullable<BuildSupport['prepareOnMachine']>>(
+      async ({ outDir }) => work(outDir),
+    );
+    const support = { ...builder(), prepareOnMachine, variables: true as const };
+    const result = await build(support, `${named} --json`, false, variables);
+    assert.match(result.stderr, /read \[redacted\] and \[redacted\]/);
+    assert.ok(!JSON.stringify([result.stdout, result.error?.message]).includes('second-line'));
+    assert.equal(result.error === undefined, scenario === 'success');
+    if (scenario === 'failure') assert.match(result.error!.message, /bad \[redacted\]/);
+    for (const sent of [calls, prepareOnMachine.mock.calls])
+      assert.doesNotMatch(JSON.stringify(sent), /api-token-value|-line-value/);
+  },
+);
+
+test('a builder without variable support refuses on both routes before it starts', async () => {
+  const { sent } = service();
+  const support = builder();
+  const { error, details } = await build(support, named, false, variables);
+  assert.match(error!.message, /does not support --env/);
+  expect(details).toMatchObject({ reason: 'build_provider_unavailable' });
+  assert.equal(sent('POST ').length, 0);
+  expect(support.prepareOnMachine).not.toHaveBeenCalled();
+  const host = fakeBuilder(support);
+  Object.assign(host.env, variables);
+  const { flags } = parseArgs([...approvalArgs, '--env', 'API_TOKEN']);
+  await expect(sendBuild(host, flags, fakeDevice().client)).rejects.toThrow(/support --env/);
 });
