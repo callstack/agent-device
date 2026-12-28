@@ -255,8 +255,8 @@ export async function runAppleRunnerCommand(
         ...READ_ONLY_RESEND_POLICY,
         maxAttempts: budget.maxAttempts,
         shouldRetry: (error, attempt) => {
-          assertRunnerRequestActive(options.requestId);
           if (readRunnerRestartFirstError(recycleKey) === error) return false;
+          assertRunnerRequestActive(options.requestId);
           if (isRunnerBusyError(error) && error instanceof AppError) lastBusyRefusal = error;
           return budget.resends(error, attempt);
         },

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
+import { withRequestDeadline } from '@agent-device/test-kit';
 import { Deadline } from '../host.ts';
-import type { RunnerCommand } from '../runner-contract.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
 import { makeRunnerSession } from './runner-session-fixtures.ts';
@@ -53,11 +57,21 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
+function rejectOnAbort(signal: AbortSignal): Promise<never> {
+  return new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+
 type Scenario = {
   name: string;
   requestId: string;
-  command: RunnerCommand;
   readOnly: boolean;
+  useRealDeadline?: true;
   run: (requestId: string) => Promise<void>;
 };
 
@@ -65,7 +79,6 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: 'connect failure whose restart exhausts the remaining 60 s budget returns the first error',
     requestId: 'req-restart-connect-failure',
-    command: { command: 'tap', x: 120, y: 240 },
     readOnly: false,
     run: async (requestId) => {
       const firstCause = new Error('connect ECONNREFUSED 127.0.0.1:8100');
@@ -124,7 +137,6 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: 'preflight failure with no remaining 60 s time skips restart and returns dispatched no',
     requestId: 'req-restart-preflight-failure',
-    command: { command: 'tap', x: 120, y: 240 },
     readOnly: false,
     run: async (requestId) => {
       const preflightError = new AppError('COMMAND_FAILED', 'Runner readiness refused', {
@@ -162,7 +174,6 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: 'read-only snapshot stops retrying through the restart ledger when restart readiness exhausts the 60 s budget',
     requestId: 'req-restart-readonly-snapshot',
-    command: { command: 'snapshot' },
     readOnly: true,
     run: async (requestId) => {
       const firstCause = new Error('connect ECONNREFUSED 127.0.0.1:8100');
@@ -231,9 +242,143 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
+    name: 'read-only snapshot cancelled at the real 60 s request deadline preserves the first error',
+    requestId: 'req-restart-real-deadline-cancel',
+    readOnly: true,
+    useRealDeadline: true,
+    run: async (requestId) => {
+      const firstCause = new Error('connect ECONNREFUSED 127.0.0.1:8100');
+      const firstError = new AppError(
+        'COMMAND_FAILED',
+        'Runner did not accept connection',
+        {
+          reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
+          runnerConnectFailureReason: 'runner_connect_refused',
+          dispatched: 'no',
+        },
+        firstCause,
+      );
+      mockEnsureRunnerSession
+        .mockImplementationOnce(async () => {
+          await sleep(7_000);
+          return makeRunnerSession({ port: 8100, state: 'starting' });
+        })
+        .mockImplementationOnce(async (_device, options) => {
+          assert.equal(options?.startupTimeoutMs, 8_000);
+          await sleep(3_000);
+          return makeRunnerSession({
+            port: 8101,
+            state: 'starting',
+            // Longer than the 5 s left on the request so the real request deadline aborts first.
+            launchDeadline: Deadline.fromTimeoutMs(6_000),
+          });
+        });
+      mockExecuteRunnerCommandWithSession
+        .mockImplementationOnce(async () => {
+          await sleep(45_000);
+          throw firstError;
+        })
+        .mockImplementationOnce(async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
+          assert.ok(signal instanceof AbortSignal);
+          return await rejectOnAbort(signal);
+        });
+
+      let commandError: unknown;
+      const deadlineError = withRequestDeadline(
+        requestId,
+        NORMAL_REQUEST_DEADLINE_MS,
+        async () => {
+          try {
+            await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' }, { requestId });
+          } catch (error) {
+            commandError = error;
+            throw error;
+          }
+          return { ok: true, data: {} };
+        },
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(NORMAL_REQUEST_DEADLINE_MS);
+      const settled = await deadlineError;
+
+      assert.equal(commandError, firstError);
+      assert.ok(settled instanceof AppError);
+      assert.equal(settled.details?.reason, 'daemon_request_timeout');
+      assert.equal(settled.details?.causeReason, 'IOS_RUNNER_CONNECT_TIMEOUT');
+      assert.equal(settled.details?.runnerConnectFailureReason, 'runner_connect_refused');
+      assert.equal(settled.details?.dispatched, 'no');
+      assert.equal(settled.cause, firstError);
+      assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+      assert.equal(mockEnsureRunnerSession.mock.calls[1]?.[1]?.startupTimeoutMs, 8_000);
+      assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
+    },
+  },
+  {
+    name: 'user cancellation before the 60 s deadline stays a cancellation',
+    requestId: 'req-restart-user-cancel',
+    readOnly: false,
+    run: async (requestId) => {
+      const controller = new AbortController();
+      let canceled = false;
+      appleRunnerTestHost.update({
+        getRequestSignal: (id) => (id === requestId ? controller.signal : undefined),
+        isRequestCanceled: (id) => id === requestId && canceled,
+      });
+      const firstError = new AppError('COMMAND_FAILED', 'Runner did not accept connection', {
+        reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
+        runnerConnectFailureReason: 'runner_connect_refused',
+        dispatched: 'no',
+      });
+      mockEnsureRunnerSession
+        .mockResolvedValueOnce(makeRunnerSession({ port: 8100, state: 'ready' }))
+        .mockImplementationOnce(async (_device, options) => {
+          assert.equal(options?.startupTimeoutMs, 40_000);
+          await sleep(5_000);
+          return makeRunnerSession({
+            port: 8101,
+            state: 'starting',
+            launchDeadline: Deadline.fromTimeoutMs(35_000),
+          });
+        });
+      mockExecuteRunnerCommandWithSession
+        .mockImplementationOnce(async () => {
+          await sleep(20_000);
+          throw firstError;
+        })
+        .mockImplementationOnce(async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
+          assert.ok(signal instanceof AbortSignal);
+          return await rejectOnAbort(signal);
+        });
+
+      const cancelTimer = setTimeout(() => {
+        canceled = true;
+        controller.abort(createRequestCanceledError());
+      }, 30_000);
+      const settled = runAppleRunnerCommand(
+        IOS_SIMULATOR,
+        { command: 'tap', x: 120, y: 240 },
+        { requestId },
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+      clearTimeout(cancelTimer);
+      const error = await settled;
+
+      assert.equal(isRequestCanceledError(error), true);
+      assert.notEqual(error, firstError);
+      assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+      assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
+    },
+  },
+  {
     name: 'restart goes ahead with the remaining 40 s of a 60 s request and recovers',
     requestId: 'req-restart-goes-ahead',
-    command: { command: 'tap', x: 120, y: 240 },
     readOnly: false,
     run: async (requestId) => {
       const secondSession = makeRunnerSession({ port: 8101, state: 'starting' });
@@ -293,7 +438,11 @@ for (const scenario of SCENARIOS) {
   test(scenario.name, async () => {
     vi.useFakeTimers();
     try {
-      admitNormalRequest(scenario.requestId, scenario.readOnly);
+      if (scenario.useRealDeadline) {
+        appleRunnerTestHost.update({ emitDiagnostic: vi.fn() });
+      } else {
+        admitNormalRequest(scenario.requestId, scenario.readOnly);
+      }
       await scenario.run(scenario.requestId);
     } finally {
       vi.useRealTimers();
