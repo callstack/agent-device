@@ -425,6 +425,21 @@ test.each([
   },
 );
 
+test('syncs only an app folder that has its own lockfile', async () => {
+  const { run, sync, xcodebuild } = setup();
+  const sourceDir = await mkdtempForTest('build-input-');
+  const dir = path.join(sourceDir, 'demo');
+  await fs.mkdir(dir);
+  await fs.writeFile(path.join(dir, 'package.json'), '{"dependencies":{"expo":"*"}}');
+  await fs.writeFile(path.join(dir, 'package-lock.json'), '{}');
+  await run({ sourceDir, projectDir: 'demo' });
+  expect(sync).toHaveBeenCalledWith(dir, expect.anything());
+  expect(xcodebuild).toHaveBeenCalledWith(
+    { scheme: 'Demo', configuration: 'Debug', sdk: 'iphonesimulator' },
+    { upload: { signedUploadUrl: 'upload' } },
+  );
+});
+
 test('refuses ambiguous staged projects before connecting', async () => {
   const { run } = setup();
   const sourceDir = await mkdtempForTest('build-input-');

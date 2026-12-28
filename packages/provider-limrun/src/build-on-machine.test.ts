@@ -112,6 +112,129 @@ test.each<[string, Record<string, string>, Partial<MachineBuildRequest>, object]
   },
 );
 
+const rn = (more: object = {}) =>
+  JSON.stringify({ dependencies: { expo: '58', 'react-native': '0.89' }, ...more });
+const local = (version: string) => rn({ devDependencies: { shared: version } });
+const rootLock = { 'package.json': '{}', 'package-lock.json': '' };
+const nested = { ...rootLock, 'app/package.json': rn(), 'app/yarn.lock': '' };
+const nestedBare = {
+  ...rootLock,
+  'app/yarn.lock': '',
+  ...Object.fromEntries(Object.entries(bare).map(([name, text]) => ['app/' + name, text])),
+};
+const whole = { reactNative: { expoAppDir: 'app' } };
+const workspace = 'ios/Demo.xcworkspace';
+
+test.each<[string, Record<string, string>, string, string, object, object | undefined]>([
+  ['an app with its own lockfile', nested, 'app', 'app', {}, undefined],
+  ['a bare app with its own lockfile', nestedBare, 'app', 'app', { workspace }, undefined],
+  ['a bare app from its ios folder', nestedBare, 'app/ios', 'app', { workspace }, undefined],
+  [
+    'a workspace below the Git root',
+    {
+      ...rootLock,
+      'js/package.json': '{"workspaces":["apps/*"]}',
+      'js/bun.lock': '',
+      'js/apps/a/package.json': local('workspace:*'),
+    },
+    'js/apps/a',
+    'js',
+    {},
+    { reactNative: { expoAppDir: 'apps/a' } },
+  ],
+  [
+    'an app that the root workspaces do not list',
+    { ...nested, 'package.json': '{"workspaces":["packages/*"]}' },
+    'app',
+    'app',
+    {},
+    undefined,
+  ],
+  [
+    'an app with a local dependency inside its folder',
+    { ...nested, 'app/package.json': local('file:./modules/x') },
+    'app',
+    'app',
+    {},
+    undefined,
+  ],
+  ...['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock'].map(
+    (lock): [string, Record<string, string>, string, string, object, object] => [
+      `a workspace with one ${lock}`,
+      { 'package.json': '{"workspaces":["app"]}', [lock]: '', 'app/package.json': rn() },
+      'app',
+      '.',
+      {},
+      whole,
+    ],
+  ),
+  ...['file:../x', 'link:../x', '../x', 'workspace:*'].map(
+    (version): [string, Record<string, string>, string, string, object, object] => [
+      `an app that depends on ${version}`,
+      { ...nested, 'app/package.json': local(version) },
+      'app',
+      '.',
+      {},
+      whole,
+    ],
+  ),
+  ...['["./a*/"]', '{"packages":["{app,web}"]}'].map(
+    (list): [string, Record<string, string>, string, string, object, object] => [
+      `an app that the root lists in ${list}`,
+      { ...nested, 'package.json': `{"workspaces":${list}}` },
+      'app',
+      '.',
+      {},
+      whole,
+    ],
+  ),
+  ['no lockfile', { 'package.json': '{}', 'app/package.json': rn() }, 'app', '.', {}, whole],
+  ['an app at the Git root', { 'package.json': rn(), 'yarn.lock': '' }, '.', '.', {}, undefined],
+  [
+    'a native app without package.json',
+    { ...rootLock, 'app/yarn.lock': '', 'app/Demo.xcodeproj/project.pbxproj': settings('Debug') },
+    'app',
+    '.',
+    { project: 'app/Demo.xcodeproj' },
+    undefined,
+  ],
+])('syncs the right folder for %s', async (_, files, projectDir, folder, want, options) => {
+  const { run, log } = await staged(files, { projectDir });
+  await run();
+  const [synced] = sdk.sync.mock.calls[0]!;
+  expect(sdk.xcodebuild).toHaveBeenCalledWith(expect.objectContaining(want), options);
+  const root = path.join(synced, path.relative(folder, '.'));
+  await expect(fs.access(path.join(root, Object.keys(files)[0]!))).resolves.toBeUndefined();
+  expect(path.relative(root, synced) || '.').toBe(folder);
+  const notes = log.mock.calls.flat().filter((line: string) => line.includes('--send-file'));
+  expect(notes).toHaveLength(folder === '.' ? 0 : 1);
+  if (folder !== '.') expect(notes[0]).toContain(JSON.stringify(folder));
+});
+
+test('sends the whole repository when a link leaves the app folder', async () => {
+  const { prepare, run } = await staged(nested, { projectDir: 'app' });
+  await prepare();
+  await run();
+  const [folder] = sdk.sync.mock.calls[0]!;
+  await fs.symlink('../package.json', path.join(folder, 'shared.json'));
+  await run();
+  expect(sdk.sync.mock.calls[1]![0]).toBe(path.dirname(folder));
+});
+
+test('names files from the Git root when only the app folder is sent', async () => {
+  const { run, stream } = await staged(nested, { projectDir: 'app' });
+  stream.on.mockImplementation((_event: string, append: (text: string) => void) =>
+    append('/Users/limrun/work/source/ios/A.swift:1: error: bad\n'),
+  );
+  sdk.xcodebuild.mockReturnValue({
+    stdout: stream,
+    stderr: stream,
+    exitCode: 65,
+    status: 'FAILED',
+  });
+  await expect(run()).rejects.toThrow('Xcode build failed. app/ios/A.swift:1: error: bad');
+});
+
 test.each([
   [
     'a custom configuration',

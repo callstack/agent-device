@@ -145,7 +145,7 @@ agent-device connect limrun --session demo --platform ios
 agent-device install /path/to/app.tar.gz --platform ios --session demo
 ```
 
-At the Git root, Limrun detects the project. In a subfolder, the builder looks for one staged Xcode workspace or project, an Expo dependency in `package.json`, then a workspace or project under `ios/`. A workspace takes precedence over a project in the same folder. For a subfolder app, include a `package.json` at the repository root (a workspace root with its lockfile works) to avoid `no .xcodeproj found`. The upload includes staged files from the whole repository.
+At the Git root, Limrun detects the project. In a subfolder, the builder looks for one staged Xcode workspace or project, an Expo dependency in `package.json`, then a workspace or project under `ios/`. A workspace takes precedence over a project in the same folder. For a subfolder app without its own lockfile, include a `package.json` at the repository root (a workspace root with its lockfile works) to avoid `no .xcodeproj found`. The upload includes staged files from the whole repository, or only the app folder if [the app has its own lockfile](/docs/commands#build-and-verify-an-ios-app).
 
 Each build uses a fresh Xcode machine with snapshots off. Limrun applies `--max-build-minutes` as the machine’s hard timeout. The machine handles source upload and compilation. Download and simulator verification happen separately. The builder requests machine deletion after compilation and app deletion after download. If the create reply is lost, it checks once for the build ID label and requests deletion if found. An empty lookup can miss a machine that appears later.
 

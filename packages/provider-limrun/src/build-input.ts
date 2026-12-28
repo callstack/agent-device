@@ -35,7 +35,13 @@ async function nativeProject(root: string, dir: string) {
   }
 }
 
-type BuildInput = { project?: string; workspace?: string; expoAppDir?: string };
+type BuildInput = {
+  project?: string;
+  workspace?: string;
+  expoAppDir?: string;
+  /** The staged folder to sync when it is not the whole repository. Other paths are relative to it. */
+  syncDir?: string;
+};
 
 export async function buildInput(request: BuildRequest): Promise<BuildInput> {
   const { target, maxMinutes, sourceDir, projectDir, configuration } = request;
@@ -95,6 +101,75 @@ async function selectProject(sourceDir: string, dir: string): Promise<BuildInput
   );
 }
 
+/** React Native keeps package.json next to the ios folder. */
+function appFolder(dir: string) {
+  return path.posix.basename(dir) === 'ios' ? path.posix.dirname(dir) : dir;
+}
+
+const LOCKFILE =
+  /^(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/;
+
+/**
+ * The machine installs dependencies only at the synced root. For a React Native or Expo app, that is
+ * the nearest folder with a lockfile, unless the app needs files outside that folder.
+ */
+export async function fromLockfile<T extends BuildInput>(request: MachineBuildRequest, input: T) {
+  const { sourceDir, projectDir } = request;
+  if (projectDir === '.') return input;
+  const app = input.expoAppDir ?? appFolder(stagedDir(projectDir));
+  const manifest = await readable(app, () => readManifest(sourceDir, app));
+  if (!manifest?.dependencies?.expo && !manifest?.dependencies?.['react-native']) return input;
+  let syncDir = app;
+  while (
+    syncDir !== '.' &&
+    !(await fs.readdir(path.join(sourceDir, syncDir))).some((file) => LOCKFILE.test(file))
+  )
+    syncDir = path.posix.dirname(syncDir);
+  if (syncDir === '.' || (await needsOutside(sourceDir, syncDir, app))) return input;
+  const inside = (file?: string) => (file && path.posix.relative(syncDir, file)) || undefined;
+  return {
+    ...input,
+    project: inside(input.project),
+    workspace: inside(input.workspace),
+    expoAppDir: inside(input.expoAppDir),
+    syncDir,
+  };
+}
+
+async function needsOutside(sourceDir: string, root: string, app: string) {
+  const read = async (dir: string) =>
+    (await readable(dir, () => readManifest(sourceDir, dir))) ?? {};
+  const outside = (from: string, target: string) =>
+    path.relative(root, path.join(from, target)).split(path.sep)[0] === '..';
+  for (const dir of [app, root]) {
+    const { dependencies, devDependencies, optionalDependencies, ...rest } = await read(dir);
+    const groups = [dependencies, devDependencies, optionalDependencies];
+    for (const group of [...groups, rest.overrides, rest.resolutions])
+      for (const version of Object.values(group ?? {}).map(String)) {
+        if (version.startsWith('workspace:') && root === app && !rest.workspaces) return true;
+        const target = version.replace(/^(?:file|link|portal):/, '');
+        if (target.startsWith('.') && outside(dir, target)) return true;
+      }
+  }
+  for (let dir = root; dir !== '.';) {
+    dir = path.posix.dirname(dir);
+    const { workspaces } = await read(dir);
+    const member = path.posix.relative(dir, app);
+    const listed = [workspaces?.packages ?? workspaces ?? []]
+      .flat()
+      .some((glob: string) => path.posix.matchesGlob(member, path.posix.join(glob, '.')));
+    if (listed) return true;
+  }
+  // The SDK refuses a link that leaves the synced folder.
+  const options = { recursive: true, withFileTypes: true } as const;
+  for (const entry of await fs.readdir(path.join(sourceDir, root), options)) {
+    if (!entry.isSymbolicLink()) continue;
+    const target = await fs.readlink(path.join(entry.parentPath, entry.name));
+    if (outside(path.relative(sourceDir, entry.parentPath), target)) return true;
+  }
+  return false;
+}
+
 type MachineInput = BuildInput & {
   scheme?: string;
   reactNative: boolean;
@@ -110,8 +185,7 @@ export async function machineInput(request: MachineBuildRequest): Promise<Machin
   if (request.platform !== 'ios') refuse('This builder supports only iOS.');
   checkFlag(request.configuration);
   const dir = stagedDir(projectDir);
-  // React Native keeps package.json next to the ios folder.
-  const root = path.posix.basename(dir) === 'ios' ? path.posix.dirname(dir) : dir;
+  const root = appFolder(dir);
   const manifest = await readable(root, () => readManifest(sourceDir, root));
   const { expo, 'react-native': native } = manifest?.dependencies ?? {};
   const reactNative = Boolean(expo ?? native);

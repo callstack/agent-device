@@ -32,14 +32,15 @@ type XcodeBuildOptions = NonNullable<Parameters<XcodeClient['xcodebuild']>[1]>;
 
 const MAX_HELD_CHARACTERS = 4 * 1024 * 1024;
 
-function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
+function buildDiagnostics(secrets: (string | undefined)[], hidden: string[], syncDir?: string) {
+  const folder = syncDir ? `${syncDir}/` : '';
   const errors = new Set<string>();
   let tail = '';
   let remaining = 4000;
   let overflow = false;
   function collect(redacted: string) {
     const line = redacted
-      .replaceAll('/Users/limrun/work/source/', '')
+      .replaceAll('/Users/limrun/work/source/', () => folder)
       .replaceAll('/Users/limrun/work/', '');
     if (!line) return;
     tail = (tail ? tail + '\n' + line : line).slice(-4000);
@@ -114,6 +115,8 @@ type CompileOptions = {
   context: Pick<BuildContext, 'signal' | 'stage' | 'log' | 'variables'>;
   secrets: (string | undefined)[];
   project: XcodeProjectConfig;
+  /** The folder in the staged source to sync. Without it, the whole source is synced. */
+  syncDir?: string;
   options?: XcodeBuildOptions;
   /** Runs on the machine between the sync and the compile. */
   beforeCompile?(xcode: XcodeClient): Promise<void>;
@@ -123,7 +126,7 @@ type CompileOptions = {
 
 /** Syncs the staged source and compiles it. The caller owns the machine. */
 export async function compileProject(build: CompileOptions): Promise<XcodeClient> {
-  const { request, context, secrets, project } = build;
+  const { request, context, secrets, project, syncDir } = build;
   const variables = Object.entries(context.variables ?? {});
   const lines = linesToHide(variables.map(([, value]) => value));
   // Hidden in one pass: a value inside a secret must not leave the rest of the secret.
@@ -132,13 +135,17 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
   const env = variables.map(([name, value]) => `${name}=${value}`);
   const options = env.length ? { ...build.options, env } : build.options;
   const { signal, log } = context;
-  const diagnostics = buildDiagnostics(secrets, hidden);
+  const diagnostics = buildDiagnostics(secrets, hidden, syncDir);
   let interrupted: string | undefined;
   try {
     const xcode = await build.connect();
     signal.throwIfAborted();
     context.stage?.('uploading');
-    await xcode.sync(request.sourceDir, {
+    if (syncDir)
+      log(
+        `Sending only ${JSON.stringify(syncDir)}, which has its own lockfile. Files outside it are not sent, even with --send-file.`,
+      );
+    await xcode.sync(path.join(request.sourceDir, syncDir ?? '.'), {
       watch: false,
       install: false,
       include: () => true,

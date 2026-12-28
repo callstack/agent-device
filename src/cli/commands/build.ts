@@ -231,7 +231,7 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
           `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
         variablesNote,
         warning,
-        `Would send ${total}. Use --json for the full list. ${quoted ? 'No source was sent. Nothing was billed.' : 'Nothing sent or billed.'}`,
+        `Would send up to ${total}. Use --json for the full list. ${quoted ? 'No source was sent. Nothing was billed.' : 'Nothing sent or billed.'}`,
         quoted?.quote && `${quoted.quote.payment}\n${quoted.quote.next}`,
         quoted?.quoteError && [quoted.quoteError.message, quoted.quoteError.hint].join(' ').trim(),
       ]
