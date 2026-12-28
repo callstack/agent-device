@@ -266,10 +266,12 @@ current screen before acting again. A screen that animates on its own more slowl
 window can still be misread as a back navigation; any finite window has that limit, so also run
 `snapshot` after `back` on a screen with auto-advancing content.
 
-In a window that does not fill the screen, such as a small window on an iPad, the change must also
-last: the runner samples until one starts at least 1 s later, and a sample that matches the one before
-the swipe answers `BACK_SWIPE_NO_CHANGE`; one that cannot be taken answers `BACK_SWIPE_UNVERIFIED`. The swipe starts on that window's own edge, where iPadOS takes the touch,
-squeezes the window and lets it spring back.
+In a window that is not proven to fill the device's only screen, such as a small window on an iPad,
+the change must also last: the runner samples until one starts at least 1 s later, and a sample that
+matches the one before the swipe answers `BACK_SWIPE_NO_CHANGE`; one that cannot be taken answers
+`BACK_SWIPE_UNVERIFIED`. A foldable's lit-panel window skips this wait. The swipe starts just inside the
+window's leading edge, at least 8 pt on a simulator and 2 pt on a device. On an iPadOS 26.5 simulator
+the system takes that touch, squeezes the window and lets it spring back.
 
 Each iOS back whose window context resolved logs one `AGENT_DEVICE_RUNNER_BACK_NAVIGATION_BAR_BUTTON`
 line on every exit of the button path, a thrown tap included, with `found` (`skipped`,

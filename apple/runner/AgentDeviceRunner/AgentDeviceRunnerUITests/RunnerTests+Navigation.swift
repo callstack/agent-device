@@ -29,9 +29,9 @@ extension RunnerTests {
   /// caught as changing. It is deliberately independent of `backSwipeVerificationDelay`, so a
   /// faster after-sample does not weaken the guard.
   static let backSwipeStillMarginMs = 250.0
-  /// How long a change must last in a window that does not fill the screen. The swipe starts on that
-  /// window's own edge, where iPadOS takes the touch: it squeezes the window and lets it spring back
-  /// over about 0.4 s (iOS 26.5 simulator), which a sample in between reads as a back.
+  /// How long a change must last in a window not proven to fill the screen. The swipe starts just
+  /// inside that window's leading edge. On an iPadOS 26.5 simulator the system takes that touch,
+  /// squeezes the window and lets it spring back over about 0.4 s; a sample in between reads as a back.
   static let backSwipePlacedWindowHoldMs = 1000.0
 
   /// How long settling may sample: the base budget, or, when longer, the time a still screen needs
