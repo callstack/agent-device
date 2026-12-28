@@ -64,6 +64,7 @@ export type AndroidBuiltSnapshot = {
   occlusionContext: {
     nodes: readonly AndroidRawSnapshotNode[];
     sourceIndexByNodeIndex: ReadonlyMap<number, number>;
+    androidDrawerBackground?: ReadonlySet<number>;
     androidSiblingOrderByNodeIndex: ReadonlyMap<number, AndroidSiblingOrderEvidence>;
   };
   truncated?: boolean;
@@ -93,6 +94,7 @@ type AndroidSnapshotBuildState = {
   /** Largest helper-reported application/window frame, used as the regular viewport fallback. */
   viewport?: Rect;
   presentationBudget: AndroidSnapshotPresentationBudget;
+  drawerBackground?: Set<number>;
   presentationNodes: ReturnType<typeof createAndroidSnapshotPresentationNode>[];
   truncated: boolean;
 };
@@ -173,6 +175,7 @@ export function buildUiHierarchySnapshot(
               : [[nodeIndex, sourceIndex] as const];
           }),
         ),
+        androidDrawerBackground: state.drawerBackground,
         androidSiblingOrderByNodeIndex: collectAndroidSiblingOrders(state.sourceNodes),
       },
       analysis: state.analysis,
@@ -446,6 +449,44 @@ function resolveAndroidDescendantClip(
   return effectiveRect;
 }
 
+// A modal drawer intercepts taps across the content, including the exposed scrim.
+// Read the original siblings before interactive filtering drops their layout wrappers.
+function drawerBackground(
+  node: AndroidNode,
+  state: AndroidSnapshotBuildState,
+): AndroidNode | undefined {
+  if (state.options.raw || node.type !== 'androidx.drawerlayout.widget.DrawerLayout' || !node.rect)
+    return;
+  const children = node.children.filter((child) => !state.hidden.has(child));
+  if (children.length !== 2) return;
+  const content = children.find((child) => child.rect && rectContains(child.rect, node.rect!));
+  const panel = children.find((child) => child !== content);
+  if (!content || !panel?.rect || panel.visibleToUser !== true) return;
+  const a = readAndroidSiblingOrder(content);
+  const b = readAndroidSiblingOrder(panel);
+  const r = panel.rect;
+  if (
+    !a ||
+    !b ||
+    b.order <= a.order ||
+    !isPositiveFiniteRect(r) ||
+    r.width >= node.rect.width ||
+    r.height !== node.rect.height ||
+    r.y !== node.rect.y ||
+    (r.x !== node.rect.x && r.x + r.width !== node.rect.x + node.rect.width)
+  )
+    return;
+  const pending = [panel];
+  while (pending.length) {
+    state.presentationBudget.check('work');
+    const current = pending.pop()!;
+    if (state.hidden.has(current)) continue;
+    if (current.focused) return content;
+    pending.push(...current.children);
+  }
+  return;
+}
+
 function walkAndroidChildren(
   state: AndroidSnapshotBuildState,
   node: AndroidNode,
@@ -459,7 +500,9 @@ function walkAndroidChildren(
   ancestorClip: Rect | undefined,
   systemBar: Pick<RawSnapshotNode, 'bundleId' | 'systemBar'>,
 ): void {
+  const background = drawerBackground(node, state);
   for (const child of node.children) {
+    const start = state.nodes.length;
     walkUiHierarchyNode(
       state,
       child,
@@ -473,6 +516,10 @@ function walkAndroidChildren(
       ancestorClip,
       systemBar,
     );
+    if (child === background) {
+      const covered = (state.drawerBackground ??= new Set<number>());
+      for (let index = start; index < state.nodes.length; index++) covered.add(index);
+    }
     if (state.truncated) return;
   }
 }

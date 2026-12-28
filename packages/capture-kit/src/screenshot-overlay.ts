@@ -79,11 +79,12 @@ export function buildScreenshotOverlayRefs(
   const descendantLabels = buildDescendantOverlayLabels(snapshot.nodes, nodeByIndex);
   const candidatesByRef = new Map<string, OverlayCandidate>();
   for (const node of snapshot.nodes) {
-    if (!isOverlaySourceNode(snapshot, snapshotBounds, node)) continue;
-    const target = resolveOverlayTarget(snapshot.nodes, nodeByIndex, node);
+    if (node.interactionBlocked || !isOverlaySourceNode(snapshot, snapshotBounds, node)) continue;
+    const target = resolveOverlayTarget(snapshot, nodeByIndex, node);
     // The overlay labels each box with the ref an agent would act on, so a target the capture
     // issued no ref for gets no box: nothing can be addressed by it.
-    if (!target?.ref || !target.rect || !hasPositiveRect(target.rect)) continue;
+    if (!target?.ref || target.interactionBlocked || !target.rect || !hasPositiveRect(target.rect))
+      continue;
     const label = resolveOverlayLabel(node, target, descendantLabels);
     const score = scoreOverlayCandidate(node, target, label);
     const overlaySourceRect = resolveOverlaySourceRect(snapshot, target, snapshot.nodes);
@@ -196,10 +197,22 @@ function isOverlaySourceNode(
 }
 
 function resolveOverlayTarget(
-  nodes: SnapshotState['nodes'],
+  snapshot: SnapshotState,
   nodeByIndex: ReadonlyMap<number, SnapshotNode>,
   node: SnapshotNode,
 ): SnapshotNode | null {
+  const { nodes } = snapshot;
+  // Android menu rows can lose their wrapper in the interactive tree. Promoting
+  // every title to the ListView would place one ref between unrelated rows.
+  if (
+    snapshot.backend === 'android' &&
+    node.type === 'android.widget.TextView' &&
+    node.parentIndex !== undefined &&
+    nodeByIndex.get(node.parentIndex)?.type === 'android.widget.ListView' &&
+    node.ref &&
+    hasPositiveRect(node.rect)
+  )
+    return node;
   const nearest = (predicate: (ancestor: SnapshotNode) => boolean) =>
     findSnapshotAncestor(nodes, node, nodeByIndex, (ancestor) =>
       predicate(ancestor) ? ancestor : null,

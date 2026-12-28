@@ -34,6 +34,8 @@ export type SnapshotOcclusionContextEvidence = {
   nodes: readonly RawSnapshotNode[];
   /** Public input node index to its corresponding index in `nodes`. */
   sourceIndexByNodeIndex: ReadonlyMap<number, number>;
+  /** Source nodes in the content layer behind a focused AndroidX drawer. */
+  androidDrawerBackground?: ReadonlySet<number>;
   /** Exact Android order plus an opaque original-sibling group (API 24+). */
   androidSiblingOrderByNodeIndex?: ReadonlyMap<number, AndroidSiblingOrderEvidence>;
 };

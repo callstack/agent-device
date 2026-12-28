@@ -534,3 +534,40 @@ test('buildScreenshotOverlayRefs reads each parent link a bounded number of time
   );
   assert.ok(parentReads < 20 * depth, `read ${parentReads} parent links for ${depth} nodes`);
 });
+
+test('Android menu text keeps separate row refs while blocked background controls stay out', () => {
+  const snapshot = makeSnapshotState(
+    [
+      {
+        index: 0,
+        type: 'android.widget.Button',
+        label: 'Search',
+        interactionBlocked: 'covered',
+        rect: { x: 0, y: 0, width: 80, height: 50 },
+      },
+      {
+        index: 1,
+        type: 'android.widget.ListView',
+        hittable: true,
+        rect: { x: 320, y: 56, width: 392, height: 192 },
+      },
+      ...['Screen saver', 'Settings'].map((label, i) => ({
+        index: i + 2,
+        parentIndex: 1,
+        type: 'android.widget.TextView',
+        label,
+        rect: { x: 352, y: 82 + i * 96, width: 328, height: 43 },
+      })),
+    ],
+    { backend: 'android' },
+  );
+  const refs = buildScreenshotOverlayRefs(snapshot, 720, 1600);
+  assert.deepEqual(
+    refs.map((r) => [r.ref, r.label]),
+    [
+      ['e3', 'Screen saver'],
+      ['e4', 'Settings'],
+    ],
+  );
+  assert.ok(refs[0]!.center.y < 152 && refs[1]!.center.y > 152);
+});
