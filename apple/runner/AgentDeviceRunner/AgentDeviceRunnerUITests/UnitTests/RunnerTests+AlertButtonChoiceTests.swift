@@ -254,20 +254,31 @@ extension RunnerTests {
     }
   }
 
-  /// The button the app answers proves that the choice, made from the snapshot, reached the live button.
+  /// Each row behind the sheet also has a "Cancel". The button the app answers proves that the choice,
+  /// made from the snapshot, reached the live button, and the rows must not add reads.
   @MainActor
-  func testAlertDismissPressesTheCancelOfAHalfHeightSheet() throws {
-    let answer = try answerDeclineChoiceAlert(
-      extraArguments: ["--agent-device-alert-half-sheet"], presenting: app.buttons["Cancel"]
-    ) { alert in
-      XCTAssertEqual(alert.source, .dismissPopup)
-      let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
-      XCTAssertTrue(response.ok, String(describing: response.error))
-      guard case .absent = resolveAlert(app: app, deadline: alertTestDeadline) else {
-        return XCTFail("the sheet must be gone")
+  func testAlertDismissPressesTheCancelOfAHalfHeightSheetInAFixedNumberOfReads() throws {
+    let reads = try ["40", "400"].map { rows in
+      var reads = 0
+      let answer = try answerDeclineChoiceAlert(
+        extraArguments: ["--agent-device-alert-half-sheet", "-agent-device-long-table", rows],
+        presenting: app.staticTexts["Delete this draft?"]
+      ) { alert in
+        XCTAssertEqual(alert.source, .dismissPopup)
+        let twins = app.buttons.matching(NSPredicate(format: "label == %@", "Cancel")).count
+        XCTAssertEqual(twins, Int(rows)! + 1, "XCTest sees the button of every row")
+        modalReadCountForTesting = 0
+        let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
+        reads = modalReadCountForTesting
+        XCTAssertTrue(response.ok, String(describing: response.error))
+        guard case .absent = resolveAlert(app: app, deadline: alertTestDeadline) else {
+          return XCTFail("the sheet must be gone")
+        }
       }
+      XCTAssertEqual(answer, "Cancel", "\(rows) rows")
+      return reads
     }
-    XCTAssertEqual(answer, "Cancel")
+    XCTAssertEqual(Set(reads).count, 1, "reads at 40 and 400 rows: \(reads)")
   }
 
   /// The dialog in front has no dismiss region, and the sheet behind it has one.

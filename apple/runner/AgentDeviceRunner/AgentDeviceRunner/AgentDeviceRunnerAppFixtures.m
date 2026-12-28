@@ -85,7 +85,9 @@ static UIViewController *RunnerAlertHalfSheetFixture(UILabel *answer) {
   return sheet;
 }
 
+// Each row has a button with the label that a popup over the table can also have.
 @interface AgentDeviceLongTableFixture : UITableViewController
+@property(nonatomic, strong) UILabel *answer;
 @end
 
 @implementation AgentDeviceLongTableFixture
@@ -99,7 +101,14 @@ static UIViewController *RunnerAlertHalfSheetFixture(UILabel *answer) {
   UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"]
       ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
   cell.textLabel.text = [NSString stringWithFormat:@"Table row %ld", (long)indexPath.row];
-  cell.accessoryView = [UIButton buttonWithType:UIButtonTypeDetailDisclosure];
+  UILabel *answer = self.answer;
+  UIAction *cancel = [UIAction actionWithTitle:@"Cancel" image:nil identifier:nil handler:^(UIAction *sender) {
+    (void)sender;
+    answer.text = @"Row cancelled";
+  }];
+  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:cancel];
+  [button sizeToFit];
+  cell.accessoryView = button;
   return cell;
 }
 @end
@@ -830,6 +839,7 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
   BOOL halfSheet = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-half-sheet"];
   if (AgentDeviceLongTableFixture.rowCount > 0) {
     AgentDeviceLongTableFixture *table = [AgentDeviceLongTableFixture new];
+    table.answer = self.alertDeclineAnswer;
     [self addChildViewController:table];
     table.view.frame = self.view.bounds;
     [self.view insertSubview:table.view atIndex:0];
