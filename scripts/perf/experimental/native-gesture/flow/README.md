@@ -662,3 +662,32 @@ and a separate UIKit check. Travel took 399.9 ms for a 400 ms request,
 249.9 ms for default up and 1200 ms for refresh. The refresh control fired
 once. The 16 ms plan lifted at 160 ms including the waits. Every list came
 to rest. No row was selected during these checks.
+
+### Daemon registration and first presses after idle
+
+On INV-0292, use the same disposable iPhone 17 on iOS 26.2 for both
+arms. The registration change (`526c06756f`) woke the client after
+publication. Both daemons registered around 124 ms. From registration
+to SDK return, the median fell from 95.7 to 1.8 ms. Initialization fell
+from 217.5 to 124.2 ms. Startup through app selection fell from 1752 to
+1647 ms. This change affects detached daemon startup across platforms.
+
+With registration wake enabled in both arms, compare the press preparation
+change (`f925214ff0`) in four pairs per case. Measure from press invocation
+to the app selection event. Times are medians in milliseconds.
+
+| Case | Before | After | Faster pairs |
+| --- | ---: | ---: | ---: |
+| Immediate after open without a snapshot | 432.8 | 433.6 | 2/4 |
+| Same open, then idle for 3.3 s | 852.3 | 486.5 | 4/4 |
+| Snapshot, then idle for 3.3 s | 565.6 | 469.0 | 4/4 |
+
+The immediate press already had a sender. It still waited for two matching
+screen observations with a measured gap of 213 ms. After idle, the sender
+started during capture. Each expired sender had one replacement. Each
+press made two live hit checks and selected one row.
+
+In a separate check of the hold change (`956fd1ff45`), the app measured
+122.9 ms and 803.5 ms for 120 and 800 ms requests. The latter triggered
+the long-press recognizer. An ordinary press took 22.0 ms in contact.
+Each produced one down and one up. These runs did not time e2e.
