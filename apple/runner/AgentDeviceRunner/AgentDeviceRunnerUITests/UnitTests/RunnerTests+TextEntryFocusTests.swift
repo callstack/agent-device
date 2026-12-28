@@ -86,6 +86,24 @@ extension RunnerTests {
     XCTAssertTrue(holdsKeyboardFocus(ElementAttributesFixture(.textView, .zero)), "an unanswered key is no refusal")
   }
 
+  @MainActor
+  func testAFailedReadDoesNotEndTheFocusWaitOfAnUnfocusedInput() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let unfocused = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    let target = TextEntryTarget(element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none)
+    var reads = 0
+    var flaky = TextEntryReader(target: target) { _ in
+      reads += 1
+      return reads == 2 ? nil : unfocused
+    }
+    XCTAssertThrowsError(try requireKeyboardFocus(&flaky)) { XCTAssertTrue($0 is TextEntryFocusNotConfirmed) }
+    XCTAssertGreaterThan(reads, 2)
+
+    var unreadable = TextEntryReader(target: target) { _ in nil }
+    XCTAssertNoThrow(try requireKeyboardFocus(&unreadable))
+  }
+
   /// #5658: without focus XCTest refuses every key and ends the runner session, so the fill types
   /// nothing and names the focus, with the software keyboard up or down and with old text or none.
   @MainActor
