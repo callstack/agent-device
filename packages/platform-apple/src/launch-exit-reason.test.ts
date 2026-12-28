@@ -50,62 +50,34 @@ test('the query names the launched process and the fatal messages of three syste
   ]);
 });
 
+test('the reason is one line without known secrets', async () => {
+  const { reason } = read(logged("reason: 'no token=abc123'\n*** First throw"));
+  await expect(reason).resolves.toBe("reason: 'no token=[REDACTED]");
+});
+
 test.each([
-  [
-    'a secret and a call stack',
-    "reason: 'no token=abc123'\n*** First throw",
-    '',
-    "reason: 'no token=[REDACTED]",
-  ],
-  [
-    'a configured pattern',
-    'Fatal error: user-42 failed',
-    String.raw`user-\d+`,
-    'Fatal error: [REDACTED] failed',
-  ],
-  [
-    'a pattern for the end of the line',
-    'Fatal error: user-42',
-    String.raw`user-\d+$`,
-    'Fatal error: [REDACTED]',
-  ],
-  [
-    'a pattern for the line break',
-    'Fatal error: user-42',
-    String.raw`user-\d+\n`,
-    'Fatal error: [REDACTED]',
-  ],
-  [
-    'a pattern for a space at the end of the message',
-    'Fatal error: user-42 ',
-    String.raw`user-\d+[ ]`,
-    'Fatal error: [REDACTED]',
-  ],
-  [
-    'a pattern for the end of the line before a trimmed space',
-    'Fatal error: user-42 ',
-    String.raw`user-\d+$`,
-    'Fatal error: [REDACTED]',
-  ],
-  [
-    'a pattern for the end of the line beside one for an empty line',
-    'Fatal error: user-42',
-    String.raw`user-\d+$,^$`,
-    'Fatal error: [REDACTED]',
-  ],
-])('the reason hides %s', async (_label, message, patterns, expected) => {
-  await expect(read(logged(message), patterns).reason).resolves.toBe(expected);
+  ['Fatal error: user-42 failed', String.raw`user-\d+`],
+  ['Fatal error: user-42', String.raw`user-\d+$`],
+  ['Fatal error: user-42 ', String.raw`user-\d+$`],
+  ['Fatal error: user-42', String.raw`user-\d+\n`],
+  ['Fatal error: user-42 ', String.raw`user-\d+\n`],
+  ['Fatal error: user-42 ', String.raw`user-\d+[ ]`],
+  ['Fatal error: user-42 ', String.raw`user-\d+ +\n`],
+  ['Fatal error: user-42', String.raw`user-\d+$,^$`],
+  ['Fatal error: user-42 ', String.raw`user-\d+$|\s+$`],
+  [`Fatal error: ${'user-42 '.repeat(100)}end`, String.raw`(?:user-\d+ )+end$`],
+])('there is no reason when the line %j matches the pattern %s', async (message, pattern) => {
+  await expect(read(logged(message), pattern).reason).resolves.toBeUndefined();
+});
+
+test('a pattern that does not match leaves the reason', async () => {
+  const { reason } = read(logged('Fatal error: user-42 '), String.raw`order-\d+$`);
+  await expect(reason).resolves.toBe('Fatal error: user-42');
 });
 
 test.each(['\r', '\n', '\u2028', '\u2029'])('the reason ends at %j', async (lineBreak) => {
   const { reason } = read(logged(`Fatal error: boom${lineBreak}more`));
   await expect(reason).resolves.toBe('Fatal error: boom');
-});
-
-test('a value at the end of a long line is hidden before the line is cut', async () => {
-  const message = `Fatal error: ${'user-42 '.repeat(100)}end`;
-  const reason = await read(logged(message), String.raw`(?:user-\d+ )+end$`).reason;
-  expect(reason).toBe('Fatal error: [REDACTED]');
 });
 
 test('a state read that leaves too little time starts no query', async () => {

@@ -42,16 +42,14 @@ export async function readSimulatorExitReason(
     // Without a match, the only row is a summary that has no message.
     const event = JSON.parse(stdout.split('\n', 1)[0]!) as Record<string, unknown>;
     if (typeof event.eventMessage !== 'string') return undefined;
-    let line = event.eventMessage.split(/[\r\n\u2028\u2029]/, 1)[0]!;
-    // A pattern can end with the line break, a space or `$`. The last pass gets the text that is shown.
-    for (const form of [() => `${line}\n`, () => line, () => line.trim()]) {
-      if (signal.aborted || deadline.isExpired()) return undefined;
-      const job = { text: form(), complete: false };
-      const redacted = await redactAppLogTextsBounded([job], patterns, deadline.remainingMs());
-      if (!redacted) return undefined;
-      line = redacted[0]!.text.split('\n', 1)[0]!;
-    }
-    return redactDiagnosticData(line);
+    if (signal.aborted || deadline.isExpired()) return undefined;
+    const line = event.eventMessage.split(/[\r\n\u2028\u2029]/, 1)[0]!;
+    // A partly redacted line can still show a value, so a line that any pattern matches is not shown.
+    const forms = [line, `${line}\n`, line.trim(), `${line.trim()}\n`];
+    const jobs = forms.map((text) => ({ text, complete: false }));
+    const checked = await redactAppLogTextsBounded(jobs, patterns, deadline.remainingMs());
+    if (!checked || checked.some(({ matched }) => matched)) return undefined;
+    return redactDiagnosticData(line.trim());
   } catch {
     return undefined;
   }
