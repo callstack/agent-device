@@ -2,7 +2,7 @@ const SENSITIVE_KEY_RE =
   /(token|secret|password|authorization|cookie|api[_-]?key|access[_-]?key|private[_-]?key|user[_-]?code|device[_-]?code|refresh[_-]?credential)/i;
 const SECRET_TOKEN_RE =
   /\b(?:bearer\s+[a-z0-9._-]+|adc_(?:agent|live|refresh|cli)_[a-z0-9._-]+)\b/gi;
-const FIRST_PARTY_TOKEN_RE = /adc_(?:agent|live|refresh|cli)_[a-z0-9]/i;
+const FIRST_PARTY_TOKEN_RE = /adc_(?:agent|live|refresh|cli)_[a-z0-9._-]/i;
 /** The names of environment variables that hold an agent-device credential. */
 export const CREDENTIAL_VARIABLE_RE = /^AGENT_DEVICE_\w*(?:KEY|TOKEN|SECRET|PASSWORD)$/;
 const SENSITIVE_ASSIGNMENT_RE =
@@ -23,39 +23,54 @@ export function containsCredential(text: string, held: Iterable<string | undefin
 /** A shorter value also matches ordinary output, such as a line number, so it is not hidden. */
 export const MIN_HIDDEN_LENGTH = 8;
 
-/** Each line of the values that are long enough to hide, because output can repeat only one line. */
+/**
+ * Each line of the values that are long enough to hide, because output can repeat only one line. A
+ * line with punctuation only, such as `{`, is no secret unless the whole value is like that.
+ */
 export function linesToHide(values: Iterable<string>): string[] {
+  const readable = /[\p{L}\p{N}]/u;
   return [...values]
     .filter((value) => value.trim().length >= MIN_HIDDEN_LENGTH)
-    .flatMap((value) => value.split(/[\r\n]+/))
+    .flatMap((value) =>
+      value.split(/[\r\n]+/).filter((line) => readable.test(line) || !readable.test(value)),
+    )
     .map((line) => line.trim())
     .filter(Boolean);
 }
 
+function findLiteral(text: string, literal: string): [start: number, end: number][] {
+  const found: [number, number][] = [];
+  if (!literal) return found;
+  for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + literal.length))
+    found.push([at, at + literal.length]);
+  return found;
+}
+
 /**
- * Hides every literal, also when shell quotes and escapes or a `\0` record boundary are inside it.
- * It marks all matches before it replaces one, so a shorter literal cannot break up a longer one.
+ * Hides every literal, also with backslash escapes or a `\0` record end inside it. It finds all
+ * matches in the original text, so one literal cannot break up another.
  */
 export function hideLiterals(text: string, literals: Iterable<string>): string {
-  const noise = /[\0\\'"]/g;
+  const ignored = /[\0\\]/g;
+  const plain = text.replace(ignored, '');
   const positions = new Uint32Array(text.length);
-  const plain = text.replace(noise, '');
   for (let i = 0, kept = 0; i < text.length; i++) {
     positions[kept] = i;
     if (text[i] === plain[kept]) kept++;
   }
-  const hidden = new Uint8Array(text.length);
-  for (const literal of literals) {
-    const wanted = literal.replace(noise, '');
-    if (!wanted) continue;
-    for (let at = plain.indexOf(wanted); at !== -1; at = plain.indexOf(wanted, at + 1))
-      hidden.fill(1, positions[at], positions[at + wanted.length - 1]! + 1);
-  }
+  const ranges = [...literals].flatMap((literal) => [
+    ...findLiteral(text, literal),
+    ...findLiteral(plain, literal.replace(ignored, '')).map(
+      ([start, end]) => [positions[start]!, positions[end - 1]! + 1] as const,
+    ),
+  ]);
   let output = '';
-  for (let i = 0; i < text.length; i++)
-    if (!hidden[i]) output += text[i];
-    else if (!hidden[i - 1]) output += '[redacted]';
-  return output;
+  let position = 0;
+  for (const [start, end] of ranges.sort(([left], [right]) => left - right)) {
+    if (start >= position) output += `${text.slice(position, start)}[redacted]`;
+    position = Math.max(position, end);
+  }
+  return output + text.slice(position);
 }
 
 export function redactDiagnosticData<T>(input: T): T {

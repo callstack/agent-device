@@ -27,8 +27,8 @@ function refuse(index: number, kind: keyof typeof BUILD_ENV, problem: string, hi
 }
 
 /** Refuses a variable that contains a credential, also inside other text such as `Bearer <key>`. */
-export function refuseCredentials(variables: BuildVariables, held: (string | undefined)[]) {
-  Object.values(variables).forEach((value, index) => {
+export function refuseCredentials(values: string[], held: (string | undefined)[]) {
+  values.forEach((value, index) => {
     if (containsCredential(value, held))
       refuse(
         index,
@@ -55,7 +55,10 @@ export function buildVariables(
   const variables = Object.fromEntries(buildEnv.map(read));
   const names = Object.keys(env).filter((name) => CREDENTIAL_VARIABLE_RE.test(name));
   const held = [...names, buildKeyEnv].map(own);
-  refuseCredentials(variables, [...held, ...tokens, daemonAuthToken, metroBearerToken]);
+  refuseCredentials(
+    buildEnv.map((name) => variables[name]!),
+    [...held, ...tokens, daemonAuthToken, metroBearerToken],
+  );
   return variables;
 }
 

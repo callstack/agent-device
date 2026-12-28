@@ -188,6 +188,8 @@ test.each<[string, Record<string, string>, string[], string]>([
   ['split over records', { T }, ['bad secret-', 'val', 'ue end'], 'bad [redacted] end'],
   ['split at the flush', { T }, ['error: x\n', 'x'.repeat(8192), 'secret-', 'value'], 'error: x'],
   ['with a bare CR', { T: 'first-line\rab\nlast' }, ['ab\rlast\n'], '[redacted]\n[redacted]'],
+  ['inside the machine token', { T: 'e-secret' }, ['bad machine-secret\n'], 'bad [redacted]'],
+  ['of a few lines', { T: '{\nfirst-line\n}' }, ["{ can't first-line }\n"], "{ can't [redacted] }"],
   ['after its prefix', { A: 'secret-1', T: 'secret-1-more' }, ['secret-1-more\n'], '[redacted]'],
 ])('hides a value %s', async (_, variables, records, want) => {
   expect(await failedOutput(records, variables)).toBe(want);
@@ -199,14 +201,13 @@ test('without named variables, script errors and listings stay', async () => {
   const error = 'export failed: error: missing signing identity';
   expect(await failedOutput([error + '\n'])).toBe(error);
   expect(await failedOutput([listing + '\n'])).toBe(listing);
+  expect(await failedOutput(['bad machine-secret\n'])).toBe('bad [REDACTED]');
 });
 
-test('a cut log keeps no end of a value', async () => {
-  // The held text is cut inside the value.
-  const value = 'error: part of a value '.repeat(1300).trim();
-  const filler = Array<string>(512).fill('x'.repeat(16 * 1024));
-  const output = await failedOutput([...filler, value, ...filler, 'error: last\n'], { T: value });
-  expect(output).toBe('error: last');
+test('shows no output that is too long to hide the values in', async () => {
+  const records = [...Array<string>(65).fill('x'.repeat(64 * 1024)), 'error: secret-value\n'];
+  expect(await failedOutput(records, { T })).toMatch(/^Its output is too long to hide/);
+  expect(await failedOutput(records)).toBe('error: secret-value');
 });
 
 test('packs only the simulator app that this build produced', async () => {

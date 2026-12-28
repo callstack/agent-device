@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
-import { readVersion } from '@agent-device/host-kit/version';
 import { markPluginsSynced, pluginHome, pluginSource, selectPlugin } from '@agent-device/test-kit';
 import { runCliCapture } from './cli-capture.ts';
 import { cloudEnv } from './cli-cloud-session.fixtures.ts';
@@ -17,7 +16,7 @@ const { primed } = vi.hoisted(() => ({ primed: [] as unknown[] }));
 
 vi.mock('@agent-device/host-kit/version', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/version')>()),
-  readVersion: vi.fn(() => CORE),
+  readVersion: () => CORE,
 }));
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
@@ -49,7 +48,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.mocked(readVersion).mockReset();
   vi.unstubAllGlobals();
   primed.length = 0;
   vi.mocked(runCmd).mockReset();
@@ -258,15 +256,6 @@ test('a pinned plugin that is too old names the command that replaces it', async
   expect(body.error.message).toContain('too old');
   expect(body.error.hint).toBe('Run agent-device plugins add @agent-device/limrun and retry.');
   expect(npmCalls()).toBe(0);
-});
-
-test('a source build names an explicit release for a plugin that is too old', async () => {
-  vi.mocked(readVersion).mockReturnValue('0.22.18-dev');
-  const { body } = await runBuild(['--send-source'], { pinned: true });
-
-  expect(body.error.hint).toBe(
-    'Run agent-device plugins add @agent-device/limrun@nightly-0.22 and retry.',
-  );
 });
 
 test.each([

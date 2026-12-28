@@ -3,7 +3,11 @@ import type Limrun from '@limrun/api';
 import type { BuildContext, MachineBuildRequest } from 'agent-device/plugins';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
-import { createInstanceRecordScrubber, safeTerminationReason } from './error-text.ts';
+import {
+  createInstanceRecordScrubber,
+  instanceSecrets,
+  safeTerminationReason,
+} from './error-text.ts';
 
 export const BUILD = {
   // Clear LIMRUN_CUSTOM_HEADERS so the SDK cannot override the selected build account.
@@ -26,30 +30,13 @@ export type XcodeClient = Awaited<ReturnType<Limrun['xcodeInstances']['createCli
 type XcodeProjectConfig = NonNullable<Parameters<XcodeClient['xcodebuild']>[0]>;
 type XcodeBuildOptions = NonNullable<Parameters<XcodeClient['xcodebuild']>[1]>;
 
-const HELD_CHARACTERS = 8 * 1024 * 1024;
-
-/** Holds the raw end of the output until the build ends, because a record can hold part of a value. */
-function holdOutput(hidden: string[], append: (record: string) => void) {
-  let raw = '';
-  let partial = 0;
-  return {
-    append(record: string) {
-      raw += record + '\0';
-      if (raw.length <= 2 * HELD_CHARACTERS) return;
-      raw = raw.slice(-HELD_CHARACTERS);
-      // A cut can leave the end of a value. Escapes and record ends make it longer.
-      partial = 4 * Math.max(...hidden.map((line) => line.length));
-    },
-    flush() {
-      hideLiterals(raw, hidden).slice(partial).split('\0').forEach(append);
-    },
-  };
-}
+const MAX_HELD_CHARACTERS = 4 * 1024 * 1024;
 
 function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
   const errors = new Set<string>();
   let tail = '';
   let remaining = 4000;
+  let overflow = false;
   function collect(redacted: string) {
     const line = redacted
       .replaceAll('/Users/limrun/work/source/', '')
@@ -86,11 +73,16 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
       length += last.length;
       if (length >= 8192) flush();
     }
-    const held = hidden.length ? holdOutput(hidden, append) : undefined;
+    // One record can carry only a part of a value, so the output waits until the build ends.
+    let held = '';
+    function hold(record: string) {
+      overflow ||= held.length + record.length > MAX_HELD_CHARACTERS;
+      if (!overflow) held += record + '\0';
+    }
     return {
-      append: held?.append ?? append,
+      append: hidden.length ? hold : append,
       flush() {
-        held?.flush();
+        if (held) hideLiterals(held, hidden).split('\0').forEach(append);
         flush();
         scrubber.flush();
       },
@@ -102,6 +94,12 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
     stdout: stdout.append,
     stderr: stderr.append,
     failure() {
+      if (overflow)
+        return new AppError(
+          'COMMAND_FAILED',
+          'Xcode build failed. Its output is too long to hide the values of --env, so it is not shown.',
+          BUILD.compile,
+        );
       stdout.flush();
       stderr.flush();
       const message = errors.size ? [...errors].join('\n') : tail;
@@ -127,7 +125,9 @@ type CompileOptions = {
 export async function compileProject(build: CompileOptions): Promise<XcodeClient> {
   const { request, context, secrets, project } = build;
   const variables = Object.entries(context.variables ?? {});
-  const hidden = linesToHide(variables.map(([, value]) => value));
+  const lines = linesToHide(variables.map(([, value]) => value));
+  // Hidden in one pass: a value inside a secret must not leave the rest of the secret.
+  const hidden = lines.length ? [...lines, ...instanceSecrets(secrets)] : [];
   // The machine gives these only to dependency install, project generation and compile.
   const env = variables.map(([name, value]) => `${name}=${value}`);
   const options = env.length ? { ...build.options, env } : build.options;

@@ -2,11 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import {
-  pluginInstallCommand,
-  vettedPluginVersion,
-} from '@agent-device/contracts/plugin-installation';
-import { readVersion } from '@agent-device/host-kit/version';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
@@ -69,16 +64,20 @@ async function waitForBuild(
 }
 
 export function buildSecrets(variables: BuildVariables = {}) {
-  const values = new Set(linesToHide(Object.values(variables)));
-  values.forEach(registerDiagnosticSensitiveValue);
+  const lines = linesToHide(Object.values(variables));
+  lines.forEach(registerDiagnosticSensitiveValue);
+  const values = new Set(lines);
   return {
     /** Takes a credential that the command resolved, and refuses a variable that contains it. */
     add(value: string) {
       registerDiagnosticSensitiveValue(value);
       values.add(value);
-      refuseCredentials(variables, [value]);
+      refuseCredentials(Object.values(variables), [value]);
     },
-    redact: (text: string) => hideLiterals(text, values),
+    redact: (text: string) =>
+      lines.length
+        ? hideLiterals(text, values)
+        : [...values].reduce((clean, value) => clean.replaceAll(value, '[redacted]'), text),
   };
 }
 type Secrets = ReturnType<typeof buildSecrets>;
@@ -238,11 +237,10 @@ async function deviceRouterBuilder(
   );
   const prepareOnMachine = support.prepareOnMachine?.bind(support);
   if (!prepareOnMachine) {
-    // A bare `add` replaces a pinned version, which `update` keeps. A source build has no release.
+    // A bare `add` replaces a pinned version, which `update` keeps.
     const declaration = getProviderPluginDeclaration(quote.builder);
-    const released = declaration && vettedPluginVersion(declaration.package, readVersion());
     const hint = declaration
-      ? `Run ${released ? `agent-device plugins add ${declaration.package}` : pluginInstallCommand(declaration, readVersion())} and retry.`
+      ? `Run agent-device plugins add ${declaration.package} and retry.`
       : 'Run agent-device plugins list and update the builder plugin.';
     throw new AppError(
       'COMMAND_FAILED',

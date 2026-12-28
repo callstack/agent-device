@@ -470,7 +470,7 @@ test.each<[string, string, string, string?, string?]>([
   ['a header with a key', 'COPY', 'credential', `Bearer ${cloudKey}`],
   ['a file with a key', 'COPY', 'credential', `line\n${cloudKey}\nline`],
   ['the daemon token', 'COPY', 'credential', 'x daemon-token', daemon],
-  ['a token format', 'COPY', 'credential', 'x=adc_refresh_unknown', '--builder fake'],
+  ['a token format', 'COPY', 'credential', 'x=adc_refresh_-unknown', '--builder fake'],
 ])('refuses %s in --env before any request', async (_, name, kind, value = '', more = '') => {
   const { calls } = service();
   const args = `--env API_TOKEN --env ${name} ${more}`.trim();
