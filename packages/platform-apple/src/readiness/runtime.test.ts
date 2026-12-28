@@ -281,6 +281,23 @@ test('without a startup deadline the boot wait keeps its default budget', async 
   }
 });
 
+test('a Simulator window that is slow to show does not fail a finished boot', async () => {
+  const { host, markBooted } = coldSimulatorHost({});
+  const run = vi.fn(async () => {
+    throw new Error('open timed out after 10000ms');
+  });
+
+  const readied = await ensureAppleReady(
+    { ...host, commands: { ...host.commands, run } },
+    simulator(),
+    new AbortController().signal,
+  );
+
+  expect(run).toHaveBeenCalledOnce();
+  expect(readied.booted).toBe(true);
+  expect(markBooted).toHaveBeenCalled();
+});
+
 test('physical readiness forwards the request signal to the focused host port', async () => {
   const host = platformRuntimeHostFixture();
   const ensureConnected = vi.fn(async () => {});

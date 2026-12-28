@@ -202,11 +202,19 @@ async function simulatorState(
   return await getSimulatorState(host.appleTools, device, signal, IOS_SIMCTL_LIST_TIMEOUT_MS);
 }
 
+/** Best effort: the booted device works without its window, so a slow `open` never fails the boot. */
 async function showSimulator(host: AppleReadinessHost, signal: AbortSignal): Promise<void> {
-  await host.commands.run(
-    { executable: 'open', args: ['-g', '-a', 'Simulator'], allowFailure: true, timeoutMs: 10_000 },
-    signal,
-  );
+  await host.commands
+    .run(
+      {
+        executable: 'open',
+        args: ['-g', '-a', 'Simulator'],
+        allowFailure: true,
+        timeoutMs: 10_000,
+      },
+      signal,
+    )
+    .catch(() => {});
 }
 
 async function shutdownSimulator(host: AppleReadinessHost, device: DeviceInfo): Promise<void> {
