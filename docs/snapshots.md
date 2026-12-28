@@ -9,7 +9,7 @@ agent-device snapshot -i                 # Interactive elements only (recommende
 agent-device snapshot -d 3               # Limit depth to 3 levels
 agent-device snapshot -s "Contacts"      # Scope to label/identifier
 agent-device snapshot -i -d 5            # Combine options
-agent-device snapshot --actions          # Name custom actions merged into elements (iOS simulator)
+agent-device snapshot --actions          # Name custom actions merged into elements (iOS)
 agent-device diff snapshot               # Structural diff vs previous session baseline
 ```
 
@@ -20,14 +20,14 @@ agent-device diff snapshot               # Structural diff vs previous session b
 | `-d <depth>`     | Limit tree depth                                                                 |
 | `-s <scope>`     | Scope to label, value, identifier, or `@ref` ([Scope a snapshot](#scope-a-snapshot)) |
 | `--raw`          | Full provider tree instead of the visible-first agent view                       |
-| `--actions`      | Name the custom accessibility actions merged inside an element (iOS simulator)   |
+| `--actions`      | Name the custom accessibility actions merged inside an element (iOS)             |
 | `--observe-only` | Android ADB geometry without refs or session publication; local iOS/iPadOS refs without activation or foreground repair |
 | `--force-full`   | Re-emit the full tree even when it is unchanged since the previous snapshot      |
 | `--timeout <ms>` | Maximum wall-clock time for the snapshot command                                 |
 
 `--actions` limits:
 
-- Works on iOS simulators only. Physical iOS devices, macOS, and Android targets reject the flag.
+- Works on iOS simulators and physical iPhones and iPads. macOS and Android targets reject the flag.
 - It names the affordances an element merged away (iOS `UIAccessibilityCustomAction`, React Native
   `accessibilityActions`), so a card whose reply/options controls are not separate elements still
   lists them.
@@ -360,8 +360,8 @@ backends the XCTest runner tries.
   recovered raw capture shows the same hierarchy as a healthy one.
 - `-d` still applies with `--raw`, where it counts traversal depth. `-i` narrows only the default
   view, so `--raw -i` returns the same tree as `--raw`.
-- Private-accessibility recovery works on iOS simulators and physical iOS devices. `--actions`
-  works on simulators only.
+- Private-accessibility recovery and `--actions` work on iOS simulators and physical
+  iPhones and iPads.
 
 ## Android capture behavior
 

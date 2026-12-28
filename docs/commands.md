@@ -978,7 +978,7 @@ agent-device snapshot [--diff] [-i] [--depth, -d <depth>] [--scope, -s <scope>] 
 | `--diff` | Snapshot: show structural diff against the previous session baseline |
 | `--record` | Force-record this action into a repair-armed heal; per-invocation only, the retired config key "record" no longer opts in (mutually exclusive with --no-record) |
 | `-i` | Snapshot: interactive elements only |
-| `--actions` | Snapshot: name the affordances merged inside an element (iOS sim); not directly invokable — reach them via the detail screen, labeled children, or coordinates |
+| `--actions` | Snapshot: name the affordances merged inside an element (iOS sim or physical iPhone/iPad); not directly invokable — reach them via the detail screen, labeled children, or coordinates |
 | `--observe-only` | Snapshot: Android geometry without refs or session; iOS refs without foreground repair |
 | `--force-full` | Snapshot: re-emit the full tree even when unchanged |
 
