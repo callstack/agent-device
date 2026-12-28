@@ -68,11 +68,12 @@ function prepareHdc(access: Attach, hdc: HdcCommands, signal: AbortSignal) {
       }
     });
   }
-  let starts = 0;
-  const connection = prepareConnection(signal, prepareAttempt, open, ({ server, dialed }) => {
-    starts += 1;
-    return server.closed.aborted && !dialed && starts < BIND_ATTEMPTS;
-  });
+  const connection = prepareConnection(
+    signal,
+    prepareAttempt,
+    open,
+    ({ server, dialed }, failures) => server.closed.aborted && !dialed && failures < BIND_ATTEMPTS,
+  );
   return {
     get serial() {
       return connection.current.serial;

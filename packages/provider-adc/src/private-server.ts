@@ -2,7 +2,14 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, renameSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { createServer, type ListenOptions, type Server, type Socket } from 'node:net';
+import {
+  createConnection,
+  createServer,
+  type ListenOptions,
+  type Server,
+  type Socket,
+} from 'node:net';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket, { createWebSocketStream } from 'ws';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -10,8 +17,9 @@ import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import type { Attach } from './client.ts';
 
 const TUNNEL_REASONS = {
-  // The first connection to a leased ADC device failed until its startup time ran out, or its device
-  // server could not run. `details.connection` names the last connection failure, if there was one.
+  // The first connection to a leased ADC device did not succeed: the short time for retries ran out,
+  // the device server could not run, or the start was canceled. `details.connection` names the last
+  // connection failure, if there was one.
   notReady: { reason: 'adc-tunnel-not-ready' },
 } as const satisfies ReasonTable<'leases'>;
 
@@ -37,6 +45,8 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
   const fault = () => closed.abort(connectionClosed('ADC device connection ended.'));
   const dialed: Promise<void>[] = [];
   let lost: string | undefined;
+  let ready = false;
+  let droppedLocally = false;
   /** Ends this server because the device connection failed. `failure` must not hold access data. */
   function lose(failure: string) {
     if (!closed.signal.aborted) lost = failure;
@@ -67,10 +77,17 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
     // With this listener, ws leaves the refused request open until the socket's close ends it.
     ws.on('unexpected-response', (_request, response) => drop(`HTTP ${response.statusCode}`));
     ws.on('close', (code) => drop(`WebSocket close ${code}`));
+    ws.on('error', (error: NodeJS.ErrnoException) => drop(error.code ?? 'WebSocket error'));
     const stream = createWebSocketStream(ws);
-    stream.on('error', (error: NodeJS.ErrnoException) => drop(error.code ?? 'WebSocket error'));
+    stream.on('error', () => drop('WebSocket stream error'));
     socket.on('error', () => ws.terminate());
-    socket.on('close', () => ws.terminate());
+    socket.on('close', () => {
+      if (!ready && !closing && !startup.aborted) {
+        droppedLocally = true;
+        fault();
+      }
+      ws.terminate();
+    });
     socket.pipe(stream).pipe(socket);
   });
   let supervisor: { child: ChildProcess; stopped: Promise<void> } | undefined;
@@ -164,7 +181,11 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
       await once(child, 'message', { signal: budget });
       await connect(budget);
       budget.throwIfAborted();
+      ready = true;
     } catch (error) {
+      // A server that exits also drops its connection, but then it accepts no other one.
+      if (droppedLocally && (await accepts(command.port ?? path.join(directory, 'server'))))
+        lost = 'closed by the device server';
       throw new AppError(
         'COMMAND_FAILED',
         `The leased ADC device did not become ready over ${protocol}.`,
@@ -173,44 +194,92 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
       );
     }
   }
-  return { directory, relay, closed: closed.signal, fault, lose, track, listen, start, close };
+  return {
+    directory,
+    relay,
+    closed: closed.signal,
+    /** Whether the device connection failed, rather than the server or its caller. */
+    get lost() {
+      return lost !== undefined;
+    },
+    fault,
+    lose,
+    track,
+    listen,
+    start,
+    close,
+  };
+}
+
+type PrivateServer = ReturnType<typeof preparePrivateServer>;
+
+async function accepts(address: number | string) {
+  const probe =
+    typeof address === 'number'
+      ? createConnection(address, '127.0.0.1')
+      : createConnection(address);
+  try {
+    await once(probe, 'connect');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    probe.destroy();
+  }
 }
 
 /**
  * Opens a lease's first connection. The handshake status does not tell a temporary refusal from a
  * final one, so a failed connection is tried again for a short time, after it closed completely.
  */
-export function prepareConnection<T extends { server: ReturnType<typeof preparePrivateServer> }>(
+export function prepareConnection<T extends { server: PrivateServer }>(
   signal: AbortSignal,
   prepare: () => T,
   open: (attempt: T, timeout: AbortSignal) => Promise<void>,
-  retryUnconnected: (attempt: T) => boolean = () => false,
+  retryUnconnected: (attempt: T, failures: number) => boolean = () => false,
 ) {
   let current = prepare();
   let closing = false;
+  function mayRetry(unconnected: number, reconnectUntil: number, timeout: AbortSignal) {
+    if (closing || signal.aborted || timeout.aborted) return false;
+    if (current.server.lost) return Date.now() < reconnectUntil;
+    return retryUnconnected(current, unconnected);
+  }
+  async function connect() {
+    const timeout = AbortSignal.timeout(STARTUP_MS);
+    const reconnectUntil = Date.now() + RECONNECT_MS;
+    let unconnected = 0;
+    const inTime = () => mayRetry(unconnected, reconnectUntil, timeout);
+    for (;;) {
+      try {
+        return await open(current, timeout);
+      } catch (error) {
+        if (!current.server.lost) unconnected += 1;
+        // The cleanup and the pause can use up the remaining time.
+        if (!inTime() || !(await retire(current.server, signal)) || !inTime()) throw error;
+        current = prepare();
+      }
+    }
+  }
   return {
     get current() {
       return current;
     },
-    async connect() {
-      const timeout = AbortSignal.timeout(STARTUP_MS);
-      const reconnectUntil = Date.now() + RECONNECT_MS;
-      for (;;) {
-        try {
-          return await open(current, timeout);
-        } catch (error) {
-          const lost = error instanceof AppError && error.details?.connection !== undefined;
-          if (!(lost ? Date.now() < reconnectUntil : retryUnconnected(current))) throw error;
-          await current.server.close();
-          if (lost) await delay(RECONNECT_PAUSE_MS, undefined, { signal }).catch(() => {});
-          if (closing || signal.aborted) throw error;
-          current = prepare();
-        }
-      }
-    },
+    connect,
     close() {
       closing = true;
       return current.server.close();
     },
   };
+}
+
+/** Whether the failed server closed completely. If not, it stays current and its owner closes it. */
+async function retire(server: PrivateServer, signal: AbortSignal) {
+  try {
+    await server.close();
+  } catch {
+    return false;
+  }
+  if (server.lost) await delay(RECONNECT_PAUSE_MS, undefined, { signal }).catch(() => {});
+  return true;
 }

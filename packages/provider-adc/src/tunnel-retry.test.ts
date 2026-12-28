@@ -1,8 +1,9 @@
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { mkdtempForTest } from '@agent-device/test-kit';
@@ -11,6 +12,11 @@ import { prepareAdb } from './tunnel.ts';
 vi.mock('node:child_process', async (importOriginal) => {
   const child = await importOriginal<typeof import('node:child_process')>();
   return { ...child, fork: vi.fn(child.fork) };
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, rm: vi.fn(fs.rm) };
 });
 
 // The pause between attempts is not under test.
@@ -36,7 +42,14 @@ if (args.includes('nodaemon')) {
     const command = JSON.parse(line);
     if (command[0] === 'connect') {
       const device = net.createConnection(socketPath(command[1]), () => device.write('CNXN'));
-      device.once('data', () => online.resolve());
+      device.once('data', () => {
+        const fault = __dirname + '/fault';
+        if (!fs.existsSync(fault)) return online.resolve();
+        const kind = fs.readFileSync(fault, 'utf8');
+        fs.unlinkSync(fault);
+        if (kind === 'exit') process.kill(process.pid, 'SIGKILL');
+        device.destroy();
+      });
       device.on('error', () => {});
       return client.end('connected to ' + command[1]);
     }
@@ -172,6 +185,64 @@ unix('gives up on a lasting refusal with a typed reason and no secret', async ()
     await adc.stop();
   }
   expectRemoved(adc.directories());
+});
+
+unix.each([
+  ['refuses', 'HTTP 403'],
+  ['is closed', 'ECONNREFUSED'],
+])('starts no attempt after the retry time when the endpoint %s', async (state, connection) => {
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now');
+  const adc = await phone(() => 'refuse');
+  if (state === 'is closed') adc.endpoint.close();
+  vi.mocked(delay).mockImplementationOnce(async () => {
+    clock.mockReturnValue(now + 60_000);
+  });
+  try {
+    await expect(adc.tunnel.connect()).rejects.toMatchObject({ details: { connection } });
+    expect(adc.directories()).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+    await adc.stop();
+  }
+});
+
+unix('keeps the connection error and the cleanup when an attempt cannot close', async () => {
+  const adc = await phone(() => 'refuse');
+  vi.mocked(rm).mockRejectedValueOnce(new Error('temporary cleanup failure'));
+  try {
+    await expect(adc.tunnel.connect()).rejects.toMatchObject({
+      details: { connection: 'HTTP 403' },
+    });
+    expect(adc.directories()).toHaveLength(1);
+  } finally {
+    await adc.stop();
+  }
+  expectRemoved(adc.directories());
+});
+
+unix('connects again when the private server drops the first connection', async () => {
+  const adc = await phone(() => 'accept');
+  await writeFile(path.join(adc.tools, 'fault'), 'drop');
+  try {
+    await adc.tunnel.connect();
+    expect(adc.directories()).toHaveLength(2);
+  } finally {
+    await adc.stop();
+  }
+});
+
+unix('does not connect again when the private server exits', async () => {
+  const adc = await phone(() => 'accept');
+  await writeFile(path.join(adc.tools, 'fault'), 'exit');
+  try {
+    const error = await adc.tunnel.connect().catch((error: unknown) => error);
+    expect(error).toMatchObject({ details: { reason: 'adc-tunnel-not-ready' } });
+    expect((error as { details: object }).details).not.toHaveProperty('connection');
+    expect(adc.directories()).toHaveLength(1);
+  } finally {
+    await adc.stop();
+  }
 });
 
 unix('does not connect again after the caller cancels', async () => {
