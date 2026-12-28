@@ -7,10 +7,7 @@ import {
 } from '@agent-device/kernel/errors';
 import { Deadline, retryWithPolicy, classifyBootFailure, bootFailureHint } from './host.ts';
 import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
-import type {
-  BootFailureHintContext,
-  BootFailureReason,
-} from '@agent-device/provision-kit/boot-diagnostics';
+import type { BootFailureReason } from '@agent-device/provision-kit/boot-diagnostics';
 import {
   createRunnerCommandRouteResolver,
   invalidateDeviceTunnelIpCache,
@@ -456,36 +453,22 @@ async function tryRunnerRoute(
 // (signing, tunneld, device busy), bounded so a wedged xcodebuild cannot ship a megabyte in details.
 const RUNNER_EARLY_EXIT_LOG_TAIL_BYTES = 64 * 1024;
 
-function bootFailureHintDeviceKind(
-  device: Pick<DeviceInfo, 'kind' | 'platform' | 'appleOs'> | undefined,
-): BootFailureHintContext['deviceKind'] {
-  if (!device) return undefined;
-  if (isMacOs(device)) return 'macos';
-  if (device.kind === 'device') return 'device';
-  if (device.kind === 'simulator') return 'simulator';
-  return undefined;
-}
-
 export function resolveRunnerEarlyExitHint(
   message: string,
   stdout: string,
   stderr: string,
   reason?: BootFailureReason,
-  device?: Pick<DeviceInfo, 'kind' | 'platform' | 'appleOs'>,
 ): string {
   const haystack = `${message}\n${stdout}\n${stderr}`.toLowerCase();
   if (haystack.includes('device is busy') && haystack.includes('connecting')) {
     return 'Target iOS device is still connecting. Keep it unlocked, wait for device trust/connection to settle, then retry.';
   }
   const classified = reason ?? 'IOS_RUNNER_CONNECT_TIMEOUT';
-  const hintContext = { deviceKind: bootFailureHintDeviceKind(device) };
   // Clearing cached build products cannot put a device into a provisioning
   // profile, so that recovery advice is withheld where it would only add noise
   // to an already actionable instruction.
-  if (classified === 'IOS_RUNNER_DEVICE_NOT_PROVISIONED') {
-    return bootFailureHint(classified, hintContext);
-  }
-  return `${bootFailureHint(classified, hintContext)} ${RUNNER_CACHE_RECOVERY_HINT}`;
+  if (classified === 'IOS_RUNNER_DEVICE_NOT_PROVISIONED') return bootFailureHint(classified);
+  return `${bootFailureHint(classified)} ${RUNNER_CACHE_RECOVERY_HINT}`;
 }
 
 /** The cause a runner launch log names, in the shape both connect-stage failures publish. */
@@ -558,11 +541,7 @@ function buildRunnerConnectError(params: {
         message,
         context: { platform: 'ios', phase: 'connect' },
       }),
-    hint:
-      launchLogCause?.hint ??
-      bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT', {
-        deviceKind: bootFailureHintDeviceKind(device),
-      }),
+    hint: launchLogCause?.hint ?? bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT'),
     ...runnerConnectFailureDetails('runner_connect_refused'),
   });
   // The other way the connect stage gives up: `xcodebuild` is still alive at the deadline. It gets
@@ -627,9 +606,7 @@ export async function buildLocalRunnerEarlyExitError(
       stderr: output,
     },
     reason: launchLogCause?.reason ?? reason,
-    hint:
-      launchLogCause?.hint ??
-      resolveRunnerEarlyExitHint(message, output, output, reason, session.device),
+    hint: launchLogCause?.hint ?? resolveRunnerEarlyExitHint(message, output, output, reason),
     ...simulatorSet,
     ...runnerConnectFailureDetails('xcodebuild_exited_early'),
   });

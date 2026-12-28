@@ -37,20 +37,8 @@ test('classifyBootFailure reads stderr from AppError details', () => {
 test('bootFailureHint returns actionable guidance', () => {
   const hint = bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT');
   assert.equal(hint.includes('xcodebuild logs'), true);
-  assert.match(hint, /simulator responsiveness/);
-});
-
-test('bootFailureHint tailors runner connect guidance to the target device kind', () => {
-  const physicalHint = bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT', { deviceKind: 'device' });
-  assert.match(physicalHint, /physical device is unlocked, trusted, and reachable/);
-  assert.doesNotMatch(physicalHint, /simulator/i);
-
-  const macosHint = bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT', { deviceKind: 'macos' });
-  assert.match(macosHint, /macOS UI automation permissions/);
-  assert.doesNotMatch(macosHint, /simulator/i);
-
-  const simulatorHint = bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT', { deviceKind: 'simulator' });
-  assert.match(simulatorHint, /simulator responsiveness/);
+  assert.match(hint, /target device is unlocked and responsive/);
+  assert.doesNotMatch(hint, /simulator/i);
 });
 
 const HINT_CASES = [

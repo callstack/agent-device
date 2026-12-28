@@ -45,10 +45,7 @@ final class RunnerTests: XCTestCase {
 
   static let springboardBundleId = "com.apple.springboard"
   static let defaultRecordingFps: Int32 = 15
-  static let listenerBindRetryDelays: [TimeInterval] = [0.25, 0.5]
   var listener: NWListener?
-  var listenerRetryWorkItem: DispatchWorkItem?
-  var listenerHasBecomeReady = false
   var listenerToken: RunnerListenerToken?
   var acceptsForwardedConnections = false
   var doneExpectation: XCTestExpectation?
@@ -400,12 +397,29 @@ final class RunnerTests: XCTestCase {
     acceptsForwardedConnections = configuration.bindAddress != nil
     NSLog("AGENT_DEVICE_RUNNER_AUTH=required")
     NSLog("AGENT_DEVICE_RUNNER_DESIRED_PORT=%d", configuration.port.rawValue)
+    listener = try Self.makeRunnerListener(port: configuration.port, bindAddress: configuration.bindAddress)
     // Reads the launch confirmation's OS strings off the alert path, so the first alert deadline does not pay for it.
     DispatchQueue.global(qos: .utility).async { _ = RunnerLaunchConfirmationPrompt.system }
-    try transportQueue.sync {
-      listenerHasBecomeReady = false
-      try startRunnerListener(configuration: configuration, attempt: 0)
+    listener?.stateUpdateHandler = { [weak self] state in
+      switch state {
+      case .ready:
+        NSLog("AGENT_DEVICE_RUNNER_LISTENER_READY")
+        if let listenerPort = self?.listener?.port {
+          NSLog("AGENT_DEVICE_RUNNER_PORT=%d", listenerPort.rawValue)
+        } else {
+          NSLog("AGENT_DEVICE_RUNNER_PORT_NOT_SET")
+        }
+      case .failed(let error):
+        NSLog("AGENT_DEVICE_RUNNER_LISTENER_FAILED=%@", String(describing: error))
+        self?.doneExpectation?.fulfill()
+      default:
+        break
+      }
     }
+    listener?.newConnectionHandler = { [weak self] conn in
+      self?.handle(connection: conn)
+    }
+    listener?.start(queue: transportQueue)
     let idleKeepaliveTimer = DispatchSource.makeTimerSource(queue: transportQueue)
     idleKeepaliveTimer.schedule(
       deadline: .now() + xctestIdleKeepaliveInterval,
@@ -431,95 +445,20 @@ final class RunnerTests: XCTestCase {
     }
   }
 
-  private func startRunnerListener(configuration: RunnerListenerConfiguration, attempt: Int) throws {
-    let created = try Self.makeRunnerListener(port: configuration.port, bindAddress: configuration.bindAddress)
-    listener = created
-    created.stateUpdateHandler = { [weak self, weak created] state in
-      guard let self, let created, self.listener === created else { return }
-      switch state {
-      case .ready:
-        self.listenerHasBecomeReady = true
-        NSLog("AGENT_DEVICE_RUNNER_LISTENER_READY")
-        if let listenerPort = created.port {
-          NSLog("AGENT_DEVICE_RUNNER_PORT=%d", listenerPort.rawValue)
-        } else {
-          NSLog("AGENT_DEVICE_RUNNER_PORT_NOT_SET")
-        }
-      case .failed(let error):
-        if let retryDelay = Self.listenerBindRetryDelay(
-          for: error,
-          attempt: attempt,
-          hasBecomeReady: self.listenerHasBecomeReady
-        ), self.doneExpectation != nil {
-          NSLog(
-            "AGENT_DEVICE_RUNNER_LISTENER_RETRY attempt=%d delayMs=%d error=%@",
-            attempt + 1,
-            Int(retryDelay * 1000),
-            String(describing: error)
-          )
-          created.stateUpdateHandler = nil
-          created.newConnectionHandler = nil
-          created.cancel()
-          self.listener = nil
-          let retryWork = DispatchWorkItem { [weak self] in
-            guard let self, self.listenerRetryWorkItem != nil, self.doneExpectation != nil else { return }
-            self.listenerRetryWorkItem = nil
-            do {
-              try self.startRunnerListener(configuration: configuration, attempt: attempt + 1)
-            } catch {
-              NSLog("AGENT_DEVICE_RUNNER_LISTENER_FAILED=%@", String(describing: error))
-              self.doneExpectation?.fulfill()
-              self.doneExpectation = nil
-            }
-          }
-          self.listenerRetryWorkItem = retryWork
-          self.transportQueue.asyncAfter(deadline: .now() + retryDelay, execute: retryWork)
-          return
-        }
-        NSLog("AGENT_DEVICE_RUNNER_LISTENER_FAILED=%@", String(describing: error))
-        self.doneExpectation?.fulfill()
-        self.doneExpectation = nil
-      default:
-        break
-      }
-    }
-    created.newConnectionHandler = { [weak self] conn in
-      self?.handle(connection: conn)
-    }
-    created.start(queue: transportQueue)
-  }
-
-  static func isListenerAddressInUseError(_ error: NWError) -> Bool {
-    if case .posix(let code) = error {
-      return code == .EADDRINUSE
-    }
-    return false
-  }
-
-  static func listenerBindRetryDelay(
-    for error: NWError,
-    attempt: Int,
-    hasBecomeReady: Bool
-  ) -> TimeInterval? {
-    guard !hasBecomeReady, isListenerAddressInUseError(error) else { return nil }
-    guard attempt >= 0, attempt < listenerBindRetryDelays.count else { return nil }
-    return listenerBindRetryDelays[attempt]
-  }
-
   /// Cloud simulators bind their assigned address; local simulators keep the loopback listener.
   /// Physical devices accept CoreDevice tunnel connections on their network interface.
   static func makeRunnerListener(port: NWEndpoint.Port, bindAddress: IPv4Address? = nil) throws -> NWListener {
-    let parameters = NWParameters.tcp
-    parameters.allowLocalEndpointReuse = true
     if let bindAddress {
+      let parameters = NWParameters.tcp
       parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(bindAddress), port: port)
       return try NWListener(using: parameters)
     }
     #if targetEnvironment(simulator) || os(macOS)
+      let parameters = NWParameters.tcp
       parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
       return try NWListener(using: parameters)
     #else
-      return try NWListener(using: parameters, on: port)
+      return try NWListener(using: .tcp, on: port)
     #endif
   }
 }

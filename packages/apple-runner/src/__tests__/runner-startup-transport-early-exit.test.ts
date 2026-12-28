@@ -90,8 +90,8 @@ test('an ordinary early exit still gets connect-timeout and cache-recovery guida
   assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
   const hint = String(error.details?.hint);
   assert.match(hint, /Retry runner startup/);
-  assert.match(hint, /physical device is unlocked, trusted, and reachable/);
-  assert.doesNotMatch(hint, /simulator responsiveness/);
+  assert.match(hint, /target device is unlocked and responsive/);
+  assert.doesNotMatch(hint, /simulator/i);
   assert.match(hint, /clean:xcuitest/);
 });
 
@@ -118,9 +118,8 @@ test('a physical-device listener EADDRINUSE early exit reports runner_listener_p
     'Runner did not accept connection (xcodebuild exited early): runner listener port 54277 is already in use',
   );
   const hint = String(error.details?.hint);
-  assert.match(hint, /fresh port/i);
-  assert.doesNotMatch(hint, /simulator/i);
-  assert.doesNotMatch(hint, /clean:xcuitest/);
+  assert.match(hint, /already in use/i);
+  assert.doesNotMatch(hint, /fresh port|new port|simulator|clean:xcuitest/i);
 });
 
 test('a busy connecting device keeps its own targeted hint', async () => {
@@ -281,5 +280,5 @@ test('a default-set simulator early exit keeps its boot-failure reason', async (
 
   assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
   assert.equal(error.details?.simulatorSetPath, undefined);
-  assert.match(String(error.details?.hint), /simulator responsiveness/);
+  assert.match(String(error.details?.hint), /target device is unlocked and responsive/);
 });

@@ -408,8 +408,6 @@ extension RunnerTests {
   static let authEnforcedResponseHeader = "X-Agent-Device-Runner-Auth"
 
   func closeTransport() {
-    listenerRetryWorkItem?.cancel()
-    listenerRetryWorkItem = nil
     listener?.cancel()
     listener = nil
     for connection in transportConnections.values { connection.cancel() }

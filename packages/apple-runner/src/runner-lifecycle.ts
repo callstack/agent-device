@@ -33,6 +33,7 @@ import {
   type RunnerCommand,
 } from './runner-contract.ts';
 import {
+  RUNNER_STARTUP_FAILURE_REASONS,
   isRetryableRunnerError,
   shouldRetainRunnerSession,
   isRunnerPreSendRefusal,
@@ -347,6 +348,9 @@ function isExhaustedPhysicalStartupFailure(
 ): boolean {
   if (!isPhysicalAppleRunnerDevice(device)) return false;
   if (session.state === 'ready') return false;
+  if (error.details?.reason === RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason) {
+    return false;
+  }
   const connectReason = error.details?.runnerConnectFailureReason;
   return (
     connectReason === 'runner_connect_refused' ||

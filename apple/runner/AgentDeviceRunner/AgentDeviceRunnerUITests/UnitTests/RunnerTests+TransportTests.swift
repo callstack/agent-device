@@ -185,37 +185,6 @@ extension RunnerTests {
     )
   }
 
-  func testRunnerListenerAllowsLocalEndpointReuse() throws {
-    let defaultListener = try Self.makeRunnerListener(port: .any)
-    XCTAssertTrue(defaultListener.parameters.allowLocalEndpointReuse)
-
-    let address = try XCTUnwrap(IPv4Address("10.23.45.67"))
-    let port = try XCTUnwrap(NWEndpoint.Port(rawValue: 8100))
-    let boundListener = try Self.makeRunnerListener(port: port, bindAddress: address)
-    XCTAssertTrue(boundListener.parameters.allowLocalEndpointReuse)
-  }
-
-  func testListenerBindRetryPolicyRetriesOnlyStartupAddressInUse() {
-    let eaddrinuse = NWError.posix(.EADDRINUSE)
-    XCTAssertEqual(
-      Self.listenerBindRetryDelay(for: eaddrinuse, attempt: 0, hasBecomeReady: false),
-      Self.listenerBindRetryDelays[0]
-    )
-    XCTAssertEqual(
-      Self.listenerBindRetryDelay(for: eaddrinuse, attempt: 1, hasBecomeReady: false),
-      Self.listenerBindRetryDelays[1]
-    )
-    XCTAssertNil(
-      Self.listenerBindRetryDelay(
-        for: eaddrinuse,
-        attempt: Self.listenerBindRetryDelays.count,
-        hasBecomeReady: false
-      )
-    )
-    XCTAssertNil(Self.listenerBindRetryDelay(for: eaddrinuse, attempt: 0, hasBecomeReady: true))
-    XCTAssertNil(Self.listenerBindRetryDelay(for: .posix(.EACCES), attempt: 0, hasBecomeReady: false))
-  }
-
   func testListenerRefusesRequestsWithoutTheTokenBeforeDecoding() throws {
     let endpoint = try startTransportListener()
     let client = URLSession(configuration: .ephemeral)

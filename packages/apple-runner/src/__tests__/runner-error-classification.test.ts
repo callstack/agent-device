@@ -728,26 +728,36 @@ test('classifies runner listener EADDRINUSE on the marker line and restarts with
   assert.equal(posix48.matched, true);
   assert.equal(posix48.reason, 'runner_listener_port_in_use');
   assert.equal(posix48.messageSuffix, 'runner listener port 54277 is already in use');
-  assert.match(posix48.hint, /fresh port/i);
+  assert.match(posix48.hint, /already in use/i);
+  assert.doesNotMatch(posix48.hint, /fresh port|new port/i);
 
+  const withoutPort = classifyRunnerStartupFailure(
+    commandFailed('Runner did not accept connection (xcodebuild exited early)', {
+      stderr:
+        'AGENT_DEVICE_RUNNER_LISTENER_FAILED=POSIXErrorCode(rawValue: 48): Address already in use',
+    }),
+  );
+  assert.equal(withoutPort.matched, true);
+  assert.equal(withoutPort.reason, 'runner_listener_port_in_use');
+  assert.equal(withoutPort.messageSuffix, undefined);
+
+  // Only POSIX error 48 on the marker line matches; text alone or split lines must not match.
   const textOnly = classifyRunnerStartupFailure(
     commandFailed('Runner did not accept connection (xcodebuild exited early)', {
       stderr: 'AGENT_DEVICE_RUNNER_LISTENER_FAILED=Address already in use',
     }),
   );
-  assert.equal(textOnly.matched, true);
-  assert.equal(textOnly.reason, 'runner_listener_port_in_use');
-  assert.equal(textOnly.messageSuffix, 'runner listener port is already in use');
+  assert.equal(textOnly.matched, false);
 
-  // Must appear on the same marker line; unrelated lines carrying the words separately must not match.
   const splitLines = classifyRunnerStartupFailure(
     commandFailed('Runner did not accept connection (xcodebuild exited early)', {
-      stderr: 'AGENT_DEVICE_RUNNER_LISTENER_FAILED=unknown\nother process: Address already in use',
+      stderr:
+        'AGENT_DEVICE_RUNNER_LISTENER_FAILED=unknown\nother process: POSIXErrorCode(rawValue: 48)',
     }),
   );
   assert.equal(splitLines.matched, false);
 
-  // Recovery verdicts: abort connect wait, never wipe derived data, and restart on a fresh port.
+  // Recovery verdicts: abort connect wait, never wipe derived data, and restart before send.
   const earlyExitPortInUse = runnerConnectFailure(
     'xcodebuild_exited_early',
     'Runner did not accept connection (xcodebuild exited early): runner listener port 54277 is already in use',
