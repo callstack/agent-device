@@ -633,3 +633,32 @@ did nothing. The plain and secure fields kept their visible keyboard.
 Both returned `keyboard_dismiss_unavailable` with `dispatched: no`.
 The fixture recorded zero events. The live checks used the private
 benchmark export. They did not repeat the performance measurements.
+
+### Same-boot recheck with visible preferences
+
+INV-0292, disposable iPhone 17, iOS 26.2. The identity SDK export and
+e2e `7c5e40ba` used the same boot. The input guard passed on the first
+try. Peak measured load was 23.82. All 96 selections matched. No XCTest
+runner launched. Times are medians in milliseconds.
+
+| Interval | SDK | e2e |
+| --- | ---: | ---: |
+| Initialization through selection (12 pairs) | 1754 | 1790 |
+| Open through selection (12 pairs) | 1537 | 1674 |
+| Initialization | 218 | 117 |
+| First press | 425 | 345 |
+| Warm tap (16 per engine) | 115 | 129 |
+| Short search and tap (6 targets) | 2022 | 2616 |
+| Far search and tap (2 targets) | 5851 | 8957 |
+
+The SDK finished first in 12 of 12 pairs from open and 9 of 12 pairs
+including initialization. The 36 ms difference between total medians is
+small. Exclude first-ever setup. The e2e driver ran first and primed
+preferences. Warm snapshots took 60 and 69 ms respectively, but exposed
+11 visible rows and 100 rows. Do not rank equivalent work from these reads.
+
+After timing, the controlled scroll change in `752b133e9c` passed 25 tests
+and a separate UIKit check. Travel took 399.9 ms for a 400 ms request,
+249.9 ms for default up and 1200 ms for refresh. The refresh control fired
+once. The 16 ms plan lifted at 160 ms including the waits. Every list came
+to rest. No row was selected during these checks.
