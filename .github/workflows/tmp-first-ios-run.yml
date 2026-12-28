@@ -1,4 +1,4 @@
-name: tmp-first-ios-run # round 10
+name: tmp-first-ios-run # round 11
 on:
   push:
     branches: [fix/ios-first-run]
@@ -15,11 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - uses: ./.github/actions/setup-node-pnpm
-      - run: pnpm build && node scripts/package-apple-runner-source.mjs && npm pack --ignore-scripts
+      - run: pnpm build && node scripts/package-apple-runner-source.mjs && npm pack --ignore-scripts && cp -R .github/tmp-measure measure-tools
       - uses: actions/upload-artifact@v6
         with:
           name: package
-          path: agent-device-*.tgz
+          path: |
+            agent-device-*.tgz
+            measure-tools
   branch:
     needs: pack
     strategy:
@@ -29,58 +31,30 @@ jobs:
         order: [sequential, parallel]
         n: [1, 2]
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     env:
       AGENT_DEVICE_STATE_DIR: ${{ github.workspace }}/out/state
-      MODE: ${{ matrix.mode }}
-      ORDER: ${{ matrix.order }}
+      MEASURE_DIR: ${{ github.workspace }}/out/measure
+      MEASURE_DESTRUCTIVE: '1'
+      MEASURE_CORES: ${{ matrix.order == 'parallel' && '8' || '' }}
     steps:
       - uses: actions/download-artifact@v7
         with:
           name: package
-      - run: |
-          mkdir -p out
-          npm install -g ./agent-device-*.tgz
-          ls /Applications | grep Xcode || true
-          (while true; do echo "== $(date -u +%T) $(sysctl -n vm.loadavg)"; ps -Arco pcpu,pid,etime,comm | sed -n 1,9p; sleep 5; done) > out/load.log 2>&1 &
-          cat > "$RUNNER_TEMP/t.sh" <<'SH'
-          s=$(date +%s); echo "[$(date -u +%T)] start: $*"
-          "$@" 2>&1 | while IFS= read -r l; do echo "  $(date -u +%T) ${l:0:300}"; done; rc=${PIPESTATUS[0]}
-          echo "[$(date -u +%T)] end rc=$rc after $(( $(date +%s) - s ))s: $1 $2 $3"
-          exit $rc
-          SH
-        shell: bash
-      - name: Run
+      - name: Measure
         shell: bash
         run: |
           set +e
-          t() { bash "$RUNNER_TEMP/t.sh" "$@"; }
-          sysctl -n hw.ncpu hw.memsize; sw_vers
-          if [ "$ORDER" = parallel ]; then
-            echo "require('node:os').availableParallelism = () => 8;" > "$RUNNER_TEMP/cores.cjs"
-            export NODE_OPTIONS="--require $RUNNER_TEMP/cores.cjs"
-          fi
-          node -p "'cores seen: ' + require('node:os').availableParallelism()"
-          if [ "$MODE" = booted ]; then
-            t xcodebuild -version
-            t xcrun simctl list devices available
-            udid=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/{print $2; exit}')
-            t xcrun simctl bootstatus "$udid" -b | grep -v "Elapsed\|Migration\|Waiting\|Reason\|^  [0-9:]* $"
-          else
-            true
-          fi
-          for i in 1 2 3; do
-            t agent-device open com.apple.Preferences --platform ios || continue
-            t agent-device screenshot settings.png && break
-          done
+          mkdir -p "$MEASURE_DIR"
+          npm install -g ./agent-device-*.tgz
+          { sysctl hw.ncpu hw.memsize hw.model machdep.cpu.brand_string; sw_vers; xcode-select -p; df -h /; uptime; } | tee "$MEASURE_DIR/machine.txt"
+          node measure-tools/sampler.mjs > "$MEASURE_DIR/sampler.err" 2>&1 &
+          SAMPLER=$!
+          NODE_OPTIONS="--require $PWD/measure-tools/preload.cjs" node measure-tools/run.mjs
+          kill "$SAMPLER"
+          xcodebuild -version | tee -a "$MEASURE_DIR/machine.txt"
+          rm -rf out/idle-derived out/state/daemon.json
           true
-      - name: Collect
-        if: always()
-        shell: bash
-        run: |
-          cp -R ~/.agent-device/logs out/home-logs || true
-          find out ~/.agent-device -maxdepth 6 -not -path '*/Products*' | head -100
-          rm -rf out/state/daemon.json
       - uses: actions/upload-artifact@v6
         if: always()
         with:
