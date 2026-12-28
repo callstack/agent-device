@@ -9,6 +9,7 @@ import { BOUNDED_COMPOSITE_REASONS, type DaemonError } from '@agent-device/kerne
 import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { collectReplaySelectorCandidates } from '@agent-device/replay-port/session-replay-heal';
 import { buildSelectorCandidates, resolveReplaySuggestionCandidate } from '@agent-device/selectors';
+import { resolveTextReadMatch } from '@agent-device/selectors/interaction-targeting';
 import { collectSettleChromeRefs } from '@agent-device/capture-kit/snapshot-chrome';
 import { buildAndPersistReplayDivergenceResume } from '@agent-device/replay-port/session-replay-resume';
 import {
@@ -272,7 +273,7 @@ export async function captureDivergenceObservation(params: {
   // Web test IDs travel with bounds, even for a read that needs the full tree.
   const includeRects =
     session.device.platform === 'web' &&
-    (resolveSuggestionMatchingConfig(action).requiresRect ||
+    (resolveSuggestionMatchingConfig(action).requireRect ||
       action.targetEvidence?.id !== undefined ||
       action.targetEvidence?.rect !== undefined);
   const request = {
@@ -384,7 +385,7 @@ function divergenceCaptureFlags(action: ReplayReportAction): CommandFlags {
  */
 function divergenceCaptureInteractiveOnly(action: ReplayReportAction): boolean {
   if (!isSuggestionEligibleCommand(action.command)) return true;
-  return resolveSuggestionMatchingConfig(action).requiresRect;
+  return resolveSuggestionMatchingConfig(action).requireRect;
 }
 
 export function buildDivergenceScreen(
@@ -554,18 +555,20 @@ function isSuggestionEligibleCommand(command: string): boolean {
   return isTouchTargetCommand(command) || ['fill', 'get', 'is', 'wait'].includes(command);
 }
 
-export type SuggestionMatchingConfig = { requiresRect: boolean; allowDisambiguation: boolean };
+export type SuggestionMatchingConfig = {
+  requireRect: boolean;
+  allowDisambiguation: boolean;
+  readsText: boolean;
+};
 
 export function resolveSuggestionMatchingConfig(
   action: ReplayReportAction,
 ): SuggestionMatchingConfig {
-  const isTouch = isTouchTargetCommand(action.command);
+  const acts = isTouchTargetCommand(action.command) || action.command === 'fill';
   return {
-    requiresRect: isTouch || action.command === 'fill',
-    allowDisambiguation:
-      isTouch ||
-      action.command === 'fill' ||
-      (action.command === 'get' && action.positionals[0] === 'text'),
+    requireRect: acts,
+    allowDisambiguation: acts,
+    readsText: ['get', 'is'].includes(action.command) && action.positionals[0] === 'text',
   };
 }
 
@@ -626,11 +629,12 @@ function resolveSuggestionCandidate(params: {
   sanitize: DivergenceFieldSanitizer;
 }): RankedSuggestion | undefined {
   const { candidate, nodes, session, action, matching, sanitize } = params;
-  const match = resolveReplaySuggestionCandidate(candidate, nodes, {
-    platform: session.device.platform,
-    requireRect: matching.requiresRect,
-    allowDisambiguation: matching.allowDisambiguation,
-  });
+  const match = resolveReplaySuggestionCandidate(
+    candidate,
+    nodes,
+    { platform: session.device.platform, ...matching },
+    matching.readsText ? (matches) => resolveTextReadMatch(nodes, matches) : undefined,
+  );
   if (!match) return undefined;
   return {
     suggestion: buildReplayDivergenceSuggestionForNode({

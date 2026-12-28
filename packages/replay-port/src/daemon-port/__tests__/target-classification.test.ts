@@ -8,6 +8,7 @@ import { resolvePressRecordingTarget } from '@agent-device/selectors/press-retar
 import { readNodeLocalIdentity } from '@agent-device/ad-script';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
 import { classifyReplayTarget } from '../target-classification.ts';
+import { resolveSuggestionMatchingConfig } from '../session-replay-divergence.ts';
 import { resolveElementReportedTwice } from '@agent-device/selectors/interaction-targeting';
 import {
   bottomTabsRealCaptureFixture,
@@ -702,6 +703,45 @@ test('#2498 e2e: matches in distinct subtrees stay a refusal, not a collapse to 
   assert.equal(result.kind, 'identity-mismatch');
   assert.equal(result.matchCount, 4);
 });
+
+// `get text` and `is text` ask for the text, so the recorded step holds while every match shows it.
+test.each([
+  { step: 'get', positionals: ['text', 'label="About"'] },
+  { step: 'is', positionals: ['text', 'label="About"', 'About'] },
+])(
+  'a recorded $step text step verifies while its matches show one text',
+  ({ step, positionals }) => {
+    const about = (index: number, type: string, label = 'About') => ({
+      index,
+      type,
+      label,
+      depth: 1,
+      parentIndex: 0,
+      rect: { x: 0, y: index * 50, width: 200, height: 40 },
+    });
+    const window = { index: 0, type: 'Window', depth: 0 };
+    const recordNodes = buildNodes([window, about(1, 'Button'), about(2, 'StaticText')]);
+    const recorded = computeTargetEvidence({ node: recordNodes[1]!, preActionNodes: recordNodes });
+    assert.ok(recorded);
+    const replay = (nodes: SnapshotNode[], token = 'label="About"') =>
+      classifyReplayTarget({
+        recorded,
+        token,
+        nodes,
+        platform: PLATFORM,
+        refLabel: undefined,
+        ...resolveSuggestionMatchingConfig({ command: step, positionals, flags: {} }),
+      });
+
+    assertVerified(replay(recordNodes), { winnerRef: 'e2', matchCount: 2 });
+    // Another element with the same text now comes first: the answer did not change.
+    const reordered = buildNodes([window, about(1, 'StaticText'), about(2, 'Button')]);
+    assertVerified(replay(reordered), { winnerRef: 'e2', matchCount: 2 });
+    // The recorded element is present, but the selector now also matches another text.
+    const different = buildNodes([window, about(1, 'Button'), about(2, 'Button', 'Version')]);
+    assert.equal(replay(different, 'role=button').verified, false);
+  },
+);
 
 // Split resolver: dispatch resolution runs occlusion/visibility filters verification does not
 // replicate, so dispatch can resolve a different member than the one verified. These fixtures pin

@@ -16,6 +16,7 @@ import {
   type SelectorPipelineHooks,
   findOneNodeCandidates,
 } from '@agent-device/selectors/selector-pipeline';
+import { resolveTextReadMatch } from '@agent-device/selectors/interaction-targeting';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
@@ -272,11 +273,10 @@ async function listFindMatches(
 }
 
 /**
- * `find <q> get text|attrs` (#4685): a value read binds ONE node, so it shares the mutating find's
- * ambiguity contract (#1625) — several matches refuse with the candidate list unless `--first` or
- * `--last` picks one. It counts and narrows `findOneNodeCandidates`, the set mutating find binds, so
- * a read and a tap on the same query bind the same node. Presence (`exists`, `wait`) stays
- * first-match.
+ * `find <q> get text|attrs` (#4685): a value read binds ONE node of `findOneNodeCandidates`, the set
+ * mutating find binds (#1625). Several matches refuse with the candidate list unless `--first` or
+ * `--last` picks one, or `get text` finds one text on all of them. Presence (`exists`, `wait`)
+ * stays first-match.
  */
 async function findValueReadMatch(
   runtime: AgentDeviceRuntime,
@@ -296,7 +296,9 @@ async function findValueReadMatch(
     throw new AppError('COMMAND_FAILED', FIND_NO_MATCH_MESSAGE, { hint: FIND_NO_MATCH_HINT });
   }
   if (matched.length === 1) return { capture, match: matched[0]! };
-  const narrowed = narrowFindMatches(matched, options);
+  const narrowed =
+    narrowFindMatches(matched, options) ??
+    (options.action === 'get_text' ? resolveTextReadMatch(capture.snapshot.nodes, matched) : null);
   if (!narrowed) {
     throw new AppError(
       'AMBIGUOUS_MATCH',
@@ -368,10 +370,9 @@ async function findFirstLocatorMatch(
 
 /**
  * `get` names the two pipeline rows it may consume by type: `readText`
- * disambiguates through the same tiebreak acting uses, `readUnique` fails
- * closed, and both observe rather than act. Any other row is a compile error
- * here rather than a silent change to what `get` binds to — or, since #1656,
- * to which structural stages a read would start running.
+ * answers when every match shows one text, `readUnique` fails closed, and both
+ * observe rather than act. Any other row is a compile error here rather than a
+ * silent change to what `get` binds to or which structural stages it runs.
  */
 type GetPipelinePolicy = (typeof SELECTOR_PIPELINE_POLICIES)['readText' | 'readUnique'];
 

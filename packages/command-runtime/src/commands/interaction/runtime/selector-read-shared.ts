@@ -235,16 +235,15 @@ function selectorAmbiguousFailure(
       selector,
       // No `find '<selector>' list` echo here: an authored label can contain a
       // single quote, and a hard single-quoted re-run command is not CLI-safe.
-      hint: `Narrow the selector with role/id/longer text, or act on a printed candidate with a command that takes refs, such as press.`,
+      hint: `Narrow the selector with role/id/longer text, list every match with find text "<text>" list, or act on a printed candidate with a command that takes refs, such as press.`,
     },
   );
 }
 
 /**
  * The shared failure door for the observation reads that refuse to guess which
- * element they mean (`is` predicates other than `exists`/`absent`, and
- * `get attrs` — both `readUnique` rows). The pipeline reports three distinct
- * refusals and they are three different facts about the screen, so the door
+ * element they mean (the `readUnique` and `readText` rows). The pipeline reports
+ * three distinct refusals and they are three different facts about the screen, so the door
  * keys on the outcome kind, never on message text:
  *
  * - `none` — nothing matched: `selector_not_found`, which genuinely means the

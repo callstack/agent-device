@@ -224,6 +224,15 @@ test('replay suggestion resolution and display values stay string-only at the fa
   );
   assert.equal(suggestion?.node.ref, 'e1');
   assert.equal(suggestion?.basis, 'role-label');
+  const twins = [saveNode, { ...saveNode, index: 9, ref: 'e9' }];
+  assert.equal(resolveReplaySuggestionCandidate('label="Save"', twins, policy()), undefined);
+  const resolvedTwin = resolveReplaySuggestionCandidate(
+    'label="Save"',
+    twins,
+    policy(),
+    (matches) => matches[0]!,
+  );
+  assert.deepEqual([resolvedTwin?.node.ref, resolvedTwin?.basis], ['e1', 'label']);
   assert.equal(readReplaySelectorDisplayValue('label="Save"'), 'Save');
   assert.equal(readReplaySelectorDisplayValue('label="Save" || label="Draft"'), undefined);
 

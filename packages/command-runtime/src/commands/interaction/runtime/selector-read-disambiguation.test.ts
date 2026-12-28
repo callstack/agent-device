@@ -5,9 +5,9 @@ import { selector } from './selector-read-utils.ts';
 import { createSelectorDevice } from './__tests__/test-utils/index.ts';
 
 // A label selector that matches several nodes of one row resolves through the captured tree's
-// disambiguation, never through a runner query.
+// one shared text, never through a runner query.
 
-test('runtime get text on an iOS label selector disambiguates among same-label nodes in one capture', async () => {
+test('runtime get text on an iOS label selector answers from same-label nodes in one capture', async () => {
   const snapshot = makeSnapshotState(
     [
       {
@@ -67,7 +67,7 @@ test('runtime get text on an iOS label selector disambiguates among same-label n
 
   assert.equal(result.kind, 'text');
   assert.equal(result.text, 'General');
-  assert.notEqual(result.node.type, 'Cell');
+  assert.equal(result.node.type, 'Cell');
   assert.deepEqual(result.target, { kind: 'selector', selector: 'label="General"' });
   assert.equal(captures, 1);
 });

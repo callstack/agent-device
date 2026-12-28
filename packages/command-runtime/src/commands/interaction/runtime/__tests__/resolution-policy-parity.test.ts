@@ -33,17 +33,6 @@ function node(index: number, label: string, overrides: Partial<SnapshotNode> = {
 
 /** Two nodes share a label: every ambiguity contract has to say something. */
 const AMBIGUOUS_TREE: SnapshotNode[] = [node(0, 'Save'), node(1, 'Save'), node(2, 'Cancel')];
-/**
- * Same ambiguity, but the candidates differ in depth/area, so the engine's
- * visible→deepest→smallest-area tiebreak CAN pick a winner. Kept separate
- * from AMBIGUOUS_TREE because indistinguishable candidates are exactly the
- * case where disambiguation must decline (below).
- */
-const TIEBREAKABLE_TREE: SnapshotNode[] = [
-  node(0, 'Save', { rect: { x: 0, y: 0, width: 300, height: 200 } }),
-  node(1, 'Save', { depth: 3, rect: { x: 10, y: 10, width: 80, height: 24 } }),
-  node(2, 'Cancel'),
-];
 const UNIQUE_TREE: SnapshotNode[] = [node(0, 'Save'), node(1, 'Cancel')];
 /** Rectless nodes: only rect-requiring rows should reject these. */
 const RECTLESS_TREE: SnapshotNode[] = [node(0, 'Save', { rect: undefined })];
@@ -108,27 +97,8 @@ test('no match resolves to none under every policy', () => {
   }
 });
 
-test('disambiguating rows pick the tiebreak winner and disclose the match count', () => {
-  for (const name of ['readText'] as const) {
-    const outcome = outcomeFor(name, TIEBREAKABLE_TREE);
-    assert.equal(outcome.kind, 'resolved', name);
-    if (outcome.kind === 'resolved') {
-      assert.equal(outcome.resolution.matches, 2, `${name} discloses the real match count`);
-      assert.equal(outcome.resolution.node.index, 1, `${name} takes the deepest/smallest`);
-    }
-  }
-});
-
-test('disambiguation declines when candidates are genuinely indistinguishable', () => {
-  // The tiebreak is evidence, not a coin flip: identical candidates must not
-  // silently bind one. Acting rows surface the ambiguity instead.
-  for (const name of ['act', 'readText'] as const) {
-    assert.equal(outcomeFor(name, AMBIGUOUS_TREE).kind, 'ambiguous', name);
-  }
-});
-
-test('fail-closed rows refuse an ambiguous tree instead of guessing', () => {
-  for (const name of ['readUnique', 'cropTarget'] as const) {
+test('fail-closed and same-text rows leave an ambiguous tree to the pipeline', () => {
+  for (const name of ['readText', 'readUnique', 'cropTarget'] as const) {
     const outcome = outcomeFor(name, AMBIGUOUS_TREE);
     assert.equal(outcome.kind, 'ambiguous', name);
     if (outcome.kind === 'ambiguous') assert.equal(outcome.matchedNodes.length, 2, name);
@@ -186,7 +156,7 @@ test('policy rows declare only the fields this matrix actually enforces', () => 
 
 test('the documented per-caller contracts are the ones declared', () => {
   assert.equal(SELECTOR_RESOLUTION_POLICIES.act.ambiguity, 'reject-candidates');
-  assert.equal(SELECTOR_RESOLUTION_POLICIES.readText.ambiguity, 'disambiguate');
+  assert.equal(SELECTOR_RESOLUTION_POLICIES.readText.ambiguity, 'same-text');
   assert.equal(SELECTOR_RESOLUTION_POLICIES.readUnique.ambiguity, 'fail-closed');
   assert.equal(SELECTOR_RESOLUTION_POLICIES.readAny.ambiguity, 'first-match');
   assert.equal(SELECTOR_RESOLUTION_POLICIES.wait.ambiguity, 'first-match');

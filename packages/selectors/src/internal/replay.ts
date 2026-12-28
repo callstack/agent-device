@@ -6,7 +6,7 @@ import { splitIsSelectorArgs, splitSelectorFromArgs } from './arguments.ts';
 import { buildSelectorChainForNode } from './build.ts';
 import { tryParseSelectorChain } from './parse.ts';
 import { selectorResolutionKnobs } from './resolution-policy.ts';
-import { resolveSelectorChain, resolveSelectorChainDomain } from './resolve.ts';
+import { resolveSelectorChainDomain } from './resolve.ts';
 
 /**
  * Which selector-bearing positional grammar a replay action uses. `is` puts a
@@ -155,12 +155,18 @@ export function resolveReplaySuggestionCandidate(
   candidate: string,
   nodes: SnapshotNode[],
   policy: ReplayRecordedTargetPolicy,
+  resolveAmbiguous?: (matches: SnapshotNode[]) => SnapshotNode | null,
 ): ReplaySuggestionCandidateMatch | undefined {
   const chain = tryParseSelectorChain(candidate);
   if (!chain) return undefined;
-  const resolved = resolveSelectorChain(nodes, chain, recordedTargetResolutionOptions(policy));
-  if (!resolved) return undefined;
-  return { node: resolved.node, basis: classifySuggestionBasis(resolved.selector) };
+  const { resolution, firstMatch } = resolveSelectorChainDomain(
+    nodes,
+    chain,
+    recordedTargetResolutionOptions(policy),
+  );
+  const node = resolution?.node ?? (firstMatch && resolveAmbiguous?.(firstMatch.matchedNodes));
+  const selector = resolution?.selector ?? firstMatch?.selector;
+  return node && selector ? { node, basis: classifySuggestionBasis(selector) } : undefined;
 }
 
 /** Read one stable label/text/id value for replay progress without exposing selector terms. */

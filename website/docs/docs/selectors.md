@@ -45,8 +45,9 @@ on the ref you picked, for example `longpress @e14`.
 When more than one element matches, the actions that bind one element (`click`, `focus`, `fill`,
 `type`, `get text`, `get attrs`) reject the query and list the candidates. This applies to text
 queries and selector expressions alike. `exists` and `wait` only ask whether something matches, so
-they accept any match, and `list` returns every match. Add `--first` or `--last` to pick a match by
-position instead.
+they accept any match, and `list` returns every match. `get text` answers when all matches show the
+same text, and rejects the query only when the texts differ, are empty, or are cut off. Add
+`--first` or `--last` to pick a match by position instead.
 
 ```bash
 agent-device find "Follow" click --first
