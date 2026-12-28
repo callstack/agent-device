@@ -485,24 +485,18 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
     return action;
   }
 
-  if (command === 'find' || command === 'is') {
-    // An `is text` assertion can expect the literal string "--raw" and also request --raw.
-    const parsed = parseReplayCommandFlags(command, args, command === 'is' ? quoted : undefined);
+  if (command === 'find' || command === 'is' || command === 'wait') {
+    const parsed = parseReplayCommandFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
-    action.positionals = parsed.positionals;
+    action.positionals =
+      command === 'wait' ? parsed.positionals.map(stripWaitRefGeneration) : parsed.positionals;
     return action;
   }
 
-  if (command === 'scroll' || command === 'wait') {
-    // #3197: these two commands carry their own flags in the script grammar, so
-    // a script can hunt for an off-screen target (`scroll down --until <selector>`)
-    // and scope a capture (`wait <selector> --raw`) the same way the CLI does.
+  if (command === 'scroll') {
     const parsed = parseReplayCommandFlags(command, args);
-
     Object.assign(action.flags, parsed.flags);
-    action.positionals = parsed.positionals.map(
-      command === 'wait' ? stripWaitRefGeneration : stripRecordedRefGeneration,
-    );
+    action.positionals = parsed.positionals.map(stripRecordedRefGeneration);
     return action;
   }
 
