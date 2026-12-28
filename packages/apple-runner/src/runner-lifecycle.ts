@@ -11,7 +11,10 @@ import {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ReadinessPhase } from '@agent-device/contracts/wait';
 import { emitDiagnostic } from './host.ts';
-import { resolveDefaultRunnerStartupTimeoutMs } from './runner-startup-transport.ts';
+import {
+  isPhysicalAppleRunnerDevice,
+  resolveDefaultRunnerStartupTimeoutMs,
+} from './runner-startup-transport.ts';
 import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 import {
   type RunnerSession,
@@ -218,6 +221,10 @@ async function handlePrepareHealthFailure(params: {
       }),
     };
   }
+  if (isExhaustedPhysicalStartupFailure(device, session, appErr)) {
+    await invalidateRunnerSessionBestEffort(session, 'prepare_runner_health_failed');
+    throw error;
+  }
   if (!shouldRetryPrepareRunnerHealthFailure(appErr)) {
     throw error;
   }
@@ -314,6 +321,22 @@ async function invalidateRunnerSessionBestEffort(
   try {
     await invalidateRunnerSession(session, reason);
   } catch {}
+}
+
+function isExhaustedPhysicalStartupFailure(
+  device: DeviceInfo,
+  session: RunnerSession,
+  error: AppError,
+): boolean {
+  if (!isPhysicalAppleRunnerDevice(device)) return false;
+  if (session.state === 'ready') return false;
+  const connectReason = error.details?.runnerConnectFailureReason;
+  return (
+    connectReason === 'runner_connect_refused' ||
+    connectReason === 'xcodebuild_exited_early' ||
+    connectReason === 'runner_endpoint_probe_exhausted' ||
+    error.details?.runnerReadinessPreflightFailed === true
+  );
 }
 
 function shouldRetryPrepareRunnerHealthFailure(error: AppError): boolean {
@@ -442,6 +465,10 @@ async function handleRunnerCommandFailure(
   }
   if (!session) throw error;
   if (attempt === 'first') {
+    if (isExhaustedPhysicalStartupFailure(context.device, session, appErr)) {
+      await invalidateRunnerSessionBestEffort(session, 'runner_connect_failed_before_command_send');
+      throw error;
+    }
     const connect = shouldRestartRunnerBeforeCommandSend(appErr, context.command);
     if (connect || shouldRestartRunnerAfterReadinessPreflight(appErr)) {
       assertRunnerRequestActive(context.options.requestId);

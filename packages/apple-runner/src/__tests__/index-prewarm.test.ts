@@ -1,7 +1,8 @@
 import { beforeEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
-import { IOS_SIMULATOR } from './device-fixtures.ts';
+import { IOS_DEVICE, IOS_SIMULATOR } from './device-fixtures.ts';
+import { RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS } from '../runner-startup-transport.ts';
 import { makeRunnerSession } from './runner-session-fixtures.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 
@@ -55,11 +56,30 @@ test('prewarmIosRunnerSession proves cached runner health with uptime', async ()
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
   assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.buildTimeoutMs, 300_000);
   assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.requestId, 'prewarm-request');
-  assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.healthTimeoutMs, 45_000);
+  assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.healthTimeoutMs, undefined);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[1], session);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[2].command, 'uptime');
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[4], 45_000);
+});
+
+test('prewarmIosRunnerSession uses the physical startup timeout on physical Apple devices', async () => {
+  const session = makeRunnerSession({ port: 8100 });
+  mockEnsureRunnerSession.mockResolvedValueOnce(session);
+  mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ uptimeMs: 42 });
+
+  await prewarmIosRunnerSession(IOS_DEVICE, {
+    buildTimeoutMs: 300_000,
+    requestId: 'physical-prewarm-request',
+  });
+
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
+  assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.healthTimeoutMs, undefined);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
+  assert.equal(
+    mockExecuteRunnerCommandWithSession.mock.calls[0]?.[4],
+    RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS,
+  );
 });
 
 test('prewarmIosRunnerSession can start a session without a redundant health command', async () => {
