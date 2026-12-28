@@ -65,7 +65,7 @@ function setup(
     captureForegroundOwner,
     nativeHitTest,
   });
-  return { ...binding, ...binding.gestures, nativeHitTest, captureForegroundOwner };
+  return { ...binding, ...binding.operations, nativeHitTest, captureForegroundOwner };
 }
 const refused = { details: { dispatched: 'no' } };
 test('a live probe authorizes only one matching tap', async () => {

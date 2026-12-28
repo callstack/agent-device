@@ -97,8 +97,6 @@ void *fixtureDlsym(void *handle, const char *symbol)
   if (!strcmp(symbol, "AXUIElementCopyParameterizedAttributeValue")) return (void *)copyParameterizedValue;
   if (!strcmp(symbol, "_AXSetRequestingClient")) return (void *)setRequestingClient;
   if (!strcmp(symbol, "AXAttributeForXCAttribute")) return [scenario isEqual:@"no-runtime"] ? NULL : (void *)attributeForName;
-  if (!strcmp(symbol, "XCTDefaultSnapshotParameters")) return (void *)XCTDefaultSnapshotParameters;
-  if (!strcmp(symbol, "XCAXAccessibilityAttributesForStringAttributes")) return (void *)XCAXAccessibilityAttributesForStringAttributes;
   if (!strcmp(symbol, "AXValueGetType")) return (void *)valueType;
   if (!strcmp(symbol, "AXValueGetValue")) return (void *)valueGet;
   if (!strcmp(symbol, "_AXSAutomationEnabled")) return (void *)automationEnabled;

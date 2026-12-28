@@ -1,26 +1,11 @@
-/*
- * The bridge's reader, compiled against NativeAxClient. The bridge names the XCTAutomationSupport path
- * itself, so this file refuses that one load and leaves the bridge source unchanged.
- */
-
 #import "NativeAxRuntime.h"
+#import "NativeAxClient.h"
 
-#import <dlfcn.h>
-
-static void *_Nullable openNonXCTestImage(const char *path, int mode)
-{
-  return strstr(path, "/XCT") ? NULL : dlopen(path, mode);
-}
-
-#pragma push_macro("dlopen")
-#undef dlopen
-#define dlopen openNonXCTestImage
 // Clang exempts a main file from this check, and an imported one loses the exemption.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wnullability-completeness"
 #import "SnapshotBridgeRuntime.m"
 #pragma clang diagnostic pop
-#pragma pop_macro("dlopen")
 
 @protocol NativeAxHitElement <AgentDeviceForegroundElement>
 + (nullable id<NativeAxHitElement>)elementAtCoordinate:(CGPoint)point withVisualPadding:(BOOL)padding;

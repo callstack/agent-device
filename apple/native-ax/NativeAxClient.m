@@ -61,7 +61,7 @@ static const NativeAxRuntimeFunctions *_Nullable runtimeFunctions(void)
   return available ? &functions : NULL;
 }
 
-@implementation XCAccessibilityElement {
+@implementation NativeAxElement {
   id _element;
 }
 
@@ -70,7 +70,7 @@ static const NativeAxRuntimeFunctions *_Nullable runtimeFunctions(void)
   const NativeAxRuntimeFunctions *functions = runtimeFunctions();
   id element = functions ? CFBridgingRelease(functions->createAppElement(pid)) : nil;
   if (!element) return nil;
-  XCAccessibilityElement *result = [self new];
+  NativeAxElement *result = [self new];
   result->_element = element;
   return result;
 }
@@ -81,7 +81,7 @@ static const NativeAxRuntimeFunctions *_Nullable runtimeFunctions(void)
 }
 @end
 
-@implementation XCTAccessibilityFramework
+@implementation NativeAxClient
 
 - (nullable instancetype)initForRemoteAccess
 {
@@ -118,8 +118,7 @@ static const NativeAxRuntimeFunctions *_Nullable runtimeFunctions(void)
 }
 @end
 
-__attribute__((used, visibility("default")))
-NSDictionary<NSString *, id> *XCTDefaultSnapshotParameters(void)
+NSDictionary<NSString *, id> *NativeAxDefaultSnapshotParameters(void)
 {
   return @{
     @"maxArrayCount" : @(INT_MAX),
@@ -129,8 +128,7 @@ NSDictionary<NSString *, id> *XCTDefaultSnapshotParameters(void)
   };
 }
 
-__attribute__((used, visibility("default")))
-NSArray<NSNumber *> *XCAXAccessibilityAttributesForStringAttributes(NSArray<NSString *> *names)
+NSArray<NSNumber *> *NativeAxAttributeNumbers(NSArray<NSString *> *names)
 {
   const NativeAxRuntimeFunctions *functions = runtimeFunctions();
   NSMutableArray<NSNumber *> *numbers = [NSMutableArray arrayWithCapacity:names.count];

@@ -39,6 +39,7 @@ describe.skipIf(process.platform !== 'darwin')('native AX reader', () => {
         '-Wall',
         '-Wextra',
         '-Werror',
+        '-DAGENT_DEVICE_NATIVE_AX=1',
         '-Ddlopen=fixtureDlopen',
         '-Ddlsym=fixtureDlsym',
         '-framework',

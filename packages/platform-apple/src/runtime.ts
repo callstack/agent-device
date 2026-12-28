@@ -31,16 +31,12 @@ import {
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import { bindElementTextRuntime } from '@agent-device/contracts/element-text-runtime';
 import { bindLocalFocusInteractor } from '@agent-device/contracts/focus-runtime';
-import {
-  bindLocalGestureInteractor,
-  type GestureRuntimeOperations,
-} from '@agent-device/contracts/gesture-runtime';
+import { bindLocalGestureInteractor } from '@agent-device/contracts/gesture-runtime';
 import { bindLocalScrollInteractor } from '@agent-device/contracts/scroll-runtime';
 import {
   bindLocalScreenshotInteractor,
   screenshotRuntimeOperationFacts,
 } from '@agent-device/contracts/screenshot-runtime';
-import { type SelectorObservationRuntimeOperations } from '@agent-device/contracts/selector-observation-runtime';
 import { bindLocalTypeTextInteractor } from '@agent-device/contracts/type-text-runtime';
 import { bindLocalTouchInteractor } from '@agent-device/contracts/touch-runtime';
 import { viewportRuntimeOperationFacts } from '@agent-device/contracts/viewport-runtime';
@@ -65,7 +61,6 @@ import {
 } from './deployment/runtime.ts';
 import { createAppleNavigationOperations } from './navigation/runtime.ts';
 import { createAppleSystemOperations } from './system/runtime.ts';
-import { createFoldHelper } from './foldable/fold-helper.ts';
 import { appleFoldableFacts, createAppleFoldableOperations } from './foldable/runtime.ts';
 import { bindAppleFindTextRuntime, bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
 import { bindAppleQuerySelectorRuntime } from './runtime-selector-query.ts';
@@ -296,17 +291,6 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             },
           }),
       );
-      // Typed on its own for the same union-budget reason as `appStateOperations`.
-      const selectorQueryOperations: Partial<SelectorObservationRuntimeOperations> = whenAdmitted(
-        facts.operations.querySelector,
-        () =>
-          nativeInput
-            ? { querySelector: nativeInput.querySelector }
-            : bindAppleQuerySelectorRuntime({
-                device: request.device,
-                signal: request.scope.signal,
-              }),
-      );
       const nativeAuditOperations: Partial<AccessibilityAuditRuntimeOperations> = whenAdmitted(
         facts.operations.accessibilityAudit,
         () => ({
@@ -326,19 +310,29 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             });
           },
         }));
-      const gestureOperations: Partial<GestureRuntimeOperations> = nativeInput
-        ? nativeInput.gestures
-        : bindLocalGestureInteractor({
-            device: request.device,
-            signal: request.scope.signal,
+      const local = {
+        device: request.device,
+        signal: request.scope.signal,
+        resolveInteractor: host.localInteractors.resolve,
+      };
+      const inputOperations = nativeInput?.operations ?? {
+        ...whenAdmitted(facts.operations.querySelector, () => bindAppleQuerySelectorRuntime(local)),
+        ...bindLocalGestureInteractor({ ...local, facts: facts.operations }),
+        ...whenAdmitted(facts.operations.scrollDirection, () => bindLocalScrollInteractor(local)),
+        ...whenAdmitted(facts.operations.typeText, () => bindLocalTypeTextInteractor(local)),
+        ...whenAdmitted(facts.operations.tapPoint, () =>
+          bindLocalTouchInteractor({
+            ...local,
             facts: facts.operations,
-            resolveInteractor: host.localInteractors.resolve,
-          });
+            pause: async (milliseconds) =>
+              await host.clock.sleep(milliseconds, request.scope.signal),
+          }),
+        ),
+      };
       const operations: DeviceBinding<PlatformRuntimeOperations>['operations'] = {
         ...nativeAuditOperations,
         ...debugCrashesOperations,
         ...appStateOperations,
-        ...selectorQueryOperations,
         ...logs.operations,
         ...createAppleAppDeploymentOperations({
           host,
@@ -407,41 +401,6 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             resolveInteractor: host.localInteractors.resolve,
           }),
         ),
-        ...gestureOperations,
-        ...whenAdmitted(facts.operations.scrollDirection, () =>
-          nativeInput
-            ? { scrollDirection: nativeInput.scrollDirection }
-            : bindLocalScrollInteractor({
-                device: request.device,
-                signal: request.scope.signal,
-                resolveInteractor: host.localInteractors.resolve,
-              }),
-        ),
-        ...whenAdmitted(facts.operations.typeText, () =>
-          nativeInput
-            ? { typeText: nativeInput.typeText }
-            : bindLocalTypeTextInteractor({
-                device: request.device,
-                signal: request.scope.signal,
-                resolveInteractor: host.localInteractors.resolve,
-              }),
-        ),
-        ...whenAdmitted(facts.operations.tapPoint, () =>
-          nativeInput
-            ? {
-                tapPoint: nativeInput.tapPoint,
-                fillPoint: nativeInput.fillPoint,
-                longPressPoint: nativeInput.longPressPoint,
-              }
-            : bindLocalTouchInteractor({
-                device: request.device,
-                signal: request.scope.signal,
-                resolveInteractor: host.localInteractors.resolve,
-                facts: facts.operations,
-                pause: async (milliseconds) =>
-                  await host.clock.sleep(milliseconds, request.scope.signal),
-              }),
-        ),
         ...whenAdmitted(facts.operations.readTextAtPoint, () =>
           bindElementTextRuntime({
             device: request.device,
@@ -467,17 +426,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           device: request.device,
           signal: request.scope.signal,
         }),
-        ...(nativeInput
-          ? {
-              ...nativeInput.alerts,
-              home: () => createFoldHelper(request.device).pressHome(1, request.scope.signal),
-              appSwitcher: () =>
-                createFoldHelper(request.device).pressHome(2, request.scope.signal),
-              keyboardEnter: nativeInput.keyboardEnter,
-              keyboardStatus: nativeInput.keyboardStatus,
-              keyboardDismiss: nativeInput.keyboardDismiss,
-            }
-          : {}),
+        ...inputOperations,
         ...createAppleFoldableOperations({
           device: request.device,
           signal: request.scope.signal,

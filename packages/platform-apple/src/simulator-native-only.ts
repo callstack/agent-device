@@ -28,7 +28,7 @@ export const NATIVE_ONLY_SIMULATOR_REASONS = {
 
 const NATIVE_ONLY_HINT = `The daemon runs with ${NATIVE_ONLY_ENV}, which never starts the XCTest runner. Use a daemon with another --state-dir that starts without it.`;
 
-const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set([
+export const NATIVE_PHONE_INPUT = [
   'home',
   'appSwitcher',
   'keyboardStatus',
@@ -49,7 +49,8 @@ const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set([
   'performDirectionalFlingPlan',
   'performTargetAuthoredDrag',
   'performMultiTouchGesturePlan',
-]);
+] as const satisfies readonly RuntimeOperationName[];
+const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set(NATIVE_PHONE_INPUT);
 
 /**
  * Operations the demand table assigns to the runner that a local simulator serves without one:

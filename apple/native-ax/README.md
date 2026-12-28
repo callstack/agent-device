@@ -13,7 +13,7 @@ The process loads no XCTest image and opens no `testmanagerd` session.
 | File | Purpose |
 | --- | --- |
 | `NativeAxClient.m` | Implements the two classes and two functions that the bridge resolves by name. |
-| `NativeAxRuntime.m` | Compiles the bridge runtime against that client, refuses its `XCTAutomationSupport` load, and adds the hit test. |
+| `NativeAxRuntime.m` | Links the native client directly into the shared bridge runtime and adds the hit test. |
 | `NativeAxRequest.m` | Adds the `hitTest` verb to the bridge request rules. |
 
 The server, the recovery, the bounds, the ownership proof, and the wire format are the bridge's own files.

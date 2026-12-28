@@ -25,7 +25,7 @@ import { ensureAppleReady } from './readiness/runtime.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
 import { bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
 import { createApplePlatformRuntime } from './runtime.ts';
-import { isNativeOnlyIosSimulator } from './simulator-native-only.ts';
+import { NATIVE_PHONE_INPUT, isNativeOnlyIosSimulator } from './simulator-native-only.ts';
 import {
   bridgeAcquisition,
   bridgePresentingHost,
@@ -410,22 +410,7 @@ test('a failed simctl screenshot reports its own error instead of a runner captu
 test('iPad keeps native reads but cannot dispatch input without a proven panel transform', async () => {
   const { facts, operations } = await bindRuntime(ipad);
   expect(operations.captureSnapshot).toBeTypeOf('function');
-  for (const key of [
-    'home',
-    'appSwitcher',
-    'tapPoint',
-    'longPressPoint',
-    'fillPoint',
-    'scrollDirection',
-    'gestureViewport',
-    'performGesturePlan',
-    'performDirectionalFlingPlan',
-    'performTargetAuthoredDrag',
-    'performMultiTouchGesturePlan',
-
-    'typeText',
-    'querySelector',
-  ] as const) {
+  for (const key of NATIVE_PHONE_INPUT) {
     expect(facts.operations[key].available).toBe(false);
     expect(operations[key]).toBeUndefined();
   }
@@ -534,4 +519,16 @@ test('explicit SpringBoard reads pin the system target and refuse a press captur
     details: { snapshotRefusal: 'springboard-surface', dispatched: 'no' },
   });
   expect(runner).not.toHaveBeenCalled();
+});
+
+test('every admitted iPhone input comes from the native binding', async () => {
+  const input = await import('./simulator-input/bind.ts');
+  const spy = vi.spyOn(input, 'bindNativeSimulatorInput');
+  try {
+    const { operations } = await bindRuntime(ios);
+    const native = spy.mock.results[0]?.value.operations;
+    for (const key of NATIVE_PHONE_INPUT) expect(operations[key], key).toBe(native[key]);
+  } finally {
+    spy.mockRestore();
+  }
 });

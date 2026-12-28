@@ -71,8 +71,10 @@ static NSDictionary *captureFailureResponse(NSString *requestId, SnapshotCapture
   }
   return failureResponse(requestId, @"malformed_tree", @"snapshot-tree-malformed", message);
 }
+#if !AGENT_DEVICE_NATIVE_AX
 static NSString *const kXctAutomationSupportPath =
     @"/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework/XCTAutomationSupport";
+#endif
 static NSString *const kAxRuntimePath =
     @"/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime";
 static NSString *const kQuartzCorePath = @"/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
@@ -86,6 +88,10 @@ typedef uint32_t (*AXValueGetTypeFn)(const void *value);
 typedef Boolean (*AXValueGetValueFn)(const void *value, uint32_t type, void *out);
 typedef bool (*AutomationEnabledFn)(void);
 
+#if AGENT_DEVICE_NATIVE_AX
+typedef NativeAxClient SnapshotFramework;
+typedef NativeAxElement SnapshotElement;
+#else
 @interface XCTAccessibilityFramework : NSObject
 - (instancetype)initForRemoteAccess;
 - (nullable id)userTestingSnapshotForElement:(id)element
@@ -97,8 +103,12 @@ typedef bool (*AutomationEnabledFn)(void);
 - (nullable void *)AXUIElement;
 @end
 
-@protocol XCAccessibilityElementFactory <NSObject>
-+ (nullable XCAccessibilityElement *)elementWithProcessIdentifier:(pid_t)pid;
+typedef XCTAccessibilityFramework SnapshotFramework;
+typedef XCAccessibilityElement SnapshotElement;
+#endif
+
+@protocol SnapshotElementFactory <NSObject>
++ (nullable SnapshotElement *)elementWithProcessIdentifier:(pid_t)pid;
 @end
 
 #import "ForegroundApplicationGeometry.h"
@@ -271,8 +281,8 @@ static BOOL treeHasKeyboardWithoutFocus(NSDictionary *tree)
 }
 
 @implementation BridgeRuntime {
-  XCTAccessibilityFramework *_framework;
-  Class<XCAccessibilityElementFactory> _elementClass;
+  SnapshotFramework *_framework;
+  Class<SnapshotElementFactory> _elementClass;
   DefaultSnapshotParametersFn _defaultSnapshotParameters;
   AttributeNumbersForNamesFn _attributeNumbersForNames;
   AXValueGetTypeFn _valueGetType;
@@ -286,24 +296,31 @@ static BOOL treeHasKeyboardWithoutFocus(NSDictionary *tree)
   if (!self) return nil;
 
   dlopen(kAxRuntimePath.UTF8String, RTLD_NOW);
+#if AGENT_DEVICE_NATIVE_AX
+  _elementClass = (Class<SnapshotElementFactory>)NativeAxElement.class;
+  _framework = [[NativeAxClient alloc] initForRemoteAccess];
+  _defaultSnapshotParameters = NativeAxDefaultSnapshotParameters;
+  _attributeNumbersForNames = NativeAxAttributeNumbers;
+#else
   dlopen(kXctAutomationSupportPath.UTF8String, RTLD_NOW);
 
   Class frameworkClass = objc_lookUpClass("XCTAccessibilityFramework");
-  _elementClass = (Class<XCAccessibilityElementFactory>)objc_lookUpClass("XCAccessibilityElement");
+  _elementClass = (Class<SnapshotElementFactory>)objc_lookUpClass("XCAccessibilityElement");
   if (!frameworkClass || !_elementClass) {
     if (error) *error = @"XCTAutomationSupport accessibility classes are unavailable";
     return nil;
   }
 
   _framework = [(XCTAccessibilityFramework *)[frameworkClass alloc] initForRemoteAccess];
-  if (!_framework || ![_framework respondsToSelector:@selector(userTestingSnapshotForElement:options:error:)]) {
-    if (error) *error = @"XCTAccessibilityFramework snapshot API is unavailable";
-    return nil;
-  }
-
   _defaultSnapshotParameters = (DefaultSnapshotParametersFn)dlsym(RTLD_DEFAULT, "XCTDefaultSnapshotParameters");
   _attributeNumbersForNames = (AttributeNumbersForNamesFn)dlsym(
       RTLD_DEFAULT, "XCAXAccessibilityAttributesForStringAttributes");
+#endif
+  if (!_framework || ![_framework respondsToSelector:@selector(userTestingSnapshotForElement:options:error:)]) {
+    if (error) *error = @"Accessibility snapshot API is unavailable";
+    return nil;
+  }
+
   _valueGetType = (AXValueGetTypeFn)dlsym(RTLD_DEFAULT, "AXValueGetType");
   _valueGetValue = (AXValueGetValueFn)dlsym(RTLD_DEFAULT, "AXValueGetValue");
   _automationEnabled = (AutomationEnabledFn)dlsym(RTLD_DEFAULT, "_AXSAutomationEnabled");
@@ -786,7 +803,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   NSUInteger maxNodes = read.maxNodes;
   NSUInteger nativeLevelsHint = read.nativeLevelsHint;
   BOOL requireFullScreenWindow = read.requireFullScreenWindow;
-  XCAccessibilityElement *root = [_elementClass elementWithProcessIdentifier:pid];
+  SnapshotElement *root = [_elementClass elementWithProcessIdentifier:pid];
   if (!root) {
     *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
