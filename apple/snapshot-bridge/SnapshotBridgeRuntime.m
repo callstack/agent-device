@@ -37,8 +37,19 @@ static NSString *const kAttributeAutomationType = @"XC_kAXXCAttributeAutomationT
 static NSString *const kAttributeTraits = @"XC_kAXXCAttributeTraits";
 static NSString *const kAttributeChildren = @"XC_kAXXCAttributeChildren";
 static NSString *const kAttributeIsUserInteractionEnabled = @"XC_kAXXCAttributeIsUserInteractionEnabled";
+static NSString *const kAttributeVisiblePoint = @"XC_kAXXCAttributeVisiblePoint";
 static NSString *const kAttributeResponderElement = @"XC_kAXXCAttributeResponderElement";
 static NSString *const kPresentationDimmingViewClass = @"UIDimmingView";
+static NSString *const kScrollIndicatorClass = @"_UIScrollViewScrollIndicator";
+static const NSInteger kTableAutomationType = 26;
+static const NSInteger kCollectionViewAutomationType = 32;
+static const NSInteger kScrollViewAutomationType = 46;
+static const NSInteger kScrollBarAutomationType = 47;
+static const NSInteger kWebViewAutomationType = 58;
+static const NSInteger kButtonAutomationType = 9;
+static const NSInteger kLinkAutomationType = 42;
+static const NSUInteger kMaxOverflowProbesPerScroller = 3;
+static const NSUInteger kMaxOverflowProbesTotal = 8;
 
 /// The wire refusal for a reader error. A tree that changed between two reads and a foreground that
 /// changed during a continuation describe the screen at that moment, so their codes are capture-scoped;
@@ -107,6 +118,51 @@ static NSDictionary *_Nullable rectDictionary(CGRect rect)
     return nil;
   }
   return @{ @"X" : x, @"Y" : y, @"Width" : width, @"Height" : height };
+}
+
+static NSDictionary *_Nullable pointDictionary(CGPoint point)
+{
+  NSNumber *x = finiteNumber(point.x);
+  NSNumber *y = finiteNumber(point.y);
+  if (!x || !y) return nil;
+  return @{ @"X" : x, @"Y" : y };
+}
+
+static BOOL readNodeRect(NSDictionary *node, CGRect *out)
+{
+  NSDictionary *box = node[kAttributeFrame];
+  CGRect rect = CGRectNull;
+  if (![box isKindOfClass:NSDictionary.class] ||
+      !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)box, &rect) ||
+      CGRectIsNull(rect) || CGRectIsEmpty(rect) ||
+      !isfinite(rect.origin.x) || !isfinite(rect.origin.y) ||
+      !isfinite(rect.size.width) || !isfinite(rect.size.height)) {
+    return NO;
+  }
+  *out = rect;
+  return YES;
+}
+
+static BOOL rectContainsRectWithTolerance(CGRect outer, CGRect inner)
+{
+  const CGFloat eps = 0.5;
+  return CGRectGetMinX(inner) >= CGRectGetMinX(outer) - eps &&
+      CGRectGetMinY(inner) >= CGRectGetMinY(outer) - eps &&
+      CGRectGetMaxX(inner) <= CGRectGetMaxX(outer) + eps &&
+      CGRectGetMaxY(inner) <= CGRectGetMaxY(outer) + eps;
+}
+
+static BOOL isOverflowScrollContainer(NSDictionary *node)
+{
+  NSNumber *automation = node[kAttributeAutomationType];
+  if ([automation isKindOfClass:NSNumber.class]) {
+    NSInteger value = automation.integerValue;
+    if (value == kScrollViewAutomationType || value == kTableAutomationType || value == kCollectionViewAutomationType) {
+      return YES;
+    }
+  }
+  NSString *type = node[kAttributeElementType];
+  return [type isEqualToString:@"ScrollView"] || [type isEqualToString:@"Table"] || [type isEqualToString:@"CollectionView"];
 }
 
 // Nothing can stop an XPC call that the accessibility server never answers. The guest bridge process
@@ -406,7 +462,171 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     CGRect rect = CGRectZero;
     if (_valueGetValue(raw, 3, &rect)) return rectDictionary(rect);
   }
+  if (_valueGetType(raw) == 1) {
+    CGPoint point = CGPointZero;
+    if (_valueGetValue(raw, 1, &point)) return pointDictionary(point);
+  }
   return nil;
+}
+
+- (BOOL)visiblePointForElement:(id)element options:(NSDictionary *)options point:(CGPoint *)out
+{
+  NSNumber *attribute = [options[@"attributes"] firstObject];
+  if (!element || ![attribute isKindOfClass:NSNumber.class]) return NO;
+  @try {
+    NSDictionary *read = [_framework userTestingSnapshotForElement:element options:options error:NULL];
+    if (![read isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *attributes = read[kSnapshotAttributes];
+    if (![attributes isKindOfClass:NSDictionary.class]) return NO;
+    id value = attributes[attribute];
+    if (!value || value == [NSNull null]) return NO;
+    const void *raw = (__bridge const void *)value;
+    if (_valueGetType(raw) != 1) return NO;
+    CGPoint point = CGPointZero;
+    if (!_valueGetValue(raw, 1, &point) || !isfinite(point.x) || !isfinite(point.y)) return NO;
+    *out = point;
+    return YES;
+  } @catch (NSException *exception) {
+    (void)exception;
+    return NO;
+  }
+}
+
+/*
+ * A scroll container with clipsToBounds = false can render and accept touches on descendants outside
+ * its own frame. Read XC_kAXXCAttributeVisiblePoint only for bounded on-screen descendants whose
+ * on-screen portion extends past an enclosing scroll container's frame; full-screen lists pay zero
+ * extra requests.
+ */
+- (void)annotateOverflowVisiblePointsInTree:(NSMutableDictionary *)tree
+                                   elements:(NSMapTable<NSMutableDictionary *, id> *)elementsByNode
+                                    options:(nullable NSDictionary *)visiblePointOptions
+{
+  if (!visiblePointOptions) return;
+  CGRect screen = CGRectZero;
+  NSMutableArray<NSDictionary *> *scan = [NSMutableArray arrayWithObject:tree];
+  while (scan.count > 0) {
+    NSDictionary *node = scan.lastObject;
+    [scan removeLastObject];
+    NSString *type = node[kAttributeElementType];
+    NSNumber *automation = node[kAttributeAutomationType];
+    BOOL isRoot = [type isEqualToString:@"UIApplication"] || [type isEqualToString:@"UIWindow"] ||
+        [type isEqualToString:@"Application"] || [type isEqualToString:@"Window"] ||
+        ([automation isKindOfClass:NSNumber.class] && (automation.integerValue == 2 || automation.integerValue == 4));
+    CGRect frame = CGRectZero;
+    if (isRoot && readNodeRect(node, &frame)) {
+      screen = frame;
+      break;
+    }
+    NSArray *children = node[kAttributeChildren];
+    if (children.count > 0) {
+      for (NSInteger index = (NSInteger)children.count - 1; index >= 0; index--) {
+        [scan addObject:children[(NSUInteger)index]];
+      }
+    }
+  }
+  if (CGRectIsEmpty(screen)) return;
+
+  NSMutableArray<NSMutableDictionary *> *scrollers = [NSMutableArray array];
+  NSMutableArray<NSMutableArray<NSDictionary *> *> *scrollerCandidates = [NSMutableArray array];
+  NSMutableArray<NSMutableDictionary *> *openScrollers = [NSMutableArray array];
+  NSMutableArray<NSNumber *> *openSlots = [NSMutableArray array];
+  NSMutableArray<NSMutableArray<NSNumber *> *> *openMarked = [NSMutableArray array];
+
+  __block void (^walk)(NSMutableDictionary *, BOOL);
+  __weak __block void (^weakWalk)(NSMutableDictionary *, BOOL);
+  walk = ^(NSMutableDictionary *node, BOOL skipSubtree) {
+    void (^recurse)(NSMutableDictionary *, BOOL) = weakWalk;
+    NSNumber *automation = node[kAttributeAutomationType];
+    NSString *type = node[kAttributeElementType];
+    BOOL skip = skipSubtree || ([automation isKindOfClass:NSNumber.class] && automation.integerValue == kWebViewAutomationType) ||
+        [type isEqualToString:@"WebView"];
+    BOOL indicator = [type isEqualToString:kScrollIndicatorClass] ||
+        ([automation isKindOfClass:NSNumber.class] && automation.integerValue == kScrollBarAutomationType);
+    CGRect frame = CGRectZero;
+    BOOL hasFrame = readNodeRect(node, &frame);
+    CGRect onScreen = hasFrame ? CGRectIntersection(frame, screen) : CGRectNull;
+    NSMutableArray<NSNumber *> *marked = [NSMutableArray array];
+    if (!skip && !indicator && !CGRectIsNull(onScreen) && !CGRectIsEmpty(onScreen) && openScrollers.count > 0) {
+      BOOL priority = ([automation isKindOfClass:NSNumber.class] &&
+                       (automation.integerValue == kButtonAutomationType || automation.integerValue == kLinkAutomationType)) ||
+          [node[kAttributeIdentifier] isKindOfClass:NSString.class] ||
+          [node[kAttributeLabel] isKindOfClass:NSString.class];
+      for (NSUInteger i = 0; i < openScrollers.count; i++) {
+        CGRect scrollerFrame = CGRectZero;
+        if (!readNodeRect(openScrollers[i], &scrollerFrame)) continue;
+        if (rectContainsRectWithTolerance(scrollerFrame, onScreen)) continue;
+        NSNumber *slot = openSlots[i];
+        BOOL alreadyCovered = NO;
+        for (NSArray<NSNumber *> *ancMarked in openMarked) {
+          if ([ancMarked containsObject:slot]) {
+            alreadyCovered = YES;
+            break;
+          }
+        }
+        if (alreadyCovered) continue;
+        [scrollerCandidates[slot.unsignedIntegerValue] addObject:@{ @"priority" : @(priority), @"node" : node }];
+        if (priority) [marked addObject:slot];
+      }
+    }
+    BOOL pushedScroller = !skip && hasFrame && !CGRectIsNull(onScreen) && !CGRectIsEmpty(onScreen) && isOverflowScrollContainer(node);
+    if (pushedScroller) {
+      NSUInteger slot = scrollers.count;
+      [scrollers addObject:node];
+      [scrollerCandidates addObject:[NSMutableArray array]];
+      [openScrollers addObject:node];
+      [openSlots addObject:@(slot)];
+    }
+    [openMarked addObject:marked];
+    for (NSMutableDictionary *child in node[kAttributeChildren]) {
+      if (recurse) recurse(child, skip);
+    }
+    [openMarked removeLastObject];
+    if (pushedScroller) {
+      [openScrollers removeLastObject];
+      [openSlots removeLastObject];
+    }
+  };
+  weakWalk = walk;
+  walk(tree, NO);
+
+  NSUInteger remaining = kMaxOverflowProbesTotal;
+  NSMapTable<NSMutableDictionary *, NSValue *> *probed = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+  for (NSUInteger i = 0; i < scrollers.count && remaining > 0; i++) {
+    NSMutableArray<NSDictionary *> *candidates = scrollerCandidates[i];
+    if (candidates.count == 0) continue;
+    [candidates sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+      BOOL pa = [a[@"priority"] boolValue];
+      BOOL pb = [b[@"priority"] boolValue];
+      if (pa == pb) return NSOrderedSame;
+      return pa ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    NSUInteger limit = MIN(candidates.count, MIN(kMaxOverflowProbesPerScroller, remaining));
+    remaining -= limit;
+    CGRect scrollerFrame = CGRectZero;
+    if (!readNodeRect(scrollers[i], &scrollerFrame)) continue;
+    for (NSUInteger c = 0; c < limit; c++) {
+      NSMutableDictionary *candidate = candidates[c][@"node"];
+      CGRect candidateFrame = CGRectZero;
+      if (!readNodeRect(candidate, &candidateFrame)) continue;
+      NSValue *cached = [probed objectForKey:candidate];
+      CGPoint point = CGPointZero;
+      BOOL hasPoint = NO;
+      if (cached) {
+        [cached getValue:&point];
+        hasPoint = isfinite(point.x) && isfinite(point.y);
+      } else {
+        id element = [elementsByNode objectForKey:candidate];
+        hasPoint = element && [self visiblePointForElement:element options:visiblePointOptions point:&point];
+        CGPoint stored = hasPoint ? point : CGPointMake(NAN, NAN);
+        [probed setObject:[NSValue valueWithBytes:&stored objCType:@encode(CGPoint)] forKey:candidate];
+      }
+      if (!hasPoint || !CGRectContainsPoint(screen, point) || !CGRectContainsPoint(candidateFrame, point)) continue;
+      NSDictionary *encoded = pointDictionary(point);
+      if (encoded) candidate[kAttributeVisiblePoint] = encoded;
+      if (!CGRectContainsPoint(scrollerFrame, point)) break;
+    }
+  }
 }
 
 /*
@@ -461,9 +681,10 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   }
 }
 
-- (NSDictionary *)nodeFromSnapshot:(NSDictionary *)snapshot
-                     namesByNumber:(NSDictionary<NSNumber *, NSString *> *)namesByNumber
-                interactionOptions:(nullable NSDictionary *)interactionOptions
+- (NSMutableDictionary *)nodeFromSnapshot:(NSDictionary *)snapshot
+                            namesByNumber:(NSDictionary<NSNumber *, NSString *> *)namesByNumber
+                       interactionOptions:(nullable NSDictionary *)interactionOptions
+                                 elements:(NSMapTable<NSMutableDictionary *, id> *)elementsByNode
 {
   NSDictionary *attributes = snapshot[kSnapshotAttributes];
   NSMutableDictionary *node = [NSMutableDictionary dictionary];
@@ -477,14 +698,17 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     NSNumber *interaction = [self userInteractionEnabledForSnapshot:snapshot options:interactionOptions];
     if (interaction) node[kAttributeIsUserInteractionEnabled] = interaction;
   }
+  id ownElement = SnapshotNodeElement(snapshot);
+  if (ownElement) [elementsByNode setObject:ownElement forKey:node];
 
   NSArray *children = snapshot[kSnapshotChildren];
   NSMutableArray *builtChildren = [NSMutableArray arrayWithCapacity:children.count];
   NSMapTable<id, NSDictionary *> *builtByElement = children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
   for (NSDictionary *child in children) {
-    NSDictionary *built = [self nodeFromSnapshot:child
-                                   namesByNumber:namesByNumber
-                              interactionOptions:interactionOptions];
+    NSMutableDictionary *built = [self nodeFromSnapshot:child
+                                          namesByNumber:namesByNumber
+                                     interactionOptions:interactionOptions
+                                               elements:elementsByNode];
     // An app can list one element twice under one parent. Only equal element references prove that:
     // distinct controls can share every published fact.
     id element = SnapshotNodeElement(child);
@@ -602,6 +826,15 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     interactionOptions[@"maxChildren"] = @0;
     interactionOptions[@"maxArrayCount"] = @0;
   }
+  NSArray<NSNumber *> *visiblePointAttribute = _attributeNumbersForNames(@[ kAttributeVisiblePoint ]);
+  NSMutableDictionary *visiblePointOptions = nil;
+  if ([visiblePointAttribute isKindOfClass:NSArray.class] && visiblePointAttribute.count == 1) {
+    visiblePointOptions = [options mutableCopy];
+    visiblePointOptions[@"attributes"] = visiblePointAttribute;
+    visiblePointOptions[@"maxDepth"] = @0;
+    visiblePointOptions[@"maxChildren"] = @0;
+    visiblePointOptions[@"maxArrayCount"] = @0;
+  }
   BOOL automationEnabled = [self assertAutomationMode:YES];
   NSError *runtimeError = nil;
   NSDictionary *snapshot = nil;
@@ -675,9 +908,13 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     *error = failureResponse(requestId, kind, code == -25216 ? @"application-timeout" : @"application-server-unavailable", message);
     return nil;
   }
-  NSDictionary *tree = [self nodeFromSnapshot:snapshot
-                                namesByNumber:namesByNumber
-                           interactionOptions:interactionOptions];
+  NSMapTable<NSMutableDictionary *, id> *elementsByNode =
+      [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+  NSMutableDictionary *tree = [self nodeFromSnapshot:snapshot
+                                       namesByNumber:namesByNumber
+                                  interactionOptions:interactionOptions
+                                            elements:elementsByNode];
+  [self annotateOverflowVisiblePointsInTree:tree elements:elementsByNode options:visiblePointOptions];
   // The AXRuntime frames and the app's root box stay upright when the interface turns; the app's
   // windows turn. A secondary panel's tree is placed only when its first window spans the upright panel.
   if (secondaryPanel && !firstWindowSpans(tree, secondaryPanel.points)) {

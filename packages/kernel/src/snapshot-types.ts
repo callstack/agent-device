@@ -226,6 +226,8 @@ type SnapshotNodeFields = {
   importantForAccessibility?: boolean;
   /** UIKit `isUserInteractionEnabled`; absent means the producer did not read it, not false. */
   userInteractionEnabled?: boolean;
+  /** UIKit `clipsToBounds`; `false` when a scroll container was proven not to clip descendants to its frame. */
+  clipsToBounds?: boolean;
   hittable?: boolean;
   clickable?: boolean;
   focusable?: boolean;

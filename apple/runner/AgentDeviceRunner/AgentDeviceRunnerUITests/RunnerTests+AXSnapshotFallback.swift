@@ -223,10 +223,21 @@ extension RunnerTests {
         soleScreenSize: target.soleScreenSize,
         rootFrame: rootFrame
       )
-      let nodes = privateAXAcquisition(
+      var nodes = privateAXAcquisition(
         rawRoot: root,
         hint: hint
       )
+      if !hint.isRaw, let elements = response["elements"] as? [Any], elements.count == nodes.count {
+        let probeDeadline = min(deadline, Date(timeIntervalSinceNow: 0.25))
+        Self.markUnclippedScrollContainers(
+          &nodes,
+          elementForIndex: { index in
+            let element = elements[index]
+            return element is NSNull ? nil : element
+          },
+          deadline: probeDeadline
+        )
+      }
       // Serialization-level emptiness only: an acquired-but-fully-clipped tree is presentation's
       // verdict now, surfaced by the plan's sparse classifier on the presented payload (#1797).
       if nodes.count <= 1 {

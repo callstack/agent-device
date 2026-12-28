@@ -278,6 +278,7 @@ extension RunnerTests {
     Self.publishLitPanelRoot(&root, surface: context.litPanelSurface)
     let rootChildren = try Self.litPanelRootChildren(context.rootSnapshot, surface: context.litPanelSurface)
     var nodes: [RawAXNode] = [root]
+    var snapshotsByIndex: [Int: XCUIElementSnapshot] = [0: context.rootSnapshot]
     if Self.canDescendAtRawDepth(0, hint: hint) {
       try appendCollapsedTabFallbackNodes(
         to: &nodes,
@@ -319,6 +320,7 @@ extension RunnerTests {
       }
 
       if !included { continue }
+      snapshotsByIndex[node.index] = snapshot
       if nodes.count > Self.regularSnapshotMaxNodes {
         throw regularSnapshotTooLargeFailure(nodeCount: nodes.count)
       }
@@ -333,6 +335,15 @@ extension RunnerTests {
       }
     }
 
+    if !hint.isRaw {
+      let probeDeadline = min(processingDeadline, Date(timeIntervalSinceNow: 0.25))
+      Self.markUnclippedScrollContainers(
+        &nodes,
+        elementForIndex: { snapshotsByIndex[$0].flatMap { RunnerAXSnapshotBridge.accessibilityElement(of: $0) } },
+        deadline: probeDeadline
+      )
+    }
+
     return (
       SnapshotAcquisition(
         hint: hint,
@@ -343,6 +354,91 @@ extension RunnerTests {
       ),
       outcome
     )
+  }
+
+  static func markUnclippedScrollContainers(
+    _ nodes: inout [RawAXNode],
+    elementForIndex: (Int) -> Any?,
+    deadline: Date
+  ) {
+    var screen = CGRect.zero
+    for node in nodes where node.type == "Application" || node.type == "Window" {
+      let frame = node.rect.cgRect
+      if !frame.isNull, !frame.isEmpty, frame.width.isFinite, frame.height.isFinite,
+         frame.width * frame.height > screen.width * screen.height
+      {
+        screen = frame
+      }
+    }
+    if screen.isEmpty { return }
+
+    func containsRect(_ outer: CGRect, _ inner: CGRect) -> Bool {
+      let eps: CGFloat = 0.5
+      return inner.minX >= outer.minX - eps && inner.minY >= outer.minY - eps
+        && inner.maxX <= outer.maxX + eps && inner.maxY <= outer.maxY + eps
+    }
+
+    var scrollers: [(at: Int, candidates: [(priority: Bool, at: Int)])] = []
+    var open: [(at: Int, slot: Int?, skip: Bool, markedSlots: [Int])] = []
+    for (at, node) in nodes.enumerated() {
+      while let last = open.last, nodes[last.at].depth >= node.depth { open.removeLast() }
+      let frame = node.rect.cgRect
+      let finite = !frame.isNull && !frame.isEmpty && frame.minX.isFinite && frame.minY.isFinite
+        && frame.width.isFinite && frame.height.isFinite
+      let skip = (open.last?.skip ?? false) || node.type == "WebView"
+      let onScreen = finite ? frame.intersection(screen) : .null
+      var markedSlots: [Int] = []
+      if !skip, !onScreen.isNull, !onScreen.isEmpty, node.type != "ScrollBar" {
+        let priority = node.type == "Button" || node.type == "Link"
+          || !(node.identifier ?? "").isEmpty || !(node.label ?? "").isEmpty
+        for ancestor in open {
+          guard let slot = ancestor.slot else { continue }
+          if containsRect(nodes[ancestor.at].rect.cgRect, onScreen) { continue }
+          if open.contains(where: { $0.markedSlots.contains(slot) }) { continue }
+          scrollers[slot].candidates.append((priority, at))
+          if priority { markedSlots.append(slot) }
+        }
+      }
+      let isScroller = !skip && finite
+        && SnapshotVisibilityFold.scrollContainerTypeNames.contains(node.type)
+        && frame.intersects(screen)
+      let slot: Int? = isScroller ? {
+        let index = scrollers.count
+        scrollers.append((at, []))
+        return index
+      }() : nil
+      open.append((at, slot, skip, markedSlots))
+    }
+
+    var remaining = 8
+    var points: [Int: CGPoint?] = [:]
+    for entry in scrollers where !entry.candidates.isEmpty && remaining > 0 {
+      if nodes[entry.at].clipsToBounds == false { continue }
+      let ordered = entry.candidates.sorted { $0.priority && !$1.priority }
+      let limit = min(ordered.count, min(3, remaining))
+      remaining -= limit
+      let scrollerFrame = nodes[entry.at].rect.cgRect
+      for candidate in ordered.prefix(limit) {
+        if deadline.timeIntervalSinceNow <= 0 { return }
+        let point: CGPoint?
+        if let cached = points[candidate.at] {
+          point = cached
+        } else if let element = elementForIndex(candidate.at) {
+          let probed = RunnerAXSnapshotBridge.visiblePoint(of: element, before: deadline)?.cgPointValue
+          points[candidate.at] = probed
+          point = probed
+        } else {
+          points[candidate.at] = nil
+          point = nil
+        }
+        guard let point, point.x.isFinite, point.y.isFinite else { continue }
+        let frame = nodes[candidate.at].rect.cgRect
+        if screen.contains(point), frame.contains(point), !scrollerFrame.contains(point) {
+          nodes[entry.at].clipsToBounds = false
+          break
+        }
+      }
+    }
   }
 
   /// A lit-panel snapshot's root, raw or regular, is the booked box (ADR 0025).

@@ -867,3 +867,44 @@ for (const row of traitClassification.cases) {
     assert.deepEqual(actual, row.bridge.expected, row.name);
   });
 }
+
+test('visiblePoint outside a scroll container marks that ancestor clipsToBounds: false', () => {
+  const result = decodeSnapshotBridgeTree(
+    {
+      [application]: 'Application',
+      [frame]: { X: 0, Y: 0, Width: 390, Height: 844 },
+      [children]: [
+        {
+          [automationType]: 46,
+          [frame]: { X: 20, Y: 100, Width: 300, Height: 60 },
+          [children]: [
+            {
+              [automationType]: 9,
+              [label]: 'Below',
+              [frame]: { X: 30, Y: 180, Width: 200, Height: 40 },
+              XC_kAXXCAttributeVisiblePoint: { X: 130, Y: 200 },
+              [children]: [],
+            },
+          ],
+        },
+        {
+          [automationType]: 46,
+          [frame]: { X: 20, Y: 300, Width: 300, Height: 60 },
+          [children]: [
+            {
+              [automationType]: 9,
+              [label]: 'PartialClipped',
+              [frame]: { X: 30, Y: 350, Width: 200, Height: 40 },
+              XC_kAXXCAttributeVisiblePoint: { X: 50, Y: 354 },
+              [children]: [],
+            },
+          ],
+        },
+      ],
+    },
+    { truncated: false },
+    limits,
+  );
+  assert.equal(result.nodes[1]?.clipsToBounds, false);
+  assert.equal(result.nodes[3]?.clipsToBounds, undefined);
+});

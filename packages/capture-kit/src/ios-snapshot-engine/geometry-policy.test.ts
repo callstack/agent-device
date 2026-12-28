@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
 import { foldIosSnapshot } from './geometry.ts';
 import { collectModalContainedIndexes } from './geometry-policy.ts';
+import { validateIosPayload } from './invariants.ts';
 import { projectIosSnapshot } from './projection.ts';
 
 const VIEWPORT = { x: 0, y: 0, width: 402, height: 874 };
@@ -270,4 +271,54 @@ test('fails closed when the producer did not read whether the dimming view takes
     }),
   ]);
   expect(collectModalContainedIndexes(nodes).size).toBe(0);
+});
+
+test('keeps on-screen descendants hanging outside a clipsToBounds: false scroll container', () => {
+  const nodes: RawSnapshotNode[] = [
+    snapshotNode(0, 0, undefined, 'UIApplication', 'Application', 'App', VIEWPORT),
+    {
+      ...snapshotNode(1, 1, 0, 'UIScrollView', 'ScrollView', undefined, {
+        x: 20,
+        y: 100,
+        width: 300,
+        height: 60,
+      }),
+      clipsToBounds: false,
+    },
+    snapshotNode(2, 2, 1, 'UIButton', 'Button', 'Scroll below', {
+      x: 30,
+      y: 180,
+      width: 200,
+      height: 40,
+    }),
+    snapshotNode(3, 1, 0, 'UIScrollView', 'ScrollView', undefined, {
+      x: 20,
+      y: 300,
+      width: 300,
+      height: 60,
+    }),
+    snapshotNode(4, 2, 3, 'UIButton', 'Button', 'Clipped below', {
+      x: 30,
+      y: 380,
+      width: 200,
+      height: 40,
+    }),
+  ];
+
+  const folded = foldIosSnapshot(nodes, VIEWPORT, false, 'cursor-projected');
+  const projected = projectIosSnapshot({
+    nodes: folded.nodes,
+    projection: 'regular',
+    scope: null,
+    depth: null,
+    foldPolicy: 'cursor-projected',
+  });
+  validateIosPayload(projected.nodes, 'presented', 'regular', VIEWPORT, 'cursor-projected');
+
+  const labels = projected.nodes.map((node) => node.label).filter(Boolean);
+  expect(labels).toContain('Scroll below');
+  expect(labels).not.toContain('Clipped below');
+  const below = projected.nodes.find((node) => node.label === 'Scroll below');
+  expect(below?.hittable).toBe(true);
+  expect(below?.rect).toEqual({ x: 30, y: 180, width: 200, height: 40 });
 });

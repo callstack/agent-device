@@ -133,6 +133,7 @@ public enum SnapshotVisibilityFold {
       policy: policy
     )
     let establishesScrollAnchor = policy == .cursorProjected
+      && node.clipsToBounds != false
       && isIncluded
       && intersects
       && hasChildren

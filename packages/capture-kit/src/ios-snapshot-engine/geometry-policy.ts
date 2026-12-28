@@ -115,7 +115,13 @@ export function traversalDecision(
     presentationVisible(policy, parentTraversal.projectedOut, hasFrame, intersectsClip) &&
     !isNegligibleDecoration(node, hasFrame, policy);
   const isIncluded = shouldInclude(node, visible, interactiveOnly, policy);
-  const establishesScrollAnchor = ownsScrollAnchor(type, isIncluded, intersectsClip, hasChildren);
+  const establishesScrollAnchor = ownsScrollAnchor(
+    type,
+    isIncluded,
+    intersectsClip,
+    hasChildren,
+    node.clipsToBounds,
+  );
   const hiddenFrame = hiddenContentFrame(
     policy,
     parentTraversal.projectedOut,
@@ -228,8 +234,15 @@ function ownsScrollAnchor(
   isIncluded: boolean,
   intersectsClip: boolean,
   hasChildren: boolean,
+  clipsToBounds: boolean | undefined,
 ): boolean {
-  return isIncluded && intersectsClip && hasChildren && SCROLL_CONTAINER_TYPES.has(type);
+  return (
+    clipsToBounds !== false &&
+    isIncluded &&
+    intersectsClip &&
+    hasChildren &&
+    SCROLL_CONTAINER_TYPES.has(type)
+  );
 }
 
 function shouldInclude(

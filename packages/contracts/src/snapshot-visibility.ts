@@ -12,7 +12,7 @@ import { buildSnapshotNodeMap, findSnapshotAncestor } from './snapshot-model.ts'
 
 type SnapshotVisibilityNode = Pick<
   SnapshotNode,
-  'rect' | 'index' | 'parentIndex' | 'type' | 'role' | 'subrole'
+  'rect' | 'index' | 'parentIndex' | 'type' | 'role' | 'subrole' | 'clipsToBounds'
 >;
 
 const snapshotVisibilityBrand: unique symbol = Symbol('SnapshotVisibility');
@@ -62,8 +62,10 @@ export function createSnapshotVisibility(
       probe.onContainingRectFallback,
     );
   const resolveEffectiveViewport = (node: SnapshotVisibilityNode): Rect | null => {
-    const clippingAncestorRect = findNearestScrollableAncestor(node, getNodeByIndex(), (ancestor) =>
-      Boolean(ancestor.rect),
+    const clippingAncestorRect = findNearestScrollableAncestor(
+      node,
+      getNodeByIndex(),
+      (ancestor) => Boolean(ancestor.rect) && ancestor.clipsToBounds !== false,
     )?.rect;
     if (clippingAncestorRect) return clippingAncestorRect;
     const roots = getViewportRects();

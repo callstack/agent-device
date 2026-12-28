@@ -52,6 +52,8 @@ public struct RawAXNode: Equatable {
   public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
   public var isRemote: Bool
+  /// UIKit `clipsToBounds`; `false` when a scroll container was proven not to clip descendants.
+  public var clipsToBounds: Bool?
 
   public init(
     index: Int,
@@ -70,7 +72,8 @@ public struct RawAXNode: Equatable {
     hiddenContentAbove: Bool?,
     hiddenContentBelow: Bool?,
     actions: [String]? = nil,
-    isRemote: Bool = false
+    isRemote: Bool = false,
+    clipsToBounds: Bool? = nil
   ) {
     self.index = index
     self.type = type
@@ -89,6 +92,7 @@ public struct RawAXNode: Equatable {
     self.hiddenContentBelow = hiddenContentBelow
     self.actions = actions
     self.isRemote = isRemote
+    self.clipsToBounds = clipsToBounds
   }
 
   func replacing(rect: SnapshotRect, hittable: Bool?) -> RawAXNode {
@@ -323,6 +327,7 @@ public struct PresentedNode: Codable, Equatable {
   public let keyboardOwned: Bool?
   public let roleContext: SnapshotRoleContext?
   public let actions: [String]?
+  public let clipsToBounds: Bool?
 
   internal init(
     presenting raw: RawAXNode,
@@ -349,6 +354,7 @@ public struct PresentedNode: Codable, Equatable {
     self.keyboardOwned = raw.keyboardOwned
     self.roleContext = raw.roleContext
     self.actions = raw.actions
+    self.clipsToBounds = raw.clipsToBounds
   }
 
   internal init(presenting node: SnapshotPresentationNode) {

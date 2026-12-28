@@ -151,7 +151,9 @@ function clipForNode(
   ancestorClip: Rect,
   policy: IosSnapshotFoldPolicy,
 ): Rect {
-  return policy === 'cursor-projected' && SCROLL_CONTAINER_TYPES.has(normalizeType(node.type ?? ''))
+  return policy === 'cursor-projected' &&
+    node.clipsToBounds !== false &&
+    SCROLL_CONTAINER_TYPES.has(normalizeType(node.type ?? ''))
     ? frame
     : ancestorClip;
 }

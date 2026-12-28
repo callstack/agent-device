@@ -1,10 +1,11 @@
 import { interpretIosNode } from '@agent-device/capture-kit/ios-node-interpretation';
 import {
+  containsPoint,
   isGeometricallyActionable,
   isPositiveFiniteRect,
   isRectVisibleInViewport,
 } from '@agent-device/kernel/rect';
-import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
+import type { Point, RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
 import type { IosViewportEvidence } from '@agent-device/contracts/ios-snapshot';
 import { snapshotSourceError } from './errors.ts';
 import { isQuarterTurnedWindowFrame } from './window-coordinate-space.ts';
@@ -23,8 +24,11 @@ const ATTRIBUTE = Object.freeze({
   automationType: 'XC_kAXXCAttributeAutomationType',
   traits: 'XC_kAXXCAttributeTraits',
   userInteractionEnabled: 'XC_kAXXCAttributeIsUserInteractionEnabled',
+  visiblePoint: 'XC_kAXXCAttributeVisiblePoint',
   children: 'XC_kAXXCAttributeChildren',
 });
+
+const SCROLL_CONTAINER_TYPES = new Set(['CollectionView', 'ScrollView', 'Table']);
 
 /**
  * The bridge's half of the element-type names both iOS producers publish, indexed by the raw value the
@@ -202,6 +206,7 @@ export function decodeSnapshotBridgeTree(
   }
   const nodes: RawSnapshotNode[] = [];
   const hostedRemoteLeaves: (Rect | undefined)[] = [];
+  const visiblePoints = new Map<number, Point>();
   let maxTraversalDepth = 0;
   for (const root of roots) {
     visitNode(root, undefined, 0, false);
@@ -230,6 +235,7 @@ export function decodeSnapshotBridgeTree(
   // reported viewport, with unresolved coordinate-space windows already refused above.
   if (viewport.kind === 'reported') {
     publishDerivedHittability(nodes, viewport.rect);
+    markUnclippedScrollContainers(nodes, visiblePoints, viewport.rect);
   }
   return {
     nodes,
@@ -262,6 +268,8 @@ export function decodeSnapshotBridgeTree(
     }
     const index = nodes.length;
     const node = nodeFacts(value, index, parentIndex, depth);
+    const visiblePoint = pointFromGuest(value[ATTRIBUTE.visiblePoint]);
+    if (visiblePoint !== undefined) visiblePoints.set(index, visiblePoint);
     nodes.push(interpretIosNode(node));
     maxTraversalDepth = Math.max(maxTraversalDepth, depth);
     if (isHostedRemoteLeaf(node, children.length, underRemoteHost)) {
@@ -375,6 +383,56 @@ function frameFromGuest(value: unknown): Rect | undefined {
   const [x, y, width, height] = numbers as [number, number, number, number];
   if (width < 0 || height < 0) throw snapshotSourceError('malformed-tree', 'frame-invalid');
   return { x, y, width, height };
+}
+
+function pointFromGuest(value: unknown): Point | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw snapshotSourceError('malformed-tree', 'visible-point-invalid');
+  const x = value.X;
+  const y = value.Y;
+  if (
+    typeof x !== 'number' ||
+    !Number.isFinite(x) ||
+    typeof y !== 'number' ||
+    !Number.isFinite(y)
+  ) {
+    throw snapshotSourceError('malformed-tree', 'visible-point-invalid');
+  }
+  return { x, y };
+}
+
+function markUnclippedScrollContainers(
+  nodes: RawSnapshotNode[],
+  visiblePoints: ReadonlyMap<number, Point>,
+  viewport: Rect,
+): void {
+  if (visiblePoints.size === 0) return;
+  for (const [index, point] of visiblePoints) {
+    const node = nodes[index];
+    if (
+      !node?.rect ||
+      !isPositiveFiniteRect(node.rect) ||
+      !containsPoint(viewport, point.x, point.y) ||
+      !containsPoint(node.rect, point.x, point.y)
+    ) {
+      continue;
+    }
+    let parentIndex = node.parentIndex;
+    while (parentIndex !== undefined) {
+      const ancestor = nodes[parentIndex];
+      if (!ancestor) break;
+      if (
+        ancestor.type !== undefined &&
+        SCROLL_CONTAINER_TYPES.has(ancestor.type) &&
+        ancestor.rect &&
+        isPositiveFiniteRect(ancestor.rect) &&
+        !containsPoint(ancestor.rect, point.x, point.y)
+      ) {
+        ancestor.clipsToBounds = false;
+      }
+      parentIndex = ancestor.parentIndex;
+    }
+  }
 }
 
 function viewportFromRoot(root: RawSnapshotNode | undefined): IosViewportEvidence {

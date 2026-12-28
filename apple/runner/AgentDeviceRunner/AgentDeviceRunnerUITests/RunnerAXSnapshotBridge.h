@@ -129,6 +129,11 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 + (nullable id)accessibilityElementForSnapshot:(id)snapshot
   NS_SWIFT_NAME(accessibilityElement(of:));
 
+/// The point UIKit's accessibility hit test finds `element` visible at before `deadline`, or nil.
++ (nullable NSValue *)visiblePointForElement:(id)element
+                                      before:(NSDate *)deadline
+  NS_SWIFT_NAME(visiblePoint(of:before:));
+
 /// Whether an attribute value carries a name: an NSString that trims to something. The walk uses
 /// it so a whitespace-only identifier or label does not end the search past a cover, matching the
 /// classifier's trimmed comparison.

@@ -41,6 +41,7 @@ public enum SnapshotPresentationInvariant {
       let frame = node.effectiveRect.cgRect
       let clipIncludingNode: CGRect?
       if policy == .cursorProjected,
+        node.raw.clipsToBounds != false,
         SnapshotVisibilityFold.scrollContainerTypeNames.contains(node.raw.type),
         !frame.isNull,
         !frame.isEmpty

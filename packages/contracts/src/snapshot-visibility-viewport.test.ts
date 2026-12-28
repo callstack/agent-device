@@ -92,3 +92,42 @@ test('snapshot visibility uses the nearest scrollable viewport before applying t
   assert.equal(isTapPointInsideViewport(nodes[2]!.rect!, nodes[0]!.rect!), false);
   assert.equal(isTapPointInsideViewport(nodes[2]!.rect!, null), true);
 });
+
+test('snapshot visibility skips a scroll container proven not to clip its bounds', () => {
+  const windowRect: Rect = { x: 0, y: 0, width: 390, height: 844 };
+  const nodes = [
+    node({ index: 0, type: 'Window', rect: windowRect }),
+    node({
+      index: 1,
+      type: 'ScrollView',
+      parentIndex: 0,
+      rect: { x: 20, y: 100, width: 300, height: 60 },
+      clipsToBounds: false,
+    }),
+    node({
+      index: 2,
+      type: 'Button',
+      parentIndex: 1,
+      rect: { x: 30, y: 180, width: 200, height: 40 },
+    }),
+    node({
+      index: 3,
+      type: 'ScrollView',
+      parentIndex: 0,
+      rect: { x: 20, y: 300, width: 300, height: 60 },
+    }),
+    node({
+      index: 4,
+      type: 'Button',
+      parentIndex: 3,
+      rect: { x: 30, y: 380, width: 200, height: 40 },
+    }),
+  ];
+  const visibility = createSnapshotVisibility(nodes);
+
+  assert.deepEqual(visibility.resolveEffectiveViewport(nodes[2]!), windowRect);
+  assert.equal(visibility.isVisibleInEffectiveViewport(nodes[2]!), true);
+  assert.equal(visibility.isVisibleOnScreen(nodes[2]!), true);
+  assert.deepEqual(visibility.resolveEffectiveViewport(nodes[4]!), nodes[3]!.rect);
+  assert.equal(visibility.isVisibleOnScreen(nodes[4]!), false);
+});

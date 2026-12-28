@@ -192,9 +192,13 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                                   rootFrame:rootNode.frame
                                                                    deadline:deadline];
 
+    NSMutableArray *publishedElements = [NSMutableArray array];
+    NSDictionary *publishedRoot = [self publishNode:rootNode actions:actions elements:publishedElements];
+
     NSMutableDictionary *response = [NSMutableDictionary dictionaryWithDictionary:@{
       RunnerAXSnapshotOkKey: @YES,
-      RunnerAXSnapshotRootKey: [self publishNode:rootNode actions:actions],
+      RunnerAXSnapshotRootKey: publishedRoot,
+      @"elements": publishedElements,
       RunnerAXSnapshotTruncatedKey: @(truncated),
     }];
     if (nil != deepExtension) {
@@ -212,14 +216,21 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 // An app can list one element twice under one parent. Only equal element references prove that:
 // distinct controls can share every published fact. A child is dropped when it equals the last kept
 // sibling with its reference, descendants included.
-+ (NSDictionary *)publishNode:(RunnerAXSnapshotNode *)node actions:(NSMapTable *)actions
++ (NSDictionary *)publishNode:(RunnerAXSnapshotNode *)node
+                      actions:(NSMapTable *)actions
+                     elements:(NSMutableArray *)elements
 {
+  [elements addObject:node.element ?: [NSNull null]];
   NSMutableArray *children = [NSMutableArray arrayWithCapacity:node.children.count];
   NSMapTable *last = node.children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
   for (RunnerAXSnapshotNode *child in node.children) {
-    NSDictionary *published = [self publishNode:child actions:actions];
+    NSUInteger mark = elements.count;
+    NSDictionary *published = [self publishNode:child actions:actions elements:elements];
     if (child.element) {
-      if ([[last objectForKey:child.element] isEqual:published]) continue;
+      if ([[last objectForKey:child.element] isEqual:published]) {
+        [elements removeObjectsInRange:NSMakeRange(mark, elements.count - mark)];
+        continue;
+      }
       [last setObject:published forKey:child.element];
     }
     [children addObject:published];
@@ -813,6 +824,26 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     });
   }];
   return [values isKindOfClass:NSDictionary.class] ? values : nil;
+}
+
++ (nullable NSValue *)visiblePointForElement:(id)element
+                                      before:(NSDate *)deadline
+{
+  if (nil == element || deadline.timeIntervalSinceNow <= 0) {
+    return nil;
+  }
+  NSString *key = @"XC_kAXXCAttributeVisiblePoint";
+  id value = [self attributes:@[ key ] ofElement:element before:deadline][key];
+  if ([value isKindOfClass:NSValue.class]) {
+    return (NSValue *)value;
+  }
+  if ([value isKindOfClass:NSDictionary.class]) {
+    CGPoint point = CGPointZero;
+    if (CGPointMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)value, &point)) {
+      return [NSValue valueWithCGPoint:point];
+    }
+  }
+  return nil;
 }
 
 + (nullable id)responderElementForApplication:(XCUIApplication *)application before:(NSDate *)deadline

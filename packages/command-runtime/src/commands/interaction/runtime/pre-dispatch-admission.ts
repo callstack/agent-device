@@ -477,7 +477,11 @@ function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
   if (!node || node.label?.trim() || node.identifier?.trim() || !preAction) return false;
   const rect = node.rect;
   if (!isPositiveFiniteRect(rect)) return false;
-  const viewport = findNearestScrollableAncestor(node, buildSnapshotNodeMap(preAction.nodes))?.rect;
+  const viewport = findNearestScrollableAncestor(
+    node,
+    buildSnapshotNodeMap(preAction.nodes),
+    (ancestor) => Boolean(ancestor.rect) && ancestor.clipsToBounds !== false,
+  )?.rect;
   if (!isPositiveFiniteRect(viewport) || !intersectRects(rect, viewport)) return false;
   return (
     touchesScrollEdge(rect.x, rect.width, viewport.x, viewport.width) ||

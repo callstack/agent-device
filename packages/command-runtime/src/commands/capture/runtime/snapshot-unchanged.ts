@@ -98,6 +98,7 @@ type ComparableSnapshotNode = Omit<
   | 'visibleToUser'
   | 'importantForAccessibility'
   | 'userInteractionEnabled'
+  | 'clipsToBounds'
   | 'inheritsLabel'
   | 'inheritsIdentifier'
   | 'iosValueSemantics'

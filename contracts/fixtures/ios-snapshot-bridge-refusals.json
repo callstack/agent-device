@@ -127,7 +127,8 @@
     "unexpected-host-error",
     "unknown",
     "user-interaction-invalid",
-    "verb-not-supported"
+    "verb-not-supported",
+    "visible-point-invalid"
   ],
   "runnerSessionScoped": ["bridge-reader-wedged"]
 }
