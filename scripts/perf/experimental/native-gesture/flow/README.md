@@ -442,3 +442,15 @@ took 2144.5 / 2241.4 ms for 14 short searches with a press and
 The maximum one-minute and five-minute loads were 18.97 and 23.98.
 The e2e driver at `7c5e40ba` refused input because dtuhidd was active
 on both attempts. This run measures the SDK change only.
+
+For the repeat with the final SDK build, start e2e first on a new
+iPhone 17 with iOS 26.2. The simulator reported dtuhidd active three
+seconds after boot, before either engine ran. The first e2e open
+refused. After a restart, open succeeded. Two separate presses on row 4
+returned success. The fixture recorded no touch and no selection for
+either press. Exclude both from latency statistics.
+
+At `7c5e40ba`, the e2e simulator input check in `ios_sim/session.rs`
+uses screen frame changes after a drag and volume key events. A passed
+check cannot confirm delivery to the fixture. Verify both the touch
+events and the selected row before counting a press.
