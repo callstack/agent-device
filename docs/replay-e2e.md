@@ -121,6 +121,7 @@ close
 - Values in double quotes are JSON strings, so escape `\\`, `\"`, `\t`, and `\n`. Values in single quotes are literal, as at the shell: a backslash keeps its own character, and the only escape is `\'` for an apostrophe.
 - A script line keeps only the flags that command records; CLI-only spellings and per-request options are not part of a step. The common flags a script does not carry are `--settle`, `--verify`, `scroll --duration-ms`, and the device-selection flags (`--platform`, `--serial`, `--device`).
 - `snapshot --depth 2`, `snapshot --depth=2`, and `snapshot -d 2` set the same depth limit. Use a finite number greater than or equal to zero. Replay rounds fractions down and reports `INVALID_ARGS` with the script line number if the value is missing or invalid.
+- Use `snapshot --actions` to request custom accessibility action names on [supported devices](/docs/snapshots). When a repair saves a snapshot step, it keeps `--actions`.
 - `help <command>` prints the flags each command accepts. `help scripting` prints this grammar.
 
 To reach an off-screen element, use a stop condition rather than a fixed scroll amount. A fixed amount passes on one screen size and fails on another:
