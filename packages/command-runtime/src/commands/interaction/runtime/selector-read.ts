@@ -1,6 +1,4 @@
 import {
-  FIND_NO_MATCH_HINT,
-  FIND_NO_MATCH_MESSAGE,
   FIND_VALUE_REQUIRED_MESSAGE,
   findAmbiguousMatchMessage,
   findBestMatchesByLocator,
@@ -23,6 +21,7 @@ import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapsh
 import { elementMatchCandidateDetails } from '@agent-device/capture-kit/snapshot-lines';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
 import { AppError } from '@agent-device/kernel/errors';
+import { findNoMatchRefusal } from '@agent-device/selectors/interaction-error';
 import type {
   InteractionElementTarget,
   FindReadResult,
@@ -129,11 +128,7 @@ export const findCommand: RuntimeCommand<FindReadCommandOptions, FindReadCommand
 
   if (options.action === 'exists') {
     const { match } = await findFirstLocatorMatch(runtime, options, locator);
-    if (!match) {
-      throw new AppError('COMMAND_FAILED', FIND_NO_MATCH_MESSAGE, {
-        hint: FIND_NO_MATCH_HINT,
-      });
-    }
+    if (!match) throw findNoMatchFailure();
     return { kind: 'found', found: true };
   }
 
@@ -292,9 +287,7 @@ async function findValueReadMatch(
     selectorExpression: parseFindSelectorExpression(locator, options.query),
     platform: runtime.backend.platform,
   });
-  if (matched.length === 0) {
-    throw new AppError('COMMAND_FAILED', FIND_NO_MATCH_MESSAGE, { hint: FIND_NO_MATCH_HINT });
-  }
+  if (matched.length === 0) throw findNoMatchFailure();
   if (matched.length === 1) return { capture, match: matched[0]! };
   const narrowed = narrowFindMatches(matched, options);
   if (!narrowed && options.action === 'get_text' && sharedReadableText(matched)) {
@@ -309,6 +302,11 @@ async function findValueReadMatch(
     );
   }
   return { capture, match: narrowed };
+}
+
+function findNoMatchFailure(): AppError {
+  const { message, details } = findNoMatchRefusal();
+  return new AppError('COMMAND_FAILED', message, details);
 }
 
 /** One stored, unscoped capture: `list` and the value reads both need every match in it. */

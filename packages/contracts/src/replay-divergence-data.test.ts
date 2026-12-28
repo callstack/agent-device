@@ -682,7 +682,7 @@ test('formatReplayDivergenceReport renders neither caution command when resume i
 });
 
 // --- #1271 stage 2 (ADR-0012 amendment): read-only diagnostics an agent runs
-// mid-repair to LOCATE the target (snapshot -i, get attrs, find, is) are
+// mid-repair to LOCATE the target (snapshot -i, get attrs, find ... list, is) are
 // EXCLUDED from the healed script by default (stage 1's interim
 // "use --no-record" guidance is superseded now the daemon enforces this
 // itself). The repairHint guidance must teach the new default AND the
@@ -693,7 +693,7 @@ test('formatReplayDivergenceReport renders neither caution command when resume i
 // and must never render the clause — it would be pure noise. ---
 
 const REPAIR_DIAGNOSTICS_CLAUSE_PATTERN =
-  /Read-only inspection while armed \(snapshot -i, get attrs, find, is\) is excluded from the healed script by default — no --no-record needed\. If the step you are repairing is itself a read, add --record to that command so it lands in the heal\./;
+  /Read-only inspection while armed \(snapshot -i, get attrs, find \.\.\. list, is\) is excluded from the healed script by default — no --no-record needed\. If the step you are repairing is itself a read, add --record to that command so it lands in the heal\./;
 
 test('formatReplayDivergenceReport appends the diagnostics default-exclusion clause for record-and-heal when repairSessionHeld is true', async () => {
   const { formatReplayDivergenceReport } = await import('./replay-divergence-data.ts');
