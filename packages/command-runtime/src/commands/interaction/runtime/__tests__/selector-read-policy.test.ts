@@ -28,23 +28,8 @@ import {
 
 const AMBIGUOUS_SELECTOR = 'label="Save"';
 
-/** Document order head, which the first-match and same-text rows take. */
+/** Document order head, which the first-match rows take. */
 const FIRST_MATCH_REF = '@e2';
-
-test('get text answers from the first of several matches with one text (readText row)', async () => {
-  const device = createSelectorDevice(ambiguousSelectorReadSnapshot(), {
-    readText: 'Save',
-  });
-
-  const result = await device.selectors.get({
-    property: 'text',
-    target: selector(AMBIGUOUS_SELECTOR),
-    session: 'default',
-  });
-
-  assert.equal(result.kind, 'text');
-  assert.equal(`@${result.node.ref}`, FIRST_MATCH_REF);
-});
 
 test('get attrs reports the ambiguity it refuses as an ambiguity, not an absence (readUnique row)', async () => {
   const device = createSelectorDevice(ambiguousSelectorReadSnapshot());

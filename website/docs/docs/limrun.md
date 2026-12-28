@@ -226,7 +226,8 @@ HPROF file to your machine; the app must permit heap dumps. Reading frame statis
 the app's frame counters, as it does locally. Native Simpleperf and Perfetto captures remain
 unavailable through the Limrun provider.
 
-Android `get text` also uses the shared live text reader when the selected element supports it.
+Android `get text` also uses the shared live text reader when you pass a ref or the selector matches
+one element that supports it. Several matches with the same text print the captured text.
 
 ## Read iOS memory data
 

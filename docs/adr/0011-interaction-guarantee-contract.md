@@ -400,6 +400,7 @@ Also, the structural rule never reached the read door.
 - If several elements match, the command prints the shared text.
   It does not read an element live, because a live read at one of them can return the text of another element.
 - `find ... get text` applies the rule to the `find` candidates, which exclude off-screen matches when an on-screen match exists and come from the first `||` alternative that matches.
+  `--first` or `--last` picks one candidate before the rule applies.
 - Replay of a recorded text read uses the same rule.
   A different first match with the same text is not a divergence, if the recorded element is among the matches.
 

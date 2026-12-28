@@ -125,8 +125,8 @@ export function classifyReplayTarget(
   // element only has to be among them.
   const showsRecordedText = params.ambiguity === 'same-text' && identitySet.length > 0;
   if (winnerNode && (classification.outcome === 'verified' || showsRecordedText)) {
-    // A verified winner is always an identity-set member ⊆ matched set, so
-    // winnerNode is defined here; the fall-through below is fail-closed.
+    // Only a text read can have a winner outside the identity set. The fall-through below is
+    // fail-closed.
     return { verified: true, winnerNode, matchCount: matching.matchedNodes.length };
   }
   if (classification.outcome === 'verified') {

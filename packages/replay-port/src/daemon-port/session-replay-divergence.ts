@@ -385,7 +385,7 @@ function divergenceCaptureFlags(action: ReplayReportAction): CommandFlags {
 /**
  * Interactive-only capture, except for non-rect selector reads
  * (`get`/`is`/`wait`) whose suggestion targets include static text — the
- * same `snapshotInteractiveOnly: requiresRect` rule heal always used.
+ * same `snapshotInteractiveOnly: requireRect` rule heal always used.
  */
 function divergenceCaptureInteractiveOnly(action: ReplayReportAction): boolean {
   if (!isSuggestionEligibleCommand(action.command)) return true;
