@@ -28,9 +28,15 @@ import {
   validateSimulatorText,
 } from './contact.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
-import { isSameElement } from '../native-ax/hit-test.ts';
-import type { NativeAxHit } from '../native-ax/hit-test.ts';
+import { isSameElement, type NativeAxHit } from '../native-ax/hit-test.ts';
 import type { AppleSnapshotRoute } from '../snapshot-route.ts';
+
+type ReceiverProof = Readonly<{
+  app: string;
+  point: Point;
+  ownerPid: number;
+  hit: NativeAxHit;
+}>;
 
 function refuse(reason: string): never {
   throw discloseDispatch(
@@ -73,10 +79,11 @@ export function bindNativeSimulatorInput(
   }
   async function receiver(
     app: string,
-    point: Point,
+    { x, y }: Point,
     readSignal: AbortSignal,
     prior?: SnapshotResult,
   ) {
+    const point = { x, y };
     const owner = portraitOwner(prior ?? (await capture(app, readSignal)), app);
     if (!owner || !route.nativeHitTest) refuse('foreground portrait owner is unknown');
     const { snapshot, pid, viewport } = owner;
@@ -118,18 +125,18 @@ export function bindNativeSimulatorInput(
     if (hit.pid !== pid && matched.hittable !== true) refuse('web button is outside its page');
     readSignal.throwIfAborted();
 
-    return { hit, rect, nodes: snapshot.nodes, matched, ownerPid: pid };
+    return { proof: { app, point, hit, ownerPid: pid }, rect, nodes: snapshot.nodes, matched };
   }
   async function identifiedReceiver(app: string, point: Point, identifier: string) {
-    const { hit, nodes, matched } = await receiver(app, point, signal);
+    const { proof, nodes, matched } = await receiver(app, point, signal);
     if (
       matched.identifier !== identifier ||
       nodes?.filter((n) => n.identifier === identifier).length !== 1
     )
       refuse('target changed or is ambiguous');
-    return { hit, matched };
+    return { proof, matched };
   }
-  async function press(point: Point, hit: NativeAxHit, durationMs: number, ownerPid = hit.pid) {
+  async function press({ point, hit, ownerPid }: ReceiverProof, durationMs: number) {
     if (!route.nativeHitTest) refuse('receiver probe is unavailable');
     const { pid, node } = hit;
     await sendSimulatorContact({
@@ -156,10 +163,7 @@ export function bindNativeSimulatorInput(
   }
   // The shared press guard compares the measured receiver with the requested target.
   // Bind its reading to one dispatch and recheck the receiver before contact.
-  let pending:
-    | { app: string; snapshot: SnapshotResult; at: number }
-    | { point: Point; app: string; hit: NativeAxHit; ownerPid: number }
-    | undefined;
+  let pending: { app: string; snapshot: SnapshotResult; at: number } | ReceiverProof | undefined;
   async function keyboardOwner(
     input: Parameters<PlatformRuntimeOperations['keyboardEnter']>[0],
     enter: boolean,
@@ -350,12 +354,12 @@ export function bindNativeSimulatorInput(
         }
         const fill = { identifier, secure: field.type === 'SecureTextField' };
         validateSimulatorText(text, fill);
-        const { hit, matched } = await identifiedReceiver(app, point, identifier);
+        const { proof, matched } = await identifiedReceiver(app, point, identifier);
         if (matched.type !== field.type) refuse('field type changed');
         const needsFocus = matched.focused !== true;
-        if (needsFocus) await press(point, hit, 50);
+        if (needsFocus) await press(proof, 50);
         try {
-          await sendSimulatorText(target(hit.pid), text, fill);
+          await sendSimulatorText(target(proof.ownerPid), text, fill);
         } catch (error) {
           throw discloseDispatchAfterSteps(error, needsFocus ? 1 : 0);
         }
@@ -399,9 +403,9 @@ export function bindNativeSimulatorInput(
           performance.now() - candidate.at < 100
             ? candidate.snapshot
             : undefined;
-        const { hit, rect, ownerPid } = await receiver(app, point, readSignal, prior);
-        const { identifier, label, type } = hit.node;
-        pending = { point, app, hit, ownerPid };
+        const { proof, rect } = await receiver(app, point, readSignal, prior);
+        const { identifier, label, type } = proof.hit.node;
+        pending = proof;
         return {
           found: false,
           touchReceiver: { kind: 'measured', chain: [{ rect, identifier, label, type }] },
@@ -433,7 +437,7 @@ export function bindNativeSimulatorInput(
           refuse('only single primary taps are supported');
         if (proof.ownerPid !== proof.hit.pid && options.holdMs !== 0)
           refuse('web buttons support a single tap only');
-        await press(point, proof.hit, options.holdMs || 20, proof.ownerPid);
+        await press(proof, options.holdMs || 20);
       },
       longPressPoint: async ({
         point,
@@ -452,8 +456,8 @@ export function bindNativeSimulatorInput(
           durationMs > MAX_CONTACT_DURATION_MS
         )
           refuse('a uniquely identified app target and a positive hold duration are required');
-        const { hit } = await identifiedReceiver(appBundleId, point, targetIdentifier);
-        await press(point, hit, durationMs);
+        const { proof } = await identifiedReceiver(appBundleId, point, targetIdentifier);
+        await press(proof, durationMs);
       },
     },
   };

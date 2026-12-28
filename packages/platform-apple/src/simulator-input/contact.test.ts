@@ -265,15 +265,15 @@ test('a helper that ignores the end of its input is killed, and its touch may ha
   assert.deepEqual([details?.reason, details?.dispatched], ['no-report', 'unknown']);
 });
 
-function scroll(signal: AbortSignal, expectedPid = 42): Promise<void> {
+function scroll(signal: AbortSignal, endY = 20): Promise<void> {
   return sendSimulatorContact({
     ...TAP,
-    expectedPid,
+    runtimeLifetime: signal,
     signal,
     settledScroll: true,
     points: [
       { x: 10, y: 80, ms: 0 },
-      { x: 10, y: 20, ms: 250 },
+      { x: 10, y: endY, ms: 250 },
     ],
   });
 }
@@ -285,7 +285,7 @@ test('two confirmed passes reuse one supervisor and send separate plans', async 
   await run.started;
   run.reply(COMPLETE);
   await first;
-  const second = scroll(request.signal, 43);
+  const second = scroll(request.signal, 30);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 1);
   assert.deepEqual(
@@ -293,8 +293,8 @@ test('two confirmed passes reuse one supervisor and send separate plans', async 
       .sent()
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line).expectedPid),
-    [42, 43],
+      .map((line) => JSON.parse(line).points[1][2]),
+    [20, 30],
   );
   run.reply(COMPLETE);
   await second;
@@ -304,7 +304,7 @@ test('two confirmed passes reuse one supervisor and send separate plans', async 
   await run.answer('');
 });
 
-test('a different request needs another supervisor even on the same device', async () => {
+test('a different runtime needs another supervisor even on the same device', async () => {
   const a = new AbortController();
   const b = new AbortController();
   for (const request of [a, b]) {
@@ -642,4 +642,21 @@ test('a hand is serialized as one timed plan and never loses a finger between fr
     JSON.parse(run.sent()).points,
     [0, 50].map((ms) => [ms, 10, 20, 40, 20, 70, 20, 100, 20, 130, 20]),
   );
+});
+
+test('a request signal alone cannot park a scroll sender', async () => {
+  const run = helper();
+  const pass = sendSimulatorContact({
+    ...TAP,
+    signal: new AbortController().signal,
+    settledScroll: true,
+    points: [
+      { x: 10, y: 80, ms: 0 },
+      { x: 10, y: 20, ms: 250 },
+    ],
+  });
+  await run.started;
+  await run.answer(COMPLETE);
+  await pass;
+  assert.equal(run.inputEnded(), true);
 });

@@ -692,3 +692,12 @@ test('a web button cannot be tapped from a probe without the selector capture', 
   await expect(b.querySelector(probe)).rejects.toMatchObject(refused);
   expect(delivered).not.toHaveBeenCalled();
 });
+
+test('mutating a shared coordinate object cannot move a verified press', async () => {
+  const b = setup();
+  const shared = { ...point };
+  await b.querySelector({ ...probe, point: shared });
+  shared.x += 10;
+  await expect(b.tapPoint({ ...tap, point: shared })).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});

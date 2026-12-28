@@ -70,7 +70,7 @@ export async function prepareSimulatorContact(signal: AbortSignal): Promise<void
  * An abort during the contact cancels the touch. The promise rejects once the helper has ended, not at once.
  */
 export async function sendSimulatorContact(contact: SimulatorContact): Promise<void> {
-  await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms, contact.settledScroll);
+  await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms);
 }
 
 export type FillField = Readonly<{ identifier: string; secure: boolean }>;
@@ -103,7 +103,6 @@ export async function sendSimulatorFieldKey(
     target,
     JSON.stringify({ expectedPid: target.expectedPid, field, dismissKey }),
     0,
-    false,
     'sent',
   );
 }
@@ -116,7 +115,7 @@ export async function sendSimulatorText(
   if (!validTarget(target))
     throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
   validateSimulatorText(text, fill);
-  await sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text, fill }), 0, false);
+  await sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text, fill }), 0);
 }
 
 export type AlertChoice = {
@@ -131,8 +130,7 @@ export async function requestSimulatorAlert(
   app: string,
   choice?: AlertChoice,
 ) {
-  if (!choice)
-    return (await sendPlan(target, JSON.stringify({ alert: app }), 0, false, 'none')).alert;
+  if (!choice) return (await sendPlan(target, JSON.stringify({ alert: app }), 0, 'none')).alert;
   const { pid, x, y } = choice;
   await sendPlan(
     { ...target, expectedPid: pid },
@@ -147,7 +145,6 @@ export async function requestSimulatorAlert(
       settled: false,
     }),
     50,
-    false,
   );
 }
 
@@ -155,7 +152,6 @@ async function sendPlan(
   contact: SupervisorTarget,
   plan: string,
   durationMs: number,
-  settledScroll: boolean,
   expected: Delivery = 'complete',
 ): Promise<Report> {
   const { signal } = contact;
@@ -177,7 +173,7 @@ async function sendPlan(
   } catch (error) {
     throw error instanceof AppError ? notSent(error) : error;
   }
-  const report = await runHelper(contact, { binary, toolchain, plan, durationMs, settledScroll });
+  const report = await runHelper(contact, { binary, toolchain, plan, durationMs });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
   if (report.ok && report.delivery === expected) return report;
   throw failureOf(
@@ -287,12 +283,11 @@ type Helper = Readonly<{
   toolchain: DisplayToolchain;
   plan: string;
   durationMs: number;
-  settledScroll: boolean;
 }>;
 type Supervisor = ReturnType<typeof launchSupervisor>;
 
 // A parked process holds no pending command. Each new plan needs fresh display,
-// foreground and delivery checks. Without a runtime owner, reuse is request-local.
+// foreground and delivery checks.
 const idle = new WeakMap<AbortSignal, Supervisor>();
 const warming = new WeakMap<AbortSignal, { udid: string; ready: Promise<void> }>();
 const IDLE_MS = 2500;
@@ -314,17 +309,11 @@ async function prepareSender(udid: string, runtimeLifetime: AbortSignal) {
   const toolchain = selectedDisplayToolchain();
   const binary = await untilAborted(helperFor(toolchain), runtimeLifetime);
   if (runtimeLifetime.aborted || idle.has(runtimeLifetime)) return;
-  await runHelper(
-    { udid, runtimeLifetime },
-    { binary, toolchain, plan: PREPARE, durationMs: 0, settledScroll: false },
-  );
+  await runHelper({ udid, runtimeLifetime }, { binary, toolchain, plan: PREPARE, durationMs: 0 });
 }
 
-function launchSupervisor(
-  contact: SupervisorTarget,
-  helper: Helper,
-  scope: AbortSignal | undefined,
-) {
+function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
+  const scope = contact.runtimeLifetime;
   const lifetime = new AbortController();
   const { child, wait } = runCmdBackground(
     'xcrun',
@@ -382,10 +371,8 @@ function launchSupervisor(
 }
 
 async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Report> {
-  const { signal } = contact;
-  if (signal?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
-  const scope = contact.runtimeLifetime ?? (helper.settledScroll ? signal : undefined);
-  if (scope?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
+  const { signal, runtimeLifetime: scope } = contact;
+  if (signal?.aborted || scope?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
   const previous = scope && idle.get(scope);
   previous?.detach();
   let supervisor = previous;
@@ -393,12 +380,10 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
     !supervisor ||
     supervisor.udid !== contact.udid ||
     supervisor.binary !== helper.binary ||
-    (contact.runtimeLifetime &&
-      supervisor.expectedPid !== undefined &&
-      supervisor.expectedPid !== contact.expectedPid)
+    (supervisor.expectedPid !== undefined && supervisor.expectedPid !== contact.expectedPid)
   ) {
     previous?.stop();
-    supervisor = launchSupervisor(contact, helper, scope);
+    supervisor = launchSupervisor(contact, helper);
   }
   supervisor.expectedPid ??= contact.expectedPid;
   const { child, done, stop } = supervisor;
@@ -412,7 +397,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
   child.stdout?.on('data', receive);
   const deadline = setTimeout(stop, HELPER_MARGIN_MS + helper.durationMs);
   signal?.addEventListener('abort', stop, { once: true });
-  contact.runtimeLifetime?.addEventListener('abort', stop, { once: true });
+  scope?.addEventListener('abort', stop, { once: true });
   try {
     if (contact.beforeDispatch) {
       child.stdin?.write(`${PREPARE}\n`);
@@ -457,7 +442,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
     child.stdout?.off('data', receive);
     clearTimeout(deadline);
     signal?.removeEventListener('abort', stop);
-    contact.runtimeLifetime?.removeEventListener('abort', stop);
+    scope?.removeEventListener('abort', stop);
   }
 }
 

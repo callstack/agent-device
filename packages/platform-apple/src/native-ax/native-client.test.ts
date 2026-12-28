@@ -3,9 +3,9 @@ import path from 'node:path';
 import { beforeAll, describe, test } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
-import { BUILD_TIMEOUT_MS } from '../snapshot-source/cache.ts';
+import { BUILD_TIMEOUT_MS, buildSnapshotBridgeCompileArgv } from '../snapshot-source/cache.ts';
 import { createSnapshotBridgeDescribeRequest } from '../snapshot-source/protocol.ts';
-import { buildNativeAxCompileArgv } from './build.ts';
+import { NATIVE_BRIDGE_COMPILE_FILENAMES } from '../snapshot-source/cache-identity.ts';
 import { createNativeAxHitTestRequest } from './hit-test.ts';
 
 const appleRoot = path.resolve(import.meta.dirname, '../../../../apple');
@@ -50,11 +50,8 @@ describe.skipIf(process.platform !== 'darwin')('native AX reader', () => {
         path.join(appleRoot, 'snapshot-bridge'),
         '-I',
         path.join(appleRoot, 'native-ax'),
-        ...['SnapshotBridgeCapture.m', 'SnapshotBridgeSurfaceHosts.m'].map((source) =>
-          path.join(appleRoot, 'snapshot-bridge', source),
-        ),
-        ...['NativeAxClient.m', 'NativeAxRuntime.m', 'NativeAxRequest.m'].map((source) =>
-          path.join(appleRoot, 'native-ax', source),
+        ...NATIVE_BRIDGE_COMPILE_FILENAMES.filter((file) => file !== 'SnapshotBridge.m').map(
+          (file) => path.join(appleRoot, 'snapshot-bridge', file),
         ),
         path.join(import.meta.dirname, 'fixtures/native-client.m'),
         '-o',
@@ -66,9 +63,10 @@ describe.skipIf(process.platform !== 'darwin')('native AX reader', () => {
     const guest = runCmd(
       'xcrun',
       [
-        ...buildNativeAxCompileArgv({
+        ...buildSnapshotBridgeCompileArgv({
           architecture,
-          appleRoot,
+          sourceRoot: path.join(appleRoot, 'snapshot-bridge'),
+          nativeAx: true,
           outputPath: path.join(directory, 'guest'),
         }),
         '-Werror',

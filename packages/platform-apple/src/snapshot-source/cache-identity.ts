@@ -17,9 +17,26 @@ export const SNAPSHOT_BRIDGE_SOURCE_FILENAMES = [
   'SnapshotBridge.m',
   ...SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES,
 ] as const;
-// Translation units only: an included header belongs in the fingerprint, not argv.
-export const SNAPSHOT_BRIDGE_COMPILE_FILENAMES = SNAPSHOT_BRIDGE_SOURCE_FILENAMES.filter(
-  (filename) => filename.endsWith('.m'),
+export const NATIVE_AX_SOURCE_FILENAMES = [
+  'NativeAxClient.m',
+  'NativeAxRuntime.m',
+  'NativeAxRequest.m',
+  'NativeAxClient.h',
+  'NativeAxRuntime.h',
+] as const;
+
+export const NATIVE_BRIDGE_SOURCE_FILENAMES = [
+  ...SNAPSHOT_BRIDGE_SOURCE_FILENAMES,
+  ...NATIVE_AX_SOURCE_FILENAMES.map((file) => '../native-ax/' + file),
+];
+
+// The native translation units include these implementations. Hash both, compile each once.
+export const NATIVE_BRIDGE_COMPILE_FILENAMES = NATIVE_BRIDGE_SOURCE_FILENAMES.filter(
+  (file) =>
+    file.endsWith('.m') && file !== 'SnapshotBridgeRequest.m' && file !== 'SnapshotBridgeRuntime.m',
+);
+export const SNAPSHOT_BRIDGE_COMPILE_FILENAMES = SNAPSHOT_BRIDGE_SOURCE_FILENAMES.filter((file) =>
+  file.endsWith('.m'),
 );
 
 /**
