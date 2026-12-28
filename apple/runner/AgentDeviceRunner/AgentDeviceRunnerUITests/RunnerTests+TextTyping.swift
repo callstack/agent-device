@@ -87,14 +87,14 @@ extension RunnerTests {
     let shouldUseSynthesizedFirstResponderType = Self.shouldUseSynthesizedFirstResponderType(
       repairMode: repairMode,
       text: text,
-      fromTapWitness: reader.target.fromTapWitness,
+      fromTapWitness: reader.target.origin == .tapWitness,
       softwareKeyboardVisible: isKeyboardVisible(app: app)
     )
     let initialResolveStartedAt = Date()
 #if os(iOS) && targetEnvironment(simulator)
     var initialTarget = try reader.input()
-    let keyboardReceiver = initialTarget == nil && reader.target.prefersFocusedElement && isKeyboardVisible(app: app)
-    let tapLostFocus = reader.target.fromTapWitness && initialTarget?.snapshot.flatMap(keyboardFocus(of:)) == false
+    let keyboardReceiver = initialTarget == nil && reader.target.origin == .focusedInput && isKeyboardVisible(app: app)
+    let tapLostFocus = reader.target.origin == .tapWitness && initialTarget?.snapshot.flatMap(keyboardFocus(of:)) == false
     if initialTarget == nil || tapLostFocus, !keyboardReceiver, let command, isBareAppendType(command), let reply = notificationReply() {
       clearRememberedTextEntryTap()
       app = springboard
@@ -103,7 +103,7 @@ extension RunnerTests {
     }
 #else
     let initialTarget = try reader.input()
-    let keyboardReceiver = initialTarget == nil && reader.target.prefersFocusedElement && isKeyboardVisible(app: app)
+    let keyboardReceiver = initialTarget == nil && reader.target.origin == .focusedInput && isKeyboardVisible(app: app)
 #endif
     let currentText = editableTextValue(for: initialTarget?.attributes, treatingPlaceholderAsEmpty: true)
     let initialText = repairMode == .append ? currentText : nil
@@ -230,7 +230,7 @@ extension RunnerTests {
         textEntryRoute = "xctest-element"
         reader.dispatch { currentTarget.element.typeText(value) }
         return nil
-      } else if reader.target.boundIdentity == nil && reader.target.prefersFocusedElement && isKeyboardVisible(app: app) {
+      } else if reader.target.boundIdentity == nil && reader.target.origin == .focusedInput && isKeyboardVisible(app: app) {
 #if os(iOS)
         // Two ways this post leaves the synthesized channel, and both hand the text to
         // application-wide typing: the command's own budget refused it, or XCTest's private synthesis

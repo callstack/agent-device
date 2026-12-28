@@ -750,7 +750,6 @@ extension RunnerTests {
       target: TextEntryTarget(
         element: nil,
         refreshPoint: CGPoint(x: frame.midX, y: frame.midY),
-        prefersFocusedElement: false,
         contentTranslation: .none,
         inputAtRefreshPoint: try requireTextInputAtPoint(app: app, x: frame.midX, y: frame.midY)
       ),
@@ -798,7 +797,6 @@ extension RunnerTests {
       target: TextEntryTarget(
         element: nil,
         refreshPoint: CGPoint(x: 10, y: 20),
-        prefersFocusedElement: false,
         contentTranslation: .none
       ),
       text: "abc",
@@ -824,7 +822,7 @@ extension RunnerTests {
   func testEmptyReplacementWithoutResolvableTargetFailsClosed() throws {
     let result = try typeTextReliably(
       app: springboard,
-      target: TextEntryTarget(element: nil, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none),
+      target: TextEntryTarget(element: nil, refreshPoint: nil, contentTranslation: .none),
       text: "",
       delaySeconds: 0,
       repairMode: .replacement,
@@ -844,7 +842,7 @@ extension RunnerTests {
       XCTAssertEqual(
         try awaitSynthesizedReplacementCommit(
           app: XCUIApplication(),
-          target: TextEntryTarget(element: nil, refreshPoint: CGPoint(x: 10, y: 20), prefersFocusedElement: false, contentTranslation: .none),
+          target: TextEntryTarget(element: nil, refreshPoint: CGPoint(x: 10, y: 20), contentTranslation: .none),
           expectedText: expectedText
         ),
         .unobservable

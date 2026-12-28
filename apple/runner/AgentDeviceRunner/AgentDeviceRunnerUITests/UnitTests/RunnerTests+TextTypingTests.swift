@@ -107,9 +107,8 @@ extension RunnerTests {
       target: TextEntryTarget(
         element: textField,
         refreshPoint: nil,
-        prefersFocusedElement: false,
-        contentTranslation: .none,
-        fromTapWitness: true
+        origin: .tapWitness,
+        contentTranslation: .none
       ),
       text: "\n",
       delaySeconds: 0,
@@ -221,7 +220,7 @@ extension RunnerTests {
     try tapHardwareKeyboardInput(commandId: "tap-late-echo")
     try skipUnlessSoftwareKeyboardIsHidden()
     let target = TextEntryTarget(
-      element: textField, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none
+      element: textField, refreshPoint: nil, contentTranslation: .none
     )
     var reads = 0
     var reader = TextEntryReader(target: target) { _ in
@@ -589,9 +588,8 @@ extension RunnerTests {
       target: TextEntryTarget(
         element: nil,
         refreshPoint: nil,
-        prefersFocusedElement: true,
-        contentTranslation: .none,
-        fromTapWitness: true
+        origin: .focusedInput,
+        contentTranslation: .none
       ),
       text: text,
       delaySeconds: 0,

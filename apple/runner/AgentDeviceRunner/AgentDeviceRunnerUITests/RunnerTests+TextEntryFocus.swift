@@ -56,9 +56,8 @@ extension RunnerTests {
     return TextEntryTarget(
       element: element,
       refreshPoint: nil,
-      prefersFocusedElement: false,
-      contentTranslation: contentTranslation,
-      fromTapWitness: true
+      origin: .tapWitness,
+      contentTranslation: contentTranslation
     )
   }
 
@@ -130,7 +129,7 @@ extension RunnerTests {
         return TextEntryTarget(
           element: focusedTextInput(app: app),
           refreshPoint: nil,
-          prefersFocusedElement: true,
+          origin: .focusedInput,
           contentTranslation: contentTranslation
         )
       }
@@ -139,11 +138,11 @@ extension RunnerTests {
         target: TextEntryTarget(
           element: focusedTextInput(app: app),
           refreshPoint: nil,
-          prefersFocusedElement: true,
+          origin: .focusedInput,
           contentTranslation: contentTranslation
         )
       )
-      return TextEntryTarget(element: focused, refreshPoint: nil, prefersFocusedElement: true, contentTranslation: contentTranslation)
+      return TextEntryTarget(element: focused, refreshPoint: nil, origin: .focusedInput, contentTranslation: contentTranslation)
     }
 
     let candidates = try textInputCandidatesAt(
@@ -160,7 +159,6 @@ extension RunnerTests {
       return TextEntryTarget(
         element: reached.read.element,
         refreshPoint: textEntryRefreshPoint(frame: reached.read.frameOnScreen, fallbackTo: requestedPoint),
-        prefersFocusedElement: false,
         contentTranslation: contentTranslation,
         boundIdentity: reached.input.identity,
         postFocusRead: reached.read
@@ -173,7 +171,6 @@ extension RunnerTests {
         return TextEntryTarget(
           element: input.element,
           refreshPoint: textEntryRefreshPoint(frame: input.frameOnScreen, fallbackTo: requestedPoint),
-          prefersFocusedElement: false,
           contentTranslation: contentTranslation,
           clearPreparation: .alreadyFocused,
           boundIdentity: identity,
@@ -226,7 +223,6 @@ extension RunnerTests {
     let readyTarget = TextEntryTarget(
       element: stabilized.element ?? target,
       refreshPoint: requestedPoint,
-      prefersFocusedElement: false,
       contentTranslation: contentTranslation
     )
     let element = stabilized.focusConfirmed
@@ -357,7 +353,7 @@ extension RunnerTests {
     contentTranslation: TextEntryContentTranslation
   ) -> TextEntryTarget {
     guard let element else {
-      return TextEntryTarget(element: nil, refreshPoint: requestedPoint, prefersFocusedElement: false, contentTranslation: contentTranslation)
+      return TextEntryTarget(element: nil, refreshPoint: requestedPoint, contentTranslation: contentTranslation)
     }
     let read = ResolvedTextEntryInput(reading: element, contentTranslation: contentTranslation)
     return focusedTextEntryTarget(element, read: read, requestedPoint: requestedPoint, contentTranslation: contentTranslation)
@@ -387,7 +383,6 @@ extension RunnerTests {
     return TextEntryTarget(
       element: element,
       refreshPoint: textEntryRefreshPoint(frame: read?.frameOnScreen, fallbackTo: requestedPoint),
-      prefersFocusedElement: false,
       contentTranslation: contentTranslation,
       clearPreparation: clearPreparation,
       boundIdentity: boundIdentity,
