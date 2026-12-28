@@ -1741,7 +1741,7 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 Preview sources or request an iOS build.
 
 ```bash
-agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>] [--env <name>]
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--xcode <version>] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>] [--env <name>]
 ```
 
 | Option | What it does |
@@ -1751,6 +1751,7 @@ agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos]
 | `--builder <id>` | build: use your own account with this installed provider |
 | `--scheme <name>` | build: Xcode scheme. Required with --builder; otherwise only when the project shares several |
 | `--configuration debug\|release` | build: choose a configuration. React Native and Expo apps default to release |
+| `--xcode <version>` | build: use an Xcode version installed on the build machine, such as 27 or 27.1 |
 | `--max-build-minutes <n>` | build: with --builder, set the vendor-enforced build limit in minutes. Queueing and preparation may add time |
 | `--build-key-env <name>` | build: with --builder, name the environment variable holding the build account key |
 | `--send-source` | build: approve uploading the staged source and starting a billable build |
@@ -1802,6 +1803,8 @@ When a simulator is available, install checks the download and returns the bundl
 If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. The CLI removes the download after `opened` or `confirmed`.
 
 A successful build can still have a job warning. Check the build and job IDs before retrying. With your own account, the vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
+
+A build uses the default Xcode of the build machine. To use another one, add `--xcode`: `27` picks the newest release of that major and `27.1` is exact. Only versions installed on the build machine work, and the builder plugin must support `--xcode`. An older Expo or React Native app can build with Xcode 27 but exit at launch, because apps built with it must use the UIScene life cycle. Update the app, or build with `--xcode 26`.
 
 Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview uploads no source and incurs no charges.
 

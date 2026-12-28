@@ -395,6 +395,7 @@ function summarizeProviderScenarioFlagExclusions() {
         'builder',
         'scheme',
         'configuration',
+        'xcodeVersion',
         'maxBuildMinutes',
         'buildKeyEnv',
         'sendSource',

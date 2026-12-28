@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type Limrun from '@limrun/api';
 import type { BuildContext, MachineBuildRequest } from 'agent-device/plugins';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
 import { nestedInstall } from './build-input.ts';
 import {
@@ -21,6 +21,8 @@ export const BUILD = {
   stopped: { reason: 'limrun_build_stopped' },
   // The Xcode workspace could not sync or compile the project.
   compile: { reason: 'limrun_build_failed' },
+  // The machine did not select the version of --xcode. Name an installed version, or remove --xcode.
+  xcode: { reason: 'limrun_build_xcode_unavailable' },
   // The dependencies of an app with its own lockfile did not install. Fix the reported install error.
   install: { reason: 'limrun_build_install_failed' },
   // The build account needs permission to upload and download the app.
@@ -116,6 +118,24 @@ function buildDiagnostics(
   };
 }
 
+async function selectXcode(
+  xcode: XcodeClient,
+  version: string | undefined,
+  signal: AbortSignal,
+  secrets: (string | undefined)[],
+) {
+  if (version === undefined) return;
+  signal.throwIfAborted();
+  try {
+    return (await xcode.setXcode(version)).bound.version;
+  } catch (error) {
+    const cause = safeTerminationReason(errorMessage(error), secrets);
+    const message = `The build machine did not select Xcode ${version}. ${cause}`;
+    const hint = 'Choose one of the available versions, or remove --xcode.';
+    throw new AppError('COMMAND_FAILED', message, { ...BUILD.xcode, hint });
+  }
+}
+
 type CompileOptions = {
   connect(): Promise<XcodeClient>;
   request: MachineBuildRequest;
@@ -126,11 +146,11 @@ type CompileOptions = {
   /** Runs on the machine between the sync and the compile. */
   beforeCompile?(xcode: XcodeClient): Promise<void>;
   /** Lets the machine's owner replace a failure with the reason the machine ended. */
-  explain?(interrupted: string | undefined): Promise<void>;
+  explain?(interrupted?: string): Promise<void>;
 };
 
 /** Syncs the staged source and compiles it. The caller owns the machine. */
-export async function compileProject(build: CompileOptions): Promise<XcodeClient> {
+export async function compileProject(build: CompileOptions) {
   const { request, context, secrets, project } = build;
   const variables = Object.entries(context.variables ?? {});
   const lines = linesToHide(variables.map(([, value]) => value));
@@ -172,6 +192,7 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
   }
   try {
     const xcode = await build.connect();
+    const xcodeVersion = await selectXcode(xcode, request.xcodeVersion, signal, secrets);
     signal.throwIfAborted();
     context.stage?.('uploading');
     await xcode.sync(request.sourceDir, {
@@ -192,10 +213,14 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
       if (!install) context.stage?.('compiling');
       log('Compiling app.');
       if (await finished(xcode.xcodebuild({ ...project, sdk: 'iphonesimulator' }, options)))
-        return xcode;
+        return { xcode, xcodeVersion };
     }
   } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof AppError) {
+      await build.explain?.();
+      throw error;
+    }
     if (error instanceof Error) diagnostics.stderr('\n' + error.message);
   }
   signal.throwIfAborted();

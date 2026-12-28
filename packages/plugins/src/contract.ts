@@ -173,6 +173,8 @@ export type BuildRequest = Readonly<{
   platform: 'ios';
   target?: string;
   configuration?: 'debug' | 'release';
+  /** The text of `--xcode`, only for a builder that declares `xcode`. */
+  xcodeVersion?: string;
   /**
    * The vendor must enforce this limit on the build even if the client loses contact.
    * Queueing and preparation may add time. A builder whose vendor cannot enforce the limit must
@@ -217,11 +219,14 @@ export type BuildMachine = Readonly<{ apiUrl: string; token: string }>;
 
 export type MachineBuildRequest = Omit<BuildRequest, 'maxMinutes'>;
 
+/** `xcodeVersion` is the version that the build selected for `BuildRequest.xcodeVersion`. */
+type BuildOutput = Readonly<{ artifactPath: string; xcodeVersion?: string }>;
+
 /** Builds on the machine and returns the app. Stop work when the signal aborts. Never end the machine. */
 export type MachineBuild = (
   machine: BuildMachine,
   context: Pick<BuildContext, 'signal' | 'stage' | 'log' | 'variables'>,
-) => Promise<Readonly<{ artifactPath: string }>>;
+) => Promise<BuildOutput>;
 
 export type BuildSupport = Readonly<{
   /**
@@ -230,7 +235,7 @@ export type BuildSupport = Readonly<{
    * Return a regular file directly inside outDir with a file extension that matches its contents.
    * Only a definite refusal before a job starts may set AppError.details.dispatched to 'no'.
    */
-  run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;
+  run(request: BuildRequest, context: BuildContext): Promise<BuildOutput>;
   /**
    * Declares that the builder can work on a machine the host owns, without an account key.
    * Check the staged project here and refuse what the builder cannot build, because no machine
@@ -239,6 +244,8 @@ export type BuildSupport = Readonly<{
   prepareOnMachine?(request: MachineBuildRequest): Promise<MachineBuild>;
   /** Declares that every build passes on `BuildContext.variables`. Without it, the host refuses them. */
   variables?: true;
+  /** Declares that every build selects `BuildRequest.xcodeVersion`. Without it, the host refuses it. */
+  xcode?: true;
 }>;
 
 /** Offers devices, and optionally builds: declares an id and builds a runtime with a provider host. */

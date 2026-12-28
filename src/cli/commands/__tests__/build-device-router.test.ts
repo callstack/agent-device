@@ -3,7 +3,7 @@ import { inspect } from 'node:util';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { withCapturedStderrAsync, withCapturedStdoutAsync } from '@agent-device/test-kit';
 import type { BuildSupport, MachineBuild } from '@agent-device/plugins/contract';
-import type { AppError } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import { writeCliSession } from '../../auth-session.ts';
 import { printHumanError } from '../../failure-output.ts';
 import { cloudEnv } from '../../../__tests__/cli-cloud-session.fixtures.ts';
@@ -158,6 +158,7 @@ test.each([true, false])('builds, stops, installs and opens (login=%s)', async (
   expect(support.prepareOnMachine).toHaveBeenCalledWith(
     expect.objectContaining({ platform: 'ios', target: undefined, configuration: undefined }),
   );
+  expect(support.prepareOnMachine.mock.calls[0]![0]).not.toHaveProperty('xcodeVersion');
 });
 
 test.each([
@@ -436,6 +437,48 @@ test('uses only the access of its own machine and keeps the token out of every e
   const refused = await build(builder(() => assert.fail('sent the token')));
   expect(refused.details).toMatchObject({ reason: 'cloud_api_unexpected_answer' });
   assert.equal(sent('DELETE /id').length, 1);
+});
+
+test('--xcode reaches the builder, the output and the next command of the preview', async () => {
+  const polls = () => [machine('ready'), machine('ready', { access }), machine('stopped')];
+  service({ 'GET /id': polls() });
+  const { host } = await build(builder(), '--max-usd x');
+  const text = await preview(host, '--xcode 27');
+  assert.match(text, /^Xcode version: 27$/m);
+  assert.match(text, /--max-usd 1.25 --xcode 27$/m);
+  const prepareOnMachine: BuildSupport['prepareOnMachine'] =
+    async ({ outDir, xcodeVersion }) =>
+    async () => ({ ...artifact(outDir), xcodeVersion: `${xcodeVersion}.1` });
+  const support = { ...builder(), prepareOnMachine, xcode: true as const };
+  const { stdout } = await build(support, '--xcode 27 --json');
+  assert.equal(JSON.parse(stdout).data.xcodeVersion, '27.1');
+});
+
+test('a builder without --xcode support refuses on both routes before it starts', async () => {
+  const { sent } = service();
+  const support = builder();
+  assert.match((await build(support, '--xcode=')).error!.message, /--xcode needs a version/);
+  await expect(preview(fakeBuilder(support), '--xcode=')).rejects.toThrow(/needs a version/);
+  const { error } = await build(support, '--xcode 27.1');
+  assert.match(error!.message, /does not support --xcode/);
+  assert.equal(sent('POST ').length, 0);
+  expect(support.prepareOnMachine).not.toHaveBeenCalled();
+  const { flags } = parseArgs([...approvalArgs, '--xcode', '27.1']);
+  const own = sendBuild(fakeBuilder(support), flags, fakeDevice().client, []);
+  await expect(own).rejects.toThrow(/does not support --xcode/);
+});
+
+test('the hint of a builder failure reaches the user without secrets', async () => {
+  service();
+  const refuse: MachineBuild = () => {
+    const hint = `Choose another, not ${token}.`;
+    throw new AppError('COMMAND_FAILED', 'refused', { hint });
+  };
+  const { details } = await build(builder(refuse));
+  expect(details).toMatchObject({
+    reason: 'build_run_failed',
+    hint: 'Choose another, not [redacted].',
+  });
 });
 
 test('the own-account path keeps its object, never contacts DeviceRouter and refuses --max-usd', async () => {

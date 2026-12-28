@@ -56,6 +56,7 @@ export function limrunPlugin(options: LimrunPluginOptions = {}): ProviderAgentDe
         connection: LIMRUN_CONNECTION,
         build: {
           variables: true,
+          xcode: true,
           run: async (request, context) =>
             (await import('./build.ts')).runLimrunBuild(request, context),
           prepareOnMachine: async (request) =>

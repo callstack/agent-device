@@ -75,7 +75,8 @@ function setup() {
   const done = { stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' };
   const xcodebuild = vi.fn().mockReturnValue(done);
   const install = vi.fn().mockReturnValue(done);
-  api.createClient.mockResolvedValue({ sync, xcodebuild, run: install });
+  const setXcode = vi.fn().mockResolvedValue({ bound: { version: '27.1' } });
+  api.createClient.mockResolvedValue({ sync, xcodebuild, run: install, setXcode });
   sdk.assets.getOrCreate.mockResolvedValue({
     id: 'asset',
     signedUploadUrl: 'upload',
@@ -88,7 +89,8 @@ function setup() {
 test('creates one cold, labelled, time-limited machine, syncs every staged path and deletes both resources', async () => {
   const { run, api, context, sync, xcodebuild } = setup();
   Object.assign(context, { variables: { TOKEN: 'variable-secret' } });
-  const output = await run();
+  const output = await run({ xcodeVersion: '27' });
+  assert.equal(output.xcodeVersion, '27.1');
   const others = [Object.values(api), Object.values(sdk.assets), sync, sdk.connect, sdk.download];
   const callbacks = [context.stage, context.started, context.ended, context.log];
   for (const { mock } of [...others.flat(), ...callbacks])
@@ -191,6 +193,15 @@ test.each([
     details: { reason: 'limrun_build_unsupported', dispatched: 'no' },
   });
   expect(sdk.connect).not.toHaveBeenCalled();
+});
+
+test('a build canceled while connecting selects no Xcode', async () => {
+  const { run, api, controller, sync } = setup();
+  const setXcode = vi.fn();
+  api.createClient.mockImplementation(async () => (controller.abort(), { sync, setXcode }));
+  await expect(run({ xcodeVersion: '27' })).rejects.toThrow();
+  expect(setXcode).not.toHaveBeenCalled();
+  expect(sync).not.toHaveBeenCalled();
 });
 
 test.each(['sync', 'compile', 'download', 'abort'])('cleans up after %s', async (failure) => {
