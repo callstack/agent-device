@@ -462,3 +462,47 @@ On the same simulator, the SDK at `e8042aa7ca` selected row 4. The app
 recorded touch phases 0 and 3. This verifies one press on the final
 build. It supplies no paired timing and does not establish why the
 earlier comparison succeeded.
+
+### Short tap and named press ownership
+
+The iPhone 17 comparison used iOS 26.2 on INV-0292. The SDK used
+`e8042aa7ca` with the 20 ms ordinary tap and the named press ownership
+change. The local commits are `1f63e6ba90` and `59367658ce`. The latter
+also checks a caller-supplied PID pin. The simulator run preceded that
+extra guard and used no caller-supplied pin. Fill focus taps keep 50 ms.
+
+On the same boot, the SDK and e2e at `7c5e40ba` each selected the expected
+row exactly once for all 52 actions. The e2e driver initially refused
+because dtuhidd was active. Its recommended restart restored delivery.
+Neither guard was bypassed. Maximum one-minute and five-minute loads
+were 20.83 and 23.40. No XCTest runner was observed. On iOS 26.2 only
+the lift has a process receipt. The fixture independently logged touches
+and selections.
+
+| Interval in ms | Samples per engine | SDK median / p95 | e2e median / p95 |
+| --- | ---: | ---: | ---: |
+| Warm visible press | 32 | 119.4 / 128.4 | 122.5 / 190.4 |
+| Call to down | 32 | 93.1 / 97.7 | 88.6 / 150.6 |
+| Call to selection | 32 | 114.8 / 119.7 | 124.6 / 191.5 |
+| Short search and press | 14 | 2051 / 2126 | 2838 / 3261 |
+| Far search and press | 4 | 6174 / 6413 | 8425 / 9044 |
+
+First presses took 574 and 580 ms for the SDK and 118 and 120 ms for
+e2e. Treat the warm median as a tie. Four far searches give little
+information about the tail.
+
+In a separate duration-only comparison, all 32 paired presses were
+faster at 20 ms. The median paired saving was 27.4 ms. Median / p95
+fell from 158.9 / 177.2 to 131.7 / 142.5 ms. The original owner lookup
+took 9.7 ms at the median. AX describe took 51.6 ms. All 17 profiled
+warm candidate presses made one describe, no foregroundOwner request
+and two live hit tests.
+
+Five independent opens with snapshot disabled followed by an immediate
+press each selected once. Press time ranged from 843 to 1082 ms.
+Open still read the tree internally. Press read it twice. In one trace
+the first reply arrived at 58 ms and the second request started at
+330 ms. Helper preparation runs alongside capture. When it outlasts
+the 100 ms reuse window, the receiver must capture again. Sender startup
+then cost another 381 ms. Keep both live hits and the freshness bound
+when testing earlier helper preparation.
