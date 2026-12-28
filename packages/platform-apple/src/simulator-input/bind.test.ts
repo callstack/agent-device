@@ -512,7 +512,6 @@ test('a fling requires an unchanged app viewport with no system origin', async (
     expect.objectContaining({
       points: [
         { ...point, ms: 0 },
-        { x: 200, y: 120, ms: 100 },
         { x: 200, y: 120, ms: 600 },
       ],
     }),

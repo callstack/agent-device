@@ -12,7 +12,8 @@ import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { inside, portraitOwner } from './owner.ts';
 import type { SimulatorContact } from './contact.ts';
 
-// RunnerSwipePointerPath moves for 100 ms. The plan duration is the hold at the destination.
+// RunnerSwipePointerPath adds 100 ms to the lift offset. UIKit interpolates the
+// two endpoints across that whole interval, including the nominal hold.
 const SWIPE_TRAVEL_MS = 100;
 
 function refuse(message: string): never {
@@ -63,9 +64,15 @@ export function nativeGestures(
       viewport.height !== frame.height
     )
       refuse('The gesture viewport changed.');
+    const swipe = plan.topology === 'single' && plan.executionProfile === 'endpoint-hold';
+    if (swipe && samples.length !== 2) refuse('An endpoint swipe requires exactly two points.');
     const points = samples.map(({ point, offsetMs: ms }, index) => {
       if (!inside(frame, point.x, point.y)) refuse('The gesture leaves the app viewport.');
-      const primary = { x: point.x, y: point.y, ms };
+      const primary = {
+        x: point.x,
+        y: point.y,
+        ms: swipe && index === 1 ? ms + SWIPE_TRAVEL_MS : ms,
+      };
       if (!rest.length) return primary;
       const additional = rest.map((pointer) => {
         const sample = pointer.samples[index];
@@ -75,16 +82,6 @@ export function nativeGestures(
       });
       return { ...primary, additional };
     });
-    if (plan.topology === 'single' && plan.executionProfile === 'endpoint-hold') {
-      const [start, end] = points;
-      if (!start || !end || points.length !== 2)
-        refuse('An endpoint swipe requires exactly two points.');
-      return send(pid, [
-        start,
-        { ...end, ms: SWIPE_TRAVEL_MS },
-        { ...end, ms: SWIPE_TRAVEL_MS + plan.durationMs },
-      ]);
-    }
     await send(pid, points);
   }
   return {
