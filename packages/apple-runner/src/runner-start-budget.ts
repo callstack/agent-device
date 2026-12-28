@@ -1,7 +1,4 @@
-import {
-  COLD_SIMULATOR_READINESS_MS,
-  RUNNER_STARTUP_TIMEOUT_MS,
-} from './runner-startup-transport.ts';
+import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
 import {
   AppError,
   createRequestCanceledError,
@@ -54,7 +51,6 @@ export type RunnerStartBudget = Readonly<{
   phase: RunnerPhaseBudget;
   timeoutMs: number;
   explicit: boolean;
-  coldSimulatorBoot: boolean;
   exhausted: AbortSignal;
   close: () => void;
 }>;
@@ -80,7 +76,6 @@ export function openRunnerStartBudget(options: RunnerSessionOptions): RunnerStar
     phase: createRunnerPhaseBudget(timeoutMs, signal),
     timeoutMs,
     explicit: explicitTimeoutMs !== undefined,
-    coldSimulatorBoot: options.coldSimulatorBoot === true,
     exhausted: exhausted.signal,
     close: () => clearTimeout(timer),
   };
@@ -215,7 +210,6 @@ function emitDetachedRunnerStartFailed(error: unknown): void {
  */
 export function resolveRunnerLaunchReadinessMs(budget: RunnerStartBudget): number {
   const remainingMs = Math.floor(budget.phase.deadline?.remainingMs() ?? budget.timeoutMs);
-  if (budget.coldSimulatorBoot) return Math.min(COLD_SIMULATOR_READINESS_MS, remainingMs);
   return budget.explicit ? remainingMs : Math.min(RUNNER_STARTUP_TIMEOUT_MS, remainingMs);
 }
 

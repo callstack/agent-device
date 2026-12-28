@@ -351,7 +351,6 @@ async function startRunnerSessionWithLease(
           logPath: runnerLogPath,
           traceLogPath: options.traceLogPath,
           verbose: options.verbose,
-          coldSimulatorBoot: options.coldSimulatorBoot,
         });
       },
     );

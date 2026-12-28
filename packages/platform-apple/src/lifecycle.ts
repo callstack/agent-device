@@ -115,7 +115,6 @@ export function bindAppleApplicationLifecycleWithServices(
     });
   let device = params.device;
   let binding = bindInteractor(device);
-  let coldSimulatorBoot = false;
   const adoptReadiedDevice = (readied: DeviceInfo) => {
     device = readied;
     binding = bindInteractor(readied);
@@ -141,10 +140,7 @@ export function bindAppleApplicationLifecycleWithServices(
           : undefined,
         // #4791: this is the boot step `open` owns, so its answer is what the session records as boot
         // ownership. Readiness always answers it, whether or not the caller asked.
-        onSimulatorBoot: (performance) => {
-          coldSimulatorBoot = coldOpen && performance.performed;
-          input.onBootPerformance?.(performance);
-        },
+        onSimulatorBoot: input.onBootPerformance,
       });
       // A failed boot ends the build beside it, so the next open does not wait for its cache lock.
       const readied = await ready.catch((error: unknown) => {
@@ -154,8 +150,7 @@ export function bindAppleApplicationLifecycleWithServices(
       adoptReadiedDevice(readied);
     },
     openApplication: async (input) => {
-      const open = { ...input, coldSimulatorBoot };
-      const result = await openAppleApplication(params.host, binding, open, params.observation);
+      const result = await openAppleApplication(params.host, binding, input, params.observation);
       params.prewarmDisplay?.(device);
       return result;
     },
@@ -180,13 +175,12 @@ export function bindAppleApplicationLifecycleWithServices(
   });
 }
 
-type AppleOpenInput = OpenApplicationInput & Readonly<{ coldSimulatorBoot: boolean }>;
 type BoundAppleInteractor = ReturnType<typeof bindLocalApplicationLifecycleInteractor>;
 
 async function openAppleApplication(
   host: AppleLifecycleServices,
   binding: BoundAppleInteractor,
-  input: AppleOpenInput,
+  input: OpenApplicationInput,
   observation: LaunchObservationPort | undefined,
 ): Promise<OpenApplicationOutcome> {
   const timing: MutableOpenTiming = {};
@@ -571,16 +565,17 @@ type RunnerPrewarm = Readonly<{
 function createRunnerPrewarm(
   host: AppleLifecycleServices,
   binding: BoundAppleInteractor,
-  input: AppleOpenInput,
+  input: OpenApplicationInput,
   timing: MutableOpenTiming,
 ): RunnerPrewarm {
   let pending: Promise<void> | undefined;
   let awaited = false;
-  const options: AppleRunnerSessionPrewarmOptions | undefined = input.coldSimulatorBoot
-    ? { coldSimulatorBoot: true }
-    : isUnawaitedPhysicalIosOpen(binding.device, input)
-      ? { healthCheck: false }
-      : undefined;
+  const options: AppleRunnerSessionPrewarmOptions | undefined = isUnawaitedPhysicalIosOpen(
+    binding.device,
+    input,
+  )
+    ? { healthCheck: false }
+    : undefined;
   return {
     schedule: (propagateError = false) => {
       if (pending) return;

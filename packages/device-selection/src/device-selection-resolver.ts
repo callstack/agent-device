@@ -71,16 +71,9 @@ export async function resolveInventoryDeviceSelection(
   const candidates = devices.filter((device) =>
     matchesDeviceSelector(device, selector, { includeExplicitSelectors: explicitSelector }),
   );
-  const pickIphone =
-    params.pickStoppedIphone && !candidates.some((it) => it.kind === 'simulator' && it.booted);
-  const pickable = pickIphone
-    ? candidates.filter((it) => it.kind === 'simulator' && it.appleOs === 'ios')
-    : candidates;
   const bootPickable =
-    (params.boot || pickIphone) && source === 'local' && !explicitSelector
-      ? pickNewestBootableDevice(pickable)
-      : undefined;
-  if (bootPickable && (pickIphone || params.boot?.pick === 'newest')) {
+    source === 'local' && !explicitSelector ? pickStoppedDevice(params, candidates) : undefined;
+  if (bootPickable && (!params.boot || params.boot.pick === 'newest')) {
     return {
       device: bootPickable,
       reason: 'newest-bootable-local',
@@ -95,6 +88,17 @@ export async function resolveInventoryDeviceSelection(
   } catch (error) {
     throw withDeviceRetrySelectors(error, candidates, bootPickable ? BOOT_PICK_HINT : undefined);
   }
+}
+
+/** `boot` may take any stopped device; an iOS `open` only an iPhone while no simulator is booted. */
+function pickStoppedDevice(
+  { boot, pickStoppedIphone }: InventoryDeviceSelectionParams,
+  candidates: DeviceInfo[],
+): DeviceInfo | undefined {
+  if (boot) return pickNewestBootableDevice(candidates);
+  const simulators = candidates.filter((device) => device.kind === 'simulator');
+  if (!pickStoppedIphone || simulators.some((device) => device.booted)) return undefined;
+  return pickNewestBootableDevice(simulators.filter((device) => device.appleOs === 'ios'));
 }
 
 export function resolveExistingSessionDeviceSelection(device: DeviceInfo): DeviceSelectionResult {

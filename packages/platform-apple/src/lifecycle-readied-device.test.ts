@@ -24,9 +24,7 @@ test('an open on a Shutdown Simulator hands the readied device to the interactor
 
   expect(resolveInteractor).toHaveBeenCalled();
   expect(resolveInteractor.mock.calls.every(([resolved]) => resolved.booted)).toBe(true);
-  expect(prewarmRunnerSession).toHaveBeenCalledWith(readiedSimulator, {}, signal, false, {
-    coldSimulatorBoot: true,
-  });
+  expect(prewarmRunnerSession).toHaveBeenCalledWith(readiedSimulator, {}, signal, false);
   expect(calls.filter((call) => call.args.includes('bootstatus'))).toHaveLength(1);
   expect(shutdownSimulator.booted).toBe(false);
 });

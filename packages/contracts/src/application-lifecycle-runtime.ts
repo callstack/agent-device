@@ -379,8 +379,6 @@ export type PrepareAppleRunnerResult = Readonly<{
 /** Controls whether an opportunistic runner session prewarm also proves readiness. */
 export type AppleRunnerSessionPrewarmOptions = Readonly<{
   healthCheck?: boolean;
-  /** This open booted the local iPhone simulator, so the host may still be busy with that boot. */
-  coldSimulatorBoot?: boolean;
 }>;
 
 /**

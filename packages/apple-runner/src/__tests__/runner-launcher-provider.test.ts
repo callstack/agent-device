@@ -41,32 +41,6 @@ test('managed launch preparation consumes the same explicit startup budget as lo
   }
 });
 
-test('a provider launch without a budget keeps the 45 s readiness window', async () => {
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(100_000);
-  const { promise: exited, resolve: finish } = Promise.withResolvers<void>();
-  const provider = createLaunchedAppleRunnerProvider(
-    IOS_SIMULATOR,
-    {
-      endpoint: { port: 8100, http: { url: 'https://instance.invalid/command' } },
-      launch: async () => ({
-        exited,
-        output: (async function* () {
-          yield '';
-          await exited;
-        })(),
-        terminate: async () => finish(),
-      }),
-    },
-    {},
-  );
-  try {
-    expect((await provider.ensure({})).launchDeadline?.remainingMs()).toBe(45_000);
-  } finally {
-    await provider.stop();
-    clock.mockRestore();
-  }
-});
-
 for (const operation of ['stop', 'release'] as const) {
   test(`${operation} cancels a pending launch and admits a subsequent generation`, async () => {
     let attempts = 0;
