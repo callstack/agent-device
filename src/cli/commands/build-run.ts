@@ -440,7 +440,7 @@ function jobFailure(
     canceled && job.state !== 'ended'
       ? `Cancellation requested for build ${buildId}.`
       : `Build ${buildId} ${canceled ? 'canceled' : 'failed'}.`;
-  const files = omitted.length ? ' Omitted tracked files: ' + JSON.stringify(omitted) : '';
+  const files = omitted.length ? '\nOmitted tracked files: ' + JSON.stringify(omitted) : '';
   return new AppError(
     'COMMAND_FAILED',
     `${status} ${jobStatus(job, maxMinutes)} ${failure.message}${files}`,
