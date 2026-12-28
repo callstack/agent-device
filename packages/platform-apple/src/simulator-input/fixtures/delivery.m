@@ -68,6 +68,9 @@ int main(void) {
     atomic_store(&shared.lifted, false);
     atomic_store(&shared.allDown, false);
     reportsTouchDown = NO;
+    [listener touchUpOccuredForIdentifier:0 detached:NO context:0 pid:42];
+    assert(shared.hand.anonymousLifts == 0);
+    atomic_store(&shared.lifting, true);
     [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:43];
     assert(!atomic_load(&shared.lifted) && atomic_load(&shared.stranger) == 43);
     atomic_store(&shared.stranger, 0);

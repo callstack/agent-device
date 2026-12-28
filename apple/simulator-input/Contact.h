@@ -4,7 +4,6 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
-
 #include <stdint.h>
 
 enum { kMaxContacts = 5 };
@@ -15,13 +14,16 @@ typedef struct {
   Position positions[kMaxContacts];
 } ContactFrame;
 
-// Called under the delivery observer lock. Duplicate and unrelated lifts never complete a hand.
+// Called under the delivery observer lock. Modern lifts must match a distinct down.
 typedef struct {
   uint64_t ids[kMaxContacts];
-  unsigned count, lifted;
+  unsigned count, lifted, anonymousLifts;
 } ContactReceipts;
 
 static inline bool recordReceipt(ContactReceipts *r, unsigned fingers, uint64_t id, bool lift, bool legacy) {
+  // iOS 26.2 can report zero for every finger. Never mix anonymous and identified lifts.
+  if (legacy && lift && !id) return ++r->anonymousLifts == fingers && !r->count;
+  if (r->anonymousLifts) return false;
   unsigned slot = 0;
   while (slot < r->count && r->ids[slot] != id) ++slot;
   if (slot == r->count) {

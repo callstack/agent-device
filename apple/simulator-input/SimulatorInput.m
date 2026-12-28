@@ -65,6 +65,7 @@ typedef struct {
   unsigned fingers;
   _Atomic bool allDown;      // deliveries to the expected process
   _Atomic int stranger;           // another process that got a touch, or 0
+  _Atomic bool lifting;
   _Atomic bool lifted;            // the expected process was told that the finger went up
   _Atomic double askedAt;         // the open question to the app, or -1
   _Atomic double answer[2];       // the newest answer: asked, answered
@@ -226,8 +227,8 @@ static BOOL reportsTouchDown;
 - (void)touchUpOccuredForIdentifier:(unsigned)identifier detached:(BOOL)detached context:(unsigned)context pid:(int)pid {
   (void)detached, (void)context;
   @synchronized (self) {
-    if (!reportsTouchDown && [self isExpected:pid]) {
-      if (recordReceipt(&shared.hand, shared.fingers, identifier, true, true)) atomic_store(&shared.lifted, true);
+    if (!reportsTouchDown && [self isExpected:pid] && atomic_load(&shared.lifting)) {
+      atomic_store(&shared.lifted, recordReceipt(&shared.hand, shared.fingers, identifier, true, true));
     }
   }
 }
@@ -474,6 +475,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
   if (!lift && !outcome.failure.reason) outcome.failure = fail(@"unavailable", @"the lift could not be created; the contact was cancelled");
   setTimeStamp(cancel, mach_absolute_time());
   const double ended = nowMs();
+  atomic_store(&shared.lifting, lift != NULL);
   dispatchEvent(client, lift ?: cancel);
   write(kLink, "E", 1);
   if (lift) CFRelease(lift);
@@ -546,6 +548,8 @@ static NSData *reportLine(Outcome outcome) {
   NSMutableDictionary *report = [@{
     @"ok": outcome.failure.reason ? @NO : @YES, @"delivery": outcome.delivery,
   } mutableCopy];
+  if ([outcome.delivery isEqual:@"complete"] && shared.hand.anonymousLifts)
+    report[@"receipt"] = @"pid-lift-count";
   report[@"reason"] = outcome.failure.reason;
   report[@"message"] = outcome.failure.message;
   NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:report options:0 error:NULL] mutableCopy];
@@ -569,6 +573,7 @@ static Outcome sendContact(void) {
   shared.hand = (ContactReceipts){0};
   shared.fingers = (unsigned)points[0].fingers;
   atomic_store(&shared.allDown, false);
+  atomic_store(&shared.lifting, false);
   atomic_store(&shared.lifted, false);
   atomic_store(&shared.answers, 0);
   const BOOL settled = [plan[@"settled"] boolValue];

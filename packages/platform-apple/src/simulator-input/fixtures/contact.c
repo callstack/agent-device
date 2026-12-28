@@ -40,8 +40,12 @@ int main(void) {
   assert(recordReceipt(&hand, 2, 9, true, false));
   hand = (ContactReceipts){0};
   assert(!recordReceipt(&hand, 2, 0, true, true));
+  assert(recordReceipt(&hand, 2, 0, true, true));
   assert(!recordReceipt(&hand, 2, 0, true, true));
-  assert(recordReceipt(&hand, 2, 1, true, true));
+  hand = (ContactReceipts){0};
+  assert(!recordReceipt(&hand, 2, 1, true, true));
+  assert(!recordReceipt(&hand, 2, 0, true, true));
+  assert(!recordReceipt(&hand, 2, 2, true, true));
 
   // The whole path stays between its ends, also when it is shorter than the usual primer and creep.
   for (int distance = 1; distance <= 600; distance += 7) {
