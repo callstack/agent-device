@@ -109,20 +109,28 @@ export function interiorCoordinate(origin: number, size: number): number {
 const nodeInteractionBounds = Symbol('snapshotNodeInteractionBounds');
 const nodeFloatingBars = Symbol('snapshotNodeFloatingBars');
 type NodeWithInteractionBounds = RawSnapshotNode & {
-  [nodeInteractionBounds]?: Rect;
+  [nodeInteractionBounds]?: SnapshotNodeInteractionBounds;
   [nodeFloatingBars]?: SnapshotNodeFloatingBars;
 };
+
+/**
+ * Where a node takes input. `tapOnly` bounds are the switch inside a SwiftUI Toggle: only a tap needs
+ * them, because a hold can mean the whole row.
+ */
+export type SnapshotNodeInteractionBounds = Rect & { tapOnly?: true };
 
 /** Enumerable symbols survive node spreads while staying outside JSON snapshot output. */
 export function attachSnapshotNodeInteractionBounds<T extends RawSnapshotNode>(
   node: T,
-  bounds: Rect,
+  bounds: SnapshotNodeInteractionBounds,
 ): T {
   Object.defineProperty(node, nodeInteractionBounds, { value: bounds, enumerable: true });
   return node;
 }
 
-export function readSnapshotNodeInteractionBounds(node: RawSnapshotNode): Rect | undefined {
+export function readSnapshotNodeInteractionBounds(
+  node: RawSnapshotNode,
+): SnapshotNodeInteractionBounds | undefined {
   return (node as NodeWithInteractionBounds)[nodeInteractionBounds];
 }
 
