@@ -236,7 +236,6 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
       const result = await releaseLease(leaseRegistry, leaseLifecycleProvider, lease, {
         ...options,
         context: leaseLifecycleContext(req, args.host),
-        remoteClient: req.internal?.publicNetworkOnly,
       });
       return {
         ok: true,

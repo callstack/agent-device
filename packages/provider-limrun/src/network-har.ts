@@ -6,13 +6,13 @@ import type { DestinationTunnelInspectionEvent } from '@limrun/api/destination-t
 import type { DestinationTcpTunnel } from '@limrun/api/destination-tunnel-dialer';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
 import type { ProviderReleaseDownload } from '@agent-device/contracts/device';
-import { redactHarEntry } from '@agent-device/capture-kit/har-redaction';
 import { errorMessage } from '@agent-device/kernel/errors';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as yieldToEvents } from 'node:timers/promises';
 import { LIMRUN_PROVIDER } from './device.ts';
+import { redactedHarEntry } from './redacted-har.ts';
 
 /**
  * The Limrun network capture: one destination tunnel with inspection. Completed requests stay in
@@ -39,6 +39,8 @@ const DEFAULT_LIMRUN_HAR_SELECTORS = Object.freeze([
 
 const HAR_BODY_LIMIT_BYTES = 64 * 1024;
 const HAR_MAX_ENTRIES = 500;
+/** How much of each body and of each side's headers a download holds. It keeps a full capture quick to redact. */
+const DOWNLOAD_TEXT_CHARS = 16 * 1024;
 const TUNNEL_STATUS_BUDGET_MS = 2_000;
 
 export type LimrunHarTunnelClient = Readonly<{
@@ -171,15 +173,7 @@ async function writeLimrunHar(
   }
 }
 
-type LimrunHar = Readonly<{
-  log: Readonly<{
-    version: string;
-    creator: Readonly<{ name: string; version: string }>;
-    entries: readonly DestinationTunnelHAREntry[];
-  }>;
-}>;
-
-function harOf(entries: readonly DestinationTunnelHAREntry[]): LimrunHar {
+function harOf<Entry>(entries: readonly Entry[]) {
   return { log: { version: '1.2', creator: { name: 'agent-device', version: '1' }, entries } };
 }
 
@@ -207,32 +201,16 @@ async function writeRedactedHar(
 ): Promise<void> {
   const har = JSON.parse(
     await fs.promises.readFile(harPath, { encoding: 'utf8', signal }),
-  ) as LimrunHar;
-  const entries: DestinationTunnelHAREntry[] = [];
+  ) as ReturnType<typeof harOf<DestinationTunnelHAREntry>>;
+  const entries: unknown[] = [];
   for (const entry of har.log.entries) {
     await yieldToEvents(undefined, { signal });
-    entries.push(redactLimrunEntry(entry));
+    entries.push(redactedHarEntry(entry, DOWNLOAD_TEXT_CHARS));
   }
   await fs.promises.writeFile(destination, `${JSON.stringify(harOf(entries))}\n`, {
     mode: 0o600,
     signal,
   });
-}
-
-function redactLimrunEntry(entry: DestinationTunnelHAREntry): DestinationTunnelHAREntry {
-  // The size that stands in for a base64 body is plain text, so the entry no longer names an encoding.
-  const { requestBodyEncoding, ...limrun } = entry._limrun;
-  return redactHarEntry(
-    { ...entry, _limrun: limrun },
-    {
-      request: {
-        truncated: limrun.requestBodyTruncated,
-        base64: requestBodyEncoding === 'base64',
-      },
-      response: { truncated: limrun.responseBodyTruncated },
-    },
-    HAR_BODY_LIMIT_BYTES,
-  );
 }
 
 /** The status read takes no signal, so a slow read is abandoned after the budget. */

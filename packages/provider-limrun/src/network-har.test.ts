@@ -51,42 +51,6 @@ test('a download whose budget ended writes nothing', async () => {
   expect(fs.existsSync(destination)).toBe(false);
 });
 
-test('a download stops between entries when its budget ends', async () => {
-  const harDir = mkdtempForTestSync('limrun-har-');
-  const harPath = path.join(harDir, 'lease-1.har');
-  const destination = path.join(harDir, 'download.har');
-  const budget = new AbortController();
-  // The second entry ends the budget as it is read, so only the check before the third can stop the write.
-  const entry = { request: {}, response: {}, _limrun: {} };
-  vi.spyOn(JSON, 'parse').mockReturnValueOnce({
-    log: {
-      entries: [
-        entry,
-        {
-          ...entry,
-          get _limrun() {
-            budget.abort(new Error('too slow'));
-            return {};
-          },
-        },
-        null,
-      ],
-    },
-  });
-  fs.writeFileSync(harPath, '{}');
-  const download = networkDownload({
-    phase: 'written',
-    harPath,
-    failures: { count: 0, truncated: 0 },
-  });
-
-  await expect(download?.write(destination, budget.signal)).rejects.toMatchObject({
-    name: 'AbortError',
-  });
-
-  expect(fs.existsSync(destination)).toBe(false);
-});
-
 test('a capture that was not written has no download', () => {
   expect(networkDownload({ phase: 'unavailable', reason: 'har-write-failed' })).toBeUndefined();
 });

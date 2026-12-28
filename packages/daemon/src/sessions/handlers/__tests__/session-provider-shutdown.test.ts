@@ -186,12 +186,22 @@ test('a remote close --shutdown prepares the file the release left', async () =>
   world.release.mockResolvedValueOnce({
     release: 'confirmed',
     provider: {
-      cloudArtifacts: { provider: 'limrun', status: 'ready', cloudArtifacts: [] },
+      cloudArtifacts: {
+        provider: 'limrun',
+        status: 'ready',
+        cloudArtifacts: [{ provider: 'limrun', kind: 'network', name: 'HAR', url: '/a.har' }],
+      },
     },
     download: { kind: 'network', fileName: 'network.har', write },
   });
 
-  expect(await world.run()).toMatchObject({ ok: true, data: { shutdown: { success: true } } });
+  expect(await world.run()).toMatchObject({
+    ok: true,
+    data: {
+      shutdown: { success: true },
+      provider: { cloudArtifacts: { cloudArtifacts: [{ artifactId: expect.any(String) }] } },
+    },
+  });
 
   expect(write).toHaveBeenCalledOnce();
 });

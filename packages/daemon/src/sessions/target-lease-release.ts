@@ -53,7 +53,7 @@ export async function releaseTargetLease(params: {
   const outcome = await releaseLease(params.leaseRegistry, params.leaseLifecycleProvider, lease, {
     sessionsSettled: !params.session,
     requestRelease: params.session ? 'close' : 'release',
-    remoteClient: params.req.internal?.publicNetworkOnly,
+    context: { publicNetworkOnly: params.req.internal?.publicNetworkOnly },
   });
   if (outcome.release === 'unknown')
     throw outcome.error ?? params.leaseRegistry.leaseEndRefusal(lease.leaseId);

@@ -26,12 +26,20 @@ export function limrunTunnelNetworkDump(
   return {
     source: 'provider',
     backend: LIMRUN_TUNNEL_NETWORK_BACKEND,
-    entries: recent.map((entry) => projectNetworkProviderEntry(providerEntry(entry, input), input)),
+    entries: recent.map((entry) => shownNetworkEntry(entry, input)),
     notes:
       recent.length === 0
         ? ['No requests have passed through the Limrun network capture yet.']
         : [],
   };
+}
+
+/** One captured request as it may be shown: redacted, capped, and only what the include mode asks for. */
+export function shownNetworkEntry(
+  entry: DestinationTunnelHAREntry,
+  projection: DumpProjection,
+): NetworkProviderEntry {
+  return projectNetworkProviderEntry(providerEntry(entry, projection), projection);
 }
 
 /** Headers are read only when the dump shows them. */
@@ -41,7 +49,7 @@ function providerEntry(
 ): NetworkProviderEntry {
   const { request, response, _limrun: limrun } = entry;
   const requestBody = harBody(request.postData?.text, limrun.requestBodyEncoding);
-  const responseBody = harBody(response.content.text, response.content.encoding);
+  const responseBody = harBody(response.content?.text, response.content?.encoding);
   // The capture keeps at most its body limit of each body; a cut body says so.
   const metadata = {
     ...(limrun.error === undefined ? {} : { error: limrun.error }),

@@ -11,7 +11,7 @@ import {
 } from './artifact-tracking.ts';
 
 /**
- * How long a release waits for its download. A full capture of large JSON bodies takes about 10 seconds to
+ * How long a release waits for its download. A full capture of large JSON bodies takes about 5 seconds to
  * redact. The client's `close` request waits 90 seconds in all.
  */
 const DOWNLOAD_WRITE_BUDGET_MS = 20_000;

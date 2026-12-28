@@ -17,8 +17,6 @@ export async function releaseLease(
     sessionsSettled: boolean;
     requestRelease?: 'release' | 'close';
     context?: LeaseLifecycleContext;
-    /** Set when the client that ends the lease is on another host, so it can only download files. */
-    remoteClient?: boolean;
   },
 ): Promise<ProviderLeaseRelease> {
   registry.beginLeaseEnd(lease, { ...options, providerRelease: 'pending' });
@@ -34,7 +32,10 @@ export async function releaseLease(
     registry.markLeaseReleaseUnknown(lease.leaseId, 'provider-release-unconfirmed');
     return outcome?.release === 'unknown' ? outcome : { release: 'unknown' };
   });
-  return options.remoteClient ? await registerReleaseDownload(lease, released) : released;
+  // A client on another host cannot read this host's disk, so it can only download files.
+  return options.context?.publicNetworkOnly
+    ? await registerReleaseDownload(lease, released)
+    : released;
 }
 
 export function recordProviderSession(

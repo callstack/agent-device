@@ -267,7 +267,7 @@ export async function releaseSessionLease(params: {
     {
       sessionsSettled: false,
       requestRelease: 'close',
-      remoteClient: params.req.internal?.publicNetworkOnly,
+      context: { publicNetworkOnly: params.req.internal?.publicNetworkOnly },
     },
   );
   if (result.release === 'unknown')
