@@ -1741,17 +1741,18 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 Preview sources or request an iOS build.
 
 ```bash
-agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--send-source] [--send-file <path>]
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>]
 ```
 
 | Option | What it does |
 | --- | --- |
+| `--max-usd <decimal>` | Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50 |
 | `--platform apple\|android\|harmonyos\|vega\|linux\|web\|ios\|macos` | Platform to target (`apple` aliases the Apple automation backend) |
-| `--builder <id>` | build: select an installed provider by id |
-| `--scheme <name>` | build: Xcode scheme |
-| `--configuration debug\|release` | build: choose a configuration when the project needs one |
-| `--max-build-minutes <n>` | build: set the vendor-enforced build limit in minutes. Queueing and preparation may add time |
-| `--build-key-env <name>` | build: name the environment variable holding the build account key |
+| `--builder <id>` | build: use your own account with this installed provider |
+| `--scheme <name>` | build: Xcode scheme. Required with --builder; otherwise only when the project shares several |
+| `--configuration debug\|release` | build: choose a configuration. React Native and Expo apps default to release |
+| `--max-build-minutes <n>` | build: with --builder, set the vendor-enforced build limit in minutes. Queueing and preparation may add time |
+| `--build-key-env <name>` | build: with --builder, name the environment variable holding the build account key |
 | `--send-source` | build: approve uploading the staged source and starting a billable build |
 | `--send-file <path>` | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
 
@@ -1759,9 +1760,25 @@ Exact behavior: `agent-device help build`.
 
 <!-- /generated -->
 
-Use `--builder` to preview a destination offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example. The secret check looks at file names only.
+Sign in with `agent-device auth login` or set `AGENT_DEVICE_CLOUD_API_KEY`, then run these commands in the folder of your app:
 
-For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. With `--send-source`, the CLI stages the working files again and tells you before upload whether it will install the app. It never books a simulator.
+```bash
+agent-device build --platform ios
+agent-device build --platform ios --send-source --max-usd <amount from the preview>
+```
+
+The first command is a preview. It shows the files, who pays, the most the build can cost and the command to run next, with that amount in `--max-usd`. DeviceRouter receives the platform and nothing about your source. The second command approves the build up to that amount. It sends the source, builds the app and downloads it. With a booted simulator, it then installs and opens the app. Without one, it saves the app and prints the install command. Only accounts with builds enabled can use it; other accounts get `build_not_enabled`.
+
+- **Cost.** The build does not start if DeviceRouter can charge you more than `--max-usd`. Without `--max-usd`, it starts at the current quote. `--max-usd 0` approves only a build that DeviceRouter does not charge you for. If a quote is no longer valid, `build_quote_changed` asks you to run the command again. The final cost appears after the result if it is ready by then. Otherwise, team owners find it under Billing in the DeviceRouter dashboard.
+- **Configuration.** React Native and Expo apps default to a release build, and other projects to a debug build. With `--configuration debug`, keep Metro running so that a React Native app can load. Builds support only the `Debug` and `Release` configurations.
+- **Scheme.** Add `--scheme` if the project shares several.
+- **Node.js.** The build uses the Node.js version of the build machine. It does not read `.nvmrc` or `engines`.
+
+The CLI ends the build machine after success, failure or Ctrl-C. If it cannot confirm that, the output says that the machine may still run. If the CLI is killed, DeviceRouter ends the machine within a few minutes. `build_machine_lost` means that the machine stopped early. Run the command again to start a new build.
+
+The secret check looks at file names only. With `--send-source`, the CLI stages the working files again and tells you before upload whether it will install the app. It never books a simulator.
+
+To build with your own provider account, add `--builder`, `--scheme`, `--max-build-minutes` and the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. A preview with `--builder` stays offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example.
 
 If you select a device, target, simulator set, session (including `AGENT_DEVICE_SESSION`), daemon, saved connection or lease, the CLI requires a booted iOS simulator with `install`, `open` and `snapshot`. If it cannot use that target, it stops before upload. With no selection, it checks for booted iPhone and iPad simulators. If several match, select one explicitly. If a booted simulator lacks a required command, the CLI stops before upload.
 
@@ -1782,9 +1799,9 @@ When a simulator is available, install checks the download and returns the bundl
 
 If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. The CLI removes the download after `opened` or `confirmed`.
 
-A successful build can still have a job warning. Check the build and job IDs before retrying. The vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
+A successful build can still have a job warning. Check the build and job IDs before retrying. With your own account, the vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
 
-Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview runs locally. It uploads nothing and incurs no charges.
+Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview uploads no source and incurs no charges.
 
 - The source includes the whole repository. `projectDir` gives the current directory relative to its root. The preview uses your working files, marks edits and keeps tracked files even when they match an ignore rule.
 - The preview counts omitted untracked files. With `--json`, `data.untracked` lists their paths. Both exclude ignored files. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
@@ -3127,7 +3144,7 @@ agent-device connect [cloud] list [--platform ios|android|harmonyos] [--form <fo
 | `--no-login` | Connect: fail instead of starting implicit cloud login |
 | `--vendor <id>` | Connect cloud: choose a device vendor |
 | `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes; the cloud service requires at least 5 |
-| `--max-usd <decimal>` | Connect cloud: cap the charge for this session in USD, for example 0.50 |
+| `--max-usd <decimal>` | Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50 |
 | `--app-url <url>` | Connect cloud: preload an app from an HTTPS archive |
 | `--needs <capability,...>` | Connect cloud: require each of these comma-separated capabilities |
 | `--show-viewer` | Connect cloud: open the live viewer in the browser |

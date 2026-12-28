@@ -4,8 +4,8 @@ import { registerRecoveryLink } from '@agent-device/command-output';
 import { asCloudRecord, recordCloudServerProse } from '../cloud-response.ts';
 
 export const CLOUD_SETUP_REASONS = {
-  // The cloud account has not finished setup, so it cannot start a session yet.
-  setupRequired: { reason: 'setup_required', commands: ['connect'] },
+  // The cloud account has not finished setup, so it cannot start a session or build yet.
+  setupRequired: { reason: 'setup_required', commands: ['connect', 'build'] },
 } as const satisfies ReasonTable<'cloud sessions'>;
 
 const DEFAULT_MESSAGE = 'Finish the cloud account setup before you can start a session.';

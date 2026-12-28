@@ -57,6 +57,8 @@ export function limrunPlugin(options: LimrunPluginOptions = {}): ProviderAgentDe
         build: {
           run: async (request, context) =>
             (await import('./build.ts')).runLimrunBuild(request, context),
+          prepareOnMachine: async (request) =>
+            (await import('./build-on-machine.ts')).prepareLimrunBuild(request),
         },
         hostedAttachment: {
           inspect: (input) => {

@@ -532,7 +532,7 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
   const session = ctx.cloudSession;
   if (!session || ctx.command === 'disconnect' || ctx.command === 'auth') return;
   if (ctx.command === 'build' && ctx.effectiveFlags.iosSimulatorDeviceSet) {
-    const { VERIFICATION } = await import('./cli/commands/build-verify.ts');
+    const { VERIFICATION } = await import('./cli/commands/build-reasons.ts');
     throw new AppError(
       'INVALID_ARGS',
       'A cloud booking cannot select a local --ios-simulator-device-set.',

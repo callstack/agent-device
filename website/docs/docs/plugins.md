@@ -204,6 +204,10 @@ Your users select it with `agent-device build --builder example-builds`. Leave o
 
 An agent-device release without support for build-only plugins lists the plugin as `failed` with reason `invalid_plugin`. Other plugins keep working.
 
+### Build on a DeviceRouter machine
+
+To build for users who sign in to DeviceRouter, also provide `prepareOnMachine(request)`. Check the staged project there and throw if you can't build it, because no machine exists yet. Return a function that receives `{ apiUrl, token }` and a context with `signal`, `stage` and `log`, builds the app and returns `{ artifactPath }`. The app is a regular file directly inside `request.outDir`, with an extension that matches its contents. Stop work when `signal` aborts. The CLI starts, keeps alive and ends the machine. Never log the token. Without `prepareOnMachine`, the CLI refuses the build before a machine starts.
+
 ### Build time limit
 
 The vendor must enforce `request.maxMinutes` on the build, even if the CLI loses contact. A timer in your plugin is not enough. If the vendor can't enforce the limit, refuse before you contact it. Throw an `AppError` with `details.dispatched` set to `'no'`, and the CLI reports `No build was started.` followed by your message. Set `dispatched: 'no'` only when no job can exist.
