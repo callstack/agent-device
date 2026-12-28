@@ -1824,6 +1824,7 @@ Pass only what the build needs:
 - The values go to the build provider. Every script in the build can read them, including scripts from packages.
 - A value that the app bundles, such as `EXPO_PUBLIC_*`, ends up in the app.
 - The CLI hides the values in its output, to protect logs from an accidental print. It does not hide a changed form such as base64, a value that a script disguises on purpose, or a value under 8 characters. The preview warns about short values.
+- Do not print secrets in build scripts, because the build provider may keep the build output.
 
 A variable that contains an agent-device credential or the build account key is refused. If the builder plugin does not support `--env`, the CLI stops before the build starts.
 
