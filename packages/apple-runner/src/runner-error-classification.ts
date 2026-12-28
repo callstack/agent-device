@@ -1,16 +1,11 @@
 import {
   AppError,
   isRequestCanceledDetails,
+  type AppErrorCode,
   type AppErrorDetails,
   type DispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import {
-  isConnectionRefused,
-  matchesRunnerErrorRule,
-  type RunnerErrorDetailsMatch,
-  type RunnerErrorMatch,
-} from './runner-error-rule-match.ts';
 import { isCommandTimeoutError } from './host.ts';
 import type {
   IosDeveloperDiskImageState,
@@ -27,6 +22,8 @@ import { isReadOnlyRunnerCommand } from './runner-command-traits.ts';
 
 export const RUNNER_CACHE_RECOVERY_HINT =
   'If runner build products look stale or corrupted, run `pnpm clean:xcuitest` in a local checkout, or remove ~/.agent-device/apple-runner/derived, then retry.';
+
+type RunnerErrorDetailsMatch = (details: AppErrorDetails) => boolean;
 
 /**
  * Why agent-device's own runner connect path gave up, published in
@@ -55,6 +52,14 @@ export const RUNNER_EXCHANGE_REASONS = {
   // The HTTP forwarder in front of the runner answered 502, 503 or 504.
   forwardingUnavailable: { reason: 'runner_forwarding_unavailable' },
 } as const satisfies ReasonTable<'apple runner'>;
+
+type RunnerErrorMatch = {
+  code?: AppErrorCode;
+  foreignMessageIncludesAll?: readonly string[];
+  toolTextIncludesAll?: readonly string[];
+  toolTextLineIncludesAll?: readonly string[];
+  details?: RunnerErrorDetailsMatch;
+};
 
 const hasRunnerReplyLostReason: RunnerErrorDetailsMatch = (details) =>
   details.reason === RUNNER_EXCHANGE_REASONS.replyLost.reason;
@@ -115,23 +120,7 @@ type RunnerErrorVerdicts = {
   postSendRecovery?: boolean; // Status recovery can reach runner after lost response.
 };
 
-/**
- * Why the Apple runner could not reach the point of serving a command (#2680). Published in
- * `details.reason` on the `COMMAND_FAILED` every one of these paths throws, so a caller branches
- * on the reason instead of matching prose; the hint that answers it travels with it in
- * {@link RUNNER_ERROR_RULES}.
- *
- * This is the vocabulary #2683 adds the device-readiness members to (Developer Mode and developer
- * disk image state read from the device itself), which is why it is keyed on startup rather than on
- * `xcodebuild`: an iPhone that refuses the runner for reasons other than signing stops the runner
- * before a build is ever the question.
- *
- * Placement: here beside the rules that produce it, not in `@agent-device/contracts`. Every member
- * names a verdict an Apple runner path reaches, while `contracts` carries shapes several surfaces
- * answer with (`InfrastructureBootFailureReason`, which both simulator and device boot use).
- * Nothing outside this package publishes or consumes this enum, and one declaration is the only way
- * a row and its reason cannot disagree.
- */
+/** Why the Apple runner could not start (#2680, #2683), published in `details.reason` on `COMMAND_FAILED`. */
 export const RUNNER_STARTUP_FAILURE_REASONS = {
   // The runner's bundle identifier is taken; set AGENT_DEVICE_IOS_BUNDLE_ID to a unique value.
   bundleIdentifierAlreadyRegistered: { reason: 'bundle_identifier_already_registered' },
@@ -143,38 +132,16 @@ export const RUNNER_STARTUP_FAILURE_REASONS = {
   signingUnspecified: { reason: 'signing_unspecified' },
   // DevToolsSecurity is disabled on the host, so the UI test runner cannot be attached.
   devToolsSecurityDeveloperModeDisabled: { reason: 'devtools_security_developer_mode_disabled' },
-  /**
-   * macOS gates `DTServiceHub` behind a version-restriction entitlement, so an Xcode older than the
-   * macOS it runs on cannot bless the simulator service at all: every launch fails the same way until
-   * the host selects an Xcode that supports its macOS. The launch output reports that refusal as a
-   * Code=1 localDeviceConnectionWithError failure; a bless warning alone can also precede a
-   * successful boot.
-   */
   // macOS refused to load this Xcode's simulator service; select an Xcode that supports this macOS.
   simulatorServiceHubUnavailable: { reason: 'simulator_service_hub_unavailable' },
-  /** The set is named on the command, so every retry fails the same way. */
   // xcodebuild found no simulator with this id in the requested simulator set.
   simulatorSetDestinationNotFound: { reason: 'simulator_set_destination_not_found' },
-  /**
-   * The two device-readiness members (#2683): what the iPhone itself reports through
-   * `devicectl device info details`, not what another tool's output implies about it. They are listed
-   * apart because they are the members {@link classifyRunnerStartupFailure} does NOT produce — no
-   * xcodebuild or host-tool text establishes them, and the code that reads the device publishes them
-   * with the hint beside it. The two reach the caller at different moments, which is the whole
-   * asymmetry of #2683: a disabled Developer Mode toggle refuses the run up front, while an unavailable
-   * developer disk image is published onto a build that named no cause of its own, because iOS 17+
-   * mounts that image on demand during build and launch. A connect-stage failure always claims a cause
-   * of its own (`IOS_RUNNER_CONNECT_TIMEOUT` unless a provisioning row matches first), so there the
-   * image state travels only as `details.developerDiskImage`, and
-   * `device_developer_disk_image_unavailable` is published only from the startup build catch.
-   */
   // Developer Mode is off on the physical device, so it refuses the runner.
   deviceDeveloperModeDisabled: { reason: 'device_developer_mode_disabled' },
   // The physical device reports no developer disk image, and the runner build named no other cause.
   deviceDeveloperDiskImageUnavailable: { reason: 'device_developer_disk_image_unavailable' },
   // The runner's listener failed to bind its assigned port because that port was already in use.
   listenerPortInUse: { reason: 'runner_listener_port_in_use' },
-  /** An unclassified build is not evidence of a signing problem, so the hint names none. */
   // The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps.
   buildFailedUnclassified: { reason: 'build_failed_unclassified' },
 } as const satisfies ReasonTable<'apple runner'>;
@@ -200,31 +167,13 @@ const SIMULATOR_SERVICE_HUB_BLESS_MATCH = [
 ] as const;
 
 type RunnerErrorRule = {
-  /** Stable rule name for tests and diagnostics. */
   reason: string;
   match: RunnerErrorMatch;
   verdicts: RunnerErrorVerdicts;
-  /**
-   * Set on the rules that also classify why the runner could not start (#2680). Rules like these
-   * define no recovery verdicts for a runner that never came up — there is no session to invalidate
-   * and nothing was sent to resend — so the axes stay empty and the row carries only reason plus
-   * hint. Several rows may name one reason (bundle-identifier registration fails in two shapes),
-   * and the classifier takes the first match, which is why specific rows precede generic ones.
-   */
+  /** Startup classification row (#2680); specific rows precede generic ones. */
   buildFailure?: {
     reason: RunnerStartupFailureReason;
     hint: string;
-    /**
-     * The cause this row names inside the sentence the caller publishes, in the words the tool itself
-     * used. A row that carries it is a cause the startup paths can name from the launch output alone,
-     * so this module stays the only text matcher: a failure site deciding which causes deserve their own
-     * sentence would be a second classifier. Rows without it travel as a reason beside the caller's
-     * sentence.
-     *
-     * `details` is what the caller handed the classifier, so a row naming a per-launch fact reads it from
-     * there ({@link runnerLaunchLogClassificationDetails}). Returning undefined when a fact is missing
-     * leaves the caller's sentence standing.
-     */
     messageSuffix?: (details: AppErrorDetails) => string | undefined;
   };
 };
@@ -447,28 +396,11 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     verdicts: { sessionFatalReason: 'runner_main_thread_wedged' },
   },
   // ── Startup classification (#2680) ───────────────────────────────────────────────────────────
-  // These rows answer "why could the runner not get here at all": `xcodebuild build-for-testing`
-  // refusing, and the host preflight that runs before it. They carry a reason and a hint for the
-  // caller and no recovery verdicts, because there is no session to invalidate and nothing was sent
-  // to resend. Specific rows precede generic ones: the classifier takes the first match.
-  //
-  // Why these rows are text matchers while the rows above key on a code, a typed field, or a
-  // foreign runtime's message:
-  // `runnerToolText` reads xcodebuild's own prose because that prose is the only publication these
-  // failures have — there is no code and no typed field to key on. Its haystack is deliberately
-  // narrow: our message plus the tool's stdout/stderr, never the whole details bag, which also
-  // holds the argv we were asked to run (so a caller's own PROVISIONING_PROFILE_SPECIFIER=… would
-  // otherwise name a signing cause for an unrelated compile error) and the reason and hint this
-  // classifier just published (so a re-wrapped failure would match itself). The DevToolsSecurity
-  // row is the other half: where a probe of ours publishes a typed fact, the row keys on that fact
-  // alone. `resolveRunnerEarlyExitHint` stays outside this table for the same reason it stays a hint
-  // builder — it classifies a runner that DID build and then exited early, whose reason axis is the
-  // `BootFailureReason` `classifyBootFailure` already returns, and a build that never produced a
-  // binary has no boot to classify.
+  // Specific rows precede generic ones; `runnerToolText` reads only message + tool stdout/stderr
+  // (never argv/reason/hint).
   {
-    // RunnerTests.swift logs `AGENT_DEVICE_RUNNER_LISTENER_FAILED=<NWError>` when NWListener fails
-    // to bind its assigned port. On Darwin, POSIXErrorCode(rawValue: 48) is EADDRINUSE; both forms
-    // must sit on the runner's own marker line so unrelated logs never match.
+    // RunnerTests.swift logs `AGENT_DEVICE_RUNNER_LISTENER_FAILED=<NWError>` on bind failure;
+    // POSIXErrorCode(rawValue: 48) is Darwin EADDRINUSE. Require both tokens on the same line.
     reason: 'runner_listener_port_in_use_posix_48',
     match: {
       toolTextLineIncludesAll: [
@@ -629,6 +561,43 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     },
   },
 ];
+
+function matchesRunnerErrorRule(error: AppError, match: RunnerErrorMatch): boolean {
+  if (match.code !== undefined && error.code !== match.code) return false;
+  if (match.details !== undefined && !match.details(error.details ?? {})) return false;
+  if (match.toolTextIncludesAll && !matchesRunnerToolText(error, match.toolTextIncludesAll)) {
+    return false;
+  }
+  if (
+    match.toolTextLineIncludesAll &&
+    !matchesRunnerToolTextLine(error, match.toolTextLineIncludesAll)
+  ) {
+    return false;
+  }
+  if (!match.foreignMessageIncludesAll) return true;
+  const message = `${error.message ?? ''}`.toLowerCase();
+  return match.foreignMessageIncludesAll.every((part) => message.includes(part));
+}
+
+/** Narrow haystack for startup rules: message + tool stdout/stderr, never argv/reason/hint (#2680). */
+function runnerToolText(error: AppError): string {
+  const details = error.details ?? {};
+  return [error.message, details.stdout, details.stderr]
+    .filter((part): part is string => typeof part === 'string')
+    .join('\n')
+    .toLowerCase();
+}
+
+function matchesRunnerToolText(error: AppError, parts: readonly string[]): boolean {
+  const text = runnerToolText(error);
+  return parts.every((part) => text.includes(part));
+}
+
+function matchesRunnerToolTextLine(error: AppError, parts: readonly string[]): boolean {
+  return runnerToolText(error)
+    .split('\n')
+    .some((line) => parts.every((part) => line.includes(part)));
+}
 
 function runnerErrorVerdict<Axis extends keyof RunnerErrorVerdicts>(
   error: unknown,
@@ -816,6 +785,15 @@ export function resolveFirstAttemptDispatch(error: unknown): DispatchDisclosure 
   return isRunnerCommandProvablyUnwritten(error) ? 'no' : 'unknown';
 }
 
+function isConnectionRefused(error: unknown, depth: number): boolean {
+  if (depth > 4 || typeof error !== 'object' || error === null) return false;
+  if ((error as { code?: unknown }).code === 'ECONNREFUSED') return true;
+  if (error instanceof AggregateError && error.errors.length > 0) {
+    return error.errors.every((inner) => isConnectionRefused(inner, depth + 1));
+  }
+  return isConnectionRefused((error as { cause?: unknown }).cause, depth + 1);
+}
+
 /**
  * The one classifier for "the runner did not reach the point of serving a command" (#2680). Every
  * path that stops the runner before it answers a request routes its failure through here, so the
@@ -847,34 +825,13 @@ export function classifyRunnerStartupFailure(error: unknown): RunnerStartupClass
   };
 }
 
-/**
- * The verdict, the advice beside it, and whether a row reached either (#2690 review). `matched` is
- * half the answer rather than an implementation detail: `build_failed_unclassified`
- * is also what a row that deliberately claims no cause publishes, so reading the reason alone cannot
- * tell "nothing spoke" from "a row spoke and declined to name a cause".
- */
 export type RunnerStartupClassification = Readonly<{
   reason: RunnerStartupFailureReason;
   hint: string;
-  /**
-   * The cause in the tool's own words, when the matched row declares one ({@link RunnerErrorRule}). A
-   * caller publishing a sentence about this failure appends it, so the words naming the cause come from
-   * the same row that named the reason — never from a failure site choosing its own phrasing.
-   */
   messageSuffix?: string;
-  /**
-   * False only when no rule row matched at all. The catch that publishes this verdict carries it on
-   * `details.startupRuleMatched`, which is the half a caller cannot recover from the reason alone.
-   */
   matched: boolean;
 }>;
 
-/**
- * What the startup carries forward from the device so a later failure can say what the phone said
- * (#2683). The one thing that stops a run up front is a disabled Developer Mode toggle, which no
- * later step can change; everything else the device reports is only worth publishing beside the
- * failure it explains.
- */
 export type IosRunnerDeviceStates = Readonly<{
   developerMode: IosDeveloperModeState;
   developerDiskImage: IosDeveloperDiskImageState;
@@ -884,21 +841,9 @@ export type IosRunnerDeviceStates = Readonly<{
 }>;
 
 /**
- * The device's turn on a startup failure (#2683, #2690 review), applied by the session's startup
- * catch so it reaches every path that stops a runner before it serves a command: a cold build, a warm
- * derived cache that fails at install, or an external xctestrun that never launches. The phone's own
- * state rides along as `details.developerDiskImage` on all of them, because it is a fact whoever is
- * reading this failure wants.
- *
- * It becomes the *reason* only when the failure carries no reason of its own and no rule row matched.
- * `devicectl` reports the image only while the tunnel is up and the phone is booted, so an
- * unavailable reading that reached here is a fact about the device rather than a snapshot of a sleeping
- * phone — but a failure that already named a cause, or that a row looked at and declined to name one
- * for, outranks a state that may have been cleared before the failure was written down. And a command
- * the host killed at its own deadline says nothing about the device either: the build that never
- * finished cannot have been refused for want of developer support, so a timeout outranks a state too.
- * An error that is not an `AppError` comes back untouched: a cancellation and a foreign failure keep
- * their identity.
+ * Attaches physical-device readiness facts (`developerDiskImage`, `passcodeRequired`) onto startup
+ * failures (#2683, #2690 review). Only promotes an unavailable disk image to `details.reason` when
+ * no startup rule matched and the host deadline was not hit.
  */
 export function enrichRunnerStartupFailureWithDeviceStates(
   error: unknown,
@@ -928,11 +873,6 @@ export function enrichRunnerStartupFailureWithDeviceStates(
   return new AppError(error.code, error.message, details, error.cause);
 }
 
-/**
- * The reason a startup failure already carries, discounting the placeholder the classifier publishes
- * when nothing proved a cause. Without this discount the build catch's own
- * `build_failed_unclassified` would read as a claimed cause and silence the device everywhere.
- */
 function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReason | undefined {
   const reason = error.details?.reason;
   if (
@@ -944,28 +884,12 @@ function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReaso
   return reason as RunnerStartupFailureReason;
 }
 
-/**
- * Whether the host's own execution deadline ended the command behind this failure. A build the host
- * killed at `buildTimeoutMs` reaches the startup catch as `build_failed_unclassified` with nothing
- * matched, and an unavailable image sitting on the device would then be named as the cause of a build
- * that was simply too slow (#2690 review). A catch that published a classification carries the answer
- * in `details.startupHostDeadlineHit` for the same reason it carries `startupRuleMatched`: its wrapper
- * buries the tool error a level too deep to inspect. A failure that never passed through such a catch
- * is read here, where the exec's own `timeoutMs` detail is still in reach.
- */
 function startupFailureHostDeadlineHit(error: AppError): boolean {
   const published = error.details?.startupHostDeadlineHit;
   if (typeof published === 'boolean') return published;
   return isCommandTimeoutError(error);
 }
 
-/**
- * Whether a rule row already reached this failure. A catch that published a classification carries its
- * own answer in `details.startupRuleMatched`, because its wrapper keeps the tool's text one level too
- * deep for the rows to read again — re-classifying the wrapper would report "nothing matched" for a
- * failure whose cause a row had just declined to name (#2690 review). A failure that never passed
- * through such a catch is classified here, which is the same answer its own publisher would have given.
- */
 function startupFailureRuleMatched(error: AppError): boolean {
   const published = error.details?.startupRuleMatched;
   if (typeof published === 'boolean') return published;
