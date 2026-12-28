@@ -87,7 +87,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  func testAFailedReadDoesNotEndTheFocusWaitOfAnUnfocusedInput() throws {
+  func testTheLastReadDecidesTheFocusWaitOfAnUnfocusedInput() throws {
     let field = try launchTextEntryWitness()
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     let unfocused = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
@@ -98,6 +98,14 @@ extension RunnerTests {
       return reads == 2 ? nil : unfocused
     }
     XCTAssertThrowsError(try requireKeyboardFocus(&flaky)) { XCTAssertTrue($0 is TextEntryFocusNotConfirmed) }
+    XCTAssertGreaterThan(reads, 2)
+
+    reads = 0
+    var stopsAnswering = TextEntryReader(target: target) { _ in
+      reads += 1
+      return reads == 1 ? unfocused : nil
+    }
+    XCTAssertNoThrow(try requireKeyboardFocus(&stopsAnswering))
     XCTAssertGreaterThan(reads, 2)
 
     var unreadable = TextEntryReader(target: target) { _ in nil }
