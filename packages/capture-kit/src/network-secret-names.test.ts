@@ -7,7 +7,7 @@ const SECRET_NAMES = [
   'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp',
   'userOTP credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd',
   'otp login_otp passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key',
-  'x-functions-key X-Auth-Key X-Auth X-CSRF X-Session Authentication',
+  'x-functions-key X-Auth-Key X-Auth X-CSRF X-Session Authentication x_auth authKey',
 ].flatMap((names) => names.split(' '));
 
 test.each(SECRET_NAMES)('%s names a secret in a header, a JSON body and text', (name) => {
@@ -40,7 +40,7 @@ test.each(SECRET_NAMES)('%s names a secret in HTML, XML and multipart text', (na
 });
 
 test.each([
-  'author: 3, x-author: 7, session_count: 8, x-session-count: 9',
+  'author: 3, x-author: 7, session_count: 8, x-session-count: 9, max-session: 5',
   '<Key>shown</Key>',
   '<input name="x-author" value="shown">',
 ])('a longer or shorter name than a secret one keeps its value: %s', (text) => {

@@ -142,7 +142,7 @@ test('selects the requests that started last, whatever order they completed in',
   ]);
 });
 
-test('requests that started at once keep their completion order', () => {
+test('requests that started at once are listed last completed first', () => {
   const { startedDateTime } = harEntry(1);
   const completedFirst = harEntry(2, { startedDateTime });
   const completedLast = harEntry(1, { startedDateTime });
