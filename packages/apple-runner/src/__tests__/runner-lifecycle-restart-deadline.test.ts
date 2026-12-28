@@ -217,17 +217,18 @@ test('restart proceeds when remaining request time exceeds RUNNER_STARTUP_TIMEOU
       });
 
     const settled = withRequestDeadline(requestId, REQUEST_DEADLINE_MS, async () => {
-      return await runAppleRunnerCommand(
+      const data = await runAppleRunnerCommand(
         IOS_SIMULATOR,
         { command: 'tap', x: 120, y: 240 },
         { requestId },
       );
+      return { ok: true, data };
     });
 
     await vi.advanceTimersByTimeAsync(40_000);
     const result = await settled;
 
-    assert.deepEqual(result, { message: 'tapped' });
+    assert.deepEqual(result, { ok: true, data: { message: 'tapped' } });
     assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
     assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
     assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
