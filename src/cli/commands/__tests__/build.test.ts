@@ -450,9 +450,11 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
       await expect(sendBuild(host, approval, client, [])).rejects.toMatchObject({
         message:
           scenario === 'download'
-            ? expect.stringMatching(/download \[redacted\]x{4000,4096} .*\.env/)
+            ? expect.stringMatching(
+                /download \[redacted\]x{4000,4096}\nOmitted tracked files: .*\.env/,
+              )
             : expect.stringMatching(
-                /The build limit is 5 minutes\. Queueing and preparation can add time\..*\.env/,
+                /The build limit is 5 minutes\. Queueing and preparation can add time\..*\nOmitted tracked files: .*\.env/,
               ),
         details: {
           reason: scenario === 'download' ? 'build_run_failed' : 'build_end_unconfirmed',
