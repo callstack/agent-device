@@ -285,7 +285,7 @@ function assertNoConflictingBackModeFlags(parsed: RawParsedArgs): void {
 }
 
 function assertDisconnectAllNamesNoConnection(parsed: RawParsedArgs): void {
-  const naming = ['session', 'remoteConfig', 'daemonAuthToken', 'forget'];
+  const naming: readonly FlagKey[] = ['session', 'remoteConfig', 'daemonAuthToken', 'forget'];
   const refused = parsed.providedFlags.find(({ key }) => naming.includes(key));
   if (!parsed.flags.disconnectAll || !refused) return;
   throw new AppError(

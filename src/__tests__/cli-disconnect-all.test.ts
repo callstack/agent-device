@@ -275,6 +275,33 @@ test('damaged and misplaced records are reported, kept and never dispatched', as
   expect(fs.readdirSync(records).sort()).toEqual(Object.keys(damaged));
 });
 
+test('a record that its session cannot find on a case-sensitive disk is a failed entry', async () => {
+  const env = directEnv();
+  seedDirect(env, 'qa');
+  const source = path.join(env.AGENT_DEVICE_STATE_DIR, 'remote-connections', 'qa.json');
+  const saved = JSON.parse(fs.readFileSync(source, 'utf8'));
+  fs.writeFileSync(source, JSON.stringify({ ...saved, session: 'QA' }));
+  // A case-insensitive test host would open qa.json under the older name QA.json.
+  const read = fs.readFileSync;
+  vi.spyOn(fs, 'readFileSync').mockImplementation(((file: string, options: 'utf8') => {
+    if (path.basename(String(file)) === 'QA.json') {
+      throw Object.assign(new Error('no such file'), { code: 'ENOENT' });
+    }
+    return read(file, options);
+  }) as typeof fs.readFileSync);
+
+  const result = await runCliCapture(disconnectAll, { env });
+  expect(result.code).toBe(1);
+  const { sessions } = JSON.parse(result.stdout).data;
+  expect(sessions).toHaveLength(1);
+  expect(sessions[0].error.details).toMatchObject({
+    reason: 'connection_session_mismatch',
+    recordPath: source,
+  });
+  expect(result.calls).toEqual([]);
+  expect(fs.existsSync(source)).toBe(true);
+});
+
 test('a record that names no session fails the run and does not stop the others', async () => {
   const env = { ...cloudEnv(), AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'direct-token' };
   seedDirect(env, 'direct');

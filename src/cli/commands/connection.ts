@@ -506,21 +506,15 @@ function scopeConnectProfile(
   };
 }
 
-export const disconnectCommand: ClientCommandHandler = async (params) => {
-  const outcome = await disconnectSession(params);
-  if (params.onDisconnected) params.onDisconnected(outcome);
-  else await writeCommandOutput(params.flags, outcome.data, outcome.text);
-  return true;
-};
-
-async function disconnectSession({
+export const disconnectCommand: ClientCommandHandler = async ({
   flags,
   client,
   host,
   claimedConnection,
   claimedCloudGeneration,
   claimedConnectionStateDir,
-}: ConnectionCommandParams): Promise<DisconnectOutcome> {
+  onDisconnected,
+}) => {
   if (flags.forget && flags.session === undefined) throw remoteSessionRequiredError(undefined);
   if (flags.forget && flags.shutdown) {
     throw new AppError('INVALID_ARGS', 'Use disconnect --forget separately from --shutdown.');
@@ -544,22 +538,30 @@ async function disconnectSession({
         flags.session !== undefined,
         claimedCloudGeneration,
       );
-  return await withConnectionLock(
+  const outcome = await withConnectionLock(
     stateDir,
     location.session,
     async () => {
-      if (flags.forget) {
-        const state = readRemoteConnectionState(location);
-        return await disconnectForget({ client, location, state, host });
-      }
-      return await disconnectClaimed(
-        { client, host, location, claimed, generation: cloud?.generation },
-        flags,
-      );
+      const ended = flags.forget
+        ? await disconnectForget({
+            client,
+            location,
+            state: readRemoteConnectionState(location),
+            host,
+          })
+        : await disconnectClaimed(
+            { client, host, location, claimed, generation: cloud?.generation },
+            flags,
+          );
+      // Printed before the unlock: a failed unlock must not hide a lease that needs a manual release.
+      if (!onDisconnected) await writeCommandOutput(flags, ended.data, ended.text);
+      return ended;
     },
     cloud?.onContention,
   );
-}
+  onDisconnected?.(outcome);
+  return true;
+};
 
 function readDisconnectTarget(
   location: { stateDir: string; session: string },

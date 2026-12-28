@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { resolveRemoteConfigPath, resolveRemoteConfigProfile } from './remote-config-core.ts';
 import type { RemoteConfigProfile } from './remote-config-schema.ts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError } from '@agent-device/kernel/errors';
 import {
   deviceIdentityFlag,
   isDeviceTarget,
@@ -298,17 +298,23 @@ function listedSession(stateDir: string, source: string): string | AppError | un
   if (source === activeConnectionStatePath(stateDir) && isActiveSessionPointer(record)) {
     return undefined;
   }
-  const recordsDir = path.dirname(source);
-  if (
-    canonicalRemoteConnectionStatePath(recordsDir, session) !== source &&
-    !isMovableLegacyRecord(recordsDir, source, file)
-  ) {
-    const message = 'The saved connection belongs to a different session.';
-    return sessionMismatchError(fileSession, source, message);
+  if (observedRemoteConnectionState(session, source, record).kind === 'invalid') {
+    return recordOwnerUnknownError(session, source, 'The file holds no valid connection.');
   }
-  return observedRemoteConnectionState(session, source, record).kind === 'valid'
-    ? session
-    : recordOwnerUnknownError(session, source, 'The file holds no valid connection.');
+  const recordsDir = path.dirname(source);
+  const ownPath =
+    canonicalRemoteConnectionStatePath(recordsDir, session) === source ||
+    isMovableLegacyRecord(recordsDir, source, file);
+  try {
+    // A case-sensitive disk can hold an older name that the session's own lookup never opens.
+    if (ownPath && observeRemoteConnectionState({ stateDir, session }).kind === 'valid') {
+      return session;
+    }
+  } catch (error) {
+    return asAppError(error);
+  }
+  const message = 'The saved connection belongs to a different session.';
+  return sessionMismatchError(fileSession, source, message);
 }
 
 export function observeRemoteConnectionState(options: {
