@@ -739,3 +739,47 @@ Both horizontal swipes on a horizontal rail scrolled without activation
 in both directions selected row 6. The app received one continuous
 contact. The e2e reference refused startup with dtuhidd active during
 this separate check. The cause of the activation is unresolved.
+
+### Swipe activation and multi-touch on iOS 26.2
+
+The follow-up on INV-0292 reproduced the same-row selection with the
+stock XCTest runner. In the vertical table, neither backend started the
+pan recognizer during horizontal motion within row 6. Both selected it.
+Crossing a row boundary started a pan and prevented selection. On the
+horizontal rail both scrolled without activating a row. Do not retry
+a swipe solely because the offset did not change. Check the app effect.
+
+The stock path schedules a move at 100 ms and a lift after the plan
+duration in addition to that movement. The app observed movement
+throughout the full 200 ms of a default swipe. Reaching the end at
+100 ms and holding until 200 ms instead sent the rail to 2598 points.
+Interpolating over the full interval ended at 1936.7 points, versus
+1971.7 for stock. Both went from x=341 to x=60. Native interpolation
+is linear. The intermediate positions differ slightly. The e2e driver
+refused input ownership after restart, so this check compares stock only.
+
+With the native patches through `81065f5ec9`, eight multi-touch commands
+delivered 22 contacts and 22 lifts. Pinch, rotate, transform and two-finger
+pan triggered the expected recognizers. Two- through five-finger taps held
+for 122.6–122.9 ms. Interrupting a separate pinch cancelled both fingers
+at 115.1 ms. The next tap worked. A settled scroll moved 547 points
+without deceleration. The private test exports used instrumented UIKit
+screens. The shared fixture now provides equivalent diagnostic scenarios.
+
+Set Documents/scenario to `swipe`, `rail` or `multi` before launch.
+Use the reproduction setup above. For `multi`, try these commands.
+
+```bash
+flow gesture pinch 1.5 200 400
+flow gesture rotate 45 200 400
+flow gesture transform 200 400 20 30 1.2 30 500
+flow gesture pan 200 420 80 -40 700 --pointer-count 2
+flow gesture tap 60 400 130 400 200 400 270 400 340 400 --hold-ms 120
+```
+
+Check the phases and recognizers in Documents/trace.jsonl. On 26.2
+each callback named the app PID but gave identifier zero. The helper
+reports `pid-lift-count` for anonymous lifts after release. A missing
+lift plus a duplicate can look like a complete count. This cannot prove
+finger identity. The matching of distinct down and up identifiers on
+iOS 27 has fixture coverage only for multi-touch.

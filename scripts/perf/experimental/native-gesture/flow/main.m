@@ -39,12 +39,12 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
             logEvent(@"freeze", @{@"scenario":scenario});
             [NSThread sleepForTimeInterval:0.4];
         }
-        logEvent(@"touch",@{@"phase":@(touch.phase),@"x":@(p.x),@"y":@(p.y),@"timestamp":@(touch.timestamp)});
+        logEvent(@"touch",@{@"phase":@(touch.phase),@"contacts":@(event.allTouches.count),@"x":@(p.x),@"y":@(p.y),@"timestamp":@(touch.timestamp)});
     }
     [super sendEvent:event];
 }
 @end
-@interface ViewController : UIViewController <UITableViewDelegate, UITableViewDataSource, UITextFieldDelegate>
+@interface ViewController : UIViewController <UITableViewDelegate, UITableViewDataSource, UITextFieldDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic,strong) UIScrollView *rail;
 @property(nonatomic,strong) UILabel *header;
 @property(nonatomic,strong) UITableView *table;
@@ -68,6 +68,23 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     self.table.accessibilityIdentifier=@"rows";
     [self.view addSubview:self.table];
     list=self.table;
+    if ([scenario isEqual:@"multi"]) {
+        self.table.hidden = YES;
+        self.view.multipleTouchEnabled = YES;
+        self.header.text = @"Gesture pad";
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(recognized:)];
+        pan.minimumNumberOfTouches = 2;
+        for (UIGestureRecognizer *gesture in @[pan,
+              [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(recognized:)],
+              [[UIRotationGestureRecognizer alloc] initWithTarget:self action:@selector(recognized:)]]) {
+            gesture.delegate = self;
+            gesture.cancelsTouchesInView = NO;
+            [self.view addGestureRecognizer:gesture];
+        }
+    }
+    if ([scenario isEqual:@"swipe"]) {
+        [self.table.panGestureRecognizer addTarget:self action:@selector(recognized:)];
+    }
     if ([scenario isEqual:@"refresh"]) {
         UIRefreshControl *control = [UIRefreshControl new];
         [control addTarget:self action:@selector(refresh:) forControlEvents:UIControlEventValueChanged];
@@ -90,6 +107,13 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
         [self.view addSubview:self.rail];
         self.rail.contentOffset = CGPointMake(1000, 0);
     }
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return [scenario isEqual:@"multi"];
+}
+- (void)recognized:(UIGestureRecognizer *)gesture {
+    logEvent(@"recognized", @{@"kind":NSStringFromClass(gesture.class),
+                             @"state":@(gesture.state), @"contacts":@(gesture.numberOfTouches)});
 }
 - (void)refresh:(UIRefreshControl *)control {
     logEvent(@"refresh", @{});
