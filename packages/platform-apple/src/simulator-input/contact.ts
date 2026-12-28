@@ -59,21 +59,37 @@ export async function sendSimulatorContact(contact: SimulatorContact): Promise<v
   return sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms, contact.settledScroll);
 }
 
-export async function sendSimulatorText(target: InputTarget, text: string): Promise<void> {
+export type FillField = Readonly<{ identifier: string; secure: boolean }>;
+export function validateSimulatorText(text: string, fill?: FillField) {
   if (
-    !validTarget(target) ||
-    !text ||
+    (!fill && !text) ||
+    (fill && !fill.identifier.trim()) ||
+    (fill?.secure && /[^ -~]/u.test(text)) ||
     text.length > 1024 ||
     /[\p{Cs}\p{Cc}\p{Zl}\p{Zp}]/u.test(text)
   ) {
     throw notSent(
       new AppError(
         'INVALID_ARGS',
-        'Native typing requires up to 1024 UTF-16 units of plain text without control characters.',
+        'Use up to 1024 UTF-16 units without control characters. Secure fill requires printable ASCII.',
       ),
     );
   }
-  return sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text }), 0, false);
+}
+export async function sendSimulatorText(
+  target: InputTarget,
+  text: string,
+  fill?: FillField,
+): Promise<void> {
+  if (!validTarget(target))
+    throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
+  validateSimulatorText(text, fill);
+  return sendPlan(
+    target,
+    JSON.stringify({ expectedPid: target.expectedPid, text, fill }),
+    0,
+    false,
+  );
 }
 
 async function sendPlan(

@@ -266,3 +266,39 @@ at y=289. Each group ended within one point of its initial offset
 of 1,000. The separate vertical run selected rows 4, 24, 48, 22, 1,
 33 and 5 in order. Host load rose during that run. Use the results
 for correctness only.
+
+## Replace and clear text
+
+Before each launch, write the scenario name to `Documents/scenario`.
+Use `type`, `type-seeded`, `type-selected` or `type-tap` for plain fields.
+After `flow open dev.agentdevice.flowfixture27` and `flow snapshot`, run:
+
+```bash
+printf %s 'Café 日本語👋🏽' | flow fill id=field --text-stdin
+printf %s 'Value456' | flow fill id=field --text-stdin
+flow fill id=field ""
+flow close
+```
+
+Check one `edited` event per command with the exact replacement value.
+Only the unfocused field needs a tap.
+
+For `type-secure`, `type-secure-seeded` and `type-secure-tap`, use the
+same steps with the two fixture strings `Sample7!` and `Next1234`.
+Check that the final events have `first`, `second` and `empty` set in order.
+The fixture compares the input in memory and logs no secure text.
+Expect eight edits per password. UIKit can also report an initial
+clear when the field starts with a value. Check that the CLI redacts
+the stdin values. An emoji must fail before focus or editing.
+
+For `type-secure-blur`, the field resigns focus on its first edit.
+Check for one edit and an `edit-unconfirmed` error.
+
+On a disposable iPhone 17 with iOS 27.0, all seven replacement scenarios
+and the secure focus-loss case passed. The fixture confirmed both
+eight-character passwords in order, including replacement at the same
+length. The secure focus-loss run stopped after one edit. The stdin
+test strings were absent from the daemon state in the inspected runs.
+The secure tap audit showed no XCT or XCUI image in the bridge or either
+input process. The fixture loaded XCTTargetBootstrap. The plain typing
+regression flow found row 24 in four passes and selected it.

@@ -96,11 +96,11 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
         UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(12, 65, 92, 40)];
         field.accessibilityIdentifier = @"field";
         field.placeholder = @"Input";
-        field.secureTextEntry = [scenario isEqual:@"type-secure"];
-        if ([scenario isEqual:@"type-seeded"]) field.text = @"Seed";
+        field.secureTextEntry = [scenario hasPrefix:@"type-secure"];
+        if ([scenario hasSuffix:@"-seeded"]) field.text = @"Seed";
         [field addTarget:self action:@selector(edited:) forControlEvents:UIControlEventEditingChanged];
         [self.view addSubview:field];
-        if (![scenario isEqual:@"type-tap"]) [field becomeFirstResponder];
+        if (![scenario hasSuffix:@"-tap"]) [field becomeFirstResponder];
         if ([scenario isEqual:@"type-selected"]) {
             field.text = @"Replace";
             [field selectAll:nil];
@@ -110,8 +110,14 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
 }
 - (void)edited:(UITextField *)field {
     if ([scenario isEqual:@"type-filter"]) field.text = field.text.uppercaseString;
-    if ([scenario isEqual:@"type-blur"]) [field resignFirstResponder];
-    logEvent(@"edited", @{@"value": field.secureTextEntry ? @"redacted" : field.text});
+    if ([scenario isEqual:@"type-blur"] || [scenario isEqual:@"type-secure-blur"]) [field resignFirstResponder];
+    if (field.secureTextEntry) {
+        logEvent(@"edited", @{@"value": @"redacted", @"empty": @(field.text.length == 0),
+                             @"first": @([field.text isEqual:@"Sample7!"]),
+                             @"second": @([field.text isEqual:@"Next1234"])});
+    } else {
+        logEvent(@"edited", @{@"value":field.text});
+    }
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 100; }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {

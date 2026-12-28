@@ -1322,6 +1322,7 @@ Exact behavior: `agent-device help type`.
 - Use plain `fill` or `type` first. Add `--delay-ms` only when a debounced or search-as-you-type field misses characters.
 - `fill --text-stdin` keeps a secret out of process arguments. Pipe it with `printf %s`. Output shows the value as `${VAR}` with `--record-as <VAR>`, and as `[REDACTED]` otherwise. While script recording is armed, pass `--record-as <VAR>` or `--no-record`. Batch steps do not accept `--text-stdin`.
 - `--text-stdin` and `--record-as` keep the text out of agent-device's own output and scripts. On iOS, XCTest's own logs and `.xcresult` bundle can still hold typed text, so use test-only credentials. See [Security and trust](/docs/security-trust).
+- With `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY=1`, target a uniquely identified text field with zero delay. Secure `fill` accepts printable ASCII and verifies only the mask length and caret after each character. A failed command can leave a partial value. Secure `type` is unavailable.
 - On iOS, a masked field that shows as many bullets as its placeholder can look empty after a failed clear, so `fill` can type next to the old text. Check the field after you fill a secure field.
 - Android text entry is owned by agent-device. Do not fall back to raw `adb`, clipboard, or paste; if the backend cannot type non-ASCII text, report the gap. Android `fill` verifies the text and fails instead of retrying when the IME captures input.
 

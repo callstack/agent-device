@@ -1,11 +1,13 @@
 import { expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { ios } from '../snapshot-route.fixtures.ts';
 import { bindNativeSimulatorInput } from './bind.ts';
 import { sendSimulatorContact, sendSimulatorText } from './contact.ts';
 
-vi.mock('./contact.ts', () => ({
+vi.mock('./contact.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./contact.ts')>()),
   prepareSimulatorContact: vi.fn(),
   sendSimulatorContact: vi.fn(),
   sendSimulatorText: vi.fn(),
@@ -123,4 +125,66 @@ test('scrolling discards any outstanding receiver proof', async () => {
   expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13, settledScroll: true }),
   );
+});
+
+const fill = {
+  point,
+  appBundleId,
+  text: 'new',
+  delayMs: 0,
+  allowNonHittableCoordinateFallback: false,
+  target: { identifier: 'field', type: 'TextField' },
+};
+const field = { ...node, identifier: 'field', type: 'TextField' };
+test('fill taps only an unfocused matching field and sends its identity', async () => {
+  for (const focused of [true, false]) {
+    const { fillPoint, nativeHitTest } = setup([{ ...field, focused }]);
+    nativeHitTest.mockResolvedValue({ ...hit, node: field });
+    vi.mocked(sendSimulatorText).mockClear();
+    await fillPoint(fill);
+    expect(sendSimulatorContact).toHaveBeenCalledTimes(focused ? 0 : 1);
+    expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ expectedPid: 13 }),
+      'new',
+      { identifier: 'field', secure: false },
+    );
+  }
+});
+test('a mismatched, anonymous or ambiguous field cannot receive input', async () => {
+  for (const nodes of [[node], [field, { ...field, index: 1, rect: { ...rect, y: 200 } }]]) {
+    const { fillPoint, nativeHitTest } = setup(nodes);
+    nativeHitTest.mockResolvedValue({ ...hit, node: nodes[0]! });
+    vi.mocked(sendSimulatorText).mockClear();
+    await expect(fillPoint(fill)).rejects.toMatchObject(refused);
+    await expect(fillPoint({ ...fill, target: undefined })).rejects.toMatchObject(refused);
+    expect(sendSimulatorText).not.toHaveBeenCalled();
+    expect(sendSimulatorContact).not.toHaveBeenCalled();
+  }
+});
+test('secure fill refuses unsupported characters before focus and carries the secure trait on clear', async () => {
+  const secure = { ...field, type: 'SecureTextField', password: true };
+  const { fillPoint, nativeHitTest } = setup([secure]);
+  nativeHitTest.mockResolvedValue({ ...hit, node: secure });
+  const command = { ...fill, target: { ...fill.target, type: secure.type } };
+  vi.mocked(sendSimulatorText).mockClear();
+  await expect(fillPoint({ ...command, text: '👋' })).rejects.toMatchObject(refused);
+  expect(nativeHitTest).not.toHaveBeenCalled();
+  await fillPoint({ ...command, text: '' });
+  expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(expect.anything(), '', {
+    identifier: 'field',
+    secure: true,
+  });
+});
+
+test('a refusal after focus cannot claim that no input was dispatched', async () => {
+  const { fillPoint, nativeHitTest } = setup([field]);
+  nativeHitTest.mockResolvedValue({ ...hit, node: field });
+  vi.mocked(sendSimulatorText)
+    .mockClear()
+    .mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'focus changed', { dispatched: 'no' }));
+  await expect(fillPoint(fill)).rejects.toMatchObject({
+    details: { dispatched: 'unknown', dispatchedSteps: 1 },
+  });
+  expect(sendSimulatorContact).toHaveBeenCalledTimes(1);
+  expect(sendSimulatorText).toHaveBeenCalledTimes(1);
 });

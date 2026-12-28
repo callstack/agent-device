@@ -420,7 +420,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
         ),
         ...whenAdmitted(facts.operations.tapPoint, () =>
           nativeInput
-            ? { tapPoint: nativeInput.tapPoint }
+            ? { tapPoint: nativeInput.tapPoint, fillPoint: nativeInput.fillPoint }
             : bindLocalTouchInteractor({
                 device: request.device,
                 signal: request.scope.signal,

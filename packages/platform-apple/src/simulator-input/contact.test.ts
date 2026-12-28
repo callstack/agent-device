@@ -473,3 +473,18 @@ test('typing never retries an edit with missing confirmation', async () => {
   assert.equal((await error).details?.dispatched, 'unknown');
   assert.equal(run.sent().trim().split('\n').length, 1);
 });
+
+test('secure replacement travels only on stdin and never retries on unconfirmed delivery', async () => {
+  const run = helper();
+  const text = 'Sample7!';
+  const fill = { identifier: 'pass', secure: true };
+  const error = failureOf(sendSimulatorText(TAP, text, fill));
+  await run.started;
+  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text, fill });
+  assert.equal(JSON.stringify(vi.mocked(runCmdBackground).mock.calls).includes(text), false);
+  await run.answer({ ok: false, delivery: 'unconfirmed', reason: 'edit-unconfirmed' });
+  const failure = await error;
+  assert.equal(failure.details?.dispatched, 'unknown');
+  assert.equal(JSON.stringify(failure).includes(text), false);
+  assert.equal(run.sent().trim().split('\n').length, 1);
+});

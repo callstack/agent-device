@@ -36,6 +36,7 @@ const NATIVE_ONLY_HINT = `The daemon runs with ${NATIVE_ONLY_ENV}, which never s
  */
 const NATIVELY_SERVED_RUNNER_OPERATIONS: ReadonlySet<RuntimeOperationName> = new Set([
   'typeText',
+  'fillPoint',
   'tapPoint',
   'querySelector',
   'scrollDirection',

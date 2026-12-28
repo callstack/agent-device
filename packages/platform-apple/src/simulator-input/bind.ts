@@ -1,10 +1,19 @@
 import { portraitOwner, inside } from './owner.ts';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  discloseDispatch,
+  discloseDispatchAfterSteps,
+} from '@agent-device/kernel/errors';
 import type { Point } from '@agent-device/kernel/snapshot';
 import { simulatorAddressFor } from '../core/simctl.ts';
-import { prepareSimulatorContact, sendSimulatorContact, sendSimulatorText } from './contact.ts';
+import {
+  prepareSimulatorContact,
+  sendSimulatorContact,
+  sendSimulatorText,
+  validateSimulatorText,
+} from './contact.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
 import { isSameElement } from '../native-ax/hit-test.ts';
 import type { NativeAxHit } from '../native-ax/hit-test.ts';
@@ -12,7 +21,7 @@ import type { AppleSnapshotRoute } from '../snapshot-route.ts';
 
 function refuse(reason: string): never {
   throw discloseDispatch(
-    new AppError('COMMAND_FAILED', 'Simulator press was not sent: ' + reason, {
+    new AppError('COMMAND_FAILED', 'Simulator input was not sent: ' + reason, {
       reason: 'simulator_press_unproven',
     }),
     'no',
@@ -24,13 +33,74 @@ export function bindNativeSimulatorInput(
   signal: AbortSignal,
   route: Pick<AppleSnapshotRoute, 'captureForegroundOwner' | 'nativeHitTest'>,
   runtimeLifetime?: AbortSignal,
-): Pick<PlatformRuntimeOperations, 'tapPoint' | 'querySelector' | 'typeText' | 'scrollDirection'> {
+): Pick<
+  PlatformRuntimeOperations,
+  'tapPoint' | 'querySelector' | 'typeText' | 'scrollDirection' | 'fillPoint'
+> {
   function target(expectedPid: number) {
     return { udid: simulatorAddressFor(device).udid, expectedPid, signal, runtimeLifetime };
   }
   async function capture(app: string | undefined, readSignal: AbortSignal) {
     await prepareSimulatorContact(readSignal);
     return route.captureForegroundOwner(device, { options: { appBundleId: app } }, readSignal);
+  }
+  async function receiver(app: string, point: Point, readSignal: AbortSignal) {
+    const owner = portraitOwner(await capture(app, readSignal), app);
+    if (!owner || !route.nativeHitTest) refuse('foreground portrait owner is unknown');
+    const { snapshot, pid, viewport } = owner;
+
+    if (!(point.x >= 0 && point.x < viewport.width && point.y >= 0 && point.y < viewport.height))
+      refuse('foreground portrait owner is unknown');
+    const hit = await route.nativeHitTest(device, pid, point, readSignal);
+    if (
+      !hit ||
+      hit.pid !== pid ||
+      !hit.node.rect ||
+      !(hit.node.label?.trim() || hit.node.identifier?.trim()) ||
+      hit.node.enabled === false ||
+      hit.node.visibleToUser === false
+    )
+      refuse('no named app receiver');
+    const { rect, identifier, label } = hit.node;
+    if (!inside(rect, point.x, point.y)) refuse('point outside hit');
+    // UIKit can expose a table cell through its accessibility proxy in the tree
+    // and the concrete cell in a point hit. Require both names and the same frame.
+    const matches = snapshot.nodes?.filter(
+      (node) =>
+        isSameElement(node, hit.node) ||
+        (node.role === 'UITableViewCellAccessibilityElement' &&
+          node.type === 'Cell' &&
+          hit.node.role === 'UITableViewCell' &&
+          !!identifier?.trim() &&
+          !!label?.trim() &&
+          isSameElement(node, { ...hit.node, role: node.role, type: node.type })),
+    );
+    if (matches?.length !== 1) refuse('receiver is absent or ambiguous');
+    readSignal.throwIfAborted();
+
+    return { hit, rect, nodes: snapshot.nodes, matched: matches[0]! };
+  }
+  async function tap(point: Point, hit: NativeAxHit) {
+    if (!route.nativeHitTest) refuse('receiver probe is unavailable');
+    const { pid, node } = hit;
+    const current = await route.nativeHitTest(device, pid, point, signal);
+    if (
+      !current ||
+      current.pid !== pid ||
+      !isSameElement(node, current.node) ||
+      current.node.enabled === false ||
+      current.node.visibleToUser === false
+    )
+      refuse('receiver changed');
+    signal.throwIfAborted();
+    await sendSimulatorContact({
+      ...target(pid),
+      points: [
+        { ...point, ms: 0 },
+        { ...point, ms: 50 },
+      ],
+      settledScroll: false,
+    });
   }
   // The shared press guard compares the measured receiver with the requested target.
   // Bind its reading to one dispatch and recheck the receiver before contact.
@@ -44,6 +114,51 @@ export function bindNativeSimulatorInput(
         () => capture(input.target?.appBundleId, signal),
         (points, pid) => sendSimulatorContact({ ...target(pid), points, settledScroll: true }),
       );
+    },
+    fillPoint: async ({
+      point,
+      text,
+      target: field,
+      delayMs,
+      appBundleId: app,
+      execution,
+      allowNonHittableCoordinateFallback,
+    }) => {
+      pending = undefined;
+      const identifier = field?.identifier;
+      if (
+        !app ||
+        !identifier ||
+        delayMs !== 0 ||
+        execution?.surface === 'springboard' ||
+        allowNonHittableCoordinateFallback ||
+        (field.bundleId && field.bundleId !== app) ||
+        (field.type !== 'TextField' && field.type !== 'SecureTextField')
+      ) {
+        throw discloseDispatch(
+          new AppError(
+            'UNSUPPORTED_OPERATION',
+            'Native fill needs an identified text field in the session app and zero delay.',
+          ),
+          'no',
+        );
+      }
+      const fill = { identifier, secure: field.type === 'SecureTextField' };
+      validateSimulatorText(text, fill);
+      const { hit, nodes, matched } = await receiver(app, point, signal);
+      if (
+        matched.identifier !== identifier ||
+        matched.type !== field.type ||
+        nodes?.filter((n) => n.identifier === identifier).length !== 1
+      )
+        refuse('fill target changed or is ambiguous');
+      const needsFocus = matched.focused !== true;
+      if (needsFocus) await tap(point, hit);
+      try {
+        await sendSimulatorText(target(hit.pid), text, fill);
+      } catch (error) {
+        throw discloseDispatchAfterSteps(error, needsFocus ? 1 : 0);
+      }
     },
     typeText: async ({ text, delayMs, options, execution }) => {
       pending = undefined;
@@ -76,38 +191,9 @@ export function bindNativeSimulatorInput(
         refuse('an app session is required');
       const readSignal = input.signal ? AbortSignal.any([signal, input.signal]) : signal;
       readSignal.throwIfAborted();
-      const owner = portraitOwner(await capture(app, readSignal), app);
-      if (!owner) refuse('foreground portrait owner is unknown');
-      const { snapshot, pid, viewport } = owner;
       const { point } = input;
-      if (!(point.x >= 0 && point.x < viewport.width && point.y >= 0 && point.y < viewport.height))
-        refuse('foreground portrait owner is unknown');
-      const hit = await route.nativeHitTest(device, pid, point, readSignal);
-      if (
-        !hit ||
-        hit.pid !== pid ||
-        !hit.node.rect ||
-        !(hit.node.label?.trim() || hit.node.identifier?.trim()) ||
-        hit.node.enabled === false ||
-        hit.node.visibleToUser === false
-      )
-        refuse('no named app receiver');
-      const { rect, identifier, label, type } = hit.node;
-      if (!inside(rect, point.x, point.y)) refuse('point outside hit');
-      // UIKit can expose a table cell through its accessibility proxy in the tree
-      // and the concrete cell in a point hit. Require both names and the same frame.
-      const matches = snapshot.nodes?.filter(
-        (node) =>
-          isSameElement(node, hit.node) ||
-          (node.role === 'UITableViewCellAccessibilityElement' &&
-            node.type === 'Cell' &&
-            hit.node.role === 'UITableViewCell' &&
-            !!identifier?.trim() &&
-            !!label?.trim() &&
-            isSameElement(node, { ...hit.node, role: node.role, type: node.type })),
-      );
-      if (matches?.length !== 1) refuse('receiver is absent or ambiguous');
-      readSignal.throwIfAborted();
+      const { hit, rect } = await receiver(app, point, readSignal);
+      const { identifier, label, type } = hit.node;
       pending = { point, app, hit };
       return {
         found: false,
@@ -136,25 +222,7 @@ export function bindNativeSimulatorInput(
         execution?.surface === 'springboard'
       )
         refuse('only single primary taps are supported');
-      const { pid, node } = proof.hit;
-      const current = await route.nativeHitTest(device, pid, point, signal);
-      if (
-        !current ||
-        current.pid !== pid ||
-        !isSameElement(node, current.node) ||
-        current.node.enabled === false ||
-        current.node.visibleToUser === false
-      )
-        refuse('receiver changed');
-      signal.throwIfAborted();
-      await sendSimulatorContact({
-        ...target(pid),
-        points: [
-          { ...point, ms: 0 },
-          { ...point, ms: 50 },
-        ],
-        settledScroll: false,
-      });
+      await tap(point, proof.hit);
     },
   };
 }
