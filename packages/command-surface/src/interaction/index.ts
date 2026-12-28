@@ -697,7 +697,7 @@ const isCommandFacet = defineCommandFacet({
     summary: 'Check a UI predicate on a selector',
     searchHint: 'assert enabled',
     cliDetail:
-      'On iOS, except in Appium and Revyl sessions, is text compares the text typed into an enabled field, not its label; a labeled secure field compares its label. It refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
+      'is text compares the same text that get text prints. It refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
   },
   metadata: metadata('is'),
   run: (client, input) => client.interactions.is(input as IsOptions),

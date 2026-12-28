@@ -4,7 +4,6 @@ import {
   snapshotNodeKind,
   type SnapshotNode,
 } from '@agent-device/kernel/snapshot';
-import type { SnapshotProducerIdentity } from '@agent-device/contracts/snapshot-producers';
 import {
   isFillableType,
   matchesSnapshotScope,
@@ -24,26 +23,6 @@ export function isNodeVisible(node: SnapshotNode): boolean {
 export function isNodeEditable(node: SnapshotNode, platform: Platform | PublicPlatform): boolean {
   if (node.enabled === false) return false;
   return node.editable ?? isFillableType(node.type ?? '', platform);
-}
-
-/**
- * What the user typed into a field, from the XCTest runner or the Simulator AX bridge. They publish
- * `editable` and the placeholder, so typed text can be told from a hint. Other producers can report
- * a hint, a label fragment, a spin button or an unmarked secret as a field's value. Undefined for
- * any other node and for a secret, which XCTest can report as a plain text field with masked text.
- */
-export function typedFieldText(
-  node: SnapshotNode,
-  source: { platform: Platform | PublicPlatform; producer?: SnapshotProducerIdentity },
-): string | undefined {
-  const { platform, producer } = source;
-  if (platform !== 'ios') return undefined;
-  if (producer !== 'apple-runner' && producer !== 'simulator-ax-bridge') return undefined;
-  if (node.editable !== true || node.enabled === false) return undefined;
-  const text = node.value?.trim();
-  const showsHint = node.hintShowing ?? text === node.placeholder?.trim();
-  if (!text || showsHint || node.password === true) return undefined;
-  return /^[•●]+$/.test(text) ? undefined : text;
 }
 
 /**

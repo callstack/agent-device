@@ -347,54 +347,6 @@ test('the text predicate never consults the visibility index', () => {
   assert.deepEqual(materialized, { nodeMap: 0, viewportRects: 0 });
 });
 
-test('the text predicate reads what was typed into a labeled iOS field, and the label elsewhere', () => {
-  type Source = Pick<Parameters<typeof evaluateIsPredicate>[0], 'platform' | 'producer'>;
-  const runner: Source = { platform: 'ios', producer: 'apple-runner' };
-  const matching = (facts: Partial<SnapshotNode>, source = runner): string[] => {
-    const node: SnapshotNode = {
-      index: 0,
-      ref: 'e1',
-      type: 'TextField',
-      kind: 'text-field',
-      label: 'Home city',
-      value: 'Oslo',
-      editable: true,
-      ...facts,
-    };
-    const visibility = createSnapshotVisibility([node]);
-    return ['Oslo', 'Home city', '••••'].filter(
-      (expectedText) =>
-        evaluateIsPredicate({ predicate: 'text', node, visibility, expectedText, ...source }).pass,
-    );
-  };
-
-  assert.deepEqual(matching({}), ['Oslo']);
-  assert.deepEqual(matching({}, { platform: 'ios', producer: 'simulator-ax-bridge' }), ['Oslo']);
-  assert.deepEqual(matching({ placeholder: 'Oslo', hintShowing: false }), ['Oslo']);
-
-  for (const facts of [
-    { value: undefined },
-    { placeholder: 'Oslo' },
-    { value: ' Oslo ', placeholder: 'Oslo' },
-    { password: true },
-    { value: '••••' },
-    { enabled: false },
-    { type: 'Slider', kind: 'slider', editable: undefined },
-  ] satisfies Partial<SnapshotNode>[]) {
-    assert.deepEqual(matching(facts), ['Home city'], JSON.stringify(facts));
-  }
-  for (const source of [
-    { platform: 'ios' },
-    { platform: 'ios', producer: 'appium-source' },
-    { platform: 'ios', producer: 'revyl-ios-tree' },
-    { platform: 'macos', producer: 'apple-runner' },
-    { platform: 'web', producer: 'agent-browser' },
-    { platform: 'android', producer: 'android-uiautomator' },
-  ] satisfies Source[]) {
-    assert.deepEqual(matching({}, source), ['Home city'], JSON.stringify(source));
-  }
-});
-
 test('checked predicate passes only on an explicitly checked node', () => {
   const base: SnapshotNode = {
     index: 0,
