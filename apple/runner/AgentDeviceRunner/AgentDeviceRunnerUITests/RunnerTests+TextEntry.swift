@@ -529,8 +529,7 @@ extension RunnerTests {
       // its center, clear of a control at the edge, even when it is empty and needs no clear.
       if input.snapshot.map({ snapshotHasKeyboardFocus($0) }) != true {
         try reader.dispatch { try retapAt(read: input, app: app, element: input.element) }
-        // The repeat waited for focus already.
-        try requireKeyboardFocus(&reader, timeout: 0)
+        try requireKeyboardFocus(&reader)
       }
       if maskedTextShown(by: input) == .empty {
         NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=masked-skip shown=empty")
@@ -552,7 +551,12 @@ extension RunnerTests {
 #if !os(tvOS)
     if !defersCaretTap {
       try reader.dispatch { try moveCaretToEnd(app: app, input: input) }
-      try requireKeyboardFocus(&reader)
+      do {
+        try requireKeyboardFocus(&reader)
+      } catch is TextEntryFocusNotConfirmed where textValueRead(for: input.attributes) == .unreadable {
+        // An unreadable value already got its deletes above.
+        throw ClearFocusLost()
+      }
     }
 #endif
     // An input that stops answering once focused (#3060) cannot be read back, so it gets one burst.

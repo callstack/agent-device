@@ -551,6 +551,45 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "")
   }
 
+  /// The append already typed, so a repair that finds no focus must not say that nothing was typed.
+  @MainActor
+  func testAppendRepairWithoutFocusReportsUnconfirmedCommit() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-refuse-focus"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let target = TextEntryTarget(element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none)
+    var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: self.app, target: $0) }
+    let failures = currentXCTestFailureCount()
+
+    let repair = try repairAppendTextEntry(app: app, reader: &reader, expectedText: "seedvalue!")
+
+    XCTAssertEqual(repair.failure, .commitNotObserved)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertEqual(field.value as? String, "seedvalue")
+  }
+
+  /// The deletes went out while the masked field had focus; every later read says that it lost it.
+  @MainActor
+  func testMaskedClearThatLosesFocusAfterItsDeletesReportsTheClear() throws {
+    app.launchArguments = [
+      "--agent-device-text-entry-regression", "--agent-device-text-entry-secure-entry", "--agent-device-text-entry-prefilled",
+    ]
+    app.launch()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let field = app.secureTextFields["agent-device-hardware-keyboard-input"]
+    XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let unfocused = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    let target = TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      postFocusRead: ResolvedTextEntryInput(reading: field, contentTranslation: .none)
+    )
+    var reader = TextEntryReader(target: target) { _ in unfocused }
+
+    XCTAssertEqual(try clearTextInput(app: app, reader: &reader, endsEntry: false), .clearNotObserved)
+    XCTAssertEqual(maskedTextShown(by: try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))), .empty)
+  }
+
   @MainActor
   func testUnavailableKeyboardUsesXCTestAndStopsIfDeleteResignsFocus() throws {
     let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorKeyboard.self, NSSelectorFromString("prepareWithFailure:")))
