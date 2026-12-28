@@ -1534,7 +1534,7 @@ An Apple runner that returns `COMMAND_ALREADY_FINISHED` cannot replay that comma
 - `malformed_request`: fix the client that built the request; resending it unchanged fails the same way.
 - `remote_daemon_unavailable` means the remote daemon was unavailable or too little time remained to send the command and receive its reply. The client reports `dispatched: no`. A refused connection fails immediately. For commands with a timeout, the client retries a timed-out or 5xx `/health` check for up to five seconds, including the first probe. This counts toward the command timeout. Make the daemon reachable, or clear `--daemon-base-url` or `AGENT_DEVICE_DAEMON_BASE_URL`. For a saved `connect` connection, run `disconnect` to return to the local daemon.
 - `webdriver_route_unsupported`: the device cloud's driver does not implement the route. The limit is the driver, not the device.
-- `find` with no match (`COMMAND_FAILED`, no reason): no `find` action ran. Run `snapshot -i` to see the current elements, or scroll first if the element may be off-screen.
+- `find` with no match (`COMMAND_FAILED`, `selector_not_found`): no `find` action ran. Run `snapshot -i` to see the current elements, or scroll first if the element may be off-screen.
 
 iOS runner refusals carry a typed `error.details.reason` too:
 
