@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/harmonyos",
-  "version": "0.22.20-dev",
+  "version": "0.22.21-dev",
   "type": "module",
   "description": "Managed HarmonyOS platform plugin for agent-device.",
   "exports": {

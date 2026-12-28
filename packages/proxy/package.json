@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/proxy",
-  "version": "0.22.20-dev",
+  "version": "0.22.21-dev",
   "type": "module",
   "description": "Transport-neutral authenticating proxy in front of an agent-device daemon.",
   "license": "MIT",
