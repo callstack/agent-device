@@ -294,3 +294,23 @@ test('a captured assistant action remains tappable when projection removes its h
     'clear',
   );
 });
+
+test('only a complete tree with the whole non-hittable keyboard below the viewport proves dismissal', () => {
+  const viewport = { x: 0, y: 0, width: 402, height: 874 };
+  const rect = { x: 0, y: 918, width: 402, height: 226 };
+  const keyboard = {
+    index: 0,
+    type: 'Keyboard',
+    role: 'UIKeyboardAutomatic',
+    rect,
+    hittable: false,
+  };
+  const key = { index: 1, parentIndex: 0, type: 'Key', rect, hittable: false };
+  const read = (nodes: RawSnapshotNode[], complete = true) =>
+    observeCompleteTreeKeyboard({ nodes, viewport, complete }).kind;
+  assert.equal(read([keyboard, key]), 'absent');
+  assert.notEqual(read([keyboard, key], false), 'absent');
+  assert.notEqual(read([keyboard, { ...key, hittable: true }]), 'absent');
+  assert.notEqual(read([keyboard, { ...key, rect: { ...rect, y: 810 } }]), 'absent');
+  assert.notEqual(read([keyboard]), 'absent');
+});

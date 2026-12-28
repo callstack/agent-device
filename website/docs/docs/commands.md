@@ -1088,7 +1088,7 @@ agent-device alert [get|accept|dismiss|wait] [timeout] [--label <text>]
 
 | Option | What it does |
 | --- | --- |
-| `--label <text>` | Alert accept/dismiss: activate the one enabled button whose label is exactly this text (iOS XCTest runner) |
+| `--label <text>` | Alert accept/dismiss: activate the one enabled button whose label is exactly this text (iOS XCTest runner or native-only iPhone simulator) |
 
 Supported targets: [Read, accept, and dismiss system alerts](/docs/capabilities#interact-with-the-app).
 

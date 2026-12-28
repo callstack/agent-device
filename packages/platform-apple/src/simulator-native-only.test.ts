@@ -92,7 +92,6 @@ test('operations that need the runner are refused at admission and left unbound'
   const { facts, operations } = await bindRuntime(ios);
   for (const refused of [
     'readTextAtPoint',
-    'readAlert',
     'home',
     'writeClipboard',
     'accessibilityAudit',
@@ -110,6 +109,10 @@ test('operations that need the runner are refused at admission and left unbound'
     'keyboardStatus',
     'keyboardDismiss',
     'keyboardEnter',
+    'readAlert',
+    'awaitAlert',
+    'acceptAlert',
+    'dismissAlert',
     'typeText',
     'fillPoint',
     'tapPoint',

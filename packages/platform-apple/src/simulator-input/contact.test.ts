@@ -8,7 +8,7 @@ import { buildSimulatorInput } from './build.ts';
 import {
   prewarmSimulatorInput,
   sendSimulatorContact,
-  sendSimulatorReturn,
+  sendSimulatorFieldKey,
   sendSimulatorText,
   type SimulatorContact,
 } from './contact.ts';
@@ -524,9 +524,9 @@ test('failed preparation cannot dispatch a contact', async () => {
 test('Return sends only field identity and accepts an unconfirmed submission', async () => {
   const run = helper();
   const enter = { identifier: 'password', secure: true };
-  const result = sendSimulatorReturn(TAP, enter);
+  const result = sendSimulatorFieldKey(TAP, enter);
   await run.started;
-  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, enter });
+  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, field: enter });
   await run.answer({ ok: true, delivery: 'sent' });
   await result;
 });

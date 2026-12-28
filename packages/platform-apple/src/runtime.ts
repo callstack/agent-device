@@ -468,6 +468,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
         }),
         ...(nativeInput
           ? {
+              ...nativeInput.alerts,
               keyboardEnter: nativeInput.keyboardEnter,
               keyboardStatus: nativeInput.keyboardStatus,
               keyboardDismiss: nativeInput.keyboardDismiss,

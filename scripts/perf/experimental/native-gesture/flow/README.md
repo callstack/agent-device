@@ -783,3 +783,39 @@ reports `pid-lift-count` for anonymous lifts after release. A missing
 lift plus a duplicate can look like a complete count. This cannot prove
 finger identity. The matching of distinct down and up identifiers on
 iOS 27 has fixture coverage only for multi-touch.
+
+## iOS 27.0 verification
+
+Use a disposable single-panel iPhone 17 with iOS 27.0 (24A434).
+Use the checkout CLI with a private state directory and native-only mode.
+Use the scenarios below in the same fixture. Restart the app after each scenario change.
+This run checked effects only. The first boot overloaded the host.
+The initial snapshot timed out. Repeat the checks after the host recovers.
+
+- For `multi`, run the gestures above. Repeat the tap with two, three and four fingers.
+  The fixture recorded 22 starts and 22 lifts across eight gestures.
+  Pinch, rotation and pan recognizers fired. No row was selected.
+  Before the fix the two-finger pinch cancelled even on a quiet host.
+  BackBoard reported two downs with identifier zero.
+  Anonymous delivery checks the expected PID and the count in each phase.
+  It cannot associate an individual lift with an individual down.
+- For `rows`, run `flow scroll down --until id=row-24` and `flow press id=row-24`.
+  Two passes and one tap produced one selection of row 24.
+- For `type` and `type-secure`, fill `field` with the fixture value `Sample7!`.
+  Check `keyboard status`, then run `keyboard dismiss` twice.
+  The first dismissal hid the keyboard. The second sent nothing.
+  The field kept focus. Only the subsequent explicit `keyboard enter` produced a Return.
+  Both callbacks reported a matching value.
+- For `alert`, run `alert get`, `alert wait 2000` and `alert accept --label Save`.
+  Relaunch and run `alert dismiss`. The app recorded Save and Cancel once each.
+- For `permission`, use a fresh bundle identifier and unique display name for each decision.
+  Open with `--no-snapshot`. Run `alert get`, `alert wait 1500`, then `alert accept` or `alert dismiss`.
+  Check `alert get` again. Both prompts disappeared. The notification callback reported
+  granted for Allow and denied for Don’t Allow. Two installed apps with the same name
+  gave `alert_capture_undecided` and no dispatch. SpringBoard kept the prompt after
+  uninstalling the duplicate. With only one matching name left, the old prompt was
+  actionable again. Do not change the installed apps while handling a prompt.
+
+No runner appeared in the simulator app or service inventory.
+The sampled bridge and input process maps had no XCT or XCUI images.
+The fixture itself loaded Apple's XCTTargetBootstrap.

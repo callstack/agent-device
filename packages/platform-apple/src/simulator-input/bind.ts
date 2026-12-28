@@ -21,7 +21,8 @@ import {
   prewarmSimulatorInput,
   sendSimulatorContact,
   sendSimulatorText,
-  sendSimulatorReturn,
+  sendSimulatorFieldKey,
+  requestSimulatorAlert,
   validateSimulatorText,
 } from './contact.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
@@ -58,6 +59,7 @@ export function bindNativeSimulatorInput(
   | 'scrollDirection'
   | 'fillPoint'
 > & {
+  alerts: import('@agent-device/contracts/alert-runtime').AlertRuntimeOperations;
   gestures: ReturnType<typeof nativeGestures>;
   prewarmInput(device: DeviceInfo): void;
   pressCapture(
@@ -178,12 +180,7 @@ export function bindNativeSimulatorInput(
     if (!owner) refuse('foreground portrait owner is unknown');
     return owner;
   }
-  async function keyboardVisible(
-    input: Parameters<PlatformRuntimeOperations['keyboardStatus']>[0],
-  ) {
-    const {
-      snapshot: { keyboard },
-    } = await keyboardOwner(input, false);
+  function keyboardVisible({ keyboard }: SnapshotResult) {
     if (
       !keyboard ||
       !('treeBound' in keyboard) ||
@@ -199,7 +196,41 @@ export function bindNativeSimulatorInput(
       );
     return keyboard.kind !== 'absent';
   }
+  function focusedField({ nodes }: SnapshotResult) {
+    const fields = nodes?.filter(
+      (n) => n.focused && (n.type === 'TextField' || n.type === 'SecureTextField'),
+    );
+    const field = fields?.[0];
+    if (
+      !field?.identifier?.trim() ||
+      fields?.length !== 1 ||
+      field.enabled === false ||
+      nodes?.filter((n) => n.identifier === field.identifier).length !== 1
+    )
+      return;
+    return { identifier: field.identifier, secure: field.type === 'SecureTextField' };
+  }
+  async function alert(
+    action: import('@agent-device/contracts/alert-contract').AlertAction,
+    input: import('@agent-device/contracts/alert-runtime').AlertRuntimeInput,
+  ) {
+    pending = undefined;
+    const { nativeAlert } = await import('./alerts.ts');
+    return nativeAlert(action, input, signal, (app, choice) =>
+      requestSimulatorAlert(
+        { udid: simulatorAddressFor(device).udid, signal, runtimeLifetime },
+        app,
+        choice,
+      ),
+    );
+  }
   return {
+    alerts: {
+      readAlert: (input) => alert('get', input),
+      awaitAlert: (input) => alert('wait', input),
+      acceptAlert: (input) => alert('accept', input),
+      dismissAlert: (input) => alert('dismiss', input),
+    },
     gestures: nativeGestures(
       (app) => {
         pending = undefined;
@@ -225,9 +256,19 @@ export function bindNativeSimulatorInput(
       const { foregroundOwnerApp: _owner, ...result } = snapshot;
       return result;
     },
-    keyboardStatus: async (input) => ({ kind: 'keyboard', visible: await keyboardVisible(input) }),
+    keyboardStatus: async (input) => ({
+      kind: 'keyboard',
+      visible: keyboardVisible((await keyboardOwner(input, false)).snapshot),
+    }),
     keyboardDismiss: async (input) => {
-      if (await keyboardVisible(input))
+      const { pid, snapshot } = await keyboardOwner(input, false);
+      if (!keyboardVisible(snapshot))
+        return { kind: 'mechanism', wasVisible: false, visible: false, dismissed: false };
+      const field = focusedField(snapshot);
+      const key = (readSnapshotCompleteTree(snapshot) ?? snapshot.nodes)?.find(
+        (n) => n.type === 'Key' && n.hittable && n.rect,
+      )?.rect;
+      if (!field || !key)
         throw discloseDispatch(
           new AppError(
             'UNSUPPORTED_OPERATION',
@@ -239,28 +280,37 @@ export function bindNativeSimulatorInput(
           ),
           'no',
         );
-      return { kind: 'mechanism', wasVisible: false, visible: false, dismissed: false };
+      await sendSimulatorFieldKey(target(pid), field, {
+        x: key.x + key.width / 2,
+        y: key.y + key.height / 2,
+      });
+      try {
+        const deadline = performance.now() + 1200;
+        do {
+          const next = await keyboardOwner(input, false);
+          if (next.pid !== pid) break;
+          if (next.snapshot.keyboard?.kind === 'absent' && next.snapshot.keyboard.treeBound)
+            return {
+              kind: 'mechanism',
+              wasVisible: true,
+              visible: false,
+              dismissed: true,
+              mechanism: 'dismissKey',
+            };
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        } while (performance.now() < deadline && !signal.aborted);
+        throw new AppError('COMMAND_FAILED', 'The keyboard did not confirm dismissal.', {
+          reason: 'keyboard_dismiss_unconfirmed',
+        });
+      } catch (error) {
+        throw discloseDispatchAfterSteps(error, 1);
+      }
     },
     keyboardEnter: async (input) => {
-      const {
-        pid,
-        snapshot: { nodes },
-      } = await keyboardOwner(input, true);
-      const fields = nodes?.filter(
-        (n) => n.focused && (n.type === 'TextField' || n.type === 'SecureTextField'),
-      );
-      const field = fields?.[0];
-      if (
-        !field?.identifier?.trim() ||
-        fields?.length !== 1 ||
-        field.enabled === false ||
-        nodes?.filter((n) => n.identifier === field.identifier).length !== 1
-      )
-        refuse('Return requires a unique focused field');
-      await sendSimulatorReturn(target(pid), {
-        identifier: field.identifier,
-        secure: field.type === 'SecureTextField',
-      });
+      const { pid, snapshot } = await keyboardOwner(input, true);
+      const field = focusedField(snapshot);
+      if (!field) refuse('Return requires a unique focused field');
+      await sendSimulatorFieldKey(target(pid), field);
       return { kind: 'visibility-echo' };
     },
     scrollDirection: async (input) => {

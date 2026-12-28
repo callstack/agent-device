@@ -9,7 +9,7 @@ import { bindNativeSimulatorInput } from './bind.ts';
 import {
   prewarmSimulatorInput,
   sendSimulatorContact,
-  sendSimulatorReturn,
+  sendSimulatorFieldKey,
   sendSimulatorText,
 } from './contact.ts';
 
@@ -17,7 +17,7 @@ vi.mock('./contact.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./contact.ts')>()),
   prepareSimulatorContact: vi.fn(),
   prewarmSimulatorInput: vi.fn(async () => {}),
-  sendSimulatorReturn: vi.fn(),
+  sendSimulatorFieldKey: vi.fn(),
   sendSimulatorContact: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
     await contact.beforeDispatch?.();
     delivered();
@@ -255,13 +255,13 @@ test('Return needs a single identified, focused app field and makes no visibilit
   const { keyboardEnter, keyboardStatus } = setup([field]);
   expect(await keyboardStatus(input)).toEqual({ kind: 'keyboard', visible: false });
   expect(await keyboardEnter(input)).toEqual({ kind: 'visibility-echo' });
-  expect(sendSimulatorReturn).toHaveBeenCalledExactlyOnceWith(
+  expect(sendSimulatorFieldKey).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13 }),
     { identifier: 'row', secure: true },
   );
   for (const nodes of [[node], [field, { ...node, index: 1 }]])
     await expect(setup(nodes).keyboardEnter(input)).rejects.toMatchObject(refused);
-  expect(sendSimulatorReturn).toHaveBeenCalledTimes(1);
+  expect(sendSimulatorFieldKey).toHaveBeenCalledTimes(1);
 });
 
 test('one proven capture serves one probe and still requires two live hits', async () => {
@@ -334,7 +334,7 @@ test('a selector capture cannot authorize a tap or cross app boundaries', async 
 
 test('dismiss observes the keyboard once and never submits or taps', async () => {
   const input = { options: { appBundleId } };
-  vi.mocked(sendSimulatorReturn).mockClear();
+  vi.mocked(sendSimulatorFieldKey).mockClear();
   vi.mocked(sendSimulatorText).mockClear();
   const hidden = setup();
   await expect(hidden.keyboardDismiss(input)).resolves.toEqual({
@@ -362,7 +362,7 @@ test('dismiss observes the keyboard once and never submits or taps', async () =>
     code: 'OBSERVATION_UNAVAILABLE',
     details: { dispatched: 'no' },
   });
-  expect(sendSimulatorReturn).not.toHaveBeenCalled();
+  expect(sendSimulatorFieldKey).not.toHaveBeenCalled();
   expect(sendSimulatorText).not.toHaveBeenCalled();
   expect(sendSimulatorContact).not.toHaveBeenCalled();
 });
@@ -598,3 +598,37 @@ test('multi-touch preserves simultaneous samples and refuses a missing or displa
     }),
   );
 });
+
+test.each([false, true])(
+  'dismiss sends one toggle to a verified field (secure %s), then checks the same app',
+  async (secure) => {
+    const field = { ...node, type: secure ? 'SecureTextField' : 'TextField', focused: true };
+    const key = {
+      ...node,
+      index: 1,
+      identifier: 'key',
+      type: 'Key',
+      hittable: true,
+      rect: { x: 10, y: 610, width: 30, height: 40 },
+    };
+    const shown = setup([field, key], undefined, {
+      kind: 'derived',
+      treeBound: true,
+      derivation: 'docked-tree',
+      frame: { x: 0, y: 500, width: 390, height: 344 },
+    });
+    const hidden = await setup([field]).captureForegroundOwner();
+    const visible = await shown.captureForegroundOwner();
+    shown.captureForegroundOwner.mockResolvedValueOnce(visible).mockResolvedValueOnce(hidden);
+    vi.mocked(sendSimulatorFieldKey).mockClear();
+    await expect(shown.keyboardDismiss({ options: { appBundleId } })).resolves.toMatchObject({
+      dismissed: true,
+      visible: false,
+    });
+    expect(sendSimulatorFieldKey).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ expectedPid: 13 }),
+      { identifier: 'row', secure },
+      { x: 25, y: 630 },
+    );
+  },
+);

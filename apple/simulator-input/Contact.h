@@ -14,16 +14,19 @@ typedef struct {
   Position positions[kMaxContacts];
 } ContactFrame;
 
-// Called under the delivery observer lock. Modern lifts must match a distinct down.
+// Called under the delivery observer lock. Identified lifts must match a distinct down on modern runtimes.
 typedef struct {
   uint64_t ids[kMaxContacts];
-  unsigned count, lifted, anonymousLifts;
+  unsigned count, lifted, anonymousDowns, anonymousLifts;
 } ContactReceipts;
 
 static inline bool recordReceipt(ContactReceipts *r, unsigned fingers, uint64_t id, bool lift, bool legacy) {
-  // iOS 26.2 can report zero for every finger. Never mix anonymous and identified lifts.
-  if (legacy && lift && !id) return ++r->anonymousLifts == fingers && !r->count;
-  if (r->anonymousLifts) return false;
+  // Both 26.2 and 27.0 can report zero for every finger. Count only within a single phase.
+  if (!id) {
+    if (!lift) return ++r->anonymousDowns == fingers && !r->count && !r->anonymousLifts;
+    return ++r->anonymousLifts == fingers && !r->count && (legacy || r->anonymousDowns == fingers);
+  }
+  if (r->anonymousDowns || r->anonymousLifts) return false;
   unsigned slot = 0;
   while (slot < r->count && r->ids[slot] != id) ++slot;
   if (slot == r->count) {

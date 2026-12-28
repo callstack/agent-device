@@ -44,12 +44,12 @@ static NSString *fieldValue(id field) {
   return value;
 }
 
-static BOOL sendKey(CFTypeRef client, uint32_t usage) {
+static BOOL sendKey(CFTypeRef client, uint32_t page, uint32_t usage) {
   CFTypeRef (*key)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, Boolean, uint32_t) =
     dlsym(RTLD_DEFAULT, "IOHIDEventCreateKeyboardEvent");
   if (!key) return NO;
-  CFTypeRef down = key(NULL, mach_absolute_time(), 7, usage, true, 0);
-  CFTypeRef up = key(NULL, mach_absolute_time(), 7, usage, false, 0);
+  CFTypeRef down = key(NULL, mach_absolute_time(), page, usage, true, 0);
+  CFTypeRef up = key(NULL, mach_absolute_time(), page, usage, false, 0);
   BOOL ready = down && up && !inputStopped();
   if (ready) {
     dispatchEvent(client, down);
@@ -60,9 +60,25 @@ static BOOL sendKey(CFTypeRef client, uint32_t usage) {
   return ready;
 }
 
-static Outcome sendReturn(NSDictionary *plan) {
+static id receiverAtPoint(CGPoint point) {
+  Class cls = NSClassFromString(@"AXElement");
+  SEL hit = sel_registerName("elementAtCoordinate:withVisualPadding:");
+  return [cls respondsToSelector:hit] ? ((id (*)(id, SEL, CGPoint, BOOL))objc_msgSend)(cls, hit, point, NO) : nil;
+}
+
+static BOOL liveKeyboardKey(NSDictionary *point, int pid) {
+  if (![point isKindOfClass:NSDictionary.class] || ![point[@"x"] isKindOfClass:NSNumber.class] ||
+      ![point[@"y"] isKindOfClass:NSNumber.class]) return NO;
+  id element = receiverAtPoint(CGPointMake([point[@"x"] doubleValue], [point[@"y"] doubleValue]));
+  SEL key = sel_registerName("isKeyboardKey");
+  return elementPid(element) == pid && [element respondsToSelector:key] && ((BOOL (*)(id, SEL))objc_msgSend)(element, key);
+}
+
+static Outcome sendFieldKey(NSDictionary *plan) {
   Outcome refused = {.delivery = @"none", .failure = fail(@"keyboard_return_unavailable", @"Return requires the same focused app field")};
-  NSDictionary *field = plan[@"enter"];
+  NSDictionary *point = plan[@"dismissKey"];
+  if (point) refused.failure = fail(@"keyboard_dismiss_unavailable", @"Dismiss requires a visible keyboard and the same focused field");
+  NSDictionary *field = plan[@"field"];
   if (![field isKindOfClass:NSDictionary.class] || ![field[@"identifier"] isKindOfClass:NSString.class] ||
       ![field[@"identifier"] length] || ![field[@"secure"] isKindOfClass:NSNumber.class] ||
       ![plan[@"expectedPid"] isKindOfClass:NSNumber.class]) return refused;
@@ -71,7 +87,10 @@ static Outcome sendReturn(NSDictionary *plan) {
   if (!focused) return refused;
   CFTypeRef client = createClient(NULL);
   if (!client) return refused;
-  BOOL sent = stillFocused(focused, pid, field) && sendKey(client, 40);
+  // Consumer Eject toggles the software keyboard. Never send it without a fresh key hit.
+  const double start = nowMs();
+  BOOL sent = (!point || liveKeyboardKey(point, pid)) && stillFocused(focused, pid, field) &&
+      nowMs() - start <= kFrontReadLimitMs && (point ? sendKey(client, 12, 184) : sendKey(client, 7, 40));
   if (sent) usleep(100000); // Allow the event client to flush both keys before release.
   CFRelease(client);
   // Return can navigate or dismiss the keyboard. Never repeat it based on the next screen.
@@ -79,7 +98,7 @@ static Outcome sendReturn(NSDictionary *plan) {
 }
 
 static BOOL sendEdit(CFTypeRef client, NSString *text) {
-  if (!text.length) return sendKey(client, 42);
+  if (!text.length) return sendKey(client, 7, 42);
   CFTypeRef (*unicodeEvent)(CFAllocatorRef, uint64_t, const uint8_t *, CFIndex, uint32_t, uint32_t) =
     dlsym(RTLD_DEFAULT, "IOHIDEventCreateUnicodeEvent");
   if (!unicodeEvent) return NO;

@@ -240,10 +240,12 @@ static BOOL reportsTouchDown;
   const NSInteger kind = ((NSInteger (*)(id, SEL))objc_msgSend)(occurrence, kindSelector);
   const uint64_t identifier = ((uint64_t (*)(id, SEL))objc_msgSend)(occurrence, identifierSelector);
   // iOS 27 reports down (1) and up (2) as occurrences on the same observer.
-  if ((kind == 1 || kind == 2) && recordReceipt(&shared.hand, shared.fingers, identifier, kind == 2, false)) {
-    if (kind == 1) atomic_store(&shared.allDown, true);
-    else atomic_store(&shared.lifted, true);
-  }
+  if (kind != 1 && kind != 2) return;
+  const BOOL lift = kind == 2;
+  if (lift != atomic_load(&shared.lifting)) return;
+  const bool complete = recordReceipt(&shared.hand, shared.fingers, identifier, lift, false);
+  if (lift) atomic_store(&shared.lifted, complete);
+  else atomic_store(&shared.allDown, complete);
 }
 // A report without a process proves nothing, neither for the contact nor against it.
 - (BOOL)isExpected:(int)pid {
@@ -333,6 +335,7 @@ static BOOL start(void *(*body)(void *), void *argument) {
 }
 
 typedef struct {
+  id alert;
   NSString *delivery;
   Failure failure;
 } Outcome;
@@ -549,7 +552,8 @@ static NSData *reportLine(Outcome outcome) {
     @"ok": outcome.failure.reason ? @NO : @YES, @"delivery": outcome.delivery,
   } mutableCopy];
   if ([outcome.delivery isEqual:@"complete"] && shared.hand.anonymousLifts)
-    report[@"receipt"] = @"pid-lift-count";
+    report[@"receipt"] = shared.hand.anonymousDowns ? @"pid-down-lift-count" : @"pid-lift-count";
+  if (outcome.alert) report[@"alert"] = outcome.alert;
   report[@"reason"] = outcome.failure.reason;
   report[@"message"] = outcome.failure.message;
   NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:report options:0 error:NULL] mutableCopy];
@@ -558,6 +562,9 @@ static NSData *reportLine(Outcome outcome) {
 }
 
 // The child. It reads the touchscreen and the plan from the link, which its supervisor has checked.
+#include "TextInput.h"
+#include "Alert.h"
+
 static Outcome sendContact(void) {
   Outcome outcome = {.delivery = @"none", .failure = fail(@"unavailable", @"the contact could not be prepared; nothing was sent")};
   CGSize screen;
@@ -588,8 +595,12 @@ static Outcome sendContact(void) {
   const SEL raw = sel_registerName("axElement");
   CFTypeRef element = [wrapper respondsToSelector:raw] ? ((CFTypeRef (*)(id, SEL))objc_msgSend)(wrapper, raw) : NULL;
   if (settled && (!element || !start(watchApp, (void *)CFRetain(element)))) return outcome;
-  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  outcome = perform(client, points, count, settled, screen);
+  if (plan[@"alert"] && !matchesDialog(plan, screen, points[0].positions[0])) {
+    outcome.failure = fail(@"alert-changed", @"the alert or its button changed before dispatch");
+  } else {
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    outcome = perform(client, points, count, settled, screen);
+  }
   @synchronized (observer) {
     atomic_store(&shared.observing, false);
   }
@@ -663,7 +674,6 @@ static void dispatchCancel(void *context) {
 
 typedef struct { pid_t pid; int link; } Sender;
 
-#include "TextInput.h"
 
 static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOOL *ready) {
   Outcome outcome = {.delivery = @"none"};
@@ -675,8 +685,13 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
     if (!*ready) outcome.failure = fail(@"unavailable", @"touch sender did not start");
     return reportLine(outcome);
   }
-  if ([plan isKindOfClass:NSDictionary.class] && (plan[@"text"] || plan[@"enter"])) {
-    outcome = plan[@"enter"] ? sendReturn(plan) : typeText(plan);
+  if ([plan isKindOfClass:NSDictionary.class] && [plan[@"alert"] isKindOfClass:NSString.class] && !plan[@"choice"]) {
+    outcome.alert = readDialog(plan[@"alert"], screen, nil) ?: @{};
+    *ready = YES;
+    return reportLine(outcome);
+  }
+  if ([plan isKindOfClass:NSDictionary.class] && (plan[@"text"] || plan[@"field"])) {
+    outcome = plan[@"field"] ? sendFieldKey(plan) : typeText(plan);
     *ready = !outcome.failure.reason;
     return reportLine(outcome);
   }

@@ -25,6 +25,7 @@ export const SIMULATOR_INPUT_SOURCES = [
   'Contact.h',
   'Supervisor.h',
   'TextInput.h',
+  'Alert.h',
   'Entitlements.plist',
 ] as const;
 

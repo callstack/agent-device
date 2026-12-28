@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <UserNotifications/UserNotifications.h>
 #import <mach-o/dyld.h>
 #import <unistd.h>
 
@@ -154,7 +155,26 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
             [field selectAll:nil];
         }
     }
+    if ([scenario isEqual:@"permission"]) {
+        [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                logEvent(@"permission", @{@"granted":@(granted), @"error":@(error.code)});
+            });
+        }];
+    }
+    if ([scenario isEqual:@"alert"]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Save changes?" message:@"Choose an action." preferredStyle:UIAlertControllerStyleAlert];
+        for (NSString *label in @[@"Cancel",@"Save"]) {
+            [alert addAction:[UIAlertAction actionWithTitle:label style:[label isEqual:@"Cancel"] ? UIAlertActionStyleCancel : UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                logEvent(@"alert",@{@"choice":action.title});
+            }]];
+        }
+        [self presentViewController:alert animated:YES completion:nil];
+    }
     logEvent(@"ready",@{@"images":images(),@"table":NSStringFromCGRect(self.table.frame)});
+}
+- (void)textFieldDidEndEditing:(UITextField *)field {
+    logEvent(@"ended", @{@"secure":@(field.secureTextEntry)});
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     logEvent(@"return", @{@"secure":@(field.secureTextEntry), @"matched":@([field.text isEqual:@"Sample7!"])});

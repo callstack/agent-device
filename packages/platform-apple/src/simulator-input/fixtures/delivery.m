@@ -55,6 +55,7 @@ int main(void) {
     event.touchIdentifier = 80;
     [listener touchDeliveryDidObserveOccurrence:event];
     assert(atomic_load(&shared.allDown));
+    atomic_store(&shared.lifting, true);
     event.kind = 2;
     [listener touchDeliveryDidObserveOccurrence:event];
     event.touchIdentifier = 70;
@@ -65,6 +66,25 @@ int main(void) {
     assert(atomic_load(&shared.lifted));
 
     shared.hand = (ContactReceipts){0};
+    atomic_store(&shared.lifted, false);
+    atomic_store(&shared.allDown, false);
+    atomic_store(&shared.lifting, false);
+    event.kind = 1;
+    event.touchIdentifier = 0;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!atomic_load(&shared.allDown));
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(atomic_load(&shared.allDown));
+    event.kind = 2;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!shared.hand.anonymousLifts);
+    atomic_store(&shared.lifting, true);
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!atomic_load(&shared.lifted));
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(atomic_load(&shared.lifted));
+    shared.hand = (ContactReceipts){0};
+    atomic_store(&shared.lifting, false);
     atomic_store(&shared.lifted, false);
     atomic_store(&shared.allDown, false);
     reportsTouchDown = NO;

@@ -37,7 +37,13 @@ export type SimulatorContact = InputTarget &
 
 /** What the helper proved. Anything but `none` may have acted on the app. */
 type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete' | 'sent';
-type Report = Readonly<{ ok: boolean; delivery: Delivery; reason?: string; message?: string }>;
+type Report = Readonly<{
+  alert?: unknown;
+  ok: boolean;
+  delivery: Delivery;
+  reason?: string;
+  message?: string;
+}>;
 
 const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete', 'sent'];
 const MAX_POINTS = 2_000;
@@ -64,7 +70,7 @@ export async function prepareSimulatorContact(signal: AbortSignal): Promise<void
  * An abort during the contact cancels the touch. The promise rejects once the helper has ended, not at once.
  */
 export async function sendSimulatorContact(contact: SimulatorContact): Promise<void> {
-  return sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms, contact.settledScroll);
+  await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms, contact.settledScroll);
 }
 
 export type FillField = Readonly<{ identifier: string; secure: boolean }>;
@@ -84,12 +90,18 @@ export function validateSimulatorText(text: string, fill?: FillField) {
     );
   }
 }
-export async function sendSimulatorReturn(target: InputTarget, field: FillField): Promise<void> {
+export async function sendSimulatorFieldKey(
+  target: InputTarget,
+  field: FillField,
+  dismissKey?: Point,
+): Promise<void> {
   if (!validTarget(target) || !field.identifier.trim())
-    throw notSent(new AppError('INVALID_ARGS', 'Return requires an identified app field.'));
-  return sendPlan(
+    throw notSent(
+      new AppError('INVALID_ARGS', 'A keyboard action requires an identified app field.'),
+    );
+  await sendPlan(
     target,
-    JSON.stringify({ expectedPid: target.expectedPid, enter: field }),
+    JSON.stringify({ expectedPid: target.expectedPid, field, dismissKey }),
     0,
     false,
     'sent',
@@ -104,21 +116,48 @@ export async function sendSimulatorText(
   if (!validTarget(target))
     throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
   validateSimulatorText(text, fill);
-  return sendPlan(
-    target,
-    JSON.stringify({ expectedPid: target.expectedPid, text, fill }),
-    0,
+  await sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text, fill }), 0, false);
+}
+
+export type AlertChoice = {
+  observation: unknown;
+  label: string;
+  pid: number;
+  x: number;
+  y: number;
+};
+export async function requestSimulatorAlert(
+  target: SupervisorTarget,
+  app: string,
+  choice?: AlertChoice,
+) {
+  if (!choice)
+    return (await sendPlan(target, JSON.stringify({ alert: app }), 0, false, 'none')).alert;
+  const { pid, x, y } = choice;
+  await sendPlan(
+    { ...target, expectedPid: pid },
+    JSON.stringify({
+      alert: app,
+      choice,
+      expectedPid: pid,
+      points: [
+        [0, x, y],
+        [50, x, y],
+      ],
+      settled: false,
+    }),
+    50,
     false,
   );
 }
 
 async function sendPlan(
-  contact: InputTarget,
+  contact: SupervisorTarget,
   plan: string,
   durationMs: number,
   settledScroll: boolean,
   expected: Delivery = 'complete',
-): Promise<void> {
+): Promise<Report> {
   const { signal } = contact;
   if (hasScopedAppleToolProvider()) {
     throw notSent(
@@ -140,7 +179,7 @@ async function sendPlan(
   }
   const report = await runHelper(contact, { binary, toolchain, plan, durationMs, settledScroll });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
-  if (report.ok && report.delivery === expected) return;
+  if (report.ok && report.delivery === expected) return report;
   throw failureOf(
     report,
     new AppError('COMMAND_FAILED', report.message ?? 'the simulator input failed', {
@@ -401,7 +440,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
       report.ok &&
       (report.delivery === 'complete' ||
         report.delivery === 'sent' ||
-        (helper.plan === PREPARE && report.delivery === 'none')) &&
+        report.delivery === 'none') &&
       !scope.aborted &&
       !signal?.aborted
     ) {

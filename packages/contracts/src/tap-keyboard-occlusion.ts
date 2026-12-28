@@ -367,6 +367,23 @@ export function observeCompleteTreeKeyboard(
   params: Readonly<{ nodes: readonly RawSnapshotNode[]; viewport: Rect | null; complete: boolean }>,
 ): SnapshotKeyboardBandFact {
   const fact = observeProviderKeyboard(params);
+  // After hardware dismissal UIKit can retain the entire keyboard below the screen.
+  if (params.complete && params.viewport && fact.kind === 'tree-rejected') {
+    const bottom = params.viewport.y + params.viewport.height;
+    const keys = params.nodes.filter((n) => n.type === 'Keyboard' || n.type === 'Key');
+    if (
+      keys.some((n) => n.type === 'Keyboard' && n.role === 'UIKeyboardAutomatic') &&
+      keys.some((n) => n.type === 'Key') &&
+      keys.every(
+        (n) =>
+          n.hittable === false &&
+          n.rect &&
+          n.rect.y >= bottom &&
+          (n.type === 'Key' || n.rect.height > 0),
+      )
+    )
+      return { kind: 'absent', treeBound: true };
+  }
   if (fact.kind !== 'unmeasurable' || !params.complete) return fact;
   return params.nodes.some(isKeyboardTraceNode) ? fact : { kind: 'absent', treeBound: true };
 }
