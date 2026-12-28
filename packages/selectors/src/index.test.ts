@@ -282,3 +282,12 @@ test('the façade exposes no resolver at all, and the engine door exposes only t
     assert.ok(!names.includes('selectorResolutionKnobs'), `${surface}: knob derivation`);
   }
 });
+
+test('selector recovery hints suggest only the read-only find', () => {
+  const diagnostics = [[], [{ selector: 'label="Save"', matches: 2 }]];
+  for (const entry of diagnostics) {
+    const hint = selectorsFacade.selectorFailureHint(entry);
+    assert.match(hint, /find "<text>" list/);
+    assert.doesNotMatch(hint, /\bfind (?!"<text>" list)/);
+  }
+});

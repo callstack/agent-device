@@ -7,6 +7,7 @@ import {
   type FindLocator,
   type SelectorResolutionPolicy,
 } from '@agent-device/selectors';
+import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import { findOneNodeCandidates } from '@agent-device/selectors/selector-pipeline';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
@@ -73,6 +74,7 @@ export function resolveFindMatch(params: {
       // mutation that may have reached the device.
       response: errorResponse('COMMAND_FAILED', FIND_NO_MATCH_MESSAGE, {
         dispatched: 'no',
+        reason: INTERACTION_ERROR_REASONS.selectorNotFound.reason,
         hint: action === 'click' ? FIND_CLICK_NO_MATCH_HINT : FIND_NO_MATCH_HINT,
       }),
     };

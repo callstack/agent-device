@@ -1,10 +1,8 @@
 import {
   checkIsPredicate,
   evaluateIsPredicate,
-  formatSelectorFailure,
   IS_TEXT_VALUE_REQUIRED_MESSAGE,
   readSelectorAlternatives,
-  selectorFailureHint,
   type IsPredicate,
 } from '@agent-device/selectors';
 import { resolveSelectorPipeline } from '@agent-device/selectors/selector-pipeline';
@@ -23,6 +21,7 @@ import {
   captureSelectorSnapshot,
   observationReadFailure,
   refuseClippedText,
+  selectorNotFoundFailure,
 } from './selector-read-shared.ts';
 import { deriveSelectorCapturePolicy } from './selector-capture-policy.ts';
 import { absenceCaptureOptionRefusal } from '@agent-device/selectors/absence-observation';
@@ -112,13 +111,7 @@ async function resolveExistsPredicate(
     { platform: runtime.backend.platform },
   );
   if (matched.kind !== 'target') {
-    throw new AppError(
-      'COMMAND_FAILED',
-      formatSelectorFailure(selectorExpression, [], { unique: false }),
-      {
-        hint: selectorFailureHint([]),
-      },
-    );
+    throw selectorNotFoundFailure(selectorExpression, { unique: false });
   }
   return {
     predicate: 'exists',
