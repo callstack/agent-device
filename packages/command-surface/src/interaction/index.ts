@@ -697,7 +697,7 @@ const isCommandFacet = defineCommandFacet({
     summary: 'Check a UI predicate on a selector',
     searchHint: 'assert enabled',
     cliDetail:
-      'is text refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
+      'is text compares the same text that get text prints. It refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
   },
   metadata: metadata('is'),
   run: (client, input) => client.interactions.is(input as IsOptions),

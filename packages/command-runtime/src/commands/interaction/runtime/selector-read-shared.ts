@@ -28,7 +28,7 @@ import type { SelectorPipelineOutcome } from '@agent-device/selectors/selector-p
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import { elementMatchCandidateDetails } from '@agent-device/capture-kit/snapshot-lines';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
-import { extractReadableText } from '@agent-device/capture-kit/text-surface';
+import { extractReadableText } from '@agent-device/contracts/snapshot';
 import { toBackendContext } from '../../runtime-common.ts';
 import { findNodeByLabel } from './selector-read-utils.ts';
 

@@ -5,7 +5,7 @@ import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
-  extractNodeText,
+  extractReadableText,
   isUsefulVisibilityAnchor,
   type SnapshotVisibility,
 } from '@agent-device/contracts/snapshot';
@@ -72,7 +72,7 @@ export function evaluateIsPredicate(params: {
   platform: Platform | PublicPlatform;
 }): { pass: boolean; actualText: string; details: string } {
   const { predicate, node, visibility, expectedText, platform } = params;
-  const actualText = extractNodeText(node);
+  const actualText = extractReadableText(node);
   const editable = isNodeEditable(node, platform);
   const selected = node.selected === true;
   // iOS can publish 'mixed' (ios-node-interpretation.ts); like an absent fact it is not checked.
