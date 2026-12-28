@@ -316,7 +316,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       }
 
       // A proof names the process the caller proved; a relaunch since then is a different owner.
-      if (proof && target.pid !== proof.pid)
+      if (proof && 'pid' in proof && target.pid !== proof.pid)
         return await fallback(input, { code: 'foreground-owner-changed' });
       const request = requestFor(input);
       const outcome = await source.acquire({

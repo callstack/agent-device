@@ -206,12 +206,12 @@ export type SnapshotOptions = BaseSnapshotOptions & {
    */
   transient?: Readonly<{ settleBy: number }>;
   /**
-   * The bridge read must prove that `pid`, the owner the caller already named, owns the screen for
+   * The bridge read must prove that the pinned pid or the resolved app process owns the screen for
    * the whole capture: the read targets that exact process, requires measured full-screen window
    * geometry before and after it, and refuses while a system surface host runs around it, whatever
    * an earlier runner probe said. The caller's fallback refuses instead of reading.
    */
-  foregroundOwnerProof?: Readonly<{ pid: number }>;
+  foregroundOwnerProof?: Readonly<{ pid: number } | { resolvedTarget: true }>;
   /**
    * Capture whichever app owns the screen, with no `appBundleId` given: the source names the owner,
    * reads it under `foregroundOwnerProof`, and reports it as `foregroundOwnerApp`. Nothing is
