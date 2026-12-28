@@ -50,7 +50,7 @@ import {
   type RemoteConnectionState,
   type RemoteConnectionRequestMetadata,
 } from '@agent-device/remote/remote-connection-state';
-import { AppError, errorMessage } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import {
   isInactiveLeaseError,
   remoteSessionRequiredError,
@@ -70,6 +70,7 @@ import {
 } from '../connection/connect-provider-adapters.ts';
 import {
   connectionPlatformConflict,
+  endProviderLease,
   releaseRemoteConnectionLease,
   resolveRequestedLeaseBackend,
 } from './connection-lease-transaction.ts';
@@ -508,7 +509,7 @@ function scopeConnectProfile(
 export const disconnectCommand: ClientCommandHandler = async (params) => {
   const outcome = await disconnectSession(params);
   if (params.onDisconnected) params.onDisconnected(outcome);
-  else await writeCommandOutput(params.flags, outcome.data, () => outcome.text);
+  else await writeCommandOutput(params.flags, outcome.data, outcome.text);
   return true;
 };
 
@@ -635,7 +636,8 @@ async function disconnectForget(
   }
   return {
     data: { connected: false, session: location.session, released: false, forgotten: true },
-    text: `Cleared local hosted connection "${location.session}".`,
+    text: () => `Cleared local hosted connection "${location.session}".`,
+    status: 'forgotten',
   };
 }
 
@@ -652,7 +654,8 @@ async function disconnectLegacyCloud(
   removeGeneratedRemoteConfigIfUnused({ stateDir, remoteConfigPath: state.remoteConfigPath });
   return {
     data: { connected: false, session: state.session, released: true },
-    text: `Ended cloud session "${state.session}".`,
+    text: () => `Ended cloud session "${state.session}".`,
+    status: 'released',
   };
 }
 
@@ -688,19 +691,23 @@ async function disconnectCloud(
     const cloudSessionId = result.sessionId;
     return {
       data: { session, cloudSessionId, released: false, charge: pendingCharge },
-      text: `Cloud stop still pending. Retry disconnect.\n${renderCharge(cloudSessionId, pendingCharge)}`,
-      unreleased: true,
+      text: () =>
+        `Cloud stop still pending. Retry disconnect.\n${renderCharge(cloudSessionId, pendingCharge)}`,
+      status: 'unreleased',
     };
   }
   removeCloudConnection(connection.location);
   const { cloudSessionId, leaseReleaseError, charge } = result;
-  const lines = [`Ended cloud session "${session}".`];
-  if (leaseReleaseError) lines[0] += ` ${leaseReleaseWarning(session, leaseReleaseError)}`;
-  if (charge && cloudSessionId) lines.push(renderCharge(cloudSessionId, charge));
-  if (cloudSessionId) lines.push(`Cloud session: ${cloudSessionId}`);
   return {
     data: { connected: false, session, cloudSessionId, released: true, charge, leaseReleaseError },
-    text: lines.join('\n'),
+    text: () => {
+      const lines = [`Ended cloud session "${session}".`];
+      if (leaseReleaseError) lines[0] += ` ${leaseReleaseWarning(session, leaseReleaseError)}`;
+      if (charge && cloudSessionId) lines.push(renderCharge(cloudSessionId, charge));
+      if (cloudSessionId) lines.push(`Cloud session: ${cloudSessionId}`);
+      return lines.join('\n');
+    },
+    status: 'released',
   };
 }
 
@@ -722,21 +729,13 @@ async function disconnectProvider(
     }
   }
   await stopMetroCleanup(state.metro);
-  let released = false;
-  let releaseError: string | undefined;
-  if (state.leaseId) {
-    try {
-      const release = await releaseRemoteConnectionLease(client, state, flags.daemonAuthToken);
-      released = release.released;
-      providerData ??= release.provider;
-    } catch (error) {
-      // An inactive lease is already gone. Any other failure leaves a live lease whose only local
-      // record is removed below, so the output must name it.
-      if (!isInactiveLeaseError(error)) releaseError = errorMessage(error);
-    }
-  }
-  // `--all` runs unattended and is retried, so a failed release keeps its record for the retry.
-  const kept = Boolean(flags.disconnectAll && releaseError);
+  const lease = await endProviderLease(client, state, flags.daemonAuthToken);
+  providerData ??= lease.provider;
+  // `--all` runs unattended and is retried, so an unconfirmed release keeps its record. The single
+  // command removes the only local record of a lease that failed to end, so its output names it.
+  const kept = flags.disconnectAll === true && !lease.confirmed;
+  const releaseError =
+    lease.error || (kept ? 'the daemon did not confirm the lease release' : undefined);
   if (!kept) removeRemoteConnectionState({ stateDir, session: connectedSession });
   // A failed release keeps the profile: retrying that release needs it.
   if (!releaseError) {
@@ -746,14 +745,15 @@ async function disconnectProvider(
     data: {
       connected: kept,
       session: connectedSession,
-      released,
+      released: lease.released,
       ...(releaseError ? { leaseId: state.leaseId, releaseError } : {}),
       ...(providerData ? { provider: providerData } : {}),
     },
-    text: kept
-      ? `Could not release lease ${state.leaseId}: ${releaseError}. Retry disconnect.`
-      : renderDisconnectOutput(state, providerData, releaseError),
-    ...(releaseError ? { unreleased: true } : {}),
+    text: () =>
+      kept
+        ? `Could not release lease ${state.leaseId}: ${releaseError}. Retry disconnect.`
+        : renderDisconnectOutput(state, providerData, releaseError),
+    status: lease.confirmed ? 'released' : 'unreleased',
   };
 }
 
@@ -770,7 +770,7 @@ export const connectionCommand: ClientCommandHandler = async (input) => {
   const { session, state, stateDir } = readRequestedConnectionState(flags, host);
   if (!state) {
     const { data, text } = noRemoteConnection(session);
-    await writeCommandOutput(flags, data, () => text);
+    await writeCommandOutput(flags, data, text);
     return true;
   }
   // A hosted connection shows its lease, device and vendor only to a caller admitted to use it.
@@ -864,7 +864,8 @@ function resolveConnectionStateDir(flags: CliFlags, host: HostEnvironment): stri
 function noRemoteConnection(session: string): DisconnectOutcome {
   return {
     data: { connected: false, session },
-    text: `No remote connection for "${session}".`,
+    text: () => `No remote connection for "${session}".`,
+    status: 'nothing-saved',
   };
 }
 

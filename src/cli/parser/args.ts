@@ -226,27 +226,22 @@ export function finalizeParsedArgs(
   const disallowed = parsed.providedFlags.filter(
     (entry) => !isFlagAcceptedForRequest(entry.key, parsed.command, flags.help),
   );
-  if (disallowed.length > 0) {
-    const message = formatUnsupportedFlagMessage(parsed.command, disallowed);
-    if (strictFlags) {
-      throw new AppError('INVALID_ARGS', message);
-    }
+  // Lenient parsing warns about a refused flag and drops it.
+  const refuse = (message: string, refused: readonly { key: FlagKey }[]) => {
+    if (strictFlags) throw new AppError('INVALID_ARGS', message);
     warnings.push(message);
-    for (const entry of disallowed) {
-      delete (flags as Record<string, unknown>)[entry.key];
-    }
+    for (const { key } of refused) delete (flags as Record<string, unknown>)[key];
+  };
+  if (disallowed.length > 0) {
+    refuse(formatUnsupportedFlagMessage(parsed.command, disallowed), disallowed);
   }
 
   const unread = findFlagsTheActionCannotRead(parsed);
   if (unread !== undefined) {
-    const message = formatUnreadActionFlagMessage(parsed.command, unread.action, unread.flags);
-    if (strictFlags) {
-      throw new AppError('INVALID_ARGS', message);
-    }
-    warnings.push(message);
-    for (const entry of unread.flags) {
-      delete (flags as Record<string, unknown>)[entry.key];
-    }
+    refuse(
+      formatUnreadActionFlagMessage(parsed.command, unread.action, unread.flags),
+      unread.flags,
+    );
   }
   for (const key of Object.keys(flags) as FlagKey[]) {
     if (flags[key] === undefined) continue;
@@ -290,7 +285,7 @@ function assertNoConflictingBackModeFlags(parsed: RawParsedArgs): void {
 }
 
 function assertDisconnectAllNamesNoConnection(parsed: RawParsedArgs): void {
-  const naming = ['session', 'remoteConfig', 'forget'];
+  const naming = ['session', 'remoteConfig', 'daemonAuthToken', 'forget'];
   const refused = parsed.providedFlags.find(({ key }) => naming.includes(key));
   if (!parsed.flags.disconnectAll || !refused) return;
   throw new AppError(

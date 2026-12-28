@@ -327,6 +327,16 @@ export function generatableCliSurface(): { commands: string[]; flagKeys: string[
 /** The classes this generator declares, so its coverage test needs no hand-kept list. */
 export const CLI_MUTATION_NAMES: readonly string[] = CLI_MUTATIONS.map((mutation) => mutation.name);
 
+/** Flags the parser refuses beside the key, so a valid case drops them. A pinned seed covers the refusal. */
+const EXCLUDED_BESIDE: Readonly<Record<string, readonly string[]>> = {
+  disconnectAll: ['session', 'remoteConfig', 'daemonAuthToken', 'forget'],
+};
+
+function withoutExcludedFlags(flags: FlagDefinition[]): FlagDefinition[] {
+  const excluded = new Set(flags.flatMap(({ key }) => EXCLUDED_BESIDE[key] ?? []));
+  return flags.filter(({ key }) => !excluded.has(key));
+}
+
 const cliBaseArb: fc.Arbitrary<CliBase> = fc
   .record({
     surfaceIndex: fc.nat(),
@@ -346,7 +356,12 @@ const cliBaseArb: fc.Arbitrary<CliBase> = fc
           .map((definition) => [definition.key, definition]),
       ).values(),
     ];
-    return { surface, positionals: positionals.slice(0, maxPositionals), flags, salt };
+    return {
+      surface,
+      positionals: positionals.slice(0, maxPositionals),
+      flags: withoutExcludedFlags(flags),
+      salt,
+    };
   });
 
 /** Mutation indices expanded by weight, so command-validation classes take the larger share. */

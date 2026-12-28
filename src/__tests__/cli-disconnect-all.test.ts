@@ -37,9 +37,16 @@ async function twoBookings() {
   return { env, broker };
 }
 
-function seedDirect(env: ReturnType<typeof cloudEnv>, session: string) {
+function seedDirect(
+  env: ReturnType<typeof cloudEnv>,
+  session: string,
+  options: { leaseBackend?: 'android-instance' | 'macos-app'; profileStateDir?: string } = {},
+) {
   const remoteConfigPath = path.join(env.AGENT_DEVICE_STATE_DIR, 'remote.json');
-  fs.writeFileSync(remoteConfigPath, JSON.stringify({ daemonBaseUrl: 'https://daemon.example' }));
+  fs.writeFileSync(
+    remoteConfigPath,
+    JSON.stringify({ daemonBaseUrl: 'https://daemon.example', stateDir: options.profileStateDir }),
+  );
   seedConnectionState({
     stateDir: env.AGENT_DEVICE_STATE_DIR,
     state: {
@@ -48,7 +55,7 @@ function seedDirect(env: ReturnType<typeof cloudEnv>, session: string) {
       tenant: 'acme',
       runId: 'run-1',
       leaseId: 'lease-1',
-      leaseBackend: 'android-instance',
+      leaseBackend: options.leaseBackend ?? 'android-instance',
       daemon: { baseUrl: 'https://daemon.example' },
     },
   });
@@ -183,6 +190,91 @@ test('a direct provider session keeps its record until a retry releases the leas
   expect(readRemoteConnectionState(at(env, 'direct'))).toBeNull();
 });
 
+const directEnv = () => ({ ...cloudEnv(), AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'direct-token' });
+
+test.each([
+  { reply: { released: false }, code: 1, kept: true },
+  { reply: { released: false, absent: true }, code: null, kept: false },
+])('a direct release answered with $reply exits $code', async ({ reply, code, kept }) => {
+  const env = directEnv();
+  seedDirect(env, 'direct');
+  const result = await runCliCapture(disconnectAll, {
+    env,
+    sendToDaemon: async (req) => ({ ok: true, data: req.command === 'lease_release' ? reply : {} }),
+  });
+  expect(result.code, result.stdout).toBe(code);
+  const [entry] = JSON.parse(result.stdout).data.sessions;
+  expect(entry).toMatchObject({ connected: kept, session: 'direct', released: false });
+  expect(entry.leaseId).toBe(kept ? 'lease-1' : undefined);
+  expect(readRemoteConnectionState(at(env, 'direct'))?.leaseId).toBe(kept ? 'lease-1' : undefined);
+});
+
+test('a release that fails without a message keeps the record', async () => {
+  const env = directEnv();
+  seedDirect(env, 'direct');
+  const result = await runCliCapture(disconnectAll, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'lease_release'
+        ? { ok: false, error: { code: 'COMMAND_FAILED', message: '' } }
+        : { ok: true, data: {} },
+  });
+  expect(result.code).toBe(1);
+  expect(readRemoteConnectionState(at(env, 'direct'))?.leaseId).toBe('lease-1');
+});
+
+test('a lease that the host ends itself needs no confirmation', async () => {
+  const env = directEnv();
+  seedDirect(env, 'mac', { leaseBackend: 'macos-app' });
+  const result = await runCliCapture(disconnectAll, { env });
+  expect(result.code, result.stdout).toBeNull();
+  expect(result.calls.map(({ command }) => command)).not.toContain('lease_release');
+  expect(readRemoteConnectionState(at(env, 'mac'))).toBeNull();
+});
+
+test('a profile cannot send a session to another state directory', async () => {
+  const env = directEnv();
+  const other = cloudEnv().AGENT_DEVICE_STATE_DIR;
+  seedDirect(env, 'direct', { profileStateDir: other });
+  const result = await runCliCapture(disconnectAll, {
+    env,
+    defaultResponse: { ok: true, data: { released: true } },
+  });
+  expect(result.code, result.stdout).toBeNull();
+  expect(result.calls.map(({ flags }) => flags?.stateDir)).not.toContain(other);
+  expect(result.calls.map(({ flags }) => flags?.stateDir)).toContain(env.AGENT_DEVICE_STATE_DIR);
+  expect(fs.readdirSync(other)).toEqual([]);
+});
+
+test('damaged and misplaced records are reported, kept and never dispatched', async () => {
+  const env = directEnv();
+  seedDirect(env, 'direct');
+  const records = path.join(env.AGENT_DEVICE_STATE_DIR, 'remote-connections');
+  const saved = JSON.parse(fs.readFileSync(path.join(records, 'direct.json'), 'utf8'));
+  const damaged = {
+    'invalid.json': { ...saved, session: 'invalid', updatedAt: null },
+    'misplaced.json': { ...saved, session: 'elsewhere' },
+    'pointer.json': { session: 'pointer' },
+  };
+  for (const [name, record] of Object.entries(damaged)) {
+    fs.writeFileSync(path.join(records, name), JSON.stringify(record));
+  }
+  const result = await runCliCapture(disconnectAll, {
+    env,
+    defaultResponse: { ok: true, data: { released: true } },
+  });
+  expect(result.code).toBe(1);
+  const { sessions } = JSON.parse(result.stdout).data;
+  expect(sessions).toHaveLength(4);
+  expect(sessions).toContainEqual({ connected: false, session: 'direct', released: true });
+  const failed = sessions.filter((entry: any) => entry.error);
+  expect(failed.map((entry: any) => path.basename(entry.error.details.recordPath)).sort()).toEqual(
+    Object.keys(damaged),
+  );
+  expect(result.calls.every(({ session }) => session === 'direct')).toBe(true);
+  expect(fs.readdirSync(records).sort()).toEqual(Object.keys(damaged));
+});
+
 test('a record that names no session fails the run and does not stop the others', async () => {
   const env = { ...cloudEnv(), AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'direct-token' };
   seedDirect(env, 'direct');
@@ -214,18 +306,20 @@ test('an empty state directory exits 0', async () => {
   expect(text.stdout).toBe('No remote connections.\n');
 });
 
-test.each([['--session', 'first'], ['--remote-config', 'remote.json'], ['--forget']])(
-  'refuses --all with %s before it releases anything',
-  async (...flags) => {
-    const { env, broker } = await twoBookings();
-    const cwd = env.AGENT_DEVICE_STATE_DIR;
-    fs.writeFileSync(path.join(cwd, 'remote.json'), '{}');
-    const result = await runCliCapture([...disconnectAll, ...flags], { env, cwd });
-    expect(result.code).toBe(1);
-    const { error } = JSON.parse(result.stdout);
-    expect(error.code).toBe('INVALID_ARGS');
-    expect(error.message).toContain(flags[0]);
-    expect(broker).not.toHaveBeenCalled();
-    expect(readCloudConnection(at(env, 'first'))?.id).toBe(hostedDevice.id);
-  },
-);
+test.each([
+  ['--session', 'first'],
+  ['--remote-config', 'remote.json'],
+  ['--daemon-auth-token', 'typed-token'],
+  ['--forget'],
+])('refuses --all with %s before it releases anything', async (...flags) => {
+  const { env, broker } = await twoBookings();
+  const cwd = env.AGENT_DEVICE_STATE_DIR;
+  fs.writeFileSync(path.join(cwd, 'remote.json'), '{}');
+  const result = await runCliCapture([...disconnectAll, ...flags], { env, cwd });
+  expect(result.code).toBe(1);
+  const { error } = JSON.parse(result.stdout);
+  expect(error.code).toBe('INVALID_ARGS');
+  expect(error.message).toContain(flags[0]);
+  expect(broker).not.toHaveBeenCalled();
+  expect(readCloudConnection(at(env, 'first'))?.id).toBe(hostedDevice.id);
+});

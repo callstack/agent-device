@@ -40,9 +40,9 @@ export type ClientCommandParams = {
 /** What one `disconnect` reports. */
 export type DisconnectOutcome = {
   data: Record<string, unknown>;
-  text: string;
-  /** The release failed or is still pending, so a device may still be held. */
-  unreleased?: true;
+  text: () => string;
+  /** `unreleased`: the release failed, is pending or was not confirmed, so a device may still be held. */
+  status: 'released' | 'nothing-saved' | 'forgotten' | 'unreleased';
 };
 
 /**

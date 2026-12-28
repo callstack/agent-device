@@ -226,21 +226,6 @@ export function readRecordFile(filePath: string): RecordFile {
     : { kind: 'unknown', cause: 'The file names no session.' };
 }
 
-/** The session of every saved connection, or the refusal for a file that names none. */
-export function listRemoteConnectionSessions(stateDir: string): Array<string | AppError> {
-  if (lacksRemoteConnectionRecords(stateDir)) return [];
-  const recordsDir = remoteConnectionRecordsDir(stateDir);
-  const names = fs.readdirSync(recordsDir).filter((name) => name.endsWith('.json'));
-  return names.flatMap((name): Array<string | AppError> => {
-    const source = path.join(recordsDir, name);
-    const file = readRecordFile(source);
-    if (file.kind === 'unknown') {
-      return [recordOwnerUnknownError(path.basename(name, '.json'), source, file.cause)];
-    }
-    return file.kind === 'absent' || isActiveSessionPointer(file.record) ? [] : [file.session];
-  });
-}
-
 /** Whether a parsed file is an active-session pointer, which holds only the session it points at. */
 export function isActiveSessionPointer(record: Record<string, unknown>): boolean {
   return Object.keys(record).every((key) => key === 'session');

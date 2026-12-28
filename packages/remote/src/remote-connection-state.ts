@@ -57,8 +57,6 @@ import {
   writeJsonFile,
 } from './remote-connection-records.ts';
 
-export { listRemoteConnectionSessions } from './remote-connection-records.ts';
-
 export type CloudSessionBinding = {
   id: string;
   baseUrl: string;
@@ -278,6 +276,39 @@ export function readRemoteConnectionState(options: {
 }): RemoteConnectionState | null {
   const observed = observeRemoteConnectionState(options);
   return observed.kind === 'valid' ? observed.state : null;
+}
+
+/**
+ * The session of every valid saved connection, or the refusal for a file that is damaged or not at a
+ * path of the session it names. Reads only.
+ */
+export function listRemoteConnectionSessions(stateDir: string): Array<string | AppError> {
+  if (lacksRemoteConnectionRecords(stateDir)) return [];
+  const recordsDir = remoteConnectionRecordsDir(stateDir);
+  const names = fs.readdirSync(recordsDir).filter((name) => name.endsWith('.json'));
+  return names.flatMap((name) => listedSession(stateDir, path.join(recordsDir, name)) ?? []);
+}
+
+function listedSession(stateDir: string, source: string): string | AppError | undefined {
+  const file = readRecordFile(source);
+  if (file.kind === 'absent') return undefined;
+  const fileSession = path.basename(source, '.json');
+  if (file.kind === 'unknown') return recordOwnerUnknownError(fileSession, source, file.cause);
+  const { session, record } = file;
+  if (source === activeConnectionStatePath(stateDir) && isActiveSessionPointer(record)) {
+    return undefined;
+  }
+  const recordsDir = path.dirname(source);
+  if (
+    canonicalRemoteConnectionStatePath(recordsDir, session) !== source &&
+    !isMovableLegacyRecord(recordsDir, source, file)
+  ) {
+    const message = 'The saved connection belongs to a different session.';
+    return sessionMismatchError(fileSession, source, message);
+  }
+  return observedRemoteConnectionState(session, source, record).kind === 'valid'
+    ? session
+    : recordOwnerUnknownError(session, source, 'The file holds no valid connection.');
 }
 
 export function observeRemoteConnectionState(options: {

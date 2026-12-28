@@ -16,6 +16,7 @@ import { writeCommandOutput } from './shared.ts';
 /**
  * Runs `disconnect --session <name>` for every connection saved in the state directory, all at the
  * same time: each session has its own lock, and the shared records change in synchronous steps.
+ * Every run gets the scanned directory as its state directory, whatever its profile names.
  */
 export async function disconnectAll(
   host: HostEnvironment,
@@ -37,7 +38,10 @@ export async function disconnectAll(
     if (typeof session !== 'string') return failedOutcome(session);
     try {
       const reported = Promise.withResolvers<DisconnectOutcome>();
-      await disconnect({ ...flags, session, remoteConfig: undefined }, reported.resolve);
+      await disconnect(
+        { ...flags, stateDir: baseDir, session, remoteConfig: undefined },
+        reported.resolve,
+      );
       return await reported.promise;
     } catch (error) {
       return failedOutcome(error, session);
@@ -50,8 +54,10 @@ export async function disconnectAll(
         session: typeof session === 'string' ? session : undefined,
       };
       const outcome = await withDiagnosticsScope(scope, () => release(session));
-      const line = outcome.text.replaceAll(/\s*\n\s*/g, ' ');
-      if (!flags.json) writeStdout(`${outcome.data.session ?? '(unknown)'}: ${line}\n`);
+      if (!flags.json) {
+        const line = outcome.text().replaceAll(/\s*\n\s*/g, ' ');
+        writeStdout(`${outcome.data.session ?? '(unknown)'}: ${line}\n`);
+      }
       return outcome;
     }),
   );
@@ -59,7 +65,7 @@ export async function disconnectAll(
   await writeCommandOutput(flags, { sessions }, () =>
     sessions.length === 0 ? 'No remote connections.' : null,
   );
-  if (outcomes.some(({ unreleased }) => unreleased)) await exitAfterFlush(1);
+  if (outcomes.some(({ status }) => status === 'unreleased')) await exitAfterFlush(1);
 }
 
 function failedOutcome(failure: unknown, session?: string): DisconnectOutcome {
@@ -67,6 +73,9 @@ function failedOutcome(failure: unknown, session?: string): DisconnectOutcome {
     diagnosticId: getDiagnosticsMeta().diagnosticId,
     logPath: flushDiagnosticsToSessionFile({ force: true })?.path,
   });
-  const text = `Could not disconnect. ${error.message} ${error.hint ?? ''}`;
-  return { data: { session, released: false, error }, text, unreleased: true };
+  return {
+    data: { session, released: false, error },
+    text: () => `Could not disconnect. ${error.message} ${error.hint ?? ''}`,
+    status: 'unreleased',
+  };
 }
