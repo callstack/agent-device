@@ -3,6 +3,9 @@ import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
+import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
+import { readVersion } from '@agent-device/host-kit/version';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { loadProviderPlugin } from '../connection/provider-policy.ts';
 import { resolveHostedCloudAccess } from '../connection/cloud-access.ts';
@@ -120,6 +123,10 @@ export function checkBuildPlatform(flags: CliFlags) {
 }
 
 async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, secrets: Secrets) {
+  // `build` skips the startup sync so that a preview never runs npm.
+  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins({ env });
+  // A saved connection can have loaded the store before the sync.
+  (await import('@agent-device/plugins/connection')).forgetPrimedPluginConnections(env);
   const lookup = await loadProviderPlugin(builder, env);
   if (lookup.kind === 'ready') return lookup.build;
   if (lookup.kind === 'no-builder')
@@ -202,15 +209,18 @@ async function deviceRouterBuilder(
   named?.(quote.builder);
   await ensureDeviceRouterPlugins(host.env, writeStderr);
   const support = await resolveBuilder(quote.builder, host.env, secrets);
-  if (!support.prepareOnMachine)
+  if (!support.prepareOnMachine) {
+    // `add` also replaces a pinned version, which `update` keeps.
+    const declaration = getProviderPluginDeclaration(quote.builder);
+    const hint = declaration
+      ? `Run ${pluginInstallCommand(declaration, readVersion())} and retry.`
+      : 'Run agent-device plugins list and update the builder plugin.';
     throw new AppError(
       'COMMAND_FAILED',
       `The installed ${quote.builder} plugin is too old for DeviceRouter builds.`,
-      {
-        ...JOB.provider,
-        hint: 'Run agent-device plugins list, then agent-device plugins update <package>.',
-      },
+      { ...JOB.provider, hint },
     );
+  }
   let machine: ReturnType<typeof buildMachine> | undefined;
   return {
     maxMinutes: quote.maxMinutes,
