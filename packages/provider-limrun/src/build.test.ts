@@ -75,7 +75,8 @@ function setup() {
   const xcodebuild = vi
     .fn()
     .mockReturnValue({ stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' });
-  api.createClient.mockResolvedValue({ sync, xcodebuild });
+  const setXcode = vi.fn().mockResolvedValue({ bound: { version: '27.1' } });
+  api.createClient.mockResolvedValue({ sync, xcodebuild, setXcode });
   sdk.assets.getOrCreate.mockResolvedValue({
     id: 'asset',
     signedUploadUrl: 'upload',
@@ -88,7 +89,8 @@ function setup() {
 test('creates one cold, labelled, time-limited machine, syncs every staged path and deletes both resources', async () => {
   const { run, api, context, sync, xcodebuild } = setup();
   Object.assign(context, { variables: { TOKEN: 'variable-secret' } });
-  const output = await run();
+  const output = await run({ xcodeVersion: '27' });
+  assert.equal(output.xcodeVersion, '27.1');
   const others = [Object.values(api), Object.values(sdk.assets), sync, sdk.connect, sdk.download];
   const callbacks = [context.stage, context.started, context.ended, context.log];
   for (const { mock } of [...others.flat(), ...callbacks])

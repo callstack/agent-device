@@ -110,7 +110,12 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
   };
 }
 
-async function selectXcode(xcode: XcodeClient, version: string, secrets: (string | undefined)[]) {
+async function selectXcode(
+  xcode: XcodeClient,
+  version: string | undefined,
+  secrets: (string | undefined)[],
+) {
+  if (version === undefined) return;
   try {
     return (await xcode.setXcode(version)).bound.version;
   } catch (error) {
@@ -148,8 +153,7 @@ export async function compileProject(build: CompileOptions) {
   let interrupted: string | undefined;
   try {
     const xcode = await build.connect();
-    const xcodeVersion =
-      request.xcodeVersion && (await selectXcode(xcode, request.xcodeVersion, secrets));
+    const xcodeVersion = await selectXcode(xcode, request.xcodeVersion, secrets);
     signal.throwIfAborted();
     context.stage?.('uploading');
     await xcode.sync(request.sourceDir, {
@@ -189,7 +193,7 @@ export async function compileProject(build: CompileOptions) {
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof AppError) {
-      await build.explain?.(interrupted);
+      await build.explain?.(undefined);
       throw error;
     }
     if (error instanceof Error) diagnostics.stderr('\n' + error.message);
