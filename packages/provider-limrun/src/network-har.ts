@@ -40,7 +40,7 @@ const DEFAULT_LIMRUN_HAR_SELECTORS = Object.freeze([
 const HAR_BODY_LIMIT_BYTES = 64 * 1024;
 const HAR_MAX_ENTRIES = 500;
 /** How much of each body and of each side's headers a download holds. It keeps a full capture quick to redact. */
-const DOWNLOAD_TEXT_CHARS = 16 * 1024;
+const DOWNLOAD_TEXT_CHARS = 8 * 1024;
 const TUNNEL_STATUS_BUDGET_MS = 2_000;
 
 export type LimrunHarTunnelClient = Readonly<{
@@ -199,9 +199,7 @@ async function writeRedactedHar(
   destination: string,
   signal: AbortSignal,
 ): Promise<void> {
-  const har = JSON.parse(
-    await fs.promises.readFile(harPath, { encoding: 'utf8', signal }),
-  ) as ReturnType<typeof harOf<DestinationTunnelHAREntry>>;
+  const har = parseHar(await fs.promises.readFile(harPath, { encoding: 'utf8', signal }));
   const entries: unknown[] = [];
   for (const entry of har.log.entries) {
     await yieldToEvents(undefined, { signal });
@@ -211,6 +209,15 @@ async function writeRedactedHar(
     mode: 0o600,
     signal,
   });
+}
+
+/** The parser's own error quotes the raw text, and a client may read why its download failed. */
+function parseHar(text: string): ReturnType<typeof harOf<DestinationTunnelHAREntry>> {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('The HAR on the daemon host does not parse');
+  }
 }
 
 /** The status read takes no signal, so a slow read is abandoned after the budget. */

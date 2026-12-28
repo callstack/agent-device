@@ -36,7 +36,7 @@ export function redactedHarEntry(entry: DestinationTunnelHAREntry, maxTextChars:
       cookies: [],
       headers: responseHeaders,
       content: {
-        size: entry.response.content?.size ?? 0,
+        size: entry.response.content.size,
         mimeType: mimeType(responseHeaders),
         ...(shown.responseBody === undefined ? {} : { text: shown.responseBody }),
       },

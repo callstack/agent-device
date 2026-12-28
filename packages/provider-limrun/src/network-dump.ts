@@ -49,7 +49,7 @@ function providerEntry(
 ): NetworkProviderEntry {
   const { request, response, _limrun: limrun } = entry;
   const requestBody = harBody(request.postData?.text, limrun.requestBodyEncoding);
-  const responseBody = harBody(response.content?.text, response.content?.encoding);
+  const responseBody = harBody(response.content.text, response.content.encoding);
   // The capture keeps at most its body limit of each body; a cut body says so.
   const metadata = {
     ...(limrun.error === undefined ? {} : { error: limrun.error }),
