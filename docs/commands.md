@@ -1315,7 +1315,7 @@ Exact behavior: `agent-device help type`.
 
 Text-entry errors and what to do:
 
-- `TEXT_INPUT_NOT_FOCUSED` (`type`, iOS `fill`): focus a visible text input and retry. If accessibility does not expose the input, focus it by coordinates. If the input you want already has focus, end editing with a visible control, then retry.
+- `TEXT_INPUT_NOT_FOCUSED` (`type`, iOS `fill`): focus a visible text input and retry. If accessibility does not expose the input, focus it by coordinates. If the input you want already has focus, end editing with a visible control, then retry. When the tap of a `fill` does not focus the input, nothing is typed: run `snapshot -i`, then retry. For a custom input that shows a keyboard but does not report focus, `press` it, then use `type`.
 - `NO_TEXT_INPUT_AT_POINT` (`no_text_input_at_point`, iOS `fill`): no text input is under the point, and nothing changed. A ref or selector fill aims at the center of its node, so run `snapshot -i` and pick the input node itself.
 - `TEXT_INPUT_PROBE_UNAVAILABLE` (`text_input_probe_unavailable`, iOS `fill`): the runner could not look up the input, and nothing changed. Retry the fill.
 - `TEXT_INPUT_SYNTHESIS_UNAVAILABLE` (iOS `type "\n"`): show the software keyboard, then retry.
