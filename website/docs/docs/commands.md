@@ -1741,7 +1741,7 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 Preview sources or request an iOS build.
 
 ```bash
-agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>]
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>] [--env <name>]
 ```
 
 | Option | What it does |
@@ -1755,6 +1755,7 @@ agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos]
 | `--build-key-env <name>` | build: with --builder, name the environment variable holding the build account key |
 | `--send-source` | build: approve uploading the staged source and starting a billable build |
 | `--send-file <path>` | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
+| `--env <name>` | build: pass this environment variable to dependency install and compile. Name only, never a value (repeatable) |
 
 Exact behavior: `agent-device help build`.
 
@@ -1809,6 +1810,24 @@ Run `build` inside a Git working tree. For example, use `agent-device build --se
 - The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
 - Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
 - With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing`, `hidden-edits` or `target-omitted`).
+
+### Pass environment variables to a build
+
+If a build needs a private package token or an upload key, name its environment variable with `--env`. Repeat the option for each variable:
+
+```bash
+agent-device build --platform ios --env GITHUB_TOKEN --env SENTRY_AUTH_TOKEN
+```
+
+The CLI reads the values from the environment of the command. It does not read `.env` files. `--env` takes only names, because a value in an argument can stay in your shell history. An unset or empty variable stops the command before a machine starts. The preview lists the names. With a DeviceRouter login, its next command includes them.
+
+Pass only what the build needs:
+
+- The values go to the build provider. Every script in the build can read them, including scripts from packages.
+- A value that the app bundles, such as `EXPO_PUBLIC_*`, ends up in the app.
+- The CLI hides the values in its output, to protect logs from an accidental print. It does not hide a changed form such as base64, a value that a script disguises on purpose, or a value under 8 characters. The preview warns about short values.
+
+A variable that contains an agent-device credential or the build account key is refused. If the builder plugin does not support `--env`, the CLI stops before the build starts.
 
 ### Build timings
 

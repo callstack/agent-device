@@ -55,7 +55,11 @@ async function staged(files: Record<string, string>, options: Partial<MachineBui
   };
   const prepare = () =>
     limrunPlugin().contributes[0]!.build!.prepareOnMachine!({ ...request, ...options });
-  return { log, prepare, stream, run: async () => await (await prepare())(machine, context) };
+  const run = async (variables?: Record<string, string>) =>
+    await (
+      await prepare()
+    )(machine, { ...context, variables });
+  return { log, prepare, stream, run };
 }
 
 const project = 'ios/Demo.xcodeproj/project.pbxproj';
@@ -150,6 +154,62 @@ test('redacts the machine token from compiler output and names a missing app', a
     status: 'FAILED',
   });
   await expect(run()).rejects.toThrow('Xcode build failed. error: bad [REDACTED]');
+});
+
+test('gives named variables only to the compile call', async () => {
+  const { run } = await staged({ 'package.json': expo });
+  await run({ TOKEN: 'variable-secret==', PEM: 'first-line\nsecond-line' });
+  expect(sdk.xcodebuild.mock.calls[0]![1]).toEqual({
+    env: ['TOKEN=variable-secret==', 'PEM=first-line\nsecond-line'],
+  });
+  const others = [sdk.createClient, sdk.sync, sdk.run, sdk.download].map((call) => call.mock.calls);
+  expect(JSON.stringify(others)).not.toMatch(/variable-secret|-line/);
+});
+
+async function failedOutput(records: string[], variables?: Record<string, string>) {
+  const { run, stream } = await staged({ 'package.json': expo });
+  stream.on.mockImplementation((_event: string, append: (text: string) => void) =>
+    records.forEach(append),
+  );
+  const stderr = { on: vi.fn() };
+  sdk.xcodebuild.mockReturnValue({ stdout: stream, stderr, exitCode: 65, status: 'FAILED' });
+  const failure: Error = await run(variables).catch((error) => error);
+  return failure.message.replace('Xcode build failed. ', '');
+}
+
+const T = 'secret-value';
+test.each<[string, Record<string, string>, string[], string]>([
+  [
+    'escaped',
+    { T: 'secret-==' },
+    [String.raw`export T\=`, String.raw`secret-\=\=`],
+    String.raw`export T\=` + '\n[redacted]',
+  ],
+  ['split over records', { T }, ['bad secret-', 'val', 'ue end'], 'bad [redacted] end'],
+  ['split at the flush', { T }, ['error: x\n', 'x'.repeat(8192), 'secret-', 'value'], 'error: x'],
+  ['with a bare CR', { T: 'first-line\rab\nlast' }, ['ab\rlast\n'], '[redacted]\n[redacted]'],
+  ['inside the machine token', { T: 'e-secret' }, ['bad machine-secret\n'], 'bad [redacted]'],
+  ['of a few lines', { T: '{\nfirst-line\n}' }, ["{ can't first-line }\n"], "{ can't [redacted] }"],
+  ['line of symbols', { T: 'release-user\n!@#$%^&*()_+' }, ['!@#$%^&*()_+\n'], '[redacted]'],
+  ['after its own half', { T: 'k9P2wB7xk9P2wB7x' }, ['k9P2wB7x'.repeat(3) + '\n'], '[redacted]'],
+  ['after its prefix', { A: 'secret-1', T: 'secret-1-more' }, ['secret-1-more\n'], '[redacted]'],
+])('hides a value %s', async (_, variables, records, want) => {
+  expect(await failedOutput(records, variables)).toBe(want);
+  expect(await failedOutput(records.slice(-2), variables)).not.toMatch(/secret-|value|ab|last/);
+});
+
+test('without named variables, script errors and listings stay', async () => {
+  const listing = String.raw`export T\=plain`;
+  const error = 'export failed: error: missing signing identity';
+  expect(await failedOutput([error + '\n'])).toBe(error);
+  expect(await failedOutput([listing + '\n'])).toBe(listing);
+  expect(await failedOutput(['bad machine-secret\n'])).toBe('bad [REDACTED]');
+});
+
+test('shows no output that is too long to hide the values in', async () => {
+  const records = [...Array<string>(65).fill('x'.repeat(64 * 1024)), 'error: secret-value\n'];
+  expect(await failedOutput(records, { T })).toMatch(/^Its output is too long to hide/);
+  expect(await failedOutput(records)).toBe('error: secret-value');
 });
 
 test('packs only the simulator app that this build produced', async () => {

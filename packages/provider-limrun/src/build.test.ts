@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { inspect } from 'node:util';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -86,7 +87,12 @@ function setup() {
 
 test('creates one cold, labelled, time-limited machine, syncs every staged path and deletes both resources', async () => {
   const { run, api, context, sync, xcodebuild } = setup();
+  Object.assign(context, { variables: { TOKEN: 'variable-secret' } });
   const output = await run();
+  const others = [Object.values(api), Object.values(sdk.assets), sync, sdk.connect, sdk.download];
+  const callbacks = [context.stage, context.started, context.ended, context.log];
+  for (const { mock } of [...others.flat(), ...callbacks])
+    expect(inspect(mock.calls, { depth: 6 })).not.toContain('variable-secret');
   expect(sdk.connect).toHaveBeenCalledWith(
     expect.objectContaining({
       apiKey: 'fixture',
@@ -134,7 +140,7 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
   assert.equal(sync.mock.calls[0]![1].include('ignored/path'), true);
   expect(xcodebuild).toHaveBeenCalledWith(
     { scheme: 'Demo', configuration: 'Debug', sdk: 'iphonesimulator' },
-    { upload: { signedUploadUrl: 'upload' } },
+    { upload: { signedUploadUrl: 'upload' }, env: ['TOKEN=variable-secret'] },
   );
   expect(api.delete).toHaveBeenCalledBefore(api.get);
   expect(api.get).toHaveBeenCalledBefore(context.ended);
@@ -526,20 +532,28 @@ test('reports invalid project metadata before connecting', async () => {
   expect(sdk.connect).not.toHaveBeenCalled();
 });
 
-test.each([true, false])(
-  'reports an interrupted SDK result (incomplete=%s)',
-  async (incomplete) => {
-    const { run, xcodebuild, stream } = setup();
+test.each([
+  [true, undefined, 'Lost stream [REDACTED]'],
+  // This value is a part of the machine token.
+  [true, { PART: 'ce-value' }, 'Lost stream [redacted]'],
+  [false, undefined, 'The SDK timed out waiting for the build.'],
+])(
+  'reports an interrupted SDK result (incomplete=%s, variables=%o)',
+  async (incomplete, variables, message) => {
+    const { run, context, xcodebuild, stream } = setup();
+    Object.assign(context, { variables });
     xcodebuild.mockReturnValue({
       stdout: stream,
       stderr: stream,
       exitCode: 1,
       status: 'FAILED',
-      ...(incomplete ? { incomplete: { message: 'Lost stream fixture' } } : { timedOut: true }),
+      ...(incomplete
+        ? { incomplete: { message: 'Lost stream instance-value' } }
+        : { timedOut: true }),
     });
     await expect(run()).rejects.toMatchObject({
       details: { reason: 'limrun_build_stopped' },
-      message: incomplete ? 'Lost stream [REDACTED]' : 'The SDK timed out waiting for the build.',
+      message,
     });
   },
 );

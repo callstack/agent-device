@@ -19,7 +19,9 @@ import { parseMaxUsdMicros } from '../connection/cloud-session-api.ts';
 import { ensureDeviceRouterPlugins } from '../connection/device-router-plugins.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, asAppError, discloseDispatch, errorMessage } from '@agent-device/kernel/errors';
+import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
+import { refuseCredentials, type BuildVariables } from './build-env.ts';
 import { JOB, VERIFICATION } from './build-reasons.ts';
 import { installCommand, keepDownload, prepareVerification } from './build-verify.ts';
 import type { BuildContext, BuildSupport, MachineBuild } from '@agent-device/plugins/contract';
@@ -61,15 +63,21 @@ async function waitForBuild(
   }
 }
 
-export function buildSecrets() {
-  const values = new Set<string>();
+export function buildSecrets(variables: BuildVariables = {}) {
+  const lines = linesToHide(Object.values(variables));
+  lines.forEach(registerDiagnosticSensitiveValue);
+  const values = new Set(lines);
   return {
+    /** Takes a credential that the command resolved, and refuses a variable that contains it. */
     add(value: string) {
       registerDiagnosticSensitiveValue(value);
       values.add(value);
+      refuseCredentials(variables, [value]);
     },
     redact: (text: string) =>
-      [...values].reduce((clean, value) => clean.replaceAll(value, '[redacted]'), text),
+      lines.length
+        ? hideLiterals(text, values)
+        : [...values].reduce((clean, value) => clean.replaceAll(value, '[redacted]'), text),
   };
 }
 type Secrets = ReturnType<typeof buildSecrets>;
@@ -167,8 +175,16 @@ type SelectedBuilder = {
   cost?: () => Promise<string | undefined>;
 };
 
+function checkVariableSupport(support: BuildSupport, variables: BuildVariables = {}) {
+  if (support.variables !== true && Object.keys(variables).length)
+    throw new AppError('INVALID_ARGS', 'The builder plugin does not support --env.', {
+      ...JOB.provider,
+      hint: 'Run agent-device plugins list and update the plugin, or remove --env.',
+    });
+}
+
 async function ownBuilder(
-  { host, flags, signal }: ApprovedBuild,
+  { host, flags, signal, variables }: ApprovedBuild,
   secrets: Secrets,
 ): Promise<SelectedBuilder> {
   const { builder, maxBuildMinutes: maxMinutes, buildKeyEnv, maxUsd } = flags;
@@ -183,6 +199,7 @@ async function ownBuilder(
   const key = accountKey(host.env, buildKeyEnv);
   secrets.add(key);
   const support = await resolveBuilder(builder, host.env, secrets, signal, buildCanceled);
+  checkVariableSupport(support, variables);
   const account = { AGENT_DEVICE_BUILD_KEY: key };
   return {
     maxMinutes,
@@ -208,7 +225,7 @@ export async function requestQuote(host: HostEnvironment, flags: CliFlags, secre
 }
 
 async function deviceRouterBuilder(
-  { host, flags, named, signal }: ApprovedBuild,
+  { host, flags, named, signal, variables }: ApprovedBuild,
   secrets: Secrets,
 ): Promise<SelectedBuilder> {
   const { api, quote, maxUsdMicros, fits } = await requestQuote(host, flags, secrets);
@@ -231,13 +248,14 @@ async function deviceRouterBuilder(
       { ...JOB.provider, hint },
     );
   }
+  checkVariableSupport(support, variables);
   let machine: ReturnType<typeof buildMachine> | undefined;
   return {
     maxMinutes: quote.maxMinutes,
     payment: renderQuote(quote),
     cost: async () => await machine?.cost(),
     async run({ maxMinutes: _, ...request }, context) {
-      const { stage, log } = context;
+      const { stage, log, variables } = context;
       let build: MachineBuild;
       try {
         build = await prepareOnMachine(request);
@@ -246,7 +264,9 @@ async function deviceRouterBuilder(
       }
       stage?.('preparing');
       machine = buildMachine(api, quote, context, maxUsdMicros);
-      return await machine.use(async (access, signal) => build(access, { signal, stage, log }));
+      return await machine.use(async (access, signal) =>
+        build(access, { signal, stage, log, variables }),
+      );
     },
   };
 }
@@ -262,16 +282,17 @@ export type ApprovedBuild = {
   approval: string;
   cleanup: BuildCleanup;
   timings: BuildTimings;
+  variables?: BuildVariables;
   /** Receives the builder that DeviceRouter chose. */
   named?: (builder: string) => void;
 };
 
 export async function approvedBuild(options: ApprovedBuild) {
-  const { flags, preview, sourceDir, signal, approval, cleanup, timings } = options;
+  const { flags, preview, sourceDir, signal, approval, cleanup, timings, variables } = options;
   const { platform } = flags;
   if (platform !== 'ios')
     throw new AppError('INVALID_ARGS', 'Specify --platform ios.', JOB.options);
-  const secrets = buildSecrets();
+  const secrets = buildSecrets(variables);
   const selected: SelectedBuilder = usesDeviceRouter(flags)
     ? await deviceRouterBuilder(options, secrets)
     : await ownBuilder(options, secrets);
@@ -302,6 +323,7 @@ export async function approvedBuild(options: ApprovedBuild) {
     ...callbacks,
     stage: timings.pluginStage,
     env: {},
+    variables,
     signal,
   };
   const run = () =>

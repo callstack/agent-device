@@ -75,6 +75,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `build_env_invalid` | --env takes the name of an environment variable, not its value. Name each variable once. |
+| `build_env_unset` | A variable that --env names is unset or empty. Set it in the environment of the command. |
+| `build_env_credential` | --env names a variable that contains a credential of agent-device or the build account key. |
 | `build_invalid_options` | Specify iOS. To use your own build account, also specify a builder, its key and a positive vendor time limit. |
 | `build_key_required` | Name an environment variable that holds the build account key. |
 | `build_provider_unavailable` | The selected provider has no installed builder. |

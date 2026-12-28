@@ -557,6 +557,17 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'buildEnv',
+    names: ['--env'],
+    type: 'string',
+    multiple: true,
+    usageLabel: '--env <name>',
+    usageDescription:
+      'build: pass this environment variable to dependency install and compile. Name only, never a value (repeatable)',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'header',
     names: ['--header'],
     type: 'string',

@@ -55,6 +55,7 @@ export function limrunPlugin(options: LimrunPluginOptions = {}): ProviderAgentDe
         credentials: limrunCredentialDeclaration(),
         connection: LIMRUN_CONNECTION,
         build: {
+          variables: true,
           run: async (request, context) =>
             (await import('./build.ts')).runLimrunBuild(request, context),
           prepareOnMachine: async (request) =>

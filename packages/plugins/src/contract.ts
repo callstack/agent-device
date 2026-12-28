@@ -194,6 +194,12 @@ export const BUILDER_STAGES = [
 export type BuildContext = Readonly<{
   /** Only the explicitly selected account key, under AGENT_DEVICE_BUILD_KEY. */
   env: Readonly<Record<string, string | undefined>>;
+  /**
+   * The variables that the caller named, only for a builder that declares `variables`. Put them in
+   * the environment of dependency install and compile, and nowhere else: no command text, file or
+   * label. Each value can be a secret, so never log it.
+   */
+  variables?: Readonly<Record<string, string>>;
   /** After abort the CLI waits up to 10 seconds for the builder to stop compute and report ended(). */
   signal: AbortSignal;
   /** End the previous stage. Supply a name to start the next observed stage. */
@@ -214,7 +220,7 @@ export type MachineBuildRequest = Omit<BuildRequest, 'maxMinutes'>;
 /** Builds on the machine and returns the app. Stop work when the signal aborts. Never end the machine. */
 export type MachineBuild = (
   machine: BuildMachine,
-  context: Pick<BuildContext, 'signal' | 'stage' | 'log'>,
+  context: Pick<BuildContext, 'signal' | 'stage' | 'log' | 'variables'>,
 ) => Promise<Readonly<{ artifactPath: string }>>;
 
 export type BuildSupport = Readonly<{
@@ -231,6 +237,8 @@ export type BuildSupport = Readonly<{
    * exists yet. The host rents one only after this returns. The file rules of `run` apply.
    */
   prepareOnMachine?(request: MachineBuildRequest): Promise<MachineBuild>;
+  /** Declares that every build passes on `BuildContext.variables`. Without it, the host refuses them. */
+  variables?: true;
 }>;
 
 /** Offers devices, and optionally builds: declares an id and builds a runtime with a provider host. */

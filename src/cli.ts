@@ -231,7 +231,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 host,
                 { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
                 client,
-                ctx.prepareBuildReceipt,
+                ctx,
                 ctx.cloudSession && (ctx.leaseAdmission?.flagsBefore ?? ctx.effectiveFlags),
               );
             }

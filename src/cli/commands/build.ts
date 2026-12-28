@@ -9,6 +9,7 @@ import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { asAppError, isRequestCanceledDetails, AppError } from '@agent-device/kernel/errors';
 import { writeStderr } from '../process-exit.ts';
 import { startBuildTimings } from './build-timings.ts';
+import { buildVariables, describeVariables, type BuildVariables } from './build-env.ts';
 import {
   approvedBuild,
   buildCap,
@@ -89,11 +90,18 @@ function reportBuild(
   );
 }
 
+/** What the command already holds. An attached session replaces the tokens of the typed flags. */
+type BuildConnection = {
+  prepareBuildReceipt?: PrepareBuildReceipt;
+  cloudAttachmentToken?: string;
+  flags?: CliFlags;
+};
+
 export function sendBuild(
   host: HostEnvironment,
   flags: CliFlags,
   client: AgentDeviceClient,
-  prepareReceipt?: PrepareBuildReceipt,
+  connection: BuildConnection = {},
   cloudFlagsBeforeRestore?: CliFlags,
 ) {
   const cloudSelectors = cloudFlagsBeforeRestore && {
@@ -103,6 +111,10 @@ export function sendBuild(
     target: cloudFlagsBeforeRestore.target,
   };
   return withBuildSignal(async (signal) => {
+    const variables = buildVariables(flags, host.env, [
+      connection.cloudAttachmentToken,
+      connection.flags?.daemonAuthToken,
+    ]);
     const extra = flags.sendFile ?? [];
     const observed = { ...flags };
     const { leaseId } = flags;
@@ -119,7 +131,7 @@ export function sendBuild(
       result: { cost, ...result },
       clock,
     } = await keepLeaseDuring(signal, renew, async () => {
-      const receipt = await prepareReceipt?.();
+      const receipt = await connection.prepareBuildReceipt?.();
       if (signal.aborted) {
         const failure = new AppError('COMMAND_FAILED', 'Build canceled before staging.', {
           ...VERIFICATION.canceled,
@@ -144,7 +156,8 @@ export function sendBuild(
             sourceDir,
             signal,
             client,
-            approval: `Approved ${summary(preview, flags.builder).total}. ${warning}`,
+            approval: `Approved ${summary(preview, flags.builder).total}. ${warning}${describeVariables(variables)}`,
+            variables,
             cleanup,
             timings: clock,
             named: (builder) => {
@@ -177,13 +190,14 @@ export function sendBuild(
 }
 
 /** A preview still lists the files when no price is available, for example without a login. */
-async function previewQuote(host: HostEnvironment, flags: CliFlags) {
+async function previewQuote(host: HostEnvironment, flags: CliFlags, variables: BuildVariables) {
   buildCap(flags);
   try {
-    const { quote, fits } = await requestQuote(host, flags, buildSecrets());
+    const { quote, fits } = await requestQuote(host, flags, buildSecrets(variables));
+    const env = Object.keys(variables).map((name) => ` --env ${name}`);
     const { funding, maxUsdMicros, maxMinutes } = quote;
     const next = fits
-      ? `To build, run the command again with --platform ios --send-source --max-usd ${quotedCap(quote)}`
+      ? `To build, run the command again with --platform ios --send-source --max-usd ${quotedCap(quote)}${env.join('')}`
       : overBudget(quote).message;
     return { quote: { payment: renderQuote(quote), funding, maxUsdMicros, maxMinutes, next } };
   } catch (error) {
@@ -195,14 +209,17 @@ async function previewQuote(host: HostEnvironment, flags: CliFlags) {
 export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
   checkBuildPlatform(flags);
   return withBuildSignal(async (signal) => {
+    const variables = buildVariables(flags, host.env);
+    const variablesNote = describeVariables(variables).trim();
+    const named = variablesNote && { variables: Object.keys(variables), variablesNote };
     const extra = flags.sendFile ?? [];
     const preview = await withBuildSource(host, extra, signal, async (data) => data);
     const { bytes, total } = summary(preview, flags.builder);
-    const quoted = usesDeviceRouter(flags) ? await previewQuote(host, flags) : undefined;
+    const quoted = usesDeviceRouter(flags) ? await previewQuote(host, flags, variables) : undefined;
     const groups: Partial<Record<(typeof preview.omitted)[number]['reason'], string[]>> = {};
     for (const f of preview.omitted) (groups[f.reason] ??= []).push(f.path);
     const npm = groups.secret?.find((f) => path.basename(f).toLowerCase() === '.npmrc');
-    const data = { ...preview, bytes, builder: flags.builder, warning, ...quoted };
+    const data = { ...preview, bytes, builder: flags.builder, warning, ...named, ...quoted };
     await writeCommandOutput(flags, data, () =>
       [
         ...preview.files
@@ -220,6 +237,7 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
           'Git filters, ident, --skip-worktree and --assume-unchanged can hide local edits. Use --send-file <path> to include a reviewed file.',
         preview.untracked.length > 0 &&
           `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
+        variablesNote,
         warning,
         `Would send ${total}. Use --json for the full list. ${quoted ? 'No source was sent. Nothing was billed.' : 'Nothing sent or billed.'}`,
         quoted?.quote && `${quoted.quote.payment}\n${quoted.quote.next}`,

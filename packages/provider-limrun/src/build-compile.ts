@@ -2,7 +2,12 @@ import path from 'node:path';
 import type Limrun from '@limrun/api';
 import type { BuildContext, MachineBuildRequest } from 'agent-device/plugins';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { createInstanceRecordScrubber, safeTerminationReason } from './error-text.ts';
+import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
+import {
+  createInstanceRecordScrubber,
+  instanceSecrets,
+  safeTerminationReason,
+} from './error-text.ts';
 
 export const BUILD = {
   // Clear LIMRUN_CUSTOM_HEADERS so the SDK cannot override the selected build account.
@@ -25,10 +30,13 @@ export type XcodeClient = Awaited<ReturnType<Limrun['xcodeInstances']['createCli
 type XcodeProjectConfig = NonNullable<Parameters<XcodeClient['xcodebuild']>[0]>;
 type XcodeBuildOptions = NonNullable<Parameters<XcodeClient['xcodebuild']>[1]>;
 
-function buildDiagnostics(secrets: (string | undefined)[]) {
+const MAX_HELD_CHARACTERS = 4 * 1024 * 1024;
+
+function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
   const errors = new Set<string>();
   let tail = '';
   let remaining = 4000;
+  let overflow = false;
   function collect(redacted: string) {
     const line = redacted
       .replaceAll('/Users/limrun/work/source/', '')
@@ -65,9 +73,16 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
       length += last.length;
       if (length >= 8192) flush();
     }
+    // One record can carry only a part of a value, so the output waits until the build ends.
+    let held = '';
+    function hold(record: string) {
+      overflow ||= held.length + record.length > MAX_HELD_CHARACTERS;
+      if (!overflow) held += record + '\0';
+    }
     return {
-      append,
+      append: hidden.length ? hold : append,
       flush() {
+        if (held) hideLiterals(held, hidden).split('\0').forEach(append);
         flush();
         scrubber.flush();
       },
@@ -79,6 +94,12 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
     stdout: stdout.append,
     stderr: stderr.append,
     failure() {
+      if (overflow)
+        return new AppError(
+          'COMMAND_FAILED',
+          'Xcode build failed. Its output is too long to hide the values of --env, so it is not shown. Print less from the build scripts.',
+          BUILD.compile,
+        );
       stdout.flush();
       stderr.flush();
       const message = errors.size ? [...errors].join('\n') : tail;
@@ -90,7 +111,7 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
 type CompileOptions = {
   connect(): Promise<XcodeClient>;
   request: MachineBuildRequest;
-  context: Pick<BuildContext, 'signal' | 'stage' | 'log'>;
+  context: Pick<BuildContext, 'signal' | 'stage' | 'log' | 'variables'>;
   secrets: (string | undefined)[];
   project: XcodeProjectConfig;
   options?: XcodeBuildOptions;
@@ -102,9 +123,16 @@ type CompileOptions = {
 
 /** Syncs the staged source and compiles it. The caller owns the machine. */
 export async function compileProject(build: CompileOptions): Promise<XcodeClient> {
-  const { request, context, secrets, project, options } = build;
+  const { request, context, secrets, project } = build;
+  const variables = Object.entries(context.variables ?? {});
+  const lines = linesToHide(variables.map(([, value]) => value));
+  // Hidden in one pass: a value inside a secret must not leave the rest of the secret.
+  const hidden = lines.length ? [...lines, ...instanceSecrets(secrets)] : [];
+  // The machine gives these only to dependency install, project generation and compile.
+  const env = variables.map(([name, value]) => `${name}=${value}`);
+  const options = env.length ? { ...build.options, env } : build.options;
   const { signal, log } = context;
-  const diagnostics = buildDiagnostics(secrets);
+  const diagnostics = buildDiagnostics(secrets, hidden);
   let interrupted: string | undefined;
   try {
     const xcode = await build.connect();
@@ -133,7 +161,10 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
       const result = await job;
       if (result.incomplete || result.timedOut)
         interrupted = safeTerminationReason(
-          result.incomplete?.message ?? 'The SDK timed out waiting for the build.',
+          hideLiterals(
+            result.incomplete?.message ?? 'The SDK timed out waiting for the build.',
+            hidden,
+          ),
           secrets,
         );
       else if (result.status === 'SUCCEEDED' && result.exitCode === 0) return xcode;
