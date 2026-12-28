@@ -11,9 +11,7 @@ typedef struct {
 
 // How long an app answer may take and still count as prompt. The app's own answer before the touch
 // sets it, within these bounds. A higher cap hides the stalls that the settled lift exists to see.
-#ifndef CONTACT_PROMPT_CAP_MS
-#define CONTACT_PROMPT_CAP_MS 24
-#endif
+static const double kPromptCapMs = 24;
 static const double kPromptFloorMs = 16;
 static const double kFrameMs = 8;
 // The touch-down must have been on screen for two display frames before the app is asked about it.
@@ -29,7 +27,7 @@ static const double kCreepPtPerMs = 0.03;
 static const double kStallLimitMs = 250;
 
 static inline double contactPromptLimit(double answerBeforeTouchMs) {
-  return fmin(CONTACT_PROMPT_CAP_MS, fmax(kPromptFloorMs, 3 * answerBeforeTouchMs));
+  return fmin(kPromptCapMs, fmax(kPromptFloorMs, 3 * answerBeforeTouchMs));
 }
 
 static inline ContactPoint contactPointAt(const ContactPoint *points, size_t count, double ms) {
@@ -61,7 +59,6 @@ static inline double contactCreep(double distance, double sinceTravelMs) {
 // come between a stall and the touches the stall held back, so a second one, a display frame later, must follow.
 typedef struct {
   double promptMs, travelEndedAt, firstPromptAt;
-  unsigned late;
   bool ready;
 } SettleGate;
 
@@ -70,7 +67,6 @@ static inline SettleGate settleGate(double promptMs, double travelEndedAt) {
 }
 static inline void settleAnswer(SettleGate *gate, double askedAt, double answeredAt) {
   if (answeredAt - askedAt > gate->promptMs) {
-    gate->late++;
     gate->firstPromptAt = -1;
     gate->ready = false;
   } else if (askedAt < gate->travelEndedAt + kQuietMs) {

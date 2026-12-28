@@ -61,7 +61,6 @@ typedef struct {
   _Atomic bool observing;         // reports from before the touch-down do not count
   _Atomic uint64_t touchIdentifier;
   _Atomic unsigned receipts;      // deliveries to the expected process
-  _Atomic double receiptAt;       // when the first of them was reported
   _Atomic int stranger;           // another process that got a touch, or 0
   _Atomic bool lifted;            // the expected process was told that the finger went up
   _Atomic double askedAt;         // the open question to the app, or -1
@@ -215,7 +214,6 @@ static void onSignal(int signal) {
   // iOS 27 reports down (1) and up (2) as occurrences on the same observer.
   if (kind == 1 && !atomic_load(&shared.receipts)) {
     atomic_store(&shared.touchIdentifier, identifier);
-    atomic_store(&shared.receiptAt, nowMs());
     atomic_store(&shared.receipts, 1);
   } else if (kind == 2 && atomic_load(&shared.receipts) && atomic_load(&shared.touchIdentifier) == identifier) {
     atomic_store(&shared.lifted, true);
@@ -308,8 +306,6 @@ static BOOL start(void *(*body)(void *), void *argument) {
 typedef struct {
   NSString *delivery;
   Failure failure;
-  double downAt, upAt, startMs, tailMs, promptMs, receiptMs, maxLateMs;
-  unsigned moves, late;
 } Outcome;
 
 // Why a contact with its finger down may not go on. It is asked before every event, so nothing follows a reason.
@@ -335,7 +331,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   const ContactPoint from = points[0], to = points[count - 1];
   const double distance = hypot(to.x - from.x, to.y - from.y);
   unsigned seen = 0;
-  double asked = 0, answered = 0;
+  double asked = 0, answered = 0, promptMs = 0;
   if (settled) {
     const double limit = nowMs() + kStartLimitMs;
     int answers = 0;
@@ -348,7 +344,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
       outcome.failure = fail(@"app-unresponsive", @"the app in front did not answer before the scroll; nothing was sent");
       return outcome;
     }
-    outcome.promptMs = contactPromptLimit(answered - asked);
+    promptMs = contactPromptLimit(answered - asked);
   }
   CGPoint (^place)(double, double) = ^(double x, double y) { return CGPointMake(x / screen.width, y / screen.height); };
   CFTypeRef cancel = createFrame(place(from.x, from.y), kRange | kTouch | kCancel, false);
@@ -380,7 +376,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
     return outcome;
   }
 
-  const double began = outcome.downAt = nowMs();
+  const double began = nowMs();
   dispatchEvent(client, down);
   CFRelease(down);
   outcome.delivery = @"cancelled";
@@ -394,7 +390,6 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
     planned = !settled && planned < to.ms ? fmin(planned + kFrameMs, to.ms) : planned + kFrameMs;
     waitUntil(began + planned);
     const double now = nowMs(), late = now - began - planned;
-    outcome.maxLateMs = fmax(outcome.maxLateMs, late);
     outcome.failure = late > kStallLimitMs ? fail(@"host-stalled", @"the host held the contact up; it was cancelled") : stopReason(began);
     if (!outcome.failure.reason && settled && travelAt < 0 && now - began > kStartLimitMs) {
       outcome.failure = fail(@"app-unresponsive", @"the app did not answer after the touch-down; the contact was cancelled");
@@ -415,7 +410,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
         along = contactTravel(distance, to.ms, now - travelAt);
         if (now - travelAt >= to.ms) {
           travelEnded = now;
-          gate = settleGate(outcome.promptMs, now);
+          gate = settleGate(promptMs, now);
         }
       } else if (travelEnded >= 0) {
         along = contactCreep(distance, now - travelEnded);
@@ -431,7 +426,6 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
       }
       dispatchEvent(client, move);
       CFRelease(move);
-      outcome.moves++;
       at = next;
     }
 
@@ -451,7 +445,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   CFTypeRef lift = outcome.failure.reason ? NULL : createFrame(place(at.x, at.y), kRange | kTouch, false);
   if (!lift && !outcome.failure.reason) outcome.failure = fail(@"unavailable", @"the lift could not be created; the contact was cancelled");
   setTimeStamp(cancel, mach_absolute_time());
-  const double ended = outcome.upAt = nowMs();
+  const double ended = nowMs();
   dispatchEvent(client, lift ?: cancel);
   write(kLink, "E", 1);
   if (lift) CFRelease(lift);
@@ -463,10 +457,6 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   if (!confirmed && !outcome.failure.reason) {
     outcome.failure = fail(@"input-lost", @"the simulator did not confirm that the expected app got the touch and its lift; it may have acted");
   }
-  if (atomic_load(&shared.receipts)) outcome.receiptMs = atomic_load(&shared.receiptAt) - began;
-  if (travelAt >= 0) outcome.startMs = travelAt - began;
-  if (travelEnded >= 0) outcome.tailMs = ended - travelEnded;
-  outcome.late = gate.late;
   return outcome;
 }
 
@@ -521,10 +511,7 @@ static BOOL screenSize(CGSize *screen) {
 
 static NSData *reportLine(Outcome outcome) {
   NSMutableDictionary *report = [@{
-    @"ok": outcome.failure.reason ? @NO : @YES, @"delivery": outcome.delivery, @"stranger": @(atomic_load(&shared.stranger)),
-    @"downMs": @(outcome.downAt), @"fingerMs": @(outcome.upAt - outcome.downAt), @"startMs": @(outcome.startMs),
-    @"tailMs": @(outcome.tailMs), @"promptMs": @(outcome.promptMs), @"receiptMs": @(outcome.receiptMs),
-    @"maxLateMs": @(outcome.maxLateMs), @"moves": @(outcome.moves), @"lateAnswers": @(outcome.late),
+    @"ok": outcome.failure.reason ? @NO : @YES, @"delivery": outcome.delivery,
   } mutableCopy];
   report[@"reason"] = outcome.failure.reason;
   report[@"message"] = outcome.failure.message;

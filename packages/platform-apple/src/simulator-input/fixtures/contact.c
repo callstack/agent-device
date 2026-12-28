@@ -7,7 +7,7 @@ int main(void) {
   // The app's own speed sets the limit, but a slow app cannot raise it past the cap.
   assert(contactPromptLimit(0.1) == kPromptFloorMs);
   assert(contactPromptLimit(7) == 21);
-  assert(contactPromptLimit(40) == CONTACT_PROMPT_CAP_MS);
+  assert(contactPromptLimit(40) == 24);
 
   const ContactPoint path[] = {{0, 100, 0}, {0, 100, 50}, {0, 0, 150}};
   assert(contactPointAt(path, 3, 25).y == 100);
@@ -38,7 +38,7 @@ int main(void) {
 
   // A late answer starts the proof anew.
   settleAnswer(&gate, 1090, 1120);
-  assert(gate.late == 1 && !settleMayLift(&gate, -1, 1120));
+  assert(!settleMayLift(&gate, -1, 1120));
   settleAnswer(&gate, 1121, 1122);
   assert(!settleMayLift(&gate, -1, 1122));
   settleAnswer(&gate, 1140, 1141);
