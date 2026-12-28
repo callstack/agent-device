@@ -790,7 +790,9 @@ extension RunnerTests {
   }
 
   private func isVisibleElement(_ element: XCUIElement) -> Bool {
-    element.exists && !element.frame.isNull && !element.frame.isEmpty
+    guard element.exists else { return false }
+    let frame = element.frame
+    return !frame.isNull && !frame.isEmpty
   }
 
   // A snapshot can expose an alert's button a beat before the owning app has made it
