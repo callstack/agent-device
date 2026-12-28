@@ -1,3 +1,4 @@
+import AgentDeviceSnapshotPresentation
 import CoreGraphics
 import Foundation
 
@@ -47,44 +48,41 @@ enum SystemOverlayOwnershipPolicy {
     ]
   }
 
-  /// Returns the screen reference frame when the finished capture already carries a `reported`
-  /// viewport that fills the sole display at origin in either portrait or landscape orientation.
-  /// Avoids any extra live `app.frame` or orientation read after capture.
-  static func reportedFullScreenFrame(
-    viewportKind: String?,
-    viewportRect: CGRect?,
+  /// The screen as the app sees it, when `frame` fills the sole display in the orientation read with
+  /// it; else nil. In landscape-right XCTest reports the origin as about -3e-14, so each edge may be
+  /// off by far less than a pixel.
+  static func fullScreenGeometry(
+    frame: CGRect?,
+    interfaceOrientation: Int,
     portraitSize: CGSize
-  ) -> CGRect? {
-    guard viewportKind == "reported",
-      let frame = viewportRect,
-      !frame.isNull,
-      !frame.isEmpty,
-      portraitSize.width > 0,
-      portraitSize.height > 0,
-      frame.origin == .zero,
-      frame.size == portraitSize
-        || frame.size == CGSize(width: portraitSize.height, height: portraitSize.width)
-    else { return nil }
-    return frame
+  ) -> SurfaceGeometry? {
+    guard let frame, !frame.isNull, portraitSize.width > 0, portraitSize.height > 0 else { return nil }
+    let screen = RunnerTests.screenGeometry(portraitSize: portraitSize, interfaceOrientation: interfaceOrientation)
+    let expected = screen.windowOnScreen.rect
+    let edges = [
+      (frame.minX, expected.minX), (frame.minY, expected.minY),
+      (frame.maxX, expected.maxX), (frame.maxY, expected.maxY),
+    ]
+    return edges.allSatisfy { abs($0 - $1) < 0.01 } ? screen : nil
   }
 
-  /// True when SpringBoard owns every central probe point over a non-SpringBoard target inside a
-  /// proven full-screen `reported` viewport. Short-circuits on the first miss.
+  /// True when SpringBoard owns every central probe point over a non-SpringBoard target that fills
+  /// `screen`. Short-circuits on the first miss.
   static func isSpringboardOverlayCoveringTarget(
-    referenceFrame: CGRect?,
+    screen: SurfaceGeometry?,
     targetBundleId: String?,
     targetProcessId: Int?,
     springboardProcessId: Int?,
-    springboardOwnsPoint: (CGPoint) -> Bool
+    springboardOwnsPoint: (SurfacePoint<NativeDigitizerSpace>) -> Bool
   ) -> Bool {
-    guard let referenceFrame,
+    guard let screen,
       let springboardPid = springboardProcessId, springboardPid > 0
     else { return false }
     if targetBundleId == springboardBundleId { return false }
     if let targetPid = targetProcessId, targetPid == springboardPid { return false }
-    let points = probePoints(in: referenceFrame)
+    let points = probePoints(in: screen.windowOnScreen.rect)
     guard !points.isEmpty else { return false }
-    for point in points where !springboardOwnsPoint(point) {
+    for point in points where !springboardOwnsPoint(screen.digitizerPoint(from: SurfacePoint(point))) {
       return false
     }
     return true

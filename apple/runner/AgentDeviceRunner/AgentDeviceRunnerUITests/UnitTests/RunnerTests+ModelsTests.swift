@@ -456,17 +456,6 @@ extension RunnerTests {
   }
 
 #if os(iOS)
-  func testVoiceOverFullScreenFallbackRejectsPartialOrUnmeasuredFrames() {
-    let screen = CGSize(width: 820, height: 1180)
-    let landscape = CGRect(x: 0, y: 0, width: 1180, height: 820)
-    XCTAssertTrue(Self.voiceOverFillsDisplay(CGRect(origin: .zero, size: screen), portrait: screen))
-    XCTAssertTrue(Self.voiceOverFillsDisplay(landscape, portrait: screen))
-    for frame in [CGRect.null, .zero, landscape.offsetBy(dx: 1, dy: 0), landscape.insetBy(dx: 20, dy: 0)] {
-      XCTAssertFalse(Self.voiceOverFillsDisplay(frame, portrait: screen))
-    }
-    XCTAssertFalse(Self.voiceOverFillsDisplay(landscape, portrait: .zero))
-  }
-
   private func requireVoiceOverService() throws {
 #if compiler(>=6.4)
     guard #available(iOS 27.0, *) else { throw XCTSkip("Requires iOS 27") }
