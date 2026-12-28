@@ -49,6 +49,30 @@ describe('openCliOutput', () => {
     });
   });
 
+  test('names the simulator that open picked from several shut-down ones', async () => {
+    const output = await openCliOutput({
+      session: 'default',
+      device: {
+        platform: 'ios',
+        target: 'mobile',
+        id: 'sim-17',
+        name: 'iPhone 17',
+        identifiers: { deviceId: 'sim-17', deviceName: 'iPhone 17', udid: 'sim-17' },
+      },
+      selection: {
+        reason: 'newest-bootable-local',
+        source: 'local',
+        candidateCount: 15,
+        bootOccurred: true,
+      },
+      identifiers: { session: 'default' },
+    });
+
+    expect(output.text).toBe(
+      'Opened: default\nDevice: iPhone 17, the newest of 15 shut-down devices',
+    );
+  });
+
   test('leaves the session state directory out of the text a model reads', async () => {
     const output = await openCliOutput(
       {

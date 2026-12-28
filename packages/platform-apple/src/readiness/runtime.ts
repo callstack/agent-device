@@ -14,7 +14,7 @@ export type AppleReadinessHost = Pick<
   'appleTools' | 'commands' | 'deviceReadiness'
 >;
 
-const BOOT_TIMEOUT_MS = 120_000;
+const BOOT_TIMEOUT_MS = 300_000;
 const LIST_TIMEOUT_MS = 15_000;
 
 export type AppleReadinessOptions = Readonly<{
@@ -22,7 +22,7 @@ export type AppleReadinessOptions = Readonly<{
   /**
    * Absolute deadline for the Simulator boot wait. A first boot runs Apple's data migration and
    * can take minutes, so a caller-stated `--timeout` must reach this wait instead of the
-   * 120-second default preempting it (#2324). Without a deadline the default applies.
+   * default preempting it (#2324). Without a deadline the default applies.
    */
   deadlineAtMs?: number;
   /**

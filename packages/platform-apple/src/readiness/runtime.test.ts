@@ -275,7 +275,7 @@ test('without a startup deadline the boot wait keeps its default budget', async 
 
     await ensureAppleReady(host, simulator(), new AbortController().signal);
 
-    expect(calls.find((call) => call.args.includes('bootstatus'))?.timeoutMs).toBe(120_000);
+    expect(calls.find((call) => call.args.includes('bootstatus'))?.timeoutMs).toBe(300_000);
   } finally {
     vi.useRealTimers();
   }

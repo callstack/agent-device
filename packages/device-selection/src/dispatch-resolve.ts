@@ -76,7 +76,7 @@ export type ResolveTargetDeviceOptions = {
    * a web session holds, locks, and claims its own browser, and the host stays an inventory entry.
    */
   webSession?: WebSessionIdentity;
-  /** Only `boot` sets this; every other command keeps refusing a tie. */
+  /** Only `boot` and an iOS `open` set this; every other command keeps refusing a tie. */
   boot?: BootSelectionIntent;
 };
 

@@ -393,6 +393,17 @@ test('the touch overlay budget leaves record stop room inside its request envelo
   assert.ok(envelopeMs !== undefined && OVERLAY_BUDGET_MS + reserveMs <= envelopeMs);
 });
 
+test.each([
+  ['a first iOS open covers a boot and a runner build', { platform: 'ios' }, 600_000],
+  ['an Android open keeps the base envelope', { platform: 'android' }, 90_000],
+  ['a macOS open keeps the base envelope', { platform: 'macos' }, 90_000],
+  ['an open without a platform keeps the base envelope', {}, 90_000],
+  ['a --timeout on iOS replaces the default', { platform: 'ios', timeoutMs: 120_000 }, 150_000],
+])('%s', (_label, flags, expected) => {
+  const policy = resolveCommandTimeoutPolicy('open');
+  assert.equal(resolveCommandRequestTimeoutMs(policy, { positionals: [], flags }), expected);
+});
+
 test('open and prepare startup budgets keep a client-envelope margin over the daemon deadline', () => {
   const base = { positionals: [] as string[], flags: {} };
 

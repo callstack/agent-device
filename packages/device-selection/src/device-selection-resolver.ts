@@ -38,11 +38,11 @@ export type InventoryDeviceSelectionParams = {
    * simulators match the selector, the one with the app installed wins.
    */
   appleSimulatorAppTarget?: string;
-  /** Set only by `boot`, the one command that may settle a tie between shut-down local devices. */
+  /** Set only by `boot` and an iOS `open`, which may settle a tie between shut-down local devices. */
   boot?: BootSelectionIntent;
 };
 
-/** A boot request. `pick` is its `--pick` opt-in; without it, a shut-down tie names the opt-in. */
+/** A request that may boot. `pick` settles a shut-down tie; without it, the refusal names the opt-in. */
 export type BootSelectionIntent = { pick?: BootPickPolicy };
 
 const BOOT_PICK_HINT =
