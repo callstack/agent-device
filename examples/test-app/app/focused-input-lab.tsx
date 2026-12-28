@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 /** A `Pressable` is one accessibility element, so iOS leaves the input inside it out of the tree. */
@@ -11,7 +11,7 @@ function WrappedInput({
   label: string;
   secure?: boolean;
 }) {
-  const input = useRef<TextInput>(null);
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
   const [value, setValue] = useState('');
   return (
     <Pressable
@@ -38,7 +38,7 @@ function WrappedInput({
 }
 
 export default function FocusedInputLabRoute() {
-  const second = useRef<TextInput>(null);
+  const second = useRef<ComponentRef<typeof TextInput>>(null);
   return (
     <View style={styles.screen}>
       <WrappedInput id="password-field" label="Wrapped secure" secure />
