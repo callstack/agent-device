@@ -171,14 +171,21 @@ async function resolveBuilder(
 /** Where an approved build runs: the caller's own build account, or a DeviceRouter machine. */
 type SelectedBuilder = {
   run: BuildSupport['run'];
-  variables: BuildSupport['variables'];
   maxMinutes: number;
   payment?: string;
   cost?: () => Promise<string | undefined>;
 };
 
+function checkVariableSupport(support: BuildSupport, variables: BuildVariables = {}) {
+  if (support.variables !== true && Object.keys(variables).length)
+    throw new AppError('INVALID_ARGS', 'The builder plugin does not support --env.', {
+      ...JOB.provider,
+      hint: 'Run agent-device plugins list and update the plugin, or remove --env.',
+    });
+}
+
 async function ownBuilder(
-  { host, flags, signal }: ApprovedBuild,
+  { host, flags, signal, variables }: ApprovedBuild,
   secrets: Secrets,
 ): Promise<SelectedBuilder> {
   const { builder, maxBuildMinutes: maxMinutes, buildKeyEnv, maxUsd } = flags;
@@ -193,9 +200,9 @@ async function ownBuilder(
   const key = accountKey(host.env, buildKeyEnv);
   secrets.add(key);
   const support = await resolveBuilder(builder, host.env, secrets, signal, buildCanceled);
+  checkVariableSupport(support, variables);
   const account = { AGENT_DEVICE_BUILD_KEY: key };
   return {
-    variables: support.variables,
     maxMinutes,
     run: (request, context) => support.run(request, { ...context, env: account }),
   };
@@ -219,7 +226,7 @@ export async function requestQuote(host: HostEnvironment, flags: CliFlags, secre
 }
 
 async function deviceRouterBuilder(
-  { host, flags, named, signal }: ApprovedBuild,
+  { host, flags, named, signal, variables }: ApprovedBuild,
   secrets: Secrets,
 ): Promise<SelectedBuilder> {
   const { api, quote, maxUsdMicros, fits } = await requestQuote(host, flags, secrets);
@@ -243,9 +250,9 @@ async function deviceRouterBuilder(
       { ...JOB.provider, hint },
     );
   }
+  checkVariableSupport(support, variables);
   let machine: ReturnType<typeof buildMachine> | undefined;
   return {
-    variables: support.variables,
     maxMinutes: quote.maxMinutes,
     payment: renderQuote(quote),
     cost: async () => await machine?.cost(),
@@ -291,11 +298,6 @@ export async function approvedBuild(options: ApprovedBuild) {
   const selected: SelectedBuilder = usesDeviceRouter(flags)
     ? await deviceRouterBuilder(options, secrets)
     : await ownBuilder(options, secrets);
-  if (selected.variables !== true && Object.keys(variables ?? {}).length)
-    throw new AppError('INVALID_ARGS', 'The builder plugin does not support --env.', {
-      ...JOB.provider,
-      hint: 'Run agent-device plugins list and update the plugin, or remove --env.',
-    });
   const { maxMinutes, payment, cost } = selected;
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(secrets);
