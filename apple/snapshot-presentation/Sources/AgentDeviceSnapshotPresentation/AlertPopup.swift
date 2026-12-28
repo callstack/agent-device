@@ -6,7 +6,8 @@ import Foundation
 public struct AlertPopup: Equatable {
   public let title: String
   /// The controls on screen in the window and in the scroll containers that clip them, in tree order. A
-  /// control that surfaces twice counts once.
+  /// control that surfaces twice counts once. Each comes without its children, so an icon that moves in
+  /// one does not change the popup.
   public let actions: [AlertSurfaceNode]
   public let presentation: AlertSurfacePresentation
 
@@ -16,12 +17,18 @@ public struct AlertPopup: Equatable {
     let surface = AlertSurface.candidates(in: window, source: .dismissPopup, viewport: window.frame).first ?? window
     var nodes: [AlertSurfaceNode] = []
     var actions: [AlertSurfaceNode] = []
-    var seen = Set<String>()
+    var buttonLabels = Set<String>()
     func collect(_ node: AlertSurfaceNode, in box: CGRect) {
       nodes.append(node)
-      if AlertSurface.actionableTypes.contains(node.type), AlertSurface.isPlaced(node.frame, in: box),
-        seen.insert("\(node.type)-\(AlertButtonAcquisition.dedupKey(frame: node.frame, label: node.label))").inserted {
-        actions.append(node)
+      if AlertSurface.actionableTypes.contains(node.type) {
+        buttonLabels.insert(node.trimmedLabel.lowercased())
+        let isListed = actions.contains { ($0.type, $0.label, $0.frame) == (node.type, node.label, node.frame) }
+        if !isListed, AlertSurface.isPlaced(node.frame, in: box) {
+          actions.append(AlertSurfaceNode(
+            type: node.type, identifier: node.identifier, label: node.label, frame: node.frame,
+            isEnabled: node.isEnabled, children: []
+          ))
+        }
       }
       let clips = SnapshotVisibilityFold.scrollContainerTypeNames.contains(node.type)
       node.children.forEach { collect($0, in: clips ? box.intersection(node.frame) : box) }
@@ -30,7 +37,6 @@ public struct AlertPopup: Equatable {
     self.actions = actions
     presentation = AlertSurface.presentation(of: surface)
 
-    let buttonLabels = Set(actions.map { $0.trimmedLabel.lowercased() })
     func firstText(_ nodes: [AlertSurfaceNode]) -> String? {
       nodes.first { AlertSurface.isTitleText($0.trimmedLabel, type: $0.type, buttonLabels: buttonLabels) }?.trimmedLabel
     }

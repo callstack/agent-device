@@ -21,7 +21,7 @@ final class AlertPopupTests: XCTestCase {
       node("Button", "Delete", isEnabled: false),
       node("Button", "Later", x: 1000),
       AlertSurfaceNode(type: "ScrollView", identifier: "", label: "", frame: CGRect(x: 0, y: 0, width: 402, height: 100), children: [
-        node("Button", "Below the fold"),
+        node("Button", "Below the fold", [node("StaticText", "Below the fold")]),
       ]),
       node("StaticText", "Delete this draft?"),
     ])]))
