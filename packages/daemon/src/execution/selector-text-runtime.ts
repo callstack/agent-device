@@ -9,10 +9,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { SessionSurface } from '@agent-device/contracts/session';
-import {
-  extractReadableText,
-  prefersValueForReadableText,
-} from '@agent-device/capture-kit/text-surface';
+import { extractReadableText, prefersValueForReadableText } from '@agent-device/contracts/snapshot';
 import type { BoundContextFromFlags } from '../core/context.ts';
 import { resolveRectCenter } from '@agent-device/kernel/rect-center';
 

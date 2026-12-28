@@ -3,9 +3,9 @@ import { refuse, type SelectorArgumentRefusal } from './argument-refusal.ts';
 import { IS_PREDICATES, type IsPredicate } from '@agent-device/contracts/is-predicate';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
-import { extractReadableText } from '@agent-device/capture-kit/text-surface';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
+  extractReadableText,
   isUsefulVisibilityAnchor,
   type SnapshotVisibility,
 } from '@agent-device/contracts/snapshot';

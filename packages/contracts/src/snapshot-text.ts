@@ -147,3 +147,40 @@ export function extractNodeText(
     .filter((value) => value.length > 0);
   return candidates[0] ?? '';
 }
+
+export function extractReadableText(
+  node: Pick<RawSnapshotNode, 'type' | 'label' | 'value' | 'identifier'>,
+): string {
+  const label = node.label?.trim() ?? '';
+  const value = node.value?.trim() ?? '';
+  const identifier = node.identifier?.trim() ?? '';
+  const fallbackIdentifier = isMeaningfulReadableIdentifier(identifier) ? identifier : '';
+  if (prefersValueForReadableText(node.type ?? '')) {
+    return value || label || fallbackIdentifier;
+  }
+  return label || value || fallbackIdentifier;
+}
+
+/**
+ * Editable / expandable text-bearing element types whose live on-screen value can exceed
+ * the captured snapshot text. For these the readable text prefers `value`, and a backend
+ * (e.g. iOS XCUITest) re-read at the element can recover fuller text than the snapshot node.
+ */
+export function prefersValueForReadableText(type: string): boolean {
+  const normalized = normalizeType(type);
+  return (
+    normalized.includes('textfield') ||
+    normalized.includes('securetextfield') ||
+    normalized.includes('searchfield') ||
+    normalized.includes('edittext') ||
+    normalized.includes('textview') ||
+    normalized.includes('textarea')
+  );
+}
+
+function isMeaningfulReadableIdentifier(value: string): boolean {
+  if (!value) {
+    return false;
+  }
+  return !/^[\w.]+:id\/[\w.-]+$/i.test(value) && !/^_?NS:\d+$/i.test(value);
+}

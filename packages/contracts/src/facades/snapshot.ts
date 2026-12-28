@@ -50,6 +50,8 @@ export {
 export {
   androidFieldValue,
   extractNodeText,
+  extractReadableText,
+  prefersValueForReadableText,
   isFillableType,
   isMeaningfulLabel,
   isMeaningfulSignal,

@@ -1,4 +1,4 @@
-import { normalizeType } from '@agent-device/contracts/snapshot';
+import { extractReadableText, normalizeType } from '@agent-device/contracts/snapshot';
 
 type TextSurfaceNode = {
   type?: string;
@@ -8,17 +8,6 @@ type TextSurfaceNode = {
   role?: string;
   subrole?: string;
 };
-
-export function extractReadableText(node: TextSurfaceNode): string {
-  const label = trimText(node.label);
-  const value = trimText(node.value);
-  const identifier = trimText(node.identifier);
-  const fallbackIdentifier = isMeaningfulReadableIdentifier(identifier) ? identifier : '';
-  if (prefersValueForReadableText(node.type ?? '')) {
-    return value || label || fallbackIdentifier;
-  }
-  return label || value || fallbackIdentifier;
-}
 
 function isLargeTextSurface(node: TextSurfaceNode, displayType?: string): boolean {
   if (displayType === 'text-view' || displayType === 'text-field' || displayType === 'search') {
@@ -72,28 +61,4 @@ function shouldSummarizeTextSurface(text: string): boolean {
 
 export function trimText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-/**
- * Editable / expandable text-bearing element types whose live on-screen value can exceed
- * the captured snapshot text. For these the readable text prefers `value`, and a backend
- * (e.g. iOS XCUITest) re-read at the element can recover fuller text than the snapshot node.
- */
-export function prefersValueForReadableText(type: string): boolean {
-  const normalized = normalizeType(type);
-  return (
-    normalized.includes('textfield') ||
-    normalized.includes('securetextfield') ||
-    normalized.includes('searchfield') ||
-    normalized.includes('edittext') ||
-    normalized.includes('textview') ||
-    normalized.includes('textarea')
-  );
-}
-
-function isMeaningfulReadableIdentifier(value: string): boolean {
-  if (!value) {
-    return false;
-  }
-  return !/^[\w.]+:id\/[\w.-]+$/i.test(value) && !/^_?NS:\d+$/i.test(value);
 }
