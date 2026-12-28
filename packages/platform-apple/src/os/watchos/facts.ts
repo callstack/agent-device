@@ -32,7 +32,6 @@ const WATCH_OS_OPERATIONS = new Set<keyof PlatformRuntimeOperations>([
   'captureSnapshot',
   'findText',
   'querySelector',
-  'readTouchReceiver',
   'readTextAtPoint',
   'focusPoint',
   'tapPoint',

@@ -560,19 +560,19 @@ export const selectorTextCaptureRuntimePlanUses = Object.freeze([
  */
 const findFocusCaptureUse = defineUse({
   required: ['captureSnapshot', 'focusPoint'],
-  conditional: ['querySelector', 'readTouchReceiver'],
+  conditional: ['querySelector'],
 });
 const findFocusCaptureWithoutActiveAppUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithoutActiveApp', 'focusPoint'],
-  conditional: ['querySelector', 'readTouchReceiver'],
+  conditional: ['querySelector'],
 });
 const findTypeCaptureUse = defineUse({
   required: ['captureSnapshot', 'focusPoint', 'typeText'],
-  conditional: ['querySelector', 'readTouchReceiver'],
+  conditional: ['querySelector'],
 });
 const findTypeCaptureWithoutActiveAppUse = defineUse({
   required: ['captureSnapshot', 'captureSnapshotWithoutActiveApp', 'focusPoint', 'typeText'],
-  conditional: ['querySelector', 'readTouchReceiver'],
+  conditional: ['querySelector'],
 });
 
 /**

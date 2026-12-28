@@ -106,7 +106,7 @@ export function appleRunnerInteractionFacts(device: DeviceInfo) {
     ...selectorObservationRuntimeOperationFacts({
       findText: appleSnapshotFact(device),
       querySelector: isIosFamily(device) ? appleFocusFact(device) : unavailable,
-      readTouchReceiver: isIosFamily(device) ? appleFocusFact(device) : unavailable,
+      readTouchReceiver: isHandheldAppleDevice(device) ? appleFocusFact(device) : unavailable,
     }),
     ...focusRuntimeOperationFacts({ focus: appleFocusFact(device) }),
     ...appleGestureAndScrollFacts(device),

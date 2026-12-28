@@ -169,7 +169,8 @@ function readOffscreenTargetRescue(
 /**
  * The pre-dispatch touch receiver read over the same conditional live read as the rescue above,
  * installed under the same admission and only for an iPhone or iPad. Only the local Apple owner on
- * iOS-family leaves declares the read, so no other platform or provider-owned device holds the hook.
+ * handheld iOS/iPadOS leaves declares `readTouchReceiver`, so no other platform, watchOS/tvOS/visionOS,
+ * or provider-owned device holds the hook.
  */
 function readTouchReceiverProbe(
   params: InteractionRouteInput & {

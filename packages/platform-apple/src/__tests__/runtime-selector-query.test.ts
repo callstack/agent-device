@@ -266,3 +266,45 @@ test('a measured touch receiver chain with any unreadable element answers unknow
     });
   }
 });
+
+test('the touch receiver operation forwards execution context and surface override', async () => {
+  readAppleRunnerTouchReceiver.mockResolvedValue({ receiverRead: 'windowed' });
+  const execution = { logPath: '/tmp/runner.log', surface: 'app' as const, traceId: 'tr-1' };
+  await bindAppleReadTouchReceiverRuntime({
+    device: IOS_SIMULATOR,
+    signal: new AbortController().signal,
+  }).readTouchReceiver({
+    target: { node: TARGET_NODE, point: { x: 201, y: 232 } },
+    options: { appBundleId: APP, surface: 'frontmost-app' },
+    execution,
+  });
+
+  expect(readAppleRunnerTouchReceiver).toHaveBeenCalledWith(
+    IOS_SIMULATOR,
+    { x: 201, y: 232 },
+    TARGET_RECT,
+    APP,
+    expect.objectContaining({
+      logPath: '/tmp/runner.log',
+      traceId: 'tr-1',
+      surface: 'frontmost-app',
+    }),
+  );
+});
+
+test('the touch receiver operation refuses an already-aborted signal before calling the runner', async () => {
+  const controller = new AbortController();
+  controller.abort(new Error('cancelled'));
+
+  await expect(
+    bindAppleReadTouchReceiverRuntime({
+      device: IOS_SIMULATOR,
+      signal: controller.signal,
+    }).readTouchReceiver({
+      target: { node: TARGET_NODE, point: { x: 201, y: 232 } },
+      options: { appBundleId: APP },
+    }),
+  ).rejects.toThrow('cancelled');
+
+  expect(readAppleRunnerTouchReceiver).not.toHaveBeenCalled();
+});
