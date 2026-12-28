@@ -136,7 +136,7 @@ export const SELECTOR_PIPELINE_POLICIES = {
     promotion: 'none',
     poll: 'none',
   },
-  /** `get text`. */
+  /** `get text` and `is text`. */
   readText: {
     resolution: SELECTOR_RESOLUTION_POLICIES.readText,
     occlusion: 'ignore',
@@ -144,7 +144,7 @@ export const SELECTOR_PIPELINE_POLICIES = {
     promotion: 'none',
     poll: 'none',
   },
-  /** `is` predicates other than `exists`/`absent`, and `get attrs`. */
+  /** `is` predicates other than `exists`/`absent`/`text`, and `get attrs`. */
   readUnique: {
     resolution: SELECTOR_RESOLUTION_POLICIES.readUnique,
     occlusion: 'ignore',

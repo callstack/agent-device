@@ -51,6 +51,7 @@ On a physical iPhone over Wi-Fi, the read took a median of 25 ms (max 30, N=13) 
 **Receiver verdicts.** Another receiver refuses with `target_covered`. A nested touch control refuses with `target_not_hittable` instead, because revealing it is the recovery.
 A read that cannot tell refuses with `target_receiver_unconfirmed`. A pass does not prove that the target receives the touch.
 An app proven not to fill the screen is admitted without the read, since the hit test and the tap point are in different spaces. A failed proof refuses as unconfirmed.
+When the snapshot marks the one unnamed switch inside a SwiftUI Toggle, a press or click on the Toggle is dispatched at that switch and gets two reads. The Toggle can be as wide as its row, and only the switch takes a tap. Nothing that the hit test reports at the switch has a name, so one read there cannot tell two Toggles apart. The first read is at the Toggle's own point and proves the Toggle by name, so an old ref refuses. The second read is at the switch and confirms it by position. A press with a hold can mean the row, so it keeps the usual point and one read.
 Maestro replay taps resolved bounds by policy, so it skips the read. `find ... click`, replay steps that carry a target guard, and WebDriver and Revyl cloud sessions also run without the read.
 
 **Unchanged rules.** Frame admission and its error precedence come first (ADR 0014). Ref expiry stays immediately before the leaf side effect.

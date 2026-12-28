@@ -28,25 +28,8 @@ import {
 
 const AMBIGUOUS_SELECTOR = 'label="Save"';
 
-/** The tiebreak winner: deeper and smaller than its same-label ancestor. */
-const DISAMBIGUATED_REF = '@e3';
-/** Document order head, which the first-match rows take instead. */
+/** Document order head, which the first-match rows take. */
 const FIRST_MATCH_REF = '@e2';
-
-test('get text disambiguates an ambiguous selector (readText row)', async () => {
-  const device = createSelectorDevice(ambiguousSelectorReadSnapshot(), {
-    readText: 'Save',
-  });
-
-  const result = await device.selectors.get({
-    property: 'text',
-    target: selector(AMBIGUOUS_SELECTOR),
-    session: 'default',
-  });
-
-  assert.equal(result.kind, 'text');
-  assert.equal(`@${result.node.ref}`, DISAMBIGUATED_REF);
-});
 
 test('get attrs reports the ambiguity it refuses as an ambiguity, not an absence (readUnique row)', async () => {
   const device = createSelectorDevice(ambiguousSelectorReadSnapshot());
@@ -321,7 +304,7 @@ test('find get attrs refuses the ambiguity exists tolerates on the same tree (#4
     action: 'get_attrs',
     findFirst: true,
   });
-  assert.equal(first.kind === 'attrs' ? first.ref : undefined, DISAMBIGUATED_REF);
+  assert.equal(first.kind === 'attrs' ? first.ref : undefined, '@e3');
   const last = await device.selectors.find({
     session: 'default',
     query: AMBIGUOUS_SELECTOR,

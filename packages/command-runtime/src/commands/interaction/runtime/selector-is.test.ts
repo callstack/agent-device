@@ -503,6 +503,23 @@ test('runtime is reports a mismatched text predicate as a typed command failure'
   );
 });
 
+test('runtime is text compares the typed text of a labeled field, as get text prints it', async () => {
+  const device = createSelectorDevice(
+    makeSnapshotState([
+      { index: 0, type: 'TextField', identifier: 'city', label: 'Home city', value: 'Oslo' },
+    ]),
+  );
+  const target = { session: 'default', predicate: 'text', selector: 'id=city' } as const;
+
+  const typed = await device.selectors.is({ ...target, expectedText: 'Oslo' });
+  assert.equal(typed.text, 'Oslo');
+  await assert.rejects(
+    device.selectors.is({ ...target, expectedText: 'Home city' }),
+    (error: unknown) =>
+      error instanceof AppError && /actual="Oslo"/.test(String(error.details?.predicateDetails)),
+  );
+});
+
 test('runtime is still refuses a predicate that is not in the vocabulary', async () => {
   const device = createSelectorDevice(
     makeSnapshotState([{ index: 0, depth: 0, type: 'StaticText', label: 'Greeting' }]),

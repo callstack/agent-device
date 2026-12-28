@@ -377,12 +377,10 @@ Also, the structural rule never reached the read door.
   The collapse now sits beside the classification that asks for it (`resolveUnverifiedWrapperControlWithIndex`).
   The collapse applies where a refusal was the answer.
   The uniqueness rows resolve the control instead of reporting no match:
-  - `is <predicate>`.
+  - `is <predicate>`, except `is text`.
   - `get attrs`.
   - `screenshot --crop-on`.
   The collapse does not touch a row that resolves before any refusal.
-  A wrapper chain always resolves before a refusal, because depth separates a wrapper from its control.
-  Thus, `get text` ranks onto the control.
   `wait`/`is exists` answer from the document-order head, and do not ask which element was meant.
   A candidate set that the rule does not recognize as one control still refuses.
   A cell and the button inside it, or matches in distinct subtrees, are such candidate sets.
@@ -390,6 +388,21 @@ Also, the structural rule never reached the read door.
   Thus, the screen that dispatch had resolved read as an identity mismatch on the first replay of the step.
   Verification names the collapsed control too.
   That control is the node that dispatch acted on, and the node that the recorded identity carries.
+
+### 2026-12-28 amendment: a text read answers with a text, not with an element
+
+- `get text`, `is text` and `find ... get text` ask which text the matches show.
+  If all matches of one selector alternative show the same complete, non-empty text, that text is the answer.
+  Otherwise, `get text` and `is text` try the next `||` alternative.
+  If no alternative answers, the read refuses and lists the candidates.
+- Geometry and the wrapper collapse do not choose the text.
+  The first match in document order supplies the reported node.
+- If several elements match, the command prints the shared text.
+  It does not read an element live, because a live read at one of them can return the text of another element.
+- `find ... get text` applies the rule to the `find` candidates, which exclude off-screen matches when an on-screen match exists and come from the first `||` alternative that matches.
+  `--first` or `--last` picks one candidate before the rule applies.
+- Replay of a recorded text read uses the same rule.
+  A different first match with the same text is not a divergence, if the recorded element is among the matches.
 
 ### Synthesized iOS gesture policy
 

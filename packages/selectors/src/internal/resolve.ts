@@ -2,7 +2,7 @@ import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { DisambiguationTiebreak } from '@agent-device/contracts/interaction';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
-import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
+import { createSnapshotVisibility, sharedReadableText } from '@agent-device/contracts/snapshot';
 import { matchesSelector } from './match.ts';
 import type { Selector, SelectorChain } from './parse.ts';
 import type {
@@ -66,7 +66,9 @@ export function resolveSelectorChainDomain(
     diagnostics.push({ selector: selector.raw, matches: summary.count });
     if (summary.count === 0 || !summary.firstNode) continue;
     firstMatch ??= { selector, selectorIndex: i, matchedNodes: summary.candidates };
-    if (requireUnique && summary.count !== 1) {
+    const answersOneText =
+      options.acceptSharedText && sharedReadableText(summary.candidates) !== undefined;
+    if (requireUnique && summary.count !== 1 && !answersOneText) {
       if (!options.disambiguateAmbiguous || !summary.disambiguated || !summary.tiebreak) continue;
       return {
         matchedNodes: summary.candidates,

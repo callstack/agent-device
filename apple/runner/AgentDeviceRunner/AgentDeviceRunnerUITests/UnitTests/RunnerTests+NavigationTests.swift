@@ -695,7 +695,7 @@ extension RunnerTests {
       case .finalConfirmation:
         finalReads += 1
         return nil
-      case .dismissControlLookup: return nil
+      case .dismissControlLookup, .windowCardLookup: return nil
       }
     }
     defer { navigationBarBackReadForTesting = nil }
@@ -1159,6 +1159,21 @@ extension RunnerTests {
     XCTAssertTrue(Self.backSwipeGapIsCovered(stableSinceMs: 0, justBeforeMs: 600, afterMs: 1200))
     XCTAssertFalse(Self.backSwipeGapIsCovered(stableSinceMs: 0, justBeforeMs: 600, afterMs: 1300))
   }
+
+#if os(iOS)
+  /// #6073: iPadOS takes a swipe from the edge of a window it lets the user resize. Frames measured on
+  /// an iPad Air 11-inch simulator, iPadOS 26.5.
+  func testOnlyAWindowWithItsCardsFrameIsPlaced() {
+    let leftHalf = CGRect(x: 0, y: 0, width: 405, height: 1057)
+    let otherWindow = CGRect(x: 223, y: 130, width: 375, height: 805)
+    XCTAssertTrue(Self.isPlacedWindow(leftHalf, cardFrames: [otherWindow, leftHalf]))
+    XCTAssertFalse(Self.isPlacedWindow(leftHalf, cardFrames: [otherWindow]))
+    XCTAssertFalse(Self.isPlacedWindow(leftHalf, cardFrames: []), "no card proves nothing")
+    // An iPhone-only app under Full-Screen Apps: its card fills the screen, and it gets the swipe.
+    let iPhoneApp = CGRect(x: 222.5, y: 256.5, width: 375, height: 667)
+    XCTAssertFalse(Self.isPlacedWindow(iPhoneApp, cardFrames: [CGRect(x: 0, y: 0, width: 820, height: 1180)]))
+  }
+#endif
 
   /// The still span grows with the slowest capture, so the gap a slow capture makes stays covered.
   func testBackSwipeRequiredStillSpanGrowsWithTheSlowestCapture() {

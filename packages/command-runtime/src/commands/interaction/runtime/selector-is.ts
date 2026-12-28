@@ -130,7 +130,9 @@ async function resolveAssertedPredicate(
   selectorExpression: string,
 ): Promise<IsCommandResult> {
   const outcome = await resolveSelectorPipeline(
-    SELECTOR_PIPELINE_POLICIES.readUnique,
+    predicate === 'text'
+      ? SELECTOR_PIPELINE_POLICIES.readText
+      : SELECTOR_PIPELINE_POLICIES.readUnique,
     capture.snapshot.nodes,
     selectorExpression,
     { platform: runtime.backend.platform },

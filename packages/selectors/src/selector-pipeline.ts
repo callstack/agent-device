@@ -136,6 +136,8 @@ export async function resolveSelectorPipeline<const TPolicy extends SingleTarget
       hooks,
     );
   }
+  // A text read already accepted every match set that shows one text, so what is left differs.
+  if (policy.resolution.ambiguity === 'same-text') return outcome;
   const equivalent = resolveEquivalentControlTarget(nodes, outcome);
   return equivalent ? await stageResolvedRow(policy, nodes, equivalent, hooks) : outcome;
 }
@@ -161,9 +163,8 @@ type ResolvedRowTarget = {
  * there is nothing to choose among, and
  * `is <predicate>`/`get attrs`/`screenshot --crop-on` answer about that element
  * instead of reporting no match for something plainly on screen. A row that ranks or
- * takes the document-order head resolves on its own and never reaches here —
- * a wrapper chain has distinct depths, which is what its tiebreak decides on —
- * and an acting row collapses inside `classifyActionableTouchCandidates`, which
+ * takes the document-order head resolves on its own and never reaches here, and an
+ * acting row collapses inside `classifyActionableTouchCandidates`, which
  * additionally has to settle a touch point.
  *
  * The RN text pair is the same decision the interactive snapshot already makes:

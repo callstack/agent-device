@@ -33,6 +33,20 @@ const preferenceArgs = [
   'YES',
 ];
 
+test.each([
+  ['com.example.app: 4242\n', { launchedPid: 4242 }],
+  ['', {}],
+])('a simulator launch that prints %j reports %o', async (stdout, report) => {
+  await withFakeAppleTool(
+    (args) => (args.includes('launch') ? stdout : ''),
+    async () => {
+      const options = { appBundleId: 'com.example.app' };
+      const opened = await openIosApp(IOS_TEST_SIMULATOR, 'com.example.app', options);
+      assert.deepEqual(opened, report);
+    },
+  );
+});
+
 for (const app of ['com.example.app', 'myapp://home']) {
   test(`prepares accessibility after boot and before ${app}, on every open in a custom set`, async () => {
     const device = { ...IOS_TEST_SIMULATOR, simulatorSetPath: '/tmp/ax-test-set' };

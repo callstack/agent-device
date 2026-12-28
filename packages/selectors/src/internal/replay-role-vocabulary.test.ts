@@ -11,7 +11,7 @@ import { resolveRecordedTarget, type ReplayRecordedTargetPolicy } from './replay
 const POLICY: ReplayRecordedTargetPolicy = {
   platform: 'ios',
   requireRect: true,
-  allowDisambiguation: false,
+  ambiguity: 'fail-closed',
 };
 
 // The production construction path, so the tree carries published `kind` the

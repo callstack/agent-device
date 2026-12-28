@@ -147,3 +147,60 @@ export function extractNodeText(
     .filter((value) => value.length > 0);
   return candidates[0] ?? '';
 }
+
+export function trimText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+export function extractReadableText(
+  node: Pick<RawSnapshotNode, 'type' | 'label' | 'value' | 'identifier'>,
+): string {
+  const label = trimText(node.label);
+  const value = trimText(node.value);
+  const identifier = trimText(node.identifier);
+  const fallbackIdentifier = isMeaningfulReadableIdentifier(identifier) ? identifier : '';
+  if (prefersValueForReadableText(node.type ?? '')) {
+    return value || label || fallbackIdentifier;
+  }
+  return label || value || fallbackIdentifier;
+}
+
+/**
+ * The text every node shows, or `undefined` when they differ or any text is empty or clipped.
+ * This is the rule by which several matches still answer a text read.
+ */
+export function sharedReadableText(
+  nodes: readonly Pick<
+    RawSnapshotNode,
+    'type' | 'label' | 'value' | 'identifier' | 'textClipped'
+  >[],
+): string | undefined {
+  const [text, ...others] = nodes.map((node) =>
+    node.textClipped ? '' : extractReadableText(node),
+  );
+  return text && others.every((other) => other === text) ? text : undefined;
+}
+
+/**
+ * Editable / expandable text-bearing element types whose live on-screen value can exceed
+ * the captured snapshot text. For these the readable text prefers `value`, and a backend
+ * (e.g. iOS XCUITest) re-read at the element can recover fuller text than the snapshot node.
+ */
+export function prefersValueForReadableText(type: string): boolean {
+  const normalized = normalizeType(type);
+  return (
+    normalized.includes('textfield') ||
+    normalized.includes('securetextfield') ||
+    normalized.includes('searchfield') ||
+    normalized.includes('edittext') ||
+    normalized.includes('textview') ||
+    normalized.includes('textarea')
+  );
+}
+
+function isMeaningfulReadableIdentifier(value: string): boolean {
+  if (!value) {
+    return false;
+  }
+  return !/^[\w.]+:id\/[\w.-]+$/i.test(value) && !/^_?NS:\d+$/i.test(value);
+}

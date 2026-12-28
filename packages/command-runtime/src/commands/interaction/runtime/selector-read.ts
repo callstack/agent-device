@@ -16,6 +16,7 @@ import {
 } from '@agent-device/selectors/selector-pipeline';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import { sharedReadableText } from '@agent-device/contracts/snapshot';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
 import { elementMatchCandidateDetails } from '@agent-device/capture-kit/snapshot-lines';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
@@ -131,9 +132,9 @@ export const findCommand: RuntimeCommand<FindReadCommandOptions, FindReadCommand
     return { kind: 'found', found: true };
   }
 
-  const { capture, match } = await findValueReadMatch(runtime, options, locator);
+  const { capture, match, matches } = await findValueReadMatch(runtime, options, locator);
   if (options.action === 'get_attrs') return { kind: 'attrs', ...refAddress(match), node: match };
-  const text = await readText(runtime, capture, match);
+  const text = await readText(runtime, capture, match, matches);
   return { kind: 'text', ...refAddress(match), text, node: match };
 };
 
@@ -194,7 +195,7 @@ export const getCommand: RuntimeCommand<GetCommandOptions, GetCommandResult> = a
     };
   }
 
-  const text = await readText(runtime, resolved.capture, resolved.node);
+  const text = await readText(runtime, resolved.capture, resolved.node, resolved.matches);
   return {
     kind: 'text',
     target: { kind: 'selector', selector: resolved.selector },
@@ -267,17 +268,16 @@ async function listFindMatches(
 }
 
 /**
- * `find <q> get text|attrs` (#4685): a value read binds ONE node, so it shares the mutating find's
- * ambiguity contract (#1625) — several matches refuse with the candidate list unless `--first` or
- * `--last` picks one. It counts and narrows `findOneNodeCandidates`, the set mutating find binds, so
- * a read and a tap on the same query bind the same node. Presence (`exists`, `wait`) stays
- * first-match.
+ * `find <q> get text|attrs` (#4685): a value read binds ONE node of `findOneNodeCandidates`, the set
+ * mutating find binds (#1625). Several matches refuse with the candidate list unless `--first` or
+ * `--last` picks one, or `get text` finds one text on all of them. Presence (`exists`, `wait`)
+ * stays first-match.
  */
 async function findValueReadMatch(
   runtime: AgentDeviceRuntime,
   options: FindReadCommandOptions,
   locator: FindLocator,
-): Promise<{ capture: CapturedSnapshot; match: SnapshotNode }> {
+): Promise<{ capture: CapturedSnapshot; match: SnapshotNode; matches?: number }> {
   const capture = await captureFindCandidates(runtime, options);
   const matched = findOneNodeCandidates({
     pipeline: SELECTOR_PIPELINE_POLICIES.findRead,
@@ -290,6 +290,10 @@ async function findValueReadMatch(
   if (matched.length === 0) throw findNoMatchFailure();
   if (matched.length === 1) return { capture, match: matched[0]! };
   const narrowed = narrowFindMatches(matched, options);
+  if (!narrowed && options.action === 'get_text' && sharedReadableText(matched)) {
+    const match = matched.reduce((first, node) => (node.index < first.index ? node : first));
+    return { capture, match, matches: matched.length };
+  }
   if (!narrowed) {
     throw new AppError(
       'AMBIGUOUS_MATCH',
@@ -366,10 +370,9 @@ async function findFirstLocatorMatch(
 
 /**
  * `get` names the two pipeline rows it may consume by type: `readText`
- * disambiguates through the same tiebreak acting uses, `readUnique` fails
- * closed, and both observe rather than act. Any other row is a compile error
- * here rather than a silent change to what `get` binds to — or, since #1656,
- * to which structural stages a read would start running.
+ * answers when every match shows one text, `readUnique` fails closed, and both
+ * observe rather than act. Any other row is a compile error here rather than a
+ * silent change to what `get` binds to or which structural stages it runs.
  */
 type GetPipelinePolicy = (typeof SELECTOR_PIPELINE_POLICIES)['readText' | 'readUnique'];
 
@@ -378,7 +381,7 @@ async function resolveSelectorNode(
   options: GetCommandOptions,
   sessionName: string,
   params: { selector: string; policy: GetPipelinePolicy; hooks?: SelectorPipelineHooks },
-): Promise<{ capture: CapturedSnapshot; node: SnapshotNode; selector: string; ref?: string }> {
+): Promise<{ capture: CapturedSnapshot; node: SnapshotNode; selector: string; matches: number }> {
   const capture = await captureSelectorSnapshot(
     runtime,
     { ...options, session: sessionName },
@@ -405,6 +408,6 @@ async function resolveSelectorNode(
     capture,
     node: outcome.node,
     selector: outcome.selector,
-    ...refAddress(outcome.node),
+    matches: outcome.matches,
   };
 }

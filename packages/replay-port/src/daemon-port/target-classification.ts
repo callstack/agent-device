@@ -30,7 +30,6 @@
  * against constructed `SnapshotNode` trees.
  */
 
-import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import {
   findNodeByRef,
   hasSnapshotRef,
@@ -54,7 +53,7 @@ import {
   isInScrollRegion,
   orderByViewportPosition,
 } from '@agent-device/selectors/target-evidence';
-import { resolveRecordedTarget } from '@agent-device/selectors';
+import { resolveRecordedTarget, type ReplayRecordedTargetPolicy } from '@agent-device/selectors';
 import { resolveElementReportedTwice } from '@agent-device/selectors/interaction-targeting';
 import type { TargetAnnotationV1 } from '@agent-device/contracts/replay';
 import type { ReplayDivergenceTargetBindingKind } from '@agent-device/contracts/divergence';
@@ -89,25 +88,11 @@ export type ReplayTargetClassification = ReplayTargetVerified | ReplayTargetDive
  * itself path 1 (recorded-`unverifiable`) — callers check that before ever
  * building a tree domain, since path 1 fires before any resolution.
  */
-export function classifyReplayTarget(params: {
-  recorded: TargetAnnotationV1;
-  token: string;
-  nodes: SnapshotNode[];
-  platform: Platform | PublicPlatform;
-  refLabel: string | undefined;
-  requireRect: boolean;
-  allowDisambiguation: boolean;
-}): ReplayTargetClassification {
-  const { recorded, token, nodes, platform, refLabel, requireRect, allowDisambiguation } = params;
-
-  const matching = resolveTargetMatches({
-    token,
-    nodes,
-    platform,
-    refLabel,
-    requireRect,
-    allowDisambiguation,
-  });
+export function classifyReplayTarget(
+  params: TargetMatchParams & { recorded: TargetAnnotationV1 },
+): ReplayTargetClassification {
+  const { recorded, nodes } = params;
+  const matching = resolveTargetMatches(params);
 
   const byIndex = buildIndexMap(nodes);
   const identity = annotationLocalIdentity(recorded);
@@ -136,9 +121,12 @@ export function classifyReplayTarget(params: {
   });
 
   const winnerNode = matching.matchedNodes.find((node) => node.ref === matching.winnerRef);
-  if (classification.outcome === 'verified' && winnerNode) {
-    // A verified winner is always an identity-set member ⊆ matched set, so
-    // winnerNode is defined here; the fall-through below is fail-closed.
+  // A text read's winner stands for every match, because they all show one text. The recorded
+  // element only has to be among them.
+  const showsRecordedText = params.ambiguity === 'same-text' && identitySet.length > 0;
+  if (winnerNode && (classification.outcome === 'verified' || showsRecordedText)) {
+    // Only a text read can have a winner outside the identity set. The fall-through below is
+    // fail-closed.
     return { verified: true, winnerNode, matchCount: matching.matchedNodes.length };
   }
   if (classification.outcome === 'verified') {
@@ -166,6 +154,12 @@ export function classifyReplayTarget(params: {
   return { verified: false, ...mapped };
 }
 
+type TargetMatchParams = ReplayRecordedTargetPolicy & {
+  token: string;
+  nodes: SnapshotNode[];
+  refLabel: string | undefined;
+};
+
 type TargetMatchResolution = { matchedNodes: SnapshotNode[]; winnerRef: string };
 
 /**
@@ -176,18 +170,11 @@ type TargetMatchResolution = { matchedNodes: SnapshotNode[]; winnerRef: string }
  * rect/disambiguation config `resolveSuggestionMatchingConfig` already gives
  * heal's suggestion re-resolution.
  */
-function resolveTargetMatches(params: {
-  token: string;
-  nodes: SnapshotNode[];
-  platform: Platform | PublicPlatform;
-  refLabel: string | undefined;
-  requireRect: boolean;
-  allowDisambiguation: boolean;
-}): TargetMatchResolution {
-  const { token, nodes, platform, refLabel, requireRect, allowDisambiguation } = params;
+function resolveTargetMatches(params: TargetMatchParams): TargetMatchResolution {
+  const { token, nodes, refLabel, requireRect } = params;
   return token.startsWith('@')
     ? resolveRefTargetMatches(nodes, token, refLabel, requireRect)
-    : resolveSelectorTargetMatches(nodes, token, platform, requireRect, allowDisambiguation);
+    : resolveSelectorTargetMatches(params);
 }
 
 function resolveRefTargetMatches(
@@ -211,28 +198,17 @@ function resolveRefTargetMatches(
     : { matchedNodes: [], winnerRef: '' };
 }
 
-function resolveSelectorTargetMatches(
-  nodes: SnapshotNode[],
-  token: string,
-  platform: Platform | PublicPlatform,
-  requireRect: boolean,
-  allowDisambiguation: boolean,
-): TargetMatchResolution {
-  const resolution = resolveRecordedTarget(token, nodes, {
-    platform,
-    requireRect,
-    allowDisambiguation,
-  });
+function resolveSelectorTargetMatches(params: TargetMatchParams): TargetMatchResolution {
+  const { nodes, token, ambiguity } = params;
+  const resolution = resolveRecordedTarget(token, nodes, params);
   if (resolution.kind === 'resolved' && resolution.winner.ref !== undefined) {
     return { matchedNodes: [...resolution.matchedNodes], winnerRef: resolution.winner.ref };
   }
-  // A refusal is not always a changed screen. The rows that verify without
-  // disambiguation — `is <predicate>` and `get attrs` — dispatch through a
-  // pipeline that resolves one element reported twice (a control under its own
-  // accessibility wrapper, or a text reporter and its accessibility mirror) to
-  // that element, so naming no winner here reports a divergence for a screen
-  // that did not change.
-  const control = resolveElementReportedTwice(nodes, resolution.matchedNodes);
+  // A refusal is not always a changed screen. The element reads (`is <predicate>` and `get attrs`)
+  // dispatch through a pipeline that collapses some match sets to one element, so naming no winner here
+  // reports a divergence for a screen that did not change.
+  const control =
+    ambiguity === 'same-text' ? null : resolveElementReportedTwice(nodes, resolution.matchedNodes);
   return {
     matchedNodes: [...resolution.matchedNodes],
     winnerRef: control?.ref ?? '',

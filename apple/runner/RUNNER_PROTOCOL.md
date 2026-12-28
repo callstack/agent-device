@@ -220,7 +220,7 @@ fills its screen; otherwise it refuses with `APP_SCREEN_UNRESOLVED`. Its failure
 | Code | When | Sent |
 | --- | --- | --- |
 | `APP_SCREEN_WINDOW_UNRESOLVED`, `APP_SCREEN_UNRESOLVED`, `APP_SCREEN_CAPTURE_UNRENDERABLE`, `APP_SCREEN_OFF_LIT_PANEL` | The screen could not be sampled before the swipe. | Nothing |
-| `BACK_SWIPE_NOT_DISPATCHED` | The swipe was refused before any touch went down, an XCTest query on the navigation bar hung before the tap, or the platform has no back command (visionOS; the daemon refuses it first). | Nothing |
+| `BACK_SWIPE_NOT_DISPATCHED` | The swipe was refused before any touch went down, the app is in a resizable window that does not fill the screen on iPadOS 26 or later (below), an XCTest query on the navigation bar hung before the tap or on the app's window card before the swipe, or the platform has no back command (visionOS; the daemon refuses it first). | Nothing |
 | `BACK_SWIPE_NO_CHANGE` | The swipe was sent and the sampled grid (48×96 grayscale cells, with the top 7 rows always left out; in portrait they hold the status bar and Dynamic Island, and in landscape the iPhone status bar is hidden and the Dynamic Island sits at a side edge, outside those rows) changed in at most 1% of the remaining cells by more than 24 of 256 levels. | The swipe |
 | `BACK_SWIPE_UNVERIFIED` | The swipe may have run, or the back button was tapped and the bar's back buttons did not change within 1 s or on one more read after it or a query on it hung; the outcome is unknown. | Possibly the swipe, or the tap |
 
@@ -238,6 +238,12 @@ The runner reads hittability only for the buttons that pass the other checks.
 The runner never presses these controls.
 With no entry, or when the read fails or hangs, the key is absent.
 The daemon publishes the list as `details.dismissControls` and adds a selector to each entry: `role=button label="…"` or `role=button id="…"`. The `role=button` term limits the match to button elements, the set the runner checked.
+
+On iPadOS 26 and later the runner sends no swipe in a window that does not fill the screen when
+SpringBoard's `card:` element for it has the same frame. On an iPadOS 26.5 simulator the edges of such
+a window are resize handles: the swipe resizes the window, and the app never gets it. An iPhone-only
+app under Full-Screen Apps gets the swipe; its card fills the screen. When the card cannot be read,
+the swipe is sent; when its query hangs, nothing is sent.
 
 The swipe is first resolved up to its contact. Then the settle window is a run of samples, with a
 0.05 s pause between captures plus each capture's own time, that agree for the still span: a contact

@@ -3,9 +3,12 @@ import { promises as fs } from 'node:fs';
 
 import { test } from 'vitest';
 
-import { IOS_DEVICE } from '../../__tests__/device-fixtures.ts';
+import { IOS_DEVICE, IOS_SIMULATOR } from '../../__tests__/device-fixtures.ts';
+import { withFakeAppleTool, type FakeAppleToolResponse } from '../../__tests__/fake-apple-tool.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { closeIosApp } from '../app-launch.ts';
+import { closeIosApp, openIosApp } from '../app-launch.ts';
+import { markSimulatorBooted, wasSimulatorRecentlyObservedBooted } from '../simulator.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../tool-provider.ts';
 
 const APP_BUNDLE_ID = 'com.example.demo';
@@ -158,6 +161,97 @@ test('closeIosApp fails closed when devicectl changes the process-list response 
     false,
   );
 });
+
+test.each(['Shutdown', 'Shutting Down'])(
+  'closeIosApp succeeds without booting a simulator in %s',
+  async (state) => {
+    markSimulatorBooted(IOS_SIMULATOR);
+
+    const commands = await closeOnSimulator([state], TERMINATE_FAILURE);
+
+    assert.deepEqual(commands, ['terminate', 'list']);
+    assert.equal(wasSimulatorRecentlyObservedBooted(IOS_SIMULATOR), false);
+  },
+);
+
+test.for<[string, FakeAppleToolResponse]>([
+  ['is Booted', 'Booted'],
+  ['fails', { exitCode: 1 }],
+  ['throws', new AppError('COMMAND_FAILED', 'xcrun timed out')],
+  ['omits the simulator', '{"devices":{}}'],
+])(
+  'closeIosApp reports a failed terminate without booting when the state listing %s',
+  async ([, listing]) => {
+    // Shutdown comes second: another listing would lead to a boot.
+    const commands: string[] = [];
+
+    await assert.rejects(closeOnSimulator([listing, 'Shutdown'], TERMINATE_FAILURE, commands), {
+      message: 'xcrun exited with code 53',
+    });
+    assert.deepEqual(commands, ['terminate', 'list']);
+  },
+);
+
+test('closeIosApp terminates the app on a running simulator without a state listing', async () => {
+  const commands = await closeOnSimulator(['Booted']);
+
+  assert.deepEqual(commands, ['terminate']);
+});
+
+test('openIosApp still boots a shut-down simulator when it terminates the running app', async () => {
+  const commands = await runOnSimulator(['Shutdown', 'Booted'], (device) =>
+    openIosApp(device, APP_BUNDLE_ID, { url: 'demo://home', terminateRunningApp: true }),
+  );
+
+  assert.deepEqual(
+    commands.filter((command) => ['boot', 'terminate', 'openurl'].includes(command)),
+    ['boot', 'terminate', 'openurl'],
+  );
+});
+
+const TERMINATE_FAILURE: FakeAppleToolResponse = {
+  exitCode: 53,
+  stderr: 'Error returned in reply from CoreSimulatorService: Connection interrupted',
+};
+
+async function closeOnSimulator(
+  listings: FakeAppleToolResponse[],
+  terminate: FakeAppleToolResponse = '',
+  commands: string[] = [],
+): Promise<string[]> {
+  return await runOnSimulator(
+    listings,
+    (device) => closeIosApp(device, APP_BUNDLE_ID, undefined, process.env),
+    terminate,
+    commands,
+  );
+}
+
+/** Answers each state listing in turn, the last one repeatedly, and collects the commands that ran. */
+async function runOnSimulator(
+  listings: FakeAppleToolResponse[],
+  run: (device: DeviceInfo) => Promise<unknown>,
+  terminate: FakeAppleToolResponse = '',
+  commands: string[] = [],
+): Promise<string[]> {
+  const pending = [...listings];
+  return await withFakeAppleTool(
+    (args) => {
+      const [tool = '', subcommand = ''] = args;
+      commands.push(tool === 'simctl' ? subcommand : tool);
+      if (args[1] === 'terminate') return terminate;
+      if (args[1] !== 'list') return '';
+      const listing = pending.length > 1 ? pending.shift() : pending[0];
+      if (typeof listing !== 'string' || listing.startsWith('{')) return listing;
+      return JSON.stringify({ devices: { ios: [{ udid: IOS_SIMULATOR.id, state: listing }] } });
+    },
+    async ({ device }) => {
+      await run(device);
+      return commands;
+    },
+    { device: IOS_SIMULATOR },
+  );
+}
 
 async function writeJsonOutput(args: string[], payload: unknown): Promise<void> {
   const outputIndex = args.indexOf('--json-output');
