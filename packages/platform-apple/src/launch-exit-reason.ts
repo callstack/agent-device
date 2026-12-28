@@ -42,16 +42,16 @@ export async function readSimulatorExitReason(
     // Without a match, the only row is a summary that has no message.
     const event = JSON.parse(stdout.split('\n', 1)[0]!) as Record<string, unknown>;
     if (typeof event.eventMessage !== 'string') return undefined;
-    let line = event.eventMessage.trim().split(/[\r\n\u2028\u2029]/, 1)[0]!;
+    let line = event.eventMessage.split(/[\r\n\u2028\u2029]/, 1)[0]!;
     // A pattern can end with the line break or with `$`, so the rules meet the line in both forms.
-    for (const complete of [true, false]) {
+    for (const suffix of ['\n', '']) {
       if (signal.aborted || deadline.isExpired()) return undefined;
-      const job = { text: complete ? `${line}\n` : line, complete };
+      const job = { text: line + suffix, complete: false };
       const redacted = await redactAppLogTextsBounded([job], patterns, deadline.remainingMs());
       if (!redacted) return undefined;
-      line = redacted[0]!.text.trim();
+      line = redacted[0]!.text.split('\n', 1)[0]!;
     }
-    return redactDiagnosticData(line);
+    return redactDiagnosticData(line.trim());
   } catch {
     return undefined;
   }

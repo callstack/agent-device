@@ -75,6 +75,18 @@ test.each([
     String.raw`user-\d+\n`,
     'Fatal error: [REDACTED]',
   ],
+  [
+    'a pattern for a space at the end of the message',
+    'Fatal error: user-42 ',
+    String.raw`user-\d+[ ]`,
+    'Fatal error: [REDACTED]',
+  ],
+  [
+    'a pattern for the end of the line beside one for an empty line',
+    'Fatal error: user-42',
+    String.raw`user-\d+$,^$`,
+    'Fatal error: [REDACTED]',
+  ],
 ])('the reason hides %s', async (_label, message, patterns, expected) => {
   await expect(read(logged(message), patterns).reason).resolves.toBe(expected);
 });
