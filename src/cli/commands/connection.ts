@@ -82,7 +82,7 @@ import { formatDeliveredArtifactLines } from '@agent-device/command-output';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { LeaseBackend } from '@agent-device/kernel/contracts';
 import type { CliFlags } from '@agent-device/contracts/command';
-import type { ClientCommandHandler } from './router-types.ts';
+import type { ClientCommandHandler, DisconnectOutcome } from './router-types.ts';
 import { resolveConnectContext, type ConnectContext } from './connection-context.ts';
 import {
   buildLeasePreparationNotice,
@@ -505,14 +505,21 @@ function scopeConnectProfile(
   };
 }
 
-export const disconnectCommand: ClientCommandHandler = async ({
+export const disconnectCommand: ClientCommandHandler = async (params) => {
+  const outcome = await disconnectSession(params);
+  if (params.onDisconnected) params.onDisconnected(outcome);
+  else await writeCommandOutput(params.flags, outcome.data, () => outcome.text);
+  return true;
+};
+
+async function disconnectSession({
   flags,
   client,
   host,
   claimedConnection,
   claimedCloudGeneration,
   claimedConnectionStateDir,
-}) => {
+}: ConnectionCommandParams): Promise<DisconnectOutcome> {
   if (flags.forget && flags.session === undefined) throw remoteSessionRequiredError(undefined);
   if (flags.forget && flags.shutdown) {
     throw new AppError('INVALID_ARGS', 'Use disconnect --forget separately from --shutdown.');
@@ -542,7 +549,7 @@ export const disconnectCommand: ClientCommandHandler = async ({
     async () => {
       if (flags.forget) {
         const state = readRemoteConnectionState(location);
-        return await disconnectForget({ client, location, state, host }, flags);
+        return await disconnectForget({ client, location, state, host });
       }
       return await disconnectClaimed(
         { client, host, location, claimed, generation: cloud?.generation },
@@ -551,7 +558,7 @@ export const disconnectCommand: ClientCommandHandler = async ({
     },
     cloud?.onContention,
   );
-};
+}
 
 function readDisconnectTarget(
   location: { stateDir: string; session: string },
@@ -576,7 +583,7 @@ async function disconnectClaimed(
     generation?: string;
   },
   flags: CliFlags,
-): Promise<boolean> {
+): Promise<DisconnectOutcome> {
   const { client, host, location, claimed } = connection;
   const { stateDir } = location;
   const { record, current } = readDisconnectTarget(location, connection.generation);
@@ -588,8 +595,7 @@ async function disconnectClaimed(
     return await disconnectCloud({ location, state, record, host }, flags, client);
   }
   if (!state) {
-    await writeNoRemoteConnectionOutput(flags, flags.session ?? 'default');
-    return true;
+    return noRemoteConnection(flags.session ?? 'default');
   }
   requireLeasedConnectionSession(state, flags.session);
   if (!isLegacyCloudProfile(stateDir, state.remoteConfigPath)) {
@@ -598,8 +604,7 @@ async function disconnectClaimed(
   if (!current || !isSameLegacyConnection(current, state)) {
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   }
-  await disconnectLegacyCloud(flags, client, stateDir, current);
-  return true;
+  return await disconnectLegacyCloud(flags, client, stateDir, current);
 }
 
 function isSameLegacyConnection(
@@ -617,14 +622,10 @@ function isSameLegacyConnection(
 
 async function disconnectForget(
   connection: Parameters<typeof forgetCloudConnection>[0],
-  flags: CliFlags,
-): Promise<boolean> {
+): Promise<DisconnectOutcome> {
   const { location } = connection;
   const forgotten = await forgetCloudConnection(connection);
-  if (!forgotten) {
-    await writeNoRemoteConnectionOutput(flags, location.session);
-    return true;
-  }
+  if (!forgotten) return noRemoteConnection(location.session);
   writeStderr('Warning: A rental may still exist on the hosted broker until its deadline.\n');
   if (forgotten.daemonStateDir) {
     const stateDir = shellQuoteIfNeeded(forgotten.daemonStateDir);
@@ -632,12 +633,10 @@ async function disconnectForget(
       `Warning: The local daemon may still be running. Stop it with agent-device daemon stop --state-dir ${stateDir}\n`,
     );
   }
-  await writeCommandOutput(
-    flags,
-    { connected: false, session: location.session, released: false, forgotten: true },
-    () => `Cleared local hosted connection "${location.session}".`,
-  );
-  return true;
+  return {
+    data: { connected: false, session: location.session, released: false, forgotten: true },
+    text: `Cleared local hosted connection "${location.session}".`,
+  };
 }
 
 async function disconnectLegacyCloud(
@@ -645,17 +644,16 @@ async function disconnectLegacyCloud(
   client: ConnectionCommandParams['client'],
   stateDir: string,
   state: RemoteConnectionState,
-): Promise<void> {
+): Promise<DisconnectOutcome> {
   const token = requireLegacyTeardownCredential(state, flags);
   if (state.leaseId) await releaseLegacyCloudLease(client, state, token);
   await stopMetroCleanup(state.metro);
   removeRemoteConnectionState({ stateDir, session: state.session });
   removeGeneratedRemoteConfigIfUnused({ stateDir, remoteConfigPath: state.remoteConfigPath });
-  await writeCommandOutput(
-    flags,
-    { connected: false, session: state.session, released: true },
-    () => `Ended cloud session "${state.session}".`,
-  );
+  return {
+    data: { connected: false, session: state.session, released: true },
+    text: `Ended cloud session "${state.session}".`,
+  };
 }
 
 async function releaseLegacyCloudLease(
@@ -677,7 +675,7 @@ async function disconnectCloud(
   connection: CloudConnection,
   flags: CliFlags,
   client: ConnectionCommandParams['client'],
-): Promise<boolean> {
+): Promise<DisconnectOutcome> {
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
   const { session } = connection.location;
   const result = await releaseCloudConnection({ ...connection, client, waitForCharge: true }).catch(
@@ -688,28 +686,22 @@ async function disconnectCloud(
   );
   if (result instanceof CloudStopPending) {
     const cloudSessionId = result.sessionId;
-    await writeCommandOutput(
-      flags,
-      { session, cloudSessionId, released: false, charge: pendingCharge },
-      () =>
-        `Cloud stop still pending. Retry disconnect.\n${renderCharge(cloudSessionId, pendingCharge)}`,
-    );
-    return true;
+    return {
+      data: { session, cloudSessionId, released: false, charge: pendingCharge },
+      text: `Cloud stop still pending. Retry disconnect.\n${renderCharge(cloudSessionId, pendingCharge)}`,
+      unreleased: true,
+    };
   }
   removeCloudConnection(connection.location);
   const { cloudSessionId, leaseReleaseError, charge } = result;
-  await writeCommandOutput(
-    flags,
-    { connected: false, session, cloudSessionId, released: true, charge, leaseReleaseError },
-    () => {
-      const lines = [`Ended cloud session "${session}".`];
-      if (leaseReleaseError) lines[0] += ` ${leaseReleaseWarning(session, leaseReleaseError)}`;
-      if (charge && cloudSessionId) lines.push(renderCharge(cloudSessionId, charge));
-      if (cloudSessionId) lines.push(`Cloud session: ${cloudSessionId}`);
-      return lines.join('\n');
-    },
-  );
-  return true;
+  const lines = [`Ended cloud session "${session}".`];
+  if (leaseReleaseError) lines[0] += ` ${leaseReleaseWarning(session, leaseReleaseError)}`;
+  if (charge && cloudSessionId) lines.push(renderCharge(cloudSessionId, charge));
+  if (cloudSessionId) lines.push(`Cloud session: ${cloudSessionId}`);
+  return {
+    data: { connected: false, session, cloudSessionId, released: true, charge, leaseReleaseError },
+    text: lines.join('\n'),
+  };
 }
 
 async function disconnectProvider(
@@ -717,7 +709,7 @@ async function disconnectProvider(
   client: ConnectionCommandParams['client'],
   stateDir: string,
   state: RemoteConnectionState,
-): Promise<boolean> {
+): Promise<DisconnectOutcome> {
   const connectedSession = state.session;
   let providerData: CloudProviderSessionResult | undefined;
   if (state.leaseId || state.runtime || state.metro) {
@@ -743,23 +735,26 @@ async function disconnectProvider(
       if (!isInactiveLeaseError(error)) releaseError = errorMessage(error);
     }
   }
-  removeRemoteConnectionState({ stateDir, session: connectedSession });
+  // `--all` runs unattended and is retried, so a failed release keeps its record for the retry.
+  const kept = Boolean(flags.disconnectAll && releaseError);
+  if (!kept) removeRemoteConnectionState({ stateDir, session: connectedSession });
   // A failed release keeps the profile: retrying that release needs it.
   if (!releaseError) {
     removeGeneratedRemoteConfigIfUnused({ stateDir, remoteConfigPath: state.remoteConfigPath });
   }
-  await writeCommandOutput(
-    flags,
-    {
-      connected: false,
+  return {
+    data: {
+      connected: kept,
       session: connectedSession,
       released,
       ...(releaseError ? { leaseId: state.leaseId, releaseError } : {}),
       ...(providerData ? { provider: providerData } : {}),
     },
-    () => renderDisconnectOutput(state, providerData, releaseError),
-  );
-  return true;
+    text: kept
+      ? `Could not release lease ${state.leaseId}: ${releaseError}. Retry disconnect.`
+      : renderDisconnectOutput(state, providerData, releaseError),
+    ...(releaseError ? { unreleased: true } : {}),
+  };
 }
 
 export const connectionCommand: ClientCommandHandler = async (input) => {
@@ -774,7 +769,8 @@ export const connectionCommand: ClientCommandHandler = async (input) => {
   }
   const { session, state, stateDir } = readRequestedConnectionState(flags, host);
   if (!state) {
-    await writeNoRemoteConnectionOutput(flags, session);
+    const { data, text } = noRemoteConnection(session);
+    await writeCommandOutput(flags, data, () => text);
     return true;
   }
   // A hosted connection shows its lease, device and vendor only to a caller admitted to use it.
@@ -865,12 +861,11 @@ function resolveConnectionStateDir(flags: CliFlags, host: HostEnvironment): stri
   return resolveDaemonPaths(flags.stateDir, { cwd: host.cwd, env: host.env }).baseDir;
 }
 
-async function writeNoRemoteConnectionOutput(flags: CliFlags, session: string): Promise<void> {
-  await writeCommandOutput(
-    flags,
-    { connected: false, session },
-    () => `No remote connection for "${session}".`,
-  );
+function noRemoteConnection(session: string): DisconnectOutcome {
+  return {
+    data: { connected: false, session },
+    text: `No remote connection for "${session}".`,
+  };
 }
 
 function isCompatibleConnection(

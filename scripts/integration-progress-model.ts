@@ -269,6 +269,7 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: [
         'force',
         'forget',
+        'disconnectAll',
         'noLogin',
         'sessionLock',
         'vendor',

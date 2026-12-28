@@ -107,6 +107,8 @@ agent-device screenshot ./screen.png --session quickstart
 
 Run the block in one Bash step. The exit trap disconnects when the step ends, including on failure after a successful connection. Save `screen.png` as a job artifact.
 
+For a separate cleanup step, give each job its own `AGENT_DEVICE_STATE_DIR` and run `agent-device disconnect --all`. It releases every connection saved in that directory, including a booking left by a canceled `connect`, and exits with status 1 if a release failed or is still pending, so you can run it again.
+
 Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://router.agent-device.dev/pricing). For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
 
 ### Check a session’s cost

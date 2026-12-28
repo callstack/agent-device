@@ -147,17 +147,10 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         ).prepareInstalledPlugins(host, { core: version });
       if (parsed.flags.appUrl) registerDiagnosticSensitiveValue(parsed.flags.appUrl);
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
-      const ctx = await resolveRunContextOrExit(parsed, {
-        host,
-        command,
-        positionals,
-        requestId,
-        debugOutputEnabled,
-      });
-      if (ctx.effectiveFlags.daemonAuthToken)
-        registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
-      let logTailStopper: (() => void) | null = null;
-      try {
+      const base = { host, command, positionals, requestId, debugOutputEnabled };
+      const runCommand = async (ctx: CliRunContext): Promise<void> => {
+        if (ctx.effectiveFlags.daemonAuthToken)
+          registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
         if (isBuildPreview(command, parsed.flags)) {
           const { previewBuild } = await import('./cli/commands/build.ts');
           return await previewBuild(host, parsed.flags);
@@ -200,7 +193,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
           await exitAfterFlush(await runAgentCdpCli(ctx, positionals));
           return;
         }
-        logTailStopper = maybeStartDaemonLogTail(ctx);
+        ctx.stopLogTail = maybeStartDaemonLogTail(ctx);
         const replayTestReporterRuntime = await createReplayReporterForTest(ctx);
         const commandProgress = createCommandProgressState();
         const { dispatchWithLeaseAdmission } =
@@ -263,13 +256,24 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
             });
           },
         });
-        logTailStopper?.();
-        logTailStopper = null;
+        ctx.stopLogTail?.();
         await ctx.afterBuild?.();
+      };
+      if (parsed.flags.disconnectAll) {
+        const { disconnectAll } = await import('./cli/commands/disconnect-all.ts');
+        return await disconnectAll(host, parsed.flags, async (flags, onDisconnected) => {
+          const run = { ...base, requestId: createRequestId() };
+          const ctx = await resolveRunContextOrExit({ ...parsed, flags }, run);
+          await runCommand({ ...ctx, onDisconnected });
+        });
+      }
+      const ctx = await resolveRunContextOrExit(parsed, base);
+      try {
+        await runCommand(ctx);
       } catch (error) {
-        await handleRunCliFailure(error, ctx, logTailStopper);
+        await handleRunCliFailure(error, ctx);
       } finally {
-        if (logTailStopper) logTailStopper();
+        ctx.stopLogTail?.();
         await ctx.pendingReadinessReceipt;
       }
     },
@@ -380,6 +384,8 @@ type CliRunContext = {
   leaseAdmission?: { flagsBefore: CliFlags; checked?: LeaseAdmission.AdmissionCheckedLease };
   parsedBatchSteps: BatchStep[] | undefined;
   devicePin: DevicePin | undefined;
+  stopLogTail?: (() => void) | null;
+  onDisconnected?: ClientCommandParams['onDisconnected'];
 };
 
 function isBuildPreview(command: string, flags: CliFlags) {
@@ -392,13 +398,10 @@ function readsConnectionDefaults(command: string) {
 
 async function resolveRunContextOrExit(
   parsed: ReturnType<typeof resolveCliOptions>,
-  base: {
-    host: HostEnvironment;
-    command: string;
-    positionals: string[];
-    requestId: string;
-    debugOutputEnabled: boolean;
-  },
+  base: Pick<
+    CliRunContext,
+    'host' | 'command' | 'positionals' | 'requestId' | 'debugOutputEnabled'
+  >,
 ): Promise<CliRunContext> {
   const explicitFlagKeys = new Set(parsed.providedFlags.map((entry) => entry.key));
   try {
@@ -484,6 +487,7 @@ async function resolveRunContextOrExit(
       devicePin: parsed.devicePin,
     };
   } catch (error) {
+    if (parsed.flags.disconnectAll) throw error;
     const appErr = asAppError(error);
     const normalized = normalizeError(appErr, {
       diagnosticId: getDiagnosticsMeta().diagnosticId,
@@ -718,7 +722,7 @@ function buildClientConfig(ctx: CliRunContext): InternalClientConfig {
 function maybeStartDaemonLogTail(ctx: CliRunContext): (() => void) | null {
   const { daemonBaseUrl, json } = ctx.effectiveFlags;
   const stateDir = ctx.cloudDaemonStateDir ?? ctx.daemonPaths.baseDir;
-  return ctx.debugOutputEnabled && !json && !daemonBaseUrl
+  return ctx.debugOutputEnabled && !json && !daemonBaseUrl && !ctx.onDisconnected
     ? startDaemonLogTail(resolveDaemonPaths(stateDir).logPath)
     : null;
 }
@@ -797,6 +801,7 @@ async function dispatchCliCommand(
       claimedConnection: ctx.claimedConnection,
       claimedCloudGeneration: ctx.claimedCloudGeneration,
       claimedConnectionStateDir: ctx.daemonPaths.baseDir,
+      onDisconnected: ctx.onDisconnected,
       clientFor: clients.clientFor,
     })
   ) {
@@ -806,11 +811,7 @@ async function dispatchCliCommand(
   throw new AppError('INVALID_ARGS', formatUnhandledCommandMessage(command));
 }
 
-async function handleRunCliFailure(
-  err: unknown,
-  ctx: CliRunContext,
-  logTailStopper: (() => void) | null,
-): Promise<void> {
+async function handleRunCliFailure(err: unknown, ctx: CliRunContext): Promise<void> {
   const appErr = asAppError(err);
   if (ctx.cloudSession) {
     const { withHostedDeviceHint } = await import('./cli/connection/cloud-connection-record.ts');
@@ -828,7 +829,7 @@ async function handleRunCliFailure(
   }
   // Stop the live --debug tail first so none of its output lands after the error's
   // closing summary line.
-  if (logTailStopper) logTailStopper();
+  ctx.stopLogTail?.();
   if (ctx.effectiveFlags.json) {
     await printJson({
       success: false,
@@ -914,7 +915,6 @@ function shouldWarnOpenMayMissRemoteRuntime(options: {
   runtime?: SessionRuntimeHints;
   explicitFlagKeys: Set<FlagKey>;
   hadConnectionDefaults: boolean;
-  claimedConnection?: RemoteConnectionState | null;
 }): boolean {
   if (options.command !== 'open') return false;
   if (options.runtime) return false;

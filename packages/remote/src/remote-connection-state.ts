@@ -57,6 +57,8 @@ import {
   writeJsonFile,
 } from './remote-connection-records.ts';
 
+export { listRemoteConnectionSessions } from './remote-connection-records.ts';
+
 export type CloudSessionBinding = {
   id: string;
   baseUrl: string;

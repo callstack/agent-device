@@ -3184,12 +3184,13 @@ Exact behavior: `agent-device help connect`.
 Clear remote connection state and release leases.
 
 ```bash
-agent-device disconnect [--shutdown] [--forget]
+agent-device disconnect [--shutdown] [--forget] [--all]
 ```
 
 | Option | What it does |
 | --- | --- |
 | `--forget` | Disconnect: clear the named hosted connection locally. The rental may continue until its deadline |
+| `--all` | Disconnect: release every remote connection saved in the state directory, also a booking that a stopped connect left |
 | `--shutdown` | close, disconnect: also shut down the session device where supported; a Limrun instance agent-device created is deleted with its data, an attached one keeps running. close also releases a lease or attachment kept on close |
 
 Exact behavior: `agent-device help disconnect`.

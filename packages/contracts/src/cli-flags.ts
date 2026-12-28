@@ -60,6 +60,7 @@ export type CliFlags = CloudProviderProfileFields &
     providerSessionId?: string;
     force?: boolean;
     forget?: boolean;
+    disconnectAll?: boolean;
     clean?: boolean;
     noLogin?: boolean;
     vendor?: string;

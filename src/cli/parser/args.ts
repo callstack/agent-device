@@ -257,6 +257,7 @@ export function finalizeParsedArgs(
   stripFlagsTheCommandTreatsAsExplicitOnly(parsed, flags);
   stripConfigSourcedGesturePanHold(parsed, flags);
   assertNoConflictingBackModeFlags(parsed);
+  assertDisconnectAllNamesNoConnection(parsed);
   applyCommandDefaults(parsed.command, flags);
   const normalized = normalizeParsedCommandAliases({
     command: parsed.command,
@@ -285,6 +286,16 @@ function assertNoConflictingBackModeFlags(parsed: RawParsedArgs): void {
   throw new AppError(
     'INVALID_ARGS',
     'back accepts only one explicit mode flag: use either --in-app or --system.',
+  );
+}
+
+function assertDisconnectAllNamesNoConnection(parsed: RawParsedArgs): void {
+  const naming = ['session', 'remoteConfig', 'forget'];
+  const refused = parsed.providedFlags.find(({ key }) => naming.includes(key));
+  if (!parsed.flags.disconnectAll || !refused) return;
+  throw new AppError(
+    'INVALID_ARGS',
+    `disconnect --all releases every saved connection, so it does not accept ${refused.token}.`,
   );
 }
 
