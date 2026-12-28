@@ -389,14 +389,18 @@ extension RunnerTests {
       let onScreen = finite ? frame.intersection(screen) : .null
       var markedSlots: [Int] = []
       if !skip, !onScreen.isNull, !onScreen.isEmpty, node.type != "ScrollBar" {
-        let priority = node.type == "Button" || node.type == "Link"
-          || !(node.identifier ?? "").isEmpty || !(node.label ?? "").isEmpty
+        let interactive = node.type == "Button" || node.type == "Link" || node.type == "TextField"
+          || node.type == "SecureTextField" || node.type == "SearchField" || node.type == "TextView"
+          || node.type == "Switch" || node.type == "Toggle" || node.type == "CheckBox"
+          || node.type == "RadioButton"
+        let priority = interactive || !(node.identifier ?? "").isEmpty || !(node.label ?? "").isEmpty
         for ancestor in open {
           guard let slot = ancestor.slot else { continue }
-          if containsRect(nodes[ancestor.at].rect.cgRect, onScreen) { continue }
+          let scrollerFrame = nodes[ancestor.at].rect.cgRect
+          if containsRect(scrollerFrame, onScreen) { continue }
           if open.contains(where: { $0.markedSlots.contains(slot) }) { continue }
           scrollers[slot].candidates.append((priority, at))
-          if priority { markedSlots.append(slot) }
+          if interactive && !scrollerFrame.intersects(onScreen) { markedSlots.append(slot) }
         }
       }
       let isScroller = !skip && finite

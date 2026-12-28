@@ -548,8 +548,11 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     CGRect onScreen = hasFrame ? CGRectIntersection(frame, screen) : CGRectNull;
     NSMutableArray<NSNumber *> *marked = [NSMutableArray array];
     if (!skip && !indicator && !CGRectIsNull(onScreen) && !CGRectIsEmpty(onScreen) && openScrollers.count > 0) {
-      BOOL priority = ([automation isKindOfClass:NSNumber.class] &&
-                       (automation.integerValue == kButtonAutomationType || automation.integerValue == kLinkAutomationType)) ||
+      NSInteger autoType = [automation isKindOfClass:NSNumber.class] ? automation.integerValue : -1;
+      BOOL interactive = autoType == kButtonAutomationType || autoType == kLinkAutomationType ||
+          autoType == 40 || autoType == 41 || autoType == 12 || autoType == 10 ||
+          autoType == 45 || autoType == 49 || autoType == 50 || autoType == 52;
+      BOOL priority = interactive ||
           [node[kAttributeIdentifier] isKindOfClass:NSString.class] ||
           [node[kAttributeLabel] isKindOfClass:NSString.class];
       for (NSUInteger i = 0; i < openScrollers.count; i++) {
@@ -566,7 +569,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
         }
         if (alreadyCovered) continue;
         [scrollerCandidates[slot.unsignedIntegerValue] addObject:@{ @"priority" : @(priority), @"node" : node }];
-        if (priority) [marked addObject:slot];
+        if (interactive && !CGRectIntersectsRect(scrollerFrame, onScreen)) [marked addObject:slot];
       }
     }
     BOOL pushedScroller = !skip && hasFrame && !CGRectIsNull(onScreen) && !CGRectIsEmpty(onScreen) && isOverflowScrollContainer(node);
