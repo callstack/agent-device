@@ -27,6 +27,8 @@ export type AppleRunnerLifecycleOptions = AppleRunnerCommandOptions & {
   forceRunnerXctestrunRebuild?: boolean;
   /** The session is started ahead of any command that needs it (a prewarm). */
   speculative?: boolean;
+  /** Set by the `open` that booted this local simulator: a busy host finds and launches it late. */
+  coldBoot?: boolean;
   /**
    * The admission held by the caller that owns this start across its retries (#3220). The prepare
    * attempt loop carries one into every start it makes, so a teardown landing mid-loop refuses the

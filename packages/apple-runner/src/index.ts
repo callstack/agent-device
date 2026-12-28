@@ -137,6 +137,7 @@ import {
   type PrepareIosRunnerOptions,
   type PrepareIosRunnerResult,
 } from './runner-lifecycle.ts';
+import { COLD_READINESS_MS } from './runner-startup-transport.ts';
 import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 
 // --- Runner command execution ---
@@ -454,7 +455,7 @@ const LOCAL_APPLE_RUNNER_RUNTIME = createLocalAppleRunnerProvider(executeRunnerC
     await prepareLocalIosRunner(device, {
       ...runnerOptions,
       speculative: true,
-      healthTimeoutMs: RUNNER_COMMAND_TIMEOUT_MS,
+      healthTimeoutMs: options.coldBoot ? COLD_READINESS_MS : RUNNER_COMMAND_TIMEOUT_MS,
     });
   },
 });
