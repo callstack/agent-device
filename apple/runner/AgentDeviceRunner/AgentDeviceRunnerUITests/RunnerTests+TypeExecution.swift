@@ -90,7 +90,6 @@ extension RunnerTests {
         resolvedCoordinateTarget = TextEntryTarget(
           element: nil,
           refreshPoint: CGPoint(x: x, y: y),
-          prefersFocusedElement: false,
           contentTranslation: contentTranslation,
           inputAtRefreshPoint: reached.input,
           postFocusRead: reached.read

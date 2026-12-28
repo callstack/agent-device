@@ -419,7 +419,6 @@ extension RunnerTests {
           TextEntryTarget(
             element: nil,
             refreshPoint: request.target.refreshPoint,
-            prefersFocusedElement: false,
             contentTranslation: request.target.contentTranslation,
             inputAtRefreshPoint: input,
             postFocusRead: read
