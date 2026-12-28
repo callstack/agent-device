@@ -1,9 +1,14 @@
+import { portraitOwner, inside } from './owner.ts';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Point } from '@agent-device/kernel/snapshot';
-import type { NativeAxHit } from './native-ax/hit-test.ts';
-import type { AppleSnapshotRoute } from './snapshot-route.ts';
+import { simulatorAddressFor } from '../core/simctl.ts';
+import { prepareSimulatorContact, sendSimulatorContact, sendSimulatorText } from './contact.ts';
+import { scrollOnSimulator } from '../simulator-scroll.ts';
+import { isSameElement } from '../native-ax/hit-test.ts';
+import type { NativeAxHit } from '../native-ax/hit-test.ts';
+import type { AppleSnapshotRoute } from '../snapshot-route.ts';
 
 function refuse(reason: string): never {
   throw discloseDispatch(
@@ -14,47 +19,32 @@ function refuse(reason: string): never {
   );
 }
 
-export function bindNativeSimulatorPress(
+export function bindNativeSimulatorInput(
   device: DeviceInfo,
   signal: AbortSignal,
   route: Pick<AppleSnapshotRoute, 'captureForegroundOwner' | 'nativeHitTest'>,
   runtimeLifetime?: AbortSignal,
-): Pick<PlatformRuntimeOperations, 'tapPoint' | 'querySelector' | 'typeText'> {
-  async function portraitOwner(app: string, readSignal: AbortSignal, kind: 'press' | 'type') {
-    const { prepareSimulatorContact } = await import('./simulator-input/contact.ts');
-    await prepareSimulatorContact(readSignal);
-    const snapshot = await route.captureForegroundOwner(
-      device,
-      { options: { appBundleId: app } },
-      readSignal,
-    );
-    const pid = snapshot.nodes?.[0]?.pid;
-    if (
-      !pid ||
-      !Number.isSafeInteger(pid) ||
-      pid <= 0 ||
-      snapshot.foregroundOwnerApp?.bundleId !== app ||
-      snapshot.truncated ||
-      snapshot.systemSurface ||
-      snapshot.targetActivation ||
-      !snapshot.viewport ||
-      snapshot.viewport.width >= snapshot.viewport.height
-    ) {
-      if (kind === 'press') refuse('foreground portrait owner is unknown');
-      throw discloseDispatch(
-        new AppError('COMMAND_FAILED', 'Native input requires a confirmed portrait app.', {
-          reason: 'simulator_input_owner_unproven',
-        }),
-        'no',
-      );
-    }
-    return { snapshot, pid, viewport: snapshot.viewport };
+): Pick<PlatformRuntimeOperations, 'tapPoint' | 'querySelector' | 'typeText' | 'scrollDirection'> {
+  function target(expectedPid: number) {
+    return { udid: simulatorAddressFor(device).udid, expectedPid, signal, runtimeLifetime };
   }
-
+  async function capture(app: string | undefined, readSignal: AbortSignal) {
+    await prepareSimulatorContact(readSignal);
+    return route.captureForegroundOwner(device, { options: { appBundleId: app } }, readSignal);
+  }
   // The shared press guard compares the measured receiver with the requested target.
   // Bind its reading to one dispatch and recheck the receiver before contact.
   let pending: { point: Point; app: string; hit: NativeAxHit } | undefined;
   return {
+    scrollDirection: async (input) => {
+      pending = undefined;
+      return scrollOnSimulator(
+        input,
+        signal,
+        () => capture(input.target?.appBundleId, signal),
+        (points, pid) => sendSimulatorContact({ ...target(pid), points, settledScroll: true }),
+      );
+    },
     typeText: async ({ text, delayMs, options, execution }) => {
       pending = undefined;
       const app = options?.appBundleId;
@@ -67,13 +57,16 @@ export function bindNativeSimulatorPress(
           'no',
         );
       }
-      const { simulatorAddressFor } = await import('./core/simctl.ts');
-      const { sendSimulatorText } = await import('./simulator-input/contact.ts');
-      const { pid } = await portraitOwner(app, signal, 'type');
-      await sendSimulatorText(
-        { udid: simulatorAddressFor(device).udid, expectedPid: pid, signal, runtimeLifetime },
-        text,
-      );
+      const owner = portraitOwner(await capture(app, signal), app);
+      if (!owner)
+        throw discloseDispatch(
+          new AppError('COMMAND_FAILED', 'Native input requires a confirmed portrait app.', {
+            reason: 'simulator_input_owner_unproven',
+          }),
+          'no',
+        );
+      const { pid } = owner;
+      await sendSimulatorText(target(pid), text);
     },
     querySelector: async (input) => {
       pending = undefined;
@@ -83,7 +76,9 @@ export function bindNativeSimulatorPress(
         refuse('an app session is required');
       const readSignal = input.signal ? AbortSignal.any([signal, input.signal]) : signal;
       readSignal.throwIfAborted();
-      const { snapshot, pid, viewport } = await portraitOwner(app, readSignal, 'press');
+      const owner = portraitOwner(await capture(app, readSignal), app);
+      if (!owner) refuse('foreground portrait owner is unknown');
+      const { snapshot, pid, viewport } = owner;
       const { point } = input;
       if (!(point.x >= 0 && point.x < viewport.width && point.y >= 0 && point.y < viewport.height))
         refuse('foreground portrait owner is unknown');
@@ -98,16 +93,7 @@ export function bindNativeSimulatorPress(
       )
         refuse('no named app receiver');
       const { rect, identifier, label, type } = hit.node;
-      if (
-        !(
-          point.x >= rect.x &&
-          point.x < rect.x + rect.width &&
-          point.y >= rect.y &&
-          point.y < rect.y + rect.height
-        )
-      )
-        refuse('point outside hit');
-      const { isSameElement } = await import('./native-ax/hit-test.ts');
+      if (!inside(rect, point.x, point.y)) refuse('point outside hit');
       // UIKit can expose a table cell through its accessibility proxy in the tree
       // and the concrete cell in a point hit. Require both names and the same frame.
       const matches = snapshot.nodes?.filter(
@@ -150,9 +136,6 @@ export function bindNativeSimulatorPress(
         execution?.surface === 'springboard'
       )
         refuse('only single primary taps are supported');
-      const { simulatorAddressFor } = await import('./core/simctl.ts');
-      const { sendSimulatorContact } = await import('./simulator-input/contact.ts');
-      const { isSameElement } = await import('./native-ax/hit-test.ts');
       const { pid, node } = proof.hit;
       const current = await route.nativeHitTest(device, pid, point, signal);
       if (
@@ -165,15 +148,12 @@ export function bindNativeSimulatorPress(
         refuse('receiver changed');
       signal.throwIfAborted();
       await sendSimulatorContact({
-        udid: simulatorAddressFor(device).udid,
-        expectedPid: pid,
+        ...target(pid),
         points: [
           { ...point, ms: 0 },
           { ...point, ms: 50 },
         ],
         settledScroll: false,
-        runtimeLifetime,
-        signal,
       });
     },
   };

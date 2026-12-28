@@ -13,7 +13,7 @@ import { buildSimulatorInput } from './build.ts';
 
 type InputTarget = Readonly<{
   udid: string;
-  /** The process of the app that must be in front and must get the touch. No other app gets a contact. */
+  /** The process that must be in front before dispatch. */
   expectedPid: number;
   signal?: AbortSignal;
   runtimeLifetime?: AbortSignal;
@@ -104,7 +104,7 @@ async function sendPlan(
   if (report.ok && report.delivery === 'complete') return;
   throw failureOf(
     report,
-    new AppError('COMMAND_FAILED', report.message ?? 'the simulator contact failed', {
+    new AppError('COMMAND_FAILED', report.message ?? 'the simulator input failed', {
       reason: report.reason ?? 'no-report',
       delivery: report.delivery,
       retriable: false,
@@ -214,7 +214,7 @@ function launchSupervisor(contact: InputTarget, helper: Helper, scope: AbortSign
       'spawn',
       contact.udid,
       helper.binary,
-      ...(scope ? ['scroll'] : []),
+      ...(scope ? ['sequence'] : []),
     ]),
     {
       stdio: ['pipe', 'pipe', 'ignore'],

@@ -1,0 +1,25 @@
+import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
+import type { Rect } from '@agent-device/kernel/snapshot';
+
+export function portraitOwner(snapshot: SnapshotResult, app: string) {
+  const pid = snapshot.nodes?.[0]?.pid;
+  const viewport = snapshot.viewport;
+  if (
+    !pid ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    snapshot.foregroundOwnerApp?.bundleId !== app ||
+    snapshot.truncated ||
+    snapshot.systemSurface ||
+    snapshot.targetActivation ||
+    !viewport ||
+    !(viewport.width > 0 && viewport.width < viewport.height && Number.isFinite(viewport.height))
+  )
+    return;
+  return { pid, viewport, snapshot };
+}
+
+// CGRect excludes the right and bottom edges. Kernel containsPoint includes them.
+export function inside(r: Rect, x: number, y: number) {
+  return x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+}

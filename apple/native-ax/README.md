@@ -28,7 +28,7 @@ It checks the foreground owner and a full-screen window before and after the rea
 A hit can prove that another element is in front of the target.
 It cannot prove that a touch reaches the target.
 The hit test looks through a view that is not an accessibility element, but such a view can take the touch.
-Thus, `admitPress` says `reachable`, not "will be delivered".
+The daemon checks the receiver before dispatch. The input helper checks delivery separately.
 
 ## Limits
 

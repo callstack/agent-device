@@ -1,8 +1,10 @@
-# Native contact without XCTest: interim notes
+# Archived contact probe
+
+For the integrated CLI, see [the current flow and measurements](flow/README.md). The notes below describe only the initial prototype.
 
 Date: 2026-12-27. Base: `067e6f568b`. Device: iPhone Air simulator, iOS 27.0, Xcode 27.1. Device work is paused for host load.
 
-**The current source has not run in a simulator, and its last change has not been compiled.** See [Offline checks](#offline-checks).
+**The initial source has not run in a simulator, and its last change has not been compiled.** See [Offline checks](#offline-checks).
 Every observation of an app below is from older builds. **All timings are invalid**: the 1-minute load average was between 167 and 998.
 Nothing was compared with the e2e addon.
 

@@ -1,8 +1,9 @@
 // Sends serialized contacts from inside an iOS Simulator, without XCTest. Run it with `simctl spawn`.
 //
-// With the scroll argument, send the next line only after a complete reply.
-// stdin:  one JSON line {"expectedPid":pid,"points":[[x,y,ms],...],"settled":bool}, in portrait points. Keep
-//         stdin open: its end cancels the contact, so a host that dies leaves no finger down.
+// With the sequence argument, send the next line only after a complete reply.
+// stdin:  one JSON line {"expectedPid":pid,"points":[[x,y,ms],...],"settled":bool}, in portrait points.
+//         A text plan uses {"expectedPid":pid,"text":string} instead.
+//         Keep stdin open: its end cancels the contact, so a host that dies leaves no finger down.
 // stdout: one JSON line {"ok","reason","message","delivery",...}. `delivery` is what the caller may assume:
 //         none (no touch was sent), cancelled, unconfirmed (it may have acted) or complete.
 //
@@ -121,10 +122,14 @@ static id ask(id target, const char *selector) {
   return [target respondsToSelector:name] ? ((id (*)(id, SEL))objc_msgSend)(target, name) : nil;
 }
 
+static int elementPid(id element) {
+  const SEL name = sel_registerName("pid");
+  return [element respondsToSelector:name] ? ((int (*)(id, SEL))objc_msgSend)(element, name) : 0;
+}
+
 static id frontApp(int *pid) {
   id app = ask(NSClassFromString(@"AXElement"), "primaryApp");
-  const SEL name = sel_registerName("pid");
-  *pid = [app respondsToSelector:name] ? ((int (*)(id, SEL))objc_msgSend)(app, name) : 0;
+  *pid = elementPid(app);
   return app;
 }
 
@@ -596,7 +601,7 @@ static pid_t spawnSender(int *link, BOOL sequence) {
   posix_spawn_file_actions_adddup2(&files, far, kLink);
   extern char **environ;
   pid_t pid = -1;
-  const int error = far < 0 ? EMFILE : posix_spawn(&pid, path, &files, &attributes, (char *[]){path, "send", sequence ? "scroll" : NULL, NULL}, environ);
+  const int error = far < 0 ? EMFILE : posix_spawn(&pid, path, &files, &attributes, (char *[]){path, "send", sequence ? "sequence" : NULL, NULL}, environ);
   posix_spawn_file_actions_destroy(&files);
   posix_spawnattr_destroy(&attributes);
   if (far >= 0) close(far);
@@ -723,7 +728,7 @@ int main(int argc, char **argv) {
     signal(SIGCHLD, SIG_DFL);
     struct sigaction action = {.sa_handler = onSignal};
     for (int index = 0; index < 3; index++) sigaction(stops[index], &action, NULL);
-    const BOOL sequence = argc == 2 && !strcmp(argv[1], "scroll");
+    const BOOL sequence = argc == 2 && !strcmp(argv[1], "sequence");
     Sender worker = {.sequence = sequence};
     NSString *missing = resolveFunctions();
     do {

@@ -77,8 +77,8 @@ establish the failure rate.
 After row 5, scroll down 240 pixels and up by 0.35. Each produced one drag.
 At the top, allow a bounce only if the list returns to offset zero.
 Check for refusal and no fixture contact on a 400 ms explicit scroll,
-a left scroll, a coordinate press at 200 300, a press on row 999,
-type and alert get. Terminate the fixture and check that a scroll fails.
+a coordinate press at 200 300, a press on row 999,
+type without focus and alert get. Terminate the fixture and check that a scroll fails.
 
 For each of the following runs, write the scenario name without a newline
 to the fixture's Documents/scenario before launch. Use the row 24 flow.
@@ -249,3 +249,20 @@ client startup and excludes the separate loaded-image audit. The audit
 of `type-tap` showed one snapshot bridge and two input processes across
 the field press, typing, four scroll passes and the final row press.
 None loaded XCT or XCUI images. The fixture loaded XCTTargetBootstrap.
+
+## Horizontal scrolls on iOS 27.0
+
+Write `rail` or `rail-keyboard` to the fixture's `Documents/scenario`
+before launching it. Run `flow snapshot`. Check the keyboard state.
+Run `flow scroll right` and `flow scroll left` three times each in
+alternating order. For each command, check that the trace records one
+touch pair and one `endDrag` on the rail. The horizontal offset must
+increase on right and decrease on left. Check for no deceleration
+and no row selection.
+
+On a disposable iPhone 17, all 12 drags passed. With the keyboard
+visible, the snapshot placed the keys at y=590 and the swipe ran
+at y=289. Each group ended within one point of its initial offset
+of 1,000. The separate vertical run selected rows 4, 24, 48, 22, 1,
+33 and 5 in order. Host load rose during that run. Use the results
+for correctness only.

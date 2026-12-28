@@ -167,3 +167,34 @@ test('explicit timing never silently becomes an adaptive scroll', async () => {
   await assert.rejects(run(), { code: 'COMMAND_FAILED' });
   assert.deepEqual(calls, []);
 });
+
+for (const direction of ['left', 'right'] as const) {
+  test(
+    'native ' + direction + ' keeps horizontal travel inside the rail above the keyboard',
+    async () => {
+      const containerRect = { x: 20, y: 185, width: 340, height: 80 };
+      const contacts: number[] = [];
+      await scrollOnSimulator(
+        { ...input, direction, options: { ...input.options, containerRect } },
+        new AbortController().signal,
+        async () => ({
+          ...baseline,
+          keyboard: {
+            kind: 'visible',
+            treeBound: true,
+            frame: { x: 0, y: 500, width: 390, height: 344 },
+          },
+        }),
+        async ([start, end], pid) => {
+          contacts.push(pid);
+          assert.ok(start && end);
+          assert.equal(start.y, end.y);
+          assert.ok(start.y >= 185 && start.y < 265);
+          assert.ok([start, end].every((point) => point.x >= 20 && point.x < 360));
+          assert.ok((end.x - start.x) * (direction === 'left' ? 1 : -1) > 12);
+        },
+      );
+      assert.deepEqual(contacts, [42]);
+    },
+  );
+}

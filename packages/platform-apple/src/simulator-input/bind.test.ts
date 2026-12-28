@@ -1,11 +1,11 @@
 import { expect, test, vi } from 'vitest';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
-import { ios } from './snapshot-route.fixtures.ts';
-import { bindNativeSimulatorPress } from './simulator-press.ts';
-import { sendSimulatorContact, sendSimulatorText } from './simulator-input/contact.ts';
+import { ios } from '../snapshot-route.fixtures.ts';
+import { bindNativeSimulatorInput } from './bind.ts';
+import { sendSimulatorContact, sendSimulatorText } from './contact.ts';
 
-vi.mock('./simulator-input/contact.ts', () => ({
+vi.mock('./contact.ts', () => ({
   prepareSimulatorContact: vi.fn(),
   sendSimulatorContact: vi.fn(),
   sendSimulatorText: vi.fn(),
@@ -30,10 +30,11 @@ const tap = {
 function setup(nodes: RawSnapshotNode[] = [node]) {
   vi.mocked(sendSimulatorContact).mockClear();
   const nativeHitTest = vi.fn(async (): Promise<{ pid: number; node: RawSnapshotNode }> => hit);
-  const binding = bindNativeSimulatorPress(ios, new AbortController().signal, {
+  const binding = bindNativeSimulatorInput(ios, new AbortController().signal, {
     captureForegroundOwner: async () => ({
       backend: 'xctest',
       producer: 'simulator-ax-bridge',
+      keyboard: { kind: 'absent', treeBound: true },
       nodes,
       foregroundOwnerApp: { bundleId: appBundleId },
       viewport: readSnapshotViewportSize({ width: 390, height: 844 }),
@@ -107,5 +108,19 @@ test('typing requires a named foreground app and invalidates outstanding tap pro
   expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13 }),
     input.text,
+  );
+});
+
+test('scrolling discards any outstanding receiver proof', async () => {
+  const { querySelector, scrollDirection, tapPoint } = setup();
+  await querySelector(probe);
+  await scrollDirection({
+    direction: 'down',
+    target: { appBundleId },
+    options: { releaseBehavior: 'controlled' },
+  });
+  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13, settledScroll: true }),
   );
 });

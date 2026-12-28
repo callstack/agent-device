@@ -65,7 +65,7 @@ The local guest uses the AXRuntime client in `apple/native-ax`. Its source finge
 Provider Simulators, physical devices, and the other Apple platforms do not change.
 
 - `open`, `close`, ordinary snapshots, and screenshots use `simctl`, this bridge, and the framebuffer reader.
-- Vertical controlled scrolls require a portrait foreground capture and measured keyboard state. A single selector press requires a unique, named accessibility receiver at the point, checked again before dispatch. The native input helper requires down and up receipts for the same touch in the expected app.
+- Horizontal and vertical controlled scrolls require a portrait foreground capture and measured keyboard state. A single selector press requires a unique, named accessibility receiver at the point, checked again before dispatch. The native input helper requires down and up receipts for the same touch in the expected app.
 - Zero-delay `type` sends one Unicode event to a focused plain field. It checks the foreground process, field, value and selection before dispatch. It waits for the expected value and insertion point afterward. An `edit-unconfirmed` result may have changed the field. The helper never repeats the edit.
 - Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
 - `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.

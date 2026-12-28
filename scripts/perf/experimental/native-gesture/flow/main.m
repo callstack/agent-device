@@ -45,6 +45,7 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
 }
 @end
 @interface ViewController : UIViewController <UITableViewDelegate, UITableViewDataSource>
+@property(nonatomic,strong) UIScrollView *rail;
 @property(nonatomic,strong) UILabel *header;
 @property(nonatomic,strong) UITableView *table;
 @end
@@ -67,16 +68,31 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     self.table.accessibilityIdentifier=@"rows";
     [self.view addSubview:self.table];
     list=self.table;
+    if ([scenario hasPrefix:@"rail"]) {
+        self.rail = [UIScrollView new];
+        self.rail.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        self.rail.contentSize = CGSizeMake(3000, 100);
+        self.rail.delegate = self;
+        self.rail.accessibilityIdentifier = @"rail";
+        for (NSInteger i = 0; i < 30; i++) {
+            UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(i * 100, 0, 100, 80)];
+            label.text = [NSString stringWithFormat:@"Item %ld", (long)i];
+            [self.rail addSubview:label];
+        }
+        [self.view addSubview:self.rail];
+        self.rail.contentOffset = CGPointMake(1000, 0);
+    }
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect safe=self.view.safeAreaLayoutGuide.layoutFrame;
+    self.rail.frame = self.table.frame = CGRectMake(safe.origin.x,safe.origin.y+52,safe.size.width,MAX(0,safe.size.height-52));
     self.header.frame=CGRectMake(safe.origin.x,safe.origin.y,safe.size.width,52);
-    self.table.frame=CGRectMake(safe.origin.x,safe.origin.y+52,safe.size.width,MAX(0,safe.size.height-52));
+
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if ([scenario isEqual:@"keyboard"] || [scenario hasPrefix:@"type"]) {
+    if ([scenario isEqual:@"rail-keyboard"] || [scenario isEqual:@"keyboard"] || [scenario hasPrefix:@"type"]) {
         UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(12, 65, 92, 40)];
         field.accessibilityIdentifier = @"field";
         field.placeholder = @"Input";
@@ -118,7 +134,7 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     logEvent(@"selected",@{@"row":@(path.row+1),@"images":images()});
 }
 - (void)scrollViewDidEndDragging:(UIScrollView *)view willDecelerate:(BOOL)decelerate {
-    logEvent(@"endDrag",@{@"decelerate":@(decelerate)});
+    logEvent(@"endDrag",@{@"decelerate":@(decelerate), @"x":@(view.contentOffset.x), @"rail":@(view == self.rail)});
 }
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)view { logEvent(@"rest",@{}); }
 @end

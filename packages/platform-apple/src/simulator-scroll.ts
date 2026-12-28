@@ -12,7 +12,7 @@ import {
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
-import type { Rect } from '@agent-device/kernel/snapshot';
+import { inside, portraitOwner } from './simulator-input/owner.ts';
 
 function refuse(reason: string): never {
   throw discloseDispatch(
@@ -23,13 +23,10 @@ function refuse(reason: string): never {
   );
 }
 
-function inside(r: Rect, x: number, y: number) {
-  return x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
-}
-
-function scrollFrame(snapshot: SnapshotResult, direction: ScrollDirectionInput['direction']) {
-  const { viewport, keyboard } = snapshot;
-  if (!viewport || viewport.width >= viewport.height) refuse('a portrait viewport is required');
+function scrollFrame(
+  { snapshot: { keyboard }, viewport }: NonNullable<ReturnType<typeof portraitOwner>>,
+  direction: ScrollDirectionInput['direction'],
+) {
   const screen = { x: 0, y: 0, ...viewport };
   if (keyboard?.kind === 'absent' && keyboard.treeBound) return { frame: screen };
   if (
@@ -61,26 +58,15 @@ export async function scrollOnSimulator(
   const { direction, options, target } = input;
   const app = target?.appBundleId;
   if (!app || input.execution?.surface === 'springboard') refuse('an app session is required');
-  if (
-    options.durationMs !== undefined ||
-    options.releaseBehavior !== 'controlled' ||
-    (direction !== 'up' && direction !== 'down')
-  )
-    refuse('only default vertical controlled gestures are supported');
+  if (options.durationMs !== undefined || options.releaseBehavior !== 'controlled')
+    refuse('only default controlled gestures are supported');
   assertScrollGestureInput(options);
   const snapshot = await captureForegroundOwner();
   signal.throwIfAborted();
-  if (
-    snapshot.foregroundOwnerApp?.bundleId !== app ||
-    snapshot.systemSurface ||
-    snapshot.truncated ||
-    snapshot.targetActivation
-  )
-    refuse('foreground ownership or full tree unavailable');
-  const pid = snapshot.nodes?.[0]?.pid;
-  if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 0)
-    refuse('foreground process is unknown');
-  const { frame, keyboardMinY } = scrollFrame(snapshot, direction);
+  const owner = portraitOwner(snapshot, app);
+  if (!owner) refuse('a complete portrait capture of the foreground app is required');
+  const { pid } = owner;
+  const { frame, keyboardMinY } = scrollFrame(owner, direction);
   const container = options.containerRect;
   const plan = buildScrollGesturePlan({
     direction,
@@ -99,7 +85,7 @@ export async function scrollOnSimulator(
     refuse('no swipe lane inside the list');
   if (options.startOccluders?.some((r) => !isPositiveFiniteRect(r) || inside(r, x1, y1)))
     refuse('the start point is covered');
-  if (Math.abs(y1 - y2) <= 12) refuse('insufficient travel for the initial drag');
+  if (Math.hypot(x1 - x2, y1 - y2) <= 12) refuse('insufficient travel for the initial drag');
   await send(
     [
       { x: x1, y: y1, ms: 0 },

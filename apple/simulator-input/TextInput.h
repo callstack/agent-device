@@ -4,6 +4,7 @@ static id focusedField(int expectedPid) {
   id app = frontApp(&pid);
   if (pid != expectedPid || pid <= 0) return nil;
   id field = ask(app, "firstResponder");
+  if (elementPid(field) != expectedPid) return nil;
   SEL traits = sel_registerName("traits");
   SEL range = sel_registerName("selectedTextRange");
   if (![field respondsToSelector:traits] || ![field respondsToSelector:range]) return nil;
