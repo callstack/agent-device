@@ -17,6 +17,7 @@ import {
 } from './config.ts';
 import {
   buildSimctlArgsForDevice,
+  isSimctlStateOff,
   readSimctlDeviceState,
   simctlBootRefusedAlreadyBooted,
 } from './simctl.ts';
@@ -194,6 +195,7 @@ export async function ensureBootedSimulator(
 /**
  * Reads fresh simctl state within the caller's budget.
  * Unknown state returns null; process timeouts and cancellation throw.
+ * A simulator that is off drops the booted memo, so the next boot check cannot skip the boot.
  */
 export async function readSimulatorBootState(
   device: DeviceInfo,
@@ -206,7 +208,9 @@ export async function readSimulatorBootState(
     timeoutMs: options.timeoutMs,
   });
   if (result.exitCode !== 0) return null;
-  return readSimctlDeviceState(result.stdout, device.id);
+  const state = readSimctlDeviceState(result.stdout, device.id);
+  if (isSimctlStateOff(state)) simulatorBootedMemo.delete(simulatorBootedMemoKey(device));
+  return state;
 }
 
 async function getSimulatorState(device: DeviceInfo, signal?: AbortSignal): Promise<string | null> {
