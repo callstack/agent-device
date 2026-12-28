@@ -115,7 +115,7 @@ export function bindNativeSimulatorInput(
       refuse('target changed or is ambiguous');
     return { hit, matched };
   }
-  async function press(point: Point, hit: NativeAxHit, durationMs = 50) {
+  async function press(point: Point, hit: NativeAxHit, durationMs: number) {
     if (!route.nativeHitTest) refuse('receiver probe is unavailable');
     const { pid, node } = hit;
     await sendSimulatorContact({
@@ -253,7 +253,7 @@ export function bindNativeSimulatorInput(
       const { hit, matched } = await identifiedReceiver(app, point, identifier);
       if (matched.type !== field.type) refuse('field type changed');
       const needsFocus = matched.focused !== true;
-      if (needsFocus) await press(point, hit);
+      if (needsFocus) await press(point, hit, 50);
       try {
         await sendSimulatorText(target(hit.pid), text, fill);
       } catch (error) {
@@ -327,7 +327,7 @@ export function bindNativeSimulatorInput(
         execution?.surface === 'springboard'
       )
         refuse('only single primary taps are supported');
-      await press(point, proof.hit);
+      await press(point, proof.hit, 20);
     },
     longPressPoint: async ({
       point,

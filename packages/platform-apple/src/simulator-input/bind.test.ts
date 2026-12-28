@@ -65,7 +65,14 @@ test('a live probe authorizes only one matching tap', async () => {
   await expect(tapPoint(tap)).rejects.toMatchObject(refused);
   expect(nativeHitTest).toHaveBeenCalledTimes(2);
   expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ expectedPid: 13, settledScroll: false }),
+    expect.objectContaining({
+      expectedPid: 13,
+      settledScroll: false,
+      points: [
+        { ...point, ms: 0 },
+        { ...point, ms: 20 },
+      ],
+    }),
   );
 });
 test('a receiver in another process at dispatch prevents contact', async () => {
