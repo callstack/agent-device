@@ -468,7 +468,7 @@ function jobFailure(
       job,
       omitted,
       pluginReason: failure.pluginReason,
-      hint: failure.hint,
+      hint: canceled ? undefined : failure.hint,
     },
   );
 }

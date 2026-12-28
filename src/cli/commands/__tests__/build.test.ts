@@ -25,7 +25,7 @@ import {
   approval,
   approvalArgs,
 } from './build.fixtures.ts';
-import type { AppError } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import limrun from '@agent-device/limrun';
 import { startBuildTimings } from '../build-timings.ts';
 import { approvedBuild } from '../build-run.ts';
@@ -624,6 +624,9 @@ test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
       if (scenario === 'cancel') process.listeners('SIGINT').at(-1)!('SIGINT');
       await vi.advanceTimersByTimeAsync(scenario === 'cancel' ? 4000 : 64_000);
       ctx.ended();
+      // A canceled build drops the advice of the plugin.
+      if (scenario === 'cancel')
+        throw new AppError('COMMAND_FAILED', 'stopped', { hint: 'Plugin advice.' });
       ctx.signal.throwIfAborted();
       return artifact(outDir);
     });
@@ -641,7 +644,7 @@ test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
         if (scenario === 'cancel') {
           await expect(result).rejects.toMatchObject({
             message: expect.stringMatching(/^Build .* canceled\. Job job ended\./),
-            details: { reason: 'build_canceled' },
+            details: { reason: 'build_canceled', hint: undefined },
           });
         } else if (scenario === 'lost') {
           const failure = await result.catch((error: AppError) => error);
