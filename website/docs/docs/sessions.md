@@ -169,10 +169,10 @@ daemon shuts down gracefully.
 ## Wait for a slow or busy device
 
 A never-booted iOS Simulator can take several minutes to finish its first boot. On a local iPhone
-simulator, `open` waits for the boot and the first Apple runner start by itself, up to about 10
-minutes, so the next command can run at once. For another device, or to set your own limit, pass a `--timeout` long enough to cover the
-boot to `open` or `prepare ios-runner`. The session claims the device from the
-first `open` onward, so another workspace gets `DEVICE_IN_USE` the whole time:
+simulator, `open` waits for the boot and the first Apple runner start by itself, so the next command
+can run at once. This can take about 10 minutes. For another device, or to set your own limit, pass a
+`--timeout` long enough to cover the boot to `open` or `prepare ios-runner`. The session claims the
+device from the first `open` onward, so another workspace gets `DEVICE_IN_USE` the whole time:
 
 ```bash
 agent-device open Settings --platform ios --udid <udid> --timeout 600000

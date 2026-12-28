@@ -101,7 +101,7 @@ export function bindAppleApplicationLifecycle(
   });
 }
 
-/** A cold open's boot and runner wait together, so it still answers within the client's 10 minutes. */
+/** A cold open's boot and runner wait together, well within the client's 15 minutes. */
 const COLD_OPEN_TIMEOUT_MS = 480_000;
 
 /** Apple owns open, prewarm, relaunch and close ordering independently of host access. */

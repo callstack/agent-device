@@ -137,6 +137,7 @@ import {
   type PrepareIosRunnerOptions,
   type PrepareIosRunnerResult,
 } from './runner-lifecycle.ts';
+import { COLD_READINESS_MS } from './runner-startup-transport.ts';
 import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 
 // --- Runner command execution ---
@@ -441,8 +442,6 @@ export async function releaseSpeculativeIosRunnerSessionFor(
   return release ? await release(device) : false;
 }
 
-/** Covers a `coldBoot` start, whose destination wait alone can take 60 s. */
-const COLD_READINESS_MS = 120_000;
 const LOCAL_APPLE_RUNNER_RUNTIME = createLocalAppleRunnerProvider(executeRunnerCommand, {
   prepare: prepareLocalIosRunner,
   hasLiveSession: (device) => readRunnerSessionLiveness(device.id)?.liveness === 'ready',

@@ -73,7 +73,11 @@ import {
   createRequestCanceledError,
   isRequestCanceledError,
 } from '@agent-device/kernel/errors';
-import { abortAllIosRunnerSessions, readRunnerSessionLiveness } from '../runner-session.ts';
+import {
+  abortAllIosRunnerSessions,
+  ensureRunnerSession,
+  readRunnerSessionLiveness,
+} from '../runner-session.ts';
 import { DEFAULT_RUNNER_START_BUDGET_MS } from '../runner-start-budget.ts';
 import { RUNNER_STARTUP_TIMEOUT_MS } from '../runner-startup-transport.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -274,6 +278,33 @@ test('a caller deadline during runner start leaves the starting runner for the n
       'the joiner measures readiness from the launch, not from its own arrival',
     );
     assert.equal(readRunnerSessionLiveness(device.id)?.liveness, 'ready');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/**
+ * A cold open can stop waiting for its runner and then take its snapshot. On a busy fresh host that
+ * runner is older than the ordinary 45 s window but still launching, so the snapshot must join it:
+ * a restart there cost a cold open over a minute and its request limit (#6095).
+ */
+test.each([
+  ['joins the runner of a cold boot', { coldBoot: true }, 1],
+  ['replaces an ordinary runner', {}, 2],
+])('a command 60 s after the launch %s', async (_label, options, launches) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const device = { ...IOS_SIMULATOR, id: `runner-joined-late-${launches}-sim` };
+    const started = await ensureRunnerSession(device, { ...options, logPath: '/tmp/runner.log' });
+    assert.equal(started.state, 'starting');
+
+    vi.setSystemTime(Date.now() + 60_000);
+    await executeRunnerCommand(device, SNAPSHOT, { logPath: '/tmp/runner.log' });
+
+    assert.equal(mockRunCmdBackground.mock.calls.length, launches);
+    const joined = readRunnerSessionLiveness(device.id)?.sessionId === started.sessionId;
+    assert.equal(joined, launches === 1);
+    if (joined) assert.equal(mockWaitForRunner.mock.calls[0]?.[4], 60_000);
   } finally {
     vi.useRealTimers();
   }

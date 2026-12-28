@@ -89,7 +89,7 @@ function createProgressLineReader(options: {
   };
 }
 
-const COLD_OPEN_REQUEST_TIMEOUT_MS = 600_000;
+const COLD_OPEN_REQUEST_TIMEOUT_MS = 900_000;
 
 /** Only a local `open` without `--timeout` may outlast its limit, so it always asks for progress. */
 export function mayExtendForColdStart(
@@ -99,7 +99,7 @@ export function mayExtendForColdStart(
   return !baseUrl && command === 'open' && flags?.timeoutMs === undefined;
 }
 
-/** Watches progress for a cold start; from then on `extends()` holds until 10 minutes have passed. */
+/** Watches progress for a cold start; from then on `extends()` holds until 15 minutes have passed. */
 export function watchColdStart(
   info: DaemonInfo,
   req: DaemonWireRequest,
