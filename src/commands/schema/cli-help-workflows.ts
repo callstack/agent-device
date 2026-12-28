@@ -263,7 +263,7 @@ Additional manual checks:
     Run agent-device close when the test ends. If you changed the VoiceOver setting, restore it on the device. For details, run agent-device help voiceover.
     Audit reports a name that controls of one role share. Check by hand that each label names its target ("Save Lemon Herb Rice", not "Save"), even when it is unique, and that controls of different roles do not share one name. A control must expose its state (selected, checked, disabled).
   Gesture-only actions: every swipe or long-press action needs another way to reach it, such as a visible control or an accessibility action.
-    On the iOS simulator, agent-device snapshot -i --actions names the custom actions that a merged element hides.
+    On an iOS simulator or a physical iPhone or iPad, agent-device snapshot -i --actions names the custom actions that a merged element hides.
 
 Fix loop (only when the user asks to fix):
   Change the app source, then reload (Fast Refresh, or agent-device open <app> --relaunch).

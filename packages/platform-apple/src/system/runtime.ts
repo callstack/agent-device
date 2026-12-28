@@ -28,6 +28,7 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import {
+  isHandheldAppleDevice,
   isHandheldAppleSimulator,
   isMacOs,
   resolveDeviceAppleOs,
@@ -134,19 +135,21 @@ const alertKindUnavailable = Object.freeze({
 const alertLeafUnavailable = Object.freeze({
   available: false,
   reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  hint: 'alert is supported on Apple simulators, the macOS host, and physical iOS devices.',
+  hint: 'alert is supported on Apple simulators, the macOS host, and physical iPhones and iPads.',
 } as const);
 
 /**
- * Parity with the retired `supportsAlertSurface` closure, which was the host-or-simulator reading
- * widened by one leaf: physical iOS, whose XCTest alert path is device-verified. iPadOS,
- * tvOS and visionOS devices stay closed exactly as that closure left them — not because the
- * runner could not reach them, but because nobody has verified it there.
+ * The retired `supportsAlertSurface` closure was the host-or-simulator reading widened by physical
+ * iOS. This reading adds the physical iPad, which shares the iPhone's runner profile. tvOS and
+ * visionOS devices stay closed as that closure left them — not because the runner could not reach
+ * them, but because nobody has verified it there.
  */
 function appleAlertFact(device: DeviceInfo): RuntimeOperationFact {
   if (device.kind !== 'simulator' && device.kind !== 'device') return alertKindUnavailable;
   const os = resolveDeviceAppleOs(device);
-  if (device.kind === 'simulator' || os === 'ios' || os === 'macos') return available;
+  if (device.kind === 'simulator' || os === 'macos' || isHandheldAppleDevice(device)) {
+    return available;
+  }
   return alertLeafUnavailable;
 }
 
