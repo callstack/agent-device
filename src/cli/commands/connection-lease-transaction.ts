@@ -1,6 +1,9 @@
 import type { CloudProviderSessionResult } from '@agent-device/contracts/observability';
 import { selectPlannedRuntimeUses } from '@agent-device/command-registry/planned-operations';
-import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import {
+  describeRefusedOperation,
+  resolveOpenApplicationRuntimeUse,
+} from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import {
   resolveDeviceReadinessRuntimePlan,
   resolveGestureRuntimePlan,
@@ -663,15 +666,18 @@ async function requireProfileSupport(
       const fact = facts[operation];
       if (!fact) continue;
       const selected = subject ? runtimeSubjectFact(fact, subject) : fact;
-      if (!selected.available) return selected;
+      if (!selected.available) return { ...selected, operation };
     }
     return undefined;
   });
   const refusal = refusals[0];
   if (refusal && refusals.every(Boolean)) {
-    throw new AppError('UNSUPPORTED_OPERATION', `${step.command} is not supported on this device`, {
-      reason: refusal.reason,
-      hint: refusal.hint,
+    const { operation, reason } = refusal;
+    const { command, hint } = describeRefusedOperation(step.command, operation, refusal.hint);
+    throw new AppError('UNSUPPORTED_OPERATION', `${command} is not supported on this device`, {
+      reason,
+      hint,
+      dispatched: 'no',
     });
   }
 }

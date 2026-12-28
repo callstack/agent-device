@@ -3,7 +3,10 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import { claimOwnerVisible } from '../../session-routing.ts';
 import { resolveRequestTargetDeviceSelection } from '../../../core/request-device-resolution.ts';
-import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import {
+  describeRefusedOperation,
+  resolveOpenApplicationRuntimeUse,
+} from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import { OPEN_LAUNCH_ARGUMENTS_SUBJECT } from '@agent-device/contracts/application-lifecycle-runtime';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import {
@@ -92,14 +95,10 @@ export type SessionOpenCommandInput = Readonly<{
   deviceShutdownDenied?: boolean;
 }>;
 
-// `applyRuntimeHints` is listed after the open operations, so its refusal proves a plain open works.
-const openUnavailableResponse: UnavailableRuntimeResponse = (unavailable, operation) =>
-  operation === 'applyRuntimeHints'
-    ? unsupportedOperationResponse('open with --metro-host, --metro-port or --bundle-url', {
-        ...unavailable,
-        hint: 'Run open without these flags.',
-      })
-    : unsupportedOperationResponse('open', unavailable);
+const openUnavailableResponse: UnavailableRuntimeResponse = (unavailable, operation) => {
+  const { command, hint } = describeRefusedOperation('open', operation, unavailable.hint);
+  return unsupportedOperationResponse(command, { ...unavailable, hint });
+};
 
 async function admitOpenRuntime(
   params: SessionOpenCommandInput,

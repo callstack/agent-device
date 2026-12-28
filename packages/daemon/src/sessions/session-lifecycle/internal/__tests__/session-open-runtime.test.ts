@@ -192,7 +192,7 @@ test.each([
     flags: {},
     operations: { applyRuntimeHints: openRefusal },
     message: 'open with --metro-host, --metro-port or --bundle-url is not supported on this device',
-    hint: 'Run open without these flags.',
+    hint: 'Run open without Metro settings: drop these flags, and any default from the environment, the config file or the connection.',
   },
   {
     feature: 'launch arguments',
