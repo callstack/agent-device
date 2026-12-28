@@ -51,14 +51,10 @@ test('closeIosApp on iOS simulator bounds simctl terminate', async () => {
 
   await closeIosApp(IOS_TEST_SIMULATOR, 'com.example.foobar', undefined, process.env);
 
-  assert.equal(mockRunCmd.mock.calls.length, 1);
-  assert.equal(mockRunCmd.mock.calls[0]?.[0], 'xcrun');
-  assert.deepEqual(mockRunCmd.mock.calls[0]?.[1], [
-    'simctl',
-    'terminate',
-    'sim-1',
-    'com.example.foobar',
-  ]);
-  assert.equal(mockRunCmd.mock.calls[0]?.[2]?.allowFailure, true);
-  assert.equal(mockRunCmd.mock.calls[0]?.[2]?.timeoutMs, IOS_SIMULATOR_TERMINATE_TIMEOUT_MS);
+  const terminateCalls = mockRunCmd.mock.calls.filter(([, args]) => args.includes('terminate'));
+  assert.equal(terminateCalls.length, 1);
+  assert.equal(terminateCalls[0]?.[0], 'xcrun');
+  assert.deepEqual(terminateCalls[0]?.[1], ['simctl', 'terminate', 'sim-1', 'com.example.foobar']);
+  assert.equal(terminateCalls[0]?.[2]?.allowFailure, true);
+  assert.equal(terminateCalls[0]?.[2]?.timeoutMs, IOS_SIMULATOR_TERMINATE_TIMEOUT_MS);
 });
