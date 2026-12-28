@@ -1,4 +1,4 @@
-name: tmp-first-ios-run # round 5
+name: tmp-first-ios-run # round 6
 on:
   push:
     branches: [fix/ios-first-run]
@@ -25,8 +25,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [booted, cold]
-        n: [1, 2]
+        mode: [cold]
+        n: [1, 2, 3]
     runs-on: macos-latest
     timeout-minutes: 30
     env:
