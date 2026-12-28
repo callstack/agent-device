@@ -12,7 +12,7 @@ The process loads no XCTest image and opens no `testmanagerd` session.
 
 | File | Purpose |
 | --- | --- |
-| `NativeAxClient.m` | Implements the two classes and two functions that the bridge resolves by name. |
+| `NativeAxClient.m` | Provides the application element, snapshot reader, defaults and attribute mapping. |
 | `NativeAxRuntime.m` | Links the native client directly into the shared bridge runtime and adds the hit test. |
 | `NativeAxRequest.m` | Adds the `hitTest` verb to the bridge request rules. |
 
@@ -32,7 +32,7 @@ The daemon checks the receiver before dispatch. The input helper checks delivery
 
 ## Limits
 
-- The reader returns a web page or an extension as an `AXRemoteElement` leaf, as the bridge does.
+- A WKContentView can expose a verified WebContent page. Other visible remote boundaries can still cause the snapshot to refuse.
 - While a system alert is in front, SpringBoard owns the screen. The reader refuses the app and can read SpringBoard.
 - The reader turns on automation mode, as the bridge does.
 - It uses private AXRuntime symbols. If one is absent, the reader refuses with `runtime-unavailable`.

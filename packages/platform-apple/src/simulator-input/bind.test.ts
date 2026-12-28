@@ -632,3 +632,63 @@ test.each([false, true])(
     );
   },
 );
+
+const webButton = {
+  hittable: true,
+  ...node,
+  index: 1,
+  identifier: undefined,
+  label: 'Web choice',
+  pid: 42,
+  role: 'WebAccessibilityObjectWrapper',
+};
+async function webProbe(nodes: RawSnapshotNode[] = [node, webButton]) {
+  const binding = setup(nodes, nodes);
+  binding.nativeHitTest.mockResolvedValue({ pid: 42, node: webButton });
+  await binding.pressCapture(
+    { options: { appBundleId } },
+    appBundleId,
+    new AbortController().signal,
+  );
+  return binding;
+}
+test('a button in the current WebContent tree needs two web hits and one app contact', async () => {
+  const b = await webProbe();
+  await b.querySelector(probe);
+  await b.tapPoint(tap);
+  expect(delivered).toHaveBeenCalledOnce();
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+  );
+  expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
+  expect(b.nativeHitTest).toHaveBeenLastCalledWith(ios, 13, point, expect.any(AbortSignal));
+});
+test('a foreign hit cannot stand in for a different page or an ambiguous button', async () => {
+  for (const nodes of [
+    [node],
+    [node, { ...webButton, pid: 91 }],
+    [node, { ...webButton, hittable: false }],
+    [node, webButton, { ...webButton, index: 2, pid: 91 }],
+  ]) {
+    const b = await webProbe(nodes);
+    await expect(b.querySelector(probe)).rejects.toMatchObject(refused);
+    expect(delivered).not.toHaveBeenCalled();
+  }
+});
+test('a web receiver proof cannot survive a page restart, an app cover or an explicit hold', async () => {
+  for (const pid of [43, 13, 42]) {
+    const b = await webProbe();
+    await b.querySelector(probe);
+    b.nativeHitTest.mockResolvedValue({ pid, node: webButton });
+    await expect(
+      b.tapPoint({ ...tap, options: { ...tap.options, holdMs: pid === 42 ? 300 : 0 } }),
+    ).rejects.toMatchObject(refused);
+    expect(delivered).not.toHaveBeenCalled();
+  }
+});
+test('a web button cannot be tapped from a probe without the selector capture', async () => {
+  const b = setup([node, webButton]);
+  b.nativeHitTest.mockResolvedValue({ pid: 42, node: webButton });
+  await expect(b.querySelector(probe)).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+});

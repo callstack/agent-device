@@ -46,6 +46,21 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     [super sendEvent:event];
 }
 @end
+@interface ClickRecorder : NSObject <WKScriptMessageHandler> @end
+@implementation ClickRecorder
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    logEvent(@"webClick", @{@"label":message.body});
+}
+@end
+
+static WKWebView *webView(CGRect frame) {
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    [config.userContentController addScriptMessageHandler:[ClickRecorder new] name:@"click"];
+    NSString *source = @"document.addEventListener('click', e => window.webkit.messageHandlers.click.postMessage(e.target.textContent), true)";
+    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:source injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    return [[WKWebView alloc] initWithFrame:frame configuration:config];
+}
+
 @interface ViewController : UIViewController <UITableViewDelegate, UITableViewDataSource, UITextFieldDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic,strong) UIScrollView *rail;
 @property(nonatomic,strong) UILabel *header;
@@ -75,13 +90,19 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
         CGRect area = CGRectInset(self.view.bounds, 0, 130);
         if ([scenario isEqual:@"web-pair"]) {
             area.size.height = 260;
-            WKWebView *second = [[WKWebView alloc] initWithFrame:CGRectOffset(area, 0, 300)];
+            WKWebView *second = webView(CGRectOffset(area, 0, 300));
             [self.view addSubview:second];
             [second loadHTMLString:@"<meta name=viewport content='width=device-width'><button>Second page</button>" baseURL:nil];
         }
-        WKWebView *page = [[WKWebView alloc] initWithFrame:area];
+        WKWebView *page = webView(area);
         page.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self.view addSubview:page];
+        if ([scenario isEqual:@"web-cover"]) {
+            UIButton *cover = [UIButton buttonWithType:UIButtonTypeSystem];
+            cover.frame = CGRectMake(0, 187, 105, 44);
+            [cover setTitle:@"Native cover" forState:UIControlStateNormal];
+            [self.view addSubview:cover];
+        }
         [page loadHTMLString:@"<meta name=viewport content='width=device-width'><h1>Local page</h1><button onclick='this.textContent=&quot;Confirmed&quot;'>Web choice</button><a href='#details'>Details</a><div style='height:1000px'></div><button>Bottom</button>" baseURL:nil];
     }
     if ([scenario isEqual:@"multi"]) {

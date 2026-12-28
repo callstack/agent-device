@@ -86,7 +86,9 @@ The alert command still uses its separate dialog checks.
 On iOS 27, a WKContentView can expose a page through its own AXRemoteElement.
 The reader checks the referenced WebContent executable, simulator UDID and process start time.
 It reacquires the app tree if WebContent returns AX error -25215 during startup.
-Page nodes keep the WebContent PID and report `hittable: false`.
+Page nodes keep the WebContent PID. Only a button whose center is inside the page and the screen can report `hittable: true`.
+A single selector press requires a unique button in the complete selector capture and two matching live hits in the same WebContent process.
+The foreground app must receive the contact. Holds, text entry and ambiguous matches still refuse.
 For a shifted viewport, a live hit must match a visible label by reference, PID and frame.
 An unverified page can still cause the entire snapshot to refuse.
 

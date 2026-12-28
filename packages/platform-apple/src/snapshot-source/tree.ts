@@ -288,6 +288,12 @@ export function decodeSnapshotBridgeTree(
       page = webPage(pid, node.rect, children, value[ATTRIBUTE.webScreenCoordinates] === true);
       node.pid = page.pid;
     }
+    if (page) {
+      node.hittable =
+        node.type === 'Button' &&
+        node.role === 'WebAccessibilityObjectWrapper' &&
+        isGeometricallyActionable(node.enabled !== false, node.rect, page.host);
+    }
     nodes.push(interpretIosNode(node));
     maxTraversalDepth = Math.max(maxTraversalDepth, depth);
     if (isHostedRemoteLeaf(node, children.length, underRemoteHost)) {
@@ -477,7 +483,7 @@ function isWindowRoot(node: RawSnapshotNode): boolean {
 function publishDerivedHittability(nodes: RawSnapshotNode[], viewport: Rect): void {
   for (const node of nodes) {
     node.hittable =
-      node.pid === undefined &&
+      node.hittable !== false &&
       node.parentIndex !== undefined &&
       isGeometricallyActionable(node.enabled !== false, node.rect, viewport);
   }

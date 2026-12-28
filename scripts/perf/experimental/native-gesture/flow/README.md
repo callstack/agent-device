@@ -858,3 +858,18 @@ launch jobs had no XCTest runner at the end of the run.
 These checks cover local HTML and the simulator's default Home layout.
 They do not cover page zoom, cross-process frames, third-party widgets,
 navigation during capture, or other OS versions.
+
+### Native WebKit button presses and keyboard geometry, iOS 27.0
+
+This run supersedes the read-only button result above. A disposable portrait iPhone 17
+used the native-only daemon. No runner was installed or running at the final check.
+The app loaded XCTTargetBootstrap.
+
+- With `web-pair`, press Second page and then Web choice by label. The app received
+  two contacts. The DOM recorded one click on each button, in order, from separate pages.
+- With `web-cover`, the native button covered Web choice. The press returned
+  `target_not_hittable` before dispatch. The app recorded zero touches and zero clicks.
+- With `web`, scroll down and press Bottom. The DOM recorded one click.
+- With `keyboard`, the prediction strip began at y=546 and the keys began at y=590.
+  The search for `id=row-8` took one pass with keyboardMinY=546. Pressing the same
+  identifier selected row 8. Its label alone matched both the cell and its text.

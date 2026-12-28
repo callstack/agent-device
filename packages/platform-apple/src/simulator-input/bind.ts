@@ -86,7 +86,10 @@ export function bindNativeSimulatorInput(
     const hit = await route.nativeHitTest(device, pid, point, readSignal);
     if (
       !hit ||
-      hit.pid !== pid ||
+      (hit.pid !== pid &&
+        (!prior ||
+          hit.node.role !== 'WebAccessibilityObjectWrapper' ||
+          hit.node.type !== 'Button')) ||
       !hit.node.rect ||
       !(hit.node.label?.trim() || hit.node.identifier?.trim()) ||
       hit.node.enabled === false ||
@@ -110,9 +113,12 @@ export function bindNativeSimulatorInput(
           isSameElement(node, { ...hit.node, role: node.role, type: node.type })),
     );
     if (matches?.length !== 1) refuse('receiver is absent or ambiguous');
+    const matched = matches[0]!;
+    if ((matched.pid ?? pid) !== hit.pid) refuse('receiver process changed');
+    if (hit.pid !== pid && matched.hittable !== true) refuse('web button is outside its page');
     readSignal.throwIfAborted();
 
-    return { hit, rect, nodes: snapshot.nodes, matched: matches[0]! };
+    return { hit, rect, nodes: snapshot.nodes, matched, ownerPid: pid };
   }
   async function identifiedReceiver(app: string, point: Point, identifier: string) {
     const { hit, nodes, matched } = await receiver(app, point, signal);
@@ -123,13 +129,14 @@ export function bindNativeSimulatorInput(
       refuse('target changed or is ambiguous');
     return { hit, matched };
   }
-  async function press(point: Point, hit: NativeAxHit, durationMs: number) {
+  async function press(point: Point, hit: NativeAxHit, durationMs: number, ownerPid = hit.pid) {
     if (!route.nativeHitTest) refuse('receiver probe is unavailable');
     const { pid, node } = hit;
     await sendSimulatorContact({
-      ...target(pid),
+      // WebContent owns the AX button. The app still receives the physical contact.
+      ...target(ownerPid),
       beforeDispatch: async () => {
-        const current = await route.nativeHitTest?.(device, pid, point, signal);
+        const current = await route.nativeHitTest?.(device, ownerPid, point, signal);
         if (
           !current ||
           current.pid !== pid ||
@@ -151,7 +158,7 @@ export function bindNativeSimulatorInput(
   // Bind its reading to one dispatch and recheck the receiver before contact.
   let pending:
     | { app: string; snapshot: SnapshotResult; at: number }
-    | { point: Point; app: string; hit: NativeAxHit }
+    | { point: Point; app: string; hit: NativeAxHit; ownerPid: number }
     | undefined;
   async function keyboardOwner(
     input: Parameters<PlatformRuntimeOperations['keyboardEnter']>[0],
@@ -392,9 +399,9 @@ export function bindNativeSimulatorInput(
           performance.now() - candidate.at < 100
             ? candidate.snapshot
             : undefined;
-        const { hit, rect } = await receiver(app, point, readSignal, prior);
+        const { hit, rect, ownerPid } = await receiver(app, point, readSignal, prior);
         const { identifier, label, type } = hit.node;
-        pending = { point, app, hit };
+        pending = { point, app, hit, ownerPid };
         return {
           found: false,
           touchReceiver: { kind: 'measured', chain: [{ rect, identifier, label, type }] },
@@ -424,7 +431,9 @@ export function bindNativeSimulatorInput(
           execution?.surface === 'springboard'
         )
           refuse('only single primary taps are supported');
-        await press(point, proof.hit, options.holdMs || 20);
+        if (proof.ownerPid !== proof.hit.pid && options.holdMs !== 0)
+          refuse('web buttons support a single tap only');
+        await press(point, proof.hit, options.holdMs || 20, proof.ownerPid);
       },
       longPressPoint: async ({
         point,
