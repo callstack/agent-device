@@ -52,6 +52,7 @@ export {
   extractNodeText,
   extractReadableText,
   prefersValueForReadableText,
+  trimText,
   isFillableType,
   isMeaningfulLabel,
   isMeaningfulSignal,

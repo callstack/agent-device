@@ -18,3 +18,8 @@ test('extractReadableText ignores generic implementation identifiers as fallback
     '',
   );
 });
+
+test('extractReadableText skips a value that a page reports as a number', () => {
+  const node = { type: 'textarea', label: 'Home city', value: 1 as unknown as string };
+  assert.equal(extractReadableText(node), 'Home city');
+});

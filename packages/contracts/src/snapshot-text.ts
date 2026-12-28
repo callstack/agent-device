@@ -148,12 +148,16 @@ export function extractNodeText(
   return candidates[0] ?? '';
 }
 
+export function trimText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 export function extractReadableText(
   node: Pick<RawSnapshotNode, 'type' | 'label' | 'value' | 'identifier'>,
 ): string {
-  const label = node.label?.trim() ?? '';
-  const value = node.value?.trim() ?? '';
-  const identifier = node.identifier?.trim() ?? '';
+  const label = trimText(node.label);
+  const value = trimText(node.value);
+  const identifier = trimText(node.identifier);
   const fallbackIdentifier = isMeaningfulReadableIdentifier(identifier) ? identifier : '';
   if (prefersValueForReadableText(node.type ?? '')) {
     return value || label || fallbackIdentifier;

@@ -58,7 +58,3 @@ function shouldSummarizeTextSurface(text: string): boolean {
   }
   return text.length > 80 || /[\r\n]/.test(text);
 }
-
-export function trimText(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
-}
