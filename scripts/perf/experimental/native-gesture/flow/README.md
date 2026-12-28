@@ -409,3 +409,36 @@ totalling about 324 KB per press. The median time to contact dispatch
 was 138 ms. Touch-down followed at 142 ms and completion at 199 ms.
 Two process checks took about 11 ms combined. These measurements do
 not isolate the cost of transferring or parsing the snapshots.
+
+### Reuse the press capture
+
+Use the tap selector capture to prove foreground ownership. Keep its
+complete tree for one receiver probe in the same binding and app.
+If the tree is unavailable or 100 ms have elapsed since the capture
+returned, read the owner again. Check the live receiver at the point.
+After the sender reports readiness, repeat the hit test before dispatch.
+
+On INV-0292, the second revision of the change against `f1fd4edd0b`
+used one snapshot response batch in all 17 profiled presses. The
+baseline used two. Median traffic fell from 324,132 to 162,800 bytes.
+The final revision `e8042aa7ca` combined the pending capture and
+pending receiver into one state after this measurement. All 31 focused
+tests and the scoped type check passed on that revision.
+
+For 32 warm visible presses per SDK build, each cell gives median / p95
+in milliseconds on the same host.
+
+| Interval | Baseline | Second revision |
+| --- | ---: | ---: |
+| Call to touch-down | 159.1 / 167.7 | 112.7 / 120.1 |
+| Call to selection | 211.4 / 219.0 | 164.6 / 171.8 |
+| Call to return | 214.9 / 225.9 | 169.0 / 180.0 |
+
+First presses took 717.8 and 751.8 ms before the change and 629.6
+and 618.6 ms after it. All 34 baseline and 52 candidate actions
+selected the expected row. There were no receipt errors. The candidate
+took 2144.5 / 2241.4 ms for 14 short searches with a press and
+6521.7 / 6982.8 ms for four far searches with a press.
+The maximum one-minute and five-minute loads were 18.97 and 23.98.
+The e2e driver at `7c5e40ba` refused input because dtuhidd was active
+on both attempts. This run measures the SDK change only.
