@@ -6,11 +6,17 @@ import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { ios } from '../snapshot-route.fixtures.ts';
 import { bindNativeSimulatorInput } from './bind.ts';
-import { sendSimulatorContact, sendSimulatorReturn, sendSimulatorText } from './contact.ts';
+import {
+  prewarmSimulatorInput,
+  sendSimulatorContact,
+  sendSimulatorReturn,
+  sendSimulatorText,
+} from './contact.ts';
 
 vi.mock('./contact.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./contact.ts')>()),
   prepareSimulatorContact: vi.fn(),
+  prewarmSimulatorInput: vi.fn(async () => {}),
   sendSimulatorReturn: vi.fn(),
   sendSimulatorContact: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
     await contact.beforeDispatch?.();
@@ -359,4 +365,29 @@ test('dismiss observes the keyboard once and never submits or taps', async () =>
   expect(sendSimulatorReturn).not.toHaveBeenCalled();
   expect(sendSimulatorText).not.toHaveBeenCalled();
   expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+test('press starts the sender before reading the tree, without blocking capture', async () => {
+  const warm = Promise.withResolvers<void>();
+  vi.mocked(prewarmSimulatorInput).mockReturnValueOnce(warm.promise);
+  const runtime = new AbortController();
+  const route = setup();
+  const binding = bindNativeSimulatorInput(
+    ios,
+    new AbortController().signal,
+    route,
+    runtime.signal,
+  );
+  try {
+    await binding.pressCapture(
+      { options: { appBundleId } },
+      appBundleId,
+      new AbortController().signal,
+    );
+    expect(prewarmSimulatorInput).toHaveBeenCalledBefore(route.captureForegroundOwner);
+    expect(sendSimulatorContact).not.toHaveBeenCalled();
+  } finally {
+    warm.resolve();
+    runtime.abort();
+  }
 });

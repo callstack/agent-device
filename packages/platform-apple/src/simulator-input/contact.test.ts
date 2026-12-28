@@ -583,3 +583,33 @@ test('open prepares no coordinates and the first verified plan binds the parked 
   runtime.abort();
   await second.answer('');
 });
+
+test('overlapping open and press share preparation and an aborted press sends nothing', async () => {
+  const runtime = new AbortController();
+  const request = new AbortController();
+  const run = helper();
+  const warming = prewarmSimulatorInput(UDID, runtime.signal);
+  await run.started;
+  const joining = prewarmSimulatorInput(UDID, runtime.signal);
+  const canceled = failureOf(
+    sendSimulatorContact({
+      ...TAP,
+      signal: request.signal,
+      runtimeLifetime: runtime.signal,
+    }),
+  );
+  const tap = sendSimulatorContact({ ...TAP, runtimeLifetime: runtime.signal });
+  await new Promise((resolve) => setImmediate(resolve));
+  request.abort();
+  assert.equal((await canceled).details?.dispatched, 'no');
+  assert.equal(run.sent(), '{"prepare":true}\n');
+  run.reply({ ok: true, delivery: 'none' });
+  await Promise.all([warming, joining]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(run.sent().trim().split('\n').length, 2);
+  assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 1);
+  run.reply(COMPLETE);
+  await tap;
+  runtime.abort();
+  await run.answer('');
+});

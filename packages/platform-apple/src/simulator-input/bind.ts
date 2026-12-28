@@ -63,6 +63,12 @@ export function bindNativeSimulatorInput(
     signal: AbortSignal,
   ): Promise<SnapshotResult>;
 } {
+  function prepareSender(readyDevice: DeviceInfo) {
+    if (runtimeLifetime)
+      void prewarmSimulatorInput(simulatorAddressFor(readyDevice).udid, runtimeLifetime).catch(
+        () => {},
+      );
+  }
   function target(expectedPid: number) {
     return { udid: simulatorAddressFor(device).udid, expectedPid, signal, runtimeLifetime };
   }
@@ -193,13 +199,11 @@ export function bindNativeSimulatorInput(
   return {
     prewarmInput: (readyDevice) => {
       void route.prepareNativeReader?.(readyDevice, signal).catch(() => {});
-      if (runtimeLifetime)
-        void prewarmSimulatorInput(simulatorAddressFor(readyDevice).udid, runtimeLifetime).catch(
-          () => {},
-        );
+      prepareSender(readyDevice);
     },
     pressCapture: async (input, app, readSignal) => {
       pending = undefined;
+      prepareSender(device);
       const [{ snapshot, at }] = await Promise.all([
         route
           .captureForegroundOwner(device, input, readSignal)

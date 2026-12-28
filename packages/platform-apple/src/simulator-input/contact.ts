@@ -126,6 +126,8 @@ async function sendPlan(
   try {
     toolchain = selectedDisplayToolchain();
     binary = await untilAborted(helperFor(toolchain), signal);
+    const preparation = contact.runtimeLifetime && warming.get(contact.runtimeLifetime);
+    if (preparation?.udid === contact.udid) await untilAborted(preparation.ready, signal);
   } catch (error) {
     throw error instanceof AppError ? notSent(error) : error;
   }
@@ -234,6 +236,7 @@ type Supervisor = ReturnType<typeof launchSupervisor>;
 // A parked process holds no pending command. Each new plan needs fresh display,
 // foreground and delivery checks. Without a runtime owner, reuse is request-local.
 const idle = new WeakMap<AbortSignal, Supervisor>();
+const warming = new WeakMap<AbortSignal, { udid: string; ready: Promise<void> }>();
 const IDLE_MS = 2500;
 
 const PREPARE = '{"prepare":true}';
@@ -242,6 +245,14 @@ type SupervisorTarget = Omit<InputTarget, 'expectedPid'> & { expectedPid?: numbe
 // Prepare only the sender. No app, coordinates or input are known until the first real plan.
 export async function prewarmSimulatorInput(udid: string, runtimeLifetime: AbortSignal) {
   if (runtimeLifetime.aborted || hasScopedAppleToolProvider() || idle.has(runtimeLifetime)) return;
+  const pending = warming.get(runtimeLifetime);
+  if (pending) return pending.udid === udid ? pending.ready : undefined;
+  const ready = prepareSender(udid, runtimeLifetime).finally(() => warming.delete(runtimeLifetime));
+  warming.set(runtimeLifetime, { udid, ready });
+  return ready;
+}
+
+async function prepareSender(udid: string, runtimeLifetime: AbortSignal) {
   const toolchain = selectedDisplayToolchain();
   const binary = await untilAborted(helperFor(toolchain), runtimeLifetime);
   if (runtimeLifetime.aborted || idle.has(runtimeLifetime)) return;
