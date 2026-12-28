@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import {
+  pluginInstallCommand,
+  vettedPluginVersion,
+} from '@agent-device/contracts/plugin-installation';
+import { readVersion } from '@agent-device/host-kit/version';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
@@ -72,7 +77,7 @@ export function buildSecrets(variables: BuildVariables = {}) {
     add(value: string) {
       registerDiagnosticSensitiveValue(value);
       values.add(value);
-      refuseCredentials(variables, [value]);
+      refuseCredentials(Object.values(variables), [value]);
     },
     redact: (text: string) =>
       lines.length
@@ -86,9 +91,8 @@ function pluginFailure(error: unknown, { redact }: Secrets) {
   const clean = (text: string) => redact(text).slice(0, 4096);
   const message = clean(errorMessage(error));
   const reason = error instanceof AppError ? error.details?.reason : undefined;
-  // A secret can sit in any field of the original error or of its causes, so it is never kept.
-  const cause = new Error(message);
-  return { message, cause, pluginReason: typeof reason === 'string' ? clean(reason) : undefined };
+  // A secret can sit in any field of the original error or of its causes, so only text is kept.
+  return { message, pluginReason: typeof reason === 'string' ? clean(reason) : undefined };
 }
 
 function jobProgress({ redact: clean }: Secrets) {
@@ -153,10 +157,10 @@ async function resolveBuilder(
   const policy = lookup.catalogError();
   const list = 'Run agent-device plugins list --json to see why a plugin is missing or failed.';
   if (lookup.kind === 'load-failed') {
-    const { message, cause, pluginReason } = pluginFailure(lookup.error, secrets);
+    const { message, pluginReason } = pluginFailure(lookup.error, secrets);
     const text = `Could not load builder ${builder}. ${message}`;
     const hint = policy?.details?.hint ?? list;
-    throw new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason, hint }, cause);
+    throw new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason, hint });
   }
   if (lookup.kind === 'unavailable') throw policy;
   const hint = [policy?.details?.hint, list].filter(Boolean).join('\n');
@@ -237,10 +241,11 @@ async function deviceRouterBuilder(
   );
   const prepareOnMachine = support.prepareOnMachine?.bind(support);
   if (!prepareOnMachine) {
-    // A bare `add` replaces a pinned version, which `update` keeps.
+    // A bare `add` replaces a pinned version, which `update` keeps. A source build has no release.
     const declaration = getProviderPluginDeclaration(quote.builder);
+    const version = readVersion();
     const hint = declaration
-      ? `Run agent-device plugins add ${declaration.package} and retry.`
+      ? `Run ${vettedPluginVersion(declaration.package, version) ? `agent-device plugins add ${declaration.package}` : pluginInstallCommand(declaration, version)} and retry.`
       : 'Run agent-device plugins list and update the builder plugin.';
     throw new AppError(
       'COMMAND_FAILED',
@@ -362,7 +367,6 @@ export async function approvedBuild(options: ApprovedBuild) {
           pluginReason: failure.pluginReason,
           dispatched: 'no',
         },
-        failure.cause,
       );
     throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
   });
@@ -447,6 +451,5 @@ function jobFailure(
       omitted,
       pluginReason: failure.pluginReason,
     },
-    failure.cause,
   );
 }

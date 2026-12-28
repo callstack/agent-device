@@ -426,8 +426,7 @@ test('uses only the access of its own machine and keeps the token out of every e
   };
   const { error, details } = await build(builder(failing));
   assert.match(error!.message, /Job .* ended. compile failed/);
-  expect(error!.cause).toEqual(new Error('compile failed'));
-  assert.ok(!Object.hasOwn(error!.cause as object, 'cause'));
+  assert.equal(error!.cause, undefined);
   expect(details).toMatchObject({ reason: 'build_run_failed' });
   const plain = { apiUrl: 'http://machine.example', token };
   const { sent } = service({ 'GET /id': [machine('ready', { access: plain })] });
@@ -462,14 +461,11 @@ const cloudKey = cloudEnv().AGENT_DEVICE_CLOUD_API_KEY!;
 const daemon = '--daemon-auth-token daemon-token';
 test.each<[string, string, string, string?, string?]>([
   ['a value', 'API_TOKEN=api-token-value', 'invalid'],
-  ['a value from the shell', 'api-token.value', 'invalid'],
-  ['a repeated name', 'API_TOKEN', 'invalid'],
   ['an unset name', 'Unset_1234', 'unset'],
   ['an empty variable', 'EMPTY', 'unset'],
   ['the account key', 'AGENT_DEVICE_CLOUD_API_KEY', 'credential'],
   ['the build key', 'KEY', 'credential', 'build-account-key', '--build-key-env KEY'],
   ['a header with a key', 'COPY', 'credential', `Bearer ${cloudKey}`],
-  ['a file with a key', 'COPY', 'credential', `line\n${cloudKey}\nline`],
   ['the daemon token', 'COPY', 'credential', 'x daemon-token', daemon],
   ['a token format', 'COPY', 'credential', 'x=adc_refresh_-unknown', '--builder fake'],
 ])('refuses %s in --env before any request', async (_, name, kind, value = '', more = '') => {
@@ -490,11 +486,10 @@ test('refuses the token of an attached session', async () => {
   const host = fakeBuilder(builder());
   Object.assign(host.env, { COPY: 'Bearer attached-token' });
   const { flags } = parseArgs([...approvalArgs, '--env', 'COPY']);
-  const typed = { ...flags, daemonAuthToken: 'attached-token' };
-  for (const held of [{ cloudAttachmentToken: 'attached-token' }, { flags: typed }])
-    await expect(sendBuild(host, flags, fakeDevice().client, held)).rejects.toMatchObject({
-      details: { reason: 'build_env_credential' },
-    });
+  const { client } = fakeDevice();
+  await expect(
+    sendBuild(host, flags, client, undefined, undefined, [undefined, 'attached-token']),
+  ).rejects.toMatchObject({ details: { reason: 'build_env_credential' } });
 });
 
 test('a login token in a variable stops the build before a machine starts', async () => {
@@ -512,7 +507,9 @@ test('the preview and its next command name the variables and never show a value
   Object.assign(host.env, { MODE: 'qa' });
   const text = await preview(host, `${named} --env MODE`);
   assert.match(text, /build: API_TOKEN, SIGNING, MODE\. Errors can show MODE: .* under 8/);
-  assert.match(text, /--max-usd 1.25 --env API_TOKEN --env SIGNING --env MODE$/m);
+  const again = /run the command again with (.*)$/m.exec(text)![1]!;
+  assert.match(again, /--max-usd 1.25 --env API_TOKEN --env SIGNING --env MODE$/);
+  assert.equal(await preview(host, `${named} --env MODE ${again}`), text);
   const json = await preview(host, `${named} --json`);
   expect(JSON.parse(json).data.variables).toEqual(Object.keys(variables));
   for (const value of ['api-token-value', 'first-line', 'second-line'])

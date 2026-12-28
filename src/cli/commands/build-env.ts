@@ -8,7 +8,7 @@ import {
 } from '@agent-device/kernel/redaction';
 
 const BUILD_ENV = {
-  // --env takes the name of an environment variable, not its value. Name each variable once.
+  // --env takes the name of an environment variable, never its value.
   name: { reason: 'build_env_invalid' },
   // A variable that --env names is unset or empty. Set it in the environment of the command.
   unset: { reason: 'build_env_unset' },
@@ -27,8 +27,8 @@ function refuse(index: number, kind: keyof typeof BUILD_ENV, problem: string, hi
 }
 
 /** Refuses a variable that contains a credential, also inside other text such as `Bearer <key>`. */
-export function refuseCredentials(variables: BuildVariables, held: (string | undefined)[]) {
-  Object.values(variables).forEach((value, index) => {
+export function refuseCredentials(values: string[], held: (string | undefined)[]) {
+  values.forEach((value, index) => {
     if (containsCredential(value, held))
       refuse(
         index,
@@ -48,17 +48,16 @@ export function buildVariables(
   const own = (name: string) => (Object.hasOwn(env, name) ? env[name] : undefined);
   const read = (name: string, index: number) => {
     if (!/^[a-z_][a-z0-9_]*$/i.test(name)) refuse(index, 'name', 'is not a variable name.');
-    // A repeat would shift the position in every later refusal.
-    if (buildEnv.indexOf(name) !== index) refuse(index, 'name', 'repeats a name.', 'Remove it.');
     const value = own(name);
     if (!value?.trim()) refuse(index, 'unset', 'names a variable that is not set or is empty.');
     return [name, value] as const;
   };
-  const variables = Object.fromEntries(buildEnv.map(read));
+  const entries = buildEnv.map(read);
+  const values = entries.map(([, value]) => value);
   const names = Object.keys(env).filter((name) => CREDENTIAL_VARIABLE_RE.test(name));
   const held = [...names, buildKeyEnv].map(own);
-  refuseCredentials(variables, [...held, ...tokens, daemonAuthToken, metroBearerToken]);
-  return variables;
+  refuseCredentials(values, [...held, ...tokens, daemonAuthToken, metroBearerToken]);
+  return Object.fromEntries(entries);
 }
 
 /** A value too short to hide is usually a setting, so it only warns. */

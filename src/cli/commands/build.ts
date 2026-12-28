@@ -90,19 +90,14 @@ function reportBuild(
   );
 }
 
-/** What the command already holds. An attached session replaces the tokens of the typed flags. */
-type BuildConnection = {
-  prepareBuildReceipt?: PrepareBuildReceipt;
-  cloudAttachmentToken?: string;
-  flags?: CliFlags;
-};
-
+/** `heldTokens` are credentials of the command that `flags` no longer shows, such as a session's. */
 export function sendBuild(
   host: HostEnvironment,
   flags: CliFlags,
   client: AgentDeviceClient,
-  connection: BuildConnection = {},
+  prepareReceipt?: PrepareBuildReceipt,
   cloudFlagsBeforeRestore?: CliFlags,
+  heldTokens?: (string | undefined)[],
 ) {
   const cloudSelectors = cloudFlagsBeforeRestore && {
     udid: cloudFlagsBeforeRestore.udid,
@@ -111,10 +106,7 @@ export function sendBuild(
     target: cloudFlagsBeforeRestore.target,
   };
   return withBuildSignal(async (signal) => {
-    const variables = buildVariables(flags, host.env, [
-      connection.cloudAttachmentToken,
-      connection.flags?.daemonAuthToken,
-    ]);
+    const variables = buildVariables(flags, host.env, heldTokens);
     const extra = flags.sendFile ?? [];
     const observed = { ...flags };
     const { leaseId } = flags;
@@ -131,7 +123,7 @@ export function sendBuild(
       result: { cost, ...result },
       clock,
     } = await keepLeaseDuring(signal, renew, async () => {
-      const receipt = await connection.prepareBuildReceipt?.();
+      const receipt = await prepareReceipt?.();
       if (signal.aborted) {
         const failure = new AppError('COMMAND_FAILED', 'Build canceled before staging.', {
           ...VERIFICATION.canceled,

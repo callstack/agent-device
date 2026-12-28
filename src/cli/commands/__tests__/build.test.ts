@@ -450,13 +450,10 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
       await expect(sendBuild(host, approval, client)).rejects.toMatchObject({
         message:
           scenario === 'download'
-            ? expect.stringMatching(/download \[redacted\].*\.env/)
+            ? expect.stringMatching(/download \[redacted\]x{4000,4096} .*\.env/)
             : expect.stringMatching(
                 /The build limit is 5 minutes\. Queueing and preparation can add time\..*\.env/,
               ),
-        ...(scenario === 'download' && {
-          cause: { message: expect.stringMatching(/^download \[redacted\]x{4000,4096}$/) },
-        }),
         details: {
           reason: scenario === 'download' ? 'build_run_failed' : 'build_end_unconfirmed',
           buildId: expect.any(String),
@@ -549,7 +546,6 @@ test('reports a builder load failure before catalog installation advice', async 
       reason: 'build_plugin_load_failed',
       hint: expect.stringContaining('agent-device plugins list --json'),
     },
-    cause,
   });
 });
 
@@ -564,8 +560,8 @@ test('reports the load error for a broken plugin', async () => {
     },
   ]);
   await expect(sendBuild(buildHost(), approval, fakeDevice().client)).rejects.toMatchObject({
+    message: expect.stringContaining('broken module'),
     details: { reason: 'build_plugin_load_failed', pluginReason: 'plugin_load_failed' },
-    cause: expect.any(Error),
   });
 });
 

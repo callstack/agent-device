@@ -158,10 +158,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
       let logTailStopper: (() => void) | null = null;
       try {
-        if (isBuildPreview(command, parsed.flags)) {
-          const { previewBuild } = await import('./cli/commands/build.ts');
-          return await previewBuild(host, parsed.flags);
-        }
+        if (isBuildPreview(command, parsed.flags))
+          return await (await import('./cli/commands/build.ts')).previewBuild(host, parsed.flags);
         if (command === 'react-devtools') {
           if (ctx.cloudSession) {
             throw new AppError('INVALID_ARGS', 'This command is unavailable on a cloud session.');
@@ -231,8 +229,9 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 host,
                 { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
                 client,
-                ctx,
+                ctx.prepareBuildReceipt,
                 ctx.cloudSession && (ctx.leaseAdmission?.flagsBefore ?? ctx.effectiveFlags),
+                [ctx.cloudAttachmentToken, ctx.flags.daemonAuthToken],
               );
             }
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
