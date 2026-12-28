@@ -66,8 +66,6 @@ const RUNNER_CONNECT_ATTEMPT_INTERVAL_MS = 250;
 const RUNNER_CONNECT_RETRY_BASE_DELAY_MS = 300;
 const RUNNER_CONNECT_RETRY_MAX_DELAY_MS = 2_000;
 const RUNNER_CONNECT_REQUEST_TIMEOUT_MS = 20_000;
-/** Readiness for a `coldBoot` start, whose destination wait alone can take 60 s. */
-export const COLD_READINESS_MS = 120_000;
 
 /**
  * Retries one command until the runner answers. The reply is proven to come from a runner that

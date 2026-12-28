@@ -40,7 +40,6 @@ export type InventoryDeviceSelectionParams = {
   appleSimulatorAppTarget?: string;
   /** Set only by `boot`, the one command that may settle a tie between shut-down local devices. */
   boot?: BootSelectionIntent;
-  /** Set only by an iOS `open`: with no simulator booted, the newest iPhone simulator wins a tie. */
   pickStoppedIphone?: boolean;
 };
 

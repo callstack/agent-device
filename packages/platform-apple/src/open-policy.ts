@@ -63,7 +63,7 @@ export type RunnerPrewarmPolicy = Readonly<{
 
 /**
  * Only a local Simulator has a runner-free observation path (the host AX bridge), so only it
- * consults the plan and never waits for runner readiness after the open: bridge observation does
+ * consults the plan and, unless the open booted it, never waits for the runner after the open: bridge observation does
  * not need it, and the first runner-dependent command awaits the same startup under the runner
  * session lock. Physical devices keep their runner lifecycle unchanged.
  */

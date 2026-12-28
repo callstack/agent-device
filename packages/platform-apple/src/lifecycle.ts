@@ -34,6 +34,7 @@ import {
   type DeviceInfo,
 } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { resolvedWithinGrace } from '@agent-device/capture-kit/capture-fact-grace';
 
 const POST_CLOSE_SETTLE_MS = 300;
 
@@ -100,8 +101,8 @@ export function bindAppleApplicationLifecycle(
   });
 }
 
-/** A first simulator boot on a fresh host can take several minutes. */
-const COLD_OPEN_BOOT_TIMEOUT_MS = 300_000;
+/** A cold open's boot and runner wait together, so it still answers within the client's 10 minutes. */
+const COLD_OPEN_TIMEOUT_MS = 480_000;
 
 /** Apple owns open, prewarm, relaunch and close ordering independently of host access. */
 export function bindAppleApplicationLifecycleWithServices(
@@ -115,7 +116,7 @@ export function bindAppleApplicationLifecycleWithServices(
     });
   let device = params.device;
   let binding = bindInteractor(device);
-  let coldBoot = false;
+  let coldDeadlineAtMs: number | undefined;
   const adoptReadiedDevice = (readied: DeviceInfo) => {
     device = readied;
     binding = bindInteractor(readied);
@@ -125,11 +126,11 @@ export function bindAppleApplicationLifecycleWithServices(
       await params.host.appleApplications.resolveOpenTarget(device, input),
     prepareApplicationOpen: async (input) => {
       const coldOpen = device.kind === 'simulator' && device.appleOs === 'ios';
+      const coldDefaultAtMs = coldOpen ? Date.now() + COLD_OPEN_TIMEOUT_MS : undefined;
+      const deadlineAtMs = input.execution.startupDeadlineAtMs ?? coldDefaultAtMs;
       const buildCancel = new AbortController();
       const ready = params.host.ensureReady(device, params.signal, {
-        deadlineAtMs:
-          input.execution.startupDeadlineAtMs ??
-          (coldOpen ? Date.now() + COLD_OPEN_BOOT_TIMEOUT_MS : undefined),
+        deadlineAtMs,
         coldOpen,
         onColdBootStart: input.prewarmRunnerOnColdBoot
           ? () => {
@@ -142,7 +143,7 @@ export function bindAppleApplicationLifecycleWithServices(
         // #4791: this is the boot step `open` owns, so its answer is what the session records as boot
         // ownership. Readiness always answers it, whether or not the caller asked.
         onSimulatorBoot: (performance) => {
-          coldBoot = coldOpen && performance.performed;
+          coldDeadlineAtMs = coldOpen && performance.performed ? deadlineAtMs : undefined;
           input.onBootPerformance?.(performance);
         },
       });
@@ -154,7 +155,7 @@ export function bindAppleApplicationLifecycleWithServices(
       adoptReadiedDevice(readied);
     },
     openApplication: async (input) => {
-      const open = { ...input, coldBoot };
+      const open = { ...input, coldDeadlineAtMs };
       const result = await openAppleApplication(params.host, binding, open, params.observation);
       params.prewarmDisplay?.(device);
       return result;
@@ -180,7 +181,7 @@ export function bindAppleApplicationLifecycleWithServices(
   });
 }
 
-type AppleOpenInput = OpenApplicationInput & Readonly<{ coldBoot: boolean }>;
+type AppleOpenInput = OpenApplicationInput & Readonly<{ coldDeadlineAtMs?: number }>;
 type BoundAppleInteractor = ReturnType<typeof bindLocalApplicationLifecycleInteractor>;
 
 async function openAppleApplication(
@@ -237,7 +238,9 @@ async function openAppleApplication(
     await prewarmAppleRunnerBeforeOpen(runner, shouldPrewarmRunner, input.prewarmRunnerBeforeOpen);
     const runnerTargetPredatesOpen = runner.wasAwaited();
     await dispatchAppleOpen(binding, input, launch, localIosSimulator, timing);
-    await finishAppleRunnerPrewarm(runner, shouldPrewarmRunner, policy.awaitPrewarmAfterOpen);
+    // The host is still busy after its boot, so the next command must meet a runner that is ready.
+    const awaitRunner = policy.awaitPrewarmAfterOpen || input.coldDeadlineAtMs !== undefined;
+    await finishAppleRunnerPrewarm(runner, shouldPrewarmRunner, awaitRunner);
     await notifyAppleRunnerRelaunch(
       host,
       binding,
@@ -576,7 +579,7 @@ function createRunnerPrewarm(
 ): RunnerPrewarm {
   let pending: Promise<void> | undefined;
   let awaited = false;
-  const options: AppleRunnerSessionPrewarmOptions | undefined = input.coldBoot
+  const options: AppleRunnerSessionPrewarmOptions | undefined = input.coldDeadlineAtMs
     ? { coldBoot: true }
     : isUnawaitedPhysicalIosOpen(binding.device, input)
       ? { healthCheck: false }
@@ -605,7 +608,8 @@ function createRunnerPrewarm(
       if (!pending || awaited) return;
       awaited = true;
       const startedAtMs = Date.now();
-      await pending;
+      if (input.coldDeadlineAtMs === undefined) await pending;
+      else await resolvedWithinGrace(pending, Math.max(0, input.coldDeadlineAtMs - startedAtMs));
       timing.runnerPrewarmWaited = true;
       timing.runnerPrewarmDurationMs = elapsed(startedAtMs);
     },

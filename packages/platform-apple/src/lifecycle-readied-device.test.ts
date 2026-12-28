@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import { coldSimulatorLifecycleHost, openInput, simulator } from './lifecycle.fixtures.ts';
@@ -30,6 +30,49 @@ test('an open on a Shutdown Simulator hands the readied device to the interactor
   expect(calls.filter((call) => call.args.includes('bootstatus'))).toHaveLength(1);
   expect(shutdownSimulator.booted).toBe(false);
 });
+
+test.each<[string, { cold: boolean; timeoutMs?: number }, number]>([
+  ['booted the Simulator', { cold: true }, 480_000],
+  ['booted the Simulator with --timeout 100000', { cold: true, timeoutMs: 100_000 }, 100_000],
+  ['found the Simulator booted', { cold: false }, 0],
+])(
+  'an open that %s and never gets a ready runner succeeds in time',
+  async (_label, open, waitMs) => {
+    vi.useFakeTimers();
+    try {
+      const { host } = coldSimulatorLifecycleHost();
+      const lifecycle = bindAppleApplicationLifecycle({
+        host: {
+          ...host,
+          appleApplications: {
+            ...host.appleApplications,
+            prewarmRunnerSession: async () => await new Promise<void>(() => {}),
+          },
+        },
+        device: shutdownSimulator,
+        signal: new AbortController().signal,
+      });
+      const execution = open.timeoutMs ? { startupDeadlineAtMs: Date.now() + open.timeoutMs } : {};
+      await lifecycle.prepareApplicationOpen({ ...prepareOpenInput, execution });
+      // The second preparation finds the Simulator booted, which makes this a warm open.
+      if (!open.cold) await lifecycle.prepareApplicationOpen(prepareOpenInput);
+
+      let returned = false;
+      const opened = lifecycle.openApplication(openInput()).then(() => {
+        returned = true;
+      });
+      if (waitMs > 0) {
+        await vi.advanceTimersByTimeAsync(waitMs - 1_000);
+        expect(returned).toBe(false);
+      }
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(returned).toBe(true);
+      await opened;
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test('explicit runner preparation prepares the readied device and later opens reuse it', async () => {
   const { host, prepareRunner, prewarmRunnerSession } = coldSimulatorLifecycleHost();

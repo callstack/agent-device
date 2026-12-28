@@ -93,10 +93,10 @@ const COLD_OPEN_REQUEST_TIMEOUT_MS = 600_000;
 
 /** Only a local `open` without `--timeout` may outlast its limit, so it always asks for progress. */
 export function mayExtendForColdStart(
-  info: Pick<DaemonInfo, 'baseUrl'>,
-  req: Pick<DaemonWireRequest, 'command' | 'flags'>,
-): boolean {
-  return !info.baseUrl && req.command === 'open' && req.flags?.timeoutMs === undefined;
+  { baseUrl }: Pick<DaemonInfo, 'baseUrl'>,
+  { command, flags }: Pick<DaemonWireRequest, 'command' | 'flags'>,
+) {
+  return !baseUrl && command === 'open' && flags?.timeoutMs === undefined;
 }
 
 /** Watches progress for a cold start; from then on `extends()` holds until 10 minutes have passed. */
