@@ -7,7 +7,7 @@ import {
 import {
   areRectsApproximatelyEqual,
   attachSnapshotNodeFloatingBars,
-  attachSnapshotNodeInnerSwitch,
+  attachSnapshotNodeInteractionBounds,
 } from '@agent-device/kernel/rect-center';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
@@ -336,7 +336,7 @@ function touchReachOf({ x, y, width, height }: Rect): Rect {
 }
 
 /**
- * Marks a switch with the frame of the one unnamed switch inside it. SwiftUI reports a Toggle as wide
+ * Bounds the taps of a switch to the one unnamed switch inside it. SwiftUI reports a Toggle as wide
  * as its row, and only the switch inside takes the tap. The presented tree can lack that switch. An
  * inner switch with a name is a control of its own.
  */
@@ -359,7 +359,7 @@ export function markIosInnerSwitches(
     if (!isSwitch(node)) return node;
     const [match, ...others] = owners.filter(({ owner }) => isSameSwitch(owner, node));
     if (!match?.inner || others.length > 0) return node;
-    return attachSnapshotNodeInnerSwitch({ ...node }, match.inner);
+    return attachSnapshotNodeInteractionBounds({ ...node }, { ...match.inner, tapOnly: true });
   });
 }
 

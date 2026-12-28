@@ -90,19 +90,23 @@ test.each(ROUTES)('a Toggle in $route as small as its switch still names it', as
     ({ details }: AppError) => {
       assert.equal(details?.reason, 'covered_by_interactive_descendants');
       assert.deepEqual(details.competitorRefs, [`@${inner.ref}`]);
+      assert.equal(details.dispatched, 'no');
       return true;
     },
   );
   assert.deepEqual(taps, []);
 });
 
-test('a button or link in the label of a Toggle does not move the tap', async () => {
-  const help = { x: 130, y: 113, width: 35, height: 24 };
-  const nodes = simulatorSnapshot(
-    listTree([...toggle({}), { type: 'Button', label: 'Help', rect: help, parent: 3 }]),
-  );
-  assert.deepEqual(await pressPoint(nodes), ON_SWITCH);
-});
+test.each(['Button', 'Link'])(
+  'a %s in the label of a Toggle does not move the tap',
+  async (type) => {
+    const help = { x: 130, y: 113, width: 35, height: 24 };
+    const nodes = simulatorSnapshot(
+      listTree([...toggle({}), { type, label: 'Help', rect: help, parent: 3 }]),
+    );
+    assert.deepEqual(await pressPoint(nodes), ON_SWITCH);
+  },
+);
 
 test('a Toggle that is partly scrolled out is tapped on the visible part of its switch', async () => {
   const visible = { ...SCREEN, y: 130, height: 744 };
@@ -129,17 +133,55 @@ test('a Toggle whose switch is scrolled out refuses the press and names the dire
     details: {
       reason: 'offscreen_selector',
       scrollDirection: 'up',
-      rect: SWITCH,
+      rect: { x: 310, y: 112, width: 61, height: 26 },
       selector: 'id=wifi',
       dispatched: 'no',
       viewport: visible,
-      hint: 'Scroll up toward it, then retry press with the same selector.',
+      hint: 'Only a part of the row shows, without its switch. Scroll up until the switch shows, then take a fresh snapshot -i and retry.',
     },
   });
   await assert.rejects(
     device.interactions.click(ref(`@${row.ref}`), { session: 'default' }),
-    (error: AppError) =>
-      error.details?.reason === 'offscreen_ref' && error.details.scrollDirection === 'up',
+    ({ details }: AppError) =>
+      details?.reason === 'offscreen_ref' &&
+      details.scrollDirection === 'up' &&
+      details.dispatched === 'no',
+  );
+  assert.deepEqual(taps, []);
+});
+
+test('a Toggle whose switch only touches the edge of the list refuses the press', async () => {
+  const visible = { ...SCREEN, y: SWITCH.y + SWITCH.height, height: 735 };
+  const tree = listTree(toggle({})).map((node) =>
+    node.type === 'CollectionView' ? { ...node, rect: visible } : node,
+  );
+  const { device, taps } = pressDevice(simulatorSnapshot(tree));
+  await assert.rejects(
+    device.interactions.press(selector('id=wifi'), { session: 'default' }),
+    ({ details }: AppError) =>
+      details?.reason === 'offscreen_selector' &&
+      details.scrollDirection === 'up' &&
+      details.dispatched === 'no',
+  );
+  assert.deepEqual(taps, []);
+});
+
+test.each([
+  { shows: 'nothing', cut: 0 },
+  { shows: 'half a point', cut: 0.5 },
+])('a scoped ref of a Toggle that shows $shows of its switch refuses', async ({ cut }) => {
+  const visible = { ...SCREEN, y: SWITCH.y + SWITCH.height - cut, height: 735 };
+  const tree = listTree(toggle({})).map((node) =>
+    node.type === 'CollectionView' ? { ...node, rect: visible } : node,
+  );
+  const { device, nodes, taps } = pressDevice(simulatorSnapshot(tree, { scope: 'wifi' }));
+  assert.equal(nodes[0]?.identifier, 'wifi');
+  await assert.rejects(
+    device.interactions.click(ref(`@${nodes[0].ref}`), { session: 'default' }),
+    ({ details }: AppError) =>
+      details?.reason === 'offscreen_ref' &&
+      details.scrollDirection === 'up' &&
+      details.dispatched === 'no',
   );
   assert.deepEqual(taps, []);
 });
@@ -172,7 +214,7 @@ const NOT_ITS_SWITCH = [
   { name: 'a switch with a label of its own', shapes: toggle({ label: 'Roaming' }) },
   { name: 'a switch with an identifier of its own', shapes: toggle({ identifier: 'roaming' }) },
   {
-    name: 'a row button around a Toggle',
+    name: 'a row button that iOS reports as a switch around a Toggle',
     shapes: [
       ...toggle({ label: 'Roaming', identifier: 'roaming', rect: { ...SWITCH, width: 61 } }),
       { type: 'Switch', value: '0', rect: SWITCH, parent: 4 },
@@ -233,13 +275,21 @@ test.each([
   const row = nodes.find((node) => node.identifier === 'wifi')!;
   await assert.rejects(
     device.interactions.press(ref(`@${row.ref}`), { session: 'default' }),
-    (error: AppError) => error.details?.reason === 'target_covered',
+    ({ details }: AppError) => details?.reason === 'target_covered' && details.dispatched === 'no',
   );
   assert.deepEqual(taps, []);
 });
 
-test('a held press on a Toggle stays in the middle of its row', async () => {
+test.each([
+  { name: 'a held press', options: { holdMs: 800 }, point: ROW_CENTER },
+  { name: 'a press with a hold of 0 ms', options: { holdMs: 0 }, point: ON_SWITCH },
+  {
+    name: 'a Maestro tap that runs through the runtime',
+    options: { allowNonHittableCoordinateFallback: true },
+    point: ROW_CENTER,
+  },
+])('$name on a Toggle goes to $point.x', async ({ options, point }) => {
   const { device, taps } = pressDevice(simulatorSnapshot(listTree(toggle({}))));
-  await device.interactions.press(selector('id=wifi'), { session: 'default', holdMs: 800 });
-  assert.deepEqual(taps, [ROW_CENTER]);
+  await device.interactions.click(selector('id=wifi'), { session: 'default', ...options });
+  assert.deepEqual(taps, [point]);
 });

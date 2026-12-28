@@ -10,10 +10,8 @@
  *
  * Once the target is at rest, a backend with a live hit test reads what receives a touch at the tap
  * point (`refuseUnreachedTarget` below). Another receiver refuses here, since the tap would land on
- * it, and so does a read that cannot tell.
- *
- * A tap on a SwiftUI Toggle then moves to the switch inside it, and that point is read the same way.
- * The first read proves the Toggle by name. A held touch can mean the row, so it stays there.
+ * it, and so does a read that cannot tell. A tap on a SwiftUI Toggle needs two of these reads
+ * (`receiversToConfirm`).
  */
 import type {
   InteractionRequestTarget,
@@ -48,6 +46,8 @@ import { observeUntil, type ObservationClock } from '@agent-device/capture-kit/o
 import { now, sleep, toBackendContext } from '../../runtime-common.ts';
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import { isNestedTouchControl } from '@agent-device/selectors/interaction-targeting';
+import { innerSwitchOf } from '@agent-device/selectors/interaction-touch-point';
+import { resolveVisibleTouchPoint } from '@agent-device/selectors/node-touch-point';
 import {
   judgeMotionLook,
   motionRefusal,
@@ -58,10 +58,7 @@ import {
   type MovingTargetObservation,
 } from './moving-target-gate.ts';
 import type { ResolveInteractionTargetParams } from './interaction-resolution-request.ts';
-import {
-  buildCoveredInteractionError,
-  resolveInnerSwitchTarget,
-} from './target-visibility-stages.ts';
+import { buildCoveredInteractionError } from './target-visibility-stages.ts';
 
 /**
  * `allowNonHittableCoordinateFallback` is the Maestro replay policy: replay taps resolved bounds even
@@ -70,7 +67,6 @@ import {
 type AdmissionOptions = CommandContext & {
   target: InteractionRequestTarget;
   allowNonHittableCoordinateFallback?: boolean;
-  holdMs?: number;
 };
 
 export async function admitResolvedTarget(
@@ -82,33 +78,18 @@ export async function admitResolvedTarget(
   if (resolved.kind === 'point') return resolved;
   const node = resolved.node;
   if (!node?.rect) return resolved;
-  const innerSwitchOf = async (target: ResolvedInteractionTarget) =>
-    options.holdMs === undefined
-      ? await resolveInnerSwitchTarget(target, params.action)
-      : undefined;
-  if (params.expectedResolvedTarget || params.preresolvedTarget) {
-    return tapAt(resolved, await innerSwitchOf(resolved));
-  }
+  if (params.expectedResolvedTarget || params.preresolvedTarget) return resolved;
   const budget = requestBudget(runtime, options);
   const screening = await budget.read(() => screenMotion(runtime, options, resolved));
   const admitted =
     screening.kind === 'pass'
       ? resolved
       : await awaitRest(runtime, options, params, resolved, screening.wait, budget);
-  await refuseUnreachedTarget(runtime, options, params.action, admitted, budget.read);
-  const innerSwitch = await innerSwitchOf(admitted);
-  if (innerSwitch) {
-    await refuseUnreachedTarget(runtime, options, params.action, innerSwitch, budget.read);
+  for (const receiver of receiversToConfirm(admitted, params.tap)) {
+    await refuseUnreachedTarget(runtime, options, params.action, receiver, budget.read);
   }
   assertWithinBudget(budget);
-  return tapAt(admitted, innerSwitch);
-}
-
-function tapAt(
-  resolved: ResolvedInteractionTarget,
-  innerSwitch: ResolvedInteractionTarget | undefined,
-): ResolvedInteractionTarget {
-  return innerSwitch?.point ? { ...resolved, point: innerSwitch.point } : resolved;
+  return admitted;
 }
 
 /**
@@ -264,6 +245,26 @@ async function awaitRest(
 }
 
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
+
+/**
+ * What the touch receiver read has to confirm. The switch inside a SwiftUI Toggle has no name, and
+ * neither has anything above it, so a read there cannot tell one Toggle from another. The Toggle is
+ * read at its own point by name first, then the switch at the tap point by place.
+ */
+function receiversToConfirm(
+  resolved: ResolvedInteractionTarget,
+  tap: boolean | undefined,
+): ResolvedInteractionTarget[] {
+  if (!tap || resolved.kind === 'point' || !resolved.node || !resolved.preAction) return [resolved];
+  const innerSwitch = innerSwitchOf(resolved.node);
+  if (!innerSwitch) return [resolved];
+  const own = resolveVisibleTouchPoint(resolved.node, resolved.preAction.nodes);
+  if (own.kind !== 'resolved') return [resolved];
+  return [
+    { ...resolved, point: own.point },
+    { ...resolved, node: innerSwitch },
+  ];
+}
 
 /**
  * Refuses before any dispatch unless the touch at the admitted point reaches the target. A nested

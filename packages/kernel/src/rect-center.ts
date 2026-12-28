@@ -108,23 +108,29 @@ export function interiorCoordinate(origin: number, size: number): number {
 
 const nodeInteractionBounds = Symbol('snapshotNodeInteractionBounds');
 const nodeFloatingBars = Symbol('snapshotNodeFloatingBars');
-const nodeInnerSwitch = Symbol('snapshotNodeInnerSwitch');
 type NodeWithInteractionBounds = RawSnapshotNode & {
-  [nodeInteractionBounds]?: Rect;
+  [nodeInteractionBounds]?: SnapshotNodeInteractionBounds;
   [nodeFloatingBars]?: SnapshotNodeFloatingBars;
-  [nodeInnerSwitch]?: Rect;
 };
+
+/**
+ * Where a node takes input. `tapOnly` bounds are the switch inside a SwiftUI Toggle: only a tap needs
+ * them, because a hold can mean the whole row.
+ */
+export type SnapshotNodeInteractionBounds = Rect & { tapOnly?: true };
 
 /** Enumerable symbols survive node spreads while staying outside JSON snapshot output. */
 export function attachSnapshotNodeInteractionBounds<T extends RawSnapshotNode>(
   node: T,
-  bounds: Rect,
+  bounds: SnapshotNodeInteractionBounds,
 ): T {
   Object.defineProperty(node, nodeInteractionBounds, { value: bounds, enumerable: true });
   return node;
 }
 
-export function readSnapshotNodeInteractionBounds(node: RawSnapshotNode): Rect | undefined {
+export function readSnapshotNodeInteractionBounds(
+  node: RawSnapshotNode,
+): SnapshotNodeInteractionBounds | undefined {
   return (node as NodeWithInteractionBounds)[nodeInteractionBounds];
 }
 
@@ -153,16 +159,6 @@ export function readSnapshotNodeFloatingBars(
   return (node as NodeWithInteractionBounds)[nodeFloatingBars];
 }
 
-/** The frame of the one switch inside this one, kept the same way as its input bounds. */
-export function attachSnapshotNodeInnerSwitch<T extends RawSnapshotNode>(node: T, rect: Rect): T {
-  Object.defineProperty(node, nodeInnerSwitch, { value: rect, enumerable: true });
-  return node;
-}
-
-export function readSnapshotNodeInnerSwitch(node: RawSnapshotNode): Rect | undefined {
-  return (node as NodeWithInteractionBounds)[nodeInnerSwitch];
-}
-
 /** structuredClone omits symbol properties, so cloned session nodes need their input authority restored. */
 export function copySnapshotNodeInteractionBounds(
   source: readonly RawSnapshotNode[],
@@ -174,7 +170,5 @@ export function copySnapshotNodeInteractionBounds(
     if (bounds && copy) attachSnapshotNodeInteractionBounds(copy, bounds);
     const bars = readSnapshotNodeFloatingBars(node);
     if (bars && copy) attachSnapshotNodeFloatingBars(copy, bars);
-    const innerSwitch = readSnapshotNodeInnerSwitch(node);
-    if (innerSwitch && copy) attachSnapshotNodeInnerSwitch(copy, innerSwitch);
   }
 }

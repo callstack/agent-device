@@ -1,4 +1,5 @@
 import type { Point, RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   presentIosRunnerSnapshot,
   presentIosSnapshot,
@@ -23,7 +24,7 @@ export function runnerTree(shapes: readonly Shape[]): RawSnapshotNode[] {
       ...(parent === undefined ? {} : { parentIndex: parent }),
       ...shape,
       enabled: true,
-      hittable: index > 0 && (shape.rect?.height ?? 0) > 0,
+      hittable: index > 0 && isPositiveFiniteRect(shape.rect),
     });
   }
   return nodes;

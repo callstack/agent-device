@@ -3,10 +3,8 @@ import { expect, test } from 'vitest';
 import {
   areCapturedRectsAtSamePosition,
   attachSnapshotNodeFloatingBars,
-  attachSnapshotNodeInnerSwitch,
   attachSnapshotNodeInteractionBounds,
   readSnapshotNodeFloatingBars,
-  readSnapshotNodeInnerSwitch,
   readSnapshotNodeInteractionBounds,
   copySnapshotNodeInteractionBounds,
   interiorCoordinate,
@@ -87,20 +85,16 @@ test('the comparison is symmetric', () => {
   );
 });
 
-test('input bounds, bar areas and an inner switch survive node spreads and explicit clone restoration without changing JSON', () => {
+test('input bounds and bar areas survive node spreads and explicit clone restoration without changing JSON', () => {
   const bounds = { x: 0, y: 0, width: 100, height: 80 };
   const bars = { areas: [{ x: 0, y: 60, width: 100, height: 20 }], inner: [] };
-  const innerSwitch = { x: 60, y: 75, width: 30, height: 20 };
   const source = [
-    attachSnapshotNodeInnerSwitch(
-      attachSnapshotNodeFloatingBars(
-        attachSnapshotNodeInteractionBounds(
-          { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
-          bounds,
-        ),
-        bars,
+    attachSnapshotNodeFloatingBars(
+      attachSnapshotNodeInteractionBounds(
+        { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
+        bounds,
       ),
-      innerSwitch,
+      bars,
     ),
   ];
   assert.deepEqual(readSnapshotNodeInteractionBounds({ ...source[0]! }), bounds);
@@ -108,8 +102,6 @@ test('input bounds, bar areas and an inner switch survive node spreads and expli
   copySnapshotNodeInteractionBounds(source, cloned);
   assert.deepEqual(readSnapshotNodeInteractionBounds(cloned[0]!), bounds);
   assert.deepEqual(readSnapshotNodeFloatingBars(cloned[0]!), bars);
-  assert.deepEqual(readSnapshotNodeInnerSwitch({ ...source[0]! }), innerSwitch);
-  assert.deepEqual(readSnapshotNodeInnerSwitch(cloned[0]!), innerSwitch);
   assert.deepEqual(JSON.parse(JSON.stringify(source)), [
     { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
   ]);

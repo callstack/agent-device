@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { readSnapshotNodeInnerSwitch } from '@agent-device/kernel/rect-center';
+import { readSnapshotNodeInteractionBounds } from '@agent-device/kernel/rect-center';
 import { presentAppleRunnerSnapshot } from './snapshot-presentation.ts';
 
 // The Apple runner compiles its fold policy per runtime and never states it on the wire
@@ -113,8 +113,9 @@ for (const { device, clipsToScrollContainers } of LEAVES) {
       ],
       viewportEvidence: { kind: 'reported', rect: screen },
     });
-    const marks = nodes.map(readSnapshotNodeInnerSwitch);
-    assert.deepEqual(marks, [undefined, clipsToScrollContainers ? inner : undefined, undefined]);
+    const marks = nodes.map(readSnapshotNodeInteractionBounds);
+    const mark = clipsToScrollContainers ? { ...inner, tapOnly: true } : undefined;
+    assert.deepEqual(marks, [undefined, mark, undefined]);
   });
 }
 
