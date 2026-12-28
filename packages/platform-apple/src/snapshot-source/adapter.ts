@@ -38,6 +38,7 @@ type HitRequest = SimulatorForegroundOwnerRequest &
 
 export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget> &
   Readonly<{
+    matchesProcess(target: SnapshotSourceTarget, signal: AbortSignal): Promise<boolean | undefined>;
     prepare(request: SimulatorForegroundOwnerRequest): Promise<void>;
     hitTest(request: HitRequest): Promise<import('../native-ax/hit-test.ts').NativeAxHit | null>;
     /** Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. */
@@ -98,6 +99,15 @@ export function createSimulatorSnapshotSource(
   });
   return Object.freeze({
     ...source,
+    matchesProcess: async (target, signal) => {
+      if (!options.nativeAx || closed) return undefined;
+      const deadline = createSnapshotSourceDeadline(3000, signal);
+      const bridge = await readyBridgeWithin(target.runtime, deadline);
+      return manager.matchesProcess(
+        { simulator: target.simulator, bridge, limits, deadline },
+        target,
+      );
+    },
     prepare: async (request) => {
       const deadline = createSnapshotSourceDeadline(
         FOREGROUND_OWNER_READ_BUDGET_MS,

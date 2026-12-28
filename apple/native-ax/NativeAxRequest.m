@@ -1,5 +1,5 @@
 /*
- * The bridge's request rules plus one verb, `hitTest`. Every other verb goes to the bridge's own
+ * The bridge's request rules plus hit testing and a process identity probe. Every other verb goes to the bridge's own
  * handler, so its validation and refusals are the bridge's.
  */
 
@@ -46,5 +46,15 @@ static NSDictionary *handleHitTest(NSDictionary *request)
 
 NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
 {
+  // SnapshotBridge.m stamps every successful PID reply with the process start time
+  // after checking it before and after the handler. No AX request is needed here.
+  if ([request[@"verb"] isEqual:@"processIdentity"]) {
+    NSString *requestId = [request[kRequestIdKey] isKindOfClass:NSString.class] ? request[kRequestIdKey] : @"";
+    if (!validBoundInteger(request[@"pid"], 1, INT_MAX, NULL) ||
+        ![request[@"generation"] isKindOfClass:NSString.class] || ![request[@"generation"] length])
+      return failureResponse(requestId, @"bad_request", @"identity-invalid", @"processIdentity needs a pid and generation");
+    return @{kProtocolVersionKey : @(kProtocolVersion), kSourceVersionKey : kSourceVersion,
+             kRequestIdKey : requestId, @"ok" : @YES, @"pid" : request[@"pid"], @"generation" : request[@"generation"]};
+  }
   return [request[@"verb"] isEqual:@"hitTest"] ? handleHitTest(request) : handleBridgeRequest(request);
 }

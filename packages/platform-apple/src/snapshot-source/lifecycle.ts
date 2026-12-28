@@ -13,6 +13,7 @@ import { snapshotSourceSocketPath } from './host.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { bridgeProcessExited } from './process.ts';
 import {
+  assertSnapshotBridgeEnvelope,
   acceptSnapshotBridgeEnvelope,
   acceptSnapshotBridgeForegroundOwner,
   createSnapshotBridgeDescribeRequest,
@@ -125,6 +126,25 @@ export class SnapshotBridgeManager {
 
   constructor(host: SnapshotSourceHost) {
     this.host = host;
+  }
+
+  async matchesProcess(input: SnapshotForegroundOwnerRequest, target: SnapshotSourceTarget) {
+    const learned = this.targetStartTimes.get(target.simulator.udid);
+    if (!learned || learned.generation !== target.generation) return undefined;
+    const { pid, generation } = target;
+    return this.readObservation(
+      input,
+      (requestId) => ({ verb: 'processIdentity', requestId, pid, generation }),
+      (reply, requestId) => {
+        assertSnapshotBridgeEnvelope(reply, requestId);
+        return (
+          reply.ok === true &&
+          reply.pid === pid &&
+          reply.generation === generation &&
+          reply.processStartTime === learned.startTime
+        );
+      },
+    );
   }
 
   async prepare(input: SnapshotForegroundOwnerRequest): Promise<void> {

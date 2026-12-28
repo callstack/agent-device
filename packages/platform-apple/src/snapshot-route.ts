@@ -93,7 +93,7 @@ export function createAppleSnapshotRoute(
     ...bridge,
     acquire: async (request) => await acquirePreparedBridge(bridge, host.clock, request),
   };
-  const targets = options.targets ?? createSimulatorSnapshotTargetResolver();
+  const targets = options.targets ?? createSimulatorSnapshotTargetResolver(source.matchesProcess);
   const router = createSnapshotRouter<SimulatorSnapshotTarget>(
     async (result, captureOptions) =>
       await host.snapshot.presentIosAcquisition(result, captureOptions),

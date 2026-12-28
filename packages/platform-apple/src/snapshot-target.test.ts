@@ -16,7 +16,9 @@ const ios = {
 const app = 'com.example.app';
 const signal = () => new AbortController().signal;
 
-function targetFixture() {
+function targetFixture(
+  matchesProcess?: Parameters<typeof createSimulatorSnapshotTargetResolver>[0],
+) {
   const state = { pid: 42, launch: 'launch-a', start: 'start-a' as string | null };
   const run = vi.fn(async (args: readonly string[], _options?: { timeoutMs?: number }) => ({
     stdout: args.includes('spawn')
@@ -36,7 +38,7 @@ function targetFixture() {
   );
   const provider = createLocalAppleToolProvider({ simctl: { run }, runCommand });
   const { resolveTarget: resolve, refreshTarget: refresh } =
-    createSimulatorSnapshotTargetResolver();
+    createSimulatorSnapshotTargetResolver(matchesProcess);
   return {
     state,
     run,
@@ -334,4 +336,25 @@ test('a discovery that settles leaves no timer or abort listener behind for its 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('guest proof avoids ps only on a verified generation and refreshes a replacement', async () => {
+  const match = vi
+    .fn<() => Promise<boolean | undefined>>()
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(false);
+  const fixture = targetFixture(match);
+  await withAppleToolProvider(fixture.provider, async () => {
+    const first = await fixture.resolve(ios, app, signal());
+    expect(match).not.toHaveBeenCalled();
+    expect(await fixture.resolve(ios, app, signal())).toBe(first);
+    expect(fixture.runCommand).toHaveBeenCalledTimes(1);
+    expect(await fixture.resolve(ios, app, signal())).toBe(first);
+    expect(fixture.runCommand).toHaveBeenCalledTimes(2);
+    fixture.state.start = 'start-b';
+    expect((await fixture.resolve(ios, app, signal())).generation).not.toBe(first.generation);
+    expect(fixture.discoveryCount()).toBe(2);
+    expect(fixture.runCommand).toHaveBeenCalledTimes(3);
+  });
 });

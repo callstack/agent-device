@@ -16,6 +16,7 @@ import type { SnapshotSourceRequest } from './snapshot-source/types.ts';
 
 export type SimulatorSnapshotSource = Readonly<{
   acquire(request: SnapshotSourceRequest): Promise<SnapshotSourceOutcome>;
+  matchesProcess?: import('./snapshot-source/adapter.ts').SimulatorBridgeSnapshotSource['matchesProcess'];
   prepare?: import('./snapshot-source/adapter.ts').SimulatorBridgeSnapshotSource['prepare'];
   hitTest?: import('./snapshot-source/adapter.ts').SimulatorBridgeSnapshotSource['hitTest'];
   /**
@@ -51,6 +52,8 @@ export function createSimulatorSnapshotSource(host: HostEnvironment): SimulatorS
       }
       return await (await load()).acquire(request);
     },
+    matchesProcess: async (target, signal) =>
+      closed ? undefined : (await implementation)?.matchesProcess(target, signal),
     prepare: async (request) => {
       if (!closed) await (await load()).prepare(request);
     },
