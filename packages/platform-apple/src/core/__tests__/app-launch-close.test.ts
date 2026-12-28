@@ -162,47 +162,40 @@ test('closeIosApp fails closed when devicectl changes the process-list response 
   );
 });
 
-test('closeIosApp leaves a shut-down simulator off', async () => {
-  const commands = await closeOnSimulator(['Shutdown']);
+test.each(['Shutdown', 'Shutting Down'])(
+  'closeIosApp succeeds without booting a simulator in %s',
+  async (state) => {
+    markSimulatorBooted(IOS_SIMULATOR);
 
-  assert.deepEqual(commands, ['list']);
-});
+    const commands = await closeOnSimulator([state], TERMINATE_FAILURE);
 
-test('closeIosApp succeeds when the simulator shut down after a recent Booted observation', async () => {
-  markSimulatorBooted(IOS_SIMULATOR);
-
-  const commands = await closeOnSimulator(['Shutdown'], TERMINATE_FAILURE);
-
-  assert.deepEqual(commands, ['terminate', 'list']);
-  assert.equal(wasSimulatorRecentlyObservedBooted(IOS_SIMULATOR), false);
-});
+    assert.deepEqual(commands, ['terminate', 'list']);
+    assert.equal(wasSimulatorRecentlyObservedBooted(IOS_SIMULATOR), false);
+  },
+);
 
 test.for<[string, FakeAppleToolResponse]>([
-  ['is booted', 'Booted'],
-  ['has no readable state', { exitCode: 1 }],
-])('closeIosApp reports a failed terminate when the simulator %s', async ([, listing]) => {
-  markSimulatorBooted(IOS_SIMULATOR);
-
-  await assert.rejects(closeOnSimulator([listing], TERMINATE_FAILURE), {
-    message: 'xcrun exited with code 53',
-  });
-});
-
-test('closeIosApp terminates the app on a booted simulator after one listing', async () => {
-  const commands = await closeOnSimulator(['Booted']);
-
-  assert.deepEqual(commands, ['list', 'terminate']);
-});
-
-test.for<[string, FakeAppleToolResponse]>([
+  ['is Booted', 'Booted'],
   ['fails', { exitCode: 1 }],
   ['throws', new AppError('COMMAND_FAILED', 'xcrun timed out')],
   ['omits the simulator', '{"devices":{}}'],
-  ['reports Shutting Down', 'Shutting Down'],
-])('closeIosApp readies the simulator when its state listing %s', async ([, listing]) => {
-  const commands = await closeOnSimulator([listing, 'Shutdown', 'Booted']);
+])(
+  'closeIosApp reports a failed terminate without booting when the state listing %s',
+  async ([, listing]) => {
+    // Shutdown comes second: another listing would lead to a boot.
+    const commands: string[] = [];
 
-  assert.deepEqual(commands, ['list', 'list', 'boot', 'bootstatus', 'list', 'open', 'terminate']);
+    await assert.rejects(closeOnSimulator([listing, 'Shutdown'], TERMINATE_FAILURE, commands), {
+      message: 'xcrun exited with code 53',
+    });
+    assert.deepEqual(commands, ['terminate', 'list']);
+  },
+);
+
+test('closeIosApp terminates the app on a running simulator without a state listing', async () => {
+  const commands = await closeOnSimulator(['Booted']);
+
+  assert.deepEqual(commands, ['terminate']);
 });
 
 test('openIosApp still boots a shut-down simulator when it terminates the running app', async () => {
@@ -224,32 +217,37 @@ const TERMINATE_FAILURE: FakeAppleToolResponse = {
 async function closeOnSimulator(
   listings: FakeAppleToolResponse[],
   terminate: FakeAppleToolResponse = '',
+  commands: string[] = [],
 ): Promise<string[]> {
   return await runOnSimulator(
     listings,
     (device) => closeIosApp(device, APP_BUNDLE_ID, undefined, process.env),
     terminate,
+    commands,
   );
 }
 
-/** Answers each state listing in turn, the last one repeatedly, and returns the commands that ran. */
+/** Answers each state listing in turn, the last one repeatedly, and collects the commands that ran. */
 async function runOnSimulator(
   listings: FakeAppleToolResponse[],
   run: (device: DeviceInfo) => Promise<void>,
   terminate: FakeAppleToolResponse = '',
+  commands: string[] = [],
 ): Promise<string[]> {
   const pending = [...listings];
   return await withFakeAppleTool(
     (args) => {
+      const [tool = '', subcommand = ''] = args;
+      commands.push(tool === 'simctl' ? subcommand : tool);
       if (args[1] === 'terminate') return terminate;
       if (args[1] !== 'list') return '';
       const listing = pending.length > 1 ? pending.shift() : pending[0];
       if (typeof listing !== 'string' || listing.startsWith('{')) return listing;
       return JSON.stringify({ devices: { ios: [{ udid: IOS_SIMULATOR.id, state: listing }] } });
     },
-    async ({ calls, device }) => {
+    async ({ device }) => {
       await run(device);
-      return calls.map(([tool = '', subcommand = '']) => (tool === 'simctl' ? subcommand : tool));
+      return commands;
     },
     { device: IOS_SIMULATOR },
   );

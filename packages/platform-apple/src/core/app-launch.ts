@@ -31,17 +31,12 @@ import {
   classifyLaunchFailure,
   launchFailureHint,
 } from './launch-diagnostics.ts';
-import {
-  ensureBootedSimulator,
-  markSimulatorBooted,
-  readSimulatorBootState,
-  wasSimulatorRecentlyObservedBooted,
-} from './simulator.ts';
+import { ensureBootedSimulator, readSimulatorBootState } from './simulator.ts';
 import { runXcrun, type ScopedSimctlCommand } from './tool-provider.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { macOsDesktop } from './macos-desktop.ts';
 import { resolveIosApp } from './app-resolution.ts';
-import { buildSimctlArgsForDevice, SIMCTL_SHUTDOWN_STATE } from './simctl.ts';
+import { buildSimctlArgsForDevice, isSimctlStateOff } from './simctl.ts';
 
 const IOS_SIMULATOR_CONSOLE_CAPTURE_MS = 25_000;
 // `simctl openurl` keeps only this many bytes of a URL and still exits 0.
@@ -112,6 +107,8 @@ export async function openIosApp(
             ...(options?.terminateRunningApp ? { terminateRunningApp: true } : {}),
           });
         } else {
+          await assertNotSystemSurfaceHost(bundleId);
+          await ensureBootedSimulator(device);
           await terminateIosSimulatorApp(device, bundleId);
         }
       }
@@ -307,13 +304,14 @@ export async function closeIosApp(
   const bundleId = await resolveIosApp(device, app);
   await assertNotSystemSurfaceHost(bundleId);
   if (device.kind === 'simulator') {
-    // A simulator that is off runs no app, and the terminate path would boot it.
-    if (!wasSimulatorRecentlyObservedBooted(device) && (await isSimulatorShutdown(device))) return;
     try {
       await terminateIosSimulatorApp(device, bundleId);
     } catch (error) {
-      // The booted memo outlives an external shutdown, so the terminate can reach a simulator that is off.
-      if (!(await isSimulatorShutdown(device))) throw error;
+      // A simulator that is off runs no app, so there is nothing left to close. Close never boots it.
+      const state = await readSimulatorBootState(device, {
+        timeoutMs: IOS_SIMULATOR_TERMINATE_TIMEOUT_MS,
+      }).catch(() => null);
+      if (!isSimctlStateOff(state)) throw error;
     }
     return;
   }
@@ -343,18 +341,7 @@ async function assertNotSystemSurfaceHost(bundleId: string): Promise<void> {
   });
 }
 
-/** Reads fresh state. A state that cannot be read does not count as shut down. */
-async function isSimulatorShutdown(device: DeviceInfo): Promise<boolean> {
-  const state = await readSimulatorBootState(device, {
-    timeoutMs: IOS_SIMULATOR_TERMINATE_TIMEOUT_MS,
-  }).catch(() => null);
-  if (state === 'Booted') markSimulatorBooted(device);
-  return state === SIMCTL_SHUTDOWN_STATE;
-}
-
 async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): Promise<void> {
-  await assertNotSystemSurfaceHost(bundleId);
-  await ensureBootedSimulator(device);
   const terminateArgs = buildSimctlArgsForDevice(device, ['terminate', device.id, bundleId]);
   const result = await runXcrun(terminateArgs, {
     allowFailure: true,
