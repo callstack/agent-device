@@ -362,6 +362,25 @@ export function readCloudConnection(location: ConnectionLocation): CloudConnecti
   }
 }
 
+/** The session of every hosted booking on record, or the refusal for a record that names none. */
+export function listCloudConnectionSessions(stateDir: string): Array<string | AppError> {
+  const root = path.join(stateDir, 'cloud-connections');
+  return readCloudConnectionDirectory(root).flatMap((entry): Array<string | AppError> => {
+    if (entry.isFile()) return [];
+    const { sessionMismatch, recordUnreadable } = CLOUD_CONNECTION_REASONS;
+    try {
+      const session = readRecordFile(path.join(root, entry.name, 'record.json'))?.session;
+      if (session === undefined) return [];
+      const named = hash(session) === entry.name;
+      return [named ? session : cloudConnectionUnavailable(sessionMismatch.reason)];
+    } catch (error) {
+      return [
+        error instanceof AppError ? error : cloudConnectionUnavailable(recordUnreadable.reason),
+      ];
+    }
+  });
+}
+
 function hasValidRefreshMarker(marker: unknown): boolean {
   const { revision, issued } = asCloudRecord(marker) ?? {};
   return marker === undefined || (Number.isSafeInteger(revision) && (issued ?? true) === true);

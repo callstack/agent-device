@@ -229,27 +229,22 @@ export function finalizeParsedArgs(
   const disallowed = parsed.providedFlags.filter(
     (entry) => !isFlagAcceptedForRequest(entry.key, parsed.command, flags.help),
   );
-  if (disallowed.length > 0) {
-    const message = formatUnsupportedFlagMessage(parsed.command, disallowed);
-    if (strictFlags) {
-      throw new AppError('INVALID_ARGS', message);
-    }
+  // Lenient parsing warns about a refused flag and drops it.
+  const refuse = (message: string, refused: readonly { key: FlagKey }[]) => {
+    if (strictFlags) throw new AppError('INVALID_ARGS', message);
     warnings.push(message);
-    for (const entry of disallowed) {
-      delete (flags as Record<string, unknown>)[entry.key];
-    }
+    for (const { key } of refused) delete (flags as Record<string, unknown>)[key];
+  };
+  if (disallowed.length > 0) {
+    refuse(formatUnsupportedFlagMessage(parsed.command, disallowed), disallowed);
   }
 
   const unread = findFlagsTheActionCannotRead(parsed);
   if (unread !== undefined) {
-    const message = formatUnreadActionFlagMessage(parsed.command, unread.action, unread.flags);
-    if (strictFlags) {
-      throw new AppError('INVALID_ARGS', message);
-    }
-    warnings.push(message);
-    for (const entry of unread.flags) {
-      delete (flags as Record<string, unknown>)[entry.key];
-    }
+    refuse(
+      formatUnreadActionFlagMessage(parsed.command, unread.action, unread.flags),
+      unread.flags,
+    );
   }
   for (const key of Object.keys(flags) as FlagKey[]) {
     if (flags[key] === undefined) continue;
@@ -260,6 +255,7 @@ export function finalizeParsedArgs(
   stripFlagsTheCommandTreatsAsExplicitOnly(parsed, flags);
   stripConfigSourcedGesturePanHold(parsed, flags);
   assertNoConflictingBackModeFlags(parsed);
+  assertDisconnectAllNamesNoConnection(parsed);
   applyCommandDefaults(parsed.command, flags);
   const normalized = normalizeParsedCommandAliases({
     command: parsed.command,
@@ -288,6 +284,16 @@ function assertNoConflictingBackModeFlags(parsed: RawParsedArgs): void {
   throw new AppError(
     'INVALID_ARGS',
     'back accepts only one explicit mode flag: use either --in-app or --system.',
+  );
+}
+
+function assertDisconnectAllNamesNoConnection(parsed: RawParsedArgs): void {
+  const naming: readonly FlagKey[] = ['session', 'remoteConfig', 'daemonAuthToken', 'forget'];
+  const refused = parsed.providedFlags.find(({ key }) => naming.includes(key));
+  if (!parsed.flags.disconnectAll || !refused) return;
+  throw new AppError(
+    'INVALID_ARGS',
+    `disconnect --all releases every saved connection, so it does not accept ${refused.token}.`,
   );
 }
 

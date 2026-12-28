@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withCapturedStdoutAsync } from '@agent-device/test-kit';
+import * as hostFiles from '@agent-device/host-kit/file';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   claimRemoteConnectionState,
@@ -450,4 +451,31 @@ test('disconnect removes the claimed record when its profile redirects the daemo
   assert.equal(result.code, null, result.stdout);
   assert.equal(readRemoteConnectionState({ stateDir, session }), null);
   assert.equal(readRemoteConnectionState({ stateDir: redirected, session })?.runId, 'other-record');
+});
+
+test('disconnect names a lease whose release failed even when the unlock fails', async () => {
+  const { stateDir } = seedReleasableConnection('agent-device-disconnect-unlock-failed-', 'adc');
+  const acquire = hostFiles.acquireProcessLock;
+  const spy = vi.spyOn(hostFiles, 'acquireProcessLock').mockImplementation(async (options) => {
+    const release = await acquire(options);
+    return async () => {
+      await release();
+      throw new Error('unlock failed');
+    };
+  });
+  const client = createTestClient({
+    closeSession: async () => ({ session: 'adc', identifiers: { session: 'adc' } }),
+    release: async () => {
+      throw new Error('connect ECONNREFUSED');
+    },
+  });
+  try {
+    const text = await withCapturedStdoutAsync(async () => {
+      const flags = { help: false, version: false, json: false, stateDir, session: 'adc' };
+      await assert.rejects(disconnectCommand({ positionals: [], flags, client }), /unlock failed/);
+    });
+    assert.match(text, /Could not release lease lease-1/);
+  } finally {
+    spy.mockRestore();
+  }
 });
