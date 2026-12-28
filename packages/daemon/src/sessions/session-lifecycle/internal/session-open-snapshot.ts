@@ -19,6 +19,7 @@ import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
+import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
 import { isTvOsDevice } from '@agent-device/kernel/device';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 
@@ -46,6 +47,7 @@ type OpenSnapshotParams = {
   sessionStore: SessionStore;
   openResponse: DaemonResponse;
   launchedAtMs: number | undefined;
+  launchedPid?: number;
   /** The launch already proved how it ended, so the exit needs no state read. */
   endedBy?: OpenApplicationOutcome['endedBy'];
   inspectFacts: InspectDeviceRuntimeFacts;
@@ -95,7 +97,7 @@ export async function composeOpenWithInitialSnapshot(
   return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error, exit);
 }
 
-type ConfirmedExit = { hint: string | undefined };
+type ConfirmedExit = { hint: string | undefined; exitReason: string | undefined };
 
 async function openWithCapturedSnapshot(
   params: OpenSnapshotParams,
@@ -129,7 +131,7 @@ function lacksOpenedAndroidApp(
 }
 
 async function confirmedExit(
-  { ref, req, bindDevice, launchedAtMs, endedBy }: OpenSnapshotParams,
+  { ref, req, bindDevice, launchedAtMs, launchedPid, endedBy }: OpenSnapshotParams,
   data: Record<string, unknown> | undefined,
 ): Promise<ConfirmedExit | undefined> {
   const session = ref.session;
@@ -140,9 +142,12 @@ async function confirmedExit(
   try {
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
     const { appBundleId } = session;
-    const readState = async () => await operations.appState?.({ appBundleId, launchedAtMs });
-    if (endedBy || (await readState())?.applicationState === 'notRunning') {
+    const requestDeadlineAtMs = getRequestDeadlineMs(req.meta?.requestId);
+    const input = { appBundleId, launchedAtMs, launchedPid, requestDeadlineAtMs };
+    const state = endedBy ? undefined : await operations.appState?.(input);
+    if (endedBy || state?.applicationState === 'notRunning') {
       return {
+        exitReason: state?.exitReason,
         hint: exitEvidenceHint(
           ref.address,
           appBundleId,
@@ -199,9 +204,11 @@ function openWithInitialSnapshotFailure(
           ...error.details,
           ...(error.details?.reason ? { snapshotReason: error.details.reason } : {}),
           reason: OPEN_SNAPSHOT_REASONS.exited.reason,
+          ...(exit.exitReason ? { exitReason: exit.exitReason } : {}),
         },
       }
     : error;
+  const cause = exit?.exitReason ? `: ${exit.exitReason.replace(/\.$/, '')}` : '';
   return {
     ok: true,
     data: {
@@ -209,7 +216,7 @@ function openWithInitialSnapshotFailure(
       warnings: [
         ...readResponseWarnings(openData),
         exit
-          ? ['The session is open, but the app exited after launch.', exit.hint]
+          ? [`The session is open, but the app exited after launch${cause}.`, exit.hint]
               .filter(Boolean)
               .join(' ')
           : `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,

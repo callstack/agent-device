@@ -164,6 +164,7 @@ export type CliFlags = CloudProviderProfileFields &
     builder?: string;
     scheme?: string;
     configuration?: 'debug' | 'release';
+    xcodeVersion?: string;
     maxBuildMinutes?: number;
     sendSource?: boolean;
     buildKeyEnv?: string;

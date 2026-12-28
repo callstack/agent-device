@@ -33,5 +33,20 @@ extension RunnerTests {
     try retapAt(read: try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .known(vector))), app: app, element: field)
     XCTAssertEqual(presses.label, "presses=1", "the retap dispatched the raw snapshot center, not the screen-space one")
   }
+
+  /// A keyboard that covers the input's point would take the repeat as a key press.
+  @MainActor
+  func testReadinessRetapPressesNoKeyUnderTheInputsPoint() throws {
+    let field = try launchTextEntryWitness(extra: ["--agent-device-text-entry-soft-keyboard"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    let key = app.keyboards.keys["g"]
+    try XCTSkipUnless(key.waitForFixtureExistence(timeout: appExistenceTimeout), "no software keyboard with a g key")
+    let vector = CGSize(width: key.frame.midX - field.frame.midX, height: key.frame.midY - field.frame.midY)
+
+    try retapAt(read: try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .known(vector))), app: app, element: field)
+
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "")
+  }
 #endif
 }

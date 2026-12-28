@@ -9,6 +9,7 @@ import {
   type PrepareAppleRunnerInput,
   type PrepareAppleRunnerResult,
 } from '@agent-device/contracts/application-lifecycle-runtime';
+import type { ApplicationLaunchReport } from '@agent-device/contracts/interactor-types';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import {
   bindLocalApplicationLifecycleInteractor,
@@ -216,7 +217,7 @@ async function openAppleApplication(
     );
     await prewarmAppleRunnerBeforeOpen(runner, shouldPrewarmRunner, input.prewarmRunnerBeforeOpen);
     const runnerTargetPredatesOpen = runner.wasAwaited();
-    await dispatchAppleOpen(binding, input, launch, localIosSimulator, timing);
+    const launched = await dispatchAppleOpen(binding, input, launch, localIosSimulator, timing);
     await finishAppleRunnerPrewarm(runner, shouldPrewarmRunner, policy.awaitPrewarmAfterOpen);
     await notifyAppleRunnerRelaunch(
       host,
@@ -240,6 +241,7 @@ async function openAppleApplication(
     );
     return {
       appBundleId: input.appBundleId,
+      launchedPid: isHandheldAppleSimulator(binding.device) ? launched?.launchedPid : undefined,
       timing,
       ...(launchConfirmationReport ?? {}),
     };
@@ -309,9 +311,9 @@ async function dispatchAppleOpen(
   launch: AppleLaunchPlan,
   localIosSimulator: boolean,
   timing: MutableOpenTiming,
-): Promise<void> {
+): Promise<ApplicationLaunchReport | void> {
   const startedAtMs = Date.now();
-  await invokeApplicationOpen({
+  const launched = await invokeApplicationOpen({
     device: binding.device,
     interactor: await binding.resolveInteractor(input.execution, input.appBundleId),
     positionals: launch.positionals,
@@ -323,6 +325,7 @@ async function dispatchAppleOpen(
   });
   timing.openDispatchDurationMs = elapsed(startedAtMs);
   await dispatchAppleLaunchUrl(binding, input, launch.followUpUrl, timing);
+  return launched;
 }
 
 async function dispatchAppleLaunchUrl(

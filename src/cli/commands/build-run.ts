@@ -90,9 +90,10 @@ type Secrets = ReturnType<typeof buildSecrets>;
 function pluginFailure(error: unknown, { redact }: Secrets) {
   const clean = (text: string) => redact(text).slice(0, 4096);
   const message = clean(errorMessage(error));
-  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  const details = error instanceof AppError ? error.details : undefined;
   // A secret can sit in any field of the original error or of its causes, so only text is kept.
-  return { message, pluginReason: typeof reason === 'string' ? clean(reason) : undefined };
+  const text = (value: unknown) => (typeof value === 'string' ? clean(value) : undefined);
+  return { message, pluginReason: text(details?.reason), hint: text(details?.hint) };
 }
 
 function jobProgress({ redact: clean }: Secrets) {
@@ -130,6 +131,11 @@ function accountKey(env: NodeJS.ProcessEnv, buildKeyEnv?: string) {
 export function checkBuildPlatform(flags: CliFlags) {
   if (flags.platform && flags.platform !== 'ios')
     throw new AppError('INVALID_ARGS', 'Build supports --platform ios only.', JOB.options);
+}
+
+export function checkXcodeVersion({ xcodeVersion }: CliFlags) {
+  if (xcodeVersion?.trim() === '')
+    throw new AppError('INVALID_ARGS', '--xcode needs a version, such as 27.1.', JOB.options);
 }
 
 const buildCanceled = () =>
@@ -179,12 +185,16 @@ type SelectedBuilder = {
   cost?: () => Promise<string | undefined>;
 };
 
-function checkVariableSupport(support: BuildSupport, variables: BuildVariables = {}) {
-  if (support.variables !== true && Object.keys(variables).length)
-    throw new AppError('INVALID_ARGS', 'The builder plugin does not support --env.', {
-      ...JOB.provider,
-      hint: 'Run agent-device plugins list and update the plugin, or remove --env.',
-    });
+function unsupported(option: string) {
+  return new AppError('INVALID_ARGS', `The builder plugin does not support ${option}.`, {
+    ...JOB.provider,
+    hint: `Run agent-device plugins list and update the plugin, or remove ${option}.`,
+  });
+}
+
+function checkSupport(support: BuildSupport, variables: BuildVariables = {}, xcode?: string) {
+  if (support.variables !== true && Object.keys(variables).length) throw unsupported('--env');
+  if (support.xcode !== true && xcode) throw unsupported('--xcode');
 }
 
 async function ownBuilder(
@@ -203,7 +213,7 @@ async function ownBuilder(
   const key = accountKey(host.env, buildKeyEnv);
   secrets.add(key);
   const support = await resolveBuilder(builder, host.env, secrets, signal, buildCanceled);
-  checkVariableSupport(support, variables);
+  checkSupport(support, variables, flags.xcodeVersion);
   const account = { AGENT_DEVICE_BUILD_KEY: key };
   return {
     maxMinutes,
@@ -253,7 +263,7 @@ async function deviceRouterBuilder(
       { ...JOB.provider, hint },
     );
   }
-  checkVariableSupport(support, variables);
+  checkSupport(support, variables, flags.xcodeVersion);
   let machine: ReturnType<typeof buildMachine> | undefined;
   return {
     maxMinutes: quote.maxMinutes,
@@ -297,6 +307,7 @@ export async function approvedBuild(options: ApprovedBuild) {
   const { platform } = flags;
   if (platform !== 'ios')
     throw new AppError('INVALID_ARGS', 'Specify --platform ios.', JOB.options);
+  checkXcodeVersion(flags);
   const secrets = buildSecrets(variables);
   const selected: SelectedBuilder = usesDeviceRouter(flags)
     ? await deviceRouterBuilder(options, secrets)
@@ -322,6 +333,7 @@ export async function approvedBuild(options: ApprovedBuild) {
     maxMinutes,
     target: flags.scheme,
     configuration: flags.configuration,
+    ...(flags.xcodeVersion && { xcodeVersion: flags.xcodeVersion }),
     outDir: cleanup.outDir,
   } as const;
   const context = {
@@ -374,7 +386,13 @@ export async function approvedBuild(options: ApprovedBuild) {
   const warning =
     job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job, maxMinutes)}`;
   if (warning) callbacks.log(warning);
-  const facts = { buildId, job, warning, ...(payment && { payment }) };
+  const facts = {
+    buildId,
+    job,
+    warning,
+    ...(payment && { payment }),
+    ...(flags.xcodeVersion && { xcodeVersion: output.xcodeVersion }),
+  };
   const artifactPath = await keepDownload(output.artifactPath, cleanup.outDir, facts);
   if (plan.kind === 'save') {
     cleanup.keep = true;
@@ -450,6 +468,7 @@ function jobFailure(
       job,
       omitted,
       pluginReason: failure.pluginReason,
+      hint: canceled ? undefined : failure.hint,
     },
   );
 }

@@ -25,7 +25,7 @@ import {
   approval,
   approvalArgs,
 } from './build.fixtures.ts';
-import type { AppError } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import limrun from '@agent-device/limrun';
 import { startBuildTimings } from '../build-timings.ts';
 import { approvedBuild } from '../build-run.ts';
@@ -230,13 +230,15 @@ test.each([
     assert.equal(request.outDir, path.join(root, 'output'));
     assert.deepEqual(calls, ['capabilities']);
     assert.equal(request.target, undefined);
+    assert.ok(!('xcodeVersion' in request));
     assert.equal(request.maxMinutes, 5);
     assert.deepEqual(ctx.env, { AGENT_DEVICE_BUILD_KEY: 'fixture-value' });
     assert.deepEqual(fs.readdirSync(request.sourceDir), ['app']);
     ctx.started({ id: 'queued' });
     ctx.log('retained app ' + ctx.env.AGENT_DEVICE_BUILD_KEY);
     if (ended) ctx.ended();
-    return artifact(request.outDir);
+    // A version that nobody asked for stays out of the result.
+    return { ...artifact(request.outDir), xcodeVersion: '27.1' };
   });
   const log = await withCapturedStderrAsync(async () => {
     const text = await withCapturedStdoutAsync(() =>
@@ -244,6 +246,7 @@ test.each([
     );
     if (!json) return assert.match(text, /confirmed org.example.Demo in demo/);
     const { data } = JSON.parse(text);
+    assert.ok(!('xcodeVersion' in data));
     expect(data.timings.map((t: { stage: string }) => t.stage)).toEqual([
       'staging',
       'installing',
@@ -278,25 +281,31 @@ test.each([true, false])(
   'reports opened on a simulator without prepare (json=%s)',
   async (json) => {
     const { calls, deviceTransport: sendToDaemon } = fakeDevice('no prepare');
-    const host = fakeBuilder(async ({ outDir }, ctx) => {
-      ctx.started({ id: 'job' });
-      ctx.ended();
-      return artifact(outDir);
+    const host = fakeBuilder({
+      xcode: true,
+      run: async ({ outDir, xcodeVersion }, ctx) => {
+        ctx.started({ id: 'job' });
+        ctx.ended();
+        return { ...artifact(outDir), xcodeVersion: `${xcodeVersion}.1` };
+      },
     });
+    const args = [...approvalArgs, '--xcode', '27', ...(json ? ['--json'] : [])];
     await withCapturedStderrAsync(async () => {
-      const text = await withCapturedStdoutAsync(() =>
-        runCli(json ? [...approvalArgs, '--json'] : approvalArgs, { sendToDaemon }, host),
-      );
+      const text = await withCapturedStdoutAsync(() => runCli(args, { sendToDaemon }, host));
       const message = /Installed and opened org.example.Demo in demo.*cannot confirm.*foreground/;
       if (json)
         expect(JSON.parse(text).data).toMatchObject({
           stage: 'opened',
+          xcodeVersion: '27.1',
           timings: [{ stage: 'staging' }, { stage: 'installing' }, { stage: 'opening' }],
           bundleId: id,
           session: 'demo',
           message: expect.stringMatching(message),
         });
-      else assert.match(text, message);
+      else {
+        assert.match(text, message);
+        assert.match(text, /^Build \S+ with Xcode 27.1\. /);
+      }
     });
     assert.deepEqual(calls, ['capabilities', 'install', 'open']);
   },
@@ -615,6 +624,9 @@ test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
       if (scenario === 'cancel') process.listeners('SIGINT').at(-1)!('SIGINT');
       await vi.advanceTimersByTimeAsync(scenario === 'cancel' ? 4000 : 64_000);
       ctx.ended();
+      // A canceled build drops the advice of the plugin.
+      if (scenario === 'cancel')
+        throw new AppError('COMMAND_FAILED', 'stopped', { hint: 'Plugin advice.' });
       ctx.signal.throwIfAborted();
       return artifact(outDir);
     });
@@ -632,7 +644,7 @@ test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
         if (scenario === 'cancel') {
           await expect(result).rejects.toMatchObject({
             message: expect.stringMatching(/^Build .* canceled\. Job job ended\./),
-            details: { reason: 'build_canceled' },
+            details: { reason: 'build_canceled', hint: undefined },
           });
         } else if (scenario === 'lost') {
           const failure = await result.catch((error: AppError) => error);

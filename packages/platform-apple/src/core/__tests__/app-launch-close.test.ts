@@ -230,7 +230,7 @@ async function closeOnSimulator(
 /** Answers each state listing in turn, the last one repeatedly, and collects the commands that ran. */
 async function runOnSimulator(
   listings: FakeAppleToolResponse[],
-  run: (device: DeviceInfo) => Promise<void>,
+  run: (device: DeviceInfo) => Promise<unknown>,
   terminate: FakeAppleToolResponse = '',
   commands: string[] = [],
 ): Promise<string[]> {
