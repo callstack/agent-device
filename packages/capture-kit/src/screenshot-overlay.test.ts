@@ -571,3 +571,37 @@ test('Android menu text keeps separate row refs while blocked background control
   );
   assert.ok(refs[0]!.center.y < 152 && refs[1]!.center.y > 152);
 });
+
+test('Android passive list headings do not acquire a marker from a clickable sibling', () => {
+  const snapshot = makeSnapshotState(
+    [
+      {
+        index: 0,
+        type: 'android.widget.ListView',
+        hittable: false,
+        rect: { x: 10, y: 100, width: 350, height: 300 },
+      },
+      {
+        index: 1,
+        parentIndex: 0,
+        type: 'android.widget.TextView',
+        label: 'Actions',
+        hittable: false,
+        rect: { x: 20, y: 110, width: 250, height: 60 },
+      },
+      {
+        index: 2,
+        parentIndex: 0,
+        type: 'android.widget.Button',
+        label: 'Edit',
+        hittable: true,
+        rect: { x: 20, y: 180, width: 250, height: 60 },
+      },
+    ],
+    { backend: 'android' },
+  );
+  assert.deepEqual(
+    buildScreenshotOverlayRefs(snapshot, 720, 1600).map((r) => r.label),
+    ['Edit'],
+  );
+});

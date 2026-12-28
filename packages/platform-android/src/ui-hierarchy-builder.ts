@@ -464,18 +464,7 @@ function drawerBackground(
   if (!content || !panel?.rect || panel.visibleToUser !== true) return;
   const a = readAndroidSiblingOrder(content);
   const b = readAndroidSiblingOrder(panel);
-  const r = panel.rect;
-  if (
-    !a ||
-    !b ||
-    b.order <= a.order ||
-    !isPositiveFiniteRect(r) ||
-    r.width >= node.rect.width ||
-    r.height !== node.rect.height ||
-    r.y !== node.rect.y ||
-    (r.x !== node.rect.x && r.x + r.width !== node.rect.x + node.rect.width)
-  )
-    return;
+  if (!a || !b || b.order <= a.order || !isDrawerPanel(panel.rect, node.rect)) return;
   const pending = [panel];
   while (pending.length) {
     state.presentationBudget.check('work');
@@ -485,6 +474,16 @@ function drawerBackground(
     pending.push(...current.children);
   }
   return;
+}
+
+function isDrawerPanel(panel: Rect, drawer: Rect): boolean {
+  return (
+    isPositiveFiniteRect(panel) &&
+    panel.width < drawer.width &&
+    panel.height === drawer.height &&
+    panel.y === drawer.y &&
+    (panel.x === drawer.x || panel.x + panel.width === drawer.x + drawer.width)
+  );
 }
 
 function walkAndroidChildren(

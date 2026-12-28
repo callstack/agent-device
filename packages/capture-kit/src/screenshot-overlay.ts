@@ -202,29 +202,30 @@ function resolveOverlayTarget(
   node: SnapshotNode,
 ): SnapshotNode | null {
   const { nodes } = snapshot;
-  // Android menu rows can lose their wrapper in the interactive tree. Promoting
-  // every title to the ListView would place one ref between unrelated rows.
-  if (
-    snapshot.backend === 'android' &&
-    node.type === 'android.widget.TextView' &&
-    node.parentIndex !== undefined &&
-    nodeByIndex.get(node.parentIndex)?.type === 'android.widget.ListView' &&
-    node.ref &&
-    hasPositiveRect(node.rect)
-  )
-    return node;
   const nearest = (predicate: (ancestor: SnapshotNode) => boolean) =>
     findSnapshotAncestor(nodes, node, nodeByIndex, (ancestor) =>
       predicate(ancestor) ? ancestor : null,
     );
-  return (
+  const target =
     [
       isOverlayActionableNode(node) ? node : null,
       nearest(isOverlayActionableNode),
       node.hittable ? node : null,
       nearest((parent) => parent.hittable === true),
-    ].find(isUsableOverlayTarget) ?? null
-  );
+    ].find(isUsableOverlayTarget) ?? null;
+  // A flattened menu can otherwise put one ListView marker between unrelated titles.
+  if (
+    snapshot.backend === 'android' &&
+    node.type === 'android.widget.TextView' &&
+    target?.type === 'android.widget.ListView' &&
+    target.hittable &&
+    !target.interactionBlocked &&
+    node.parentIndex === target.index &&
+    node.ref &&
+    hasPositiveRect(node.rect)
+  )
+    return node;
+  return target;
 }
 
 function resolveOverlayLabel(
