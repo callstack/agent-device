@@ -8,6 +8,7 @@ import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   AppError,
+  KEYBOARD_DISMISS_REASONS,
   discloseDispatch,
   discloseDispatchAfterSteps,
 } from '@agent-device/kernel/errors';
@@ -46,6 +47,7 @@ export function bindNativeSimulatorInput(
 ): Pick<
   PlatformRuntimeOperations,
   | 'keyboardStatus'
+  | 'keyboardDismiss'
   | 'keyboardEnter'
   | 'tapPoint'
   | 'longPressPoint'
@@ -167,6 +169,27 @@ export function bindNativeSimulatorInput(
     if (!owner) refuse('foreground portrait owner is unknown');
     return owner;
   }
+  async function keyboardVisible(
+    input: Parameters<PlatformRuntimeOperations['keyboardStatus']>[0],
+  ) {
+    const {
+      snapshot: { keyboard },
+    } = await keyboardOwner(input, false);
+    if (
+      !keyboard ||
+      !('treeBound' in keyboard) ||
+      !keyboard.treeBound ||
+      !['visible', 'derived', 'absent'].includes(keyboard.kind)
+    )
+      throw discloseDispatch(
+        new AppError(
+          'OBSERVATION_UNAVAILABLE',
+          'Could not determine whether the software keyboard is visible.',
+        ),
+        'no',
+      );
+    return keyboard.kind !== 'absent';
+  }
   return {
     prewarmInput: (readyDevice) => {
       void route.prepareNativeReader?.(readyDevice, signal).catch(() => {});
@@ -188,18 +211,21 @@ export function bindNativeSimulatorInput(
       const { foregroundOwnerApp: _owner, ...result } = snapshot;
       return result;
     },
-    keyboardStatus: async (input) => {
-      const {
-        snapshot: { keyboard },
-      } = await keyboardOwner(input, false);
-      if (
-        !keyboard ||
-        !('treeBound' in keyboard) ||
-        !keyboard.treeBound ||
-        !['visible', 'derived', 'absent'].includes(keyboard.kind)
-      )
-        refuse('keyboard visibility is unknown');
-      return { kind: 'keyboard', visible: keyboard.kind !== 'absent' };
+    keyboardStatus: async (input) => ({ kind: 'keyboard', visible: await keyboardVisible(input) }),
+    keyboardDismiss: async (input) => {
+      if (await keyboardVisible(input))
+        throw discloseDispatch(
+          new AppError(
+            'UNSUPPORTED_OPERATION',
+            'The iPhone cannot dismiss this keyboard automatically.',
+            {
+              reason: KEYBOARD_DISMISS_REASONS.unavailable.reason,
+              hint: 'Press a visible control that ends editing, then check keyboard status.',
+            },
+          ),
+          'no',
+        );
+      return { kind: 'mechanism', wasVisible: false, visible: false, dismissed: false };
     },
     keyboardEnter: async (input) => {
       const {

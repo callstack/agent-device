@@ -1,3 +1,4 @@
+import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { attachSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
@@ -35,7 +36,11 @@ const tap = {
   appBundleId,
   options: { button: 'primary', count: 1, intervalMs: 0, holdMs: 0, jitterPx: 0, doubleTap: false },
 } as const;
-function setup(nodes: RawSnapshotNode[] = [node], complete?: RawSnapshotNode[]) {
+function setup(
+  nodes: RawSnapshotNode[] = [node],
+  complete?: RawSnapshotNode[],
+  keyboard: SnapshotResult['keyboard'] = { kind: 'absent', treeBound: true },
+) {
   delivered.mockClear();
   vi.mocked(sendSimulatorContact).mockClear();
   const nativeHitTest = vi.fn(async (): Promise<{ pid: number; node: RawSnapshotNode }> => hit);
@@ -43,7 +48,7 @@ function setup(nodes: RawSnapshotNode[] = [node], complete?: RawSnapshotNode[]) 
     const snapshot = {
       backend: 'xctest',
       producer: 'simulator-ax-bridge',
-      keyboard: { kind: 'absent', treeBound: true },
+      keyboard,
       nodes,
       foregroundOwnerApp: { bundleId: appBundleId },
       viewport: readSnapshotViewportSize({ width: 390, height: 844 }),
@@ -319,4 +324,39 @@ test('a selector capture cannot authorize a tap or cross app boundaries', async 
   ).rejects.toMatchObject(refused);
   expect(binding.captureForegroundOwner).toHaveBeenCalledTimes(3);
   expect(delivered).not.toHaveBeenCalled();
+});
+
+test('dismiss observes the keyboard once and never submits or taps', async () => {
+  const input = { options: { appBundleId } };
+  vi.mocked(sendSimulatorReturn).mockClear();
+  vi.mocked(sendSimulatorText).mockClear();
+  const hidden = setup();
+  await expect(hidden.keyboardDismiss(input)).resolves.toEqual({
+    kind: 'mechanism',
+    wasVisible: false,
+    visible: false,
+    dismissed: false,
+  });
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+  expect(hidden.captureForegroundOwner).toHaveBeenCalledOnce();
+  const shown = setup([node], undefined, {
+    kind: 'derived',
+    treeBound: true,
+    derivation: 'docked-tree',
+    frame: { x: 0, y: 500, width: 390, height: 344 },
+  });
+  await expect(shown.keyboardDismiss(input)).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    details: { reason: 'keyboard_dismiss_unavailable', dispatched: 'no' },
+  });
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+  expect(shown.captureForegroundOwner).toHaveBeenCalledOnce();
+  const unknown = setup([node], undefined, { kind: 'visibility-only', visible: false });
+  await expect(unknown.keyboardDismiss(input)).rejects.toMatchObject({
+    code: 'OBSERVATION_UNAVAILABLE',
+    details: { dispatched: 'no' },
+  });
+  expect(sendSimulatorReturn).not.toHaveBeenCalled();
+  expect(sendSimulatorText).not.toHaveBeenCalled();
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
 });

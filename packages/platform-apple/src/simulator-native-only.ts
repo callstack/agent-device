@@ -30,6 +30,7 @@ const NATIVE_ONLY_HINT = `The daemon runs with ${NATIVE_ONLY_ENV}, which never s
 
 const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set([
   'keyboardStatus',
+  'keyboardDismiss',
   'keyboardEnter',
   'typeText',
   'fillPoint',

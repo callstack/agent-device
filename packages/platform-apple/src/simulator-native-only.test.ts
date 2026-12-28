@@ -109,6 +109,7 @@ test('operations that need the runner are refused at admission and left unbound'
   }
   for (const served of [
     'keyboardStatus',
+    'keyboardDismiss',
     'keyboardEnter',
     'typeText',
     'fillPoint',
