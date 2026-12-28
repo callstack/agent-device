@@ -684,8 +684,10 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app is not upright on the lit panel");
     return nil;
   }
-  // A cut tree can lose a focused node on its own, so only a complete tree is evidence.
-  if (!acquisitionTruncated && [self appHidesFocusedInputFromTree:tree application:(__bridge id)raw options:options]) {
+  // A cut tree can lose a focused node on its own, so only a complete tree is evidence. A caller that
+  // requires the full-screen proof has no runner to switch to, so it keeps the tree. Read the request:
+  // the local variable is also set for a secondary panel, whose caller can switch.
+  if (!read.requireFullScreenWindow && !acquisitionTruncated && [self appHidesFocusedInputFromTree:tree application:(__bridge id)raw options:options]) {
     *error = failureResponse(requestId, @"unsupported", @"keyboard-focus-outside-tree", @"a keyboard is visible and no captured element holds focus");
     return nil;
   }

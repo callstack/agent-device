@@ -165,6 +165,7 @@ If the app names a responder, the reader refuses with `keyboard-focus-outside-tr
 The refusal does not prove a hidden input, because another focused view can cause it too.
 The runner adds an input only if the responder is a captured container and a hit test finds an input in it with proven focus, process, and parents.
 Otherwise the runner returns its tree unchanged.
+A request with `requireFullScreenWindow` comes from a read without an app session, which cannot use the runner, so the reader skips this check and returns the tree without the input.
 This refusal has capture scope, so the next capture of the same app uses the bridge again.
 
 ## Elements listed twice

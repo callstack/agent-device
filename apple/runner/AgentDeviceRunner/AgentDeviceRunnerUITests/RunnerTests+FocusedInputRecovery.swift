@@ -43,7 +43,7 @@ extension RunnerTests {
       timeout: slice,
       timeoutError: { HiddenFocusedInputTimeout() }
     ) { () -> HiddenFocusedInput? in
-      guard Self.firstSnapshot(in: rootSnapshot, where: self.snapshotHasFocus) == nil else { return nil }
+      guard Self.firstSnapshot(in: rootSnapshot, where: self.snapshotHasKeyboardFocus) == nil else { return nil }
       // The reads stop before the slice ends, so the slice does not abandon main-thread work.
       let recoveryDeadline = startedAt.addingTimeInterval(slice * 0.8)
       // Only a full-screen app has container frames in the space that the hit test takes.
@@ -62,9 +62,11 @@ extension RunnerTests {
       let points = Self.hiddenInputProbePoints(in: container.frame).map {
         NSValue(cgPoint: screen.digitizerPoint(from: SurfacePoint($0)).point)
       }
-      // Focus can move after the tree was captured, so an input that the tree holds is not added again.
+      // Focus can move between the reads, so the returned input must still hold it, and an input that
+      // the tree holds is not added again.
       guard
         let input = RunnerAXSnapshotBridge.focusedInput(in: responder, at: points, before: recoveryDeadline),
+        self.snapshotHasKeyboardFocus(input),
         let element = RunnerAXSnapshotBridge.accessibilityElement(of: input) as? NSObject,
         Self.firstSnapshot(in: rootSnapshot, where: {
           element.isEqual(RunnerAXSnapshotBridge.accessibilityElement(of: $0))
