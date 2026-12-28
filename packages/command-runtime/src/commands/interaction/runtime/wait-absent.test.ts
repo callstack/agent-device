@@ -130,6 +130,27 @@ test('wait absent text retries past an unreadable capture instead of treating un
   assert.ok(result.waitedMs > 0);
 });
 
+test('wait absent text refuses truncated and sparse captures until a complete capture arrives', async () => {
+  const truncated = snapshot(undefined, { truncated: true });
+  const sparse = snapshot(undefined, {
+    snapshotQuality: {
+      state: 'sparse',
+      backend: 'tree',
+      reason: 'only root visible',
+      reasonCode: 'sparse-tree',
+    },
+  });
+  const device = absentDevice([truncated, sparse, snapshot()], 'android');
+
+  const result = await device.selectors.wait({
+    session: 'default',
+    target: { kind: 'absent-text', text: 'Loading', timeoutMs: 1000 },
+  });
+
+  assert.equal(result.kind, 'absent');
+  assert.ok(result.waitedMs > 0);
+});
+
 test('wait absent succeeds immediately when the selector has zero matches', async () => {
   const result = await waitAbsent(absentDevice([snapshot()]));
 

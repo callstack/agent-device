@@ -141,11 +141,11 @@ function parseAbsentKeyword(args: string[], timeoutMs: number | null): WaitParse
 function formatAbsentSelectorMessage(selectorArgs: string[]): string {
   const raw = selectorArgs.join(' ');
   if (/^text(?:\s|$)/.test(raw)) {
-    return `wait absent requires a selector. To wait for exact text to disappear, use a text= selector, for example wait absent 'text="Refreshing content"'. The wait text command matches a substring.`;
+    return `wait absent requires a selector or text. Use wait absent text "<text>" [timeoutMs] for a substring, or wait absent 'text="Refreshing content"' for an exact selector.`;
   }
   return raw.length > 0
-    ? `wait absent requires one valid selector; received "${raw}". Use wait absent '<selector>' [timeoutMs].`
-    : 'wait absent requires <selector> [timeoutMs].';
+    ? `wait absent requires one valid selector; received "${raw}". Use wait absent '<selector>' [timeoutMs] or wait absent text "<text>" [timeoutMs].`
+    : 'wait absent requires <selector> [timeoutMs] or text <text> [timeoutMs].';
 }
 
 /**

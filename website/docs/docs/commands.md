@@ -1106,7 +1106,7 @@ Exact behavior: `agent-device help audit`.
 Wait for a duration, text, selector, strict absence, or stable UI.
 
 ```bash
-agent-device wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs] [--timeout <ms>]
+agent-device wait <ms>|text <text>|@ref|<selector>|absent text <text> [timeoutMs]|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs] [--timeout <ms>]
 ```
 
 Also accepts: [common options](#common-options): `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
