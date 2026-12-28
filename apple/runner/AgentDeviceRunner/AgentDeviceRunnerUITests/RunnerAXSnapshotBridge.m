@@ -840,7 +840,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   if ([value isKindOfClass:NSDictionary.class]) {
     CGPoint point = CGPointZero;
     if (CGPointMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)value, &point)) {
-      return [NSValue valueWithCGPoint:point];
+      return [NSValue valueWithBytes:&point objCType:@encode(CGPoint)];
     }
   }
   return nil;

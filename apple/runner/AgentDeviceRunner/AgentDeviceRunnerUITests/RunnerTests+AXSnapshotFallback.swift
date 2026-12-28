@@ -231,6 +231,7 @@ extension RunnerTests {
         let probeDeadline = min(deadline, Date(timeIntervalSinceNow: 0.25))
         Self.markUnclippedScrollContainers(
           &nodes,
+          viewport: viewport,
           elementForIndex: { index in
             let element = elements[index]
             return element is NSNull ? nil : element

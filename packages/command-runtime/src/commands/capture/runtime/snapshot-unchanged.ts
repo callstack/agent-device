@@ -98,7 +98,6 @@ type ComparableSnapshotNode = Omit<
   | 'visibleToUser'
   | 'importantForAccessibility'
   | 'userInteractionEnabled'
-  | 'clipsToBounds'
   | 'inheritsLabel'
   | 'inheritsIdentifier'
   | 'iosValueSemantics'
@@ -140,6 +139,7 @@ const PRESENTATION_SCALAR_FIELDS = {
   focusable: true,
   longClickable: true,
   scrollable: true,
+  clipsToBounds: true,
   bundleId: true,
   systemBar: true,
   appName: true,

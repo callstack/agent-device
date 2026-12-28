@@ -110,6 +110,7 @@ export function traversalDecision(
     intersectsClip,
     type,
     hasChildren,
+    node.clipsToBounds,
   );
   const visible =
     presentationVisible(policy, parentTraversal.projectedOut, hasFrame, intersectsClip) &&
@@ -163,9 +164,13 @@ function descendantsProjectedOut(
   intersectsClip: boolean,
   type: string,
   hasChildren: boolean,
+  clipsToBounds: boolean | undefined,
 ): boolean {
   if (policy === 'plain-viewport') return !intersectsClip;
-  return parentProjectedOut || (hasFrame && !intersectsClip && ownsDescendants(type, hasChildren));
+  return (
+    parentProjectedOut ||
+    (hasFrame && !intersectsClip && ownsDescendants(type, hasChildren, clipsToBounds))
+  );
 }
 
 function presentationVisible(
@@ -225,8 +230,15 @@ function hiddenContentFrame(
   return normalizeRect(node.rect);
 }
 
-function ownsDescendants(type: string, hasChildren: boolean): boolean {
-  return hasChildren && (type === 'cell' || SCROLL_CONTAINER_TYPES.has(type));
+function ownsDescendants(
+  type: string,
+  hasChildren: boolean,
+  clipsToBounds: boolean | undefined,
+): boolean {
+  return (
+    hasChildren &&
+    (type === 'cell' || (clipsToBounds !== false && SCROLL_CONTAINER_TYPES.has(type)))
+  );
 }
 
 function ownsScrollAnchor(

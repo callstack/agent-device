@@ -594,8 +594,10 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   walk(tree, NO);
 
   NSUInteger remaining = kMaxOverflowProbesTotal;
+  CFAbsoluteTime probeDeadline = CFAbsoluteTimeGetCurrent() + 0.25;
   NSMapTable<NSMutableDictionary *, NSValue *> *probed = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
   for (NSUInteger i = 0; i < scrollers.count && remaining > 0; i++) {
+    if (CFAbsoluteTimeGetCurrent() >= probeDeadline) return;
     NSMutableArray<NSDictionary *> *candidates = scrollerCandidates[i];
     if (candidates.count == 0) continue;
     [candidates sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
@@ -609,6 +611,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     CGRect scrollerFrame = CGRectZero;
     if (!readNodeRect(scrollers[i], &scrollerFrame)) continue;
     for (NSUInteger c = 0; c < limit; c++) {
+      if (CFAbsoluteTimeGetCurrent() >= probeDeadline) return;
       NSMutableDictionary *candidate = candidates[c][@"node"];
       CGRect candidateFrame = CGRectZero;
       if (!readNodeRect(candidate, &candidateFrame)) continue;

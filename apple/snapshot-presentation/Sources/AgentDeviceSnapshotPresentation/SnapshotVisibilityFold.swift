@@ -118,6 +118,7 @@ public enum SnapshotVisibilityFold {
       intersectsClip: intersects,
       typeName: node.type,
       hasChildren: hasChildren,
+      clipsToBounds: node.clipsToBounds,
       cursor: parent.cursor,
       policy: policy
     )

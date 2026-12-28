@@ -339,6 +339,7 @@ extension RunnerTests {
       let probeDeadline = min(processingDeadline, Date(timeIntervalSinceNow: 0.25))
       Self.markUnclippedScrollContainers(
         &nodes,
+        viewport: context.viewport,
         elementForIndex: { snapshotsByIndex[$0].flatMap { RunnerAXSnapshotBridge.accessibilityElement(of: $0) } },
         deadline: probeDeadline
       )
@@ -358,19 +359,27 @@ extension RunnerTests {
 
   static func markUnclippedScrollContainers(
     _ nodes: inout [RawAXNode],
+    viewport: SnapshotViewport,
     elementForIndex: (Int) -> Any?,
     deadline: Date
   ) {
     var screen = CGRect.zero
     for node in nodes where node.type == "Application" || node.type == "Window" {
       let frame = node.rect.cgRect
-      if !frame.isNull, !frame.isEmpty, frame.width.isFinite, frame.height.isFinite,
+      if !frame.isNull, !frame.isEmpty, frame.minX.isFinite, frame.minY.isFinite,
+         frame.width.isFinite, frame.height.isFinite,
          frame.width * frame.height > screen.width * screen.height
       {
         screen = frame
       }
     }
     if screen.isEmpty { return }
+    let screenOriginOffset: CGPoint
+    if let viewportRect = viewport.rect, screen.origin == .zero, viewportRect.origin != .zero {
+      screenOriginOffset = viewportRect.origin
+    } else {
+      screenOriginOffset = .zero
+    }
 
     func containsRect(_ outer: CGRect, _ inner: CGRect) -> Bool {
       let eps: CGFloat = 0.5
@@ -428,7 +437,14 @@ extension RunnerTests {
         if let cached = points[candidate.at] {
           point = cached
         } else if let element = elementForIndex(candidate.at) {
-          let probed = RunnerAXSnapshotBridge.visiblePoint(of: element, before: deadline)?.cgPointValue
+          let probed: CGPoint?
+          if let value = RunnerAXSnapshotBridge.visiblePoint(of: element, before: deadline) {
+            var decoded = CGPoint.zero
+            value.getValue(&decoded)
+            probed = CGPoint(x: decoded.x - screenOriginOffset.x, y: decoded.y - screenOriginOffset.y)
+          } else {
+            probed = nil
+          }
           points[candidate.at] = probed
           point = probed
         } else {

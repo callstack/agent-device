@@ -426,6 +426,7 @@ function markUnclippedScrollContainers(
         SCROLL_CONTAINER_TYPES.has(ancestor.type) &&
         ancestor.rect &&
         isPositiveFiniteRect(ancestor.rect) &&
+        isRectVisibleInViewport(ancestor.rect, viewport) &&
         !containsPoint(ancestor.rect, point.x, point.y)
       ) {
         ancestor.clipsToBounds = false;
