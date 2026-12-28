@@ -107,6 +107,7 @@ export type SessionOpenResult =
       response: DaemonResponse;
       ref: SessionRef;
       launchedAtMs: number | undefined;
+      launchedPid: number | undefined;
       endedBy: OpenApplicationOutcome['endedBy'];
     }>
   | Readonly<{ type: 'response'; response: DaemonResponse }>;
@@ -476,6 +477,7 @@ async function dispatchAndPublishOpen(
     type: 'opened',
     ref: nextRef,
     launchedAtMs: outcome.launchedAtMs,
+    launchedPid: outcome.launchedPid,
     endedBy: outcome.endedBy,
     response: {
       ok: true,

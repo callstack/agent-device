@@ -419,6 +419,7 @@ export async function handleSessionOpenCommands(
     openResponse,
     ref: result.ref,
     launchedAtMs: result.launchedAtMs,
+    launchedPid: result.launchedPid,
     endedBy: result.endedBy,
   });
 }
