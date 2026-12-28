@@ -19,6 +19,22 @@ type AppleSelectorQueryRequest = Readonly<{
   signal: AbortSignal;
 }>;
 
+function buildRunnerCallOptions(
+  request: AppleSelectorQueryRequest,
+  input: Pick<QuerySelectorInput, 'options' | 'execution' | 'signal'>,
+): RunnerCallOptions {
+  const signal = input.signal ? AbortSignal.any([request.signal, input.signal]) : request.signal;
+  signal.throwIfAborted();
+  // Same projection bindAppleFindTextRuntime builds: the execution context is exactly the
+  // runner-call fields, with the composed signal replacing the caller's own.
+  const surface = input.options?.surface ?? input.execution?.surface;
+  return {
+    ...input.execution,
+    ...(surface === undefined ? {} : { surface }),
+    signal,
+  };
+}
+
 /**
  * The runner's live, tree-independent node read. The daemon never asks the runner a question
  * itself: an owner that exposes this conditional operation answers with the geometry the runner
@@ -34,18 +50,7 @@ export function bindAppleQuerySelectorRuntime(
 ): Pick<SelectorObservationRuntimeOperations, 'querySelector'> {
   return Object.freeze({
     querySelector: async (input: QuerySelectorInput): Promise<QuerySelectorResult> => {
-      const signal = input.signal
-        ? AbortSignal.any([request.signal, input.signal])
-        : request.signal;
-      signal.throwIfAborted();
-      // Same projection bindAppleFindTextRuntime builds: the execution context is exactly the
-      // runner-call fields, with the composed signal replacing the caller's own.
-      const surface = input.options?.surface ?? input.execution?.surface;
-      const options: RunnerCallOptions = {
-        ...input.execution,
-        ...(surface === undefined ? {} : { surface }),
-        signal,
-      };
+      const options = buildRunnerCallOptions(request, input);
       // Deferred exactly like the retired daemon-side edge: the runner client binds its host at
       // evaluation, so mechanics load on the first read, never with the runtime façade.
       const { queryAppleRunnerSelector } = await import('./core/runner-selector-query.ts');
@@ -77,16 +82,7 @@ export function bindAppleReadTouchReceiverRuntime(
 ): Pick<SelectorObservationRuntimeOperations, 'readTouchReceiver'> {
   return Object.freeze({
     readTouchReceiver: async (input: ReadTouchReceiverInput): Promise<TouchReceiverVerdict> => {
-      const signal = input.signal
-        ? AbortSignal.any([request.signal, input.signal])
-        : request.signal;
-      signal.throwIfAborted();
-      const surface = input.options?.surface ?? input.execution?.surface;
-      const options: RunnerCallOptions = {
-        ...input.execution,
-        ...(surface === undefined ? {} : { surface }),
-        signal,
-      };
+      const options = buildRunnerCallOptions(request, input);
       const { readAppleRunnerTouchReceiver } = await import('./core/runner-selector-query.ts');
       const data = await readAppleRunnerTouchReceiver(
         request.device,

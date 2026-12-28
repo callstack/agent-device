@@ -1,7 +1,7 @@
 import { buildCoordinateTapTextInputEvidence } from './coordinate-tap-text-input-evidence.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { bindInteractionSession } from './interaction-session.ts';
-import { isHandheldAppleDevice, publicPlatformString } from '@agent-device/kernel/device';
+import { publicPlatformString } from '@agent-device/kernel/device';
 import { AppError as KernelAppError } from '@agent-device/kernel/errors';
 import type {
   AgentDeviceBackend,
@@ -181,7 +181,7 @@ function readTouchReceiverProbe(
 ): InteractionRuntimeInput['probeTouchReceiver'] {
   const readTouchReceiver =
     params.touchExecutor?.readTouchReceiver ?? params.gestures?.readTouchReceiver;
-  if (!readTouchReceiver || !isHandheldAppleDevice(session.device)) return undefined;
+  if (!readTouchReceiver) return undefined;
   return async (target, signal) =>
     await probeIosTouchReceiver({
       session,

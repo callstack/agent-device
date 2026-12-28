@@ -117,7 +117,7 @@ export type ReadTouchReceiverRuntimeOperations = Pick<
 export type SelectorObservationRuntimeOperationFacts = Readonly<{
   findText: RuntimeOperationFact;
   querySelector: RuntimeOperationFact;
-  readTouchReceiver: RuntimeOperationFact;
+  readTouchReceiver?: RuntimeOperationFact;
 }>;
 
 export function selectorObservationRuntimeOperationFacts(
@@ -126,6 +126,6 @@ export function selectorObservationRuntimeOperationFacts(
   return Object.freeze({
     findText: input.findText,
     querySelector: input.querySelector,
-    readTouchReceiver: input.readTouchReceiver,
+    ...(input.readTouchReceiver ? { readTouchReceiver: input.readTouchReceiver } : {}),
   });
 }

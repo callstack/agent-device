@@ -275,7 +275,6 @@ export function createHarmonyPlatformRuntime(
         ...selectorObservationRuntimeOperationFacts({
           findText: snapshotKindUnavailable,
           querySelector: snapshotKindUnavailable,
-          readTouchReceiver: snapshotKindUnavailable,
         }),
         ...viewportRuntimeOperationFacts({ setViewport: viewportUnavailable }),
         ...focusRuntimeOperationFacts({ focus: harmonyFocusFact(device) }),

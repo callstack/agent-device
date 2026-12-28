@@ -177,7 +177,6 @@ export function limrunAppLogFacts(
             ...selectorObservationRuntimeOperationFacts({
               findText: customSnapshotUnavailable,
               querySelector: customSnapshotUnavailable,
-              readTouchReceiver: customSnapshotUnavailable,
             }),
             ...elementTextRuntimeOperationFacts({ readTextAtPoint: available }),
           }

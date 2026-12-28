@@ -221,7 +221,6 @@ function revylOperationFacts(
     ...selectorObservationRuntimeOperationFacts({
       findText: elementTextUnavailable,
       querySelector: elementTextUnavailable,
-      readTouchReceiver: elementTextUnavailable,
     }),
     ...viewportRuntimeOperationFacts({ setViewport: viewportUnavailable }),
     ...revylInteractionOperationFacts(),

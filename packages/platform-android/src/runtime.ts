@@ -369,7 +369,6 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
         ...selectorObservationRuntimeOperationFacts({
           findText: snapshotKindUnavailable,
           querySelector: snapshotKindUnavailable,
-          readTouchReceiver: snapshotKindUnavailable,
         }),
         ...viewportRuntimeOperationFacts({ setViewport: viewportUnavailable }),
         ...focusRuntimeOperationFacts({ focus: androidTouchFact(device) }),

@@ -98,7 +98,10 @@ export async function admitRuntimeOperations(
   const inspect = requireFactsInspection(request.inspectFacts);
   const facts = await inspect(request.device, request.required);
   for (const operation of request.required) {
-    const operationFact = facts.operations[operation];
+    const operationFact = facts.operations[operation] ?? {
+      available: false as const,
+      reason: 'owner-capability-missing' as const,
+    };
     const fact =
       request.subject === undefined
         ? operationFact
