@@ -69,7 +69,7 @@ describe('openCliOutput', () => {
     });
 
     expect(output.text).toBe(
-      'Opened: default\nDevice: iPhone 17, the newest of 15 shut-down devices',
+      'Opened: default\nDevice: iPhone 17 (newest available; no simulator was booted)',
     );
   });
 

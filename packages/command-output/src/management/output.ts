@@ -107,9 +107,7 @@ export async function openCliOutput(
   const data = serializeOpenResult(result);
   const lines = [readCommandMessage(data)].filter((line): line is string => Boolean(line));
   if (result.device && result.selection?.reason === 'newest-bootable-local') {
-    lines.push(
-      `Device: ${result.device.name}, the newest of ${result.selection.candidateCount} shut-down devices`,
-    );
+    lines.push(`Device: ${result.device.name} (newest available; no simulator was booted)`);
   }
   if (reader === 'terminal' && typeof data.sessionStateDir === 'string') {
     lines.push(`Session state: ${data.sessionStateDir}`);

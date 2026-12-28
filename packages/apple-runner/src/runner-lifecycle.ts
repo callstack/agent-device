@@ -69,7 +69,10 @@ const RUNNER_PREPARE_REASONS = {
   rebuiltRunnerUnhealthy: { reason: 'prepare_rebuilt_runner_unhealthy' },
 } as const satisfies ReasonTable<'prepare'>;
 
-export type PrepareIosRunnerOptions = AppleRunnerPrepareOptions;
+export type PrepareIosRunnerOptions = Omit<AppleRunnerPrepareOptions, 'healthTimeoutMs'> & {
+  /** Without it, a launched runner gets the rest of its own readiness window. */
+  healthTimeoutMs?: number;
+};
 export type PrepareIosRunnerResult = AppleRunnerPrepareResult;
 
 const PREPARE_RUNNER_HEALTH_MAX_SESSION_ATTEMPTS = 2;
@@ -594,9 +597,11 @@ async function runPrepareHealthCheck(
   reason?: { recoveryReason?: string; failureReason?: string },
 ): Promise<PrepareIosRunnerResult> {
   const healthStartedAt = Date.now();
+  const { readRunnerStartupTimeoutMs } = await import('./runner-exchange.ts');
   const timeoutMs = readPreparePhaseTimeoutMs(
     options.prepareDeadline,
-    options.healthTimeoutMs,
+    options.healthTimeoutMs ??
+      (session.state === 'ready' ? undefined : readRunnerStartupTimeoutMs(session)),
     'runner_health',
   );
   const runner = await executeRunnerCommandWithSession(

@@ -127,6 +127,7 @@ import {
   createLocalAppleRunnerProvider,
   resolveAppleRunnerProvider,
   type AppleRunnerCommandOptions,
+  type AppleRunnerPrepareOptions,
   type AppleRunnerPrewarmOptions,
   type AppleRunnerProvider,
 } from './runner-provider.ts';
@@ -134,10 +135,8 @@ import { createRunnerPhaseBudget, ensureXctestrunArtifact } from './runner-xctes
 import {
   executeRunnerCommand,
   prepareLocalIosRunner,
-  type PrepareIosRunnerOptions,
   type PrepareIosRunnerResult,
 } from './runner-lifecycle.ts';
-import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 
 // --- Runner command execution ---
 
@@ -388,7 +387,7 @@ function runBestEffortIosRunnerPrewarm(params: {
 
 export async function prepareIosRunner(
   device: DeviceInfo,
-  options: PrepareIosRunnerOptions,
+  options: AppleRunnerPrepareOptions,
 ): Promise<PrepareIosRunnerResult> {
   validateRunnerDevice(device);
   assertRunnerRequestActive(options.requestId);
@@ -454,7 +453,6 @@ const LOCAL_APPLE_RUNNER_RUNTIME = createLocalAppleRunnerProvider(executeRunnerC
     await prepareLocalIosRunner(device, {
       ...runnerOptions,
       speculative: true,
-      healthTimeoutMs: RUNNER_COMMAND_TIMEOUT_MS,
     });
   },
 });
