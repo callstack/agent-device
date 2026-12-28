@@ -376,3 +376,36 @@ Host load precluded timing these cold-start checks.
 In the earlier comparison, excluding the first press of each pass left
 14 paired warm presses. Median / p95 times in milliseconds were 264 / 278
 for the CLI, 199 / 208 for the SDK and 128.5 / 226 for e2e.
+
+### Fixed helper against e2e
+
+On INV-0292, use the helper from `876a503349` and e2e `7c5e40ba`.
+Use a fresh disposable iPhone 17 on iOS 26.2. Run the SDK first,
+then e2e twice, then the SDK. Keep both engines in process.
+Time each operation to its return. Check the selected row in the
+fixture separately. Split the first visible tap from the warm taps.
+
+Both engines selected all 52 expected rows. No receipt error or XCTest
+runner was observed. Maximum one-minute and five-minute loads were
+16.35 and 23.97. Each cell gives median / p95 in milliseconds.
+
+| Operation | Trials per engine | SDK | e2e |
+| --- | ---: | ---: | ---: |
+| Warm visible press | 32 | 195 / 205 | 109 / 167 |
+| Call to touch-down | 32 | 138 / 148 | 75 / 131 |
+| Call to selection | 32 | 191 / 201 | 110 / 168 |
+| Short scroll | 14 | 1705 / 1844 | 2461 / 3955 |
+| Short scroll and press | 14 | 2149 / 2309 | 2714 / 4346 |
+| Far scroll and press | 4 | 6839 / 7670 | 8665 / 8784 |
+
+The first presses took 879 and 1018 ms for the SDK and 214 and 234 ms
+for e2e. The short scroll is part of the corresponding search. The
+touch-down and selection times describe the same 32 warm presses.
+The e2e call returned before selection on all 32 warm presses by a
+median of 1.7 ms. The SDK returned before selection once.
+
+A separate warm SDK profile showed two snapshot response batches
+totalling about 324 KB per press. The median time to contact dispatch
+was 138 ms. Touch-down followed at 142 ms and completion at 199 ms.
+Two process checks took about 11 ms combined. These measurements do
+not isolate the cost of transferring or parsing the snapshots.
