@@ -19,7 +19,10 @@ import {
   inboxRow,
   makeAndroidFreshnessSession,
 } from '../../__tests__/support/handlers/snapshot-handler.fixtures.ts';
-import { pendingSurfaceStabilization } from '../deferred-interaction-outcome.ts';
+import {
+  markPostOpenStabilization,
+  pendingSurfaceStabilization,
+} from '../deferred-interaction-outcome.ts';
 import { makeIosSession } from '../../__tests__/support/session-factories.ts';
 
 const captureSnapshotWithInteractor = vi.hoisted(() => vi.fn());
@@ -290,4 +293,38 @@ test('captureSnapshot keeps the screen-reader order estimate on the built snapsh
     logPath: '/tmp/snapshot-capture-test.log',
   });
   expect(await readSnapshotScreenReaderOrderEvidence(snapshot)).toBe(evidence);
+});
+
+test('a launch sample can only start a quiet pair and a changed screen needs two fresh captures', async () => {
+  vi.useFakeTimers();
+  try {
+    const session = makeIosSession('launch-baseline');
+    markPostOpenStabilization(session, 'observable');
+    const captureData = vi.fn(async (baseline?: true) => ({
+      producer: 'simulator-ax-bridge' as const,
+      backend: 'xctest' as const,
+      nodes: [
+        {
+          type: 'Button',
+          index: 0,
+          label: baseline ? 'Old' : 'Current',
+          rect: { x: 10, y: 30, width: 120, height: 60 },
+        },
+      ],
+    }));
+    const result = captureSnapshot({
+      session,
+      device: session.device,
+      flags: {},
+      logPath: '',
+      captureData,
+    });
+    await vi.advanceTimersByTimeAsync(199);
+    expect(captureData.mock.calls).toEqual([[true]]);
+    await vi.advanceTimersByTimeAsync(201);
+    expect(captureData.mock.calls).toEqual([[true], [], []]);
+    expect((await result).snapshot.nodes[0]?.label).toBe('Current');
+  } finally {
+    vi.useRealTimers();
+  }
 });

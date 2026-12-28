@@ -2,6 +2,7 @@ import {
   createIosSnapshotRequest,
   deriveIosCaptureHint,
 } from '@agent-device/capture-kit/ios-snapshot-planning';
+import type { SnapshotRuntimeAcquiredResult } from '@agent-device/contracts/snapshot-runtime';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type {
   PostOpenObservation,
@@ -79,6 +80,11 @@ export function hasSimulatorBridge(device: DeviceInfo): boolean {
 export function createLaunchObservationProbe(
   deps: Readonly<{
     source: SimulatorSnapshotSource;
+    onAcquired?: (
+      device: DeviceInfo,
+      target: SimulatorSnapshotTarget,
+      result: SnapshotRuntimeAcquiredResult,
+    ) => void;
     resolveTarget: SimulatorSnapshotTargetResolver['resolveTarget'];
     clock: PlatformRuntimeHost['clock'];
     isBridgeDisabled: (target: SimulatorSnapshotTarget) => boolean;
@@ -114,7 +120,10 @@ export function createLaunchObservationProbe(
           return probeFailed({ source: 'circuit' });
         }
         const outcome = await deps.source.acquire({ target, hint, signal });
-        if (outcome.stage !== 'failed') return { observation: 'observable' };
+        if (outcome.stage === 'acquired') {
+          deps.onAcquired?.(device, target, outcome);
+          return { observation: 'observable' };
+        }
         signal.throwIfAborted();
         const { kind, code } = outcome.failure;
         const windowMs = LAUNCH_TRANSITION_WINDOW_MS.get(code);

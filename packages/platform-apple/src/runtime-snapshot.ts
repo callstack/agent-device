@@ -97,6 +97,14 @@ export function bindAppleSnapshotRuntime(
       !input.options.transient &&
       input.options.acquisitionIntent !== 'surface-observation'
     ) {
+      if (input.firstScreenBaseline && !input.options.foregroundOwnerProof) {
+        const sample = await route.takeLaunchBaseline?.(
+          request.device,
+          input.options.appBundleId,
+          signal,
+        );
+        if (sample) return host.snapshot.presentIosAcquisition(sample, input.options);
+      }
       return pressCapture(input, input.options.appBundleId, signal);
     }
     return await route.capture(request.device, input, signal, async (fallbackInput, cause) => {
