@@ -5,7 +5,12 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { buildSimulatorInput } from './build.ts';
-import { sendSimulatorContact, sendSimulatorText, type SimulatorContact } from './contact.ts';
+import {
+  sendSimulatorContact,
+  sendSimulatorReturn,
+  sendSimulatorText,
+  type SimulatorContact,
+} from './contact.ts';
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
@@ -488,4 +493,66 @@ test('secure replacement travels only on stdin and never retries on unconfirmed 
   assert.equal(failure.details?.dispatched, 'unknown');
   assert.equal(JSON.stringify(failure).includes(text), false);
   assert.equal(run.sent().trim().split('\n').length, 1);
+});
+
+test('no coordinates are written until the sender is ready and the final check passes', async () => {
+  const run = helper();
+  const beforeDispatch = vi.fn(async () => {
+    assert.equal(run.sent().trim(), '{"prepare":true}');
+  });
+  const contact = sendSimulatorContact({ ...TAP, beforeDispatch });
+  await run.started;
+  assert.equal(beforeDispatch.mock.calls.length, 0);
+  run.reply({ ok: true, delivery: 'none' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(beforeDispatch.mock.calls.length, 1);
+  assert.equal(run.sent().trim().split('\n').length, 2);
+  await run.answer(COMPLETE);
+  await contact;
+});
+test('failed preparation cannot dispatch a contact', async () => {
+  const run = helper();
+  const beforeDispatch = vi.fn(async () => {});
+  const result = failureOf(sendSimulatorContact({ ...TAP, beforeDispatch }));
+  await run.started;
+  await run.answer('');
+  assert.equal((await result).details?.dispatched, 'no');
+  assert.equal(beforeDispatch.mock.calls.length, 0);
+  assert.equal(run.sent().trim(), '{"prepare":true}');
+});
+test('Return sends only field identity and accepts an unconfirmed submission', async () => {
+  const run = helper();
+  const enter = { identifier: 'password', secure: true };
+  const result = sendSimulatorReturn(TAP, enter);
+  await run.started;
+  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, enter });
+  await run.answer({ ok: true, delivery: 'sent' });
+  await result;
+});
+
+test('a refused final hit check closes the prepared sender without writing a plan', async () => {
+  const run = helper();
+  const refused = new AppError('COMMAND_FAILED', 'changed receiver', { dispatched: 'no' });
+  const result = failureOf(
+    sendSimulatorContact({
+      ...TAP,
+      beforeDispatch: async () => {
+        throw refused;
+      },
+    }),
+  );
+  await run.started;
+  run.reply({ ok: true, delivery: 'none' });
+  assert.equal(await result, refused);
+  assert.equal(run.inputEnded(), true);
+  assert.equal(run.sent().trim(), '{"prepare":true}');
+  run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
+});
+
+test('a Return acknowledgement cannot confirm touch delivery', async () => {
+  const run = helper();
+  const result = failureOf(sendSimulatorContact(TAP));
+  await run.started;
+  await run.answer({ ok: true, delivery: 'sent' });
+  assert.equal((await result).details?.dispatched, 'unknown');
 });

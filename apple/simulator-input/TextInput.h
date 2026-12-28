@@ -44,22 +44,42 @@ static NSString *fieldValue(id field) {
   return value;
 }
 
-static BOOL sendEdit(CFTypeRef client, NSString *text) {
-  if (!text.length) {
-    CFTypeRef (*key)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, Boolean, uint32_t) =
-      dlsym(RTLD_DEFAULT, "IOHIDEventCreateKeyboardEvent");
-    if (!key) return NO;
-    CFTypeRef down = key(NULL, mach_absolute_time(), 7, 42, true, 0);
-    CFTypeRef up = key(NULL, mach_absolute_time(), 7, 42, false, 0);
-    BOOL ready = down && up && !inputStopped();
-    if (ready) {
-      dispatchEvent(client, down);
-      dispatchEvent(client, up);
-    }
-    if (down) CFRelease(down);
-    if (up) CFRelease(up);
-    return ready;
+static BOOL sendKey(CFTypeRef client, uint32_t usage) {
+  CFTypeRef (*key)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, Boolean, uint32_t) =
+    dlsym(RTLD_DEFAULT, "IOHIDEventCreateKeyboardEvent");
+  if (!key) return NO;
+  CFTypeRef down = key(NULL, mach_absolute_time(), 7, usage, true, 0);
+  CFTypeRef up = key(NULL, mach_absolute_time(), 7, usage, false, 0);
+  BOOL ready = down && up && !inputStopped();
+  if (ready) {
+    dispatchEvent(client, down);
+    dispatchEvent(client, up);
   }
+  if (down) CFRelease(down);
+  if (up) CFRelease(up);
+  return ready;
+}
+
+static Outcome sendReturn(NSDictionary *plan) {
+  Outcome refused = {.delivery = @"none", .failure = fail(@"keyboard_return_unavailable", @"Return requires the same focused app field")};
+  NSDictionary *field = plan[@"enter"];
+  if (![field isKindOfClass:NSDictionary.class] || ![field[@"identifier"] isKindOfClass:NSString.class] ||
+      ![field[@"identifier"] length] || ![field[@"secure"] isKindOfClass:NSNumber.class] ||
+      ![plan[@"expectedPid"] isKindOfClass:NSNumber.class]) return refused;
+  const int pid = [plan[@"expectedPid"] intValue];
+  id focused = focusedField(pid, field);
+  if (!focused) return refused;
+  CFTypeRef client = createClient(NULL);
+  if (!client) return refused;
+  BOOL sent = stillFocused(focused, pid, field) && sendKey(client, 40);
+  if (sent) usleep(100000); // Allow the event client to flush both keys before release.
+  CFRelease(client);
+  // Return can navigate or dismiss the keyboard. Never repeat it based on the next screen.
+  return sent ? (Outcome){.delivery = @"sent"} : refused;
+}
+
+static BOOL sendEdit(CFTypeRef client, NSString *text) {
+  if (!text.length) return sendKey(client, 42);
   CFTypeRef (*unicodeEvent)(CFAllocatorRef, uint64_t, const uint8_t *, CFIndex, uint32_t, uint32_t) =
     dlsym(RTLD_DEFAULT, "IOHIDEventCreateUnicodeEvent");
   if (!unicodeEvent) return NO;

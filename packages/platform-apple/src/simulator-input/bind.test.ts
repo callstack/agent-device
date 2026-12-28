@@ -4,15 +4,20 @@ import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { ios } from '../snapshot-route.fixtures.ts';
 import { bindNativeSimulatorInput } from './bind.ts';
-import { sendSimulatorContact, sendSimulatorText } from './contact.ts';
+import { sendSimulatorContact, sendSimulatorReturn, sendSimulatorText } from './contact.ts';
 
 vi.mock('./contact.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./contact.ts')>()),
   prepareSimulatorContact: vi.fn(),
-  sendSimulatorContact: vi.fn(),
+  sendSimulatorReturn: vi.fn(),
+  sendSimulatorContact: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
+    await contact.beforeDispatch?.();
+    delivered();
+  }),
   sendSimulatorText: vi.fn(),
 }));
 
+const delivered = vi.fn();
 const appBundleId = 'dev.example';
 const point = { x: 20, y: 120 };
 const rect = { x: 0, y: 100, width: 390, height: 50 };
@@ -30,6 +35,7 @@ const tap = {
   options: { button: 'primary', count: 1, intervalMs: 0, holdMs: 0, jitterPx: 0, doubleTap: false },
 } as const;
 function setup(nodes: RawSnapshotNode[] = [node]) {
+  delivered.mockClear();
   vi.mocked(sendSimulatorContact).mockClear();
   const nativeHitTest = vi.fn(async (): Promise<{ pid: number; node: RawSnapshotNode }> => hit);
   const binding = bindNativeSimulatorInput(ios, new AbortController().signal, {
@@ -62,13 +68,13 @@ test('a receiver in another process at dispatch prevents contact', async () => {
   await querySelector(probe);
   nativeHitTest.mockResolvedValueOnce({ ...hit, pid: 20 });
   await expect(tapPoint(tap)).rejects.toMatchObject(refused);
-  expect(sendSimulatorContact).not.toHaveBeenCalled();
+  expect(delivered).not.toHaveBeenCalled();
 });
 test('ambiguous hits cannot authorize taps', async () => {
   const { querySelector, tapPoint } = setup([node, { ...node, index: 1 }]);
   await expect(querySelector(probe)).rejects.toMatchObject(refused);
   await expect(tapPoint(tap)).rejects.toMatchObject(refused);
-  expect(sendSimulatorContact).not.toHaveBeenCalled();
+  expect(delivered).not.toHaveBeenCalled();
 });
 
 test('a UIKit cell proxy needs the same identifier, label and frame as its concrete hit', async () => {
@@ -158,7 +164,7 @@ test('a mismatched, anonymous or ambiguous field cannot receive input', async ()
     await expect(fillPoint(fill)).rejects.toMatchObject(refused);
     await expect(fillPoint({ ...fill, target: undefined })).rejects.toMatchObject(refused);
     expect(sendSimulatorText).not.toHaveBeenCalled();
-    expect(sendSimulatorContact).not.toHaveBeenCalled();
+    expect(delivered).not.toHaveBeenCalled();
   }
 });
 test('secure fill refuses unsupported characters before focus and carries the secure trait on clear', async () => {
@@ -217,5 +223,20 @@ test('a changed receiver prevents holding a different app control', async () => 
   await expect(
     longPressPoint({ point, appBundleId, targetIdentifier: 'row' }),
   ).rejects.toMatchObject(refused);
-  expect(sendSimulatorContact).not.toHaveBeenCalled();
+  expect(delivered).not.toHaveBeenCalled();
+});
+
+test('Return needs a single identified, focused app field and makes no visibility claim', async () => {
+  const field = { ...node, type: 'SecureTextField', focused: true };
+  const input = { options: { appBundleId } };
+  const { keyboardEnter, keyboardStatus } = setup([field]);
+  expect(await keyboardStatus(input)).toEqual({ kind: 'keyboard', visible: false });
+  expect(await keyboardEnter(input)).toEqual({ kind: 'visibility-echo' });
+  expect(sendSimulatorReturn).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+    { identifier: 'row', secure: true },
+  );
+  for (const nodes of [[node], [field, { ...node, index: 1 }]])
+    await expect(setup(nodes).keyboardEnter(input)).rejects.toMatchObject(refused);
+  expect(sendSimulatorReturn).toHaveBeenCalledTimes(1);
 });

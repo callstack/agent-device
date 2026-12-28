@@ -12,6 +12,7 @@ import {
   prepareSimulatorContact,
   sendSimulatorContact,
   sendSimulatorText,
+  sendSimulatorReturn,
   validateSimulatorText,
 } from './contact.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
@@ -35,7 +36,14 @@ export function bindNativeSimulatorInput(
   runtimeLifetime?: AbortSignal,
 ): Pick<
   PlatformRuntimeOperations,
-  'tapPoint' | 'longPressPoint' | 'querySelector' | 'typeText' | 'scrollDirection' | 'fillPoint'
+  | 'keyboardStatus'
+  | 'keyboardEnter'
+  | 'tapPoint'
+  | 'longPressPoint'
+  | 'querySelector'
+  | 'typeText'
+  | 'scrollDirection'
+  | 'fillPoint'
 > {
   function target(expectedPid: number) {
     return { udid: simulatorAddressFor(device).udid, expectedPid, signal, runtimeLifetime };
@@ -92,18 +100,20 @@ export function bindNativeSimulatorInput(
   async function press(point: Point, hit: NativeAxHit, durationMs = 50) {
     if (!route.nativeHitTest) refuse('receiver probe is unavailable');
     const { pid, node } = hit;
-    const current = await route.nativeHitTest(device, pid, point, signal);
-    if (
-      !current ||
-      current.pid !== pid ||
-      !isSameElement(node, current.node) ||
-      current.node.enabled === false ||
-      current.node.visibleToUser === false
-    )
-      refuse('receiver changed');
-    signal.throwIfAborted();
     await sendSimulatorContact({
       ...target(pid),
+      beforeDispatch: async () => {
+        const current = await route.nativeHitTest?.(device, pid, point, signal);
+        if (
+          !current ||
+          current.pid !== pid ||
+          !isSameElement(node, current.node) ||
+          current.node.enabled === false ||
+          current.node.visibleToUser === false
+        )
+          refuse('receiver changed');
+        signal.throwIfAborted();
+      },
       points: [
         { ...point, ms: 0 },
         { ...point, ms: durationMs },
@@ -114,7 +124,59 @@ export function bindNativeSimulatorInput(
   // The shared press guard compares the measured receiver with the requested target.
   // Bind its reading to one dispatch and recheck the receiver before contact.
   let pending: { point: Point; app: string; hit: NativeAxHit } | undefined;
+  async function keyboardOwner(
+    input: Parameters<PlatformRuntimeOperations['keyboardEnter']>[0],
+    enter: boolean,
+  ) {
+    pending = undefined;
+    const app = input.options?.appBundleId;
+    if (!app || input.execution?.surface === 'springboard') refuse('an app session is required');
+    if (enter) await prepareSimulatorContact(signal);
+    const snapshot = await route.captureForegroundOwner(
+      device,
+      { options: { appBundleId: app } },
+      signal,
+    );
+    const owner = portraitOwner(snapshot, app);
+    if (!owner) refuse('foreground portrait owner is unknown');
+    return owner;
+  }
   return {
+    keyboardStatus: async (input) => {
+      const {
+        snapshot: { keyboard },
+      } = await keyboardOwner(input, false);
+      if (
+        !keyboard ||
+        !('treeBound' in keyboard) ||
+        !keyboard.treeBound ||
+        !['visible', 'derived', 'absent'].includes(keyboard.kind)
+      )
+        refuse('keyboard visibility is unknown');
+      return { kind: 'keyboard', visible: keyboard.kind !== 'absent' };
+    },
+    keyboardEnter: async (input) => {
+      const {
+        pid,
+        snapshot: { nodes },
+      } = await keyboardOwner(input, true);
+      const fields = nodes?.filter(
+        (n) => n.focused && (n.type === 'TextField' || n.type === 'SecureTextField'),
+      );
+      const field = fields?.[0];
+      if (
+        !field?.identifier?.trim() ||
+        fields?.length !== 1 ||
+        field.enabled === false ||
+        nodes?.filter((n) => n.identifier === field.identifier).length !== 1
+      )
+        refuse('Return requires a unique focused field');
+      await sendSimulatorReturn(target(pid), {
+        identifier: field.identifier,
+        secure: field.type === 'SecureTextField',
+      });
+      return { kind: 'visibility-echo' };
+    },
     scrollDirection: async (input) => {
       pending = undefined;
       return scrollOnSimulator(

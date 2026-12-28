@@ -94,7 +94,6 @@ test('operations that need the runner are refused at admission and left unbound'
     'performGesturePlan',
     'readTextAtPoint',
     'readAlert',
-    'keyboardStatus',
     'home',
     'writeClipboard',
     'accessibilityAudit',
@@ -109,6 +108,8 @@ test('operations that need the runner are refused at admission and left unbound'
     expect(operations[refused], refused).toBeUndefined();
   }
   for (const served of [
+    'keyboardStatus',
+    'keyboardEnter',
     'typeText',
     'fillPoint',
     'tapPoint',

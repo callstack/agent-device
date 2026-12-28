@@ -459,6 +459,9 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           device: request.device,
           signal: request.scope.signal,
         }),
+        ...(nativeInput
+          ? { keyboardEnter: nativeInput.keyboardEnter, keyboardStatus: nativeInput.keyboardStatus }
+          : {}),
         ...createAppleFoldableOperations({
           device: request.device,
           signal: request.scope.signal,

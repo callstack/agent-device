@@ -2,10 +2,12 @@
 //
 // Send the next line only after a complete reply.
 // stdin:  one JSON line {"expectedPid":pid,"points":[[x,y,ms],...],"settled":bool}, in portrait points.
+//         {"prepare":true} waits for a sender with a delivery observer.
+//         A Return plan uses {"expectedPid":pid,"enter":{"identifier":string,"secure":bool}}.
 //         A text plan uses {"expectedPid":pid,"text":string} instead.
 //         Keep stdin open: its end cancels the contact, so a host that dies leaves no finger down.
 // stdout: one JSON line {"ok","reason","message","delivery",...}. `delivery` is what the caller may assume:
-//         none (no touch was sent), cancelled, unconfirmed (it may have acted) or complete.
+//         none (no touch was sent), cancelled, unconfirmed (it may have acted), complete or sent (Return only, no submission proof).
 //
 // Two processes run. This one supervises (Supervisor.h), and its child sends the contact. Either one ends the
 // contact when the other dies. Nothing is sent again after a failure.
@@ -539,12 +541,6 @@ static Outcome sendContact(void) {
   const BOOL settled = [plan[@"settled"] boolValue];
   atomic_store(&shared.expected, [plan[@"expectedPid"] intValue]);
   atomic_store(&shared.askedAt, -1);
-  // Subscribe before the first AX round trip. A tap has no scroll preparation
-  // window between registering with backboardd and dispatching the down event.
-  if (!observeDelivery()) {
-    outcome.failure = fail(@"unavailable", @"touch delivery observation is unavailable; nothing was sent");
-    return outcome;
-  }
   int front = 0;
   id wrapper = ask(frontApp(&front), "uiElement");
   if (front != atomic_load(&shared.expected)) {
@@ -596,6 +592,13 @@ static pid_t spawnSender(int *link) {
     close(ends[0]);
     return -1;
   }
+  struct pollfd channel = {.fd = ends[0], .events = POLLIN};
+  char ack = 0;
+  if (poll(&channel, 1, 10000) <= 0 || read(ends[0], &ack, 1) != 1 || ack != 'P') {
+    close(ends[0]);
+    superviseReap(pid, true, kReapLimitMs);
+    return -1;
+  }
   *link = ends[0];
   return pid;
 }
@@ -628,8 +631,14 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   Outcome outcome = {.delivery = @"none"};
   size_t count = 0;
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
-  if ([plan isKindOfClass:NSDictionary.class] && plan[@"text"]) {
-    outcome = typeText(plan);
+  if ([plan isEqual:@{@"prepare": @YES}]) {
+    if (!worker->pid) worker->pid = spawnSender(&worker->link);
+    *ready = worker->pid > 0;
+    if (!*ready) outcome.failure = fail(@"unavailable", @"touch sender did not start");
+    return reportLine(outcome);
+  }
+  if ([plan isKindOfClass:NSDictionary.class] && (plan[@"text"] || plan[@"enter"])) {
+    outcome = plan[@"enter"] ? sendReturn(plan) : typeText(plan);
     *ready = !outcome.failure.reason;
     return reportLine(outcome);
   }
@@ -638,7 +647,7 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
     outcome.failure = fail(@"invalid-plan", [NSString stringWithFormat:@"a contact needs an app process and 2 or more points on the %gx%g screen, with rising times from 0; nothing was sent", screen.width, screen.height]);
     return reportLine(outcome);
   }
-  // The cancel exists before the child does. This process can then always end what the child began.
+  // Prepare cancellation before the sender receives any coordinates.
   Ending ending = {.client = createClient(NULL)};
   NSString *noSender = ending.client ? selectSender(ending.client, &touchscreen) : @"the simulator has no event system";
   if (!noSender) ending.cancel = createFrame(CGPointMake(points[0].x / screen.width, points[0].y / screen.height), kRange | kTouch | kCancel, false);
@@ -697,7 +706,7 @@ int main(int argc, char **argv) {
       supervisor = getppid();
       // Only the link stops the child, so that it hears one voice.
       for (int index = 0; index < 3; index++) signal(stops[index], SIG_IGN);
-      if (resolveFunctions()) _exit(1);
+      if (resolveFunctions() || !observeDelivery() || !sendAll(kLink, "P", 1)) _exit(1);
       while (true) {
         @autoreleasepool {
           atomic_store(&finished, false);

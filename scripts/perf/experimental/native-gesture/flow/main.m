@@ -44,7 +44,7 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     [super sendEvent:event];
 }
 @end
-@interface ViewController : UIViewController <UITableViewDelegate, UITableViewDataSource>
+@interface ViewController : UIViewController <UITableViewDelegate, UITableViewDataSource, UITextFieldDelegate>
 @property(nonatomic,strong) UIScrollView *rail;
 @property(nonatomic,strong) UILabel *header;
 @property(nonatomic,strong) UITableView *table;
@@ -103,6 +103,7 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     if ([scenario isEqual:@"rail-keyboard"] || [scenario isEqual:@"keyboard"] || [scenario hasPrefix:@"type"]) {
         UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(12, 65, 92, 40)];
         field.accessibilityIdentifier = @"field";
+        field.delegate = self;
         field.placeholder = @"Input";
         field.secureTextEntry = [scenario hasPrefix:@"type-secure"];
         if ([scenario hasSuffix:@"-seeded"]) field.text = @"Seed";
@@ -120,6 +121,11 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
         }
     }
     logEvent(@"ready",@{@"images":images(),@"table":NSStringFromCGRect(self.table.frame)});
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    logEvent(@"return", @{@"secure":@(field.secureTextEntry), @"matched":@([field.text isEqual:@"Sample7!"])});
+    [field resignFirstResponder];
+    return YES;
 }
 - (void)edited:(UITextField *)field {
     if ([scenario isEqual:@"type-filter"]) field.text = field.text.uppercaseString;

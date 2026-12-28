@@ -17,6 +17,7 @@ type InputTarget = Readonly<{
   expectedPid: number;
   signal?: AbortSignal;
   runtimeLifetime?: AbortSignal;
+  beforeDispatch?: () => Promise<void>;
 }>;
 
 export type SimulatorContact = InputTarget &
@@ -28,10 +29,10 @@ export type SimulatorContact = InputTarget &
   }>;
 
 /** What the helper proved. Anything but `none` may have acted on the app. */
-type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete';
+type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete' | 'sent';
 type Report = Readonly<{ ok: boolean; delivery: Delivery; reason?: string; message?: string }>;
 
-const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete'];
+const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete', 'sent'];
 const MAX_POINTS = 2_000;
 const MAX_DURATION_MS = 10_000;
 const MAX_REPORT_CHARS = 16_384;
@@ -76,6 +77,18 @@ export function validateSimulatorText(text: string, fill?: FillField) {
     );
   }
 }
+export async function sendSimulatorReturn(target: InputTarget, field: FillField): Promise<void> {
+  if (!validTarget(target) || !field.identifier.trim())
+    throw notSent(new AppError('INVALID_ARGS', 'Return requires an identified app field.'));
+  return sendPlan(
+    target,
+    JSON.stringify({ expectedPid: target.expectedPid, enter: field }),
+    0,
+    false,
+    'sent',
+  );
+}
+
 export async function sendSimulatorText(
   target: InputTarget,
   text: string,
@@ -97,6 +110,7 @@ async function sendPlan(
   plan: string,
   durationMs: number,
   settledScroll: boolean,
+  expected: Delivery = 'complete',
 ): Promise<void> {
   const { signal } = contact;
   if (hasScopedAppleToolProvider()) {
@@ -117,7 +131,7 @@ async function sendPlan(
   }
   const report = await runHelper(contact, { binary, toolchain, plan, durationMs, settledScroll });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
-  if (report.ok && report.delivery === 'complete') return;
+  if (report.ok && report.delivery === expected) return;
   throw failureOf(
     report,
     new AppError('COMMAND_FAILED', report.message ?? 'the simulator input failed', {
@@ -297,7 +311,7 @@ async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> 
     supervisor = launchSupervisor(contact, helper, scope);
   }
   const { child, done, stop } = supervisor;
-  const line = Promise.withResolvers<void>();
+  let line = Promise.withResolvers<void>();
   let output = '';
   function receive(chunk: string) {
     if (output.length <= MAX_REPORT_CHARS) output += chunk;
@@ -309,6 +323,22 @@ async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> 
   signal?.addEventListener('abort', stop, { once: true });
   contact.runtimeLifetime?.addEventListener('abort', stop, { once: true });
   try {
+    if (contact.beforeDispatch) {
+      child.stdin?.write('{"prepare":true}\n');
+      await Promise.race([done, line.promise]);
+      const ack = readReport(output);
+      if (!ack.ok || ack.delivery !== 'none') {
+        stop();
+        return { ok: false, delivery: 'none', reason: 'sender-not-ready' };
+      }
+      output = '';
+      line = Promise.withResolvers<void>();
+      await contact.beforeDispatch();
+      if (!child.stdin?.writable || signal?.aborted || scope?.aborted) {
+        stop();
+        return { ok: false, delivery: 'none', reason: 'stopped' };
+      }
+    }
     child.stdin?.write(`${helper.plan}\n`);
     await Promise.race([done, line.promise]);
     if (child.pid === undefined)
@@ -317,7 +347,7 @@ async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> 
     if (
       scope &&
       report.ok &&
-      report.delivery === 'complete' &&
+      (report.delivery === 'complete' || report.delivery === 'sent') &&
       !scope.aborted &&
       !signal?.aborted
     ) {
@@ -327,6 +357,9 @@ async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> 
       await done;
     }
     return report;
+  } catch (error) {
+    stop();
+    throw error;
   } finally {
     child.stdout?.off('data', receive);
     clearTimeout(deadline);
