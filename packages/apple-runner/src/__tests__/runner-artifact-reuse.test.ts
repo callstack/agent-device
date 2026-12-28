@@ -563,9 +563,12 @@ test('ensureXctestrunArtifact emits build progress on cache miss', async () => {
 
   appleRunnerTestHost.update({ emitRequestProgress: (event) => events.push(event) });
 
-  const result = await ensureXctestrunArtifact(iosSimulator, {
-    forceRunnerXctestrunRebuild: true,
-  });
+  const result = await ensureXctestrunArtifact(
+    { ...iosSimulator, appleOs: 'ios' },
+    {
+      forceRunnerXctestrunRebuild: true,
+    },
+  );
 
   assert.equal(result.xctestrunPath, rebuiltXctestrunPath);
   assert.deepEqual(events, [
