@@ -1,3 +1,4 @@
+import type { CloudProviderSessionResult } from '@agent-device/contracts/observability';
 import { selectPlannedRuntimeUses } from '@agent-device/command-registry/planned-operations';
 import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import {
@@ -441,6 +442,28 @@ export async function releaseRemoteConnectionLease(
     ...buildRemoteConnectionRequestMetadata(state),
   });
   return result;
+}
+
+/** A lease end is confirmed by its release or its absence. The host ends its own leases. */
+export async function endProviderLease(
+  client: AgentDeviceClient,
+  state: RemoteConnectionState,
+  daemonAuthToken: string | undefined,
+): Promise<{
+  released: boolean;
+  confirmed: boolean;
+  error?: string;
+  provider?: CloudProviderSessionResult;
+}> {
+  if (!state.leaseId || isHostAllocatedLease(state)) return { released: false, confirmed: true };
+  try {
+    const release = await releaseRemoteConnectionLease(client, state, daemonAuthToken);
+    const { released, absent, provider } = release;
+    return { released, confirmed: released || absent === true, provider };
+  } catch (error) {
+    if (isInactiveLeaseError(error)) return { released: false, confirmed: true };
+    return { released: false, confirmed: false, error: errorMessage(error) };
+  }
 }
 
 /**

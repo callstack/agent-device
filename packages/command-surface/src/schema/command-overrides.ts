@@ -172,11 +172,11 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Clear remote connection state and release leases',
       description:
-        'Disconnect remote daemon state, stop owned Metro companion, and release lease. Hosted sessions report the cost when available. A pending stop waits up to two minutes and keeps the connection for retry',
+        'Disconnect remote daemon state, stop owned Metro companion, and release lease. Hosted sessions report the cost when available. A pending stop waits up to two minutes and keeps the connection for retry. With --all, it releases every connection saved in the state directory at the same time, and exits 1 if a release failed or is still pending',
     },
     listUsageOverride: 'disconnect',
-    allowedFlags: ['shutdown', 'forget'],
-    explicitOnlyFlags: ['forget'],
+    allowedFlags: ['shutdown', 'forget', 'disconnectAll'],
+    explicitOnlyFlags: ['forget', 'disconnectAll'],
     supportedFlags: ['remoteConfig', 'stateDir', 'session', 'daemonAuthToken'],
   },
   mcp: {

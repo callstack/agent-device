@@ -376,6 +376,16 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'disconnectAll',
+    names: ['--all'],
+    type: 'boolean',
+    usageLabel: '--all',
+    usageDescription:
+      'Disconnect: release every remote connection saved in the state directory, also a booking that a stopped connect left',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'clean',
     names: ['--clean'],
     type: 'boolean',
