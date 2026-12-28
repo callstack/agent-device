@@ -12,10 +12,13 @@ const REDACTION_MARGIN_CHARS = 512;
 
 /** The secret words `@agent-device/kernel/redaction` names, and the ones network traffic adds. */
 const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|auth[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
-/** Names that are secret only as a whole: `key` and `sig` of signed URLs, and headers such as `X-Auth`, not `author`. */
-const WHOLE_SECRET_NAME = String.raw`(?:key|sig|authentication|x[-_](?:auth|csrf|session))`;
-/** A field name that holds a secret: one containing a secret word, or one that is secret as a whole. */
-const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^${WHOLE_SECRET_NAME}$`, 'i');
+/** Header names that are secret only as a whole word: `X-Auth`, not `X-Author`. */
+const SECRET_HEADER = String.raw`(?<![A-Za-z0-9_-])(?:authentication|x[-_](?:auth|csrf|session))(?![A-Za-z0-9_-])`;
+/**
+ * A field name that holds a secret: one containing a secret word or a secret header name, or the bare `key` and
+ * `sig` of signed URLs.
+ */
+const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|${SECRET_HEADER}|^(?:key|sig)$`, 'i');
 /** A short secret word that is a whole part of a name, as in `db_pass`, `userPin` or `otpCode`, not in `passed`. */
 const SHORT_SECRET_PART =
   /(?<![A-Za-z0-9])(?:otp|pass|pin)(?![a-z0-9])|(?<![A-Z])(?:Otp|Pass|Pin)(?![a-z0-9])|(?<![A-Z0-9])(?:OTP|PASS|PIN)(?![A-Z0-9](?![a-z]))/;
@@ -24,13 +27,8 @@ const FIELD_SEPARATOR = /(?<!\s)\s*[:=]|\r?\n[ \t]*\r?\n/g;
 /** A secret name written with a space, up to its end. */
 const SPACED_SECRET_NAME = /(?:api|access|private|user|device) (?:key|code)$/i;
 const SPACED_SECRET_NAME_CHARS = 'private code'.length;
-/** A quoted name that is secret as a whole. */
-const QUOTED_WHOLE_SECRET_NAME = new RegExp(
-  String.raw`(?:^|[^A-Za-z0-9_-])${WHOLE_SECRET_NAME}[\\"'\x60]*$`,
-  'i',
-);
-/** What can enclose a field name. SQL puts a column name in backticks. */
-const QUOTES: readonly string[] = ['"', "'", '`'];
+/** A quoted name that is only `key` or `sig`. */
+const QUOTED_BARE_SECRET_NAME = /(?:^|[^A-Za-z0-9_-])(?:key|sig)[\\"']*$/i;
 const NAME_CHAR = /[A-Za-z0-9_$.[\]-]/;
 const NAME_PART_BREAK = /[$.[\]]/;
 /** The start of an unquoted value on the line of its name. Any other value may run over more lines. */
@@ -256,9 +254,10 @@ function* secretNames(
     const bareHost = match[0] === ':' && endsInHost(before, text, start, cut);
     if (bareHost || ports.has(match.index)) continue;
     from = start;
-    const quoted = holdsQuotedSecretName(before) || isSecretName(quotedName(text, match.index));
-    const blankLine = match[0].endsWith('\n');
-    if (quoted || (!blankLine && endsInSecretName(before))) yield { start, quoted };
+    const quoted = match[0].endsWith('\n') || !endsInSecretName(before);
+    if (!quoted || holdsQuotedSecretName(before) || isSecretName(quotedName(text, match.index))) {
+      yield { start, quoted };
+    }
   }
 }
 
@@ -317,12 +316,9 @@ function endsInSecretName(text: string): boolean {
 
 /** Whether text holds a secret word before a quote, whichever quote that is and whatever it opens or closes. */
 function holdsQuotedSecretName(text: string): boolean {
-  const quotes = QUOTES.map((mark) => text.lastIndexOf(mark)).filter((index) => index !== -1);
-  if (quotes.length === 0) return false;
-  return (
-    quotes.some((quote) => isSecretName(text.slice(0, quote))) ||
-    QUOTED_WHOLE_SECRET_NAME.test(text)
-  );
+  const quote = Math.max(text.lastIndexOf('"'), text.lastIndexOf("'"));
+  if (quote === -1) return false;
+  return isSecretName(text.slice(0, quote)) || QUOTED_BARE_SECRET_NAME.test(text);
 }
 
 /**
@@ -331,7 +327,7 @@ function holdsQuotedSecretName(text: string): boolean {
  */
 function quotedName(text: string, end: number): string {
   const quote = text[end - 1];
-  if (quote === undefined || !QUOTES.includes(quote)) return '';
+  if (quote !== '"' && quote !== "'") return '';
   const escapes = backslashesBefore(text, end - 1);
   let open = end - 1;
   do {
