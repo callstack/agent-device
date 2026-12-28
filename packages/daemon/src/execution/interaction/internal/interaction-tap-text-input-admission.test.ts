@@ -164,3 +164,15 @@ test('a projected tree without acquisition geometry keeps probing', async () => 
   expect((await runInteraction(store, session.name, 'click', ['@e2']))?.ok).toBe(true);
   expect(mockTapPoint.mock.calls[0]?.[0].options.coordinateTapTextInputEvidence).toBeUndefined();
 });
+
+test('a springboard session publishes com.apple.springboard as targetBundleId for ref taps', async () => {
+  const { store, session } = setup();
+  session.appBundleId = undefined;
+  session.surface = 'springboard';
+  expect((await runInteraction(store, session.name, 'click', ['@e3']))?.ok).toBe(true);
+  expect(mockTapPoint.mock.calls[0]?.[0].options.coordinateTapTextInputEvidence).toEqual({
+    targetBundleId: 'com.apple.springboard',
+    point: { x: 160, y: 120 },
+    textInputRects: [{ x: 10, y: 100, width: 300, height: 40 }],
+  });
+});
