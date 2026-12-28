@@ -252,3 +252,21 @@ test('test takes --hide-touches only from the command line', () => {
   const record = resolveCliOptions(['record', 'start', './out.mp4'], { cwd: process.cwd(), env });
   assert.equal(record.flags.hideTouches, true);
 });
+
+test('wait takes --timeout only from the command line', () => {
+  const env = isolatedEnv({ AGENT_DEVICE_TIMEOUT_MS: '5000' });
+  const defaulted = resolveCliOptions(['wait', 'text', 'OTP'], {
+    cwd: process.cwd(),
+    env,
+  });
+  assert.equal(defaulted.flags.timeoutMs, undefined);
+
+  const typed = resolveCliOptions(['wait', 'text', 'OTP', '--timeout', '20000'], {
+    cwd: process.cwd(),
+    env,
+  });
+  assert.equal(typed.flags.timeoutMs, 20000);
+
+  const snapshot = resolveCliOptions(['snapshot'], { cwd: process.cwd(), env });
+  assert.equal(snapshot.flags.timeoutMs, 5000);
+});

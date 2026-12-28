@@ -303,8 +303,8 @@ describe('capture command interface', () => {
       'does not accept --timeout',
     );
     expectInvalidArgs(
-      () => waitCliReader(['stable'], flags({ timeoutMs: 5000 })),
-      'wait stable requires quietMs before --timeout',
+      () => waitDaemonWriter(waitCliReader(['stable'], flags({ timeoutMs: 5000 }))),
+      'wait stable requires quietMs before timeoutMs',
     );
     expect(waitCliReader(['stable', '500'], flags({ timeoutMs: 5000 }))).toMatchObject({
       stable: true,
@@ -312,7 +312,7 @@ describe('capture command interface', () => {
       timeoutMs: 5000,
     });
     expectInvalidArgs(
-      () => waitCliReader(['text', 'OTP'], flags({ timeoutMs: 2_147_483_648 })),
+      () => waitDaemonWriter(waitCliReader(['text', 'OTP'], flags({ timeoutMs: 2_147_483_648 }))),
       'cannot exceed',
     );
   });

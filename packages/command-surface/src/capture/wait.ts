@@ -86,6 +86,7 @@ const waitCliSchema = {
   positionalArgs: ['durationOrSelector', 'timeoutMs?'],
   allowsExtraPositionals: true,
   allowedFlags: [...SELECTOR_SNAPSHOT_FLAGS, 'timeoutMs'],
+  explicitOnlyFlags: ['timeoutMs'],
 } as const;
 
 export const waitCliReader: CliReader = (positionals, flags) =>
@@ -139,12 +140,6 @@ function readWaitOptionsFromPositionals(
     case 'ref':
       return { ...base, ref: parsed.rawRef, ...readTimeoutOption(timeoutMs) };
     case 'stable':
-      if (parsed.quietMs === null && timeoutMs !== null) {
-        throw new AppError(
-          'INVALID_ARGS',
-          'wait stable requires quietMs before --timeout (for example wait stable 500 --timeout 5000).',
-        );
-      }
       return {
         ...base,
         stable: true,
@@ -176,8 +171,6 @@ function resolveWaitFlagTimeout(
     return null;
   }
   if (flagTimeoutMs === undefined) return parsed.timeoutMs;
-  const refusal = waitBudgetRefusal(flagTimeoutMs);
-  if (refusal) throw new AppError('INVALID_ARGS', refusal.message);
   if (parsed.timeoutMs !== null && parsed.timeoutMs !== flagTimeoutMs) {
     throw new AppError(
       'INVALID_ARGS',

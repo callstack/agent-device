@@ -107,7 +107,6 @@ function loadSingleConfigFile(entry: ConfigPath, command: string | null): Config
 
   const { devicePin, ...flagDefaults } = parsed;
   if (command === 'connect') delete flagDefaults.target;
-  if (command === 'wait') delete flagDefaults.timeoutMs;
   const defaults: ConfigDefaults = {
     flags: parseConfigObject(flagDefaults, { source: entry.source, label: configFileLabel(entry) }),
   };
@@ -222,7 +221,6 @@ function readEnvFlagDefaults(env: EnvMap, command: string | null): Partial<CliFl
   const flags: Partial<CliFlags> = {};
   for (const spec of getConfigurableOptionSpecs(command)) {
     if (command === 'connect' && spec.key === 'target') continue;
-    if (command === 'wait' && spec.key === 'timeoutMs') continue;
     const envValue = spec.env.names
       .map((name) => ({ name, value: env[name] }))
       .find((entry) => typeof entry.value === 'string' && entry.value.trim().length > 0);

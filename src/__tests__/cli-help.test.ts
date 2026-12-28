@@ -356,14 +356,13 @@ test('rotate fails with a migration message pointing to orientation', async () =
 });
 
 test.each([['text', 'OTP'], ['role="button" label="Continue"']])(
-  'wait with --timeout explains the positional timeout after %s',
+  'wait with --timeout sends the trailing timeout after %s',
   async (...target) => {
     const result = await runCliCapture(['wait', ...target, '--timeout', '20000']);
-    assert.equal(result.code, 1);
-    assert.equal(result.calls.length, 0);
-    assert.match(result.stderr, /INVALID_ARGS/);
-    assert.match(result.stderr, /after the wait target/);
-    assert.match(result.stderr, /wait text OTP 20000/);
+    assert.equal(result.code, null);
+    assert.equal(result.calls.length, 1);
+    assert.equal(result.calls[0]?.command, 'wait');
+    assert.equal(result.calls[0]?.positionals.at(-1), '20000');
   },
 );
 
