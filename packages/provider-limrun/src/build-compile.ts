@@ -113,15 +113,18 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
 async function selectXcode(
   xcode: XcodeClient,
   version: string | undefined,
+  signal: AbortSignal,
   secrets: (string | undefined)[],
 ) {
   if (version === undefined) return;
+  signal.throwIfAborted();
   try {
     return (await xcode.setXcode(version)).bound.version;
   } catch (error) {
     const cause = safeTerminationReason(errorMessage(error), secrets);
     const message = `The build machine did not select Xcode ${version}. ${cause}`;
-    throw new AppError('COMMAND_FAILED', message, BUILD.xcode);
+    const hint = 'Choose one of the available versions, or remove --xcode.';
+    throw new AppError('COMMAND_FAILED', message, { ...BUILD.xcode, hint });
   }
 }
 
@@ -135,7 +138,7 @@ type CompileOptions = {
   /** Runs on the machine between the sync and the compile. */
   beforeCompile?(xcode: XcodeClient): Promise<void>;
   /** Lets the machine's owner replace a failure with the reason the machine ended. */
-  explain?(interrupted: string | undefined): Promise<void>;
+  explain?(interrupted?: string): Promise<void>;
 };
 
 /** Syncs the staged source and compiles it. The caller owns the machine. */
@@ -153,7 +156,7 @@ export async function compileProject(build: CompileOptions) {
   let interrupted: string | undefined;
   try {
     const xcode = await build.connect();
-    const xcodeVersion = await selectXcode(xcode, request.xcodeVersion, secrets);
+    const xcodeVersion = await selectXcode(xcode, request.xcodeVersion, signal, secrets);
     signal.throwIfAborted();
     context.stage?.('uploading');
     await xcode.sync(request.sourceDir, {
@@ -193,7 +196,7 @@ export async function compileProject(build: CompileOptions) {
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof AppError) {
-      await build.explain?.(undefined);
+      await build.explain?.();
       throw error;
     }
     if (error instanceof Error) diagnostics.stderr('\n' + error.message);

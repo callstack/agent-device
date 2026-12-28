@@ -3,7 +3,7 @@ import { inspect } from 'node:util';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { withCapturedStderrAsync, withCapturedStdoutAsync } from '@agent-device/test-kit';
 import type { BuildSupport, MachineBuild } from '@agent-device/plugins/contract';
-import type { AppError } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import { writeCliSession } from '../../auth-session.ts';
 import { printHumanError } from '../../failure-output.ts';
 import { cloudEnv } from '../../../__tests__/cli-cloud-session.fixtures.ts';
@@ -466,6 +466,19 @@ test('a builder without --xcode support refuses on both routes before it starts'
   const { flags } = parseArgs([...approvalArgs, '--xcode', '27.1']);
   const own = sendBuild(fakeBuilder(support), flags, fakeDevice().client, []);
   await expect(own).rejects.toThrow(/does not support --xcode/);
+});
+
+test('the hint of a builder failure reaches the user without secrets', async () => {
+  service();
+  const refuse: MachineBuild = () => {
+    const hint = `Choose another, not ${token}.`;
+    throw new AppError('COMMAND_FAILED', 'refused', { hint });
+  };
+  const { details } = await build(builder(refuse));
+  expect(details).toMatchObject({
+    reason: 'build_run_failed',
+    hint: 'Choose another, not [redacted].',
+  });
 });
 
 test('the own-account path keeps its object, never contacts DeviceRouter and refuses --max-usd', async () => {

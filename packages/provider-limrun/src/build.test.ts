@@ -195,6 +195,15 @@ test.each([
   expect(sdk.connect).not.toHaveBeenCalled();
 });
 
+test('a build canceled while connecting selects no Xcode', async () => {
+  const { run, api, controller, sync } = setup();
+  const setXcode = vi.fn();
+  api.createClient.mockImplementation(async () => (controller.abort(), { sync, setXcode }));
+  await expect(run({ xcodeVersion: '27' })).rejects.toThrow();
+  expect(setXcode).not.toHaveBeenCalled();
+  expect(sync).not.toHaveBeenCalled();
+});
+
 test.each(['sync', 'compile', 'download', 'abort'])('cleans up after %s', async (failure) => {
   const { run, api, context, sync, controller, xcodebuild, stream } = setup();
   if (failure === 'sync') sync.mockRejectedValue(new Error('sync'));

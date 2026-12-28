@@ -177,7 +177,10 @@ test('a refused Xcode version shows the refusal of the machine and syncs nothing
   sdk.setXcode.mockRejectedValue(Object.assign(refusal, { status: 400, body }));
   await expect(run()).rejects.toMatchObject({
     message: `The build machine did not select Xcode 28. POST /xcode failed: 400 ${body.replace('machine-secret', '[REDACTED]')}`,
-    details: { reason: 'limrun_build_xcode_unavailable' },
+    details: {
+      reason: 'limrun_build_xcode_unavailable',
+      hint: 'Choose one of the available versions, or remove --xcode.',
+    },
   });
   expect(sdk.sync).not.toHaveBeenCalled();
 });

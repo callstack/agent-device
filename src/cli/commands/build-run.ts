@@ -90,9 +90,10 @@ type Secrets = ReturnType<typeof buildSecrets>;
 function pluginFailure(error: unknown, { redact }: Secrets) {
   const clean = (text: string) => redact(text).slice(0, 4096);
   const message = clean(errorMessage(error));
-  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  const details = error instanceof AppError ? error.details : undefined;
   // A secret can sit in any field of the original error or of its causes, so only text is kept.
-  return { message, pluginReason: typeof reason === 'string' ? clean(reason) : undefined };
+  const text = (value: unknown) => (typeof value === 'string' ? clean(value) : undefined);
+  return { message, pluginReason: text(details?.reason), hint: text(details?.hint) };
 }
 
 function jobProgress({ redact: clean }: Secrets) {
@@ -467,6 +468,7 @@ function jobFailure(
       job,
       omitted,
       pluginReason: failure.pluginReason,
+      hint: failure.hint,
     },
   );
 }

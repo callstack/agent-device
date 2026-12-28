@@ -1803,7 +1803,7 @@ If install or verification fails or you cancel during those steps, the CLI keeps
 
 A successful build can still have a job warning. Check the build and job IDs before retrying. With your own account, the vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
 
-A build uses the default Xcode of the build machine. To use another one, add `--xcode`: `27` picks the newest release of that major and `27.1` is exact. Only versions installed on the build machine work.
+A build uses the default Xcode of the build machine. To use another one, add `--xcode`: `27` picks the newest release of that major and `27.1` is exact. Only versions installed on the build machine work, and the builder plugin must support `--xcode`.
 
 Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview uploads no source and incurs no charges.
 
