@@ -253,7 +253,9 @@ function createTapTouchExecutor(
     ? bound.runtime.operations.tapElementSelector
     : undefined;
   return Object.freeze({
-    captureSnapshot,
+    captureSnapshot:
+      captureSnapshot &&
+      ((input: CaptureSnapshotInput) => captureSnapshot({ ...input, forPress: true })),
     tapPoint: async (point: Point, options: Partial<PressPointOptions> = {}) => {
       const normalized = normalizePressOptions(options, context);
       const result = await bound.runtime.operations.tapPoint({

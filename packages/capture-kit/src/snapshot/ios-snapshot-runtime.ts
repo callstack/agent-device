@@ -63,10 +63,13 @@ export function presentIosSnapshotAcquisition(
     if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);
     if (
       request.projection === 'regular' &&
-      request.depth !== null &&
+      (request.depth !== null || options?.foregroundOwnerProof !== undefined) &&
       hasCompleteAcquisition(acquired.acquisition)
     ) {
-      attachSnapshotCompleteTree(nodes, acquired.acquisition.nodes);
+      if (request.depth !== null) attachSnapshotCompleteTree(nodes, acquired.acquisition.nodes);
+      // The receiver needs the original tree only until dispatch. Keep it off session nodes.
+      if (options?.foregroundOwnerProof)
+        attachSnapshotCompleteTree(options.foregroundOwnerProof, acquired.acquisition.nodes);
     }
     return stampSnapshotIdentity(
       {

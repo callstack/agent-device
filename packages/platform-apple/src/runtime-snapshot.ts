@@ -1,5 +1,6 @@
 import {
   type CaptureSnapshotInput,
+  type SnapshotResult,
   bindLocalSnapshotInteractor,
   captureSnapshotSignal,
   foregroundOwnerUnprovenError,
@@ -35,6 +36,11 @@ export function bindAppleSnapshotRuntime(
   host: PlatformRuntimeHost,
   request: AppleSnapshotRequest,
   route?: AppleSnapshotRoute,
+  pressCapture?: (
+    input: CaptureSnapshotInput,
+    app: string,
+    signal: AbortSignal,
+  ) => Promise<SnapshotResult>,
 ): SnapshotRuntimeOperation {
   const appSnapshot = bindLocalSnapshotInteractor({
     device: request.device,
@@ -78,6 +84,21 @@ export function bindAppleSnapshotRuntime(
     }
     if (!route) return await appSnapshot.captureSnapshot(input);
     const signal = captureSnapshotSignal(request.signal, input);
+    if (
+      nativeOnly &&
+      pressCapture &&
+      input.forPress &&
+      input.options?.appBundleId &&
+      !input.options.raw &&
+      !input.options.scope &&
+      input.options.depth === undefined &&
+      !input.options.customActions &&
+      !input.options.preferredBackend &&
+      !input.options.transient &&
+      input.options.acquisitionIntent !== 'surface-observation'
+    ) {
+      return pressCapture(input, input.options.appBundleId, signal);
+    }
     return await route.capture(request.device, input, signal, async (fallbackInput, cause) => {
       if (nativeOnly) throw nativeOnlySnapshotRefusal(cause);
       return await appSnapshot.captureSnapshot(fallbackInput);

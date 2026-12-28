@@ -366,6 +366,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               appBackend: macOsAppBackend(request.device),
             },
             snapshotRoute,
+            nativeInput?.pressCapture,
           ),
         ),
         ...whenAdmitted(facts.operations.captureScreenshot, () =>

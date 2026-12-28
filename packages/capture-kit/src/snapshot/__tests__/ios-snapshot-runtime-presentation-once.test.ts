@@ -1,3 +1,4 @@
+import { readSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import { expect, test } from 'vitest';
 import { buildIosInteractiveSnapshotPresentation } from '../../ios-snapshot-engine/index.ts';
 import type {
@@ -141,3 +142,18 @@ test.each(PRODUCERS)(
     expect(shape(state.nodes)).toEqual(shape(nodes));
   },
 );
+
+test('only the current owner proof retains the complete tree behind an interactive press', () => {
+  const nodes = collapsibleNodes();
+  const input = acquired('simulator-ax-bridge', nodes);
+  const proof = { pid: 42 };
+  const result = presentIosSnapshotAcquisition(
+    { ...input, acquisition: { ...input.acquisition, residue: [] } },
+    { interactiveOnly: true, foregroundOwnerProof: proof },
+  );
+  expect(readSnapshotCompleteTree(proof)).toBe(nodes);
+  expect(readSnapshotCompleteTree(result.nodes)).toBeUndefined();
+  const incomplete = { pid: 42 };
+  presentIosSnapshotAcquisition(input, { interactiveOnly: true, foregroundOwnerProof: incomplete });
+  expect(readSnapshotCompleteTree(incomplete)).toBeUndefined();
+});

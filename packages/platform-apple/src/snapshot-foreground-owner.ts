@@ -1,3 +1,7 @@
+import {
+  attachSnapshotCompleteTree,
+  readSnapshotCompleteTree,
+} from '@agent-device/contracts/snapshot-private-evidence';
 import type { SnapshotRouter } from '@agent-device/capture-kit/snapshot-router';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -46,6 +50,7 @@ export async function captureForegroundOwner(
     signal,
     input.options?.appBundleId,
   );
+  const foregroundOwnerProof = { pid };
   const result = await deps.router.capture(
     device,
     {
@@ -54,7 +59,7 @@ export async function captureForegroundOwner(
         ...input.options,
         attachForegroundOwner: undefined,
         appBundleId,
-        foregroundOwnerProof: { pid },
+        foregroundOwnerProof,
       },
     },
     signal,
@@ -62,7 +67,9 @@ export async function captureForegroundOwner(
       throw foregroundOwnerUnprovenError('bridge-fallback');
     },
   );
-  return { ...result, foregroundOwnerApp: { bundleId: appBundleId } };
+  const snapshot = { ...result, foregroundOwnerApp: { bundleId: appBundleId } };
+  const tree = input.forPress && readSnapshotCompleteTree(foregroundOwnerProof);
+  return tree ? attachSnapshotCompleteTree(snapshot, tree) : snapshot;
 }
 
 /**

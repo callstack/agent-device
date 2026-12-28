@@ -1,3 +1,4 @@
+import { attachSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
@@ -34,22 +35,26 @@ const tap = {
   appBundleId,
   options: { button: 'primary', count: 1, intervalMs: 0, holdMs: 0, jitterPx: 0, doubleTap: false },
 } as const;
-function setup(nodes: RawSnapshotNode[] = [node]) {
+function setup(nodes: RawSnapshotNode[] = [node], complete?: RawSnapshotNode[]) {
   delivered.mockClear();
   vi.mocked(sendSimulatorContact).mockClear();
   const nativeHitTest = vi.fn(async (): Promise<{ pid: number; node: RawSnapshotNode }> => hit);
-  const binding = bindNativeSimulatorInput(ios, new AbortController().signal, {
-    captureForegroundOwner: async () => ({
+  const captureForegroundOwner = vi.fn(async () => {
+    const snapshot = {
       backend: 'xctest',
       producer: 'simulator-ax-bridge',
       keyboard: { kind: 'absent', treeBound: true },
       nodes,
       foregroundOwnerApp: { bundleId: appBundleId },
       viewport: readSnapshotViewportSize({ width: 390, height: 844 }),
-    }),
+    } as const;
+    return complete ? attachSnapshotCompleteTree(snapshot, complete) : snapshot;
+  });
+  const binding = bindNativeSimulatorInput(ios, new AbortController().signal, {
+    captureForegroundOwner,
     nativeHitTest,
   });
-  return { ...binding, nativeHitTest };
+  return { ...binding, nativeHitTest, captureForegroundOwner };
 }
 const refused = { details: { dispatched: 'no' } };
 test('a live probe authorizes only one matching tap', async () => {
@@ -239,4 +244,72 @@ test('Return needs a single identified, focused app field and makes no visibilit
   for (const nodes of [[node], [field, { ...node, index: 1 }]])
     await expect(setup(nodes).keyboardEnter(input)).rejects.toMatchObject(refused);
   expect(sendSimulatorReturn).toHaveBeenCalledTimes(1);
+});
+
+test('one proven capture serves one probe and still requires two live hits', async () => {
+  const nodes = [node];
+  const binding = setup(nodes, [node]);
+  await binding.pressCapture(
+    { options: { appBundleId } },
+    appBundleId,
+    new AbortController().signal,
+  );
+  await binding.querySelector(probe);
+  await binding.tapPoint(tap);
+  expect(binding.captureForegroundOwner).toHaveBeenCalledTimes(1);
+  expect(binding.nativeHitTest).toHaveBeenCalledTimes(2);
+  await binding.querySelector(probe);
+  expect(binding.captureForegroundOwner).toHaveBeenCalledTimes(2);
+});
+test('a duplicate hidden by projection prevents dispatch', async () => {
+  const nodes = [node];
+  const binding = setup(nodes, [node, { ...node, index: 1 }]);
+  await binding.pressCapture(
+    { options: { appBundleId } },
+    appBundleId,
+    new AbortController().signal,
+  );
+  await expect(binding.querySelector(probe)).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+});
+test('an incomplete selector capture cannot replace the owner capture', async () => {
+  const binding = setup();
+  await binding.pressCapture(
+    { options: { appBundleId } },
+    appBundleId,
+    new AbortController().signal,
+  );
+  await binding.querySelector(probe);
+  expect(binding.captureForegroundOwner).toHaveBeenCalledTimes(2);
+});
+
+test('an old selector capture must refresh before the live probe', async () => {
+  const binding = setup([node], [node]);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    await binding.pressCapture(
+      { options: { appBundleId } },
+      appBundleId,
+      new AbortController().signal,
+    );
+    clock.mockReturnValue(101);
+    await binding.querySelector(probe);
+    expect(binding.captureForegroundOwner).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test('a selector capture cannot authorize a tap or cross app boundaries', async () => {
+  const binding = setup([node], [node]);
+  const capture = () =>
+    binding.pressCapture({ options: { appBundleId } }, appBundleId, new AbortController().signal);
+  await capture();
+  await expect(binding.tapPoint(tap)).rejects.toMatchObject(refused);
+  await capture();
+  await expect(
+    binding.querySelector({ ...probe, options: { appBundleId: 'dev.other' } }),
+  ).rejects.toMatchObject(refused);
+  expect(binding.captureForegroundOwner).toHaveBeenCalledTimes(3);
+  expect(delivered).not.toHaveBeenCalled();
 });

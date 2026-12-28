@@ -1,3 +1,8 @@
+import { readSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
+import type {
+  CaptureSnapshotInput,
+  SnapshotResult,
+} from '@agent-device/contracts/snapshot-runtime';
 import { portraitOwner, inside } from './owner.ts';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -44,7 +49,13 @@ export function bindNativeSimulatorInput(
   | 'typeText'
   | 'scrollDirection'
   | 'fillPoint'
-> {
+> & {
+  pressCapture(
+    input: CaptureSnapshotInput,
+    app: string,
+    signal: AbortSignal,
+  ): Promise<SnapshotResult>;
+} {
   function target(expectedPid: number) {
     return { udid: simulatorAddressFor(device).udid, expectedPid, signal, runtimeLifetime };
   }
@@ -52,8 +63,13 @@ export function bindNativeSimulatorInput(
     await prepareSimulatorContact(readSignal);
     return route.captureForegroundOwner(device, { options: { appBundleId: app } }, readSignal);
   }
-  async function receiver(app: string, point: Point, readSignal: AbortSignal) {
-    const owner = portraitOwner(await capture(app, readSignal), app);
+  async function receiver(
+    app: string,
+    point: Point,
+    readSignal: AbortSignal,
+    prior?: SnapshotResult,
+  ) {
+    const owner = portraitOwner(prior ?? (await capture(app, readSignal)), app);
     if (!owner || !route.nativeHitTest) refuse('foreground portrait owner is unknown');
     const { snapshot, pid, viewport } = owner;
 
@@ -73,7 +89,9 @@ export function bindNativeSimulatorInput(
     if (!inside(rect, point.x, point.y)) refuse('point outside hit');
     // UIKit can expose a table cell through its accessibility proxy in the tree
     // and the concrete cell in a point hit. Require both names and the same frame.
-    const matches = snapshot.nodes?.filter(
+    // Interactive presentation can hide duplicate receivers. Compare the complete acquisition.
+    const tree = prior ? readSnapshotCompleteTree(snapshot) : snapshot.nodes;
+    const matches = tree?.filter(
       (node) =>
         isSameElement(node, hit.node) ||
         (node.role === 'UITableViewCellAccessibilityElement' &&
@@ -123,7 +141,10 @@ export function bindNativeSimulatorInput(
   }
   // The shared press guard compares the measured receiver with the requested target.
   // Bind its reading to one dispatch and recheck the receiver before contact.
-  let pending: { point: Point; app: string; hit: NativeAxHit } | undefined;
+  let pending:
+    | { app: string; snapshot: SnapshotResult; at: number }
+    | { point: Point; app: string; hit: NativeAxHit }
+    | undefined;
   async function keyboardOwner(
     input: Parameters<PlatformRuntimeOperations['keyboardEnter']>[0],
     enter: boolean,
@@ -142,6 +163,19 @@ export function bindNativeSimulatorInput(
     return owner;
   }
   return {
+    pressCapture: async (input, app, readSignal) => {
+      pending = undefined;
+      const [{ snapshot, at }] = await Promise.all([
+        route
+          .captureForegroundOwner(device, input, readSignal)
+          .then((snapshot) => ({ snapshot, at: performance.now() })),
+        prepareSimulatorContact(readSignal),
+      ]);
+      if (readSnapshotCompleteTree(snapshot) && portraitOwner(snapshot, app))
+        pending = { app, snapshot, at };
+      const { foregroundOwnerApp: _owner, ...result } = snapshot;
+      return result;
+    },
     keyboardStatus: async (input) => {
       const {
         snapshot: { keyboard },
@@ -250,6 +284,7 @@ export function bindNativeSimulatorInput(
       await sendSimulatorText(target(pid), text);
     },
     querySelector: async (input) => {
+      const candidate = pending;
       pending = undefined;
       if (input.probe !== 'touchReceiver') return { found: false };
       const app = input.options?.appBundleId;
@@ -258,7 +293,11 @@ export function bindNativeSimulatorInput(
       const readSignal = input.signal ? AbortSignal.any([signal, input.signal]) : signal;
       readSignal.throwIfAborted();
       const { point } = input;
-      const { hit, rect } = await receiver(app, point, readSignal);
+      const prior =
+        candidate?.app === app && 'snapshot' in candidate && performance.now() - candidate.at < 100
+          ? candidate.snapshot
+          : undefined;
+      const { hit, rect } = await receiver(app, point, readSignal, prior);
       const { identifier, label, type } = hit.node;
       pending = { point, app, hit };
       return {
@@ -271,6 +310,7 @@ export function bindNativeSimulatorInput(
       pending = undefined;
       if (
         !proof ||
+        !('hit' in proof) ||
         proof.app !== appBundleId ||
         proof.point.x !== point.x ||
         proof.point.y !== point.y
