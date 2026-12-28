@@ -128,6 +128,18 @@ export async function waitForAbsentText<Runtime extends SelectorWaitRuntime>(
   while (polling.hasTimeRemaining()) {
     const poll = await polling.capture(async (signal) => {
       try {
+        if (runtime.backend.findText) {
+          const native = await runtime.backend.findText(
+            {
+              session: options.session,
+              requestId: options.requestId,
+              signal,
+              metadata: options.metadata,
+            },
+            waitText.text,
+          );
+          if (native.found) return true;
+        }
         const capture = await operations.captureSnapshot(
           runtime,
           { ...options, signal },
@@ -151,8 +163,8 @@ export async function waitForAbsentText<Runtime extends SelectorWaitRuntime>(
       deadline = poll.deadline;
       break;
     }
-    if (!poll.value) return { kind: 'absent', waitedMs: polling.waitedMs() };
-    present = true;
+    if (poll.value === false) return { kind: 'absent', waitedMs: polling.waitedMs() };
+    if (poll.value === true) present = true;
     await polling.sleepUntilNextPoll();
   }
 

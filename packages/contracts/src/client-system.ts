@@ -21,6 +21,7 @@ export type WaitCommandTarget =
       ref?: never;
       selector?: never;
       absent?: never;
+      absentText?: never;
       stable?: never;
       quietMs?: never;
       timeoutMs?: never;
@@ -31,6 +32,7 @@ export type WaitCommandTarget =
       ref?: never;
       selector?: never;
       absent?: never;
+      absentText?: never;
       stable?: never;
       quietMs?: never;
       timeoutMs?: number;
@@ -41,6 +43,7 @@ export type WaitCommandTarget =
       text?: never;
       selector?: never;
       absent?: never;
+      absentText?: never;
       stable?: never;
       quietMs?: never;
       timeoutMs?: number;
@@ -51,6 +54,7 @@ export type WaitCommandTarget =
       text?: never;
       ref?: never;
       absent?: never;
+      absentText?: never;
       stable?: never;
       quietMs?: never;
       timeoutMs?: number;
@@ -84,6 +88,7 @@ export type WaitCommandTarget =
       ref?: never;
       selector?: never;
       absent?: never;
+      absentText?: never;
       quietMs?: number;
       timeoutMs?: number;
     });

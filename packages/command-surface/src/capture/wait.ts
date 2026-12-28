@@ -62,7 +62,7 @@ export const WAIT_COMMAND_OUTPUT_SCHEMAS = {
   ),
 } satisfies Pick<Record<keyof CommandResultMap, JsonSchema>, 'wait'>;
 
-const waitCommandDescription = `Wait for a duration, text, snapshot ref, selector to appear, selector to be strictly absent, or stable UI. Fixed waits and explicit timeouts can be at most ${MAX_ARMABLE_WAIT_WINDOW_MS} ms. Text matches a label, identifier, or value. An editable field never matches by its current value or by a label that only repeats it, so text you typed does not satisfy it. The strict absence target requires zero selector matches. Stable waits until the UI stays quiet for the requested window. Use it instead of polling with snapshot to verify results such as text appearing after a network call.`;
+const waitCommandDescription = `Wait for a duration, text, snapshot ref, selector to appear, selector or text to be strictly absent, or stable UI. Fixed waits and explicit timeouts can be at most ${MAX_ARMABLE_WAIT_WINDOW_MS} ms. Text matches a label, identifier, or value. An editable field never matches by its current value or by a label that only repeats it, so text you typed does not satisfy it. The strict absence target requires zero matches. Stable waits until the UI stays quiet for the requested window. Use it instead of polling with snapshot to verify results such as text appearing after a network call.`;
 
 const waitCommandMetadata = defineFieldCommandMetadata(WAIT_COMMAND_NAME, waitCommandDescription, {
   kind: enumField(WAIT_KIND_VALUES),
@@ -82,7 +82,7 @@ const waitCommandMetadata = defineFieldCommandMetadata(WAIT_COMMAND_NAME, waitCo
 
 const waitCliSchema = {
   usageOverride:
-    'wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs]',
+    'wait <ms>|text <text>|@ref|<selector>|absent text <text> [timeoutMs]|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs]',
   usageFlags: ['timeoutMs'],
   positionalArgs: ['durationOrSelector', 'timeoutMs?'],
   allowsExtraPositionals: true,
@@ -105,7 +105,7 @@ export const waitCommandFacet = defineCommandFacet({
   text: {
     summary: 'Wait for a duration, text, selector, strict absence, or stable UI',
     searchHint: 'disappear sleep assert visible',
-    cliDetail: `A fixed wait takes one nonnegative duration in milliseconds, as in wait 1500. A ref accepts one optional nonnegative timeout in milliseconds, as in wait @e12 2000. Use wait text 0042 to match the text "0042". Add a timeout after the text, for example wait text 0042 2500, or pass --timeout 2500. The text wait matches a substring. In .ad scripts, wait text @e12-s3 searches for the full string, while wait @e12-s3 replays against @e12. To wait for exact text to disappear, use a selector such as wait absent 'text="Refreshing content"'. The wait stable durations are nonnegative milliseconds: in wait stable 500 2000 (or wait stable 500 --timeout 2000), the quiet window is 500 ms and the timeout is 2000 ms. wait stable requires quietMs before --timeout.`,
+    cliDetail: `A fixed wait takes one nonnegative duration in milliseconds, as in wait 1500. A ref accepts one optional nonnegative timeout in milliseconds, as in wait @e12 2000. Use wait text 0042 to match the text "0042". Add a timeout after the text, for example wait text 0042 2500, or pass --timeout 2500. The text wait matches a substring. In .ad scripts, wait text @e12-s3 searches for the full string, while wait @e12-s3 replays against @e12. To wait for text to disappear, use wait absent text "Refreshing content" (or an exact selector such as wait absent 'text="Refreshing content"'). The wait stable durations are nonnegative milliseconds: in wait stable 500 2000 (or wait stable 500 --timeout 2000), the quiet window is 500 ms and the timeout is 2000 ms. wait stable requires quietMs before --timeout.`,
   },
   metadata: waitCommandMetadata,
   run: (client, { kind: _kind, ...options }) => client.command.wait(options as WaitCommandOptions),
@@ -122,7 +122,7 @@ function readWaitOptionsFromPositionals(
   if (!parsed) {
     throw new AppError(
       'INVALID_ARGS',
-      'wait requires <ms>, text <text>, @ref, <selector> [timeoutMs], absent <selector> [timeoutMs], or stable [quietMs] [timeoutMs].',
+      'wait requires <ms>, text <text>, @ref, <selector> [timeoutMs], absent text <text> [timeoutMs], absent <selector> [timeoutMs], or stable [quietMs] [timeoutMs].',
     );
   }
   const base = {

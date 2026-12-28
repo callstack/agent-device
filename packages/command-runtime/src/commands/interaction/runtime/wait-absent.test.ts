@@ -90,6 +90,46 @@ async function waitAbsent(device: ReturnType<typeof createAgentDevice>, timeoutM
   });
 }
 
+test('wait absent text treats a positive native findText hit as present and skips snapshot capture', async () => {
+  const captureSnapshot = vi.fn(async () => snapshot());
+  const findText = vi
+    .fn<NonNullable<AgentDeviceBackend['findText']>>()
+    .mockResolvedValueOnce({ found: true })
+    .mockResolvedValueOnce({ found: false });
+  const device = createAgentDevice({
+    backend: {
+      platform: 'ios',
+      captureSnapshot,
+      findText,
+    } satisfies AgentDeviceBackend,
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
+    sessions: createMemorySessionStore([{ name: 'default' }]),
+    policy: localCommandPolicy(),
+    clock: createFakeClock(),
+  });
+
+  const result = await device.selectors.wait({
+    session: 'default',
+    target: { kind: 'absent-text', text: 'Loading', timeoutMs: 1000 },
+  });
+
+  assert.equal(result.kind, 'absent');
+  assert.equal(findText.mock.calls.length, 2);
+  assert.equal(captureSnapshot.mock.calls.length, 1);
+});
+
+test('wait absent text retries past an unreadable capture instead of treating undefined as absent', async () => {
+  const device = absentDevice([unreadableCapture(), snapshot()], 'android');
+
+  const result = await device.selectors.wait({
+    session: 'default',
+    target: { kind: 'absent-text', text: 'Loading', timeoutMs: 1000 },
+  });
+
+  assert.equal(result.kind, 'absent');
+  assert.ok(result.waitedMs > 0);
+});
+
 test('wait absent succeeds immediately when the selector has zero matches', async () => {
   const result = await waitAbsent(absentDevice([snapshot()]));
 
