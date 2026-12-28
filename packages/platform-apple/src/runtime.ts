@@ -31,7 +31,10 @@ import {
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import { bindElementTextRuntime } from '@agent-device/contracts/element-text-runtime';
 import { bindLocalFocusInteractor } from '@agent-device/contracts/focus-runtime';
-import { bindLocalGestureInteractor } from '@agent-device/contracts/gesture-runtime';
+import {
+  bindLocalGestureInteractor,
+  type GestureRuntimeOperations,
+} from '@agent-device/contracts/gesture-runtime';
 import { bindLocalScrollInteractor } from '@agent-device/contracts/scroll-runtime';
 import {
   bindLocalScreenshotInteractor,
@@ -322,6 +325,14 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             });
           },
         }));
+      const gestureOperations: Partial<GestureRuntimeOperations> = nativeInput
+        ? nativeInput.gestures
+        : bindLocalGestureInteractor({
+            device: request.device,
+            signal: request.scope.signal,
+            facts: facts.operations,
+            resolveInteractor: host.localInteractors.resolve,
+          });
       const operations: DeviceBinding<PlatformRuntimeOperations>['operations'] = {
         ...nativeAuditOperations,
         ...debugCrashesOperations,
@@ -395,19 +406,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             resolveInteractor: host.localInteractors.resolve,
           }),
         ),
-        ...(nativeInput
-          ? {
-              gestureViewport: nativeInput.gestureViewport,
-              performGesturePlan: nativeInput.performGesturePlan,
-              performDirectionalFlingPlan: nativeInput.performDirectionalFlingPlan,
-              performTargetAuthoredDrag: nativeInput.performTargetAuthoredDrag,
-            }
-          : bindLocalGestureInteractor({
-              device: request.device,
-              signal: request.scope.signal,
-              facts: facts.operations,
-              resolveInteractor: host.localInteractors.resolve,
-            })),
+        ...gestureOperations,
         ...whenAdmitted(facts.operations.scrollDirection, () =>
           nativeInput
             ? { scrollDirection: nativeInput.scrollDirection }

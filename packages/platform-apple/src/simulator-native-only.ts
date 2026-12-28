@@ -42,6 +42,7 @@ const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set([
   'performGesturePlan',
   'performDirectionalFlingPlan',
   'performTargetAuthoredDrag',
+  'performMultiTouchGesturePlan',
 ]);
 
 /**

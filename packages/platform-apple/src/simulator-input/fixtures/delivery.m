@@ -7,6 +7,14 @@
 #undef typeText
 #include <assert.h>
 
+@interface Occurrence : NSObject
+@property int pid;
+@property NSInteger kind;
+@property uint64_t touchIdentifier;
+@end
+@implementation Occurrence
+@end
+
 static CFTypeRef property(CFTypeRef service, CFStringRef key) {
   NSDictionary *properties = (__bridge NSDictionary *)service;
   return CFBridgingRetain(properties[(__bridge NSString *)key]);
@@ -31,17 +39,59 @@ int main(void) {
     assert(servesDisplay((__bridge CFTypeRef)panel, @"main"));
 
     DeliveryObserver *listener = [DeliveryObserver new];
+    shared.fingers = 2;
     atomic_store(&shared.expected, 42);
     atomic_store(&shared.observing, true);
     reportsTouchDown = YES;
     [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
     assert(!atomic_load(&shared.lifted));
+    Occurrence *event = [Occurrence new];
+    event.pid = 42;
+    event.kind = 1;
+    event.touchIdentifier = 90;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!atomic_load(&shared.allDown));
+    event.touchIdentifier = 80;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(atomic_load(&shared.allDown));
+    event.kind = 2;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    event.touchIdentifier = 70;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!atomic_load(&shared.lifted));
+    event.touchIdentifier = 90;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(atomic_load(&shared.lifted));
+
+    shared.hand = (ContactReceipts){0};
+    atomic_store(&shared.lifted, false);
+    atomic_store(&shared.allDown, false);
     reportsTouchDown = NO;
     [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:43];
     assert(!atomic_load(&shared.lifted) && atomic_load(&shared.stranger) == 43);
     atomic_store(&shared.stranger, 0);
     [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
-    assert(atomic_load(&shared.lifted) && !atomic_load(&shared.receipts));
+    [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
+    assert(!atomic_load(&shared.lifted));
+    [listener touchUpOccuredForIdentifier:8 detached:NO context:0 pid:42];
+    assert(atomic_load(&shared.lifted) && !atomic_load(&shared.allDown));
+
+    size_t count = 0;
+    CGSize screen = CGSizeMake(390, 844);
+    NSArray *pair = @[@0,@10,@20,@30,@40];
+    NSArray *end = @[@100,@20,@20,@30,@10];
+    NSMutableDictionary *plan = [@{@"points":@[pair,end], @"expectedPid":@42, @"settled":@NO} mutableCopy];
+    ContactFrame *parsed = parsePlan(plan, screen, &count);
+    assert(parsed && count == 2 && parsed[0].fingers == 2 && parsed[1].positions[1].y == 10);
+    free(parsed);
+    plan[@"settled"] = @YES;
+    assert(!parsePlan(plan, screen, &count));
+    plan[@"settled"] = @NO;
+    for (NSArray *bad in @[@[@100,@20,@20], @[@100,@20,@20,@390,@10], @[@100,@20,@20,@30]]) {
+      plan[@"points"] = @[pair,bad];
+      assert(!parsePlan(plan, screen, &count));
+    }
   }
   return 0;
 }

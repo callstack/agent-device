@@ -91,8 +91,8 @@ test('a confirmed contact resolves, and the plan names the process that must get
   assert.deepEqual(JSON.parse(run.sent()), {
     expectedPid: 42,
     points: [
-      [10, 20, 0],
-      [10, 20, 50],
+      [0, 10, 20],
+      [50, 10, 20],
     ],
     settled: false,
   });
@@ -612,4 +612,34 @@ test('overlapping open and press share preparation and an aborted press sends no
   await tap;
   runtime.abort();
   await run.answer('');
+});
+
+test('a hand is serialized as one timed plan and never loses a finger between frames', async () => {
+  const additional = [
+    { x: 40, y: 20 },
+    { x: 70, y: 20 },
+    { x: 100, y: 20 },
+    { x: 130, y: 20 },
+  ];
+  const points = TAP.points.map((p) => ({ ...p, additional }));
+  for (const invalid of [
+    { ...TAP, points: [points[0]!, TAP.points[1]!] },
+    { ...TAP, points, settledScroll: true },
+    {
+      ...TAP,
+      points: points.map((p) => ({ ...p, additional: [...additional, { x: 160, y: 20 }] })),
+    },
+  ]) {
+    const error = await failureOf(sendSimulatorContact(invalid), 0);
+    assert.equal(error.details?.dispatched, 'no');
+  }
+  const run = helper();
+  const contact = sendSimulatorContact({ ...TAP, points });
+  await run.started;
+  await run.answer(COMPLETE);
+  await contact;
+  assert.deepEqual(
+    JSON.parse(run.sent()).points,
+    [0, 50].map((ms) => [ms, 10, 20, 40, 20, 70, 20, 100, 20, 130, 20]),
+  );
 });

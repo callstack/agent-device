@@ -1,8 +1,4 @@
-import type {
-  GesturePlanInput,
-  GestureViewportInput,
-} from '@agent-device/contracts/gesture-runtime';
-import { GESTURE_DURATION_MIN_MS } from '@agent-device/contracts/gesture-plan-types';
+import { nativeGestures } from './gestures.ts';
 import { readSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import type {
   CaptureSnapshotInput,
@@ -60,12 +56,9 @@ export function bindNativeSimulatorInput(
   | 'querySelector'
   | 'typeText'
   | 'scrollDirection'
-  | 'gestureViewport'
-  | 'performGesturePlan'
-  | 'performDirectionalFlingPlan'
-  | 'performTargetAuthoredDrag'
   | 'fillPoint'
 > & {
+  gestures: ReturnType<typeof nativeGestures>;
   prewarmInput(device: DeviceInfo): void;
   pressCapture(
     input: CaptureSnapshotInput,
@@ -206,49 +199,14 @@ export function bindNativeSimulatorInput(
       );
     return keyboard.kind !== 'absent';
   }
-  function refuseGesture(message: string): never {
-    throw discloseDispatch(
-      new AppError('COMMAND_FAILED', message, { reason: 'simulator_gesture_unproven' }),
-      'no',
-    );
-  }
-  async function gestureOwner({ options, execution, scope }: GestureViewportInput) {
-    pending = undefined;
-    const app = options?.appBundleId;
-    if (!app || execution?.surface === 'springboard' || scope === 'display')
-      refuseGesture('A gesture requires a foreground app session.');
-    const owner = portraitOwner(await capture(app, signal), app);
-    if (!owner || owner.snapshot.keyboard?.kind !== 'absent' || !owner.snapshot.keyboard.treeBound)
-      refuseGesture('A gesture requires a portrait app with the keyboard hidden.');
-    return { pid: owner.pid, frame: { x: 0, y: 0, ...owner.viewport } };
-  }
-  async function performGesture(input: GesturePlanInput) {
-    const { plan } = input;
-    if (plan.topology !== 'single' || plan.contactOrigin || plan.pointers.length !== 1)
-      refuseGesture('Only single-finger gestures inside the app are supported.');
-    const { samples } = plan.pointers[0];
-    if (plan.durationMs < GESTURE_DURATION_MIN_MS || samples.at(-1)?.offsetMs !== plan.durationMs)
-      refuseGesture('The gesture timing is invalid.');
-    const { frame, pid } = await gestureOwner(input);
-    const { viewport } = plan;
-    if (
-      viewport.x !== frame.x ||
-      viewport.y !== frame.y ||
-      viewport.width !== frame.width ||
-      viewport.height !== frame.height
-    )
-      refuseGesture('The gesture viewport changed.');
-    const points = samples.map(({ point: { x, y }, offsetMs: ms }) => {
-      if (!inside(frame, x, y)) refuseGesture('The gesture leaves the app viewport.');
-      return { x, y, ms };
-    });
-    await sendSimulatorContact({ ...target(pid), points, settledScroll: false });
-  }
   return {
-    gestureViewport: async (input) => (await gestureOwner(input)).frame,
-    performGesturePlan: performGesture,
-    performDirectionalFlingPlan: performGesture,
-    performTargetAuthoredDrag: performGesture,
+    gestures: nativeGestures(
+      (app) => {
+        pending = undefined;
+        return capture(app, signal);
+      },
+      (pid, points) => sendSimulatorContact({ ...target(pid), points, settledScroll: false }),
+    ),
     prewarmInput: (readyDevice) => {
       void route.prepareNativeReader?.(readyDevice, signal).catch(() => {});
       prepareSender(readyDevice);

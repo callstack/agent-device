@@ -65,7 +65,7 @@ function setup(
     captureForegroundOwner,
     nativeHitTest,
   });
-  return { ...binding, nativeHitTest, captureForegroundOwner };
+  return { ...binding, ...binding.gestures, nativeHitTest, captureForegroundOwner };
 }
 const refused = { details: { dispatched: 'no' } };
 test('a live probe authorizes only one matching tap', async () => {
@@ -533,6 +533,47 @@ test('drag preserves the hold at both ends of a move', async () => {
         { ...destination, ms: 1400 },
       ],
       settledScroll: false,
+    }),
+  );
+});
+
+test('multi-touch preserves simultaneous samples and refuses a missing or displaced finger', async () => {
+  const { performMultiTouchGesturePlan: send } = setup();
+  const finger = (x: number) => [
+    { point: { x, y: 200 }, offsetMs: 0 },
+    { point: { x: x + 10, y: 180 }, offsetMs: 300 },
+  ];
+  const left = { pointerId: 0, samples: finger(100) } as const;
+  const right = { pointerId: 1, samples: finger(240) } as const;
+  const plan = {
+    topology: 'multi',
+    intent: 'pan',
+    durationMs: 300,
+    viewport,
+    pointers: [left, right],
+  } as const;
+  for (const samples of [
+    right.samples.slice(1),
+    finger(389),
+    [
+      { point, offsetMs: 0 },
+      { point, offsetMs: 301 },
+    ],
+  ]) {
+    await expect(
+      send({ options: path.options, plan: { ...plan, pointers: [left, { ...right, samples }] } }),
+    ).rejects.toMatchObject(refused);
+  }
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+  await send({ options: path.options, plan });
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      expectedPid: 13,
+      settledScroll: false,
+      points: [
+        { ms: 0, x: 100, y: 200, additional: [{ x: 240, y: 200 }] },
+        { ms: 300, x: 110, y: 180, additional: [{ x: 250, y: 180 }] },
+      ],
     }),
   );
 });

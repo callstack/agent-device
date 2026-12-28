@@ -91,7 +91,6 @@ const bindRuntime = async (device: DeviceInfo) =>
 test('operations that need the runner are refused at admission and left unbound', async () => {
   const { facts, operations } = await bindRuntime(ios);
   for (const refused of [
-    'performMultiTouchGesturePlan',
     'readTextAtPoint',
     'readAlert',
     'home',
@@ -121,6 +120,7 @@ test('operations that need the runner are refused at admission and left unbound'
     'performGesturePlan',
     'performDirectionalFlingPlan',
     'performTargetAuthoredDrag',
+    'performMultiTouchGesturePlan',
 
     'openApplication',
     'closeApplication',
@@ -416,6 +416,7 @@ test('iPad keeps native reads but cannot dispatch input without a proven panel t
     'performGesturePlan',
     'performDirectionalFlingPlan',
     'performTargetAuthoredDrag',
+    'performMultiTouchGesturePlan',
 
     'typeText',
     'querySelector',

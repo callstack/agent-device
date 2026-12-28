@@ -1,3 +1,5 @@
+import { GESTURE_MAX_CONTACTS } from '@agent-device/contracts/gesture-plan-types';
+import type { Point } from '@agent-device/kernel/snapshot';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
@@ -23,7 +25,12 @@ type InputTarget = Readonly<{
 export type SimulatorContact = InputTarget &
   Readonly<{
     /** Portrait points of the screen. `ms` counts from the touch-down, which is the first point, at 0. */
-    points: readonly Readonly<{ x: number; y: number; ms: number }>[];
+    points: readonly Readonly<{
+      x: number;
+      y: number;
+      ms: number;
+      additional?: readonly Point[];
+    }>[];
     /** Ends a scroll so that its content rests where the finger left it. Only the two end points count. */
     settledScroll: boolean;
   }>;
@@ -169,15 +176,23 @@ function contactPlan(contact: SimulatorContact): string {
   const { expectedPid, points, settledScroll } = contact;
   const first = points[0];
   const last = points.at(-1);
+  const extra = first?.additional?.length ?? 0;
   const isValid =
     validTarget(contact) &&
+    extra < GESTURE_MAX_CONTACTS &&
+    (!settledScroll || extra === 0) &&
     points.length <= MAX_POINTS &&
     first?.ms === 0 &&
     last !== undefined &&
     last.ms > 0 &&
     last.ms <= MAX_CONTACT_DURATION_MS &&
     points.every(
-      ({ x, y, ms }, index) =>
+      ({ x, y, ms, additional }, index) =>
+        (additional?.length ?? 0) === extra &&
+        (!additional ||
+          additional.every(
+            (p) => Number.isFinite(p.x) && Number.isFinite(p.y) && p.x >= 0 && p.y >= 0,
+          )) &&
         Number.isFinite(x) &&
         Number.isFinite(y) &&
         x >= 0 &&
@@ -196,7 +211,11 @@ function contactPlan(contact: SimulatorContact): string {
   }
   return JSON.stringify({
     expectedPid,
-    points: points.map(({ x, y, ms }) => [x, y, ms]),
+    points: points.map(({ x, y, ms, additional }) => {
+      const row = [ms, x, y];
+      if (additional) for (const p of additional) row.push(p.x, p.y);
+      return row;
+    }),
     settled: settledScroll,
   });
 }

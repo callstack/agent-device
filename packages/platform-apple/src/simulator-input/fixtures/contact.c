@@ -10,18 +10,38 @@ int main(void) {
   assert(contactPromptLimit(40) == 24);
 
   size_t segment = 1;
-  const ContactPoint path[] = {{0, 100, 0}, {0, 100, 50}, {0, 0, 150}};
-  assert(contactPointAt(path, 3, &segment, 25).y == 100);
-  assert(contactPointAt(path, 3, &segment, 100).y == 50);
-  assert(contactPointAt(path, 3, &segment, 900).y == 0);
-
+  const ContactFrame path[] = {{0, 1, {{0, 100}}}, {50, 1, {{0, 100}}}, {150, 1, {{0, 0}}}};
+  assert(frameAt(path, 3, &segment, 25).positions[0].y == 100);
+  assert(frameAt(path, 3, &segment, 100).positions[0].y == 50);
+  assert(frameAt(path, 3, &segment, 900).positions[0].y == 0);
   assert(segment == 3);
-  const ContactPoint turn[] = {{0, 0, 0}, {20, 0, 20}, {20, 0, 20}, {20, 40, 60}, {80, 40, 120}};
+  const ContactFrame turn[] = {
+    {0, 2, {{0, 0}, {100, 0}}}, {20, 2, {{20, 0}, {80, 0}}}, {20, 2, {{20, 0}, {80, 0}}},
+    {60, 2, {{20, 40}, {80, 20}}}, {120, 2, {{80, 40}, {80, 60}}}
+  };
   segment = 1;
-  assert(contactPointAt(turn, 5, &segment, 20).x == 20 && segment == 3);
-  assert(contactPointAt(turn, 5, &segment, 30).y == 10);
-  assert(contactPointAt(turn, 5, &segment, 90).x == 50);
-  assert(contactPointAt(turn, 5, &segment, 120).x == 80);
+  assert(frameAt(turn, 5, &segment, 20).positions[0].x == 20 && segment == 3);
+  ContactFrame pair = frameAt(turn, 5, &segment, 30);
+  assert(pair.positions[0].y == 10 && pair.positions[1].y == 5);
+  assert(frameAt(turn, 5, &segment, 90).positions[0].x == 50);
+  assert(frameAt(turn, 5, &segment, 120).positions[1].y == 60);
+  ContactFrame changed = pair;
+  assert(!moved(&pair, &changed));
+  changed.positions[1].x++;
+  assert(moved(&pair, &changed));
+
+  ContactReceipts hand = {0};
+  assert(!recordReceipt(&hand, 2, 9, false, false));
+  assert(!recordReceipt(&hand, 2, 9, false, false));
+  assert(recordReceipt(&hand, 2, 7, false, false));
+  assert(!recordReceipt(&hand, 2, 7, true, false));
+  assert(!recordReceipt(&hand, 2, 7, true, false));
+  assert(!recordReceipt(&hand, 2, 8, true, false));
+  assert(recordReceipt(&hand, 2, 9, true, false));
+  hand = (ContactReceipts){0};
+  assert(!recordReceipt(&hand, 2, 0, true, true));
+  assert(!recordReceipt(&hand, 2, 0, true, true));
+  assert(recordReceipt(&hand, 2, 1, true, true));
 
   // The whole path stays between its ends, also when it is shorter than the usual primer and creep.
   for (int distance = 1; distance <= 600; distance += 7) {

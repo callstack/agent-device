@@ -1,7 +1,7 @@
 // Sends serialized contacts from inside an iOS Simulator, without XCTest. Run it with `simctl spawn`.
 //
 // Send the next line only after a complete reply.
-// stdin:  one JSON line {"expectedPid":pid,"points":[[x,y,ms],...],"settled":bool}, in portrait points.
+// stdin:  one JSON line {"expectedPid":pid,"points":[[ms,x,y,x2,y2,...],...],"settled":bool}, in portrait points.
 //         {"prepare":true} waits for a sender with a delivery observer.
 //         A Return plan uses {"expectedPid":pid,"enter":{"identifier":string,"secure":bool}}.
 //         A text plan uses {"expectedPid":pid,"text":string} instead.
@@ -61,8 +61,9 @@ typedef struct {
   _Atomic bool stop;              // the other side ended, or a signal came
   _Atomic int expected;           // the only process that may get the touch
   _Atomic bool observing;         // reports from before the touch-down do not count
-  _Atomic uint64_t touchIdentifier;
-  _Atomic unsigned receipts;      // deliveries to the expected process
+  ContactReceipts hand;
+  unsigned fingers;
+  _Atomic bool allDown;      // deliveries to the expected process
   _Atomic int stranger;           // another process that got a touch, or 0
   _Atomic bool lifted;            // the expected process was told that the finger went up
   _Atomic double askedAt;         // the open question to the app, or -1
@@ -183,20 +184,23 @@ static NSString *selectSender(CFTypeRef client, uint64_t *sender) {
   return *sender ? nil : [NSString stringWithFormat:@"the main display has no usable touchscreen service (%lu without a transport)", (unsigned long)others];
 }
 
-static CFTypeRef createFrame(CGPoint at, uint32_t mask, Boolean touching) {
+static CFTypeRef createFrame(const ContactFrame *frame, CGSize screen, uint32_t mask, Boolean touching) {
   const uint64_t time = mach_absolute_time();
-  CFTypeRef hand = createHandEvent(NULL, time, kHand, 0, 0, mask, 0, at.x, at.y, 0, 0, 0, touching, touching, 0);
-  CFTypeRef finger = createFingerEvent(NULL, time, 1, kFinger, mask, at.x, at.y, 0, touching ? 0.5 : 0, 0, touching, touching, 0);
-  if (hand && finger) {
-    setInteger(hand, kFieldDisplayIntegrated, 1);
+  const Position first = frame->positions[0];
+  CFTypeRef hand = createHandEvent(NULL, time, kHand, 0, 0, mask, 0, first.x / screen.width, first.y / screen.height, 0, 0, 0, touching, touching, 0);
+  if (!hand) return NULL;
+  setInteger(hand, kFieldDisplayIntegrated, 1);
+  for (uint32_t i = 0; i < frame->fingers; ++i) {
+    const Position at = frame->positions[i];
+    CFTypeRef finger = createFingerEvent(NULL, time, i + 1, kFinger + i, mask, at.x / screen.width, at.y / screen.height, 0, touching ? 0.5 : 0, 0, touching, touching, 0);
+    if (!finger) { CFRelease(hand); return NULL; }
     setFloat(finger, kFieldMajorRadius, 0.04);
     setFloat(finger, kFieldMinorRadius, 0.04);
     appendEvent(hand, finger, 0);
-    setSender(hand, touchscreen);
+    CFRelease(finger);
   }
-  if (finger) CFRelease(finger);
-  if (hand && !finger) CFRelease(hand);
-  return finger ? hand : NULL;
+  setSender(hand, touchscreen);
+  return hand;
 }
 
 static void *watchLink(void *unused) {
@@ -223,8 +227,7 @@ static BOOL reportsTouchDown;
   (void)detached, (void)context;
   @synchronized (self) {
     if (!reportsTouchDown && [self isExpected:pid]) {
-      atomic_store(&shared.touchIdentifier, identifier);
-      atomic_store(&shared.lifted, true);
+      if (recordReceipt(&shared.hand, shared.fingers, identifier, true, true)) atomic_store(&shared.lifted, true);
     }
   }
 }
@@ -236,11 +239,9 @@ static BOOL reportsTouchDown;
   const NSInteger kind = ((NSInteger (*)(id, SEL))objc_msgSend)(occurrence, kindSelector);
   const uint64_t identifier = ((uint64_t (*)(id, SEL))objc_msgSend)(occurrence, identifierSelector);
   // iOS 27 reports down (1) and up (2) as occurrences on the same observer.
-  if (kind == 1 && !atomic_load(&shared.receipts)) {
-    atomic_store(&shared.touchIdentifier, identifier);
-    atomic_store(&shared.receipts, 1);
-  } else if (kind == 2 && atomic_load(&shared.receipts) && atomic_load(&shared.touchIdentifier) == identifier) {
-    atomic_store(&shared.lifted, true);
+  if ((kind == 1 || kind == 2) && recordReceipt(&shared.hand, shared.fingers, identifier, kind == 2, false)) {
+    if (kind == 1) atomic_store(&shared.allDown, true);
+    else atomic_store(&shared.lifted, true);
   }
 }
 // A report without a process proves nothing, neither for the contact nor against it.
@@ -347,16 +348,16 @@ static Failure stopReason(double began) {
   if (now - atomic_load(&shared.frontAt) > kFrontStaleMs) {
     return fail(@"foreground-unproven", @"the simulator stopped naming the app in front; the contact was cancelled");
   }
-  if (reportsTouchDown && !atomic_load(&shared.receipts) && now - began > kReceiptLimitMs) {
+  if (reportsTouchDown && !atomic_load(&shared.allDown) && now - began > kReceiptLimitMs) {
     return fail(@"input-lost", @"the simulator did not report the touch-down; the contact was cancelled");
   }
   return (Failure){0};
 }
 
-static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t count, BOOL settled, CGSize screen) {
+static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, BOOL settled, CGSize screen) {
   Outcome outcome = {.delivery = @"none"};
-  const ContactPoint from = points[0], to = points[count - 1];
-  const double distance = hypot(to.x - from.x, to.y - from.y);
+  const ContactFrame from = points[0], to = points[count - 1];
+  const double distance = hypot(to.positions[0].x - from.positions[0].x, to.positions[0].y - from.positions[0].y);
   unsigned seen = 0;
   double asked = 0, answered = 0, promptMs = 0;
   if (settled) {
@@ -373,13 +374,12 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
     }
     promptMs = contactPromptLimit(answered - asked);
   }
-  CGPoint (^place)(double, double) = ^(double x, double y) { return CGPointMake(x / screen.width, y / screen.height); };
-  CFTypeRef cancel = createFrame(place(from.x, from.y), kRange | kTouch | kCancel, false);
+  CFTypeRef cancel = createFrame(&from, screen, kRange | kTouch | kCancel, false);
 
   // The last steps before the touch-down. The app in front is read here, not taken from an earlier reading.
   readFront();
   const double readMs = nowMs() - atomic_load(&shared.frontAt);
-  CFTypeRef down = createFrame(place(from.x, from.y), kRange | kTouch | kPosition, true);
+  CFTypeRef down = createFrame(&from, screen, kRange | kTouch | kPosition, true);
   if (!cancel || !down) outcome.failure = fail(@"unavailable", @"the touch events could not be created; nothing was sent");
   else if (atomic_load(&shared.front) != atomic_load(&shared.expected)) {
     outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
@@ -412,7 +412,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   start(watchFront, NULL);
   double travelAt = -1, travelEnded = -1, planned = 0;
   SettleGate gate = {0};
-  ContactPoint at = from;
+  ContactFrame at = from;
   size_t segment = 1;
   while (true) {
     planned = !settled && planned < to.ms ? fmin(planned + kFrameMs, to.ms) : planned + kFrameMs;
@@ -429,9 +429,9 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
     // A missed frame is not made up for: that would send a burst of moves.
     planned = fmax(planned, floor((now - began) / kFrameMs) * kFrameMs);
 
-    ContactPoint next = at;
+    ContactFrame next = at;
     if (!settled) {
-      next = contactPointAt(points, count, &segment, now - began);
+      next = frameAt(points, count, &segment, now - began);
     } else {
       double along = contactEdge(distance);
       if (travelAt >= 0 && travelEnded < 0) {
@@ -443,11 +443,11 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
       } else if (travelEnded >= 0) {
         along = contactCreep(distance, now - travelEnded);
       }
-      next.x = from.x + (to.x - from.x) * along / distance;
-      next.y = from.y + (to.y - from.y) * along / distance;
+      next.positions[0].x = from.positions[0].x + (to.positions[0].x - from.positions[0].x) * along / distance;
+      next.positions[0].y = from.positions[0].y + (to.positions[0].y - from.positions[0].y) * along / distance;
     }
-    if (next.x != at.x || next.y != at.y) {
-      CFTypeRef move = createFrame(place(next.x, next.y), kPosition, true);
+    if (moved(&next, &at)) {
+      CFTypeRef move = createFrame(&next, screen, kPosition, true);
       if (!move) {
         outcome.failure = fail(@"unavailable", @"a move could not be created; the contact was cancelled");
         break;
@@ -465,12 +465,12 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
       }
     }
     const BOOL done = settled ? travelEnded >= 0 && settleMayLift(&gate, atomic_load(&shared.askedAt), nowMs()) : now - began >= to.ms;
-    if (!done || (reportsTouchDown && !atomic_load(&shared.receipts))) continue;
+    if (!done || (reportsTouchDown && !atomic_load(&shared.allDown))) continue;
     outcome.failure = stopReason(began);
     break;
   }
 
-  CFTypeRef lift = outcome.failure.reason ? NULL : createFrame(place(at.x, at.y), kRange | kTouch, false);
+  CFTypeRef lift = outcome.failure.reason ? NULL : createFrame(&at, screen, kRange | kTouch, false);
   if (!lift && !outcome.failure.reason) outcome.failure = fail(@"unavailable", @"the lift could not be created; the contact was cancelled");
   setTimeStamp(cancel, mach_absolute_time());
   const double ended = nowMs();
@@ -479,7 +479,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   if (lift) CFRelease(lift);
   CFRelease(cancel);
   while (!atomic_load(&shared.lifted) && nowMs() - ended < kLiftReceiptLimitMs) waitUntil(nowMs() + 1);
-  const BOOL confirmed = (!reportsTouchDown || atomic_load(&shared.receipts)) && atomic_load(&shared.lifted) && !atomic_load(&shared.stranger);
+  const BOOL confirmed = (!reportsTouchDown || atomic_load(&shared.allDown)) && atomic_load(&shared.lifted) && !atomic_load(&shared.stranger);
   if (!confirmed) outcome.delivery = @"unconfirmed";
   else if (!outcome.failure.reason) outcome.delivery = @"complete";
   if (!confirmed && !outcome.failure.reason) {
@@ -498,35 +498,40 @@ static NSData *readLine(int input) {
   return nil;
 }
 
-static ContactPoint *parsePlan(NSDictionary *plan, CGSize screen, size_t *count) {
+static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count) {
   if (![plan isKindOfClass:NSDictionary.class]) return NULL;
   NSArray *rows = plan[@"points"];
   NSNumber *expected = plan[@"expectedPid"], *settled = plan[@"settled"];
   if (![expected isKindOfClass:NSNumber.class] || expected.intValue <= 0 || expected.doubleValue != expected.intValue ||
       ![settled isKindOfClass:NSNumber.class]) return NULL;
   if (![rows isKindOfClass:NSArray.class] || rows.count < 2 || rows.count > kMaxPoints) return NULL;
-  ContactPoint *points = calloc(rows.count, sizeof *points);
+  NSArray *first = rows.firstObject;
+  if (![first isKindOfClass:NSArray.class] || first.count < 3 || first.count > 1 + 2 * kMaxContacts || first.count % 2 == 0) return NULL;
+  const size_t fingers = (first.count - 1) / 2;
+  if (settled.boolValue && fingers != 1) return NULL;
+  ContactFrame *points = calloc(rows.count, sizeof *points);
+  if (!points) return NULL;
   for (NSUInteger index = 0; index < rows.count; index++) {
     NSArray *row = rows[index];
-    BOOL valid = [row isKindOfClass:NSArray.class] && row.count == 3;
-    for (id value in valid ? row : @[]) valid = valid && [value isKindOfClass:NSNumber.class];
-    if (valid) points[index] = (ContactPoint){[row[0] doubleValue], [row[1] doubleValue], [row[2] doubleValue]};
-    const ContactPoint point = points[index];
-    valid = valid && point.x >= 0 && point.y >= 0 && point.x < screen.width && point.y < screen.height &&
-      (index ? point.ms >= points[index - 1].ms : point.ms == 0) && point.ms <= kMaxDurationMs;
-    if (!valid) {
-      free(points);
-      return NULL;
+    if (![row isKindOfClass:NSArray.class] || row.count != first.count) goto invalid;
+    for (id value in row) if (![value isKindOfClass:NSNumber.class]) goto invalid;
+    const double ms = [row[0] doubleValue];
+    if (!isfinite(ms) || (index ? ms < points[index - 1].ms : ms != 0) || ms > kMaxDurationMs) goto invalid;
+    points[index].ms = ms;
+    points[index].fingers = fingers;
+    for (size_t i = 0; i < fingers; i++) {
+      const size_t offset = 2 * i + 1;
+      const double x = [row[offset] doubleValue], y = [row[offset + 1] doubleValue];
+      if (!(x >= 0 && y >= 0 && x < screen.width && y < screen.height)) goto invalid;
+      points[index].positions[i] = (Position){x, y};
     }
   }
   *count = rows.count;
-  const ContactPoint last = points[*count - 1];
-  const BOOL still = last.x == points[0].x && last.y == points[0].y;
-  if (last.ms <= 0 || (settled.boolValue && still)) {
-    free(points);
-    return NULL;
-  }
+  if (points[*count - 1].ms <= 0 || (settled.boolValue && !moved(points, &points[*count - 1]))) goto invalid;
   return points;
+invalid:
+  free(points);
+  return NULL;
 }
 
 static BOOL screenSize(CGSize *screen) {
@@ -557,11 +562,13 @@ static Outcome sendContact(void) {
   if (!line) return outcome;
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
   size_t count = 0;
-  ContactPoint *points = parsePlan(plan, screen, &count);
+  ContactFrame *points = parsePlan(plan, screen, &count);
   CFTypeRef client = createClient(NULL);
   if (!points || !client || !start(watchLink, NULL)) return outcome;
   atomic_store(&shared.stranger, 0);
-  atomic_store(&shared.receipts, 0);
+  shared.hand = (ContactReceipts){0};
+  shared.fingers = (unsigned)points[0].fingers;
+  atomic_store(&shared.allDown, false);
   atomic_store(&shared.lifted, false);
   atomic_store(&shared.answers, 0);
   const BOOL settled = [plan[@"settled"] boolValue];
@@ -668,7 +675,7 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
     *ready = !outcome.failure.reason;
     return reportLine(outcome);
   }
-  ContactPoint *points = parsePlan(plan, screen, &count);
+  ContactFrame *points = parsePlan(plan, screen, &count);
   if (!points) {
     outcome.failure = fail(@"invalid-plan", [NSString stringWithFormat:@"a contact needs an app process and 2 or more points on the %gx%g screen, with rising times from 0; nothing was sent", screen.width, screen.height]);
     return reportLine(outcome);
@@ -676,7 +683,7 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   // Prepare cancellation before the sender receives any coordinates.
   Ending ending = {.client = createClient(NULL)};
   NSString *noSender = ending.client ? selectSender(ending.client, &touchscreen) : @"the simulator has no event system";
-  if (!noSender) ending.cancel = createFrame(CGPointMake(points[0].x / screen.width, points[0].y / screen.height), kRange | kTouch | kCancel, false);
+  if (!noSender) ending.cancel = createFrame(points, screen, kRange | kTouch | kCancel, false);
   if (ending.cancel && !worker->pid) worker->pid = spawnSender(&worker->link);
   const pid_t sender = ending.cancel ? worker->pid : -1;
   const int link = worker->link;

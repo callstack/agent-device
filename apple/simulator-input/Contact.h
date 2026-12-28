@@ -5,9 +5,39 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <stdint.h>
+
+enum { kMaxContacts = 5 };
+typedef struct { double x, y; } Position;
 typedef struct {
-  double x, y, ms;
-} ContactPoint;
+  double ms;
+  size_t fingers;
+  Position positions[kMaxContacts];
+} ContactFrame;
+
+// Called under the delivery observer lock. Duplicate and unrelated lifts never complete a hand.
+typedef struct {
+  uint64_t ids[kMaxContacts];
+  unsigned count, lifted;
+} ContactReceipts;
+
+static inline bool recordReceipt(ContactReceipts *r, unsigned fingers, uint64_t id, bool lift, bool legacy) {
+  unsigned slot = 0;
+  while (slot < r->count && r->ids[slot] != id) ++slot;
+  if (slot == r->count) {
+    if (r->count >= fingers || (lift && !legacy)) return false;
+    r->ids[r->count++] = id;
+  }
+  if (lift) r->lifted |= 1u << slot;
+  return lift ? r->lifted == (1u << fingers) - 1 : r->count == fingers;
+}
+
+static inline bool moved(const ContactFrame *a, const ContactFrame *b) {
+  for (size_t i = 0; i < a->fingers; i++) {
+    if (a->positions[i].x != b->positions[i].x || a->positions[i].y != b->positions[i].y) return true;
+  }
+  return false;
+}
 
 // How long an app answer may take and still count as prompt. The app's own answer before the touch
 // sets it, within these bounds. A higher cap hides the stalls that the settled lift exists to see.
@@ -30,15 +60,18 @@ static inline double contactPromptLimit(double answerBeforeTouchMs) {
   return fmin(kPromptCapMs, fmax(kPromptFloorMs, 3 * answerBeforeTouchMs));
 }
 
-static inline ContactPoint contactPointAt(const ContactPoint *points, size_t count, size_t *segment, double ms) {
-  // Elapsed time is monotonic. Skip missed waypoints without replaying them.
-  while (*segment < count && ms >= points[*segment].ms) ++*segment;
-  if (*segment < count) {
-    const ContactPoint from = points[*segment - 1], to = points[*segment];
-    const double share = to.ms > from.ms ? fmax(0, ms - from.ms) / (to.ms - from.ms) : 1;
-    return (ContactPoint){from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share, ms};
+static inline ContactFrame frameAt(const ContactFrame *frames, size_t count, size_t *segment, double ms) {
+  // All fingers share a clock and a forward-only cursor, including across skipped frames.
+  while (*segment < count && ms >= frames[*segment].ms) ++*segment;
+  if (*segment == count) return frames[count - 1];
+  const ContactFrame *to = &frames[*segment], *from = to - 1;
+  const double share = fmax(0, ms - from->ms) / (to->ms - from->ms);
+  ContactFrame result = {.ms = ms, .fingers = from->fingers};
+  for (size_t i = 0; i < result.fingers; ++i) {
+    const Position a = from->positions[i], b = to->positions[i];
+    result.positions[i] = (Position){a.x + (b.x - a.x) * share, a.y + (b.y - a.y) * share};
   }
-  return points[count - 1];
+  return result;
 }
 
 // The primer that starts the pan and the creep that ends it each take a third of a short path.
