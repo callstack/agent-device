@@ -53,7 +53,7 @@ extension RunnerTests {
 
     let alert = try requireResolvedAlert(within: RunnerTests.defaultAlertCommandTimeout)
     XCTAssertEqual(alert.source, .dismissPopup)
-    XCTAssertTrue(alert.actions.contains { $0.identifier == " Dismiss Popup " })
+    XCTAssertEqual(alert.popup?.actions.map(\.identifier), [" Dismiss Popup "])
   }
 
   @MainActor
@@ -64,7 +64,7 @@ extension RunnerTests {
     let alert = try requireResolvedAlert(within: RunnerTests.defaultAlertCommandTimeout)
     XCTAssertEqual(alert.source, .dismissPopup)
     XCTAssertEqual(alert.root.identifier, "Dismiss popup")
-    XCTAssertTrue(alert.actions.contains { $0.identifier == "agent-device-close-popover" })
+    XCTAssertEqual(alert.popup?.actions.map(\.identifier), ["agent-device-close-popover"])
   }
 
   @MainActor

@@ -57,20 +57,52 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
   return dialog;
 }
 
-// A half-height sheet: UIKit puts a dismiss region over the sheet and over the screen behind it.
-static UIViewController *RunnerAlertHalfSheetFixture(void) {
-  UIViewController *sheet = [UIViewController new];
-  sheet.view.backgroundColor = UIColor.systemBackgroundColor;
-  UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(40, 40, 240, 30)];
-  title.text = @"Delete this draft?";
-  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-  button.frame = CGRectMake(40, 90, 240, 44);
-  [button setTitle:@"Delete" forState:UIControlStateNormal];
-  [sheet.view addSubview:title];
-  [sheet.view addSubview:button];
-  sheet.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent];
+static UIViewController *RunnerAlertViewFixture(NSString *title, NSArray<NSString *> *buttons, UILabel *answer) {
+  UIViewController *controller = [UIViewController new];
+  UILabel *titleLabel = [UILabel new];
+  titleLabel.text = title;
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ titleLabel ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.frame = CGRectMake(40, 40, 240, 132);
+  stack.distribution = UIStackViewDistributionFillEqually;
+  __weak UIViewController *weakController = controller;
+  for (NSString *name in buttons) {
+    UIAction *action = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *sender) {
+      answer.text = sender.title;
+      [weakController dismissViewControllerAnimated:NO completion:nil];
+    }];
+    [stack addArrangedSubview:[UIButton buttonWithType:UIButtonTypeSystem primaryAction:action]];
+  }
+  controller.view.backgroundColor = UIColor.systemBackgroundColor;
+  [controller.view addSubview:stack];
+  return controller;
+}
+
+// UIKit puts a dismiss region over a half-height sheet and another over the screen behind it.
+static UIViewController *RunnerAlertHalfSheetFixture(UILabel *answer) {
+  UIViewController *sheet = RunnerAlertViewFixture(@"Delete this draft?", @[ @"Delete", @"Cancel" ], answer);
+  sheet.sheetPresentationController.detents = @[ UISheetPresentationControllerDetent.mediumDetent ];
   return sheet;
 }
+
+@interface AgentDeviceLongTableFixture : UITableViewController
+@end
+
+@implementation AgentDeviceLongTableFixture
++ (NSInteger)rowCount {
+  return [NSUserDefaults.standardUserDefaults integerForKey:@"agent-device-long-table"];
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+  return AgentDeviceLongTableFixture.rowCount;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"]
+      ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
+  cell.textLabel.text = [NSString stringWithFormat:@"Table row %ld", (long)indexPath.row];
+  cell.accessoryView = [UIButton buttonWithType:UIButtonTypeDetailDisclosure];
+  return cell;
+}
+@end
 
 @interface AgentDeviceRunnerFixtureViewController : AgentDeviceRunnerViewController
 @end
@@ -794,13 +826,27 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
 - (void)presentAlertDeclineChoiceFixture {
   BOOL affirmativeOnly =
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-affirmative-only"];
+  BOOL frontDialog = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-front-dialog"];
+  BOOL halfSheet = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-half-sheet"];
+  if (AgentDeviceLongTableFixture.rowCount > 0) {
+    AgentDeviceLongTableFixture *table = [AgentDeviceLongTableFixture new];
+    [self addChildViewController:table];
+    table.view.frame = self.view.bounds;
+    [self.view insertSubview:table.view atIndex:0];
+  }
   UIViewController *alert =
-      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-half-sheet"]
-          ? RunnerAlertHalfSheetFixture()
+      frontDialog || halfSheet ? RunnerAlertHalfSheetFixture(self.alertDeclineAnswer)
       : [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
           ? RunnerAlertPopupDialogFixture(self.label, self.alertDeclineAnswer)
           : RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
-  [self presentViewController:alert animated:NO completion:nil];
+  [self presentViewController:alert animated:NO completion:^{
+    if (!frontDialog) return;
+    // The shape of a transparent React Native Modal: no dismiss region of its own.
+    UIViewController *dialog = RunnerAlertViewFixture(@"Discard changes?", @[ @"Discard", @"Keep" ], self.alertDeclineAnswer);
+    dialog.view.backgroundColor = UIColor.clearColor;
+    dialog.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    [alert presentViewController:dialog animated:NO completion:nil];
+  }];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -1780,12 +1826,10 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
   }
 
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-crowded-screen"]) {
-    BOOL buttons = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-crowded-buttons"];
     for (NSUInteger row = 0; row < 500; row++) {
       UILabel *rowLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 60 + (row % 30) * 24, 400, 16)];
       rowLabel.text = [NSString stringWithFormat:@"Crowded row %lu", (unsigned long)row];
       rowLabel.accessibilityIdentifier = [NSString stringWithFormat:@"agent-device-crowded-row-%lu", (unsigned long)row];
-      if (buttons) rowLabel.accessibilityTraits = UIAccessibilityTraitButton;
       [self.view addSubview:rowLabel];
     }
   }

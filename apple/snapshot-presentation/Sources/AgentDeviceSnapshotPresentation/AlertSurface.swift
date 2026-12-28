@@ -8,13 +8,18 @@ public struct AlertSurfaceNode: Equatable {
   public let identifier: String
   public let label: String
   public let frame: CGRect
+  /// A recorded tree does not carry this fact, and no surface rule reads it.
+  public let isEnabled: Bool
   public let children: [AlertSurfaceNode]
 
-  public init(type: String, identifier: String, label: String, frame: CGRect, children: [AlertSurfaceNode]) {
+  public init(
+    type: String, identifier: String, label: String, frame: CGRect, isEnabled: Bool = true, children: [AlertSurfaceNode]
+  ) {
     self.type = type
     self.identifier = identifier
     self.label = label
     self.frame = frame
+    self.isEnabled = isEnabled
     self.children = children
   }
 }
@@ -55,6 +60,23 @@ public enum AlertSurface {
 
   public static func isDismissPopupMarker(_ text: String) -> Bool {
     text.range(of: "^\(dismissPopupMarkerPattern)$", options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  /// Chrome that an alert's tree can hold beside its copy.
+  public static func isChromeLabel(_ label: String) -> Bool {
+    let normalized = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return isDismissPopupMarker(normalized) ||
+      normalized.hasPrefix("vertical scroll bar") ||
+      normalized.hasPrefix("horizontal scroll bar") ||
+      normalized == "tab bar"
+  }
+
+  /// Whether a trimmed label can title an alert: copy that is neither a button nor chrome.
+  /// `buttonLabels` are lowercased. `type` is read last, because a live element pays a round trip for it.
+  public static func isTitleText(_ text: String, type: @autoclosure () -> String, buttonLabels: Set<String>) -> Bool {
+    guard !text.isEmpty, !isChromeLabel(text), !buttonLabels.contains(text.lowercased()) else { return false }
+    let type = type()
+    return type != "NavigationBar" && !actionableTypes.contains(type)
   }
 
   /// Whether a node is on screen in the window that hosts it. A foldable's SpringBoard has a
