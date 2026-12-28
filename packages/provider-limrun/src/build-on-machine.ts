@@ -54,7 +54,7 @@ export async function prepareLimrunBuild(request: MachineBuildRequest): Promise<
   const { expoAppDir, reactNative, configuration, ...project } = await machineInput(request);
   return async (machine, context) => {
     const { signal, log, stage } = context;
-    const xcode = await compileProject({
+    const { xcode, xcodeVersion } = await compileProject({
       // Only the machine's own token is used, so the organization client gets no usable key.
       connect: () =>
         new Limrun({
@@ -85,6 +85,6 @@ export async function prepareLimrunBuild(request: MachineBuildRequest): Promise<
     log('App downloaded.');
     if (reactNative && configuration === 'Debug')
       log('This is a debug React Native app. Keep Metro running so that it can load.');
-    return { artifactPath };
+    return { artifactPath, xcodeVersion };
   };
 }

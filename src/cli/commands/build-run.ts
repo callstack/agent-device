@@ -127,9 +127,11 @@ function accountKey(env: NodeJS.ProcessEnv, buildKeyEnv?: string) {
   return key;
 }
 
-export function checkBuildPlatform(flags: CliFlags) {
+export function checkBuildOptions(flags: CliFlags) {
   if (flags.platform && flags.platform !== 'ios')
     throw new AppError('INVALID_ARGS', 'Build supports --platform ios only.', JOB.options);
+  if (flags.xcodeVersion?.trim() === '')
+    throw new AppError('INVALID_ARGS', '--xcode needs a version, such as 27.1.', JOB.options);
 }
 
 const buildCanceled = () =>
@@ -179,11 +181,13 @@ type SelectedBuilder = {
   cost?: () => Promise<string | undefined>;
 };
 
-function checkVariableSupport(support: BuildSupport, variables: BuildVariables = {}) {
-  if (support.variables !== true && Object.keys(variables).length)
-    throw new AppError('INVALID_ARGS', 'The builder plugin does not support --env.', {
+function checkSupport(support: BuildSupport, variables: BuildVariables = {}, xcode?: string) {
+  const env = support.variables !== true && Object.keys(variables).length && '--env';
+  const option = env || (support.xcode !== true && xcode && '--xcode');
+  if (option)
+    throw new AppError('INVALID_ARGS', `The builder plugin does not support ${option}.`, {
       ...JOB.provider,
-      hint: 'Run agent-device plugins list and update the plugin, or remove --env.',
+      hint: `Run agent-device plugins list and update the plugin, or remove ${option}.`,
     });
 }
 
@@ -203,7 +207,7 @@ async function ownBuilder(
   const key = accountKey(host.env, buildKeyEnv);
   secrets.add(key);
   const support = await resolveBuilder(builder, host.env, secrets, signal, buildCanceled);
-  checkVariableSupport(support, variables);
+  checkSupport(support, variables, flags.xcodeVersion);
   const account = { AGENT_DEVICE_BUILD_KEY: key };
   return {
     maxMinutes,
@@ -253,7 +257,7 @@ async function deviceRouterBuilder(
       { ...JOB.provider, hint },
     );
   }
-  checkVariableSupport(support, variables);
+  checkSupport(support, variables, flags.xcodeVersion);
   let machine: ReturnType<typeof buildMachine> | undefined;
   return {
     maxMinutes: quote.maxMinutes,
@@ -297,6 +301,7 @@ export async function approvedBuild(options: ApprovedBuild) {
   const { platform } = flags;
   if (platform !== 'ios')
     throw new AppError('INVALID_ARGS', 'Specify --platform ios.', JOB.options);
+  checkBuildOptions(flags);
   const secrets = buildSecrets(variables);
   const selected: SelectedBuilder = usesDeviceRouter(flags)
     ? await deviceRouterBuilder(options, secrets)
@@ -322,6 +327,7 @@ export async function approvedBuild(options: ApprovedBuild) {
     maxMinutes,
     target: flags.scheme,
     configuration: flags.configuration,
+    xcodeVersion: flags.xcodeVersion,
     outDir: cleanup.outDir,
   } as const;
   const context = {
@@ -374,7 +380,8 @@ export async function approvedBuild(options: ApprovedBuild) {
   const warning =
     job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job, maxMinutes)}`;
   if (warning) callbacks.log(warning);
-  const facts = { buildId, job, warning, ...(payment && { payment }) };
+  const { xcodeVersion } = output;
+  const facts = { buildId, job, warning, xcodeVersion, ...(payment && { payment }) };
   const artifactPath = await keepDownload(output.artifactPath, cleanup.outDir, facts);
   if (plan.kind === 'save') {
     cleanup.keep = true;

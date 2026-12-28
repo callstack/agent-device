@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type Limrun from '@limrun/api';
 import type { BuildContext, MachineBuildRequest } from 'agent-device/plugins';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
 import {
   createInstanceRecordScrubber,
@@ -20,6 +20,8 @@ export const BUILD = {
   stopped: { reason: 'limrun_build_stopped' },
   // The Xcode workspace could not sync or compile the project.
   compile: { reason: 'limrun_build_failed' },
+  // The machine did not select the version of --xcode. Name an installed version, or remove --xcode.
+  xcode: { reason: 'limrun_build_xcode_unavailable' },
   // The build account needs permission to upload and download the app.
   asset: { reason: 'limrun_build_asset_unavailable' },
   // The build passed, but the machine has no single app to return. Name the app's scheme with --scheme.
@@ -37,6 +39,7 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
   let tail = '';
   let remaining = 4000;
   let overflow = false;
+  let refusal: AppError | undefined;
   function collect(redacted: string) {
     const line = redacted
       .replaceAll('/Users/limrun/work/source/', '')
@@ -93,7 +96,13 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
   return {
     stdout: stdout.append,
     stderr: stderr.append,
+    caught(error: unknown) {
+      if (error instanceof AppError && error.details?.reason === BUILD.xcode.reason)
+        refusal = error;
+      else if (error instanceof Error) stderr.append('\n' + error.message);
+    },
     failure() {
+      if (refusal) return refusal;
       if (overflow)
         return new AppError(
           'COMMAND_FAILED',
@@ -106,6 +115,20 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
       return new AppError('COMMAND_FAILED', `Xcode build failed. ${message}`, BUILD.compile);
     },
   };
+}
+
+async function selectXcode(xcode: XcodeClient, version: string, secrets: (string | undefined)[]) {
+  try {
+    return (await xcode.setXcode(version)).bound.version;
+  } catch (error) {
+    const installed = await xcode.getXcode().then(
+      (status) => ` Installed: ${status.installed.map((x) => x.version).join(', ')}.`,
+      () => '',
+    );
+    const cause = safeTerminationReason(errorMessage(error), secrets);
+    const message = `The build machine did not select Xcode ${version}.${installed} ${cause}`;
+    throw new AppError('COMMAND_FAILED', message, BUILD.xcode);
+  }
 }
 
 type CompileOptions = {
@@ -122,7 +145,7 @@ type CompileOptions = {
 };
 
 /** Syncs the staged source and compiles it. The caller owns the machine. */
-export async function compileProject(build: CompileOptions): Promise<XcodeClient> {
+export async function compileProject(build: CompileOptions) {
   const { request, context, secrets, project } = build;
   const variables = Object.entries(context.variables ?? {});
   const lines = linesToHide(variables.map(([, value]) => value));
@@ -136,6 +159,8 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
   let interrupted: string | undefined;
   try {
     const xcode = await build.connect();
+    const xcodeVersion =
+      request.xcodeVersion && (await selectXcode(xcode, request.xcodeVersion, secrets));
     signal.throwIfAborted();
     context.stage?.('uploading');
     await xcode.sync(request.sourceDir, {
@@ -167,13 +192,14 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
           ),
           secrets,
         );
-      else if (result.status === 'SUCCEEDED' && result.exitCode === 0) return xcode;
+      else if (result.status === 'SUCCEEDED' && result.exitCode === 0)
+        return { xcode, xcodeVersion };
     } finally {
       signal.removeEventListener('abort', kill);
     }
   } catch (error) {
     signal.throwIfAborted();
-    if (error instanceof Error) diagnostics.stderr('\n' + error.message);
+    diagnostics.caught(error);
   }
   signal.throwIfAborted();
   context.stage?.();

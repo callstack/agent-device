@@ -14,7 +14,7 @@ import {
   approvedBuild,
   buildCap,
   buildSecrets,
-  checkBuildPlatform,
+  checkBuildOptions,
   requestQuote,
   usesDeviceRouter,
 } from './build-run.ts';
@@ -170,11 +170,12 @@ export function sendBuild(
     const data = { ...result, timings: clock.entries() };
     if (!flags.json) writeStderr(clock.summary() + '\n');
     await writeCommandOutput(flags, data, () => {
+      const build = `Build ${data.buildId}${data.xcodeVersion ? ` with Xcode ${data.xcodeVersion}` : ''}`;
       if (data.stage === 'built')
-        return `Build ${data.buildId} finished. ${data.message} Saved ${data.artifactPath}\nAfter connecting, run this command. Add --session <name> for a named connection.\n${data.installCommand}`;
+        return `${build} finished. ${data.message} Saved ${data.artifactPath}\nAfter connecting, run this command. Add --session <name> for a named connection.\n${data.installCommand}`;
       return data.stage === 'opened'
-        ? `Build ${data.buildId}. ${data.message}`
-        : `Build ${data.buildId} confirmed ${data.bundleId} in ${data.session}.`;
+        ? `${build}. ${data.message}`
+        : `${build} confirmed ${data.bundleId} in ${data.session}.`;
     });
     const paid = await cost?.();
     if (paid) writeStderr(paid + '\n');
@@ -188,8 +189,9 @@ async function previewQuote(host: HostEnvironment, flags: CliFlags, variables: B
     const { quote, fits } = await requestQuote(host, flags, buildSecrets(variables));
     const env = Object.keys(variables).map((name) => ` --env ${name}`);
     const { funding, maxUsdMicros, maxMinutes } = quote;
+    const xcode = flags.xcodeVersion ? ` --xcode ${shellQuoteIfNeeded(flags.xcodeVersion)}` : '';
     const next = fits
-      ? `To build, run the command again with --platform ios --send-source --max-usd ${quotedCap(quote)}${env.join('')}`
+      ? `To build, run the command again with --platform ios --send-source --max-usd ${quotedCap(quote)}${env.join('')}${xcode}`
       : overBudget(quote).message;
     return { quote: { payment: renderQuote(quote), funding, maxUsdMicros, maxMinutes, next } };
   } catch (error) {
@@ -199,7 +201,7 @@ async function previewQuote(host: HostEnvironment, flags: CliFlags, variables: B
 }
 
 export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
-  checkBuildPlatform(flags);
+  checkBuildOptions(flags);
   return withBuildSignal(async (signal) => {
     const variables = buildVariables(flags, host.env);
     const variablesNote = describeVariables(variables).trim();
@@ -211,7 +213,8 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
     const groups: Partial<Record<(typeof preview.omitted)[number]['reason'], string[]>> = {};
     for (const f of preview.omitted) (groups[f.reason] ??= []).push(f.path);
     const npm = groups.secret?.find((f) => path.basename(f).toLowerCase() === '.npmrc');
-    const data = { ...preview, bytes, builder: flags.builder, warning, ...named, ...quoted };
+    const { builder, xcodeVersion } = flags;
+    const data = { ...preview, bytes, builder, xcodeVersion, warning, ...named, ...quoted };
     await writeCommandOutput(flags, data, () =>
       [
         ...preview.files
@@ -230,6 +233,7 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
         preview.untracked.length > 0 &&
           `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
         variablesNote,
+        xcodeVersion && `Xcode version: ${xcodeVersion}`,
         warning,
         `Would send ${total}. Use --json for the full list. ${quoted ? 'No source was sent. Nothing was billed.' : 'Nothing sent or billed.'}`,
         quoted?.quote && `${quoted.quote.payment}\n${quoted.quote.next}`,

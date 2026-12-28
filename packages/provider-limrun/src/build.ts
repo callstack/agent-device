@@ -80,7 +80,7 @@ async function compile(
 ) {
   const configuration =
     request.configuration === 'debug' ? 'Debug' : request.configuration && 'Release';
-  await compileProject({
+  return compileProject({
     connect: () => api.xcodeInstances.createClient({ instance, ...LIMRUN_INSTANCE_CLIENT_LOGGING }),
     request,
     context,
@@ -229,7 +229,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
         BUILD.asset,
       );
     signal.throwIfAborted();
-    await compile(api, instance, request, context, asset.signedUploadUrl, input);
+    const built = await compile(api, instance, request, context, asset.signedUploadUrl, input);
     context.stage?.();
     await stop();
     signal.throwIfAborted();
@@ -242,7 +242,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       signal,
     });
     context.log('App downloaded.');
-    return { artifactPath };
+    return { artifactPath, xcodeVersion: built.xcodeVersion };
   } finally {
     context.stage?.();
     signal.removeEventListener('abort', cancel);

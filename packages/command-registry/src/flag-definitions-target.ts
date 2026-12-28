@@ -515,6 +515,16 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'xcodeVersion',
+    names: ['--xcode'],
+    type: 'string',
+    usageLabel: '--xcode <version>',
+    usageDescription:
+      'build: use an Xcode version installed on the build machine, such as 27 or 27.1',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'maxBuildMinutes',
     names: ['--max-build-minutes'],
     type: 'int',

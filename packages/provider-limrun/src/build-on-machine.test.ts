@@ -15,6 +15,8 @@ const sdk = vi.hoisted(() => ({
   xcodebuild: vi.fn(),
   run: vi.fn(),
   download: vi.fn(),
+  setXcode: vi.fn(),
+  getXcode: vi.fn(),
 }));
 vi.mock('./download-file.ts', () => ({ downloadLimrunFile: sdk.download }));
 vi.mock('@limrun/api', () => ({
@@ -154,6 +156,34 @@ test('redacts the machine token from compiler output and names a missing app', a
     status: 'FAILED',
   });
   await expect(run()).rejects.toThrow('Xcode build failed. error: bad [REDACTED]');
+});
+
+test('selects the Xcode of --xcode before the sync, and only then', async () => {
+  await (await staged({ 'package.json': expo })).run();
+  expect(sdk.setXcode).not.toHaveBeenCalled();
+  const { run } = await staged({ 'package.json': expo }, { xcodeVersion: '27' });
+  sdk.setXcode.mockResolvedValue({ bound: { version: '27.1' } });
+  await expect(run()).resolves.toMatchObject({ xcodeVersion: '27.1' });
+  expect(sdk.setXcode.mock.calls).toEqual([['27']]);
+  expect(sdk.setXcode.mock.invocationCallOrder[0]).toBeLessThan(
+    sdk.sync.mock.invocationCallOrder[1]!,
+  );
+  expect(sdk.getXcode).not.toHaveBeenCalled();
+});
+
+test('a refused Xcode version names the installed ones and syncs nothing', async () => {
+  const { run } = await staged({ 'package.json': expo }, { xcodeVersion: '28' });
+  sdk.setXcode.mockRejectedValue(new Error('no such Xcode for machine-secret'));
+  sdk.getXcode
+    .mockResolvedValueOnce({ installed: [{ version: '26.4' }, { version: '27.1' }] })
+    .mockRejectedValue(new Error('unsupported'));
+  const plain = 'The build machine did not select Xcode 28.';
+  await expect(run()).rejects.toMatchObject({
+    message: `${plain} Installed: 26.4, 27.1. no such Xcode for [REDACTED]`,
+    details: { reason: 'limrun_build_xcode_unavailable' },
+  });
+  await expect(run()).rejects.toHaveProperty('message', `${plain} no such Xcode for [REDACTED]`);
+  expect(sdk.sync).not.toHaveBeenCalled();
 });
 
 test('gives named variables only to the compile call', async () => {

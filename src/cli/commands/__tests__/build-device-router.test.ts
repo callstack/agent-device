@@ -438,6 +438,37 @@ test('uses only the access of its own machine and keeps the token out of every e
   assert.equal(sent('DELETE /id').length, 1);
 });
 
+test('--xcode reaches the builder, the output and the next command of the preview', async () => {
+  const polls = () => [machine('ready'), machine('ready', { access }), machine('stopped')];
+  service({ 'GET /id': polls() });
+  const { host } = await build(builder(), '--max-usd x');
+  const text = await preview(host, '--xcode 27');
+  assert.match(text, /^Xcode version: 27$/m);
+  assert.match(text, /--max-usd 1.25 --xcode 27$/m);
+  const prepareOnMachine: BuildSupport['prepareOnMachine'] =
+    async ({ outDir, xcodeVersion }) =>
+    async () => ({ ...artifact(outDir), xcodeVersion: `${xcodeVersion}.1` });
+  const support = { ...builder(), prepareOnMachine, xcode: true as const };
+  const { stdout } = await build(support, '--xcode 27 --json');
+  assert.equal(JSON.parse(stdout).data.xcodeVersion, '27.1');
+  service({ 'GET /id': polls() });
+  assert.match((await build(support, '--xcode 27')).stdout, /with Xcode 27.1 confirmed/);
+});
+
+test('a builder without --xcode support refuses on both routes before it starts', async () => {
+  const { sent } = service();
+  const support = builder();
+  assert.match((await build(support, '--xcode=')).error!.message, /--xcode needs a version/);
+  await expect(preview(fakeBuilder(support), '--xcode=')).rejects.toThrow(/needs a version/);
+  const { error } = await build(support, '--xcode 27.1');
+  assert.match(error!.message, /does not support --xcode/);
+  assert.equal(sent('POST ').length, 0);
+  expect(support.prepareOnMachine).not.toHaveBeenCalled();
+  const { flags } = parseArgs([...approvalArgs, '--xcode', '27.1']);
+  const own = sendBuild(fakeBuilder(support), flags, fakeDevice().client, []);
+  await expect(own).rejects.toThrow(/does not support --xcode/);
+});
+
 test('the own-account path keeps its object, never contacts DeviceRouter and refuses --max-usd', async () => {
   const { calls } = service();
   const support = {
