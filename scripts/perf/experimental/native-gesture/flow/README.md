@@ -44,9 +44,8 @@ On the first activation during development the initial interactive capture warne
 that the app server was unavailable. The next explicit snapshot succeeded.
 The press path requires a named receiver and can refuse complex or ambiguous hierarchies.
 Accessibility cannot prove that a transparent or inaccessible overlay passes a touch.
-This experiment requires down and up delivery receipts. The iOS 26.2 probe found
-only a lift receipt there, so the weaker path is excluded. No performance comparison
-or typing, alert, web, rotation, or tablet support is claimed.
+The original iOS 27 flow requires matching down and up delivery receipts.
+See the iOS 26.2 section for the lift-only exception.
 
 ## Extended flow on iOS 27.0
 
@@ -354,3 +353,26 @@ with the synthetic value `Sample7!`. Read keyboard status and send
 the expected secure flag. The fixture resigns focus. Send Return again
 and check that the command refuses without another event.
 Both scenarios passed once on this simulator.
+
+### Independent startup on iOS 26.2
+
+The boot touchscreen reported CoreDevice transport and Built-In = 1.
+It had no displayUUID or DisplayIntegrated value. The initial benchmark
+patch rejected that combination. The corrected helper accepts it on
+iOS 26.2 when the only built-in display has no UUID. If the display has
+a UUID, the touchscreen must name it. The legacy observer can verify
+only the process that received a lift. It cannot detect a lost touch-down
+during the gesture or correlate the two events by identifier.
+
+On INV-0292, the first disposable iPhone 17 failed before the fix,
+passed with it, failed after a revert and passed after reapplication.
+On a second new iPhone 17 the fixed helper was the first input client.
+Both selected rows 4, 7, 3, 6, 2, 5, 8 and 4 in order. Six negative
+controls produced no touches or selections. The tested patch against
+`cbb0897055` had SHA-256
+`a5006ebfd52f2c145f8e4f31040587d79a5cd617fa5989502852e7fa0b54e06f`.
+Host load precluded timing these cold-start checks.
+
+In the earlier comparison, excluding the first press of each pass left
+14 paired warm presses. Median / p95 times in milliseconds were 264 / 278
+for the CLI, 199 / 208 for the SDK and 128.5 / 226 for e2e.

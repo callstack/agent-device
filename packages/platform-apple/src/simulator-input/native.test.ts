@@ -61,6 +61,33 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
     assert.equal(checked.exitCode, 0, checked.stderr);
   });
 
+  test(
+    'a boot touchscreen needs matching display evidence and a lift cannot replace a modern receipt',
+    async () => {
+      const binary = path.join(dir, 'delivery');
+      await compile([
+        '--sdk',
+        'macosx',
+        'clang',
+        '-Wall',
+        '-Wextra',
+        '-Werror',
+        '-fobjc-arc',
+        '-framework',
+        'Foundation',
+        '-framework',
+        'CoreGraphics',
+        '-I',
+        ROOT,
+        path.join(import.meta.dirname, 'fixtures', 'delivery.m'),
+        '-o',
+        binary,
+      ]);
+      await runCmd(binary, [], { timeoutMs: 10000 });
+    },
+    HOOK_MS,
+  );
+
   const supervise = async (sender: string) => {
     const run = await runCmd(path.join(dir, 'supervisor'), [sender], { timeoutMs: 10_000 });
     return JSON.parse(run.stdout) as Record<string, number> & {

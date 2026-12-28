@@ -139,6 +139,17 @@ static BOOL serviceIs(CFTypeRef service, CFStringRef key, id wanted) {
   return [value isEqual:wanted];
 }
 
+static BOOL experimental262(void) {
+  NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
+  return v.majorVersion == 26 && v.minorVersion == 2;
+}
+static BOOL servesDisplay(CFTypeRef service, NSString *uuid) {
+  if (uuid) return serviceIs(service, CFSTR("displayUUID"), uuid);
+  if (CFBridgingRelease(copyProperty(service, CFSTR("displayUUID")))) return NO;
+  id integrated = CFBridgingRelease(copyProperty(service, CFSTR("DisplayIntegrated")));
+  if (integrated) return [integrated isEqual:@1];
+  return serviceIs(service, CFSTR("Transport"), @"CoreDevice") && serviceIs(service, CFSTR("Built-In"), @1);
+}
 // Touches reach the app only with a touchscreen service of its display as their sender. The oldest
 // CoreDevice service was made at boot and stays; the others come and go with their clients.
 static NSString *selectSender(CFTypeRef client, uint64_t *sender) {
@@ -155,14 +166,14 @@ static NSString *selectSender(CFTypeRef client, uint64_t *sender) {
   }
   if (builtIn != 1) return @"a single built-in display is required";
   NSString *uuid = ask(display, "uniqueId");
-  if (!uuid) return @"the main display has no identity";
+  if (!uuid && !experimental262()) return @"the main display has no identity";
   NSArray *services = CFBridgingRelease(copyServices(client));
   uint64_t coreDevice = 0, other = 0;
   NSUInteger others = 0;
   for (id item in services) {
     CFTypeRef service = (__bridge CFTypeRef)item;
     if (!serviceIs(service, CFSTR("PrimaryUsagePage"), @(kDigitizerPage)) ||
-        !serviceIs(service, CFSTR("PrimaryUsage"), @(kTouchScreen)) || !serviceIs(service, CFSTR("displayUUID"), uuid)) continue;
+        !serviceIs(service, CFSTR("PrimaryUsage"), @(kTouchScreen)) || !servesDisplay(service, uuid)) continue;
     const uint64_t identity = [(__bridge NSNumber *)getRegistryID(service) unsignedLongLongValue];
     if (!identity) continue;
     if (serviceIs(service, CFSTR("Transport"), @"CoreDevice")) coreDevice = coreDevice ? MIN(coreDevice, identity) : identity;
@@ -198,12 +209,23 @@ static void onSignal(int signal) {
 }
 
 // backboardd reports each delivery of a touch, with the process that got it.
+// Experimental iOS 26.2 evidence is a PID-matched lift only. It cannot correlate a down identifier.
+static BOOL reportsTouchDown;
 @interface DeliveryObserver : NSObject
 @end
 @implementation DeliveryObserver
 - (void)touchDeliveryDidObserveOccurrence:(id)occurrence {
   @synchronized (self) {
     [self record:occurrence];
+  }
+}
+- (void)touchUpOccuredForIdentifier:(unsigned)identifier detached:(BOOL)detached context:(unsigned)context pid:(int)pid {
+  (void)detached, (void)context;
+  @synchronized (self) {
+    if (!reportsTouchDown && [self isExpected:pid]) {
+      atomic_store(&shared.touchIdentifier, identifier);
+      atomic_store(&shared.lifted, true);
+    }
   }
 }
 - (void)record:(id)occurrence {
@@ -235,10 +257,13 @@ static BOOL observeDelivery(void) {
   if (observer) return YES;
   id service = ask(NSClassFromString(@"BKSTouchDeliveryObservationService"), "sharedInstance");
   const SEL add = sel_registerName("addObserver:forOccurrenceKinds:");
-  if (![service respondsToSelector:add]) return NO;
+  reportsTouchDown = [service respondsToSelector:add];
+  const SEL legacy = sel_registerName("addObserver:");
+  if (!reportsTouchDown && (!experimental262() || ![service respondsToSelector:legacy])) return NO;
   observer = [DeliveryObserver new];
   @try {
-    ((void (*)(id, SEL, id, id))objc_msgSend)(service, add, observer, @[@0, @1, @2, @3, @4, @5]);
+    if (!reportsTouchDown) ((void (*)(id, SEL, id))objc_msgSend)(service, legacy, observer);
+    else ((void (*)(id, SEL, id, id))objc_msgSend)(service, add, observer, @[@0, @1, @2, @3, @4, @5]);
     return YES;
   } @catch (NSException *exception) {
     return NO;
@@ -322,7 +347,7 @@ static Failure stopReason(double began) {
   if (now - atomic_load(&shared.frontAt) > kFrontStaleMs) {
     return fail(@"foreground-unproven", @"the simulator stopped naming the app in front; the contact was cancelled");
   }
-  if (!atomic_load(&shared.receipts) && now - began > kReceiptLimitMs) {
+  if (reportsTouchDown && !atomic_load(&shared.receipts) && now - began > kReceiptLimitMs) {
     return fail(@"input-lost", @"the simulator did not report the touch-down; the contact was cancelled");
   }
   return (Failure){0};
@@ -439,7 +464,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
       }
     }
     const BOOL done = settled ? travelEnded >= 0 && settleMayLift(&gate, atomic_load(&shared.askedAt), nowMs()) : now - began >= to.ms;
-    if (!done || !atomic_load(&shared.receipts)) continue;
+    if (!done || (reportsTouchDown && !atomic_load(&shared.receipts))) continue;
     outcome.failure = stopReason(began);
     break;
   }
@@ -453,7 +478,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   if (lift) CFRelease(lift);
   CFRelease(cancel);
   while (!atomic_load(&shared.lifted) && nowMs() - ended < kLiftReceiptLimitMs) waitUntil(nowMs() + 1);
-  const BOOL confirmed = atomic_load(&shared.receipts) && atomic_load(&shared.lifted) && !atomic_load(&shared.stranger);
+  const BOOL confirmed = (!reportsTouchDown || atomic_load(&shared.receipts)) && atomic_load(&shared.lifted) && !atomic_load(&shared.stranger);
   if (!confirmed) outcome.delivery = @"unconfirmed";
   else if (!outcome.failure.reason) outcome.delivery = @"complete";
   if (!confirmed && !outcome.failure.reason) {

@@ -51,7 +51,7 @@ export async function prepareSimulatorContact(signal: AbortSignal): Promise<void
 
 /**
  * Sends one contact to a local iOS Simulator without XCTest. It resolves only when the simulator reported
- * that the expected app got the touch and its lift. Every other end rejects and nothing is sent again:
+ * that the expected app got the touch and its lift (lift only on iOS 26.2). Every other end rejects and nothing is sent again:
  * `details.dispatched` is `no` when no touch was sent, and `unknown` when the app may have acted.
  *
  * An abort during the contact cancels the touch. The promise rejects once the helper has ended, not at once.
