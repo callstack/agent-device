@@ -68,6 +68,11 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     self.table.accessibilityIdentifier=@"rows";
     [self.view addSubview:self.table];
     list=self.table;
+    if ([scenario isEqual:@"refresh"]) {
+        UIRefreshControl *control = [UIRefreshControl new];
+        [control addTarget:self action:@selector(refresh:) forControlEvents:UIControlEventValueChanged];
+        self.table.refreshControl = control;
+    }
     if ([scenario isEqual:@"hold"]) {
         [self.table addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
     }
@@ -85,6 +90,11 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
         [self.view addSubview:self.rail];
         self.rail.contentOffset = CGPointMake(1000, 0);
     }
+}
+- (void)refresh:(UIRefreshControl *)control {
+    logEvent(@"refresh", @{});
+    self.header.text = @"Refreshed";
+    [control endRefreshing];
 }
 - (void)held:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateBegan) return;

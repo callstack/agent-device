@@ -38,6 +38,19 @@ when launched directly with simctl. A separate positive control loaded
 XCTAutomationSupport and the log showed it, XCTestSupport and XCTTargetBootstrap.
 These checks cover the automation processes. They cannot exclude all OS activity.
 
+## Controlled travel and refresh
+
+Before launch, write `refresh` without a newline to the fixture's
+`Documents/scenario`. Open the fixture at the top of the list.
+Run `flow scroll refresh`. Check for one `refresh` event, a header
+that reads `Refreshed`, and no `selected` events. A command success
+alone does not prove that the control fired.
+
+Run `flow scroll down --duration-ms 400`. Check the touch timestamps.
+The duration sets the travel interval. The helper also waits for the app
+before travel and before lift. The default travel interval is 250 ms.
+The refresh command requests 1200 ms by default.
+
 ## Limits
 
 On the first activation during development the initial interactive capture warned

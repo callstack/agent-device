@@ -1,4 +1,7 @@
-import { DEFAULT_IOS_SCROLL_AMOUNT } from '@agent-device/contracts/scroll-command';
+import {
+  DEFAULT_IOS_SCROLL_AMOUNT,
+  normalizeScrollDurationMs,
+} from '@agent-device/contracts/scroll-command';
 import {
   assertScrollGestureInput,
   buildScrollGesturePlan,
@@ -58,8 +61,9 @@ export async function scrollOnSimulator(
   const { direction, options, target } = input;
   const app = target?.appBundleId;
   if (!app || input.execution?.surface === 'springboard') refuse('an app session is required');
-  if (options.durationMs !== undefined || options.releaseBehavior !== 'controlled')
-    refuse('only default controlled gestures are supported');
+  if (options.releaseBehavior !== 'controlled') refuse('only controlled gestures are supported');
+  // Match the Apple runner's minimum travel time. The settled lift follows travel.
+  const travelMs = Math.max(16, normalizeScrollDurationMs(options.durationMs) ?? 250);
   assertScrollGestureInput(options);
   const snapshot = await captureForegroundOwner();
   signal.throwIfAborted();
@@ -89,7 +93,7 @@ export async function scrollOnSimulator(
   await send(
     [
       { x: x1, y: y1, ms: 0 },
-      { x: x2, y: y2, ms: 250 },
+      { x: x2, y: y2, ms: travelMs },
     ],
     pid,
   );

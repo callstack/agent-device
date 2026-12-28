@@ -162,8 +162,40 @@ test('a list below the keyboard cannot redirect the swipe elsewhere', async () =
   await assert.rejects(run(), { code: 'COMMAND_FAILED' });
   assert.deepEqual(calls, ['capture']);
 });
-test('explicit timing never silently becomes an adaptive scroll', async () => {
-  const { run, calls } = setup({}, { ...input, options: { ...input.options, durationMs: 400 } });
+for (const [durationMs, travelMs] of [
+  [0, 16],
+  [16, 16],
+  [400, 400],
+  [1200, 1200],
+  [10000, 10000],
+] as const) {
+  test('controlled scroll paces travel for ' + durationMs + ' ms with one contact', async () => {
+    const contacts: number[][] = [];
+    await scrollOnSimulator(
+      { ...input, direction: 'up', options: { ...input.options, durationMs } },
+      new AbortController().signal,
+      async () => baseline,
+      async (points) => {
+        contacts.push(points.map((point) => point.ms));
+      },
+    );
+    assert.deepEqual(contacts, [[0, travelMs]]);
+  });
+}
+
+test('invalid durations fail before capture or contact', async () => {
+  for (const durationMs of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 10001]) {
+    const { run, calls } = setup({}, { ...input, options: { ...input.options, durationMs } });
+    await assert.rejects(run(), { code: 'INVALID_ARGS' });
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('explicit timing cannot convert an inertial request to a controlled scroll', async () => {
+  const { run, calls } = setup(
+    {},
+    { ...input, options: { releaseBehavior: 'inertial', durationMs: 400 } },
+  );
   await assert.rejects(run(), { code: 'COMMAND_FAILED' });
   assert.deepEqual(calls, []);
 });
