@@ -51,6 +51,7 @@ export {
   androidFieldValue,
   extractNodeText,
   extractReadableText,
+  sharedReadableText,
   prefersValueForReadableText,
   trimText,
   isFillableType,

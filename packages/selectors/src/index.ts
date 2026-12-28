@@ -53,6 +53,7 @@ import {
   resolveReplaySuggestionCandidate,
 } from './internal/replay.ts';
 
+export type { ReplayRecordedTargetPolicy } from './internal/replay.ts';
 export type { FindAction, FindLocator } from './internal/find.ts';
 export type { IsPredicate } from './internal/predicates.ts';
 export type {

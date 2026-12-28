@@ -681,7 +681,7 @@ const getCommandFacet = defineCommandFacet({
     summary: 'Read element text or attributes',
     searchHint: 'value label',
     cliDetail:
-      'get text refuses a node marked textClipped with reason text_clipped: Android snapshots keep only a prefix of very long text.',
+      'get text answers when every match shows the same complete, non-empty text and refuses with AMBIGUOUS_MATCH otherwise. It refuses a node marked textClipped with reason text_clipped: Android snapshots keep only a prefix of very long text.',
   },
   metadata: metadata('get'),
   run: (client, input) => client.interactions.get(toGetOptions(input)),
@@ -697,7 +697,7 @@ const isCommandFacet = defineCommandFacet({
     summary: 'Check a UI predicate on a selector',
     searchHint: 'assert enabled',
     cliDetail:
-      'is text compares the same text that get text prints. It refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
+      'is text compares the same text that get text prints. Several matches are accepted only when they all show the same complete, non-empty text; otherwise it refuses with AMBIGUOUS_MATCH. It refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
   },
   metadata: metadata('is'),
   run: (client, input) => client.interactions.is(input as IsOptions),

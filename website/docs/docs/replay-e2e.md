@@ -176,7 +176,7 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
   line above it), `error.details.divergence.kind` is `selector-miss` and the step is never sent.
   For a step without an annotation, `error.details.reason` is `selector_not_found`, as for a live
   command.
-- A step whose read names one element (`is` with a predicate other than `exists`/`absent`, or
+- A step whose read names one element (`is` with a predicate other than `exists`/`absent`/`text`, or
   `get attrs`) that reaches dispatch with an ambiguous selector fails with `AMBIGUOUS_MATCH` as
   the divergence cause — the same code the live command reports, so an ambiguous recorded
   screen is not replayed as a missing one. An annotated step can also stop earlier, before the
@@ -185,6 +185,8 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
   fresh snapshot can be captured to verify against), the divergence cause is
   `IDENTITY_UNVERIFIABLE` instead. Both codes say the recorded screen changed; only
   `AMBIGUOUS_MATCH` proves your selector matched more than one element.
+- `get text` and `is text` steps pass when all matches show the same text. They fail with
+  `AMBIGUOUS_MATCH` when the texts differ, are empty, or are cut off.
 
 ## Run a lightweight `.ad` suite
 
