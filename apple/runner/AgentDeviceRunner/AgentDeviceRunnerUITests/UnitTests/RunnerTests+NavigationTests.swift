@@ -401,6 +401,203 @@ extension RunnerTests {
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
   }
 
+#if targetEnvironment(simulator)
+  private struct ReplacedRead {
+    var value: AnyObject?
+    var failure: String?
+  }
+
+  private static let oneRead = NSSelectorFromString("allMatchingSnapshotsWithError:")
+
+  /// Answers the queries' `selector` reads with `replacement` where it returns one. It gets the query
+  /// and whether back has tapped.
+  @MainActor
+  private func replaceReads(
+    _ selector: Selector,
+    with replacement: @escaping (_ query: XCUIElementQuery, _ tapped: Bool) -> ReplacedRead?
+  ) throws -> () -> Void {
+    var tapped = false
+    let restoreTouch = try replaceSimulatorTouchPreparation { _, _, _, _, original in
+      tapped = true
+      return original()
+    }
+    let method = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, selector))
+    let original = method_getImplementation(method)
+    typealias ErrorPointer = AutoreleasingUnsafeMutablePointer<NSError?>
+    typealias Read = @convention(c) (AnyObject, Selector, ErrorPointer?) -> AnyObject?
+    let replaced = imp_implementationWithBlock({ (query: AnyObject, error: ErrorPointer?) -> AnyObject? in
+      guard let query = query as? XCUIElementQuery, let read = replacement(query, tapped) else {
+        return unsafeBitCast(original, to: Read.self)(query, selector, error)
+      }
+      if let failure = read.failure {
+        error?.pointee = NSError(domain: "XCTest", code: 1, userInfo: [NSLocalizedDescriptionKey: failure])
+      }
+      return read.value
+    } as @convention(block) (AnyObject, ErrorPointer?) -> AnyObject?)
+    method_setImplementation(method, replaced)
+    return {
+      method_setImplementation(method, original)
+      imp_removeBlock(replaced)
+      restoreTouch()
+    }
+  }
+
+  /// A read that lists a back button and then snapshots it can lose it in between, as during a pop,
+  /// and XCTest retries that snapshot for 2 s. The confirmation reads both at once.
+  @MainActor
+  func testInAppBackDoesNotRetryABackButtonThatLeavesDuringTheConfirmation() throws {
+    let status = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+    var replaced = false
+    let restore = try replaceReads(#selector(getter: XCUIElementQuery.allElementsBoundByIndex)) { query, tapped in
+      guard tapped, !replaced else { return nil }
+      replaced = true
+      return ReplacedRead(value: [query.element(boundBy: 0)] as NSArray)
+    }
+    defer { restore() }
+
+    try assertBackPressesTheButtonAndPops(status, "a pop must be confirmed")
+
+    let confirmMs = try XCTUnwrap(lastNavigationBarBackTraceForTesting?.confirmMs)
+    XCTAssertLessThan(confirmMs, 2000, "XCTest retried an element that had left")
+  }
+
+  /// A pop that the app undoes hides the back button for up to 0.1 s, which every read in that time
+  /// sees. None of them confirms a pop.
+  @MainActor
+  func testInAppBackDoesNotCreditABackButtonThatIsGoneForAMoment() throws {
+    var goneSince: TimeInterval?
+    let payload = try unconfirmedBlockedBack { tapped in
+      guard tapped else { return nil }
+      let now = ProcessInfo.processInfo.systemUptime
+      goneSince = goneSince ?? now
+      return now - goneSince! < 0.1 ? ReplacedRead(value: NSOrderedSet()) : nil
+    }
+    XCTAssertNotNil(goneSince)
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+  }
+
+  /// One read shows a pop and every read after it fails: nothing confirmed the pop.
+  @MainActor
+  func testInAppBackDoesNotCreditAPopThatNoLaterReadConfirms() throws {
+    var reads = 0
+    let payload = try unconfirmedBlockedBack { tapped in
+      guard tapped else { return nil }
+      reads += 1
+      return reads == 1 ? ReplacedRead(value: NSOrderedSet()) : ReplacedRead(failure: Self.vanishedBackButtonIssue)
+    }
+    XCTAssertGreaterThan(reads, 2)
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "no")
+  }
+
+  /// Presses a back button that navigates nowhere while `replacement` answers the reads.
+  @MainActor
+  private func unconfirmedBlockedBack(_ replacement: @escaping (_ tapped: Bool) -> ReplacedRead?) throws -> ErrorPayload {
+    guard #available(iOS 16.0, *) else { throw XCTSkip("UINavigationItem.backAction needs iOS 16") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--blocked-back"])
+    defer { endBackFixture() }
+    let restore = try replaceReads(Self.oneRead) { _, tapped in replacement(tapped) }
+    defer { restore() }
+    let outcome = try performInAppBack(app: app)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
+    guard case .unconfirmed(let payload) = outcome else {
+      XCTFail("a back button that navigates nowhere must not read as a pop")
+      throw XCTSkip("no payload to check")
+    }
+    return payload
+  }
+
+  /// The one read returns a hung query as an error instead of recording it. It still counts as hung.
+  @MainActor
+  func testInAppBackTreatsAHungOneReadAfterTheTapAsHung() throws {
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+    let restore = try replaceReads(Self.oneRead) { _, tapped in
+      tapped ? ReplacedRead(failure: Self.hungQueryIssue) : nil
+    }
+    defer { restore() }
+
+    let outcome = try expectingHungQueryRecorded { try performInAppBack(app: app) }
+
+    guard case .unconfirmed(let payload) = outcome else { return XCTFail("a hung read must not read as performed") }
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
+  }
+
+  /// In a placed iPad window the frames of a one read are off by the window's origin from the frames
+  /// of `snapshot()` and of the live button. Back still finds the button and confirms its pop.
+  @MainActor
+  func testInAppBackPressesTheButtonWhenOneReadFramesAreInAnotherSpace() throws {
+    let status = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+    let restore = try offsetOneReadFrames(by: CGPoint(x: 223, y: 131))
+    defer { restore() }
+
+    try assertBackPressesTheButtonAndPops(status, "a placed window's back button must be pressed")
+  }
+
+  /// The same window with a screen that refuses to close and changes its title: the re-read of the
+  /// visible titles must not judge the buttons by bars in the other space.
+  @MainActor
+  func testInAppBackReportsARetitleWhenOneReadFramesAreInAnotherSpace() throws {
+    guard #available(iOS 16.0, *) else { throw XCTSkip("UINavigationItem.backAction needs iOS 16") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--blocked-back", "--retitling-back"])
+    defer { endBackFixture() }
+    let restore = try offsetOneReadFrames(by: CGPoint(x: 223, y: 400))
+    defer { restore() }
+
+    try assertBackReportsARetitle(from: "Detail", to: "Unsaved changes")
+  }
+
+  /// Moves the frame of every snapshot that a one read of the runner returns. XCTest lists and resolves
+  /// elements through the same method, so the snapshots it reads for itself keep their frames.
+  private func offsetOneReadFrames(by offset: CGPoint) throws -> () -> Void {
+    typealias ErrorPointer = AutoreleasingUnsafeMutablePointer<NSError?>
+    typealias Read = @convention(c) (AnyObject, Selector, ErrorPointer?) -> AnyObject?
+    // By identity: a snapshot of the same element from another read is equal, but keeps its frame.
+    let moved = NSHashTable<AnyObject>(options: [.weakMemory, .objectPointerPersonality])
+    var xctestReads = 0
+    var restorations: [() -> Void] = []
+    func replace(_ type: AnyClass, _ selector: Selector, _ body: @escaping (_ original: IMP) -> Any) throws {
+      let method = try XCTUnwrap(class_getInstanceMethod(type, selector))
+      let original = method_getImplementation(method)
+      let replacement = imp_implementationWithBlock(body(original))
+      method_setImplementation(method, replacement)
+      restorations.append {
+        method_setImplementation(method, original)
+        imp_removeBlock(replacement)
+      }
+    }
+    for name in ["allElementsBoundByIndex", "uniqueMatchingSnapshotWithError:"] {
+      let selector = NSSelectorFromString(name)
+      try replace(XCUIElementQuery.self, selector) { original in
+        { (query: AnyObject, error: ErrorPointer?) -> AnyObject? in
+          xctestReads += 1
+          defer { xctestReads -= 1 }
+          return unsafeBitCast(original, to: Read.self)(query, selector, error)
+        } as @convention(block) (AnyObject, ErrorPointer?) -> AnyObject?
+      }
+    }
+    try replace(XCUIElementQuery.self, Self.oneRead) { original in
+      { (query: AnyObject, error: ErrorPointer?) -> AnyObject? in
+        let matches = unsafeBitCast(original, to: Read.self)(query, Self.oneRead, error)
+        if xctestReads == 0 { (matches as? NSOrderedSet)?.forEach { moved.add($0 as AnyObject) } }
+        return matches
+      } as @convention(block) (AnyObject, ErrorPointer?) -> AnyObject?
+    }
+    let frame = NSSelectorFromString("frame")
+    try replace(try XCTUnwrap(NSClassFromString("XCElementSnapshot")), frame) { original in
+      { (snapshot: AnyObject) -> CGRect in
+        let own = unsafeBitCast(original, to: (@convention(c) (AnyObject, Selector) -> CGRect).self)(snapshot, frame)
+        return moved.contains(snapshot) ? own.offsetBy(dx: offset.x, dy: offset.y) : own
+      } as @convention(block) (AnyObject) -> CGRect
+    }
+    return { restorations.reversed().forEach { $0() } }
+  }
+#endif
+
   /// A pop that the back buttons alone show sends no bar query, so a bar query that would fail or hang
   /// after the tap cannot turn it unverified.
   @MainActor
