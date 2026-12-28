@@ -5,9 +5,13 @@ import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-h
 import type { DestinationTunnelInspectionEvent } from '@limrun/api/destination-tunnel-inspection';
 import type { DestinationTcpTunnel } from '@limrun/api/destination-tunnel-dialer';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
+import type { ProviderReleaseDownload } from '@agent-device/contracts/device';
+import { redactHarEntry } from '@agent-device/capture-kit/har-redaction';
 import { errorMessage } from '@agent-device/kernel/errors';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate as yieldToEvents } from 'node:timers/promises';
 import { LIMRUN_PROVIDER } from './device.ts';
 
 /**
@@ -156,12 +160,79 @@ async function writeLimrunHar(
   entries: readonly DestinationTunnelHAREntry[],
 ): Promise<void> {
   await fs.promises.mkdir(path.dirname(harPath), { recursive: true, mode: 0o700 });
-  const har = {
-    log: { version: '1.2', creator: { name: 'agent-device', version: '1' }, entries },
+  // Written beside its place and then moved there, so a write that fails leaves no partial HAR.
+  const partPath = `${harPath}.${crypto.randomUUID()}.part`;
+  try {
+    await fs.promises.writeFile(partPath, `${JSON.stringify(harOf(entries))}\n`, { mode: 0o600 });
+    await fs.promises.rename(partPath, harPath);
+  } catch (error) {
+    await fs.promises.rm(partPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+type LimrunHar = Readonly<{
+  log: Readonly<{
+    version: string;
+    creator: Readonly<{ name: string; version: string }>;
+    entries: readonly DestinationTunnelHAREntry[];
+  }>;
+}>;
+
+function harOf(entries: readonly DestinationTunnelHAREntry[]): LimrunHar {
+  return { log: { version: '1.2', creator: { name: 'agent-device', version: '1' }, entries } };
+}
+
+/**
+ * The download of a capture's final HAR: a redacted copy of the file on the daemon host. The file is the
+ * source, so the capture's record holds no traffic.
+ */
+export function networkDownload(
+  capture: SettledNetworkCapture,
+): ProviderReleaseDownload | undefined {
+  if (capture.phase !== 'written') return undefined;
+  const { harPath } = capture;
+  return {
+    kind: 'network',
+    fileName: 'network.har',
+    write: async (destination, signal) => await writeRedactedHar(harPath, destination, signal),
   };
-  await fs.promises.writeFile(harPath, `${JSON.stringify(har)}\n`, { mode: 0o600 });
-  // `mode` applies only when the file is created.
-  await fs.promises.chmod(harPath, 0o600);
+}
+
+/** Redacts one entry at a time and lets the daemon serve other requests between them. */
+async function writeRedactedHar(
+  harPath: string,
+  destination: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const har = JSON.parse(
+    await fs.promises.readFile(harPath, { encoding: 'utf8', signal }),
+  ) as LimrunHar;
+  const entries: DestinationTunnelHAREntry[] = [];
+  for (const entry of har.log.entries) {
+    await yieldToEvents(undefined, { signal });
+    entries.push(redactLimrunEntry(entry));
+  }
+  await fs.promises.writeFile(destination, `${JSON.stringify(harOf(entries))}\n`, {
+    mode: 0o600,
+    signal,
+  });
+}
+
+function redactLimrunEntry(entry: DestinationTunnelHAREntry): DestinationTunnelHAREntry {
+  // The size that stands in for a base64 body is plain text, so the entry no longer names an encoding.
+  const { requestBodyEncoding, ...limrun } = entry._limrun;
+  return redactHarEntry(
+    { ...entry, _limrun: limrun },
+    {
+      request: {
+        truncated: limrun.requestBodyTruncated,
+        base64: requestBodyEncoding === 'base64',
+      },
+      response: { truncated: limrun.responseBodyTruncated },
+    },
+    HAR_BODY_LIMIT_BYTES,
+  );
 }
 
 /** The status read takes no signal, so a slow read is abandoned after the budget. */

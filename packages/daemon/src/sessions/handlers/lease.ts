@@ -56,6 +56,7 @@ import {
 import { LEASE_ALLOCATION_BUDGET_MS } from '@agent-device/command-registry/timeout-policy';
 import { getRequestSignal, isRequestCanceled } from '@agent-device/host-kit/request';
 import { listDownloadableArtifacts } from '../../resources/artifact-tracking.ts';
+import { attachReleaseDownload } from '../../resources/release-download.ts';
 import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/provider-credentials';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 
@@ -235,6 +236,7 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
       const result = await releaseLease(leaseRegistry, leaseLifecycleProvider, lease, {
         ...options,
         context: leaseLifecycleContext(req, args.host),
+        remoteClient: req.internal?.publicNetworkOnly,
       });
       return {
         ok: true,
@@ -527,6 +529,7 @@ async function listArtifactsForRequest(
     providerSessionId,
     leaseRegistry,
     cloudArtifactProvider,
+    hostEnv,
   );
 }
 
@@ -556,6 +559,7 @@ async function listCloudArtifactsForRequest(
   providerSessionId: string | undefined,
   leaseRegistry: LeaseRegistry,
   cloudArtifactProvider: CloudArtifactProvider | undefined,
+  hostEnv: NodeJS.ProcessEnv,
 ): Promise<AgentArtifactsResult> {
   if (!leaseScope.leaseProvider) {
     throw new AppError(
@@ -585,7 +589,7 @@ async function listCloudArtifactsForRequest(
       `Cloud artifacts are not available for provider "${leaseScope.leaseProvider}".`,
     );
   }
-  return result;
+  return await attachReleaseDownload(result, leaseScope, hostEnv);
 }
 
 function resolveProviderSession(

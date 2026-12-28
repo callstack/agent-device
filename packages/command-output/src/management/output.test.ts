@@ -273,6 +273,7 @@ describe('artifactsCliOutput', () => {
             kind: 'network',
             name: 'Network traffic',
             url: '/tmp/state/network-har/i1.har',
+            artifactId: 'artifact-1',
             availability: 'ready',
           },
         ],
@@ -281,7 +282,7 @@ describe('artifactsCliOutput', () => {
 
     expect(output.text).toBe(
       [
-        'network: Network traffic ready /tmp/state/network-har/i1.har',
+        'network: Network traffic ready /tmp/state/network-har/i1.har id=artifact-1',
         'Network capture failures: 1 (request-failed 1).',
       ].join('\n'),
     );

@@ -1,6 +1,8 @@
 import { withTestDeviceInventory } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
+import type { ProviderLeaseRelease } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   narrowDeviceBinding,
@@ -61,7 +63,7 @@ function scenario(
     booted: true,
   };
   const events: string[] = [];
-  const release = vi.fn(async () => {
+  const release = vi.fn(async (): Promise<ProviderLeaseRelease> => {
     expect(leaseRegistry.isLeaseEndPending(lease.leaseId)).toBe(true);
     events.push('release');
     return { release: 'confirmed' as const, provider: { limrunInstanceId: 'instance' } };
@@ -176,6 +178,23 @@ for (const platform of ['ios', 'android'] as const) {
     expect(world.leaseRegistry.listActiveLeases()).toEqual([]);
   });
 }
+
+test('a remote close --shutdown prepares the file the release left', async () => {
+  const world = scenario('ios', true);
+  world.req.internal = { ...world.req.internal, publicNetworkOnly: true };
+  const write = vi.fn(async (destination: string) => fs.writeFileSync(destination, '{}'));
+  world.release.mockResolvedValueOnce({
+    release: 'confirmed',
+    provider: {
+      cloudArtifacts: { provider: 'limrun', status: 'ready', cloudArtifacts: [] },
+    },
+    download: { kind: 'network', fileName: 'network.har', write },
+  });
+
+  expect(await world.run()).toMatchObject({ ok: true, data: { shutdown: { success: true } } });
+
+  expect(write).toHaveBeenCalledOnce();
+});
 
 test('failed provider deletion keeps the session and lease for close --shutdown retry', async () => {
   const world = scenario('android', true);

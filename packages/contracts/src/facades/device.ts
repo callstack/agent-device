@@ -31,6 +31,7 @@ export type {
   ProviderRentalIdentity,
   LeaseLifecycleProvider,
   ProviderLeaseRelease,
+  ProviderReleaseDownload,
   ProviderAppCatalog,
   ProviderAppCatalogHandler,
   ProviderAppCatalogQuery,

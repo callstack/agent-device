@@ -235,6 +235,7 @@ export function inspectSessionProviderReleaseOnClose(params: {
  * `endedLeaseId` names the lease the close ended, including one that was already inactive.
  */
 export async function releaseSessionLease(params: {
+  req: DaemonRequest;
   session: SessionState;
   leaseRegistry: LeaseRegistry;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
@@ -263,7 +264,11 @@ export async function releaseSessionLease(params: {
     params.leaseRegistry,
     decision === 'provider-release' ? params.leaseLifecycleProvider : undefined,
     activeLease,
-    { sessionsSettled: false, requestRelease: 'close' },
+    {
+      sessionsSettled: false,
+      requestRelease: 'close',
+      remoteClient: params.req.internal?.publicNetworkOnly,
+    },
   );
   if (result.release === 'unknown')
     throw result.error ?? params.leaseRegistry.leaseEndRefusal(lease.leaseId);
