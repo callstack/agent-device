@@ -837,6 +837,7 @@ These reasons can come from more than one command.
 | `simulator_set_destination_not_found` | xcodebuild found no simulator with this id in the requested simulator set. |
 | `device_developer_mode_disabled` | Developer Mode is off on the physical device, so it refuses the runner. |
 | `device_developer_disk_image_unavailable` | The physical device reports no developer disk image, and the runner build named no other cause. |
+| `runner_listener_port_in_use` | The runner's listener failed to bind its assigned port because that port was already in use. |
 | `build_failed_unclassified` | The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps. |
 | `runner_process_exited` | The runner launcher exited before the runner accepted a connection. |
 | `runner_termination_failed` | The runner launcher could not stop its runner process. |

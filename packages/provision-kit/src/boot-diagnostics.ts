@@ -129,11 +129,24 @@ export function classifyBootFailure(input: {
   return BOOT_FAILURE_REASONS.unknown.reason;
 }
 
-export function bootFailureHint(reason: BootFailureReason): string {
+export type BootFailureHintContext = Readonly<{
+  deviceKind?: 'simulator' | 'device' | 'macos';
+}>;
+
+export function bootFailureHint(
+  reason: BootFailureReason,
+  context?: BootFailureHintContext,
+): string {
   switch (reason) {
     case BOOT_FAILURE_REASONS.iosBootTimeout.reason:
       return 'Retry simulator boot and inspect simctl bootstatus logs; in CI reduce parallel jobs or use a larger runner.';
     case BOOT_FAILURE_REASONS.iosRunnerConnectTimeout.reason:
+      if (context?.deviceKind === 'device') {
+        return 'Retry runner startup, inspect xcodebuild logs, and verify the physical device is unlocked, trusted, and reachable before command execution.';
+      }
+      if (context?.deviceKind === 'macos') {
+        return 'Retry runner startup, inspect xcodebuild logs, and verify macOS UI automation permissions before command execution.';
+      }
       return 'Retry runner startup, inspect xcodebuild logs, and verify simulator responsiveness before command execution.';
     case BOOT_FAILURE_REASONS.iosRunnerOwnedByOtherDaemon.reason:
       return 'Close the owning agent-device session or stop its daemon with retained-runner cleanup before retrying.';

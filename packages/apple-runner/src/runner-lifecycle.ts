@@ -358,7 +358,11 @@ function isExhaustedPhysicalStartupFailure(
 
 function shouldRetryPrepareRunnerHealthFailure(error: AppError): boolean {
   if (isRequestCanceledError(error)) return false;
-  return isRetryableRunnerError(error) || shouldRetryRunnerConnectError(error);
+  return (
+    isRetryableRunnerError(error) ||
+    shouldRetryRunnerConnectError(error) ||
+    shouldRestartRunnerBeforeCommandSend(error, { command: 'uptime' })
+  );
 }
 
 /**

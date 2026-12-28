@@ -88,8 +88,39 @@ test('an ordinary early exit still gets connect-timeout and cache-recovery guida
   })) as AppError;
 
   assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
-  assert.match(String(error.details?.hint), /Retry runner startup/);
-  assert.match(String(error.details?.hint), /clean:xcuitest/);
+  const hint = String(error.details?.hint);
+  assert.match(hint, /Retry runner startup/);
+  assert.match(hint, /physical device is unlocked, trusted, and reachable/);
+  assert.doesNotMatch(hint, /simulator responsiveness/);
+  assert.match(hint, /clean:xcuitest/);
+});
+
+test('a physical-device listener EADDRINUSE early exit reports runner_listener_port_in_use', async () => {
+  const listenerFailureLog = [
+    'AGENT_DEVICE_RUNNER_DESIRED_PORT=54277',
+    'AGENT_DEVICE_RUNNER_WAITING',
+    '[] nw_path_evaluator_evaluate NECP_CLIENT_ACTION_ADD error [48: Address already in use]',
+    '[listener] nw_listener_start_on_queue [L1] nw_path_create_evaluator_for_listener failed',
+    'AGENT_DEVICE_RUNNER_LISTENER_FAILED=POSIXErrorCode(rawValue: 48): Address already in use',
+    'AGENT_DEVICE_RUNNER_WAIT_RESULT=XCTWaiterResult(rawValue: 1)',
+    '** TEST EXECUTE SUCCEEDED **',
+  ].join('\n');
+
+  const error = (await buildRunnerEarlyExitError({
+    session: sessionFailingWith(listenerFailureLog),
+    port: 54277,
+  })) as AppError;
+
+  assert.equal(error.details?.reason, 'runner_listener_port_in_use');
+  assert.equal(error.details?.runnerConnectFailureReason, 'xcodebuild_exited_early');
+  assert.equal(
+    error.message,
+    'Runner did not accept connection (xcodebuild exited early): runner listener port 54277 is already in use',
+  );
+  const hint = String(error.details?.hint);
+  assert.match(hint, /fresh port/i);
+  assert.doesNotMatch(hint, /simulator/i);
+  assert.doesNotMatch(hint, /clean:xcuitest/);
 });
 
 test('a busy connecting device keeps its own targeted hint', async () => {
@@ -250,4 +281,5 @@ test('a default-set simulator early exit keeps its boot-failure reason', async (
 
   assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
   assert.equal(error.details?.simulatorSetPath, undefined);
+  assert.match(String(error.details?.hint), /simulator responsiveness/);
 });

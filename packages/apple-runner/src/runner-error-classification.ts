@@ -1,11 +1,16 @@
 import {
   AppError,
   isRequestCanceledDetails,
-  type AppErrorCode,
   type AppErrorDetails,
   type DispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import {
+  isConnectionRefused,
+  matchesRunnerErrorRule,
+  type RunnerErrorDetailsMatch,
+  type RunnerErrorMatch,
+} from './runner-error-rule-match.ts';
 import { isCommandTimeoutError } from './host.ts';
 import type {
   IosDeveloperDiskImageState,
@@ -22,13 +27,6 @@ import { isReadOnlyRunnerCommand } from './runner-command-traits.ts';
 
 export const RUNNER_CACHE_RECOVERY_HINT =
   'If runner build products look stale or corrupted, run `pnpm clean:xcuitest` in a local checkout, or remove ~/.agent-device/apple-runner/derived, then retry.';
-
-/**
- * Details evidence a rule requires beyond code and message. A predicate rather than a
- * fixed vocabulary because the useful evidence is a shape: a recorded deadline, a
- * preflight marker, a runner error code. Every predicate below names one.
- */
-type RunnerErrorDetailsMatch = (details: AppErrorDetails) => boolean;
 
 /**
  * Why agent-device's own runner connect path gave up, published in
@@ -57,19 +55,6 @@ export const RUNNER_EXCHANGE_REASONS = {
   // The HTTP forwarder in front of the runner answered 502, 503 or 504.
   forwardingUnavailable: { reason: 'runner_forwarding_unavailable' },
 } as const satisfies ReasonTable<'apple runner'>;
-
-type RunnerErrorMatch = {
-  /** Required `AppError.code`; absent = any AppError. */
-  code?: AppErrorCode;
-  /** Every entry must appear in lowercased message (for foreign runtime text copied into message). */
-  foreignMessageIncludesAll?: readonly string[];
-  /** Every entry must appear in lowercased runnerToolText (message plus tool stdout/stderr). */
-  toolTextIncludesAll?: readonly string[];
-  /** Every entry must appear in the SAME line of lowercased runnerToolText (#2688 review). */
-  toolTextLineIncludesAll?: readonly string[];
-  /** Required details evidence beyond code/message. */
-  details?: RunnerErrorDetailsMatch;
-};
 
 const hasRunnerReplyLostReason: RunnerErrorDetailsMatch = (details) =>
   details.reason === RUNNER_EXCHANGE_REASONS.replyLost.reason;
@@ -107,6 +92,8 @@ const hasRunnerConnectFailureReason =
 const hasLaunchLogCauseFailure: RunnerErrorDetailsMatch = (details) =>
   details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorServiceHubUnavailable.reason ||
   details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorSetDestinationNotFound.reason;
+const hasListenerPortInUseReason: RunnerErrorDetailsMatch = (details) =>
+  details.reason === RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason;
 /**
  * The preflight marks whatever it was waiting on when it stopped, and one of the things it waits on
  * is a caller that stopped waiting. A canceled request is not a wedged runner: the restart this
@@ -185,6 +172,8 @@ export const RUNNER_STARTUP_FAILURE_REASONS = {
   deviceDeveloperModeDisabled: { reason: 'device_developer_mode_disabled' },
   // The physical device reports no developer disk image, and the runner build named no other cause.
   deviceDeveloperDiskImageUnavailable: { reason: 'device_developer_disk_image_unavailable' },
+  // The runner's listener failed to bind its assigned port because that port was already in use.
+  listenerPortInUse: { reason: 'runner_listener_port_in_use' },
   /** An unclassified build is not evidence of a signing problem, so the hint names none. */
   // The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps.
   buildFailedUnclassified: { reason: 'build_failed_unclassified' },
@@ -249,6 +238,15 @@ const PROFILE_UNUSABLE: RunnerErrorRule['buildFailure'] = {
   hint: 'Install/select a valid iOS provisioning profile, or set AGENT_DEVICE_IOS_PROVISIONING_PROFILE.',
 };
 
+const LISTENER_PORT_IN_USE: RunnerErrorRule['buildFailure'] = {
+  reason: RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason,
+  hint: 'The runner listener could not bind its assigned port because the address was already in use. Retry to allocate a fresh port, or close any lingering runner session holding the port.',
+  messageSuffix: (details) =>
+    typeof details.port === 'number'
+      ? `runner listener port ${details.port} is already in use`
+      : 'runner listener port is already in use',
+};
+
 /**
  * The one declaration of runner error classes (#1631), mirroring
  * RUNNER_COMMAND_TRAITS' role for commands: every recovery predicate
@@ -297,6 +295,20 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'runner_busy_refusal',
     match: { code: 'COMMAND_FAILED', details: hasRunnerBusyCode },
     verdicts: { retryable: true, connectRetry: true, drainResend: true },
+  },
+  {
+    // The runner's listener failed to bind its assigned port (EADDRINUSE): waiting on the dead
+    // launch or wiping derived data cannot help, while restarting the session allocates a fresh
+    // free port and replays the unwritten command. Placed before `xcodebuild_exited_early` so the
+    // port-collision verdict wins `restartBeforeSend`.
+    reason: RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason,
+    match: { code: 'COMMAND_FAILED', details: hasListenerPortInUseReason },
+    verdicts: {
+      retryable: false,
+      connectRetry: false,
+      restartBeforeSend: true,
+      artifactSuspect: false,
+    },
   },
   {
     // Says `artifactSuspect: false` on purpose: a boot that cannot compile is not cured by wiping
@@ -454,6 +466,28 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
   // `BootFailureReason` `classifyBootFailure` already returns, and a build that never produced a
   // binary has no boot to classify.
   {
+    // RunnerTests.swift logs `AGENT_DEVICE_RUNNER_LISTENER_FAILED=<NWError>` when NWListener fails
+    // to bind its assigned port. On Darwin, POSIXErrorCode(rawValue: 48) is EADDRINUSE; both forms
+    // must sit on the runner's own marker line so unrelated logs never match.
+    reason: 'runner_listener_port_in_use_posix_48',
+    match: {
+      toolTextLineIncludesAll: [
+        'agent_device_runner_listener_failed=',
+        'posixerrorcode(rawvalue: 48)',
+      ],
+    },
+    verdicts: {},
+    buildFailure: LISTENER_PORT_IN_USE,
+  },
+  {
+    reason: 'runner_listener_port_in_use_text',
+    match: {
+      toolTextLineIncludesAll: ['agent_device_runner_listener_failed=', 'address already in use'],
+    },
+    verdicts: {},
+    buildFailure: LISTENER_PORT_IN_USE,
+  },
+  {
     // A scoped set's simulator is reachable to xcodebuild only through `-DVTSimulatorSetLocation`, a
     // private Xcode user default; an Xcode that stops reading it finds no simulator with that id.
     reason: 'simulator_set_destination_not_found',
@@ -595,57 +629,6 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     },
   },
 ];
-
-function matchesRunnerErrorRule(error: AppError, match: RunnerErrorMatch): boolean {
-  if (match.code !== undefined && error.code !== match.code) return false;
-  if (!matchesRunnerErrorDetails(error, match.details)) return false;
-  if (!matchesRunnerToolText(error, match.toolTextIncludesAll)) return false;
-  if (!matchesRunnerToolTextLine(error, match.toolTextLineIncludesAll)) return false;
-  return matchesRunnerErrorMessage(error, match.foreignMessageIncludesAll);
-}
-
-function matchesRunnerErrorDetails(error: AppError, details: RunnerErrorMatch['details']): boolean {
-  if (details === undefined) return true;
-  return details(error.details ?? {});
-}
-
-function matchesRunnerErrorMessage(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
-  const message = `${error.message ?? ''}`.toLowerCase();
-  return parts.every((part) => message.includes(part));
-}
-
-/**
- * The only text a startup rule may read: our message plus the tool's own `stdout` and `stderr`
- * (#2680). The rest of `details` is deliberately out of reach — `cmd`/`args` describe what we were
- * asked to run, and `reason`/`hint` are this classifier's own output, which a re-wrapped failure
- * would otherwise find and match again.
- */
-function runnerToolText(error: AppError): string {
-  const details = error.details ?? {};
-  return [error.message, details.stdout, details.stderr]
-    .filter((part): part is string => typeof part === 'string')
-    .join('\n')
-    .toLowerCase();
-}
-
-function matchesRunnerToolText(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
-  const text = runnerToolText(error);
-  return parts.every((part) => text.includes(part));
-}
-
-/**
- * The same haystack read one line at a time, so a row can require its phrases to be in one sentence
- * rather than merely in one file (#2688 review). A captured build log is thousands of lines long, and
- * two unrelated lines can hold any pair of words.
- */
-function matchesRunnerToolTextLine(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
-  return runnerToolText(error)
-    .split('\n')
-    .some((line) => parts.every((part) => line.includes(part)));
-}
 
 function runnerErrorVerdict<Axis extends keyof RunnerErrorVerdicts>(
   error: unknown,
@@ -831,15 +814,6 @@ export function isRunnerCommandProvablyUnwritten(error: unknown): boolean {
 /** What a failed connect attempt proves about writing the command: `no` only with that proof. */
 export function resolveFirstAttemptDispatch(error: unknown): DispatchDisclosure {
   return isRunnerCommandProvablyUnwritten(error) ? 'no' : 'unknown';
-}
-
-function isConnectionRefused(error: unknown, depth: number): boolean {
-  if (depth > 4 || typeof error !== 'object' || error === null) return false;
-  if ((error as { code?: unknown }).code === 'ECONNREFUSED') return true;
-  if (error instanceof AggregateError && error.errors.length > 0) {
-    return error.errors.every((inner) => isConnectionRefused(inner, depth + 1));
-  }
-  return isConnectionRefused((error as { cause?: unknown }).cause, depth + 1);
 }
 
 /**
