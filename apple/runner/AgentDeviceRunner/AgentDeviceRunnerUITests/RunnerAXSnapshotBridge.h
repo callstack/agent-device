@@ -109,6 +109,25 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
                                                                    appProcessID:(NSInteger)appProcessID
   NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:appProcessID:));
 
+/// The element that the app reports as its responder, or nil when it reports none or only itself. An
+/// accessible container answers for a focused input inside it, because the input is not in the tree.
++ (nullable id)responderElementForApplication:(XCUIApplication *)application
+                                       before:(NSDate *)deadline
+  NS_SWIFT_NAME(responderElement(of:before:));
+
+/// The input that holds keyboard focus inside `container`, hit-tested at portrait-native screen
+/// `points` in order (each value wraps a CGPoint). A hit counts only when it has keyboard focus, runs in the process of
+/// `container`, and reaches `container` through its accessibility parents. Nil when no point passes
+/// before `deadline`.
++ (nullable id<XCUIElementSnapshot>)focusedInputInContainer:(id)container
+                                                   atPoints:(NSArray<NSValue *> *)points
+                                                     before:(NSDate *)deadline
+  NS_SWIFT_NAME(focusedInput(in:at:before:));
+
+/// The accessibility element that a snapshot describes.
++ (nullable id)accessibilityElementForSnapshot:(id)snapshot
+  NS_SWIFT_NAME(accessibilityElement(of:));
+
 /// Whether an attribute value carries a name: an NSString that trims to something. The walk uses
 /// it so a whitespace-only identifier or label does not end the search past a cover, matching the
 /// classifier's trimmed comparison.

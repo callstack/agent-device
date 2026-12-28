@@ -33,6 +33,7 @@ extension RunnerTests {
     let keyboardBand: RunnerKeyboardBandFact?
     /// The lit panel's window the request booked; set only on a multi-panel request (ADR 0025).
     var litPanelSurface: LitPanelSurface? = nil
+    var hiddenFocusedInput: HiddenFocusedInput? = nil
   }
 
   struct SnapshotEvaluation {
@@ -311,7 +312,7 @@ extension RunnerTests {
       )
       let included = regularTree.append(node, elementType: String(describing: snapshot.elementType), to: &nodes)
       let currentIndex = included ? node.index : entry.parentIndex
-      for child in snapshot.children.reversed() {
+      for child in context.children(of: snapshot).reversed() {
         stack.append(
           SnapshotTraversalEntry(snapshot: child, depth: depth + 1, parentIndex: currentIndex)
         )
@@ -538,7 +539,7 @@ extension RunnerTests {
         )
       )
 
-      for child in children ?? snapshot.children {
+      for child in children ?? context.children(of: snapshot) {
         try walk(
           child,
           depth: depth + 1,
