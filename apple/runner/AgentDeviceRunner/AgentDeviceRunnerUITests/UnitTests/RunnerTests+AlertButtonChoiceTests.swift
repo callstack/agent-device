@@ -237,6 +237,7 @@ extension RunnerTests {
           extraArguments: [popup, "-agent-device-long-table", rows], presenting: app.buttons["Delete"]
         ) { alert in
           XCTAssertEqual(alert.source, .dismissPopup, popup)
+          XCTAssertEqual(app.cells.count, Int(rows), "XCTest sees every row behind the popup")
           for read in 1...2 {
             modalReadCountForTesting = 0
             let response = try execute(command: runnerCommandFixture(

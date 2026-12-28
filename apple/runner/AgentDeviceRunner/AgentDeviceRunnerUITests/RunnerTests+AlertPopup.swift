@@ -8,9 +8,10 @@ extension RunnerTests {
     AlertPopup(window: alertSurfaceNode(try readAlertSnapshot(of: window, deadline: deadline)))
   }
 
-  /// Chooses from the snapshot and resolves only the chosen button to a live element: the enabled one
-  /// at the frame the snapshot reported. The two reads can differ in the last digits of a frame, so the
-  /// live frame is the one the tap uses and the final check compares.
+  /// Chooses from the snapshot and resolves only the chosen button to a live element: the only one with
+  /// its type and label in the window or, when the screen behind has a twin, the one at its frame. A
+  /// snapshot frame can differ from a live one in its last digits, and on a foldable in orientation, so
+  /// the tap and the final check use the live frame.
   func chooseAlertPopupButton(
     _ popup: AlertPopup, in window: XCUIElement, action: String, deadline: Date
   ) throws -> AlertButtonSelection {
@@ -22,14 +23,20 @@ extension RunnerTests {
     case .chosen(let index):
       let chosen = enabled[index]
       guard let type = actionableTypes.first(where: { elementTypeName($0) == chosen.type }) else { break }
-      for candidate in try readModalElements(deadline: deadline, {
+      let candidates = try readModalElements(deadline: deadline) {
         window.descendants(matching: type).matching(NSPredicate(format: "label == %@", chosen.label))
           .allElementsBoundByIndex
-      }) {
+      }
+      let expected = candidates.count == 1 ? nil : SnapshotContentTranslation.screenSpaceFrame(
+        chosen.frame, windowFrame: try readModalValue(deadline: deadline) { window.frame }
+      )
+      for candidate in candidates {
         let (isEnabled, frame) = try readModalValue(deadline: deadline) { (candidate.isEnabled, candidate.frame) }
         // One point is less than any control, so a match cannot name a neighbour.
-        guard isEnabled, frame.insetBy(dx: -1, dy: -1).contains(chosen.frame),
-          chosen.frame.insetBy(dx: -1, dy: -1).contains(frame) else { continue }
+        let isExpected = expected.map {
+          frame.insetBy(dx: -1, dy: -1).contains($0) && $0.insetBy(dx: -1, dy: -1).contains(frame)
+        } ?? true
+        guard isEnabled, isExpected else { continue }
         return .labeledButton(
           candidate, label: labels[index], acquiredFrame: frame, presentation: popup.presentation
         )

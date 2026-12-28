@@ -688,9 +688,8 @@ extension RunnerTests {
         .filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) == label }
         .map { SnapshotContentTranslation.screenSpaceFrame($0.frame, windowFrame: alert.windowFrame) }
       guard matchingFrames == [frame] else { return false }
-    } else if alert.popup != nil {
-      let current = try? readAlertPopup(in: alert.root, deadline: deadline)
-      guard current?.presentation == original else { return false }
+    } else if let popup = alert.popup {
+      guard (try? readAlertPopup(in: alert.root, deadline: deadline)) == popup else { return false }
     } else if alert.root.elementType != .application {
       guard captureAlertPresentation(alert.root) == original else { return false }
     }

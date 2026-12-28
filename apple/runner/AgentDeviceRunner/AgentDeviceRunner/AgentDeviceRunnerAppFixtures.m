@@ -840,8 +840,12 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
           ? RunnerAlertPopupDialogFixture(self.label, self.alertDeclineAnswer)
           : RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-pass-through"]) {
-    UIButton *behind = [UIButton buttonWithType:UIButtonTypeSystem];
-    [behind setTitle:@"Cancel" forState:UIControlStateNormal];
+    UILabel *answer = self.alertDeclineAnswer;
+    UIAction *action = [UIAction actionWithTitle:@"Cancel" image:nil identifier:nil handler:^(UIAction *sender) {
+      (void)sender;
+      answer.text = @"Pressed behind";
+    }];
+    UIButton *behind = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:action];
     behind.frame = CGRectMake(40, 600, 240, 44);
     [self.view addSubview:behind];
     alert.popoverPresentationController.passthroughViews = @[ self.view ];

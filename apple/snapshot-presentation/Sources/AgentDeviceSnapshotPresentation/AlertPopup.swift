@@ -5,7 +5,8 @@ import Foundation
 /// later read is compared with.
 public struct AlertPopup: Equatable {
   public let title: String
-  /// The controls on screen in the window, in tree order. A control that surfaces twice counts once.
+  /// The controls on screen in the window and in the scroll containers that clip them, in tree order. A
+  /// control that surfaces twice counts once.
   public let actions: [AlertSurfaceNode]
   public let presentation: AlertSurfacePresentation
 
@@ -14,17 +15,19 @@ public struct AlertPopup: Equatable {
   public init(window: AlertSurfaceNode) {
     let surface = AlertSurface.candidates(in: window, source: .dismissPopup, viewport: window.frame).first ?? window
     var nodes: [AlertSurfaceNode] = []
-    func collect(_ node: AlertSurfaceNode) {
-      nodes.append(node)
-      node.children.forEach(collect)
-    }
-    surface.children.forEach(collect)
-
+    var actions: [AlertSurfaceNode] = []
     var seen = Set<String>()
-    actions = nodes.filter { node in
-      AlertSurface.actionableTypes.contains(node.type) && AlertSurface.isPlaced(node.frame, in: window.frame)
-        && seen.insert("\(node.type)-\(AlertButtonAcquisition.dedupKey(frame: node.frame, label: node.label))").inserted
+    func collect(_ node: AlertSurfaceNode, in box: CGRect) {
+      nodes.append(node)
+      if AlertSurface.actionableTypes.contains(node.type), AlertSurface.isPlaced(node.frame, in: box),
+        seen.insert("\(node.type)-\(AlertButtonAcquisition.dedupKey(frame: node.frame, label: node.label))").inserted {
+        actions.append(node)
+      }
+      let clips = SnapshotVisibilityFold.scrollContainerTypeNames.contains(node.type)
+      node.children.forEach { collect($0, in: clips ? box.intersection(node.frame) : box) }
     }
+    surface.children.forEach { collect($0, in: window.frame) }
+    self.actions = actions
     presentation = AlertSurface.presentation(of: surface)
 
     let buttonLabels = Set(actions.map { $0.trimmedLabel.lowercased() })

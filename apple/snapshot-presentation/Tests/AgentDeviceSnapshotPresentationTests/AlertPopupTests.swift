@@ -20,10 +20,13 @@ final class AlertPopupTests: XCTestCase {
       node("Button", "Delete", isEnabled: false, [node("StaticText", "Delete")]),
       node("Button", "Delete", isEnabled: false),
       node("Button", "Later", x: 1000),
+      AlertSurfaceNode(type: "ScrollView", identifier: "", label: "", frame: CGRect(x: 0, y: 0, width: 402, height: 100), children: [
+        node("Button", "Below the fold"),
+      ]),
       node("StaticText", "Delete this draft?"),
     ])]))
     XCTAssertEqual(popup.title, "Delete this draft?")
-    XCTAssertEqual(popup.actions.map(\.label), ["Delete"], "a mirrored button counts once, and one off screen is no action")
+    XCTAssertEqual(popup.actions.map(\.label), ["Delete"], "a mirrored button counts once, and one off screen or scrolled out is no action")
     XCTAssertEqual(popup.actions.map(\.isEnabled), [false])
     XCTAssertFalse(popup.presentation.content.contains("Inbox"))
   }
