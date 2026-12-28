@@ -475,8 +475,10 @@ test.each<[string, string, string, string?, string?]>([
   const { host, error, details } = await build(builder(), args, false, env);
   const reason = `build_env_${kind}`;
   expect(details).toMatchObject({ reason });
-  assert.match(error!.message, /^--env option 2 /);
-  assert.ok(!error!.message.includes(name));
+  // Only a name that is set in the environment is shown. Other text can be a value.
+  const shown = kind === 'credential' ? name : 'option 2';
+  assert.ok(error!.message.startsWith(`--env ${shown} `));
+  assert.equal(error!.message.includes(name), kind === 'credential');
   Object.assign(host.env, { EMPTY: '' });
   await expect(preview(host, args)).rejects.toMatchObject({ details: { reason } });
   assert.equal(calls.length, 0);
@@ -494,10 +496,11 @@ test('refuses the token of an attached session', async () => {
 
 test('a login token in a variable stops the build before a machine starts', async () => {
   const { sent } = service();
-  const env = { COPY: 'Bearer login-access-token' };
-  const { error, details } = await build(builder(), '--env COPY', true, env);
+  const env = { SAFE: 'safe-value', COPY: 'Bearer login-access-token' };
+  const args = '--env SAFE --env SAFE --env COPY';
+  const { error, details } = await build(builder(), args, true, env);
   expect(details).toMatchObject({ reason: 'build_env_credential' });
-  assert.match(error!.message, /^--env option 1 /);
+  assert.match(error!.message, /^--env COPY contains a credential/);
   assert.equal(sent('POST ').length, 0);
 });
 

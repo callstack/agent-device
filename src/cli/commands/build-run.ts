@@ -77,7 +77,7 @@ export function buildSecrets(variables: BuildVariables = {}) {
     add(value: string) {
       registerDiagnosticSensitiveValue(value);
       values.add(value);
-      refuseCredentials(Object.values(variables), [value]);
+      refuseCredentials(variables, [value]);
     },
     redact: (text: string) =>
       lines.length

@@ -20,23 +20,25 @@ const USAGE = 'Set the value in your environment and pass its name: --env NAME, 
 
 export type BuildVariables = Readonly<Record<string, string>>;
 
-/** Gives the position and never the text, because a shell can put a value there: `--env "$TOKEN"`. */
-function refuse(index: number, kind: keyof typeof BUILD_ENV, problem: string, hint = USAGE): never {
-  const details = { ...BUILD_ENV[kind], hint };
-  throw new AppError('INVALID_ARGS', `--env option ${index + 1} ${problem}`, details);
+function refuse(
+  option: string,
+  kind: keyof typeof BUILD_ENV,
+  problem: string,
+  hint = USAGE,
+): never {
+  throw new AppError('INVALID_ARGS', `--env ${option} ${problem}`, { ...BUILD_ENV[kind], hint });
 }
 
 /** Refuses a variable that contains a credential, also inside other text such as `Bearer <key>`. */
-export function refuseCredentials(values: string[], held: (string | undefined)[]) {
-  values.forEach((value, index) => {
+export function refuseCredentials(variables: BuildVariables, held: (string | undefined)[]) {
+  for (const [name, value] of Object.entries(variables))
     if (containsCredential(value, held))
       refuse(
-        index,
+        name,
         'credential',
         'contains a credential of agent-device or the build.',
         'Remove it.',
       );
-  });
 }
 
 /** Reads the variables that `--env` names. `tokens` are credentials that the flags do not show. */
@@ -47,17 +49,18 @@ export function buildVariables(
 ): BuildVariables {
   const own = (name: string) => (Object.hasOwn(env, name) ? env[name] : undefined);
   const read = (name: string, index: number) => {
-    if (!/^[a-z_][a-z0-9_]*$/i.test(name)) refuse(index, 'name', 'is not a variable name.');
+    // The position and never the text, because a shell can put a value there: `--env "$TOKEN"`.
+    const option = `option ${index + 1}`;
+    if (!/^[a-z_][a-z0-9_]*$/i.test(name)) refuse(option, 'name', 'is not a variable name.');
     const value = own(name);
-    if (!value?.trim()) refuse(index, 'unset', 'names a variable that is not set or is empty.');
+    if (!value?.trim()) refuse(option, 'unset', 'names a variable that is not set or is empty.');
     return [name, value] as const;
   };
-  const entries = buildEnv.map(read);
-  const values = entries.map(([, value]) => value);
+  const variables = Object.fromEntries(buildEnv.map(read));
   const names = Object.keys(env).filter((name) => CREDENTIAL_VARIABLE_RE.test(name));
   const held = [...names, buildKeyEnv].map(own);
-  refuseCredentials(values, [...held, ...tokens, daemonAuthToken, metroBearerToken]);
-  return Object.fromEntries(entries);
+  refuseCredentials(variables, [...held, ...tokens, daemonAuthToken, metroBearerToken]);
+  return variables;
 }
 
 /** A value too short to hide is usually a setting, so it only warns. */
