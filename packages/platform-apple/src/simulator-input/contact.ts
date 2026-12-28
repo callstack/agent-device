@@ -236,7 +236,26 @@ type Supervisor = ReturnType<typeof launchSupervisor>;
 const idle = new WeakMap<AbortSignal, Supervisor>();
 const IDLE_MS = 2500;
 
-function launchSupervisor(contact: InputTarget, helper: Helper, scope: AbortSignal | undefined) {
+const PREPARE = '{"prepare":true}';
+type SupervisorTarget = Omit<InputTarget, 'expectedPid'> & { expectedPid?: number };
+
+// Prepare only the sender. No app, coordinates or input are known until the first real plan.
+export async function prewarmSimulatorInput(udid: string, runtimeLifetime: AbortSignal) {
+  if (runtimeLifetime.aborted || hasScopedAppleToolProvider() || idle.has(runtimeLifetime)) return;
+  const toolchain = selectedDisplayToolchain();
+  const binary = await untilAborted(helperFor(toolchain), runtimeLifetime);
+  if (runtimeLifetime.aborted || idle.has(runtimeLifetime)) return;
+  await runHelper(
+    { udid, runtimeLifetime },
+    { binary, toolchain, plan: PREPARE, durationMs: 0, settledScroll: false },
+  );
+}
+
+function launchSupervisor(
+  contact: SupervisorTarget,
+  helper: Helper,
+  scope: AbortSignal | undefined,
+) {
   const lifetime = new AbortController();
   const { child, wait } = runCmdBackground(
     'xcrun',
@@ -293,7 +312,7 @@ function launchSupervisor(contact: InputTarget, helper: Helper, scope: AbortSign
   return supervisor;
 }
 
-async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> {
+async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Report> {
   const { signal } = contact;
   if (signal?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
   const scope = contact.runtimeLifetime ?? (helper.settledScroll ? signal : undefined);
@@ -305,11 +324,14 @@ async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> 
     !supervisor ||
     supervisor.udid !== contact.udid ||
     supervisor.binary !== helper.binary ||
-    (contact.runtimeLifetime && supervisor.expectedPid !== contact.expectedPid)
+    (contact.runtimeLifetime &&
+      supervisor.expectedPid !== undefined &&
+      supervisor.expectedPid !== contact.expectedPid)
   ) {
     previous?.stop();
     supervisor = launchSupervisor(contact, helper, scope);
   }
+  supervisor.expectedPid ??= contact.expectedPid;
   const { child, done, stop } = supervisor;
   let line = Promise.withResolvers<void>();
   let output = '';
@@ -324,7 +346,7 @@ async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> 
   contact.runtimeLifetime?.addEventListener('abort', stop, { once: true });
   try {
     if (contact.beforeDispatch) {
-      child.stdin?.write('{"prepare":true}\n');
+      child.stdin?.write(`${PREPARE}\n`);
       await Promise.race([done, line.promise]);
       const ack = readReport(output);
       if (!ack.ok || ack.delivery !== 'none') {
@@ -347,7 +369,9 @@ async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> 
     if (
       scope &&
       report.ok &&
-      (report.delivery === 'complete' || report.delivery === 'sent') &&
+      (report.delivery === 'complete' ||
+        report.delivery === 'sent' ||
+        (helper.plan === PREPARE && report.delivery === 'none')) &&
       !scope.aborted &&
       !signal?.aborted
     ) {

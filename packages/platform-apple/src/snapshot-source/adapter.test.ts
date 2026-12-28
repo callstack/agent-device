@@ -743,3 +743,34 @@ test('a closed source refuses a foreground-owner read without starting a bridge 
   ).rejects.toMatchObject({ failureCode: 'source-closed' });
   expect(fixture.builds).toBe(0);
 });
+
+test('preparing the bridge connects once without reading an app or reusing its tree', async () => {
+  const root = await mkdtempForTest('agent-device-warm-reader-');
+  const sourceRoot = path.join(root, 'source');
+  await (await import('@agent-device/host-kit/host-file')).ensureHostDirectory(sourceRoot);
+  for (const name of SNAPSHOT_BRIDGE_SOURCE_FILENAMES) {
+    await writeFile(path.join(sourceRoot, name), 'native source');
+  }
+  const fixture = createAdapterHost();
+  const source = createSimulatorSnapshotSource({
+    host: fixture.host,
+    sourceRoot,
+    cacheRoot: path.join(root, 'cache'),
+  });
+  const target = { ...targetForTest(), generation: 'generation-1', targetId: 'target-1' };
+  try {
+    await source.prepare(target);
+    expect(fixture.startedTargets).toHaveLength(1);
+    expect(fixture.requestedDepths).toHaveLength(0);
+    const result = await source.acquire({
+      target,
+      hint: deriveIosCaptureHint(createIosSnapshotRequest()),
+    });
+    expect(result.stage).toBe('acquired');
+    expect(fixture.startedTargets).toHaveLength(1);
+    expect(fixture.requestedDepths).toHaveLength(1);
+  } finally {
+    await source.close();
+  }
+  await expect(source.prepare(target)).rejects.toMatchObject({ failureCode: 'source-closed' });
+});

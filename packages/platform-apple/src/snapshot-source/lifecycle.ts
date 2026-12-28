@@ -127,6 +127,15 @@ export class SnapshotBridgeManager {
     this.host = host;
   }
 
+  async prepare(input: SnapshotForegroundOwnerRequest): Promise<void> {
+    if (this.closed) throw closedSourceRefusal();
+    const udid = input.simulator.udid;
+    await this.withSimulatorLock(udid, input.deadline, async (turn) => {
+      if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+      await this.ensureSession(udid, input, input.deadline, turn);
+    });
+  }
+
   async request(input: SnapshotBridgeRequest): Promise<SnapshotBridgeEnvelope> {
     if (this.closed) throw closedSourceRefusal();
     return await this.withSimulatorLock(input.target.simulator.udid, input.deadline, (turn) =>

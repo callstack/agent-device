@@ -30,6 +30,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 export type AppleSnapshotRoute = LaunchObservationPort &
   Omit<SnapshotRouter, 'isBridgeDisabled'> &
   Readonly<{
+    prepareNativeReader?(device: DeviceInfo, signal: AbortSignal): Promise<void>;
     nativeHitTest?(
       device: DeviceInfo,
       pid: number,
@@ -120,6 +121,15 @@ export function createAppleSnapshotRoute(
   return Object.freeze({
     awaitObservable: observation.awaitObservable,
     capture: router.capture,
+    prepareNativeReader: async (device, signal) => {
+      if (!source.prepare || !isNativeOnlyIosSimulator(device)) return;
+      const { simulatorAddressFor } = await import('./core/simctl.ts');
+      await source.prepare({
+        simulator: simulatorAddressFor(device),
+        runtime: await targets.readRuntime(device, signal),
+        signal,
+      });
+    },
     nativeHitTest: async (device, pid, point, signal) => {
       if (!source.hitTest || !isNativeOnlyIosSimulator(device)) return null;
       const { simulatorAddressFor } = await import('./core/simctl.ts');

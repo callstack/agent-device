@@ -498,6 +498,9 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             device: request.device,
             signal: request.scope.signal,
             observation: snapshotRoute,
+            prewarmInput: facts.operations.tapPoint.available
+              ? nativeInput?.prewarmInput
+              : undefined,
             prewarmDisplay: display.prewarm,
           }),
           facts.operations,

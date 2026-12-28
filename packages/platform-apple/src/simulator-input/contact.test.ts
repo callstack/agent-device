@@ -6,6 +6,7 @@ import { runCmdBackground } from '@agent-device/host-kit/command';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { buildSimulatorInput } from './build.ts';
 import {
+  prewarmSimulatorInput,
   sendSimulatorContact,
   sendSimulatorReturn,
   sendSimulatorText,
@@ -555,4 +556,30 @@ test('a Return acknowledgement cannot confirm touch delivery', async () => {
   await run.started;
   await run.answer({ ok: true, delivery: 'sent' });
   assert.equal((await result).details?.dispatched, 'unknown');
+});
+
+test('open prepares no coordinates and the first verified plan binds the parked sender to its PID', async () => {
+  const runtime = new AbortController();
+  const run = helper();
+  const warming = prewarmSimulatorInput(UDID, runtime.signal);
+  await run.started;
+  assert.equal(run.sent(), '{"prepare":true}\n');
+  run.reply({ ok: true, delivery: 'none' });
+  await warming;
+  await prewarmSimulatorInput(UDID, runtime.signal);
+  const tap = sendSimulatorContact({ ...TAP, runtimeLifetime: runtime.signal });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(JSON.parse(run.sent().split('\n')[1]!).expectedPid, 42);
+  run.reply(COMPLETE);
+  await tap;
+  assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 1);
+  const second = helper();
+  const again = sendSimulatorContact({ ...TAP, expectedPid: 43, runtimeLifetime: runtime.signal });
+  await second.started;
+  assert.equal(run.inputEnded(), true);
+  await run.answer('');
+  second.reply(COMPLETE);
+  await again;
+  runtime.abort();
+  await second.answer('');
 });

@@ -15,6 +15,7 @@ import type { Point } from '@agent-device/kernel/snapshot';
 import { simulatorAddressFor } from '../core/simctl.ts';
 import {
   prepareSimulatorContact,
+  prewarmSimulatorInput,
   sendSimulatorContact,
   sendSimulatorText,
   sendSimulatorReturn,
@@ -37,7 +38,10 @@ function refuse(reason: string): never {
 export function bindNativeSimulatorInput(
   device: DeviceInfo,
   signal: AbortSignal,
-  route: Pick<AppleSnapshotRoute, 'captureForegroundOwner' | 'nativeHitTest'>,
+  route: Pick<
+    AppleSnapshotRoute,
+    'captureForegroundOwner' | 'nativeHitTest' | 'prepareNativeReader'
+  >,
   runtimeLifetime?: AbortSignal,
 ): Pick<
   PlatformRuntimeOperations,
@@ -50,6 +54,7 @@ export function bindNativeSimulatorInput(
   | 'scrollDirection'
   | 'fillPoint'
 > & {
+  prewarmInput(device: DeviceInfo): void;
   pressCapture(
     input: CaptureSnapshotInput,
     app: string,
@@ -163,6 +168,13 @@ export function bindNativeSimulatorInput(
     return owner;
   }
   return {
+    prewarmInput: (readyDevice) => {
+      void route.prepareNativeReader?.(readyDevice, signal).catch(() => {});
+      if (runtimeLifetime)
+        void prewarmSimulatorInput(simulatorAddressFor(readyDevice).udid, runtimeLifetime).catch(
+          () => {},
+        );
+    },
     pressCapture: async (input, app, readSignal) => {
       pending = undefined;
       const [{ snapshot, at }] = await Promise.all([
