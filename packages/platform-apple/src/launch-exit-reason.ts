@@ -8,6 +8,8 @@ import { scopeSimctlArgsForDevice } from './core/simctl.ts';
 
 /** Bounds the whole read. The log query took 1.3-2.1 s on simulators of iOS 26.5 and 27.0. */
 const EXIT_REASON_TIMEOUT_MS = 2_500;
+/** The read is optional, so a request with less time left keeps it for its other work. */
+const MIN_REQUEST_REMAINING_MS = 5_000;
 
 /**
  * What the system logs only when it ends the process: Objective-C, Swift and UIKit each state it in
@@ -22,29 +24,34 @@ const FATAL_EVENT = [
 /** The fatal error that the system logged for this process, as one redacted line. */
 export async function readSimulatorExitReason(
   host: Pick<PlatformRuntimeHost, 'appleTools' | 'hostEnvironment'>,
-  device: DeviceInfo,
+  { device, scope: { signal } }: Readonly<{ device: DeviceInfo; scope: { signal: AbortSignal } }>,
   pid: number,
-  signal: AbortSignal,
+  requestDeadlineAtMs = Infinity,
 ): Promise<string | undefined> {
+  if (requestDeadlineAtMs - Date.now() < MIN_REQUEST_REMAINING_MS) return undefined;
   const deadline = Deadline.fromTimeoutMs(EXIT_REASON_TIMEOUT_MS);
   try {
     const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
-    const redact = async (text: string, complete: boolean) =>
-      (await redactAppLogTextsBounded([{ text, complete }], patterns, deadline.remainingMs()))?.[0]
-        ?.text;
     const predicate = `processIdentifier == ${pid} AND (${FATAL_EVENT})`;
-    const query = ['log', 'show', '--style', 'ndjson', '--last', '5m', '--predicate', predicate];
+    const query = ['log', 'show', '--style', 'ndjson', '--last', '1m', '--predicate', predicate];
     const args = scopeSimctlArgsForDevice(device, ['spawn', device.id, ...query]);
     const { stdout } = await host.appleTools.run(
-      { tool: 'simctl', args, timeoutMs: EXIT_REASON_TIMEOUT_MS },
+      { tool: 'simctl', args, timeoutMs: deadline.remainingMs() },
       signal,
     );
     // Without a match, the only row is a summary that has no message.
-    const { eventMessage } = JSON.parse(stdout.split('\n', 1)[0]!) as { eventMessage?: string };
-    const logged = eventMessage && (await redact(`${eventMessage}\n`, true));
-    const line = logged && logged.trim().split('\n', 1)[0];
-    // The rules also meet the exact text that is shown, for a pattern that ends with `$`.
-    return line ? await redact(redactDiagnosticData(line), false) : undefined;
+    const event = JSON.parse(stdout.split('\n', 1)[0]!) as Record<string, unknown>;
+    if (typeof event.eventMessage !== 'string') return undefined;
+    let line = event.eventMessage.trim().split(/[\r\n\u2028\u2029]/, 1)[0]!;
+    // A pattern can end with the line break or with `$`, so the rules meet the line in both forms.
+    for (const complete of [true, false]) {
+      if (signal.aborted || deadline.isExpired()) return undefined;
+      const job = { text: complete ? `${line}\n` : line, complete };
+      const redacted = await redactAppLogTextsBounded([job], patterns, deadline.remainingMs());
+      if (!redacted) return undefined;
+      line = redacted[0]!.text.trim();
+    }
+    return redactDiagnosticData(line);
   } catch {
     return undefined;
   }

@@ -273,11 +273,8 @@ test.each([
   });
 });
 
-test.each([
-  [60_000, 4242],
-  [1_000, undefined],
-])('a request with %i ms left asks for the exit reason of process %s', async (leftMs, pid) => {
-  getRequestDeadlineMs.mockReturnValue(Date.now() + leftMs);
+test('the state read gets the deadline of the request', async () => {
+  getRequestDeadlineMs.mockReturnValue(1_234);
   dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
   const appState = vi.fn(async () => ({ applicationState: 'notRunning' }));
   bindDevice.mockResolvedValue({
@@ -285,7 +282,9 @@ test.each([
     facts: { pullDebugCrashes: { available: true }, appLogStart: { available: false } },
   });
   await openedApp();
-  expect(appState).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ launchedPid: pid }));
+  expect(appState).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ launchedPid: 4242, requestDeadlineAtMs: 1_234 }),
+  );
 });
 
 test('a thrown capture error also reports a confirmed exit without a prior reason', async () => {

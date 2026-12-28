@@ -264,9 +264,9 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             device: request.device,
             signal: request.scope.signal,
             resolveInteractor: host.localInteractors.resolve,
-            readExitReason: async (pid) => {
+            readExitReason: async (...launch) => {
               const { readSimulatorExitReason } = await import('./launch-exit-reason.ts');
-              return await readSimulatorExitReason(host, request.device, pid, request.scope.signal);
+              return await readSimulatorExitReason(host, request, ...launch);
             },
           }),
       );

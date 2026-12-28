@@ -25,7 +25,7 @@ export function bindAppleAppStateRuntime(
     device: DeviceInfo;
     signal: AbortSignal;
     resolveInteractor: AppStateInteractorResolver;
-    readExitReason?: (pid: number) => Promise<string | undefined>;
+    readExitReason?: (pid: number, requestDeadlineAtMs?: number) => Promise<string | undefined>;
   }>,
 ): AppStateRuntimeOperations {
   return Object.freeze({
@@ -45,8 +45,10 @@ export function bindAppleAppStateRuntime(
         );
       }
       const state = await interactor.appState();
-      if (state.applicationState !== 'notRunning' || !input.launchedPid) return state;
-      return { ...state, exitReason: await params.readExitReason?.(input.launchedPid) };
+      const { launchedPid, requestDeadlineAtMs } = input;
+      if (state.applicationState !== 'notRunning' || !launchedPid) return state;
+      const exitReason = await params.readExitReason?.(launchedPid, requestDeadlineAtMs);
+      return { ...state, exitReason };
     },
   });
 }

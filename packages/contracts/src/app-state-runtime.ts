@@ -10,6 +10,8 @@ export type AppStateRuntimeInput = Readonly<{
   launchedAtMs?: number;
   /** Asks a local iOS simulator also for the `exitReason` of this process. */
   launchedPid?: number;
+  /** Epoch ms. The `exitReason` is skipped when too little of the request is left. */
+  requestDeadlineAtMs?: number;
 }>;
 
 /** Neutral foreground identity returned by a selected platform/provider runtime. */

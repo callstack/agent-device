@@ -16,7 +16,7 @@ const device: DeviceInfo = {
 function bind(
   liveRunner: boolean,
   interactor?: Interactor,
-  readExitReason?: (pid: number) => Promise<string>,
+  readExitReason?: (pid: number, requestDeadlineAtMs?: number) => Promise<string>,
 ) {
   const appState = vi.fn(async () => ({ applicationState: 'runningBackground' as const }));
   const resolved: Interactor = interactor ?? ({ appState } as unknown as Interactor);
@@ -72,16 +72,16 @@ test.each([
 ] as const)(
   'a %s app of process %s reads the exit reason %i times',
   async (applicationState, launchedPid, reads) => {
-    const readExitReason = vi.fn(async (_pid: number) => 'Fatal error: boom');
+    const readExitReason = vi.fn(async (_pid: number, _deadline?: number) => 'Fatal error: boom');
     const interactor = { appState: async () => ({ applicationState }) } as unknown as Interactor;
     const { operations } = bind(true, interactor, readExitReason);
     await expect(
-      operations.appState({ appBundleId: 'com.example.app', launchedPid }),
+      operations.appState({ appBundleId: 'com.example.app', launchedPid, requestDeadlineAtMs: 9 }),
     ).resolves.toEqual({
       applicationState,
       ...(reads ? { exitReason: 'Fatal error: boom' } : {}),
     });
-    expect(readExitReason.mock.calls).toEqual(reads ? [[4242]] : []);
+    expect(readExitReason.mock.calls).toEqual(reads ? [[4242, 9]] : []);
   },
 );
 

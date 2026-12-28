@@ -1,22 +1,33 @@
 import { expect, test, vi } from 'vitest';
 import type { AppleToolRequest } from '@agent-device/contracts/platform-runtime-host';
+import type { Interactor } from '@agent-device/contracts/interactor-types';
+import { bindAppleAppStateRuntime } from './app-state-runtime.ts';
 import { readSimulatorExitReason } from './launch-exit-reason.ts';
 import { simulator } from './lifecycle.fixtures.ts';
 
 const SUMMARY = '{"count":0,"finished":1}\n';
 
-function read(logShow: () => Promise<string>, patterns = '') {
-  const run = vi.fn(async (_request: AppleToolRequest) => ({
+function fakeHost(logShow: () => Promise<string>, patterns = '') {
+  const run = vi.fn(async (_request: AppleToolRequest, _signal?: AbortSignal) => ({
     exitCode: 0,
     stderr: '',
     stdout: await logShow(),
   }));
   const host = {
-    appleTools: { isXcrunAvailable: async () => true, run },
+    appleTools: { run },
     hostEnvironment: { env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: patterns } },
   } as unknown as Parameters<typeof readSimulatorExitReason>[0];
-  const { signal } = new AbortController();
-  return { run, reason: readSimulatorExitReason(host, simulator, 4242, signal) };
+  return { host, run };
+}
+
+function read(
+  logShow: () => Promise<string>,
+  patterns = '',
+  signal = new AbortController().signal,
+) {
+  const { host, run } = fakeHost(logShow, patterns);
+  const reason = readSimulatorExitReason(host, { device: simulator, scope: { signal } }, 4242);
+  return { run, reason };
 }
 
 const logged = (eventMessage: string) => async () =>
@@ -27,7 +38,9 @@ test('the query names the launched process and the fatal messages of three syste
   await expect(reason).resolves.toBe('App/Main.swift:3: Fatal error: boom');
   expect(run).toHaveBeenCalledOnce();
   const { args, timeoutMs } = run.mock.calls[0]![0];
-  expect(timeoutMs).toBe(2_500);
+  expect(timeoutMs).toBeGreaterThan(0);
+  expect(timeoutMs).toBeLessThanOrEqual(2_500);
+  expect(args).toContain('1m');
   // An `NSLog` line has the app or Foundation as its sender, so no clause admits it.
   expect(args.at(-1)).toMatch(/^processIdentifier == 4242 AND \(\(senderImagePath == .*\)\)$/);
   expect(args.at(-1)!.match(/senderImagePath == "[^"]+"/g)).toEqual([
@@ -66,12 +79,64 @@ test.each([
   await expect(read(logged(message), patterns).reason).resolves.toBe(expected);
 });
 
-test('a long reason is cut', async () => {
-  expect((await read(logged('x'.repeat(900))).reason)!.length).toBe(400);
+test.each(['\r', '\n', '\u2028', '\u2029'])('the reason ends at %j', async (lineBreak) => {
+  const { reason } = read(logged(`Fatal error: boom${lineBreak}more`));
+  await expect(reason).resolves.toBe('Fatal error: boom');
+});
+
+test('a value at the end of a long line is hidden before the line is cut', async () => {
+  const message = `Fatal error: ${'user-42 '.repeat(100)}end`;
+  const reason = await read(logged(message), String.raw`(?:user-\d+ )+end$`).reason;
+  expect(reason).toBe('Fatal error: [REDACTED]');
+});
+
+test('a state read that leaves too little time starts no query', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { host, run } = fakeHost(logged('App/Main.swift:3: Fatal error: boom'));
+  const { signal } = new AbortController();
+  const appState = async () => {
+    vi.setSystemTime(Date.now() + 3_000);
+    return { applicationState: 'notRunning' };
+  };
+  const operations = bindAppleAppStateRuntime(
+    { appleApplications: { hasLiveRunnerSession: async () => true } },
+    {
+      device: simulator,
+      signal,
+      resolveInteractor: async () => ({ appState }) as unknown as Interactor,
+      readExitReason: (...launch) =>
+        readSimulatorExitReason(host, { device: simulator, scope: { signal } }, ...launch),
+    },
+  );
+  const read = (leftMs: number) =>
+    operations.appState({
+      appBundleId: 'com.example.app',
+      launchedPid: 4242,
+      requestDeadlineAtMs: Date.now() + leftMs,
+    });
+  expect((await read(7_000)).exitReason).toBeUndefined();
+  expect(run).not.toHaveBeenCalled();
+  expect((await read(9_000)).exitReason).toBe('App/Main.swift:3: Fatal error: boom');
+  vi.useRealTimers();
+});
+
+test('a canceled request shows no reason', async () => {
+  const controller = new AbortController();
+  const { run, reason } = read(
+    async () => {
+      controller.abort();
+      return await logged('Fatal error: boom')();
+    },
+    '',
+    controller.signal,
+  );
+  await expect(reason).resolves.toBeUndefined();
+  expect(run.mock.calls[0]![1]).toBe(controller.signal);
 });
 
 test.each([
   ['has no fatal message', async () => SUMMARY],
+  ['has a message that is no text', async () => '{"eventMessage":{}}\n'],
   ['is unreadable', async () => 'log: failed'],
   [
     'fails or exceeds its time limit',

@@ -28,9 +28,6 @@ const OPEN_SNAPSHOT_REASONS = {
   exited: { reason: 'app_exited_after_launch' },
 } as const satisfies ReasonTable<'open'>;
 
-/** Reading why the app exited is optional: a request with less time left keeps it for its other work. */
-const EXIT_REASON_MIN_REMAINING_MS = 5_000;
-
 /**
  * Whether an open returns its first interactive snapshot. An open that names an app, a URL, a
  * surface, or a relaunch of the session app produces a screen the caller acts on next. An open with
@@ -145,14 +142,9 @@ async function confirmedExit(
   try {
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
     const { appBundleId } = session;
-    const remainingMs = (getRequestDeadlineMs(req.meta?.requestId) ?? Infinity) - Date.now();
-    const state = endedBy
-      ? undefined
-      : await operations.appState?.({
-          appBundleId,
-          launchedAtMs,
-          launchedPid: remainingMs < EXIT_REASON_MIN_REMAINING_MS ? undefined : launchedPid,
-        });
+    const requestDeadlineAtMs = getRequestDeadlineMs(req.meta?.requestId);
+    const input = { appBundleId, launchedAtMs, launchedPid, requestDeadlineAtMs };
+    const state = endedBy ? undefined : await operations.appState?.(input);
     if (endedBy || state?.applicationState === 'notRunning') {
       return {
         exitReason: state?.exitReason,
@@ -216,6 +208,7 @@ function openWithInitialSnapshotFailure(
         },
       }
     : error;
+  const cause = exit?.exitReason ? `: ${exit.exitReason.replace(/\.$/, '')}` : '';
   return {
     ok: true,
     data: {
@@ -223,13 +216,7 @@ function openWithInitialSnapshotFailure(
       warnings: [
         ...readResponseWarnings(openData),
         exit
-          ? [
-              `The session is open, but the app exited after launch${exit.exitReason ? `: ${exit.exitReason}` : ''}`.replace(
-                /\.?$/,
-                '.',
-              ),
-              exit.hint,
-            ]
+          ? [`The session is open, but the app exited after launch${cause}.`, exit.hint]
               .filter(Boolean)
               .join(' ')
           : `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,
