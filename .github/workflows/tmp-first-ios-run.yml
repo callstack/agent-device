@@ -6,10 +6,22 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tmp-first-ios-run
+  group: tmp-first-ios-run-branch
   cancel-in-progress: true
 jobs:
-  baseline:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm build && node scripts/package-apple-runner-source.mjs && npm pack --ignore-scripts
+      - uses: actions/upload-artifact@v6
+        with:
+          name: package
+          path: agent-device-*.tgz
+  branch:
+    needs: pack
     strategy:
       fail-fast: false
       matrix:
@@ -20,9 +32,12 @@ jobs:
       AGENT_DEVICE_STATE_DIR: ${{ github.workspace }}/out/state
       MODE: ${{ matrix.mode }}
     steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: package
       - run: |
           mkdir -p out
-          npm install -g agent-device@0.22.20
+          npm install -g ./agent-device-*.tgz
           ls /Applications | grep Xcode || true
           (while true; do echo "== $(date -u +%T) $(sysctl -n vm.loadavg)"; ps -Arco pcpu,pid,etime,comm | head -9; sleep 5; done) > out/load.log 2>&1 &
           cat > "$RUNNER_TEMP/t.sh" <<'SH'
@@ -44,9 +59,7 @@ jobs:
             udid=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/{print $2; exit}')
             t xcrun simctl bootstatus "$udid" -b | grep -v "Elapsed\|Migration\|Waiting\|Reason\|^  [0-9:]* $"
           else
-            t agent-device open com.apple.Preferences --platform ios
-            t agent-device boot --platform ios --pick newest
-            t agent-device boot --platform ios --pick newest
+            true
           fi
           for i in 1 2 3; do
             t agent-device open com.apple.Preferences --platform ios || continue
