@@ -14,7 +14,8 @@ import {
   approvedBuild,
   buildCap,
   buildSecrets,
-  checkBuildOptions,
+  checkBuildPlatform,
+  checkXcodeVersion,
   requestQuote,
   usesDeviceRouter,
 } from './build-run.ts';
@@ -201,7 +202,8 @@ async function previewQuote(host: HostEnvironment, flags: CliFlags, variables: B
 }
 
 export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
-  checkBuildOptions(flags);
+  checkBuildPlatform(flags);
+  checkXcodeVersion(flags);
   return withBuildSignal(async (signal) => {
     const variables = buildVariables(flags, host.env);
     const variablesNote = describeVariables(variables).trim();

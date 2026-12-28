@@ -214,7 +214,7 @@ Users can name variables for the build with `--env`. To support them, set `varia
 
 ### Xcode version
 
-To support `--xcode`, set `xcode: true` in `build`, select `request.xcodeVersion` before the compile and return the selected `xcodeVersion` with `artifactPath`. Without `xcode: true`, the CLI refuses `--xcode` before the build starts.
+To support `--xcode`, set `xcode: true` in `build`, select `request.xcodeVersion` before it sends the source and return the selected `xcodeVersion` with `artifactPath`. Without `xcode: true`, the CLI refuses `--xcode` before the build starts.
 
 ### Build time limit
 

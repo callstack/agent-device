@@ -39,7 +39,6 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
   let tail = '';
   let remaining = 4000;
   let overflow = false;
-  let refusal: AppError | undefined;
   function collect(redacted: string) {
     const line = redacted
       .replaceAll('/Users/limrun/work/source/', '')
@@ -96,13 +95,7 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
   return {
     stdout: stdout.append,
     stderr: stderr.append,
-    caught(error: unknown) {
-      if (error instanceof AppError && error.details?.reason === BUILD.xcode.reason)
-        refusal = error;
-      else if (error instanceof Error) stderr.append('\n' + error.message);
-    },
     failure() {
-      if (refusal) return refusal;
       if (overflow)
         return new AppError(
           'COMMAND_FAILED',
@@ -121,12 +114,8 @@ async function selectXcode(xcode: XcodeClient, version: string, secrets: (string
   try {
     return (await xcode.setXcode(version)).bound.version;
   } catch (error) {
-    const installed = await xcode.getXcode().then(
-      (status) => ` Installed: ${status.installed.map((x) => x.version).join(', ')}.`,
-      () => '',
-    );
     const cause = safeTerminationReason(errorMessage(error), secrets);
-    const message = `The build machine did not select Xcode ${version}.${installed} ${cause}`;
+    const message = `The build machine did not select Xcode ${version}. ${cause}`;
     throw new AppError('COMMAND_FAILED', message, BUILD.xcode);
   }
 }
@@ -199,7 +188,11 @@ export async function compileProject(build: CompileOptions) {
     }
   } catch (error) {
     signal.throwIfAborted();
-    diagnostics.caught(error);
+    if (error instanceof AppError) {
+      await build.explain?.(interrupted);
+      throw error;
+    }
+    if (error instanceof Error) diagnostics.stderr('\n' + error.message);
   }
   signal.throwIfAborted();
   context.stage?.();

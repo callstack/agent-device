@@ -16,7 +16,6 @@ const sdk = vi.hoisted(() => ({
   run: vi.fn(),
   download: vi.fn(),
   setXcode: vi.fn(),
-  getXcode: vi.fn(),
 }));
 vi.mock('./download-file.ts', () => ({ downloadLimrunFile: sdk.download }));
 vi.mock('@limrun/api', () => ({
@@ -168,21 +167,18 @@ test('selects the Xcode of --xcode before the sync, and only then', async () => 
   expect(sdk.setXcode.mock.invocationCallOrder[0]).toBeLessThan(
     sdk.sync.mock.invocationCallOrder[1]!,
   );
-  expect(sdk.getXcode).not.toHaveBeenCalled();
 });
 
-test('a refused Xcode version names the installed ones and syncs nothing', async () => {
+test('a refused Xcode version shows the refusal of the machine and syncs nothing', async () => {
   const { run } = await staged({ 'package.json': expo }, { xcodeVersion: '28' });
-  sdk.setXcode.mockRejectedValue(new Error('no such Xcode for machine-secret'));
-  sdk.getXcode
-    .mockResolvedValueOnce({ installed: [{ version: '26.4' }, { version: '27.1' }] })
-    .mockRejectedValue(new Error('unsupported'));
-  const plain = 'The build machine did not select Xcode 28.';
+  // The SDK's error for a refused POST /xcode: the raw body is part of its message.
+  const body = '{"message":"Xcode 28 is not installed for machine-secret; available: 27.1, 26.4"}';
+  const refusal = new Error(`POST /xcode failed: 400 ${body}`);
+  sdk.setXcode.mockRejectedValue(Object.assign(refusal, { status: 400, body }));
   await expect(run()).rejects.toMatchObject({
-    message: `${plain} Installed: 26.4, 27.1. no such Xcode for [REDACTED]`,
+    message: `The build machine did not select Xcode 28. POST /xcode failed: 400 ${body.replace('machine-secret', '[REDACTED]')}`,
     details: { reason: 'limrun_build_xcode_unavailable' },
   });
-  await expect(run()).rejects.toHaveProperty('message', `${plain} no such Xcode for [REDACTED]`);
   expect(sdk.sync).not.toHaveBeenCalled();
 });
 

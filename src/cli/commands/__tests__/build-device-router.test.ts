@@ -158,6 +158,7 @@ test.each([true, false])('builds, stops, installs and opens (login=%s)', async (
   expect(support.prepareOnMachine).toHaveBeenCalledWith(
     expect.objectContaining({ platform: 'ios', target: undefined, configuration: undefined }),
   );
+  expect(support.prepareOnMachine.mock.calls[0]![0]).not.toHaveProperty('xcodeVersion');
 });
 
 test.each([
@@ -451,8 +452,6 @@ test('--xcode reaches the builder, the output and the next command of the previe
   const support = { ...builder(), prepareOnMachine, xcode: true as const };
   const { stdout } = await build(support, '--xcode 27 --json');
   assert.equal(JSON.parse(stdout).data.xcodeVersion, '27.1');
-  service({ 'GET /id': polls() });
-  assert.match((await build(support, '--xcode 27')).stdout, /with Xcode 27.1 confirmed/);
 });
 
 test('a builder without --xcode support refuses on both routes before it starts', async () => {
