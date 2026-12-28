@@ -551,3 +551,46 @@ differs, so the timings cannot rank equivalent snapshot work. Initial
 foreground verification and e2e input ownership failures required restarts.
 No guard changed. All timed selections matched. Load stayed below 24.
 Treat the search results as directional, especially the two far searches.
+
+### Warm process identity and cold launch controls
+
+On INV-0292, use the same iPhone 17 simulator with iOS 26.2 for each pair.
+Compare the combined launch preparation export with the change in
+`beeb3b64e5`. The bridge compares its process start time with the value
+learned for a host-verified generation. The host still discovers an
+unknown target and refreshes a mismatch. A probe without guest evidence
+keeps the host check.
+
+| Warm interactive snapshot, median ms | Prior | Guest identity |
+| --- | ---: | ---: |
+| TapRows, 36 per build | 67.1 | 60.5 |
+| Settings, 36 per build | 37.4 | 32.4 |
+
+Raw and SDK trees matched. All 12 diagnostic captures used the guest
+probe in place of ps. The first snapshot command after an external
+relaunch found the replacement PID. The identity change passed 17 tests,
+scoped types, lint and build. Median warm press was 116.6 ms. Short and
+far search with press took 1.93 s and 5.88 s. All 46 measured selections
+matched. The e2e driver refused on active dtuhidd before and after the
+recommended restart. Exclude this run from comparisons with e2e.
+
+Keep parent-to-child traversal. In 30 reads per screen on TapRows and
+Settings, omission produced AXError -25212 and disabling traversal
+produced malformed trees. Removing individual attributes lost facts or
+failed validation.
+
+Discard the extra launch observation at 40 ms. In six cold runs per
+build, median time through selection was 2219 ms without it and 2228 ms
+with it. The gap between observations fell from 169 to 61 ms, but the
+second read rose from 96 to 205 ms. A private home may change the cost
+of reading simulator preferences. Check the defaults writes before
+comparing cold launches.
+
+### Keyboard dismissal
+
+The change in `1b875ab549` passed 42 focused tests and scoped type
+checking. On the disposable simulator, dismissal with a hidden keyboard
+did nothing. The plain and secure fields kept their visible keyboard.
+Both returned `keyboard_dismiss_unavailable` with `dispatched: no`.
+The fixture recorded zero events. The live checks used the private
+benchmark export. They did not repeat the performance measurements.
