@@ -18,6 +18,8 @@ import {
 import { createRunnerListenerReadySignal } from './runner-listener-ready.ts';
 
 const RUNNER_DESTINATION_TIMEOUT_SECONDS = 20;
+/** A host busy with a simulator's first boot can need over 20 s to list it; a listed one never waits. */
+const RUNNER_SIMULATOR_DESTINATION_TIMEOUT_SECONDS = 60;
 
 type LaunchRunnerProcessInput = Readonly<{
   device: DeviceInfo;
@@ -81,7 +83,11 @@ export function launchRunnerProcess(input: LaunchRunnerProcessInput): LaunchedRu
         resolveRunnerMaxConcurrentDestinationsFlag(input.device),
         '1',
         '-destination-timeout',
-        String(RUNNER_DESTINATION_TIMEOUT_SECONDS),
+        String(
+          input.device.kind === 'simulator'
+            ? RUNNER_SIMULATOR_DESTINATION_TIMEOUT_SECONDS
+            : RUNNER_DESTINATION_TIMEOUT_SECONDS,
+        ),
         '-xctestrun',
         input.xctestrunPath,
         '-derivedDataPath',

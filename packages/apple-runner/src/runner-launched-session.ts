@@ -119,7 +119,7 @@ export async function launchRunnerSession(
     launch: observation,
     listenerWatch: watch,
     runnerLogPath: logPath,
-    launchDeadline: Deadline.fromTimeoutMs(resolveRunnerLaunchReadinessMs(budget)),
+    launchDeadline: Deadline.fromTimeoutMs(resolveRunnerLaunchReadinessMs(budget, device)),
   };
   const settled = (failure?: unknown) => {
     observation.exited = true;

@@ -5,6 +5,7 @@ import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
 import { emitRequestProgress } from '@agent-device/host-kit/request';
+import { IOS_SIMCTL_LIST_TIMEOUT_MS } from '../core/config.ts';
 import { simctlBootRefusedAlreadyBooted, scopeSimctlArgsForDevice } from '../core/simctl.ts';
 import { getSimulatorState } from '../simulator-state.ts';
 
@@ -15,7 +16,6 @@ export type AppleReadinessHost = Pick<
 >;
 
 const BOOT_TIMEOUT_MS = 300_000;
-const LIST_TIMEOUT_MS = 15_000;
 
 export type AppleReadinessOptions = Readonly<{
   skipRunnerWarmup?: true;
@@ -199,7 +199,7 @@ async function simulatorState(
   device: DeviceInfo,
   signal: AbortSignal,
 ): Promise<string | null> {
-  return await getSimulatorState(host.appleTools, device, signal, LIST_TIMEOUT_MS);
+  return await getSimulatorState(host.appleTools, device, signal, IOS_SIMCTL_LIST_TIMEOUT_MS);
 }
 
 async function showSimulator(host: AppleReadinessHost, signal: AbortSignal): Promise<void> {

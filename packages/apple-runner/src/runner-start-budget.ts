@@ -1,3 +1,4 @@
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
 import {
   AppError,
@@ -202,15 +203,26 @@ function emitDetachedRunnerStartFailed(error: unknown): void {
 }
 
 /**
+ * On a host still busy with a simulator's first boot, `xcodebuild` alone can take 60 s to find it
+ * (`-destination-timeout`), before the runner app launches.
+ */
+export const SIMULATOR_RUNNER_READINESS_MS = 120_000;
+
+/**
  * What the launched runner has to answer its first command, measured from launch. An explicit
  * `startupTimeoutMs` bounds the whole start, readiness included, so readiness gets what is left of
- * it. A defaulted start keeps the runner's own readiness window ({@link RUNNER_STARTUP_TIMEOUT_MS}):
+ * it. A defaulted start keeps the readiness window of its device kind:
  * the default budget is sized for a cold build, and a runner that never answers must not be joined
  * for the rest of it. Neither exceeds what the start budget has left.
  */
-export function resolveRunnerLaunchReadinessMs(budget: RunnerStartBudget): number {
+export function resolveRunnerLaunchReadinessMs(
+  budget: RunnerStartBudget,
+  device: Pick<DeviceInfo, 'kind'>,
+): number {
   const remainingMs = Math.floor(budget.phase.deadline?.remainingMs() ?? budget.timeoutMs);
-  return budget.explicit ? remainingMs : Math.min(RUNNER_STARTUP_TIMEOUT_MS, remainingMs);
+  const readinessMs =
+    device.kind === 'simulator' ? SIMULATOR_RUNNER_READINESS_MS : RUNNER_STARTUP_TIMEOUT_MS;
+  return budget.explicit ? remainingMs : Math.min(readinessMs, remainingMs);
 }
 
 /**

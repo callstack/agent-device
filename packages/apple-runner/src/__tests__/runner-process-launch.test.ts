@@ -104,6 +104,21 @@ test('test-without-building resolves a scoped-set simulator in its own set', () 
   );
 });
 
+test.each([
+  ['a simulator', IOS_SIMULATOR, '60'],
+  ['a physical device', { ...IOS_SIMULATOR, kind: 'device' as const }, '20'],
+])('xcodebuild waits for %s to be listed', (_label, device, seconds) => {
+  mockRunCmdBackground.mockReturnValue(makeBackgroundRunner(4242));
+  launchRunnerProcess({
+    device,
+    xctestrunPath: '/tmp/runner.xctestrun',
+    derivedPath: '/tmp/runner-derived',
+    logPath: runnerLogPath(),
+  });
+  const args = mockRunCmdBackground.mock.calls[0]?.[1] as string[];
+  assert.equal(args[args.indexOf('-destination-timeout') + 1], seconds);
+});
+
 test('the listener-ready marker is read back from the runner log file', async () => {
   const logPath = runnerLogPath();
   mockRunCmdBackground.mockReturnValue({

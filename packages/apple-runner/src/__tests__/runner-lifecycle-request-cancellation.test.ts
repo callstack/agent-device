@@ -75,7 +75,7 @@ import {
 } from '@agent-device/kernel/errors';
 import { abortAllIosRunnerSessions, readRunnerSessionLiveness } from '../runner-session.ts';
 import { DEFAULT_RUNNER_START_BUDGET_MS } from '../runner-start-budget.ts';
-import { RUNNER_STARTUP_TIMEOUT_MS } from '../runner-startup-transport.ts';
+import { SIMULATOR_RUNNER_READINESS_MS } from '../runner-start-budget.ts';
 import type { RunnerLease } from '../runner-lease.ts';
 import { executeRunnerCommand, prepareLocalIosRunner } from '../runner-lifecycle.ts';
 import {
@@ -242,7 +242,7 @@ test('a caller deadline during runner start leaves the starting runner for the n
     assert.equal(mockRunCmdBackground.mock.calls.length, 1, 'the retry did not launch again');
     assert.equal(
       mockWaitForRunner.mock.calls[1]?.[4],
-      RUNNER_STARTUP_TIMEOUT_MS - 10_000,
+      SIMULATOR_RUNNER_READINESS_MS - 10_000,
       'the joiner measures readiness from the launch, not from its own arrival',
     );
     assert.equal(readRunnerSessionLiveness(device.id)?.liveness, 'ready');
@@ -276,7 +276,7 @@ test('a request joining a start past its launch budget retires the runner and la
     const hung = readRunnerSessionLiveness(device.id);
     assert.equal(hung?.liveness, 'starting');
 
-    vi.setSystemTime(Date.now() + RUNNER_STARTUP_TIMEOUT_MS + 1);
+    vi.setSystemTime(Date.now() + SIMULATOR_RUNNER_READINESS_MS + 1);
     const second = new AbortController();
     const diagnostics = await captureDiagnostics(async () => {
       await executeRunnerCommand(device, SNAPSHOT, {
