@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
 import {
+  MAX_PARSED_PAYLOAD_CHARS,
   foldNetworkHeaders,
   projectNetworkProviderEntry,
   redactNetworkLogText,
@@ -188,8 +189,6 @@ const ADVERSARIAL_BUDGET_MS = 1_000;
 const LARGEST_PAYLOAD_CHARS = 16_384;
 /** Enough hostile entries that a quadratic key read overruns the budget. */
 const HOSTILE_ENTRIES = 4;
-/** The longest payload the projection parses as JSON; a longer one is redacted as text. */
-const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
 test(
   'redaction cost stays linear on a 64 KiB run of word boundaries or backslashes',
@@ -571,11 +570,7 @@ const OPEN_ENDED_FIELDS = [
   ['a name with a subscript', 'user[key]=S3CRET', 'user[key]=[REDACTED]'],
   ['an XML element', '<ns:password>S3CRET</ns:password>', '<ns:password>[REDACTED]'],
   ['an XML element, attributes', '<Token type="x">S3CRET</Token>', '<Token type="x">[REDACTED]'],
-  [
-    'an HTML input',
-    '<input name="csrf_token" value="S3CRET">',
-    '<input name="csrf_token" value=[REDACTED]',
-  ],
+  ['an HTML input', '<input name="token" value="S3CRET">', '<input name="token" value=[REDACTED]'],
   [
     'a multipart field',
     'form-data; name="password"\r\n\r\nS3CRET\r\n--b--',
@@ -595,6 +590,10 @@ const OPEN_ENDED_FIELDS = [
   ['a number after a two-part name', 'token.example:443', 'token.example:[REDACTED]'],
   ['a number that text follows', 'a.token.value:12!S3CRET', 'a.token.value:[REDACTED]'],
   ['a quoted `key`', 'data: {"app key" : "S3CRET"', 'data: {"app key" : [REDACTED]'],
+  ['an SQL name', 'set `password` = S3CRET, `id` = 1', 'set `password` = [REDACTED]'],
+  ['an SQL `key`', 'set `app key` = S3CRET', 'set `app key` = [REDACTED]'],
+  ['a quote before an SQL name', 'key" `x` = S3CRET', 'key" `x` = [REDACTED]'],
+  ['two names, one quoted', 'password" x-auth=a\nS3CRET', 'password" x-auth=[REDACTED]'],
   ['a hexadecimal name', String.raw`p\x61ssword=S3CRET`, String.raw`p\x61ssword=[REDACTED]`],
   ['a number after a dotted name', 'user.password:8443', 'user.password:[REDACTED]'],
   [
@@ -781,7 +780,7 @@ test.each([
   'password http://h:1/x',
   'token http://h',
 ])('a quoted name is read whole, whatever it holds: %s', (name) => {
-  for (const quote of ['"', "'", String.raw`\"`]) {
+  for (const quote of ['"', "'", '`', String.raw`\"`]) {
     const shown = `failed: {${quote}${name}${quote}:`;
     expect(redactNetworkLogText(`${shown}${quote}S3CRET${quote}}`)).toBe(`${shown}[REDACTED]`);
     expect(redactNetworkLogText(`${shown} S3CRET`)).toBe(`${shown} [REDACTED]`);
@@ -827,10 +826,12 @@ test.each([
   ['a port in a URL', 'GET https://auth-token.example.com:8443/v1/items failed'],
   ['a port after a one-word host', 'GET https://token:8443/v1 failed'],
   ['a port ending a URL', '(https://token.example.com:8443), https://token.test:443: refused'],
+  ['headers that end in a secret word', 'HTTP/1.1 200 OK\r\nVary: Cookie\r\n\r\norder 17 shipped'],
+  ['a paragraph that ends in a secret word', 'Enter your password\n\nThen press Continue.'],
   ['a port in an escaped URL', String.raw`{"u":"https:\/\/auth-token.test:8443\/v1","n":`],
   [
     'a word that only holds a short name',
-    'code: 5, passed: 2, bypass: 1, pinned: 4, spin: 6, potpie: 3',
+    'code: 5, passed: 2, bypass: 1, pinned: 4, spin: 6, author: 3, x-author: 7, session_count: 8',
   ],
 ])('text with no credential keeps its exact spelling: %s', (_name, text) => {
   expect(redactNetworkLogText(text)).toBe(text);
@@ -844,10 +845,10 @@ test('a port after a secret word keeps the rest of a URL, its user info hidden',
 });
 
 const SECRET_NAMES = [
-  'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp',
-  'userOTP credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd',
-  'otp login_otp passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key',
-  'x-functions-key',
+  'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp userOTP',
+  'credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd otp login_otp',
+  'passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key x-functions-key',
+  'X-Auth-Key X-CSRF X-Auth Authentication X-Session',
 ].flatMap((names) => names.split(' '));
 
 test.each(SECRET_NAMES)('%s names a secret in a header, a JSON body and text', (name) => {
