@@ -43,15 +43,15 @@ export async function readSimulatorExitReason(
     const event = JSON.parse(stdout.split('\n', 1)[0]!) as Record<string, unknown>;
     if (typeof event.eventMessage !== 'string') return undefined;
     let line = event.eventMessage.split(/[\r\n\u2028\u2029]/, 1)[0]!;
-    // A pattern can end with the line break or with `$`, so the rules meet the line in both forms.
-    for (const suffix of ['\n', '']) {
+    // A pattern can end with the line break, a space or `$`. The last pass gets the text that is shown.
+    for (const form of [() => `${line}\n`, () => line, () => line.trim()]) {
       if (signal.aborted || deadline.isExpired()) return undefined;
-      const job = { text: line + suffix, complete: false };
+      const job = { text: form(), complete: false };
       const redacted = await redactAppLogTextsBounded([job], patterns, deadline.remainingMs());
       if (!redacted) return undefined;
       line = redacted[0]!.text.split('\n', 1)[0]!;
     }
-    return redactDiagnosticData(line.trim());
+    return redactDiagnosticData(line);
   } catch {
     return undefined;
   }

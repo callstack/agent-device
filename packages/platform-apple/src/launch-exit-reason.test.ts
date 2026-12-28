@@ -82,6 +82,12 @@ test.each([
     'Fatal error: [REDACTED]',
   ],
   [
+    'a pattern for the end of the line before a trimmed space',
+    'Fatal error: user-42 ',
+    String.raw`user-\d+$`,
+    'Fatal error: [REDACTED]',
+  ],
+  [
     'a pattern for the end of the line beside one for an empty line',
     'Fatal error: user-42',
     String.raw`user-\d+$,^$`,
