@@ -164,6 +164,7 @@ async function resolveAssertedPredicate(
     visibility: createSnapshotVisibility(capture.snapshot.nodes),
     expectedText: options.expectedText,
     platform: runtime.backend.platform,
+    producer: capture.snapshot.producer,
   });
   if (!result.pass) {
     throw new AppError(

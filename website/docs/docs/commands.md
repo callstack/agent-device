@@ -1611,6 +1611,7 @@ agent-device is text 'id="greeting"' "Welcome back"
 
 - `is` exits non-zero when the predicate fails. It takes selectors, not refs like `@e3`.
 - Supported predicates are `visible`, `hidden`, `exists`, `absent`, `editable`, `selected`, `checked`, `focused`, and `text`.
+- `is text` compares the whole text: the label, or the value when there is no label. On iOS, except in Appium and Revyl sessions, an enabled field with typed text compares that text even when it has a label. A labeled secure field still compares its label. To check the label of a filled field, use `is exists 'id="city" label="Home city"'`.
 - `is visible` passes when the element is in the visible viewport. `is exists` only checks that the selector matches.
 - `is checked` passes only on a switch, checkbox, or radio that is explicitly checked. An iOS `mixed` state fails it.
 - `is absent` passes only when a complete, readable, settled capture has zero matches. It does not mean hidden, and it refuses `--scope` and `--depth`.

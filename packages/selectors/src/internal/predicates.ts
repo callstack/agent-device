@@ -3,13 +3,14 @@ import { refuse, type SelectorArgumentRefusal } from './argument-refusal.ts';
 import { IS_PREDICATES, type IsPredicate } from '@agent-device/contracts/is-predicate';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
+import type { SnapshotProducerIdentity } from '@agent-device/contracts/snapshot-producers';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   extractNodeText,
   isUsefulVisibilityAnchor,
   type SnapshotVisibility,
 } from '@agent-device/contracts/snapshot';
-import { isNodeEditable, isNodeVisible } from './node.ts';
+import { isNodeEditable, isNodeVisible, typedFieldText } from './node.ts';
 import { tryParseSelectorChain } from './parse.ts';
 
 export type { IsPredicate } from '@agent-device/contracts/is-predicate';
@@ -70,9 +71,12 @@ export function evaluateIsPredicate(params: {
   visibility: SnapshotVisibility;
   expectedText?: string;
   platform: Platform | PublicPlatform;
+  /** The producer of the capture. `text` reads typed text only from the iOS ones that mark it. */
+  producer?: SnapshotProducerIdentity;
 }): { pass: boolean; actualText: string; details: string } {
   const { predicate, node, visibility, expectedText, platform } = params;
-  const actualText = extractNodeText(node);
+  const actualText =
+    typedFieldText(node, { platform, producer: params.producer }) ?? extractNodeText(node);
   const editable = isNodeEditable(node, platform);
   const selected = node.selected === true;
   // iOS can publish 'mixed' (ios-node-interpretation.ts); like an absent fact it is not checked.
