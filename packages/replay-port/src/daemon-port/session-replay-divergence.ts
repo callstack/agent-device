@@ -263,6 +263,8 @@ export async function captureDivergenceObservation(params: {
   logPath: string;
   action: ReplayReportAction;
   retryLaunchRace?: boolean;
+  /** Only pre-dispatch verification can use the assertion's projection. */
+  verificationFlags?: Pick<CommandFlags, 'snapshotRaw' | 'snapshotScope' | 'snapshotDepth'>;
   signal?: AbortSignal;
 }): Promise<DivergenceObservation> {
   const { session, observationStore, logPath, action, retryLaunchRace = false, signal } = params;
@@ -274,7 +276,7 @@ export async function captureDivergenceObservation(params: {
       action.targetEvidence?.id !== undefined ||
       action.targetEvidence?.rect !== undefined);
   const request = {
-    flags: divergenceCaptureFlags(action),
+    flags: { ...divergenceCaptureFlags(action), ...params.verificationFlags },
     logPath,
     ...(includeRects ? { includeRects } : {}),
   };

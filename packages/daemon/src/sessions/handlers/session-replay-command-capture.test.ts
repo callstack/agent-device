@@ -139,6 +139,68 @@ test('target verification captures through the request-bound capture and records
   expect(disclosures()).toEqual([]);
 });
 
+function scopedAssertionScene(scope: string) {
+  const fixture = selectorCaptureFixture({
+    snapshot: ({ options }) => {
+      const capture = bridgeSaveButton();
+      const save = capture.nodes![0]!;
+      const back = { ...save, identifier: 'back', label: 'Back' };
+      if (options?.scope === 'Save') return capture;
+      if (options?.scope === 'Back') return { ...capture, nodes: [back] };
+      return { ...capture, nodes: [back, { ...save, index: 1 }] };
+    },
+  });
+  const scene = replayScriptScene(
+    'agent-device-replay-scoped-is-',
+    [
+      `env PANEL=${scope}`,
+      SAVE_ANNOTATION,
+      'is text id="save" "Save" --raw --depth 0 --scope "${PANEL}"',
+    ],
+    {
+      inspectFacts: fixture.inspectFacts,
+      platformServices: daemonPlatformServicesFixture(),
+      bindDevice: fixture.bindDevice,
+    },
+  );
+  return { scene, captures: fixture.captures };
+}
+
+test('a recorded is assertion verifies the same scoped node position that dispatch guards', async () => {
+  const { scene, captures } = scopedAssertionScene('Save');
+  const response = await scene.replay();
+
+  expect(response.ok).toBe(true);
+  expect(scene.invoked[0]?.internal?.replayTargetGuard?.structural).toEqual({
+    documentOrder: 0,
+    sibling: 0,
+  });
+  expect(scene.invoked[0]?.flags).toMatchObject({
+    snapshotScope: 'Save',
+    snapshotRaw: true,
+    snapshotDepth: 0,
+  });
+  expect(captures.map(({ options }) => options)).toMatchObject([
+    { scope: 'Save', raw: true, depth: 0 },
+  ]);
+});
+
+test('a recorded is target outside the scope fails before dispatch and reports the full screen', async () => {
+  const { scene, captures } = scopedAssertionScene('Back');
+  const response = await scene.replay();
+
+  expect(scene.invoked).toHaveLength(0);
+  expect(response.ok).toBe(false);
+  expect(captures.map(({ options }) => options)).toMatchObject([
+    { scope: 'Back', raw: true, depth: 0 },
+    { scope: undefined, raw: undefined, depth: undefined },
+  ]);
+  if (response.ok) return;
+  expect(response.error.details?.divergence).toMatchObject({
+    screen: { state: 'available', refs: [{ label: '<var:PANEL>' }, { label: 'Save' }] },
+  });
+});
+
 test('web replay verifies clicks and ID-bearing reads with the geometry batch', async () => {
   const fixture = selectorCaptureFixture({
     snapshot: ({ options }) => ({
