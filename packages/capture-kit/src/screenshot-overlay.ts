@@ -115,10 +115,7 @@ export function buildScreenshotOverlayRefs(
     screenshotHeight,
   );
 
-  // Both ordinary targets and React Native dismiss actions must respect capture occlusion.
-  for (const node of snapshot.nodes) {
-    if (node.interactionBlocked && node.ref) candidatesByRef.delete(node.ref);
-  }
+  removeCoveredMarkers(snapshot.nodes, candidatesByRef);
   const ranked = suppressContainedCandidates([...candidatesByRef.values()])
     .sort(compareOverlayCandidatesByScore)
     .slice(0, options.maxRefs ?? MAX_OVERLAY_REFS)
@@ -131,6 +128,15 @@ export function buildScreenshotOverlayRefs(
     overlayRect: candidate.overlayRect,
     center: centerOfRect(candidate.overlayRect),
   }));
+}
+
+function removeCoveredMarkers(
+  nodes: readonly SnapshotNode[],
+  candidates: Map<string, OverlayCandidate>,
+): void {
+  for (const node of nodes) {
+    if (node.interactionBlocked && node.ref) candidates.delete(node.ref);
+  }
 }
 
 function addReactNativeOverlayActionCandidates(
