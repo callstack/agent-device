@@ -4,19 +4,20 @@ import XCTest
 // pipeline, readiness polling, and field clearing. Behavior-preserving extraction from
 // RunnerTests+Interaction.swift (no logic changes) to keep that file navigable.
 extension RunnerTests {
-  enum TextEntryFailure: String {
-    case notFocused = "TEXT_INPUT_NOT_FOCUSED"
-    case synthesisUnavailable = "TEXT_INPUT_SYNTHESIS_UNAVAILABLE"
-    case commitNotObserved = "TEXT_INPUT_COMMIT_NOT_OBSERVED"
+  enum TextEntryFailure {
+    case notFocused
+    case focusTapMissed
+    case synthesisUnavailable
+    case commitNotObserved
     case emptyAppendReadBack
-    case clearNotObserved = "TEXT_INPUT_CLEAR_NOT_OBSERVED"
-    case synthesisBudgetExceeded = "TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED"
+    case clearNotObserved
+    case synthesisBudgetExceeded
 
     /// Only this property selects the wire code. An empty append read-back shares the
-    /// unconfirmed commit code and gives the caller different recovery advice.
+    /// unconfirmed commit code, and a missed focus tap the unfocused one, with different recovery advice.
     var wireCode: String {
       switch self {
-      case .notFocused:
+      case .notFocused, .focusTapMissed:
         return RunnerPassThroughErrorCode.textInputNotFocused
       case .synthesisUnavailable:
         return RunnerPassThroughErrorCode.textInputSynthesisUnavailable
@@ -33,6 +34,8 @@ extension RunnerTests {
       switch self {
       case .notFocused:
         return "No focused text input was available for typing."
+      case .focusTapMissed:
+        return "The tap did not focus the text input, so nothing was typed."
       case .synthesisUnavailable:
         return "Reliable text synthesis is unavailable while the software keyboard is hidden."
       case .commitNotObserved:
@@ -50,6 +53,8 @@ extension RunnerTests {
       switch self {
       case .notFocused:
         return "Focus a visible text input, then retry type or fill. If the input is not exposed by accessibility, use a coordinate focus command before typing."
+      case .focusTapMissed:
+        return "The input may have moved, be covered, or not accept text. Run snapshot -i, then retry fill. If the input shows a keyboard but does not report focus, press it, then use type."
       case .synthesisUnavailable:
         return "Show the software keyboard, then retry type."
       case .commitNotObserved:
@@ -524,6 +529,7 @@ extension RunnerTests {
       // its center, clear of a control at the edge, even when it is empty and needs no clear.
       if input.snapshot.map({ snapshotHasKeyboardFocus($0) }) != true {
         try reader.dispatch { try retapAt(read: input, app: app, element: input.element) }
+        try requireKeyboardFocus(&reader)
       }
       if maskedTextShown(by: input) == .empty {
         NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=masked-skip shown=empty")
@@ -545,6 +551,12 @@ extension RunnerTests {
 #if !os(tvOS)
     if !defersCaretTap {
       try reader.dispatch { try moveCaretToEnd(app: app, input: input) }
+      do {
+        try requireKeyboardFocus(&reader)
+      } catch is TextEntryFocusNotConfirmed where textValueRead(for: input.attributes) == .unreadable {
+        // An unreadable value already got its deletes above.
+        throw ClearFocusLost()
+      }
     }
 #endif
     // An input that stops answering once focused (#3060) cannot be read back, so it gets one burst.
@@ -929,10 +941,9 @@ extension RunnerTests {
     guard let frame = input.frameOnScreen, !frame.isEmpty else {
       return
     }
-    _ = try tapAt(
+    try tapInputAgain(
       app: app,
-      x: frame.minX + max(2, frame.width - 4),
-      y: frame.minY + max(2, frame.height / 2)
+      point: CGPoint(x: frame.minX + max(2, frame.width - 4), y: frame.minY + max(2, frame.height / 2))
     )
 #endif
   }

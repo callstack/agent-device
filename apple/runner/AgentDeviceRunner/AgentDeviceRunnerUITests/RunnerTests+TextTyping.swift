@@ -159,6 +159,8 @@ extension RunnerTests {
             verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: clearFailure
           )
         }
+      } else {
+        try requireKeyboardFocus(&reader)
       }
       entryBaseline = textEntryObservation(for: try reader.input())
     }
@@ -184,7 +186,7 @@ extension RunnerTests {
     // falls back to, and what private synthesis falls back to. The route cannot read the value back
     // afterwards, so the text arrives unverified either way. The refusal is charged the whole command
     // and the post is a chunk of it, so the log names both lengths.
-    func typeApplicationWide(_ value: String, reason: String) -> TextEntryFailure? {
+    func typeApplicationWide(_ value: String, reason: String) {
       NSLog(
         "AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=xctest-application-fallback reason=%@ chars=%d commandChars=%d",
         reason,
@@ -193,7 +195,6 @@ extension RunnerTests {
       )
       textEntryRoute = "xctest-application-fallback"
       reader.dispatch { app.typeText(value) }
-      return nil
     }
 
     func typeIntoCurrentTarget(_ value: String) throws -> TextEntryFailure? {
@@ -236,13 +237,14 @@ extension RunnerTests {
         // is unavailable. This branch's target has no element to type into, so nothing can be read
         // back afterwards: the value arrives unverified either way.
         guard synthesizedTypeCarriesTheCommand else {
-          return typeApplicationWide(value, reason: "delivery-budget")
+          typeApplicationWide(value, reason: "delivery-budget")
+          return nil
         }
         textEntryRoute = "synthesized-first-responder"
         NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=synthesized-first-responder")
         switch reader.dispatch({ synthesizer.enterText(app: app, text: value, replacingExistingText: false) }) {
         case .fallback:
-          return typeApplicationWide(value, reason: "synthesis-unavailable")
+          typeApplicationWide(value, reason: "synthesis-unavailable")
         case .raise(let message):
           NSException(
             name: NSExceptionName.internalInconsistencyException,
@@ -531,11 +533,11 @@ extension RunnerTests {
     let unconfirmed = TextEntryResult(
       verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .commitNotObserved
     )
-    guard try clearTextInput(app: app, reader: &reader, endsEntry: false) == nil else { return unconfirmed }
     do {
+      guard try clearTextInput(app: app, reader: &reader, endsEntry: false) == nil else { return unconfirmed }
       guard let input = try inputForTextPost(&reader) else { return unconfirmed }
       reader.dispatch { input.element.typeText(expectedText) }
-    } catch is ClearFocusLost {
+    } catch is ClearFocusLost, is TextEntryFocusNotConfirmed {
       return unconfirmed
     }
     return try verifyAppendTextEntry(reader: &reader, expectedText: expectedText, repaired: true)

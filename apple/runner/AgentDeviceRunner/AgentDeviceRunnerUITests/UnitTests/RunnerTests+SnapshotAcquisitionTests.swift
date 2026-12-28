@@ -33,6 +33,7 @@ final class ElementAttributesFixture: NSObject, XCUIElementSnapshot {
   var placeholderValue: String? { nil }
   var isSelected: Bool { false }
   @objc var hasFocus = false
+  @objc var hasKeyboardFocus: NSNumber?
   var dictionaryRepresentation: [XCUIElement.AttributeName: Any] { [:] }
 }
 

@@ -170,7 +170,7 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-events"].label, "1")
     XCTAssertEqual(editableTextValue(for: textField, treatingPlaceholderAsEmpty: true), "")
     XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.wireCode)
     XCTAssertEqual(response.error?.hint, "Inspect the resulting screen before entering more text.")
   }
 
@@ -192,7 +192,7 @@ extension RunnerTests {
 
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-events"].label, "1")
     XCTAssertEqual(textField.value as? String, "12345")
-    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.wireCode)
   }
 
   @MainActor
