@@ -60,6 +60,8 @@ import {
   commitRunnerRecycle,
   hasRunnerRequestTouchedSession,
   markRunnerRequestTouchedSession,
+  readExhaustedPhysicalStartupFailure,
+  recordExhaustedPhysicalStartupFailure,
   runnerRecycleLedgerKey,
   tryBeginRunnerRecycle,
 } from './runner-recycle-ledger.ts';
@@ -143,6 +145,13 @@ async function runPrepareAttempt(params: {
   const { device, command, options, signal, attempt, recoveryReason, suspect } = params;
   const connectStartedAt = Date.now();
   assertRunnerStartAdmitsPreparation(device.id, options.startAdmission);
+  const priorStartupFailure = readExhaustedPhysicalStartupFailure(
+    runnerRecycleLedgerKey(options, command),
+    device.id,
+  );
+  if (priorStartupFailure && readRunnerSessionLiveness(device.id)?.liveness !== 'ready') {
+    throw priorStartupFailure;
+  }
   let sessionPhaseTimeouts: PrepareDeadlinePhaseTimeouts;
   try {
     sessionPhaseTimeouts = readPrepareDeadlinePhaseTimeouts(options, 'runner_session');
@@ -222,6 +231,11 @@ async function handlePrepareHealthFailure(params: {
     };
   }
   if (isExhaustedPhysicalStartupFailure(device, session, appErr)) {
+    recordExhaustedPhysicalStartupFailure(
+      runnerRecycleLedgerKey(options, command),
+      device.id,
+      appErr,
+    );
     await invalidateRunnerSessionBestEffort(session, 'prepare_runner_health_failed');
     throw error;
   }
@@ -378,6 +392,10 @@ async function executeRunnerCommandAttempt(
   let recycleBootBegun = false;
   const livenessAtEntry = readRunnerSessionLiveness(device.id)?.liveness ?? 'gone';
   try {
+    const priorStartupFailure = readExhaustedPhysicalStartupFailure(recycleKey, device.id);
+    if (priorStartupFailure && (livenessAtEntry === 'gone' || livenessAtEntry === 'stopped')) {
+      throw priorStartupFailure;
+    }
     // A request that already used a runner session and finds no runner process is about to pay
     // for a recycle boot (~25s): bound that to the per-request recycle budget so a hostile screen
     // fails fast with a preserved session instead of stacking runner boots (#1105).
@@ -466,6 +484,11 @@ async function handleRunnerCommandFailure(
   if (!session) throw error;
   if (attempt === 'first') {
     if (isExhaustedPhysicalStartupFailure(context.device, session, appErr)) {
+      recordExhaustedPhysicalStartupFailure(
+        runnerRecycleLedgerKey(context.options, context.command),
+        context.device.id,
+        appErr,
+      );
       await invalidateRunnerSessionBestEffort(session, 'runner_connect_failed_before_command_send');
       throw error;
     }

@@ -46,7 +46,12 @@ vi.mock('../runner-xctestrun.ts', async () => {
   };
 });
 
-import { prepareIosRunner, runAppleRunnerCommand } from '../index.ts';
+import {
+  notifyIosRunnerAppRelaunched,
+  prepareIosRunner,
+  prewarmIosRunnerSession,
+  runAppleRunnerCommand,
+} from '../index.ts';
 import { resetRunnerRecycleLedgerForTests } from '../runner-recycle-ledger.ts';
 
 const requestCancellation = createTestRequestCancellation();
@@ -172,4 +177,87 @@ test('a warm physical session still restarts once when readiness preflight fails
 
   assert.deepEqual(result, { message: 'tapped' });
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+});
+
+test('a failed physical relaunch prewarm does not trigger another runner start for targetReset or the initial snapshot in the same request', async () => {
+  const coldSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 8100,
+    state: 'starting',
+  });
+  const earlyExit = new AppError(
+    'COMMAND_FAILED',
+    'Runner exited before accepting connections (exitCode=65)',
+    { runnerConnectFailureReason: 'xcodebuild_exited_early' },
+  );
+  mockEnsureRunnerSession.mockResolvedValueOnce(coldSession);
+  mockExecuteRunnerCommandWithSession.mockRejectedValueOnce(earlyExit);
+
+  await prewarmIosRunnerSession(IOS_DEVICE, {
+    requestId: 'req-open-relaunch',
+    propagateError: false,
+  });
+  await notifyIosRunnerAppRelaunched(IOS_DEVICE, { requestId: 'req-open-relaunch' });
+
+  await assert.rejects(
+    () =>
+      runAppleRunnerCommand(
+        IOS_DEVICE,
+        { command: 'snapshot', interactiveOnly: true },
+        { requestId: 'req-open-relaunch' },
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.message, earlyExit.message);
+      assert.equal(error.details?.runnerConnectFailureReason, 'xcodebuild_exited_early');
+      return true;
+    },
+  );
+
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
+
+  const nextSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 8101,
+    state: 'starting',
+  });
+  mockEnsureRunnerSession.mockResolvedValueOnce(nextSession);
+  mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ nodes: [] });
+
+  const recovered = await runAppleRunnerCommand(
+    IOS_DEVICE,
+    { command: 'snapshot', interactiveOnly: true },
+    { requestId: 'req-next-request' },
+  );
+  assert.deepEqual(recovered, { nodes: [] });
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+});
+
+test('a read-only command that exhausts its cold physical startup does not resend into a second runner start', async () => {
+  const coldSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 8100,
+    state: 'starting',
+  });
+  const firstError = runnerConnectFailure('runner_connect_refused');
+  mockEnsureRunnerSession.mockResolvedValueOnce(coldSession);
+  mockExecuteRunnerCommandWithSession.mockRejectedValueOnce(firstError);
+
+  await assert.rejects(
+    () =>
+      runAppleRunnerCommand(
+        IOS_DEVICE,
+        { command: 'snapshot', interactiveOnly: true },
+        { requestId: 'req-cold-snapshot' },
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.message, firstError.message);
+      return true;
+    },
+  );
+
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
 });

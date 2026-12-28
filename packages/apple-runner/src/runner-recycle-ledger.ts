@@ -16,6 +16,7 @@ const LEDGER_MAX_ENTRIES = 512;
 type RunnerRecycleLedgerEntry = {
   touchedSession: boolean;
   recycles: number;
+  exhaustedPhysicalStartupFailures?: Map<string, AppError>;
   lastAtMs: number;
 };
 
@@ -87,6 +88,33 @@ export function commitRunnerRecycle(key: string | undefined): void {
   const entry = readEntry(key);
   entry.recycles += 1;
   writeEntry(key, entry);
+}
+
+/**
+ * Records that a cold physical runner start already spent its startup budget or exited early
+ * during this request, so follow-up steps in the same request (such as the initial snapshot after
+ * a failed best-effort relaunch prewarm, or read-only command resends) return that first error
+ * instead of spawning another 75 s xcodebuild inside the 90 s request budget.
+ */
+export function recordExhaustedPhysicalStartupFailure(
+  key: string | undefined,
+  deviceId: string,
+  error: AppError,
+): void {
+  if (!key) return;
+  const entry = readEntry(key);
+  const failures = entry.exhaustedPhysicalStartupFailures ?? new Map<string, AppError>();
+  failures.set(deviceId, error);
+  entry.exhaustedPhysicalStartupFailures = failures;
+  writeEntry(key, entry);
+}
+
+export function readExhaustedPhysicalStartupFailure(
+  key: string | undefined,
+  deviceId: string,
+): AppError | undefined {
+  if (!key) return undefined;
+  return ledgerEntries().get(key)?.exhaustedPhysicalStartupFailures?.get(deviceId);
 }
 
 export function buildRunnerRecycleBudgetExhaustedError(
