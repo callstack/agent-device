@@ -1160,6 +1160,32 @@ extension RunnerTests {
     XCTAssertFalse(Self.backSwipeGapIsCovered(stableSinceMs: 0, justBeforeMs: 600, afterMs: 1300))
   }
 
+#if os(iOS)
+  /// #6073: a placed iPad window that the swipe only squeezed springs back, so its change is no back.
+  @MainActor
+  func testLastingObservationCreditsOnlyAChangeThatOutlastsTheHold() {
+    var clockMs = 0.0
+    var reads = 0
+    func observe(_ answers: [NavigationVisualObservation], captureMs: Double = 100) -> NavigationVisualObservation {
+      clockMs = 0
+      reads = 0
+      return Self.lastingObservation(untilMs: 300, nowMs: { clockMs }) {
+        defer { reads += 1 }
+        clockMs += captureMs
+        return answers[min(reads, answers.count - 1)]
+      }
+    }
+    XCTAssertEqual(observe([.changed, .unchanged]), .unchanged)
+    XCTAssertEqual(reads, 2)
+    XCTAssertEqual(observe([.changed]), .changed)
+    XCTAssertEqual(reads, 4, "the last sample starts at the end of the hold")
+    // A capture that stalls past the hold may still show the squeezed window.
+    XCTAssertEqual(observe([.changed, .unchanged], captureMs: 1000), .unchanged)
+    let refused = NavigationVisualObservation.unobserved(refusal: .unresolvedWindow)
+    XCTAssertEqual(observe([.changed, refused]), refused)
+  }
+#endif
+
   /// The still span grows with the slowest capture, so the gap a slow capture makes stays covered.
   func testBackSwipeRequiredStillSpanGrowsWithTheSlowestCapture() {
     let fast = Self.backSwipeRequiredStillMs(maxCaptureMs: 100)

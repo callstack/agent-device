@@ -29,6 +29,10 @@ extension RunnerTests {
   /// caught as changing. It is deliberately independent of `backSwipeVerificationDelay`, so a
   /// faster after-sample does not weaken the guard.
   static let backSwipeStillMarginMs = 250.0
+  /// How long a change must last in a window that does not fill the screen. The swipe starts on that
+  /// window's own edge, where iPadOS takes the touch: it squeezes the window and lets it spring back
+  /// over about 0.4 s (iOS 26.5 simulator), which a sample in between reads as a back.
+  static let backSwipePlacedWindowHoldMs = 1000.0
 
   /// How long settling may sample: the base budget, or, when longer, the time a still screen needs
   /// to settle at the slowest capture seen: the first capture, the required still span, and one more
@@ -924,7 +928,7 @@ extension RunnerTests {
     let after = timedBackCapture(app: app, context: context, trace: &trace)
     let afterMs = currentUptimeMs()
     trace.justBeforeToAfterMs = afterMs - justBeforeMs
-    let observation = Self.navigationVisualObservation(before: .success(before.sample), after: after)
+    var observation = Self.navigationVisualObservation(before: .success(before.sample), after: after)
     trace.changed = observation
     guard Self.backSwipeGapIsCovered(
       stableSinceMs: before.stableSinceMs,
@@ -938,7 +942,42 @@ extension RunnerTests {
         )
       )
     }
+    if observation == .changed, !windowFillsSoleScreen(context) {
+      observation = Self.lastingObservation(
+        untilMs: afterMs + Self.backSwipePlacedWindowHoldMs, nowMs: { currentUptimeMs() }
+      ) {
+        sleepFor(Self.backSwipeSettleSampleInterval)
+        return Self.navigationVisualObservation(
+          before: .success(before.sample), after: timedBackCapture(app: app, context: context, trace: &trace)
+        )
+      }
+      trace.changed = observation
+    }
     return Self.backSwipeOutcome(observation: observation)
+  }
+
+  /// Whether the app's window fills the device's only screen; false when its size cannot be read. A
+  /// foldable's lit-panel window counts as filling it.
+  @MainActor
+  private func windowFillsSoleScreen(_ context: SynthesizedCoordinateContext) -> Bool {
+    if requestLitPanel != nil { return true }
+    guard let size = soleDisplayPortraitSize() else { return false }
+    return SystemOverlayOwnershipPolicy.fillsScreen(context.geometry.windowOnScreen.rect, portraitSize: size)
+  }
+
+  /// `.changed` only when every sample still differs, up to one that starts at `untilMs` or later; else
+  /// the first other answer. A slow capture that starts earlier does not end the hold.
+  @MainActor
+  static func lastingObservation(
+    untilMs: Double,
+    nowMs: () -> Double,
+    sample: () -> NavigationVisualObservation
+  ) -> NavigationVisualObservation {
+    while true {
+      let startedMs = nowMs()
+      let observation = sample()
+      if observation != .changed || startedMs >= untilMs { return observation }
+    }
   }
 
   /// One back sample, with its capture time kept for the trace.
