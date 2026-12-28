@@ -4,15 +4,36 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { adbEnvironment, adbExecutable } from './adb.ts';
 import type { Attach } from './client.ts';
-import { preparePrivateServer } from './private-server.ts';
+import { prepareConnection, preparePrivateServer } from './private-server.ts';
 
 const exec = promisify(execFile);
 
 export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+  const connection = prepareConnection(
+    signal,
+    () => prepareAttempt(access, env, signal),
+    (attempt, timeout) => attempt.open(timeout),
+  );
+  return {
+    get serial() {
+      return connection.current.serial;
+    },
+    get socketSpec() {
+      return connection.current.socketSpec;
+    },
+    get closed() {
+      return connection.current.server.closed;
+    },
+    connect: connection.connect,
+    close: connection.close,
+  };
+}
+
+function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
   const server = preparePrivateServer(access, signal);
-  const { directory, relay, fault, track } = server;
+  const { directory, relay, fault, lose, track } = server;
   const devicePath = path.join(directory, 'device');
   const serverPath = path.join(directory, 'server');
   const clientPath = path.join(directory, 'client');
@@ -33,7 +54,7 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
     socket.on('close', () => upstream.destroy());
     socket.pipe(upstream).pipe(socket);
   });
-  async function connect() {
+  async function open(timeout: AbortSignal) {
     // Registration calls connect synchronously after prepareAdb checks the signal.
     await server.listen(relay, { path: devicePath });
     await server.listen(control, { path: clientPath });
@@ -50,14 +71,14 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
       // ADB pipelines writes only when the device also advertises delayed_ack.
       env: { ...childEnv, ADB_BURST_MODE: '1' },
     };
-    await server.start('ADB', command, async (budget) => {
+    await server.start('ADB', command, timeout, async (budget) => {
       const run = (args: string[]) =>
         exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal: budget, timeout: 15_000 });
       await run(['connect', serial]);
       await run(['-s', serial, 'wait-for-device']);
       const result = await run(['-s', serial, 'get-state']);
-      if (result.stdout.trim() !== 'device') fault();
+      if (result.stdout.trim() !== 'device') lose('device not ready');
     });
   }
-  return { serial, socketSpec, closed: server.closed, connect, close: server.close };
+  return { server, serial, socketSpec, open };
 }

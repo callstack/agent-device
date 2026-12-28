@@ -71,11 +71,16 @@ if (args[0] === '-m') {
 }
 `;
 
-async function phone(options: { takenPorts?: number } = {}) {
+async function phone(options: { takenPorts?: number; refusals?: number } = {}) {
   const tools = await mkdtempForTest('adc-hdc-');
   const script = path.join(tools, 'hdc.cjs');
   await writeFile(script, FAKE_HDC);
-  const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  let refusals = options.refusals ?? 0;
+  const upstream = new WebSocketServer({
+    host: '127.0.0.1',
+    port: 0,
+    verifyClient: (_info, done) => done(refusals-- <= 0, 403),
+  });
   await once(upstream, 'listening');
   const authorized: (string | undefined)[] = [];
   upstream.on('connection', (ws, request) => {
@@ -270,6 +275,17 @@ unix('draws another port when a server already listens on the first one', async 
   } finally {
     await oh.stop();
     occupant.close();
+  }
+});
+
+unix('connects again after the phone refuses the first connection', async () => {
+  const oh = await phone({ refusals: 1 });
+  try {
+    await oh.runtime.leaseLifecycle.allocate!(lease);
+    expect(await oh.starts()).toHaveLength(2);
+    expect(oh.authorized).toHaveLength(1);
+  } finally {
+    await oh.stop();
   }
 });
 

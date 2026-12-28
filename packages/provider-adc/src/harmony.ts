@@ -7,7 +7,7 @@ import type { HarmonyProviderBinding } from '@agent-device/contracts/platform-pl
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { Attach } from './client.ts';
-import { connectionClosed, preparePrivateServer } from './private-server.ts';
+import { connectionClosed, prepareConnection, preparePrivateServer } from './private-server.ts';
 import { createLeaseRegistration } from './runtime.ts';
 
 const BIND_ATTEMPTS = 3;
@@ -48,14 +48,11 @@ function prepareHdc(access: Attach, hdc: HdcCommands, signal: AbortSignal) {
     });
     return attempt;
   }
-  let current = prepareAttempt();
-  let closing = false;
-  async function open() {
-    const attempt = current;
+  async function open(attempt: ReturnType<typeof prepareAttempt>, timeout: AbortSignal) {
     const { server } = attempt;
     const port = (attempt.port = await drawServerPort());
     const command = await hdc.serverCommand();
-    await server.start('HDC', { ...command, port }, async (budget) => {
+    await server.start('HDC', { ...command, port }, timeout, async (budget) => {
       const options = { signal: budget, timeoutMs: 5000 };
       // Without its port HDC exits at once. An answer while it still runs comes from this server.
       await hdc.launch(['list', 'targets'], options);
@@ -71,31 +68,24 @@ function prepareHdc(access: Attach, hdc: HdcCommands, signal: AbortSignal) {
       }
     });
   }
+  let starts = 0;
+  const connection = prepareConnection(signal, prepareAttempt, open, ({ server, dialed }) => {
+    starts += 1;
+    return server.closed.aborted && !dialed && starts < BIND_ATTEMPTS;
+  });
   return {
     get serial() {
-      return current.serial;
+      return connection.current.serial;
     },
     get closed() {
-      return current.server.closed;
+      return connection.current.server.closed;
     },
-    endpoint: () => ({ port: current.port, directory: current.server.directory }),
-    async connect() {
-      for (let attempt = 1; ; attempt += 1) {
-        try {
-          return await open();
-        } catch (error) {
-          const unbound = current.server.closed.aborted && !current.dialed;
-          if (!unbound || attempt === BIND_ATTEMPTS) throw error;
-          await current.server.close();
-          if (closing || signal.aborted) throw error;
-          current = prepareAttempt();
-        }
-      }
-    },
-    close() {
-      closing = true;
-      return current.server.close();
-    },
+    endpoint: () => ({
+      port: connection.current.port,
+      directory: connection.current.server.directory,
+    }),
+    connect: connection.connect,
+    close: connection.close,
   };
 }
 
