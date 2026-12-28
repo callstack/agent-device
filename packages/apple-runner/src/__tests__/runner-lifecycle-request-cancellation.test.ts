@@ -74,8 +74,10 @@ import {
   isRequestCanceledError,
 } from '@agent-device/kernel/errors';
 import { abortAllIosRunnerSessions, readRunnerSessionLiveness } from '../runner-session.ts';
-import { DEFAULT_RUNNER_START_BUDGET_MS } from '../runner-start-budget.ts';
-import { SIMULATOR_RUNNER_READINESS_MS } from '../runner-start-budget.ts';
+import {
+  DEFAULT_RUNNER_START_BUDGET_MS,
+  SIMULATOR_RUNNER_READINESS_MS,
+} from '../runner-start-budget.ts';
 import type { RunnerLease } from '../runner-lease.ts';
 import { executeRunnerCommand, prepareLocalIosRunner } from '../runner-lifecycle.ts';
 import {
