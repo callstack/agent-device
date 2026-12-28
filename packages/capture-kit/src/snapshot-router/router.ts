@@ -765,6 +765,8 @@ function captureScopedFallbackWarning(code: string, consequence: CaptureScopedCo
       return `${thisCapture}, while another surface owned the foreground.`;
     case 'tree-changed':
       return `${thisCapture}, while the screen changed during the bridge read.`;
+    case 'keyboard-focus-outside-tree':
+      return `${thisCapture}, while nothing in the bridge tree held keyboard focus.`;
     case 'window-not-full-screen':
       return `${thisCapture}, while the app window did not fill the screen; the runner republishes a windowed capture in screen space.`;
     case 'coordinate-space-unresolved':

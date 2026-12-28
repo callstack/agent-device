@@ -37,6 +37,7 @@ static NSString *const kAttributeAutomationType = @"XC_kAXXCAttributeAutomationT
 static NSString *const kAttributeTraits = @"XC_kAXXCAttributeTraits";
 static NSString *const kAttributeChildren = @"XC_kAXXCAttributeChildren";
 static NSString *const kAttributeIsUserInteractionEnabled = @"XC_kAXXCAttributeIsUserInteractionEnabled";
+static NSString *const kAttributeResponderElement = @"XC_kAXXCAttributeResponderElement";
 static NSString *const kPresentationDimmingViewClass = @"UIDimmingView";
 
 /// The wire refusal for a reader error. A tree that changed between two reads and a foreground that
@@ -197,6 +198,24 @@ static BOOL firstWindowSpans(NSDictionary *tree, CGSize points)
   CGRect window = CGRectNull;
   return box && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)box, &window) &&
       AgentDeviceForegroundWindowFillsScreen(window, (CGRect){CGPointZero, points});
+}
+
+// XCUIElementTypeKeyboard, and the is-editing trait that XCTest reads as keyboard focus.
+static const NSInteger kKeyboardAutomationType = 19;
+static const unsigned long long kKeyboardFocusTrait = 1ULL << 21;
+
+static BOOL treeHasKeyboardWithoutFocus(NSDictionary *tree)
+{
+  BOOL keyboard = NO;
+  NSMutableArray<NSDictionary *> *pending = [NSMutableArray arrayWithObject:tree];
+  while (pending.count > 0) {
+    NSDictionary *node = pending.lastObject;
+    [pending removeLastObject];
+    if (strtoull([node[kAttributeTraits] description].UTF8String ?: "0", NULL, 10) & kKeyboardFocusTrait) return NO;
+    keyboard = keyboard || [node[kAttributeAutomationType] isEqual:@(kKeyboardAutomationType)];
+    [pending addObjectsFromArray:node[kAttributeChildren] ?: @[]];
+  }
+  return keyboard;
 }
 
 @implementation BridgeRuntime {
@@ -413,6 +432,32 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   } @catch (NSException *exception) {
     (void)exception;
     return nil;
+  }
+}
+
+/*
+ * An accessible container hides a focused input inside it, and then the app names the container as its
+ * responder (#6053). The attribute is read only for a tree that has a keyboard and no focused node, so
+ * an ordinary capture makes no extra request.
+ */
+- (BOOL)appHidesFocusedInputFromTree:(NSDictionary *)tree application:(id)application options:(NSDictionary *)options
+{
+  if (!treeHasKeyboardWithoutFocus(tree)) return NO;
+  NSArray<NSNumber *> *numbers = _attributeNumbersForNames(@[ kAttributeResponderElement ]);
+  if (![numbers isKindOfClass:NSArray.class] || numbers.count != 1) return NO;
+  NSMutableDictionary *responderOptions = [options mutableCopy];
+  responderOptions[@"attributes"] = numbers;
+  responderOptions[@"maxDepth"] = @0;
+  responderOptions[@"maxChildren"] = @0;
+  responderOptions[@"maxArrayCount"] = @0;
+  @try {
+    NSDictionary *read = [_framework userTestingSnapshotForElement:application options:responderOptions error:NULL];
+    NSDictionary *attributes = [read isKindOfClass:NSDictionary.class] ? read[kSnapshotAttributes] : nil;
+    id responder = [attributes isKindOfClass:NSDictionary.class] ? attributes[numbers.firstObject] : nil;
+    return responder && responder != [NSNull null] && ![responder isEqual:application];
+  } @catch (NSException *exception) {
+    (void)exception;
+    return NO;
   }
 }
 
@@ -637,6 +682,11 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   // windows turn. A secondary panel's tree is placed only when its first window spans the upright panel.
   if (secondaryPanel && !firstWindowSpans(tree, secondaryPanel.points)) {
     *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app is not upright on the lit panel");
+    return nil;
+  }
+  // A cut tree can lose a focused node on its own, so only a complete tree is evidence.
+  if (!acquisitionTruncated && [self appHidesFocusedInputFromTree:tree application:(__bridge id)raw options:options]) {
+    *error = failureResponse(requestId, @"unsupported", @"keyboard-focus-outside-tree", @"a keyboard is visible and no captured element holds focus");
     return nil;
   }
   // A proof-required read checks again after the last native read, the dimming views' interaction

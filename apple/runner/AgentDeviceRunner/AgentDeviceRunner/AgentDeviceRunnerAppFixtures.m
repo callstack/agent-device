@@ -1280,6 +1280,30 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
     [parent addSubview:deepField];
   }
 
+  // The shape React Native gives a `Pressable` around `TextInput`s: an accessible container keeps the
+  // inputs out of the tree, while a touch still reaches them. The plain view between them matters: the
+  // tree still lists an input that is a direct subview of the container.
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-hidden-inputs"]) {
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(20, 120, 300, 54)];
+    container.isAccessibilityElement = YES;
+    container.accessibilityIdentifier = @"hidden-inputs-container";
+    container.accessibilityLabel = @"Two inputs";
+    [self.view addSubview:container];
+    UIView *content = [[UIView alloc] initWithFrame:container.bounds];
+    [container addSubview:content];
+    UITextField *visible = [[UITextField alloc] initWithFrame:CGRectMake(20, 190, 300, 44)];
+    visible.accessibilityIdentifier = @"visible-input";
+    visible.borderStyle = UITextBorderStyleRoundedRect;
+    [self.view addSubview:visible];
+    for (NSUInteger index = 0; index < 2; index++) {
+      UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(10 + index * 100, 10, 90, 34)];
+      field.accessibilityIdentifier = @[@"hidden-first", @"hidden-second"][index];
+      field.secureTextEntry = index == 1;
+      field.borderStyle = UITextBorderStyleRoundedRect;
+      [content addSubview:field];
+    }
+  }
+
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-native-states"]) {
     for (NSUInteger index = 0; index < 3; index++) {
       UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(40, 120 + index * 60, 260, 44)];

@@ -32,6 +32,10 @@ static const NSTimeInterval RunnerAXElementAtPointTimeout = 1.0;
 static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
 // The walk visits the hit element and at most this many ancestors in all.
 static const NSUInteger RunnerAXTouchReceiverMaxElements = 128;
+// The is-editing trait, which XCTest reads as keyboard focus.
+static const unsigned long long RunnerAXKeyboardFocusTrait = 1ULL << 21;
+// Parents read from a focused hit up to its container.
+static const NSUInteger RunnerAXFocusedInputMaxParents = 16;
 // Points by which an element's frame may miss the target's and still hold it.
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 // Parent reads the walk makes past an unnamed element that holds a larger-than-target frame: the
@@ -810,6 +814,82 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     });
   }];
   return [values isKindOfClass:NSDictionary.class] ? values : nil;
+}
+
++ (nullable id)responderElementForApplication:(XCUIApplication *)application before:(NSDate *)deadline
+{
+  NSString *responderKey = @"XC_kAXXCAttributeResponderElement";
+  id target = [self accessibilityApplicationForApplication:application axClient:[self accessibilityClient]];
+  if (nil == target) {
+    return nil;
+  }
+  id responder = [self attributes:@[ responderKey ] ofElement:target before:deadline][responderKey];
+  BOOL named = nil != responder && ![responder isKindOfClass:NSNull.class] && ![responder isEqual:target];
+  return named ? responder : nil;
+}
+
++ (nullable id<XCUIElementSnapshot>)focusedInputInContainer:(id)container
+                                                   atPoints:(NSArray<NSValue *> *)points
+                                                     before:(NSDate *)deadline
+{
+  NSInteger containerProcessID = [self integerFrom:container selectorName:@"processIdentifier"];
+  NSString *traitsKey = @"XC_kAXXCAttributeTraits";
+  // Neighboring points mostly hit the same element, so each element is read once.
+  NSMutableArray *rejected = [NSMutableArray arrayWithObject:container];
+  @try {
+    for (NSValue *value in points) {
+      if (deadline.timeIntervalSinceNow <= 0) {
+        return nil;
+      }
+      CGPoint point = CGPointZero;
+      [value getValue:&point size:sizeof(point)];
+      id hit = [self elementAtPoint:point before:deadline];
+      if (nil == hit || [rejected containsObject:hit]) {
+        continue;
+      }
+      [rejected addObject:hit];
+      if (containerProcessID <= 0
+          || [self integerFrom:hit selectorName:@"processIdentifier"] != containerProcessID) {
+        continue;
+      }
+      id traits = [self attributes:@[ traitsKey ] ofElement:hit before:deadline][traitsKey];
+      if (![traits isKindOfClass:NSNumber.class]
+          || ([(NSNumber *)traits unsignedLongLongValue] & RunnerAXKeyboardFocusTrait) == 0
+          || ![self element:hit isInsideContainer:container before:deadline]) {
+        continue;
+      }
+      // The snapshot read has no time limit of its own, so it runs once, for the proven input, and
+      // never beside an abandoned read on the same client.
+      if (deadline.timeIntervalSinceNow <= 0 || [self customActionReadsInFlight] > 0) {
+        return nil;
+      }
+      return [self requestSnapshotFromClient:[self accessibilityClient]
+                                      target:hit
+                                  attributes:[self snapshotAttributes]
+                                    maxDepth:0
+                                    maxNodes:1
+                                       error:NULL];
+    }
+  } @catch (NSException *exception) {
+    NSLog(@"AGENT_DEVICE_RUNNER_FOCUSED_INPUT_FAILED error=%@", exception.reason);
+  }
+  return nil;
+}
+
++ (BOOL)element:(id)element isInsideContainer:(id)container before:(NSDate *)deadline
+{
+  NSString *parentKey = @"XC_kAXXCAttributeParent";
+  id current = element;
+  for (NSUInteger read = 0; read < RunnerAXFocusedInputMaxParents; read++) {
+    current = [self attributes:@[ parentKey ] ofElement:current before:deadline][parentKey];
+    if (nil == current || [current isKindOfClass:NSNull.class]) {
+      return NO;
+    }
+    if ([current isEqual:container]) {
+      return YES;
+    }
+  }
+  return NO;
 }
 
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point

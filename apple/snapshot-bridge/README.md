@@ -156,6 +156,14 @@ The reader then refuses with `snapshot-tree-changed`.
 If the node budget is the smaller bound, the reader keeps the children that fit and marks the capture truncated.
 This refusal has capture scope, so the next capture of the same app uses the bridge again.
 
+## Keyboard focus outside the tree
+
+An accessible container, such as a React Native `Pressable` around a `TextInput`, keeps the input out of the tree.
+While that input has focus, the tree has a keyboard but no focused node, and the app names the container as its responder.
+The reader reads the responder only for a complete tree with a keyboard and no focused node, so other captures make no extra request.
+If the app names a responder, the reader refuses with `keyboard-focus-outside-tree`, and the route uses the runner, which hit-tests the container and adds the input.
+This refusal has capture scope, so the next capture of the same app uses the bridge again.
+
 ## Elements listed twice
 
 An app can list one element twice under one parent.
