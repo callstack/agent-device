@@ -30,10 +30,11 @@ static inline double contactPromptLimit(double answerBeforeTouchMs) {
   return fmin(kPromptCapMs, fmax(kPromptFloorMs, 3 * answerBeforeTouchMs));
 }
 
-static inline ContactPoint contactPointAt(const ContactPoint *points, size_t count, double ms) {
-  for (size_t index = 1; index < count; index++) {
-    const ContactPoint from = points[index - 1], to = points[index];
-    if (ms >= to.ms) continue;
+static inline ContactPoint contactPointAt(const ContactPoint *points, size_t count, size_t *segment, double ms) {
+  // Elapsed time is monotonic. Skip missed waypoints without replaying them.
+  while (*segment < count && ms >= points[*segment].ms) ++*segment;
+  if (*segment < count) {
+    const ContactPoint from = points[*segment - 1], to = points[*segment];
     const double share = to.ms > from.ms ? fmax(0, ms - from.ms) / (to.ms - from.ms) : 1;
     return (ContactPoint){from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share, ms};
   }

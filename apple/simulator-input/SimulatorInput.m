@@ -413,6 +413,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
   double travelAt = -1, travelEnded = -1, planned = 0;
   SettleGate gate = {0};
   ContactPoint at = from;
+  size_t segment = 1;
   while (true) {
     planned = !settled && planned < to.ms ? fmin(planned + kFrameMs, to.ms) : planned + kFrameMs;
     waitUntil(began + planned);
@@ -430,7 +431,7 @@ static Outcome perform(CFTypeRef client, const ContactPoint *points, size_t coun
 
     ContactPoint next = at;
     if (!settled) {
-      next = contactPointAt(points, count, now - began);
+      next = contactPointAt(points, count, &segment, now - began);
     } else {
       double along = contactEdge(distance);
       if (travelAt >= 0 && travelEnded < 0) {

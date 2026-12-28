@@ -434,3 +434,71 @@ test('a hold refuses changed receivers, invalid timing and repeated contacts', a
   ).rejects.toMatchObject(refused);
   expect(delivered).not.toHaveBeenCalled();
 });
+
+const viewport = { x: 0, y: 0, width: 390, height: 844 };
+const path = {
+  options: { appBundleId },
+  plan: {
+    topology: 'single',
+    intent: 'pan',
+    executionProfile: 'timed-pan',
+    durationMs: 500,
+    viewport,
+    pointers: [
+      {
+        pointerId: 0,
+        samples: [
+          { offsetMs: 0, point },
+          { offsetMs: 100, point },
+          { offsetMs: 200, point: { x: 200, y: 120 } },
+          { offsetMs: 500, point: { x: 200, y: 500 } },
+        ],
+      },
+    ],
+  },
+} as const;
+
+test('a native path retains each timed waypoint and lifts without scroll settling', async () => {
+  const { gestureViewport, performGesturePlan, captureForegroundOwner } = setup();
+  expect(await gestureViewport({ options: path.options, scope: 'including-keyboard' })).toEqual(
+    viewport,
+  );
+  await performGesturePlan(path);
+  expect(captureForegroundOwner).toHaveBeenCalledTimes(2);
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      expectedPid: 13,
+      settledScroll: false,
+      points: [
+        { ...point, ms: 0 },
+        { ...point, ms: 100 },
+        { x: 200, y: 120, ms: 200 },
+        { x: 200, y: 500, ms: 500 },
+      ],
+    }),
+  );
+});
+test('a fling requires an unchanged app viewport with no system origin', async () => {
+  const { performDirectionalFlingPlan: send, gestureViewport } = setup();
+  const plan = { ...path.plan, intent: 'fling', executionProfile: 'endpoint-hold' } as const;
+  await expect(gestureViewport({ ...path, scope: 'display' })).rejects.toMatchObject(refused);
+  await expect(send({ plan })).rejects.toMatchObject(refused);
+  await expect(send({ ...path, options: { appBundleId: 'dev.other' } })).rejects.toMatchObject(
+    refused,
+  );
+  for (const change of [
+    { contactOrigin: 'screen-edge' },
+    { contactOrigin: 'split-view-divider' },
+    { durationMs: 501 },
+    { viewport: { ...viewport, width: 380 } },
+  ] as const)
+    await expect(send({ ...path, plan: { ...plan, ...change } })).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+  await send({ ...path, plan });
+  expect(delivered).toHaveBeenCalledTimes(1);
+});
+test('an unproven keyboard state prevents contact even with a supplied viewport', async () => {
+  const { performGesturePlan } = setup([node], undefined, { kind: 'absent' });
+  await expect(performGesturePlan(path)).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});

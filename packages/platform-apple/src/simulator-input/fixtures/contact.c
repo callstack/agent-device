@@ -9,10 +9,19 @@ int main(void) {
   assert(contactPromptLimit(7) == 21);
   assert(contactPromptLimit(40) == 24);
 
+  size_t segment = 1;
   const ContactPoint path[] = {{0, 100, 0}, {0, 100, 50}, {0, 0, 150}};
-  assert(contactPointAt(path, 3, 25).y == 100);
-  assert(contactPointAt(path, 3, 100).y == 50);
-  assert(contactPointAt(path, 3, 900).y == 0);
+  assert(contactPointAt(path, 3, &segment, 25).y == 100);
+  assert(contactPointAt(path, 3, &segment, 100).y == 50);
+  assert(contactPointAt(path, 3, &segment, 900).y == 0);
+
+  assert(segment == 3);
+  const ContactPoint turn[] = {{0, 0, 0}, {20, 0, 20}, {20, 0, 20}, {20, 40, 60}, {80, 40, 120}};
+  segment = 1;
+  assert(contactPointAt(turn, 5, &segment, 20).x == 20 && segment == 3);
+  assert(contactPointAt(turn, 5, &segment, 30).y == 10);
+  assert(contactPointAt(turn, 5, &segment, 90).x == 50);
+  assert(contactPointAt(turn, 5, &segment, 120).x == 80);
 
   // The whole path stays between its ends, also when it is shorter than the usual primer and creep.
   for (int distance = 1; distance <= 600; distance += 7) {

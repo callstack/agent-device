@@ -395,12 +395,18 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             resolveInteractor: host.localInteractors.resolve,
           }),
         ),
-        ...bindLocalGestureInteractor({
-          device: request.device,
-          signal: request.scope.signal,
-          facts: facts.operations,
-          resolveInteractor: host.localInteractors.resolve,
-        }),
+        ...(nativeInput
+          ? {
+              gestureViewport: nativeInput.gestureViewport,
+              performGesturePlan: nativeInput.performGesturePlan,
+              performDirectionalFlingPlan: nativeInput.performDirectionalFlingPlan,
+            }
+          : bindLocalGestureInteractor({
+              device: request.device,
+              signal: request.scope.signal,
+              facts: facts.operations,
+              resolveInteractor: host.localInteractors.resolve,
+            })),
         ...whenAdmitted(facts.operations.scrollDirection, () =>
           nativeInput
             ? { scrollDirection: nativeInput.scrollDirection }
