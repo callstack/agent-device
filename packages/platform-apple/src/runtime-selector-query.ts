@@ -93,19 +93,46 @@ function readHittabilityProbe(data: Record<string, unknown>): HittabilityProbeRe
 
 function readTouchReceiver(data: Record<string, unknown>): TouchReceiverReading {
   if (data.receiverRead === 'windowed') return Object.freeze({ kind: 'windowed' });
-  if (data.receiverRead !== 'measured' || !Array.isArray(data.receiverChain)) {
+  if (data.receiverRead !== 'measured') {
     return Object.freeze({ kind: 'failed' });
   }
-  const chain = data.receiverChain.map(readTouchReceiverElement);
-  if (chain.length === 0 || chain.some((element) => !element)) {
+  const chain = readTouchReceiverElementList(data.receiverChain);
+  if (!chain || chain.length === 0) {
     return Object.freeze({ kind: 'failed' });
   }
-  return Object.freeze({ kind: 'measured', chain: chain as TouchReceiverElement[] });
+  let pastCover: TouchReceiverElement[] | undefined;
+  if (data.receiverPastCover !== undefined) {
+    pastCover = readTouchReceiverElementList(data.receiverPastCover);
+    if (!pastCover) return Object.freeze({ kind: 'failed' });
+    if (pastCover.length === 0) pastCover = undefined;
+  }
+  return Object.freeze({
+    kind: 'measured',
+    chain,
+    ...(pastCover ? { pastCover } : {}),
+  });
+}
+
+// The element list a `touchReceiver` read carries. Undefined when the list is malformed: not an
+// array, or any element without a usable rect. An empty list is well-formed; whether it carries
+// evidence is the caller's rule.
+function readTouchReceiverElementList(value: unknown): TouchReceiverElement[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const elements: TouchReceiverElement[] = [];
+  for (const entry of value) {
+    const element = readTouchReceiverElement(entry);
+    if (!element) return undefined;
+    elements.push(element);
+  }
+  return elements;
 }
 
 function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefined {
   if (!entry || typeof entry !== 'object') return undefined;
-  const { identifier, label, rect, virtualContainer } = entry as Record<string, unknown>;
+  const { identifier, label, rect, virtualContainer, isElement, type } = entry as Record<
+    string,
+    unknown
+  >;
   const frame = parseRect(rect);
   if (!frame) return undefined;
   const container = readVirtualContainer(virtualContainer);
@@ -114,6 +141,8 @@ function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefi
     ...(typeof label === 'string' ? { label } : {}),
     rect: frame,
     ...(container ? { virtualContainer: container } : {}),
+    ...(typeof isElement === 'boolean' ? { isElement } : {}),
+    ...(typeof type === 'string' ? { type } : {}),
   });
 }
 

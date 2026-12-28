@@ -154,7 +154,8 @@ function deviceInventoryGroupForDevice(device: DeviceInfo): DeviceInventoryGroup
  * device. Replay reads them to tell an infrastructure conflict from a script failure.
  */
 export const DEVICE_CLAIM_CONFLICT_REASONS = {
-  // A live session in another workspace or daemon owns the device.
+  // A live session in another workspace or daemon owns the device, or a failed operation left a
+  // claim that its running daemon can still release.
   liveOwner: { reason: 'DEVICE_CLAIM_LIVE_OWNER' },
   // The owner is reclaimable (its process exited, or a newer daemon replaced it, even if the replaced daemon still runs), and its resources still need settling before the claim is released.
   recoveryPending: { reason: 'DEVICE_CLAIM_RECOVERY_PENDING' },

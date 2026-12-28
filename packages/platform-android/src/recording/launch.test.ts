@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { ANDROID_SCREEN_RECORDING_REASONS } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { AndroidScreenRecordingTransport } from '@agent-device/contracts/screen-recording-runtime-host';
@@ -9,6 +9,7 @@ import {
   recordingInput,
   recordingProcess,
 } from './fixtures.ts';
+import { startInitialTransaction } from './launch.ts';
 import { bindAndroidScreenRecordingRuntime } from './runtime.ts';
 
 const start = async (overrides: Record<string, unknown>, signal = new AbortController().signal) =>
@@ -170,6 +171,83 @@ test('reports the recorder startup refusal when every candidate fails', async ()
   expect(starts).toEqual([
     expect.stringContaining('/sdcard/'),
     expect.stringContaining('/data/local/tmp/'),
+  ]);
+});
+
+type StartInput = Parameters<AndroidScreenRecordingTransport['start']>[0];
+
+const encoderRefusal = (message: string) =>
+  new AppError('COMMAND_FAILED', message, {
+    reason: ANDROID_SCREEN_RECORDING_REASONS.startupFailed.reason,
+    encoderRefused: true,
+  });
+
+const launchInitial = async (overrides: Record<string, unknown>) =>
+  await startInitialTransaction({
+    transport:
+      await recordingHost(overrides).screenRecording.android.resolve(androidRecordingDevice),
+    device: androidRecordingDevice,
+    input: recordingInput(),
+    startedAt: 1,
+    signal: new AbortController().signal,
+    prepareOutput: async () => {},
+  });
+
+test('stops after one reduced launch when the encoder refuses both sizes', async () => {
+  const native = encoderRefusal('native refused');
+  const starts: string[] = [];
+  const manifests = new Set<string>();
+  await expect(
+    launchInitial({
+      start: async ({ remotePath, size }: StartInput) => {
+        starts.push(`${size ?? 'native'}:${remotePath}`);
+        throw size === undefined ? native : encoderRefusal('reduced refused');
+      },
+      writeManifest: async ({ manifestPath }: { manifestPath: string }) => {
+        manifests.add(manifestPath);
+      },
+      removeManifest: async (manifestPath: string) => manifests.delete(manifestPath),
+    }),
+  ).rejects.toBe(native);
+  expect(starts).toEqual([
+    expect.stringContaining('native:/sdcard/'),
+    expect.stringContaining('reduced:/sdcard/'),
+  ]);
+  expect(manifests).toEqual(new Set());
+});
+
+test('times the recording from the reduced launch that succeeded', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(1_000);
+    const started = await launchInitial({
+      start: async ({ remotePath, size }: StartInput) => {
+        if (size === 'reduced') return recordingProcess('42', remotePath);
+        vi.setSystemTime(5_000);
+        throw encoderRefusal('native refused');
+      },
+    });
+    expect(started).toMatchObject({ chunk: { remotePid: '42' }, startedAtMs: 5_000 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a directory failure after the reduced launch does not earn a second one', async () => {
+  const native = encoderRefusal('native refused');
+  const starts: string[] = [];
+  await expect(
+    launchInitial({
+      start: async ({ remotePath, size }: StartInput) => {
+        starts.push(`${size ?? 'native'}:${remotePath}`);
+        throw size === undefined ? native : new Error('/sdcard unavailable');
+      },
+    }),
+  ).rejects.toBe(native);
+  expect(starts).toEqual([
+    expect.stringContaining('native:/sdcard/'),
+    expect.stringContaining('reduced:/sdcard/'),
+    expect.stringContaining('native:/data/local/tmp/'),
   ]);
 });
 

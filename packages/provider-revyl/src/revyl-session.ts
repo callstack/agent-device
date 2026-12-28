@@ -73,6 +73,11 @@ export type RevylSession = Readonly<{
    * A worker without it rotates only to portrait or to a landscape side it does not name.
    */
   preciseOrientation: boolean;
+  /**
+   * Whose credential the session's calls carry. An attached session carries a device credential,
+   * which Revyl scopes to driving its own session; a rented session carries the account key.
+   */
+  credential: 'account' | 'device';
   device: DeviceInfo;
   client: RevylActionClient;
   lease: DeviceLease;
@@ -182,6 +187,7 @@ export async function startRevylSession(
         screen: readRevylScreenSize(health),
         dragDuration: health.supports_explicit_drag_duration === true,
         preciseOrientation: health.supports_precise_orientation === true,
+        credential: 'account',
         device: buildRevylDevice(input.platform, lease, runId),
         client,
         lease,
@@ -224,6 +230,7 @@ export async function attachRevylSession(
         screen: readRevylScreenSize(health),
         dragDuration: health.supports_explicit_drag_duration === true,
         preciseOrientation: health.supports_precise_orientation === true,
+        credential: 'device',
         device: buildRevylDevice(platform, lease, sessionId),
         client,
         lease,

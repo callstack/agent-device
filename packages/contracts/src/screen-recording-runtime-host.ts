@@ -214,7 +214,12 @@ export const ANDROID_SCREEN_RECORDING_REASONS = {
 export type AndroidScreenRecordingTransport = Readonly<{
   mode: 'local' | 'transport-composed';
   start(
-    input: Readonly<{ remotePath: string; quality?: RecordingExportQuality }>,
+    input: Readonly<{
+      remotePath: string;
+      quality?: RecordingExportQuality;
+      /** `reduced` records at the screen's aspect ratio with the longer side at most 1280. */
+      size?: 'reduced';
+    }>,
     signal?: AbortSignal,
   ): Promise<Readonly<{ process: AndroidScreenRecordingProcessIdentity }>>;
   /**

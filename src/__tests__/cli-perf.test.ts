@@ -274,6 +274,22 @@ test('perf cpu profile report preserves the report out path when template is omi
   ]);
 });
 
+test.each([
+  ['cpu profile stop', ['cpu', 'profile', 'stop', '', '', 'result']],
+  [
+    'cpu profile report --template Profiler',
+    ['cpu', 'profile', 'report', '', 'Profiler', 'result'],
+  ],
+  ['trace stop', ['trace', 'stop', '', '', 'result']],
+] as const)('perf %s keeps the omitted kind slot before --out', async (args, expected) => {
+  const result = await runCliCapture(
+    ['perf', ...args.split(' '), '--out', 'result', '--json'],
+    async () => ({ ok: true, data: {} }),
+  );
+  assert.equal(result.code, null);
+  assert.deepEqual(result.calls[0]?.positionals, expected);
+});
+
 test('perf xctrace output prints bounded top CPU self-time evidence', async () => {
   const result = await runCliCapture(
     ['perf', 'cpu', 'profile', 'report', '--kind', 'xctrace', '--out', 'app-profile.json'],

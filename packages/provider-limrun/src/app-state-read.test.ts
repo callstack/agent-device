@@ -12,7 +12,9 @@ function iosSession(listApps: () => Promise<unknown[]>): LimrunDeviceSession {
 test('a live iOS instance answers with no state, because Limrun cannot read one', async () => {
   const listApps = vi.fn(async () => []);
 
-  await expect(readLimrunAppState(iosSession(listApps), liveSignal())).resolves.toEqual({});
+  await expect(readLimrunAppState(iosSession(listApps), undefined, liveSignal())).resolves.toEqual(
+    {},
+  );
   expect(listApps).toHaveBeenCalledTimes(1);
 });
 
@@ -23,6 +25,7 @@ test('an iOS instance that does not answer fails typed and keeps the cause', asy
     iosSession(async () => {
       throw cause;
     }),
+    undefined,
     liveSignal(),
   ).catch((error: unknown) => error);
 
@@ -41,7 +44,7 @@ test('an iOS check cancelled in flight stays cancelled instead of reporting the 
   });
   const listApps = vi.fn(() => new Promise<unknown[]>(() => {}));
 
-  const read = readLimrunAppState(iosSession(listApps), controller.signal);
+  const read = readLimrunAppState(iosSession(listApps), undefined, controller.signal);
   controller.abort(reason);
 
   await expect(read).rejects.toBe(reason);
@@ -54,14 +57,35 @@ test('an Android session answers from its foreground app', async () => {
     getForegroundApp: async () => ({ appId: 'com.example.app', activity: '.MainActivity' }),
   } as unknown as LimrunDeviceSession;
 
-  await expect(readLimrunAppState(session, liveSignal())).resolves.toEqual({
+  await expect(readLimrunAppState(session, undefined, liveSignal())).resolves.toEqual({
     package: 'com.example.app',
     activity: '.MainActivity',
   });
 });
 
+test('an Android read scoped to an app answers it only while it is the foreground app', async () => {
+  const session = {
+    platform: 'android',
+    getForegroundApp: async () => ({ appId: 'com.example.app', activity: '.MainActivity' }),
+  } as unknown as LimrunDeviceSession;
+
+  await expect(readLimrunAppState(session, 'com.example.app', liveSignal())).resolves.toEqual({
+    package: 'com.example.app',
+    activity: '.MainActivity',
+  });
+});
+
+test('an Android read scoped to another app answers nothing instead of claiming an exit', async () => {
+  const session = {
+    platform: 'android',
+    getForegroundApp: async () => ({ appId: 'com.example.other', activity: '.OtherActivity' }),
+  } as unknown as LimrunDeviceSession;
+
+  await expect(readLimrunAppState(session, 'com.example.app', liveSignal())).resolves.toEqual({});
+});
+
 test('a provider session lost before the read is refused with a typed reason', async () => {
-  await expect(readLimrunAppState(undefined, liveSignal())).rejects.toMatchObject({
+  await expect(readLimrunAppState(undefined, undefined, liveSignal())).rejects.toMatchObject({
     code: 'UNSUPPORTED_OPERATION',
     message: 'Limrun appstate requires an active provider session',
     details: { reason: 'owner-capability-missing' },

@@ -98,7 +98,7 @@ function presentAcquiredSnapshot(
   // Both facts are read on the complete tree, before folding or scoping can drop the owner.
   const acquisition = {
     ...acquired,
-    nodes: markIosFloatingBarAreas(annotateIosTabOwnership(acquired.nodes)),
+    nodes: markIosFloatingBarAreas({ whole: annotateIosTabOwnership(acquired.nodes) }),
   };
   const expectedHint = deriveIosCaptureHint(request);
   assertCaptureHintMatches(acquisition, expectedHint);

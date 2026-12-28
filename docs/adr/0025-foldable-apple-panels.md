@@ -12,6 +12,8 @@ The runner surface amendment is dated 2026-10-31.
 The pose panel acceptance amendment is dated 2026-11-23. It adds an exception to the rejected pose-to-panel map.
 This ADR covers iPhone Duo (iOS 27.1, `iPhone19,4`) and Apple devices with more than one integrated CoreDevice display.
 The amendment below also covers foldable Android emulators.
+The snapshot bridge amendment is dated 2026-12-26.
+The single-panel capture amendment dated 2026-12-25 also covers local iPhone and iPad simulators.
 
 An iPhone Duo has Apple's **outer display** and **inner display**.
 It lights one panel at a time according to device pose.
@@ -28,7 +30,7 @@ Only inference answers the second question.
 | More than one integrated panel | Pass `--display=<panel name>` on every `simctl io screenshot`. Never use the implicit default. |
 | Zero or multiple lit panels with a `primary` panel | Name the `primary` panel. Emit `apple_display_capture_ambiguous`. Report pose as `unknown`. |
 | No sole lit panel and no `primary` panel | Refuse with `COMMAND_FAILED` and `details.reason: capture-panel-unidentified`. Never choose a panel by array order. |
-| One integrated panel | Preserve pre-panel behavior exactly: no display flag, no pose, unchanged scale probe. Once a resolved table shows one panel, read the table beside the capture for `displayRotation` only. |
+| One integrated panel | Omit the display flag and pose. For eligible local simulators, read rotation and scale from the live display. For `simctl`, keep the scale probe and parallel rotation read. |
 | Density normalization | Use the captured panel's `pointScale`. For runner fallback, use that capture's reported pixels-per-point. |
 | Pose report | From panel power alone, report only `closed`, `fully-open`, or `unknown`, never a narrower pose. `fold` reports an exact pose only after hinge readings verify it. |
 | Pose request | `agent-device fold <closed\|half-open\|open>` sends private HID inside the simulator. Then it reads the hinge angle back inside the simulator until the angle agrees. For `half-open`, two consecutive readings must agree. If the readings never agree, refuse the pose. |
@@ -41,7 +43,8 @@ Only inference answers the second question.
 ## Contracts
 
 `packages/platform-apple/src/core/display-inventory.ts` owns the panel model.
-It is the only reader of panel tables, and it selects the source.
+It is the only reader of panel tables on the host, and it selects the source.
+The 2026-12-26 amendment lets the snapshot bridge measure panels for its own read.
 
 - **Authority.**
   `xcrun devicectl device info displays --json-output` (`jsonVersion` 5) is the screen authority in the default device set.
@@ -772,7 +775,7 @@ Consequences:
 
 This amendment narrows the capture rule "first resolve the panel table" to devices known to be single-panel.
 The display inventory caches each device's multi-panel verdict from its latest resolved table for the daemon's lifetime; an unresolved read does not change it.
-When the verdict is single-panel, the capture names no display, so the table read only supplies `displayRotation`.
+When the verdict is single-panel, a `simctl` capture names no display, so the table read only supplies `displayRotation`.
 That read then starts beside `simctl io screenshot` with a 2s budget, in both simulator sets.
 A read still running 250ms after the image is written and the status bar is released is aborted, and the capture reports no rotation, as for an unresolved table.
 A multi-panel device or a device with no resolved verdict keeps the read before the capture, so a fold still names the lit panel.
@@ -783,3 +786,57 @@ Rejected alternatives:
 
 - **A cached panel table: rejected.** The lit panel changes on a fold, and rotation changes without an agent-device command.
 - **Waiting for the read without a bound: rejected.** Rotation is optional metadata and must not delay the image.
+
+## Amendment: read a single live simulator display (2026-12-25)
+
+This amendment limits the parallel table read and the scale probe to the standard capture path.
+After a resolved table identifies one integrated panel, the local default simulator set can use the live display for an unmasked, unnormalized iPhone or iPad screenshot at 1× or native density.
+Use the frame's rotation and scale to save an upright image without a second CoreDevice read.
+
+| Condition | Required action |
+| --- | --- |
+| The local runtime reads a display | Require one integrated panel in the default simulator set. Refuse scoped tool and runner providers. Bind the reader to the selected developer directory and the exact device UUID. |
+| A request uses the reader | Hold the simulator status-bar lock. Verify the boot and port inventory. Check each screen's power and the lit panel's scale. Copy only visible opaque pixels from a supported surface. Discard a frame if the surface, screen or orientation changes during the read. |
+| The reader returns a frame | Check the sequence, byte limit, payload length and PNG signature. The reader enforces upright PNG dimensions. Keep paths on the host. Write only to the reserved destination. |
+| The reader reports an unsupported surface layout | Skip that device and toolchain until a later simulator boot is observed. Check for that boot at most once every 60 seconds. |
+| A read fails before the write | If the request is still active, use the standard capture path. On cancellation or a write error, stop. |
+
+Starting two tools per capture costs more than reading and encoding the frame.
+A cached frame or rotation can miss changes outside the session.
+The guest compositor omitted content visible in Simulator.
+The host display includes visible system chrome, including an idle Dynamic Island that some versions of `simctl` omit.
+Report `simulatorCaptureSource` so callers can distinguish those images.
+Normalized comparisons keep the standard path.
+
+The standard path still resolves other panels and handles unavailable host features.
+
+## Amendment: the snapshot bridge proves the panel of its own read (2026-12-26)
+
+This amendment adds a narrow exception to the single reader of panel tables.
+`packages/platform-apple/src/core/display-inventory.ts` still owns host panel selection and identity.
+The Simulator snapshot bridge can measure the built-in panels in its own process, but only when the app's frame differs from the system app's frame.
+It uses the measurement only to accept or refuse that capture. It does not select, cache, or report a panel.
+
+The bridge accepts a secondary panel only when that panel is the sole lit panel and both frames prove the geometry.
+A read that it accepts on a secondary panel, or a read that requires the full-screen proof, proves the same panel again, by display ID, before each continuation and before it returns the tree.
+An ordinary read that starts on the primary panel does not check the geometry again.
+A changed or ambiguous panel refuses the capture, and XCTest serves it.
+A turned interface also stays on XCTest, because the bridge cannot name the app's orientation.
+
+The system app keeps the dark outer panel's box on an unfolded iPhone Duo, so that box alone refused every full-screen app.
+
+Rejected alternatives:
+
+- **A lit panel from the host with each request: rejected.** It costs a process launch and can be stale when the read starts.
+- **A repeat of only the full-screen check: rejected.** After a fold, the app fills the primary panel and passes, but the tree comes from the inner panel.
+
+Consequence: each portrait capture on an unfolded device reads the panels again. A single-panel full-screen capture reads none.
+In unfolded landscape, a fresh `currentOrientation` of the lit panel refuses the capture before the bridge reads a tree.
+If the orientation is unknown, the bridge reads a tree and refuses by the app's first window.
+A letterboxed portrait-only app is refused.
+In Split View on an iOS 27.2 iPhone Duo Simulator, both panes stay on XCTest.
+AXRuntime reports the full panel as the frame of the primary pane's app, so the frames alone do not show the split.
+The other pane is refused because its app is not the primary foreground owner.
+The primary pane is refused by the panel's orientation or, if that is unknown, by the app's first window.
+Split View is a landscape layout there: portrait shows one full-screen app, and the bridge serves it.
+Open gap: a runtime that shows Split View in portrait and reports the full panel for a pane would leave only the first-window check.

@@ -537,9 +537,9 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
                   request.scope.signal.throwIfAborted();
                   const { appBundleId, launchedAtMs } = input ?? {};
                   if (appBundleId && launchedAtMs !== undefined) {
-                    const { readAndroidLaunchEnded } = await import('./launch-ended.ts');
+                    const { readAndroidLaunchEnd } = await import('./launch-ended.ts');
                     const launch = { packageName: appBundleId, launchedAtMs };
-                    return (await readAndroidLaunchEnded(
+                    return (await readAndroidLaunchEnd(
                       request.device,
                       launch,
                       request.scope.signal,

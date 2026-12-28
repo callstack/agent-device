@@ -1,5 +1,5 @@
 {
-  "description": "Focus facts every runner snapshot producer must report as `focused`. The XCTest producers read focusBool and the private-AX bridge reads dictionaryForSnapshot; both take the same two KVC keys. The field a software keyboard types into holds hasKeyboardFocus, not hasFocus. An absent key reads as false.",
+  "description": "Focus facts every runner snapshot producer must report as `focused`. The XCTest producers read focusBool and the private-AX bridge reads nodeForSnapshot; both take the same two KVC keys. The field a software keyboard types into holds hasKeyboardFocus, not hasFocus. An absent key reads as false.",
   "cases": [
     {
       "name": "keyboard focus alone",

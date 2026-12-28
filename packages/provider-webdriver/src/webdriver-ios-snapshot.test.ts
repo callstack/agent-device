@@ -63,6 +63,21 @@ test('Appium iOS adapter carries the Selected trait as selection', () => {
   assert.equal('selected' in tab('Settings')!, false);
 });
 
+test('Appium iOS adapter carries the Header trait as the heading flag', () => {
+  const result = acquireWebDriverIosSnapshot(
+    '<AppiumAUT><XCUIElementTypeOther name="Content">' +
+      '<XCUIElementTypeStaticText name="Terms" traits="Header, StaticText" />' +
+      '<XCUIElementTypeStaticText name="Body" traits="StaticText" />' +
+      '</XCUIElementTypeOther></AppiumAUT>',
+  );
+  const node = (label: string) =>
+    result.acquisition.nodes.find((candidate) => candidate.label === label);
+
+  assert.equal(node('Terms')?.heading, true);
+  assert.ok(node('Body'));
+  assert.equal('heading' in node('Body')!, false);
+});
+
 test('Appium iOS adapter carries missing viewport evidence without presenting or inferring it', () => {
   const result = acquireWebDriverIosSnapshot(
     '<AppiumAUT><XCUIElementTypeOther name="Content"><XCUIElementTypeButton name="Continue" /></XCUIElementTypeOther></AppiumAUT>',

@@ -12,7 +12,9 @@ extension RunnerTests {
       retryableFailure: .targetAppUnavailable,
       dismissControls: [DismissControlPayload(label: "Close", identifier: "close", pressBy: .label)],
       alertTitle: "Allow notifications?",
-      alertButtons: ["Don’t Allow", "Allow"]
+      alertButtons: ["Don’t Allow", "Allow"],
+      barTitleBefore: "Third",
+      barTitleAfter: "Detail"
     )
     let encoded = try JSONEncoder().encode(payload)
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])

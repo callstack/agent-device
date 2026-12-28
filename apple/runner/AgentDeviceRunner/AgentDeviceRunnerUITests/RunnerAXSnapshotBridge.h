@@ -4,6 +4,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Maximum number of parents to examine beyond an unnamed cover.
+FOUNDATION_EXPORT const NSUInteger RunnerAXTouchReceiverPastCoverReads;
+
 /// Keys of the `deepExtension` dictionary in the snapshot response, shared with the Swift consumer
 /// so the response shape has one spelling.
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionKey;
@@ -12,22 +15,15 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionNodesAddedKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionPendingKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionMissedKey;
 
-/// Keys of the `customActions` dictionary in the snapshot response: how many merged elements were
-/// eligible for an action read, and how many the bounded pass actually reached. Present only when
-/// the capture asked for actions.
+/// When actions are requested, `candidates` counts distinct native references among labelled
+/// leaves plus each labelled leaf without a reference. Missing references cannot be grouped
+/// and remain unread. `read` counts completed reads, including empty action lists.
+/// Every copy of a read element shares its actions, including copies with children.
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsReadKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsCandidatesKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsTruncatedKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
-
-/// A depth-capped childless node awaiting an element-rooted follow-up request. Public so the runner
-/// unit bundle can drive the extension's miss paths with fabricated snapshots.
-@interface RunnerAXSnapshotFrontier : NSObject
-@property(nonatomic, strong, nullable) id snapshot;
-@property(nonatomic, strong, nullable) NSMutableDictionary *node;
-@property(nonatomic, assign) NSInteger depth;
-@end
 
 @interface RunnerAXSnapshotBridge : NSObject
 
@@ -46,7 +42,9 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
 /// The capture behind `snapshotTreeForApplication:`, for an AX client and target application
 /// element that are already resolved. Every request, extension, and custom-action decision happens
-/// here; the application entry point only resolves the two identities.
+/// here; the application entry point only resolves the two identities. A child is omitted only if it has
+/// a native element reference and its published content, including descendants, is identical to
+/// that of the last kept sibling with the same reference.
 + (NSDictionary<NSString *, id> *)snapshotTreeWithClient:(id)axClient
                                                   target:(id)target
                                                 maxDepth:(NSInteger)maxDepth
@@ -55,31 +53,17 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
                                        customActionLimit:(NSInteger)customActionLimit
                                                 deadline:(nullable NSDate *)deadline;
 
-/// Names of the element's UIAccessibilityCustomActions, or nil when it has none. One element per
-/// call on purpose: the bulk snapshot request cannot carry this attribute — its nested arrays make
-/// testmanagerd's reply decoder drop the reply and time the request out — while per-element reads
-/// use a different XPC message and answer normally. Reading is all this does: none of the
-/// invocation routes work from the runner (XCUIElement exposes no API, XCAXClient_iOS
-/// performAction:onElement:value: answers kAXErrorCannotComplete, setAttribute: silently no-ops,
-/// and the raw AXUIElement C API cannot be aimed at app elements).
+/// A finished read returns an array, empty if there are no names. An unread element returns nil.
+/// Read one element per call. The nested arrays in a bulk snapshot make testmanagerd drop
+/// the reply. The per-element XPC message supports these arrays. The runner can read action
+/// names but cannot invoke the actions.
 + (nullable NSArray<NSString *> *)customActionNamesForElement:(id)element
-                                                    axClient:(id)axClient
-                                                   completed:(BOOL *)completed;
+                                                    axClient:(id)axClient;
 
 /// Bounds one element's action list (max actions, max name length) and reports whether anything
 /// was clipped, so a clipped list is disclosed rather than silently presented as a complete list.
 + (NSArray<NSString *> *)cappedActionNames:(NSArray<NSString *> *)names
                                  truncated:(BOOL *)truncated;
-
-/// The bounded read pass over merged leaves, exposed for the runner unit bundle: the containment
-/// contract (a hung read blocks the pass, is disclosed, and adds no further dispatches) is only
-/// executable from here. Returns {read, candidates, truncated, blocked}.
-+ (NSDictionary<NSString *, NSNumber *> *)
-    annotateCustomActionsOnMergedLeaves:(nullable NSArray<RunnerAXSnapshotFrontier *> *)leaves
-                               axClient:(id)axClient
-                                  limit:(NSInteger)limit
-                              rootFrame:(CGRect)rootFrame
-                               deadline:(nullable NSDate *)deadline;
 
 /// Reads dispatched but not yet returned. The AX call cannot be cancelled, so a read that blew its
 /// deadline stays counted here until it returns — the state in which further reads are refused
@@ -102,37 +86,33 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// snapshot target match uses; pids only — the client resolves no bundle id for an arbitrary app.
 + (NSArray<NSNumber *> *)activeApplicationProcessIdentifiers;
 
-/// Pid of the accessibility element that testmanagerd hit-tests at a screen point, or 0 when the hit
-/// test does not answer within one second.
+/// Pid of the accessibility element that testmanagerd hit-tests at a portrait-native screen point, or
+/// 0 when the hit test does not answer within one second.
 + (NSInteger)processIdentifierOfElementAtPoint:(CGPoint)point
   NS_SWIFT_NAME(processIdentifierOfElement(at:));
 
-/// The element that testmanagerd hit-tests at a screen point, then its accessibility ancestors,
-/// nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
-/// (`XCUIElement.ElementType` raw value), and `isRemote` (when the element belongs to a process
-/// other than `appProcessID`). While no remote element has been seen, the walk ends at the first
+/// The element that testmanagerd hit-tests at a portrait-native screen point, then its accessibility
+/// ancestors, nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
+/// (`XCUIElement.ElementType` raw value), `isElement` (whether it is an accessibility element; absent
+/// when unreported), and `isRemote` (when the element belongs to a process other than
+/// `appProcessID`). While no remote element has been seen, the walk ends at the first
 /// element larger than `targetFrame` that holds it; once a remote element is seen, it keeps
-/// walking up through in-process ancestors to the root so host offsets match snapshots. Call it
-/// on the main thread. Nil when the hit test or any read fails, when the walk visits
-/// `RunnerAXTouchReceiverMaxElements` (128) elements without ending, or when it does not end
-/// within one second.
+/// walking up through in-process ancestors to the root so host offsets match snapshots. When the
+/// element that holds the target has no identifier or label, the walk reads up to
+/// `RunnerAXTouchReceiverPastCoverReads` (8) more parents, because the target's own child can
+/// overflow it (#5533). That run is best-effort: a failed read or the deadline ends it, and the
+/// elements read so far still answer. Call it on the main thread. Nil when the hit test or a read
+/// before that run fails, when the walk visits `RunnerAXTouchReceiverMaxElements` (128) elements
+/// without ending, or when it does not end within one second.
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
                                                                     targetFrame:(CGRect)targetFrame
                                                                    appProcessID:(NSInteger)appProcessID
   NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:appProcessID:));
 
-/// The frontier-extension loop, exposed for the runner unit bundle: a frontier whose element
-/// vanished or whose re-rooted request fails must count as missed, never as drained.
-+ (nullable NSDictionary *)extendSnapshotFrontiers:(NSMutableArray<RunnerAXSnapshotFrontier *> *)frontiers
-                                          axClient:(id)axClient
-                                        attributes:(NSArray *)attributes
-                                          maxDepth:(NSInteger)maxDepth
-                                          maxNodes:(NSInteger)maxNodes
-                                         nodeCount:(NSInteger *)nodeCount
-                                         truncated:(BOOL *)truncated
-                                      callsAllowed:(NSInteger)callsAllowed
-                                      mergedLeaves:(nullable NSMutableArray<RunnerAXSnapshotFrontier *> *)mergedLeaves
-                                          deadline:(nullable NSDate *)deadline;
+/// Whether an attribute value carries a name: an NSString that trims to something. The walk uses
+/// it so a whitespace-only identifier or label does not end the search past a cover, matching the
+/// classifier's trimmed comparison.
++ (BOOL)hasNormalizedText:(nullable id)value NS_SWIFT_NAME(hasNormalizedText(_:));
 
 @end
 

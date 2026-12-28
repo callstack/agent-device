@@ -601,7 +601,7 @@ export function parseReplayRuntimeFlags(args: string[]): {
   return { positionals, flags };
 }
 
-function parseNonNegativeIntToken(token: string | undefined): number | null {
+export function parseNonNegativeIntToken(token: string | undefined): number | null {
   if (!token) return null;
   const value = Number(token);
   if (!Number.isFinite(value) || value < 0) return null;

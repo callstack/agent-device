@@ -49,6 +49,25 @@ extension RunnerTests {
     )
   }
 
+  private func executeRecordStop() -> Response {
+    guard let recorder = takeActiveRecording() else {
+      // The runner protocol is the durable cleanup primitive. A daemon may crash after the
+      // native stop succeeds but before it commits the resource transition, so exact-owner
+      // recovery must be able to repeat this command safely. Public `record stop` still owns
+      // its user-facing no-active validation through the daemon session manifest.
+      return Response(ok: true, data: DataPayload(message: "recording already stopped"))
+    }
+    do {
+      try recorder.stop()
+      return Response(ok: true, data: DataPayload(message: "recording stopped"))
+    } catch {
+      return Response(
+        ok: false,
+        error: ErrorPayload(message: "failed to stop recording: \(error.localizedDescription)")
+      )
+    }
+  }
+
   /// The session app's `XCUIApplication.State` by name. A lifecycle read: the activation preflight
   /// is skipped, so `runningBackground` after `home` is reported rather than repaired away.
   @MainActor
@@ -118,6 +137,7 @@ extension RunnerTests {
     var observation: SnapshotObservationPayload? = nil
     /// Set when `app` is SpringBoard serving a command directly in place (iOS only).
     var servesSpringboard = false
+    var notificationReply: TextEntryTarget? = nil
   }
 
   enum ActiveCommandPreparation {
@@ -175,6 +195,19 @@ extension RunnerTests {
   }
 
   func executeDispatched(command: Command) throws -> Response {
+    // `ScreenRecorder.stop()` cancels its capture timer and finalizes AVAssetWriter without
+    // touching XCTest or UIKit. Serving `recordStop` and `shutdown` off the main thread lets
+    // session teardown finalize the recording even when a timed-out `recording_frame` capture
+    // or stalled XCTest call is occupying the main queue.
+    if command.command == .recordStop {
+      commandJournal.markDispatched(command: command)
+      return executeRecordStop()
+    }
+    if command.command == .shutdown {
+      commandJournal.markDispatched(command: command)
+      stopRecordingIfNeeded()
+      return Response(ok: true, data: DataPayload(message: "shutdown"))
+    }
     // XCTest work cannot be cancelled mid-flight: once the watchdog abandons a main-queue
     // block, queueing more main-thread commands behind it only buries the runner deeper.
     // Refuse fast instead so the daemon backs off while the abandoned work drains; past the
@@ -412,11 +445,13 @@ extension RunnerTests {
     )
     let activeApp: XCUIApplication
     let activeAppBundleId: String?
+    let notificationReply: TextEntryTarget?
     switch preparation {
     case .response(let response):
       return response
     case .context(let context):
       activeApp = context.app
+      notificationReply = context.notificationReply
       activeAppBundleId = context.servesSpringboard
         ? Self.springboardBundleId
         : context.systemSurface?.bundleId ?? mainOwned.bundleId
@@ -427,9 +462,14 @@ extension RunnerTests {
       return executeStatus(command: command)
     case .targetReset:
       return resetTargetAfterExternalRelaunch()
-    case .shutdown:
-      stopRecordingIfNeeded()
-      return Response(ok: true, data: DataPayload(message: "shutdown"))
+    case .shutdown, .recordStop:
+      return Response(
+        ok: false,
+        error: ErrorPayload(
+          code: "UNSUPPORTED_OPERATION",
+          message: "\(command.command.rawValue) is dispatched off the main thread"
+        )
+      )
     case .recordStart:
       guard
         let requestedOutPath = command.outPath?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -474,22 +514,6 @@ extension RunnerTests {
         activeRecording = nil
         return Response(ok: false, error: Self.recordingStartErrorPayload(for: error))
       }
-    case .recordStop:
-      guard let recorder = activeRecording else {
-        // The runner protocol is the durable cleanup primitive. A daemon may crash after the
-        // native stop succeeds but before it commits the resource transition, so exact-owner
-        // recovery must be able to repeat this command safely. Public `record stop` still owns
-        // its user-facing no-active validation through the daemon session manifest.
-        return Response(ok: true, data: DataPayload(message: "recording already stopped"))
-      }
-      do {
-        try recorder.stop()
-        activeRecording = nil
-        return Response(ok: true, data: DataPayload(message: "recording stopped"))
-      } catch {
-        activeRecording = nil
-        return Response(ok: false, error: ErrorPayload(message: "failed to stop recording: \(error.localizedDescription)"))
-      }
     case .uptime:
       return executeUptime()
     case .appState:
@@ -527,6 +551,7 @@ extension RunnerTests {
       command: command,
       activeApp: activeApp,
       activeAppBundleId: activeAppBundleId,
+      notificationReply: notificationReply,
       alertDeadline: alertDeadline
     )
   }
@@ -690,15 +715,28 @@ extension RunnerTests {
     {
       return .response(notRunning)
     }
+    if requestedBundleId == nil {
+      // Do not reuse stale bundle targets when the caller does not explicitly request one.
+      invalidateCachedTarget(reason: "missing_app_bundle")
+    }
+#if os(iOS) && targetEnvironment(simulator)
+    // Activating a non-foreground session app would dismiss a focused notification reply.
+    if isBareAppendType(command), resolveAppWithoutActivation(command: command).state != .runningForeground,
+      let reply = notificationReply()
+    {
+      guard case .success(let target) = reply else {
+        clearRememberedTextEntryTap()
+        return .response(textEntryFailureResponse(.notFocused))
+      }
+      return .context(ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: target))
+    }
+#endif
     if let bundleId = requestedBundleId {
       if mainOwned.bundleId != bundleId || mainOwned.app == nil {
         _ = activateTarget(bundleId: bundleId, reason: "bundle_changed")
       } else {
         refreshCachedTargetIfProcessChanged(bundleId: bundleId)
       }
-    } else {
-      // Do not reuse stale bundle targets when the caller does not explicitly request one.
-      invalidateCachedTarget(reason: "missing_app_bundle")
     }
 
     // Read back after the bundle resolution above, which is what may have just bound a target.

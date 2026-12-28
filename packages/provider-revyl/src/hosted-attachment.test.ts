@@ -347,6 +347,37 @@ test('a direct attachment sends device actions and the upload straight to Revyl 
 });
 
 test.each([
+  ['appearance', 'dark', {}],
+  ['appearance', 'toggle', {}],
+  ['location', 'set', { latitude: 43.65, longitude: -79.38 }],
+  ['location', 'set', {}],
+  ['permission', 'grant', { permissionTarget: 'camera' }],
+  ['permission', 'grant', {}],
+  ['clear-app-state', 'clear', {}],
+])(
+  'a device-credential session refuses settings %s %s before any request',
+  async (setting, state, options) => {
+    const revylBackend = await fakeRevyl();
+    const runtime = await directRuntime();
+    const device = await liveDevice(runtime);
+    const callsBefore = revylBackend.calls().length;
+
+    await assert.rejects(
+      async () =>
+        await runtime.getInteractor(device)?.setSetting(setting, state, 'com.example.app', options),
+      (error: unknown) => {
+        assert.deepEqual(details(error), {
+          code: 'UNSUPPORTED_OPERATION',
+          reason: 'provider-device-credential-limit',
+        });
+        return true;
+      },
+    );
+    assert.equal(revylBackend.calls().length, callsBefore);
+  },
+);
+
+test.each([
   { status: 401, code: 'UNAUTHORIZED', reason: 'cloud_attachment_token_rejected' },
   { status: 403, code: 'UNAUTHORIZED', reason: 'provider-auth-rejected' },
   { status: 404, code: 'SESSION_NOT_FOUND', reason: 'provider-session-gone' },

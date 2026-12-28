@@ -292,14 +292,16 @@ agent-device perf memory sample --json
 agent-device perf memory snapshot --kind android-hprof --out app.hprof
 agent-device perf memory snapshot --kind memgraph --out app.memgraph
 agent-device perf cpu profile start --kind xctrace --template "Time Profiler" --out app.trace
-agent-device perf cpu profile stop --kind xctrace --out app.trace
-agent-device perf cpu profile report --kind xctrace --out app-profile.json
+agent-device perf cpu profile stop --out app.trace
+agent-device perf cpu profile report --out app-profile.json
 agent-device perf cpu profile start --kind simpleperf --out cpu.perf.data
-agent-device perf cpu profile stop --kind simpleperf --out cpu.perf.data
-agent-device perf cpu profile report --kind simpleperf --out cpu-report.json
+agent-device perf cpu profile stop --out cpu.perf.data
+agent-device perf cpu profile report --out cpu-report.json
 agent-device perf trace start --kind perfetto --out app.perfetto-trace
-agent-device perf trace stop --kind perfetto --out app.perfetto-trace
+agent-device perf trace stop --out app.perfetto-trace
 ```
+
+Specify `--kind` when you start a CPU profile or trace. In the same session, `stop` uses the active capture’s kind. After you stop the capture, `perf cpu profile report` uses the last stopped CPU profile’s kind. If you supply `--kind` for either command, it must match.
 
 Keep the saved Simpleperf profile at its stop output path until you generate the report.
 

@@ -38,7 +38,6 @@ static NSString *const kAttributeTraits = @"XC_kAXXCAttributeTraits";
 static NSString *const kAttributeChildren = @"XC_kAXXCAttributeChildren";
 static NSString *const kAttributeIsUserInteractionEnabled = @"XC_kAXXCAttributeIsUserInteractionEnabled";
 static NSString *const kPresentationDimmingViewClass = @"UIDimmingView";
-static NSString *const kSnapshotAttributes = @"UIAccessibilitySnapshotKeyAttributes";
 
 /// The wire refusal for a reader error. A tree that changed between two reads and a foreground that
 /// changed during a continuation describe the screen at that moment, so their codes are capture-scoped;
@@ -60,12 +59,13 @@ static NSDictionary *captureFailureResponse(NSString *requestId, SnapshotCapture
   }
   return failureResponse(requestId, @"malformed_tree", @"snapshot-tree-malformed", message);
 }
-static NSString *const kSnapshotChildren = @"UIAccessibilitySnapshotKeyChildren";
-static NSString *const kSnapshotElement = @"UIAccessibilitySnapshotKeyElement";
 static NSString *const kXctAutomationSupportPath =
     @"/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework/XCTAutomationSupport";
 static NSString *const kAxRuntimePath =
     @"/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime";
+static NSString *const kQuartzCorePath = @"/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
+static NSString *const kBacklightServicesPath =
+    @"/System/Library/PrivateFrameworks/BacklightServices.framework/BacklightServices";
 static NSString *const kAccessibilityErrorKey = @"accessibility-error";
 
 typedef NSDictionary<NSString *, id> *_Nullable (*DefaultSnapshotParametersFn)(void);
@@ -144,10 +144,59 @@ static dispatch_source_t startRequestWatchdog(NSUInteger durationMs, SnapshotWat
   return watchdog;
 }
 
-static void finishRequestWatchdog(dispatch_source_t watchdog, SnapshotWatchdogState *state)
+@protocol AgentDeviceDisplay <NSObject>
++ (nullable NSArray<id<AgentDeviceDisplay>> *)displays;
++ (nullable id<AgentDeviceDisplay>)mainDisplay;
+- (long)displayType;
+- (unsigned)displayId;
+- (CGSize)nativeSize;
+- (unsigned long)pointScale;
+- (void)update;
+- (nullable NSString *)currentOrientation;
+@end
+
+@protocol AgentDeviceBacklight <NSObject>
++ (nullable id)referenceForCADisplay:(id)display;
++ (nullable id<AgentDeviceBacklight>)sharedBacklightForDisplay:(id)reference;
+- (long)backlightState;
+@end
+
+static const long kBuiltInDisplayType = 0;
+// BLSBacklightState: off, then the three states in which the panel shows content.
+static const long kBacklightOff = 0;
+static const long kBacklightLastLitState = 3;
+
+@implementation SnapshotBridgePanel
+@end
+
+// The panel of an unfolded device that `window` fills, or nil when the panels do not prove one. The
+// system app keeps the primary panel's box while that panel is dark, so the box against the panel's
+// points gives the scale of the AXRuntime frames. During a fold both panels are lit.
+static SnapshotBridgePanel *_Nullable litSecondaryPanel(NSArray<SnapshotBridgePanel *> *_Nullable panels,
+                                                        CGRect window, CGRect systemFrame)
 {
-  state.completed = YES;
-  dispatch_source_cancel(watchdog);
+  SnapshotBridgePanel *primary = nil;
+  SnapshotBridgePanel *lit = nil;
+  for (SnapshotBridgePanel *panel in panels) {
+    if (panel.primary) primary = panel;
+    if (!panel.lit) continue;
+    if (lit) return nil;
+    lit = panel;
+  }
+  if (!primary || !lit || lit == primary) return nil;
+  CGFloat scale = primary.points.width / systemFrame.size.width;
+  CGRect primaryFrame = CGRectMake(0, 0, primary.points.width / scale, primary.points.height / scale);
+  CGRect litFrame = CGRectMake(0, 0, lit.points.width / scale, lit.points.height / scale);
+  return AgentDeviceForegroundWindowFillsScreen(systemFrame, primaryFrame) &&
+      AgentDeviceForegroundWindowFillsScreen(window, litFrame) ? lit : nil;
+}
+
+static BOOL firstWindowSpans(NSDictionary *tree, CGSize points)
+{
+  NSDictionary *box = [tree[kAttributeChildren] firstObject][kAttributeFrame];
+  CGRect window = CGRectNull;
+  return box && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)box, &window) &&
+      AgentDeviceForegroundWindowFillsScreen(window, (CGRect){CGPointZero, points});
 }
 
 @implementation BridgeRuntime {
@@ -224,8 +273,10 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 // window, so its tree cannot be placed on the screen. AXRuntime reports the primary app's window and
 // the system app, which spans the screen, in one native space: `fullScreen` and `windowed` are
 // measured, and `unknown` is a runtime that reported no usable frame for the window or the screen.
-// A windowed app is refused; an ordinary read keeps an unknown one.
+// A windowed app is refused; an ordinary read keeps an unknown one. An unfolded device shows the app
+// on a panel that the system app does not span, so only a mismatch reads the panels.
 - (NSString *)windowGeometryOfApplication:(id<AgentDeviceForegroundElement>)application
+                          secondaryPanel:(SnapshotBridgePanel *_Nullable *_Nullable)secondaryPanel
 {
   Class<AgentDeviceForegroundElement> elementClass = (Class<AgentDeviceForegroundElement>)objc_lookUpClass("AXElement");
   if (![elementClass respondsToSelector:@selector(systemApplication)]) return @"unknown";
@@ -236,7 +287,64 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   CGRect window = [application frame];
   CGRect screen = [system frame];
   if (!AgentDeviceForegroundFramesAreMeasurable(window, screen)) return @"unknown";
-  return AgentDeviceForegroundWindowFillsScreen(window, screen) ? @"fullScreen" : @"windowed";
+  if (AgentDeviceForegroundWindowFillsScreen(window, screen)) return @"fullScreen";
+  SnapshotBridgePanel *panel = litSecondaryPanel([self builtInPanels], window, screen);
+  if (!panel) return @"windowed";
+  if (secondaryPanel) {
+    panel.turned = [self contentIsTurnedOnPanel:panel];
+    *secondaryPanel = panel;
+  }
+  return @"fullScreen";
+}
+
+- (BOOL)contentIsTurnedOnPanel:(SnapshotBridgePanel *)panel
+{
+  // CADisplay caches the orientation until an update, and the guest runs no run loop to deliver one.
+  id<AgentDeviceDisplay> display = panel.display;
+  @try {
+    if (![display respondsToSelector:@selector(update)] || ![display respondsToSelector:@selector(currentOrientation)]) return NO;
+    [display update];
+    return [@[@"rot90", @"rot270"] containsObject:[display currentOrientation] ?: @""];
+  } @catch (NSException *exception) {
+    (void)exception;
+    return NO;
+  }
+}
+
+- (nullable NSArray<SnapshotBridgePanel *> *)builtInPanels
+{
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dlopen(kQuartzCorePath.UTF8String, RTLD_NOW);
+    dlopen(kBacklightServicesPath.UTF8String, RTLD_NOW);
+  });
+  Class<AgentDeviceDisplay> displayClass = (Class<AgentDeviceDisplay>)objc_lookUpClass("CADisplay");
+  Class<AgentDeviceBacklight> referenceClass = (Class<AgentDeviceBacklight>)objc_lookUpClass("BLSDisplayReference");
+  Class<AgentDeviceBacklight> backlightClass = (Class<AgentDeviceBacklight>)objc_lookUpClass("BLSBacklight");
+  @try {
+    id<AgentDeviceDisplay> mainDisplay = [displayClass mainDisplay];
+    NSMutableArray<SnapshotBridgePanel *> *panels = [NSMutableArray array];
+    for (id<AgentDeviceDisplay> display in [displayClass displays]) {
+      if ([display displayType] != kBuiltInDisplayType) continue;
+      id reference = [referenceClass referenceForCADisplay:display];
+      id<AgentDeviceBacklight> backlight = reference ? [backlightClass sharedBacklightForDisplay:reference] : nil;
+      long state = backlight ? [backlight backlightState] : -1;
+      if (state < kBacklightOff || state > kBacklightLastLitState) return nil;
+      SnapshotBridgePanel *panel = [SnapshotBridgePanel new];
+      panel.displayId = [display displayId];
+      CGFloat pointScale = [display pointScale];
+      panel.points = CGSizeMake([display nativeSize].width / pointScale, [display nativeSize].height / pointScale);
+      if (!panel.displayId || !AgentDeviceForegroundFrameIsMeasurable((CGRect){CGPointZero, panel.points})) return nil;
+      panel.primary = [display isEqual:mainDisplay];
+      panel.lit = state != kBacklightOff;
+      panel.display = display;
+      [panels addObject:panel];
+    }
+    return panels.count > 0 ? panels : nil;
+  } @catch (NSException *exception) {
+    (void)exception;
+    return nil;
+  }
 }
 
 // Names the screen's owner without reading any tree: a caller with no app yet learns which process
@@ -257,7 +365,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       kRequestIdKey : requestId ?: @"",
       @"ok" : @YES,
       @"pid" : @(pid),
-      @"windowGeometry" : [self windowGeometryOfApplication:application],
+      @"windowGeometry" : [self windowGeometryOfApplication:application secondaryPanel:NULL],
     };
   } @catch (NSException *exception) {
     return failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"foreground owner read raised an exception");
@@ -291,7 +399,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 - (nullable NSNumber *)userInteractionEnabledForSnapshot:(NSDictionary *)snapshot
                                                  options:(nullable NSDictionary *)options
 {
-  id element = snapshot[kSnapshotElement];
+  id element = SnapshotNodeElement(snapshot);
   NSNumber *attribute = [options[@"attributes"] firstObject];
   if (!element || ![attribute isKindOfClass:NSNumber.class]) return nil;
   @try {
@@ -308,86 +416,58 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   }
 }
 
-- (nullable NSDictionary *)nodeFromSnapshot:(id)snapshot
-                              namesByNumber:(NSDictionary<NSNumber *, NSString *> *)namesByNumber
-                         interactionOptions:(nullable NSDictionary *)interactionOptions
-                                      depth:(NSUInteger)depth
-                                   maxDepth:(NSUInteger)maxDepth
-                                   maxNodes:(NSUInteger)maxNodes
-                                      count:(NSUInteger *)count
-                                  truncated:(BOOL *)truncated
-                                  malformed:(BOOL *)malformed
+- (NSDictionary *)nodeFromSnapshot:(NSDictionary *)snapshot
+                     namesByNumber:(NSDictionary<NSNumber *, NSString *> *)namesByNumber
+                interactionOptions:(nullable NSDictionary *)interactionOptions
 {
-  if (![snapshot isKindOfClass:NSDictionary.class]) {
-    *malformed = YES;
-    return nil;
-  }
-  if (*count >= maxNodes) {
-    *truncated = YES;
-    return nil;
-  }
-  (*count)++;
-
-  NSDictionary *attributes = ((NSDictionary *)snapshot)[kSnapshotAttributes];
-  if (![attributes isKindOfClass:NSDictionary.class]) {
-    *malformed = YES;
-    return nil;
-  }
+  NSDictionary *attributes = snapshot[kSnapshotAttributes];
   NSMutableDictionary *node = [NSMutableDictionary dictionary];
   for (NSNumber *number in attributes) {
     NSString *name = namesByNumber[number];
-    if (!name || [name isEqualToString:kAttributeChildren]) continue;
+    if (!name) continue;
     id safe = [self jsonValue:attributes[number] name:name];
     if (safe) node[name] = safe;
   }
   if ([node[kAttributeElementType] isEqual:kPresentationDimmingViewClass]) {
-    NSNumber *interaction = [self userInteractionEnabledForSnapshot:(NSDictionary *)snapshot
-                                                            options:interactionOptions];
+    NSNumber *interaction = [self userInteractionEnabledForSnapshot:snapshot options:interactionOptions];
     if (interaction) node[kAttributeIsUserInteractionEnabled] = interaction;
   }
 
-  NSArray *children = ((NSDictionary *)snapshot)[kSnapshotChildren];
-  if (![children isKindOfClass:NSArray.class]) {
-    *malformed = YES;
-    return nil;
-  }
-  NSMutableArray *builtChildren = [NSMutableArray array];
-  if (depth >= maxDepth) {
-    if (children.count > 0) *truncated = YES;
-  } else {
-    for (id child in children) {
-      NSDictionary *built = [self nodeFromSnapshot:child
-                                     namesByNumber:namesByNumber
-                                interactionOptions:interactionOptions
-                                             depth:depth + 1
-                                          maxDepth:maxDepth
-                                             maxNodes:maxNodes
-                                             count:count
-                                         truncated:truncated
-                                         malformed:malformed];
-      if (built) [builtChildren addObject:built];
-      if (*malformed) return nil;
-      if (*truncated) break;
-      if (*count >= maxNodes) {
-        if (builtChildren.count < children.count) *truncated = YES;
-        break;
-      }
+  NSArray *children = snapshot[kSnapshotChildren];
+  NSMutableArray *builtChildren = [NSMutableArray arrayWithCapacity:children.count];
+  NSMapTable<id, NSDictionary *> *builtByElement = children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
+  for (NSDictionary *child in children) {
+    NSDictionary *built = [self nodeFromSnapshot:child
+                                   namesByNumber:namesByNumber
+                              interactionOptions:interactionOptions];
+    // An app can list one element twice under one parent. Only equal element references prove that:
+    // distinct controls can share every published fact.
+    id element = SnapshotNodeElement(child);
+    if (element) {
+      if ([[builtByElement objectForKey:element] isEqual:built]) continue;
+      [builtByElement setObject:built forKey:element];
     }
+    [builtChildren addObject:built];
   }
   node[kAttributeChildren] = builtChildren;
   return node;
 }
 
-// Whether `pid` still owns the screen, with a window measured to fill it when the read requires that
-// proof: nil while the proof holds, otherwise the capture error that ends the read.
-- (nullable NSError *)proofFailureForProcess:(pid_t)pid requireFullScreenWindow:(BOOL)requireFullScreenWindow
+// Whether `pid` still owns the screen, with a window measured to fill the panel that the read accepted
+// (`secondaryPanel`, or the system app's screen when nil) when the read requires that proof: nil while the proof holds, otherwise the capture error that ends the read.
+- (nullable NSError *)proofFailureForProcess:(pid_t)pid
+                    requireFullScreenWindow:(BOOL)requireFullScreenWindow
+                             secondaryPanel:(nullable SnapshotBridgePanel *)secondaryPanel
 {
   id<AgentDeviceForegroundElement> owner = [self primaryForegroundApplication];
   if (!AgentDeviceApplicationHasPid(owner, pid)) {
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorForegroundOwnerChanged
         userInfo:@{NSLocalizedDescriptionKey: @"foreground accessibility ownership changed during acquisition"}];
   }
-  if (requireFullScreenWindow && ![[self windowGeometryOfApplication:owner] isEqualToString:@"fullScreen"]) {
+  SnapshotBridgePanel *current = nil;
+  if (requireFullScreenWindow &&
+      (![[self windowGeometryOfApplication:owner secondaryPanel:&current] isEqualToString:@"fullScreen"] ||
+       current.displayId != secondaryPanel.displayId || current.turned)) {
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorWindowGeometryUnproven
         userInfo:@{NSLocalizedDescriptionKey: @"target app window was not measured to fill the screen"}];
   }
@@ -400,26 +480,39 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
                                    generation:(NSString *)generation
                                         error:(NSDictionary *_Nullable *_Nonnull)error
 {
+  SnapshotWatchdogState *state = [SnapshotWatchdogState new];
+  dispatch_source_t watchdog = startRequestWatchdog(read.maxDurationMs, state);
+  @try {
+    return [self readSnapshotForProcess:pid options:read requestId:requestId generation:generation error:error];
+  } @finally {
+    state.completed = YES;
+    dispatch_source_cancel(watchdog);
+  }
+}
+
+- (nullable NSDictionary *)readSnapshotForProcess:(pid_t)pid
+                                         options:(SnapshotBridgeRead)read
+                                       requestId:(NSString *)requestId
+                                      generation:(NSString *)generation
+                                           error:(NSDictionary *_Nullable *_Nonnull)error
+{
   NSUInteger maxDepth = read.maxDepth;
   NSUInteger maxNodes = read.maxNodes;
   NSUInteger nativeLevelsHint = read.nativeLevelsHint;
-  NSUInteger maxDurationMs = read.maxDurationMs;
   BOOL requireFullScreenWindow = read.requireFullScreenWindow;
-  SnapshotWatchdogState *watchdogState = [SnapshotWatchdogState new];
-  dispatch_source_t watchdog = startRequestWatchdog(maxDurationMs, watchdogState);
   XCAccessibilityElement *root = [_elementClass elementWithProcessIdentifier:pid];
   if (!root) {
-    if (error) *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
-    finishRequestWatchdog(watchdog, watchdogState);
+    *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
   }
   void *raw = [root AXUIElement];
   if (!raw) {
-    if (error) *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
-    finishRequestWatchdog(watchdog, watchdogState);
+    *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
   }
 
+  // AX supplies the tree in UIAccessibilitySnapshotKeyChildren. Requesting the children
+  // attribute as well makes the app build a second list of element references at every node.
   NSArray<NSString *> *names = @[
     kAttributeElementType,
     kAttributeElementBaseType,
@@ -430,7 +523,6 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     kAttributeFrame,
     kAttributeAutomationType,
     kAttributeTraits,
-    kAttributeChildren,
   ];
   NSArray<NSNumber *> *numbers = _attributeNumbersForNames(names);
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != names.count) {
@@ -442,8 +534,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     numbers = _attributeNumbersForNames(names);
   }
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != names.count) {
-    if (error) *error = failureResponse(requestId, @"reader_unavailable", @"attribute-vocabulary-mismatch", @"AX attribute vocabulary is incompatible");
-    finishRequestWatchdog(watchdog, watchdogState);
+    *error = failureResponse(requestId, @"reader_unavailable", @"attribute-vocabulary-mismatch", @"AX attribute vocabulary is incompatible");
     return nil;
   }
   NSMutableDictionary<NSNumber *, NSString *> *namesByNumber = [NSMutableDictionary dictionary];
@@ -468,30 +559,36 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   }
   BOOL automationEnabled = [self assertAutomationMode:YES];
   NSError *runtimeError = nil;
-  id snapshot = nil;
+  NSDictionary *snapshot = nil;
   BOOL acquisitionTruncated = NO;
   SnapshotCaptureRecovery recovery = {0, 0, 0, 0};
+  SnapshotBridgePanel *secondaryPanel = nil;
   @try {
     // One primary-app read answers both checks before acquisition.
     id<AgentDeviceForegroundElement> application = [self primaryForegroundApplication];
     if (!AgentDeviceApplicationHasPid(application, pid)) {
-      if (error) *error = failureResponse(requestId, @"unsupported", @"foreground-owner-unverified", @"target app is not the primary foreground accessibility owner");
-      finishRequestWatchdog(watchdog, watchdogState);
+      *error = failureResponse(requestId, @"unsupported", @"foreground-owner-unverified", @"target app is not the primary foreground accessibility owner");
       return nil;
     }
-    NSString *geometry = [self windowGeometryOfApplication:application];
+    NSString *geometry = [self windowGeometryOfApplication:application secondaryPanel:&secondaryPanel];
     if ([geometry isEqualToString:@"windowed"]) {
-      if (error) *error = failureResponse(requestId, @"unsupported", @"app-window-not-full-screen", @"target app window does not fill the screen");
-      finishRequestWatchdog(watchdog, watchdogState);
+      *error = failureResponse(requestId, @"unsupported", @"app-window-not-full-screen", @"target app window does not fill the screen");
+      return nil;
+    }
+    // A turned panel refuses before the tree is read. `firstWindowSpans` still decides for the others.
+    if (secondaryPanel.turned) {
+      *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app is not upright on the lit panel");
       return nil;
     }
     // A proof-required read accepts only a window measured to fill the screen; ordinary reads keep
     // the unknown-frame fallback above.
     if (requireFullScreenWindow && ![geometry isEqualToString:@"fullScreen"]) {
-      if (error) *error = failureResponse(requestId, @"unsupported", @"app-window-geometry-unproven", @"target app window was not measured to fill the screen");
-      finishRequestWatchdog(watchdog, watchdogState);
+      *error = failureResponse(requestId, @"unsupported", @"app-window-geometry-unproven", @"target app window was not measured to fill the screen");
       return nil;
     }
+    // A fold moves the app to the other panel, so a tree from a secondary panel needs the proof that
+    // the app still fills that panel after each read.
+    if (secondaryPanel) requireFullScreenWindow = YES;
     // The check above covers the first request; every later request checks again, and so does the
     // read after acquisition.
     __block BOOL ownershipChecked = YES;
@@ -499,7 +596,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
         ^id(id element, NSUInteger depth, NSUInteger nodes, NSError **captureError) {
           BOOL checked = ownershipChecked;
           ownershipChecked = NO;
-          NSError *proofFailure = checked ? nil : [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow];
+          NSError *proofFailure = checked ? nil : [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow secondaryPanel:secondaryPanel];
           if (proofFailure) {
             if (captureError) *captureError = proofFailure;
             return nil;
@@ -512,20 +609,17 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
         }, &acquisitionTruncated, &recovery, &runtimeError);
     // Whatever the acquisition returned, a target that lost the screen during it is an ownership
     // change, never a failed read, and nothing more is read from it.
-    NSError *ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow];
+    NSError *ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow secondaryPanel:secondaryPanel];
     if (ownerFailure) {
-      if (error) *error = captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
-      finishRequestWatchdog(watchdog, watchdogState);
+      *error = captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
       return nil;
     }
   } @catch (NSException *exception) {
-    if (error) *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
-    finishRequestWatchdog(watchdog, watchdogState);
+    *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     return nil;
   }
   if (!snapshot && [runtimeError.domain isEqualToString:SnapshotCaptureErrorDomain]) {
-    if (error) *error = captureFailureResponse(requestId, (SnapshotCaptureError)runtimeError.code, runtimeError.localizedDescription);
-    finishRequestWatchdog(watchdog, watchdogState);
+    *error = captureFailureResponse(requestId, (SnapshotCaptureError)runtimeError.code, runtimeError.localizedDescription);
     return nil;
   }
   if (!snapshot) {
@@ -533,43 +627,31 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     NSInteger code = [axError respondsToSelector:@selector(integerValue)] ? axError.integerValue : runtimeError.code;
     NSString *kind = code == -25216 ? @"application_not_responding" : @"application_unavailable";
     NSString *message = runtimeError.localizedDescription ?: @"AX snapshot returned no tree";
-    if (error) *error = failureResponse(requestId, kind, code == -25216 ? @"application-timeout" : @"application-server-unavailable", message);
-    finishRequestWatchdog(watchdog, watchdogState);
+    *error = failureResponse(requestId, kind, code == -25216 ? @"application-timeout" : @"application-server-unavailable", message);
     return nil;
   }
-  BOOL truncated = NO;
-  BOOL malformed = NO;
-  NSUInteger count = 0;
   NSDictionary *tree = [self nodeFromSnapshot:snapshot
                                 namesByNumber:namesByNumber
-                           interactionOptions:interactionOptions
-                                        depth:0
-                                     maxDepth:maxDepth
-                                        maxNodes:maxNodes
-                                        count:&count
-                                    truncated:&truncated
-                                    malformed:&malformed];
-  if (!tree) {
-    if (error) *error = failureResponse(requestId, @"malformed_tree", malformed ? @"snapshot-tree-malformed" : @"snapshot-root-invalid", malformed ? @"AX snapshot contained a malformed node" : @"AX snapshot did not contain a materialized root node");
-    finishRequestWatchdog(watchdog, watchdogState);
+                           interactionOptions:interactionOptions];
+  // The AXRuntime frames and the app's root box stay upright when the interface turns; the app's
+  // windows turn. A secondary panel's tree is placed only when its first window spans the upright panel.
+  if (secondaryPanel && !firstWindowSpans(tree, secondaryPanel.points)) {
+    *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app is not upright on the lit panel");
     return nil;
   }
   // A proof-required read checks again after the last native read, the dimming views' interaction
   // probe included.
   NSError *finalProofFailure = nil;
   @try {
-    if (requireFullScreenWindow) finalProofFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES];
+    if (requireFullScreenWindow) finalProofFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES secondaryPanel:secondaryPanel];
   } @catch (NSException *exception) {
-    if (error) *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
-    finishRequestWatchdog(watchdog, watchdogState);
+    *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     return nil;
   }
   if (finalProofFailure) {
-    if (error) *error = captureFailureResponse(requestId, (SnapshotCaptureError)finalProofFailure.code, finalProofFailure.localizedDescription);
-    finishRequestWatchdog(watchdog, watchdogState);
+    *error = captureFailureResponse(requestId, (SnapshotCaptureError)finalProofFailure.code, finalProofFailure.localizedDescription);
     return nil;
   }
-  finishRequestWatchdog(watchdog, watchdogState);
   return @{
     kProtocolVersionKey : @(kProtocolVersion),
     kSourceVersionKey : kSourceVersion,
@@ -578,7 +660,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     @"ok" : @YES,
     @"pid" : @(pid),
     @"tree" : tree,
-    @"truncated" : @((BOOL)(truncated || acquisitionTruncated)),
+    @"truncated" : @(acquisitionTruncated),
     @"automationEnabled" : @(automationEnabled),
     @"recovery" : @{
       @"requests" : @(recovery.requests),

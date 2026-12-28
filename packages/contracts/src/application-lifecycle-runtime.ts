@@ -291,6 +291,8 @@ type OpenApplicationOutcomeBase = Readonly<{
   appBundleId?: string;
   /** `performance.now()` at the launch, from an owner whose `appState` can tell how it ended. */
   launchedAtMs?: number;
+  /** The launch itself proved that the app ended, so no state read has to confirm it. */
+  endedBy?: ApplicationLaunchReport['endedBy'];
   /** As the launch reports it: `open --activity` opens one of these. */
   otherLauncherActivities?: ApplicationLaunchReport['otherLauncherActivities'];
   /** The owner dispatched a URL without identifying its handler. */

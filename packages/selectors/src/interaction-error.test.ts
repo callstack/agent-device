@@ -107,3 +107,33 @@ test('the hint names a cover the capture published without a rect', () => {
   );
   assert.match(hint, /^Covered by the sheet\. Dismiss or close that element/);
 });
+
+const INSIDE_COVER = { label: 'card-content', rect: { x: 33, y: 504, width: 336, height: 88 } };
+
+test('a touch receiver inside the target gets a recovery for content, a control and an overlay', () => {
+  const { hint } = coveredInteractionDetails({
+    ref: 'e11',
+    interactionBlocked: 'covered',
+    coveredBy: { kind: 'element', ...INSIDE_COVER, insideTarget: true },
+  });
+  assert.equal(
+    hint,
+    'Covered by the element "card-content" at (33, 504 336x88), which lies inside the target\'s frame. If it is part of the target, dismissing or scrolling cannot help: move any identifier set inside the target onto the pressable element. If it is a control of its own, act on it. If it is an overlay such as a dialog or toast, dismiss it. Inspect with snapshot/screenshot before retrying.',
+  );
+});
+
+test.each(['alert', 'dialog', 'sheet', 'popover', 'toast'])(
+  'a scanned %s inside a large target keeps the dismissal hint',
+  (kind) => {
+    const target = {
+      ref: 'e11',
+      interactionBlocked: 'covered' as const,
+      rect: { x: 0, y: 0, width: 402, height: 874 },
+      coveredBy: { kind, ...INSIDE_COVER },
+    };
+    assert.equal(
+      coveredInteractionDetails(target).hint,
+      `Covered by the ${kind} "card-content" at (33, 504 336x88). Dismiss or close that element, scroll the target clear of it, or inspect with snapshot/screenshot before retrying.`,
+    );
+  },
+);
