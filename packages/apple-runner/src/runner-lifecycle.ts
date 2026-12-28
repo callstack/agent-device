@@ -230,7 +230,10 @@ async function handlePrepareHealthFailure(params: {
       }),
     };
   }
-  if (isExhaustedPhysicalStartupFailure(device, session, appErr)) {
+  if (
+    options.prepareDeadline === undefined &&
+    isExhaustedPhysicalStartupFailure(device, session, appErr)
+  ) {
     recordExhaustedPhysicalStartupFailure(
       runnerRecycleLedgerKey(options, command),
       device.id,
@@ -654,6 +657,7 @@ async function runPrepareHealthCheck(
     options.healthTimeoutMs,
     'runner_health',
     device,
+    session,
   );
   const runner = await executeRunnerCommandWithSession(
     device,
@@ -690,8 +694,16 @@ function readPreparePhaseTimeoutMs(
   fallbackTimeoutMs: number | undefined,
   phase: string,
   device?: DeviceInfo,
+  session?: Pick<RunnerSession, 'state'>,
 ): number {
-  if (!deadline) return fallbackTimeoutMs ?? resolveDefaultRunnerStartupTimeoutMs(device);
+  if (!deadline) {
+    return (
+      fallbackTimeoutMs ??
+      (session?.state === 'starting'
+        ? resolveDefaultRunnerStartupTimeoutMs(device)
+        : RUNNER_COMMAND_TIMEOUT_MS)
+    );
+  }
   const remainingMs = Math.floor(deadline.remainingMs());
   if (remainingMs <= 0) {
     throw new AppError('COMMAND_FAILED', 'prepare ios-runner timed out', {

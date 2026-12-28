@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { appleRunnerTestHost } from '../test-host.ts';
+import { Deadline } from '../host.ts';
 import { IOS_DEVICE } from './device-fixtures.ts';
 import {
   createTestRequestCancellation,
+  makeRunnerArtifact,
   makeRunnerSession,
   runnerConnectFailure,
 } from './runner-session-fixtures.ts';
@@ -150,6 +152,73 @@ test('prepareIosRunner does not start a second runner in the same request after 
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
   assert.deepEqual(mockInvalidateRunnerSession.mock.calls, [
     [coldSession, 'prepare_runner_health_failed'],
+  ]);
+});
+
+test('prepareIosRunner with a prepareDeadline still repairs a damaged cached physical runner artifact', async () => {
+  const restoredArtifact = makeRunnerArtifact({
+    xctestrunPath: '/tmp/restored.xctestrun',
+    cache: 'exact',
+    artifact: 'valid',
+  });
+  const rebuiltArtifact = makeRunnerArtifact({
+    xctestrunPath: '/tmp/rebuilt.xctestrun',
+    cache: 'miss',
+    artifact: 'rebuilt',
+    buildMs: 123,
+  });
+  const restoredSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 8100,
+    state: 'starting',
+    xctestrunPath: restoredArtifact.xctestrunPath,
+    xctestrunArtifact: restoredArtifact,
+  });
+  const retrySession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 8101,
+    state: 'starting',
+    xctestrunPath: restoredArtifact.xctestrunPath,
+    xctestrunArtifact: restoredArtifact,
+  });
+  const rebuiltSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 8102,
+    state: 'starting',
+    xctestrunPath: rebuiltArtifact.xctestrunPath,
+    xctestrunArtifact: rebuiltArtifact,
+  });
+
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(restoredSession)
+    .mockResolvedValueOnce(retrySession)
+    .mockResolvedValueOnce(rebuiltSession);
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(runnerConnectFailure('runner_connect_refused'))
+    .mockRejectedValueOnce(runnerConnectFailure('runner_connect_refused'))
+    .mockResolvedValueOnce({ uptimeMs: 42 });
+
+  const result = await prepareIosRunner(IOS_DEVICE, {
+    buildTimeoutMs: 300_000,
+    prepareDeadline: Deadline.fromTimeoutMs(300_000),
+  });
+
+  assert.equal(result.cache, 'miss');
+  assert.equal(result.artifact, 'rebuilt');
+  assert.equal(result.xctestrunPath, '/tmp/rebuilt.xctestrun');
+  assert.equal(result.recoveryReason, 'Runner did not accept connection');
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 3);
+  assert.equal(
+    (mockEnsureRunnerSession.mock.calls[2]?.[1] as Record<string, unknown> | undefined)
+      ?.forceRunnerXctestrunRebuild,
+    true,
+  );
+  assert.deepEqual(mockMarkRunnerXctestrunArtifactBadForRun.mock.calls, [
+    [restoredArtifact, 'Runner did not accept connection'],
+  ]);
+  assert.deepEqual(mockInvalidateRunnerSession.mock.calls, [
+    [restoredSession, 'prepare_runner_health_retry'],
+    [retrySession, 'prepare_cached_runner_health_failed'],
   ]);
 });
 
