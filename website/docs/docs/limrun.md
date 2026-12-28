@@ -151,6 +151,8 @@ Each build uses a fresh Xcode machine with snapshots off. Limrun applies `--max-
 
 A hard timeout reports `limrun_build_time_limit` in `error.details.pluginReason`. An interrupted SDK result reports `limrun_build_stopped`. Compiler failures show up to 20 distinct error lines or the end of the log.
 
+If a script does not see a variable from [`--env`](/docs/commands#pass-environment-variables-to-a-build), the build server may be too old to accept it.
+
 ## Use an iOS simulator
 
 For nightly and development builds, set `AGENT_DEVICE_LIMRUN_IOS_RUNNER_APP` to the extracted runner `.app` before connecting. Build the runner with Xcode 27 to match Limrun's XCTest version. If the daemon is already running, stop it with `agent-device daemon stop` using the same `--state-dir`, then reconnect.

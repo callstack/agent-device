@@ -458,33 +458,50 @@ test('the own-account path keeps its object, never contacts DeviceRouter and ref
 const variables = { API_TOKEN: 'api-token-value', SIGNING: 'first-line-value\nsecond-line-value' };
 const named = '--env API_TOKEN --env SIGNING';
 
-test.each([
-  ['a value', 'API_TOKEN=api-token-value', 'build_env_invalid'],
-  ['a value from the shell', 'api-token-value', 'build_env_invalid'],
-  ['an unset name', 'Unset_1234', 'build_env_unset'],
-  ['an empty variable', 'EMPTY', 'build_env_unset'],
-  ['the account key', 'AGENT_DEVICE_CLOUD_API_KEY', 'build_env_credential'],
-  ['another credential', 'AGENT_DEVICE_DAEMON_AUTH_TOKEN', 'build_env_credential'],
-  ['the build key', 'KEY', 'build_env_credential', '--build-key-env KEY'],
-  ['a copy of the account key', 'COPY', 'build_env_credential'],
-])('refuses %s in --env before any request', async (_, name, reason, more = '') => {
+const cloudKey = cloudEnv().AGENT_DEVICE_CLOUD_API_KEY!;
+const daemon = '--daemon-auth-token daemon-token';
+test.each<[string, string, string, string?, string?]>([
+  ['a value', 'API_TOKEN=api-token-value', 'invalid'],
+  ['a value from the shell', 'api-token.value', 'invalid'],
+  ['an unset name', 'Unset_1234', 'unset'],
+  ['an empty variable', 'EMPTY', 'unset'],
+  ['the account key', 'AGENT_DEVICE_CLOUD_API_KEY', 'credential'],
+  ['the build key', 'KEY', 'credential', 'build-account-key', '--build-key-env KEY'],
+  ['a header with a key', 'COPY', 'credential', `Bearer ${cloudKey}`],
+  ['a file with a key', 'COPY', 'credential', `line\n${cloudKey}\nline`],
+  ['the daemon token', 'COPY', 'credential', 'x daemon-token', daemon],
+  ['a token format', 'COPY', 'credential', 'x=adc_refresh_unknown', '--builder fake'],
+])('refuses %s in --env before any request', async (_, name, kind, value = '', more = '') => {
   const { calls } = service();
-  const { AGENT_DEVICE_CLOUD_API_KEY: COPY } = cloudEnv();
-  const env = { ...variables, KEY: 'build-account-key', COPY: COPY! };
-  const args = `--env ${name} ${more}`.trim();
+  const args = `--env API_TOKEN --env ${name} ${more}`.trim();
+  const env = { ...variables, ...(value && { [name]: value }) };
   const { host, error, details } = await build(builder(), args, false, env);
+  const reason = `build_env_${kind}`;
   expect(details).toMatchObject({ reason });
+  assert.match(error!.message, /^--env option 2 /);
   assert.ok(!error!.message.includes(name));
   Object.assign(host.env, { EMPTY: '' });
   await expect(preview(host, args)).rejects.toMatchObject({ details: { reason } });
   assert.equal(calls.length, 0);
 });
 
-test('a login token under another name stops the build before a machine starts', async () => {
+test('refuses the token of an attached session', async () => {
+  const host = fakeBuilder(builder());
+  Object.assign(host.env, { COPY: 'Bearer attached-token' });
+  const { flags } = parseArgs([...approvalArgs, '--env', 'COPY']);
+  const typed = { ...flags, daemonAuthToken: 'attached-token' };
+  for (const held of [{ cloudAttachmentToken: 'attached-token' }, { flags: typed }])
+    await expect(sendBuild(host, flags, fakeDevice().client, held)).rejects.toMatchObject({
+      details: { reason: 'build_env_credential' },
+    });
+});
+
+test('a login token in a variable stops the build before a machine starts', async () => {
   const { sent } = service();
-  const env = { COPY: 'login-access-token' };
-  const { details } = await build(builder(), '--env COPY', true, env);
+  const env = { COPY: 'Bearer login-access-token' };
+  const { error, details } = await build(builder(), '--env COPY', true, env);
   expect(details).toMatchObject({ reason: 'build_env_credential' });
+  assert.match(error!.message, /^--env option 1 /);
   assert.equal(sent('POST ').length, 0);
 });
 
@@ -493,7 +510,7 @@ test('the preview and its next command name the variables and never show a value
   const { host } = await build(builder(), '--max-usd x', false, variables);
   Object.assign(host.env, { MODE: 'qa' });
   const text = await preview(host, `${named} --env MODE`);
-  assert.match(text, /can read API_TOKEN, SIGNING, MODE\. Build errors can show MODE: .* under 8/);
+  assert.match(text, /build: API_TOKEN, SIGNING, MODE\. Errors can show MODE: .* under 8/);
   assert.match(text, /--max-usd 1.25 --env API_TOKEN --env SIGNING --env MODE$/m);
   const json = await preview(host, `${named} --json`);
   expect(JSON.parse(json).data.variables).toEqual(Object.keys(variables));
@@ -533,7 +550,7 @@ test.each(['success', 'failure', 'Ctrl-C'])(
 
 test('a builder without variable support refuses on both routes before it starts', async () => {
   const { sent } = service();
-  const support = builder();
+  const support = Object.assign(builder(), { variables: 'false' as unknown as true });
   const { error, details } = await build(support, named, false, variables);
   assert.match(error!.message, /does not support --env/);
   expect(details).toMatchObject({ reason: 'build_provider_unavailable' });

@@ -1,72 +1,68 @@
 import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { MIN_REDACTED_LENGTH, redactableForms } from '@agent-device/kernel/redaction';
-import { isCredentialVariable } from '../browser-launch.ts';
+import {
+  containsCredential,
+  CREDENTIAL_VARIABLE_RE,
+  linesToHide,
+  MIN_HIDDEN_LENGTH,
+} from '@agent-device/kernel/redaction';
 
 const BUILD_ENV = {
   // --env takes the name of an environment variable, never its value.
   name: { reason: 'build_env_invalid' },
   // A variable that --env names is unset or empty. Set it in the environment of the command.
   unset: { reason: 'build_env_unset' },
-  // --env names an agent-device credential or the build account key, or a variable with the same value.
+  // --env names a variable that contains a credential of agent-device or the build account key.
   credential: { reason: 'build_env_credential' },
 } as const satisfies ReasonTable<'build'>;
 
+const USAGE = 'Set the value in your environment and pass its name: --env NAME, not --env "$NAME".';
+
 export type BuildVariables = Readonly<Record<string, string>>;
 
-function refusal(kind: keyof typeof BUILD_ENV, message: string, hint: string) {
-  return new AppError('INVALID_ARGS', message, { ...BUILD_ENV[kind], hint });
+/** Gives the position and never the text, because a shell can put a value there: `--env "$TOKEN"`. */
+function refuse(index: number, kind: keyof typeof BUILD_ENV, problem: string, hint = USAGE): never {
+  const details = { ...BUILD_ENV[kind], hint };
+  throw new AppError('INVALID_ARGS', `--env option ${index + 1} ${problem}`, details);
 }
 
-export function credentialRefusal(option = 'An --env option') {
-  return refusal(
-    'credential',
-    `${option} selects a credential of agent-device or of the build account.`,
-    'Remove it. A build never needs this credential.',
-  );
+/** Refuses a variable that contains a credential, also inside other text such as `Bearer <key>`. */
+export function refuseCredentials(variables: BuildVariables, held: (string | undefined)[]) {
+  Object.values(variables).forEach((value, index) => {
+    if (containsCredential(value, held))
+      refuse(
+        index,
+        'credential',
+        'contains a credential of agent-device or the build.',
+        'Remove it.',
+      );
+  });
 }
 
-/**
- * Reads the variables that `--env` names. A refusal gives the position of the option and never its
- * text, because a shell can put a value there: `--env "$TOKEN"`.
- */
+/** Reads the variables that `--env` names. `tokens` are credentials that the flags do not show. */
 export function buildVariables(
-  { buildEnv = [], buildKeyEnv }: CliFlags,
+  { buildEnv = [], buildKeyEnv = '', daemonAuthToken, metroBearerToken }: CliFlags,
   env: NodeJS.ProcessEnv,
+  tokens: (string | undefined)[] = [],
 ): BuildVariables {
-  const isCredential = (name: string) => name === buildKeyEnv || isCredentialVariable(name);
-  const credentials = new Set(
-    Object.keys(env)
-      .filter(isCredential)
-      .map((name) => env[name]?.trim()),
-  );
+  const own = (name: string) => (Object.hasOwn(env, name) ? env[name] : undefined);
   const read = (name: string, index: number) => {
-    const option = `--env option ${index + 1}`;
-    if (!/^[a-z_][a-z0-9_]*$/i.test(name))
-      throw refusal(
-        'name',
-        `${option} is not a variable name.`,
-        'Set the value in your environment and pass only the name: --env NAME.',
-      );
-    if (isCredential(name)) throw credentialRefusal(option);
-    const value = Object.hasOwn(env, name) ? env[name] : undefined;
-    if (!value?.trim())
-      throw refusal(
-        'unset',
-        `${option} names a variable that is not set or is empty.`,
-        'Set it in the environment of this command. Pass --env NAME, not --env "$NAME".',
-      );
-    if (credentials.has(value.trim())) throw credentialRefusal(option);
+    if (!/^[a-z_][a-z0-9_]*$/i.test(name)) refuse(index, 'name', 'is not a variable name.');
+    const value = own(name);
+    if (!value?.trim()) refuse(index, 'unset', 'names a variable that is not set or is empty.');
     return [name, value] as const;
   };
-  return Object.fromEntries(buildEnv.map(read));
+  const variables = Object.fromEntries(buildEnv.map(read));
+  const names = Object.keys(env).filter((name) => CREDENTIAL_VARIABLE_RE.test(name));
+  const held = [...names, buildKeyEnv].map(own);
+  refuseCredentials(variables, [...held, ...tokens, daemonAuthToken, metroBearerToken]);
+  return variables;
 }
 
-/** Names what the build receives. A value too short to redact is usually a setting, so it only warns. */
+/** A value too short to hide is usually a setting, so it only warns. */
 export function describeVariables(variables: BuildVariables) {
   const names = Object.keys(variables);
-  if (!names.length) return;
-  const short = names.filter((name) => !redactableForms(variables[name]!).length);
-  const warning = `Build errors can show ${short.join(', ')}: a value under ${MIN_REDACTED_LENGTH} characters is not hidden.`;
-  return `Every script in the build can read ${names.join(', ')}.${short.length ? ` ${warning}` : ''}`;
+  const short = names.filter((name) => !linesToHide([variables[name]!]).length).join(', ');
+  const warning = ` Errors can show ${short}: a value under ${MIN_HIDDEN_LENGTH} characters is not hidden.`;
+  return names.length ? ` Variables for the build: ${names.join(', ')}.${short && warning}` : '';
 }

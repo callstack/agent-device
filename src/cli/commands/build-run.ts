@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import {
+  pluginInstallCommand,
+  vettedPluginVersion,
+} from '@agent-device/contracts/plugin-installation';
+import { readVersion } from '@agent-device/host-kit/version';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
@@ -19,9 +24,9 @@ import { parseMaxUsdMicros } from '../connection/cloud-session-api.ts';
 import { ensureDeviceRouterPlugins } from '../connection/device-router-plugins.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, asAppError, discloseDispatch, errorMessage } from '@agent-device/kernel/errors';
-import { redactableForms } from '@agent-device/kernel/redaction';
+import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { credentialRefusal, type BuildVariables } from './build-env.ts';
+import { refuseCredentials, type BuildVariables } from './build-env.ts';
 import { JOB, VERIFICATION } from './build-reasons.ts';
 import { installCommand, keepDownload, prepareVerification } from './build-verify.ts';
 import type { BuildContext, BuildSupport, MachineBuild } from '@agent-device/plugins/contract';
@@ -64,25 +69,16 @@ async function waitForBuild(
 }
 
 export function buildSecrets(variables: BuildVariables = {}) {
-  const values = new Set<string>();
-  const hide = (value: string) => {
-    registerDiagnosticSensitiveValue(value);
-    values.add(value);
-  };
-  const passed = Object.values(variables);
-  passed.flatMap(redactableForms).forEach(hide);
+  const values = new Set(linesToHide(Object.values(variables)));
+  values.forEach(registerDiagnosticSensitiveValue);
   return {
-    variables,
-    /** Takes an account credential, and refuses one that the caller also passes to the build. */
+    /** Takes a credential that the command resolved, and refuses a variable that contains it. */
     add(value: string) {
-      hide(value);
-      if (passed.some((other) => other.trim() === value.trim())) throw credentialRefusal();
+      registerDiagnosticSensitiveValue(value);
+      values.add(value);
+      refuseCredentials(variables, [value]);
     },
-    // The longest first, so no part of a value stays when a shorter one is inside it.
-    redact: (text: string) =>
-      [...values]
-        .sort((a, b) => b.length - a.length)
-        .reduce((clean, value) => clean.replaceAll(value, '[redacted]'), text),
+    redact: (text: string) => hideLiterals(text, values),
   };
 }
 type Secrets = ReturnType<typeof buildSecrets>;
@@ -149,14 +145,7 @@ async function resolveBuilder(
   // A saved connection can have loaded the store before the sync.
   (await import('@agent-device/plugins/connection')).forgetPrimedPluginConnections(env);
   const lookup = await loadProviderPlugin(builder, env);
-  if (lookup.kind === 'ready') {
-    if (!lookup.build.variables && Object.keys(secrets.variables).length)
-      throw new AppError('INVALID_ARGS', `The ${builder} plugin does not support --env.`, {
-        ...JOB.provider,
-        hint: 'Run agent-device plugins list and update the plugin, or remove --env.',
-      });
-    return lookup.build;
-  }
+  if (lookup.kind === 'ready') return lookup.build;
   if (lookup.kind === 'no-builder')
     throw new AppError('INVALID_ARGS', `The ${builder} plugin does not support builds.`, {
       ...JOB.provider,
@@ -182,6 +171,7 @@ async function resolveBuilder(
 /** Where an approved build runs: the caller's own build account, or a DeviceRouter machine. */
 type SelectedBuilder = {
   run: BuildSupport['run'];
+  variables: BuildSupport['variables'];
   maxMinutes: number;
   payment?: string;
   cost?: () => Promise<string | undefined>;
@@ -205,6 +195,7 @@ async function ownBuilder(
   const support = await resolveBuilder(builder, host.env, secrets, signal, buildCanceled);
   const account = { AGENT_DEVICE_BUILD_KEY: key };
   return {
+    variables: support.variables,
     maxMinutes,
     run: (request, context) => support.run(request, { ...context, env: account }),
   };
@@ -240,10 +231,11 @@ async function deviceRouterBuilder(
   );
   const prepareOnMachine = support.prepareOnMachine?.bind(support);
   if (!prepareOnMachine) {
-    // A bare `add` replaces a pinned version, which `update` keeps.
+    // A bare `add` replaces a pinned version, which `update` keeps. A source build has no release.
     const declaration = getProviderPluginDeclaration(quote.builder);
+    const released = declaration && vettedPluginVersion(declaration.package, readVersion());
     const hint = declaration
-      ? `Run agent-device plugins add ${declaration.package} and retry.`
+      ? `Run ${released ? `agent-device plugins add ${declaration.package}` : pluginInstallCommand(declaration, readVersion())} and retry.`
       : 'Run agent-device plugins list and update the builder plugin.';
     throw new AppError(
       'COMMAND_FAILED',
@@ -253,6 +245,7 @@ async function deviceRouterBuilder(
   }
   let machine: ReturnType<typeof buildMachine> | undefined;
   return {
+    variables: support.variables,
     maxMinutes: quote.maxMinutes,
     payment: renderQuote(quote),
     cost: async () => await machine?.cost(),
@@ -290,14 +283,19 @@ export type ApprovedBuild = {
 };
 
 export async function approvedBuild(options: ApprovedBuild) {
-  const { flags, preview, sourceDir, signal, approval, cleanup, timings } = options;
+  const { flags, preview, sourceDir, signal, approval, cleanup, timings, variables } = options;
   const { platform } = flags;
   if (platform !== 'ios')
     throw new AppError('INVALID_ARGS', 'Specify --platform ios.', JOB.options);
-  const secrets = buildSecrets(options.variables);
+  const secrets = buildSecrets(variables);
   const selected: SelectedBuilder = usesDeviceRouter(flags)
     ? await deviceRouterBuilder(options, secrets)
     : await ownBuilder(options, secrets);
+  if (selected.variables !== true && Object.keys(variables ?? {}).length)
+    throw new AppError('INVALID_ARGS', 'The builder plugin does not support --env.', {
+      ...JOB.provider,
+      hint: 'Run agent-device plugins list and update the plugin, or remove --env.',
+    });
   const { maxMinutes, payment, cost } = selected;
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(secrets);
@@ -325,7 +323,7 @@ export async function approvedBuild(options: ApprovedBuild) {
     ...callbacks,
     stage: timings.pluginStage,
     env: {},
-    variables: secrets.variables,
+    variables,
     signal,
   };
   const run = () =>

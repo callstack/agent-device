@@ -2,7 +2,7 @@ import path from 'node:path';
 import type Limrun from '@limrun/api';
 import type { BuildContext, MachineBuildRequest } from 'agent-device/plugins';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { redactableForms } from '@agent-device/kernel/redaction';
+import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
 import { createInstanceRecordScrubber, safeTerminationReason } from './error-text.ts';
 
 export const BUILD = {
@@ -26,7 +26,27 @@ export type XcodeClient = Awaited<ReturnType<Limrun['xcodeInstances']['createCli
 type XcodeProjectConfig = NonNullable<Parameters<XcodeClient['xcodebuild']>[0]>;
 type XcodeBuildOptions = NonNullable<Parameters<XcodeClient['xcodebuild']>[1]>;
 
-function buildDiagnostics(secrets: (string | undefined)[]) {
+const HELD_CHARACTERS = 8 * 1024 * 1024;
+
+/** Holds the raw end of the output until the build ends, because a record can hold part of a value. */
+function holdOutput(hidden: string[], append: (record: string) => void) {
+  let raw = '';
+  let partial = 0;
+  return {
+    append(record: string) {
+      raw += record + '\0';
+      if (raw.length <= 2 * HELD_CHARACTERS) return;
+      raw = raw.slice(-HELD_CHARACTERS);
+      // A cut can leave the end of a value. Escapes and record ends make it longer.
+      partial = 4 * Math.max(...hidden.map((line) => line.length));
+    },
+    flush() {
+      hideLiterals(raw, hidden).slice(partial).split('\0').forEach(append);
+    },
+  };
+}
+
+function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
   const errors = new Set<string>();
   let tail = '';
   let remaining = 4000;
@@ -34,8 +54,7 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
     const line = redacted
       .replaceAll('/Users/limrun/work/source/', '')
       .replaceAll('/Users/limrun/work/', '');
-    // Xcode lists the environment of a script with escaped values, which no literal matches.
-    if (!line || /^\s*(?:export|setenv) /.test(line)) return;
+    if (!line) return;
     tail = (tail ? tail + '\n' + line : line).slice(-4000);
     if (remaining <= 0 || errors.size >= 20 || !/error:|^\s*\[x\]\s/i.test(line)) return;
     const message = line.trim();
@@ -67,9 +86,11 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
       length += last.length;
       if (length >= 8192) flush();
     }
+    const held = hidden.length ? holdOutput(hidden, append) : undefined;
     return {
-      append,
+      append: held?.append ?? append,
       flush() {
+        held?.flush();
         flush();
         scrubber.flush();
       },
@@ -104,14 +125,14 @@ type CompileOptions = {
 
 /** Syncs the staged source and compiles it. The caller owns the machine. */
 export async function compileProject(build: CompileOptions): Promise<XcodeClient> {
-  const { request, context, project } = build;
+  const { request, context, secrets, project } = build;
   const variables = Object.entries(context.variables ?? {});
-  const secrets = [...build.secrets, ...variables.flatMap(([, value]) => redactableForms(value))];
+  const hidden = linesToHide(variables.map(([, value]) => value));
   // The machine gives these only to dependency install, project generation and compile.
   const env = variables.map(([name, value]) => `${name}=${value}`);
   const options = env.length ? { ...build.options, env } : build.options;
   const { signal, log } = context;
-  const diagnostics = buildDiagnostics(secrets);
+  const diagnostics = buildDiagnostics(secrets, hidden);
   let interrupted: string | undefined;
   try {
     const xcode = await build.connect();
@@ -140,7 +161,10 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
       const result = await job;
       if (result.incomplete || result.timedOut)
         interrupted = safeTerminationReason(
-          result.incomplete?.message ?? 'The SDK timed out waiting for the build.',
+          hideLiterals(
+            result.incomplete?.message ?? 'The SDK timed out waiting for the build.',
+            hidden,
+          ),
           secrets,
         );
       else if (result.status === 'SUCCEEDED' && result.exitCode === 0) return xcode;

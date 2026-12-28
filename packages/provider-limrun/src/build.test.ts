@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { inspect } from 'node:util';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -86,7 +87,12 @@ function setup() {
 
 test('creates one cold, labelled, time-limited machine, syncs every staged path and deletes both resources', async () => {
   const { run, api, context, sync, xcodebuild } = setup();
+  Object.assign(context, { variables: { TOKEN: 'variable-secret' } });
   const output = await run();
+  const others = [Object.values(api), Object.values(sdk.assets), sync, sdk.connect, sdk.download];
+  const callbacks = [context.stage, context.started, context.ended, context.log];
+  for (const { mock } of [...others.flat(), ...callbacks])
+    expect(inspect(mock.calls, { depth: 6 })).not.toContain('variable-secret');
   expect(sdk.connect).toHaveBeenCalledWith(
     expect.objectContaining({
       apiKey: 'fixture',
@@ -134,7 +140,7 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
   assert.equal(sync.mock.calls[0]![1].include('ignored/path'), true);
   expect(xcodebuild).toHaveBeenCalledWith(
     { scheme: 'Demo', configuration: 'Debug', sdk: 'iphonesimulator' },
-    { upload: { signedUploadUrl: 'upload' } },
+    { upload: { signedUploadUrl: 'upload' }, env: ['TOKEN=variable-secret'] },
   );
   expect(api.delete).toHaveBeenCalledBefore(api.get);
   expect(api.get).toHaveBeenCalledBefore(context.ended);
@@ -144,18 +150,6 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
   );
   expect(sdk.download).toHaveBeenCalledBefore(sdk.assets.delete);
   expect(sdk.assets.delete).toHaveBeenCalledWith('asset', expect.anything());
-});
-
-test('gives named variables only to the compile call', async () => {
-  const { run, api, context, sync, xcodebuild } = setup();
-  Object.assign(context, { variables: { TOKEN: 'variable-secret' } });
-  await run();
-  expect(xcodebuild.mock.calls[0]![1]).toEqual({
-    upload: { signedUploadUrl: 'upload' },
-    env: ['TOKEN=variable-secret'],
-  });
-  const others = [api.create, api.createClient, sync, sdk.assets.getOrCreate, context.log];
-  expect(JSON.stringify(others.map((call) => call.mock.calls))).not.toContain('variable-secret');
 });
 
 test('reports the machine while queued and waits for termination after delete', async () => {

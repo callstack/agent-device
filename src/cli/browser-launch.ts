@@ -4,6 +4,7 @@
  * entry's eager module closure is budgeted (ADR 0019).
  */
 
+import { CREDENTIAL_VARIABLE_RE } from '@agent-device/kernel/redaction';
 import { runCmd } from '@agent-device/host-kit/command';
 
 const BROWSER_LAUNCH_TIMEOUT_MS = 5000;
@@ -59,16 +60,11 @@ const CREDENTIAL_VARIABLES = [
   'AGENT_DEVICE_METRO_BEARER_TOKEN',
   'AGENT_DEVICE_COMPANION_TUNNEL_BEARER_TOKEN',
 ];
-const CREDENTIAL_NAME = /^AGENT_DEVICE_\w*(?:KEY|TOKEN|SECRET|PASSWORD)$/;
-
-export function isCredentialVariable(name: string): boolean {
-  return CREDENTIAL_NAME.test(name);
-}
 
 function withoutCredentials(): NodeJS.ProcessEnv {
   const names = new Set([
     ...CREDENTIAL_VARIABLES,
-    ...Object.keys(process.env).filter(isCredentialVariable),
+    ...Object.keys(process.env).filter((name) => CREDENTIAL_VARIABLE_RE.test(name)),
   ]);
   return Object.fromEntries([...names].map((name) => [name, undefined]));
 }

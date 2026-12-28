@@ -156,26 +156,57 @@ test('redacts the machine token from compiler output and names a missing app', a
   await expect(run()).rejects.toThrow('Xcode build failed. error: bad [REDACTED]');
 });
 
-test('gives named variables only to the compile call and hides them in its errors', async () => {
-  const { run, stream } = await staged({ 'package.json': expo });
-  const variables = { TOKEN: 'variable-secret==', PEM: 'first-line-value\nsecond-line-value' };
-  await run(variables);
+test('gives named variables only to the compile call', async () => {
+  const { run } = await staged({ 'package.json': expo });
+  await run({ TOKEN: 'variable-secret==', PEM: 'first-line\nsecond-line' });
   expect(sdk.xcodebuild.mock.calls[0]![1]).toEqual({
-    env: ['TOKEN=variable-secret==', 'PEM=first-line-value\nsecond-line-value'],
+    env: ['TOKEN=variable-secret==', 'PEM=first-line\nsecond-line'],
   });
   const others = [sdk.createClient, sdk.sync, sdk.run, sdk.download].map((call) => call.mock.calls);
-  expect(JSON.stringify(others)).not.toMatch(/variable-secret|-line-value/);
-  const lines =
-    'bad variable-secret==\nsecond-line-value\n    export TOKEN\\=variable-secret\\=\\=\n';
-  stream.on.mockImplementation((_event: string, append: (text: string) => void) => append(lines));
-  sdk.xcodebuild.mockReturnValue({
-    stdout: stream,
-    stderr: { on: vi.fn() },
-    exitCode: 65,
-    status: 'FAILED',
-  });
+  expect(JSON.stringify(others)).not.toMatch(/variable-secret|-line/);
+});
+
+async function failedOutput(records: string[], variables?: Record<string, string>) {
+  const { run, stream } = await staged({ 'package.json': expo });
+  stream.on.mockImplementation((_event: string, append: (text: string) => void) =>
+    records.forEach(append),
+  );
+  const stderr = { on: vi.fn() };
+  sdk.xcodebuild.mockReturnValue({ stdout: stream, stderr, exitCode: 65, status: 'FAILED' });
   const failure: Error = await run(variables).catch((error) => error);
-  expect(failure.message).toBe('Xcode build failed. bad [REDACTED]\n[REDACTED]');
+  return failure.message.replace('Xcode build failed. ', '');
+}
+
+const T = 'secret-value';
+test.each<[string, Record<string, string>, string[], string]>([
+  [
+    'escaped',
+    { T: 'secret-==' },
+    [String.raw`export T\=`, String.raw`secret-\=\=`],
+    String.raw`export T\=` + '\n[redacted]',
+  ],
+  ['split over records', { T }, ['bad secret-', 'val', 'ue end'], 'bad [redacted] end'],
+  ['split at the flush', { T }, ['error: x\n', 'x'.repeat(8192), 'secret-', 'value'], 'error: x'],
+  ['with a bare CR', { T: 'first-line\rab\nlast' }, ['ab\rlast\n'], '[redacted]\n[redacted]'],
+  ['after its prefix', { A: 'secret-1', T: 'secret-1-more' }, ['secret-1-more\n'], '[redacted]'],
+])('hides a value %s', async (_, variables, records, want) => {
+  expect(await failedOutput(records, variables)).toBe(want);
+  expect(await failedOutput(records.slice(-2), variables)).not.toMatch(/secret-|value|ab|last/);
+});
+
+test('without named variables, script errors and listings stay', async () => {
+  const listing = String.raw`export T\=plain`;
+  const error = 'export failed: error: missing signing identity';
+  expect(await failedOutput([error + '\n'])).toBe(error);
+  expect(await failedOutput([listing + '\n'])).toBe(listing);
+});
+
+test('a cut log keeps no end of a value', async () => {
+  // The held text is cut inside the value.
+  const value = 'error: part of a value '.repeat(1300).trim();
+  const filler = Array<string>(512).fill('x'.repeat(16 * 1024));
+  const output = await failedOutput([...filler, value, ...filler, 'error: last\n'], { T: value });
+  expect(output).toBe('error: last');
 });
 
 test('packs only the simulator app that this build produced', async () => {

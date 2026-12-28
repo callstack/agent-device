@@ -248,11 +248,13 @@ test('the lease renews while receipt access is pending', async () => {
   vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   try {
     await expect(
-      sendBuild(host, { ...approval, leaseId }, client, async () => {
-        await vi.advanceTimersByTimeAsync(500);
-        expect(beats).toEqual([0]);
-        process.listeners('SIGINT').at(-1)!('SIGINT');
-        return undefined;
+      sendBuild(host, { ...approval, leaseId }, client, {
+        prepareBuildReceipt: async () => {
+          await vi.advanceTimersByTimeAsync(500);
+          expect(beats).toEqual([0]);
+          process.listeners('SIGINT').at(-1)!('SIGINT');
+          return undefined;
+        },
       }),
     ).rejects.toMatchObject({ details: { reason: 'build_canceled' } });
   } finally {

@@ -35,8 +35,6 @@ export type Preview = {
   projectDir: string;
   files: FileEntry[];
   untracked: string[];
-  /** Untracked and ignored `.env` files, by name only. */
-  envFiles: string[];
   omitted: (
     | { path: string; reason: 'secret' | 'missing' | 'hidden-edits' }
     | { path: string; reason: 'target-omitted'; target: string }
@@ -44,9 +42,6 @@ export type Preview = {
 };
 const secret =
   /^(?:\.env\..*|\.envrc|credentials\.json|\.npmrc|\.netrc|id_(?:rsa|ecdsa|ed25519)|.*\.(?:env|pem|key|p8|p12|pfx|mobileprovision|keystore|jks))$/is;
-
-const envFile = /(?:^|\/)\.env(?:\.[^/]+)?$/;
-const generated = /(?:^|\/)(?:node_modules|build|dist|Pods|DerivedData)\//;
 
 function omissionReason(file: string, stat: BigIntStats | undefined, hidden: boolean) {
   if (!stat) return 'missing';
@@ -116,9 +111,7 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
   const { tracked, hidden } = parseIndex(index);
   const entries = new Map<string, BigIntStats | undefined>();
   for (const file of new Set([...tracked, ...named])) entries.set(file, inspect(root, file));
-  // With `matching`, Git names an ignored folder without listing its files.
-  const listed = ['--untracked-files=all', '--ignored=matching'];
-  const statusFlags = ['--porcelain=v1', '-z', '--no-renames', ...listed];
+  const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
   const attrs = ['check-attr', '-z', '--stdin', 'filter', 'ident'];
   const [status, attributes] = await Promise.all([
     git(repo, signal, ['--no-optional-locks', 'status', '--ignore-submodules=all', ...statusFlags]),
@@ -130,16 +123,12 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
   }
   const changed = new Set([...named].filter((file) => !tracked.has(file)));
   const untracked: string[] = [];
-  const envFiles: string[] = [];
   for (const row of status.split('\0').filter(Boolean)) {
     const file = row.slice(3);
     if (tracked.has(file)) changed.add(file);
-    else if (!named.has(file)) {
-      if (row.startsWith('?? ')) untracked.push(file);
-      if (envFile.test(file) && !generated.test(file)) envFiles.push(file);
-    }
+    else if (row.startsWith('?? ') && !named.has(file)) untracked.push(file);
   }
-  return { root, entries, changed, hidden, untracked, envFiles };
+  return { root, entries, changed, hidden, untracked };
 }
 
 function errno(error: unknown) {
@@ -269,9 +258,9 @@ async function stageSources(
   sourceDir: string,
   signal: AbortSignal,
 ) {
-  const { root, entries, changed, hidden, ...local } = await sourceIndex(host, signal, named);
+  const { root, entries, changed, hidden, untracked } = await sourceIndex(host, signal, named);
   const projectDir = path.relative(root, await fs.realpath(host.cwd)) || '.';
-  const preview: Preview = { projectDir, files: [], omitted: [], ...local };
+  const preview: Preview = { projectDir, files: [], omitted: [], untracked };
   const links = new Set<Link>();
   for (const [file, stat] of entries) {
     signal.throwIfAborted();

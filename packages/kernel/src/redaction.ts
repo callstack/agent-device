@@ -2,6 +2,9 @@ const SENSITIVE_KEY_RE =
   /(token|secret|password|authorization|cookie|api[_-]?key|access[_-]?key|private[_-]?key|user[_-]?code|device[_-]?code|refresh[_-]?credential)/i;
 const SECRET_TOKEN_RE =
   /\b(?:bearer\s+[a-z0-9._-]+|adc_(?:agent|live|refresh|cli)_[a-z0-9._-]+)\b/gi;
+const FIRST_PARTY_TOKEN_RE = /adc_(?:agent|live|refresh|cli)_[a-z0-9]/i;
+/** The names of environment variables that hold an agent-device credential. */
+export const CREDENTIAL_VARIABLE_RE = /^AGENT_DEVICE_\w*(?:KEY|TOKEN|SECRET|PASSWORD)$/;
 const SENSITIVE_ASSIGNMENT_RE =
   /\b([a-z0-9_-]*(?:api[_-]?key|token|secret|password|user[_-]?code|device[_-]?code|refresh[_-]?credential)[a-z0-9_-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi;
 const URL_RE = /https?:\/\/[^\s"'<>]+/gi;
@@ -11,13 +14,48 @@ const REDACTED_STDERR_MAX_LENGTH = 8192;
 const REDACTED_HINT_MAX_LENGTH = 8192;
 const TRUNCATION_SUFFIX = '...<truncated>';
 
-/** A shorter value also matches ordinary output, such as a line number, so it is not redacted. */
-export const MIN_REDACTED_LENGTH = 8;
+/** Whether the text contains an agent-device token or one of these credentials. */
+export function containsCredential(text: string, held: Iterable<string | undefined>): boolean {
+  if (FIRST_PARTY_TOKEN_RE.test(text)) return true;
+  return [...held].some((value) => value?.trim() && text.includes(value.trim()));
+}
 
-/** The literals that hide one caller-supplied value. Output can repeat a long value line by line. */
-export function redactableForms(value: string): string[] {
-  const forms = [value, ...value.split(/\r?\n/)].map((form) => form.trim());
-  return [...new Set(forms)].filter((form) => form.length >= MIN_REDACTED_LENGTH);
+/** A shorter value also matches ordinary output, such as a line number, so it is not hidden. */
+export const MIN_HIDDEN_LENGTH = 8;
+
+/** Each line of the values that are long enough to hide, because output can repeat only one line. */
+export function linesToHide(values: Iterable<string>): string[] {
+  return [...values]
+    .filter((value) => value.trim().length >= MIN_HIDDEN_LENGTH)
+    .flatMap((value) => value.split(/[\r\n]+/))
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Hides every literal, also when shell quotes and escapes or a `\0` record boundary are inside it.
+ * It marks all matches before it replaces one, so a shorter literal cannot break up a longer one.
+ */
+export function hideLiterals(text: string, literals: Iterable<string>): string {
+  const noise = /[\0\\'"]/g;
+  const positions = new Uint32Array(text.length);
+  const plain = text.replace(noise, '');
+  for (let i = 0, kept = 0; i < text.length; i++) {
+    positions[kept] = i;
+    if (text[i] === plain[kept]) kept++;
+  }
+  const hidden = new Uint8Array(text.length);
+  for (const literal of literals) {
+    const wanted = literal.replace(noise, '');
+    if (!wanted) continue;
+    for (let at = plain.indexOf(wanted); at !== -1; at = plain.indexOf(wanted, at + 1))
+      hidden.fill(1, positions[at], positions[at + wanted.length - 1]! + 1);
+  }
+  let output = '';
+  for (let i = 0; i < text.length; i++)
+    if (!hidden[i]) output += text[i];
+    else if (!hidden[i - 1]) output += '[redacted]';
+  return output;
 }
 
 export function redactDiagnosticData<T>(input: T): T {
