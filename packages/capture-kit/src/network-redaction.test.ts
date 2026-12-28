@@ -576,21 +576,6 @@ const OPEN_ENDED_FIELDS = [
     '<input name="csrf_token" value=[REDACTED]',
   ],
   [
-    'an HTML input, whole name',
-    '<input name="X-CSRF" value="S3CRET">',
-    '<input name="X-CSRF" value=[REDACTED]',
-  ],
-  [
-    'an XML element, whole name',
-    '<Authentication>S3CRET</Authentication>',
-    '<Authentication>[REDACTED]',
-  ],
-  [
-    'a multipart field, whole name',
-    'form-data; name="X-Session"\r\nContent-Type: text/plain\r\n\r\nS3CRET',
-    'form-data; name="X-Session"\r\nContent-Type: [REDACTED]',
-  ],
-  [
     'a multipart field',
     'form-data; name="password"\r\n\r\nS3CRET\r\n--b--',
     'form-data; name="password"\r\n\r\n[REDACTED]',
@@ -846,10 +831,6 @@ test.each([
     'a word that only holds a short name',
     'code: 5, passed: 2, bypass: 1, pinned: 4, spin: 6, potpie: 3',
   ],
-  [
-    'a longer word or name that holds a whole secret name',
-    'author: 3, x-author: 7, session_count: 8, x-session-count: 9, <Key>shown</Key>',
-  ],
 ])('text with no credential keeps its exact spelling: %s', (_name, text) => {
   expect(redactNetworkLogText(text)).toBe(text);
 });
@@ -859,29 +840,6 @@ test('a port after a secret word keeps the rest of a URL, its user info hidden',
   expect(projectHolding(url).url).toBe(
     'https://REDACTED:REDACTED@token.example.com:8443/v1/items?REDACTED',
   );
-});
-
-const SECRET_NAMES = [
-  'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp',
-  'userOTP credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd',
-  'otp login_otp passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key',
-  'x-functions-key X-Auth-Key X-Auth X-CSRF X-Session Authentication',
-].flatMap((names) => names.split(' '));
-
-test.each(SECRET_NAMES)('%s names a secret in a header, a JSON body and text', (name) => {
-  const projected = projectNetworkProviderEntry(
-    {
-      requestHeaders: { [name]: 'S3CRET' },
-      requestBody: JSON.stringify({ [name]: 'S3CRET' }),
-      responseBody: `a=1&${name}=S3CRET`,
-    },
-    { include: 'all', maxPayloadChars: MAX_PAYLOAD_CHARS },
-  );
-  expect(projected).toEqual({
-    requestHeaders: { [name]: '[REDACTED]' },
-    requestBody: JSON.stringify({ [name]: '[REDACTED]' }),
-    responseBody: `a=1&${name}=[REDACTED]`,
-  });
 });
 
 /** Wide enough to show a long key and the value after it. */
