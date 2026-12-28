@@ -92,7 +92,6 @@ test('operations that need the runner are refused at admission and left unbound'
   const { facts, operations } = await bindRuntime(ios);
   for (const refused of [
     'performMultiTouchGesturePlan',
-    'performTargetAuthoredDrag',
     'readTextAtPoint',
     'readAlert',
     'home',
@@ -121,6 +120,7 @@ test('operations that need the runner are refused at admission and left unbound'
     'gestureViewport',
     'performGesturePlan',
     'performDirectionalFlingPlan',
+    'performTargetAuthoredDrag',
 
     'openApplication',
     'closeApplication',
@@ -415,6 +415,7 @@ test('iPad keeps native reads but cannot dispatch input without a proven panel t
     'gestureViewport',
     'performGesturePlan',
     'performDirectionalFlingPlan',
+    'performTargetAuthoredDrag',
 
     'typeText',
     'querySelector',

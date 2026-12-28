@@ -459,11 +459,11 @@ const path = {
 } as const;
 
 test('a native path retains each timed waypoint and lifts without scroll settling', async () => {
-  const { gestureViewport, performGesturePlan, captureForegroundOwner } = setup();
+  const { gestureViewport, performTargetAuthoredDrag, captureForegroundOwner } = setup();
   expect(await gestureViewport({ options: path.options, scope: 'including-keyboard' })).toEqual(
     viewport,
   );
-  await performGesturePlan(path);
+  await performTargetAuthoredDrag(path);
   expect(captureForegroundOwner).toHaveBeenCalledTimes(2);
   expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
@@ -501,4 +501,38 @@ test('an unproven keyboard state prevents contact even with a supplied viewport'
   const { performGesturePlan } = setup([node], undefined, { kind: 'absent' });
   await expect(performGesturePlan(path)).rejects.toMatchObject(refused);
   expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+test('drag preserves the hold at both ends of a move', async () => {
+  const { performTargetAuthoredDrag } = setup();
+  const destination = { x: 90, y: 440 };
+  await performTargetAuthoredDrag({
+    ...path,
+    plan: {
+      ...path.plan,
+      durationMs: 1400,
+      pointers: [
+        {
+          pointerId: 0,
+          samples: [
+            { offsetMs: 0, point },
+            { offsetMs: 800, point },
+            { offsetMs: 1300, point: destination },
+            { offsetMs: 1400, point: destination },
+          ],
+        },
+      ],
+    },
+  });
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      points: [
+        { ...point, ms: 0 },
+        { ...point, ms: 800 },
+        { ...destination, ms: 1300 },
+        { ...destination, ms: 1400 },
+      ],
+      settledScroll: false,
+    }),
+  );
 });

@@ -41,6 +41,7 @@ const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set([
   'gestureViewport',
   'performGesturePlan',
   'performDirectionalFlingPlan',
+  'performTargetAuthoredDrag',
 ]);
 
 /**

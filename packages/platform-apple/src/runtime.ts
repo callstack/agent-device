@@ -400,6 +400,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               gestureViewport: nativeInput.gestureViewport,
               performGesturePlan: nativeInput.performGesturePlan,
               performDirectionalFlingPlan: nativeInput.performDirectionalFlingPlan,
+              performTargetAuthoredDrag: nativeInput.performTargetAuthoredDrag,
             }
           : bindLocalGestureInteractor({
               device: request.device,

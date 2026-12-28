@@ -63,6 +63,7 @@ export function bindNativeSimulatorInput(
   | 'gestureViewport'
   | 'performGesturePlan'
   | 'performDirectionalFlingPlan'
+  | 'performTargetAuthoredDrag'
   | 'fillPoint'
 > & {
   prewarmInput(device: DeviceInfo): void;
@@ -247,6 +248,7 @@ export function bindNativeSimulatorInput(
     gestureViewport: async (input) => (await gestureOwner(input)).frame,
     performGesturePlan: performGesture,
     performDirectionalFlingPlan: performGesture,
+    performTargetAuthoredDrag: performGesture,
     prewarmInput: (readyDevice) => {
       void route.prepareNativeReader?.(readyDevice, signal).catch(() => {});
       prepareSender(readyDevice);
