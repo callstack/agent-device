@@ -403,6 +403,7 @@ export function appendSnapshotActionScriptArgs(parts: string[], action: SessionA
     parts.push('-s', formatScriptArg(action.flags.snapshotScope));
   }
   if (action.flags.snapshotRaw) parts.push('--raw');
+  if (action.flags.snapshotCustomActions) parts.push('--actions');
 }
 
 export function appendScreenshotActionScriptArgs(parts: string[], action: SessionAction): void {

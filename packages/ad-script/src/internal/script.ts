@@ -308,6 +308,10 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
         action.flags.snapshotRaw = true;
         continue;
       }
+      if (token === '--actions') {
+        action.flags.snapshotCustomActions = true;
+        continue;
+      }
       if (token === '--force-full') {
         action.flags.snapshotForceFull = true;
         continue;
