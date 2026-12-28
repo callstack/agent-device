@@ -5,8 +5,8 @@ import type { ReplayDivergenceSuggestionBasis } from '@agent-device/contracts/di
 import { splitIsSelectorArgs, splitSelectorFromArgs } from './arguments.ts';
 import { buildSelectorChainForNode } from './build.ts';
 import { tryParseSelectorChain } from './parse.ts';
-import { selectorResolutionKnobs } from './resolution-policy.ts';
-import { resolveSelectorChainDomain } from './resolve.ts';
+import { selectorResolutionKnobs, type KnobBackedSelectorAmbiguity } from './resolution-policy.ts';
+import { resolveSelectorChain, resolveSelectorChainDomain } from './resolve.ts';
 
 /**
  * Which selector-bearing positional grammar a replay action uses. `is` puts a
@@ -30,7 +30,7 @@ export type ReplaySelectorExpressionOutcome =
 export type ReplayRecordedTargetPolicy = Readonly<{
   readonly platform: Platform | PublicPlatform;
   readonly requireRect: boolean;
-  readonly allowDisambiguation: boolean;
+  readonly ambiguity: KnobBackedSelectorAmbiguity;
 }>;
 
 export type ReplayRecordedTargetDisambiguation = Readonly<{
@@ -86,13 +86,7 @@ export function readSelectorExpression(
  * `disambiguateAmbiguous` are named.
  */
 function recordedTargetResolutionOptions(policy: ReplayRecordedTargetPolicy) {
-  return {
-    platform: policy.platform,
-    ...selectorResolutionKnobs({
-      ambiguity: policy.allowDisambiguation ? 'disambiguate' : 'fail-closed',
-      requireRect: policy.requireRect,
-    }),
-  };
+  return { platform: policy.platform, ...selectorResolutionKnobs(policy) };
 }
 
 /** Resolve a recorded target and return the winning node plus its same-alternative domain. */
@@ -155,18 +149,12 @@ export function resolveReplaySuggestionCandidate(
   candidate: string,
   nodes: SnapshotNode[],
   policy: ReplayRecordedTargetPolicy,
-  resolveAmbiguous?: (matches: SnapshotNode[]) => SnapshotNode | null,
 ): ReplaySuggestionCandidateMatch | undefined {
   const chain = tryParseSelectorChain(candidate);
   if (!chain) return undefined;
-  const { resolution, firstMatch } = resolveSelectorChainDomain(
-    nodes,
-    chain,
-    recordedTargetResolutionOptions(policy),
-  );
-  const node = resolution?.node ?? (firstMatch && resolveAmbiguous?.(firstMatch.matchedNodes));
-  const selector = resolution?.selector ?? firstMatch?.selector;
-  return node && selector ? { node, basis: classifySuggestionBasis(selector) } : undefined;
+  const resolved = resolveSelectorChain(nodes, chain, recordedTargetResolutionOptions(policy));
+  if (!resolved) return undefined;
+  return { node: resolved.node, basis: classifySuggestionBasis(resolved.selector) };
 }
 
 /** Read one stable label/text/id value for replay progress without exposing selector terms. */

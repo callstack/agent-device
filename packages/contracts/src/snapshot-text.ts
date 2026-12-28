@@ -166,6 +166,22 @@ export function extractReadableText(
 }
 
 /**
+ * The text every node shows, or `undefined` when they differ or any text is empty or clipped.
+ * This is the rule by which several matches still answer a text read.
+ */
+export function sharedReadableText(
+  nodes: readonly Pick<
+    RawSnapshotNode,
+    'type' | 'label' | 'value' | 'identifier' | 'textClipped'
+  >[],
+): string | undefined {
+  const [text, ...others] = nodes.map((node) =>
+    node.textClipped ? '' : extractReadableText(node),
+  );
+  return text && others.every((other) => other === text) ? text : undefined;
+}
+
+/**
  * Editable / expandable text-bearing element types whose live on-screen value can exceed
  * the captured snapshot text. For these the readable text prefers `value`, and a backend
  * (e.g. iOS XCUITest) re-read at the element can recover fuller text than the snapshot node.

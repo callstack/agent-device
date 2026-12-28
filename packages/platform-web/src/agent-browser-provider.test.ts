@@ -682,7 +682,7 @@ function assertRoleSelectorResolves(snapshot: WebSnapshotResult): void {
   const resolved = resolveRecordedTarget(selectorChain[0]!, nodesWithRefs, {
     platform: 'web',
     requireRect: false,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assert.equal(resolved.kind === 'resolved' ? resolved.winner.label : undefined, 'Save');
 }

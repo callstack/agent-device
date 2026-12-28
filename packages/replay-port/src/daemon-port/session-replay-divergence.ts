@@ -8,8 +8,12 @@ import type { ResponseLevel } from '@agent-device/kernel/contracts';
 import { BOUNDED_COMPOSITE_REASONS, type DaemonError } from '@agent-device/kernel/errors';
 import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { collectReplaySelectorCandidates } from '@agent-device/replay-port/session-replay-heal';
-import { buildSelectorCandidates, resolveReplaySuggestionCandidate } from '@agent-device/selectors';
-import { resolveTextReadMatch } from '@agent-device/selectors/interaction-targeting';
+import {
+  buildSelectorCandidates,
+  checkIsArgs,
+  resolveReplaySuggestionCandidate,
+  type ReplayRecordedTargetPolicy,
+} from '@agent-device/selectors';
 import { collectSettleChromeRefs } from '@agent-device/capture-kit/snapshot-chrome';
 import { buildAndPersistReplayDivergenceResume } from '@agent-device/replay-port/session-replay-resume';
 import {
@@ -555,21 +559,21 @@ function isSuggestionEligibleCommand(command: string): boolean {
   return isTouchTargetCommand(command) || ['fill', 'get', 'is', 'wait'].includes(command);
 }
 
-export type SuggestionMatchingConfig = {
-  requireRect: boolean;
-  allowDisambiguation: boolean;
-  readsText: boolean;
-};
+export type SuggestionMatchingConfig = Omit<ReplayRecordedTargetPolicy, 'platform'>;
 
 export function resolveSuggestionMatchingConfig(
   action: ReplayReportAction,
 ): SuggestionMatchingConfig {
-  const acts = isTouchTargetCommand(action.command) || action.command === 'fill';
-  return {
-    requireRect: acts,
-    allowDisambiguation: acts,
-    readsText: ['get', 'is'].includes(action.command) && action.positionals[0] === 'text',
-  };
+  if (isTouchTargetCommand(action.command) || action.command === 'fill') {
+    return { requireRect: true, ambiguity: 'disambiguate' };
+  }
+  return { requireRect: false, ambiguity: readsText(action) ? 'same-text' : 'fail-closed' };
+}
+
+function readsText({ command, positionals }: ReplayReportAction): boolean {
+  if (command === 'get') return positionals[0] === 'text';
+  const checked = command === 'is' && checkIsArgs(positionals);
+  return checked && checked.ok && checked.predicate === 'text';
 }
 
 type RankedSuggestion = {
@@ -629,12 +633,10 @@ function resolveSuggestionCandidate(params: {
   sanitize: DivergenceFieldSanitizer;
 }): RankedSuggestion | undefined {
   const { candidate, nodes, session, action, matching, sanitize } = params;
-  const match = resolveReplaySuggestionCandidate(
-    candidate,
-    nodes,
-    { platform: session.device.platform, ...matching },
-    matching.readsText ? (matches) => resolveTextReadMatch(nodes, matches) : undefined,
-  );
+  const match = resolveReplaySuggestionCandidate(candidate, nodes, {
+    platform: session.device.platform,
+    ...matching,
+  });
   if (!match) return undefined;
   return {
     suggestion: buildReplayDivergenceSuggestionForNode({

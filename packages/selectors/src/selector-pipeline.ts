@@ -20,7 +20,6 @@ import {
   preferOnscreenMatches,
   resolveActionableTouchResolution,
   resolveElementReportedTwice,
-  resolveTextReadMatch,
 } from './interaction-targeting.ts';
 import { findBestMatchesByLocator } from './internal/find.ts';
 import type {
@@ -137,7 +136,9 @@ export async function resolveSelectorPipeline<const TPolicy extends SingleTarget
       hooks,
     );
   }
-  const equivalent = resolveEquivalentTarget(policy, nodes, outcome);
+  // A text read already accepted every match set that shows one text, so what is left differs.
+  if (policy.resolution.ambiguity === 'same-text') return outcome;
+  const equivalent = resolveEquivalentControlTarget(nodes, outcome);
   return equivalent ? await stageResolvedRow(policy, nodes, equivalent, hooks) : outcome;
 }
 
@@ -161,29 +162,24 @@ type ResolvedRowTarget = {
  * or an authored text reporter and the accessibility element mirroring it (#2870):
  * there is nothing to choose among, and
  * `is <predicate>`/`get attrs`/`screenshot --crop-on` answer about that element
- * instead of reporting no match for something plainly on screen. A `same-text` row also
- * accepts different elements that show one text. A row that takes the document-order head
- * resolves on its own and never reaches here, and an acting row collapses inside
- * `classifyActionableTouchCandidates`, which additionally has to settle a touch point.
+ * instead of reporting no match for something plainly on screen. A row that ranks or
+ * takes the document-order head resolves on its own and never reaches here, and an
+ * acting row collapses inside `classifyActionableTouchCandidates`, which
+ * additionally has to settle a touch point.
  *
  * The RN text pair is the same decision the interactive snapshot already makes:
  * `collectIosRepeatedStaticSuppression` keeps the outer reporter and suppresses its
  * repeated descendant, so `snapshot -i` has always shown that line once. The read
  * door now answers about the node that snapshot row names.
  */
-function resolveEquivalentTarget(
-  policy: SingleTargetPipelinePolicy,
+function resolveEquivalentControlTarget(
   nodes: SnapshotNode[],
   refused: { selector: string; selectorIndex: number; matchedNodes: SnapshotNode[] },
 ): ResolvedRowTarget | null {
-  const resolveMatch =
-    policy.resolution.ambiguity === 'same-text'
-      ? resolveTextReadMatch
-      : resolveElementReportedTwice;
-  const node = resolveMatch(nodes, refused.matchedNodes);
-  if (!node) return null;
+  const control = resolveElementReportedTwice(nodes, refused.matchedNodes);
+  if (!control) return null;
   return {
-    node,
+    node: control,
     selector: refused.selector,
     selectorIndex: refused.selectorIndex,
     matches: refused.matchedNodes.length,
@@ -393,7 +389,7 @@ export function selectorPollBudget(policy: SelectorPipelinePolicy): WaitPollBudg
  * The candidate set of every `find` action that binds one node: mutating actions and the value
  * reads (`get text`, `get attrs`). The root interaction container is never a candidate, and
  * on-screen matches rank first. Callers count this list and narrow it with `narrowFindMatches`,
- * so a read and a tap on the same query start from the same set. Which nodes are addressable comes from
+ * so a read and a tap on the same query bind the same node. Which nodes are addressable comes from
  * the action's row: `findAct` for click/fill/focus/type, `findRead` for get text/attrs. The caller
  * passes the row, which the type pins, so this module stays clear of the policy table's eager import
  * closure.

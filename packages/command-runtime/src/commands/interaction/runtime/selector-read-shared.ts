@@ -136,13 +136,18 @@ export function refuseClippedText(node: Pick<SnapshotNode, 'textClipped'>): void
   );
 }
 
+/**
+ * Several matches answer with the text they share. A live read at one of them can return another
+ * element's text, so only a single match is read live.
+ */
 export async function readText(
   runtime: AgentDeviceRuntime,
   capture: CapturedSnapshot,
   node: SnapshotNode,
+  matches = 1,
 ): Promise<string> {
   refuseClippedText(node);
-  if (runtime.backend.readText) {
+  if (matches === 1 && runtime.backend.readText) {
     const result = await runtime.backend.readText(
       toBackendContext(runtime, {
         session: capture.sessionName,

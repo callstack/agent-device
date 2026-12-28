@@ -97,16 +97,16 @@ test('no match resolves to none under every policy', () => {
   }
 });
 
-test('fail-closed and same-text rows leave an ambiguous tree to the pipeline', () => {
-  for (const name of ['readText', 'readUnique', 'cropTarget'] as const) {
+test('fail-closed rows refuse an ambiguous tree instead of guessing', () => {
+  for (const name of ['readUnique', 'cropTarget'] as const) {
     const outcome = outcomeFor(name, AMBIGUOUS_TREE);
     assert.equal(outcome.kind, 'ambiguous', name);
     if (outcome.kind === 'ambiguous') assert.equal(outcome.matchedNodes.length, 2, name);
   }
 });
 
-test('first-match rows take the head of an ambiguous tree', () => {
-  for (const name of ['readAny', 'wait', 'actCoveredDiagnosis'] as const) {
+test('first-match rows, and same-text rows on one text, take the head of an ambiguous tree', () => {
+  for (const name of ['readText', 'readAny', 'wait', 'actCoveredDiagnosis'] as const) {
     const outcome = outcomeFor(name, AMBIGUOUS_TREE);
     assert.equal(outcome.kind, 'resolved', name);
     if (outcome.kind === 'resolved') assert.equal(outcome.resolution.node.index, 0, name);

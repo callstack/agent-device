@@ -1,7 +1,6 @@
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
-  extractReadableText,
   findNearestAncestor,
   findSnapshotAncestor,
   isIosApplicationElement,
@@ -244,25 +243,6 @@ export function resolveElementReportedTwice(
     resolveUnverifiedWrapperControlWithIndex(candidates, index) ??
     resolveTextEchoReporterWithIndex(candidates, index)
   );
-}
-
-/**
- * The one answer to "which text do these matches show?", for `get text`, `is text`,
- * `find ... get text`, and replay of those reads. Matches that all show the same complete,
- * non-empty text answer with the first in document order; anything else is ambiguous.
- */
-export function resolveTextReadMatch(
-  nodes: SnapshotNode[],
-  candidates: readonly SnapshotNode[],
-): SnapshotNode | null {
-  const reported = resolveElementReportedTwice(nodes, candidates);
-  if (reported) return reported;
-  const [first] = [...candidates].sort((a, b) => a.index - b.index);
-  const text = first && extractReadableText(first);
-  if (!text) return null;
-  return candidates.every((node) => !node.textClipped && extractReadableText(node) === text)
-    ? first
-    : null;
 }
 
 function agreesWithinWrapperSlack(rect: Rect | null, controlRect: Rect): boolean {

@@ -681,7 +681,7 @@ const getCommandFacet = defineCommandFacet({
     summary: 'Read element text or attributes',
     searchHint: 'value label',
     cliDetail:
-      'get text answers when every match shows the same text and refuses with AMBIGUOUS_MATCH when the texts differ. It refuses a node marked textClipped with reason text_clipped: Android snapshots keep only a prefix of very long text.',
+      'get text answers when every match shows the same text and refuses with AMBIGUOUS_MATCH when the texts differ or one is empty. It refuses a node marked textClipped with reason text_clipped: Android snapshots keep only a prefix of very long text.',
   },
   metadata: metadata('get'),
   run: (client, input) => client.interactions.get(toGetOptions(input)),

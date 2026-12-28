@@ -377,8 +377,7 @@ Also, the structural rule never reached the read door.
   The collapse now sits beside the classification that asks for it (`resolveUnverifiedWrapperControlWithIndex`).
   The collapse applies where a refusal was the answer.
   The uniqueness rows resolve the control instead of reporting no match:
-  - `is <predicate>`.
-  - `get text`.
+  - `is <predicate>`, except `is text`.
   - `get attrs`.
   - `screenshot --crop-on`.
   The collapse does not touch a row that resolves before any refusal.
@@ -393,10 +392,14 @@ Also, the structural rule never reached the read door.
 ### 2026-12-28 amendment: a text read answers with a text, not with an element
 
 - `get text`, `is text` and `find ... get text` ask which text the matches show.
-  If all matches show the same complete, non-empty text, that text is the answer.
-  Otherwise, the read refuses and lists the candidates.
-- Geometry does not choose the text.
+  If all matches of one selector alternative show the same complete, non-empty text, that text is the answer.
+  Otherwise, `get text` and `is text` try the next `||` alternative.
+  If no alternative answers, the read refuses and lists the candidates.
+- Geometry and the wrapper collapse do not choose the text.
   The first match in document order supplies the reported node.
+- If several elements match, the command prints the shared text.
+  It does not read an element live, because a live read at one of them can return the text of another element.
+- `find ... get text` applies the rule to the `find` candidates, which exclude off-screen matches when an on-screen match exists and come from the first `||` alternative that matches.
 - Replay of a recorded text read uses the same rule.
   A different first match with the same text is not a divergence, if the recorded element is among the matches.
 

@@ -11,8 +11,8 @@ import type { SelectorResolutionOptions } from './public-resolution-types.ts';
  * Ambiguity kinds:
  * - `disambiguate` — unique match required, but the engine's visible→deepest→
  *   smallest-area tiebreak may pick a winner from an ambiguous set (touch and fill replay).
- * - `same-text` — several matches answer only when they all show one text; the pipeline
- *   decides that after this door refuses (`get text`, `is text`).
+ * - `same-text` — several matches resolve to the first one only when they all show one
+ *   complete, non-empty text (`get text`, `is text`, and their replay).
  * - `fail-closed` — unique match required, ties reject (by design: `is`
  *   predicates and `get attrs` must never guess). A set that is one control
  *   reported through its own accessibility wrapper is not a tie and nothing
@@ -124,7 +124,10 @@ export const SELECTOR_RESOLUTION_POLICIES = {
  */
 export function selectorResolutionKnobs(
   policy: SelectorResolutionPolicy & { ambiguity: KnobBackedSelectorAmbiguity },
-): Pick<SelectorResolutionOptions, 'requireRect' | 'requireUnique' | 'disambiguateAmbiguous'> {
+): Pick<
+  SelectorResolutionOptions,
+  'requireRect' | 'requireUnique' | 'disambiguateAmbiguous' | 'acceptSharedText'
+> {
   if (policy.ambiguity === 'first-match') {
     return { requireRect: policy.requireRect, requireUnique: false };
   }
@@ -132,5 +135,6 @@ export function selectorResolutionKnobs(
     requireRect: policy.requireRect,
     requireUnique: true,
     disambiguateAmbiguous: policy.ambiguity === 'disambiguate',
+    acceptSharedText: policy.ambiguity === 'same-text',
   };
 }

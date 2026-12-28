@@ -1020,7 +1020,7 @@ agent-device get text @e1
 agent-device get attrs @e1
 ```
 
-- `get text <selector>` answers when every match shows the same text. If the texts differ, it fails with `AMBIGUOUS_MATCH` and lists up to five candidates. Narrow the selector or read one by its ref.
+- `get text <selector>` answers when every match shows the same text. If the texts differ, or one is empty or cut off, it fails with `AMBIGUOUS_MATCH` and lists up to five candidates. Narrow the selector or read one by its ref.
 
 
 - `--observe-only` on Android ADB returns geometry without action refs or `refsGeneration`, preserves the session baseline and existing refs, and publishes no session. On local iOS/iPadOS, it issues refs for the existing session while refusing activation or foreground repair. See [Observe-only snapshots](/docs/snapshots#android-observe-only-snapshots).
@@ -1613,7 +1613,7 @@ agent-device is text 'id="greeting"' "Welcome back"
 
 - `is` exits non-zero when the predicate fails. It takes selectors, not refs like `@e3`.
 - Supported predicates are `visible`, `hidden`, `exists`, `absent`, `editable`, `selected`, `checked`, `focused`, and `text`.
-- `is text` compares the same text that `get text` prints. When a selector matches several elements, both answer only if every match shows the same text; otherwise they fail with `AMBIGUOUS_MATCH`.
+- `is text` compares the same text that `get text` prints. When a selector matches several elements, both answer only if every match shows the same complete, non-empty text; otherwise they fail with `AMBIGUOUS_MATCH`.
 - `is visible` passes when the element is in the visible viewport. `is exists` only checks that the selector matches.
 - `is checked` passes only on a switch, checkbox, or radio that is explicitly checked. An iOS `mixed` state fails it.
 - `is absent` passes only when a complete, readable, settled capture has zero matches. It does not mean hidden, and it refuses `--scope` and `--depth`.

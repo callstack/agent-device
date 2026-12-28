@@ -30,7 +30,6 @@
  * against constructed `SnapshotNode` trees.
  */
 
-import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import {
   findNodeByRef,
   hasSnapshotRef,
@@ -54,11 +53,8 @@ import {
   isInScrollRegion,
   orderByViewportPosition,
 } from '@agent-device/selectors/target-evidence';
-import { resolveRecordedTarget } from '@agent-device/selectors';
-import {
-  resolveElementReportedTwice,
-  resolveTextReadMatch,
-} from '@agent-device/selectors/interaction-targeting';
+import { resolveRecordedTarget, type ReplayRecordedTargetPolicy } from '@agent-device/selectors';
+import { resolveElementReportedTwice } from '@agent-device/selectors/interaction-targeting';
 import type { TargetAnnotationV1 } from '@agent-device/contracts/replay';
 import type { ReplayDivergenceTargetBindingKind } from '@agent-device/contracts/divergence';
 
@@ -127,7 +123,7 @@ export function classifyReplayTarget(
   const winnerNode = matching.matchedNodes.find((node) => node.ref === matching.winnerRef);
   // A text read's winner stands for every match, because they all show one text. The recorded
   // element only has to be among them.
-  const showsRecordedText = params.readsText && identitySet.length > 0;
+  const showsRecordedText = params.ambiguity === 'same-text' && identitySet.length > 0;
   if (winnerNode && (classification.outcome === 'verified' || showsRecordedText)) {
     // A verified winner is always an identity-set member ⊆ matched set, so
     // winnerNode is defined here; the fall-through below is fail-closed.
@@ -158,14 +154,10 @@ export function classifyReplayTarget(
   return { verified: false, ...mapped };
 }
 
-type TargetMatchParams = {
+type TargetMatchParams = ReplayRecordedTargetPolicy & {
   token: string;
   nodes: SnapshotNode[];
-  platform: Platform | PublicPlatform;
   refLabel: string | undefined;
-  requireRect: boolean;
-  allowDisambiguation: boolean;
-  readsText?: boolean;
 };
 
 type TargetMatchResolution = { matchedNodes: SnapshotNode[]; winnerRef: string };
@@ -207,16 +199,16 @@ function resolveRefTargetMatches(
 }
 
 function resolveSelectorTargetMatches(params: TargetMatchParams): TargetMatchResolution {
-  const { nodes, token, readsText } = params;
+  const { nodes, token, ambiguity } = params;
   const resolution = resolveRecordedTarget(token, nodes, params);
   if (resolution.kind === 'resolved' && resolution.winner.ref !== undefined) {
     return { matchedNodes: [...resolution.matchedNodes], winnerRef: resolution.winner.ref };
   }
-  // A refusal is not always a changed screen. The reads (`is <predicate>` and `get`) dispatch
-  // through a pipeline that collapses some match sets to one element, so naming no winner here
+  // A refusal is not always a changed screen. The element reads (`is <predicate>` and `get attrs`)
+  // dispatch through a pipeline that collapses some match sets to one element, so naming no winner here
   // reports a divergence for a screen that did not change.
-  const resolveMatch = readsText ? resolveTextReadMatch : resolveElementReportedTwice;
-  const control = resolveMatch(nodes, resolution.matchedNodes);
+  const control =
+    ambiguity === 'same-text' ? null : resolveElementReportedTwice(nodes, resolution.matchedNodes);
   return {
     matchedNodes: [...resolution.matchedNodes],
     winnerRef: control?.ref ?? '',

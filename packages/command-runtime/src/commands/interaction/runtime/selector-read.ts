@@ -16,9 +16,9 @@ import {
   type SelectorPipelineHooks,
   findOneNodeCandidates,
 } from '@agent-device/selectors/selector-pipeline';
-import { resolveTextReadMatch } from '@agent-device/selectors/interaction-targeting';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import { sharedReadableText } from '@agent-device/contracts/snapshot';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
 import { elementMatchCandidateDetails } from '@agent-device/capture-kit/snapshot-lines';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
@@ -137,9 +137,9 @@ export const findCommand: RuntimeCommand<FindReadCommandOptions, FindReadCommand
     return { kind: 'found', found: true };
   }
 
-  const { capture, match } = await findValueReadMatch(runtime, options, locator);
+  const { capture, match, matches } = await findValueReadMatch(runtime, options, locator);
   if (options.action === 'get_attrs') return { kind: 'attrs', ...refAddress(match), node: match };
-  const text = await readText(runtime, capture, match);
+  const text = await readText(runtime, capture, match, matches);
   return { kind: 'text', ...refAddress(match), text, node: match };
 };
 
@@ -200,7 +200,7 @@ export const getCommand: RuntimeCommand<GetCommandOptions, GetCommandResult> = a
     };
   }
 
-  const text = await readText(runtime, resolved.capture, resolved.node);
+  const text = await readText(runtime, resolved.capture, resolved.node, resolved.matches);
   return {
     kind: 'text',
     target: { kind: 'selector', selector: resolved.selector },
@@ -282,7 +282,7 @@ async function findValueReadMatch(
   runtime: AgentDeviceRuntime,
   options: FindReadCommandOptions,
   locator: FindLocator,
-): Promise<{ capture: CapturedSnapshot; match: SnapshotNode }> {
+): Promise<{ capture: CapturedSnapshot; match: SnapshotNode; matches?: number }> {
   const capture = await captureFindCandidates(runtime, options);
   const matched = findOneNodeCandidates({
     pipeline: SELECTOR_PIPELINE_POLICIES.findRead,
@@ -296,9 +296,11 @@ async function findValueReadMatch(
     throw new AppError('COMMAND_FAILED', FIND_NO_MATCH_MESSAGE, { hint: FIND_NO_MATCH_HINT });
   }
   if (matched.length === 1) return { capture, match: matched[0]! };
-  const narrowed =
-    narrowFindMatches(matched, options) ??
-    (options.action === 'get_text' ? resolveTextReadMatch(capture.snapshot.nodes, matched) : null);
+  const narrowed = narrowFindMatches(matched, options);
+  if (!narrowed && options.action === 'get_text' && sharedReadableText(matched)) {
+    const match = matched.reduce((first, node) => (node.index < first.index ? node : first));
+    return { capture, match, matches: matched.length };
+  }
   if (!narrowed) {
     throw new AppError(
       'AMBIGUOUS_MATCH',
@@ -381,7 +383,7 @@ async function resolveSelectorNode(
   options: GetCommandOptions,
   sessionName: string,
   params: { selector: string; policy: GetPipelinePolicy; hooks?: SelectorPipelineHooks },
-): Promise<{ capture: CapturedSnapshot; node: SnapshotNode; selector: string; ref?: string }> {
+): Promise<{ capture: CapturedSnapshot; node: SnapshotNode; selector: string; matches: number }> {
   const capture = await captureSelectorSnapshot(
     runtime,
     { ...options, session: sessionName },
@@ -408,6 +410,6 @@ async function resolveSelectorNode(
     capture,
     node: outcome.node,
     selector: outcome.selector,
-    ...refAddress(outcome.node),
+    matches: outcome.matches,
   };
 }

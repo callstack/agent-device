@@ -31,7 +31,7 @@ function policy(overrides: Partial<Parameters<typeof resolveRecordedTarget>[2]> 
   return {
     platform: 'ios' as const,
     requireRect: true,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed' as const,
     ...overrides,
   };
 }
@@ -89,7 +89,7 @@ test('recorded-target resolution distinguishes parse failure, no match, fallback
   const disambiguated = resolveRecordedTarget(
     'label="Press me"',
     ambiguousNodes,
-    policy({ allowDisambiguation: true }),
+    policy({ ambiguity: 'disambiguate' }),
   );
   assert.equal(disambiguated.kind, 'resolved');
   if (disambiguated.kind !== 'resolved') throw new Error('unreachable');
@@ -122,7 +122,7 @@ test('recorded-target resolution keeps the matched domain from the alternative t
   const permissive = resolveRecordedTarget(
     'label="Decoy" || id="save"',
     nodes,
-    policy({ allowDisambiguation: true }),
+    policy({ ambiguity: 'disambiguate' }),
   );
   assert.equal(permissive.kind, 'resolved');
   if (permissive.kind !== 'resolved') throw new Error('unreachable');
@@ -153,25 +153,20 @@ test('recorded-target resolution preserves resolved and ambiguous match domains'
 });
 
 test('policy resolution preserves first matched domain when a later alternative resolves (#1970)', () => {
-  for (const row of [
-    SELECTOR_RESOLUTION_POLICIES.readText,
+  const outcome = resolveSelectorChainWithPolicy(
+    loginFormNodes,
+    'label="Continue" || id=auth_continue',
     SELECTOR_RESOLUTION_POLICIES.readUnique,
-  ]) {
-    const outcome = resolveSelectorChainWithPolicy(
-      loginFormNodes,
-      'label="Continue" || id=auth_continue',
-      row,
-      { platform: 'ios' },
-    );
-    assert.equal(outcome.kind, 'resolved');
-    if (outcome.kind !== 'resolved') throw new Error('unreachable');
-    assert.equal(outcome.resolution.selectorIndex, 1);
-    assert.equal(outcome.resolution.node.ref, 'e2');
-    assert.deepEqual(
-      outcome.matchedNodes.map((node) => node.ref),
-      ['e2', 'e3'],
-    );
-  }
+    { platform: 'ios' },
+  );
+  assert.equal(outcome.kind, 'resolved');
+  if (outcome.kind !== 'resolved') throw new Error('unreachable');
+  assert.equal(outcome.resolution.selectorIndex, 1);
+  assert.equal(outcome.resolution.node.ref, 'e2');
+  assert.deepEqual(
+    outcome.matchedNodes.map((node) => node.ref),
+    ['e2', 'e3'],
+  );
 });
 
 test('recorded-target resolution applies requireRect to both winner and domain', () => {
@@ -220,19 +215,14 @@ test('replay suggestion resolution and display values stay string-only at the fa
   const suggestion = resolveReplaySuggestionCandidate(
     'role="button" label="Save"',
     [saveNode],
-    policy({ allowDisambiguation: true }),
+    policy({ ambiguity: 'disambiguate' }),
   );
   assert.equal(suggestion?.node.ref, 'e1');
   assert.equal(suggestion?.basis, 'role-label');
   const twins = [saveNode, { ...saveNode, index: 9, ref: 'e9' }];
-  assert.equal(resolveReplaySuggestionCandidate('label="Save"', twins, policy()), undefined);
-  const resolvedTwin = resolveReplaySuggestionCandidate(
-    'label="Save"',
-    twins,
-    policy(),
-    (matches) => matches[0]!,
-  );
-  assert.deepEqual([resolvedTwin?.node.ref, resolvedTwin?.basis], ['e1', 'label']);
+  const suggest = (ambiguity: 'fail-closed' | 'same-text') =>
+    resolveReplaySuggestionCandidate('label="Save"', twins, policy({ ambiguity }))?.node.ref;
+  assert.deepEqual([suggest('fail-closed'), suggest('same-text')], [undefined, 'e1']);
   assert.equal(readReplaySelectorDisplayValue('label="Save"'), 'Save');
   assert.equal(readReplaySelectorDisplayValue('label="Save" || label="Draft"'), undefined);
 

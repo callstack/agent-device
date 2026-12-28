@@ -399,8 +399,9 @@ test('the uniqueness rows collapse one control reported through its own wrapper'
 test('a row that resolves on its own keeps its own answer on a wrapper chain', async () => {
   const nodes = nodesOf(WRAPPER_CHAIN_TREE);
   // `wait`/`is exists` take the document-order head, which is the wrapper: the
-  // question is presence, and this row never reaches the collapse.
-  for (const row of ['readAny', 'wait'] as const) {
+  // question is presence, and this row never reaches the collapse. A text read
+  // takes it too, because the wrapper and its control show one text.
+  for (const row of ['readAny', 'wait', 'readText'] as const) {
     const outcome = await resolveSelectorPipeline(
       SELECTOR_PIPELINE_POLICIES[row],
       nodes,
@@ -410,16 +411,6 @@ test('a row that resolves on its own keeps its own answer on a wrapper chain', a
     assert.equal(outcome.kind, 'target', row);
     if (outcome.kind === 'target') assert.equal(outcome.node.index, 0, row);
   }
-  // `get text` ranks visible→deepest→smallest-area, and depth separates a
-  // wrapper from its control, so the tiebreak already answers the control.
-  const readText = await resolveSelectorPipeline(
-    SELECTOR_PIPELINE_POLICIES.readText,
-    nodes,
-    WRAPPER_CHAIN_SELECTOR,
-    MATCH,
-  );
-  assert.equal(readText.kind, 'target');
-  if (readText.kind === 'target') assert.equal(readText.node.index, 1);
 });
 
 test('the uniqueness rows still refuse matches that are not one wrapper chain', async () => {
