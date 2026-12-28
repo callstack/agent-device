@@ -497,13 +497,15 @@ extension RunnerTests {
   }
 
   /// The phase a bar read belongs to: the lookup before the tap, a confirmation read after it, the
-  /// final confirmation read, or the dismiss control read after a swipe that changed nothing. The
-  /// read passes it to the test read hook.
+  /// final confirmation read, or the dismiss control read after a swipe that changed nothing.
+  /// `windowCardLookup` is SpringBoard's card for the app's window, read before the swipe. The read
+  /// passes it to the test read hook.
   enum NavigationBarBackReadPhase {
     case lookup
     case confirmation
     case finalConfirmation
     case dismissControlLookup
+    case windowCardLookup
   }
 
   /// One read of the bar: its value, a read that proved nothing, or an XCTest query that hung.
@@ -892,6 +894,7 @@ extension RunnerTests {
     context: SynthesizedCoordinateContext,
     trace: inout BackSwipeTrace
   ) throws -> InAppBackOutcome {
+    if let refusal = placedWindowRefusal(context) { return .refused(refusal) }
     // Everything but the contact is resolved before settling, so the last still sample is the one
     // the change is measured from and the swipe follows it at once.
     let dispatchGesture: @MainActor () throws -> TouchDispatch
@@ -939,6 +942,49 @@ extension RunnerTests {
       )
     }
     return Self.backSwipeOutcome(observation: observation)
+  }
+
+  static let backInAPlacedWindowRefusal = ErrorPayload(
+    code: RunnerWireErrorCode.backSwipeNotDispatched,
+    message: "back sent nothing: the app is in an iPad window that does not fill the screen, where a swipe from the window's edge resizes the window instead of going back.",
+    hint: "Press the app's visible back or close control by its ref, or make its window fill the screen first."
+  )
+
+  static let backWindowCardHungLookup = ErrorPayload(
+    code: RunnerWireErrorCode.backSwipeNotDispatched,
+    message: "back sent nothing: an XCTest query on the app's window in SpringBoard hung before the swipe.",
+    hint: "Take a snapshot to check that the app responds, then retry back."
+  )
+
+  /// The refusal when iPadOS, not the app, would take the back swipe (#6073). On iPadOS 26.5 the edges
+  /// of a window that does not fill the screen are resize handles, and the app never gets the touch.
+  /// SpringBoard's card tells such a window, whose frame it has, from an iPhone-only app under
+  /// Full-Screen Apps, whose card fills the screen and which gets the swipe. When the card cannot be
+  /// read, back swipes as elsewhere; after a hung query it sends nothing.
+  @MainActor
+  private func placedWindowRefusal(_ context: SynthesizedCoordinateContext) -> ErrorPayload? {
+    let window = context.geometry.windowOnScreen.rect
+    guard #available(iOS 26.0, *), requestLitPanel == nil, UIDevice.current.userInterfaceIdiom == .pad,
+      let bundleId = mainOwned.bundleId, let portraitSize = soleDisplayPortraitSize(),
+      !SystemOverlayOwnershipPolicy.fillsScreen(window, portraitSize: portraitSize)
+    else { return nil }
+    let cards = springboard.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "card:\(bundleId):"))
+    let deadlineMs = currentUptimeMs() + Self.navigationBarBackReadBudgetMs
+    switch heldNavigationBarRead(.windowCardLookup, { matchesInOneRead(of: [cards], deadlineMs: deadlineMs) }) {
+    case .read(let found):
+      return Self.isPlacedWindow(window, cardFrames: found.map(\.frame)) ? Self.backInAPlacedWindowRefusal : nil
+    case .unreadable: return nil
+    case .hung: return Self.backWindowCardHungLookup
+    }
+  }
+
+  /// Whether one of the app's SpringBoard cards has the frame of `window`, to within a point.
+  static func isPlacedWindow(_ window: CGRect, cardFrames: [CGRect]) -> Bool {
+    cardFrames.contains { card in
+      [(card.minX, window.minX), (card.minY, window.minY), (card.maxX, window.maxX), (card.maxY, window.maxY)]
+        .allSatisfy { abs($0 - $1) <= 1 }
+    }
   }
 
   /// One back sample, with its capture time kept for the trace.
