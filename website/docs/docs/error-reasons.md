@@ -1200,6 +1200,7 @@ These reasons can come from more than one command.
 | `PROVIDER_SESSION_NOT_OWNED` | The provider session belongs to another tenant. |
 | `MACOS_APP_LEASE_HOST_OWNED` | Only the host administrator releases a `macos-app` lease. |
 | `MACOS_APP_LEASE_HOST_ALLOCATED` | Only the host administrator allocates a `macos-app` lease. |
+| `adc-tunnel-not-ready` | The first connection to a leased ADC device did not succeed: the short time for retries ran out, the device server could not run, or the start was canceled. `details.connection` names the last connection failure, if there was one. |
 | `LEASE_LEDGER_OVERWRITE` | The CLI already tracks an allocated lease and must release or transfer it before it allocates another. |
 | `hosted_lease_grant_refused` | The hosted lease reply named no recognized device, or a device on another target than the connection. |
 
