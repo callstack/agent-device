@@ -97,8 +97,8 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 - Use `snapshot -i` by default in agent loops.
 - On iOS, an accessible container, such as a React Native `Pressable` around a `TextInput`, hides the
   input from the accessibility tree. While the keyboard is visible, a snapshot adds the focused input
-  under its container. The snapshot omits the input if something covers it, if it fills only a
-  small part of the container, or if the app window does not fill the screen.
+  under its container. The snapshot omits the input if something covers it or if the app window
+  does not fill the screen, and can omit an input that fills only a small part of the container.
 - On tvOS, regular snapshots can mark the outer tile as focused when duplicate accessibility
   wrappers collapse. Use `snapshot --raw` to see which wrapper the app reports as focused.
 - On Android, `snapshot -i` also keeps the title and message of a standard alert dialog, so you can see what its buttons confirm.

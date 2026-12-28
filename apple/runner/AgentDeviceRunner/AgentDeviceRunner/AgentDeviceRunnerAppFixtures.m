@@ -1280,9 +1280,9 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
     [parent addSubview:deepField];
   }
 
-  // The shape React Native gives a `Pressable` around `TextInput`s: an accessible container keeps the
-  // inputs out of the tree, while a touch still reaches them. The plain view between them matters: the
-  // tree still lists an input that is a direct subview of the container.
+  // The shape React Native gives a `Pressable` around `TextInput`s: container > plain `content` view >
+  // inputs. The container keeps the inputs out of the tree, while a touch still reaches them. Without
+  // `content`, the inputs would be direct subviews of the container, and the tree would list them.
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-hidden-inputs"]) {
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(20, 120, 300, 54)];
     container.isAccessibilityElement = YES;

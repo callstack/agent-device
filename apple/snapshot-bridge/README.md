@@ -161,7 +161,10 @@ This refusal has capture scope, so the next capture of the same app uses the bri
 An accessible container, such as a React Native `Pressable` around a `TextInput`, keeps the input out of the tree.
 While that input has focus, the tree has a keyboard but no focused node, and the app names the container as its responder.
 The reader reads the responder only for a complete tree with a keyboard and no focused node, so other captures make no extra request.
-If the app names a responder, the reader refuses with `keyboard-focus-outside-tree`, and the route uses the runner, which hit-tests the container and adds the input.
+If the app names a responder, the reader refuses with `keyboard-focus-outside-tree`, and the route uses the runner.
+The refusal does not prove a hidden input, because another focused view can cause it too.
+The runner adds an input only if the responder is a captured container and a hit test finds an input in it with proven focus, process, and parents.
+Otherwise the runner returns its tree unchanged.
 This refusal has capture scope, so the next capture of the same app uses the bridge again.
 
 ## Elements listed twice

@@ -36,8 +36,8 @@ A refusal that gives evidence about the screen, not the app, has capture scope, 
 ADR 0038 states the other fallback rules. `contracts/fixtures/ios-snapshot-bridge-refusals.json` is the one table of refusal scopes.
 The bridge reads one process, so it refuses a tree in which remote web or scene-hosted content (`AXRemoteElement`) can be on screen (`remote-content-boundary`).
 Refs from that tree would target the host views, and XCTest resolves remote elements (#2484).
-It also refuses a complete tree with a keyboard and no focused node when the app names a responder (`keyboard-focus-outside-tree`), because an accessible container then hides the input.
-The runner hit-tests that container and adds the input only if it proves the focus and the container (#6053).
+It also refuses a complete tree with a keyboard and no focused node when the app names a responder (`keyboard-focus-outside-tree`), because an accessible container can then hide the input.
+The refusal does not prove a hidden input. The runner hit-tests the responder and adds an input only if it proves the focus and the container (#6053).
 
 **Ownership.** The Apple platform runtime owns acquisition routing and the generation-scoped fallback.
 `@agent-device/contracts/ios-snapshot` holds the acquisition carrier. `@agent-device/capture-kit` owns host-side snapshot policy, including the clip fold.
