@@ -691,3 +691,51 @@ In a separate check of the hold change (`956fd1ff45`), the app measured
 122.9 ms and 803.5 ms for 120 and 800 ms requests. The latter triggered
 the long-press recognizer. An ordinary press took 22.0 ms in contact.
 Each produced one down and one up. These runs did not time e2e.
+
+### Immediate press after open without a snapshot
+
+Use a disposable iPhone 17 on iOS 26.2 with the same preference visibility
+and experimental lift-only delivery checks as above. Compare a fresh SDK
+and daemon per round with e2e at `7c5e40ba`. Open TapRows with
+`snapshot: false`, then immediately press row 4. End the measurement at
+the app selection event. Exclude first-ever device setup.
+
+The candidate uses one complete launch observation as the first member
+of the quiet pair. The entry expires after 500 ms. A change of process
+or generation invalidates it. The second member and both receiver checks
+are live. Three traces showed one describe during press instead of two,
+with the 200 ms interval intact. Moving the row after launch caused
+another read and selected the new location. The measured export precedes
+the final restriction of the baseline flag to the stabilization loop.
+
+Medians in milliseconds on INV-0292, 12 balanced rounds per engine.
+
+| Stage | Prior SDK | Launch baseline | e2e |
+| --- | ---: | ---: | ---: |
+| Initialization | 126.9 | 125.5 | 113.1 |
+| First press through selection | 431.3 | 387.2 | 385.3 |
+| Initialization through selection | 1669.3 | 1614.4 | 1853.2 |
+
+The median paired press saving was 44.4 ms against the prior SDK.
+The new SDK reached selection first from initialization in all 12 rounds.
+The difference for the isolated first press was small. Warm presses took
+110.3 ms versus 116.3 ms for e2e (16 each). Short searches with a press
+took 1991.7 versus 2804.2 ms (six each). Far searches took 5864.6 versus
+8704.9 ms (two each). These samples describe this fixture only.
+
+### Single-finger gesture checks
+
+On a disposable iPhone 17 with iOS 26.2, record the UIKit contact
+phases, coordinates and selections. A pan and a directional fling
+reached their endpoints in 603.4 and 100.1 ms. Edge and multi-touch
+requests produced no contact. After binding the hold-preserving
+operation in `329c137a44`, a path took 1100.5 ms with a 249.1 ms pause
+and a turn. A held pan moved at 402.7 ms and lifted at 1000.2 ms.
+A drag held for 800.4 ms at the source and 347.4 ms at the destination.
+Each produced one down and one up, with no row activation.
+
+Both horizontal swipes on a horizontal rail scrolled without activation
+(100.7 and 101.1 ms). On the vertical TapRows list, horizontal swipes
+in both directions selected row 6. The app received one continuous
+contact. The e2e reference refused startup with dtuhidd active during
+this separate check. The cause of the activation is unresolved.
