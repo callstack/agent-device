@@ -219,13 +219,13 @@ export function toReplayRepairHintCapture(
  * invariant this amendment forbids: an agent must never see a healthier
  * `screen` in a divergence report than a plain `snapshot` would show it.
  *
- * The capture flags are a CLEAN, fixed divergence-capture policy, NOT the
- * failed action's flags: `snapshotRaw`/`snapshotScope`/`snapshotDepth` from a
- * failed `snapshot --raw`/scoped/`-d` action would narrow or reshape the
- * diagnostic tree below what a plain `snapshot` shows, so they are dropped. The
- * only carried policy is interactive-only (`divergenceCaptureInteractiveOnly` —
- * full for non-rect `get`/`is`/`wait` reads so static-text targets survive,
- * interactive otherwise), matching heal's long-standing rule. The chrome filter
+ * A diagnostic capture uses a clean policy: it drops the failed action's
+ * `snapshotRaw`/`snapshotScope`/`snapshotDepth` to show the full screen.
+ * Pre-dispatch verification of a recorded `is` instead uses that step's
+ * capture options to match the actual assertion; a failure then gets a
+ * separate full diagnostic capture. Both use the interactive-only policy
+ * (`divergenceCaptureInteractiveOnly`: full for non-rect `get`/`is`/`wait`
+ * reads, interactive otherwise). The chrome filter
  * (`collectSettleChromeRefs`) and the meaningful-target filter stay layered ON
  * TOP of this full capture as FILTERS, never as a narrower scoping.
  */
@@ -263,6 +263,8 @@ export async function captureDivergenceObservation(params: {
   logPath: string;
   action: ReplayReportAction;
   retryLaunchRace?: boolean;
+  /** Only pre-dispatch verification can use the assertion's projection. */
+  verificationFlags?: Pick<CommandFlags, 'snapshotRaw' | 'snapshotScope' | 'snapshotDepth'>;
   signal?: AbortSignal;
 }): Promise<DivergenceObservation> {
   const { session, observationStore, logPath, action, retryLaunchRace = false, signal } = params;
@@ -274,7 +276,7 @@ export async function captureDivergenceObservation(params: {
       action.targetEvidence?.id !== undefined ||
       action.targetEvidence?.rect !== undefined);
   const request = {
-    flags: divergenceCaptureFlags(action),
+    flags: { ...divergenceCaptureFlags(action), ...params.verificationFlags },
     logPath,
     ...(includeRects ? { includeRects } : {}),
   };
