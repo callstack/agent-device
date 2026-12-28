@@ -480,7 +480,20 @@ test('a native path retains each timed waypoint and lifts without scroll settlin
 });
 test('a fling requires an unchanged app viewport with no system origin', async () => {
   const { performDirectionalFlingPlan: send, gestureViewport } = setup();
-  const plan = { ...path.plan, intent: 'fling', executionProfile: 'endpoint-hold' } as const;
+  const plan = {
+    ...path.plan,
+    intent: 'fling',
+    executionProfile: 'endpoint-hold',
+    pointers: [
+      {
+        pointerId: 0,
+        samples: [
+          { point, offsetMs: 0 },
+          { point: { x: 200, y: 120 }, offsetMs: 500 },
+        ],
+      },
+    ],
+  } as const;
   await expect(gestureViewport({ ...path, scope: 'display' })).rejects.toMatchObject(refused);
   await expect(send({ plan })).rejects.toMatchObject(refused);
   await expect(send({ ...path, options: { appBundleId: 'dev.other' } })).rejects.toMatchObject(
@@ -495,6 +508,15 @@ test('a fling requires an unchanged app viewport with no system origin', async (
     await expect(send({ ...path, plan: { ...plan, ...change } })).rejects.toMatchObject(refused);
   expect(sendSimulatorContact).not.toHaveBeenCalled();
   await send({ ...path, plan });
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      points: [
+        { ...point, ms: 0 },
+        { x: 200, y: 120, ms: 100 },
+        { x: 200, y: 120, ms: 600 },
+      ],
+    }),
+  );
   expect(delivered).toHaveBeenCalledTimes(1);
 });
 test('an unproven keyboard state prevents contact even with a supplied viewport', async () => {

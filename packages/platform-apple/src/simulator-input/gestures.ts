@@ -12,6 +12,9 @@ import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { inside, portraitOwner } from './owner.ts';
 import type { SimulatorContact } from './contact.ts';
 
+// RunnerSwipePointerPath moves for 100 ms. The plan duration is the hold at the destination.
+const SWIPE_TRAVEL_MS = 100;
+
 function refuse(message: string): never {
   throw discloseDispatch(
     new AppError('COMMAND_FAILED', message, { reason: 'simulator_gesture_unproven' }),
@@ -72,6 +75,16 @@ export function nativeGestures(
       });
       return { ...primary, additional };
     });
+    if (plan.topology === 'single' && plan.executionProfile === 'endpoint-hold') {
+      const [start, end] = points;
+      if (!start || !end || points.length !== 2)
+        refuse('An endpoint swipe requires exactly two points.');
+      return send(pid, [
+        start,
+        { ...end, ms: SWIPE_TRAVEL_MS },
+        { ...end, ms: SWIPE_TRAVEL_MS + plan.durationMs },
+      ]);
+    }
     await send(pid, points);
   }
   return {
