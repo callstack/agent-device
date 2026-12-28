@@ -123,7 +123,7 @@ describe('Provider-backed integration Android find flow', () => {
       else
         assert.doesNotMatch(
           String(tool.structuredContent?.hint),
-          /\bfind (?!"<text>" list)/,
+          /\bfind (?!text "<text>" list)/,
           label,
         );
     }

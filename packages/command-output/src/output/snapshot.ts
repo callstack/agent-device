@@ -104,18 +104,18 @@ function formatUnchangedSnapshotText(unchanged: SnapshotUnchanged): string {
   if (unchanged.scope) {
     return [
       `Scoped snapshot unchanged for scope "${unchanged.scope}" since previous read ${age} ago.`,
-      'Previous refs in this scope remain valid. Use find <text> list, get, or is for a targeted query, or --force-full to re-emit.',
+      'Previous refs in this scope remain valid. Use get or is for a targeted query, or --force-full to re-emit.',
     ].join('\n');
   }
   if (unchanged.interactiveOnly) {
     return [
       `Interactive snapshot unchanged since previous read ${age} ago.`,
-      `${unchanged.nodeCount} visible nodes are unchanged. Previous @e refs are still valid. Use find <text> list, get, or is for a targeted query, or --force-full to re-emit.`,
+      `${unchanged.nodeCount} visible nodes are unchanged. Previous @e refs are still valid. Use get or is for a targeted query, or --force-full to re-emit.`,
     ].join('\n');
   }
   return [
     `Snapshot unchanged since previous read ${age} ago.`,
-    'Refs from the previous snapshot are still valid. Use --force-full to re-emit the tree, or use find <text> list, get, or is for a targeted query.',
+    'Refs from the previous snapshot are still valid. Use --force-full to re-emit the tree, or use get or is for a targeted query.',
   ].join('\n');
 }
 

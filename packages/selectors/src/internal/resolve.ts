@@ -154,10 +154,10 @@ export function listSelectorChainMatches(
 }
 
 const SELECTOR_NO_MATCH_HINT =
-  'Selector text/label values match exactly (quote multi-word values: text="Sign in"). Run snapshot -i to see current elements and refs, or use find "<text>" list for contains matching.';
+  'Selector text/label values match exactly (quote multi-word values: text="Sign in"). Run snapshot -i to see current elements and refs, or use find text "<text>" list for contains matching.';
 
 const SELECTOR_NOT_UNIQUE_HINT =
-  'Add more terms to disambiguate (e.g. role=button text="Sign in") or use an @ref from snapshot -i; find "<text>" list shows the candidates.';
+  'Add more terms to disambiguate (e.g. role=button text="Sign in") or use an @ref from snapshot -i; find text "<text>" list shows the candidates.';
 
 export const STALE_REF_HINT =
   'Snapshot refs expire when the UI changes. Run snapshot -i and retry with a fresh @ref.';

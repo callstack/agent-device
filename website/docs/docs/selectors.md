@@ -126,7 +126,7 @@ Not every snapshot reports `appname` and `windowtitle`; `agent-device help selec
 ones that do.
 
 Text values match the whole field, ignoring case and extra whitespace: `label="sign in"` matches
-`Sign In` but not `Sign In Now`. For partial matches, use `find "<text>" list`.
+`Sign In` but not `Sign In Now`. For partial matches, use `find text "<text>" list`.
 
 On web, `agent-device click id=reply-beta` targets a button such as
 `<button data-testid="reply-beta">Reply</button>`. Web snapshots with bounds use

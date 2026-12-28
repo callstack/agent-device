@@ -283,11 +283,19 @@ test('the façade exposes no resolver at all, and the engine door exposes only t
   }
 });
 
-test('selector recovery hints suggest only the read-only find', () => {
+test('selector recovery hints suggest a find that still lists once the shell drops its quotes', () => {
   const diagnostics = [[], [{ selector: 'label="Save"', matches: 2 }]];
   for (const entry of diagnostics) {
     const hint = selectorsFacade.selectorFailureHint(entry);
-    assert.match(hint, /find "<text>" list/);
-    assert.doesNotMatch(hint, /\bfind (?!"<text>" list)/);
+    assert.doesNotMatch(hint, /\bfind (?!text "<text>" list)/);
+    const [suggested] = /find text "<text>" list/.exec(hint) ?? [];
+    assert.ok(suggested, hint);
+    // `text` is also a locator name, the query that a shorter form would misread.
+    const args = suggested.replace('"<text>"', 'text').split(' ').slice(1);
+    assert.deepEqual(selectorsFacade.parseFindArgs(args), {
+      locator: 'text',
+      query: 'text',
+      action: 'list',
+    });
   }
 });
