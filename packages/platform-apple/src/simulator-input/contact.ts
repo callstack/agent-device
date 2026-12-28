@@ -34,7 +34,7 @@ type Report = Readonly<{ ok: boolean; delivery: Delivery; reason?: string; messa
 
 const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete', 'sent'];
 const MAX_POINTS = 2_000;
-const MAX_DURATION_MS = 10_000;
+export const MAX_CONTACT_DURATION_MS = 10_000;
 const MAX_REPORT_CHARS = 16_384;
 /** Above every limit of the helper itself: its start, its preparation, a settled scroll and its last report. */
 const HELPER_MARGIN_MS = 25_000;
@@ -175,7 +175,7 @@ function contactPlan(contact: SimulatorContact): string {
     first?.ms === 0 &&
     last !== undefined &&
     last.ms > 0 &&
-    last.ms <= MAX_DURATION_MS &&
+    last.ms <= MAX_CONTACT_DURATION_MS &&
     points.every(
       ({ x, y, ms }, index) =>
         Number.isFinite(x) &&

@@ -391,3 +391,46 @@ test('press starts the sender before reading the tree, without blocking capture'
     runtime.abort();
   }
 });
+
+test('one verified press honors explicit holds without replaying the probe', async () => {
+  for (const holdMs of [1, 120, 800, 10000]) {
+    const { querySelector, tapPoint, nativeHitTest } = setup();
+    await querySelector(probe);
+    const held = { ...tap, options: { ...tap.options, holdMs } };
+    await tapPoint(held);
+    await expect(tapPoint(held)).rejects.toMatchObject(refused);
+    expect(nativeHitTest).toHaveBeenCalledTimes(2);
+    expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        points: [
+          { ...point, ms: 0 },
+          { ...point, ms: holdMs },
+        ],
+      }),
+    );
+  }
+});
+
+test('a hold refuses changed receivers, invalid timing and repeated contacts', async () => {
+  for (const change of [
+    { holdMs: -1 },
+    { holdMs: 1.5 },
+    { holdMs: 10001 },
+    { count: 2 },
+    { doubleTap: true },
+  ]) {
+    const { querySelector, tapPoint } = setup();
+    await querySelector(probe);
+    await expect(
+      tapPoint({ ...tap, options: { ...tap.options, holdMs: 800, ...change } }),
+    ).rejects.toMatchObject(refused);
+    expect(sendSimulatorContact).not.toHaveBeenCalled();
+  }
+  const { querySelector, tapPoint, nativeHitTest } = setup();
+  await querySelector(probe);
+  nativeHitTest.mockResolvedValueOnce({ ...hit, node: { ...node, identifier: 'other' } });
+  await expect(
+    tapPoint({ ...tap, options: { ...tap.options, holdMs: 800 } }),
+  ).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+});

@@ -15,6 +15,7 @@ import {
 import type { Point } from '@agent-device/kernel/snapshot';
 import { simulatorAddressFor } from '../core/simctl.ts';
 import {
+  MAX_CONTACT_DURATION_MS,
   prepareSimulatorContact,
   prewarmSimulatorInput,
   sendSimulatorContact,
@@ -361,7 +362,9 @@ export function bindNativeSimulatorInput(
       if (
         options.button !== 'primary' ||
         options.count !== 1 ||
-        options.holdMs ||
+        !Number.isInteger(options.holdMs) ||
+        options.holdMs < 0 ||
+        options.holdMs > MAX_CONTACT_DURATION_MS ||
         options.doubleTap ||
         options.jitterPx ||
         options.intervalMs ||
@@ -369,7 +372,7 @@ export function bindNativeSimulatorInput(
         execution?.surface === 'springboard'
       )
         refuse('only single primary taps are supported');
-      await press(point, proof.hit, 20);
+      await press(point, proof.hit, options.holdMs || 20);
     },
     longPressPoint: async ({
       point,
@@ -384,7 +387,8 @@ export function bindNativeSimulatorInput(
         !targetIdentifier?.trim() ||
         execution?.surface === 'springboard' ||
         !Number.isInteger(durationMs) ||
-        durationMs <= 0
+        durationMs <= 0 ||
+        durationMs > MAX_CONTACT_DURATION_MS
       )
         refuse('a uniquely identified app target and a positive hold duration are required');
       const { hit } = await identifiedReceiver(appBundleId, point, targetIdentifier);
