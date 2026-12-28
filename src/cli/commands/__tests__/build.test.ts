@@ -139,7 +139,7 @@ test('lists all tracked omissions and accepts only explicit overrides through th
     '--max-build-minutes',
     '5',
   );
-  assert.match(summary, /Would send up to 2 files, 4 bytes to fake/);
+  assert.match(summary, /Would send 2 files, 4 bytes to fake/);
   assert.match(summary, /file names only/);
   assert.doesNotMatch(summary, /"clean"|"gone"/);
   assert.match(summary, /Omitted 1 \(missing\)/);

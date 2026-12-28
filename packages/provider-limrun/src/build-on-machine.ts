@@ -3,7 +3,7 @@ import Limrun from '@limrun/api';
 import type { MachineBuild, MachineBuildRequest } from 'agent-device/plugins';
 import { AppError } from '@agent-device/kernel/errors';
 import { BUILD, compileProject, type XcodeClient } from './build-compile.ts';
-import { fromLockfile, machineInput } from './build-input.ts';
+import { machineInput } from './build-input.ts';
 import { downloadLimrunFile } from './download-file.ts';
 import { LIMRUN_INSTANCE_CLIENT_LOGGING, LIMRUN_ORG_CLIENT_LOGGING } from './client-options.ts';
 
@@ -51,10 +51,7 @@ async function packApp(xcode: XcodeClient, env: string[], signal: AbortSignal) {
 }
 
 export async function prepareLimrunBuild(request: MachineBuildRequest): Promise<MachineBuild> {
-  const { expoAppDir, syncDir, reactNative, configuration, ...project } = await fromLockfile(
-    request,
-    await machineInput(request),
-  );
+  const { expoAppDir, reactNative, configuration, ...project } = await machineInput(request);
   return async (machine, context) => {
     const { signal, log, stage } = context;
     const xcode = await compileProject({
@@ -68,7 +65,6 @@ export async function prepareLimrunBuild(request: MachineBuildRequest): Promise<
       context,
       secrets: [machine.token],
       project: { ...project, configuration },
-      syncDir,
       async beforeCompile(machineClient) {
         if ((await runOnMachine(machineClient, MARK_START, signal)) !== 0)
           throw new Error('Could not prepare the build machine.');

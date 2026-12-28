@@ -42,7 +42,7 @@ async function staged(files: Record<string, string>, options: Partial<MachineBui
   const stream = { on: vi.fn() };
   const done = { stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' };
   sdk.xcodebuild.mockReturnValue(done);
-  sdk.run.mockResolvedValue({ exitCode: 0 });
+  sdk.run.mockReturnValue(Object.assign(Promise.resolve(done), done));
   sdk.createClient.mockResolvedValue(sdk);
   const log = vi.fn();
   const context = { signal: new AbortController().signal, stage: vi.fn(), log };
@@ -112,127 +112,109 @@ test.each<[string, Record<string, string>, Partial<MachineBuildRequest>, object]
   },
 );
 
-const rn = (more: object = {}) =>
-  JSON.stringify({ dependencies: { expo: '58', 'react-native': '0.89' }, ...more });
-const local = (version: string) => rn({ devDependencies: { shared: version } });
-const rootLock = { 'package.json': '{}', 'package-lock.json': '' };
-const nested = { ...rootLock, 'app/package.json': rn(), 'app/yarn.lock': '' };
-const nestedBare = {
-  ...rootLock,
-  'app/yarn.lock': '',
-  ...Object.fromEntries(Object.entries(bare).map(([name, text]) => ['app/' + name, text])),
-};
-const whole = { reactNative: { expoAppDir: 'app' } };
-const workspace = 'ios/Demo.xcworkspace';
+const lock = { 'package.json': '{}', 'package-lock.json': '' };
+const app = { ...lock, 'apps/my.app/package.json': expo };
+const nested = { ...app, 'apps/my.app/package-lock.json': '' };
+const install = (command: string, cwd = 'apps/my.app') => [command, { cwd, env: [] }];
+const pnpm = 'pnpm install --frozen-lockfile';
 
-test.each<[string, Record<string, string>, string, string, object, object | undefined]>([
-  ['an app with its own lockfile', nested, 'app', 'app', {}, undefined],
-  ['a bare app with its own lockfile', nestedBare, 'app', 'app', { workspace }, undefined],
-  ['a bare app from its ios folder', nestedBare, 'app/ios', 'app', { workspace }, undefined],
+test.each<[string, Record<string, string>, string, unknown[] | undefined]>([
+  ['npm', nested, 'apps/my.app', install('npm ci')],
+  [
+    'npm shrinkwrap',
+    { ...app, 'apps/my.app/npm-shrinkwrap.json': '' },
+    'apps/my.app',
+    install('npm ci'),
+  ],
+  [
+    'Yarn',
+    { ...app, 'apps/my.app/yarn.lock': '' },
+    'apps/my.app',
+    install('yarn install --frozen-lockfile'),
+  ],
+  [
+    'Bun',
+    { ...app, 'apps/my.app/bun.lock': '' },
+    'apps/my.app',
+    install('bun install --frozen-lockfile'),
+  ],
+  [
+    'pnpm outside the workspace above',
+    { ...app, 'apps/my.app/pnpm-lock.yaml': '', 'pnpm-lock.yaml': 'importers:\n\n  .: {}\n' },
+    'apps/my.app',
+    install(pnpm + ' --ignore-workspace'),
+  ],
+  [
+    'pnpm with its own workspace file',
+    { ...app, 'apps/my.app/pnpm-lock.yaml': '', 'apps/my.app/pnpm-workspace.yaml': '' },
+    'apps/my.app',
+    install(pnpm),
+  ],
   [
     'a workspace below the Git root',
+    { ...app, 'apps/yarn.lock': '' },
+    'apps/my.app',
+    install('yarn install --frozen-lockfile', 'apps'),
+  ],
+  [
+    'bare React Native from its ios folder',
     {
-      ...rootLock,
-      'js/package.json': '{"workspaces":["apps/*"]}',
-      'js/bun.lock': '',
-      'js/apps/a/package.json': local('workspace:*'),
+      ...lock,
+      'app/yarn.lock': '',
+      ...Object.fromEntries(Object.entries(bare).map(([name, text]) => ['app/' + name, text])),
     },
-    'js/apps/a',
-    'js',
-    {},
-    { reactNative: { expoAppDir: 'apps/a' } },
+    'app/ios',
+    install('yarn install --frozen-lockfile', 'app'),
   ],
+  ...Object.entries({
+    'package-lock.json': '{\n  "packages": {\n    "apps/my.app": {\n',
+    'bun.lock': '{\n  "workspaces": {\n    "apps/my.app": {\n',
+    'pnpm-lock.yaml': 'importers:\n\n  apps/my.app:\n    dependencies:\n',
+    'yarn.lock': '"demo@workspace:*, demo@workspace:apps/my.app":\n',
+  }).map(([file, text]): [string, Record<string, string>, string, undefined] => [
+    `no install for a member in ${file}`,
+    { ...nested, [file]: text },
+    'apps/my.app',
+    undefined,
+  ]),
+  ['no install for one lockfile at the root', app, 'apps/my.app', undefined],
+  ['no install for a root app', { ...lock, 'package.json': expo }, '.', undefined],
+  ['no install for a root app from its ios folder', { ...bare, 'yarn.lock': '' }, 'ios', undefined],
   [
-    'an app that the root workspaces do not list',
-    { ...nested, 'package.json': '{"workspaces":["packages/*"]}' },
+    'no install for a native app',
+    { ...lock, 'app/yarn.lock': '', 'app/Demo.xcodeproj/project.pbxproj': settings('Debug') },
     'app',
-    'app',
-    {},
     undefined,
   ],
-  [
-    'an app with a local dependency inside its folder',
-    { ...nested, 'app/package.json': local('file:./modules/x') },
-    'app',
-    'app',
-    {},
-    undefined,
-  ],
-  ...['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock'].map(
-    (lock): [string, Record<string, string>, string, string, object, object] => [
-      `a workspace with one ${lock}`,
-      { 'package.json': '{"workspaces":["app"]}', [lock]: '', 'app/package.json': rn() },
-      'app',
-      '.',
-      {},
-      whole,
-    ],
-  ),
-  ...['file:../x', 'link:../x', '../x', 'workspace:*'].map(
-    (version): [string, Record<string, string>, string, string, object, object] => [
-      `an app that depends on ${version}`,
-      { ...nested, 'app/package.json': local(version) },
-      'app',
-      '.',
-      {},
-      whole,
-    ],
-  ),
-  ...['["./a*/"]', '{"packages":["{app,web}"]}'].map(
-    (list): [string, Record<string, string>, string, string, object, object] => [
-      `an app that the root lists in ${list}`,
-      { ...nested, 'package.json': `{"workspaces":${list}}` },
-      'app',
-      '.',
-      {},
-      whole,
-    ],
-  ),
-  ['no lockfile', { 'package.json': '{}', 'app/package.json': rn() }, 'app', '.', {}, whole],
-  ['an app at the Git root', { 'package.json': rn(), 'yarn.lock': '' }, '.', '.', {}, undefined],
-  [
-    'a native app without package.json',
-    { ...rootLock, 'app/yarn.lock': '', 'app/Demo.xcodeproj/project.pbxproj': settings('Debug') },
-    'app',
-    '.',
-    { project: 'app/Demo.xcodeproj' },
-    undefined,
-  ],
-])('syncs the right folder for %s', async (_, files, projectDir, folder, want, options) => {
-  const { run, log } = await staged(files, { projectDir });
+])('installs below the Git root: %s', async (_, files, projectDir, want) => {
+  const { run } = await staged(files, { projectDir });
   await run();
-  const [synced] = sdk.sync.mock.calls[0]!;
-  expect(sdk.xcodebuild).toHaveBeenCalledWith(expect.objectContaining(want), options);
-  const root = path.join(synced, path.relative(folder, '.'));
-  await expect(fs.access(path.join(root, Object.keys(files)[0]!))).resolves.toBeUndefined();
-  expect(path.relative(root, synced) || '.').toBe(folder);
-  const notes = log.mock.calls.flat().filter((line: string) => line.includes('--send-file'));
-  expect(notes).toHaveLength(folder === '.' ? 0 : 1);
-  if (folder !== '.') expect(notes[0]).toContain(JSON.stringify(folder));
+  const before = sdk.run.mock.calls.slice(0, -2);
+  expect(before).toEqual(want ? [want] : []);
+  expect(sdk.run.mock.calls.at(-2)![0]).toBe(MARK_START);
+  expect(sdk.xcodebuild).toHaveBeenCalledOnce();
 });
 
-test('sends the whole repository when a link leaves the app folder', async () => {
-  const { prepare, run } = await staged(nested, { projectDir: 'app' });
-  await prepare();
-  await run();
-  const [folder] = sdk.sync.mock.calls[0]!;
-  await fs.symlink('../package.json', path.join(folder, 'shared.json'));
-  await run();
-  expect(sdk.sync.mock.calls[1]![0]).toBe(path.dirname(folder));
-});
-
-test('names files from the Git root when only the app folder is sent', async () => {
-  const { run, stream } = await staged(nested, { projectDir: 'app' });
+test('ends the build when the nested install fails, with its values hidden', async () => {
+  const { run, stream, log } = await staged(nested, { projectDir: 'apps/my.app' });
   stream.on.mockImplementation((_event: string, append: (text: string) => void) =>
-    append('/Users/limrun/work/source/ios/A.swift:1: error: bad\n'),
+    append('npm error 401 variable-secret\n'),
   );
-  sdk.xcodebuild.mockReturnValue({
+  sdk.run.mockReturnValue({
     stdout: stream,
-    stderr: stream,
-    exitCode: 65,
+    stderr: { on: vi.fn() },
+    exitCode: 1,
     status: 'FAILED',
   });
-  await expect(run()).rejects.toThrow('Xcode build failed. app/ios/A.swift:1: error: bad');
+  await expect(run({ TOKEN: 'variable-secret' })).rejects.toMatchObject({
+    message: 'npm ci failed in "apps/my.app". npm error 401 [redacted]',
+    details: { reason: 'limrun_build_install_failed' },
+  });
+  expect(sdk.run.mock.calls).toEqual([
+    ['npm ci', { cwd: 'apps/my.app', env: ['TOKEN=variable-secret'] }],
+  ]);
+  expect(log).toHaveBeenCalledWith('Installing dependencies in "apps/my.app".');
+  expect(sdk.xcodebuild).not.toHaveBeenCalled();
 });
 
 test.each([

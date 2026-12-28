@@ -35,13 +35,7 @@ async function nativeProject(root: string, dir: string) {
   }
 }
 
-type BuildInput = {
-  project?: string;
-  workspace?: string;
-  expoAppDir?: string;
-  /** The staged folder to sync when it is not the whole repository. Other paths are relative to it. */
-  syncDir?: string;
-};
+type BuildInput = { project?: string; workspace?: string; expoAppDir?: string };
 
 export async function buildInput(request: BuildRequest): Promise<BuildInput> {
   const { target, maxMinutes, sourceDir, projectDir, configuration } = request;
@@ -106,68 +100,44 @@ function appFolder(dir: string) {
   return path.posix.basename(dir) === 'ios' ? path.posix.dirname(dir) : dir;
 }
 
-const LOCKFILE =
-  /^(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/;
+const INSTALLS = {
+  'bun.lock': 'bun install --frozen-lockfile',
+  'bun.lockb': 'bun install --frozen-lockfile',
+  'pnpm-lock.yaml': 'pnpm install --frozen-lockfile',
+  'yarn.lock': 'yarn install --frozen-lockfile',
+  'package-lock.json': 'npm ci',
+  'npm-shrinkwrap.json': 'npm ci',
+};
 
 /**
- * The machine installs dependencies only at the synced root. For a React Native or Expo app, that is
- * the nearest folder with a lockfile, unless the app needs files outside that folder.
+ * The install that a React Native or Expo app below the Git root needs. The machine itself installs
+ * only at the Git root, which covers the members of a workspace there.
  */
-export async function fromLockfile<T extends BuildInput>(request: MachineBuildRequest, input: T) {
+export async function nestedInstall(request: MachineBuildRequest, expoAppDir?: string) {
   const { sourceDir, projectDir } = request;
-  if (projectDir === '.') return input;
-  const app = input.expoAppDir ?? appFolder(stagedDir(projectDir));
-  const manifest = await readable(app, () => readManifest(sourceDir, app));
-  if (!manifest?.dependencies?.expo && !manifest?.dependencies?.['react-native']) return input;
-  let syncDir = app;
-  while (
-    syncDir !== '.' &&
-    !(await fs.readdir(path.join(sourceDir, syncDir))).some((file) => LOCKFILE.test(file))
-  )
-    syncDir = path.posix.dirname(syncDir);
-  if (syncDir === '.' || (await needsOutside(sourceDir, syncDir, app))) return input;
-  const inside = (file?: string) => (file && path.posix.relative(syncDir, file)) || undefined;
-  return {
-    ...input,
-    project: inside(input.project),
-    workspace: inside(input.workspace),
-    expoAppDir: inside(input.expoAppDir),
-    syncDir,
-  };
-}
-
-async function needsOutside(sourceDir: string, root: string, app: string) {
-  const read = async (dir: string) =>
-    (await readable(dir, () => readManifest(sourceDir, dir))) ?? {};
-  const outside = (from: string, target: string) =>
-    path.relative(root, path.join(from, target)).split(path.sep)[0] === '..';
-  for (const dir of [app, root]) {
-    const { dependencies, devDependencies, optionalDependencies, ...rest } = await read(dir);
-    const groups = [dependencies, devDependencies, optionalDependencies];
-    for (const group of [...groups, rest.overrides, rest.resolutions])
-      for (const version of Object.values(group ?? {}).map(String)) {
-        if (version.startsWith('workspace:') && root === app && !rest.workspaces) return true;
-        const target = version.replace(/^(?:file|link|portal):/, '');
-        if (target.startsWith('.') && outside(dir, target)) return true;
-      }
+  if (projectDir === '.') return;
+  const app = expoAppDir ?? appFolder(stagedDir(projectDir));
+  // A selected native project builds even when the package.json next to it is broken.
+  const manifest = await readManifest(sourceDir, app).catch(() => undefined);
+  if (!(manifest?.dependencies?.expo ?? manifest?.dependencies?.['react-native'])) return;
+  let install: { cwd: string; command: string } | undefined;
+  for (let dir = app; ; dir = path.posix.dirname(dir)) {
+    const files = await fs.readdir(path.join(sourceDir, dir));
+    const locks = Object.entries(INSTALLS).filter(([lockfile]) => files.includes(lockfile));
+    const member = path.posix.relative(dir, app).replaceAll(/[^\w/]/g, String.raw`\$&`);
+    // How npm and Bun, pnpm, and Yarn 2 or later name the folder of a workspace member.
+    const names = `^\\s+"${member}": \\{|^ {2}'?${member}'?:(?: \\{\\})?\\s*$|@workspace:${member}[",]`;
+    if (install) {
+      const read = locks.map(([file]) => fs.readFile(path.join(sourceDir, dir, file), 'utf8'));
+      if (new RegExp(names, 'm').test((await Promise.all(read)).join('\n'))) return;
+    } else if (locks[0] && dir !== '.') {
+      const [lockfile, command] = locks[0];
+      // Without its own workspace file, pnpm would install the workspace above and skip this folder.
+      const alone = lockfile === 'pnpm-lock.yaml' && !files.includes('pnpm-workspace.yaml');
+      install = { cwd: dir, command: command + (alone ? ' --ignore-workspace' : '') };
+    }
+    if (dir === '.') return install;
   }
-  for (let dir = root; dir !== '.';) {
-    dir = path.posix.dirname(dir);
-    const { workspaces } = await read(dir);
-    const member = path.posix.relative(dir, app);
-    const listed = [workspaces?.packages ?? workspaces ?? []]
-      .flat()
-      .some((glob: string) => path.posix.matchesGlob(member, path.posix.join(glob, '.')));
-    if (listed) return true;
-  }
-  // The SDK refuses a link that leaves the synced folder.
-  const options = { recursive: true, withFileTypes: true } as const;
-  for (const entry of await fs.readdir(path.join(sourceDir, root), options)) {
-    if (!entry.isSymbolicLink()) continue;
-    const target = await fs.readlink(path.join(entry.parentPath, entry.name));
-    if (outside(path.relative(sourceDir, entry.parentPath), target)) return true;
-  }
-  return false;
 }
 
 type MachineInput = BuildInput & {

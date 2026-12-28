@@ -17,7 +17,7 @@ import {
   LIMRUN_SINGLE_ATTEMPT,
 } from './client-options.ts';
 import { BUILD, compileProject } from './build-compile.ts';
-import { buildInput, fromLockfile } from './build-input.ts';
+import { buildInput } from './build-input.ts';
 import { downloadLimrunFile } from './download-file.ts';
 import { safeTerminationReason } from './error-text.ts';
 import { limrunHeaderOptions } from './runtime-instance.ts';
@@ -76,7 +76,7 @@ async function compile(
   request: BuildRequest,
   context: BuildContext,
   signedUploadUrl: string,
-  { expoAppDir, syncDir, ...input }: Awaited<ReturnType<typeof buildInput>>,
+  { expoAppDir, ...input }: Awaited<ReturnType<typeof buildInput>>,
 ) {
   const configuration =
     request.configuration === 'debug' ? 'Debug' : request.configuration && 'Release';
@@ -86,7 +86,6 @@ async function compile(
     context,
     secrets: [instance.status.token, signedUploadUrl, context.env.AGENT_DEVICE_BUILD_KEY],
     project: { scheme: request.target, configuration, ...input },
-    syncDir,
     options: { upload: { signedUploadUrl }, ...(expoAppDir && { reactNative: { expoAppDir } }) },
     async explain(interrupted) {
       const current: Pick<Instance, 'status'> | undefined = await api.xcodeInstances
@@ -158,7 +157,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       ...BUILD.asset,
       dispatched: 'no',
     });
-  const input = await fromLockfile(request, await buildInput(request));
+  const input = await buildInput(request);
   const api = await buildClient(apiKey);
   const { signal } = context;
   if (signal.aborted) throw discloseDispatch(createRequestCanceledError(), 'no');

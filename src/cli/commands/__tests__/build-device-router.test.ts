@@ -228,7 +228,7 @@ test('a preview lists the files without a price or with a cap that is too low', 
   assert.match(low, /does not fit in --max-usd. It can cost up to \$1.25/);
   assert.doesNotMatch(low, /To build/);
   Reflect.deleteProperty(host.env, 'AGENT_DEVICE_CLOUD_API_KEY_ORIGIN');
-  assert.match(await preview(host), /Would send up to 1 file.*\nCloud API origin differs/);
+  assert.match(await preview(host), /Would send 1 file.*\nCloud API origin differs/);
   await expect(preview(host, '--max-usd x')).rejects.toThrow(/positive amount/);
 });
 

@@ -1212,6 +1212,7 @@ These reasons can come from more than one command.
 | `limrun_build_time_limit` | The Xcode machine reached the hard time limit. Increase --max-build-minutes to retry. |
 | `limrun_build_stopped` | The machine stopped or the SDK stopped receiving build results. |
 | `limrun_build_failed` | The Xcode workspace could not sync or compile the project. |
+| `limrun_build_install_failed` | The dependencies of an app with its own lockfile did not install. Fix the reported install error. |
 | `limrun_build_asset_unavailable` | The build account needs permission to upload and download the app. |
 | `limrun_build_app_not_found` | The build passed, but the machine has no single app to return. Name the app's scheme with --scheme. |
 | `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |

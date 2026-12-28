@@ -72,17 +72,17 @@ function setup() {
   }));
   const sync = vi.fn().mockResolvedValue({});
   const stream = { on: vi.fn() };
-  const xcodebuild = vi
-    .fn()
-    .mockReturnValue({ stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' });
-  api.createClient.mockResolvedValue({ sync, xcodebuild });
+  const done = { stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' };
+  const xcodebuild = vi.fn().mockReturnValue(done);
+  const install = vi.fn().mockReturnValue(done);
+  api.createClient.mockResolvedValue({ sync, xcodebuild, run: install });
   sdk.assets.getOrCreate.mockResolvedValue({
     id: 'asset',
     signedUploadUrl: 'upload',
     signedDownloadUrl: 'download',
   });
   sdk.assets.delete.mockResolvedValue(undefined);
-  return { api, run, context, controller, sync, xcodebuild, stream };
+  return { api, run, context, controller, sync, install, xcodebuild, stream };
 }
 
 test('creates one cold, labelled, time-limited machine, syncs every staged path and deletes both resources', async () => {
@@ -401,6 +401,60 @@ test('keeps the first 20 distinct compiler errors across chunks without streamin
   expect(context.log.mock.calls.flat().join(' ')).not.toMatch(/error|noise/);
 });
 
+async function nestedApp(manifest = '{"dependencies":{"expo":"*"}}') {
+  const sourceDir = await mkdtempForTest('build-input-');
+  const dir = path.join(sourceDir, 'demo');
+  await fs.mkdir(dir);
+  await fs.writeFile(path.join(dir, 'package.json'), manifest);
+  await fs.writeFile(path.join(dir, 'package-lock.json'), '{}');
+  return { sourceDir, projectDir: 'demo' };
+}
+
+test('installs a nested app before the compile and syncs the entire staged repo', async () => {
+  const { run, sync, install, xcodebuild } = setup();
+  const source = await nestedApp();
+  await run(source);
+  expect(sync).toHaveBeenCalledWith(source.sourceDir, expect.anything());
+  expect(install).toHaveBeenCalledExactlyOnceWith('npm ci', { cwd: 'demo', env: [] });
+  expect(install).toHaveBeenCalledBefore(xcodebuild);
+  expect(xcodebuild.mock.calls[0]![1]).toMatchObject({ reactNative: { expoAppDir: 'demo' } });
+});
+
+test('builds a selected native project next to a broken package.json', async () => {
+  const { run, install, xcodebuild } = setup();
+  const source = await nestedApp('{');
+  await fs.mkdir(path.join(source.sourceDir, 'demo', 'Demo.xcodeproj'));
+  await run(source);
+  expect(install).not.toHaveBeenCalled();
+  expect(xcodebuild).toHaveBeenCalledOnce();
+});
+
+test('cancels a nested install and releases the machine', async () => {
+  const { run, controller, api, install, xcodebuild, stream } = setup();
+  const work = Promise.withResolvers<never>();
+  const kill = vi.fn(async () => work.reject(controller.signal.reason));
+  install.mockReturnValue(Object.assign(work.promise, { stdout: stream, stderr: stream, kill }));
+  stream.on.mockImplementationOnce(() => controller.abort());
+  await expect(run(await nestedApp())).rejects.toHaveProperty('name', 'AbortError');
+  expect(kill).toHaveBeenCalledOnce();
+  expect(api.delete).toHaveBeenCalledOnce();
+  expect(xcodebuild).not.toHaveBeenCalled();
+});
+
+test('reports the time limit when it ends a nested install', async () => {
+  const { run, api, install } = setup();
+  install.mockImplementation(() => {
+    throw new Error('stream dropped');
+  });
+  api.get.mockResolvedValueOnce({
+    status: { state: 'terminated', terminationReason: 'HardTimeout' },
+  });
+  await expect(run(await nestedApp())).rejects.toHaveProperty(
+    'details.reason',
+    'limrun_build_time_limit',
+  );
+});
+
 test.each([
   ['Demo.xcworkspace', { workspace: 'apps/demo/Demo.xcworkspace' }, {}],
   ['ios/Demo.xcodeproj', { project: 'apps/demo/ios/Demo.xcodeproj' }, {}],
@@ -424,21 +478,6 @@ test.each([
     );
   },
 );
-
-test('syncs only an app folder that has its own lockfile', async () => {
-  const { run, sync, xcodebuild } = setup();
-  const sourceDir = await mkdtempForTest('build-input-');
-  const dir = path.join(sourceDir, 'demo');
-  await fs.mkdir(dir);
-  await fs.writeFile(path.join(dir, 'package.json'), '{"dependencies":{"expo":"*"}}');
-  await fs.writeFile(path.join(dir, 'package-lock.json'), '{}');
-  await run({ sourceDir, projectDir: 'demo' });
-  expect(sync).toHaveBeenCalledWith(dir, expect.anything());
-  expect(xcodebuild).toHaveBeenCalledWith(
-    { scheme: 'Demo', configuration: 'Debug', sdk: 'iphonesimulator' },
-    { upload: { signedUploadUrl: 'upload' } },
-  );
-});
 
 test('refuses ambiguous staged projects before connecting', async () => {
   const { run } = setup();
