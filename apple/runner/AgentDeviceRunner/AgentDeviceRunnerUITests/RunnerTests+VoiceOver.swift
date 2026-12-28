@@ -65,16 +65,13 @@ extension RunnerTests {
 
     // Physical devices can omit the primary AX app. Require a full-screen XCTest
     // frame and an independent hit test in the target process on the only display.
-    guard let portraitSize = soleDisplayPortraitSize(), let appFrame = heldAppFrame(app: target),
-      let screen = SystemOverlayOwnershipPolicy.fullScreenGeometry(
-        frame: appFrame,
-        interfaceOrientation: capturedInterfaceOrientation(app: target),
-        portraitSize: portraitSize
-      ),
+    guard let portraitSize = soleDisplayPortraitSize(),
+      SystemOverlayOwnershipPolicy.fillsScreen(heldAppFrame(app: target), portraitSize: portraitSize),
       let pid = Self.processIdentifier(of: target)
     else { return false }
-    let frame = screen.windowOnScreen.rect
-    let center = screen.digitizerPoint(from: SurfacePoint(CGPoint(x: frame.midX, y: frame.midY)))
+    // The center is the same screen point in every orientation.
+    let center = SurfacePoint<NativeDigitizerSpace>(
+      CGPoint(x: portraitSize.width / 2, y: portraitSize.height / 2))
     return RunnerAXSnapshotBridge.processIdentifierOfElement(at: center) == pid
       && target.state == .runningForeground
   }

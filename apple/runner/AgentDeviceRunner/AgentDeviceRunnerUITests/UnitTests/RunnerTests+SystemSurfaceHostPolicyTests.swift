@@ -33,7 +33,7 @@ extension RunnerTests {
     XCTAssertEqual(registry, golden, "SystemSurfaceHostRegistry drifted from the golden fixture")
   }
 
-  func testFullScreenGeometryNeedsTheWholeScreenInTheOrientationReadWithIt() {
+  func testFullScreenGeometryNeedsTheWholeScreenInTheGivenOrientation() {
     let portraitSize = CGSize(width: 393, height: 852)
     let portrait = CGRect(origin: .zero, size: portraitSize)
     let landscape = CGRect(x: 0, y: 0, width: 852, height: 393)
@@ -90,6 +90,25 @@ extension RunnerTests {
       XCTAssertTrue(springboardCovers(screen) { probed.append($0); return true }, name)
       XCTAssertEqual(probed, expected, name)
     }
+  }
+
+  func testLandscapeSnapshotWithoutAnOrientationStillGetsTheOverlayCheck() throws {
+    let portraitSize = CGSize(width: 400, height: 800)
+    let landscape = CGRect(x: 0, y: 0, width: 800, height: 400)
+    // The query sweep reports its viewport without an orientation.
+    let viewport = SnapshotViewportPayload(.reported(box: landscape))
+    let frame = try XCTUnwrap(viewport.rect?.cgRect)
+    XCTAssertTrue(SystemOverlayOwnershipPolicy.fillsScreen(frame, portraitSize: portraitSize))
+    let screen = SystemOverlayOwnershipPolicy.fullScreenGeometry(
+      frame: frame, interfaceOrientation: RunnerInterfaceOrientation.landscapeLeft, portraitSize: portraitSize)
+    var probed: [CGPoint] = []
+    XCTAssertTrue(springboardCovers(screen) { probed.append($0); return true })
+    XCTAssertEqual(probed, [CGPoint(x: 200, y: 400), CGPoint(x: 120, y: 400)])
+
+    // A window that leaves part of the screen free is not probed.
+    XCTAssertFalse(
+      SystemOverlayOwnershipPolicy.fillsScreen(
+        CGRect(x: 0, y: 0, width: 400, height: 400), portraitSize: portraitSize))
   }
 
   func testSpringboardOverlayPolicyAvoidsFalsePositives() {

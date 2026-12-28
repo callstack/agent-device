@@ -808,20 +808,13 @@ struct SnapshotViewportPayload: Codable {
   let kind: String
   let rect: SnapshotRect?
   let reason: String?
-  /// The orientation read with `rect`. It stays in the runner.
-  private(set) var interfaceOrientation = RunnerInterfaceOrientation.unknown
-
-  private enum CodingKeys: String, CodingKey {
-    case kind, rect, reason
-  }
 
   init(_ viewport: SnapshotViewport) {
     switch viewport {
-    case .reported(let box, let orientation):
+    case .reported(let box, _):
       kind = "reported"
       rect = SnapshotRect(box.rect)
       reason = nil
-      interfaceOrientation = orientation
     case .derived(let box):
       kind = "derived"
       rect = SnapshotRect(box.rect)

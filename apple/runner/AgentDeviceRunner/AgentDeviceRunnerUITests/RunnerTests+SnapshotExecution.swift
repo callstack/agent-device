@@ -220,10 +220,10 @@ extension RunnerTests {
   }
 
   /// Checks on physical iOS devices whether a full-screen SpringBoard overlay covers the session
-  /// app so the host can disclose it while keeping the app tree intact. Uses only the finished
-  /// capture's `reported` viewport and the orientation read with it (no extra live `app.frame` or
-  /// orientation read) and skips simulators, penalized XCTest channels, non-`reported` viewports,
-  /// and windowed layouts.
+  /// app so the host can disclose it while keeping the app tree intact. Uses the finished
+  /// capture's `reported` viewport (no extra live `app.frame` read) and skips simulators, penalized
+  /// XCTest channels, non-`reported` viewports, and windowed layouts. The orientation is read live,
+  /// because the query sweep's viewport has none.
   func detectSpringboardOverlayCovering(
     target: SnapshotCaptureTarget,
     snapshotViewport: SnapshotViewportPayload?
@@ -232,11 +232,8 @@ extension RunnerTests {
     guard !hasAbandonedMainThreadWork(),
       !isSnapshotXCTestChannelPenalized(bundleId: target.bundleId),
       let snapshotViewport, snapshotViewport.kind == "reported",
-      let screen = SystemOverlayOwnershipPolicy.fullScreenGeometry(
-        frame: snapshotViewport.rect?.cgRect,
-        interfaceOrientation: snapshotViewport.interfaceOrientation,
-        portraitSize: target.soleScreenSize
-      )
+      let frame = snapshotViewport.rect?.cgRect,
+      SystemOverlayOwnershipPolicy.fillsScreen(frame, portraitSize: target.soleScreenSize)
     else { return false }
     do {
       return try runMainThreadWork(
@@ -244,7 +241,7 @@ extension RunnerTests {
         timeout: 1,
         timeoutError: Self.mainThreadExecutionTimeoutError
       ) {
-        self.springboardOverlayCoversApp(target: target, screen: screen)
+        self.springboardOverlayCoversApp(target: target, frame: frame)
       }
     } catch {
       NSLog("AGENT_DEVICE_RUNNER_SPRINGBOARD_OVERLAY_PROBE_FAILED=%@", String(describing: error))
@@ -258,14 +255,18 @@ extension RunnerTests {
   @MainActor
   func springboardOverlayCoversApp(
     target: SnapshotCaptureTarget,
-    screen: SurfaceGeometry
+    frame: CGRect
   ) -> Bool {
 #if os(iOS) && !targetEnvironment(simulator)
     guard let springboardPid = Self.processIdentifier(of: springboard), springboardPid > 0 else {
       return false
     }
     return SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      screen: screen,
+      screen: SystemOverlayOwnershipPolicy.fullScreenGeometry(
+        frame: frame,
+        interfaceOrientation: capturedInterfaceOrientation(app: target.app),
+        portraitSize: target.soleScreenSize
+      ),
       targetBundleId: target.bundleId,
       targetProcessId: target.processIdentifier,
       springboardProcessId: springboardPid,

@@ -33,10 +33,7 @@ enum SystemOverlayOwnershipPolicy {
   /// top chrome (status bar, Dynamic Island, transient banners) and bottom chrome (home indicator,
   /// software keyboard).
   static func probePoints(in referenceFrame: CGRect) -> [CGPoint] {
-    guard !referenceFrame.isNull, !referenceFrame.isEmpty,
-      referenceFrame.width > 0, referenceFrame.height > 0
-    else { return [] }
-    return [
+    [
       CGPoint(
         x: referenceFrame.minX + referenceFrame.width * 0.5,
         y: referenceFrame.minY + referenceFrame.height * 0.5
@@ -48,8 +45,15 @@ enum SystemOverlayOwnershipPolicy {
     ]
   }
 
-  /// The screen as the app sees it, when `frame` fills the sole display in the orientation read with
-  /// it; else nil. In landscape-right XCTest reports the origin as about -3e-14, so each edge may be
+  /// Whether `frame` fills the sole display, upright or on its side. It needs no orientation read.
+  static func fillsScreen(_ frame: CGRect?, portraitSize: CGSize) -> Bool {
+    [RunnerInterfaceOrientation.portrait, RunnerInterfaceOrientation.landscapeLeft].contains {
+      fullScreenGeometry(frame: frame, interfaceOrientation: $0, portraitSize: portraitSize) != nil
+    }
+  }
+
+  /// The screen as the app sees it, when `frame` fills the sole display in `interfaceOrientation`;
+  /// else nil. In landscape-right XCTest reports the origin as about -3e-14, so each edge may be
   /// off by far less than a pixel.
   static func fullScreenGeometry(
     frame: CGRect?,
@@ -80,9 +84,8 @@ enum SystemOverlayOwnershipPolicy {
     else { return false }
     if targetBundleId == springboardBundleId { return false }
     if let targetPid = targetProcessId, targetPid == springboardPid { return false }
-    let points = probePoints(in: screen.windowOnScreen.rect)
-    guard !points.isEmpty else { return false }
-    for point in points where !springboardOwnsPoint(screen.digitizerPoint(from: SurfacePoint(point))) {
+    for point in probePoints(in: screen.windowOnScreen.rect)
+    where !springboardOwnsPoint(screen.digitizerPoint(from: SurfacePoint(point))) {
       return false
     }
     return true
