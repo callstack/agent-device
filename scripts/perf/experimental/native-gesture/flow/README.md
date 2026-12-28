@@ -819,3 +819,18 @@ The initial snapshot timed out. Repeat the checks after the host recovers.
 No runner appeared in the simulator app or service inventory.
 The sampled bridge and input process maps had no XCT or XCUI images.
 The fixture itself loaded Apple's XCTTargetBootstrap.
+
+## Home and app switcher on iOS 27.0
+
+Tested 8ff7cd13f5 on a disposable iPhone 17 with the checkout CLI and native-only mode.
+Use the rows fixture. Run `press id=row-4`, `home`, `open <bundle>`, and `app-switcher`.
+Inspect the screen after each step. The fixture showed Selected 4, Home showed the launcher,
+and the switcher showed the fixture card with Selected 4. A Home press from the switcher
+restored the app. No XCTest runner appeared in the service or app inventory.
+
+Before the launch change the first open missed the AX server and a restore saw a window
+that did not fill the display. After the change all three fresh installs, three relaunches
+and three restores returned a snapshot. All three presses after restore selected row 4.
+The new retry applies only to the smaller window during native iPhone launch.
+The AX server already had a separate wait. These runs do not establish that the server
+will always be available on a fresh boot.
