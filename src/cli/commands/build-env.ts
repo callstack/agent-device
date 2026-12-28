@@ -20,6 +20,10 @@ const USAGE = 'Set the value in your environment and pass its name: --env NAME, 
 
 export type BuildVariables = Readonly<Record<string, string>>;
 
+export function isVariableName(name: string): boolean {
+  return /^[a-z_][a-z0-9_]*$/i.test(name);
+}
+
 function refuse(
   option: string,
   kind: keyof typeof BUILD_ENV,
@@ -51,7 +55,7 @@ export function buildVariables(
   const read = (name: string, index: number) => {
     // The position and never the text, because a shell can put a value there: `--env "$TOKEN"`.
     const option = `option ${index + 1}`;
-    if (!/^[a-z_][a-z0-9_]*$/i.test(name)) refuse(option, 'name', 'is not a variable name.');
+    if (!isVariableName(name)) refuse(option, 'name', 'is not a variable name.');
     const value = own(name);
     if (!value?.trim()) refuse(option, 'unset', 'names a variable that is not set or is empty.');
     return [name, value] as const;

@@ -229,9 +229,9 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 host,
                 { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
                 client,
+                [ctx.cloudAttachmentToken, ctx.flags.daemonAuthToken],
                 ctx.prepareBuildReceipt,
                 ctx.cloudSession && (ctx.leaseAdmission?.flagsBefore ?? ctx.effectiveFlags),
-                [ctx.cloudAttachmentToken, ctx.flags.daemonAuthToken],
               );
             }
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {

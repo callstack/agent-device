@@ -119,7 +119,10 @@ async function build(
   let stdout = '';
   const stderr = await withCapturedStderrAsync(async () => {
     stdout = await withCapturedStdoutAsync(async () => {
-      await sendBuild(host, flags, client).then(undefined, (error: AppError) => (failure = error));
+      await sendBuild(host, flags, client, []).then(
+        undefined,
+        (error: AppError) => (failure = error),
+      );
     });
   });
   const failed = inspect(failure, { depth: Infinity, maxStringLength: Infinity });
@@ -445,7 +448,7 @@ test('the own-account path keeps its object, never contacts DeviceRouter and ref
   };
   const host = fakeBuilder(support);
   const send = (flags: typeof approval) =>
-    withCapturedStderrAsync(() => sendBuild(host, flags, fakeDevice().client));
+    withCapturedStderrAsync(() => sendBuild(host, flags, fakeDevice().client, []));
   await expect(send(approval)).rejects.toThrow(/reached/);
   await expect(send({ ...approval, maxUsd: '1' })).rejects.toMatchObject({
     details: { reason: 'build_invalid_options' },
@@ -489,9 +492,9 @@ test('refuses the token of an attached session', async () => {
   Object.assign(host.env, { COPY: 'Bearer attached-token' });
   const { flags } = parseArgs([...approvalArgs, '--env', 'COPY']);
   const { client } = fakeDevice();
-  await expect(
-    sendBuild(host, flags, client, undefined, undefined, [undefined, 'attached-token']),
-  ).rejects.toMatchObject({ details: { reason: 'build_env_credential' } });
+  await expect(sendBuild(host, flags, client, [undefined, 'attached-token'])).rejects.toMatchObject(
+    { details: { reason: 'build_env_credential' } },
+  );
 });
 
 test('a login token in a variable stops the build before a machine starts', async () => {
@@ -560,5 +563,5 @@ test('a builder without variable support refuses on both routes before it starts
   const host = fakeBuilder(support);
   Object.assign(host.env, variables);
   const { flags } = parseArgs([...approvalArgs, '--env', 'API_TOKEN']);
-  await expect(sendBuild(host, flags, fakeDevice().client)).rejects.toThrow(/support --env/);
+  await expect(sendBuild(host, flags, fakeDevice().client, [])).rejects.toThrow(/support --env/);
 });

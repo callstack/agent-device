@@ -26,7 +26,7 @@ import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, asAppError, discloseDispatch, errorMessage } from '@agent-device/kernel/errors';
 import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { refuseCredentials, type BuildVariables } from './build-env.ts';
+import { isVariableName, refuseCredentials, type BuildVariables } from './build-env.ts';
 import { JOB, VERIFICATION } from './build-reasons.ts';
 import { installCommand, keepDownload, prepareVerification } from './build-verify.ts';
 import type { BuildContext, BuildSupport, MachineBuild } from '@agent-device/plugins/contract';
@@ -115,7 +115,7 @@ function jobProgress({ redact: clean }: Secrets) {
 
 function accountKey(env: NodeJS.ProcessEnv, buildKeyEnv?: string) {
   const key =
-    buildKeyEnv && /^[a-z_][a-z0-9_]*$/i.test(buildKeyEnv) && Object.hasOwn(env, buildKeyEnv)
+    buildKeyEnv && isVariableName(buildKeyEnv) && Object.hasOwn(env, buildKeyEnv)
       ? env[buildKeyEnv]
       : undefined;
   if (!key?.trim())

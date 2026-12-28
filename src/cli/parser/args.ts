@@ -498,7 +498,7 @@ function normalizeParsedCommandAliases(parsed: ParsedArgs): ParsedArgs {
     return {
       command: 'diff',
       positionals: ['snapshot', ...parsed.positionals],
-      flags: remainingFlags as CliFlags,
+      flags: remainingFlags,
       warnings: parsed.warnings,
     };
   }

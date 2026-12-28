@@ -95,9 +95,9 @@ export function sendBuild(
   host: HostEnvironment,
   flags: CliFlags,
   client: AgentDeviceClient,
+  heldTokens: (string | undefined)[],
   prepareReceipt?: PrepareBuildReceipt,
   cloudFlagsBeforeRestore?: CliFlags,
-  heldTokens?: (string | undefined)[],
 ) {
   const cloudSelectors = cloudFlagsBeforeRestore && {
     udid: cloudFlagsBeforeRestore.udid,
