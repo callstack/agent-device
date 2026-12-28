@@ -1,4 +1,4 @@
-name: tmp-first-ios-run # round 9
+name: tmp-first-ios-run # round 10
 on:
   push:
     branches: [fix/ios-first-run]
@@ -26,15 +26,14 @@ jobs:
       fail-fast: false
       matrix:
         mode: [cold]
-        n: [1, 2, 3, 4, 5]
-        include:
-          - { mode: booted, n: 1 }
-          - { mode: booted, n: 2 }
+        order: [sequential, parallel]
+        n: [1, 2]
     runs-on: macos-latest
     timeout-minutes: 30
     env:
       AGENT_DEVICE_STATE_DIR: ${{ github.workspace }}/out/state
       MODE: ${{ matrix.mode }}
+      ORDER: ${{ matrix.order }}
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -57,6 +56,11 @@ jobs:
           set +e
           t() { bash "$RUNNER_TEMP/t.sh" "$@"; }
           sysctl -n hw.ncpu hw.memsize; sw_vers
+          if [ "$ORDER" = parallel ]; then
+            echo "require('node:os').availableParallelism = () => 8;" > "$RUNNER_TEMP/cores.cjs"
+            export NODE_OPTIONS="--require $RUNNER_TEMP/cores.cjs"
+          fi
+          node -p "'cores seen: ' + require('node:os').availableParallelism()"
           if [ "$MODE" = booted ]; then
             t xcodebuild -version
             t xcrun simctl list devices available
@@ -66,8 +70,8 @@ jobs:
             true
           fi
           for i in 1 2 3; do
-            t agent-device open com.apple.Preferences --platform ios --debug || continue
-            t agent-device screenshot settings.png --debug && break
+            t agent-device open com.apple.Preferences --platform ios || continue
+            t agent-device screenshot settings.png && break
           done
           true
       - name: Collect
@@ -80,6 +84,6 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: out-${{ matrix.mode }}-${{ matrix.n }}
+          name: out-${{ matrix.mode }}-${{ matrix.order }}-${{ matrix.n }}
           path: out
           include-hidden-files: true
