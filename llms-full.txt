@@ -3330,20 +3330,21 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 Preview sources or request an iOS build.
 
 ```bash
-agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>]
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>] [--env <name>]
 ```
 
-| Option                                                               | What it does                                                                                                |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `--max-usd <decimal>`                                                | Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50                              |
-| `--platform apple\|android\|harmonyos\|vega\|linux\|web\|ios\|macos` | Platform to target (`apple` aliases the Apple automation backend)                                           |
-| `--builder <id>`                                                     | build: use your own account with this installed provider                                                    |
-| `--scheme <name>`                                                    | build: Xcode scheme. Required with –builder; otherwise only when the project shares several                 |
-| `--configuration debug\|release`                                     | build: choose a configuration. React Native and Expo apps default to release                                |
-| `--max-build-minutes <n>`                                            | build: with –builder, set the vendor-enforced build limit in minutes. Queueing and preparation may add time |
-| `--build-key-env <name>`                                             | build: with –builder, name the environment variable holding the build account key                           |
-| `--send-source`                                                      | build: approve uploading the staged source and starting a billable build                                    |
-| `--send-file <path>`                                                 | build: include one exact repository-relative path, even if ignored or sensitive (repeatable)                |
+| Option                                                               | What it does                                                                                                   |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--max-usd <decimal>`                                                | Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50                                 |
+| `--platform apple\|android\|harmonyos\|vega\|linux\|web\|ios\|macos` | Platform to target (`apple` aliases the Apple automation backend)                                              |
+| `--builder <id>`                                                     | build: use your own account with this installed provider                                                       |
+| `--scheme <name>`                                                    | build: Xcode scheme. Required with –builder; otherwise only when the project shares several                    |
+| `--configuration debug\|release`                                     | build: choose a configuration. React Native and Expo apps default to release                                   |
+| `--max-build-minutes <n>`                                            | build: with –builder, set the vendor-enforced build limit in minutes. Queueing and preparation may add time    |
+| `--build-key-env <name>`                                             | build: with –builder, name the environment variable holding the build account key                              |
+| `--send-source`                                                      | build: approve uploading the staged source and starting a billable build                                       |
+| `--send-file <path>`                                                 | build: include one exact repository-relative path, even if ignored or sensitive (repeatable)                   |
+| `--env <name>`                                                       | build: pass this environment variable to dependency install and compile. Name only, never a value (repeatable) |
 
 Exact behavior: `agent-device help build`.
 
@@ -3396,6 +3397,24 @@ Run `build` inside a Git working tree. For example, use `agent-device build --se
 * The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
 * Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
 * With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing`, `hidden-edits` or `target-omitted`).
+
+### Pass environment variables to a build
+
+If a build needs a private package token or an upload key, name its environment variable with `--env`. Repeat the option for each variable:
+
+```bash
+agent-device build --platform ios --env GITHUB_TOKEN --env SENTRY_AUTH_TOKEN
+```
+
+The CLI reads the values from the environment of the command. It does not read `.env` files. `--env` takes only names, because a value in an argument can stay in your shell history. An unset or empty variable stops the command before a machine starts. The preview lists the names. With a DeviceRouter login, its next command includes them.
+
+Pass only what the build needs:
+
+* The values go to the build provider. Every script in the build can read them, including scripts from packages.
+* A value that the app bundles, such as `EXPO_PUBLIC_*`, ends up in the app.
+* The CLI hides the values in its output, to protect logs from an accidental print. It does not hide a changed form such as base64, a value that a script disguises on purpose, or a value under 8 characters. The preview warns about short values.
+
+A variable that contains an agent-device credential or the build account key is refused. If the builder plugin does not support `--env`, the CLI stops before the build starts.
 
 ### Build timings
 
@@ -5612,6 +5631,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason                         | Meaning                                                                                                                       |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `build_env_invalid`            | –env takes the name of an environment variable, not its value. Name each variable once.                                       |
+| `build_env_unset`              | A variable that –env names is unset or empty. Set it in the environment of the command.                                       |
+| `build_env_credential`         | –env names a variable that contains a credential of agent-device or the build account key.                                    |
 | `build_invalid_options`        | Specify iOS. To use your own build account, also specify a builder, its key and a positive vendor time limit.                 |
 | `build_key_required`           | Name an environment variable that holds the build account key.                                                                |
 | `build_provider_unavailable`   | The selected provider has no installed builder.                                                                               |
@@ -7705,7 +7727,9 @@ At the Git root, Limrun detects the project. In a subfolder, the builder looks f
 
 Each build uses a fresh Xcode machine with snapshots off. Limrun applies `--max-build-minutes` as the machine’s hard timeout. The machine handles source upload and compilation. Download and simulator verification happen separately. The builder requests machine deletion after compilation and app deletion after download. If the create reply is lost, it checks once for the build ID label and requests deletion if found. An empty lookup can miss a machine that appears later.
 
-A hard timeout reports `limrun_build_time_limit` in `error.details.pluginReason`. An interrupted SDK result reports `limrun_build_stopped`. Compiler failures show up to 20 distinct error lines or the end of the log.
+A hard timeout reports `limrun_build_time_limit` in `error.details.pluginReason`. An interrupted SDK result reports `limrun_build_stopped`. Compiler failures show up to 20 distinct error lines or the end of the log. With `--env`, output over 4 million characters is not shown, so print less from the build scripts.
+
+If a script does not see a variable from [`--env`](/docs/commands#pass-environment-variables-to-a-build), the build server may be too old to accept it.
 
 ## Use an iOS simulator
 
@@ -8489,6 +8513,10 @@ An agent-device release without support for build-only plugins lists the plugin 
 ### Build on a DeviceRouter machine
 
 To build for users who sign in to DeviceRouter, also provide `prepareOnMachine(request)`. Check the staged project there and throw if you can’t build it, because no machine exists yet. Return a function that receives `{ apiUrl, token }` and a context with `signal`, `stage` and `log`, builds the app and returns `{ artifactPath }`. The app is a regular file directly inside `request.outDir`, with an extension that matches its contents. Stop work when `signal` aborts. The CLI starts, keeps alive and ends the machine. Never log the token. Without `prepareOnMachine`, the CLI refuses the build before a machine starts.
+
+### Environment variables
+
+Users can name variables for the build with `--env`. To support them, set `variables: true` in `build` and read `context.variables` in both `run` and the function from `prepareOnMachine`. Put the values only in the environment of dependency install and compile. Never put them in a command, a file or a label, and remove them from logs and errors. Without `variables: true`, the CLI refuses `--env` before the build starts.
 
 ### Build time limit
 
