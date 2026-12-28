@@ -65,9 +65,11 @@ public enum AlertSurface {
   }
 
   /// The surfaces of `source` in `root`, each placed in the box it sits in. A window is placed in
-  /// its parent's box and is itself the box of what it hosts.
+  /// its parent's box and is itself the box of what it hosts. A popup is its own part of its window.
   public static func candidates(in root: AlertSurfaceNode, source: AlertSurfaceSource, viewport: CGRect) -> [AlertSurfaceNode] {
-    if matches(root, source: source) && isPlaced(root.frame, in: viewport) { return [root] }
+    if matches(root, source: source) && isPlaced(root.frame, in: viewport) {
+      return [source == .dismissPopup ? popup(in: root) ?? root : root]
+    }
     let childViewport = root.type == "Window" && SnapshotGeometry.isPositiveFinite(root.frame) ? root.frame : viewport
     return root.children.flatMap { candidates(in: $0, source: source, viewport: childViewport) }
   }
@@ -103,6 +105,12 @@ public enum AlertSurface {
     case .dismissPopup:
       return node.type == "Window" && containsDismissPopupMarker(node)
     }
+  }
+
+  /// The parent of the last dismiss region in tree order. The screen behind the popup is outside it. A
+  /// half-height sheet also puts a region over that screen, before the sheet's own.
+  private static func popup(in node: AlertSurfaceNode) -> AlertSurfaceNode? {
+    node.children.last(where: containsDismissPopupMarker).map { popup(in: $0) ?? node }
   }
 
   private static func containsDismissPopupMarker(_ node: AlertSurfaceNode) -> Bool {

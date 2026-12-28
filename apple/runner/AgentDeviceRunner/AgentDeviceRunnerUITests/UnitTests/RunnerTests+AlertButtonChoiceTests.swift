@@ -197,7 +197,9 @@ extension RunnerTests {
         root: alert.root, ownerApp: try XCTUnwrap(systemModalHostApp), actions: alert.actions,
         source: .blockingSystemModal, window: nil
       )
-      let systemRefusal = alertChoiceRefusal(systemAlert, action: "dismiss", label: nil, ambiguous: false, labels: ["Allow", "OK"])
+      let systemRefusal = alertChoiceRefusal(
+        systemAlert, action: "dismiss", label: nil, ambiguous: false, labels: ["Allow", "OK"], deadline: alertTestDeadline
+      )
       XCTAssertTrue(systemRefusal.error?.hint?.contains("alert dismiss --label") == true, String(describing: systemRefusal.error?.hint))
     }
     XCTAssertEqual(answer, "Unanswered")
@@ -219,6 +221,31 @@ extension RunnerTests {
       XCTAssertFalse(hint.contains("--label"), hint)
     }
     XCTAssertEqual(answer, "Unanswered")
+  }
+
+  /// A popup shares its window with the screen behind it. Reading that screen's rows spent the whole
+  /// command budget and named the popup after one of them (#2905).
+  @MainActor
+  func testAlertReadsAPopupWithoutTheLongListBehindIt() throws {
+    guard #available(iOS 26.0, *) else { throw XCTSkip("An iPhone shows a confirmation dialog as a popover from iOS 26") }
+    for popup in ["--agent-device-alert-popup-dialog", "--agent-device-alert-half-sheet"] {
+      _ = try answerDeclineChoiceAlert(
+        extraArguments: [popup, "--agent-device-crowded-screen", "--agent-device-crowded-buttons"],
+        presenting: app.buttons["Delete"]
+      ) { alert in
+        XCTAssertEqual(alert.source, .dismissPopup, popup)
+        XCTAssertEqual(alert.root.buttons.count, 1, "\(popup): a read covers the popup's own controls only")
+        // The second read proves that the first one left the runner free. 25 s is the longest budget
+        // `alert get` takes, for a contended host.
+        for read in 1...2 {
+          let response = try execute(command: runnerCommandFixture(
+            #"{"command":"alert","commandId":"\#(popup)-\#(read)","action":"get","timeoutMs":25000}"#
+          ))
+          XCTAssertEqual(response.data?.message, "Delete this draft?", "\(popup) \(String(describing: response.error))")
+          XCTAssertEqual(response.data?.items, ["Delete"], popup)
+        }
+      }
+    }
   }
 
   /// An accept limited to the launch confirmation reads the alert it would tap. An app alert is never

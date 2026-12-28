@@ -53,7 +53,6 @@ extension RunnerTests {
 
     let alert = try requireResolvedAlert(within: RunnerTests.defaultAlertCommandTimeout)
     XCTAssertEqual(alert.source, .dismissPopup)
-    XCTAssertEqual(alert.root.elementType, .window)
     XCTAssertTrue(alert.actions.contains { $0.identifier == " Dismiss Popup " })
   }
 

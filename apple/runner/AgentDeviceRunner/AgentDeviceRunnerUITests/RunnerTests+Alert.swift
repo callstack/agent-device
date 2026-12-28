@@ -81,7 +81,7 @@ extension RunnerTests {
       }, deadline: deadline) {
         return try resolveAppAlert(root: dialog, ownerApp: activeApp, source: .safariDialog, deadline: deadline)
       }
-      if let popup = try firstDismissPopupWindow(in: activeApp, deadline: deadline) {
+      if let popup = try firstDismissPopup(in: activeApp, deadline: deadline) {
         return try resolveAppAlert(root: popup, ownerApp: activeApp, source: .dismissPopup, deadline: deadline)
       }
       return .absent
@@ -168,7 +168,9 @@ extension RunnerTests {
         acquiredFrame = acquired
         carriedPresentation = presentation
       case .refused(let ambiguous, let labels):
-        let refusal = alertChoiceRefusal(alert, action: action, label: buttonLabel, ambiguous: ambiguous, labels: labels)
+        let refusal = alertChoiceRefusal(
+          alert, action: action, label: buttonLabel, ambiguous: ambiguous, labels: labels, deadline: deadline
+        )
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       }
       guard Date() < deadline else {
@@ -285,7 +287,7 @@ extension RunnerTests {
     } catch {
       return alertUnresolvedResponse()
     }
-    let title = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
+    guard let title = alertTitle(alert, deadline: deadline) else { return alertUnresolvedResponse() }
     return Response(
       ok: true,
       data: DataPayload(
@@ -304,7 +306,7 @@ extension RunnerTests {
     let items = try readModalValue(deadline: deadline) {
       alert.actions.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
-    let title = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
+    guard let title = alertTitle(alert, deadline: deadline) else { throw ModalReadFailure.deadlineExceeded }
     return launchConfirmationOpenLabel(alert, title: title, items: items)
   }
 
@@ -498,10 +500,19 @@ extension RunnerTests {
   /// descendant instead costs one round trip per element, and on a screen whose tree changes while
   /// it is read (a loading web view) each vanished element adds XCTest's retry cycle. `containing`
   /// also matches a window that is itself the marker.
-  private func firstDismissPopupWindow(in app: XCUIApplication, deadline: Date) throws -> XCUIElement? {
-    try firstExistingElement(in: readModalElements(deadline: deadline) {
+  ///
+  /// The window also holds the screen behind the popup, so the answer is the parent of the last dismiss
+  /// region, as in `AlertSurface.candidates`. The walk goes down one level at a time because a query over
+  /// all descendants does not answer in tree order.
+  private func firstDismissPopup(in app: XCUIApplication, deadline: Date) throws -> XCUIElement? {
+    guard let window = try firstExistingElement(in: readModalElements(deadline: deadline, {
       app.windows.containing(Self.dismissPopupMarker).allElementsBoundByIndex
-    }, deadline: deadline)
+    }), deadline: deadline) else { return nil }
+    var (popup, region) = (window, window)
+    while let next = try readModalElements(deadline: deadline, {
+      region.children(matching: .any).containing(Self.dismissPopupMarker).allElementsBoundByIndex
+    }).last { (popup, region) = (region, next) }
+    return popup
   }
 
   private static let dismissPopupMarker = NSPredicate(
@@ -691,7 +702,7 @@ extension RunnerTests {
   /// The choice refused before any activation, so this discloses dispatched: no like the runner's
   /// other pre-run refusals. It names the alert and its buttons, so the caller can pick one.
   func alertChoiceRefusal(
-    _ alert: RunnerAlert, action: String, label: String?, ambiguous: Bool, labels: [String]
+    _ alert: RunnerAlert, action: String, label: String?, ambiguous: Bool, labels: [String], deadline: Date
   ) -> Response {
     let message: String
     let nextStep: String
@@ -711,7 +722,7 @@ extension RunnerTests {
       message: message,
       hint: "\(RunnerTests.alertNoButtonActivatedHint) \(nextStep)"
     )
-    error.alertTitle = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
+    error.alertTitle = alertTitle(alert, deadline: deadline) ?? "Alert"
     error.alertButtons = labels
     return Response(ok: false, error: error)
   }
@@ -726,15 +737,29 @@ extension RunnerTests {
       : "\(pressByRef)."
   }
 
+  /// Nil when the read outlasted the deadline. A read that raises answers "Alert".
+  private func alertTitle(_ alert: RunnerAlert, deadline: Date) -> String? {
+    guard Date() < deadline else { return nil }
+    let title = safely("ALERT_TITLE", "Alert") {
+      preferredAlertTitle(alert.root, buttons: alert.actions, deadline: deadline)
+    }
+    return Date() < deadline ? title : nil
+  }
+
   /// The alert's own title: the first non-empty static text inside the alert that is neither a
   /// button nor alert chrome, then the alert element's own label, then the first labelled
   /// descendant that is not a button or chrome. An alert presents its copy as static text, so the
   /// static-text read answers a root that carries host chrome whose accessibility label is not the
   /// alert's title (a SpringBoard sheet over the Home Screen includes the page readout).
-  private func preferredAlertTitle(_ element: XCUIElement, buttons: [XCUIElement]) -> String {
+  private func preferredAlertTitle(_ element: XCUIElement, buttons: [XCUIElement], deadline: Date) -> String {
     let buttonLabels = Set(buttons.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
     let isButtonLabel: (String) -> Bool = { buttonLabels.contains($0.lowercased()) }
-    if let text = firstAlertText(safeElementsQuery { element.staticTexts.allElementsBoundByIndex }, isButtonLabel: isButtonLabel) {
+    func query(_ fetch: () -> [XCUIElement]) -> [XCUIElement] {
+      Date() < deadline ? safeElementsQuery(fetch) : []
+    }
+    if let text = firstAlertText(
+      query { element.staticTexts.allElementsBoundByIndex }, deadline: deadline, isButtonLabel: isButtonLabel
+    ) {
       return text
     }
     let label = element.label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -742,7 +767,8 @@ extension RunnerTests {
       return label
     }
     if let text = firstAlertText(
-      safeElementsQuery { element.descendants(matching: .any).allElementsBoundByIndex },
+      query { element.descendants(matching: .any).allElementsBoundByIndex },
+      deadline: deadline,
       isButtonLabel: isButtonLabel
     ) {
       return text
@@ -752,9 +778,11 @@ extension RunnerTests {
 
   private func firstAlertText(
     _ elements: [XCUIElement],
+    deadline: Date,
     isButtonLabel: (String) -> Bool
   ) -> String? {
     for element in elements {
+      guard Date() < deadline else { return nil }
       let text = element.label.trimmingCharacters(in: .whitespacesAndNewlines)
       if text.isEmpty || isGenericAlertLabel(text) || isButtonLabel(text) {
         continue

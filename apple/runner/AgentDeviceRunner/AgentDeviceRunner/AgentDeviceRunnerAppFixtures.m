@@ -57,6 +57,21 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
   return dialog;
 }
 
+// A half-height sheet: UIKit puts a dismiss region over the sheet and over the screen behind it.
+static UIViewController *RunnerAlertHalfSheetFixture(void) {
+  UIViewController *sheet = [UIViewController new];
+  sheet.view.backgroundColor = UIColor.systemBackgroundColor;
+  UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(40, 40, 240, 30)];
+  title.text = @"Delete this draft?";
+  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+  button.frame = CGRectMake(40, 90, 240, 44);
+  [button setTitle:@"Delete" forState:UIControlStateNormal];
+  [sheet.view addSubview:title];
+  [sheet.view addSubview:button];
+  sheet.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent];
+  return sheet;
+}
+
 @interface AgentDeviceRunnerFixtureViewController : AgentDeviceRunnerViewController
 @end
 
@@ -779,8 +794,10 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
 - (void)presentAlertDeclineChoiceFixture {
   BOOL affirmativeOnly =
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-affirmative-only"];
-  UIAlertController *alert =
-      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
+  UIViewController *alert =
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-half-sheet"]
+          ? RunnerAlertHalfSheetFixture()
+      : [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
           ? RunnerAlertPopupDialogFixture(self.label, self.alertDeclineAnswer)
           : RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
   [self presentViewController:alert animated:NO completion:nil];
@@ -1763,10 +1780,12 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
   }
 
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-crowded-screen"]) {
+    BOOL buttons = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-crowded-buttons"];
     for (NSUInteger row = 0; row < 500; row++) {
       UILabel *rowLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 60 + (row % 30) * 24, 400, 16)];
       rowLabel.text = [NSString stringWithFormat:@"Crowded row %lu", (unsigned long)row];
       rowLabel.accessibilityIdentifier = [NSString stringWithFormat:@"agent-device-crowded-row-%lu", (unsigned long)row];
+      if (buttons) rowLabel.accessibilityTraits = UIAccessibilityTraitButton;
       [self.view addSubview:rowLabel];
     }
   }

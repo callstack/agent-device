@@ -69,6 +69,22 @@ final class AlertSurfaceTests: XCTestCase {
     XCTAssertTrue(AlertSurface.candidates(in: popup(x: 1000), source: .dismissPopup, viewport: viewport).isEmpty)
   }
 
+  /// A half-height sheet also puts a dismiss region over the screen that presents it, so the popup is
+  /// the one beside the last region.
+  func testAPopupIsTheContentBesideTheLastDismissRegion() {
+    let frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+    func node(_ type: String, _ label: String = "", _ children: [AlertSurfaceNode] = []) -> AlertSurfaceNode {
+      AlertSurfaceNode(type: type, identifier: "", label: label, frame: frame, children: children)
+    }
+    let screen = node("Other", "", [node("Other", "dismiss popup"), node("Button", "Open row")])
+    let sheet = node("Other", "", [node("Other", "dismiss popup"), node("Other", "", [node("Button", "Apply")])])
+    let window = node("Window", "", [node("Other", "", [screen]), sheet])
+    XCTAssertEqual(AlertSurface.candidates(in: window, source: .dismissPopup, viewport: frame), [sheet])
+
+    let shared = node("Window", "", [node("Other", "", [screen]), node("Other", "dismiss popup"), node("Button", "Apply")])
+    XCTAssertEqual(AlertSurface.candidates(in: shared, source: .dismissPopup, viewport: frame), [shared])
+  }
+
   func testTheDismissPopupMarkerMatchesTheWholeLabelInAnyCase() {
     XCTAssertTrue(AlertSurface.isDismissPopupMarker(" Dismiss Popup "))
     XCTAssertFalse(AlertSurface.isDismissPopupMarker("dismiss popup now"))
