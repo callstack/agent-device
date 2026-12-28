@@ -133,11 +133,11 @@ import {
 import { createRunnerPhaseBudget, ensureXctestrunArtifact } from './runner-xctestrun.ts';
 import {
   executeRunnerCommand,
-  isRunnerRestartSkippedForDeadline,
   prepareLocalIosRunner,
   type PrepareIosRunnerOptions,
   type PrepareIosRunnerResult,
 } from './runner-lifecycle.ts';
+import { readRunnerRestartFirstError, runnerRecycleLedgerKey } from './runner-recycle-ledger.ts';
 import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 
 // --- Runner command execution ---
@@ -241,6 +241,7 @@ export async function runAppleRunnerCommand(
     return provider.runCommand(device, runnerCommand, options);
   }
   const budget = resolveReadOnlyResendBudget(options.requestId);
+  const recycleKey = runnerRecycleLedgerKey(options, runnerCommand);
   let lastBusyRefusal: AppError | undefined;
   let attempts = 0;
   try {
@@ -255,7 +256,7 @@ export async function runAppleRunnerCommand(
         maxAttempts: budget.maxAttempts,
         shouldRetry: (error, attempt) => {
           assertRunnerRequestActive(options.requestId);
-          if (isRunnerRestartSkippedForDeadline(error)) return false;
+          if (readRunnerRestartFirstError(recycleKey) === error) return false;
           if (isRunnerBusyError(error) && error instanceof AppError) lastBusyRefusal = error;
           return budget.resends(error, attempt);
         },

@@ -22,6 +22,7 @@ import {
   markRunnerSessionServed,
   readRunnerSessionLiveness,
 } from './runner-session.ts';
+import { normalizeRunnerStartupTimeoutMs } from './runner-session-types.ts';
 import {
   assertRunnerRequestActive,
   callerDeadlineExpired,
@@ -57,6 +58,7 @@ import {
   commitRunnerRecycle,
   hasRunnerRequestTouchedSession,
   markRunnerRequestTouchedSession,
+  recordRunnerRestartFirstError,
   runnerRecycleLedgerKey,
   tryBeginRunnerRecycle,
 } from './runner-recycle-ledger.ts';
@@ -73,12 +75,6 @@ export type PrepareIosRunnerOptions = AppleRunnerPrepareOptions;
 export type PrepareIosRunnerResult = AppleRunnerPrepareResult;
 
 const PREPARE_RUNNER_HEALTH_MAX_SESSION_ATTEMPTS = 2;
-
-const deadlineSkippedRestartErrors = new WeakSet<AppError>();
-
-export function isRunnerRestartSkippedForDeadline(error: unknown): boolean {
-  return error instanceof AppError && deadlineSkippedRestartErrors.has(error);
-}
 
 type PrepareDeadlinePhaseTimeouts = Partial<
   Pick<PrepareIosRunnerOptions, 'buildTimeoutMs' | 'startupTimeoutMs'>
@@ -509,39 +505,18 @@ async function restartSessionAndRunCommand(
     );
   }
   const requestDeadlineMs = getRequestDeadlineMs(options.requestId);
-  const remainingMs = requestDeadlineMs === undefined ? undefined : requestDeadlineMs - Date.now();
-  if (remainingMs !== undefined && remainingMs <= RUNNER_STARTUP_TIMEOUT_MS) {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'ios_runner_restart_skipped_deadline',
-      data: {
-        command: command.command,
-        commandId: command.commandId,
-        requestId: options.requestId,
-        restartReason,
-        remainingMs,
-        requiredMs: RUNNER_STARTUP_TIMEOUT_MS,
-      },
-    });
-    const failure = discloseDispatch(params.firstError, params.firstAttemptDispatched);
-    deadlineSkippedRestartErrors.add(failure);
-    throw failure;
-  }
-  await invalidateRunnerSession(params.session, restartReason);
-  const restartedSession = await ensureRunnerSession(device, {
-    ...options,
-    cleanStaleBundles: true,
-  }).catch((error: unknown) => {
-    throw markRunnerRestartError(error, params);
-  });
-  commitRunnerRecycle(recycleKey);
+  const { restartedSession, restartTimeoutMs } = await startRestartedSession(
+    recycleKey,
+    params,
+    requestDeadlineMs,
+  );
   try {
     const recovered = await executeRunnerCommandWithSession(
       device,
       restartedSession,
       command,
       options.logPath,
-      RUNNER_STARTUP_TIMEOUT_MS,
+      restartTimeoutMs,
       signal,
     );
     if (restartReason === 'runner_readiness_preflight_failed_before_command_send') {
@@ -558,6 +533,17 @@ async function restartSessionAndRunCommand(
     }
     return recovered;
   } catch (error) {
+    if (
+      isRestartReadinessBudgetExhausted(
+        error,
+        command,
+        restartedSession,
+        requestDeadlineMs,
+        restartTimeoutMs,
+      )
+    ) {
+      throw failRestartWithFirstError(recycleKey, params, remainingRequestMs(requestDeadlineMs));
+    }
     return await handleRunnerCommandFailure(
       { device, command, options, signal },
       restartedSession,
@@ -567,6 +553,117 @@ async function restartSessionAndRunCommand(
       throw markRunnerRestartError(error, params, restartedSession);
     });
   }
+}
+
+type RestartedRunnerSession = Readonly<{
+  restartedSession: RunnerSession;
+  restartTimeoutMs: number;
+}>;
+
+async function startRestartedSession(
+  recycleKey: string | undefined,
+  params: RunnerRestart,
+  requestDeadlineMs: number | undefined,
+): Promise<RestartedRunnerSession> {
+  const remainingBeforeInvalidate = remainingRequestMs(requestDeadlineMs);
+  if (remainingBeforeInvalidate !== undefined && remainingBeforeInvalidate <= 0) {
+    throw failRestartWithFirstError(recycleKey, params, remainingBeforeInvalidate);
+  }
+  await invalidateRunnerSession(params.session, params.restartReason);
+  const restartRemainingMs = remainingRequestMs(requestDeadlineMs);
+  if (restartRemainingMs !== undefined && restartRemainingMs <= 0) {
+    throw failRestartWithFirstError(recycleKey, params, restartRemainingMs);
+  }
+  const restartStartupTimeoutMs = resolveRestartStartupTimeoutMs(
+    params.options.startupTimeoutMs,
+    restartRemainingMs,
+  );
+  const restartedSession = await ensureRunnerSession(params.device, {
+    ...params.options,
+    cleanStaleBundles: true,
+    ...(restartStartupTimeoutMs !== undefined ? { startupTimeoutMs: restartStartupTimeoutMs } : {}),
+  }).catch((error: unknown) => {
+    if (isRestartStartBudgetExhaustedError(error, requestDeadlineMs)) {
+      throw failRestartWithFirstError(recycleKey, params, remainingRequestMs(requestDeadlineMs));
+    }
+    throw markRunnerRestartError(error, params);
+  });
+  commitRunnerRecycle(recycleKey);
+  const { readRunnerStartupTimeoutMs } = await import('./runner-exchange.ts');
+  const restartTimeoutMs = readRunnerStartupTimeoutMs(restartedSession);
+  if (requestDeadlineMs !== undefined && restartTimeoutMs <= 0) {
+    throw failRestartWithFirstError(recycleKey, params, restartTimeoutMs);
+  }
+  return { restartedSession, restartTimeoutMs };
+}
+
+function remainingRequestMs(requestDeadlineMs: number | undefined): number | undefined {
+  return requestDeadlineMs === undefined ? undefined : Math.floor(requestDeadlineMs - Date.now());
+}
+
+function resolveRestartStartupTimeoutMs(
+  explicitStartupTimeoutMs: number | undefined,
+  remainingMs: number | undefined,
+): number | undefined {
+  const explicitMs = normalizeRunnerStartupTimeoutMs(explicitStartupTimeoutMs);
+  if (remainingMs === undefined) return explicitMs;
+  return explicitMs === undefined ? remainingMs : Math.min(explicitMs, remainingMs);
+}
+
+function isRestartStartBudgetExhaustedError(
+  error: unknown,
+  requestDeadlineMs: number | undefined,
+): boolean {
+  if (requestDeadlineMs === undefined || isRequestCanceledError(error)) return false;
+  return (
+    error instanceof AppError &&
+    (error.details?.reason === 'runner_start_budget_exhausted' ||
+      error.details?.reason === 'runner_phase_budget_exhausted')
+  );
+}
+
+function isRestartReadinessBudgetExhausted(
+  error: unknown,
+  command: RunnerCommand,
+  restartedSession: RunnerSession,
+  requestDeadlineMs: number | undefined,
+  restartTimeoutMs: number,
+): boolean {
+  if (
+    requestDeadlineMs === undefined ||
+    isRequestCanceledError(error) ||
+    restartedSession.state !== 'starting'
+  ) {
+    return false;
+  }
+  if (restartedSession.launchDeadline?.isExpired() === true || Date.now() >= requestDeadlineMs) {
+    return true;
+  }
+  return (
+    restartTimeoutMs < RUNNER_STARTUP_TIMEOUT_MS &&
+    shouldRestartRunnerBeforeCommandSend(error, command)
+  );
+}
+
+function failRestartWithFirstError(
+  recycleKey: string | undefined,
+  params: RunnerRestart,
+  remainingMs: number | undefined,
+): AppError {
+  emitDiagnostic({
+    level: 'warn',
+    phase: 'ios_runner_restart_deadline_exhausted',
+    data: {
+      command: params.command.command,
+      commandId: params.command.commandId,
+      requestId: params.options.requestId,
+      restartReason: params.restartReason,
+      remainingMs,
+    },
+  });
+  const failure = discloseDispatch(params.firstError, params.firstAttemptDispatched);
+  recordRunnerRestartFirstError(recycleKey, failure);
+  return failure;
 }
 
 function markRunnerRestartError(

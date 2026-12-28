@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { withRequestDeadline } from '@agent-device/test-kit';
+import { Deadline } from '../host.ts';
+import type { RunnerCommand } from '../runner-contract.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
 import { makeRunnerSession } from './runner-session-fixtures.ts';
@@ -33,29 +34,252 @@ vi.mock('../runner-session.ts', async () => {
 import { runAppleRunnerCommand } from '../index.ts';
 import '../runner-exchange.ts';
 import { resetRunnerRecycleLedgerForTests } from '../runner-recycle-ledger.ts';
-import { RUNNER_STARTUP_TIMEOUT_MS } from '../runner-startup-transport.ts';
 
-const REQUEST_DEADLINE_MS = 90_000;
-const FIRST_SETUP_MS = 10_000;
-const FIRST_CONNECT_FAILURE_MS = 40_000;
-const SECOND_SETUP_MS = 10_000;
+const NORMAL_REQUEST_DEADLINE_MS = 60_000;
 
-function sleepWithSignal(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(signal.reason);
-  }
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
+function admitNormalRequest(requestId: string, readOnly: boolean): number {
+  const deadlineMs = Date.now() + NORMAL_REQUEST_DEADLINE_MS;
+  appleRunnerTestHost.update({
+    emitDiagnostic: vi.fn(),
+    getRequestDeadlineMs: (id) => (id === requestId ? deadlineMs : undefined),
+    getRequestReadOnlyDeadlineMs: (id) => (id === requestId && readOnly ? deadlineMs : undefined),
+  });
+  return deadlineMs;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
   });
 }
+
+type Scenario = {
+  name: string;
+  requestId: string;
+  command: RunnerCommand;
+  readOnly: boolean;
+  run: (requestId: string) => Promise<void>;
+};
+
+const SCENARIOS: readonly Scenario[] = [
+  {
+    name: 'connect failure whose restart exhausts the remaining 60 s budget returns the first error',
+    requestId: 'req-restart-connect-failure',
+    command: { command: 'tap', x: 120, y: 240 },
+    readOnly: false,
+    run: async (requestId) => {
+      const firstCause = new Error('connect ECONNREFUSED 127.0.0.1:8100');
+      const firstError = new AppError(
+        'COMMAND_FAILED',
+        'Runner did not accept connection',
+        {
+          reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
+          runnerConnectFailureReason: 'runner_connect_refused',
+          dispatched: 'no',
+        },
+        firstCause,
+      );
+      mockEnsureRunnerSession
+        .mockImplementationOnce(async () => {
+          await sleep(10_000);
+          return makeRunnerSession({ port: 8100, state: 'starting' });
+        })
+        .mockImplementationOnce(async (_device, options) => {
+          assert.equal(options?.startupTimeoutMs, 5_000);
+          await sleep(options.startupTimeoutMs);
+          throw new AppError(
+            'COMMAND_FAILED',
+            'Apple runner start exceeded its startup timeout of 5000ms',
+            { reason: 'runner_start_budget_exhausted', timeoutMs: 5_000, retriable: true },
+          );
+        });
+      mockExecuteRunnerCommandWithSession.mockImplementationOnce(async () => {
+        await sleep(45_000);
+        throw firstError;
+      });
+
+      const settled = runAppleRunnerCommand(
+        IOS_SIMULATOR,
+        { command: 'tap', x: 120, y: 240 },
+        { requestId },
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(NORMAL_REQUEST_DEADLINE_MS);
+      const error = await settled;
+
+      assert.ok(error instanceof AppError);
+      assert.equal(error.message, 'Runner did not accept connection');
+      assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
+      assert.equal(error.details?.runnerConnectFailureReason, 'runner_connect_refused');
+      assert.equal(error.details?.dispatched, 'no');
+      assert.equal(error.cause, firstCause);
+      assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+      assert.equal(mockEnsureRunnerSession.mock.calls[1]?.[1]?.startupTimeoutMs, 5_000);
+      assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
+    },
+  },
+  {
+    name: 'preflight failure with no remaining 60 s time skips restart and returns dispatched no',
+    requestId: 'req-restart-preflight-failure',
+    command: { command: 'tap', x: 120, y: 240 },
+    readOnly: false,
+    run: async (requestId) => {
+      const preflightError = new AppError('COMMAND_FAILED', 'Runner readiness refused', {
+        runnerReadinessPreflightFailed: true,
+        dispatched: 'unknown',
+      });
+      mockEnsureRunnerSession.mockResolvedValueOnce(
+        makeRunnerSession({ port: 8100, state: 'ready' }),
+      );
+      mockExecuteRunnerCommandWithSession.mockImplementationOnce(async () => {
+        await sleep(NORMAL_REQUEST_DEADLINE_MS);
+        throw preflightError;
+      });
+
+      const settled = runAppleRunnerCommand(
+        IOS_SIMULATOR,
+        { command: 'tap', x: 120, y: 240 },
+        { requestId },
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(NORMAL_REQUEST_DEADLINE_MS);
+      const error = await settled;
+
+      assert.ok(error instanceof AppError);
+      assert.equal(error.message, 'Runner readiness refused');
+      assert.equal(error.details?.runnerReadinessPreflightFailed, true);
+      assert.equal(error.details?.dispatched, 'no');
+      assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
+      assert.equal(mockInvalidateRunnerSession.mock.calls.length, 0);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
+    },
+  },
+  {
+    name: 'read-only snapshot stops retrying through the restart ledger when restart readiness exhausts the 60 s budget',
+    requestId: 'req-restart-readonly-snapshot',
+    command: { command: 'snapshot' },
+    readOnly: true,
+    run: async (requestId) => {
+      const firstCause = new Error('connect ECONNREFUSED 127.0.0.1:8100');
+      const firstError = new AppError(
+        'COMMAND_FAILED',
+        'Runner did not accept connection',
+        {
+          reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
+          runnerConnectFailureReason: 'runner_connect_refused',
+          dispatched: 'no',
+        },
+        firstCause,
+      );
+      const secondError = new AppError('COMMAND_FAILED', 'Runner did not accept connection', {
+        reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
+        runnerConnectFailureReason: 'runner_connect_refused',
+        dispatched: 'no',
+      });
+      mockEnsureRunnerSession
+        .mockImplementationOnce(async () => {
+          await sleep(7_000);
+          return makeRunnerSession({ port: 8100, state: 'starting' });
+        })
+        .mockImplementationOnce(async (_device, options) => {
+          assert.equal(options?.startupTimeoutMs, 8_000);
+          await sleep(3_000);
+          return makeRunnerSession({
+            port: 8101,
+            state: 'starting',
+            launchDeadline: Deadline.fromTimeoutMs(5_000),
+          });
+        });
+      mockExecuteRunnerCommandWithSession
+        .mockImplementationOnce(async () => {
+          await sleep(45_000);
+          throw firstError;
+        })
+        .mockImplementationOnce(async (_device, _session, _command, _logPath, timeoutMs) => {
+          assert.equal(timeoutMs, 5_000);
+          await sleep(timeoutMs);
+          throw secondError;
+        });
+
+      const settled = runAppleRunnerCommand(
+        IOS_SIMULATOR,
+        { command: 'snapshot' },
+        { requestId },
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(NORMAL_REQUEST_DEADLINE_MS);
+      const error = await settled;
+
+      assert.ok(error instanceof AppError);
+      assert.equal(error.message, 'Runner did not accept connection');
+      assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
+      assert.equal(error.details?.runnerConnectFailureReason, 'runner_connect_refused');
+      assert.equal(error.details?.dispatched, 'no');
+      assert.equal(error.cause, firstCause);
+      assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+      assert.equal(mockEnsureRunnerSession.mock.calls[1]?.[1]?.startupTimeoutMs, 8_000);
+      assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[4], 5_000);
+    },
+  },
+  {
+    name: 'restart goes ahead with the remaining 40 s of a 60 s request and recovers',
+    requestId: 'req-restart-goes-ahead',
+    command: { command: 'tap', x: 120, y: 240 },
+    readOnly: false,
+    run: async (requestId) => {
+      const secondSession = makeRunnerSession({ port: 8101, state: 'starting' });
+      const firstError = new AppError('COMMAND_FAILED', 'Runner did not accept connection', {
+        reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
+        runnerConnectFailureReason: 'runner_connect_refused',
+        dispatched: 'no',
+      });
+      mockEnsureRunnerSession
+        .mockResolvedValueOnce(makeRunnerSession({ port: 8100, state: 'ready' }))
+        .mockImplementationOnce(async (_device, options) => {
+          assert.equal(options?.startupTimeoutMs, 40_000);
+          await sleep(5_000);
+          secondSession.launchDeadline = Deadline.fromTimeoutMs(35_000);
+          return secondSession;
+        });
+      mockExecuteRunnerCommandWithSession
+        .mockImplementationOnce(async () => {
+          await sleep(20_000);
+          throw firstError;
+        })
+        .mockImplementationOnce(async (_device, session, _command, _logPath, timeoutMs) => {
+          assert.equal(session, secondSession);
+          assert.equal(timeoutMs, 35_000);
+          await sleep(20_000);
+          return { message: 'tapped' };
+        });
+
+      const settled = runAppleRunnerCommand(
+        IOS_SIMULATOR,
+        { command: 'tap', x: 120, y: 240 },
+        { requestId },
+      );
+      await vi.advanceTimersByTimeAsync(45_000);
+      const result = await settled;
+
+      assert.deepEqual(result, { message: 'tapped' });
+      assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+      assert.equal(mockEnsureRunnerSession.mock.calls[1]?.[1]?.startupTimeoutMs, 40_000);
+      assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], secondSession);
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[4], 35_000);
+    },
+  },
+];
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -63,342 +287,16 @@ beforeEach(() => {
   resetRunnerRecycleLedgerForTests();
   mockReadRunnerSessionLiveness.mockReturnValue(null);
   mockInvalidateRunnerSession.mockResolvedValue(undefined);
-  appleRunnerTestHost.update({
-    emitDiagnostic: vi.fn(),
+});
+
+for (const scenario of SCENARIOS) {
+  test(scenario.name, async () => {
+    vi.useFakeTimers();
+    try {
+      admitNormalRequest(scenario.requestId, scenario.readOnly);
+      await scenario.run(scenario.requestId);
+    } finally {
+      vi.useRealTimers();
+    }
   });
-});
-
-test('restart is skipped and the first error is returned when remaining request time is insufficient for another start', async () => {
-  vi.useFakeTimers();
-  try {
-    const requestId = 'req-restart-insufficient-time';
-    const firstSession = makeRunnerSession({ port: 8100, state: 'starting' });
-    const secondSession = makeRunnerSession({ port: 8101, state: 'starting' });
-    const firstCause = new Error('connect ECONNREFUSED 127.0.0.1:8100');
-    const firstError = new AppError(
-      'COMMAND_FAILED',
-      'Runner did not accept connection',
-      {
-        reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
-        runnerConnectFailureReason: 'runner_connect_refused',
-        dispatched: 'no',
-      },
-      firstCause,
-    );
-
-    mockEnsureRunnerSession
-      .mockImplementationOnce(async () => {
-        await sleepWithSignal(FIRST_SETUP_MS, undefined);
-        return firstSession;
-      })
-      .mockImplementationOnce(async () => {
-        await sleepWithSignal(SECOND_SETUP_MS, undefined);
-        return secondSession;
-      });
-
-    mockExecuteRunnerCommandWithSession
-      .mockImplementationOnce(async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-        await sleepWithSignal(FIRST_CONNECT_FAILURE_MS, signal);
-        throw firstError;
-      })
-      .mockImplementationOnce(async (_device, _session, _command, _logPath, timeoutMs, signal) => {
-        await sleepWithSignal(timeoutMs, signal);
-        return { message: 'tapped' };
-      });
-
-    const settled = withRequestDeadline(requestId, REQUEST_DEADLINE_MS, async () => {
-      await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'tap', x: 120, y: 240 }, { requestId });
-      return { ok: true };
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-
-    await vi.advanceTimersByTimeAsync(REQUEST_DEADLINE_MS + 10_000);
-    const error = await settled;
-
-    assert.ok(error instanceof AppError);
-    assert.notEqual(
-      error.details?.reason,
-      'daemon_request_timeout',
-      'request must fail with the first error instead of timing out inside a second start',
-    );
-    assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
-    assert.equal(error.details?.runnerConnectFailureReason, 'runner_connect_refused');
-    assert.equal(error.message, 'Runner did not accept connection');
-    assert.ok(
-      error.cause === firstCause || error.cause === firstError,
-      'must preserve the first failure cause',
-    );
-    assert.equal(
-      mockEnsureRunnerSession.mock.calls.length,
-      1,
-      'must not start a second runner when insufficient request time remains',
-    );
-    assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('restart is skipped at the exact RUNNER_STARTUP_TIMEOUT_MS boundary', async () => {
-  vi.useFakeTimers();
-  try {
-    const requestId = 'req-restart-exact-boundary';
-    const firstSession = makeRunnerSession({ port: 8100, state: 'starting' });
-    const firstError = new AppError('COMMAND_FAILED', 'Runner did not accept connection', {
-      reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
-      runnerConnectFailureReason: 'runner_connect_refused',
-      dispatched: 'no',
-    });
-
-    mockEnsureRunnerSession.mockImplementationOnce(async () => {
-      await sleepWithSignal(10_000, undefined);
-      return firstSession;
-    });
-    mockExecuteRunnerCommandWithSession.mockImplementationOnce(
-      async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-        await sleepWithSignal(REQUEST_DEADLINE_MS - RUNNER_STARTUP_TIMEOUT_MS - 10_000, signal);
-        throw firstError;
-      },
-    );
-
-    const settled = withRequestDeadline(requestId, REQUEST_DEADLINE_MS, async () => {
-      await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'tap', x: 120, y: 240 }, { requestId });
-      return { ok: true };
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-
-    await vi.advanceTimersByTimeAsync(REQUEST_DEADLINE_MS);
-    const error = await settled;
-
-    assert.ok(error instanceof AppError);
-    assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
-    assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
-    assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
-    assert.equal(mockInvalidateRunnerSession.mock.calls.length, 0);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('restart proceeds when remaining request time exceeds RUNNER_STARTUP_TIMEOUT_MS', async () => {
-  vi.useFakeTimers();
-  try {
-    const requestId = 'req-restart-sufficient-time';
-    const firstSession = makeRunnerSession({ port: 8100, state: 'starting' });
-    const secondSession = makeRunnerSession({ port: 8101, state: 'starting' });
-    const firstError = new AppError('COMMAND_FAILED', 'Runner did not accept connection', {
-      reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
-      runnerConnectFailureReason: 'runner_connect_refused',
-      dispatched: 'no',
-    });
-
-    mockEnsureRunnerSession
-      .mockImplementationOnce(async () => {
-        await sleepWithSignal(10_000, undefined);
-        return firstSession;
-      })
-      .mockImplementationOnce(async () => {
-        await sleepWithSignal(5_000, undefined);
-        return secondSession;
-      });
-
-    mockExecuteRunnerCommandWithSession
-      .mockImplementationOnce(async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-        await sleepWithSignal(20_000, signal);
-        throw firstError;
-      })
-      .mockImplementationOnce(async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-        await sleepWithSignal(2_000, signal);
-        return { message: 'tapped' };
-      });
-
-    const settled = withRequestDeadline(requestId, REQUEST_DEADLINE_MS, async () => {
-      const data = await runAppleRunnerCommand(
-        IOS_SIMULATOR,
-        { command: 'tap', x: 120, y: 240 },
-        { requestId },
-      );
-      return { ok: true, data };
-    });
-
-    await vi.advanceTimersByTimeAsync(40_000);
-    const result = await settled;
-
-    assert.deepEqual(result, { ok: true, data: { message: 'tapped' } });
-    assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
-    assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
-    assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
-    assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], secondSession);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('readiness-preflight caller also skips restart and preserves first error when insufficient time remains', async () => {
-  vi.useFakeTimers();
-  try {
-    const requestId = 'req-restart-preflight-insufficient-time';
-    const staleSession = makeRunnerSession({ port: 8100, state: 'ready' });
-    const preflightError = new AppError('COMMAND_FAILED', 'Runner readiness refused', {
-      runnerReadinessPreflightFailed: true,
-    });
-
-    mockEnsureRunnerSession.mockResolvedValueOnce(staleSession);
-    mockExecuteRunnerCommandWithSession.mockImplementationOnce(
-      async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-        await sleepWithSignal(50_000, signal);
-        throw preflightError;
-      },
-    );
-
-    const settled = withRequestDeadline(requestId, REQUEST_DEADLINE_MS, async () => {
-      await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'tap', x: 120, y: 240 }, { requestId });
-      return { ok: true };
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-
-    await vi.advanceTimersByTimeAsync(REQUEST_DEADLINE_MS);
-    const error = await settled;
-
-    assert.ok(error instanceof AppError);
-    assert.equal(error.message, 'Runner readiness refused');
-    assert.equal(error.details?.runnerReadinessPreflightFailed, true);
-    assert.equal(error.details?.dispatched, 'no');
-    assert.notEqual(error.details?.reason, 'daemon_request_timeout');
-    assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
-    assert.equal(mockInvalidateRunnerSession.mock.calls.length, 0);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('read-only command skips restart and does not retry when remaining request time is insufficient', async () => {
-  vi.useFakeTimers();
-  try {
-    const requestId = 'req-restart-readonly-insufficient-time';
-    const firstSession = makeRunnerSession({ port: 8100, state: 'starting' });
-    const secondSession = makeRunnerSession({ port: 8101, state: 'starting' });
-    const firstCause = new Error('connect ECONNREFUSED 127.0.0.1:8100');
-    const firstError = new AppError(
-      'COMMAND_FAILED',
-      'Runner did not accept connection',
-      {
-        reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
-        runnerConnectFailureReason: 'runner_connect_refused',
-        dispatched: 'no',
-      },
-      firstCause,
-    );
-
-    mockEnsureRunnerSession
-      .mockImplementationOnce(async () => {
-        await sleepWithSignal(FIRST_SETUP_MS, undefined);
-        return firstSession;
-      })
-      .mockImplementationOnce(async () => {
-        await sleepWithSignal(SECOND_SETUP_MS, undefined);
-        return secondSession;
-      });
-
-    mockExecuteRunnerCommandWithSession
-      .mockImplementationOnce(async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-        await sleepWithSignal(FIRST_CONNECT_FAILURE_MS, signal);
-        throw firstError;
-      })
-      .mockImplementationOnce(async (_device, _session, _command, _logPath, timeoutMs, signal) => {
-        await sleepWithSignal(timeoutMs, signal);
-        return { nodes: [], truncated: false };
-      });
-
-    const settled = withRequestDeadline(requestId, REQUEST_DEADLINE_MS, async () => {
-      await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' }, { requestId });
-      return { ok: true };
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-
-    await vi.advanceTimersByTimeAsync(REQUEST_DEADLINE_MS + 10_000);
-    const error = await settled;
-
-    assert.ok(error instanceof AppError);
-    assert.notEqual(error.details?.reason, 'daemon_request_timeout');
-    assert.equal(error.details?.reason, 'IOS_RUNNER_CONNECT_TIMEOUT');
-    assert.equal(error.details?.runnerConnectFailureReason, 'runner_connect_refused');
-    assert.ok(error.cause === firstCause || error.cause === firstError);
-    assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
-    assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
-    assert.equal(mockInvalidateRunnerSession.mock.calls.length, 0);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('readiness-preflight failure carrying dispatched unknown still returns dispatched no when restart is skipped', async () => {
-  vi.useFakeTimers();
-  try {
-    const requestId = 'req-restart-preflight-dispatched-unknown';
-    const staleSession = makeRunnerSession({ port: 8100, state: 'ready' });
-    const preflightError = new AppError('COMMAND_FAILED', 'Runner readiness refused', {
-      runnerReadinessPreflightFailed: true,
-      dispatched: 'unknown',
-    });
-
-    mockEnsureRunnerSession.mockResolvedValueOnce(staleSession);
-    mockExecuteRunnerCommandWithSession.mockImplementationOnce(
-      async (_device, _session, _command, _logPath, _timeoutMs, signal) => {
-        await sleepWithSignal(50_000, signal);
-        throw preflightError;
-      },
-    );
-
-    const settled = withRequestDeadline(requestId, REQUEST_DEADLINE_MS, async () => {
-      await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'tap', x: 120, y: 240 }, { requestId });
-      return { ok: true };
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-
-    await vi.advanceTimersByTimeAsync(REQUEST_DEADLINE_MS);
-    const error = await settled;
-
-    assert.ok(error instanceof AppError);
-    assert.equal(error.details?.dispatched, 'no');
-    assert.equal(error.details?.runnerReadinessPreflightFailed, true);
-    assert.notEqual(error.details?.reason, 'daemon_request_timeout');
-    assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
-    assert.equal(mockInvalidateRunnerSession.mock.calls.length, 0);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('restart proceeds when called without a request deadline', async () => {
-  const firstSession = makeRunnerSession({ port: 8100, state: 'starting' });
-  const secondSession = makeRunnerSession({ port: 8101, state: 'starting' });
-  const firstError = new AppError('COMMAND_FAILED', 'Runner did not accept connection', {
-    reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
-    runnerConnectFailureReason: 'runner_connect_refused',
-    dispatched: 'no',
-  });
-
-  mockEnsureRunnerSession.mockResolvedValueOnce(firstSession).mockResolvedValueOnce(secondSession);
-  mockExecuteRunnerCommandWithSession
-    .mockRejectedValueOnce(firstError)
-    .mockResolvedValueOnce({ message: 'tapped' });
-
-  const result = await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'tap', x: 120, y: 240 });
-
-  assert.deepEqual(result, { message: 'tapped' });
-  assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
-  assert.equal(mockInvalidateRunnerSession.mock.calls.length, 1);
-  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
-  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], secondSession);
-});
+}

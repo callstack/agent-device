@@ -16,6 +16,7 @@ const LEDGER_MAX_ENTRIES = 512;
 type RunnerRecycleLedgerEntry = {
   touchedSession: boolean;
   recycles: number;
+  restartFirstError?: AppError;
   lastAtMs: number;
 };
 
@@ -87,6 +88,20 @@ export function commitRunnerRecycle(key: string | undefined): void {
   const entry = readEntry(key);
   entry.recycles += 1;
   writeEntry(key, entry);
+}
+
+/** Records the first failure that a deadline-bounded restart surfaced for this request. */
+export function recordRunnerRestartFirstError(key: string | undefined, error: AppError): void {
+  if (!key) return;
+  const entry = readEntry(key);
+  entry.restartFirstError = error;
+  writeEntry(key, entry);
+}
+
+/** Returns the first failure surfaced by a deadline-bounded restart for this request, if any. */
+export function readRunnerRestartFirstError(key: string | undefined): AppError | undefined {
+  if (!key) return undefined;
+  return ledgerEntries().get(key)?.restartFirstError;
 }
 
 export function buildRunnerRecycleBudgetExhaustedError(
