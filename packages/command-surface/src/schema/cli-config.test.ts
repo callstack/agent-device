@@ -28,3 +28,12 @@ test('AGENT_DEVICE_HOME relocates user defaults; project and explicit config can
     code: 'INVALID_ARGS',
   });
 });
+
+test('wait does not inherit timeoutMs from project or user config files', () => {
+  const { home, env } = pluginHome();
+  const cliFlags = { help: false, version: false, json: false };
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ timeoutMs: 3000 }));
+  fs.writeFileSync(path.join(home, 'agent-device.json'), JSON.stringify({ timeoutMs: 5000 }));
+  assert.equal(resolveConfigDefaults({ command: 'snapshot', cwd: home, cliFlags, env }).flags.timeoutMs, 5000);
+  assert.equal(resolveConfigDefaults({ command: 'wait', cwd: home, cliFlags, env }).flags.timeoutMs, undefined);
+});

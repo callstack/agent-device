@@ -279,6 +279,35 @@ describe('capture command interface', () => {
     );
   });
 
+  test('reads and writes wait --timeout as the positional budget and rejects conflicts', () => {
+    const input = waitCliReader(['text', 'OTP'], flags({ timeoutMs: 20_000 }));
+    expect(input).toMatchObject({ text: 'OTP', timeoutMs: 20_000 });
+    expect(waitDaemonWriter(input)).toMatchObject({
+      command: 'wait',
+      positionals: ['text', 'OTP', '20000'],
+    });
+    expect(waitCliReader(['text', 'OTP', '20000'], flags({ timeoutMs: 20_000 }))).toMatchObject({
+      text: 'OTP',
+      timeoutMs: 20_000,
+    });
+    expect(waitCliReader(['absent', 'label="Removed"'], flags({ timeoutMs: 5000 }))).toMatchObject({
+      absent: 'label="Removed"',
+      timeoutMs: 5000,
+    });
+    expectInvalidArgs(
+      () => waitCliReader(['text', 'OTP', '5000'], flags({ timeoutMs: 20_000 })),
+      'Conflicting wait timeout',
+    );
+    expectInvalidArgs(
+      () => waitCliReader(['1500'], flags({ timeoutMs: 2000 })),
+      'does not accept --timeout',
+    );
+    expectInvalidArgs(
+      () => waitCliReader(['text', 'OTP'], flags({ timeoutMs: 2_147_483_648 })),
+      'cannot exceed',
+    );
+  });
+
   test('reads and writes alert action and timeout', () => {
     expect(alertCliReader(['wait', '3000'], flags())).toMatchObject({
       action: 'wait',
