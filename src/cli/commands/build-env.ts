@@ -8,7 +8,7 @@ import {
 } from '@agent-device/kernel/redaction';
 
 const BUILD_ENV = {
-  // --env takes the name of an environment variable, not its value. Name each variable once.
+  // --env takes the name of an environment variable, never its value.
   name: { reason: 'build_env_invalid' },
   // A variable that --env names is unset or empty. Set it in the environment of the command.
   unset: { reason: 'build_env_unset' },
@@ -20,23 +20,29 @@ const USAGE = 'Set the value in your environment and pass its name: --env NAME, 
 
 export type BuildVariables = Readonly<Record<string, string>>;
 
-/** Gives the position and never the text, because a shell can put a value there: `--env "$TOKEN"`. */
-function refuse(index: number, kind: keyof typeof BUILD_ENV, problem: string, hint = USAGE): never {
-  const details = { ...BUILD_ENV[kind], hint };
-  throw new AppError('INVALID_ARGS', `--env option ${index + 1} ${problem}`, details);
+export function isVariableName(name: string): boolean {
+  return /^[a-z_][a-z0-9_]*$/i.test(name);
+}
+
+function refuse(
+  option: string,
+  kind: keyof typeof BUILD_ENV,
+  problem: string,
+  hint = USAGE,
+): never {
+  throw new AppError('INVALID_ARGS', `--env ${option} ${problem}`, { ...BUILD_ENV[kind], hint });
 }
 
 /** Refuses a variable that contains a credential, also inside other text such as `Bearer <key>`. */
 export function refuseCredentials(variables: BuildVariables, held: (string | undefined)[]) {
-  Object.values(variables).forEach((value, index) => {
+  for (const [name, value] of Object.entries(variables))
     if (containsCredential(value, held))
       refuse(
-        index,
+        name,
         'credential',
         'contains a credential of agent-device or the build.',
         'Remove it.',
       );
-  });
 }
 
 /** Reads the variables that `--env` names. `tokens` are credentials that the flags do not show. */
@@ -47,11 +53,11 @@ export function buildVariables(
 ): BuildVariables {
   const own = (name: string) => (Object.hasOwn(env, name) ? env[name] : undefined);
   const read = (name: string, index: number) => {
-    if (!/^[a-z_][a-z0-9_]*$/i.test(name)) refuse(index, 'name', 'is not a variable name.');
-    // A repeat would shift the position in every later refusal.
-    if (buildEnv.indexOf(name) !== index) refuse(index, 'name', 'repeats a name.', 'Remove it.');
+    // The position and never the text, because a shell can put a value there: `--env "$TOKEN"`.
+    const option = `option ${index + 1}`;
+    if (!isVariableName(name)) refuse(option, 'name', 'is not a variable name.');
     const value = own(name);
-    if (!value?.trim()) refuse(index, 'unset', 'names a variable that is not set or is empty.');
+    if (!value?.trim()) refuse(option, 'unset', 'names a variable that is not set or is empty.');
     return [name, value] as const;
   };
   const variables = Object.fromEntries(buildEnv.map(read));

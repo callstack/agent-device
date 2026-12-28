@@ -453,6 +453,26 @@ test('formatTerminalError puts the code, the Next step and each link on separate
   assert.equal(`${lines.join('\n')}${log}`.includes('\u001b'), false);
 });
 
+test('formatTerminalError keeps the lines of a message apart and the summary on one line', () => {
+  const error = new AppError(
+    'COMMAND_FAILED',
+    'Build failed. a.swift:1: error: one\r\n\n  b.swift:2: error: two\u001b[2J\nNext: not a step',
+    { hint: 'Fix the errors.' },
+  );
+
+  assert.deepEqual(formatTerminalError(error, { styled: true }).lines.slice(1), [
+    String.raw`    b.swift:2: error: two\u001b[2J`,
+    '  Next: not a step',
+    'Code: COMMAND_FAILED',
+    'Next: Fix the errors.',
+  ]);
+  assert.equal(formatTerminalError(error).lines[0], 'Error: Build failed. a.swift:1: error: one');
+  assert.match(
+    formatHumanError(error).summary,
+    /one b\.swift:2: error: two\S* Next: not a step\. /,
+  );
+});
+
 test('formatTerminalError makes a registered recovery link an OSC 8 link and dims the log line', () => {
   const url = registerRecoveryLink('https://cloud.example/app/settings');
   const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, {

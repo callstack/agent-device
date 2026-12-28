@@ -204,7 +204,7 @@ test('adds repeated builder stages in first-run order and ignores unknown and la
   };
   await withCapturedStderrAsync(async () => {
     const text = await withCapturedStdoutAsync(() =>
-      sendBuild(host, { ...approval, json: true }, createAgentDeviceClient({}, { transport })),
+      sendBuild(host, { ...approval, json: true }, createAgentDeviceClient({}, { transport }), []),
     );
     expect(JSON.parse(text).data.timings).toEqual([
       { stage: 'staging', ms: 0 },
@@ -404,7 +404,7 @@ test.each(['link', 'outside', 'rename'])(
       return { artifactPath: scenario === 'link' ? link : file };
     });
     await withCapturedStderrAsync(async () => {
-      await expect(sendBuild(host, approval, client)).rejects.toMatchObject({
+      await expect(sendBuild(host, approval, client, [])).rejects.toMatchObject({
         details: {
           reason: 'build_output_unavailable',
           timings: [{ stage: 'staging' }, { stage: 'downloading', ms: 15 }],
@@ -428,7 +428,7 @@ test('ends timing when the builder throws synchronously', async () => {
     throw new Error('lost');
   });
   await withCapturedStderrAsync(async () => {
-    await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+    await expect(sendBuild(host, approval, fakeDevice().client, [])).rejects.toMatchObject({
       details: { timings: [{ stage: 'staging' }, { stage: 'queued', ms: 10 }] },
     });
   });
@@ -447,16 +447,13 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
     });
     const { client, calls } = fakeDevice();
     const log = await withCapturedStderrAsync(async () => {
-      await expect(sendBuild(host, approval, client)).rejects.toMatchObject({
+      await expect(sendBuild(host, approval, client, [])).rejects.toMatchObject({
         message:
           scenario === 'download'
-            ? expect.stringMatching(/download \[redacted\].*\.env/)
+            ? expect.stringMatching(/download \[redacted\]x{4000,4096} .*\.env/)
             : expect.stringMatching(
                 /The build limit is 5 minutes\. Queueing and preparation can add time\..*\.env/,
               ),
-        ...(scenario === 'download' && {
-          cause: { message: expect.stringMatching(/^download \[redacted\]x{4000,4096}$/) },
-        }),
         details: {
           reason: scenario === 'download' ? 'build_run_failed' : 'build_end_unconfirmed',
           buildId: expect.any(String),
@@ -471,7 +468,7 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
 
 test('names the install command for a missing builder plugin', async () => {
   const flags = { ...approval, builder: 'limrun' };
-  await expect(sendBuild(buildHost(), flags, fakeDevice().client)).rejects.toMatchObject({
+  await expect(sendBuild(buildHost(), flags, fakeDevice().client, [])).rejects.toMatchObject({
     details: {
       installCommand: expect.stringMatching(/^agent-device plugins add @agent-device\/limrun/),
       hint: expect.stringMatching(
@@ -496,7 +493,7 @@ test.each(['metadata', 'module'])(
     fs.writeFileSync(config, JSON.stringify(selection));
     if (failure === 'metadata') fs.unlinkSync(path.join(dir, 'package.json'));
     const flags = { ...approval, builder: 'limrun' };
-    await expect(sendBuild(host, flags, fakeDevice().client)).rejects.toMatchObject({
+    await expect(sendBuild(host, flags, fakeDevice().client, [])).rejects.toMatchObject({
       details: {
         reason: failure === 'metadata' ? 'plugin-unavailable' : 'build_plugin_load_failed',
         hint: expect.stringMatching(/plugins list --json.*plugins update @agent-device\/limrun/s),
@@ -508,7 +505,7 @@ test.each(['metadata', 'module'])(
 test('reports an unreadable plugin selection even without a provider claim', async () => {
   const host = buildHost();
   fs.writeFileSync(path.join(host.env.AGENT_DEVICE_HOME, 'config.json'), '{"plugins":null}');
-  await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+  await expect(sendBuild(host, approval, fakeDevice().client, [])).rejects.toMatchObject({
     message: expect.stringContaining('Plugin config must contain an object'),
     details: { reason: 'build_plugin_load_failed' },
   });
@@ -518,7 +515,7 @@ test('an empty package name preserves install advice for a missing builder', asy
   const host = buildHost();
   fs.writeFileSync(path.join(host.env.AGENT_DEVICE_HOME, 'config.json'), '{"plugins":{"":{}}}');
   const flags = { ...approval, builder: 'limrun' };
-  await expect(sendBuild(host, flags, fakeDevice().client)).rejects.toMatchObject({
+  await expect(sendBuild(host, flags, fakeDevice().client, [])).rejects.toMatchObject({
     details: {
       reason: 'plugin-not-installed',
       hint: expect.stringContaining('agent-device plugins add @agent-device/limrun'),
@@ -529,7 +526,7 @@ test('an empty package name preserves install advice for a missing builder', asy
 test('distinguishes a loaded provider without a builder from an unavailable plugin', async () => {
   const host = fakeBuilder(undefined, 'limrun');
   await expect(
-    sendBuild(host, { ...approval, builder: 'limrun' }, fakeDevice().client),
+    sendBuild(host, { ...approval, builder: 'limrun' }, fakeDevice().client, []),
   ).rejects.toMatchObject({
     message: 'The limrun plugin does not support builds.',
     details: {
@@ -543,13 +540,12 @@ test('reports a builder load failure before catalog installation advice', async 
   const cause = new Error('plugin store unreadable');
   vi.spyOn(store, 'storePluginCandidates').mockRejectedValueOnce(cause);
   const flags = { ...approval, builder: 'limrun' };
-  await expect(sendBuild(buildHost(), flags, fakeDevice().client)).rejects.toMatchObject({
+  await expect(sendBuild(buildHost(), flags, fakeDevice().client, [])).rejects.toMatchObject({
     message: expect.stringContaining(cause.message),
     details: {
       reason: 'build_plugin_load_failed',
       hint: expect.stringContaining('agent-device plugins list --json'),
     },
-    cause,
   });
 });
 
@@ -563,9 +559,10 @@ test('reports the load error for a broken plugin', async () => {
       },
     },
   ]);
-  await expect(sendBuild(buildHost(), approval, fakeDevice().client)).rejects.toMatchObject({
+  await expect(sendBuild(buildHost(), approval, fakeDevice().client, [])).rejects.toMatchObject({
+    message: expect.stringContaining('broken module'),
     details: { reason: 'build_plugin_load_failed', pluginReason: 'plugin_load_failed' },
-    cause: expect.any(Error),
+    cause: undefined,
   });
 });
 
@@ -578,7 +575,7 @@ test('refuses another platform before reading the working tree', async () => {
 test('reports definite refusal separately from a lost reply', async () => {
   const host = fakeBuilder(limrun().contributes[0]!.build!.run);
   await withCapturedStderrAsync(async () => {
-    await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+    await expect(sendBuild(host, approval, fakeDevice().client, [])).rejects.toMatchObject({
       message: expect.stringMatching(/^No build was started. Limrun requires an iOS scheme/),
       details: {
         reason: 'build_not_started',
@@ -596,7 +593,7 @@ test('a cancel before dispatch leaves the job unstarted', async () => {
     return limrun().contributes[0]!.build!.run(request, context);
   });
   await withCapturedStderrAsync(async () => {
-    await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+    await expect(sendBuild(host, approval, fakeDevice().client, [])).rejects.toMatchObject({
       code: 'INVALID_ARGS',
       details: { reason: 'build_canceled', job: { state: 'not-started' }, dispatched: 'no' },
     });
@@ -629,7 +626,7 @@ test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
     vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     try {
       await withCapturedStderrAsync(async () => {
-        const result = withCapturedStdoutAsync(() => sendBuild(host, flags, client));
+        const result = withCapturedStdoutAsync(() => sendBuild(host, flags, client, []));
         if (scenario === 'cancel') {
           await expect(result).rejects.toMatchObject({
             message: expect.stringMatching(/^Build .* canceled\. Job job ended\./),
@@ -760,7 +757,10 @@ test.each(['missing', 'physical', 'stopped', 'no install', 'no open', 'no snapsh
     const flags = account ? { ...approval, buildKeyEnv: undefined } : approval;
     const reason = account ? 'build_key_required' : 'build_device_unavailable';
     const log = await withCapturedStderrAsync(async () => {
-      await expect(sendBuild(host, flags, client)).rejects.toHaveProperty('details.reason', reason);
+      await expect(sendBuild(host, flags, client, [])).rejects.toHaveProperty(
+        'details.reason',
+        reason,
+      );
     });
     assert.doesNotMatch(log, /Approved/);
     assert.equal(run.mock.calls.length, 0);
@@ -967,7 +967,7 @@ test.each(['failure', 'cancel'])('cleans the staging directory after %s', async 
     return staged;
   });
   const timings = [{ stage: 'staging', ms: 10 }];
-  await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject(
+  await expect(sendBuild(host, approval, fakeDevice().client, [])).rejects.toMatchObject(
     outcome === 'cancel'
       ? { details: { reason: 'request_canceled', timings } }
       : {

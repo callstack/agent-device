@@ -121,7 +121,10 @@ function consumeFlag(argv: string[], index: number, parsed: RawParsedArgs, mode:
   const [token, inlineValue] = arg.startsWith('--') ? splitLongFlag(arg) : [arg, undefined];
   if (isLegacyIgnoredSnapshotShortFlag(parsed.command, token)) return index + 1;
 
-  const definition = resolveFlagDefinition(token, parsed.command);
+  // The command decides between options that share a name, also when it comes after them.
+  const rest = mode === 'strict' ? argv.slice(index + (inlineValue === undefined ? 2 : 1)) : [];
+  const command = parsed.command ?? scanArgs(rest, 'diagnostics').command;
+  const definition = resolveFlagDefinition(token, command);
   if (shouldPassThroughLocalToolFlag(parsed.command, definition)) {
     parsed.positionals.push(arg);
     return index + 1;
@@ -501,7 +504,7 @@ function normalizeParsedCommandAliases(parsed: ParsedArgs): ParsedArgs {
     return {
       command: 'diff',
       positionals: ['snapshot', ...parsed.positionals],
-      flags: remainingFlags as CliFlags,
+      flags: remainingFlags,
       warnings: parsed.warnings,
     };
   }

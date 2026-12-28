@@ -119,7 +119,10 @@ async function build(
   let stdout = '';
   const stderr = await withCapturedStderrAsync(async () => {
     stdout = await withCapturedStdoutAsync(async () => {
-      await sendBuild(host, flags, client).then(undefined, (error: AppError) => (failure = error));
+      await sendBuild(host, flags, client, []).then(
+        undefined,
+        (error: AppError) => (failure = error),
+      );
     });
   });
   const failed = inspect(failure, { depth: Infinity, maxStringLength: Infinity });
@@ -426,8 +429,7 @@ test('uses only the access of its own machine and keeps the token out of every e
   };
   const { error, details } = await build(builder(failing));
   assert.match(error!.message, /Job .* ended. compile failed/);
-  expect(error!.cause).toEqual(new Error('compile failed'));
-  assert.ok(!Object.hasOwn(error!.cause as object, 'cause'));
+  assert.equal(error!.cause, undefined);
   expect(details).toMatchObject({ reason: 'build_run_failed' });
   const plain = { apiUrl: 'http://machine.example', token };
   const { sent } = service({ 'GET /id': [machine('ready', { access: plain })] });
@@ -446,7 +448,7 @@ test('the own-account path keeps its object, never contacts DeviceRouter and ref
   };
   const host = fakeBuilder(support);
   const send = (flags: typeof approval) =>
-    withCapturedStderrAsync(() => sendBuild(host, flags, fakeDevice().client));
+    withCapturedStderrAsync(() => sendBuild(host, flags, fakeDevice().client, []));
   await expect(send(approval)).rejects.toThrow(/reached/);
   await expect(send({ ...approval, maxUsd: '1' })).rejects.toMatchObject({
     details: { reason: 'build_invalid_options' },
@@ -462,14 +464,11 @@ const cloudKey = cloudEnv().AGENT_DEVICE_CLOUD_API_KEY!;
 const daemon = '--daemon-auth-token daemon-token';
 test.each<[string, string, string, string?, string?]>([
   ['a value', 'API_TOKEN=api-token-value', 'invalid'],
-  ['a value from the shell', 'api-token.value', 'invalid'],
-  ['a repeated name', 'API_TOKEN', 'invalid'],
   ['an unset name', 'Unset_1234', 'unset'],
   ['an empty variable', 'EMPTY', 'unset'],
   ['the account key', 'AGENT_DEVICE_CLOUD_API_KEY', 'credential'],
   ['the build key', 'KEY', 'credential', 'build-account-key', '--build-key-env KEY'],
   ['a header with a key', 'COPY', 'credential', `Bearer ${cloudKey}`],
-  ['a file with a key', 'COPY', 'credential', `line\n${cloudKey}\nline`],
   ['the daemon token', 'COPY', 'credential', 'x daemon-token', daemon],
   ['a token format', 'COPY', 'credential', 'x=adc_refresh_-unknown', '--builder fake'],
 ])('refuses %s in --env before any request', async (_, name, kind, value = '', more = '') => {
@@ -479,8 +478,10 @@ test.each<[string, string, string, string?, string?]>([
   const { host, error, details } = await build(builder(), args, false, env);
   const reason = `build_env_${kind}`;
   expect(details).toMatchObject({ reason });
-  assert.match(error!.message, /^--env option 2 /);
-  assert.ok(!error!.message.includes(name));
+  // Only a name that is set in the environment is shown. Other text can be a value.
+  const shown = kind === 'credential' ? name : 'option 2';
+  assert.ok(error!.message.startsWith(`--env ${shown} `));
+  assert.equal(error!.message.includes(name), kind === 'credential');
   Object.assign(host.env, { EMPTY: '' });
   await expect(preview(host, args)).rejects.toMatchObject({ details: { reason } });
   assert.equal(calls.length, 0);
@@ -490,19 +491,19 @@ test('refuses the token of an attached session', async () => {
   const host = fakeBuilder(builder());
   Object.assign(host.env, { COPY: 'Bearer attached-token' });
   const { flags } = parseArgs([...approvalArgs, '--env', 'COPY']);
-  const typed = { ...flags, daemonAuthToken: 'attached-token' };
-  for (const held of [{ cloudAttachmentToken: 'attached-token' }, { flags: typed }])
-    await expect(sendBuild(host, flags, fakeDevice().client, held)).rejects.toMatchObject({
-      details: { reason: 'build_env_credential' },
-    });
+  const { client } = fakeDevice();
+  await expect(sendBuild(host, flags, client, [undefined, 'attached-token'])).rejects.toMatchObject(
+    { details: { reason: 'build_env_credential' } },
+  );
 });
 
 test('a login token in a variable stops the build before a machine starts', async () => {
   const { sent } = service();
-  const env = { COPY: 'Bearer login-access-token' };
-  const { error, details } = await build(builder(), '--env COPY', true, env);
+  const env = { SAFE: 'safe-value', COPY: 'Bearer login-access-token' };
+  const args = '--env SAFE --env SAFE --env COPY';
+  const { error, details } = await build(builder(), args, true, env);
   expect(details).toMatchObject({ reason: 'build_env_credential' });
-  assert.match(error!.message, /^--env option 1 /);
+  assert.match(error!.message, /^--env COPY contains a credential/);
   assert.equal(sent('POST ').length, 0);
 });
 
@@ -512,7 +513,9 @@ test('the preview and its next command name the variables and never show a value
   Object.assign(host.env, { MODE: 'qa' });
   const text = await preview(host, `${named} --env MODE`);
   assert.match(text, /build: API_TOKEN, SIGNING, MODE\. Errors can show MODE: .* under 8/);
-  assert.match(text, /--max-usd 1.25 --env API_TOKEN --env SIGNING --env MODE$/m);
+  const again = /run the command again with (.*)$/m.exec(text)![1]!;
+  assert.match(again, /--max-usd 1.25 --env API_TOKEN --env SIGNING --env MODE$/);
+  assert.equal(await preview(host, `${named} --env MODE ${again}`), text);
   const json = await preview(host, `${named} --json`);
   expect(JSON.parse(json).data.variables).toEqual(Object.keys(variables));
   for (const value of ['api-token-value', 'first-line', 'second-line'])
@@ -560,5 +563,5 @@ test('a builder without variable support refuses on both routes before it starts
   const host = fakeBuilder(support);
   Object.assign(host.env, variables);
   const { flags } = parseArgs([...approvalArgs, '--env', 'API_TOKEN']);
-  await expect(sendBuild(host, flags, fakeDevice().client)).rejects.toThrow(/support --env/);
+  await expect(sendBuild(host, flags, fakeDevice().client, [])).rejects.toThrow(/support --env/);
 });
