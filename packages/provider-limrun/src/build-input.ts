@@ -56,7 +56,13 @@ function stagedDir(projectDir: string) {
   return dir;
 }
 
-async function readManifest(sourceDir: string, dir: string) {
+type Manifest = { dependencies?: Record<string, string>; workspaces?: unknown };
+
+function isReactNative(manifest: Manifest | undefined) {
+  return Boolean(manifest?.dependencies?.expo ?? manifest?.dependencies?.['react-native']);
+}
+
+async function readManifest(sourceDir: string, dir: string): Promise<Manifest | undefined> {
   const manifest = await fs
     .readFile(path.join(sourceDir, dir, 'package.json'), 'utf8')
     .catch((error: NodeJS.ErrnoException) => {
@@ -109,10 +115,7 @@ const INSTALLS = [
 export async function nestedInstall({ sourceDir, projectDir }: MachineBuildRequest) {
   // A selected native project builds even when a package.json near it is broken.
   const read = (dir: string) => readManifest(sourceDir, dir).catch(() => undefined);
-  const isApp = async (dir: string) => {
-    const { expo, 'react-native': native } = (await read(dir))?.dependencies ?? {};
-    return Boolean(expo ?? native);
-  };
+  const isApp = async (dir: string) => isReactNative(await read(dir));
   let cwd = stagedDir(projectDir);
   if (path.posix.basename(cwd) === 'ios' && !(await isApp(cwd))) cwd = path.posix.dirname(cwd);
   if (cwd === '.' || !(await isApp(cwd))) return;
@@ -145,13 +148,14 @@ export async function machineInput(request: MachineBuildRequest): Promise<Machin
   // React Native keeps package.json next to the ios folder.
   const root = path.posix.basename(dir) === 'ios' ? path.posix.dirname(dir) : dir;
   const manifest = await readable(root, () => readManifest(sourceDir, root));
-  const { expo, 'react-native': native } = manifest?.dependencies ?? {};
-  const reactNative = Boolean(expo ?? native);
+  const reactNative = isReactNative(manifest);
   const debug = request.configuration ? request.configuration === 'debug' : !reactNative;
   const settings = { reactNative, configuration: debug ? 'Debug' : 'Release' } as const;
   // At the Git root the machine finds an Expo app or generates the project from project.yml.
   const input =
-    dir === '.' ? await rootProject(sourceDir, expo) : await selectProject(sourceDir, dir);
+    dir === '.'
+      ? await rootProject(sourceDir, manifest?.dependencies?.expo)
+      : await selectProject(sourceDir, dir);
   const file = input.workspace ?? input.project;
   if (!file) return { ...input, ...settings, ...(target && { scheme: target }) };
   const xcodeproj = file.replace(/\.xcworkspace$/, '.xcodeproj');

@@ -162,6 +162,14 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
       signal.removeEventListener('abort', kill);
     }
   }
+  async function installed(xcode: XcodeClient, { cwd, command }: { cwd: string; command: string }) {
+    const folder = JSON.stringify(cwd);
+    const title = `${command} failed in ${folder}.`;
+    diagnostics = buildDiagnostics(secrets, hidden, { title, ...BUILD.install });
+    context.stage?.('compiling');
+    log(`Installing dependencies in ${folder}.`);
+    return finished(xcode.run(command, { cwd, env }));
+  }
   try {
     const xcode = await build.connect();
     signal.throwIfAborted();
@@ -177,16 +185,9 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
     log('Source sent.');
     const install = await nestedInstall(request);
     signal.throwIfAborted();
-    if (install) {
-      const folder = JSON.stringify(install.cwd);
-      const title = `${install.command} failed in ${folder}.`;
-      diagnostics = buildDiagnostics(secrets, hidden, { title, ...BUILD.install });
-      context.stage?.('compiling');
-      log(`Installing dependencies in ${folder}.`);
-    }
-    if (!install || (await finished(xcode.run(install.command, { cwd: install.cwd, env })))) {
+    if (!install || (await installed(xcode, install))) {
       signal.throwIfAborted();
-      if (install) diagnostics = buildDiagnostics(secrets, hidden);
+      diagnostics = buildDiagnostics(secrets, hidden);
       await build.beforeCompile?.(xcode);
       if (!install) context.stage?.('compiling');
       log('Compiling app.');
