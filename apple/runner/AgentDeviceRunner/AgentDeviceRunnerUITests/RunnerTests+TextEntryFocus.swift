@@ -320,6 +320,29 @@ extension RunnerTests {
   }
 #endif
 
+  /// Waits for the reader's input to take keyboard focus, before the first key. XCTest sends keys to an
+  /// element only while it or a descendant has focus; without it, XCTest waits for seconds and then
+  /// records a failure, which ends the runner session. An input that cannot be read decides nothing.
+  func requireKeyboardFocus(
+    _ reader: inout TextEntryReader, timeout: TimeInterval = TextEntryTiming.readinessTimeout
+  ) throws {
+#if os(iOS)
+    let deadline = Date().addingTimeInterval(timeout)
+    while let snapshot = try reader.input()?.snapshot, !holdsKeyboardFocus(snapshot) {
+      guard Date() < deadline else {
+        NSLog("%@none before-first-key=1", TextEntryFocusEvidence.logMarker)
+        throw TextEntryFocusNotConfirmed()
+      }
+      reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
+    }
+#endif
+  }
+
+  /// A snapshot that does not answer the focus key counts as focused.
+  func holdsKeyboardFocus(_ snapshot: XCUIElementSnapshot) -> Bool {
+    keyboardFocus(of: snapshot) != false || snapshot.children.contains { holdsKeyboardFocus($0) }
+  }
+
   /// The target the focus step hands to text entry, with the read its refresh point came from.
   private func focusedTextEntryTarget(
     _ element: XCUIElement?,

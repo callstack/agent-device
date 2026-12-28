@@ -73,6 +73,45 @@ extension RunnerTests {
 #endif
   }
 
+  /// A custom input can leave focus to an element inside it, and XCTest types into it all the same.
+  @MainActor
+  func testAnInputWhoseDescendantHasKeyboardFocusHoldsIt() {
+    for (inner, held) in [(true, true), (false, false)] {
+      let editor = ElementAttributesFixture(.other, .zero)
+      editor.hasKeyboardFocus = NSNumber(value: inner)
+      let input = ElementAttributesFixture(.textView, .zero, children: [editor])
+      input.hasKeyboardFocus = false
+      XCTAssertEqual(holdsKeyboardFocus(input), held)
+    }
+    XCTAssertTrue(holdsKeyboardFocus(ElementAttributesFixture(.textView, .zero)), "an unanswered key is no refusal")
+  }
+
+  /// #5658: without focus XCTest refuses every key and ends the runner session, so the fill types
+  /// nothing and names the focus, with the software keyboard up or down and with old text or none.
+  @MainActor
+  func testFillIntoAnUnnamedFieldThatNeverTakesFocusRefusesBeforeTheFirstKey() throws {
+    for (keyboardUp, prefilled) in [(true, true), (false, true), (false, false)] {
+      let neighbourArguments = keyboardUp
+        ? ["--agent-device-text-entry-moves-on-focus", "--agent-device-text-entry-soft-keyboard"] : []
+      let field = try launchTextEntryWitness(prefilled: prefilled, extra: neighbourArguments + [
+        "--agent-device-text-entry-unnamed-input", "--agent-device-text-entry-witness-refuse-focus",
+      ])
+      defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+      let neighbour = app.textFields["agent-device-text-entry-neighbour"]
+      if keyboardUp { neighbour.tap() }
+      let before = app.staticTexts["agent-device-text-entry-value-reads"].value as? String
+      let failures = currentXCTestFailureCount()
+
+      let response = try executeWitnessEntry(field, text: "hello")
+
+      XCTAssertFalse(didRecordXCTestFailure(since: failures))
+      XCTAssertEqual(response.error?.code, TextEntryFailure.focusTapMissed.wireCode)
+      XCTAssertEqual(response.error?.message, TextEntryFailure.focusTapMissed.message)
+      XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, before)
+      if keyboardUp { XCTAssertEqual(neighbour.value as? String, "neighbour") }
+    }
+  }
+
   @MainActor
   func testFocusedAppendKeepsItsFocusTap() throws {
     let field = try launchTextEntryWitness()

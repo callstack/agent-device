@@ -159,6 +159,8 @@ extension RunnerTests {
             verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: clearFailure
           )
         }
+      } else {
+        try requireKeyboardFocus(&reader)
       }
       entryBaseline = textEntryObservation(for: try reader.input())
     }

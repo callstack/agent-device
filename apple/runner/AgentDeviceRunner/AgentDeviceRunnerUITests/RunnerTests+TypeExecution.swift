@@ -9,7 +9,7 @@ extension RunnerTests {
     do {
       return try typeCommandResponse(activeApp: activeApp, command: command, notificationReply: notificationReply)
     } catch is TextEntryFocusNotConfirmed {
-      return textEntryFailureResponse(.notFocused)
+      return textEntryFailureResponse(command.x == nil ? .notFocused : .focusTapMissed)
     }
   }
 
