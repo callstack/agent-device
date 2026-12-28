@@ -75,6 +75,7 @@ export function buildScreenshotOverlayRefs(
   options: { maxRefs?: number } = {},
 ): ScreenshotOverlayRef[] {
   const snapshotBounds = resolveSnapshotBounds(snapshot.nodes);
+
   const nodeByIndex = buildSnapshotNodeMap(snapshot.nodes);
   const descendantLabels = buildDescendantOverlayLabels(snapshot.nodes, nodeByIndex);
   const candidatesByRef = new Map<string, OverlayCandidate>();
@@ -83,8 +84,7 @@ export function buildScreenshotOverlayRefs(
     const target = resolveOverlayTarget(snapshot, nodeByIndex, node);
     // The overlay labels each box with the ref an agent would act on, so a target the capture
     // issued no ref for gets no box: nothing can be addressed by it.
-    if (!target?.ref || target.interactionBlocked || !target.rect || !hasPositiveRect(target.rect))
-      continue;
+    if (!target?.ref || !target.rect || !hasPositiveRect(target.rect)) continue;
     const label = resolveOverlayLabel(node, target, descendantLabels);
     const score = scoreOverlayCandidate(node, target, label);
     const overlaySourceRect = resolveOverlaySourceRect(snapshot, target, snapshot.nodes);
@@ -115,6 +115,10 @@ export function buildScreenshotOverlayRefs(
     screenshotHeight,
   );
 
+  // Both ordinary targets and React Native dismiss actions must respect capture occlusion.
+  for (const node of snapshot.nodes) {
+    if (node.interactionBlocked && node.ref) candidatesByRef.delete(node.ref);
+  }
   const ranked = suppressContainedCandidates([...candidatesByRef.values()])
     .sort(compareOverlayCandidatesByScore)
     .slice(0, options.maxRefs ?? MAX_OVERLAY_REFS)
@@ -218,8 +222,6 @@ function resolveOverlayTarget(
     snapshot.backend === 'android' &&
     node.type === 'android.widget.TextView' &&
     target?.type === 'android.widget.ListView' &&
-    target.hittable &&
-    !target.interactionBlocked &&
     node.parentIndex === target.index &&
     node.ref &&
     hasPositiveRect(node.rect)

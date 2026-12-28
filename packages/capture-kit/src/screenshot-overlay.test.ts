@@ -605,3 +605,21 @@ test('Android passive list headings do not acquire a marker from a clickable sib
     ['Edit'],
   );
 });
+
+test('React Native warning dismissal cannot restore a covered marker', () => {
+  const banner = {
+    index: 0,
+    type: 'Other',
+    label: '!, Warning above it',
+    hittable: true,
+    rect: { x: 0, y: 794, width: 402, height: 52 },
+  };
+  const refs = (blocked: boolean) =>
+    buildScreenshotOverlayRefs(
+      makeSnapshotState([{ ...banner, interactionBlocked: blocked ? 'covered' : undefined }]),
+      402,
+      874,
+    );
+  assert.equal(refs(false).length, 1);
+  assert.deepEqual(refs(true), []);
+});

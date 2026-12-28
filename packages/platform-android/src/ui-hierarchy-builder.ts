@@ -465,15 +465,12 @@ function drawerBackground(
   const a = readAndroidSiblingOrder(content);
   const b = readAndroidSiblingOrder(panel);
   if (!a || !b || b.order <= a.order || !isDrawerPanel(panel.rect, node.rect)) return;
-  const pending = [panel];
-  while (pending.length) {
-    state.presentationBudget.check('work');
-    const current = pending.pop()!;
-    if (state.hidden.has(current)) continue;
-    if (current.focused) return content;
-    pending.push(...current.children);
-  }
-  return;
+  // DrawerLayout hides the content from accessibility when open, even without keyboard focus.
+  if (
+    readAndroidScreenReaderFacts(panel)?.important === true &&
+    readAndroidScreenReaderFacts(content)?.important === false
+  )
+    return content;
 }
 
 function isDrawerPanel(panel: Rect, drawer: Rect): boolean {
