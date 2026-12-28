@@ -62,7 +62,14 @@ if (args.includes('nodaemon')) {
   })).listen(socketPath(args[1]));
 } else {
   const client = net.createConnection(socketPath(args[1]), () => client.write(JSON.stringify(args.slice(2))));
-  client.pipe(process.stdout);
+  let state = '';
+  client.on('data', (bytes) => (state += bytes));
+  client.on('close', () => {
+    if (state === 'offline') {
+      process.stderr.write('error: device offline');
+      process.exitCode = 1;
+    } else process.stdout.write(state);
+  });
 }
 `;
 
@@ -221,26 +228,33 @@ unix('keeps the connection error and the cleanup when an attempt cannot close', 
   expectRemoved(adc.directories());
 });
 
-unix('connects again when the private server drops the first connection', async () => {
-  const adc = await phone(() => 'accept');
-  await writeFile(path.join(adc.tools, 'fault'), 'drop');
+unix.each(['drop', 'exit'])(
+  'connects again after the private server fails the first connection by %s',
+  async (fault) => {
+    const adc = await phone(() => 'accept');
+    await writeFile(path.join(adc.tools, 'fault'), fault);
+    try {
+      await adc.tunnel.connect();
+      expect(adc.directories()).toHaveLength(2);
+    } finally {
+      await adc.stop();
+    }
+  },
+);
+
+unix('tries again when the first connection took longer than the retry time to fail', async () => {
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now');
+  const adc = await phone((handshake) => {
+    if (handshake > 1) return 'accept';
+    clock.mockReturnValue(now + 11_000);
+    return 'refuse';
+  });
   try {
     await adc.tunnel.connect();
-    expect(adc.directories()).toHaveLength(2);
+    expect(adc.answers).toEqual(['refuse', 'accept']);
   } finally {
-    await adc.stop();
-  }
-});
-
-unix('does not connect again when the private server exits', async () => {
-  const adc = await phone(() => 'accept');
-  await writeFile(path.join(adc.tools, 'fault'), 'exit');
-  try {
-    const error = await adc.tunnel.connect().catch((error: unknown) => error);
-    expect(error).toMatchObject({ details: { reason: 'adc-tunnel-not-ready' } });
-    expect((error as { details: object }).details).not.toHaveProperty('connection');
-    expect(adc.directories()).toHaveLength(1);
-  } finally {
+    clock.mockRestore();
     await adc.stop();
   }
 });

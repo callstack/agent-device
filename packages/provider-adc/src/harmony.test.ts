@@ -76,10 +76,22 @@ async function phone(options: { takenPorts?: number; refusals?: number } = {}) {
   const script = path.join(tools, 'hdc.cjs');
   await writeFile(script, FAKE_HDC);
   let refusals = options.refusals ?? 0;
+  const refused: { directory: string; pid: number }[] = [];
+  async function server() {
+    const { directory } = endpoint();
+    const pid = Number(await readFile(path.join(directory, 'server.pid'), 'utf8'));
+    return { directory, pid };
+  }
   const upstream = new WebSocketServer({
     host: '127.0.0.1',
     port: 0,
-    verifyClient: (_info, done) => done(refusals-- <= 0, 403),
+    verifyClient: (_info, done) => {
+      if (refusals-- <= 0) return done(true);
+      void server().then((current) => {
+        refused.push(current);
+        done(false, 403);
+      });
+    },
   });
   await once(upstream, 'listening');
   const authorized: (string | undefined)[] = [];
@@ -128,11 +140,8 @@ async function phone(options: { takenPorts?: number; refusals?: number } = {}) {
       const ports = await readFile(path.join(tools, 'starts'), 'utf8');
       return ports.split('\n');
     },
-    async server() {
-      const { directory } = endpoint();
-      const pid = Number(await readFile(path.join(directory, 'server.pid'), 'utf8'));
-      return { directory, pid };
-    },
+    server,
+    refused,
     endpoint: () => endpoint(),
     async stop() {
       await registration.runtime.shutdown();
@@ -283,7 +292,9 @@ unix('connects again after the phone refuses the first connection', async () => 
   try {
     await oh.runtime.leaseLifecycle.allocate!(lease);
     expect(await oh.starts()).toHaveLength(2);
-    expect(oh.authorized).toHaveLength(1);
+    expect(oh.authorized).toEqual(['Bearer ' + token]);
+    expect(oh.refused).toHaveLength(1);
+    await expectGone(oh.refused[0]!);
   } finally {
     await oh.stop();
   }

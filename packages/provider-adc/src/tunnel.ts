@@ -75,9 +75,14 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
       const run = (args: string[]) =>
         exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal: budget, timeout: 15_000 });
       await run(['connect', serial]);
-      await run(['-s', serial, 'wait-for-device']);
-      const result = await run(['-s', serial, 'get-state']);
-      if (result.stdout.trim() !== 'device') lose('device not ready');
+      try {
+        await run(['-s', serial, 'wait-for-device']);
+        const { stdout } = await run(['-s', serial, 'get-state']);
+        if (stdout.trim() !== 'device') lose('device not ready');
+      } catch (error) {
+        if (budget.aborted) throw error;
+        lose('device not ready');
+      }
     });
   }
   return { server, serial, socketSpec, open };

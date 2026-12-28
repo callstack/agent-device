@@ -2,14 +2,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, renameSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import {
-  createConnection,
-  createServer,
-  type ListenOptions,
-  type Server,
-  type Socket,
-} from 'node:net';
-import path from 'node:path';
+import { createServer, type ListenOptions, type Server, type Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket, { createWebSocketStream } from 'ws';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -46,7 +39,6 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
   const dialed: Promise<void>[] = [];
   let lost: string | undefined;
   let ready = false;
-  let droppedLocally = false;
   /** Ends this server because the device connection failed. `failure` must not hold access data. */
   function lose(failure: string) {
     if (!closed.signal.aborted) lost = failure;
@@ -82,10 +74,7 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
     stream.on('error', () => drop('WebSocket stream error'));
     socket.on('error', () => ws.terminate());
     socket.on('close', () => {
-      if (!ready && !closing && !startup.aborted) {
-        droppedLocally = true;
-        fault();
-      }
+      if (!ready && !closing) lose('closed by the device server');
       ws.terminate();
     });
     socket.pipe(stream).pipe(socket);
@@ -183,9 +172,6 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
       budget.throwIfAborted();
       ready = true;
     } catch (error) {
-      // A server that exits also drops its connection, but then it accepts no other one.
-      if (droppedLocally && (await accepts(command.port ?? path.join(directory, 'server'))))
-        lost = 'closed by the device server';
       throw new AppError(
         'COMMAND_FAILED',
         `The leased ADC device did not become ready over ${protocol}.`,
@@ -213,21 +199,6 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
 
 type PrivateServer = ReturnType<typeof preparePrivateServer>;
 
-async function accepts(address: number | string) {
-  const probe =
-    typeof address === 'number'
-      ? createConnection(address, '127.0.0.1')
-      : createConnection(address);
-  try {
-    await once(probe, 'connect');
-    return true;
-  } catch {
-    return false;
-  } finally {
-    probe.destroy();
-  }
-}
-
 /**
  * Opens a lease's first connection. The handshake status does not tell a temporary refusal from a
  * final one, so a failed connection is tried again for a short time, after it closed completely.
@@ -240,23 +211,24 @@ export function prepareConnection<T extends { server: PrivateServer }>(
 ) {
   let current = prepare();
   let closing = false;
-  function mayRetry(unconnected: number, reconnectUntil: number, timeout: AbortSignal) {
+  let unconnected = 0;
+  let reconnectUntil: number | undefined;
+  function mayRetry(timeout: AbortSignal) {
     if (closing || signal.aborted || timeout.aborted) return false;
-    if (current.server.lost) return Date.now() < reconnectUntil;
-    return retryUnconnected(current, unconnected);
+    if (reconnectUntil !== undefined && Date.now() >= reconnectUntil) return false;
+    return current.server.lost || retryUnconnected(current, unconnected);
   }
   async function connect() {
     const timeout = AbortSignal.timeout(STARTUP_MS);
-    const reconnectUntil = Date.now() + RECONNECT_MS;
-    let unconnected = 0;
-    const inTime = () => mayRetry(unconnected, reconnectUntil, timeout);
     for (;;) {
       try {
         return await open(current, timeout);
       } catch (error) {
-        if (!current.server.lost) unconnected += 1;
+        if (current.server.lost) reconnectUntil ??= Date.now() + RECONNECT_MS;
+        else unconnected += 1;
+        const retired = mayRetry(timeout) && (await retire(current.server, signal));
         // The cleanup and the pause can use up the remaining time.
-        if (!inTime() || !(await retire(current.server, signal)) || !inTime()) throw error;
+        if (!retired || !mayRetry(timeout)) throw error;
         current = prepare();
       }
     }
