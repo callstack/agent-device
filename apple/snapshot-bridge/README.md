@@ -80,15 +80,22 @@ Provider Simulators, physical devices, and the other Apple platforms do not chan
 - A capture joins a bridge build that is still running. The build's deadline or the request's cancellation ends the wait.
 
 Use `open --surface springboard` and `snapshot -i` when SpringBoard owns the foreground.
-The native route reads Home and the app switcher. It refuses a press on this surface.
+The native route reads Home and the app switcher. In an explicit SpringBoard session,
+a single selector press can reach a measured Home or Dock icon on a portrait iPhone.
+The icon must have a matching label and identifier, Home ancestry and two matching live hits.
+The session stays on SpringBoard. If the tap opens an app, use `open <app>` before inspecting it.
+Switching owners can make `--settle` unavailable after a successful tap.
 The alert command still uses its separate dialog checks.
 
 On iOS 27, a WKContentView can expose a page through its own AXRemoteElement.
 The reader checks the referenced WebContent executable, simulator UDID and process start time.
 It reacquires the app tree if WebContent returns AX error -25215 during startup.
-Page nodes keep the WebContent PID. Only a button whose center is inside the page and the screen can report `hittable: true`.
-A single selector press requires a unique button in the complete selector capture and two matching live hits in the same WebContent process.
-The foreground app must receive the contact. Holds, text entry and ambiguous matches still refuse.
+Page nodes keep the WebContent PID. Only a button or link whose center is inside the page and the screen can report `hittable: true`.
+A single selector press requires a unique control in the complete selector capture and two matching live hits in the same WebContent process.
+WebKit can repeat a link on its only child. The reader accepts this pair only when both
+elements have matching identities, frames and page PIDs and the child has no descendants.
+The foreground app must receive the contact. A receipt cannot prove the URL, DOM event
+target or navigation result. Check the resulting screen. Holds, text entry and ambiguous matches still refuse.
 For a shifted viewport, a live hit must match a visible label by reference, PID and frame.
 An unverified page can still cause the entire snapshot to refuse.
 

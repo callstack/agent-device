@@ -290,8 +290,7 @@ export function decodeSnapshotBridgeTree(
     }
     if (page) {
       node.hittable =
-        node.type === 'Button' &&
-        node.role === 'WebAccessibilityObjectWrapper' &&
+        isWebPressTarget(node) &&
         isGeometricallyActionable(node.enabled !== false, node.rect, page.host);
     }
     nodes.push(interpretIosNode(node));
@@ -305,6 +304,13 @@ export function decodeSnapshotBridgeTree(
       visitNode(child, index, depth + 1, hostsRemote, page);
     }
   }
+}
+
+export function isWebPressTarget(node: Pick<RawSnapshotNode, 'type' | 'role'>): boolean {
+  return (
+    node.role === 'WebAccessibilityObjectWrapper' &&
+    (node.type === 'Button' || node.type === 'Link')
+  );
 }
 
 type WebPage = Readonly<{ pid: number; host: Rect; dx: number; dy: number }>;

@@ -873,3 +873,27 @@ The app loaded XCTTargetBootstrap.
 - With `keyboard`, the prediction strip began at y=546 and the keys began at y=590.
   The search for `id=row-8` took one pass with keyboardMinY=546. Pressing the same
   identifier selected row 8. Its label alone matched both the cell and its text.
+
+### WebKit links and Home icons, iOS 27.0
+
+A disposable portrait iPhone 17 ran the checkout CLI with a private native-only
+daemon. These results supersede the read-only Home result above. The final job and
+app lists contained no XCTest runner. The fixture reported XCTTargetBootstrap.
+
+- With `web`, press `label=Details`. The app recorded one click and a hash change
+  to `#details`. The next snapshot showed Bottom at y=715. The complete acquisition
+  contained a Link and its sole child Link at the same frame and PID.
+- With `web-pair`, press Second page, Web choice and Details. The DOM recorded the
+  three clicks in order and one hash change. With `web-cover`, both the link and
+  button refused with `target_not_hittable`. The app recorded no touches.
+- Run `open --surface springboard` with the fixture still in front. Pressing its
+  icon refused with `foreground-owner-unverified` and `dispatched: no`.
+  Run `home` and inspect the visible icons. Pressing FlowFixture restored its PID.
+  Pressing Safari in the Dock brought the MobileSafari PID to the foreground.
+  The Utilities folder and a 500 ms icon hold both refused before dispatch.
+- With `--settle`, opening FlowFixture returned success and `settled: false`.
+  SpringBoard no longer owned the foreground. An independent AX read identified
+  the fixture PID. The session stayed on SpringBoard.
+
+The web fixture uses local HTML. It does not check remote navigation, changing
+URLs, mixed-content links or DOM overlays that accessibility cannot see.

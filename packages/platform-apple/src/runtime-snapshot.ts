@@ -20,7 +20,11 @@ import {
   type SessionSurface,
 } from '@agent-device/contracts/session';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
-import { isNativeOnlyIosSimulator, nativeOnlySnapshotRefusal } from './simulator-native-only.ts';
+import {
+  SPRINGBOARD_BUNDLE_ID,
+  isNativeOnlyIosSimulator,
+  nativeOnlySnapshotRefusal,
+} from './simulator-native-only.ts';
 import { hasSimulatorBridge } from './snapshot-observability.ts';
 import type { AppleSnapshotRoute } from './snapshot-route.ts';
 
@@ -30,6 +34,21 @@ type AppleSnapshotRequest = Readonly<{
   signal: AbortSignal;
   appBackend: MacOsAppBackend;
 }>;
+
+function isPressCapture(input: CaptureSnapshotInput) {
+  const { options } = input;
+  return (
+    input.forPress &&
+    options &&
+    !options.raw &&
+    !options.scope &&
+    options.depth === undefined &&
+    !options.customActions &&
+    !options.preferredBackend &&
+    !options.transient &&
+    options.acquisitionIntent !== 'surface-observation'
+  );
+}
 
 /** Apple-owned selection between app snapshots and explicit macOS surface snapshots. */
 export function bindAppleSnapshotRuntime(
@@ -69,16 +88,24 @@ export function bindAppleSnapshotRuntime(
       (input.options?.surface ?? input.execution?.surface) === 'springboard'
     ) {
       if (nativeOnly) {
-        if (!route || input.forPress)
-          throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
-        return route.capture(
-          request.device,
-          { ...input, options: { ...input.options, appBundleId: 'com.apple.springboard' } },
-          captureSnapshotSignal(request.signal, input),
-          async (_input, cause) => {
-            throw nativeOnlySnapshotRefusal(cause);
+        if (!route) throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
+        const systemInput = {
+          ...input,
+          options: {
+            ...input.options,
+            surface: 'springboard' as const,
+            appBundleId: SPRINGBOARD_BUNDLE_ID,
           },
-        );
+        };
+        const signal = captureSnapshotSignal(request.signal, input);
+        if (input.forPress) {
+          if (!pressCapture || !isPressCapture(systemInput))
+            throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
+          return pressCapture(systemInput, SPRINGBOARD_BUNDLE_ID, signal);
+        }
+        return route.capture(request.device, systemInput, signal, async (_input, cause) => {
+          throw nativeOnlySnapshotRefusal(cause);
+        });
       }
       return await appSnapshot.captureSnapshot(input);
     }
@@ -95,19 +122,7 @@ export function bindAppleSnapshotRuntime(
     }
     if (!route) return await appSnapshot.captureSnapshot(input);
     const signal = captureSnapshotSignal(request.signal, input);
-    if (
-      nativeOnly &&
-      pressCapture &&
-      input.forPress &&
-      input.options?.appBundleId &&
-      !input.options.raw &&
-      !input.options.scope &&
-      input.options.depth === undefined &&
-      !input.options.customActions &&
-      !input.options.preferredBackend &&
-      !input.options.transient &&
-      input.options.acquisitionIntent !== 'surface-observation'
-    ) {
+    if (nativeOnly && pressCapture && input.options?.appBundleId && isPressCapture(input)) {
       if (input.firstScreenBaseline && !input.options.foregroundOwnerProof) {
         const sample = await route.takeLaunchBaseline?.(
           request.device,

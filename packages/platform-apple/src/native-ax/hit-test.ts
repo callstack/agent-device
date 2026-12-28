@@ -6,7 +6,7 @@ import {
   isRecord,
   type SnapshotBridgeEnvelope,
 } from '../snapshot-source/protocol.ts';
-import { decodeSnapshotBridgeTree } from '../snapshot-source/tree.ts';
+import { decodeSnapshotBridgeTree, isWebPressTarget } from '../snapshot-source/tree.ts';
 import type { SnapshotSourceLimits } from '../snapshot-source/types.ts';
 
 export type NativeAxHit = Readonly<{ pid: number; node: RawSnapshotNode }>;
@@ -73,4 +73,73 @@ function isSameRect(left: Rect | undefined, right: Rect | undefined): boolean {
   return (['x', 'y', 'width', 'height'] as const).every(
     (side) => Math.abs(left[side] - right[side]) <= 0.5,
   );
+}
+
+export function matchingReceiver(
+  tree: readonly RawSnapshotNode[],
+  hit: NativeAxHit,
+  ownerPid: number,
+) {
+  const web = hit.pid !== ownerPid;
+  const { node } = hit;
+  if (web && !isWebPressTarget(node)) return;
+  // UIKit can expose the same cell through a proxy in the tree and a concrete cell at the point.
+  const proxy =
+    node.role === 'UITableViewCell' && node.identifier?.trim() && node.label?.trim()
+      ? { ...node, role: 'UITableViewCellAccessibilityElement', type: 'Cell' }
+      : undefined;
+  const matches = tree.filter((n) => isSameElement(n, node) || (proxy && isSameElement(n, proxy)));
+  const [first, second] = matches;
+  if (!first || (first.pid ?? ownerPid) !== hit.pid) return;
+  if (web && (first.hittable !== true || first.enabled === false || first.visibleToUser === false))
+    return;
+  if (!second) return first;
+  // WebKit can repeat a plain link on its sole child. Never collapse siblings or mixed links.
+  if (
+    !web ||
+    node.type !== 'Link' ||
+    matches.length !== 2 ||
+    second.parentIndex !== first.index ||
+    second.pid !== hit.pid ||
+    second.hittable !== true ||
+    second.enabled === false ||
+    second.visibleToUser === false
+  )
+    return;
+  if (
+    tree.some(
+      (n) => n.parentIndex === second.index || (n.parentIndex === first.index && n !== second),
+    )
+  )
+    return;
+  return first;
+}
+
+export function isHomeIcon(
+  tree: readonly RawSnapshotNode[],
+  icon: RawSnapshotNode,
+  pid: number,
+): boolean {
+  if (
+    icon.pid !== pid ||
+    icon.type !== 'Icon' ||
+    icon.role !== 'SBIconView' ||
+    icon.hittable !== true ||
+    !icon.identifier ||
+    icon.label !== icon.identifier
+  )
+    return false;
+  // The unpruned bridge tree is in preorder. Only follow parents in this SpringBoard process.
+  let child = icon;
+  let rootFolder = false;
+  while (child.parentIndex !== undefined && child.parentIndex < child.index) {
+    const parent = tree[child.parentIndex];
+    if (!parent || parent.index !== child.parentIndex || parent.pid !== pid) return false;
+    if (child === icon && parent.role !== 'SBIconListModel' && parent.role !== 'SBDockIconListView')
+      return false;
+    if (parent.role === 'SBRootFolderView') rootFolder = true;
+    if (parent.role === 'SBHomeScreenWindow') return rootFolder;
+    child = parent;
+  }
+  return false;
 }

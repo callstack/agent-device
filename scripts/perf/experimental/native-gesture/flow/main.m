@@ -49,14 +49,14 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
 @interface ClickRecorder : NSObject <WKScriptMessageHandler> @end
 @implementation ClickRecorder
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    logEvent(@"webClick", @{@"label":message.body});
+    logEvent([message.body hasPrefix:@"#"] ? @"webHash" : @"webClick", @{@"label":message.body});
 }
 @end
 
 static WKWebView *webView(CGRect frame) {
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     [config.userContentController addScriptMessageHandler:[ClickRecorder new] name:@"click"];
-    NSString *source = @"document.addEventListener('click', e => window.webkit.messageHandlers.click.postMessage(e.target.textContent), true)";
+    NSString *source = @"document.addEventListener('click', e => window.webkit.messageHandlers.click.postMessage(e.target.closest('a')?.textContent || e.target.textContent), true); window.addEventListener('hashchange', () => window.webkit.messageHandlers.click.postMessage(location.hash))";
     [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:source injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     return [[WKWebView alloc] initWithFrame:frame configuration:config];
 }
@@ -99,11 +99,11 @@ static WKWebView *webView(CGRect frame) {
         [self.view addSubview:page];
         if ([scenario isEqual:@"web-cover"]) {
             UIButton *cover = [UIButton buttonWithType:UIButtonTypeSystem];
-            cover.frame = CGRectMake(0, 187, 105, 44);
+            cover.frame = CGRectMake(0, 187, 160, 44);
             [cover setTitle:@"Native cover" forState:UIControlStateNormal];
             [self.view addSubview:cover];
         }
-        [page loadHTMLString:@"<meta name=viewport content='width=device-width'><h1>Local page</h1><button onclick='this.textContent=&quot;Confirmed&quot;'>Web choice</button><a href='#details'>Details</a><div style='height:1000px'></div><button>Bottom</button>" baseURL:nil];
+        [page loadHTMLString:@"<meta name=viewport content='width=device-width'><h1>Local page</h1><button onclick='this.textContent=&quot;Confirmed&quot;'>Web choice</button><a href='#details'>Details</a><div style='height:1000px'></div><button id=details>Bottom</button>" baseURL:nil];
     }
     if ([scenario isEqual:@"multi"]) {
         self.table.hidden = YES;

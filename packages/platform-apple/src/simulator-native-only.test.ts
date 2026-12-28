@@ -243,7 +243,11 @@ test('a cold boot warms no runner cache', async () => {
 
 function snapshots(
   source: SimulatorSnapshotSource,
-  options: { signal?: AbortSignal; targets?: ReturnType<typeof targetsResolvedBy> } = {},
+  options: {
+    signal?: AbortSignal;
+    targets?: ReturnType<typeof targetsResolvedBy>;
+    pressCapture?: Parameters<typeof bindAppleSnapshotRuntime>[3];
+  } = {},
 ) {
   const runner = vi.fn(async () => runnerResult());
   const sleep = vi.fn(async (_ms: number, signal?: AbortSignal) => signal?.throwIfAborted());
@@ -261,6 +265,7 @@ function snapshots(
     host,
     { device: ios, signal: options.signal ?? new AbortController().signal, appBackend: 'xctest' },
     route,
+    options.pressCapture,
   );
   return { captureSnapshot, runner, sleep };
 }
@@ -507,7 +512,7 @@ test('native iPhone navigation sends one or two Home presses without consulting 
   }
 });
 
-test('explicit SpringBoard reads pin the system target and refuse a press capture', async () => {
+test('explicit SpringBoard reads pin the system target and refuse presses without native input', async () => {
   const resolve = vi.fn(async () => target);
   const { captureSnapshot, runner } = snapshots(sourceReturning(bridgeAcquisition()), {
     targets: targetsResolvedBy(resolve),
@@ -531,4 +536,26 @@ test('every admitted iPhone input comes from the native binding', async () => {
   } finally {
     spy.mockRestore();
   }
+});
+
+test('only full SpringBoard press captures reach the native probe and pin the system owner', async () => {
+  const pressCapture = vi.fn(async () => runnerResult());
+  const { captureSnapshot, runner } = snapshots(sourceReturning(bridgeAcquisition()), {
+    pressCapture,
+  });
+  const execution = { surface: 'springboard' } as const;
+  for (const options of [{ raw: true }, { depth: 1 }, { customActions: true }]) {
+    await expect(captureSnapshot({ forPress: true, execution, options })).rejects.toMatchObject({
+      details: { dispatched: 'no' },
+    });
+  }
+  await captureSnapshot({ forPress: true, execution });
+  expect(pressCapture).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      options: { surface: 'springboard', appBundleId: 'com.apple.springboard' },
+    }),
+    'com.apple.springboard',
+    expect.any(AbortSignal),
+  );
+  expect(runner).not.toHaveBeenCalled();
 });

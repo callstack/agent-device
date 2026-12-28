@@ -1,5 +1,6 @@
 import { createFoldHelper } from '../foldable/fold-helper.ts';
-import type { NATIVE_PHONE_INPUT } from '../simulator-native-only.ts';
+
+import { SPRINGBOARD_BUNDLE_ID, type NATIVE_PHONE_INPUT } from '../simulator-native-only.ts';
 import { nativeGestures } from './gestures.ts';
 import { readSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import type {
@@ -28,7 +29,12 @@ import {
   validateSimulatorText,
 } from './contact.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
-import { isSameElement, type NativeAxHit } from '../native-ax/hit-test.ts';
+import {
+  isSameElement,
+  isHomeIcon,
+  matchingReceiver,
+  type NativeAxHit,
+} from '../native-ax/hit-test.ts';
 import type { AppleSnapshotRoute } from '../snapshot-route.ts';
 
 type ReceiverProof = Readonly<{
@@ -45,6 +51,11 @@ function refuse(reason: string): never {
     }),
     'no',
   );
+}
+
+function pressOwner(app: string | undefined, springboard: boolean) {
+  if (springboard) return SPRINGBOARD_BUNDLE_ID;
+  return app === SPRINGBOARD_BUNDLE_ID ? undefined : app;
 }
 
 export function bindNativeSimulatorInput(
@@ -93,36 +104,25 @@ export function bindNativeSimulatorInput(
     const hit = await route.nativeHitTest(device, pid, point, readSignal);
     if (
       !hit ||
-      (hit.pid !== pid &&
-        (!prior ||
-          hit.node.role !== 'WebAccessibilityObjectWrapper' ||
-          hit.node.type !== 'Button')) ||
+      (hit.pid !== pid && !prior) ||
       !hit.node.rect ||
       !(hit.node.label?.trim() || hit.node.identifier?.trim()) ||
       hit.node.enabled === false ||
       hit.node.visibleToUser === false
     )
       refuse('no named app receiver');
-    const { rect, identifier, label } = hit.node;
+    const { rect } = hit.node;
     if (!inside(rect, point.x, point.y)) refuse('point outside hit');
-    // UIKit can expose a table cell through its accessibility proxy in the tree
-    // and the concrete cell in a point hit. Require both names and the same frame.
     // Interactive presentation can hide duplicate receivers. Compare the complete acquisition.
     const tree = prior ? readSnapshotCompleteTree(snapshot) : snapshot.nodes;
-    const matches = tree?.filter(
-      (node) =>
-        isSameElement(node, hit.node) ||
-        (node.role === 'UITableViewCellAccessibilityElement' &&
-          node.type === 'Cell' &&
-          hit.node.role === 'UITableViewCell' &&
-          !!identifier?.trim() &&
-          !!label?.trim() &&
-          isSameElement(node, { ...hit.node, role: node.role, type: node.type })),
-    );
-    if (matches?.length !== 1) refuse('receiver is absent or ambiguous');
-    const matched = matches[0]!;
-    if ((matched.pid ?? pid) !== hit.pid) refuse('receiver process changed');
-    if (hit.pid !== pid && matched.hittable !== true) refuse('web button is outside its page');
+    if (!tree) refuse('no receiver tree');
+    const matched = matchingReceiver(tree, hit, pid);
+    if (!matched) refuse('receiver is absent or ambiguous');
+    if (
+      app === SPRINGBOARD_BUNDLE_ID &&
+      (!prior || hit.pid !== pid || !isHomeIcon(tree, matched, pid))
+    )
+      refuse('a visible Home icon is required');
     readSignal.throwIfAborted();
 
     return { proof: { app, point, hit, ownerPid: pid }, rect, nodes: snapshot.nodes, matched };
@@ -391,9 +391,11 @@ export function bindNativeSimulatorInput(
         const candidate = pending;
         pending = undefined;
         if (input.probe !== 'touchReceiver') return { found: false };
-        const app = input.options?.appBundleId;
-        if (!app || !route?.nativeHitTest || input.execution?.surface === 'springboard')
-          refuse('an app session is required');
+        const app = pressOwner(
+          input.options?.appBundleId,
+          input.execution?.surface === 'springboard',
+        );
+        if (!app || !route?.nativeHitTest) refuse('an app session is required');
         const readSignal = input.signal ? AbortSignal.any([signal, input.signal]) : signal;
         readSignal.throwIfAborted();
         const { point } = input;
@@ -417,7 +419,7 @@ export function bindNativeSimulatorInput(
         if (
           !proof ||
           !('hit' in proof) ||
-          proof.app !== appBundleId ||
+          proof.app !== pressOwner(appBundleId, execution?.surface === 'springboard') ||
           proof.point.x !== point.x ||
           proof.point.y !== point.y
         )
@@ -431,12 +433,14 @@ export function bindNativeSimulatorInput(
           options.doubleTap ||
           options.jitterPx ||
           options.intervalMs ||
-          options.surface === 'springboard' ||
-          execution?.surface === 'springboard'
+          (options.surface !== undefined && options.surface !== execution?.surface)
         )
           refuse('only single primary taps are supported');
-        if (proof.ownerPid !== proof.hit.pid && options.holdMs !== 0)
-          refuse('web buttons support a single tap only');
+        if (
+          (proof.ownerPid !== proof.hit.pid || proof.app === SPRINGBOARD_BUNDLE_ID) &&
+          options.holdMs !== 0
+        )
+          refuse('web controls and Home icons support a single tap only');
         await press(proof, options.holdMs || 20);
       },
       longPressPoint: async ({

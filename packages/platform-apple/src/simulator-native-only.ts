@@ -17,6 +17,8 @@ import { isSimulatorTargetNotRunning } from './snapshot-target.ts';
 
 const NATIVE_ONLY_ENV = 'AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY';
 
+export const SPRINGBOARD_BUNDLE_ID = 'com.apple.springboard';
+
 export const NATIVE_ONLY_SIMULATOR_REASONS = {
   // The daemon runs with `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY`, so it refused to build or start the
   // XCTest runner for an iPhone or iPad simulator. Nothing reached the device.
@@ -158,16 +160,12 @@ function needsRunner(device: DeviceInfo, operation: RuntimeOperationName): boole
 /** The answer for a snapshot the bridge cannot serve, in place of the XCTest fallback. */
 export function nativeOnlySnapshotRefusal(cause: SnapshotFallbackCause): AppError {
   if (cause.code === 'springboard-surface') {
-    return new AppError(
-      'COMMAND_FAILED',
-      'SpringBoard snapshots are read-only in native-only mode.',
-      {
-        reason: NATIVE_ONLY_SIMULATOR_REASONS.snapshotRefused.reason,
-        snapshotRefusal: cause.code,
-        dispatched: 'no',
-        hint: 'Use snapshot -i while SpringBoard is in front. Open an app to interact with it.',
-      },
-    );
+    return new AppError('COMMAND_FAILED', 'This capture cannot verify a Home screen press.', {
+      reason: NATIVE_ONLY_SIMULATOR_REASONS.snapshotRefused.reason,
+      snapshotRefusal: cause.code,
+      dispatched: 'no',
+      hint: 'Use a selector on a visible Home icon. To interact with an app, open it first.',
+    });
   }
   const notRunning = isSimulatorTargetNotRunning(cause.error);
   const retriable = notRunning || cause.retriable === true;

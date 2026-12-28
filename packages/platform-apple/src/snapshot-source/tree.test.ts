@@ -963,8 +963,15 @@ test('WebContent keeps its process and maps either measured WebKit coordinate sp
     assert.equal(result.nodes.at(-1)?.rect?.y, 198);
     assert.equal(result.nodes.at(-1)?.hittable, false);
   }
-  assert.equal(decode(130, 73, 'WKContentView', false, false, 9).nodes.at(-1)?.hittable, true);
-  assert.equal(decode(-400, 73, 'WKContentView', false, true, 9).nodes.at(-1)?.hittable, false);
+  for (const type of [9, 42]) {
+    const control = decode(130, 73, 'WKContentView', false, false, type).nodes.at(-1);
+    assert.equal(control?.type, type === 9 ? 'Button' : 'Link');
+    assert.equal(control?.hittable, true);
+    assert.equal(
+      decode(-400, 73, 'WKContentView', false, true, type).nodes.at(-1)?.hittable,
+      false,
+    );
+  }
   for (const pid of [0, -5, 2.1, '73', null])
     assert.throws(() => decode(0, pid), SnapshotSourceError);
   assert.throws(() => decode(50), SnapshotSourceError);

@@ -1,3 +1,9 @@
+import { discloseDispatch } from '@agent-device/kernel/errors';
+import {
+  isNativeOnlyIosSimulator,
+  nativeOnlySnapshotRefusal,
+  SPRINGBOARD_BUNDLE_ID,
+} from './simulator-native-only.ts';
 import {
   attachSnapshotCompleteTree,
   readSnapshotCompleteTree,
@@ -59,7 +65,9 @@ export async function captureForegroundOwner(
       },
     },
     signal,
-    async () => {
+    async (_request, cause) => {
+      if (appBundleId === SPRINGBOARD_BUNDLE_ID)
+        throw discloseDispatch(nativeOnlySnapshotRefusal(cause), 'no');
       throw foregroundOwnerUnprovenError('bridge-fallback');
     },
   );
@@ -81,7 +89,12 @@ async function resolveForegroundOwnerApp(
   const { isSimulatorAppOwner, listRunningIosSimulatorAppsForPid } =
     await import('./core/app-resolution.ts');
   if (expectedApp !== undefined) {
-    if (!isSimulatorAppOwner(expectedApp))
+    const systemPress =
+      input.forPress &&
+      input.options?.surface === 'springboard' &&
+      expectedApp === SPRINGBOARD_BUNDLE_ID &&
+      isNativeOnlyIosSimulator(device);
+    if (!systemPress && !isSimulatorAppOwner(expectedApp))
       throw foregroundOwnerUnprovenError('foreground-owner-not-an-app');
     // A named press can prove ownership in the tree read itself. Attach still needs discovery.
     if (input.forPress && !input.options?.foregroundOwnerProof)
