@@ -1,4 +1,4 @@
-name: tmp-first-ios-run # round 8
+name: tmp-first-ios-run # round 9
 on:
   push:
     branches: [fix/ios-first-run]
@@ -43,10 +43,10 @@ jobs:
           mkdir -p out
           npm install -g ./agent-device-*.tgz
           ls /Applications | grep Xcode || true
-          (while true; do echo "== $(date -u +%T) $(sysctl -n vm.loadavg)"; ps -Arco pcpu,pid,etime,comm | head -9; sleep 5; done) > out/load.log 2>&1 &
+          (while true; do echo "== $(date -u +%T) $(sysctl -n vm.loadavg)"; ps -Arco pcpu,pid,etime,comm | sed -n 1,9p; sleep 5; done) > out/load.log 2>&1 &
           cat > "$RUNNER_TEMP/t.sh" <<'SH'
           s=$(date +%s); echo "[$(date -u +%T)] start: $*"
-          "$@" 2>&1 | while IFS= read -r l; do echo "  $(date -u +%T) ${l:0:500}"; done; rc=${PIPESTATUS[0]}
+          "$@" 2>&1 | while IFS= read -r l; do echo "  $(date -u +%T) ${l:0:300}"; done; rc=${PIPESTATUS[0]}
           echo "[$(date -u +%T)] end rc=$rc after $(( $(date +%s) - s ))s: $1 $2 $3"
           exit $rc
           SH
@@ -66,8 +66,8 @@ jobs:
             true
           fi
           for i in 1 2 3; do
-            t agent-device open com.apple.Preferences --platform ios || continue
-            t agent-device screenshot settings.png && break
+            t agent-device open com.apple.Preferences --platform ios --debug || continue
+            t agent-device screenshot settings.png --debug && break
           done
           true
       - name: Collect
