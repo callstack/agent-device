@@ -291,7 +291,7 @@ extension RunnerTests {
       },
       waitForNextObservation: {}
     )
-    XCTAssertEqual(Self.textEntryFailure(forCommitOutcome: outcome)?.rawValue, "TEXT_INPUT_COMMIT_NOT_OBSERVED")
+    XCTAssertEqual(Self.textEntryFailure(forCommitOutcome: outcome)?.wireCode, "TEXT_INPUT_COMMIT_NOT_OBSERVED")
     XCTAssertEqual(observations, 0, "no post-dispatch read can resolve this collision")
   }
 
@@ -360,7 +360,7 @@ extension RunnerTests {
   }
 
   func testCommitNotObservedCarriesItsOwnCodeAndRecovery() {
-    XCTAssertEqual(TextEntryFailure.commitNotObserved.rawValue, "TEXT_INPUT_COMMIT_NOT_OBSERVED")
+    XCTAssertEqual(TextEntryFailure.commitNotObserved.wireCode, "TEXT_INPUT_COMMIT_NOT_OBSERVED")
     // The recovery has to name fill: `type` appends, so retrying it over a partial value would
     // concatenate onto whatever committed rather than repair it.
     XCTAssertTrue(TextEntryFailure.commitNotObserved.hint.contains("fill"))
@@ -715,7 +715,7 @@ extension RunnerTests {
 
   func testSynthesizedBudgetExceededCarriesItsOwnCodeAndRecovery() {
     XCTAssertEqual(
-      TextEntryFailure.synthesisBudgetExceeded.rawValue,
+      TextEntryFailure.synthesisBudgetExceeded.wireCode,
       "TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED"
     )
     // The recovery has to tell the caller to split the text: waiting it out or raising a timeout

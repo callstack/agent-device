@@ -492,7 +492,7 @@ extension RunnerTests {
     let failures = currentXCTestFailureCount()
     let response = try executeWitnessEntry(field, text: "hello", delayMs: 150)
     XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.wireCode)
     XCTAssertFalse(didRecordXCTestFailure(since: failures))
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "h")
   }
@@ -537,16 +537,7 @@ extension RunnerTests {
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     field.tap()
     XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
-    let target = TextEntryTarget(
-      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
-      clearPreparation: .alreadyFocused
-    )
-    var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: self.app, target: $0) }
-    let failures = currentXCTestFailureCount()
-    let repair = try repairAppendTextEntry(app: app, reader: &reader, expectedText: "seedvalue!")
-    XCTAssertEqual(repair.failure, .commitNotObserved)
-    XCTAssertFalse(repair.repaired)
-    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    try assertAppendRepairIsUnconfirmed(field, clearPreparation: .alreadyFocused)
     XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "")
   }
@@ -556,15 +547,22 @@ extension RunnerTests {
   func testAppendRepairWithoutFocusReportsUnconfirmedCommit() throws {
     let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-refuse-focus"])
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
-    let target = TextEntryTarget(element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none)
+    try assertAppendRepairIsUnconfirmed(field, clearPreparation: .positionCaret)
+    XCTAssertEqual(field.value as? String, "seedvalue")
+  }
+
+  @MainActor
+  private func assertAppendRepairIsUnconfirmed(_ field: XCUIElement, clearPreparation: ClearPreparation) throws {
+    let target = TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      clearPreparation: clearPreparation
+    )
     var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: self.app, target: $0) }
     let failures = currentXCTestFailureCount()
-
     let repair = try repairAppendTextEntry(app: app, reader: &reader, expectedText: "seedvalue!")
-
     XCTAssertEqual(repair.failure, .commitNotObserved)
+    XCTAssertFalse(repair.repaired)
     XCTAssertFalse(didRecordXCTestFailure(since: failures))
-    XCTAssertEqual(field.value as? String, "seedvalue")
   }
 
   /// The deletes went out while the masked field had focus; every later read says that it lost it.
@@ -622,7 +620,7 @@ extension RunnerTests {
       XCTAssertEqual(attempts, 1)
       XCTAssertEqual(response.ok, extra.isEmpty, String(describing: response.error))
       if !extra.isEmpty {
-        XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.rawValue)
+        XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.wireCode)
         XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
       }
       XCTAssertFalse(didRecordXCTestFailure(since: failures))
@@ -645,7 +643,7 @@ extension RunnerTests {
     let response = try executeWitnessEntry(field, text: "hello")
 
     XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.rawValue)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.wireCode)
     XCTAssertFalse(didRecordXCTestFailure(since: failures))
     XCTAssertFalse(field.exists)
     XCTAssertEqual(app.textFields["agent-device-auto-submit-next-screen-input"].value as? String, "next screen value")
@@ -665,7 +663,7 @@ extension RunnerTests {
     let response = try executeWitnessEntry(field, text: "hello")
 
     XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.rawValue)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.wireCode)
     let value = try XCTUnwrap(field.value as? String)
     XCTAssertFalse(value.isEmpty)
     XCTAssertTrue("seedvalue".hasPrefix(value), value)

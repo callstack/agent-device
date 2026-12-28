@@ -4,14 +4,14 @@ import XCTest
 // pipeline, readiness polling, and field clearing. Behavior-preserving extraction from
 // RunnerTests+Interaction.swift (no logic changes) to keep that file navigable.
 extension RunnerTests {
-  enum TextEntryFailure: String {
-    case notFocused = "TEXT_INPUT_NOT_FOCUSED"
+  enum TextEntryFailure {
+    case notFocused
     case focusTapMissed
-    case synthesisUnavailable = "TEXT_INPUT_SYNTHESIS_UNAVAILABLE"
-    case commitNotObserved = "TEXT_INPUT_COMMIT_NOT_OBSERVED"
+    case synthesisUnavailable
+    case commitNotObserved
     case emptyAppendReadBack
-    case clearNotObserved = "TEXT_INPUT_CLEAR_NOT_OBSERVED"
-    case synthesisBudgetExceeded = "TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED"
+    case clearNotObserved
+    case synthesisBudgetExceeded
 
     /// Only this property selects the wire code. An empty append read-back shares the
     /// unconfirmed commit code, and a missed focus tap the unfocused one, with different recovery advice.
