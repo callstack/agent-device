@@ -10,7 +10,7 @@ import {
 } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ReadinessPhase } from '@agent-device/contracts/wait';
-import { emitDiagnostic } from './host.ts';
+import { emitDiagnostic, getRequestDeadlineMs } from './host.ts';
 import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
 import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 import {
@@ -73,6 +73,12 @@ export type PrepareIosRunnerOptions = AppleRunnerPrepareOptions;
 export type PrepareIosRunnerResult = AppleRunnerPrepareResult;
 
 const PREPARE_RUNNER_HEALTH_MAX_SESSION_ATTEMPTS = 2;
+
+const deadlineSkippedRestartErrors = new WeakSet<AppError>();
+
+export function isRunnerRestartSkippedForDeadline(error: unknown): boolean {
+  return error instanceof AppError && deadlineSkippedRestartErrors.has(error);
+}
 
 type PrepareDeadlinePhaseTimeouts = Partial<
   Pick<PrepareIosRunnerOptions, 'buildTimeoutMs' | 'startupTimeoutMs'>
@@ -448,6 +454,7 @@ async function handleRunnerCommandFailure(
       return await restartSessionAndRunCommand({
         ...context,
         session,
+        firstError: appErr,
         ...(connect
           ? {
               restartReason: 'runner_connect_failed_before_command_send',
@@ -476,6 +483,7 @@ async function handleRunnerCommandFailure(
 
 type RunnerRestart = RunnerCommandContext & {
   session: RunnerSession;
+  firstError: AppError;
   restartReason:
     | 'runner_connect_failed_before_command_send'
     | 'runner_readiness_preflight_failed_before_command_send';
@@ -499,6 +507,25 @@ async function restartSessionAndRunCommand(
       buildRunnerRecycleBudgetExhaustedError(command, options),
       params.firstAttemptDispatched,
     );
+  }
+  const requestDeadlineMs = getRequestDeadlineMs(options.requestId);
+  const remainingMs = requestDeadlineMs === undefined ? undefined : requestDeadlineMs - Date.now();
+  if (remainingMs !== undefined && remainingMs <= RUNNER_STARTUP_TIMEOUT_MS) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'ios_runner_restart_skipped_deadline',
+      data: {
+        command: command.command,
+        commandId: command.commandId,
+        requestId: options.requestId,
+        restartReason,
+        remainingMs,
+        requiredMs: RUNNER_STARTUP_TIMEOUT_MS,
+      },
+    });
+    const failure = discloseDispatch(params.firstError, params.firstAttemptDispatched);
+    deadlineSkippedRestartErrors.add(failure);
+    throw failure;
   }
   await invalidateRunnerSession(params.session, restartReason);
   const restartedSession = await ensureRunnerSession(device, {

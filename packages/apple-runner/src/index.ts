@@ -133,6 +133,7 @@ import {
 import { createRunnerPhaseBudget, ensureXctestrunArtifact } from './runner-xctestrun.ts';
 import {
   executeRunnerCommand,
+  isRunnerRestartSkippedForDeadline,
   prepareLocalIosRunner,
   type PrepareIosRunnerOptions,
   type PrepareIosRunnerResult,
@@ -254,6 +255,7 @@ export async function runAppleRunnerCommand(
         maxAttempts: budget.maxAttempts,
         shouldRetry: (error, attempt) => {
           assertRunnerRequestActive(options.requestId);
+          if (isRunnerRestartSkippedForDeadline(error)) return false;
           if (isRunnerBusyError(error) && error instanceof AppError) lastBusyRefusal = error;
           return budget.resends(error, attempt);
         },
