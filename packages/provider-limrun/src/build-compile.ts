@@ -3,6 +3,7 @@ import type Limrun from '@limrun/api';
 import type { BuildContext, MachineBuildRequest } from 'agent-device/plugins';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { hideLiterals, linesToHide } from '@agent-device/kernel/redaction';
+import { nestedInstall } from './build-input.ts';
 import {
   createInstanceRecordScrubber,
   instanceSecrets,
@@ -20,6 +21,8 @@ export const BUILD = {
   stopped: { reason: 'limrun_build_stopped' },
   // The Xcode workspace could not sync or compile the project.
   compile: { reason: 'limrun_build_failed' },
+  // The dependencies of an app with its own lockfile did not install. Fix the reported install error.
+  install: { reason: 'limrun_build_install_failed' },
   // The build account needs permission to upload and download the app.
   asset: { reason: 'limrun_build_asset_unavailable' },
   // The build passed, but the machine has no single app to return. Name the app's scheme with --scheme.
@@ -32,7 +35,12 @@ type XcodeBuildOptions = NonNullable<Parameters<XcodeClient['xcodebuild']>[1]>;
 
 const MAX_HELD_CHARACTERS = 4 * 1024 * 1024;
 
-function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
+function buildDiagnostics(
+  secrets: (string | undefined)[],
+  hidden: string[],
+  failed = { title: 'Xcode build failed.', reason: BUILD.compile.reason as string },
+) {
+  const { title, reason } = failed;
   const errors = new Set<string>();
   let tail = '';
   let remaining = 4000;
@@ -97,13 +105,13 @@ function buildDiagnostics(secrets: (string | undefined)[], hidden: string[]) {
       if (overflow)
         return new AppError(
           'COMMAND_FAILED',
-          'Xcode build failed. Its output is too long to hide the values of --env, so it is not shown. Print less from the build scripts.',
-          BUILD.compile,
+          `${title} Its output is too long to hide the values of --env, so it is not shown. Print less from the build scripts.`,
+          { reason },
         );
       stdout.flush();
       stderr.flush();
       const message = errors.size ? [...errors].join('\n') : tail;
-      return new AppError('COMMAND_FAILED', `Xcode build failed. ${message}`, BUILD.compile);
+      return new AppError('COMMAND_FAILED', `${title} ${message}`, { reason });
     },
   };
 }
@@ -132,28 +140,10 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
   const env = variables.map(([name, value]) => `${name}=${value}`);
   const options = env.length ? { ...build.options, env } : build.options;
   const { signal, log } = context;
-  const diagnostics = buildDiagnostics(secrets, hidden);
+  let diagnostics = buildDiagnostics(secrets, hidden);
   let interrupted: string | undefined;
-  try {
-    const xcode = await build.connect();
-    signal.throwIfAborted();
-    context.stage?.('uploading');
-    await xcode.sync(request.sourceDir, {
-      watch: false,
-      install: false,
-      include: () => true,
-      rootName: 'source',
-      basisCacheDir: path.join(request.outDir, 'sync'),
-    });
-    signal.throwIfAborted();
-    log('Source sent.');
-    await build.beforeCompile?.(xcode);
-    context.stage?.('compiling');
-    log('Compiling app.');
-    const job = xcode.xcodebuild({ ...project, sdk: 'iphonesimulator' }, options);
-    const kill = () => {
-      void job.kill().catch(() => {});
-    };
+  async function finished(job: ReturnType<XcodeClient['run']>) {
+    const kill = () => void job.kill().catch(() => {});
     signal.addEventListener('abort', kill, { once: true });
     try {
       job.stderr.on('data', diagnostics.stderr);
@@ -167,9 +157,42 @@ export async function compileProject(build: CompileOptions): Promise<XcodeClient
           ),
           secrets,
         );
-      else if (result.status === 'SUCCEEDED' && result.exitCode === 0) return xcode;
+      else return result.status === 'SUCCEEDED' && result.exitCode === 0;
     } finally {
       signal.removeEventListener('abort', kill);
+    }
+  }
+  async function installed(xcode: XcodeClient, { cwd, command }: { cwd: string; command: string }) {
+    const folder = JSON.stringify(cwd);
+    const title = `${command} failed in ${folder}.`;
+    diagnostics = buildDiagnostics(secrets, hidden, { title, ...BUILD.install });
+    context.stage?.('compiling');
+    log(`Installing dependencies in ${folder}.`);
+    return finished(xcode.run(command, { cwd, env }));
+  }
+  try {
+    const xcode = await build.connect();
+    signal.throwIfAborted();
+    context.stage?.('uploading');
+    await xcode.sync(request.sourceDir, {
+      watch: false,
+      install: false,
+      include: () => true,
+      rootName: 'source',
+      basisCacheDir: path.join(request.outDir, 'sync'),
+    });
+    signal.throwIfAborted();
+    log('Source sent.');
+    const install = await nestedInstall(request);
+    signal.throwIfAborted();
+    if (!install || (await installed(xcode, install))) {
+      signal.throwIfAborted();
+      diagnostics = buildDiagnostics(secrets, hidden);
+      await build.beforeCompile?.(xcode);
+      if (!install) context.stage?.('compiling');
+      log('Compiling app.');
+      if (await finished(xcode.xcodebuild({ ...project, sdk: 'iphonesimulator' }, options)))
+        return xcode;
     }
   } catch (error) {
     signal.throwIfAborted();

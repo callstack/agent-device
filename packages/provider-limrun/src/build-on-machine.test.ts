@@ -42,7 +42,7 @@ async function staged(files: Record<string, string>, options: Partial<MachineBui
   const stream = { on: vi.fn() };
   const done = { stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' };
   sdk.xcodebuild.mockReturnValue(done);
-  sdk.run.mockResolvedValue({ exitCode: 0 });
+  sdk.run.mockReturnValue(Object.assign(Promise.resolve(done), done));
   sdk.createClient.mockResolvedValue(sdk);
   const log = vi.fn();
   const context = { signal: new AbortController().signal, stage: vi.fn(), log };
@@ -111,6 +111,99 @@ test.each<[string, Record<string, string>, Partial<MachineBuildRequest>, object]
     expect(metro).toHaveLength(options.configuration === 'debug' ? 1 : 0);
   },
 );
+
+const folder = 'apps/my.app';
+const lock = { 'package.json': '{}', 'package-lock.json': '' };
+const app = { ...lock, [folder + '/package.json']: expo };
+const nested = { ...app, [folder + '/package-lock.json']: '' };
+const pnpm = { ...app, [folder + '/pnpm-lock.yaml']: '' };
+
+test.each<[string, Record<string, string>, string, string?, string?]>([
+  ...Object.entries({
+    'package-lock.json': 'npm ci',
+    'npm-shrinkwrap.json': 'npm ci',
+    'yarn.lock': 'yarn install --frozen-lockfile',
+    'pnpm-lock.yaml': 'pnpm install --frozen-lockfile',
+    'bun.lock': 'bun install --frozen-lockfile',
+    'bun.lockb': 'bun install --frozen-lockfile',
+  }).map(([file, command]): [string, Record<string, string>, string, string] => [
+    file,
+    { ...app, [`${folder}/${file}`]: '' },
+    folder,
+    command,
+  ]),
+  ['a broken package.json above', { ...nested, 'package.json': '{' }, folder, 'npm ci'],
+  [
+    'its own pnpm workspace below another one',
+    { ...pnpm, 'pnpm-workspace.yaml': '', [folder + '/pnpm-workspace.yaml']: '' },
+    folder,
+    'pnpm install --frozen-lockfile',
+  ],
+  [
+    'bare React Native from its ios folder',
+    {
+      ...lock,
+      'app/yarn.lock': '',
+      ...Object.fromEntries(Object.entries(bare).map(([name, text]) => ['app/' + name, text])),
+    },
+    'app/ios',
+    'yarn install --frozen-lockfile',
+    'app',
+  ],
+  [
+    'an app folder named ios',
+    {
+      ...lock,
+      'apps/ios/package.json': native,
+      'apps/ios/yarn.lock': '',
+      'apps/ios/Demo.xcodeproj/project.pbxproj': settings('Debug'),
+    },
+    'apps/ios',
+    'yarn install --frozen-lockfile',
+  ],
+  ['no install in a pnpm workspace', { ...pnpm, 'pnpm-workspace.yaml': '' }, folder],
+  [
+    'no install in a package.json workspace',
+    { ...nested, 'apps/package.json': '{"workspaces":["*"]}' },
+    folder,
+  ],
+  ['no install without a lockfile in the app folder', { ...app, 'apps/yarn.lock': '' }, folder],
+  ['no install for a root app', { ...lock, 'package.json': expo }, '.'],
+  ['no install for a root app from its ios folder', { ...bare, 'yarn.lock': '' }, 'ios'],
+  [
+    'no install for a native app',
+    { ...lock, 'app/yarn.lock': '', 'app/Demo.xcodeproj/project.pbxproj': settings('Debug') },
+    'app',
+  ],
+])('installs below the Git root: %s', async (_, files, projectDir, command, cwd = projectDir) => {
+  const { run } = await staged(files, { projectDir });
+  await run();
+  expect(sdk.run.mock.calls.slice(0, -2)).toEqual(command ? [[command, { cwd, env: [] }]] : []);
+  expect(sdk.run.mock.calls.at(-2)![0]).toBe(MARK_START);
+  expect(sdk.xcodebuild).toHaveBeenCalledOnce();
+});
+
+test('ends the build when the nested install fails, with its values hidden', async () => {
+  const { run, stream, log } = await staged(nested, { projectDir: 'apps/my.app' });
+  stream.on.mockImplementation((_event: string, append: (text: string) => void) =>
+    append('npm error 401 variable-secret\n'),
+  );
+  sdk.run.mockReturnValue({
+    stdout: stream,
+    stderr: { on: vi.fn() },
+    exitCode: 1,
+    status: 'FAILED',
+  });
+  await expect(run({ TOKEN: 'variable-secret' })).rejects.toMatchObject({
+    message: 'npm ci failed in "apps/my.app". npm error 401 [redacted]',
+    details: { reason: 'limrun_build_install_failed' },
+  });
+  expect(sdk.run.mock.calls).toEqual([
+    ['npm ci', { cwd: 'apps/my.app', env: ['TOKEN=variable-secret'] }],
+  ]);
+  expect(log).toHaveBeenCalledWith('Installing dependencies in "apps/my.app".');
+  expect(sdk.xcodebuild).not.toHaveBeenCalled();
+});
 
 test.each([
   [
