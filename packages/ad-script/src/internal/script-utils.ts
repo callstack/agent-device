@@ -444,10 +444,6 @@ type RecordedScriptFlags = ReadonlyArray<
   readonly [string, keyof SessionAction['flags'], ScriptFlagEntry['kind']]
 >;
 
-const SELECTOR_CAPTURE_FLAGS: RecordedScriptFlags = [...SELECTOR_CAPTURE_FLAG_MAP].map(
-  ([token, { key, kind }]) => [token, key, kind] as const,
-);
-
 /**
  * The recorded flags each command's script line carries, written in this order and in the long
  * spelling its parser reads. A boolean writes its bare token when set.
@@ -455,27 +451,10 @@ const SELECTOR_CAPTURE_FLAGS: RecordedScriptFlags = [...SELECTOR_CAPTURE_FLAG_MA
 const RECORDED_SCRIPT_FLAGS: ReadonlyMap<string, RecordedScriptFlags> = new Map([
   ['keyboard', [['--modifiers', 'modifiers', 'string']]],
   ['fold', [['--keyframes', 'keyframes', 'string']]],
-  ['alert', [['--label', 'label', 'string']]],
-  [
-    'scroll',
-    [
-      ['--until', 'until', 'string'],
-      ['--max-passes', 'maxPasses', 'int'],
-      ['--pixels', 'pixels', 'int'],
-    ],
-  ],
-  ['wait', SELECTOR_CAPTURE_FLAGS],
-  ['is', SELECTOR_CAPTURE_FLAGS],
-  // `find`'s flags, in the spelling `FIND_SCRIPT_FLAG_MAP` reads.
-  [
-    'find',
-    [
-      ['--first', 'findFirst', 'boolean'],
-      ['--last', 'findLast', 'boolean'],
-      ['--raw', 'snapshotRaw', 'boolean'],
-      ['--depth', 'snapshotDepth', 'int'],
-    ],
-  ],
+  ...SCRIPT_FLAG_COMMANDS.map((command): [string, RecordedScriptFlags] => [
+    command,
+    scriptFlagEntries(command).map(({ token, key, kind }) => [token, key, kind] as const),
+  ]),
 ]);
 
 // fallow-ignore-next-line complexity

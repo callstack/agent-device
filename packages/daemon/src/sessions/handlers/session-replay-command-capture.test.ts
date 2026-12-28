@@ -197,6 +197,8 @@ test('a recorded is target outside the scope fails before dispatch and reports t
   ]);
   if (response.ok) return;
   expect(response.error.details?.divergence).toMatchObject({
+    kind: 'selector-miss',
+    targetBinding: { classification: 'selector-miss' },
     screen: { state: 'available', refs: [{ label: '<var:PANEL>' }, { label: 'Save' }] },
   });
 });

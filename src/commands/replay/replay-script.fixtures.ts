@@ -155,7 +155,10 @@ const REPLAY_SCRIPT_LINE_PLANS = {
   install: GENERIC_REPLAY_LINE,
   'install-from-source': GENERIC_REPLAY_LINE,
   is: fc
-    .tuple(fc.oneof(scriptTextArb, fc.constant('--raw')), SELECTOR_CAPTURE_FLAG_ARB)
+    .tuple(
+      fc.oneof(scriptTextArb, fc.constant('--raw')),
+      fc.option(SELECTOR_CAPTURE_FLAG_ARB, { nil: '' }),
+    )
     .map(([value, capture]) => `is text id="status" ${JSON.stringify(value)}${capture}`),
   keyboard: GENERIC_REPLAY_LINE,
   voiceover: GENERIC_REPLAY_LINE,
