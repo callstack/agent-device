@@ -4,6 +4,7 @@ import { test, expect, vi, beforeEach } from 'vitest';
 import path from 'node:path';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonRequest } from '../../../../core/daemon-request.ts';
+import type { InspectDeviceRuntimeFacts } from '../../../../core/request-runtime-binding.ts';
 import {
   OPEN_LAUNCH_ARGUMENTS_SUBJECT,
   type OpenApplicationInput,
@@ -190,6 +191,8 @@ test.each([
     feature: 'runtime hints',
     flags: {},
     operations: { applyRuntimeHints: openRefusal },
+    message: 'open with --metro-host, --metro-port or --bundle-url is not supported on this device',
+    hint: 'Run open without these flags.',
   },
   {
     feature: 'launch arguments',
@@ -200,49 +203,61 @@ test.each([
         subjects: { [OPEN_LAUNCH_ARGUMENTS_SUBJECT]: openRefusal },
       },
     },
+    message: 'open is not supported on this device',
+    hint: openRefusal.hint,
   },
-])('a first open rejects unsupported $feature before binding', async ({ flags, operations }) => {
-  const sessionStore = makeSessionStore();
-  const device = makeAndroidEmulator();
-  mockResolveTargetDevice.mockResolvedValue(device);
-  mockInspectDeviceRuntimeFacts.mockImplementationOnce(async (candidate) => {
-    const facts = lifecycleRuntimeFacts(candidate);
-    return { ...facts, operations: { ...facts.operations, ...operations } };
-  });
+])(
+  'a first open rejects unsupported $feature before binding, not a plain open',
+  async (refusal) => {
+    const { flags, operations, message, hint } = refusal;
+    const sessionStore = makeSessionStore();
+    const device = makeAndroidEmulator();
+    mockResolveTargetDevice.mockResolvedValue(device);
+    const inspect: InspectDeviceRuntimeFacts = async (candidate) => {
+      const facts = lifecycleRuntimeFacts(candidate);
+      return { ...facts, operations: { ...facts.operations, ...operations } };
+    };
+    mockInspectDeviceRuntimeFacts.mockImplementationOnce(inspect).mockImplementationOnce(inspect);
+    const open = (request: Pick<DaemonRequest, 'flags' | 'runtime'>) =>
+      handleSessionCommands({
+        host: createTestHostEnvironment(),
+        createCommandSurface: fakeCreateCommandSurface,
+        platformServices: daemonPlatformServicesFixture(),
+        req: {
+          token: 't',
+          session: 'runtime-open-false-fact',
+          command: 'open',
+          positionals: ['Demo'],
+          ...request,
+        },
+        sessionName: 'runtime-open-false-fact',
+        logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+        sessionStore,
+        invoke: noopInvoke,
+      });
 
-  const response = await handleSessionCommands({
-    host: createTestHostEnvironment(),
-    createCommandSurface: fakeCreateCommandSurface,
-    platformServices: daemonPlatformServicesFixture(),
-    req: {
-      token: 't',
-      session: 'runtime-open-false-fact',
-      command: 'open',
-      positionals: ['Demo'],
+    const response = await open({
       flags: { platform: 'android', ...flags },
-      runtime: { metroHost: '10.0.0.10', metroPort: 8081 },
-    },
-    sessionName: 'runtime-open-false-fact',
-    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
-    sessionStore,
-    invoke: noopInvoke,
-  });
+      runtime: { metroPort: 8081 },
+    });
 
-  expect(response).toMatchObject({
-    ok: false,
-    error: {
-      code: 'UNSUPPORTED_OPERATION',
-      message: 'open is not supported on this device',
-      details: { reason: openRefusal.reason },
-      hint: openRefusal.hint,
-    },
-  });
-  expect(mockInspectDeviceRuntimeFacts).toHaveBeenCalledTimes(1);
-  expect(mockBindDeviceRuntime).not.toHaveBeenCalled();
-  expect(mockApplyRuntimeHints).not.toHaveBeenCalled();
-  expect(mockDispatch).not.toHaveBeenCalled();
-  expect(sessionStore.get('runtime-open-false-fact')).toBeUndefined();
-});
+    expect(response).toMatchObject({
+      ok: false,
+      error: {
+        code: 'UNSUPPORTED_OPERATION',
+        message,
+        details: { reason: openRefusal.reason, dispatched: 'no' },
+        hint,
+      },
+    });
+    expect(mockInspectDeviceRuntimeFacts).toHaveBeenCalledTimes(1);
+    expect(mockBindDeviceRuntime).not.toHaveBeenCalled();
+    expect(mockApplyRuntimeHints).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(sessionStore.get('runtime-open-false-fact')).toBeUndefined();
+    expect(await open({ flags: { platform: 'android' } })).toMatchObject({ ok: true });
+  },
+);
 
 test('open applies launch-only flags only to the direct app launch before runtime launchUrl', async () => {
   const sessionStore = makeSessionStore();

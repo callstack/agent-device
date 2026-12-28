@@ -47,7 +47,12 @@ import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
-import { admitRuntimeUse } from '../../../core/runtime-admission.ts';
+import {
+  admitRuntimeUse,
+  unsupportedOperationResponse,
+  type UnavailableRuntimeResponse,
+} from '../../../core/runtime-admission.ts';
+import { refusedBeforeDispatch } from '../../../execution/request-dispatch-disclosure.ts';
 import {
   markSelectionBootOccurred,
   resolveExistingSessionDeviceSelection,
@@ -87,6 +92,15 @@ export type SessionOpenCommandInput = Readonly<{
   deviceShutdownDenied?: boolean;
 }>;
 
+// `applyRuntimeHints` is listed after the open operations, so its refusal proves a plain open works.
+const openUnavailableResponse: UnavailableRuntimeResponse = (unavailable, operation) =>
+  operation === 'applyRuntimeHints'
+    ? unsupportedOperationResponse('open with --metro-host, --metro-port or --bundle-url', {
+        ...unavailable,
+        hint: 'Run open without these flags.',
+      })
+    : unsupportedOperationResponse('open', unavailable);
+
 async function admitOpenRuntime(
   params: SessionOpenCommandInput,
   req: SessionOpenRequest,
@@ -110,8 +124,10 @@ async function admitOpenRuntime(
     bindDevice: params.bindDevice,
     inspectFacts: params.inspectFacts,
     platformServices: params.platformServices,
+    unavailableResponse: openUnavailableResponse,
   });
-  if (admitted.type === 'response') return admitted;
+  if (admitted.type === 'response')
+    return { ...admitted, response: refusedBeforeDispatch(admitted.response) };
   const lifecycle: OpenApplicationRuntime = admitted.runtime;
   return { type: 'runtime' as const, lifecycle, runtimeHintPlan: hints.plan };
 }
