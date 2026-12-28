@@ -36,7 +36,8 @@ export type CaptureSnapshotOptions = AgentDeviceRequestOverrides &
     /**
      * List the custom actions an element merged away, such as a card's reply control.
      * Not invocable: reach the control via its detail screen, a labeled element elsewhere,
-     * or its rect. iOS simulator only; costs one accessibility round trip per merged element.
+     * or its rect. iOS simulators and physical iPhones and iPads only; costs one accessibility
+     * round trip per merged element.
      */
     customActions?: SnapshotCommandOptionFields['customActions'];
     timeoutMs?: number;
