@@ -839,6 +839,13 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
       : [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
           ? RunnerAlertPopupDialogFixture(self.label, self.alertDeclineAnswer)
           : RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-pass-through"]) {
+    UIButton *behind = [UIButton buttonWithType:UIButtonTypeSystem];
+    [behind setTitle:@"Cancel" forState:UIControlStateNormal];
+    behind.frame = CGRectMake(40, 600, 240, 44);
+    [self.view addSubview:behind];
+    alert.popoverPresentationController.passthroughViews = @[ self.view ];
+  }
   [self presentViewController:alert animated:NO completion:^{
     if (!frontDialog) return;
     // The shape of a transparent React Native Modal: no dismiss region of its own.

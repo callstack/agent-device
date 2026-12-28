@@ -81,8 +81,9 @@ final class AlertSurfaceTests: XCTestCase {
     let window = node("Window", "", [node("Other", "", [screen]), sheet])
     XCTAssertEqual(AlertSurface.candidates(in: window, source: .dismissPopup, viewport: frame), [sheet])
 
-    let shared = node("Window", "", [node("Other", "", [screen]), node("Other", "dismiss popup"), node("Button", "Apply")])
-    XCTAssertEqual(AlertSurface.candidates(in: shared, source: .dismissPopup, viewport: frame), [shared])
+    let popover = node("Popover", "", [node("Button", "Apply")])
+    let passThrough = node("Window", "", [node("Other", "", [node("Other", "dismiss popup"), popover, node("Button", "Cancel")])])
+    XCTAssertEqual(AlertSurface.candidates(in: passThrough, source: .dismissPopup, viewport: frame), [popover])
   }
 
   func testTheDismissPopupMarkerMatchesTheWholeLabelInAnyCase() {

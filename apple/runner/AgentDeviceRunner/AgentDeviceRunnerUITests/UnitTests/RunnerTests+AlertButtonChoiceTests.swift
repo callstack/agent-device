@@ -206,19 +206,22 @@ extension RunnerTests {
   @MainActor
   func testAlertDismissRefusesAPopupDialogWithoutActivatingItsOnlyButton() throws {
     guard #available(iOS 26.0, *) else { throw XCTSkip("An iPhone shows a confirmation dialog as a popover from iOS 26") }
-    let answer = try answerDeclineChoiceAlert(
-      extraArguments: ["--agent-device-alert-popup-dialog"], presenting: app.buttons["Delete"]
-    ) { alert in
-      XCTAssertEqual(alert.source, .dismissPopup)
-      let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
-      XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
-      XCTAssertEqual(response.error?.alertButtons, ["Delete"])
-      let hint = try XCTUnwrap(response.error?.hint)
-      XCTAssertTrue(hint.contains("take a screenshot and press an empty point outside the popup"), hint)
-      XCTAssertFalse(hint.contains("dismiss popup"), hint)
-      XCTAssertFalse(hint.contains("--label"), hint)
+    // Passing touches through puts a Cancel of the screen behind beside the popover.
+    for passThrough in [[], ["--agent-device-alert-pass-through"]] {
+      let answer = try answerDeclineChoiceAlert(
+        extraArguments: ["--agent-device-alert-popup-dialog"] + passThrough, presenting: app.buttons["Delete"]
+      ) { alert in
+        XCTAssertEqual(alert.source, .dismissPopup)
+        let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
+        XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
+        XCTAssertEqual(response.error?.alertButtons, ["Delete"])
+        let hint = try XCTUnwrap(response.error?.hint)
+        XCTAssertTrue(hint.contains("take a screenshot and press an empty point outside the popup"), hint)
+        XCTAssertFalse(hint.contains("dismiss popup"), hint)
+        XCTAssertFalse(hint.contains("--label"), hint)
+      }
+      XCTAssertEqual(answer, "Unanswered")
     }
-    XCTAssertEqual(answer, "Unanswered")
   }
 
   /// A popup shares its window with the screen behind it, and every live read costs as much as that

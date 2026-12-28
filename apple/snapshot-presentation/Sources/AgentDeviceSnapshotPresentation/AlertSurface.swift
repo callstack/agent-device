@@ -129,10 +129,13 @@ public enum AlertSurface {
     }
   }
 
-  /// The parent of the last dismiss region in tree order. The screen behind the popup is outside it. A
-  /// half-height sheet also puts a region over that screen, before the sheet's own.
+  /// The popover beside the last dismiss region in tree order, or that region's parent when the popup is
+  /// a sheet. A half-height sheet also puts a region over the screen behind it, before the sheet's own.
+  /// When the app lets touches through a popover, UIKit puts the screen behind it beside the popover.
   private static func popup(in node: AlertSurfaceNode) -> AlertSurfaceNode? {
-    node.children.last(where: containsDismissPopupMarker).map { popup(in: $0) ?? node }
+    node.children.last(where: containsDismissPopupMarker).map { region in
+      popup(in: region) ?? node.children.last { $0.type == "Popover" } ?? node
+    }
   }
 
   private static func containsDismissPopupMarker(_ node: AlertSurfaceNode) -> Bool {
