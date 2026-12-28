@@ -86,3 +86,49 @@ test('environment defaults resolve relative and home-relative path fields', () =
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('environment defaults leave stateDir with a parent step unresolved and trim leading whitespace', () => {
+  const root = mkdtempForTestSync('agent-device-remote-config-env-state-');
+  try {
+    const fakeHome = path.join(root, 'home');
+    const workDir = path.join(root, 'workspace');
+    const absState = path.join(root, 'abs-state');
+    const configPath = path.join(root, 'remote.json');
+    fs.mkdirSync(fakeHome, { recursive: true });
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify({ platform: 'ios' }), 'utf8');
+
+    const withParentStep = resolveRemoteConfigProfile({
+      configPath,
+      cwd: workDir,
+      env: {
+        HOME: fakeHome,
+        AGENT_DEVICE_STATE_DIR: '../state',
+      },
+    });
+    assert.equal(withParentStep.profile.stateDir, '../state');
+
+    const padded = resolveRemoteConfigProfile({
+      configPath,
+      cwd: workDir,
+      env: {
+        HOME: fakeHome,
+        AGENT_DEVICE_STATE_DIR: ` ${absState}`,
+        AGENT_DEVICE_METRO_RUNTIME_FILE: ' ~/runtime/metro.json',
+      },
+    });
+    const unpadded = resolveRemoteConfigProfile({
+      configPath,
+      cwd: workDir,
+      env: {
+        HOME: fakeHome,
+        AGENT_DEVICE_STATE_DIR: absState,
+        AGENT_DEVICE_METRO_RUNTIME_FILE: '~/runtime/metro.json',
+      },
+    });
+    assert.equal(padded.profile.stateDir, unpadded.profile.stateDir);
+    assert.equal(padded.profile.metroRuntimeFile, unpadded.profile.metroRuntimeFile);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

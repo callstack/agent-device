@@ -11,7 +11,7 @@ import {
 } from './remote-config-schema.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { canonicalLeaseProvider } from '@agent-device/kernel/contracts';
-import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
+import { hasParentPathStep, resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { parseSourceValue, type EnvMap } from '@agent-device/kernel/source-value';
 
 // Deliberately narrower than `resolveRemoteConfigProfile`: this reads only
@@ -86,6 +86,22 @@ function parseProfileFieldValue(
   return parseSourceValue(spec, rawValue, `remote config file ${configPath}`, spec.key);
 }
 
+function resolveEnvPathFieldValue(
+  spec: RemoteConfigFieldSpec,
+  parsedValue: unknown,
+  cwd: string,
+  env: EnvMap,
+): unknown {
+  if (typeof parsedValue !== 'string' || !('path' in spec) || !spec.path) {
+    return parsedValue;
+  }
+  const trimmed = parsedValue.trim();
+  if (spec.key === 'stateDir' && hasParentPathStep(trimmed)) {
+    return trimmed;
+  }
+  return resolveUserPath(trimmed, { cwd, env });
+}
+
 function readRemoteConfigEnvDefaults(env: EnvMap, cwd: string): RemoteConfigProfile {
   const profile: RemoteConfigProfile = {};
   for (const spec of REMOTE_CONFIG_PROFILE_FIELD_SPECS) {
@@ -99,10 +115,12 @@ function readRemoteConfigEnvDefaults(env: EnvMap, cwd: string): RemoteConfigProf
       `environment variable ${envMatch.name}`,
       envMatch.name,
     );
-    (profile as Record<string, unknown>)[spec.key] =
-      typeof parsedValue === 'string' && 'path' in spec && spec.path
-        ? resolveUserPath(parsedValue, { cwd, env })
-        : parsedValue;
+    (profile as Record<string, unknown>)[spec.key] = resolveEnvPathFieldValue(
+      spec,
+      parsedValue,
+      cwd,
+      env,
+    );
   }
   return profile;
 }
