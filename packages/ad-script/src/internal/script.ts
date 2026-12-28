@@ -287,7 +287,7 @@ function parseSnapshotDepth(value: string | undefined, lineNumber: number): numb
 
 // fallow-ignore-next-line complexity
 function parseReplayScriptLine(line: string, lineNumber: number): SessionAction | null {
-  const [command, ...args] = tokenizeReplayAction(line);
+  const { command, args, quoted } = tokenizeReplayAction(line);
   if (command === undefined) return null;
 
   const action: SessionAction = {
@@ -485,9 +485,9 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
     return action;
   }
 
-  if (command === 'find') {
-    // #4685: a recorded `--first`/`--last` replays with the same positional choice.
-    const parsed = parseReplayCommandFlags(command, args);
+  if (command === 'find' || command === 'is') {
+    // An `is text` assertion can expect the literal string "--raw" and also request --raw.
+    const parsed = parseReplayCommandFlags(command, args, command === 'is' ? quoted : undefined);
     Object.assign(action.flags, parsed.flags);
     action.positionals = parsed.positionals;
     return action;
@@ -549,8 +549,10 @@ function isNumericToken(token: string | undefined): token is string {
   return !Number.isNaN(Number(token));
 }
 
-function tokenizeReplayAction(line: string): string[] {
-  const tokens: string[] = [];
+function tokenizeReplayAction(line: string) {
+  let command: string | undefined;
+  const args: string[] = [];
+  const quoted: boolean[] = [];
   let cursor = 0;
   while (cursor < line.length) {
     cursor = skipReplayWhitespace(line, cursor);
@@ -559,12 +561,17 @@ function tokenizeReplayAction(line: string): string[] {
       line[cursor] === '"'
         ? readQuotedReplayToken(line, cursor)
         : (readSingleQuotedReplayToken(line, cursor) ?? readBareReplayToken(line, cursor));
-    // Only the metadata reader understands quotes inside fields such as device="Pixel QA ".
-    if (tokens.length === 0 && parsed.value === 'context') return [];
-    tokens.push(parsed.value);
+    if (command === undefined) {
+      // Only the metadata reader understands quotes inside fields such as device="Pixel QA ".
+      if (parsed.value === 'context') break;
+      command = parsed.value;
+    } else {
+      args.push(parsed.value);
+      quoted.push(line[cursor] === '"' || line[cursor] === "'");
+    }
     cursor = parsed.nextCursor;
   }
-  return tokens;
+  return { command, args, quoted };
 }
 
 function skipReplayWhitespace(line: string, cursor: number): number {
