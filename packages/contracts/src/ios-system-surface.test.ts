@@ -12,6 +12,7 @@ import {
 
 const WEB_AUTH_HOST = 'com.apple.SafariViewService';
 const PAYMENT_HOST = 'com.apple.PassbookUIService';
+const STOREKIT_HOST = 'com.apple.ios.StoreKitUIService';
 
 const FIXTURE_PATH = path.resolve(
   import.meta.dirname,
@@ -53,6 +54,7 @@ test('the TS registry mirrors the canonical fixture exactly', () => {
 test('iosSystemSurfaceHost resolves registered hosts and rejects others', () => {
   expect(iosSystemSurfaceHost(WEB_AUTH_HOST)?.kind).toBe('web-auth');
   expect(iosSystemSurfaceHost(PAYMENT_HOST)?.kind).toBe('payment');
+  expect(iosSystemSurfaceHost(STOREKIT_HOST)?.kind).toBe('in-app-purchase');
   expect(iosSystemSurfaceHost('com.example.app')).toBeUndefined();
   expect(iosSystemSurfaceHost(undefined)).toBeUndefined();
 });
@@ -63,12 +65,16 @@ test('the open refusal names the bundle and its sheet and does not claim to open
   expect(refusal).toContain('web sign-in');
   expect(refusal.toLowerCase()).not.toContain('opened it');
   expect(iosSystemSurfaceOpenRefusal(PAYMENT_HOST)).toContain('Apple Pay');
+  expect(iosSystemSurfaceOpenRefusal(STOREKIT_HOST)).toContain('App Store purchase');
 });
 
 test('the standing disclosure names the kind of sheet the host presents', () => {
   expect(iosSystemSurfaceDisclosure(WEB_AUTH_HOST)).toContain('a system web sign-in sheet');
   expect(iosSystemSurfaceDisclosure(PAYMENT_HOST)).toContain('the system Apple Pay sheet');
   expect(iosSystemSurfaceDisclosure(PAYMENT_HOST)).not.toContain('sign-in');
+  expect(iosSystemSurfaceDisclosure(STOREKIT_HOST)).toContain(
+    'the system App Store purchase sheet',
+  );
 });
 
 // Only registered hosts are ever stamped on a capture, so an unregistered id reaching a sentence
@@ -90,5 +96,8 @@ test('the transition disclosure says the sheet is gone only when it left', () =>
   expect(departed).toContain('web sign-in');
   expect(iosSystemSurfaceTransitionDisclosure({ from: PAYMENT_HOST, to: APP_SURFACE })).toContain(
     'Apple Pay',
+  );
+  expect(iosSystemSurfaceTransitionDisclosure({ from: STOREKIT_HOST, to: APP_SURFACE })).toContain(
+    'App Store purchase',
   );
 });

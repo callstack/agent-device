@@ -9,6 +9,7 @@ import Foundation
 enum SystemSurfaceHostKind: String {
   case webAuth = "web-auth"
   case payment = "payment"
+  case inAppPurchase = "in-app-purchase"
 }
 
 struct SystemSurfaceHost: Equatable {
@@ -20,6 +21,7 @@ enum SystemSurfaceHostRegistry {
   static let hosts: [SystemSurfaceHost] = [
     SystemSurfaceHost(bundleId: "com.apple.SafariViewService", kind: .webAuth),
     SystemSurfaceHost(bundleId: "com.apple.PassbookUIService", kind: .payment),
+    SystemSurfaceHost(bundleId: "com.apple.ios.StoreKitUIService", kind: .inAppPurchase),
   ]
 }
 
