@@ -1,4 +1,7 @@
+import { withAppleRunnerProvider } from '@agent-device/apple-runner';
+import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
 import { attachSnapshotTextInputGeometry } from '@agent-device/contracts/capture';
+import { applePlugin } from '@agent-device/platform-apple';
 import { beforeEach, expect, test } from 'vitest';
 import { attachRefs } from '@agent-device/kernel/snapshot';
 import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
@@ -165,14 +168,58 @@ test('a projected tree without acquisition geometry keeps probing', async () => 
   expect(mockTapPoint.mock.calls[0]?.[0].options.coordinateTapTextInputEvidence).toBeUndefined();
 });
 
-test('a springboard session publishes com.apple.springboard as targetBundleId for ref taps', async () => {
-  const { store, session } = setup();
+test('a springboard session preserves runner-presented search field geometry for ref taps', async () => {
+  const store = makeSessionStore();
+  const session = makeSession('tap-springboard-runner');
   session.appBundleId = undefined;
   session.surface = 'springboard';
-  expect((await runInteraction(store, session.name, 'click', ['@e3']))?.ok).toBe(true);
+  const screen = { x: 0, y: 0, width: 390, height: 844 };
+  const searchRect = { x: 10, y: 100, width: 300, height: 40 };
+  const interactor = await applePlugin.createInteractor(
+    session.device,
+    {},
+    { env: {}, cwd: process.cwd() },
+  );
+  const captured = await withAppleRunnerProvider(
+    async () => ({
+      nodes: [
+        { index: 0, depth: 0, type: 'Application', rect: screen },
+        {
+          index: 1,
+          parentIndex: 0,
+          depth: 1,
+          type: 'Button',
+          label: 'Home',
+          rect: { x: 10, y: 740, width: 60, height: 40 },
+          hittable: true,
+        },
+        {
+          index: 2,
+          parentIndex: 0,
+          depth: 1,
+          type: 'SearchField',
+          label: 'Search',
+          rect: searchRect,
+          hittable: true,
+        },
+      ],
+      truncated: false,
+      snapshotViewport: { kind: 'reported', rect: screen },
+    }),
+    { deviceId: session.device.id },
+    () => interactor.snapshot(),
+  );
+  if ('stage' in captured) throw new Error('expected presented runner snapshot');
+  session.snapshot = buildSnapshotState(captured, {});
+  activateCompleteRefFrame(session);
+  store.publish(session.name, session);
+
+  const searchRef = session.snapshot.nodes.find((node) => node.type === 'SearchField')?.ref;
+  expect(searchRef).toBeTruthy();
+  expect((await runInteraction(store, session.name, 'click', [`@${searchRef}`]))?.ok).toBe(true);
   expect(mockTapPoint.mock.calls[0]?.[0].options.coordinateTapTextInputEvidence).toEqual({
     targetBundleId: 'com.apple.springboard',
     point: { x: 160, y: 120 },
-    textInputRects: [{ x: 10, y: 100, width: 300, height: 40 }],
+    textInputRects: [searchRect],
   });
 });

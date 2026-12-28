@@ -23,6 +23,7 @@ import {
   createIosSnapshotRequest,
   buildIosSnapshotPresentationKey,
 } from '@agent-device/capture-kit/ios-snapshot-planning';
+import { collectIosTextInputGeometry } from '@agent-device/capture-kit/ios-snapshot-runtime';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { AppError } from '@agent-device/kernel/errors';
 import {
@@ -50,6 +51,7 @@ import { TARGET_ACTIVATION_WIRE_KEY, readTargetActivationFact } from './target-a
 import {
   attachSnapshotViewportEvidence,
   attachSnapshotCompleteTree,
+  attachSnapshotTextInputGeometry,
   readSnapshotObservation,
   readSnapshotQualityNotes,
 } from '@agent-device/contracts/capture';
@@ -227,6 +229,9 @@ export function presentAppleRunnerSnapshot(
     // for raw — deriving it here would only repeat that rule (#3182).
     const presentation = presentIosRunnerSnapshot(input, request, runnerFoldPolicy(device));
     attachSnapshotViewportEvidence(presentation.nodes, viewportEvidence);
+    const completeTree = completeRunnerTreeNodes(request, result);
+    const textInputGeometry = completeTree ? collectIosTextInputGeometry(completeTree) : undefined;
+    if (textInputGeometry) attachSnapshotTextInputGeometry(presentation.nodes, textInputGeometry);
     retainDepthLimitedCompleteTree(presentation.nodes, request, result);
     const validatedViewport =
       viewportEvidence.kind === 'reported'
@@ -239,6 +244,29 @@ export function presentAppleRunnerSnapshot(
   } catch (error) {
     throwSnapshotPresentationError(error, result);
   }
+}
+
+function completeRunnerTreeNodes(
+  request: IosSnapshotRequest,
+  result: AppleRunnerSnapshotResult,
+): readonly RawSnapshotNode[] | undefined {
+  if (
+    result.truncated !== false ||
+    result.quality?.state === 'sparse' ||
+    result.quality?.effectiveDepth !== undefined
+  ) {
+    return undefined;
+  }
+  if (result.qualityPayload) {
+    return result.qualityPayload.truncated === false && result.qualityPayload.nodes.length > 0
+      ? result.qualityPayload.nodes
+      : undefined;
+  }
+  if (request.scope !== null || request.depth !== null) {
+    return undefined;
+  }
+  const nodes = result.nodes ?? [];
+  return nodes.length > 0 ? nodes : undefined;
 }
 
 function retainDepthLimitedCompleteTree(
