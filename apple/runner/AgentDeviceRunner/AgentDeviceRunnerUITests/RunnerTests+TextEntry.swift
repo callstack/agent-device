@@ -477,9 +477,14 @@ extension RunnerTests {
   /// and a value longer than one burst is read again after each burst until it reads empty, stops
   /// shortening, or has had at least one burst more than it needs. Returns `.clearNotObserved` when a
   /// simulator HID clear stopped with text possibly left, so the caller types nothing.
-  func clearTextInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
+  /// `endsEntry` says that no text follows the clear.
+  func clearTextInput(
+    app: XCUIApplication,
+    reader: inout TextEntryReader,
+    endsEntry: Bool
+  ) throws -> TextEntryFailure? {
     do {
-      return try clearBoundInput(app: app, reader: &reader)
+      return try clearBoundInput(app: app, reader: &reader, endsEntry: endsEntry)
     } catch is ClearFocusLost {
       return .clearNotObserved
     }
@@ -498,7 +503,11 @@ extension RunnerTests {
     return current
   }
 
-  private func clearBoundInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
+  private func clearBoundInput(
+    app: XCUIApplication,
+    reader: inout TextEntryReader,
+    endsEntry: Bool
+  ) throws -> TextEntryFailure? {
     // Skip the clear only for confirmed empty text. A masked or unknown value still needs it.
     guard let clear = try reader.inputForClear(using: self), clear.value != .empty else { return nil }
     let input = clear.input
@@ -569,7 +578,7 @@ extension RunnerTests {
 #if targetEnvironment(simulator)
           // Never switch routes after the first key. A failed HID dispatch can have sent key-down.
           if passes == 1, input.snapshot.map({ snapshotHasKeyboardFocus($0) }) == true {
-            keys = Self.simulatorClearKeys()
+            keys = Self.simulatorClearKeys(endsEntry: endsEntry)
             reader.focusedClear = (keys.name, passes)
           }
           reader.focusedClear?.passes = passes
@@ -675,9 +684,14 @@ extension RunnerTests {
   }
 
 #if os(iOS) && targetEnvironment(simulator)
+  /// Command-A hides the software keyboard. Before iOS 27 the next XCTest key record brings it back,
+  /// but a HID Delete leaves it hidden for about 1 s. Typed text is such a record; an entry that ends
+  /// with the clear sends its Delete as one.
   static func simulatorClearKeys(
+    endsEntry: Bool,
     prepare: (AutoreleasingUnsafeMutablePointer<NSString?>) -> RunnerSimulatorKeyboard? = RunnerSimulatorKeyboard.prepare(failure:)
   ) -> ClearKeys {
+    if #unavailable(iOS 27.0), endsEntry { return .xCTest }
     var failure: NSString?
     guard let keyboard = prepare(&failure) else {
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable fallback=xctest reason=%@", failure ?? "unknown")

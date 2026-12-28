@@ -40,7 +40,7 @@ extension RunnerTests {
             failure: .notFocused
           )
         }
-        if let failure = try clearTextInput(app: app, reader: &reader) {
+        if let failure = try clearTextInput(app: app, reader: &reader, endsEntry: true) {
           logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
           return TextEntryResult(verified: nil, repaired: false, expectedText: "", observedText: nil, failure: failure)
         }
@@ -145,7 +145,7 @@ extension RunnerTests {
       }
       if textValueForClear(initialTarget?.attributes) != .empty {
         let clearStartedAt = Date()
-        let clearFailure = try clearTextInput(app: app, reader: &reader)
+        let clearFailure = try clearTextInput(app: app, reader: &reader, endsEntry: false)
         logTextEntryPhase(
           commandId: commandId,
           phase: "clear",
@@ -531,7 +531,7 @@ extension RunnerTests {
     let unconfirmed = TextEntryResult(
       verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .commitNotObserved
     )
-    guard try clearTextInput(app: app, reader: &reader) == nil else { return unconfirmed }
+    guard try clearTextInput(app: app, reader: &reader, endsEntry: false) == nil else { return unconfirmed }
     do {
       guard let input = try inputForTextPost(&reader) else { return unconfirmed }
       reader.dispatch { input.element.typeText(expectedText) }

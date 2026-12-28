@@ -140,7 +140,7 @@ extension RunnerTests {
       XCTFail("An empty field needs no clear keys or focus recheck")
       return nil
     }
-    XCTAssertNil(try clearTextInput(app: app, reader: &reader))
+    XCTAssertNil(try clearTextInput(app: app, reader: &reader, endsEntry: true))
   }
 
   @MainActor
