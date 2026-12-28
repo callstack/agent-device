@@ -506,3 +506,48 @@ the first reply arrived at 58 ms and the second request started at
 the 100 ms reuse window, the receiver must capture again. Sender startup
 then cost another 381 ms. Keep both live hits and the freshness bound
 when testing earlier helper preparation.
+
+### Prepare the reader and sender during app launch
+
+The changes in `51e77e4b76` start the snapshot reader and sender in parallel
+with native iPhone app launch. Preparation sends no coordinates and reads
+no tree. The first dispatch still needs a fresh receiver and a matching PID.
+An open without later input can start an unused sender. The idle timeout
+is 2.5 seconds.
+
+The private export on INV-0292 used the previous benchmark candidate with
+both preparation patches. The separate caller-supplied PID pin guard in
+`59367658ce` was outside the measured path. The two focused test files
+passed 65 tests. The scoped TypeScript check and build passed.
+
+Median times in milliseconds on a disposable iPhone 17 with iOS 26.2.
+Cold means a new daemon with cached binaries. Measure from open to the
+app's selection to include work that moved earlier.
+
+| SDK interval | Prior | Both preparations |
+| --- | ---: | ---: |
+| Open to selection (5) | 2874 | 2022 |
+| First press return | 866 | 433 |
+| Warm interactive snapshot (50) | 64 | 70 |
+| Warm press (32) | 128 | 121 |
+
+Both versions started one sender and one bridge. The instrumented new
+flow made four describes including a failed readiness read. The prior
+flow made three. Both made two live hit tests. Of 45.5 ms in a profiled
+describe, 35.4 ms went to the app AX call, 6 ms to ownership checks,
+1.4 ms to traversal and 1 ms to JSON.
+
+| Same-boot interval | SDK | e2e at `7c5e40ba` |
+| --- | ---: | ---: |
+| Open to selection (5) | 2029 | 1778 |
+| First press return | 440 | 371 |
+| Warm press (16) | 121 | 125 |
+| Short search and press (6) | 2036 | 2977 |
+| Far search and press (2) | 6075 | 8579 |
+
+The SDK interactive snapshot returned 11 visible rows in 52 ms. The
+e2e snapshot returned 100 rows in 58 ms (25 samples each). The output
+differs, so the timings cannot rank equivalent snapshot work. Initial
+foreground verification and e2e input ownership failures required restarts.
+No guard changed. All timed selections matched. Load stayed below 24.
+Treat the search results as directional, especially the two far searches.
