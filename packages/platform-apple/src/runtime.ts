@@ -41,12 +41,7 @@ import { type SelectorObservationRuntimeOperations } from '@agent-device/contrac
 import { bindLocalTypeTextInteractor } from '@agent-device/contracts/type-text-runtime';
 import { bindLocalTouchInteractor } from '@agent-device/contracts/touch-runtime';
 import { viewportRuntimeOperationFacts } from '@agent-device/contracts/viewport-runtime';
-import {
-  isHandheldAppleSimulator,
-  isIosFamily,
-  isMacOs,
-  type DeviceInfo,
-} from '@agent-device/kernel/device';
+import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { audioProbeRuntimeOperationFacts } from '@agent-device/contracts/audio-probe-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
 import { createHostAudioProbeCaptureOperations } from '@agent-device/capture-kit';
@@ -269,12 +264,10 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             device: request.device,
             signal: request.scope.signal,
             resolveInteractor: host.localInteractors.resolve,
-            readExitReason: isHandheldAppleSimulator(request.device)
-              ? async (launch) =>
-                  await (
-                    await import('./launch-exit-reason.ts')
-                  ).readSimulatorExitReason(host, request.device, launch, request.scope.signal)
-              : undefined,
+            readExitReason: async (pid) => {
+              const { readSimulatorExitReason } = await import('./launch-exit-reason.ts');
+              return await readSimulatorExitReason(host, request.device, pid, request.scope.signal);
+            },
           }),
       );
       // Typed on its own for the same union-budget reason as `appStateOperations`.

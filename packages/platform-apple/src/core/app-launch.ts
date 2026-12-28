@@ -31,6 +31,7 @@ import {
   classifyLaunchFailure,
   launchFailureHint,
 } from './launch-diagnostics.ts';
+import type { ApplicationLaunchReport } from '@agent-device/contracts/interactor-types';
 import { ensureBootedSimulator } from './simulator.ts';
 import { runXcrun, type ScopedSimctlCommand } from './tool-provider.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
@@ -72,7 +73,7 @@ export async function openIosApp(
     url?: string;
     runnerOptions?: AppleRunnerCommandOptions;
   },
-): Promise<void> {
+): Promise<ApplicationLaunchReport | void> {
   const launchConsole = options?.launchConsole?.trim();
   const launchArgs = options?.launchArgs;
   if (launchConsole && (!isIosFamily(device) || device.kind !== 'simulator')) {
@@ -163,12 +164,11 @@ export async function openIosApp(
 
   const bundleId = options?.appBundleId ?? (await resolveIosApp(device, app));
   if (device.kind === 'simulator') {
-    await launchIosSimulatorApp(device, bundleId, {
+    return await launchIosSimulatorApp(device, bundleId, {
       ...(launchConsole ? { launchConsole } : {}),
       ...(launchArgs ? { launchArgs } : {}),
       ...(options?.terminateRunningApp ? { terminateRunningApp: true } : {}),
     });
-    return;
   }
 
   await launchIosDeviceProcess(device, bundleId, {
@@ -353,7 +353,7 @@ async function launchIosSimulatorApp(
   device: DeviceInfo,
   bundleId: string,
   options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
-): Promise<void> {
+): Promise<ApplicationLaunchReport> {
   await assertNotSystemSurfaceHost(bundleId);
   await ensureBootedSimulator(device);
   await prepareIosSimulatorForLaunch(device, { keyboard: true });
@@ -363,7 +363,7 @@ async function launchIosSimulatorApp(
 
   const launchDeadline = Deadline.fromTimeoutMs(IOS_APP_LAUNCH_TIMEOUT_MS);
   try {
-    await retryWithPolicy(
+    return await retryWithPolicy(
       async ({ deadline: attemptDeadline }) => {
         if (attemptDeadline?.isExpired()) {
           throw new AppError('COMMAND_FAILED', 'App launch deadline exceeded', {
@@ -380,7 +380,11 @@ async function launchIosSimulatorApp(
           : await runXcrun(launchArgs, {
               allowFailure: true,
             });
-        if (result.exitCode === 0) return;
+        if (result.exitCode === 0) {
+          // simctl prints `<bundle id>: <pid>`.
+          const pid = /^\S+: (\d+)\b/.exec(result.stdout)?.[1];
+          return pid ? { launchedPid: Number(pid) } : {};
+        }
 
         throw new AppError(
           'COMMAND_FAILED',

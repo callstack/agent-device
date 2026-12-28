@@ -348,6 +348,8 @@ export type SnapshotRuntimeResult = SnapshotResult | SnapshotRuntimeAcquiredResu
 /** The application an owner's launch reports it started, when the launch names one. */
 export type ApplicationLaunchReport = Readonly<{
   launchedAppBundleId?: string;
+  /** iOS simulator: the process that the launch started. */
+  launchedPid?: number;
   /** Android: the app's launcher activities other than the one just opened, when it has any. */
   otherLauncherActivities?: readonly string[];
   /** Android: the app crashed before its first screen and the system shows its crash dialog. */

@@ -7,7 +7,6 @@ import type {
 import { invalidRuntimeContract } from '@agent-device/contracts/runtime-contract-error';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { SimulatorLaunch } from './launch-exit-reason.ts';
 
 /**
  * Binds the runner's read of the session app's state for the lifetime of a request binding, on the
@@ -26,8 +25,7 @@ export function bindAppleAppStateRuntime(
     device: DeviceInfo;
     signal: AbortSignal;
     resolveInteractor: AppStateInteractorResolver;
-    /** Only an owner that can read why a launch ended passes it. */
-    readExitReason?: (launch: SimulatorLaunch) => Promise<string | undefined>;
+    readExitReason?: (pid: number) => Promise<string | undefined>;
   }>,
 ): AppStateRuntimeOperations {
   return Object.freeze({
@@ -47,9 +45,8 @@ export function bindAppleAppStateRuntime(
         );
       }
       const state = await interactor.appState();
-      const { appBundleId, launchedAtMs } = input;
-      if (state.applicationState !== 'notRunning' || launchedAtMs === undefined) return state;
-      return { ...state, exitReason: await params.readExitReason?.({ appBundleId, launchedAtMs }) };
+      if (state.applicationState !== 'notRunning' || !input.launchedPid) return state;
+      return { ...state, exitReason: await params.readExitReason?.(input.launchedPid) };
     },
   });
 }

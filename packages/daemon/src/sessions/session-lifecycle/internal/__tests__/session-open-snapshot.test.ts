@@ -7,6 +7,12 @@ import { repairPublication } from '../../../../__tests__/support/session-factori
 import { fakeCreateCommandSurface } from '../../../../__tests__/support/command-surface-fake.ts';
 
 const dispatchSnapshotViaRuntime = vi.hoisted(() => vi.fn());
+const getRequestDeadlineMs = vi.hoisted(() => vi.fn());
+
+vi.mock('@agent-device/host-kit/request', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/request')>()),
+  getRequestDeadlineMs,
+}));
 
 vi.mock('../../../snapshot-runtime.ts', () => ({ dispatchSnapshotViaRuntime }));
 
@@ -46,6 +52,7 @@ beforeEach(() => {
   dispatchSnapshotViaRuntime.mockReset();
   inspectFacts.mockReset();
   bindDevice.mockReset();
+  getRequestDeadlineMs.mockReset();
 });
 
 // --- openComposesInitialSnapshot ---
@@ -173,6 +180,7 @@ function openedApp(
     logPath: '/tmp/daemon.log',
     sessionStore,
     launchedAtMs: launchedAtMs ?? undefined,
+    launchedPid: 4242,
     endedBy,
     openResponse: {
       ok: true,
@@ -221,6 +229,7 @@ test.each([
     expect(appState).toHaveBeenCalledExactlyOnceWith({
       appBundleId: 'com.example.app',
       launchedAtMs: LAUNCHED_AT_MS,
+      launchedPid: 4242,
     });
     expect(result).toMatchObject({
       ok: true,
@@ -262,6 +271,21 @@ test.each([
       initialSnapshotError: { details: { reason: 'app_exited_after_launch', exitReason } },
     },
   });
+});
+
+test.each([
+  [60_000, 4242],
+  [1_000, undefined],
+])('a request with %i ms left asks for the exit reason of process %s', async (leftMs, pid) => {
+  getRequestDeadlineMs.mockReturnValue(Date.now() + leftMs);
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
+  const appState = vi.fn(async () => ({ applicationState: 'notRunning' }));
+  bindDevice.mockResolvedValue({
+    operations: { appState },
+    facts: { pullDebugCrashes: { available: true }, appLogStart: { available: false } },
+  });
+  await openedApp();
+  expect(appState).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ launchedPid: pid }));
 });
 
 test('a thrown capture error also reports a confirmed exit without a prior reason', async () => {
@@ -347,6 +371,7 @@ test('a crash behind the launcher reports the exit instead of the launcher', asy
   expect(appState).toHaveBeenCalledExactlyOnceWith({
     appBundleId: 'com.example.app',
     launchedAtMs: LAUNCHED_AT_MS,
+    launchedPid: 4242,
   });
   expect(result).toMatchObject({
     ok: true,

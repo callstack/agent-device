@@ -16,7 +16,7 @@ const device: DeviceInfo = {
 function bind(
   liveRunner: boolean,
   interactor?: Interactor,
-  readExitReason?: () => Promise<string>,
+  readExitReason?: (pid: number) => Promise<string>,
 ) {
   const appState = vi.fn(async () => ({ applicationState: 'runningBackground' as const }));
   const resolved: Interactor = interactor ?? ({ appState } as unknown as Interactor);
@@ -66,22 +66,22 @@ test('an advertised appState with no interactor implementation fails as a contra
 });
 
 test.each([
-  ['notRunning', 100, 1],
+  ['notRunning', 4242, 1],
   ['notRunning', undefined, 0],
-  ['runningForeground', 100, 0],
+  ['runningForeground', 4242, 0],
 ] as const)(
-  'a %s app launched at %s reads the exit reason %i times',
-  async (applicationState, launchedAtMs, reads) => {
-    const readExitReason = vi.fn(async () => 'Fatal error: boom');
+  'a %s app of process %s reads the exit reason %i times',
+  async (applicationState, launchedPid, reads) => {
+    const readExitReason = vi.fn(async (_pid: number) => 'Fatal error: boom');
     const interactor = { appState: async () => ({ applicationState }) } as unknown as Interactor;
     const { operations } = bind(true, interactor, readExitReason);
     await expect(
-      operations.appState({ appBundleId: 'com.example.app', launchedAtMs }),
+      operations.appState({ appBundleId: 'com.example.app', launchedPid }),
     ).resolves.toEqual({
       applicationState,
       ...(reads ? { exitReason: 'Fatal error: boom' } : {}),
     });
-    expect(readExitReason).toHaveBeenCalledTimes(reads);
+    expect(readExitReason.mock.calls).toEqual(reads ? [[4242]] : []);
   },
 );
 

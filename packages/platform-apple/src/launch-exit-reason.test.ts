@@ -3,101 +3,82 @@ import type { AppleToolRequest } from '@agent-device/contracts/platform-runtime-
 import { readSimulatorExitReason } from './launch-exit-reason.ts';
 import { simulator } from './lifecycle.fixtures.ts';
 
-const APP = '/sim/data/Containers/Bundle/Application/1/Demo.app';
-const UIKIT = '/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore';
-const SCENE = 'Application failed to launch: UIScene life cycle is required.';
+const SUMMARY = '{"count":0,"finished":1}\n';
 
-function row(eventMessage: string, overrides: Record<string, unknown> = {}): string {
-  const timestamp = new Date().toISOString();
-  return JSON.stringify({
-    eventMessage,
-    senderImagePath: UIKIT,
-    subsystem: '',
-    timestamp,
-    ...overrides,
-  });
-}
-
-function read(
-  logShow: (signal?: AbortSignal) => Promise<string>,
-  env: Record<string, string> = {},
-  signal = new AbortController().signal,
-) {
-  const run = vi.fn(async (request: AppleToolRequest, runSignal?: AbortSignal) => ({
+function read(logShow: () => Promise<string>, patterns = '') {
+  const run = vi.fn(async (_request: AppleToolRequest) => ({
     exitCode: 0,
     stderr: '',
-    stdout: request.args.includes('get_app_container') ? `${APP}\n` : await logShow(runSignal),
+    stdout: await logShow(),
   }));
   const host = {
     appleTools: { isXcrunAvailable: async () => true, run },
-    hostEnvironment: { env },
+    hostEnvironment: { env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: patterns } },
   } as unknown as Parameters<typeof readSimulatorExitReason>[0];
-  const launch = { appBundleId: 'com.example.app', launchedAtMs: performance.now() - 1_000 };
-  return { run, reason: readSimulatorExitReason(host, simulator, launch, signal) };
+  const { signal } = new AbortController();
+  return { run, reason: readSimulatorExitReason(host, simulator, 4242, signal) };
 }
 
-test.each([
-  [
-    'a failed UIKit check',
-    `failure in void _Check(void)_block_invoke (UIApp.m:106) : ${SCENE}`,
-    SCENE,
-  ],
-  [
-    'an uncaught exception with its secret and call stack',
-    "*** Terminating app due to uncaught exception 'E', reason: 'no token=abc123'\n*** First throw",
-    "*** Terminating app due to uncaught exception 'E', reason: 'no token=[REDACTED]",
-  ],
-  [
-    'a Swift fatal error',
-    'App/Main.swift:3: Fatal error: boom',
-    'App/Main.swift:3: Fatal error: boom',
-  ],
-])('the last event gives the reason of %s', async (_label, message, expected) => {
-  const stdout = [row('starting'), row(message), '{"count":2,"finished":1}', ''].join('\n');
-  const { run, reason } = read(async () => stdout);
-  await expect(reason).resolves.toBe(expected);
-  expect(run.mock.calls[1]![0].args).toContain(
-    `eventType == logEvent AND processImagePath BEGINSWITH "${APP}/"`,
-  );
-});
+const logged = (eventMessage: string) => async () =>
+  `${JSON.stringify({ eventMessage })}\n${SUMMARY}`;
 
-test('the reason takes the configured app-log redaction and a length limit', async () => {
-  const { reason } = read(async () => row(`user-42 ${'x'.repeat(900)}`), {
-    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'user-\\d+',
-  });
-  const text = await reason;
-  expect(text).toMatch(/^\[REDACTED\] x+/);
-  expect(text!.length).toBeLessThanOrEqual(400);
+test('the query names the launched process and the fatal messages of three system libraries', async () => {
+  const { run, reason } = read(logged('App/Main.swift:3: Fatal error: boom'));
+  await expect(reason).resolves.toBe('App/Main.swift:3: Fatal error: boom');
+  expect(run).toHaveBeenCalledOnce();
+  const { args, timeoutMs } = run.mock.calls[0]![0];
+  expect(timeoutMs).toBe(2_500);
+  // An `NSLog` line has the app or Foundation as its sender, so no clause admits it.
+  expect(args.at(-1)).toMatch(/^processIdentifier == 4242 AND \(\(senderImagePath == .*\)\)$/);
+  expect(args.at(-1)!.match(/senderImagePath == "[^"]+"/g)).toEqual([
+    'senderImagePath == "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"',
+    'senderImagePath == "/usr/lib/swift/libswiftCore.dylib"',
+    'senderImagePath == "/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore"',
+  ]);
 });
 
 test.each([
-  ['a system subsystem event', row('sent handshake', { subsystem: 'com.apple.FrontBoard' })],
-  ['a line of the app itself', row('bye', { senderImagePath: `${APP}/Demo` })],
-  ['an earlier launch', row(SCENE, { timestamp: '2020-01-01 00:00:00.000000+0100' })],
-  ['no event', '{"count":0,"finished":1}\n'],
-  ['an unreadable row', '{"eventMessage"'],
-])('a log that ends with %s gives no reason', async (_label, stdout) => {
-  await expect(read(async () => stdout).reason).resolves.toBeUndefined();
+  [
+    'a secret and a call stack',
+    "reason: 'no token=abc123'\n*** First throw",
+    '',
+    "reason: 'no token=[REDACTED]",
+  ],
+  [
+    'a configured pattern',
+    'Fatal error: user-42 failed',
+    String.raw`user-\d+`,
+    'Fatal error: [REDACTED] failed',
+  ],
+  [
+    'a pattern for the end of the line',
+    'Fatal error: user-42',
+    String.raw`user-\d+$`,
+    'Fatal error: [REDACTED]',
+  ],
+  [
+    'a pattern for the line break',
+    'Fatal error: user-42',
+    String.raw`user-\d+\n`,
+    'Fatal error: [REDACTED]',
+  ],
+])('the reason hides %s', async (_label, message, patterns, expected) => {
+  await expect(read(logged(message), patterns).reason).resolves.toBe(expected);
 });
 
-test('a failed read gives no reason', async () => {
-  const { reason } = read(async () => {
-    throw new Error('log show failed');
-  });
-  await expect(reason).resolves.toBeUndefined();
+test('a long reason is cut', async () => {
+  expect((await read(logged('x'.repeat(900))).reason)!.length).toBe(400);
 });
 
-test('a read past its time limit is stopped and gives no reason', async () => {
-  const limit = new AbortController();
-  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
-  const { reason } = read(
-    (signal) =>
-      new Promise((_resolve, reject) => {
-        signal!.addEventListener('abort', () => reject(signal!.reason));
-        limit.abort();
-      }),
-  );
-  await expect(reason).resolves.toBeUndefined();
-  expect(timeout).toHaveBeenCalledWith(2_500);
-  timeout.mockRestore();
+test.each([
+  ['has no fatal message', async () => SUMMARY],
+  ['is unreadable', async () => 'log: failed'],
+  [
+    'fails or exceeds its time limit',
+    async () => {
+      throw new Error('timed out');
+    },
+  ],
+])('a log that %s gives no reason', async (_label, logShow) => {
+  await expect(read(logShow).reason).resolves.toBeUndefined();
 });
