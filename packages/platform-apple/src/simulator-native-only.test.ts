@@ -7,6 +7,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { bindTestCommandHost } from '@agent-device/test-kit';
 import { captureSimulatorScreenshotWithFallback } from './core/screenshot.ts';
 import { setAppleRunnerHostEnvironment } from './core/runner-owner-state.ts';
+import * as foldHelper from './foldable/fold-helper.ts';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import {
   COMING_UP,
@@ -92,7 +93,6 @@ test('operations that need the runner are refused at admission and left unbound'
   const { facts, operations } = await bindRuntime(ios);
   for (const refused of [
     'readTextAtPoint',
-    'home',
     'writeClipboard',
     'accessibilityAudit',
     'prepareAppleRunner',
@@ -106,6 +106,8 @@ test('operations that need the runner are refused at admission and left unbound'
     expect(operations[refused], refused).toBeUndefined();
   }
   for (const served of [
+    'home',
+    'appSwitcher',
     'keyboardStatus',
     'keyboardDismiss',
     'keyboardEnter',
@@ -411,6 +413,8 @@ test('iPad keeps native reads but cannot dispatch input without a proven panel t
   const { facts, operations } = await bindRuntime(ipad);
   expect(operations.captureSnapshot).toBeTypeOf('function');
   for (const key of [
+    'home',
+    'appSwitcher',
     'tapPoint',
     'longPressPoint',
     'fillPoint',
@@ -498,3 +502,24 @@ test.each(['truncated', 'expired', 'replaced', 'different-generation', 'cancelle
     }
   },
 );
+
+test('native iPhone navigation sends one or two Home presses without consulting the runner', async () => {
+  const pressHome = vi.fn(async () => {});
+  const makeHelper = foldHelper.createFoldHelper;
+  const helper = vi.spyOn(foldHelper, 'createFoldHelper').mockImplementation((device) => ({
+    ...makeHelper(device),
+    pressHome,
+  }));
+  try {
+    const { operations } = await bindRuntime(ios);
+    await operations.home!({});
+    await operations.appSwitcher!({});
+    expect(pressHome.mock.calls).toEqual([
+      [1, expect.any(AbortSignal)],
+      [2, expect.any(AbortSignal)],
+    ]);
+    expect(helper).toHaveBeenCalledWith(ios);
+  } finally {
+    helper.mockRestore();
+  }
+});

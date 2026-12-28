@@ -65,6 +65,7 @@ The local guest uses the AXRuntime client in `apple/native-ax`. Its source finge
 Provider Simulators, physical devices, and the other Apple platforms do not change.
 
 - `open`, `close`, ordinary snapshots, and screenshots use `simctl`, this bridge, and the framebuffer reader.
+- On iPhone, `home` and `app-switcher` use the existing guest Home key helper. Success confirms dispatch only. A single Home press from the switcher can restore the app.
 - Input is limited to iPhone. The viewport alone cannot distinguish upright and upside-down iPad coordinates.
 - Horizontal and vertical controlled scrolls require a portrait foreground capture and measured keyboard state. A selector press or long press requires a unique, named accessibility receiver at the point, checked again after the sender registers its delivery observer and before the host sends coordinates. Long presses require a unique accessibility identifier. The helper checks the receiver PID. It matches nonzero touch identifiers and counts anonymous downs and lifts separately on iOS 27. On iOS 26.2 alone, the legacy observer can verify only a lift in that app. It cannot verify delivery of the touch-down.
 - `alert` reads UIKit alert containers. For SpringBoard prompts it requires a unique installed display name in the title. Before sending a press, the sender compares the complete dialog and hit-tests the chosen button. The host then verifies disappearance.

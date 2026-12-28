@@ -53,6 +53,7 @@ function probe(
   outcomes: readonly SnapshotSourceOutcome[],
   clock: { now(): number; sleep(ms: number): Promise<void> },
   isBridgeDisabled: (probed: SimulatorSnapshotTarget) => boolean = () => false,
+  waitForFullScreen?: (device: DeviceInfo) => boolean,
 ) {
   let index = 0;
   const acquire = vi.fn(async () => outcomes[Math.min(index++, outcomes.length - 1)]!);
@@ -63,6 +64,7 @@ function probe(
     resolveTarget: async () => target,
     clock: { now: clock.now, sleep },
     isBridgeDisabled: gate,
+    waitForFullScreen,
   });
   return { observe, acquire, sleep, gate };
 }
@@ -281,3 +283,29 @@ test.each([
 function signal(): AbortSignal {
   return new AbortController().signal;
 }
+
+test.each([
+  { enabled: true, settles: true, expected: 'observable', elapsed: 150 },
+  { enabled: true, settles: false, expected: 'unobservable', elapsed: 1000 },
+  { enabled: false, settles: true, expected: 'probe-failed', elapsed: 0 },
+])(
+  'launch window check $expected after $elapsed ms',
+  async ({ enabled, settles, expected, elapsed }) => {
+    let now = 0;
+    const { observe } = probe(
+      [failed('app-window-not-full-screen'), ...(settles ? [acquired()] : [])],
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      },
+      undefined,
+      () => enabled,
+    );
+    expect(await observe.awaitObservable(simulator, 'com.example.app', signal())).toMatchObject({
+      observation: expected,
+    });
+    expect(now).toBe(elapsed);
+  },
+);

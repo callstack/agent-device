@@ -146,6 +146,7 @@ export function createAppleSnapshotRoute(
     resolveTarget: targets.resolveTarget,
     clock: host.clock,
     isBridgeDisabled: router.isBridgeDisabled,
+    waitForFullScreen: (device) => device.appleOs === 'ios' && isNativeOnlyIosSimulator(device),
   });
   return Object.freeze({
     awaitObservable: async (device, app, signal) => {

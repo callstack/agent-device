@@ -65,6 +65,7 @@ import {
 } from './deployment/runtime.ts';
 import { createAppleNavigationOperations } from './navigation/runtime.ts';
 import { createAppleSystemOperations } from './system/runtime.ts';
+import { createFoldHelper } from './foldable/fold-helper.ts';
 import { appleFoldableFacts, createAppleFoldableOperations } from './foldable/runtime.ts';
 import { bindAppleFindTextRuntime, bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
 import { bindAppleQuerySelectorRuntime } from './runtime-selector-query.ts';
@@ -469,6 +470,9 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
         ...(nativeInput
           ? {
               ...nativeInput.alerts,
+              home: () => createFoldHelper(request.device).pressHome(1, request.scope.signal),
+              appSwitcher: () =>
+                createFoldHelper(request.device).pressHome(2, request.scope.signal),
               keyboardEnter: nativeInput.keyboardEnter,
               keyboardStatus: nativeInput.keyboardStatus,
               keyboardDismiss: nativeInput.keyboardDismiss,
