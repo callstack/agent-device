@@ -922,7 +922,7 @@ extension RunnerTests {
     let coordinate = try interactionCoordinate(app: app, x: x, y: y)
     switch button {
     case "primary":
-      coordinate.tap()
+      coordinate.click()
     case "secondary":
       coordinate.rightClick()
     case "middle":
@@ -1074,6 +1074,10 @@ extension RunnerTests {
       message: "coordinate tap is not supported on tvOS; move focus with swipe or scroll, then select the focused element",
       hint: "tvOS has no coordinate input; move focus with swipe/scroll to the target, then select it."
     )
+#elseif os(macOS)
+    // On macOS 27, tap() can report success without sending mouse events.
+    try interactionCoordinate(app: app, x: x, y: y, treeProven: treeProven).click()
+    return .performed
 #else
     try interactionCoordinate(app: app, x: x, y: y, treeProven: treeProven).tap()
     return .performed
