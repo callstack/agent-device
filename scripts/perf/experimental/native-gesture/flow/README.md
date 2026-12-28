@@ -521,6 +521,8 @@ both preparation patches. The separate caller-supplied PID pin guard in
 passed 65 tests. The scoped TypeScript check and build passed.
 
 Median times in milliseconds on a disposable iPhone 17 with iOS 26.2.
+The private HOME hid simulator preferences in these runs. Do not use
+the cold results below to rank the engines. See the HOME control below.
 Cold means a new daemon with cached binaries. Measure from open to the
 app's selection to include work that moved earlier.
 
@@ -582,9 +584,33 @@ failed validation.
 Discard the extra launch observation at 40 ms. In six cold runs per
 build, median time through selection was 2219 ms without it and 2228 ms
 with it. The gap between observations fell from 169 to 61 ms, but the
-second read rose from 96 to 205 ms. A private home may change the cost
-of reading simulator preferences. Check the defaults writes before
-comparing cold launches.
+second read rose from 96 to 205 ms. Both arms used an isolated HOME.
+
+### HOME control for cold startup
+
+Use a private daemon state directory. If HOME is isolated, expose only
+the disposable device directory at its normal path in that home.
+Check that the host can read both simulator preference files. Report the
+first launch separately. Terminate the app and start a fresh daemon for
+each repeat. Use the fixture selection event as the end of both intervals.
+
+On INV-0292, six balanced repeats per setup used the same SDK with the
+identity change and cached binaries on iPhone 17, iOS 26.2. All 12 runs
+selected row 4. Values are medians in milliseconds.
+
+| Interval | Isolated HOME | Device directory linked |
+| --- | ---: | ---: |
+| Daemon startup to selection | 2298.7 | 1776.1 |
+| Open to selection | 2080.5 | 1556.1 |
+| First press return | 439.4 | 430.4 |
+
+Linking the directory eliminated three redundant defaults writes per
+repeat. The first launch observation then succeeded in all six runs.
+The 523 ms difference measures the harness effect. The SDK did not change.
+The first launch with preferences visible took 2984 ms including daemon
+startup and 2753 ms from open. It wrote two keyboard introduction keys.
+The e2e driver refused input ownership before and after restart because
+dtuhidd was active. There is no paired comparison for this setup.
 
 ### Keyboard dismissal
 
