@@ -1,4 +1,4 @@
-name: tmp-first-ios-run # round 3
+name: tmp-first-ios-run # round 4
 on:
   push:
     branches: [fix/ios-first-run]
@@ -65,9 +65,6 @@ jobs:
             t agent-device open com.apple.Preferences --platform ios || continue
             t agent-device screenshot settings.png && break
           done
-          t agent-device close
-          t agent-device open com.apple.Preferences --platform ios
-          t agent-device screenshot settings2.png
           true
       - name: Collect
         if: always()
