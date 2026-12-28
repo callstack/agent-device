@@ -129,8 +129,7 @@ export async function harmonyRegistration(
           target: 'mobile',
           id,
           booted: true,
-          name:
-            access.apiLevel === 22 ? 'ADC Huawei HarmonyOS NEXT phone' : 'ADC OpenHarmony phone',
+          name: 'ADC HarmonyOS phone',
         };
         return { session: { leaseId, device } };
       },

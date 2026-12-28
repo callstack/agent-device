@@ -41,10 +41,10 @@ Each lease uses a private HDC server, so the phone is absent from your own `hdc 
 
 ### Huawei HarmonyOS NEXT through DeviceRouter
 
-When `agent-device connect cloud list --live` lists `harmonyos-next-phone`, select that device to run HAPs on Huawei's ARM64 6.0 image (API 22). Use the matching ADC and HarmonyOS plugins with SDK HDC. The same private HDC server and loopback network limits apply. A booking without a device or OS still selects OpenHarmony 7.0.
+When `agent-device connect cloud list --live` lists `harmonyos-next-phone`, select that device to run HAPs on Huawei's ARM64 6.0 image (API 22). The versions, the private HDC server and the loopback network limits are the same as for OpenHarmony. A booking without a device or OS still selects OpenHarmony 7.0.
 
 ```sh
-agent-device connect cloud --platform harmonyos --vendor adc --device harmonyos-next-phone --os 6.0 --needs device-eu --max-minutes 10 --max-usd 0.50 --session next
+agent-device connect cloud --platform harmonyos --vendor adc --device harmonyos-next-phone --needs device-eu --max-minutes 10 --max-usd 0.50 --session next
 agent-device screenshot --session next
 agent-device disconnect --session next
 ```

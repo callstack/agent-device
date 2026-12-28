@@ -168,10 +168,14 @@ export function parseMaxUsdMicros(value: string, { zero = false } = {}): string 
   return micros.toString();
 }
 
+const HARMONY_OS_NAMES = new Map([
+  ['6', 'HarmonyOS 6.0'],
+  ['7', 'OpenHarmony 7.0'],
+]);
+
 // A bare major such as `26` becomes `iOS 26`; any other value reaches the server as given.
 function qualifyCloudOs(os: string, platform: CloudPlatform): string {
-  if (platform === 'harmonyos' && /^(6|6\.0)$/.test(os)) return 'HarmonyOS 6.0';
-  if (platform === 'harmonyos') return /^(7|7\.0)$/.test(os) ? 'OpenHarmony 7.0' : os;
+  if (platform === 'harmonyos') return HARMONY_OS_NAMES.get(os.replace(/\.0$/, '')) ?? os;
   return /^\d+$/.test(os) ? `${platform === 'ios' ? 'iOS' : 'Android'} ${os}` : os;
 }
 
