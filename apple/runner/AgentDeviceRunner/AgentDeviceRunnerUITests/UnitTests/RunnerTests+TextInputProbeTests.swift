@@ -245,6 +245,46 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testCoordinateTapChecksXCTestChannelPenaltyForActiveTargetBundle() throws {
+    let surfaceBundleId = "com.apple.SafariViewService"
+    app.launchArguments = ["--agent-device-text-entry-regression", "--agent-device-text-entry-tap-witness"]
+    app.launch()
+    defer {
+      textInputProbeIssueForTesting = nil
+      clearSnapshotXCTestChannelPenalty(reason: "test-cleanup")
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.launchArguments = []
+      app.terminate()
+    }
+    let button = app.buttons["agent-device-tap-witness"]
+    XCTAssertTrue(button.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let frame = button.frame
+    mainOwned.app = app
+    mainOwned.bundleId = "com.callstack.agentdevice.runner"
+    clearSnapshotXCTestChannelPenalty(reason: "fresh-runner")
+    penalizeSnapshotXCTestChannel(bundleId: surfaceBundleId, reason: "test-active-target-penalty")
+    XCTAssertFalse(isSnapshotXCTestChannelPenalized(bundleId: mainOwned.bundleId))
+    XCTAssertTrue(isSnapshotXCTestChannelPenalized(bundleId: surfaceBundleId))
+
+    textInputProbeIssueForTesting = XCTIssue(
+      type: .assertionFailure,
+      compactDescription: "penalized active target must not query text inputs"
+    )
+    let tap = try runnerCommandFixture(
+      #"{"appBundleId":"com.callstack.agentdevice.runner","command":"tap","commandId":"tap-penalized-surface","x":\#(frame.midX),"y":\#(frame.midY),"synthesized":true}"#
+    )
+    let response = try executeOnMainPrepared(
+      command: tap,
+      activeApp: app,
+      activeAppBundleId: surfaceBundleId
+    )
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertNotNil(textInputProbeIssueForTesting, "penalty on activeAppBundleId must skip optional text-input probing")
+    textInputProbeIssueForTesting = nil
+    assertSingleTapWitnessPress()
+  }
+
+  @MainActor
   func testCoordinateTapEvidenceContainingInputPreservesBareTypingWitness() throws {
     app.launchArguments = ["--agent-device-text-entry-regression"]
     app.launch()

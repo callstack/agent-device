@@ -20,6 +20,42 @@ extension RunnerTests {
     XCTAssertFalse(shouldProbeCoordinateTapTextInput(xCTestChannelPenalized: true, evidence: nil, point: nil, targetBundleId: nil))
   }
 
+  func testCoordinateTapTextInputProbeSkipsSpringboardTarget() {
+    let point = CGPoint(x: 188, y: 752)
+    XCTAssertFalse(
+      shouldProbeCoordinateTapTextInput(
+        xCTestChannelPenalized: false,
+        evidence: nil,
+        point: point,
+        targetBundleId: RunnerTests.springboardBundleId
+      ),
+      "raw coordinate taps routed to SpringBoard must not crawl SpringBoard's AX tree"
+    )
+    let appEvidence = CoordinateTapTextInputEvidence(
+      targetBundleId: "com.example.app",
+      point: RunnerGesturePoint(x: 188, y: 752),
+      textInputRects: []
+    )
+    XCTAssertFalse(
+      shouldProbeCoordinateTapTextInput(
+        xCTestChannelPenalized: false,
+        evidence: appEvidence,
+        point: point,
+        targetBundleId: RunnerTests.springboardBundleId
+      ),
+      "mismatched app evidence over SpringBoard must still skip probing SpringBoard"
+    )
+    XCTAssertTrue(
+      shouldProbeCoordinateTapTextInput(
+        xCTestChannelPenalized: false,
+        evidence: nil,
+        point: point,
+        targetBundleId: "com.example.app"
+      ),
+      "non-SpringBoard targets without evidence keep probing"
+    )
+  }
+
   func testOnlySynthesizedSequenceTapStepsAreSynthesizedTaps() {
     XCTAssertEqual(synthesizedKind(forSequenceStep: sequenceStep("tap", synthesized: true)), .tap)
     XCTAssertNil(synthesizedKind(forSequenceStep: sequenceStep("tap", synthesized: nil)))

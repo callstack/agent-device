@@ -163,8 +163,9 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(code: RunnerWireErrorCode.elementNotFound, message: "element not found"))
       }
       if let x = command.x, let y = command.y {
+        let targetBundleId = activeAppBundleId ?? mainOwned.bundleId
         let xCTestChannelPenalized = isSnapshotXCTestChannelPenalized(
-          bundleId: mainOwned.bundleId
+          bundleId: targetBundleId
         )
         let xCTestTextInputProbeSkipped = !shouldProbeCoordinateTapTextInput(
           xCTestChannelPenalized: xCTestChannelPenalized,
@@ -179,10 +180,13 @@ extension RunnerTests {
           textInput = nil
           // Clear before dispatch so a throwing gesture cannot retain the preceding field's witness.
           clearRememberedTextEntryTap()
+          let skipReason = xCTestChannelPenalized
+            ? "penalized-xctest-channel"
+            : activeAppBundleId == Self.springboardBundleId ? "springboard-target" : "evidence"
           NSLog(
             "AGENT_DEVICE_RUNNER_COORDINATE_TAP_TEXT_INPUT_PROBE_SKIPPED bundle=%@ reason=%@",
-            mainOwned.bundleId ?? "",
-            xCTestChannelPenalized ? "penalized-xctest-channel" : "evidence"
+            targetBundleId ?? "",
+            skipReason
           )
         }
         if command.synthesized == true {

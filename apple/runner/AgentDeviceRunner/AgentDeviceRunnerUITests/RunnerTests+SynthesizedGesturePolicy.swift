@@ -61,6 +61,12 @@ struct SynthesizedCoordinateContext {
   }
 }
 
+/// Whether a coordinate tap may run the optional pre-tap XCTest text-input witness probe.
+///
+/// SpringBoard targets (in-place taps over a Screen Time Shield, notification banner, Home Screen,
+/// Control Center, blocking system modal, or `--surface springboard`) never bind a session-app
+/// typing witness, and crawling `springboard.descendants` on physical iOS can exceed the 30s
+/// main-thread execution watchdog.
 func shouldProbeCoordinateTapTextInput(
   xCTestChannelPenalized: Bool,
   evidence: CoordinateTapTextInputEvidence?,
@@ -68,6 +74,7 @@ func shouldProbeCoordinateTapTextInput(
   targetBundleId: String?
 ) -> Bool {
   if xCTestChannelPenalized { return false }
+  if targetBundleId == RunnerTests.springboardBundleId { return false }
   guard let evidence, let point, point.x.isFinite, point.y.isFinite,
     !evidence.targetBundleId.isEmpty, evidence.targetBundleId == targetBundleId,
     evidence.point.x == point.x, evidence.point.y == point.y
