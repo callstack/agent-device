@@ -587,7 +587,7 @@ const longPressCommandFacet = defineCommandFacet({
   text: {
     summary: 'Hold a UI target to open a context menu',
     searchHint: 'long press',
-    cliDetail: `Use one argument for visible text, for example longpress "Sign in" 800. ${tapTextSelectorHelp} Duration is positional, for example longpress @e12 800 or longpress 300 500 800.`,
+    cliDetail: `Use one argument for visible text, for example longpress "Sign in" 800. ${tapTextSelectorHelp} Duration is positional, for example longpress @e12 800 or longpress 300 500 800. In experimental native-only iOS Simulator sessions, target a unique accessibility ID by selector or ref and use 1 to 10000 ms (default 800).`,
   },
   metadata: metadata('longpress'),
   run: (client, input) => client.interactions.longPress(toLongPressOptions(input)),

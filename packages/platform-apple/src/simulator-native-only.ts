@@ -28,6 +28,15 @@ export const NATIVE_ONLY_SIMULATOR_REASONS = {
 
 const NATIVE_ONLY_HINT = `The daemon runs with ${NATIVE_ONLY_ENV}, which never starts the XCTest runner. Use a daemon with another --state-dir that starts without it.`;
 
+const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set([
+  'typeText',
+  'fillPoint',
+  'tapPoint',
+  'longPressPoint',
+  'querySelector',
+  'scrollDirection',
+]);
+
 /**
  * Operations the demand table assigns to the runner that a local simulator serves without one:
  * `simctl recordVideo`, `xctrace` and host process reads, `simctl openurl`, and a text observation
@@ -35,11 +44,6 @@ const NATIVE_ONLY_HINT = `The daemon runs with ${NATIVE_ONLY_ENV}, which never s
  * route for another operation adds its name here.
  */
 const NATIVELY_SERVED_RUNNER_OPERATIONS: ReadonlySet<RuntimeOperationName> = new Set([
-  'typeText',
-  'fillPoint',
-  'tapPoint',
-  'querySelector',
-  'scrollDirection',
   'findText',
   'triggerAppEvent',
   'perfFrames',
@@ -110,7 +114,7 @@ export function applyNativeOnlyOperationFacts<T extends Record<string, RuntimeOp
   return Object.fromEntries(
     Object.entries(operations).map(([operation, fact]) => [
       operation,
-      fact.available && needsRunner(operation as RuntimeOperationName)
+      fact.available && needsRunner(device, operation as RuntimeOperationName)
         ? RUNNER_OPERATION_REFUSED
         : fact,
     ]),
@@ -122,12 +126,14 @@ export function bindNativeOnlyOperations<T extends object>(device: DeviceInfo, o
   if (!isNativeOnlyIosSimulator(device)) return operations;
   return Object.fromEntries(
     Object.entries(operations).filter(
-      ([operation]) => !needsRunner(operation as RuntimeOperationName),
+      ([operation]) => !needsRunner(device, operation as RuntimeOperationName),
     ),
   ) as T;
 }
 
-function needsRunner(operation: RuntimeOperationName): boolean {
+function needsRunner(device: DeviceInfo, operation: RuntimeOperationName): boolean {
+  // Portrait dimensions do not distinguish upside-down iPad coordinates.
+  if (PHONE_INPUT.has(operation)) return device.appleOs !== 'ios';
   return (
     appleSimulatorOperationHost(operation) === 'runner' &&
     !NATIVELY_SERVED_RUNNER_OPERATIONS.has(operation)

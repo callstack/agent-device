@@ -14,6 +14,11 @@ static id focusedField(int expectedPid, NSDictionary *fill) {
   return field;
 }
 
+static BOOL stillFocused(id field, int pid, NSDictionary *fill) {
+  const double start = nowMs();
+  return [field isEqual:focusedField(pid, fill)] && nowMs() - start <= kFrontReadLimitMs;
+}
+
 static NSRange selectionOf(id field) {
   return ((NSRange (*)(id, SEL))objc_msgSend)(field, sel_registerName("selectedTextRange"));
 }
@@ -78,6 +83,18 @@ static Outcome typeText(NSDictionary *plan) {
       ![fill[@"identifier"] length] || ![fill[@"secure"] isKindOfClass:NSNumber.class])) return refused;
   const int pid = [plan[@"expectedPid"] intValue];
   id field = focusedField(pid, fill);
+  // A delivered tap can precede UIKit's change of first responder. Wait only
+  // for the named field in this app, before any text has been sent.
+  if (!field && fill) {
+    const double limit = nowMs() + 350;
+    while (!field && nowMs() < limit && !inputStopped()) {
+      int front = 0;
+      frontApp(&front);
+      if (front != pid) return refused;
+      usleep(10000);
+      field = focusedField(pid, fill);
+    }
+  }
   if (!field) return refused;
   NSString *value = fieldValue(field);
   NSRange range = selectionOf(field);
@@ -87,16 +104,27 @@ static Outcome typeText(NSDictionary *plan) {
       [[NSCharacterSet characterSetWithRange:NSMakeRange(32, 95)] invertedSet]].location != NSNotFound)
     return refused;
   Outcome complete = {.delivery = @"complete"};
-  if (fill && (!secure || !text.length) && [value isEqual:text]) return complete;
+  // A real value can equal the placeholder with its caret at zero. Try to
+  // select that value before treating it as empty. A placeholder has no range.
+  NSString *raw = fill && !value.length ? ask(field, "value") : nil;
+  BOOL ambiguous = [raw isKindOfClass:NSString.class] && raw.length;
+  if (ambiguous) value = raw;
+  if (fill && !ambiguous && (!secure || !text.length) && [value isEqual:text])
+    return stillFocused(field, pid, fill) ? complete : refused;
   BOOL selected = NO;
   if (fill && !NSEqualRanges(range, NSMakeRange(0, value.length))) {
     SEL select = sel_registerName("setSelectedTextRange:");
-    if (![field respondsToSelector:select] || inputStopped() || ![field isEqual:focusedField(pid, fill)]) return refused;
+    if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, fill)) return refused;
     range = NSMakeRange(0, value.length);
     ((void (*)(id, SEL, NSRange))objc_msgSend)(field, select, range);
     selected = YES;
     const double limit = nowMs() + 350;
     while (!NSEqualRanges(selectionOf(field), range) && nowMs() < limit && !inputStopped()) usleep(10000);
+    if (ambiguous && NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) {
+      if (!text.length) return uncertain;
+      value = @"";
+      range = NSMakeRange(0, 0);
+    }
   }
   // Secure fields can drop a multi-character Unicode event. Confirm each character
   // before sending the next one. AX exposes only the mask and the insertion point.
@@ -108,9 +136,10 @@ static Outcome typeText(NSDictionary *plan) {
     NSString *part = secure && text.length ? [text substringWithRange:NSMakeRange(i, 1)] : text;
     NSString *expected = [value stringByReplacingCharactersInRange:range withString:secure && part.length ? @"•" : part];
     if (!fill && [expected isEqual:value]) break;
+    // AX wrappers can cache the old value after a successful edit.
     id current = focusedField(pid, fill);
-    if (![field isEqual:current] || ![value isEqual:fieldValue(current)] ||
-        !NSEqualRanges(selectionOf(current), range) || !sendEdit(client, part)) break;
+    if (![field isEqual:current] || ![value isEqual:fieldValue(current)] || !NSEqualRanges(selectionOf(current), range) ||
+        !stillFocused(field, pid, fill) || !sendEdit(client, part)) break;
     result = uncertain;
     range = NSMakeRange(range.location + part.length, 0);
     const double deadline = nowMs() + 750;

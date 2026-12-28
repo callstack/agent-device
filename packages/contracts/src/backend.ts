@@ -174,6 +174,7 @@ export type BackendFillOptions = {
 };
 
 export type BackendLongPressOptions = {
+  targetIdentifier?: string;
   durationMs?: number;
 };
 

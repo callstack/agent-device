@@ -18,7 +18,6 @@ export function createNativeAxHitTestRequest(
     generation: string;
     point: Readonly<{ x: number; y: number }>;
     maxDurationMs: number;
-    expectedProcessStartTime?: string;
   }>,
 ): Readonly<Record<string, unknown>> {
   return Object.freeze({
@@ -29,9 +28,6 @@ export function createNativeAxHitTestRequest(
     x: input.point.x,
     y: input.point.y,
     maxDurationMs: input.maxDurationMs,
-    ...(input.expectedProcessStartTime !== undefined
-      ? { expectedProcessStartTime: input.expectedProcessStartTime }
-      : {}),
   });
 }
 

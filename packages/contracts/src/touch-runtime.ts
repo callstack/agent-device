@@ -34,7 +34,7 @@ export type TapPointInput = TouchExecutionInput &
 export type TapRefInput = TouchExecutionInput & Readonly<{ ref: string }>;
 
 export type LongPressPointInput = TouchExecutionInput &
-  Readonly<{ point: Point; durationMs?: number }>;
+  Readonly<{ point: Point; durationMs?: number; targetIdentifier?: string }>;
 
 export type HoverPointInput = TouchExecutionInput & Readonly<{ point: AimedPoint }>;
 export type HoverRefInput = TouchExecutionInput & Readonly<{ ref: string }>;

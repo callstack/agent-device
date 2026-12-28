@@ -112,6 +112,7 @@ test('operations that need the runner are refused at admission and left unbound'
     'typeText',
     'fillPoint',
     'tapPoint',
+    'longPressPoint',
     'querySelector',
     'scrollDirection',
     'openApplication',
@@ -394,4 +395,20 @@ test('a failed simctl screenshot reports its own error instead of a runner captu
   setMode(undefined);
   await expect(capture()).resolves.toMatchObject({ simulatorCaptureSource: 'xctest' });
   expect(captureWithRunner).toHaveBeenCalledOnce();
+});
+
+test('iPad keeps native reads but cannot dispatch input without a proven panel transform', async () => {
+  const { facts, operations } = await bindRuntime(ipad);
+  expect(operations.captureSnapshot).toBeTypeOf('function');
+  for (const key of [
+    'tapPoint',
+    'longPressPoint',
+    'fillPoint',
+    'scrollDirection',
+    'typeText',
+    'querySelector',
+  ] as const) {
+    expect(facts.operations[key].available).toBe(false);
+    expect(operations[key]).toBeUndefined();
+  }
 });

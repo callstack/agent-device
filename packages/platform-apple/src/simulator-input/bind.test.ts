@@ -188,3 +188,34 @@ test('a refusal after focus cannot claim that no input was dispatched', async ()
   expect(sendSimulatorContact).toHaveBeenCalledTimes(1);
   expect(sendSimulatorText).toHaveBeenCalledTimes(1);
 });
+
+test('a long press checks the resolved identifier and holds the same point', async () => {
+  for (const durationMs of [undefined, 650]) {
+    const { longPressPoint, tapPoint } = setup();
+    await expect(longPressPoint({ point, appBundleId })).rejects.toMatchObject(refused);
+    await expect(
+      longPressPoint({ point, appBundleId, targetIdentifier: 'other' }),
+    ).rejects.toMatchObject(refused);
+    await longPressPoint({ point, appBundleId, targetIdentifier: 'row', durationMs });
+    expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        points: [
+          { ...point, ms: 0 },
+          { ...point, ms: durationMs ?? 800 },
+        ],
+        settledScroll: false,
+      }),
+    );
+    await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  }
+});
+test('a changed receiver prevents holding a different app control', async () => {
+  const { longPressPoint, nativeHitTest } = setup();
+  nativeHitTest
+    .mockResolvedValueOnce(hit)
+    .mockResolvedValueOnce({ ...hit, node: { ...node, identifier: 'other' } });
+  await expect(
+    longPressPoint({ point, appBundleId, targetIdentifier: 'row' }),
+  ).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});

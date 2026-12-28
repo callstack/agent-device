@@ -1,6 +1,6 @@
 // Sends serialized contacts from inside an iOS Simulator, without XCTest. Run it with `simctl spawn`.
 //
-// With the sequence argument, send the next line only after a complete reply.
+// Send the next line only after a complete reply.
 // stdin:  one JSON line {"expectedPid":pid,"points":[[x,y,ms],...],"settled":bool}, in portrait points.
 //         A text plan uses {"expectedPid":pid,"text":string} instead.
 //         Keep stdin open: its end cancels the contact, so a host that dies leaves no finger down.
@@ -570,7 +570,7 @@ static Outcome sendContact(void) {
 }
 
 // Starts the child in its own session, so that the end of this process does not have to be its end.
-static pid_t spawnSender(int *link, BOOL sequence) {
+static pid_t spawnSender(int *link) {
   int ends[2];
   char path[PATH_MAX];
   uint32_t length = sizeof path;
@@ -588,7 +588,7 @@ static pid_t spawnSender(int *link, BOOL sequence) {
   posix_spawn_file_actions_adddup2(&files, far, kLink);
   extern char **environ;
   pid_t pid = -1;
-  const int error = far < 0 ? EMFILE : posix_spawn(&pid, path, &files, &attributes, (char *[]){path, "send", sequence ? "sequence" : NULL, NULL}, environ);
+  const int error = far < 0 ? EMFILE : posix_spawn(&pid, path, &files, &attributes, (char *[]){path, "send", NULL}, environ);
   posix_spawn_file_actions_destroy(&files);
   posix_spawnattr_destroy(&attributes);
   if (far >= 0) close(far);
@@ -620,7 +620,7 @@ static void dispatchCancel(void *context) {
   usleep(100000);
 }
 
-typedef struct { pid_t pid; int link; BOOL sequence; } Sender;
+typedef struct { pid_t pid; int link; } Sender;
 
 #include "TextInput.h"
 
@@ -642,7 +642,7 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   Ending ending = {.client = createClient(NULL)};
   NSString *noSender = ending.client ? selectSender(ending.client, &touchscreen) : @"the simulator has no event system";
   if (!noSender) ending.cancel = createFrame(CGPointMake(points[0].x / screen.width, points[0].y / screen.height), kRange | kTouch | kCancel, false);
-  if (ending.cancel && !worker->pid) worker->pid = spawnSender(&worker->link, worker->sequence);
+  if (ending.cancel && !worker->pid) worker->pid = spawnSender(&worker->link);
   const pid_t sender = ending.cancel ? worker->pid : -1;
   const int link = worker->link;
   const double duration = points[count - 1].ms;
@@ -704,7 +704,7 @@ int main(int argc, char **argv) {
           Outcome result = sendContact();
           NSData *line = reportLine(result);
           // Only a confirmed lift and joined watchers permit another order.
-          BOOL ready = argc == 3 && !result.failure.reason && [result.delivery isEqual:@"complete"] && !atomic_load(&shared.stop);
+          BOOL ready = !result.failure.reason && [result.delivery isEqual:@"complete"] && !atomic_load(&shared.stop);
           if (ready && !sendAll(kLink, "R", 1)) break;
           if (!sendAll(kLink, line.bytes, line.length) || !ready) break;
         }
@@ -715,8 +715,7 @@ int main(int argc, char **argv) {
     signal(SIGCHLD, SIG_DFL);
     struct sigaction action = {.sa_handler = onSignal};
     for (int index = 0; index < 3; index++) sigaction(stops[index], &action, NULL);
-    const BOOL sequence = argc == 2 && !strcmp(argv[1], "sequence");
-    Sender worker = {.sequence = sequence};
+    Sender worker = {0};
     NSString *missing = resolveFunctions();
     do {
       @autoreleasepool {
@@ -734,7 +733,7 @@ int main(int argc, char **argv) {
         NSData *line = superviseContact(plan, screen, &worker, &ready);
         if (fwrite(line.bytes, 1, line.length, stdout) != line.length || fflush(stdout) || !ready) break;
       }
-    } while (sequence && !atomic_load(&shared.stop));
+    } while (!atomic_load(&shared.stop));
     if (worker.pid > 0) {
       close(worker.link);
       superviseReap(worker.pid, true, kReapLimitMs);

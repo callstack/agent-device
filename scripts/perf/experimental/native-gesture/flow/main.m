@@ -68,6 +68,9 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
     self.table.accessibilityIdentifier=@"rows";
     [self.view addSubview:self.table];
     list=self.table;
+    if ([scenario isEqual:@"hold"]) {
+        [self.table addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
+    }
     if ([scenario hasPrefix:@"rail"]) {
         self.rail = [UIScrollView new];
         self.rail.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -82,6 +85,11 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
         [self.view addSubview:self.rail];
         self.rail.contentOffset = CGPointMake(1000, 0);
     }
+}
+- (void)held:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    NSIndexPath *index = [self.table indexPathForRowAtPoint:[gesture locationInView:self.table]];
+    if (index) logEvent(@"held", @{@"row": @(index.row + 1)});
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -101,6 +109,11 @@ static void logEvent(NSString *kind, NSDictionary *fields) {
         [field addTarget:self action:@selector(edited:) forControlEvents:UIControlEventEditingChanged];
         [self.view addSubview:field];
         if (![scenario hasSuffix:@"-tap"]) [field becomeFirstResponder];
+        if ([scenario hasSuffix:@"-placeholder"]) {
+            field.placeholder = field.secureTextEntry ? @"••••" : @"Text";
+            field.text = @"Text";
+            field.selectedTextRange = [field textRangeFromPosition:field.beginningOfDocument toPosition:field.beginningOfDocument];
+        }
         if ([scenario isEqual:@"type-selected"]) {
             field.text = @"Replace";
             [field selectAll:nil];

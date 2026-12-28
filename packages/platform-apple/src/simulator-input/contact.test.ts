@@ -177,6 +177,7 @@ test.each([
 test.each([
   ['nothing', ''],
   ['half a line', '{"ok":true,"delivery":"complete"}'],
+  ['oversized success', ' '.repeat(16384) + JSON.stringify(COMPLETE) + '\n'],
   ['no JSON', 'Child process terminated\n'],
   ['null', 'null\n'],
   ['an unknown delivery', '{"ok":true,"delivery":"sent"}\n'],

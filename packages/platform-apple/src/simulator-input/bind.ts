@@ -35,7 +35,7 @@ export function bindNativeSimulatorInput(
   runtimeLifetime?: AbortSignal,
 ): Pick<
   PlatformRuntimeOperations,
-  'tapPoint' | 'querySelector' | 'typeText' | 'scrollDirection' | 'fillPoint'
+  'tapPoint' | 'longPressPoint' | 'querySelector' | 'typeText' | 'scrollDirection' | 'fillPoint'
 > {
   function target(expectedPid: number) {
     return { udid: simulatorAddressFor(device).udid, expectedPid, signal, runtimeLifetime };
@@ -80,7 +80,16 @@ export function bindNativeSimulatorInput(
 
     return { hit, rect, nodes: snapshot.nodes, matched: matches[0]! };
   }
-  async function tap(point: Point, hit: NativeAxHit) {
+  async function identifiedReceiver(app: string, point: Point, identifier: string) {
+    const { hit, nodes, matched } = await receiver(app, point, signal);
+    if (
+      matched.identifier !== identifier ||
+      nodes?.filter((n) => n.identifier === identifier).length !== 1
+    )
+      refuse('target changed or is ambiguous');
+    return { hit, matched };
+  }
+  async function press(point: Point, hit: NativeAxHit, durationMs = 50) {
     if (!route.nativeHitTest) refuse('receiver probe is unavailable');
     const { pid, node } = hit;
     const current = await route.nativeHitTest(device, pid, point, signal);
@@ -97,7 +106,7 @@ export function bindNativeSimulatorInput(
       ...target(pid),
       points: [
         { ...point, ms: 0 },
-        { ...point, ms: 50 },
+        { ...point, ms: durationMs },
       ],
       settledScroll: false,
     });
@@ -145,15 +154,10 @@ export function bindNativeSimulatorInput(
       }
       const fill = { identifier, secure: field.type === 'SecureTextField' };
       validateSimulatorText(text, fill);
-      const { hit, nodes, matched } = await receiver(app, point, signal);
-      if (
-        matched.identifier !== identifier ||
-        matched.type !== field.type ||
-        nodes?.filter((n) => n.identifier === identifier).length !== 1
-      )
-        refuse('fill target changed or is ambiguous');
+      const { hit, matched } = await identifiedReceiver(app, point, identifier);
+      if (matched.type !== field.type) refuse('field type changed');
       const needsFocus = matched.focused !== true;
-      if (needsFocus) await tap(point, hit);
+      if (needsFocus) await press(point, hit);
       try {
         await sendSimulatorText(target(hit.pid), text, fill);
       } catch (error) {
@@ -207,8 +211,7 @@ export function bindNativeSimulatorInput(
         !proof ||
         proof.app !== appBundleId ||
         proof.point.x !== point.x ||
-        proof.point.y !== point.y ||
-        !route?.nativeHitTest
+        proof.point.y !== point.y
       )
         refuse('no matching live receiver probe');
       if (
@@ -222,7 +225,26 @@ export function bindNativeSimulatorInput(
         execution?.surface === 'springboard'
       )
         refuse('only single primary taps are supported');
-      await tap(point, proof.hit);
+      await press(point, proof.hit);
+    },
+    longPressPoint: async ({
+      point,
+      durationMs = 800,
+      appBundleId,
+      execution,
+      targetIdentifier,
+    }) => {
+      pending = undefined;
+      if (
+        !appBundleId ||
+        !targetIdentifier?.trim() ||
+        execution?.surface === 'springboard' ||
+        !Number.isInteger(durationMs) ||
+        durationMs <= 0
+      )
+        refuse('a uniquely identified app target and a positive hold duration are required');
+      const { hit } = await identifiedReceiver(appBundleId, point, targetIdentifier);
+      await press(point, hit, durationMs);
     },
   };
 }

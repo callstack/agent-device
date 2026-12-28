@@ -337,7 +337,8 @@ function touchBackendMembers(
       ? (_context, target, text, options) => run(() => fillRef(target.ref, text, options))
       : undefined,
     longPress: longPressPoint
-      ? (_context, point, options) => run(() => longPressPoint(point, options?.durationMs))
+      ? (_context, point, options) =>
+          run(() => longPressPoint(point, options?.durationMs, options?.targetIdentifier))
       : undefined,
     hover: hoverPoint ? (_context, point) => run(() => hoverPoint(point)) : undefined,
     hoverTarget: hoverRef ? (_context, target) => run(() => hoverRef(target.ref)) : undefined,

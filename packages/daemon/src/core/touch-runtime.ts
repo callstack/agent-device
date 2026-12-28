@@ -176,7 +176,11 @@ export type BoundTouchExecutor = Readonly<{
     options?: Partial<PressPointOptions>,
   ) => Promise<Record<string, unknown>>;
   tapRef?: (ref: string) => Promise<Record<string, unknown> | void>;
-  longPressPoint?: (point: Point, durationMs?: number) => Promise<Record<string, unknown>>;
+  longPressPoint?: (
+    point: Point,
+    durationMs?: number,
+    targetIdentifier?: string,
+  ) => Promise<Record<string, unknown>>;
   hoverPoint?: (point: Point) => Promise<Record<string, unknown>>;
   hoverRef?: (ref: string) => Promise<Record<string, unknown> | void>;
   fillPoint?: (
@@ -300,10 +304,11 @@ function createLongPressTouchExecutor(
 ): BoundTouchExecutor {
   return Object.freeze({
     captureSnapshot,
-    longPressPoint: async (point, durationMs) => {
+    longPressPoint: async (point, durationMs, targetIdentifier) => {
       const result = await bound.runtime.operations.longPressPoint({
         point,
         durationMs,
+        ...(targetIdentifier ? { targetIdentifier } : {}),
         ...shared,
       });
       return {

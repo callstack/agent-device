@@ -302,3 +302,24 @@ test strings were absent from the daemon state in the inspected runs.
 The secure tap audit showed no XCT or XCUI image in the bridge or either
 input process. The fixture loaded XCTTargetBootstrap. The plain typing
 regression flow found row 24 in four passes and selected it.
+
+## Long press
+
+Write `hold` to `Documents/scenario` before launch. Open the fixture and take a snapshot.
+Check that `flow longpress 100 325 700` refuses without a touch.
+Run `flow longpress id=row-4` and `flow longpress id=row-6 650`.
+Run `flow scroll down --until id=row-24`, then `flow longpress id=row-24 950`.
+For each hold, check for one touch pair, one `held` event on the specified row
+and no selection. Compare the touch timestamps with 800, 650 and 950 ms.
+Check that `flow press id=row-24` still selects the row.
+
+Two runs on a disposable iPhone 17 with iOS 27.0 recognized all six
+holds. Every duration was within 3 ms of the request. No hold selected
+a row. Each coordinate command sent no touch. The final tap selected
+row 24 in both runs. The bridge and both input processes loaded no
+XCT or XCUI images. The fixture loaded XCTTargetBootstrap.
+
+For the placeholder regression, use `type-placeholder` and
+`type-secure-placeholder`. The caret starts at zero and the visible
+value matches the placeholder. Run `flow fill id=field ""` and check for
+an edit that clears the field. Both cases passed on the same simulator.

@@ -226,12 +226,7 @@ function launchSupervisor(contact: InputTarget, helper: Helper, scope: AbortSign
   const lifetime = new AbortController();
   const { child, wait } = runCmdBackground(
     'xcrun',
-    buildSimctlArgsForDevice(localSimulator(contact.udid), [
-      'spawn',
-      contact.udid,
-      helper.binary,
-      ...(scope ? ['sequence'] : []),
-    ]),
+    buildSimctlArgsForDevice(localSimulator(contact.udid), ['spawn', contact.udid, helper.binary]),
     {
       stdio: ['pipe', 'pipe', 'ignore'],
       captureOutput: false,
@@ -305,9 +300,9 @@ async function runHelper(contact: InputTarget, helper: Helper): Promise<Report> 
   const line = Promise.withResolvers<void>();
   let output = '';
   function receive(chunk: string) {
-    if (output.length < MAX_REPORT_CHARS) output += chunk;
+    if (output.length <= MAX_REPORT_CHARS) output += chunk;
     if (output.length > MAX_REPORT_CHARS) stop();
-    else if (scope && output.includes('\n')) line.resolve();
+    else if (output.includes('\n')) line.resolve();
   }
   child.stdout?.on('data', receive);
   const deadline = setTimeout(stop, HELPER_MARGIN_MS + helper.durationMs);
@@ -352,7 +347,7 @@ function readReport(output: string): Report {
     reason: 'no-report',
     message: 'the simulator contact ended without a report; it may have acted',
   };
-  if (!output.endsWith('\n')) return unknown;
+  if (output.length > MAX_REPORT_CHARS || !output.endsWith('\n')) return unknown;
   try {
     const report = JSON.parse(output) as Partial<Report> | null;
     const isReport =
