@@ -10,7 +10,15 @@ import { runnableSteps } from '../gate/workflows.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
 
-type Step = { id?: string; name?: string; if?: string; run?: string; parallel?: Step[] };
+type Step = {
+  id?: string;
+  name?: string;
+  if?: string;
+  run?: string;
+  parallel?: Step[];
+  with?: Record<string, string>;
+  uses?: string;
+};
 
 function jobSteps(workflow: string, job: string): Step[] {
   const doc = parse(
@@ -92,6 +100,25 @@ test.each([
     expect(steps.indexOf(step!), step?.name).toBeGreaterThan(selection);
     expect(step?.if, step?.name).toContain(`steps.${id}.outputs.run != 'false'`);
   }
+});
+
+test.each([
+  ['android.yml', 'smoke-android', 'reactivecircus/android-emulator-runner@'],
+  ['apple.yml', 'smoke-apple-platform', './.github/actions/smoke-macos'],
+])('%s builds the CLI once before smoke consumers', (workflow, job, consumer) => {
+  const steps = jobSteps(workflow, job);
+  const builds = steps.filter((step) => step.with?.gate === 'build');
+  expect(builds).toHaveLength(1);
+  const firstConsumer = steps.findIndex((step) => step.uses?.startsWith(consumer));
+  expect(firstConsumer).toBeGreaterThan(steps.indexOf(builds[0]!));
+  const scripts = steps.flatMap((step) => [step.run, step.with?.script]);
+  if (consumer.startsWith('./')) {
+    const action = parse(fs.readFileSync(path.join(repoRoot, consumer, 'action.yml'), 'utf8')) as {
+      runs: { steps: Step[] };
+    };
+    scripts.push(...action.runs.steps.map((step) => step.run));
+  }
+  expect(scripts.join('\n')).not.toMatch(/^\s*pnpm (?:gate )?build\s*$/m);
 });
 
 test('a file moved out of a device-owned root still selects that lane', () => {
