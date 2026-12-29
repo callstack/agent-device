@@ -129,10 +129,12 @@ export function createLaunchObservationProbe(
         const { kind, code } = outcome.failure;
         // SpringBoard animates a restored iPhone app from its card to full screen.
         // A windowed iPad can legitimately stay smaller than the display.
-        const windowMs =
-          code === 'app-window-not-full-screen' && deps.waitForFullScreen?.(device)
-            ? 1_000
-            : LAUNCH_TRANSITION_WINDOW_MS.get(code);
+        let windowMs = LAUNCH_TRANSITION_WINDOW_MS.get(code);
+        if (deps.waitForFullScreen?.(device)) {
+          if (code === 'app-window-not-full-screen') windowMs = 1_000;
+          // Cold Settings launches can take over two seconds to replace SpringBoard.
+          if (code === 'foreground-owner-unverified') windowMs = 3_000;
+        }
         if (windowMs === undefined) return probeFailed({ source: 'bridge', kind, code });
         const now = deps.clock.now();
         deadline = Math.min(deadline ?? Number.POSITIVE_INFINITY, now + windowMs);

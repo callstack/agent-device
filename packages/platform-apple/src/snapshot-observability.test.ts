@@ -309,3 +309,25 @@ test.each([
     expect(now).toBe(elapsed);
   },
 );
+
+test.each([true, false])(
+  'native iPhone waits for cold foreground ownership, settles=%s',
+  async (settles) => {
+    let now = 0;
+    const { observe } = probe(
+      [...Array(15).fill(failed('foreground-owner-unverified')), ...(settles ? [acquired()] : [])],
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      },
+      undefined,
+      () => true,
+    );
+    expect(
+      (await observe.awaitObservable(simulator, 'com.apple.Preferences', signal())).observation,
+    ).toBe(settles ? 'observable' : 'unobservable');
+    expect(now).toBe(settles ? 2250 : 3000);
+  },
+);

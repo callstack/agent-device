@@ -36,7 +36,7 @@ id SnapshotNodeElement(NSDictionary *node)
 @property(nonatomic) NSUInteger rejected;
 @property(nonatomic) BOOL truncated;
 #if AGENT_DEVICE_NATIVE_AX
-@property(nonatomic) BOOL readingPage;
+@property(nonatomic) BOOL readingRemote;
 #endif
 - (nullable NSDictionary *)read:(id)element depth:(NSUInteger)depth error:(NSError **)error;
 - (nullable NSDictionary *)materialize:(NSDictionary *)tree depth:(NSUInteger)depth nativeLevels:(NSUInteger)nativeLevels error:(NSError **)error;
@@ -50,7 +50,7 @@ static NSString *elementClass(NSDictionary *tree)
   return tree[kSnapshotAttributes][@5003];
 }
 
-- (NSDictionary *)webPage:(NSDictionary *)leaf depth:(NSUInteger)depth error:(NSError **)error
+- (NSDictionary *)remoteTree:(NSDictionary *)leaf sharing:(BOOL)sharing depth:(NSUInteger)depth error:(NSError **)error
 {
   if (![elementClass(leaf) isEqual:@"AXRemoteElement"] || [leaf[kSnapshotChildren] count]) return leaf;
   id element = SnapshotNodeElement(leaf);
@@ -58,7 +58,7 @@ static NSString *elementClass(NSDictionary *tree)
   pid_t pid = 0;
   if (!element || !getPid || getPid((__bridge const void *)element, &pid) || pid <= 0) return leaf;
   NSString *start = SnapshotBridgeProcessStartTime(pid);
-  if (!start || !isSimulatorWebContent(pid)) return leaf;
+  if (!start || !(sharing ? isSimulatorSharingService(pid) : isSimulatorWebContent(pid))) return leaf;
   NSError *failure = nil;
   NSDictionary *root = [self read:element depth:depth error:&failure];
   if (!root && [failure.userInfo[@"accessibility-error"] isEqual:@(-25215)]) {
@@ -68,12 +68,25 @@ static NSString *elementClass(NSDictionary *tree)
   if (![start isEqual:SnapshotBridgeProcessStartTime(pid)] ||
       ![elementClass(root) isEqual:@"AXRemoteElement"]) return leaf;
   NSArray *children = root[kSnapshotChildren];
-  if (children.count != 1 || ![elementClass(children.firstObject) isEqual:@"WKAccessibilityWebPageObject"] ||
+  // A reused sharing service can retain an empty scene beside the live one.
+  // Its host frame copies the active sheet, but the service reports CGRectZero.
+  if (sharing && !children.count && [root[childCountKey] isEqual:@0]) {
+    Boolean (*getValue)(const void *, uint32_t, void *) = dlsym(RTLD_DEFAULT, "AXValueGetValue");
+    id raw = root[kSnapshotAttributes][@2003];
+    CGRect rect;
+    if (getValue && raw && getValue((__bridge const void *)raw, 3, &rect) && CGRectEqualToRect(rect, CGRectZero)) {
+      NSMutableDictionary *empty = [leaf mutableCopy];
+      empty[@"emptySharingPid"] = @(pid);
+      return empty;
+    }
+  }
+  NSString *expectedRoot = sharing ? @"UITransitionView" : @"WKAccessibilityWebPageObject";
+  if (children.count != 1 || ![elementClass(children.firstObject) isEqual:expectedRoot] ||
       ![children.firstObject[kSnapshotChildren] count]) return leaf;
   NSMutableDictionary *page = [leaf mutableCopy];
   page[kSnapshotChildren] = children;
   page[childCountKey] = @1;
-  page[@"webContentPid"] = @(pid);
+  page[sharing ? @"sharingPid" : @"webContentPid"] = @(pid);
   return page;
 }
 #endif
@@ -143,7 +156,7 @@ static NSString *elementClass(NSDictionary *tree)
     return bounded;
   }
 #if AGENT_DEVICE_NATIVE_AX
-  if (self.readingPage && (withheld || (!tree[@"webContentPid"] && [elementClass(tree) isEqual:@"AXRemoteElement"]))) {
+  if (self.readingRemote && (withheld || (!tree[@"webContentPid"] && !tree[@"sharingPid"] && [elementClass(tree) isEqual:@"AXRemoteElement"]))) {
     if (error) *error = [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorMalformedContinuation userInfo:nil];
     return nil;
   }
@@ -182,22 +195,33 @@ static NSString *elementClass(NSDictionary *tree)
     NSDictionary *source = child;
     NSUInteger levels = nativeLevels > 0 ? nativeLevels - 1 : 0;
 #if AGENT_DEVICE_NATIVE_AX
-    if (!self.readingPage && depth > 3 && self.remainingNodes > 2 && [elementClass(tree) isEqual:@"WKContentView"]) {
-      source = [self webPage:child depth:depth - 1 error:error];
+    BOOL sharing = [elementClass(tree) isEqual:@"_UIScenePresentationView"];
+    if (!self.readingRemote && depth > 3 && self.remainingNodes > 2 && (sharing || [elementClass(tree) isEqual:@"WKContentView"])) {
+      source = [self remoteTree:child sharing:sharing depth:depth - 1 error:error];
       if (!source) return nil;
       if (source != child) levels = MIN(depth - 1, self.acceptedDepth);
     }
-    if (source != child) self.readingPage = YES;
+    if (source != child && !source[@"emptySharingPid"]) self.readingRemote = YES;
 #endif
     NSDictionary *node = [self materialize:source depth:depth - 1 nativeLevels:levels error:error];
 #if AGENT_DEVICE_NATIVE_AX
-    if (source != child) self.readingPage = NO;
+    if (source != child) self.readingRemote = NO;
 #endif
     if (!node) return nil;
     if (node != child && !materialized) materialized = [[children subarrayWithRange:NSMakeRange(0, index)] mutableCopy];
     [materialized addObject:node];
     index++;
   }
+#if AGENT_DEVICE_NATIVE_AX
+  if (materialized.count == 2 && [elementClass(tree) isEqual:@"_UIScenePresentationView"]) {
+    for (NSUInteger i = 0; i < 2; i++) {
+      if ([materialized[i][@"emptySharingPid"] isEqual:materialized[1-i][@"sharingPid"]]) {
+        [materialized removeObjectAtIndex:i];
+        break;
+      }
+    }
+  }
+#endif
   if (!materialized && children == tree[kSnapshotChildren]) return tree;
   NSMutableDictionary *result = [tree mutableCopy];
   result[kSnapshotChildren] = materialized ?: children;

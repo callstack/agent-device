@@ -66,7 +66,10 @@ export async function captureForegroundOwner(
     },
     signal,
     async (_request, cause) => {
-      if (appBundleId === SPRINGBOARD_BUNDLE_ID)
+      if (
+        appBundleId === SPRINGBOARD_BUNDLE_ID ||
+        (isNativeOnlyIosSimulator(device) && cause.code === 'remote-content-boundary')
+      )
         throw discloseDispatch(nativeOnlySnapshotRefusal(cause), 'no');
       throw foregroundOwnerUnprovenError('bridge-fallback');
     },

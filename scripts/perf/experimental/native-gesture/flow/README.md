@@ -1056,3 +1056,35 @@ launch prompts. Do not sign in or save a contact.
 The final service and app inventories contained no XCTest runner.
 The fixture loaded Apple's XCTTargetBootstrap. The iOS 26.2 probe did
 not exercise the checkout CLI.
+
+### Remote share sheet and cold Settings, iPhone 17, iOS 27.0
+
+This supersedes the earlier refusal for a verified sharing service.
+Use a disposable slim simulator with the native-only checkout CLI.
+With the `share` scenario, relaunch the fixture and run `snapshot -i`
+immediately. Run `snapshot --raw` after one second. Three consecutive
+rounds showed Copy in both reads. The raw action cell started at
+(28.67, 730.67) in screen points. Its local origin was (19.67, 229.67)
+inside the sheet at (9, 501). The service PID differed from the app PID.
+One earlier presentation had a second remote reference. Its own read
+returned zero children and CGRectZero beside the live scene.
+
+Pressing Copy, pressing row-4 behind the sheet and scrolling refused
+with `remote-content-boundary` and no dispatch. The sheet stayed open.
+Relaunching into `web` showed Web choice and Details. In `rows`, pressing
+row-4 produced Selected 4. The final app and service inventories showed
+no XCTest runner.
+
+Before the change, opening Settings with `--no-snapshot` returned before
+ownership settled. Two immediate snapshots refused. A separate relaunch
+also failed its first snapshot with an unavailable AX server. After the
+change, four Settings relaunches produced four immediate snapshots.
+A further relaunch followed by a press on General reached About in the
+settled tree. The first read during navigation still included the old
+screen. Launch ownership does not imply a settled navigation animation.
+
+The INV-0292 iOS 26.2 probe confirmed the downward path from
+ShareSheet.RemoteContainerView through the hosting and presentation
+views to the remote service. An upward parent walk reported a different
+owner. Only the downward reference is used. The iOS 26.2 probe did not
+test the integrated CLI.

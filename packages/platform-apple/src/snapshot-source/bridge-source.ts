@@ -110,7 +110,13 @@ export function createSnapshotBridgeSource<Target extends SnapshotBridgeTarget>(
             deadline,
           });
           remainingSnapshotSourceMs(deadline, 'snapshot-decode-deadline');
-          const acquisition = createAcquisition(request.hint, request.target, envelope, limits);
+          const acquisition = createAcquisition(
+            request.hint,
+            request.target,
+            envelope,
+            limits,
+            request.requireFullScreenWindow,
+          );
           recordRecovery(
             diagnostics,
             depthHints,
@@ -216,6 +222,7 @@ function createAcquisition(
   target: SnapshotBridgeTarget,
   envelope: SnapshotBridgeEnvelope,
   limits: SnapshotSourceLimits,
+  requireFullScreenWindow = false,
 ): IosSnapshotAcquisition {
   if (envelope.automationEnabled !== true) {
     throw snapshotSourceError('unsupported', 'automation-mode-unavailable');
@@ -225,7 +232,7 @@ function createAcquisition(
   if (typeof truncated !== 'boolean') {
     throw snapshotSourceError('malformed-tree', 'truncated-invalid');
   }
-  const decoded = decodeSnapshotBridgeTree(tree, { truncated }, limits);
+  const decoded = decodeSnapshotBridgeTree(tree, { truncated, requireFullScreenWindow }, limits);
   const generation = envelope.generation;
   if (typeof generation !== 'string' || !generation) {
     throw snapshotSourceError('malformed-tree', 'generation-invalid');

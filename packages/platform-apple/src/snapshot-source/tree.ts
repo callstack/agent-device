@@ -24,6 +24,7 @@ const ATTRIBUTE = Object.freeze({
   traits: 'XC_kAXXCAttributeTraits',
   userInteractionEnabled: 'XC_kAXXCAttributeIsUserInteractionEnabled',
   visiblePoint: 'XC_kAXXCAttributeVisiblePoint',
+  sharingPid: 'sharingPid',
   webContentPid: 'webContentPid',
   webScreenCoordinates: 'webScreenCoordinates',
   children: 'XC_kAXXCAttributeChildren',
@@ -196,7 +197,7 @@ const SCENE_HOSTING_VIEW_CLASS = '_UISceneHostingView';
 
 export function decodeSnapshotBridgeTree(
   tree: unknown,
-  envelope: Readonly<{ truncated: unknown }>,
+  envelope: Readonly<{ truncated: unknown; requireFullScreenWindow?: boolean }>,
   limits: SnapshotSourceLimits,
 ): SnapshotSourceDecodedTree {
   const roots = Array.isArray(tree) ? tree : [tree];
@@ -205,6 +206,7 @@ export function decodeSnapshotBridgeTree(
   }
   const nodes: RawSnapshotNode[] = [];
   const hostedRemoteLeaves: (Rect | undefined)[] = [];
+  let sharing = false;
   let maxTraversalDepth = 0;
   for (const root of roots) {
     visitNode(root, undefined, 0, false);
@@ -223,6 +225,11 @@ export function decodeSnapshotBridgeTree(
   }
   if (typeof envelope.truncated !== 'boolean') {
     throw snapshotSourceError('malformed-tree', 'truncated-invalid');
+  }
+  if (sharing) {
+    if (envelope.truncated || envelope.requireFullScreenWindow)
+      throw snapshotSourceError('unsupported', 'remote-content-boundary');
+    for (const node of nodes) node.hittable = false;
   }
   const windowRoots = nodes.filter(isWindowRoot);
   const viewport = viewportFromRoot(windowRoots[0]);
@@ -248,7 +255,7 @@ export function decodeSnapshotBridgeTree(
     parentIndex: number | undefined,
     depth: number,
     underRemoteHost: boolean,
-    page?: WebPage,
+    page?: RemoteSurface,
   ): void {
     if (nodes.length >= limits.maxNodes) {
       throw snapshotSourceError('malformed-tree', 'node-limit-exceeded', {
@@ -273,6 +280,41 @@ export function decodeSnapshotBridgeTree(
       if (node.role === 'WKAccessibilityWebPageObject') node.rect = page.host;
       else if (node.rect)
         node.rect = { ...node.rect, x: node.rect.x + page.dx, y: node.rect.y + page.dy };
+    }
+    const service = value[ATTRIBUTE.sharingPid];
+    if (service !== undefined) {
+      const presentation = parentIndex === undefined ? undefined : nodes[parentIndex];
+      const scene =
+        presentation?.parentIndex === undefined ? undefined : nodes[presentation.parentIndex];
+      const container = scene?.parentIndex === undefined ? undefined : nodes[scene.parentIndex];
+      const root = children.length === 1 && isRecord(children[0]) ? children[0] : undefined;
+      const frame = frameFromGuest(root?.[ATTRIBUTE.frame]);
+      const host = node.rect;
+      if (
+        page ||
+        sharing ||
+        node.role !== REMOTE_ELEMENT_CLASS ||
+        presentation?.role !== '_UIScenePresentationView' ||
+        scene?.role !== SCENE_HOSTING_VIEW_CLASS ||
+        container?.identifier !== 'ShareSheet.RemoteContainerView' ||
+        typeof service !== 'number' ||
+        !Number.isSafeInteger(service) ||
+        service <= 0 ||
+        service > 2147483647 ||
+        !host ||
+        !isPositiveFiniteRect(host) ||
+        !frame ||
+        frame.x !== 0 ||
+        frame.y !== 0 ||
+        frame.width !== host.width ||
+        frame.height !== host.height ||
+        root?.[ATTRIBUTE.elementType] !== 'UITransitionView'
+      ) {
+        throw snapshotSourceError('unsupported', 'remote-content-boundary');
+      }
+      sharing = true;
+      page = { pid: service, host, dx: host.x, dy: host.y };
+      node.pid = service;
     }
     const pid = value[ATTRIBUTE.webContentPid];
     if (pid !== undefined) {
@@ -316,7 +358,7 @@ export function isWebPressTarget(node: Pick<RawSnapshotNode, 'type' | 'role' | '
   );
 }
 
-type WebPage = Readonly<{ pid: number; host: Rect; dx: number; dy: number }>;
+type RemoteSurface = Readonly<{ pid: number; host: Rect; dx: number; dy: number }>;
 
 // The WebKit page object stays local. Its first wrapper and descendants can switch
 // to screen coordinates after a hit test. Accept only a measured viewport in either space.
@@ -325,7 +367,7 @@ function webPage(
   host: Rect | undefined,
   children: unknown[],
   screen: boolean,
-): WebPage {
+): RemoteSurface {
   const page = children.length === 1 && isRecord(children[0]) ? children[0] : undefined;
   const roots = page?.[ATTRIBUTE.children];
   const wrapper =

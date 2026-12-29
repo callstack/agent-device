@@ -14,5 +14,6 @@ NSString *_Nullable runningSurfaceHost(NSArray<NSString *> *executables,
 
 /// Check the specific process referenced by AX, without searching for another page.
 BOOL isSimulatorWebContent(pid_t pid);
+BOOL isSimulatorSharingService(pid_t pid);
 
 NS_ASSUME_NONNULL_END
