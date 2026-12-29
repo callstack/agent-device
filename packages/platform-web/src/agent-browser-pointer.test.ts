@@ -23,7 +23,7 @@ test('agent-browser provider sends no pointer input to a point outside the windo
       assert.deepEqual(args.slice(1, 3), ['batch', '--bail']);
       const [check, ...input] = JSON.parse(String(options.stdin)) as string[][];
       try {
-        new Function('innerWidth', 'innerHeight', check![1]!)(640, 480);
+        new Function('window', check![1]!)({ innerWidth: 640, innerHeight: 480 });
       } catch (error) {
         return agentBrowserJsonResult(
           [{ command: check, success: false, result: null, error: String(error) }],

@@ -244,7 +244,7 @@ async function sendTextEntry(
       hint: AGENT_BROWSER_DOCTOR_HINT,
     });
   }
-  if (entry.success === true) return;
+  if (entry.success) return;
   // The backend's own error text is not carried: nothing proves it does not quote the text.
   const target = commandName === 'fill' ? ` for ${command[1]}` : '';
   throw new AppError('COMMAND_FAILED', `${label} failed${target}`, {

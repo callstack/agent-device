@@ -189,7 +189,7 @@ async function tapCommand(
     throw new AppError('UNSUPPORTED_OPERATION', 'tap is not supported by this backend');
   }
   const atRest = await admitResolvedTarget(runtime, options, resolutionRequest, resolved);
-  const point = aimedPoint(runtime.backend.platform, atRest, requireResolvedPoint(atRest));
+  const point = aimedPoint(runtime.backend.tapTarget, atRest, requireResolvedPoint(atRest));
   const pointObservation = pointObservationOf(atRest);
   let backendResult;
   try {

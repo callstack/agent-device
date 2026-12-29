@@ -331,7 +331,7 @@ test('web selector presses keep the resolved point and use the ref only for a ce
           const entries = JSON.parse(String(options.stdin)) as string[][];
           if (entries[0]![0] === 'eval') {
             try {
-              new Function('innerWidth', 'innerHeight', entries[0]![1]!)(640, 480);
+              new Function('window', entries[0]![1]!)({ innerWidth: 640, innerHeight: 480 });
             } catch (error) {
               return answer([{ command: entries[0], success: false, error: String(error) }]);
             }

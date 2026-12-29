@@ -38,11 +38,11 @@ export type { InteractionRequestTarget, ResolvedInteractionTarget };
 
 /** A handle presses the box centre, which may be a child control the resolver aimed away from. */
 export function aimedPoint(
-  platform: string,
+  nativeRefRoute: unknown,
   resolved: ResolvedInteractionTarget,
   point: Point,
 ): AimedPoint {
-  const node = platform === 'web' && resolved.kind !== 'point' ? resolved.node : undefined;
+  const node = nativeRefRoute && resolved.kind !== 'point' ? resolved.node : undefined;
   if (!node?.ref || !node.rect) return point;
   const centre = pointInsideRect(node.rect);
   return centre.x === point.x && centre.y === point.y ? { ...point, ref: node.ref } : point;

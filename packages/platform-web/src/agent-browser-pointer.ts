@@ -34,8 +34,9 @@ export async function sendPointerInput(
   refVerb?: 'click' | 'hover',
 ): Promise<number> {
   const [left, top] = [Math.round(x), Math.round(y)];
-  const inside = `${left} >= 0 && ${top} >= 0 && ${left} < innerWidth && ${top} < innerHeight`;
-  const check = `if (!(${inside})) throw new Error('outside the ' + innerWidth + 'x' + innerHeight + ' window')`;
+  // Read from `window`: a page's own top-level `const innerHeight` shadows the bare name.
+  const inside = `${left} >= 0 && ${top} >= 0 && ${left} < window.innerWidth && ${top} < window.innerHeight`;
+  const check = `if (!(${inside})) throw new Error('outside the ' + window.innerWidth + 'x' + window.innerHeight + ' window')`;
   const commands = [['eval', check], ['mouse', 'move', String(left), String(top)], ...input];
   const data = await run(['batch', '--bail'], { stdin: JSON.stringify(commands) });
   const entries: unknown[] = Array.isArray(data) ? data : [];
