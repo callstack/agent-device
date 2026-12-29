@@ -512,7 +512,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   SnapshotBridgePanel *current = nil;
   if (requireFullScreenWindow &&
       (![[self windowGeometryOfApplication:owner secondaryPanel:&current] isEqualToString:@"fullScreen"] ||
-       current.displayId != secondaryPanel.displayId || current.turned)) {
+       current.displayId != secondaryPanel.displayId || current.turned != secondaryPanel.turned)) {
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorWindowGeometryUnproven
         userInfo:@{NSLocalizedDescriptionKey: @"target app window was not measured to fill the screen"}];
   }
@@ -620,11 +620,6 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       *error = failureResponse(requestId, @"unsupported", @"app-window-not-full-screen", @"target app window does not fill the screen");
       return nil;
     }
-    // A turned panel refuses before the tree is read. `firstWindowSpans` still decides for the others.
-    if (secondaryPanel.turned) {
-      *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app is not upright on the lit panel");
-      return nil;
-    }
     // A proof-required read accepts only a window measured to fill the screen; ordinary reads keep
     // the unknown-frame fallback above.
     if (requireFullScreenWindow && ![geometry isEqualToString:@"fullScreen"]) {
@@ -679,9 +674,12 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
                                 namesByNumber:namesByNumber
                            interactionOptions:interactionOptions];
   // The AXRuntime frames and the app's root box stay upright when the interface turns; the app's
-  // windows turn. A secondary panel's tree is placed only when its first window spans the upright panel.
-  if (secondaryPanel && !firstWindowSpans(tree, secondaryPanel.points)) {
-    *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app is not upright on the lit panel");
+  // windows turn. A secondary panel's tree is placed only when its first window spans the panel as it is
+  // turned. The nodes below a turned window use its space, so the root then takes that window's box.
+  CGSize shown = secondaryPanel.points;
+  if (secondaryPanel.turned) shown = CGSizeMake(shown.height, shown.width);
+  if (secondaryPanel && !firstWindowSpans(tree, shown)) {
+    *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app window does not span the lit panel");
     return nil;
   }
   // A cut tree can lose a focused node on its own, so only a complete tree is evidence. A caller that
@@ -690,6 +688,11 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   if (!read.requireFullScreenWindow && !acquisitionTruncated && [self appHidesFocusedInputFromTree:tree application:(__bridge id)raw options:options]) {
     *error = failureResponse(requestId, @"unsupported", @"keyboard-focus-outside-tree", @"a keyboard is visible and no captured element holds focus");
     return nil;
+  }
+  if (secondaryPanel.turned) {
+    NSMutableDictionary *turnedTree = [tree mutableCopy];
+    turnedTree[kAttributeFrame] = [tree[kAttributeChildren] firstObject][kAttributeFrame];
+    tree = turnedTree;
   }
   // A proof-required read checks again after the last native read, the dimming views' interaction
   // probe included.

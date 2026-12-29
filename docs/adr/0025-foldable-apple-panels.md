@@ -818,10 +818,10 @@ The Simulator snapshot bridge can measure the built-in panels in its own process
 It uses the measurement only to accept or refuse that capture. It does not select, cache, or report a panel.
 
 The bridge accepts a secondary panel only when that panel is the sole lit panel and both frames prove the geometry.
-A read that it accepts on a secondary panel, or a read that requires the full-screen proof, proves the same panel again, by display ID, before each continuation and before it returns the tree.
+A read that it accepts on a secondary panel, or a read that requires the full-screen proof, proves the same panel again, by display ID and quarter turn, before each continuation and before it returns the tree.
 An ordinary read that starts on the primary panel does not check the geometry again.
 A changed or ambiguous panel refuses the capture, and XCTest serves it.
-A turned interface also stays on XCTest, because the bridge cannot name the app's orientation.
+A turned interface is served only when the app's first window spans the turned panel, so the bridge does not need the app's orientation.
 
 The system app keeps the dark outer panel's box on an unfolded iPhone Duo, so that box alone refused every full-screen app.
 
@@ -830,13 +830,13 @@ Rejected alternatives:
 - **A lit panel from the host with each request: rejected.** It costs a process launch and can be stale when the read starts.
 - **A repeat of only the full-screen check: rejected.** After a fold, the app fills the primary panel and passes, but the tree comes from the inner panel.
 
-Consequence: each portrait capture on an unfolded device reads the panels again. A single-panel full-screen capture reads none.
-In unfolded landscape, a fresh `currentOrientation` of the lit panel refuses the capture before the bridge reads a tree.
-If the orientation is unknown, the bridge reads a tree and refuses by the app's first window.
+Consequence: each capture on an unfolded device reads the panels again. A single-panel full-screen capture reads none.
+In unfolded landscape, a fresh `currentOrientation` of the lit panel gives the size that the app's first window must span.
+If the orientation is unknown, the bridge expects an upright window, so landscape is refused.
 A letterboxed portrait-only app is refused.
 In Split View on an iOS 27.2 iPhone Duo Simulator, both panes stay on XCTest.
 AXRuntime reports the full panel as the frame of the primary pane's app, so the frames alone do not show the split.
 The other pane is refused because its app is not the primary foreground owner.
-The primary pane is refused by the panel's orientation or, if that is unknown, by the app's first window.
+The primary pane is refused by the app's first window.
 Split View is a landscape layout there: portrait shows one full-screen app, and the bridge serves it.
-Open gap: a runtime that shows Split View in portrait and reports the full panel for a pane would leave only the first-window check.
+Open gap: a runtime that shows Split View in portrait and reports the full panel for a pane would also leave only the first-window check.
