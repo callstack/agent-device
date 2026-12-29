@@ -450,19 +450,17 @@ test.for([
 
 test('fillAndroid commits once, without a rebind, when the app formats the text into the hint string', async () => {
   setAndroidTestImeActiveForTests(ANDROID_EMULATOR, true);
-  let committed = false;
+  // The digits the field holds. The app shows them formatted, which here equals the hint.
+  const state = { currentText: '' };
   const calls: (readonly string[])[] = [];
   const adb: AndroidAdbExecutor = createAndroidSnapshotHelperExecutor({
     exec: async (args) => {
       calls.push(args);
-      if (args[1] === 'am' && args[2] === 'broadcast') {
-        if (args.includes(INPUT_ACTION)) committed = true;
-        return imeBroadcastAck(args, { currentText: '' });
-      }
+      if (args[1] === 'am' && args[2] === 'broadcast') return imeBroadcastAck(args, state);
       return { exitCode: 0, stdout: '', stderr: '' };
     },
     captureXml: () =>
-      `<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" text="(555) 123-4567" hint="(555) 123-4567" hint-showing="${!committed}" focused="true" bounds="[0,0][200,100]"/></hierarchy>`,
+      `<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" text="(555) 123-4567" hint="(555) 123-4567" hint-showing="${state.currentText === ''}" focused="true" bounds="[0,0][200,100]"/></hierarchy>`,
   });
 
   const result = await withAndroidAdbProvider(
@@ -483,6 +481,7 @@ test('fillAndroid commits once, without a rebind, when the app formats the text 
       rect: { x: 0, y: 0, width: 200, height: 100 },
     },
   });
+  assert.equal(state.currentText, '5551234567');
   assert.equal(calls.filter((args) => args.includes(INPUT_ACTION)).length, 1);
   assert.deepEqual(
     calls.filter((args) => args[1] === 'ime'),
