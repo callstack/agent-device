@@ -41,7 +41,7 @@ async function finalizeScreenRecording(
   const telemetryPath = persistRecordingTelemetry({
     recording: {
       outPath: input.outputPath,
-      startedAt: input.startedAt,
+      ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }),
       gestureEvents: [...input.gestureEvents],
     },
   });

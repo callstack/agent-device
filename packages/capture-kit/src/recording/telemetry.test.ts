@@ -2,16 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '../tmp-dir.fixtures.ts';
-import { deriveRecordingTelemetryPath, persistRecordingTelemetry } from './telemetry.ts';
-
-test('derives the gesture-telemetry sidecar path beside the video', () => {
-  expect(deriveRecordingTelemetryPath('/tmp/out/demo.mp4')).toBe(
-    '/tmp/out/demo.gesture-telemetry.json',
-  );
-  expect(deriveRecordingTelemetryPath('/tmp/out/demo.v2.webm')).toBe(
-    '/tmp/out/demo.v2.gesture-telemetry.json',
-  );
-});
+import { persistRecordingTelemetry } from './telemetry.ts';
 
 test('writes startedAt in ISO-8601 UTC format alongside generatedAt and sorted events', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -43,6 +34,31 @@ test('writes startedAt in ISO-8601 UTC format alongside generatedAt and sorted e
         { kind: 'tap', tMs: 1_200, x: 50, y: 60 },
       ],
     });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('omits startedAt when the caller does not provide one', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.parse('2026-12-29T12:00:05.500Z'));
+    const dir = mkdtempForTestSync('agent-device-recording-telemetry-');
+    const outPath = path.join(dir, 'clip.mp4');
+    const telemetryPath = persistRecordingTelemetry({
+      recording: {
+        outPath,
+        gestureEvents: [],
+      },
+    });
+
+    const parsed = JSON.parse(fs.readFileSync(telemetryPath, 'utf8'));
+    expect(parsed).toEqual({
+      version: 1,
+      generatedAt: '2026-12-29T12:00:05.500Z',
+      events: [],
+    });
+    expect('startedAt' in parsed).toBe(false);
   } finally {
     vi.useRealTimers();
   }

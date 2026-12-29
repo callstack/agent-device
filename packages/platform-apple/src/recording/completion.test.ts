@@ -31,7 +31,7 @@ test('projects invalidated touch-overlay state without publishing a false overla
 });
 
 test('hands the caller fps to the finalizer that burns the touch overlay', async () => {
-  const requests: Readonly<{ startedAt: number; showTouches: boolean; fps?: number }>[] = [];
+  const requests: Readonly<{ startedAt?: number; showTouches: boolean; fps?: number }>[] = [];
   await completeAppleRecording({
     host: appleRecordingHost({
       complete: async (input) => {
@@ -86,7 +86,7 @@ test('hands the finalizer no fps when the caller asked for none', async () => {
 
 test('a collected simulator copy hands the caller fps to the finalizer, and none when unset', async () => {
   for (const fps of [10, undefined]) {
-    const requests: Readonly<{ startedAt: number; fps?: number }>[] = [];
+    const requests: Readonly<{ startedAt?: number; fps?: number }>[] = [];
     const files = recordingFileStore();
     files.files.set('/tmp/capture.collected.mp4', 'fake-video');
     await finalizeAppleRecordingFromCollected({
