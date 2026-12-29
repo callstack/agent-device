@@ -50,6 +50,35 @@ describe('renderContactSheet', () => {
     expect(sheet.width).toBe(CONTACT_SHEET_FRAME_WIDTH * 2 + 8 * 3);
   });
 
+  test('copies exact RGBA rows and resizes a same-width cell with a different height', () => {
+    const width = CONTACT_SHEET_FRAME_WIDTH;
+    const rowBytes = width * 4;
+    const data = new Uint8Array(rowBytes * 2 + 5).subarray(3, -2);
+    data.set([1, 2, 3, 4]);
+    data.set([5, 6, 7, 8], data.length - 4);
+    const taller = cell(250, width, 4);
+    taller.image.data.set([20, 40, 60, 1]);
+    taller.image.data.set([40, 60, 80, 3], rowBytes);
+
+    const sheet = renderContactSheet({
+      cells: [{ timeMs: 0, changedPixelRatio: 1, image: { width, height: 2, data } }, taller],
+      maxPixels: 100_000,
+    });
+
+    const decoded = decodePng(sheet.bytes, 'contact sheet');
+    const start = ((sheet.height - 8 - 2) * sheet.width + 8) * 4;
+    for (let row = 0; row < 2; row += 1) {
+      const offset = start + row * sheet.width * 4;
+      expect(decoded.data.subarray(offset, offset + rowBytes)).toEqual(
+        Buffer.from(data.subarray(row * rowBytes, (row + 1) * rowBytes)),
+      );
+    }
+    const second = start + rowBytes + 8 * 4;
+    expect([...decoded.data.subarray(second - 4, second + 4)]).toEqual([
+      17, 24, 39, 255, 30, 50, 70, 2,
+    ]);
+  });
+
   test('burns a timestamp label above every cell', () => {
     const sheet = renderContactSheet({
       cells: [cell(0), cell(250), cell(500)],
