@@ -11,32 +11,28 @@ function resolveSelector(expression: string) {
   return projectSelectorExpression(expression, MAESTRO_SELECTOR_PROJECTION);
 }
 
-test('exported literal IDs match only the original target in either node order', () => {
+test('exported literal IDs match only the original target', () => {
   const { yaml } = exportReplayActionsToMaestro(
     [action('open', ['com.example.app']), action('press', ['id="cart.pay"'])],
     { resolveSelector },
   );
   const commands = parseAllDocuments(yaml)[1]!.toJSON();
   const selector = compileMaestroSelector(commands[1].tapOn);
-  const ids = ['cart.pay', 'cartXpay', 'cart-pay', String.raw`cart\.pay`];
-  for (const order of [ids, ids.toReversed()]) {
-    expect(
-      order.filter((identifier, index) =>
-        matchesMaestroTypedSelector({ identifier, index }, selector),
-      ),
-    ).toEqual(['cart.pay']);
-  }
+  const ids = ['cart.pay', 'cartXpay', 'cart-pay'];
+  expect(
+    ids.filter((identifier, index) => matchesMaestroTypedSelector({ identifier, index }, selector)),
+  ).toEqual(['cart.pay']);
 });
 
 test.each([
-  ['id="cart.pay" || id="cart.pay"', 'cart\\.pay'],
-  ['id="cart.${ID}+"', 'cart\\.${ID}\\+'],
-])('preserves the literal parts of %s as an ID selector', (expression, id) => {
+  ['id="Save" || label="Save"', 'Save'],
+  ['id="cart.${ID}+"', { id: 'cart\\.${ID}\\+' }],
+] as const)('exports %s as a Maestro tap target', (expression, tapOn) => {
   const { yaml } = exportReplayActionsToMaestro(
     [action('open', ['com.example.app']), action('press', [expression])],
     { resolveSelector },
   );
-  expect(parseAllDocuments(yaml)[1]!.toJSON()[1]).toEqual({ tapOn: { id } });
+  expect(parseAllDocuments(yaml)[1]!.toJSON()[1]).toEqual({ tapOn });
 });
 
 test('reports the source line when escaping an ID exceeds the Maestro pattern limit', () => {

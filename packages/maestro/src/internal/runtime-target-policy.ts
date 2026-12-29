@@ -5,11 +5,7 @@ export type MaestroFlatSelector = MaestroLeafSelector & {
 };
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotVisibility } from '@agent-device/contracts/snapshot';
-import {
-  compileMaestroRegex,
-  literalFromMaestroRegex,
-  type MaestroTextMatcher,
-} from './selector-regex.ts';
+import { compileMaestroRegex, type MaestroTextMatcher } from './selector-regex.ts';
 import { normalizeText } from './shared.ts';
 import { isMaestroNodeVisible } from './snapshot-policy.ts';
 
@@ -24,9 +20,8 @@ export type MaestroSelectorMatcher = Omit<MaestroFlatSelector, 'id' | 'text'> & 
 export function compileMaestroSelector(selector: MaestroFlatSelector): MaestroSelectorMatcher {
   return {
     ...selector,
-    id: selector.id === undefined ? undefined : compileMaestroSelectorValue(selector.id, 'id'),
-    text:
-      selector.text === undefined ? undefined : compileMaestroSelectorValue(selector.text, 'text'),
+    id: selector.id === undefined ? undefined : compileMaestroSelectorValue(selector.id),
+    text: selector.text === undefined ? undefined : compileMaestroSelectorValue(selector.text),
   };
 }
 
@@ -72,11 +67,9 @@ export function filterVisibleMaestroMatches(params: {
   );
 }
 
-function compileMaestroSelectorValue(query: string, field: 'id' | 'text'): MaestroTextMatcher {
+function compileMaestroSelectorValue(query: string): MaestroTextMatcher {
+  const normalizedQuery = normalizeText(query);
   const matchesRegex = compileMaestroRegex(query);
-  const literal =
-    field === 'id' && query.includes('\\') ? literalFromMaestroRegex(query) : undefined;
-  const normalizedQuery = normalizeText(literal ?? query);
   return (value) => normalizeText(value) === normalizedQuery || matchesRegex(value);
 }
 

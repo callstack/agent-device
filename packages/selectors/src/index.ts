@@ -150,23 +150,24 @@ function projectSelectorExpression(
       );
 }
 
-/** Alternatives can collapse only when their projected keys and values agree. */
+/**
+ * Alternatives collapse only when every branch is a single text term naming the
+ * same value — the one case where a target vocabulary with no `||` can still
+ * express the selector faithfully.
+ */
 function readAgreedTextValue(
   selectors: readonly Selector[],
   textKeys: ReadonlySet<string>,
   textAliases: Readonly<Record<string, string>>,
 ): SelectorProjection {
-  let agreed: { key: string; value: string } | undefined;
-  for (const selector of selectors) {
+  const values = selectors.map((selector) => {
     const term = selector.terms.length === 1 ? selector.terms[0] : undefined;
-    if (!term || !isTextKey(term.key, textKeys, textAliases) || typeof term.value !== 'string')
-      return null;
-    const key = textAliases[term.key] ?? term.key;
-    if (agreed && (agreed.key !== key || agreed.value !== term.value)) return null;
-    agreed = { key, value: term.value };
-  }
-  if (!agreed) return null;
-  return agreed.key === 'text' ? agreed.value : { [agreed.key]: agreed.value };
+    return term && isTextKey(term.key, textKeys, textAliases) && typeof term.value === 'string'
+      ? term.value
+      : undefined;
+  });
+  const first = values[0];
+  return first !== undefined && values.every((value) => value === first) ? first : null;
 }
 
 /** Every term must map into the vocabulary, and at most one may be a text key. */

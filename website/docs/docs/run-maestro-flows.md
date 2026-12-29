@@ -78,7 +78,7 @@ agent-device replay export ./workflows/checkout.ad --out ./maestro/checkout.yaml
 
 Choose a different file for `--out`. If the destination refers to the input script, even through a symbolic link or hard link, the CLI returns `INVALID_ARGS` and leaves the script intact. A separate existing output file is overwritten.
 
-Export escapes regex metacharacters in selector IDs and preserves variable references. `cart.pay` becomes `cart\.pay` so it cannot match `cartXpay`, and `cart.${BUTTON_ID}` becomes `cart\.${BUTTON_ID}`. If the escaped literal exceeds the regex length limit, export reports the source line.
+Export escapes regex metacharacters in selector IDs and preserves variable references. `cart.pay` becomes `cart\.pay` so it cannot match `cartXpay`, and `cart.${BUTTON_ID}` becomes `cart\.${BUTTON_ID}`. Maestro still treats the substituted variable value as a regular expression. If the escaped literal exceeds the regex length limit, export reports the source line.
 
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
 
