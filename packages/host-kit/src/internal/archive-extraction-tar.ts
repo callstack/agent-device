@@ -17,7 +17,7 @@ import {
   type ArchiveManifestEntry,
 } from './archive-safety.ts';
 
-const GUNZIP_CHUNK_SIZE = 256 * 1024;
+const GUNZIP_CHUNK_SIZE = 32 * 1024;
 
 type TarOptions = {
   archivePath: string;
