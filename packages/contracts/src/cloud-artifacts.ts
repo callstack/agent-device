@@ -22,6 +22,8 @@ export type CloudArtifact = {
   url?: string;
   providerSessionId?: string;
   providerArtifactId?: string;
+  /** The daemon artifact id, when the daemon holds the file: download it through `/artifacts/<id>`. */
+  artifactId?: string;
   contentType?: string;
   extension?: string;
   availability?: CloudArtifactAvailability;
