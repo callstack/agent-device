@@ -10,6 +10,62 @@ import { createWebDesktopWorld } from './web-world.ts';
 
 const WEB_URL = 'https://example.test/dashboard';
 
+// A point press below the window reaches nothing in a browser, so a resolved element is acted on
+// through its ref, which the backend scrolls to.
+test('web actions on a resolved element use its ref instead of its point', async () => {
+  await withProviderScenarioResource(createWebDesktopWorld, async ({ daemon, semanticCalls }) => {
+    const observe = { name: 're-observe', command: 'snapshot' };
+    const submit = 'label="Submit order"';
+    await runProviderScenario(daemon, [
+      { name: 'open', command: 'open', positionals: [WEB_URL], flags: { platform: 'web' } },
+      {
+        name: 'click selector',
+        command: 'click',
+        positionals: [submit],
+        // The answer still names what the caller asked for, not the handle that was used.
+        assert: (response) => {
+          assert.match(String(response.json?.result?.data?.message), /^Tapped label=/);
+        },
+      },
+      { name: 'press series', command: 'press', positionals: [submit], flags: { count: 2 } },
+      { name: 'hover selector', command: 'hover', positionals: [submit] },
+      observe,
+      {
+        name: 'click ref with options',
+        command: 'click',
+        positionals: ['@e4'],
+        flags: { count: 2 },
+      },
+      observe,
+      {
+        name: 'fill ref with options',
+        command: 'fill',
+        positionals: ['@e3', 'by ref'],
+        flags: { verify: true },
+      },
+      // The point path is what refuses a read-only or non-text target, so a selector fill keeps it.
+      { name: 'fill selector', command: 'fill', positionals: ['label="Email"', 'by point'] },
+      { name: 'press jitter', command: 'press', positionals: [submit], flags: { jitterPx: 2 } },
+    ]);
+
+    assert.deepEqual(
+      semanticCalls.map((call) => call[1]).filter((name) => name !== 'snapshot'),
+      [
+        'open',
+        'clickRef',
+        'clickRef',
+        'clickRef',
+        'hoverRef',
+        'clickRef',
+        'clickRef',
+        'fillRef',
+        'fill',
+        'click',
+      ],
+    );
+  });
+}, 10_000);
+
 test('Provider-backed integration web desktop flow uses semantic web provider calls', async () => {
   await withProviderScenarioResource(createWebDesktopWorld, async ({ daemon, semanticCalls }) => {
     const screenshotPath = createProviderScenarioTempPath(

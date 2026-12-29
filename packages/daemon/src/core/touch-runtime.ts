@@ -174,10 +174,11 @@ export type BoundTouchExecutor = Readonly<{
   tapPoint?: (
     point: Point,
     options?: Partial<PressPointOptions>,
+    ref?: string,
   ) => Promise<Record<string, unknown>>;
   tapRef?: (ref: string) => Promise<Record<string, unknown> | void>;
   longPressPoint?: (point: Point, durationMs?: number) => Promise<Record<string, unknown>>;
-  hoverPoint?: (point: Point) => Promise<Record<string, unknown>>;
+  hoverPoint?: (point: Point, ref?: string) => Promise<Record<string, unknown>>;
   hoverRef?: (ref: string) => Promise<Record<string, unknown> | void>;
   fillPoint?: (
     point: Point,
@@ -250,10 +251,11 @@ function createTapTouchExecutor(
     : undefined;
   return Object.freeze({
     captureSnapshot,
-    tapPoint: async (point: Point, options: Partial<PressPointOptions> = {}) => {
+    tapPoint: async (point: Point, options: Partial<PressPointOptions> = {}, ref?: string) => {
       const normalized = normalizePressOptions(options, context);
       const result = await bound.runtime.operations.tapPoint({
         point,
+        ref,
         options: normalized,
         ...shared,
       });
@@ -325,8 +327,8 @@ function createHoverTouchExecutor(
   const hoverRef = bound.captured ? bound.runtime.operations.hoverRef : undefined;
   return Object.freeze({
     captureSnapshot,
-    hoverPoint: async (point) => {
-      const result = await bound.runtime.operations.hoverPoint({ point, ...shared });
+    hoverPoint: async (point, ref) => {
+      const result = await bound.runtime.operations.hoverPoint({ point, ref, ...shared });
       return {
         x: point.x,
         y: point.y,
@@ -357,6 +359,7 @@ function createFillTouchExecutor(
         delayMs,
         allowNonHittableCoordinateFallback: options.allowNonHittableCoordinateFallback === true,
         ...(options.target ? { target: options.target } : {}),
+        ref: options.ref,
         ...shared,
       });
       return {

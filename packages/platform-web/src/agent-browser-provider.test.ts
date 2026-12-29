@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { beforeEach, test, vi } from 'vitest';
 import {
+  agentBrowserBatchResult,
   agentBrowserJsonResult,
   managedAgentBrowserCliArgs,
   mkdtempForTestSync,
@@ -91,23 +92,17 @@ test('agent-browser provider maps supported operations to session-scoped JSON co
         ['record', 'start', '/tmp/clip.webm', '--json', '--session', 'web-session'],
         ['screenshot', '--full', '/tmp/page.png', '--json', '--session', 'web-session'],
         ['set', 'viewport', '1280', '900', '--json', '--session', 'web-session'],
-        ['mouse', 'move', '10', '21', '--json', '--session', 'web-session'],
-        ['mouse', 'down', '--json', '--session', 'web-session'],
-        ['mouse', 'up', '--json', '--session', 'web-session'],
+        ['batch', '--bail', '--json', '--session', 'web-session'],
         ['click', '@e3', '--json', '--session', 'web-session'],
         // hover is a bare pointer move: no button transition follows (#1783).
-        ['mouse', 'move', '30', '41', '--json', '--session', 'web-session'],
+        ['batch', '--bail', '--json', '--session', 'web-session'],
         ['hover', '@e5', '--json', '--session', 'web-session'],
-        ['mouse', 'move', '11', '22', '--json', '--session', 'web-session'],
-        ['mouse', 'down', '--json', '--session', 'web-session'],
-        ['mouse', 'up', '--json', '--session', 'web-session'],
+        ['batch', '--bail', '--json', '--session', 'web-session'],
         ['eval', buildSelectFocusedContentEvalScript(11, 22), '--json', '--session', 'web-session'],
         ['batch', '--json', '--session', 'web-session'],
         // The empty fill (#2063) deletes the in-page selection instead of typing zero
         // characters over it, which would leave the old value intact.
-        ['mouse', 'move', '11', '22', '--json', '--session', 'web-session'],
-        ['mouse', 'down', '--json', '--session', 'web-session'],
-        ['mouse', 'up', '--json', '--session', 'web-session'],
+        ['batch', '--bail', '--json', '--session', 'web-session'],
         ['eval', buildSelectFocusedContentEvalScript(11, 22), '--json', '--session', 'web-session'],
         ['press', 'Backspace', '--json', '--session', 'web-session'],
         ['batch', '--json', '--session', 'web-session'],
@@ -121,9 +116,24 @@ test('agent-browser provider maps supported operations to session-scoped JSON co
       ],
     );
     // Typed text reaches the backend only on stdin, never in its process-table-visible argv.
+    const batches = calls
+      .filter((call) => call.args[0] === 'batch')
+      .map((call) => JSON.parse(call.stdin ?? '') as string[][]);
     assert.deepEqual(
-      calls.filter((call) => call.args[0] === 'batch').map((call) => JSON.parse(call.stdin ?? '')),
+      batches.filter((commands) => commands[0]![0] !== 'eval'),
       [[['keyboard', 'type', 'Ada']], [['fill', '@e2', 'Grace']], [['keyboard', 'type', 'hello']]],
+    );
+    // Each point send is one window check followed by the pointer commands.
+    assert.deepEqual(
+      batches
+        .filter((commands) => commands[0]![0] === 'eval')
+        .map((commands) => commands.slice(1).map((command) => command.join(' '))),
+      [
+        ['mouse move 10 21', 'mouse down', 'mouse up'],
+        ['mouse move 30 41'],
+        ['mouse move 11 22', 'mouse down', 'mouse up'],
+        ['mouse move 11 22', 'mouse down', 'mouse up'],
+      ],
     );
   });
 });
@@ -142,6 +152,7 @@ test('agent-browser provider keeps typed text out of argv and error details when
         return agentBrowserJsonResult({ success: true, data: { result: 'selected' } });
       if (cliArgs[0] !== 'batch') return agentBrowserJsonResult({ success: true, data: {} });
       const [command] = JSON.parse(String(options.stdin)) as string[][];
+      if (command![0] === 'eval') return agentBrowserBatchResult(options.stdin);
       // The backend prints the entry list and exits 1 when an entry fails; its error text is not
       // carried, because nothing proves it never quotes the text.
       return agentBrowserJsonResult(
@@ -893,6 +904,53 @@ test('a relative scroll amount reaches agent-browser as pixels, not as the fract
   });
 });
 
+test('agent-browser provider sends no pointer input to a point outside the window', async () => {
+  await withManagedAgentBrowserProvider({ session: 'web-session' }, async (provider) => {
+    const sent: string[] = [];
+    // Runs the provider's own window check against a 640x480 window, the way `--bail` would.
+    const executor = async (
+      _cmd: string,
+      args: readonly string[],
+      options: { stdin?: string | Buffer },
+    ): Promise<ExecResult> => {
+      assert.deepEqual(args.slice(1, 3), ['batch', '--bail']);
+      const [check, ...input] = JSON.parse(String(options.stdin)) as string[][];
+      try {
+        new Function('innerWidth', 'innerHeight', check![1]!)(640, 480);
+      } catch (error) {
+        return agentBrowserJsonResult(
+          [{ command: check, success: false, result: null, error: String(error) }],
+          1,
+        );
+      }
+      sent.push(input[0]!.join(' '));
+      return agentBrowserJsonResult(
+        [check, ...input].map((command) => ({ command, success: true, result: {} })),
+      );
+    };
+    await withCommandExecutorOverride(executor, async () => {
+      await provider.click(0, 0);
+      await provider.click(639, 479);
+      for (const attempt of [
+        () => provider.click(20, 3100),
+        () => provider.click(640, 10),
+        () => provider.click(20, -1),
+        () => provider.hover!(20, 480),
+        () => provider.fill(20, 3100, 'Ada'),
+      ]) {
+        await assert.rejects(attempt, (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.details?.reason, 'window-check-failed');
+          assert.equal(error.details?.dispatched, 'no');
+          assert.match(String(error.details?.agentBrowserError), /outside the 640x480 window/);
+          return true;
+        });
+      }
+    });
+    assert.deepEqual(sent, ['mouse move 0 0', 'mouse move 639 479']);
+  });
+});
+
 test('agent-browser provider fill selects in the page and never presses a select-all shortcut', async () => {
   await withManagedAgentBrowserProvider({ session: 'web-session' }, async (provider) => {
     const calls: AgentBrowserCall[] = [];
@@ -908,7 +966,7 @@ test('agent-browser provider fill selects in the page and never presses a select
     assert.deepEqual(presses, ['Backspace']);
     assert.deepEqual(
       sent.map(([command]) => command),
-      ['mouse', 'mouse', 'mouse', 'eval', 'batch', 'mouse', 'mouse', 'mouse', 'eval', 'press'],
+      ['batch', 'eval', 'batch', 'batch', 'eval', 'press'],
     );
   });
 });
@@ -933,7 +991,7 @@ test('agent-browser provider fill refuses before typing when the click did not r
       });
       assert.deepEqual(
         calls.map((call) => call.args[0]),
-        ['mouse', 'mouse', 'mouse', 'eval'],
+        ['batch', 'eval'],
         `no text, Backspace, Enter, or Tab follows a refused fill of ${JSON.stringify(text)}`,
       );
     }

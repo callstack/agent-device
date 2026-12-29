@@ -22,7 +22,11 @@ import {
   planPostActionObservation,
   type PostActionObservationOptions,
 } from './post-action-observation.ts';
-import { resolveInteractionTarget, type InteractionRequestTarget } from './resolution.ts';
+import {
+  resolvedElementHandle,
+  resolveInteractionTarget,
+  type InteractionRequestTarget,
+} from './resolution.ts';
 import { admitResolvedTarget } from './pre-dispatch-admission.ts';
 import { pointObservationOf } from './target-visibility-stages.ts';
 import { dispatchNativeRefInteraction } from './native-ref-interaction.ts';
@@ -128,6 +132,8 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult> 
       delayMs: options.delayMs,
       allowNonHittableCoordinateFallback: useMaestroNonHittableCoordinateFallback,
       ...resolvedFillTarget(resolved),
+      // Only an explicit @ref fills by handle: the handle skips the point path's editable check.
+      ...(resolved.kind === 'ref' ? resolvedElementHandle(resolved) : {}),
     },
   );
   const formattedBackendResult = toBackendResult(backendResult);
@@ -197,6 +203,7 @@ async function tapCommand(
       jitterPx: options.jitterPx,
       doubleTap: options.doubleTap,
       ...(pointObservation ? { pointObservation } : {}),
+      ...resolvedElementHandle(atRest),
     });
   } catch (error) {
     // Resolution is complete before the backend call. Preserve it out of
@@ -319,6 +326,7 @@ async function tapRefPlanCommand(
           jitterPx: options.jitterPx,
           doubleTap: options.doubleTap,
           ...(pointObservation ? { pointObservation } : {}),
+          ...resolvedElementHandle(member.atRest),
         },
       );
     } catch (error) {
@@ -377,7 +385,7 @@ async function maybeTapRefTarget(
   options: PressCommandOptions,
   action: 'click' | 'press',
 ): Promise<PressCommandResult | null> {
-  if (action !== 'click' || options.target.kind !== 'ref' || !runtime.backend.tapTarget) {
+  if (options.target.kind !== 'ref' || !runtime.backend.tapTarget) {
     return null;
   }
   if (hasNonDefaultTapOptions(options)) return null;

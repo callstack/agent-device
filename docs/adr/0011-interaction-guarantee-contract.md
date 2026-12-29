@@ -32,7 +32,7 @@ Each path independently selected its latency-vs-semantics trade-offs:
 | `runtime-ref` | session snapshot → ref lookup → guards → coordinate tap | full semantics |
 | `target-drag` | independently resolve source + destination → guards → one pointer plan | dual-endpoint drag semantics |
 | `direct-ios-selector` | selector sent to the XCTest runner, which queries and taps natively | avoids a full snapshot round trip |
-| `native-ref` | `backend.tapTarget`/`fillTarget` for `click @ref` / `fill @ref` | avoids resolution round trips |
+| `native-ref` | `backend.tapTarget`/`fillTarget` for `click @ref` / `press @ref` / `fill @ref` | avoids resolution round trips |
 | `coordinate` | raw x/y tap | escape hatch; semantics intentionally minimal |
 | replay/maestro variants | `allowNonHittableCoordinateFallback`, replay-heal | third-party compatibility |
 

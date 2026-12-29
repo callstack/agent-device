@@ -321,12 +321,11 @@ function touchBackendMembers(
     tap: tapPoint
       ? (_context, point, options) => {
           const evidence = textInputEvidence?.(point, options?.pointObservation);
-          return run(() =>
-            tapPoint(point, {
-              ...flags,
-              ...(evidence ? { coordinateTapTextInputEvidence: evidence } : {}),
-            }),
-          );
+          const pressOptions = {
+            ...flags,
+            ...(evidence ? { coordinateTapTextInputEvidence: evidence } : {}),
+          };
+          return run(() => tapPoint(point, pressOptions, options?.ref));
         }
       : undefined,
     tapTarget: tapRef ? (_context, target) => run(() => tapRef(target.ref)) : undefined,
@@ -339,7 +338,9 @@ function touchBackendMembers(
     longPress: longPressPoint
       ? (_context, point, options) => run(() => longPressPoint(point, options?.durationMs))
       : undefined,
-    hover: hoverPoint ? (_context, point) => run(() => hoverPoint(point)) : undefined,
+    hover: hoverPoint
+      ? (_context, point, options) => run(() => hoverPoint(point, options?.ref))
+      : undefined,
     hoverTarget: hoverRef ? (_context, target) => run(() => hoverRef(target.ref)) : undefined,
   };
 }

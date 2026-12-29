@@ -38,6 +38,13 @@ import type {
   WebSnapshotResult,
 } from '@agent-device/contracts/web-provider';
 import {
+  CLICK_INPUT,
+  isBatchEntry,
+  sendPointerInput,
+  type AgentBrowserBatchEntry,
+} from './agent-browser-batch.ts';
+import {
+  AGENT_BROWSER_DOCTOR_HINT,
   AGENT_BROWSER_REFUSAL_REASONS,
   getManagedAgentBrowserStatus,
   mapManagedAgentBrowserError,
@@ -54,8 +61,6 @@ import { uniqueStrings } from '@agent-device/kernel/collections';
 import { DEFAULT_SCROLL_AMOUNT } from '@agent-device/contracts/scroll-gesture';
 
 const AGENT_BROWSER = 'agent-browser';
-const AGENT_BROWSER_DOCTOR_HINT =
-  'Run `agent-device web setup` to install the managed web backend.';
 
 type AgentBrowserProviderOptions = {
   /** The plugin's toolbox; every backend spawn, process read and diagnostic uses its host. */
@@ -110,15 +115,10 @@ export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptio
       await runJson(['set', 'viewport', String(width), String(height)]);
     },
     async click(x, y) {
-      const sends = createAgentBrowserSendLedger(runJson);
-      try {
-        await clickCoordinates(sends.send, x, y);
-      } catch (error) {
-        throw sends.discloseDispatch(error);
-      }
+      await sendPointerInput(runJson, x, y, CLICK_INPUT);
     },
     async hover(x, y) {
-      await movePointer(runJson, x, y);
+      await sendPointerInput(runJson, x, y, []);
     },
     async hoverRef(ref) {
       await runJson(['hover', browserRefSelector(ref)]);
@@ -129,9 +129,10 @@ export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptio
     async fill(x, y, text) {
       // The shared web interactor is coordinate-first; bridge that to low-level
       // browser input until a future ref-targeted web path can call native fill.
-      const sends = createAgentBrowserSendLedger(runJson);
+      // The click's own pointer commands count toward a later failure's disclosure.
+      const clicked = await sendPointerInput(runJson, x, y, CLICK_INPUT);
+      const sends = createAgentBrowserSendLedger(runJson, clicked);
       try {
-        await clickCoordinates(sends.send, x, y);
         const outcome = readSelectFocusedContentOutcome(
           await sends.send(['eval', buildSelectFocusedContentEvalScript(x, y)]),
         );
@@ -195,11 +196,13 @@ type AgentBrowserSend = AgentBrowserRunJson;
  * its failure through the shared rule: `no` survives only while nothing was sent, so a counted
  * send makes the failure `unknown` with `details.dispatchedSteps`.
  */
-function createAgentBrowserSendLedger(runJson: AgentBrowserRunJson): {
+function createAgentBrowserSendLedger(
+  runJson: AgentBrowserRunJson,
+  dispatchedSteps = 0,
+): {
   send: AgentBrowserSend;
   discloseDispatch(error: unknown): unknown;
 } {
-  let dispatchedSteps = 0;
   return {
     send: async (args, run) => {
       const data = await runJson(args, run);
@@ -325,16 +328,6 @@ function distributeIntegerDistance(totalDistance: number, stepCount: number): nu
 
 function buildScrollArgs(direction: string, distance: number | undefined): string[] {
   return ['scroll', direction, ...(distance === undefined ? [] : [String(distance)])];
-}
-
-async function clickCoordinates(send: AgentBrowserSend, x: number, y: number): Promise<void> {
-  await movePointer(send, x, y);
-  await send(['mouse', 'down']);
-  await send(['mouse', 'up']);
-}
-
-async function movePointer(send: AgentBrowserSend, x: number, y: number): Promise<void> {
-  await send(['mouse', 'move', String(Math.round(x)), String(Math.round(y))]);
 }
 
 async function captureAgentBrowserSnapshot(
@@ -473,12 +466,6 @@ function sumPixelStyles(styles: JsonObject, keys: readonly string[]): number | u
   return total;
 }
 
-type AgentBrowserBatchEntry = {
-  command?: unknown;
-  success?: unknown;
-  result?: unknown;
-};
-
 /**
  * The backend answers a batch with one entry per command, echoing each command back, and reports a
  * whole-batch fault as a single object instead of an array. The echo is what pairs an entry to the
@@ -534,12 +521,6 @@ function sameBatchCommand(
     echoed.length === command.length &&
     echoed.every((token, index) => token === command[index])
   );
-}
-
-function isBatchEntry(value: unknown): value is AgentBrowserBatchEntry {
-  // An object with no verdict is not an answer about a ref: treated as a failed entry it would
-  // silently drop that node's geometry, which reads as "this element has no box".
-  return isJsonObject(value) && typeof value.success === 'boolean';
 }
 
 async function runAgentBrowserJson(

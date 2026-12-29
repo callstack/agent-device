@@ -28,7 +28,7 @@ import {
 } from './target-visibility-stages.ts';
 
 /**
- * ADR 0011 native-ref preflight: `click @ref` / `fill @ref` fast paths
+ * ADR 0011 native-ref preflight: `click @ref` / `press @ref` / `fill @ref` fast paths
  * dispatch straight to `backend.tapTarget`/`fillTarget`, and a backend fast
  * path can silently "succeed" — delegation-on-error never triggers there. The
  * ref came from the stored session snapshot, so the node is already in hand:

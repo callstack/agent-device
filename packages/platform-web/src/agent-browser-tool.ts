@@ -367,11 +367,16 @@ export function mapManagedAgentBrowserError(error: unknown): AppError {
  * JSON; these rows are the shapes that JSON can have which prove the round trip went wrong, and
  * the text-entry refusals the entry's own verdict gives.
  */
+export const AGENT_BROWSER_DOCTOR_HINT =
+  'Run `agent-device web setup` to install the managed web backend.';
+
 export const AGENT_BROWSER_REFUSAL_REASONS = {
   // The batch call for a text entry answered with something other than its one echoed entry.
   textEntryResultUnusable: { reason: 'text-entry-result-unusable' },
   // The backend ran the fill or type entry and the page refused it.
   textEntryFailed: { reason: 'text-entry-failed' },
+  // The window check ahead of pointer input failed, so none of that input was sent.
+  windowCheckFailed: { reason: 'window-check-failed' },
   // Every snapshot ref failed to measure, so the capture's refs belong to no live nodes.
   snapshotRefsUnmeasurable: { reason: 'snapshot-refs-unmeasurable' },
   // The batch call answered with something that is not an entry list.

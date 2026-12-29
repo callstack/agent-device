@@ -157,7 +157,10 @@ export type BackendTapOptions = RepeatedInput & {
    * draw evidence about the tap point only from this observation.
    */
   pointObservation?: SurfaceScopedNodes;
-};
+} & BackendElementHandle;
+
+/** The resolved element, for a backend that can act on it instead of on the point. */
+export type BackendElementHandle = { ref?: string };
 
 export type BackendRefTarget = {
   kind: 'ref';
@@ -171,7 +174,7 @@ export type BackendFillOptions = {
   allowNonHittableCoordinateFallback?: boolean;
   /** The resolved node's identity. A backend that reads the point first refuses a different node. */
   target?: ElementTextTarget;
-};
+} & BackendElementHandle;
 
 export type BackendLongPressOptions = {
   durationMs?: number;
@@ -499,7 +502,11 @@ export type AgentDeviceBackend = {
     point: Point,
     options?: BackendLongPressOptions,
   ): Promise<BackendActionResult>;
-  hover?(context: BackendCommandContext, point: Point): Promise<BackendActionResult>;
+  hover?(
+    context: BackendCommandContext,
+    point: Point,
+    options?: BackendElementHandle,
+  ): Promise<BackendActionResult>;
   hoverTarget?(
     context: BackendCommandContext,
     target: BackendRefTarget,

@@ -18,6 +18,7 @@ import type {
 import { describeKeyboardOccludedPointWarning } from '@agent-device/selectors/keyboard-occlusion';
 import { resolveNodeTouchPoint } from '@agent-device/selectors/node-touch-point';
 import type { InteractionAction } from '@agent-device/selectors/interaction-action';
+import type { BackendElementHandle } from '@agent-device/contracts/backend';
 import { assertReplayTargetResolution } from './replay-target-guard.ts';
 import type { ResolveInteractionTargetParams } from './interaction-resolution-request.ts';
 import { resolveRefInteractionTarget } from './ref-target-resolution.ts';
@@ -32,6 +33,11 @@ import {
 } from './target-visibility-stages.ts';
 
 export type { InteractionRequestTarget, ResolvedInteractionTarget };
+
+/** The resolved element's handle, which the web backend acts on so it can scroll to it. */
+export function resolvedElementHandle(resolved: ResolvedInteractionTarget): BackendElementHandle {
+  return { ref: resolved.kind === 'point' ? undefined : resolved.node?.ref };
+}
 
 export async function resolveInteractionTarget(
   runtime: AgentDeviceRuntime,
