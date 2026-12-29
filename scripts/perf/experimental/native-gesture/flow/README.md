@@ -961,3 +961,17 @@ In `web-editor`, clearing Draft left a non-selectable newline. The command
 reported `edit-unconfirmed`. A separate fill with `Fresh` and an append
 with `Fresh` produced `FreshFresh`. In Notes, Return produced a selectable
 newline. Filling with `Real` replaced it without a trailing newline.
+
+### SwiftUI Toggle on a slim iPhone 17, iOS 27.0
+
+After rebasing onto `62f8a82ce9`, a SwiftUI Form with a Toggle named
+`Airplane mode` and identifier `flight` reported a SwiftUI row and an
+unnamed UISwitch child. AXRuntime hit the named row at both (201, 123)
+and (340, 123). The second probe refused the row as a cover before the fix.
+
+The app recorded state transitions with SwiftUI onChange. The first pair
+of presses by ID and label recorded only one transition. Six spaced ID
+presses then alternated the value. Four relaunches with one immediate
+press each switched it on. Four repeats of the original pair each logged
+on then off. The first discrepancy remains unexplained. A delivery receipt
+does not confirm a value change. Do not retry a delivered press.

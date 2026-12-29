@@ -293,3 +293,29 @@ test.each([
   await device.interactions.click(selector('id=wifi'), { session: 'default', ...options });
   assert.deepEqual(taps, [point]);
 });
+
+test.each([
+  { name: 'the enclosing Toggle', change: {}, accepted: true },
+  { name: 'a renamed Toggle', change: { label: 'New' }, accepted: false },
+  { name: 'another identifier', change: { identifier: 'other' }, accepted: false },
+  { name: 'a shifted row', change: { rect: { ...ROW, y: ROW.y + 20 } }, accepted: false },
+  { name: 'a covering button', change: { type: 'Button' }, accepted: false },
+])(
+  'the second hit on $name requires the same switch identity and frame',
+  async ({ change, accepted }) => {
+    const receiver = { type: 'Switch', identifier: 'wifi', label: 'Wi-Fi', rect: ROW, ...change };
+    const { device, taps } = pressDevice(simulatorSnapshot(listTree(toggle({}))), {
+      probeTouchReceiver: async (_context, { point }) =>
+        point.x === ROW_CENTER.x ? { kind: 'target' } : { kind: 'other', receiver },
+    });
+    const result = device.interactions.press(selector('id=wifi'), { session: 'default' });
+    if (accepted) await result;
+    else
+      await assert.rejects(
+        result,
+        ({ details }: AppError) =>
+          details?.reason === 'target_covered' && details.dispatched === 'no',
+      );
+    assert.deepEqual(taps, accepted ? [ON_SWITCH] : []);
+  },
+);

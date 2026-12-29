@@ -244,6 +244,8 @@ async function awaitRest(
   }
 }
 
+type ReceiverCheck = ResolvedInteractionTarget & { toggleOwner?: SnapshotNode };
+
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
 
 /**
@@ -254,7 +256,7 @@ type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' 
 function receiversToConfirm(
   resolved: ResolvedInteractionTarget,
   tap: boolean | undefined,
-): ResolvedInteractionTarget[] {
+): ReceiverCheck[] {
   if (!tap || resolved.kind === 'point' || !resolved.node || !resolved.preAction) return [resolved];
   const innerSwitch = innerSwitchOf(resolved.node);
   if (!innerSwitch) return [resolved];
@@ -262,7 +264,7 @@ function receiversToConfirm(
   if (own.kind !== 'resolved') return [resolved];
   return [
     { ...resolved, point: own.point },
-    { ...resolved, node: innerSwitch },
+    { ...resolved, node: innerSwitch, toggleOwner: resolved.node },
   ];
 }
 
@@ -275,7 +277,7 @@ async function refuseUnreachedTarget(
   runtime: AgentDeviceRuntime,
   options: AdmissionOptions,
   action: ResolveInteractionTargetParams['action'],
-  resolved: ResolvedInteractionTarget,
+  resolved: ReceiverCheck,
   read: <T>(
     read: (signal: AbortSignal | undefined) => Promise<T>,
     until?: 'deadline',
@@ -302,6 +304,18 @@ async function refuseUnreachedTarget(
   );
   if (verdict.kind === 'target' || verdict.kind === 'inapplicable') return;
   if (verdict.kind === 'other') {
+    // AXRuntime can report the enclosing SwiftUI Toggle at both points.
+    // Only the second check has an owner, already checked at the row point.
+    const { toggleOwner } = resolved;
+    const { receiver } = verdict;
+    if (
+      toggleOwner?.identifier?.trim() &&
+      receiver.type === 'Switch' &&
+      receiver.identifier === toggleOwner.identifier &&
+      receiver.label === toggleOwner.label &&
+      areCapturedRectsAtSamePosition(receiver.rect, toggleOwner.rect)
+    )
+      return;
     const error = otherReceiverRefusal(resolved, node, point, action, verdict.receiver);
     if (error) throw error;
     return;
