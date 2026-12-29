@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { deviceLaneLeaf, deviceLanesFor, isDeviceLaneSurface, isUnitTest } from './device-lanes.ts';
 import { selectChecks, type CheckId } from './model.ts';
+import { selectDeviceLane } from '../device-lane-impact.ts';
 import { selectMacosSmoke } from '../apple-ci-impact.ts';
 
 const IOS: readonly CheckId[] = ['replay-ios', 'replay-ios-device'];
@@ -228,4 +229,22 @@ test('the moved differential test selects its macOS lane in a test-only PR', () 
   assert.equal(selected.failOpen, false);
   assert.ok(selected.checks.includes('ios-snapshot-differential'));
   assert.equal(selectMacosSmoke('pull_request', changedFiles).run, true);
+});
+
+test('private tooling skips PR devices but retains main and mixed change coverage', () => {
+  const tooling = [
+    'scripts/layering/platform-package-source-policy.ts',
+    'scripts/capability-matrix/annotations.ts',
+  ];
+  assert.equal(selectMacosSmoke('pull_request', tooling).run, false);
+  assert.equal(selectDeviceLane('pull_request', tooling, ['replay-android']).run, false);
+  assert.equal(selectDeviceLane('push', tooling, ['replay-android']).run, true);
+  assert.equal(
+    selectDeviceLane(
+      'pull_request',
+      [...tooling, 'packages/platform-android/src/perf.ts'],
+      ['replay-android'],
+    ).run,
+    true,
+  );
 });
