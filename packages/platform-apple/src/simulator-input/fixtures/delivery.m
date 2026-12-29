@@ -29,7 +29,7 @@ int main(void) {
     assert(!permissionSubject(@"Allow “Calendar” access?"));
     assert(!permissionSubject(@"Allow “” to use your location?"));
     assert(!permissionSubject(@"Allow “Calendar"));
-    copyProperty = property;
+    hid.copyServiceProperty = property;
     NSDictionary *boot = @{@"Transport": @"CoreDevice", @"Built-In": @1};
     assert(servesDisplay((__bridge CFTypeRef)boot, nil));
     assert(!servesDisplay((__bridge CFTypeRef)boot, @"main"));

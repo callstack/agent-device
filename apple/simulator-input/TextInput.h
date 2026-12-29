@@ -92,15 +92,14 @@ static NSString *fieldValue(id field, NSDictionary *identity) {
 }
 
 static BOOL sendKey(CFTypeRef client, uint32_t page, uint32_t usage) {
-  CFTypeRef (*key)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, Boolean, uint32_t) =
-    dlsym(RTLD_DEFAULT, "IOHIDEventCreateKeyboardEvent");
+  RunnerCreateKeyboardEvent key = hid.createKeyboardEvent;
   if (!key) return NO;
-  CFTypeRef down = key(NULL, mach_absolute_time(), page, usage, true, 0);
-  CFTypeRef up = key(NULL, mach_absolute_time(), page, usage, false, 0);
+  CFTypeRef down = key(kCFAllocatorDefault, mach_absolute_time(), page, usage, true, 0);
+  CFTypeRef up = key(kCFAllocatorDefault, mach_absolute_time(), page, usage, false, 0);
   BOOL ready = down && up && !inputStopped();
   if (ready) {
-    dispatchEvent(client, down);
-    dispatchEvent(client, up);
+    hid.dispatchEvent(client, down);
+    hid.dispatchEvent(client, up);
   }
   if (down) CFRelease(down);
   if (up) CFRelease(up);
@@ -124,7 +123,7 @@ static Outcome sendFieldKey(NSDictionary *plan) {
   const int pid = [plan[@"expectedPid"] intValue];
   id focused = focusedField(pid, field);
   if (!focused) return refused;
-  CFTypeRef client = createClient(NULL);
+  CFTypeRef client = hid.createClient(kCFAllocatorDefault);
   if (!client) return refused;
   // Consumer Eject toggles the software keyboard. Never send it without a fresh key hit.
   const double start = nowMs();
@@ -145,7 +144,7 @@ static BOOL sendEdit(CFTypeRef client, NSString *text) {
   CFTypeRef event = unicodeEvent(NULL, mach_absolute_time(), bytes.bytes, bytes.length, 1, 0);
   if (!event) return NO;
   BOOL ready = !inputStopped();
-  if (ready) dispatchEvent(client, event);
+  if (ready) hid.dispatchEvent(client, event);
   CFRelease(event);
   return ready;
 }
@@ -217,7 +216,7 @@ static Outcome typeText(NSDictionary *plan) {
   }
   // Secure fields can drop a multi-character Unicode event. Confirm each character
   // before sending the next one. AX exposes only the mask and the insertion point.
-  CFTypeRef client = createClient(NULL);
+  CFTypeRef client = hid.createClient(kCFAllocatorDefault);
   if (!client) return selected ? uncertain : refused;
   Outcome result = selected ? uncertain : refused;
   const NSUInteger count = secure && text.length ? text.length : 1;

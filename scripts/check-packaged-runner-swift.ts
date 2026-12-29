@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runCmdSync } from '@agent-device/host-kit/command';
-import { SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES } from '@agent-device/apple-runner';
+import { RUNNER_SHARED_SOURCES } from '@agent-device/apple-runner';
 import {
   PACKAGED_RUNNER_DIR,
   runnerSourceFilesUnder,
@@ -76,16 +76,7 @@ function swiftParseFailures(
   });
 }
 
-/**
- * The packaged UITests target finds the snapshot bridge reader and its shared full-screen header
- * through HEADER_SEARCH_PATHS. Resolve the packaged project's own search paths in the scratch
- * packaging layout: the package ships `apple/snapshot-bridge/` at its root, so at least one entry
- * must land on that directory and carry every file the runner includes by bare name.
- *
- * No other job would miss a broken search path: every xcodebuild lane (smoke-ios-run, smoke-macos,
- * xctest-nightly) compiles the checkout tree, and check-package's clean install never builds the
- * packaged runner — the first compile of that tree is a user's. This is that user's build test.
- */
+// Each group must resolve from a single search path in the installed layout.
 function sharedHeaderFailures(packagedRoot: string): string[] {
   const project = fs.readFileSync(
     path.join(packagedRoot, 'AgentDeviceRunner', 'AgentDeviceRunner.xcodeproj', 'project.pbxproj'),
@@ -96,22 +87,22 @@ function sharedHeaderFailures(packagedRoot: string): string[] {
     return [`${PACKAGED_RUNNER_DIR}: the packaged project declares no HEADER_SEARCH_PATHS.`];
   }
   const srcRoot = path.join(packagedRoot, 'AgentDeviceRunner');
-  const resolvesToReader = searchPath
+  const directories = searchPath
     .split(',')
     .map((entry) => entry.trim().replaceAll('"', ''))
     .filter((entry) => entry.startsWith('$(SRCROOT)/'))
-    .some((entry) =>
-      SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES.every((filename) =>
-        fs.existsSync(path.join(srcRoot, entry.replace('$(SRCROOT)', '.'), filename)),
-      ),
+    .map((entry) => path.join(srcRoot, entry.replace('$(SRCROOT)', '.')));
+  return Object.entries(RUNNER_SHARED_SOURCES)
+    .filter(
+      ([, files]) =>
+        !directories.some((directory) =>
+          files.every((file) => fs.existsSync(path.join(directory, file))),
+        ),
+    )
+    .map(
+      ([group]) =>
+        `${PACKAGED_RUNNER_DIR}: HEADER_SEARCH_PATHS cannot resolve all shared ${group} files for the packaged runner.`,
     );
-  if (!resolvesToReader) {
-    return [
-      `${PACKAGED_RUNNER_DIR}: no HEADER_SEARCH_PATHS entry resolves to every snapshot bridge reader file ` +
-        `from ${path.join(PACKAGED_RUNNER_DIR, 'AgentDeviceRunner')} — a user's xcodebuild cannot compile the runner.`,
-    ];
-  }
-  return [];
 }
 
 function main(): number {

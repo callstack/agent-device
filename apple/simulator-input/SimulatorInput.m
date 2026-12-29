@@ -16,6 +16,7 @@
 // simulator does not say whether it delivered a touch, and the observation service ends the sender.
 
 #import "Contact.h"
+#import "SimulatorHID.h"
 #import "Supervisor.h"
 
 #import <CoreGraphics/CoreGraphics.h>
@@ -28,10 +29,7 @@
 #import <pthread.h>
 #import <spawn.h>
 
-enum { kRange = 1 << 0, kTouch = 1 << 1, kPosition = 1 << 2, kCancel = 1 << 7 };
-enum { kDigitizerEvent = 11, kHand = 3, kFinger = 2, kDigitizerPage = 13, kTouchScreen = 4 };
-static const uint32_t kFieldMajorRadius = (kDigitizerEvent << 16) | 20, kFieldMinorRadius = (kDigitizerEvent << 16) | 21;
-static const uint32_t kFieldDisplayIntegrated = (kDigitizerEvent << 16) | 25;
+enum { kDigitizerPage = 13, kTouchScreen = 4 };
 // The simulator must report the touch-down before the finger may lift, and well before a long press.
 static const double kReceiptLimitMs = 250, kLiftReceiptLimitMs = 500;
 // The app in front: how often it is read, how old a reading may be, and how long the last one before the touch may take.
@@ -41,20 +39,7 @@ static const int kLink = 3;
 static const size_t kMaxPoints = 2000;
 static const double kMaxDurationMs = 10000;
 
-static CFTypeRef (*createHandEvent)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
-                                    double, double, double, double, double, Boolean, Boolean, uint32_t);
-static CFTypeRef (*createFingerEvent)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, double, double,
-                                      double, double, double, Boolean, Boolean, uint32_t);
-static void (*appendEvent)(CFTypeRef, CFTypeRef, uint32_t);
-static void (*setInteger)(CFTypeRef, uint32_t, long);
-static void (*setFloat)(CFTypeRef, uint32_t, double);
-static void (*setSender)(CFTypeRef, uint64_t);
-static void (*setTimeStamp)(CFTypeRef, uint64_t);
-static CFTypeRef (*createClient)(CFAllocatorRef);
-static CFArrayRef (*copyServices)(CFTypeRef);
-static CFTypeRef (*copyProperty)(CFTypeRef, CFStringRef);
-static CFTypeRef (*getRegistryID)(CFTypeRef);
-static void (*dispatchEvent)(CFTypeRef, CFTypeRef);
+static RunnerHIDFunctions hid;
 static int (*copyAttribute)(CFTypeRef, long, CFTypeRef *);
 
 typedef struct {
@@ -94,31 +79,14 @@ typedef struct {
 static Failure fail(NSString *reason, NSString *message) { return (Failure){reason, message}; }
 
 static NSString *resolveFunctions(void) {
-  void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+  NSString *failure = RunnerResolveHIDFunctions(&hid);
+  if (failure) return failure;
   void *ax = dlopen("/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime", RTLD_NOW);
   void *quartz = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_NOW);
   void *backboard = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_NOW);
-  if (!iokit || !ax || !quartz || !backboard) return @"IOKit, AXRuntime, QuartzCore or BackBoardServices";
-  const struct { void *library; const char *name; void **slot; } symbols[] = {
-    {iokit, "IOHIDEventCreateDigitizerEvent", (void **)&createHandEvent},
-    {iokit, "IOHIDEventCreateDigitizerFingerEvent", (void **)&createFingerEvent},
-    {iokit, "IOHIDEventAppendEvent", (void **)&appendEvent},
-    {iokit, "IOHIDEventSetIntegerValue", (void **)&setInteger},
-    {iokit, "IOHIDEventSetFloatValue", (void **)&setFloat},
-    {iokit, "IOHIDEventSetSenderID", (void **)&setSender},
-    {iokit, "IOHIDEventSetTimeStamp", (void **)&setTimeStamp},
-    {iokit, "IOHIDEventSystemClientCreate", (void **)&createClient},
-    {iokit, "IOHIDEventSystemClientCopyServices", (void **)&copyServices},
-    {iokit, "IOHIDServiceClientCopyProperty", (void **)&copyProperty},
-    {iokit, "IOHIDServiceClientGetRegistryID", (void **)&getRegistryID},
-    {iokit, "IOHIDEventSystemClientDispatchEvent", (void **)&dispatchEvent},
-    {ax, "AXUIElementCopyAttributeValue", (void **)&copyAttribute},
-  };
-  for (size_t index = 0; index < sizeof symbols / sizeof *symbols; index++) {
-    *symbols[index].slot = dlsym(symbols[index].library, symbols[index].name);
-    if (!*symbols[index].slot) return @(symbols[index].name);
-  }
-  return nil;
+  if (!ax || !quartz || !backboard) return @"AXRuntime, QuartzCore or BackBoardServices";
+  copyAttribute = dlsym(ax, "AXUIElementCopyAttributeValue");
+  return copyAttribute ? nil : @"AXUIElementCopyAttributeValue";
 }
 
 static id ask(id target, const char *selector) {
@@ -138,7 +106,7 @@ static id frontApp(int *pid) {
 }
 
 static BOOL serviceIs(CFTypeRef service, CFStringRef key, id wanted) {
-  id value = CFBridgingRelease(copyProperty(service, key));
+  id value = CFBridgingRelease(hid.copyServiceProperty(service, key));
   return [value isEqual:wanted];
 }
 
@@ -148,8 +116,8 @@ static BOOL experimental262(void) {
 }
 static BOOL servesDisplay(CFTypeRef service, NSString *uuid) {
   if (uuid) return serviceIs(service, CFSTR("displayUUID"), uuid);
-  if (CFBridgingRelease(copyProperty(service, CFSTR("displayUUID")))) return NO;
-  id integrated = CFBridgingRelease(copyProperty(service, CFSTR("DisplayIntegrated")));
+  if (CFBridgingRelease(hid.copyServiceProperty(service, CFSTR("displayUUID")))) return NO;
+  id integrated = CFBridgingRelease(hid.copyServiceProperty(service, CFSTR("DisplayIntegrated")));
   if (integrated) return [integrated isEqual:@1];
   return serviceIs(service, CFSTR("Transport"), @"CoreDevice") && serviceIs(service, CFSTR("Built-In"), @1);
 }
@@ -170,39 +138,30 @@ static NSString *selectSender(CFTypeRef client, uint64_t *sender) {
   if (builtIn != 1) return @"a single built-in display is required";
   NSString *uuid = ask(display, "uniqueId");
   if (!uuid && !experimental262()) return @"the main display has no identity";
-  NSArray *services = CFBridgingRelease(copyServices(client));
+  NSArray *services = CFBridgingRelease(hid.copyServices(client));
   uint64_t coreDevice = 0, other = 0;
   NSUInteger others = 0;
   for (id item in services) {
     CFTypeRef service = (__bridge CFTypeRef)item;
     if (!serviceIs(service, CFSTR("PrimaryUsagePage"), @(kDigitizerPage)) ||
         !serviceIs(service, CFSTR("PrimaryUsage"), @(kTouchScreen)) || !servesDisplay(service, uuid)) continue;
-    const uint64_t identity = [(__bridge NSNumber *)getRegistryID(service) unsignedLongLongValue];
+    const uint64_t identity = [(__bridge NSNumber *)hid.getServiceRegistryID(service) unsignedLongLongValue];
     if (!identity) continue;
     if (serviceIs(service, CFSTR("Transport"), @"CoreDevice")) coreDevice = coreDevice ? MIN(coreDevice, identity) : identity;
-    else if (!CFBridgingRelease(copyProperty(service, CFSTR("Transport")))) { other = identity; others++; }
+    else if (!CFBridgingRelease(hid.copyServiceProperty(service, CFSTR("Transport")))) { other = identity; others++; }
   }
   *sender = coreDevice ?: others == 1 ? other : 0;
   return *sender ? nil : [NSString stringWithFormat:@"the main display has no usable touchscreen service (%lu without a transport)", (unsigned long)others];
 }
 
 static CFTypeRef createFrame(const ContactFrame *frame, CGSize screen, uint32_t mask, Boolean touching) {
-  const uint64_t time = mach_absolute_time();
-  const Position first = frame->positions[0];
-  CFTypeRef hand = createHandEvent(NULL, time, kHand, 0, 0, mask, 0, first.x / screen.width, first.y / screen.height, 0, 0, 0, touching, touching, 0);
-  if (!hand) return NULL;
-  setInteger(hand, kFieldDisplayIntegrated, 1);
-  for (uint32_t i = 0; i < frame->fingers; ++i) {
+  CGPoint normalized[kMaxContacts];
+  if (frame->fingers > kMaxContacts) return NULL;
+  for (size_t i = 0; i < frame->fingers; ++i) {
     const Position at = frame->positions[i];
-    CFTypeRef finger = createFingerEvent(NULL, time, i + 1, kFinger + i, mask, at.x / screen.width, at.y / screen.height, 0, touching ? 0.5 : 0, 0, touching, touching, 0);
-    if (!finger) { CFRelease(hand); return NULL; }
-    setFloat(finger, kFieldMajorRadius, 0.04);
-    setFloat(finger, kFieldMinorRadius, 0.04);
-    appendEvent(hand, finger, 0);
-    CFRelease(finger);
+    normalized[i] = CGPointMake(at.x / screen.width, at.y / screen.height);
   }
-  setSender(hand, touchscreen);
-  return hand;
+  return SimulatorCreateHandFrame(&hid, touchscreen, normalized, (uint32_t)frame->fingers, mask, touching);
 }
 
 static void *watchLink(void *unused) {
@@ -379,14 +338,14 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     }
     promptMs = contactPromptLimit(answered - asked);
   }
-  CFTypeRef cancel = createFrame(&from, screen, kRange | kTouch | kCancel, false);
+  CFTypeRef cancel = createFrame(&from, screen, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel, false);
 
   // The last steps before the touch-down. The app in front is read here, not taken from an earlier reading.
   readFront();
   // A fresh foreground PID cannot renew an older dialog and button check.
   const double proofAt = dialogReadAt > 0 ? dialogReadAt : atomic_load(&shared.frontAt);
   const double readMs = nowMs() - proofAt;
-  CFTypeRef down = createFrame(&from, screen, kRange | kTouch | kPosition, true);
+  CFTypeRef down = createFrame(&from, screen, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerPosition, true);
   if (!cancel || !down) outcome.failure = fail(@"unavailable", @"the touch events could not be created; nothing was sent");
   else if (atomic_load(&shared.front) != atomic_load(&shared.expected)) {
     outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
@@ -413,7 +372,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
   }
 
   const double began = nowMs();
-  dispatchEvent(client, down);
+  hid.dispatchEvent(client, down);
   CFRelease(down);
   outcome.delivery = @"cancelled";
   // Without this thread the reading grows stale, and the contact is cancelled.
@@ -456,12 +415,12 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
       next.positions[0].y = from.positions[0].y + (to.positions[0].y - from.positions[0].y) * along / distance;
     }
     if (moved(&next, &at)) {
-      CFTypeRef move = createFrame(&next, screen, kPosition, true);
+      CFTypeRef move = createFrame(&next, screen, RunnerDigitizerPosition, true);
       if (!move) {
         outcome.failure = fail(@"unavailable", @"a move could not be created; the contact was cancelled");
         break;
       }
-      dispatchEvent(client, move);
+      hid.dispatchEvent(client, move);
       CFRelease(move);
       at = next;
     }
@@ -479,12 +438,12 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     break;
   }
 
-  CFTypeRef lift = outcome.failure.reason ? NULL : createFrame(&at, screen, kRange | kTouch, false);
+  CFTypeRef lift = outcome.failure.reason ? NULL : createFrame(&at, screen, RunnerDigitizerRange | RunnerDigitizerTouch, false);
   if (!lift && !outcome.failure.reason) outcome.failure = fail(@"unavailable", @"the lift could not be created; the contact was cancelled");
-  setTimeStamp(cancel, mach_absolute_time());
+  hid.setTimeStamp(cancel, mach_absolute_time());
   const double ended = nowMs();
   atomic_store(&shared.lifting, lift != NULL);
-  dispatchEvent(client, lift ?: cancel);
+  hid.dispatchEvent(client, lift ?: cancel);
   write(kLink, "E", 1);
   if (lift) CFRelease(lift);
   CFRelease(cancel);
@@ -584,7 +543,7 @@ static Outcome sendContact(void) {
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
   size_t count = 0;
   ContactFrame *points = parsePlan(plan, screen, &count);
-  CFTypeRef client = createClient(NULL);
+  CFTypeRef client = hid.createClient(kCFAllocatorDefault);
   if (!points || !client || !start(watchLink, NULL)) return outcome;
   atomic_store(&shared.stranger, 0);
   shared.hand = (ContactReceipts){0};
@@ -678,8 +637,8 @@ typedef struct {
 } Ending;
 static void dispatchCancel(void *context) {
   const Ending *ending = context;
-  setTimeStamp(ending->cancel, mach_absolute_time());
-  dispatchEvent(ending->client, ending->cancel);
+  hid.setTimeStamp(ending->cancel, mach_absolute_time());
+  hid.dispatchEvent(ending->client, ending->cancel);
   // The event leaves with the client's queue, not with the call.
   usleep(100000);
 }
@@ -713,9 +672,9 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
     return reportLine(outcome);
   }
   // Prepare cancellation before the sender receives any coordinates.
-  Ending ending = {.client = createClient(NULL)};
+  Ending ending = {.client = hid.createClient(kCFAllocatorDefault)};
   NSString *noSender = ending.client ? selectSender(ending.client, &touchscreen) : @"the simulator has no event system";
-  if (!noSender) ending.cancel = createFrame(points, screen, kRange | kTouch | kCancel, false);
+  if (!noSender) ending.cancel = createFrame(points, screen, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel, false);
   if (ending.cancel && !worker->pid) worker->pid = spawnSender(&worker->link);
   const pid_t sender = ending.cancel ? worker->pid : -1;
   const int link = worker->link;

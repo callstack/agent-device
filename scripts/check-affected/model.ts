@@ -481,11 +481,12 @@ const daemonWireCompatOwnership: OwnershipRule = ({ file }) => {
 
 // The runner compiles the snapshot bridge reader from apple/snapshot-bridge. The directory prefix
 // selects the build for a reader file added there without a second file list in this module; the
-// runner cache key itself hashes only SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES.
+// runner cache key itself hashes only the shared files in RUNNER_SHARED_SOURCES.
 const ownsAppleRunnerBuildSource = (file: string): boolean =>
   file.startsWith('apple/runner/') ||
   file.startsWith('apple/snapshot-presentation/') ||
   file.startsWith('apple/snapshot-bridge/') ||
+  file === 'apple/simulator-input/SimulatorHID.h' ||
   (file.startsWith('packages/apple-runner/src/') && !file.includes('/__tests__/')) ||
   file.endsWith('.swift');
 
@@ -579,6 +580,7 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     owns: (file) =>
       file.startsWith('apple/runner/') ||
       file === 'apple/snapshot-bridge/ForegroundApplicationGeometry.h' ||
+      file === 'apple/simulator-input/SimulatorHID.h' ||
       file === 'scripts/package-apple-runner-source.mjs' ||
       file === 'scripts/strip-swift-comments.mjs',
   },

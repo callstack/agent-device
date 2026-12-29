@@ -22,6 +22,7 @@ export const SIMULATOR_INPUT_BUILD_MS = 60_000;
 /** Every file the binary is made of. A file that is missing here would not rebuild a stale binary. */
 export const SIMULATOR_INPUT_SOURCES = [
   'SimulatorInput.m',
+  'SimulatorHID.h',
   'Contact.h',
   'Supervisor.h',
   'TextInput.h',

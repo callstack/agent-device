@@ -67,6 +67,7 @@ export {
 } from './runner-cache-metadata.ts';
 export {
   SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES,
+  RUNNER_SHARED_SOURCES,
   resolveRunnerDerivedOverride,
 } from './apple-runner-platform.ts';
 export {
