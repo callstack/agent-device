@@ -81,12 +81,6 @@ const hasConnectReason =
   (d) =>
     r.includes(d.runnerConnectFailureReason as RunnerConnectFailureReason);
 /**
- * The connect-timeout path targeted a physical iPhone/iPad while `xcodebuild` is still running
- * (never `build-for-testing` or an already-exited runner).
- */
-const isPhysicalHandheldConnectTimeout: RunnerErrorDetailsMatch = (details) =>
-  details.isPhysicalHandheldAppleDevice === true && details.runnerProcessAlive === true;
-/**
  * The terminal verdict of a runner launch whose cause the launch output itself names — the simulator
  * service this macOS refused to load, or a scoped-set destination this Xcode cannot resolve. It keys on
  * the reason the launch paths publish, never on the tool sentence they quote, so foreign text carrying
@@ -610,7 +604,8 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     // `xcodebuild` is still alive so early exits and post-startup stalls keep their own causes.
     reason: 'physical_device_ui_automation_prompt_pending',
     match: {
-      details: isPhysicalHandheldConnectTimeout,
+      details: (details) =>
+        details.isPhysicalHandheldAppleDevice === true && details.runnerProcessAlive === true,
       toolTextIncludesAll: ['running tests...'],
       toolTextExcludesAny: ["test suite '", 'restarting after unexpected exit'],
     },
