@@ -493,10 +493,10 @@ extension RunnerTests {
 #endif
   }
 
-  /// A coordinate tap's context that needs no windows query, or nil when the tap must resolve its
-  /// window. On an iPhone with one screen the app fills that screen, so the screen in the app's
-  /// orientation is the window frame and the record routes to the screen, so the windows query (three
-  /// XCTest round trips on every tap) would only repeat it.
+  /// A coordinate tap's or long press's context that needs no windows query, or nil when the gesture
+  /// must resolve its window. On an iPhone with one screen the app fills that screen, so the screen
+  /// in the app's orientation is the window frame and the record routes to the screen, so the windows query (three
+  /// XCTest round trips on every gesture) would only repeat it.
   @MainActor
   func deferredWindowTapContext(app: XCUIApplication) -> SynthesizedCoordinateContext? {
 #if os(iOS)

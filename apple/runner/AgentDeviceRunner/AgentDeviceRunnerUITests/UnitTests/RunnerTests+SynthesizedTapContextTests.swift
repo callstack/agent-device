@@ -83,6 +83,23 @@ extension RunnerTests {
   /// preparation to response.
   @MainActor
   func testCoordinateTapCommandOnASoleScreenPhoneLandsWithoutAWindowsQuery() throws {
+    try assertWitnessPressRunsNoWindowsQuery { x, y in
+      #"{"appBundleId":"com.callstack.agentdevice.runner","command":"tap","commandId":"tap-deferred-window","x":\#(x),"y":\#(y),"synthesized":true,"coordinateTapTextInputEvidence":{"targetBundleId":"com.callstack.agentdevice.runner","point":{"x":\#(x),"y":\#(y)},"textInputRects":[]}}"#
+    }
+  }
+
+  /// The long press command takes the same deferred route. A 60 ms hold presses the button.
+  @MainActor
+  func testLongPressCommandOnASoleScreenPhoneLandsWithoutAWindowsQuery() throws {
+    try assertWitnessPressRunsNoWindowsQuery { x, y in
+      #"{"appBundleId":"com.callstack.agentdevice.runner","command":"longPress","commandId":"long-press-deferred-window","x":\#(x),"y":\#(y),"durationMs":60}"#
+    }
+  }
+
+  /// Runs the command `json` builds for the witness button's center, and asserts that it presses the
+  /// button once without an element query.
+  @MainActor
+  private func assertWitnessPressRunsNoWindowsQuery(_ json: (CGFloat, CGFloat) -> String) throws {
     guard tapDefersTheWindowQuery else { return }
     app.launchArguments = ["--agent-device-text-entry-regression", "--agent-device-text-entry-tap-witness"]
     app.launch()
@@ -98,11 +115,9 @@ extension RunnerTests {
     let button = app.buttons["agent-device-tap-witness"]
     XCTAssertTrue(button.waitForFixtureExistence(timeout: appExistenceTimeout))
     let frame = button.frame
-    let tap = try runnerCommandFixture(
-      #"{"appBundleId":"com.callstack.agentdevice.runner","command":"tap","commandId":"tap-deferred-window","x":\#(frame.midX),"y":\#(frame.midY),"synthesized":true,"coordinateTapTextInputEvidence":{"targetBundleId":"com.callstack.agentdevice.runner","point":{"x":\#(frame.midX),"y":\#(frame.midY)},"textInputRects":[]}}"#
-    )
+    let command = try runnerCommandFixture(json(frame.midX, frame.midY))
     let (response, queries) = try countingElementQueries {
-      try executeOnMainPrepared(command: tap, activeApp: app, activeAppBundleId: "com.callstack.agentdevice.runner")
+      try executeOnMainPrepared(command: command, activeApp: app, activeAppBundleId: "com.callstack.agentdevice.runner")
     }
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(queries, 0)

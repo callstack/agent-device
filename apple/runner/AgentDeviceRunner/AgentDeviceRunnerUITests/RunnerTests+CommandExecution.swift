@@ -247,7 +247,7 @@ extension RunnerTests {
       }
       let durationMs = command.durationMs ?? 800
 #if os(iOS)
-      let context = try synthesizedCoordinateContext(app: activeApp)
+      let context = try deferredWindowTapContext(app: activeApp) ?? synthesizedCoordinateContext(app: activeApp)
       switch try performSynthesizedGesture({
         try synthesizedLongPressAt(app: activeApp, x: x, y: y, durationMs: durationMs, context: context)
       }) {
