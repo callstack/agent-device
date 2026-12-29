@@ -448,6 +448,48 @@ test.for([
   },
 );
 
+test('fillAndroid commits once, without a rebind, when the app formats the text into the hint string', async () => {
+  setAndroidTestImeActiveForTests(ANDROID_EMULATOR, true);
+  let committed = false;
+  const calls: (readonly string[])[] = [];
+  const adb: AndroidAdbExecutor = createAndroidSnapshotHelperExecutor({
+    exec: async (args) => {
+      calls.push(args);
+      if (args[1] === 'am' && args[2] === 'broadcast') {
+        if (args.includes(INPUT_ACTION)) committed = true;
+        return imeBroadcastAck(args, { currentText: '' });
+      }
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+    captureXml: () =>
+      `<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" text="(555) 123-4567" hint="(555) 123-4567" hint-showing="${!committed}" focused="true" bounds="[0,0][200,100]"/></hierarchy>`,
+  });
+
+  const result = await withAndroidAdbProvider(
+    { exec: adb, snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT },
+    { serial: ANDROID_EMULATOR.id },
+    async () => await fillAndroid(ANDROID_EMULATOR, 10, 10, '5551234567'),
+  );
+
+  assert.deepEqual(result, {
+    verification: 'unconfirmed',
+    requested: '5551234567',
+    before: null,
+    after: '(555) 123-4567',
+    target: {
+      resourceId: null,
+      className: 'android.widget.EditText',
+      packageName: 'com.example',
+      rect: { x: 0, y: 0, width: 200, height: 100 },
+    },
+  });
+  assert.equal(calls.filter((args) => args.includes(INPUT_ACTION)).length, 1);
+  assert.deepEqual(
+    calls.filter((args) => args[1] === 'ime'),
+    [],
+  );
+});
+
 test('fillAndroid stops on an unconfirmed rebind and leaves the helper for close-time restore', async () => {
   const stateDir = await mkdtempForTest('agent-device-ime-rebind-');
   setAndroidTestImeActiveForTests(ANDROID_EMULATOR, true, stateDir);

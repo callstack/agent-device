@@ -258,7 +258,18 @@ export function isAndroidFillCommitDropped(
   if (verification.ok) return false;
   const input = verification.actualInput;
   if (input && (input.hintShowing === true || input.text === null)) return true;
-  return beforeTarget?.text != null && verification.actual === beforeTarget.text;
+  const before = androidFillValueBefore(beforeTarget);
+  return before !== null && verification.actual === before;
+}
+
+/**
+ * Null for an empty field. Its hint is not an old value: a fill the app formats into the hint
+ * string would read as a field that kept it.
+ */
+function androidFillValueBefore(
+  beforeTarget: AndroidFillVerification['targetInput'],
+): string | null {
+  return beforeTarget ? observedAndroidValue(beforeTarget) || null : null;
 }
 
 export function buildAndroidFillUnconfirmedVerification(
@@ -290,7 +301,7 @@ export function buildAndroidFillUnconfirmedVerification(
   return {
     verification: 'unconfirmed',
     requested,
-    before: beforeTarget.text,
+    before: androidFillValueBefore(beforeTarget),
     after: verification.actual,
     target,
   };
@@ -585,7 +596,7 @@ function textAndroidFillVerification(
  * runner solves with `treatingPlaceholderAsEmpty`); the helper's hint-showing fact is the only
  * way to tell that apart from a real value equal to the hint string (#2063).
  */
-function observedAndroidValue(input: AndroidFillVerificationCandidate): string {
+function observedAndroidValue(input: AndroidFillVerificationNode): string {
   if (input.hintShowing) return '';
   return input.text ?? '';
 }

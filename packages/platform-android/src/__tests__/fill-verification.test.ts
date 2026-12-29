@@ -299,6 +299,19 @@ test('a commit counts as dropped when the field shows its hint or keeps its old 
   assert.equal(isAndroidFillCommitDropped(observed('Jan'), null), false);
 });
 
+test('a value equal to the hint an empty field showed is not its old value', () => {
+  const emptyShowingHint = fillNode('(555) 123-4567', true);
+  const formattedIntoHint = {
+    ok: false,
+    actual: '(555) 123-4567',
+    targetInput: fillNode('(555) 123-4567'),
+    actualInput: fillNode('(555) 123-4567'),
+  };
+
+  assert.equal(isAndroidFillCommitDropped(formattedIntoHint, emptyShowingHint), false);
+  assert.equal(isAndroidFillCommitDropped(formattedIntoHint, fillNode('(555) 123-4567')), true);
+});
+
 test('helper window provenance identifies a custom IME without an adb keyboard probe', async () => {
   const calls: (readonly string[])[] = [];
   const spawnArgs: (readonly string[])[] = [];
