@@ -147,12 +147,9 @@ async function runPrepareAttempt(params: {
   const { device, command, options, signal, attempt, recoveryReason, suspect } = params;
   const connectStartedAt = Date.now();
   assertRunnerStartAdmitsPreparation(device.id, options.startAdmission);
-  const priorStartupFailure = readRunnerStartupFailure(
-    runnerRecycleLedgerKey(options, command),
-    device.id,
-  );
-  if (priorStartupFailure && readRunnerSessionLiveness(device.id)?.liveness !== 'ready') {
-    throw priorStartupFailure;
+  const prior = readRunnerStartupFailure(runnerRecycleLedgerKey(options, command), device.id);
+  if (prior?.blocksNewStart && readRunnerSessionLiveness(device.id)?.liveness !== 'ready') {
+    throw prior.error;
   }
   let sessionPhaseTimeouts: PrepareDeadlinePhaseTimeouts;
   try {
@@ -361,7 +358,10 @@ async function failExhaustedPhysicalStart(
   reason: Parameters<typeof invalidateRunnerSession>[1],
 ): Promise<never> {
   const { device, command, options, session } = params;
-  recordRunnerStartupFailure(runnerRecycleLedgerKey(options, command), device.id, error);
+  recordRunnerStartupFailure(runnerRecycleLedgerKey(options, command), device.id, {
+    error,
+    blocksNewStart: true,
+  });
   await invalidateRunnerSessionBestEffort(session, reason);
   // The request's own deadline also cancels it, and must not hide the first error.
   if ((remainingRequestMs(getRequestDeadlineMs(options.requestId)) ?? 1) > 0) {
@@ -413,9 +413,9 @@ async function executeRunnerCommandAttempt(
   let recycleBootBegun = false;
   const livenessAtEntry = readRunnerSessionLiveness(device.id)?.liveness ?? 'gone';
   try {
-    const priorStartupFailure = readRunnerStartupFailure(recycleKey, device.id);
-    if (priorStartupFailure && (livenessAtEntry === 'gone' || livenessAtEntry === 'stopped')) {
-      throw priorStartupFailure;
+    const prior = readRunnerStartupFailure(recycleKey, device.id);
+    if (prior?.blocksNewStart && (livenessAtEntry === 'gone' || livenessAtEntry === 'stopped')) {
+      throw prior.error;
     }
     // A request that already used a runner session and finds no runner process is about to pay
     // for a recycle boot (~25s): bound that to the per-request recycle budget so a hostile screen
@@ -643,7 +643,7 @@ function resolveRestartStartupTimeoutMs(
 }
 
 function throwIfRestartDeadlineExhausted(
-  recycleKey: string | undefined,
+  recycleKey: ReturnType<typeof runnerRecycleLedgerKey>,
   params: RunnerRestart,
   requestDeadlineMs: number | undefined,
   restartedSession?: RunnerSession,
@@ -667,7 +667,10 @@ function throwIfRestartDeadlineExhausted(
     },
   });
   const failure = discloseDispatch(params.firstError, params.firstAttemptDispatched);
-  recordRunnerStartupFailure(recycleKey, params.device.id, failure);
+  recordRunnerStartupFailure(recycleKey, params.device.id, {
+    error: failure,
+    blocksNewStart: false,
+  });
   throw failure;
 }
 

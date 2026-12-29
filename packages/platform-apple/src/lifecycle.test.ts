@@ -45,6 +45,7 @@ test.each(['coredevice', 'xctest'] as const)(
         stopRunnerSession,
         prewarmRunnerSession,
         notifyRunnerAppRelaunched,
+        hasLiveRunnerSession: async () => true,
       },
     } as unknown as PlatformRuntimeHost;
     const lifecycle = bindAppleApplicationLifecycle({ host, device: selectedDevice, signal });
@@ -522,7 +523,7 @@ test('a physical iOS relaunch still awaits the runner prewarm and ignores the pl
       notifyRunnerAppRelaunched: vi.fn(async () => {
         events.push('reset');
       }),
-      hasLiveRunnerSession: vi.fn(async () => false),
+      hasLiveRunnerSession: vi.fn(async () => true),
     },
   } as unknown as PlatformRuntimeHost;
   const lifecycle = bindAppleApplicationLifecycle({
