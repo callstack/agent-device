@@ -122,20 +122,6 @@ test('web wait absent propagates a browser tool failure on the first read', asyn
   assert.equal(read.mock.calls.length, 1);
 });
 
-test('a mixed selector cannot disappear between the DOM and tree reads', async () => {
-  const device = absentDevice([snapshot()], 'web');
-  let ids: string[] = [];
-  device.backend.readTestIds = async () => ids;
-  device.backend.captureSnapshot = async () => {
-    ids = ['reply-beta'];
-    return snapshot('Reply');
-  };
-  await assert.rejects(
-    device.selectors.is({ predicate: 'absent', selector: 'id=reply-beta || label=Loading' }),
-    (error: unknown) => error instanceof AppError && error.details?.observation === 'unsettled',
-  );
-});
-
 test('web compound waits preserve snapshot failures after a successful DOM read', async () => {
   const failure = new AppError('COMMAND_FAILED', 'invalid snapshot');
   const device = absentDevice([failure], 'web');

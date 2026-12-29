@@ -1114,7 +1114,7 @@ agent-device alert accept --label "Beim Verwenden der App erlauben"
 ```
 
 - Prefer `wait text` or a selector wait over a fixed `wait <ms>`. A fixed wait takes one nonnegative duration in milliseconds. Selector waits resolve selectors the same way as `click` and `is`.
-- `wait absent <selector>` is strict absence: it passes only when a complete, readable capture has zero matches, so off-screen matches keep it pending. On web, ID checks skip elements hidden by CSS and cross-origin frames. It refuses `--scope` and `--depth`.
+- `wait absent <selector>` requires zero matches in a complete, readable capture. Off-screen matches keep it pending. It refuses `--scope` and `--depth`. See [Web ID checks](#assertions).
 - `wait text <value>` never matches an editable field by its current value. So `wait text` after `fill` waits until the app shows that text elsewhere, for example after Save. To check the field itself, use `is text <selector> <value>` or `get text`.
 - `wait @ref` waits for the ref's label text, so a duplicate label can match another element. You can add one nonnegative timeout in milliseconds, as in `wait @e12 2000`. To wait for one field, use a selector such as `wait 'id="email"'`.
 - Wait failures carry `error.details.reason`; see [error reasons](/docs/error-reasons#wait). Retry `wait_capture_stalled` and `wait_runner_restart_exhausted`. Retry `wait_readiness_exhausted` with a timeout that covers the iOS runner start. `wait_target_absent`, `wait_target_present`, `wait_stable_timeout`, and `wait_deadline_exceeded` mean the screen did not reach the expected state in time. `wait_landmark_identity_mismatch` comes from a replay guard. `predicate_failed` means strict `wait absent` could not prove absence because no valid capture arrived.
@@ -1621,8 +1621,8 @@ agent-device is text 'id="greeting"' "Welcome back"
 - `is text` compares the same text that `get text` prints. When a selector matches several elements, both answer only if every match shows the same complete, non-empty text; otherwise they fail with `AMBIGUOUS_MATCH`.
 - `is visible` passes when the element is in the visible viewport. `is exists` only checks that the selector matches.
 - `is checked` passes only on a switch, checkbox, or radio that is explicitly checked. An iOS `mixed` state fails it.
-- On web, `is absent` and `wait absent` check `data-testid` on rendered elements in the page and readable frames, including elements without snapshot refs. They skip cross-origin frames. For a compound selector such as `id=toast text=Saved`, a snapshot miss proves absence only if the snapshot accounts for every occurrence of the ID on the page.
-- `is absent` passes only when a complete, readable, settled capture has zero matches. It does not mean hidden, and it refuses `--scope` and `--depth`.
+- `is absent` requires zero matches in a complete, readable, settled capture. It refuses `--scope` and `--depth`. Hidden matches still count if the capture includes them.
+- On web, `is absent` and `wait absent` check `data-testid` in the page and readable frames, even without snapshot refs. They skip CSS-hidden elements and cross-origin frames. For compound selectors such as `id=toast text=Saved`, the snapshot must account for every rendered occurrence of the ID to prove absence.
 - Any other predicate about one element fails with `AMBIGUOUS_MATCH` when the selector matches several nodes; that is not a missing element. The error lists up to five candidate refs, so you can act on one directly. See [Selectors](/docs/selectors#find-an-element).
 - On iOS, React Native text appears as two nodes with the same label. `is`, `get attrs`, and replay treat the pair as one; `find ... list` and `snapshot --json` show both.
 - On the web, static page text is readable by `wait text`, `find text`, `get text`, and `text=`, but it has no ref and is never a tap target. Use `text=` for page text, or add `editable=true` to name a field.

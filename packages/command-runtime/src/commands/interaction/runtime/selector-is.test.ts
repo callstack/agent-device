@@ -176,28 +176,19 @@ test('runtime is absent passes when the selector has no match', async () => {
 
 test('web is absent reads test IDs only for selectors that need them', async () => {
   const button = { index: 0, depth: 0, type: 'Button', label: 'Reply' };
-  const snapshot = makeSnapshotState([button]);
-  let captures = 0;
+  const device = createSelectorDevice(makeSnapshotState([button]));
+  const captures: (BackendSnapshotOptions | undefined)[] = [];
   let reads = 0;
-  let captureOptions: BackendSnapshotOptions | undefined;
-  const device = createAgentDevice({
-    backend: {
-      platform: 'web',
-      readTestIds: async () => {
-        reads += 1;
-        return [' Reply-Beta '];
-      },
-      captureSnapshot: async (_context, options) => {
-        captures += 1;
-        captureOptions = options;
-        const identifier = options?.includeRects ? 'reply-beta' : undefined;
-        return { snapshot: makeSnapshotState([{ ...button, identifier }]) };
-      },
-    } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
-    sessions: createMemorySessionStore([{ name: 'default', snapshot }]),
-    policy: localCommandPolicy(),
-  });
+  device.backend.platform = 'web';
+  device.backend.readTestIds = async () => {
+    reads += 1;
+    return [' Reply-Beta '];
+  };
+  device.backend.captureSnapshot = async (_context, options) => {
+    captures.push(options);
+    const identifier = options?.includeRects ? 'reply-beta' : undefined;
+    return { snapshot: makeSnapshotState([{ ...button, identifier }]) };
+  };
 
   const result = await device.selectors.is({
     session: 'default',
@@ -211,22 +202,22 @@ test('web is absent reads test IDs only for selectors that need them', async () 
     selector: 'label="Removed row"',
     matches: 0,
   });
-  assert.equal(captures, 1);
+  assert.equal(captures.length, 1);
   assert.equal(reads, 0);
-  assert.equal(captureOptions?.includeRects, false);
-  assert.equal(captureOptions?.depth, undefined);
-  assert.equal(captureOptions?.scope, undefined);
+  assert.equal(captures[0]?.includeRects, false);
+  assert.equal(captures[0]?.depth, undefined);
+  assert.equal(captures[0]?.scope, undefined);
 
   await assert.rejects(
     device.selectors.is({ predicate: 'absent', selector: 'label=Gone || id=reply-beta' }),
     (error: unknown) => error instanceof AppError && error.details?.observation === 'present',
   );
 
-  assert.equal(captureOptions?.includeRects, false);
+  assert.equal(captures[1]?.includeRects, false);
   await device.selectors.is({ predicate: 'absent', selector: 'id=missing role=button' });
-  assert.equal(captures, 2);
+  assert.equal(captures.length, 2);
   await device.selectors.is({ predicate: 'absent', selector: 'id=reply-beta label=Other' });
-  assert.equal(captureOptions?.includeRects, true);
+  assert.equal(captures[2]?.includeRects, true);
 });
 
 test('web is absent cannot rule out a compound match when one test ID lacks a ref', async () => {
@@ -240,6 +231,23 @@ test('web is absent cannot rule out a compound match when one test ID lacks a re
   await assert.rejects(
     device.selectors.is({ predicate: 'absent', selector: 'id=toast text=Saved' }),
     (error: unknown) => error instanceof AppError && error.details?.observation === 'unreadable',
+  );
+});
+
+test('a mixed selector cannot disappear between the DOM and tree reads', async () => {
+  const snapshot = makeSnapshotState([{ index: 0, depth: 0, type: 'Button', label: 'Reply' }]);
+  let ids: string[] = [];
+  const device = createSelectorDevice(snapshot, {
+    captureSnapshot: () => {
+      ids = ['reply-beta'];
+      return { snapshot };
+    },
+  });
+  device.backend.platform = 'web';
+  device.backend.readTestIds = async () => ids;
+  await assert.rejects(
+    device.selectors.is({ predicate: 'absent', selector: 'id=reply-beta || label=Loading' }),
+    (error: unknown) => error instanceof AppError && error.details?.observation === 'unsettled',
   );
 });
 
