@@ -82,7 +82,7 @@ test('hands the finalizer no fps when the caller asked for none', async () => {
 
   expect(requests).toHaveLength(1);
   expect(requests[0]).not.toHaveProperty('fps');
-  expect(requests[0]).not.toHaveProperty('completedWrite');
+  expect(requests[0]).not.toHaveProperty('outputWritten');
 });
 
 test('a collected simulator copy hands the caller fps to the finalizer, and none when unset', async () => {
@@ -115,7 +115,7 @@ test('a collected simulator copy hands the caller fps to the finalizer, and none
     });
 
     expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({ startedAt: 1_700_000_000_456, completedWrite: 'copy' });
+    expect(requests[0]).toMatchObject({ startedAt: 1_700_000_000_456, outputWritten: true });
     if (fps === undefined) expect(requests[0]).not.toHaveProperty('fps');
     else expect(requests[0]).toMatchObject({ showTouches: true, fps });
   }

@@ -69,32 +69,29 @@ test('requires stable playable media before publishing finalization telemetry', 
   expect(result).toEqual({ telemetryPath: '/tmp/capture.telemetry.json' });
 });
 
-test.each(['copy', 'download'] as const)(
-  'a completed %s skips only stability polling',
-  async (completedWrite) => {
-    const finalize = createScreenRecordingFinalizer(createLiveTestHostEnvironment());
-    const input = {
-      outputPath: '/tmp/capture.mp4',
-      completedWrite,
-      showTouches: true,
-      gestureEvents: [{ kind: 'tap' as const, tMs: 500, x: 10, y: 20 }],
-      targetLabel: 'test recording',
-    };
-    video.playable.mockResolvedValueOnce(false);
-    await expect(finalize.complete(input)).rejects.toMatchObject({
-      details: { reason: 'recording-output-unplayable', retriable: true },
-    });
-    expect(telemetry).not.toHaveBeenCalled();
-    expect(overlay).not.toHaveBeenCalled();
+test('a completed write skips only stability polling', async () => {
+  const finalize = createScreenRecordingFinalizer(createLiveTestHostEnvironment());
+  const input = {
+    outputPath: '/tmp/capture.mp4',
+    outputWritten: true as const,
+    showTouches: true,
+    gestureEvents: [{ kind: 'tap' as const, tMs: 500, x: 10, y: 20 }],
+    targetLabel: 'test recording',
+  };
+  video.playable.mockResolvedValueOnce(false);
+  await expect(finalize.complete(input)).rejects.toMatchObject({
+    details: { reason: 'recording-output-unplayable', retriable: true },
+  });
+  expect(telemetry).not.toHaveBeenCalled();
+  expect(overlay).not.toHaveBeenCalled();
 
-    await finalize.complete(input);
-    expect(video.stable).not.toHaveBeenCalled();
-    expect(video.playable).toHaveBeenCalledTimes(2);
-    expect(telemetry).toHaveBeenCalledOnce();
-    expect(overlay.mock.calls[0]![0].deadline).toBe(video.playable.mock.calls[1]![1].deadline);
-    expect(video.isPlayable).toHaveBeenCalledOnce();
-  },
-);
+  await finalize.complete(input);
+  expect(video.stable).not.toHaveBeenCalled();
+  expect(video.playable).toHaveBeenCalledTimes(2);
+  expect(telemetry).toHaveBeenCalledOnce();
+  expect(overlay.mock.calls[0]![0].deadline).toBe(video.playable.mock.calls[1]![1].deadline);
+  expect(video.isPlayable).toHaveBeenCalledOnce();
+});
 
 test('names the retry and the escape for a recording that never became playable', async () => {
   video.playable.mockResolvedValueOnce(false);
