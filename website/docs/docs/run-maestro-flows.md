@@ -78,6 +78,8 @@ agent-device replay export ./workflows/checkout.ad --out ./maestro/checkout.yaml
 
 Choose a different file for `--out`. If the destination refers to the input script, even through a symbolic link or hard link, the CLI returns `INVALID_ARGS` and leaves the script intact. A separate existing output file is overwritten.
 
+Export escapes regex metacharacters in literal selector IDs. For example, `press id="cart.pay"` exports as `tapOn` with `id: cart\.pay`, so it does not match `cartXpay`. If escaping exceeds the regex length limit, export reports the source line. IDs with variable references such as `${BUTTON_ID}` pass through unchanged.
+
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
 
 Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can switch between apps and return to the original app. The first app remains the flow's default `appId`; relaunch options and app-specific deep links stay attached to their authored targets.

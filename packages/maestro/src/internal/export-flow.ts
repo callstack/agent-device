@@ -6,6 +6,7 @@ import { formatMaestroPoint } from './export-points.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
 import type { ConvertedAction, MaestroExportCommand, MaestroExportConfig } from './export-types.ts';
 import { NAVIGATION_ACTION_CONVERTERS } from './export-navigation.ts';
+import { maestroPatternForLiteralId } from './selector-regex.ts';
 import { stringifyMaestroYamlDocuments } from './export-yaml.ts';
 
 export type MaestroExportWarning = {
@@ -59,9 +60,17 @@ export function exportReplayActionsToMaestro(
   };
   const commands: MaestroExportCommand[] = [];
 
+  const resolveSelector = (expression: string) => {
+    const selector = options.resolveSelector(expression);
+    if (!selector || typeof selector === 'string' || typeof selector.id !== 'string')
+      return selector;
+    const id = maestroPatternForLiteralId(selector.id);
+    return id === null ? null : { ...selector, id };
+  };
+
   for (const [index, action] of actions.entries()) {
     const line = options.actionLines?.[index] ?? index + 1;
-    const converted = convertAction(action, options.resolveSelector);
+    const converted = convertAction(action, resolveSelector);
     switch (converted.kind) {
       case 'commands':
         commands.push(...converted.commands);
