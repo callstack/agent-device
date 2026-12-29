@@ -65,7 +65,7 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
   });
 
   test(
-    'the helper verifies permission subjects, touchscreen ownership and delivery receipts',
+    'the helper verifies permission subjects, touchscreen ownership and separate delivery and foreground PIDs',
     async () => {
       const binary = path.join(dir, 'delivery');
       await compile([

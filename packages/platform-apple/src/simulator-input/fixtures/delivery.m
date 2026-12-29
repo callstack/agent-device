@@ -47,7 +47,8 @@ int main(void) {
 
     DeliveryObserver *listener = [DeliveryObserver new];
     shared.fingers = 2;
-    atomic_store(&shared.expected, 42);
+    atomic_store(&shared.expected, 13);
+    atomic_store(&shared.receiver, 42);
     atomic_store(&shared.observing, true);
     reportsTouchDown = YES;
     [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
@@ -98,8 +99,8 @@ int main(void) {
     [listener touchUpOccuredForIdentifier:0 detached:NO context:0 pid:42];
     assert(shared.hand.anonymousLifts == 0);
     atomic_store(&shared.lifting, true);
-    [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:43];
-    assert(!atomic_load(&shared.lifted) && atomic_load(&shared.stranger) == 43);
+    [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:13];
+    assert(!atomic_load(&shared.lifted) && atomic_load(&shared.stranger) == 13);
     atomic_store(&shared.stranger, 0);
     [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
     [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
@@ -109,6 +110,19 @@ int main(void) {
 
     size_t count = 0;
     CGSize screen = CGSizeMake(390, 844);
+    NSMutableDictionary *copyPlan = [@{@"points":@[@[@0,@10,@20],@[@20,@10,@20]], @"expectedPid":@13, @"sharingPid":@42, @"settled":@NO} mutableCopy];
+    ContactFrame *copyTap = parsePlan(copyPlan, screen, &count);
+    assert(copyTap && count == 2);
+    free(copyTap);
+    for (NSNumber *badPid in @[@13, @0, @1.5]) {
+      copyPlan[@"sharingPid"] = badPid;
+      assert(!parsePlan(copyPlan, screen, &count));
+    }
+    copyPlan[@"sharingPid"] = @42;
+    for (NSArray *badEnd in @[@[@20,@50,@20], @[@500,@10,@20]]) {
+      copyPlan[@"points"] = @[@[@0,@10,@20],badEnd];
+      assert(!parsePlan(copyPlan, screen, &count));
+    }
     NSArray *pair = @[@0,@10,@20,@30,@40];
     NSArray *end = @[@100,@20,@20,@30,@10];
     NSMutableDictionary *plan = [@{@"points":@[pair,end], @"expectedPid":@42, @"settled":@NO} mutableCopy];

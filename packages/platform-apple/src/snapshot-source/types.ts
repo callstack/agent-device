@@ -38,6 +38,7 @@ export type SnapshotBridgeSourceRequest<Target extends SnapshotBridgeTarget> = R
   surfaceHostExecutables?: readonly string[];
   /** Refuse unless the target's window measures full screen before and after the read. */
   requireFullScreenWindow?: true;
+  forPress?: true;
   limits?: Partial<SnapshotSourceLimits>;
   signal?: AbortSignal;
 }>;

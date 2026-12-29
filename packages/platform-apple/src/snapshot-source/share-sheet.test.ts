@@ -17,11 +17,12 @@ const frame = 'XC_kAXXCAttributeFrame';
 const children = 'XC_kAXXCAttributeChildren';
 const label = 'XC_kAXXCAttributeLabel';
 
-test('share sheets require a verified scene, local coordinates and a read-only capture', () => {
+test('share sheets require a verified scene, local coordinates and a selector press for input', () => {
   const box = { X: 9, Y: 501, Width: 384, Height: 364 };
   const decode = (
     options: {
       pid?: number;
+      title?: string;
       id?: string;
       x?: number;
       proof?: boolean;
@@ -36,7 +37,8 @@ test('share sheets require a verified scene, local coordinates and a read-only c
     });
     const action = {
       [application]: options.nested ? 'AXRemoteElement' : 'UIActivityActionHorizontalCell',
-      [label]: 'Copy',
+      [label]: options.title ?? 'Copy',
+      XC_kAXXCAttributeIdentifier: 'actionGroupCell',
       [frame]: { X: 20, Y: 230, Width: 82, Height: 100 },
       [children]: [],
     };
@@ -47,15 +49,19 @@ test('share sheets require a verified scene, local coordinates and a read-only c
       XC_kAXXCAttributeIdentifier: options.id ?? 'ShareSheet.RemoteContainerView',
     });
     return decodeSnapshotBridgeTree(
-      wrap('Application', container),
-      { truncated: options.truncated ?? false, requireFullScreenWindow: options.proof ?? false },
+      wrap('Application', container, { [frame]: { X: 0, Y: 0, Width: 402, Height: 874 } }),
+      { truncated: options.truncated ?? false, refuseShareSheet: options.proof ?? false },
       limits,
     );
   };
   const { nodes } = decode();
   assert.equal(nodes.at(-1)?.pid, 73);
   assert.deepEqual(nodes.at(-1)?.rect, { x: 29, y: 731, width: 82, height: 100 });
-  assert.ok(nodes.every((n) => n.hittable === false));
+  assert.deepEqual(
+    nodes.filter((n) => n.hittable).map((n) => n.label),
+    ['Copy'],
+  );
+  assert.ok(decode({ title: 'Send' }).nodes.every((n) => n.hittable === false));
   for (const options of [
     { pid: 0 },
     { id: 'other' },

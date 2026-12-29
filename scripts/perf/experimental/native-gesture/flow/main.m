@@ -224,6 +224,9 @@ static WKWebView *webView(CGRect frame) {
     }
     if ([scenario isEqual:@"share"]) {
         UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[@"Example"] applicationActivities:nil];
+        share.completionWithItemsHandler = ^(UIActivityType activity, BOOL completed, NSArray *items, NSError *error) {
+            logEvent(@"share", @{@"activity":activity ?: @"", @"completed":@(completed), @"error":@(error.code)});
+        };
         [self presentViewController:share animated:YES completion:nil];
     }
     if ([scenario isEqual:@"alert"] || [scenario isEqual:@"sheet"]) {

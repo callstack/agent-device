@@ -59,7 +59,8 @@ static int (*copyAttribute)(CFTypeRef, long, CFTypeRef *);
 
 typedef struct {
   _Atomic bool stop;              // the other side ended, or a signal came
-  _Atomic int expected;           // the only process that may get the touch
+  _Atomic int expected;           // foreground app
+  _Atomic int receiver;           // verified delivery process
   _Atomic bool observing;         // reports from before the touch-down do not count
   ContactReceipts hand;
   unsigned fingers;
@@ -250,7 +251,7 @@ static BOOL reportsTouchDown;
 // A report without a process proves nothing, neither for the contact nor against it.
 - (BOOL)isExpected:(int)pid {
   if (!atomic_load(&shared.observing) || pid <= 0) return NO;
-  if (pid == atomic_load(&shared.expected)) return YES;
+  if (pid == atomic_load(&shared.receiver)) return YES;
   atomic_store(&shared.stranger, pid);
   return NO;
 }
@@ -518,6 +519,10 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
   if (![first isKindOfClass:NSArray.class] || first.count < 3 || first.count > 1 + 2 * kMaxContacts || first.count % 2 == 0) return NULL;
   const size_t fingers = (first.count - 1) / 2;
   if (settled.boolValue && fingers != 1) return NULL;
+  NSNumber *sharing = plan[@"sharingPid"];
+  if (sharing && (![sharing isKindOfClass:NSNumber.class] || sharing.intValue <= 0 ||
+      sharing.doubleValue != sharing.intValue || [sharing isEqual:expected] || settled.boolValue ||
+      fingers != 1 || rows.count != 2 || plan[@"alert"])) return NULL;
   ContactFrame *points = calloc(rows.count, sizeof *points);
   if (!points) return NULL;
   for (NSUInteger index = 0; index < rows.count; index++) {
@@ -535,6 +540,7 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
       points[index].positions[i] = (Position){x, y};
     }
   }
+  if (sharing && (moved(points, &points[1]) || points[1].ms != 20)) goto invalid;
   *count = rows.count;
   if (points[*count - 1].ms <= 0 || (settled.boolValue && !moved(points, &points[*count - 1]))) goto invalid;
   return points;
@@ -589,6 +595,7 @@ static Outcome sendContact(void) {
   atomic_store(&shared.answers, 0);
   const BOOL settled = [plan[@"settled"] boolValue];
   atomic_store(&shared.expected, [plan[@"expectedPid"] intValue]);
+  atomic_store(&shared.receiver, [(plan[@"sharingPid"] ?: plan[@"expectedPid"]) intValue]);
   atomic_store(&shared.askedAt, -1);
   int front = 0;
   id wrapper = ask(frontApp(&front), "uiElement");

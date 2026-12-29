@@ -129,6 +129,7 @@ export type SnapshotSourceChannel<Target extends SnapshotRouteTarget> = Readonly
         surfaceHostExecutables?: readonly string[];
         /** Refuse unless the target's window measures full screen before and after the read. */
         requireFullScreenWindow?: true;
+        forPress?: true;
       }>,
     ): Promise<SnapshotSourceOutcome>;
     close(): Promise<void>;
@@ -323,6 +324,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
         target,
         hint: deriveIosCaptureHint(request),
         signal,
+        ...(input.forPress && proofRequired ? { forPress: true as const } : {}),
         ...bridgeReadChecks(foreground === 'unknown', proofRequired),
       });
       if (outcome.stage === 'failed') {

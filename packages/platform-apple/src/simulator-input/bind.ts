@@ -38,12 +38,14 @@ import {
   type NativeAxHit,
 } from '../native-ax/hit-test.ts';
 import type { AppleSnapshotRoute } from '../snapshot-route.ts';
+import { isShareCopy, isShareDismiss } from '../snapshot-source/tree.ts';
 
 type ReceiverProof = Readonly<{
   app: string;
   point: Point;
   ownerPid: number;
   hit: NativeAxHit;
+  shareAction?: 'copy' | 'dismiss';
 }>;
 
 function refuse(reason: string): never {
@@ -115,11 +117,51 @@ export function bindNativeSimulatorInput(
       hit.node.visibleToUser === false
     )
       refuse('no named app receiver');
-    const { rect } = hit.node;
-    if (!inside(rect, point.x, point.y)) refuse('point outside hit');
+
     // Interactive presentation can hide duplicate receivers. Compare the complete acquisition.
     const tree = prior ? readSnapshotCompleteTree(snapshot) : snapshot.nodes;
     if (!tree) refuse('no receiver tree');
+    const sheet = tree.find(
+      (n) =>
+        n.role === 'AXRemoteElement' &&
+        n.pid !== pid &&
+        n.parentIndex !== undefined &&
+        tree[n.parentIndex]?.role === '_UIScenePresentationView',
+    );
+    if (sheet) {
+      if (!prior || !sheet.rect || !sheet.pid || app === SPRINGBOARD_BUNDLE_ID)
+        refuse('no share sheet proof');
+      const copy = hit.pid === sheet.pid && isShareCopy(hit.node);
+      const dismiss = hit.pid === pid && isShareDismiss(hit.node);
+      if ((!copy && !dismiss) || inside(sheet.rect, x, y) !== copy)
+        refuse('unverified share sheet action');
+      // The service reports scene-local frames. Keep the original hit for the second probe.
+      const local = hit.node.rect;
+      const rect = copy
+        ? { ...local, x: local.x + sheet.rect.x, y: local.y + sheet.rect.y }
+        : local;
+      const mapped = { ...hit.node, rect };
+      const matches = tree.filter((n) => n.pid === hit.pid && isSameElement(n, mapped));
+      const matched = matches[0];
+      if (!matched || matches.length !== 1 || matched.hittable !== true || !inside(rect, x, y))
+        refuse('share sheet receiver changed');
+      readSignal.throwIfAborted();
+      const proof: ReceiverProof = {
+        app,
+        point,
+        hit,
+        ownerPid: pid,
+        shareAction: copy ? 'copy' : 'dismiss',
+      };
+      return {
+        proof,
+        rect,
+        nodes: snapshot.nodes,
+        matched,
+      };
+    }
+    const { rect } = hit.node;
+    if (!inside(rect, point.x, point.y)) refuse('point outside hit');
     const matched = matchingReceiver(tree, hit, pid);
     if (!matched) refuse('receiver is absent or ambiguous');
     if (
@@ -139,17 +181,19 @@ export function bindNativeSimulatorInput(
   ) {
     const { proof, nodes, matched } = await receiver(app, point, signal, snapshot);
     if (
+      'shareAction' in proof ||
       matched.identifier !== identifier ||
       nodes?.filter((n) => n.identifier === identifier).length !== 1
     )
       refuse('target changed or is ambiguous');
     return { proof, matched };
   }
-  async function press({ point, hit, ownerPid }: ReceiverProof, durationMs: number) {
+  async function press({ point, hit, ownerPid, shareAction }: ReceiverProof, durationMs: number) {
     if (!route.nativeHitTest) refuse('receiver probe is unavailable');
     const { pid, node } = hit;
     await sendSimulatorContact({
-      // WebContent owns the AX button. The app still receives the physical contact.
+      // SharingUIService receives its own touches. WebKit delivers through the host app.
+      ...(shareAction === 'copy' ? { sharingPid: pid } : {}),
       ...target(ownerPid),
       beforeDispatch: async () => {
         const current = await route.nativeHitTest?.(device, ownerPid, point, signal);
@@ -563,10 +607,12 @@ export function bindNativeSimulatorInput(
         )
           refuse('only single primary taps are supported');
         if (
-          (proof.ownerPid !== proof.hit.pid || proof.app === SPRINGBOARD_BUNDLE_ID) &&
+          (proof.ownerPid !== proof.hit.pid ||
+            proof.shareAction ||
+            proof.app === SPRINGBOARD_BUNDLE_ID) &&
           options.holdMs !== 0
         )
-          refuse('web controls and SpringBoard targets support a single tap only');
+          refuse('web, share sheet and SpringBoard targets support a single tap only');
         await press(proof, options.holdMs || 20);
       },
       longPressPoint: async ({

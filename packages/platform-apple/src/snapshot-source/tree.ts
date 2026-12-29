@@ -197,7 +197,7 @@ const SCENE_HOSTING_VIEW_CLASS = '_UISceneHostingView';
 
 export function decodeSnapshotBridgeTree(
   tree: unknown,
-  envelope: Readonly<{ truncated: unknown; requireFullScreenWindow?: boolean }>,
+  envelope: Readonly<{ truncated: unknown; refuseShareSheet?: boolean }>,
   limits: SnapshotSourceLimits,
 ): SnapshotSourceDecodedTree {
   const roots = Array.isArray(tree) ? tree : [tree];
@@ -206,7 +206,7 @@ export function decodeSnapshotBridgeTree(
   }
   const nodes: RawSnapshotNode[] = [];
   const hostedRemoteLeaves: (Rect | undefined)[] = [];
-  let sharing = false;
+  let sharing: number | undefined;
   let maxTraversalDepth = 0;
   for (const root of roots) {
     visitNode(root, undefined, 0, false);
@@ -227,9 +227,12 @@ export function decodeSnapshotBridgeTree(
     throw snapshotSourceError('malformed-tree', 'truncated-invalid');
   }
   if (sharing) {
-    if (envelope.truncated || envelope.requireFullScreenWindow)
+    if (envelope.truncated || envelope.refuseShareSheet)
       throw snapshotSourceError('unsupported', 'remote-content-boundary');
-    for (const node of nodes) node.hittable = false;
+    for (const node of nodes) {
+      if (!(node.pid === sharing ? isShareCopy(node) : !node.pid && isShareDismiss(node)))
+        node.hittable = false;
+    }
   }
   const windowRoots = nodes.filter(isWindowRoot);
   const viewport = viewportFromRoot(windowRoots[0]);
@@ -312,7 +315,7 @@ export function decodeSnapshotBridgeTree(
       ) {
         throw snapshotSourceError('unsupported', 'remote-content-boundary');
       }
-      sharing = true;
+      sharing = service;
       page = { pid: service, host, dx: host.x, dy: host.y };
       node.pid = service;
     }
@@ -332,7 +335,7 @@ export function decodeSnapshotBridgeTree(
     }
     if (page) {
       node.hittable =
-        isWebPressTarget(node) &&
+        (page.pid === sharing ? isShareCopy(node) : isWebPressTarget(node)) &&
         isGeometricallyActionable(node.enabled !== false, node.rect, page.host);
     }
     nodes.push(interpretIosNode(node));
@@ -346,6 +349,18 @@ export function decodeSnapshotBridgeTree(
       visitNode(child, index, depth + 1, hostsRemote, page);
     }
   }
+}
+
+export function isShareCopy(node: RawSnapshotNode): boolean {
+  return (
+    node.role === 'UIActivityActionHorizontalCell' &&
+    node.identifier === 'actionGroupCell' &&
+    node.label === 'Copy'
+  );
+}
+
+export function isShareDismiss(node: RawSnapshotNode): boolean {
+  return node.role === '_UIPopoverDimmingView' && node.identifier === 'PopoverDismissRegion';
 }
 
 export function isWebPressTarget(node: Pick<RawSnapshotNode, 'type' | 'role' | 'label'>): boolean {

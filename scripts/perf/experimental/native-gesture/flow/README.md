@@ -1088,3 +1088,27 @@ ShareSheet.RemoteContainerView through the hosting and presentation
 views to the remote service. An upward parent walk reported a different
 owner. Only the downward reference is used. The iOS 26.2 probe did not
 test the integrated CLI.
+
+### Share sheet dismissal and Copy, iPhone 17, iOS 27.0
+
+On a disposable SimLock slim simulator, the interactive snapshot exposed
+two hittable elements. The host app remained in front. A probe that expected
+the host to receive Copy instead saw the service PID and cancelled.
+
+- In the share fixture, `press 'label="Copy" hittable=true'` completed once
+  with `com.apple.UIKit.activity.CopyToPasteboard` and no error. The label
+  alone matched three elements. The fixture used synthetic text.
+- On a fresh presentation, `press id=PopoverDismissRegion` completed once
+  with an empty activity, completed=false and no error. The center was above the sheet.
+- On another presentation, `scroll down` refused with `remote-content-boundary`
+  before dispatch. The sheet stayed open.
+- A row press selected row 4. The app alert accepted Save. The final job and
+  app lists contained no runner. The app reported Apple's XCTTargetBootstrap.
+
+A second slim simulator ran the final build. A 500 ms hold on the hittable
+Copy cell refused before dispatch. Copy and dismissal then each produced
+one matching callback on separate presentations.
+
+On INV-0292, the iOS 26.2 probe found the same host dimming view and remote
+Copy cell for text and URLs. The service frame offset mapped the local cell
+to its screen hit. This was an AX probe only. No action was sent there.
