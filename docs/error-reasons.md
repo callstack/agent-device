@@ -26,6 +26,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `alert-wait-timeout` | `alert wait` saw no actionable alert within its window. |
 | `alert_button_undecided` | The sheet's buttons name no single choice for the asked-for action. |
 | `alert_capture_undecided` | The capture is alert-shaped but resolves to no single alert. |
+| `alert-button-moving` | No two reads agreed on where the chosen alert button is, so nothing was pressed. |
 | `alert-window-expired` | A press went out but the confirm window never settled whether the alert is gone. |
 | `alert-label-unsupported` | `alert accept\|dismiss --label` reached a backend that cannot choose a button by label; only the iOS XCTest runner can. Nothing was pressed. |
 | `alert-wait-window-too-long` | `alert wait` was given a longer window than it can honour; the command refuses it before running and never shortens it. `details.maxWaitWindowMs` names the limit. |
