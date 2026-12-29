@@ -103,6 +103,13 @@ function diffComparableLinesMyers(
   ];
 }
 
+function haveCommonLine(a: SnapshotComparableLine[], b: SnapshotComparableLine[]): boolean {
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  const keys = new Set<string>();
+  for (const line of shorter) keys.add(line.comparable);
+  return longer.some((line) => keys.has(line.comparable));
+}
+
 /**
  * Myers' greedy search. `trace[d]` keeps only the diagonals step `d` can read, `k` in
  * `[-d - 1, d + 1]`, at index `k + d + 1`, so the trace holds O(D^2) integers rather than D maps.
@@ -117,13 +124,20 @@ function diffMiddleMyers(
   const offset = max + 1;
   const v = new Int32Array(2 * max + 3);
   const trace: Int32Array[] = [];
+  let foundMatch = false;
 
   for (let d = 0; d <= max; d += 1) {
+    // Let small edits finish without hashing. With no common key, Myers can only
+    // remove every old line and then add every new one, regardless of duplicates.
+    if (d === 32 && !foundMatch && !haveCommonLine(previous, current)) {
+      return [...previous.map(removedLine), ...current.map(addedLine)];
+    }
     trace.push(v.slice(offset - d - 1, offset + d + 2));
     for (let k = -d; k <= d; k += 2) {
       const read = (diagonal: number) => v[offset + diagonal]!;
       const start = shouldGoDown(read, k, d) ? read(k + 1) : read(k - 1) + 1;
       const x = followSnake(previous, current, start, start - k);
+      if (x > start) foundMatch = true;
       v[offset + k] = x;
       if (x >= n && x - k >= m) {
         return backtrackMyers(trace, previous, current, n, m);
