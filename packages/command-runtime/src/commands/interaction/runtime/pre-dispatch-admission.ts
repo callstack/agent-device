@@ -10,7 +10,8 @@
  *
  * Once the target is at rest, a backend with a live hit test reads what receives a touch at the tap
  * point (`refuseUnreachedTarget` below). Another receiver refuses here, since the tap would land on
- * it, and so does a read that cannot tell.
+ * it, and so does a read that cannot tell. A tap on a SwiftUI Toggle needs two of these reads
+ * (`receiversToConfirm`).
  */
 import type {
   InteractionRequestTarget,
@@ -45,6 +46,8 @@ import { observeUntil, type ObservationClock } from '@agent-device/capture-kit/o
 import { now, sleep, toBackendContext } from '../../runtime-common.ts';
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import { isNestedTouchControl } from '@agent-device/selectors/interaction-targeting';
+import { innerSwitchOf } from '@agent-device/selectors/interaction-touch-point';
+import { resolveVisibleTouchPoint } from '@agent-device/selectors/node-touch-point';
 import {
   judgeMotionLook,
   motionRefusal,
@@ -82,7 +85,9 @@ export async function admitResolvedTarget(
     screening.kind === 'pass'
       ? resolved
       : await awaitRest(runtime, options, params, resolved, screening.wait, budget);
-  await refuseUnreachedTarget(runtime, options, params.action, admitted, budget.read);
+  for (const receiver of receiversToConfirm(admitted, params.tap)) {
+    await refuseUnreachedTarget(runtime, options, params.action, receiver, budget.read);
+  }
   assertWithinBudget(budget);
   return admitted;
 }
@@ -242,6 +247,26 @@ async function awaitRest(
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
 
 /**
+ * What the touch receiver read has to confirm. The switch inside a SwiftUI Toggle has no name, and
+ * neither has anything above it, so a read there cannot tell one Toggle from another. The Toggle is
+ * read at its own point by name first, then the switch at the tap point by place.
+ */
+function receiversToConfirm(
+  resolved: ResolvedInteractionTarget,
+  tap: boolean | undefined,
+): ResolvedInteractionTarget[] {
+  if (!tap || resolved.kind === 'point' || !resolved.node || !resolved.preAction) return [resolved];
+  const innerSwitch = innerSwitchOf(resolved.node);
+  if (!innerSwitch) return [resolved];
+  const own = resolveVisibleTouchPoint(resolved.node, resolved.preAction.nodes);
+  if (own.kind !== 'resolved') return [resolved];
+  return [
+    { ...resolved, point: own.point },
+    { ...resolved, node: innerSwitch },
+  ];
+}
+
+/**
  * Refuses before any dispatch unless the touch at the admitted point reaches the target. A nested
  * control, the shape of a swipe action beside its row, refuses as not hittable, since revealing
  * it is the recovery. `read` carries the admission budget.
@@ -263,14 +288,14 @@ async function refuseUnreachedTarget(
   const rect = node?.rect;
   if (!node || !rect || !point) return;
   const parent =
-    node.type === 'Button' && node.parentIndex !== undefined
+    (node.type === 'Button' || node.type === 'Link') && node.parentIndex !== undefined
       ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
       : undefined;
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
-        ...(parent?.type === 'PopUpButton' ? { parent } : {}),
+        ...(parent?.type === 'StaticText' || parent?.type === 'PopUpButton' ? { parent } : {}),
         point,
       }),
     'deadline',
@@ -292,6 +317,9 @@ function otherReceiverRefusal(
   receiver: TouchReceiverElement,
 ): AppError | undefined {
   const nodes = resolved.preAction?.nodes;
+  if (resolved.kind === 'ref' && isCapturedCellButton(resolved.completeTree, node, receiver)) {
+    return undefined;
+  }
   if (
     nodes &&
     (isVirtualContainerHost(nodes, node, receiver) ||
@@ -308,6 +336,49 @@ function otherReceiverRefusal(
     INTERACTION_ERROR_REASONS.targetNotHittable.reason,
     'is not hittable: a tap would land on another element.',
     'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
+  );
+}
+
+function isCapturedCellButton(
+  completeTree: readonly SnapshotNode[] | undefined,
+  node: SnapshotNode,
+  receiver: TouchReceiverElement,
+): boolean {
+  if (!completeTree || node.type !== 'Cell' || normalizeReceiverText(node.identifier)) return false;
+  const label = normalizeReceiverText(node.label);
+  const identifier = normalizeReceiverText(receiver.identifier);
+  if (!label || !identifier) return false;
+  const cells = completeTree.filter(
+    (candidate) =>
+      candidate.type === 'Cell' && areCapturedRectsAtSamePosition(candidate.rect, node.rect),
+  );
+  const cell = cells[0];
+  if (
+    cells.length !== 1 ||
+    !cell ||
+    normalizeReceiverText(cell.label) !== label ||
+    normalizeReceiverText(cell.identifier)
+  )
+    return false;
+  const nodes = [...completeTree];
+  const byIndex = buildSnapshotNodeMap(nodes);
+  return (
+    nodes.filter((candidate) => {
+      if (candidate.type !== 'Button' || normalizeReceiverText(candidate.identifier) !== identifier)
+        return false;
+      if (
+        normalizeReceiverText(candidate.label) !== label ||
+        normalizeReceiverText(candidate.label) !== normalizeReceiverText(receiver.label) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, cell.rect) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, receiver.rect)
+      )
+        return false;
+      return (
+        findSnapshotAncestor(nodes, candidate, byIndex, (ancestor) =>
+          ancestor.type === 'Cell' || normalizeReceiverText(ancestor.identifier) ? ancestor : null,
+        ) === cell
+      );
+    }).length === 1
   );
 }
 
@@ -470,6 +541,7 @@ function coveredRefusal(
     kind: 'element',
     ...(name ? { label: name.slice(0, SNAPSHOT_COVERING_LABEL_MAX_LENGTH) } : {}),
     rect: receiver.rect,
+    ...(isCapturedRectWithin(receiver.rect, node.rect) ? { insideTarget: true as const } : {}),
   };
   return buildCoveredInteractionError({
     label: selector !== undefined ? `Selector ${selector}` : `Ref ${ref ?? `@${node.ref}`}`,

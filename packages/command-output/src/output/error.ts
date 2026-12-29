@@ -107,7 +107,7 @@ export function isRecoveryLink(text: unknown): text is string {
 
 /**
  * A failure as a person reads it in a terminal: printed once, as separate lines. `lines` opens
- * with `Error:`, then the code, the dispatch fact and `Next:` with each extra hint line (such as a
+ * with `Error:` and the message, with its extra lines indented below, then the code, the dispatch fact and `Next:` with each extra hint line (such as a
  * link) on its own indented line, then the body. `log` is the `Log:` line, which the writer puts
  * last. With `styled`, every line is already escaped for the raw writer.
  */
@@ -133,8 +133,10 @@ export function formatTerminalError(
   const label = options.styled
     ? colorize('Error:', ['bold', 'red'], { validateStream: false })
     : 'Error:';
+  const [first = '', ...more] = normalized.message.split(/\r\n?|\n/).filter((line) => line.trim());
   const lines = [
-    `${label} ${style(withFullStop(oneLine(normalized.message)))}`,
+    `${label} ${style(more.length ? oneLine(first) : withFullStop(oneLine(first)))}`,
+    ...more.map((line) => style(`  ${line.trimEnd()}`)),
     style(`Code: ${normalized.code}${reason ? ` (${reason})` : ''}`),
     ...(dispatched ? [style(DISPATCH_SENTENCE[dispatched])] : []),
     ...next.map((line, index) => stepStyle(index === 0 ? `Next: ${line}` : `  ${line}`)),
@@ -267,6 +269,7 @@ function formatBody(
   const candidateLines = formatErrorCandidateViews(options.candidateViews);
   if (candidateLines.length > 0) body.push(candidateLines.join('\n'));
   body.push(...formatAlertChoiceLines(normalized.details));
+  body.push(...formatChangingNodeLines(normalized.details));
   const logLine = options.withLog === false ? undefined : formatLogLine(normalized);
   if (logLine) body.push(logLine);
   // ADR 0012: the divergence compact report always renders; --debug's raw
@@ -297,6 +300,22 @@ function formatAlertChoiceLines(details: NormalizedError['details']): string[] {
           `Buttons: ${labels.length > 0 ? labels.map((label) => JSON.stringify(label)).join(', ') : 'none enabled'}`,
         ]),
   ];
+}
+
+function formatChangingNodeLines(details: NormalizedError['details']): string[] {
+  const raw = details?.changingNodes;
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const lines: string[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as { ref?: unknown; label?: unknown };
+    const ref = typeof record.ref === 'string' && record.ref.length > 0 ? `@${record.ref}` : '';
+    const rawLabel = typeof record.label === 'string' ? oneLine(record.label) : '';
+    const label = rawLabel.length > 0 ? JSON.stringify(rawLabel) : '';
+    const item = [ref, label].filter(Boolean).join(' ');
+    if (item) lines.push(`  ${item}`);
+  }
+  return lines.length > 0 ? ['Changing nodes:', ...lines] : [];
 }
 
 /**

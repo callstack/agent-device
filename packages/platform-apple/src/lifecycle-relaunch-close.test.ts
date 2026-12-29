@@ -132,6 +132,7 @@ test('a physical iOS relaunch waits for the runner prewarm and reports its timin
   const events: string[] = [];
   const { host, appleApplications } = lifecycleHost({
     events,
+    hasLiveRunnerSession: true,
     prewarmRunnerSession: () =>
       new Promise<void>((resolve) => {
         events.push('prewarm-start');
@@ -164,7 +165,7 @@ test('a physical iOS relaunch waits for the runner prewarm and reports its timin
 
 test('a physical iOS relaunch without an existing session closes then opens the target app', async () => {
   const events: string[] = [];
-  const { host, appleApplications } = lifecycleHost({ events });
+  const { host, appleApplications } = lifecycleHost({ events, hasLiveRunnerSession: true });
 
   await bind(host, device).openApplication({ ...openInput(), hasExistingSession: false });
 
@@ -175,6 +176,15 @@ test('a physical iOS relaunch without an existing session closes then opens the 
     'reset-runner-target',
   ]);
   expect(appleApplications.stopRunnerSession).not.toHaveBeenCalled();
+});
+
+test('a physical iOS relaunch whose prewarm left no live runner sends no target reset', async () => {
+  const events: string[] = [];
+  const { host } = lifecycleHost({ events, hasLiveRunnerSession: false });
+
+  await bind(host, device).openApplication(openInput());
+
+  expect(events).toEqual(['close:com.example.app', 'open:com.example.app', 'prewarm']);
 });
 
 test.each([

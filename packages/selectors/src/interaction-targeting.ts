@@ -1,7 +1,9 @@
+import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   findNearestAncestor,
   findSnapshotAncestor,
+  isIosApplicationElement,
   normalizeType,
   isViewportRootNode,
   resolveViewportRect,
@@ -42,26 +44,40 @@ type ActionableTouchCandidateClassification =
 export function classifyActionableTouchCandidates(
   nodes: SnapshotNode[],
   candidates: SnapshotNode[],
+  platform?: Platform | PublicPlatform,
 ): ActionableTouchCandidateClassification {
-  const first = candidates[0];
-  if (!first) return { kind: 'ambiguous', candidates };
   const index = buildActionableTouchIndex(nodes);
   if (!candidatesFormSingleAncestryChain(candidates, index.nodesByIndex)) {
     return { kind: 'ambiguous', candidates };
   }
+  const targets =
+    platform === 'ios' && candidates.some(isSemanticTouchTarget)
+      ? candidates.filter((node) => !isNonHittableApplicationRoot(node))
+      : candidates;
+  const first = targets[0];
+  if (!first) return { kind: 'ambiguous', candidates };
   const actionable = resolveActionableTouchResolutionWithIndex(nodes, first, index).node;
-  for (const candidate of candidates.slice(1)) {
+  for (const candidate of targets.slice(1)) {
     if (
       resolveActionableTouchResolutionWithIndex(nodes, candidate, index).node.index !==
       actionable.index
     ) {
-      const wrapperControl = resolveUnverifiedWrapperControlWithIndex(candidates, index);
+      const wrapperControl = resolveUnverifiedWrapperControlWithIndex(targets, index);
       return wrapperControl
         ? { kind: 'equivalent', node: wrapperControl }
         : { kind: 'ambiguous', candidates };
     }
   }
   return { kind: 'equivalent', node: actionable };
+}
+
+function isNonHittableApplicationRoot(node: SnapshotNode): boolean {
+  return (
+    isIosApplicationElement(node) &&
+    node.depth === 0 &&
+    node.parentIndex === undefined &&
+    node.hittable === false
+  );
 }
 
 function candidatesFormSingleAncestryChain(
@@ -461,7 +477,7 @@ export function isNestedTouchControl(nodes: readonly SnapshotNode[], node: Snaps
  * likely no-op tap and re-target with a ref or a more specific selector/longer text.
  *
  * The annotation half of the `nonHittable` guarantee, shared by the acting runtime paths and
- * `find <locator> focus|type`, which dispatches its point itself.
+ * `find <locator> focus|type`, which dispatches focus directly.
  */
 export function describeNonHittableTarget(
   node: SnapshotNode,
@@ -475,7 +491,7 @@ export function describeNonHittableTarget(
 }
 
 /**
- * How `find` orders the candidates its locator matched. Ordering is a separate question from
+ * How native `find` orders the candidates its locator matched. Ordering is a separate question from
  * matching: it asks which candidate an agent most plausibly meant to touch, using the same
  * actionability policy the interaction itself will run.
  */

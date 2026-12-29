@@ -1,3 +1,4 @@
+import { refFrameTree } from '../core/ref-frame.ts';
 import { daemonPlatformServicesFixture } from '../__tests__/support/platform-services-fixture.ts';
 import fs from 'node:fs';
 
@@ -672,7 +673,11 @@ async function cropProviderTv(page: ProviderTvPage & { cropOn?: string }) {
   return await screenshotProviderTv(page, { screenshotCropOn: page.cropOn ?? 'label="Save"' });
 }
 
-async function screenshotProviderTv(page: ProviderTvPage, flags: DaemonRequest['flags']) {
+async function screenshotProviderTv(
+  page: ProviderTvPage,
+  flags: DaemonRequest['flags'],
+  session = makeSession('tv', { device: PROVIDER_TV }),
+) {
   const { producer = 'cdp-dom' } = page;
   const captureScale = snapshotCaptureScaleFrom(page.captureScale);
   const viewport = snapshotViewportSizeFrom({ x: 0, y: 0, ...page.viewport });
@@ -686,7 +691,6 @@ async function screenshotProviderTv(page: ProviderTvPage, flags: DaemonRequest['
       viewport,
     }),
   });
-  const session = makeSession('tv', { device: PROVIDER_TV });
   const outPath = path.join(mkdtempForTestSync('provider-tv-screenshot'), 'tv.png');
   const req = screenshotRequest({ positionals: [outPath], flags });
   const resolved = await resolveScreenshotGenericExecution({
@@ -726,6 +730,18 @@ test('a provider TV crop clips a node at the page edge to the page, not to the l
   expect(result.warnings).toEqual([
     expect.stringMatching(new RegExp(`^${SCREENSHOT_CROP_REASONS.partialIntersection.reason}:`)),
   ]);
+});
+
+test('an overlay stores the latest observation without issuing press refs', async () => {
+  const session = makeSession('tv', { device: PROVIDER_TV });
+  const result = await screenshotProviderTv(
+    { captureScale: 1, viewport: PAGE_720 },
+    { overlayRefs: true },
+    session,
+  );
+  expect(result.overlayRefs).toContainEqual(expect.objectContaining({ label: 'Save' }));
+  expect(session.snapshot?.nodes).toContainEqual(expect.objectContaining({ label: 'Save' }));
+  expect(refFrameTree(session)).toBeUndefined();
 });
 
 test("provider TV overlay refs are drawn at the page's capture scale", async () => {
@@ -802,14 +818,20 @@ test('the crop plan is refused up front when the target cannot capture a tree', 
   expect(fixture.captureScreenshot).not.toHaveBeenCalled();
 });
 
-test('the result record carries the display rotation the capture reported', async () => {
+test.each([
+  { device: ANDROID_EMULATOR, facts: { displayRotation: 'landscape-left' } },
+  {
+    device: IOS_SIMULATOR,
+    facts: { displayRotation: 'landscape-left', simulatorCaptureSource: 'display' },
+  },
+] as const)('keeps capture facts on $device.platform', async ({ device, facts }) => {
   const fixture = screenshotRuntimeFixture({
     onCapture: (input) => {
       writeSolidPng(input.outPath);
-      return { displayRotation: 'landscape-left' };
+      return facts;
     },
   });
-  const session = makeSession('default', { device: ANDROID_EMULATOR });
+  const session = makeSession('default', { device });
   const outPath = path.join(mkdtempForTestSync('agent-device-display-rotation'), 'shot.png');
   const req = screenshotRequest({ positionals: [outPath] });
 
@@ -825,7 +847,7 @@ test('the result record carries the display rotation the capture reported', asyn
 
   expect(await executeResult(resolved, session, req)).toMatchObject({
     path: outPath,
-    displayRotation: 'landscape-left',
+    ...facts,
   });
 });
 

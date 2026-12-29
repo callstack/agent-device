@@ -7,6 +7,8 @@ import {
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import {
+  readScreenshotCaptureFacts,
+  type SimulatorCaptureSource,
   retiredScreenshotMaxSizeFlagError,
   SCREENSHOT_CAPTURE_BACKENDS,
   screenshotFlagsFromOptions,
@@ -166,6 +168,7 @@ export async function captureScreenshotArtifact(
 type CapturedScreenshot = Readonly<{
   path: string;
   displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
   message?: string;
   warnings?: string[];
 }>;
@@ -327,8 +330,7 @@ function buildScreenshotCropBinding(
 }
 
 /**
- * `--overlay-refs` republishes the annotated tree as the session's snapshot, so the refs it drew
- * are the refs a following interaction resolves. The tree comes from the same admitted binding as
+ * `--overlay-refs` updates the operational snapshot without issuing a mutation ref frame. The tree comes from the same admitted binding as
  * the capture — the plan required both operations before either ran. The crop plan binds the
  * snapshot for the crop alone, so a crop request never annotates or republishes.
  */
@@ -357,7 +359,7 @@ async function screenshotOverlayRefsField(
 
 /**
  * The overlay-refs tree capture: interactive-only, through the same admitted binding as the
- * screenshot, stored as the session snapshot so the burned-in refs stay the authorized frame.
+ * screenshot, stored as the session's latest observation.
  */
 async function annotateScreenshotWithSessionRefs(
   params: Readonly<{
@@ -486,7 +488,8 @@ function createBoundScreenshotBackend(
         });
         crop.run.warnings.push(...buildScreenshotCropWarnings(outcome));
       }
-      return facts.displayRotation ? { displayRotation: facts.displayRotation } : undefined;
+      const metadata = readScreenshotCaptureFacts(facts);
+      return Object.keys(metadata).length ? metadata : undefined;
     },
   };
 }

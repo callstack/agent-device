@@ -35,7 +35,7 @@ type IosDeviceProcessesPayload = {
 };
 
 /** The `error` that a failed devicectl command wrote with `--json-output`. */
-type IosDevicectlError = {
+export type IosDevicectlError = {
   code?: unknown;
   domain?: unknown;
   userInfo?: { NSUnderlyingError?: { error?: { code?: unknown; domain?: unknown } } };

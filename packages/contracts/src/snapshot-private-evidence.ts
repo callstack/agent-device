@@ -34,6 +34,8 @@ export type SnapshotOcclusionContextEvidence = {
   nodes: readonly RawSnapshotNode[];
   /** Public input node index to its corresponding index in `nodes`. */
   sourceIndexByNodeIndex: ReadonlyMap<number, number>;
+  /** Source nodes in the content layer behind a focused AndroidX drawer. */
+  androidDrawerBackground?: ReadonlySet<number>;
   /** Exact Android order plus an opaque original-sibling group (API 24+). */
   androidSiblingOrderByNodeIndex?: ReadonlyMap<number, AndroidSiblingOrderEvidence>;
 };
@@ -60,6 +62,7 @@ export type SnapshotTextInputGeometry = Readonly<{ rects: readonly Rect[] }>;
 
 type SnapshotPrivateEvidence = {
   viewport?: IosViewportEvidence;
+  completeTree?: readonly RawSnapshotNode[];
   textInputGeometry?: SnapshotTextInputGeometry;
   clickability?: SnapshotClickabilityEvidence;
   occlusionContext?: SnapshotOcclusionContextEvidence;
@@ -103,7 +106,22 @@ export function copySnapshotViewportEvidence<T extends object>(
   target: T,
 ): T {
   const viewport = readSnapshotViewportEvidence(source);
+  const completeTree = readSnapshotCompleteTree(source);
+  if (completeTree) attachSnapshotCompleteTree(target, completeTree);
   return viewport ? attachSnapshotViewportEvidence(target, viewport) : target;
+}
+
+export function attachSnapshotCompleteTree<T extends object>(
+  owner: T,
+  completeTree: readonly RawSnapshotNode[],
+): T {
+  return attachSnapshotPrivateEvidence(owner, { completeTree });
+}
+
+export function readSnapshotCompleteTree(
+  owner: object | null | undefined,
+): readonly RawSnapshotNode[] | undefined {
+  return owner ? privateEvidenceBySnapshotObject.get(owner)?.completeTree : undefined;
 }
 
 function attachSnapshotPrivateEvidence<T extends object>(

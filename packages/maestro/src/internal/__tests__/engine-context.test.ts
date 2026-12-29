@@ -51,23 +51,26 @@ test('rejects cyclic references instead of recursing indefinitely', () => {
   expect(() => context.resolve('${FIRST}')).toThrow(/cyclic reference/i);
 });
 
-test.each(['${MISSING}', '${1 + 1}'])(
-  'fails loudly with source context for unsupported interpolation %s',
-  async (value) => {
-    const port: MaestroRuntimePort = {
-      execute: vi.fn(async (request) => {
-        request.invalidateObservation();
-        return {};
-      }),
-      observe: vi.fn(async ({ generation }) => ({ generation, matched: true })),
-    };
-    const program = parseMaestroProgram(`---\n- inputText: "${value}"\n`, {
-      sourcePath: '/flows/interpolation.yaml',
-    });
+test.each([
+  '${MISSING}',
+  '${1 + 1}',
+  '${true}',
+  "${maestro.platform == 'ios' && 1 + 1}",
+  "${(maestro.platform == 'ios')}",
+])('fails loudly with source context for unsupported interpolation %s', async (value) => {
+  const port: MaestroRuntimePort = {
+    execute: vi.fn(async (request) => {
+      request.invalidateObservation();
+      return {};
+    }),
+    observe: vi.fn(async ({ generation }) => ({ generation, matched: true })),
+  };
+  const program = parseMaestroProgram(`---\n- inputText: "${value}"\n`, {
+    sourcePath: '/flows/interpolation.yaml',
+  });
 
-    await expect(executeMaestroProgram(program, port)).rejects.toThrow(
-      /Maestro (variable|interpolation).*\/flows\/interpolation\.yaml:line 2/i,
-    );
-    expect(port.execute).not.toHaveBeenCalled();
-  },
-);
+  await expect(executeMaestroProgram(program, port)).rejects.toThrow(
+    /Maestro (variable|interpolation).*\/flows\/interpolation\.yaml:line 2/i,
+  );
+  expect(port.execute).not.toHaveBeenCalled();
+});

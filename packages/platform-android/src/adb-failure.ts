@@ -294,6 +294,14 @@ export function androidAdbResultError(
   );
 }
 
+/** Gives a `COMMAND_FAILED` without a reason this one in place; a more specific reason stays. */
+export function withFailureReason<T>(error: T, reason: string, phase: string): T {
+  if (error instanceof AppError && error.code === 'COMMAND_FAILED' && !error.details?.reason) {
+    error.details = { phase, ...error.details, reason };
+  }
+  return error;
+}
+
 export function withAdbFailureHints<Args extends unknown[], Result>(
   call: (...args: Args) => Promise<Result>,
 ): (...args: Args) => Promise<Result> {

@@ -45,6 +45,7 @@ test.each(['coredevice', 'xctest'] as const)(
         stopRunnerSession,
         prewarmRunnerSession,
         notifyRunnerAppRelaunched,
+        hasLiveRunnerSession: async () => true,
       },
     } as unknown as PlatformRuntimeHost;
     const lifecycle = bindAppleApplicationLifecycle({ host, device: selectedDevice, signal });
@@ -469,6 +470,21 @@ test.each([
   },
 );
 
+test.each([
+  ['ios', 4242],
+  ['tvos', undefined],
+] as const)('an open on a %s simulator reports the launched process %s', async (appleOs, pid) => {
+  const { host } = simulatorHost({ events: [] });
+  const interactor = await host.localInteractors.resolve(simulator, {});
+  vi.mocked(interactor.open).mockResolvedValue({ launchedPid: 4242 });
+  const lifecycle = bindAppleApplicationLifecycle({
+    host,
+    device: { ...simulator, appleOs, target: appleOs === 'tvos' ? 'tv' : 'mobile' },
+    signal: new AbortController().signal,
+  });
+  expect((await lifecycle.openApplication(openInput())).launchedPid).toBe(pid);
+});
+
 test('a Simulator relaunch resets the target only on a runner that is already alive', async () => {
   const events: string[] = [];
   const { host, notifyRunnerAppRelaunched, hasLiveRunnerSession } = simulatorHost({
@@ -507,7 +523,7 @@ test('a physical iOS relaunch still awaits the runner prewarm and ignores the pl
       notifyRunnerAppRelaunched: vi.fn(async () => {
         events.push('reset');
       }),
-      hasLiveRunnerSession: vi.fn(async () => false),
+      hasLiveRunnerSession: vi.fn(async () => true),
     },
   } as unknown as PlatformRuntimeHost;
   const lifecycle = bindAppleApplicationLifecycle({

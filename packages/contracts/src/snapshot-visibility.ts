@@ -5,6 +5,7 @@ import {
   isPositiveFiniteRect,
   isRectVisibleInViewport,
   pickLargestRect,
+  pointEscapesClip,
 } from '@agent-device/kernel/rect';
 import { isScrollableNodeLike } from './snapshot-scroll.ts';
 import { normalizeType } from './snapshot-text.ts';
@@ -12,7 +13,7 @@ import { buildSnapshotNodeMap, findSnapshotAncestor } from './snapshot-model.ts'
 
 type SnapshotVisibilityNode = Pick<
   SnapshotNode,
-  'rect' | 'index' | 'parentIndex' | 'type' | 'role' | 'subrole'
+  'rect' | 'index' | 'parentIndex' | 'type' | 'role' | 'subrole' | 'visiblePoint'
 >;
 
 const snapshotVisibilityBrand: unique symbol = Symbol('SnapshotVisibility');
@@ -62,10 +63,16 @@ export function createSnapshotVisibility(
       probe.onContainingRectFallback,
     );
   const resolveEffectiveViewport = (node: SnapshotVisibilityNode): Rect | null => {
-    const clippingAncestorRect = findNearestScrollableAncestor(node, getNodeByIndex(), (ancestor) =>
+    const byIndex = getNodeByIndex();
+    const clippingAncestor = findNearestScrollableAncestor(node, byIndex, (ancestor) =>
       Boolean(ancestor.rect),
-    )?.rect;
-    if (clippingAncestorRect) return clippingAncestorRect;
+    );
+    if (
+      clippingAncestor?.rect &&
+      !hasVisiblePointEscapingClip(node, byIndex, clippingAncestor.index, clippingAncestor.rect)
+    ) {
+      return clippingAncestor.rect;
+    }
     const roots = getViewportRects();
     if (roots.length === 0) return null;
     return resolveViewportRectInternal(
@@ -123,11 +130,36 @@ export function createSnapshotVisibility(
  * spelling of this predicate matches anything on Android — see
  * `resolveViewportRect`'s third fallback, which is what Android actually uses.
  */
+function hasVisiblePointEscapingClip(
+  node: SnapshotVisibilityNode,
+  byIndex: ReadonlyMap<number, SnapshotNode>,
+  clipAncestorIndex: number,
+  clipRect: Rect,
+): boolean {
+  let current: SnapshotVisibilityNode | undefined = node;
+  const visited = new Set<number>();
+  while (current && current.index !== clipAncestorIndex && !visited.has(current.index)) {
+    visited.add(current.index);
+    if (pointEscapesClip(current.visiblePoint, current.rect, clipRect)) return true;
+    current =
+      typeof current.parentIndex === 'number' ? byIndex.get(current.parentIndex) : undefined;
+  }
+  return false;
+}
+
 export function isViewportRootNode(node: Pick<SnapshotNode, 'type' | 'role' | 'subrole'>): boolean {
   const kind = [node.type, node.role, node.subrole]
     .map((value) => normalizeType(value ?? ''))
     .join(' ');
   return kind.includes('application') || kind.includes('window');
+}
+
+export function isIosApplicationElement(
+  node: Pick<SnapshotNode, 'type' | 'role' | 'subrole'>,
+): boolean {
+  return (
+    node.type === 'Application' || node.role === 'UIApplication' || node.subrole === 'UIApplication'
+  );
 }
 
 /**

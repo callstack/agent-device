@@ -72,9 +72,10 @@ test('parseWaitArgs parses ref with timeout', () => {
   assert.deepEqual(result, { kind: 'ref', rawRef: '@e3', timeoutMs: 5000 });
 });
 
-test('parseWaitArgs parses ref with non-numeric trailing arg as no timeout', () => {
+test('parseWaitArgs rejects a nonnumeric ref timeout', () => {
   const result = parseWaitArgs(['@e3', 'abc']);
-  assert.deepEqual(result, { kind: 'ref', rawRef: '@e3', timeoutMs: null });
+  assert.ok(result?.kind === 'invalid');
+  assert.equal(result.reason, 'invalid-ref-arguments');
 });
 
 test('parseWaitArgs parses bare text', () => {

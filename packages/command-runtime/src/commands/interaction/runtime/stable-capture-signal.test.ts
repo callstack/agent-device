@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
-import { stableCaptureSignal, stableCaptureSignalsEqual } from './stable-capture-signal.ts';
+import {
+  createChangingNodeTracker,
+  MAX_SETTLE_CHANGING_NODES,
+  stableCaptureSignal,
+  stableCaptureSignalsEqual,
+} from './stable-capture-signal.ts';
 import { elementSettingsSnapshot } from './stable-capture.fixtures.ts';
 
 function snapshot(jitter: number, hiddenY: number) {
@@ -237,4 +242,195 @@ test('geometry movement beyond the stability tolerance is never stable', () => {
     ),
     false,
   );
+});
+
+test('changing node tracker names only nodes that kept changing and ignores 1px jitter', () => {
+  const frame = (tick: string, jitter: number) =>
+    stableCaptureSignal(
+      makeSnapshotState([
+        {
+          index: 0,
+          depth: 0,
+          type: 'Application',
+          label: 'App',
+          rect: { x: 0, y: 0, width: 390, height: 844 },
+        },
+        {
+          index: 1,
+          depth: 1,
+          parentIndex: 0,
+          type: 'Button',
+          label: 'Pause',
+          rect: { x: 20 + jitter, y: 200, width: 100, height: 44 },
+        },
+        {
+          index: 2,
+          depth: 1,
+          parentIndex: 0,
+          type: 'StaticText',
+          label: tick,
+          rect: { x: 20, y: 100, width: 80, height: 30 },
+        },
+      ]),
+    );
+
+  const tracker = createChangingNodeTracker();
+  const s1 = frame('00:01', 0);
+  const s2 = frame('00:02', 1);
+  const s3 = frame('00:03', 0);
+  tracker.recordTransition(s1, s2);
+  tracker.recordTransition(s2, s3);
+
+  assert.deepEqual(tracker.topNodes(), [{ ref: 'e3', label: '00:03' }]);
+});
+
+test('changing node tracker excludes one-time navigation nodes once a timer keeps ticking', () => {
+  const preNav = stableCaptureSignal(
+    makeSnapshotState([
+      {
+        index: 0,
+        depth: 0,
+        type: 'Button',
+        label: 'Start',
+        rect: { x: 20, y: 200, width: 100, height: 44 },
+      },
+    ]),
+  );
+  const postNav = (timerLabel: string, spinnerLabel: string) =>
+    stableCaptureSignal(
+      makeSnapshotState([
+        {
+          index: 0,
+          depth: 0,
+          type: 'StaticText',
+          label: 'Focus',
+          rect: { x: 20, y: 40, width: 120, height: 30 },
+        },
+        {
+          index: 1,
+          depth: 0,
+          type: 'Button',
+          label: 'Stop',
+          rect: { x: 20, y: 200, width: 100, height: 44 },
+        },
+        {
+          index: 2,
+          depth: 0,
+          type: 'StaticText',
+          label: timerLabel,
+          rect: { x: 20, y: 100, width: 80, height: 30 },
+        },
+        {
+          index: 3,
+          depth: 0,
+          type: 'StaticText',
+          label: spinnerLabel,
+          rect: { x: 120, y: 100, width: 80, height: 30 },
+        },
+      ]),
+    );
+
+  const tracker = createChangingNodeTracker();
+  const s1 = postNav('00:01', 'Sync 1');
+  const s2 = postNav('00:02', 'Sync 1');
+  const s3 = postNav('00:02', 'Sync 2');
+  const s4 = postNav('00:03', 'Sync 2');
+  tracker.recordTransition(preNav, s1);
+  tracker.recordTransition(s1, s2);
+  tracker.recordTransition(s2, s3);
+  tracker.recordTransition(s3, s4);
+
+  assert.deepEqual(tracker.topNodes(), [
+    { ref: 'e3', label: '00:03' },
+    { ref: 'e4', label: 'Sync 2' },
+  ]);
+});
+
+test('changing node tracker caps output to the first five nodes in frequency and tree order', () => {
+  const frame = (tick: number) =>
+    stableCaptureSignal(
+      makeSnapshotState(
+        Array.from({ length: 8 }, (_, index) => ({
+          index,
+          depth: 0,
+          type: 'StaticText',
+          label: `Counter ${index + 1}: ${tick}`,
+          rect: { x: 0, y: index * 30, width: 120, height: 24 },
+        })),
+      ),
+    );
+
+  const tracker = createChangingNodeTracker();
+  const s1 = frame(1);
+  const s2 = frame(2);
+  const s3 = frame(3);
+  tracker.recordTransition(s1, s2);
+  tracker.recordTransition(s2, s3);
+
+  const result = tracker.topNodes();
+  assert.equal(result.length, MAX_SETTLE_CHANGING_NODES);
+  assert.deepEqual(result, [
+    { ref: 'e1', label: 'Counter 1: 3' },
+    { ref: 'e2', label: 'Counter 2: 3' },
+    { ref: 'e3', label: 'Counter 3: 3' },
+    { ref: 'e4', label: 'Counter 4: 3' },
+    { ref: 'e5', label: 'Counter 5: 3' },
+  ]);
+});
+
+test('changing node tracker reports blinking nodes that disappear on the last transition', () => {
+  const visible = stableCaptureSignal(
+    makeSnapshotState([
+      {
+        index: 0,
+        depth: 0,
+        type: 'Button',
+        label: 'Pause',
+        rect: { x: 0, y: 0, width: 100, height: 40 },
+      },
+      {
+        index: 1,
+        depth: 0,
+        type: 'StaticText',
+        label: 'Live',
+        rect: { x: 0, y: 50, width: 60, height: 20 },
+      },
+    ]),
+  );
+  const hidden = stableCaptureSignal(
+    makeSnapshotState([
+      {
+        index: 0,
+        depth: 0,
+        type: 'Button',
+        label: 'Pause',
+        rect: { x: 0, y: 0, width: 100, height: 40 },
+      },
+    ]),
+  );
+
+  const tracker = createChangingNodeTracker();
+  tracker.recordTransition(hidden, visible);
+  tracker.recordTransition(visible, hidden);
+
+  assert.deepEqual(tracker.topNodes(), [{ ref: 'e2', label: 'Live' }]);
+});
+
+test('changing node tracker ignores pure backend switches and resets cleanly', () => {
+  const tree = snapshot(0, 700);
+  const privateAx = snapshot(0, 700);
+  tree.snapshotQuality = { state: 'healthy', backend: 'tree' };
+  privateAx.snapshotQuality = { state: 'recovered', backend: 'private-ax' };
+
+  const tracker = createChangingNodeTracker();
+  tracker.recordTransition(stableCaptureSignal(tree), stableCaptureSignal(privateAx));
+  assert.deepEqual(tracker.topNodes(), []);
+
+  const changed = snapshot(0, 700);
+  changed.nodes[2]!.label = 'Updated';
+  tracker.recordTransition(stableCaptureSignal(tree), stableCaptureSignal(changed));
+  assert.equal(tracker.topNodes().length, 1);
+
+  tracker.reset();
+  assert.deepEqual(tracker.topNodes(), []);
 });

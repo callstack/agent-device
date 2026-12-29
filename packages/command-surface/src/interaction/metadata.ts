@@ -41,6 +41,7 @@ import {
   repeatedFields,
   requiredField,
   selectorSnapshotFields,
+  snapshotDepthField,
   stringField,
   type CommandFieldMap,
   type InferCommandInput,
@@ -223,7 +224,7 @@ const findFields = {
   timeoutMs: integerField(),
   first: booleanField(),
   last: booleanField(),
-  depth: integerField(),
+  depth: snapshotDepthField(),
   raw: booleanField(),
   ...recordControlFields(),
 };
@@ -340,7 +341,6 @@ function readGestureCommandInput(input: unknown): GestureCommandInput {
   const gesture =
     record.settle === undefined &&
     record.settleQuietMs === undefined &&
-    record.settleIgnore === undefined &&
     record.timeoutMs === undefined
       ? readGestureInput(record)
       : { ...readFieldInput(record, gestureSettleFields), ...readGesturePayload(record) };

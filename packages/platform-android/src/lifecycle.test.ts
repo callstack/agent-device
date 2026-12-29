@@ -425,6 +425,21 @@ test('a missing serial during relaunch stops before open and stays verifiable on
   expect(calls).toEqual(['close:com.example.app', 'close:com.example.app']);
 });
 
+test.each([
+  [{ exitCode: 1 }, { exitCode: 1, reason: 'android-app-launch-failed', phase: 'relaunch-close' }],
+  [{ reason: 'android-app-close-timeout' }, { reason: 'android-app-close-timeout' }],
+])('a failed relaunch stop with %o leaves with a reason', async (details, expected) => {
+  const failure = new AppError('COMMAND_FAILED', 'am force-stop failed', details);
+  const { calls, lifecycle } = createLifecycle({
+    close: async () => {
+      throw failure;
+    },
+  });
+  await expect(lifecycle.openApplication(openInput({ relaunch: true }))).rejects.toBe(failure);
+  expect(failure.details).toEqual(expected);
+  expect(calls).toEqual(['close:com.example.app']);
+});
+
 test('a bad second argument after the relaunch close carries no dispatch verdict', async () => {
   const { calls, lifecycle } = createLifecycle({ openedAppBundleId: 'com.example.app' });
 
@@ -498,6 +513,30 @@ test.each<[string, string | undefined, string[], boolean]>([
     }),
   );
   expect(outcome.launchedAtMs !== undefined).toBe(evidence);
+});
+
+test('a launch that ended in a crash dialog dispatches nothing more to the crashed app', async () => {
+  const { calls, framePerfResets, lifecycle } = createLifecycle({
+    open: async (app) => {
+      calls.push(`open:${app}`);
+      return {
+        launchedAppBundleId: 'com.example.app',
+        endedBy: 'crash-dialog',
+        otherLauncherActivities: ['com.example.app/.Second'],
+      };
+    },
+  });
+  const outcome = await lifecycle.openApplication(
+    openInput({ runtimeLaunchUrl: 'example://after-open', enableTestIme: true }),
+  );
+  expect(calls).toEqual(['open:com.example.app', 'activate-test-ime']);
+  expect(framePerfResets).toEqual([]);
+  expect(outcome).toMatchObject({
+    appBundleId: 'com.example.app',
+    endedBy: 'crash-dialog',
+    otherLauncherActivities: ['com.example.app/.Second'],
+    timing: { postOpenObservation: 'unobservable' },
+  });
 });
 
 test('an Android intent relaunch that resumes no app closes nothing and stays unidentified', async () => {

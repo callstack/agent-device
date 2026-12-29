@@ -136,6 +136,18 @@ test('retries the claimed emulator once after an offline refusal', async () => {
   expect(execAdb.mock.calls[1]?.[0].target.waitFor).toBe('wait-for-device');
 });
 
+test.each([
+  [{ timeoutMs: 1 }, { reason: 'android-readiness-probe-failed', adbFailure: 'timeout' }],
+  [{ reason: 'request_canceled' }, { reason: 'request_canceled' }],
+])('a failed online check with %o leaves with a reason', async (details, expected) => {
+  const { host } = timedHost({ bootCompleted: '1', discover: () => [] });
+  const execAdb = vi.fn().mockRejectedValue(new AppError('COMMAND_FAILED', 'probe', details));
+  bindAndroidAdbHostStub({ execAdb });
+  await expect(
+    confirmAndroidDeviceOnline(host, runningEmulator(), 5_000, new AbortController().signal),
+  ).rejects.toMatchObject({ message: 'probe', details: { ...expected, dispatched: 'no' } });
+});
+
 test('a startup deadline bounds the emulator boot wait and expiry reports boot_timeout without killing the emulator', async () => {
   const { host, run, terminate, elapsed } = timedHost({
     bootCompleted: '0',

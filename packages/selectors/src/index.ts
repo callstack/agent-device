@@ -1,7 +1,4 @@
-import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { Selector } from './internal/parse.ts';
-import { matchesSelector } from './internal/match.ts';
 import {
   checkElementTargetArgs,
   checkGetFormat,
@@ -41,9 +38,8 @@ import {
   readFindActionToken,
   parseFindArgs,
   parseFindSelectorExpression,
+  splitFindLocator,
   FIND_LOCATORS,
-  FIND_NO_MATCH_HINT,
-  FIND_NO_MATCH_MESSAGE,
   FIND_VALUE_REQUIRED_MESSAGE,
   UNSUPPORTED_FIND_ACTION_HINT,
 } from './internal/find.ts';
@@ -55,6 +51,7 @@ import {
   resolveReplaySuggestionCandidate,
 } from './internal/replay.ts';
 
+export type { ReplayRecordedTargetPolicy } from './internal/replay.ts';
 export type { FindAction, FindLocator } from './internal/find.ts';
 export type { IsPredicate } from './internal/predicates.ts';
 export type {
@@ -73,7 +70,6 @@ export {
   checkIsArgs,
   checkIsPredicate,
   checkWaitText,
-  createSelectorNodeMatcher,
   detectUnknownSelectorKeyToken,
   evaluateIsPredicate,
   findAmbiguousMatchMessage,
@@ -100,14 +96,13 @@ export {
   selectorFailureHint,
   selectorContainsValue,
   selectorContainsKey,
+  splitFindLocator,
   splitSelectorFromArgs,
   validateSelectorExpression,
 };
 
 export {
   FIND_LOCATORS,
-  FIND_NO_MATCH_HINT,
-  FIND_NO_MATCH_MESSAGE,
   FIND_VALUE_REQUIRED_MESSAGE,
   IS_PREDICATE_USAGE_HINT,
   IS_TEXT_VALUE_REQUIRED_MESSAGE,
@@ -260,15 +255,6 @@ function isValidSelectorExpression(expression: string): boolean {
 /** Throw the same INVALID_ARGS parser failure while keeping the AST private. */
 function validateSelectorExpression(expression: string): void {
   parseSelectorChain(expression);
-}
-
-/** Compile a selector expression into a node predicate without exposing the AST. */
-function createSelectorNodeMatcher(
-  expression: string,
-): (node: SnapshotNode, platform: Platform | PublicPlatform) => boolean {
-  const chain = parseSelectorChain(expression);
-  return (node, platform) =>
-    chain.selectors.some((selector) => matchesSelector(node, selector, platform));
 }
 
 export { SELECTOR_RESOLUTION_POLICIES } from './internal/resolution-policy.ts';

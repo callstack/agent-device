@@ -50,6 +50,8 @@ export type AndroidUiHierarchy = {
   scrollable?: boolean;
   canScrollForward?: boolean;
   canScrollBackward?: boolean;
+  scrollAxis?: AndroidScrollAxis;
+  webContent?: boolean;
   windowIndex?: number;
   windowType?: number;
   windowLayer?: number;
@@ -65,6 +67,11 @@ export type AndroidUiHierarchy = {
 };
 
 export type AndroidNode = AndroidUiHierarchy;
+
+export type AndroidScrollAxis = 'vertical' | 'horizontal';
+
+export const COMPOSE_CONTAINER_CLASS_NAME = 'android.view.view';
+const WEB_VIEW_CLASS_NAME = 'android.webkit.webview';
 
 /** `AccessibilityWindowInfo.TYPE_APPLICATION`, as carried in `windowType`. */
 export const ANDROID_WINDOW_TYPE_APPLICATION = 1;
@@ -134,6 +141,19 @@ function isFocusTarget(node: AndroidNode): boolean {
 /** A node an agent can drive by either input model. This is what the public `hittable` projects. */
 export function isAgentTarget(node: AndroidNode): boolean {
   return isTouchTarget(node) || isFocusTarget(node);
+}
+
+export function hostsWebContent(node: AndroidNode): boolean {
+  return node.webContent === true || node.type?.toLowerCase() === WEB_VIEW_CLASS_NAME;
+}
+
+export function isVerticalComposeScroller(node: AndroidNode): boolean {
+  return (
+    node.scrollable === true &&
+    node.scrollAxis === 'vertical' &&
+    !node.webContent &&
+    node.type?.toLowerCase() === COMPOSE_CONTAINER_CLASS_NAME
+  );
 }
 
 export function isGenericAndroidId(value: string): boolean {

@@ -70,7 +70,7 @@ test('parseFindArgs attaches the supported-actions hint with the two-step recove
   expect(UNSUPPORTED_FIND_ACTION_HINT).toContain('get attrs');
   // #1625: inspection guidance must point at the read-only list action, never
   // at bare `find` (which clicks a unique match).
-  expect(UNSUPPORTED_FIND_ACTION_HINT).toMatch(/find "<text>" list to inspect/);
+  expect(UNSUPPORTED_FIND_ACTION_HINT).toMatch(/find text "<text>" list to inspect/);
   expect(UNSUPPORTED_FIND_ACTION_HINT).not.toMatch(/find "<text>" to list matches/);
 });
 
@@ -132,4 +132,44 @@ test('find value refusals are stated once', () => {
     message: 'find accepts only one of --first or --last',
   });
   expect(checkFindArgs(['id="field"'])).toMatchObject({ ok: true });
+});
+
+test('parseFindArgs accepts explicit any locator only before the five locator words (#5973)', () => {
+  expect(parseFindArgs(['any', 'label', 'list'])).toEqual({
+    locator: 'any',
+    query: 'label',
+    action: 'list',
+  });
+  expect(parseFindArgs(['any', 'text', 'exists'])).toEqual({
+    locator: 'any',
+    query: 'text',
+    action: 'exists',
+  });
+  expect(parseFindArgs(['any', 'list'])).toEqual({
+    locator: 'any',
+    query: 'any',
+    action: 'list',
+  });
+  expect(parseFindArgs(['any', 'exists'])).toEqual({
+    locator: 'any',
+    query: 'any',
+    action: 'exists',
+  });
+  expect(parseFindArgs(['any', 'wait', '5'])).toEqual({
+    locator: 'any',
+    query: 'any',
+    action: 'wait',
+    timeoutMs: 5,
+  });
+  expect(() => parseFindArgs(['any', 'any', 'list'])).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      message: expect.stringContaining('Unsupported find action: any'),
+    }),
+  );
+  expect(parseFindArgs(['any'])).toEqual({
+    locator: 'any',
+    query: 'any',
+    action: 'click',
+  });
 });

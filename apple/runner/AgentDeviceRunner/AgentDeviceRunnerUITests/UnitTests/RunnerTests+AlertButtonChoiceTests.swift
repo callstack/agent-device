@@ -7,8 +7,6 @@ private struct AlertButtonChoiceFixture: Decodable {
   let labels: [String]
   let action: String
   let expected: Int?
-  let xctestPopupMarkerExpected: Int?
-  let xctestPopupMarker: Bool?
 }
 
 extension RunnerTests {
@@ -28,14 +26,6 @@ extension RunnerTests {
         RunnerAlertButtonChoice.choice(for: fixture.labels, action: fixture.action).index,
         fixture.expected, fixture.name
       )
-      if fixture.xctestPopupMarker == true {
-        XCTAssertEqual(
-          RunnerAlertButtonChoice.choice(
-            for: fixture.labels, action: fixture.action, popupMarkerSurface: true
-          ).index,
-          fixture.xctestPopupMarkerExpected, fixture.name
-        )
-      }
     }
   }
 
@@ -111,26 +101,6 @@ extension RunnerTests {
     XCTAssertEqual(RunnerAlertButtonChoice.choice(for: [], label: "OK"), .unrecognized)
   }
 
-  func testAlertDismissClosesOnlyAPopupMarkerSurfaceThroughItsLastElement() {
-    // The marker is the app's own declaration that the surface closes the popover, so that
-    // surface keeps base's close-by-last-element behavior. No consent prompt can carry it, so
-    // nothing else gains a positional tap.
-    XCTAssertEqual(
-      RunnerAlertButtonChoice.choice(for: ["Close popover"], action: "dismiss", popupMarkerSurface: true).index,
-      0
-    )
-    XCTAssertEqual(
-      RunnerAlertButtonChoice.choice(
-        for: ["Details", "Close popover"], action: "dismiss", popupMarkerSurface: true
-      ).index,
-      1
-    )
-    XCTAssertNil(
-      RunnerAlertButtonChoice.choice(for: ["Close popover"], action: "dismiss", popupMarkerSurface: false).index,
-      "an unlabeled-by-the-list prompt without the marker still refuses"
-    )
-  }
-
   func testAlertDismissRefusesAPromptWhoseEveryButtonIsAffirmative() {
     for labels in [["Allow"], ["Allow", "OK"], ["Yes", "Continue", "Done"]] {
       XCTAssertNil(
@@ -179,6 +149,7 @@ extension RunnerTests {
   @MainActor
   private func answerDeclineChoiceAlert(
     extraArguments: [String] = [],
+    presenting presented: XCUIElement? = nil,
     _ body: @MainActor (RunnerAlert) throws -> Void
   ) throws -> String {
     app.launchArguments = ["--agent-device-alert-decline-choice"] + extraArguments
@@ -187,7 +158,7 @@ extension RunnerTests {
       invalidateCachedTarget(reason: "unit_test_cleanup")
       app.terminate()
     }
-    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    XCTAssertTrue((presented ?? app.alerts.firstMatch).waitForFixtureExistence(timeout: appExistenceTimeout))
     // Resolution is a pure read; a contended hosted simulator can spend far more than the 10 s
     // command timeout on it, so it runs under the sibling fixtures' resolution allowance.
     try body(try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance))
@@ -219,9 +190,107 @@ extension RunnerTests {
       XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
       XCTAssertEqual(response.error?.alertTitle, "“Runner” Would Like to Track Your Activity")
       XCTAssertEqual(response.error?.alertButtons, ["Allow", "OK"])
-      XCTAssertTrue(response.error?.hint?.contains("alert dismiss --label") == true, String(describing: response.error?.hint))
+      let hint = try XCTUnwrap(response.error?.hint)
+      XCTAssertTrue(hint.contains("press the intended button by @ref"), hint)
+      XCTAssertFalse(hint.contains("--label"), hint)
+      let systemAlert = RunnerAlert(
+        root: alert.root, ownerApp: try XCTUnwrap(systemModalHostApp), actions: alert.actions,
+        source: .blockingSystemModal, window: nil
+      )
+      let systemRefusal = alertChoiceRefusal(systemAlert, action: "dismiss", label: nil, ambiguous: false, labels: ["Allow", "OK"])
+      XCTAssertTrue(systemRefusal.error?.hint?.contains("alert dismiss --label") == true, String(describing: systemRefusal.error?.hint))
     }
     XCTAssertEqual(answer, "Unanswered")
+  }
+
+  @MainActor
+  func testAlertDismissRefusesAPopupDialogWithoutActivatingItsOnlyButton() throws {
+    guard #available(iOS 26.0, *) else { throw XCTSkip("An iPhone shows a confirmation dialog as a popover from iOS 26") }
+    // Passing touches through puts a Cancel of the screen behind beside the popover.
+    for passThrough in [[], ["--agent-device-alert-pass-through"]] {
+      let answer = try answerDeclineChoiceAlert(
+        extraArguments: ["--agent-device-alert-popup-dialog"] + passThrough, presenting: app.buttons["Delete"]
+      ) { alert in
+        XCTAssertEqual(alert.source, .dismissPopup)
+        let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
+        XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
+        XCTAssertEqual(response.error?.alertButtons, ["Delete"])
+        let hint = try XCTUnwrap(response.error?.hint)
+        XCTAssertTrue(hint.contains("take a screenshot and press an empty point outside the popup"), hint)
+        XCTAssertFalse(hint.contains("dismiss popup"), hint)
+        XCTAssertFalse(hint.contains("--label"), hint)
+      }
+      XCTAssertEqual(answer, "Unanswered")
+    }
+  }
+
+  /// A popup shares its window with the screen behind it, and every live read costs as much as that
+  /// whole screen. The number of reads must not follow the rows, and the runner must stay free for a
+  /// second read (#2905).
+  @MainActor
+  func testAlertGetReadsAPopupOverATableInAFixedNumberOfReads() throws {
+    guard #available(iOS 26.0, *) else { throw XCTSkip("An iPhone shows a confirmation dialog as a popover from iOS 26") }
+    for (popup, items) in [("--agent-device-alert-popup-dialog", ["Delete"]), ("--agent-device-alert-half-sheet", ["Delete", "Cancel"])] {
+      let reads = try ["40", "400"].flatMap { rows in
+        var reads: [Int] = []
+        _ = try answerDeclineChoiceAlert(
+          extraArguments: [popup, "-agent-device-long-table", rows], presenting: app.buttons["Delete"]
+        ) { alert in
+          XCTAssertEqual(alert.source, .dismissPopup, popup)
+          XCTAssertEqual(app.cells.count, Int(rows), "XCTest sees every row behind the popup")
+          for read in 1...2 {
+            modalReadCountForTesting = 0
+            let response = try execute(command: runnerCommandFixture(
+              #"{"command":"alert","commandId":"\#(popup)-\#(rows)-\#(read)","action":"get","timeoutMs":25000}"#
+            ))
+            reads.append(modalReadCountForTesting)
+            XCTAssertEqual(response.data?.message, "Delete this draft?", "\(popup) \(String(describing: response.error))")
+            XCTAssertEqual(response.data?.items, items, popup)
+          }
+        }
+        return reads
+      }
+      XCTAssertEqual(Set(reads).count, 1, "\(popup): reads at 40 and 400 rows, twice each: \(reads)")
+    }
+  }
+
+  /// Each row behind the sheet also has a "Cancel". The button the app answers proves that the choice,
+  /// made from the snapshot, reached the live button, and the rows must not add reads.
+  @MainActor
+  func testAlertDismissPressesTheCancelOfAHalfHeightSheetInAFixedNumberOfReads() throws {
+    let reads = try ["40", "400"].map { rows in
+      var reads = 0
+      let answer = try answerDeclineChoiceAlert(
+        extraArguments: ["--agent-device-alert-half-sheet", "-agent-device-long-table", rows],
+        presenting: app.staticTexts["Delete this draft?"]
+      ) { alert in
+        XCTAssertEqual(alert.source, .dismissPopup)
+        let twins = app.buttons.matching(NSPredicate(format: "label == %@", "Cancel")).count
+        XCTAssertEqual(twins, Int(rows)! + 1, "XCTest sees the button of every row")
+        modalReadCountForTesting = 0
+        let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
+        reads = modalReadCountForTesting
+        XCTAssertTrue(response.ok, String(describing: response.error))
+        guard case .absent = resolveAlert(app: app, deadline: alertTestDeadline) else {
+          return XCTFail("the sheet must be gone")
+        }
+      }
+      XCTAssertEqual(answer, "Cancel", "\(rows) rows")
+      return reads
+    }
+    XCTAssertEqual(Set(reads).count, 1, "reads at 40 and 400 rows: \(reads)")
+  }
+
+  /// The dialog in front has no dismiss region, and the sheet behind it has one.
+  @MainActor
+  func testAlertGetReadsTheDialogInFrontOfASheet() throws {
+    _ = try answerDeclineChoiceAlert(
+      extraArguments: ["--agent-device-alert-front-dialog"], presenting: app.buttons["Keep"]
+    ) { alert in
+      let response = try handleAlert(alert, action: "get", deadline: alertTestDeadline)
+      XCTAssertEqual(response.data?.message, "Discard changes?")
+      XCTAssertEqual(response.data?.items, ["Discard", "Keep"])
+    }
   }
 
   /// An accept limited to the launch confirmation reads the alert it would tap. An app alert is never

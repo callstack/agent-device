@@ -15,6 +15,7 @@ import {
 import { AppError } from '@agent-device/kernel/errors';
 import { withCommandExecutorOverride, type ExecResult } from '@agent-device/host-kit/command';
 import {
+  agentBrowserBatchResult,
   agentBrowserJsonResult,
   mkdtempForTestSync,
   withManagedAgentBrowserProvider,
@@ -27,12 +28,13 @@ bindTestCommandHost();
 
 /** The managed install exists, but every CLI call is answered by `answer`. */
 async function withScriptedBackend(
-  answer: (cliArgs: readonly string[]) => ExecResult,
+  answer: (cliArgs: readonly string[], stdin?: string) => ExecResult,
   runProviderCall: (provider: WebProvider) => Promise<unknown>,
 ): Promise<void> {
   await withManagedAgentBrowserProvider({ session: 'disclosure' }, async (provider) => {
     await withCommandExecutorOverride(
-      async (_cmd: string, args: readonly string[]) => answer(args.slice(1)),
+      async (_cmd: string, args: readonly string[], options) =>
+        answer(args.slice(1), options.stdin?.toString()),
       async () => await runProviderCall(provider),
     );
   });
@@ -68,48 +70,25 @@ function backendRefused(error: string): ExecResult {
   return agentBrowserJsonResult({ success: false, data: null, error });
 }
 
-/** Answers the pointer sends the given way, and refuses everything else as the backend would. */
-function answerPointerSends(
-  failOn: 'down' | 'up' | 'select',
-): (args: readonly string[]) => ExecResult {
-  return (cliArgs) => {
-    const command = cliArgs.slice(0, 2).join(' ');
-    const pointerStepLanded =
-      command === 'mouse move' ||
-      (failOn !== 'down' && command === 'mouse down') ||
-      (failOn !== 'down' && failOn !== 'up' && command === 'mouse up');
-    if (pointerStepLanded) return agentBrowserJsonResult({ success: true, data: {} }, 0);
-    if (failOn === 'down' || failOn === 'up') return backendRefused('Element not found.');
-    return backendRefused('Target node detached.');
-  };
-}
-
 /** Coordinate `click`: the move landed, the press was refused. */
 async function clickRefusedOnPointerDown(): Promise<void> {
-  let moves = 0;
   await withScriptedBackend(
-    (cliArgs) => {
-      if (cliArgs.slice(0, 2).join(' ') === 'mouse move') moves += 1;
-      return answerPointerSends('down')(cliArgs);
-    },
+    (_cliArgs, stdin) => agentBrowserBatchResult(stdin, 'mouse down'),
     async (provider) => {
       await provider.click(20, 30);
-      assert.equal(moves, 1);
     },
   );
 }
 
 /** Coordinate `fill`: the whole click landed, the in-page selection was refused. */
 async function fillRefusedAfterClick(): Promise<void> {
-  let pointerSends = 0;
   await withScriptedBackend(
-    (cliArgs) => {
-      if (cliArgs[0] === 'mouse') pointerSends += 1;
-      return answerPointerSends('select')(cliArgs);
-    },
+    (cliArgs, stdin) =>
+      cliArgs[0] === 'batch'
+        ? agentBrowserBatchResult(stdin)
+        : backendRefused('Target node detached.'),
     async (provider) => {
       await provider.fill(20, 30, 'Ada');
-      assert.equal(pointerSends, 3);
     },
   );
 }
@@ -117,11 +96,10 @@ async function fillRefusedAfterClick(): Promise<void> {
 /** Coordinate `fill`: the whole click landed, but the in-page selection found no field it reached. */
 async function fillFocusNotObservedAfterClick(): Promise<void> {
   await withScriptedBackend(
-    (cliArgs) =>
-      agentBrowserJsonResult(
-        { success: true, data: cliArgs[0] === 'eval' ? { result: 'not-clicked' } : {} },
-        0,
-      ),
+    (cliArgs, stdin) =>
+      cliArgs[0] === 'batch'
+        ? agentBrowserBatchResult(stdin)
+        : agentBrowserJsonResult({ success: true, data: { result: 'not-clicked' } }, 0),
     async (provider) => {
       await provider.fill(20, 30, 'Ada');
     },

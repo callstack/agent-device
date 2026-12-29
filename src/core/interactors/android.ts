@@ -140,6 +140,7 @@ export function createAndroidInteractor(
             scope: snapshotOptions.scope,
             raw: snapshotOptions.raw,
             includeHiddenContentHints: snapshotOptions.includeHiddenContentHints,
+            keepVerticalScrollers: snapshotOptions.keepVerticalScrollers,
             helperSessionScope: androidHelperSessionScope(snapshotOptions.appBundleId),
             transient: snapshotOptions.transient,
             idleWait:

@@ -279,9 +279,9 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--actions',
     usageDescription:
-      'Snapshot: name the affordances merged inside an element (iOS sim); not directly invokable — reach them via the detail screen, labeled children, or coordinates',
+      'Snapshot: name the affordances merged inside an element (iOS sim or physical iPhone/iPad); not directly invokable — reach them via the detail screen, labeled children, or coordinates',
     inputDescription:
-      "List the custom actions an element merged away, such as a card's reply control. Not invocable: reach the control via its detail screen, a labeled element elsewhere, or its rect. iOS simulator only; costs one accessibility round trip per merged element.",
+      "List the custom actions an element merged away, such as a card's reply control. Not invocable: reach the control via its detail screen, a labeled element elsewhere, or its rect. iOS simulators and physical iPhones and iPads only; costs one accessibility round trip per merged element.",
     projectConfig: true,
     recorded: true,
   },
@@ -398,7 +398,8 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--baseline', '-b'],
     type: 'string',
     usageLabel: '--baseline, -b <path>',
-    usageDescription: 'Diff screenshot: path to baseline image file',
+    usageDescription:
+      'Baseline image for diff screenshot. Omit current.png for a live capture. An empty current path is invalid.',
     projectConfig: true,
     recorded: false,
   },

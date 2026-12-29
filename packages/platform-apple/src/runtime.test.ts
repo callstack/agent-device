@@ -223,7 +223,7 @@ function expectAppleSnapshotAvailability(
 ): void {
   expect(binding.facts.operations.captureSnapshot.available).toBe(true);
   expect(binding.facts.operations.captureSnapshotWithCustomActions.available).toBe(
-    device.appleOs !== 'macos' && device.kind === 'simulator',
+    device.kind === 'simulator' || device.appleOs === 'ios' || device.appleOs === 'ipados',
   );
   expect(binding.facts.operations.captureSnapshotWithoutActiveApp.available).toBe(
     device.appleOs === 'macos',
@@ -701,7 +701,7 @@ test('readiness and boot keep the Apple automation helper warm inside the platfo
   await binding.operations.ensureReady?.({});
   await binding.operations.bootTarget?.({});
 
-  expect(keepHot.mock.calls).toEqual([[device], [device], [device]]);
+  expect(keepHot.mock.calls).toEqual([[device], [device]]);
   keepHot.mockClear();
   await binding.operations.ensureReady?.({ skipRunnerWarmup: true });
   expect(keepHot).not.toHaveBeenCalled();

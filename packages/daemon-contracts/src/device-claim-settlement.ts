@@ -21,6 +21,7 @@ import {
 } from './device-claim-reboot.ts';
 import { resolveDeviceClaimPath } from './device-claim-paths.ts';
 import {
+  isAbandonedDeviceClaim,
   ownershipFromClaim,
   type DeviceClaim,
   type DeviceClaimOwnerKind,
@@ -217,11 +218,6 @@ export function isClaimOwnedByThisDaemon(
     claim.stateDir === stateDir &&
     ownerIdentityMatches({ pid: claim.ownerPid, startTime: claim.ownerStartTime }, owner)
   );
-}
-
-/** An abandoned claim holds the device for nobody, so it grants no authority and fences no daemon. */
-export function isAbandonedDeviceClaim(claim: DeviceClaim): boolean {
-  return claim.abandonedAtMs !== undefined;
 }
 
 export function isAbandonedClaimOfThisDaemon(

@@ -668,12 +668,13 @@ test('network digest tolerates a missing/empty entries list', () => {
   expect(networkView!(emptyList, 'digest')).toEqual({ path: '/tmp/app.log', entries: [] });
 });
 
-test('screenshot digest keeps the capture display rotation', () => {
+test('screenshot digest keeps the capture display rotation and source', () => {
   const digest = screenshotView!(
-    { path: '/tmp/s.png', displayRotation: 'landscape-left' },
+    { path: '/tmp/s.png', displayRotation: 'landscape-left', simulatorCaptureSource: 'simctl' },
     'digest',
   );
   expect(digest.displayRotation).toBe('landscape-left');
+  expect(digest.simulatorCaptureSource).toBe('simctl');
 });
 
 test('attrs digests preserve interpreted RN mixed, expanded and busy evidence with provenance', () => {

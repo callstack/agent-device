@@ -432,3 +432,15 @@ test('a Maestro replay carries its --test-ime opt-in onto the open it dispatches
   assert.ok(open);
   assert.equal(open.flags?.testIme, undefined);
 });
+
+test('a Maestro replay carries empty device selectors onto the open, which then picks no iPhone', async () => {
+  const selectors = { device: '', udid: '', serial: '' };
+  const { calls } = await runReplayFixture({
+    label: 'maestro-empty-selectors',
+    script: ['appId: demo.app', '---', '- launchApp', ''].join('\n'),
+    flags: { replayBackend: 'maestro', platform: 'ios', ...selectors },
+  });
+
+  const { device, udid, serial } = calls.find((req) => req.command === 'open')?.flags ?? {};
+  assert.deepEqual({ device, udid, serial }, selectors);
+});

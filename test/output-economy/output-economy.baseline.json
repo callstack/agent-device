@@ -161,7 +161,7 @@
     "shape": "$.content:array|$.content[].text:string|$.content[].type:string|$.content[]:object|$.isError:boolean|$:object"
   },
   "workflow.recheck.cli.text": {
-    "bytes": 193,
+    "bytes": 191,
     "lines": 3,
     "refs": 0,
     "hints": 0,

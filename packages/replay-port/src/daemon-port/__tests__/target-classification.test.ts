@@ -8,6 +8,7 @@ import { resolvePressRecordingTarget } from '@agent-device/selectors/press-retar
 import { readNodeLocalIdentity } from '@agent-device/ad-script';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
 import { classifyReplayTarget } from '../target-classification.ts';
+import { resolveSuggestionMatchingConfig } from '../session-replay-divergence.ts';
 import { resolveElementReportedTwice } from '@agent-device/selectors/interaction-targeting';
 import {
   bottomTabsRealCaptureFixture,
@@ -42,7 +43,7 @@ test('classifyReplayTarget: real-capture fixture verifies by @ref when the tree 
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assertVerified(result, { winnerRef: winner.ref!, matchCount: 1 });
 });
@@ -63,7 +64,7 @@ test('classifyReplayTarget: real-capture fixture — a relabeled node is identit
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assert.equal(result.verified, false);
   if (result.verified) throw new Error('unreachable');
@@ -125,7 +126,7 @@ test('classifyReplayTarget path 2: selector-miss when the recorded target is gon
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assert.equal(result.verified, false);
   if (result.verified) throw new Error('unreachable');
@@ -144,7 +145,7 @@ test('classifyReplayTarget path 4: verified via @ref on an unchanged tree', () =
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assertVerified(result, { winnerRef: 'e3', matchCount: 1 });
 });
@@ -182,7 +183,7 @@ test('classifyReplayTarget uses the later chain alternative that resolution sele
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
 
   // The first alternative ties, so `resolveSelectorChain` skips it and
@@ -202,7 +203,7 @@ test('classifyReplayTarget path 4: verified by ref-label fallback when the ref i
     platform: PLATFORM,
     refLabel: 'Save',
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assertVerified(result, { winnerRef: 'e3', matchCount: 1 });
 });
@@ -217,7 +218,7 @@ test('classifyReplayTarget: an unparseable-but-@-ref token with no fallback labe
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assert.equal(result.verified, false);
   if (result.verified) throw new Error('unreachable');
@@ -262,7 +263,7 @@ test('classifyReplayTarget path 5: a unique-but-wrong rebind is caught even when
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assert.equal(result.verified, false);
   if (result.verified) throw new Error('unreachable');
@@ -351,7 +352,7 @@ test('classifyReplayTarget path 6: same sibling ordinal recurring under a differ
     // e5 is the uniquely-deepest match, so the real resolution has a
     // genuine (non-tied) winner here — exercising path 6's compare-with-W
     // step, not just the identity-set/region math in isolation.
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   // Sibling ordinal 0 recurs under both anonymous sections (e5 and e7): the
   // sibling signal alone cannot isolate. Region-scoped viewportOrder (all
@@ -370,7 +371,7 @@ test('classifyReplayTarget path 6: viewport order resolves a lower row via docum
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assert.equal(result.verified, false);
   if (result.verified) throw new Error('unreachable');
@@ -396,7 +397,7 @@ test('classifyReplayTarget path 6: a recorded scroll region that no longer exist
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assert.equal(result.verified, false);
   if (result.verified) throw new Error('unreachable');
@@ -420,7 +421,7 @@ test('classifyReplayTarget path 6: an out-of-range recorded viewportOrder falls 
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assert.equal(result.verified, false);
   if (result.verified) throw new Error('unreachable');
@@ -466,7 +467,7 @@ test('classifyReplayTarget: document-order determinism for equal rect centers', 
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assertVerified(result, { winnerRef: 'e4', matchCount: 2 });
 });
@@ -545,7 +546,7 @@ test('#1269 e2e: a demoted shared-id row rebinds by role+label after the shared-
     platform: ANDROID,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assertVerified(result, { winnerRef: expected.ref!, matchCount: 1 });
 
@@ -556,7 +557,7 @@ test('#1269 e2e: a demoted shared-id row rebinds by role+label after the shared-
   const idResolved = resolveRecordedTarget('id="android:id/title"', replayNodes, {
     platform: ANDROID,
     requireRect: true,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   // Non-unique, not absent: the reason is what distinguishes "matched four
   // rows and refused" from "matched nothing".
@@ -564,7 +565,7 @@ test('#1269 e2e: a demoted shared-id row rebinds by role+label after the shared-
   const labelResolved = resolveRecordedTarget(
     'role="textview" label="Connected devices"',
     replayNodes,
-    { platform: ANDROID, requireRect: true, allowDisambiguation: false },
+    { platform: ANDROID, requireRect: true, ambiguity: 'fail-closed' },
   );
   assert.equal(labelResolved.kind === 'resolved' ? labelResolved.winner.ref : null, expected.ref);
 });
@@ -625,7 +626,7 @@ test('#1280 e2e: a retargeted press on a row container rebinds its labeled desce
     platform: ANDROID,
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
   assertVerified(result, { winnerRef: expected.ref!, matchCount: 1 });
 
@@ -641,7 +642,7 @@ test('#1280 e2e: a retargeted press on a row container rebinds its labeled desce
   const containerResolved = resolveRecordedTarget(containerChain.join(' || '), replayNodes, {
     platform: ANDROID,
     requireRect: true,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assert.equal(
     containerResolved.kind === 'unresolved' ? containerResolved.reason : null,
@@ -676,7 +677,7 @@ test('#2498 e2e: a read recorded on a collapsed wrapper chain verifies on the sa
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: false,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assertVerified(result, { winnerRef: 'e2', matchCount: 2 });
 });
@@ -695,13 +696,54 @@ test('#2498 e2e: matches in distinct subtrees stay a refusal, not a collapse to 
     platform: PLATFORM,
     refLabel: undefined,
     requireRect: false,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assert.equal(result.verified, false);
   if (result.verified) throw new Error('unreachable');
   assert.equal(result.kind, 'identity-mismatch');
   assert.equal(result.matchCount, 4);
 });
+
+// `get text` and `is text` ask for the text, so the recorded step holds while every match shows it.
+test.each([
+  { step: 'get', positionals: ['text', 'label="About"'] },
+  { step: 'is', positionals: ['text', 'label="About"', 'About'] },
+  { step: 'is', positionals: ['label="About"', 'text', 'About'] },
+  { step: 'is', positionals: ['TEXT', 'label="About"', 'About'] },
+])(
+  'a recorded $step text step verifies while its matches show one text',
+  ({ step, positionals }) => {
+    const about = (index: number, type: string, label = 'About') => ({
+      index,
+      type,
+      label,
+      depth: 1,
+      parentIndex: 0,
+      rect: { x: 0, y: index * 50, width: 200, height: 40 },
+    });
+    const window = { index: 0, type: 'Window', depth: 0 };
+    const recordNodes = buildNodes([window, about(1, 'Button'), about(2, 'StaticText')]);
+    const recorded = computeTargetEvidence({ node: recordNodes[1]!, preActionNodes: recordNodes });
+    assert.ok(recorded);
+    const replay = (nodes: SnapshotNode[], token = 'label="About"') =>
+      classifyReplayTarget({
+        recorded,
+        token,
+        nodes,
+        platform: PLATFORM,
+        refLabel: undefined,
+        ...resolveSuggestionMatchingConfig({ command: step, positionals, flags: {} }),
+      });
+
+    assertVerified(replay(recordNodes), { winnerRef: 'e2', matchCount: 2 });
+    // Another element with the same text now comes first: the answer did not change.
+    const reordered = buildNodes([window, about(1, 'StaticText'), about(2, 'Button')]);
+    assertVerified(replay(reordered), { winnerRef: 'e2', matchCount: 2 });
+    // The recorded element is present, but the selector now also matches another text.
+    const different = buildNodes([window, about(1, 'Button'), about(2, 'Button', 'Version')]);
+    assert.equal(replay(different, 'role=button').verified, false);
+  },
+);
 
 // Split resolver: dispatch resolution runs occlusion/visibility filters verification does not
 // replicate, so dispatch can resolve a different member than the one verified. These fixtures pin
@@ -749,7 +791,7 @@ function classifySaveButton(nodes: SnapshotNode[], recorded: TargetAnnotationV1)
     platform: 'ios',
     refLabel: undefined,
     requireRect: true,
-    allowDisambiguation: true,
+    ambiguity: 'disambiguate',
   });
 }
 

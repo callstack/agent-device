@@ -125,7 +125,7 @@ test('an ended host-allocated lease stays stored', async () => {
   );
   const limrun = await storedStateAfter(reply, { leaseProvider: 'limrun' });
   assert.equal(limrun?.leaseId, undefined);
-  assert.equal(limrun?.endedLeaseId, undefined);
+  assert.equal(limrun?.endedLeaseId, LEASE_ID);
   for (const leaseProvider of [undefined, 'revyl', 'browserstack', 'custom-provider']) {
     assert.equal(await storedLeaseIdAfter(reply, { leaseProvider }), LEASE_ID);
   }

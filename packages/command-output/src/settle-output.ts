@@ -22,6 +22,7 @@ type SettleTextView = {
   };
   tail?: Array<{ ref?: string; role?: string; label?: string }>;
   tailTruncated?: boolean;
+  changingNodes?: Array<{ ref?: string; label?: string }>;
   refsGeneration?: number;
 };
 
@@ -64,6 +65,7 @@ function formatSettleText(settle: unknown): string {
     formatSettleVerdict(view),
     ...formatSettleDiffLines(view),
     ...formatSettleTailLines(view),
+    ...formatSettleChangingNodeLines(view),
   ];
   if (view.hint) parts.push(`hint: ${view.hint}`);
   return `\n${parts.join('\n')}`;
@@ -121,6 +123,20 @@ function formatSettleTailLines(view: SettleTextView): string[] {
     lines.push('… more interactive elements not shown, use snapshot -i');
   }
   return lines;
+}
+
+function formatSettleChangingNodeLines(view: SettleTextView): string[] {
+  const changing = view.changingNodes ?? [];
+  if (changing.length === 0) return [];
+  const lines: string[] = [];
+  for (const entry of changing) {
+    const ref = entry.ref ? `@${entry.ref}` : '';
+    const collapsed = entry.label ? entry.label.replaceAll(/\s+/g, ' ').trim() : '';
+    const label = collapsed ? JSON.stringify(collapsed) : '';
+    const item = [ref, label].filter(Boolean).join(' ');
+    if (item) lines.push(`~ ${item}`);
+  }
+  return lines.length > 0 ? [`changing nodes (${lines.length}):`, ...lines] : [];
 }
 
 function formatSettleVerdict(view: SettleTextView): string {

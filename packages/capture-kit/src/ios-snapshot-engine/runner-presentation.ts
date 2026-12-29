@@ -1,7 +1,7 @@
 import { buildIosSnapshotPresentationKey } from '../ios-snapshot-planning.ts';
 import type { IosSnapshotInput, IosSnapshotRequest } from '@agent-device/contracts/ios-snapshot';
 import type { Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { markIosFloatingBarAreas } from './geometry.ts';
+import { markIosFloatingBarAreas, markIosInnerSwitches } from './geometry.ts';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { resolveViewportEvidence, validateIosPayload } from './invariants.ts';
 import type { IosSnapshotEnginePresentation, IosSnapshotFoldPolicy } from './types.ts';
@@ -24,15 +24,17 @@ export function presentIosRunnerSnapshot(
     foldPolicy,
     hittabilityAvailable,
   );
-  const compacted = compactRunnerPayload(
-    // The runner applies scope and depth itself and sends the whole tree as the quality payload.
-    markIosFloatingBarAreas(
-      input.presentation.payload.nodes,
-      input.presentation.qualityPayload?.nodes,
-    ),
-    projection,
-    request,
-  );
+  // The runner sends the whole tree as the quality payload
+  // when it applies scope or a regular depth cut.
+  const { payload, qualityPayload } = input.presentation;
+  const tree = qualityPayload
+    ? { whole: qualityPayload.nodes, reduced: payload.nodes }
+    : { whole: payload.nodes };
+  const withBars = markIosFloatingBarAreas(tree);
+  // The switch inside a wider one is measured on iPhone and iPad, which project by cursor.
+  const marked =
+    foldPolicy === 'cursor-projected' ? markIosInnerSwitches(withBars, tree.whole) : withBars;
+  const compacted = compactRunnerPayload(marked, projection, request);
   const validationStats = compacted.compacted
     ? validateRunnerOutput(
         compacted.nodes,
@@ -46,13 +48,11 @@ export function presentIosRunnerSnapshot(
   return {
     nodes: compacted.nodes,
     ...(viewport ? { validatedViewport: viewport } : {}),
-    ...(input.presentation.qualityPayload
-      ? { qualityNodes: [...input.presentation.qualityPayload.nodes] }
-      : {}),
+    ...(qualityPayload ? { qualityNodes: [...qualityPayload.nodes] } : {}),
     presentedIndexesBySourceIndex: compacted.presentedIndexesBySourceIndex,
     stats: {
       presentedNodeCount: compacted.nodes.length,
-      sourceNodeCount: input.presentation.payload.nodes.length,
+      sourceNodeCount: payload.nodes.length,
       parentClipLookups: validationStats.parentClipLookups,
       modalContainedNodeCount: 0,
     },

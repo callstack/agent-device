@@ -3,7 +3,12 @@ import type {
   IosViewportEvidence,
 } from '@agent-device/contracts/ios-snapshot';
 import type { Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { containsPoint, rectContains, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import {
+  containsPoint,
+  isPositiveFiniteRect,
+  pointEscapesClip,
+  rectContains,
+} from '@agent-device/kernel/rect';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
 import { IosSnapshotEngineError } from './types.ts';
@@ -45,7 +50,7 @@ function validateIosRegularInvariant(
   let parentClipLookups = 0;
 
   for (const node of nodes) {
-    const ancestorClip = resolveAncestorClip(node, indexTree, clipByIndex, viewport, () => {
+    const inheritedClip = resolveAncestorClip(node, indexTree, clipByIndex, viewport, () => {
       parentClipLookups += 1;
     });
 
@@ -53,9 +58,15 @@ function validateIosRegularInvariant(
     validateHittabilityEvidence(node, indexTree, hittabilityAvailable);
     if (!frame || !isPositiveFiniteRect(frame)) {
       validateDegenerateActionability(node, indexTree, frame);
-      clipByIndex.set(node.index, ancestorClip);
+      clipByIndex.set(node.index, inheritedClip);
       continue;
     }
+
+    const ancestorClip =
+      policy === 'cursor-projected' &&
+      pointEscapesClip(node.visiblePoint, frame, inheritedClip, viewport)
+        ? viewport
+        : inheritedClip;
 
     validateContainedFrame(node, indexTree, frame, ancestorClip);
     validateActionability(node, indexTree, frame, viewport);

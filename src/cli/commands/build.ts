@@ -9,11 +9,21 @@ import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { asAppError, isRequestCanceledDetails, AppError } from '@agent-device/kernel/errors';
 import { writeStderr } from '../process-exit.ts';
 import { startBuildTimings } from './build-timings.ts';
-import { approvedBuild, checkBuildPlatform, JOB } from './build-run.ts';
+import { buildVariables, describeVariables, type BuildVariables } from './build-env.ts';
+import {
+  approvedBuild,
+  buildCap,
+  buildSecrets,
+  checkBuildPlatform,
+  checkXcodeVersion,
+  requestQuote,
+  usesDeviceRouter,
+} from './build-run.ts';
 import { BUILD_REASONS, type Preview, withBuildSource } from './build-source.ts';
-import { VERIFICATION } from './build-verify.ts';
+import { JOB, VERIFICATION } from './build-reasons.ts';
 import { pluginConnectionInventory } from '@agent-device/plugins/connection';
 import { buildReceipt, type CloudBuildReceipt } from '../connection/build-receipt.ts';
+import { overBudget, quotedCap, renderQuote } from '../connection/cloud-build.ts';
 import { writeCommandOutput } from './shared.ts';
 
 function size(bytes: number) {
@@ -81,10 +91,12 @@ function reportBuild(
   );
 }
 
+/** `heldTokens` are credentials of the command that `flags` no longer shows, such as a session's. */
 export function sendBuild(
   host: HostEnvironment,
   flags: CliFlags,
   client: AgentDeviceClient,
+  heldTokens: (string | undefined)[],
   prepareReceipt?: PrepareBuildReceipt,
   cloudFlagsBeforeRestore?: CliFlags,
 ) {
@@ -95,7 +107,9 @@ export function sendBuild(
     target: cloudFlagsBeforeRestore.target,
   };
   return withBuildSignal(async (signal) => {
+    const variables = buildVariables(flags, host.env, heldTokens);
     const extra = flags.sendFile ?? [];
+    const observed = { ...flags };
     const { leaseId } = flags;
     const renew = leaseId
       ? (signal: AbortSignal) =>
@@ -106,7 +120,10 @@ export function sendBuild(
             signal,
           })
       : undefined;
-    const { result, clock } = await keepLeaseDuring(signal, renew, async () => {
+    const {
+      result: { cost, ...result },
+      clock,
+    } = await keepLeaseDuring(signal, renew, async () => {
       const receipt = await prepareReceipt?.();
       if (signal.aborted) {
         const failure = new AppError('COMMAND_FAILED', 'Build canceled before staging.', {
@@ -114,7 +131,7 @@ export function sendBuild(
           job: { state: 'not-started' },
           timings: [],
         });
-        if (receipt) reportBuild(receipt, host, flags, undefined, failure);
+        if (receipt) reportBuild(receipt, host, observed, undefined, failure);
         throw failure;
       }
       const clock = startBuildTimings();
@@ -127,48 +144,80 @@ export function sendBuild(
           return approvedBuild({
             cloudSelectors,
             flags,
-            env: host.env,
+            host,
             preview,
             sourceDir,
             signal,
             client,
-            approval: `Approved ${summary(preview, flags.builder).total}. ${warning}`,
+            approval: `Approved ${summary(preview, flags.builder).total}. ${warning}${describeVariables(variables)}`,
+            variables,
             cleanup,
             timings: clock,
+            named: (builder) => {
+              observed.builder = builder;
+            },
           }).finally(clock.end);
         },
         clock.end,
       ).catch((error: unknown) => {
         const failure = asAppError(error);
         failure.details = { ...failure.details, timings: clock.entries() };
-        if (receipt) reportBuild(receipt, host, flags, clock, failure);
+        if (receipt) reportBuild(receipt, host, observed, clock, failure);
         throw failure;
       });
-      if (receipt && result.stage !== 'built') reportBuild(receipt, host, flags, clock);
+      if (receipt && result.stage !== 'built') reportBuild(receipt, host, observed, clock);
       return { result, clock };
     });
     const data = { ...result, timings: clock.entries() };
     if (!flags.json) writeStderr(clock.summary() + '\n');
     await writeCommandOutput(flags, data, () => {
+      const build = `Build ${data.buildId}${data.xcodeVersion ? ` with Xcode ${data.xcodeVersion}` : ''}`;
       if (data.stage === 'built')
-        return `Build ${data.buildId} finished. ${data.message} Saved ${data.artifactPath}\nAfter connecting, run this command. Add --session <name> for a named connection.\n${data.installCommand}`;
+        return `${build} finished. ${data.message} Saved ${data.artifactPath}\nAfter connecting, run this command. Add --session <name> for a named connection.\n${data.installCommand}`;
       return data.stage === 'opened'
-        ? `Build ${data.buildId}. ${data.message}`
-        : `Build ${data.buildId} confirmed ${data.bundleId} in ${data.session}.`;
+        ? `${build}. ${data.message}`
+        : `${build} confirmed ${data.bundleId} in ${data.session}.`;
     });
+    const paid = await cost?.();
+    if (paid) writeStderr(paid + '\n');
   });
+}
+
+/** A preview still lists the files when no price is available, for example without a login. */
+async function previewQuote(host: HostEnvironment, flags: CliFlags, variables: BuildVariables) {
+  buildCap(flags);
+  try {
+    const { quote, fits } = await requestQuote(host, flags, buildSecrets(variables));
+    const env = Object.keys(variables).map((name) => ` --env ${name}`);
+    const { funding, maxUsdMicros, maxMinutes } = quote;
+    const xcode = flags.xcodeVersion ? ` --xcode ${shellQuoteIfNeeded(flags.xcodeVersion)}` : '';
+    const next = fits
+      ? `To build, run the command again with --platform ios --send-source --max-usd ${quotedCap(quote)}${env.join('')}${xcode}`
+      : overBudget(quote).message;
+    return { quote: { payment: renderQuote(quote), funding, maxUsdMicros, maxMinutes, next } };
+  } catch (error) {
+    const { code, message, details } = asAppError(error);
+    return { quoteError: { code, message, reason: details?.reason, hint: details?.hint } };
+  }
 }
 
 export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
   checkBuildPlatform(flags);
+  checkXcodeVersion(flags);
   return withBuildSignal(async (signal) => {
+    const variables = buildVariables(flags, host.env);
+    const variablesNote = describeVariables(variables).trim();
+    const named = variablesNote && { variables: Object.keys(variables), variablesNote };
     const extra = flags.sendFile ?? [];
     const preview = await withBuildSource(host, extra, signal, async (data) => data);
     const { bytes, total } = summary(preview, flags.builder);
+    const quoted = usesDeviceRouter(flags) ? await previewQuote(host, flags, variables) : undefined;
     const groups: Partial<Record<(typeof preview.omitted)[number]['reason'], string[]>> = {};
     for (const f of preview.omitted) (groups[f.reason] ??= []).push(f.path);
     const npm = groups.secret?.find((f) => path.basename(f).toLowerCase() === '.npmrc');
-    await writeCommandOutput(flags, { ...preview, bytes, builder: flags.builder, warning }, () =>
+    const { builder, xcodeVersion } = flags;
+    const data = { ...preview, bytes, builder, xcodeVersion, warning, ...named, ...quoted };
+    await writeCommandOutput(flags, data, () =>
       [
         ...preview.files
           .filter((f) => f.edited || extra.includes(f.path))
@@ -185,8 +234,12 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
           'Git filters, ident, --skip-worktree and --assume-unchanged can hide local edits. Use --send-file <path> to include a reviewed file.',
         preview.untracked.length > 0 &&
           `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
+        variablesNote,
+        xcodeVersion && `Xcode version: ${xcodeVersion}`,
         warning,
-        `Would send ${total}. Use --json for the full list. Nothing sent or billed.`,
+        `Would send ${total}. Use --json for the full list. ${quoted ? 'No source was sent. Nothing was billed.' : 'Nothing sent or billed.'}`,
+        quoted?.quote && `${quoted.quote.payment}\n${quoted.quote.next}`,
+        quoted?.quoteError && [quoted.quoteError.message, quoted.quoteError.hint].join(' ').trim(),
       ]
         .filter(Boolean)
         .join('\n'),

@@ -489,7 +489,7 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--builder'],
     type: 'string',
     usageLabel: '--builder <id>',
-    usageDescription: 'build: select an installed provider by id',
+    usageDescription: 'build: use your own account with this installed provider',
     projectConfig: false,
     recorded: false,
   },
@@ -498,7 +498,8 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--scheme'],
     type: 'string',
     usageLabel: '--scheme <name>',
-    usageDescription: 'build: Xcode scheme',
+    usageDescription:
+      'build: Xcode scheme. Required with --builder; otherwise only when the project shares several',
     projectConfig: false,
     recorded: false,
   },
@@ -508,7 +509,18 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'enum',
     enumValues: ['debug', 'release'],
     usageLabel: '--configuration debug|release',
-    usageDescription: 'build: choose a configuration when the project needs one',
+    usageDescription:
+      'build: choose a configuration. React Native and Expo apps default to release',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'xcodeVersion',
+    names: ['--xcode'],
+    type: 'string',
+    usageLabel: '--xcode <version>',
+    usageDescription:
+      'build: use an Xcode version installed on the build machine, such as 27 or 27.1',
     projectConfig: false,
     recorded: false,
   },
@@ -520,7 +532,7 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     max: Number.MAX_SAFE_INTEGER,
     usageLabel: '--max-build-minutes <n>',
     usageDescription:
-      'build: set the vendor-enforced build limit in minutes. Queueing and preparation may add time',
+      'build: with --builder, set the vendor-enforced build limit in minutes. Queueing and preparation may add time',
     projectConfig: false,
     recorded: false,
   },
@@ -529,7 +541,8 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--build-key-env'],
     type: 'string',
     usageLabel: '--build-key-env <name>',
-    usageDescription: 'build: name the environment variable holding the build account key',
+    usageDescription:
+      'build: with --builder, name the environment variable holding the build account key',
     projectConfig: false,
     recorded: false,
   },
@@ -550,6 +563,17 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageLabel: '--send-file <path>',
     usageDescription:
       'build: include one exact repository-relative path, even if ignored or sensitive (repeatable)',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'buildEnv',
+    names: ['--env'],
+    type: 'string',
+    multiple: true,
+    usageLabel: '--env <name>',
+    usageDescription:
+      'build: pass this environment variable to dependency install and compile. Name only, never a value (repeatable)',
     projectConfig: false,
     recorded: false,
   },

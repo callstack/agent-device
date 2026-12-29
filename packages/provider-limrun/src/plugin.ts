@@ -55,8 +55,12 @@ export function limrunPlugin(options: LimrunPluginOptions = {}): ProviderAgentDe
         credentials: limrunCredentialDeclaration(),
         connection: LIMRUN_CONNECTION,
         build: {
+          variables: true,
+          xcode: true,
           run: async (request, context) =>
             (await import('./build.ts')).runLimrunBuild(request, context),
+          prepareOnMachine: async (request) =>
+            (await import('./build-on-machine.ts')).prepareLimrunBuild(request),
         },
         hostedAttachment: {
           inspect: (input) => {

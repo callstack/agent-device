@@ -5,7 +5,7 @@ import type { ReplayDivergenceSuggestionBasis } from '@agent-device/contracts/di
 import { splitIsSelectorArgs, splitSelectorFromArgs } from './arguments.ts';
 import { buildSelectorChainForNode } from './build.ts';
 import { tryParseSelectorChain } from './parse.ts';
-import { selectorResolutionKnobs } from './resolution-policy.ts';
+import { selectorResolutionKnobs, type KnobBackedSelectorAmbiguity } from './resolution-policy.ts';
 import { resolveSelectorChain, resolveSelectorChainDomain } from './resolve.ts';
 
 /**
@@ -30,7 +30,7 @@ export type ReplaySelectorExpressionOutcome =
 export type ReplayRecordedTargetPolicy = Readonly<{
   readonly platform: Platform | PublicPlatform;
   readonly requireRect: boolean;
-  readonly allowDisambiguation: boolean;
+  readonly ambiguity: KnobBackedSelectorAmbiguity;
 }>;
 
 export type ReplayRecordedTargetDisambiguation = Readonly<{
@@ -86,13 +86,7 @@ export function readSelectorExpression(
  * `disambiguateAmbiguous` are named.
  */
 function recordedTargetResolutionOptions(policy: ReplayRecordedTargetPolicy) {
-  return {
-    platform: policy.platform,
-    ...selectorResolutionKnobs({
-      ambiguity: policy.allowDisambiguation ? 'disambiguate' : 'fail-closed',
-      requireRect: policy.requireRect,
-    }),
-  };
+  return { platform: policy.platform, ...selectorResolutionKnobs(policy) };
 }
 
 /** Resolve a recorded target and return the winning node plus its same-alternative domain. */

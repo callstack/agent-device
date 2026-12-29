@@ -96,10 +96,33 @@ The snapshot API reports the frames of an app that runs in an iPadOS window
 (Windowed Apps or Stage Manager) relative to that window, not to the screen.
 Before acquisition, the reader compares the AXRuntime frame of the primary app
 with the frame of the system app. Both frames use the native space of the
-screen, also in landscape. If they differ, the reader returns `app-window-not-full-screen` without
-the app tree. Like an ownership refusal, this is evidence about the screen, so
+screen, also in landscape. If they differ, and no lit secondary panel explains the difference, the
+reader returns `app-window-not-full-screen` without the app tree. Like an ownership refusal, this is evidence about the screen, so
 the route sends only that capture to XCTest. If the runtime cannot report either
 frame, the reader keeps the capture.
+
+On an unfolded iPhone Duo, the app fills the inner panel, but the system app keeps the box of the dark
+outer panel. Only when the frames differ, the reader measures the built-in panels in its own process:
+`CADisplay` for size and `BLSBacklight` for power, the guest sources of ADR 0025. The app is full screen
+only if all of these conditions are true:
+
+- Exactly one panel is lit, and it is not the primary panel.
+- The system app's frame fills the primary panel in one scale.
+- The app's frame fills the lit panel in the same scale.
+
+During a fold, both panels are lit, so the reader refuses.
+For such a read, the reader keeps the identity of the accepted panel and whether it is turned, and proves both again
+before each continuation and after acquisition. If the app then fills another panel, or the panel turned through a
+quarter, the reader refuses the read.
+The two frames stay upright when the interface turns, but the app's windows turn.
+If the lit panel reports `rot90` or `rot270`, the app's first window must span the panel turned through a quarter.
+The nodes below that window already use its space, so the reader publishes the window's box as the root's box.
+`CADisplay` caches this orientation, so the reader updates that panel's display before each read of it.
+The reader reads the orientation only of the secondary panel that the app fills, never on another frame mismatch.
+An unknown orientation counts as upright. If the first window does not span the panel as it is turned, such as in a
+Split View pane, the reader returns `window-coordinate-space-unresolved`.
+The host cannot replace this check: it accepts a turned SwiftUI app and a Split View pane, because neither has a
+window that is the quarter turn of the viewport that the host reads.
 
 ## Remote content
 
@@ -125,6 +148,7 @@ The only cheap service read is device orientation, which differs from the app's 
 Thus, the host decoder counts window roots that report the app's box turned through a quarter.
 If it finds one, it refuses the capture (`window-coordinate-space-unresolved`, kind `unsupported`), and the route uses the runner, which reads the orientation.
 This refusal is evidence about the screen, so it has capture scope.
+On an unfolded iPhone Duo, the reader already gave the root the box of the turned first window, so the decoder does not refuse a full-screen landscape app there ([Window placement](#window-placement)).
 
 ## Tree changes between reads
 
@@ -133,6 +157,30 @@ If the second read returns fewer children than both the first read's count and t
 The reader then refuses with `snapshot-tree-changed`.
 If the node budget is the smaller bound, the reader keeps the children that fit and marks the capture truncated.
 This refusal has capture scope, so the next capture of the same app uses the bridge again.
+
+## Keyboard focus outside the tree
+
+An accessible container, such as a React Native `Pressable` around a `TextInput`, keeps the input out of the tree.
+While that input has focus, the tree has a keyboard but no focused node, and the app names the container as its responder.
+The reader reads the responder only for a complete tree with a keyboard and no focused node, so other captures make no extra request.
+If the app names a responder, the reader refuses with `keyboard-focus-outside-tree`, and the route uses the runner.
+The refusal does not prove a hidden input, because another focused view can cause it too.
+The runner adds an input only if the responder is a captured container and a hit test finds an input in it with proven focus, process, and parents.
+Otherwise the runner returns its tree unchanged.
+A request with `requireFullScreenWindow` comes from a read without an app session, which cannot use the runner, so the reader skips this check and returns the tree without the input.
+This refusal has capture scope, so the next capture of the same app uses the bridge again.
+
+## Elements listed twice
+
+An app can list one element twice under one parent.
+The reader publishes such an element once.
+It compares the native element references, because distinct controls can have equal types, labels, identifiers, and frames.
+If the references differ, or a node has no reference, the reader publishes both nodes.
+The reader compares a node only with the last different node that it read under the same parent for the same reference.
+The two nodes must be equal in every published fact, and their descendants must also be equal.
+If they are not equal, the reader publishes both.
+Thus, if one reference gives content A, then B, then A, the reader publishes all three nodes, because no read proves which content is current.
+The runner applies the same rule to its private accessibility fallback.
 
 ## Trait typing
 

@@ -9,6 +9,7 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { readSerializedSnapshotCaptureAnnotations } from '@agent-device/contracts/capture';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import { openSnapshotFailureUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import type { OpenApplicationOutcome } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import { dispatchSnapshotViaRuntime } from '../../snapshot-runtime.ts';
 import type { SessionRef } from '../../../core/session-state.ts';
@@ -18,6 +19,7 @@ import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
+import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
 import { isTvOsDevice } from '@agent-device/kernel/device';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 
@@ -45,6 +47,9 @@ type OpenSnapshotParams = {
   sessionStore: SessionStore;
   openResponse: DaemonResponse;
   launchedAtMs: number | undefined;
+  launchedPid?: number;
+  /** The launch already proved how it ended, so the exit needs no state read. */
+  endedBy?: OpenApplicationOutcome['endedBy'];
   inspectFacts: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice: BindDeviceRuntime;
@@ -92,7 +97,7 @@ export async function composeOpenWithInitialSnapshot(
   return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error, exit);
 }
 
-type ConfirmedExit = { hint: string | undefined };
+type ConfirmedExit = { hint: string | undefined; exitReason: string | undefined };
 
 async function openWithCapturedSnapshot(
   params: OpenSnapshotParams,
@@ -126,25 +131,26 @@ function lacksOpenedAndroidApp(
 }
 
 async function confirmedExit(
-  { ref, req, bindDevice, launchedAtMs }: OpenSnapshotParams,
+  { ref, req, bindDevice, launchedAtMs, launchedPid, endedBy }: OpenSnapshotParams,
   data: Record<string, unknown> | undefined,
 ): Promise<ConfirmedExit | undefined> {
   const session = ref.session;
   if (!session.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
   if (hasUnresolvedAppTarget(ref, req, data)) return;
   // Only an owner that reports the launch can confirm how it ended on Android.
-  if (session.device.platform === 'android' && launchedAtMs === undefined) return;
+  if (session.device.platform === 'android' && launchedAtMs === undefined && !endedBy) return;
   try {
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
-    const state = await operations.appState?.({
-      appBundleId: session.appBundleId,
-      launchedAtMs,
-    });
-    if (state?.applicationState === 'notRunning') {
+    const { appBundleId } = session;
+    const requestDeadlineAtMs = getRequestDeadlineMs(req.meta?.requestId);
+    const input = { appBundleId, launchedAtMs, launchedPid, requestDeadlineAtMs };
+    const state = endedBy ? undefined : await operations.appState?.(input);
+    if (endedBy || state?.applicationState === 'notRunning') {
       return {
+        exitReason: state?.exitReason,
         hint: exitEvidenceHint(
           ref.address,
-          session.appBundleId,
+          appBundleId,
           facts.pullDebugCrashes.available,
           facts.appLogStart.available,
         ),
@@ -198,9 +204,11 @@ function openWithInitialSnapshotFailure(
           ...error.details,
           ...(error.details?.reason ? { snapshotReason: error.details.reason } : {}),
           reason: OPEN_SNAPSHOT_REASONS.exited.reason,
+          ...(exit.exitReason ? { exitReason: exit.exitReason } : {}),
         },
       }
     : error;
+  const cause = exit?.exitReason ? `: ${exit.exitReason.replace(/\.$/, '')}` : '';
   return {
     ok: true,
     data: {
@@ -208,7 +216,7 @@ function openWithInitialSnapshotFailure(
       warnings: [
         ...readResponseWarnings(openData),
         exit
-          ? ['The session is open, but the app exited after launch.', exit.hint]
+          ? [`The session is open, but the app exited after launch${cause}.`, exit.hint]
               .filter(Boolean)
               .join(' ')
           : `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,

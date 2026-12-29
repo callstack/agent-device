@@ -260,7 +260,7 @@ test.each([
         await resolveTargetDeviceInContext(flags, {
           env: process.env,
           androidAvdSelection: 'include-stopped',
-          boot: { pick: 'newest' },
+          coldPick: { command: 'boot', pick: 'newest' },
         }),
     ),
   );
@@ -624,7 +624,11 @@ test.each([
         async () =>
           await resolveTargetDeviceSelectionInContext(
             { platform },
-            { env: process.env, androidAvdSelection: 'include-stopped', boot: { pick } },
+            {
+              env: process.env,
+              androidAvdSelection: 'include-stopped',
+              coldPick: { command: 'boot', pick },
+            },
           ),
       );
 

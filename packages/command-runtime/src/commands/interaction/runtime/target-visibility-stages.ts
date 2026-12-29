@@ -1,5 +1,9 @@
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { assertSnapshotScreenOrigin } from '@agent-device/contracts/capture';
+import {
+  attachSnapshotNodeInteractionBounds,
+  readSnapshotNodeInteractionBounds,
+} from '@agent-device/kernel/rect-center';
 import type {
   Point,
   SnapshotAddressableNode,
@@ -117,9 +121,10 @@ export async function throwIfOffscreenInteractionTarget(
   node: SnapshotNode,
   nodes: SnapshotState['nodes'],
   failure: Parameters<typeof throwIfOffscreenTarget>[2],
+  tap = false,
 ): Promise<SnapshotNode> {
   const confirm = runtime.backend.confirmOffscreenTargetVisible;
-  return await throwIfOffscreenTarget(
+  const visible = await throwIfOffscreenTarget(
     node,
     nodes,
     failure,
@@ -133,6 +138,37 @@ export async function throwIfOffscreenInteractionTarget(
           )
       : undefined,
   );
+  return tap ? await throwIfInnerSwitchOffscreen(node, visible, nodes, failure) : visible;
+}
+
+/**
+ * A row can show a part without the switch that a tap on a SwiftUI Toggle needs. The row counts as a
+ * container of its switch, since a scoped snapshot has no other. A switch that shows less than one
+ * point counts as hidden, since the off-screen rule accepts a frame that only touches the edge.
+ */
+async function throwIfInnerSwitchOffscreen(
+  captured: SnapshotNode,
+  node: SnapshotNode,
+  nodes: SnapshotState['nodes'],
+  failure: Parameters<typeof throwIfOffscreenTarget>[2],
+): Promise<SnapshotNode> {
+  const bounds = readSnapshotNodeInteractionBounds(node);
+  if (!bounds?.tapOnly || !captured.rect || !node.rect) return node;
+  const x = bounds.x + node.rect.x - captured.rect.x;
+  const y = bounds.y + node.rect.y - captured.rect.y;
+  const rect = { x: x + 1, y: y + 1, width: bounds.width - 2, height: bounds.height - 2 };
+  const switchFailure: typeof failure = {
+    ...failure,
+    hint: (direction) =>
+      `Only a part of the row shows, without its switch. Scroll ${direction ? `${direction} ` : ''}until the switch shows, then take a fresh snapshot -i and retry.`,
+  };
+  await throwIfOffscreenTarget({ ...node, rect }, nodes, switchFailure);
+  const inner = { ...node, index: -1, parentIndex: node.index, rect };
+  await throwIfOffscreenTarget(inner, [{ ...node, type: 'ScrollView' }], switchFailure);
+  // The live read moved the row (#1542), and its switch with it.
+  return node === captured
+    ? node
+    : attachSnapshotNodeInteractionBounds({ ...node }, { ...bounds, x, y });
 }
 
 /**

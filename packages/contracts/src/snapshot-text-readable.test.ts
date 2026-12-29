@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { extractReadableText } from './text-surface.ts';
+import { extractReadableText } from './snapshot-text.ts';
 
 test('extractReadableText ignores generic implementation identifiers as fallback text', () => {
   assert.equal(
@@ -17,4 +17,9 @@ test('extractReadableText ignores generic implementation identifiers as fallback
     }),
     '',
   );
+});
+
+test('extractReadableText skips a value that a page reports as a number', () => {
+  const node = { type: 'textarea', label: 'Home city', value: 1 as unknown as string };
+  assert.equal(extractReadableText(node), 'Home city');
 });

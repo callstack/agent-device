@@ -206,11 +206,6 @@ export type ParsedFindArgs = {
 /** Shared by `checkFindArgs` and `findCommand`, which validates already-parsed options. */
 export const FIND_VALUE_REQUIRED_MESSAGE = 'find requires a value';
 
-/** Shared by the acting and read-only `find` no-match refusals, so their wording cannot drift. */
-export const FIND_NO_MATCH_MESSAGE = 'find did not match any element';
-export const FIND_NO_MATCH_HINT =
-  'Run snapshot -i to see current elements and refs, or scroll first if the element may be off-screen.';
-
 /**
  * Shared by both `Unsupported find action` throw sites (this file's raw-token
  * parser and `packages/command-surface/src/interaction/selectors.ts`'s typed CLI reader) so
@@ -223,7 +218,7 @@ export const FIND_NO_MATCH_HINT =
 export const UNSUPPORTED_FIND_ACTION_HINT =
   'find actions: click (default; press/tap are aliases), list, focus, fill, type, exists, ' +
   'wait, get text, get attrs — there is no longpress/swipe find action. Run ' +
-  'find "<text>" list to inspect every match with its @ref without acting, then dispatch ' +
+  'find text "<text>" list to inspect every match with its @ref without acting, then dispatch ' +
   'the gesture on the chosen ref, e.g. longpress @eNN.';
 
 export type FindArgumentCheck =
@@ -271,13 +266,33 @@ function isBareFindAction(action: string | undefined): action is BareFindAction 
   return BARE_FIND_ACTIONS.includes(action as BareFindAction);
 }
 
-export function parseFindArgs(args: string[]): ParsedFindArgs {
-  let locator: FindLocator = 'any';
-  let queryIndex = 0;
-  if (FIND_LOCATOR_TOKENS.includes(args[0] as (typeof FIND_LOCATOR_TOKENS)[number])) {
-    locator = args[0] as FindLocator;
-    queryIndex = 1;
+function isExplicitFindLocatorToken(
+  token: string | undefined,
+): token is (typeof FIND_LOCATOR_TOKENS)[number] {
+  return FIND_LOCATOR_TOKENS.includes(token as (typeof FIND_LOCATOR_TOKENS)[number]);
+}
+
+/**
+ * Split an optional leading locator token from `find` positionals. A leading `any` counts as an
+ * explicit locator only when followed by one of the five locator words so inputs like
+ * `find any list`, `find any exists`, and `find any wait 5` keep searching for `"any"`.
+ */
+export function splitFindLocator(args: readonly string[]): {
+  locator: FindLocator;
+  queryIndex: 0 | 1;
+} {
+  const first = args[0];
+  if (
+    isExplicitFindLocatorToken(first) ||
+    (first === 'any' && isExplicitFindLocatorToken(args[1]))
+  ) {
+    return { locator: first as FindLocator, queryIndex: 1 };
   }
+  return { locator: 'any', queryIndex: 0 };
+}
+
+export function parseFindArgs(args: string[]): ParsedFindArgs {
+  const { locator, queryIndex } = splitFindLocator(args);
   const query = args[queryIndex] ?? '';
   const actionTokens = args.slice(queryIndex + 1);
   if (actionTokens.length === 0) {

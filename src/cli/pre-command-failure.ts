@@ -35,14 +35,21 @@ export async function exitBeforeCommand(
       error: error instanceof Error ? error.message : String(error),
     },
   });
+  const { jsonRequested: json, debugEnabled: debugTier } = options;
+  return await exitWithFailure(error, { json, debugTier, argv });
+}
+
+/** Prints one failure of a run that has no context yet, and ends the process. */
+export async function exitWithFailure(
+  error: unknown,
+  options: { json: boolean; debugTier: boolean; command?: string; argv?: string[] },
+): Promise<never> {
+  const { json, ...human } = options;
   const normalized = normalizeError(error, {
     diagnosticId: getDiagnosticsMeta().diagnosticId,
     logPath: flushDiagnosticsToSessionFile({ force: true })?.path,
   });
-  if (options.jsonRequested) {
-    await printJson({ success: false, error: normalized });
-  } else {
-    await printHumanError(normalized, { debugTier: options.debugEnabled, argv });
-  }
+  if (json) await printJson({ success: false, error: normalized });
+  else await printHumanError(normalized, human);
   return await exitAfterFlush(1);
 }

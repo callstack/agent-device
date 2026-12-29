@@ -41,7 +41,7 @@ export type AppleRunnerPrewarmOptions = AppleRunnerLifecycleOptions & {
 };
 
 export type AppleRunnerPrepareOptions = AppleRunnerLifecycleOptions & {
-  healthTimeoutMs: number;
+  healthTimeoutMs?: number;
   prepareDeadline?: Deadline;
 };
 
@@ -114,6 +114,10 @@ type AppleRunnerProviderScope = {
 };
 
 const appleRunnerProviderScope = new AsyncLocalStorage<AppleRunnerProviderScope>();
+
+export function hasScopedAppleRunnerProvider(): boolean {
+  return appleRunnerProviderScope.getStore() !== undefined;
+}
 
 export function createLocalAppleRunnerProvider(
   runCommand: AppleRunnerCommandExecutor,

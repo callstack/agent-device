@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { inspect } from 'node:util';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -71,22 +72,29 @@ function setup() {
   }));
   const sync = vi.fn().mockResolvedValue({});
   const stream = { on: vi.fn() };
-  const xcodebuild = vi
-    .fn()
-    .mockReturnValue({ stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' });
-  api.createClient.mockResolvedValue({ sync, xcodebuild });
+  const done = { stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' };
+  const xcodebuild = vi.fn().mockReturnValue(done);
+  const install = vi.fn().mockReturnValue(done);
+  const setXcode = vi.fn().mockResolvedValue({ bound: { version: '27.1' } });
+  api.createClient.mockResolvedValue({ sync, xcodebuild, run: install, setXcode });
   sdk.assets.getOrCreate.mockResolvedValue({
     id: 'asset',
     signedUploadUrl: 'upload',
     signedDownloadUrl: 'download',
   });
   sdk.assets.delete.mockResolvedValue(undefined);
-  return { api, run, context, controller, sync, xcodebuild, stream };
+  return { api, run, context, controller, sync, install, xcodebuild, stream };
 }
 
 test('creates one cold, labelled, time-limited machine, syncs every staged path and deletes both resources', async () => {
   const { run, api, context, sync, xcodebuild } = setup();
-  const output = await run();
+  Object.assign(context, { variables: { TOKEN: 'variable-secret' } });
+  const output = await run({ xcodeVersion: '27' });
+  assert.equal(output.xcodeVersion, '27.1');
+  const others = [Object.values(api), Object.values(sdk.assets), sync, sdk.connect, sdk.download];
+  const callbacks = [context.stage, context.started, context.ended, context.log];
+  for (const { mock } of [...others.flat(), ...callbacks])
+    expect(inspect(mock.calls, { depth: 6 })).not.toContain('variable-secret');
   expect(sdk.connect).toHaveBeenCalledWith(
     expect.objectContaining({
       apiKey: 'fixture',
@@ -134,7 +142,7 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
   assert.equal(sync.mock.calls[0]![1].include('ignored/path'), true);
   expect(xcodebuild).toHaveBeenCalledWith(
     { scheme: 'Demo', configuration: 'Debug', sdk: 'iphonesimulator' },
-    { upload: { signedUploadUrl: 'upload' } },
+    { upload: { signedUploadUrl: 'upload' }, env: ['TOKEN=variable-secret'] },
   );
   expect(api.delete).toHaveBeenCalledBefore(api.get);
   expect(api.get).toHaveBeenCalledBefore(context.ended);
@@ -185,6 +193,15 @@ test.each([
     details: { reason: 'limrun_build_unsupported', dispatched: 'no' },
   });
   expect(sdk.connect).not.toHaveBeenCalled();
+});
+
+test('a build canceled while connecting selects no Xcode', async () => {
+  const { run, api, controller, sync } = setup();
+  const setXcode = vi.fn();
+  api.createClient.mockImplementation(async () => (controller.abort(), { sync, setXcode }));
+  await expect(run({ xcodeVersion: '27' })).rejects.toThrow();
+  expect(setXcode).not.toHaveBeenCalled();
+  expect(sync).not.toHaveBeenCalled();
 });
 
 test.each(['sync', 'compile', 'download', 'abort'])('cleans up after %s', async (failure) => {
@@ -395,6 +412,75 @@ test('keeps the first 20 distinct compiler errors across chunks without streamin
   expect(context.log.mock.calls.flat().join(' ')).not.toMatch(/error|noise/);
 });
 
+async function nestedApp(manifest = '{"dependencies":{"expo":"*"}}') {
+  const sourceDir = await mkdtempForTest('build-input-');
+  const dir = path.join(sourceDir, 'demo');
+  await fs.mkdir(dir);
+  await fs.writeFile(path.join(dir, 'package.json'), manifest);
+  await fs.writeFile(path.join(dir, 'package-lock.json'), '{}');
+  return { sourceDir, projectDir: 'demo' };
+}
+
+test('installs a nested app before the compile and syncs the entire staged repo', async () => {
+  const { run, context, sync, install, xcodebuild } = setup();
+  const source = await nestedApp();
+  await run(source);
+  expect(sync).toHaveBeenCalledWith(source.sourceDir, expect.anything());
+  expect(install).toHaveBeenCalledExactlyOnceWith('npm ci', { cwd: 'demo', env: [] });
+  expect(install).toHaveBeenCalledBefore(xcodebuild);
+  const stages = context.stage.mock.calls.map(([name]) => name);
+  expect(stages.filter((name) => name === 'compiling')).toHaveLength(1);
+  expect(context.stage.mock.invocationCallOrder[stages.indexOf('compiling')]).toBeLessThan(
+    install.mock.invocationCallOrder[0]!,
+  );
+  expect(xcodebuild.mock.calls[0]![1]).toMatchObject({ reactNative: { expoAppDir: 'demo' } });
+});
+
+test('builds a selected native project next to a broken package.json', async () => {
+  const { run, install, xcodebuild } = setup();
+  const source = await nestedApp('{');
+  await fs.mkdir(path.join(source.sourceDir, 'demo', 'Demo.xcodeproj'));
+  await run(source);
+  expect(install).not.toHaveBeenCalled();
+  expect(xcodebuild).toHaveBeenCalledOnce();
+});
+
+test('cancels a nested install and releases the machine', async () => {
+  const { run, controller, api, install, xcodebuild, stream } = setup();
+  const work = Promise.withResolvers<never>();
+  const kill = vi.fn(async () => work.reject(controller.signal.reason));
+  install.mockReturnValue(Object.assign(work.promise, { stdout: stream, stderr: stream, kill }));
+  stream.on.mockImplementationOnce(() => controller.abort());
+  await expect(run(await nestedApp())).rejects.toHaveProperty('name', 'AbortError');
+  expect(kill).toHaveBeenCalledOnce();
+  expect(api.delete).toHaveBeenCalledOnce();
+  expect(xcodebuild).not.toHaveBeenCalled();
+});
+
+test('starts no install after a cancellation during the discovery', async () => {
+  const { run, controller, context, install, xcodebuild } = setup();
+  context.log.mockImplementation((line: string) => {
+    if (line === 'Source sent.') controller.abort();
+  });
+  await expect(run(await nestedApp())).rejects.toHaveProperty('name', 'AbortError');
+  expect(install).not.toHaveBeenCalled();
+  expect(xcodebuild).not.toHaveBeenCalled();
+});
+
+test('reports the time limit when it ends a nested install', async () => {
+  const { run, api, install } = setup();
+  install.mockImplementation(() => {
+    throw new Error('stream dropped');
+  });
+  api.get.mockResolvedValueOnce({
+    status: { state: 'terminated', terminationReason: 'HardTimeout' },
+  });
+  await expect(run(await nestedApp())).rejects.toHaveProperty(
+    'details.reason',
+    'limrun_build_time_limit',
+  );
+});
+
 test.each([
   ['Demo.xcworkspace', { workspace: 'apps/demo/Demo.xcworkspace' }, {}],
   ['ios/Demo.xcodeproj', { project: 'apps/demo/ios/Demo.xcodeproj' }, {}],
@@ -526,20 +612,28 @@ test('reports invalid project metadata before connecting', async () => {
   expect(sdk.connect).not.toHaveBeenCalled();
 });
 
-test.each([true, false])(
-  'reports an interrupted SDK result (incomplete=%s)',
-  async (incomplete) => {
-    const { run, xcodebuild, stream } = setup();
+test.each([
+  [true, undefined, 'Lost stream [REDACTED]'],
+  // This value is a part of the machine token.
+  [true, { PART: 'ce-value' }, 'Lost stream [redacted]'],
+  [false, undefined, 'The SDK timed out waiting for the build.'],
+])(
+  'reports an interrupted SDK result (incomplete=%s, variables=%o)',
+  async (incomplete, variables, message) => {
+    const { run, context, xcodebuild, stream } = setup();
+    Object.assign(context, { variables });
     xcodebuild.mockReturnValue({
       stdout: stream,
       stderr: stream,
       exitCode: 1,
       status: 'FAILED',
-      ...(incomplete ? { incomplete: { message: 'Lost stream fixture' } } : { timedOut: true }),
+      ...(incomplete
+        ? { incomplete: { message: 'Lost stream instance-value' } }
+        : { timedOut: true }),
     });
     await expect(run()).rejects.toMatchObject({
       details: { reason: 'limrun_build_stopped' },
-      message: incomplete ? 'Lost stream [REDACTED]' : 'The SDK timed out waiting for the build.',
+      message,
     });
   },
 );

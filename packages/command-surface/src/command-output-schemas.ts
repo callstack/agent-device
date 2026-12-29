@@ -115,6 +115,14 @@ const settleObservationSchema: JsonSchema = objectSchema(
       ),
     },
     tailTruncated: booleanSchema('Present (true) when tail candidates exceeded the response cap.'),
+    changingNodes: {
+      type: 'array',
+      description: 'Nodes that kept changing when the screen did not settle (up to 5).',
+      items: objectSchema({
+        ref: stringSchema(),
+        label: stringSchema(),
+      }),
+    },
     hint: stringSchema(),
   },
   ['settled', 'waitedMs', 'captures', 'quietMs', 'timeoutMs'],

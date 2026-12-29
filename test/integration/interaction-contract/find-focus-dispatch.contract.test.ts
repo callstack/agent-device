@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { InteractionGuarantee } from '@agent-device/contracts/interaction-guarantees';
-import { FIND_NO_MATCH_HINT } from '@agent-device/selectors';
+import { findNoMatchRefusal } from '@agent-device/selectors/interaction-error';
 import { KEYBOARD_COVERED_BAND_RECT, keyboardCoveredTabBarSnapshot } from '@agent-device/test-kit';
 import { assertRpcError, assertRpcOk } from '../provider-scenarios/assertions.ts';
 import { PARALLEL_PROVIDER_SCENARIO_TIMEOUT_MS } from '../provider-scenarios/test-timeouts.ts';
@@ -809,9 +809,10 @@ test(
           noMatchHints.push(noMatch.hint);
         }
         const [focusHint, clickHint, existsHint] = noMatchHints;
-        assert.equal(focusHint, FIND_NO_MATCH_HINT);
-        assert.equal(existsHint, FIND_NO_MATCH_HINT);
-        assert.ok(typeof clickHint === 'string' && clickHint.startsWith(FIND_NO_MATCH_HINT));
+        const { hint: noMatchHint } = findNoMatchRefusal().details;
+        assert.equal(focusHint, noMatchHint);
+        assert.equal(existsHint, noMatchHint);
+        assert.ok(typeof clickHint === 'string' && clickHint.startsWith(noMatchHint));
         assert.match(clickHint, /find text "\.\.\." exists/);
       },
     );

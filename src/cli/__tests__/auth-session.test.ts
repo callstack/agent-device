@@ -5,12 +5,12 @@ import path from 'node:path';
 import {
   loginWithDeviceAuth,
   readCliSession,
-  removeCliSession,
   resolveRemoteAuth,
   resolveCliSessionPath,
   summarizeCliSession,
   writeCliSession,
 } from '../auth-session.ts';
+import { removeCliSession } from '../auth-session-logout.ts';
 import * as hostKitFile from '@agent-device/host-kit/file';
 import { AppError, normalizeError, type NormalizedError } from '@agent-device/kernel/errors';
 import {
@@ -281,7 +281,10 @@ test('a rotated credential does not replace a session another writer changed', a
 test('logout without a stored session takes no lock and writes nothing', async () => {
   const tempRoot = mkdtempForTestSync('agent-device-auth-logout-empty-');
 
-  assert.equal(await removeCliSession({ stateDir: tempRoot }), false);
+  assert.deepEqual(await removeCliSession({ stateDir: tempRoot, env: {} }), {
+    removed: false,
+    cloudSessionEnded: false,
+  });
   assert.equal(fs.existsSync(path.dirname(resolveCliSessionPath(tempRoot))), false);
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -637,7 +640,15 @@ test('auth summary and logout do not expose stored refresh credentials', async (
   const status = summarizeCliSession({ stateDir: tempRoot });
   assert.equal(status.authenticated, true);
   assert.equal(JSON.stringify(status).includes('adc_refresh_hidden'), false);
-  assert.equal(await removeCliSession({ stateDir: tempRoot }), true);
+  const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+  try {
+    assert.deepEqual(await removeCliSession({ stateDir: tempRoot, env: {} }), {
+      removed: true,
+      cloudSessionEnded: false,
+    });
+  } finally {
+    request.mockRestore();
+  }
   assert.equal(summarizeCliSession({ stateDir: tempRoot }).authenticated, false);
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });

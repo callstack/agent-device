@@ -24,6 +24,7 @@ import type {
 import {
   mockDispatch,
   mockResolveTargetDevice,
+  mockEnsureDeviceReady,
   makeSessionStore,
   makeSession,
   noopInvoke,
@@ -31,6 +32,8 @@ import {
 import type { SessionState } from '../../../core/session-state.ts';
 import { handleSessionCommands } from '../../../__tests__/support/handlers/session-command-harness.ts';
 import { refFrameState } from '../../../core/ref-frame.ts';
+import { createPlatformRequestScope } from '../../../core/platform-request-scope.ts';
+import { resolveBoundKeyboardRuntime } from '../../keyboard-runtime.ts';
 import {
   createUnavailableRuntimeFactsForTest,
   mkdtempForTestSync,
@@ -401,5 +404,110 @@ test.each([true, false])(
         : { code: 'SESSION_NOT_FOUND' },
     });
     expect(mockResolveTargetDevice).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  ['enter', true, 'simulator', 0, false],
+  ['return', true, 'simulator', 0, false],
+  ['status', true, 'simulator', 1, false],
+  ['dismiss', true, 'simulator', 1, false],
+  ['enter', false, 'simulator', 1, false],
+  ['enter', true, 'device', 1, false],
+  ['enter', true, 'simulator', 1, true],
+] as const)(
+  'keyboard %s with app=%s on %s runs readiness %i times (leased=%s)',
+  async (action, app, kind, expected, leased) => {
+    const sessionStore = makeSessionStore();
+    const sessionName = 'keyboard-ready';
+    const leaseId = '0123456789abcdef0123456789abcdef';
+    const device: DeviceInfo = {
+      platform: 'apple',
+      appleOs: 'ios',
+      id: 'keyboard-ready-' + action + '-' + kind + '-' + app,
+      name: 'iPhone',
+      kind,
+      booted: true,
+    };
+    sessionStore.publish(sessionName, {
+      ...makeSession(sessionName, device),
+      appBundleId: app ? 'com.example.test' : undefined,
+      lease: leased
+        ? {
+            backend: 'ios-simulator',
+            leaseId,
+            leaseProvider: 'proxy',
+            tenantId: 'tenant',
+            runId: 'run',
+            deviceKey: device.id,
+          }
+        : undefined,
+    });
+    mockResolveTargetDevice.mockResolvedValue(device);
+    const response = await handleSessionCommands({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
+      req: {
+        token: 't',
+        session: sessionName,
+        command: 'keyboard',
+        positionals: [action],
+        flags: leased ? { leaseId } : {},
+      },
+      sessionName,
+      logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+      sessionStore,
+      invoke: noopInvoke,
+      ...keyboardCapableRuntime(device),
+    });
+    expect(response?.ok).toBe(true);
+    expect(mockEnsureDeviceReady).toHaveBeenCalledTimes(expected);
+  },
+);
+
+test.each(['abort', 'deadline'])(
+  'simulator Return rejects %s during binding before exposing execution',
+  async (reason) => {
+    const device: DeviceInfo = {
+      platform: 'apple',
+      appleOs: 'ios',
+      kind: 'simulator',
+      id: 'sim-return',
+      name: 'iPhone',
+      booted: true,
+    };
+    const { inspectFacts, bindDevice } = keyboardCapableRuntime(device);
+    const controller = new AbortController();
+    const failure = new Error(reason);
+    let bound = false;
+    await expect(
+      resolveBoundKeyboardRuntime({
+        device,
+        hasLocalAppSession: true,
+        positionals: ['enter'],
+        inspectFacts,
+        platformServices: daemonPlatformServicesFixture(),
+        bindDevice: async (target, use, cache) => {
+          const runtime = await bindDevice(target, use, cache);
+          bound = true;
+          if (reason === 'abort') controller.abort(failure);
+          return runtime;
+        },
+        readinessScope: {
+          ...createPlatformRequestScope({
+            token: 't',
+            session: 'kb',
+            command: 'keyboard',
+            positionals: ['enter'],
+          }),
+          signal: controller.signal,
+          checkDeadline: () => {
+            if (bound && reason === 'deadline') throw failure;
+          },
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(bound).toBe(true);
   },
 );

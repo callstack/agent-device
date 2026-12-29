@@ -195,24 +195,42 @@ test('a clear blocking-dialog read names the package of the focused component on
   });
 });
 
-test('owns touch rounding and screen-size parsing behind raw host commands', async () => {
-  const host = hostFor(new Map([['shell wm size', 'Physical size: 1080x2400']]));
+test('owns touch rounding behind raw host commands', async () => {
+  const host = hostFor(new Map());
   const observer = createAndroidObservationAdapter(host);
 
-  await expect(observer.readScreenSize(device)).resolves.toEqual({ width: 1080, height: 2400 });
   await observer.tap(device, 12.6, 42.2);
   expect(host.runAdb).toHaveBeenLastCalledWith(device, ['shell', 'input', 'tap', '13', '42'], {
     allowFailure: true,
   });
 });
 
-test('reads the overridden display size, the space touch coordinates use', async () => {
-  const observer = createAndroidObservationAdapter(
-    hostFor(new Map([['shell wm size', 'Physical size: 1440x3120\nOverride size: 1080x2340\n']])),
-  );
+test.each([
+  ['portrait', 'init=1080x2400 420dpi cur=1080x2400 app=1080x2337', 1080, 2400],
+  ['landscape', 'init=1080x2400 420dpi cur=2400x1080 app=2274x1080', 2400, 1080],
+  [
+    'landscape with a size override',
+    'init=1080x2400 420dpi base=720x1600 420dpi cur=1600x720 app=1516x720',
+    1600,
+    720,
+  ],
+])(
+  'reads the size touch coordinates use on the default display: %s',
+  async (_name, sizes, width, height) => {
+    const dump = [
+      'WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)',
+      '  Display: mDisplayId=2 (organized)',
+      '    init=600x800 160dpi cur=600x800 app=600x800',
+      '  Display: mDisplayId=0 (organized)',
+      `    ${sizes}`,
+    ].join('\n');
+    const observer = createAndroidObservationAdapter(
+      hostFor(new Map([['shell dumpsys window displays', dump]])),
+    );
 
-  await expect(observer.readScreenSize(device)).resolves.toEqual({ width: 1080, height: 2340 });
-});
+    await expect(observer.readScreenSize(device)).resolves.toEqual({ width, height });
+  },
+);
 
 test('refuses a screen-size read that prints no size', async () => {
   const observer = createAndroidObservationAdapter(hostFor(new Map()));

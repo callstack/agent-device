@@ -43,9 +43,7 @@ export type RunnerConnectFailureReason =
   | 'runner_session_draining'
   | 'runner_session_stopped';
 
-export function runnerConnectFailureDetails(reason: RunnerConnectFailureReason): {
-  runnerConnectFailureReason: RunnerConnectFailureReason;
-} {
+export function runnerConnectFailureDetails(reason: RunnerConnectFailureReason) {
   return { runnerConnectFailureReason: reason };
 }
 
@@ -71,10 +69,6 @@ type RunnerErrorMatch = {
   details?: RunnerErrorDetailsMatch;
 };
 
-const hasRunnerReplyLostReason: RunnerErrorDetailsMatch = (details) =>
-  details.reason === RUNNER_EXCHANGE_REASONS.replyLost.reason;
-const hasRunnerTokenUnsupportedReason: RunnerErrorDetailsMatch = (details) =>
-  details.reason === RUNNER_ERROR_REASONS.tokenUnsupported.reason;
 /**
  * The runner refused the command before running it while abandoned main-thread work drains (#1105).
  * The runner code owns the verdict — never `details.reason`, which a host path can publish for its
@@ -94,10 +88,14 @@ const hasSimulatorSetPath: RunnerErrorDetailsMatch = (details) =>
   typeof details.simulatorSetPath === 'string';
 const hasUsbmuxDeviceUnattached: RunnerErrorDetailsMatch = (details) =>
   details.usbmuxDeviceAttached === false;
-const hasRunnerConnectFailureReason =
-  (reason: RunnerConnectFailureReason): RunnerErrorDetailsMatch =>
-  (details) =>
-    details.runnerConnectFailureReason === reason;
+const hasReason =
+  (r: string): RunnerErrorDetailsMatch =>
+  (d) =>
+    d.reason === r;
+const hasConnectReason =
+  (...r: RunnerConnectFailureReason[]): RunnerErrorDetailsMatch =>
+  (d) =>
+    r.includes(d.runnerConnectFailureReason as RunnerConnectFailureReason);
 /**
  * The terminal verdict of a runner launch whose cause the launch output itself names — the simulator
  * service this macOS refused to load, or a scoped-set destination this Xcode cannot resolve. It keys on
@@ -185,6 +183,8 @@ export const RUNNER_STARTUP_FAILURE_REASONS = {
   deviceDeveloperModeDisabled: { reason: 'device_developer_mode_disabled' },
   // The physical device reports no developer disk image, and the runner build named no other cause.
   deviceDeveloperDiskImageUnavailable: { reason: 'device_developer_disk_image_unavailable' },
+  // The runner's listener failed to bind its assigned port because that port was already in use.
+  listenerPortInUse: { reason: 'runner_listener_port_in_use' },
   /** An unclassified build is not evidence of a signing problem, so the hint names none. */
   // The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps.
   buildFailedUnclassified: { reason: 'build_failed_unclassified' },
@@ -249,6 +249,12 @@ const PROFILE_UNUSABLE: RunnerErrorRule['buildFailure'] = {
   hint: 'Install/select a valid iOS provisioning profile, or set AGENT_DEVICE_IOS_PROVISIONING_PROFILE.',
 };
 
+const NO_RETRY: RunnerErrorVerdicts = {
+  retryable: false,
+  connectRetry: false,
+  artifactSuspect: false,
+};
+
 /**
  * The one declaration of runner error classes (#1631), mirroring
  * RUNNER_COMMAND_TRAITS' role for commands: every recovery predicate
@@ -263,7 +269,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
   {
     // A mutation that may have run: no axis may resend or restart it, whatever text it carries.
     reason: RUNNER_EXCHANGE_REASONS.replyLost.reason,
-    match: { code: 'COMMAND_FAILED', details: hasRunnerReplyLostReason },
+    match: { code: 'COMMAND_FAILED', details: hasReason(RUNNER_EXCHANGE_REASONS.replyLost.reason) },
     verdicts: {
       retryable: false,
       drainResend: false,
@@ -276,15 +282,16 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     // The runner answered without requiring the listener token, so it predates the token and
     // listens to anyone: stop it, and never resend, restart into, or replay on it.
     reason: RUNNER_ERROR_REASONS.tokenUnsupported.reason,
-    match: { code: 'COMMAND_FAILED', details: hasRunnerTokenUnsupportedReason },
+    match: {
+      code: 'COMMAND_FAILED',
+      details: hasReason(RUNNER_ERROR_REASONS.tokenUnsupported.reason),
+    },
     verdicts: {
-      retryable: false,
+      ...NO_RETRY,
       drainResend: false,
-      connectRetry: false,
       sessionFatalReason: RUNNER_ERROR_REASONS.tokenUnsupported.reason,
       restartBeforeSend: false,
       restartAfterReadinessPreflight: false,
-      artifactSuspect: false,
     },
   },
   {
@@ -299,14 +306,22 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     verdicts: { retryable: true, connectRetry: true, drainResend: true },
   },
   {
+    // Waiting on the dead launch or wiping derived data cannot clear EADDRINUSE; restarting
+    // retries startup before any command was sent. Placed before `xcodebuild_exited_early` so this
+    // verdict wins `restartBeforeSend`.
+    reason: RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason,
+    match: {
+      code: 'COMMAND_FAILED',
+      details: hasReason(RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason),
+    },
+    verdicts: { ...NO_RETRY, restartBeforeSend: true },
+  },
+  {
     // Says `artifactSuspect: false` on purpose: a boot that cannot compile is not cured by wiping
     // derived data.
     reason: 'xcodebuild_exited_early',
-    match: {
-      code: 'COMMAND_FAILED',
-      details: hasRunnerConnectFailureReason('xcodebuild_exited_early'),
-    },
-    verdicts: { retryable: false, connectRetry: false, artifactSuspect: false },
+    match: { code: 'COMMAND_FAILED', details: hasConnectReason('xcodebuild_exited_early') },
+    verdicts: NO_RETRY,
   },
   {
     // A runner session whose state transitioned to draining or stopped cannot accept commands
@@ -314,16 +329,9 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'runner_session_terminal',
     match: {
       code: 'COMMAND_FAILED',
-      details: (d) =>
-        hasRunnerConnectFailureReason('runner_session_draining')(d) ||
-        hasRunnerConnectFailureReason('runner_session_stopped')(d),
+      details: hasConnectReason('runner_session_draining', 'runner_session_stopped'),
     },
-    verdicts: {
-      retryable: false,
-      connectRetry: false,
-      artifactSuspect: false,
-      restartBeforeSend: false,
-    },
+    verdicts: { ...NO_RETRY, restartBeforeSend: false },
   },
   {
     // The terminal reading of every cause a launch log can name: a simulator service this macOS refuses
@@ -334,13 +342,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     // wearing Xcode's own wording cannot mark a failure terminal on its own.
     reason: 'runner_launch_log_cause',
     match: { code: 'COMMAND_FAILED', details: hasLaunchLogCauseFailure },
-    verdicts: {
-      retryable: false,
-      connectRetry: false,
-      restartBeforeSend: false,
-      restartAfterReadinessPreflight: false,
-      artifactSuspect: false,
-    },
+    verdicts: { ...NO_RETRY, restartBeforeSend: false, restartAfterReadinessPreflight: false },
   },
   {
     // A device still mid-attachment is not a runner we can talk to yet, and waiting on
@@ -354,7 +356,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: RUNNER_EXCHANGE_REASONS.forwardingUnavailable.reason,
     match: {
       code: 'COMMAND_FAILED',
-      details: (details) => details.reason === RUNNER_EXCHANGE_REASONS.forwardingUnavailable.reason,
+      details: hasReason(RUNNER_EXCHANGE_REASONS.forwardingUnavailable.reason),
     },
     verdicts: {
       retryable: true,
@@ -377,10 +379,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
   },
   {
     reason: 'runner_connect_refused',
-    match: {
-      code: 'COMMAND_FAILED',
-      details: hasRunnerConnectFailureReason('runner_connect_refused'),
-    },
+    match: { code: 'COMMAND_FAILED', details: hasConnectReason('runner_connect_refused') },
     verdicts: {
       retryable: true,
       connectRetry: true,
@@ -392,10 +391,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     // Every endpoint answered and none of them had a runner: with a restored artifact
     // in hand, that artifact is the common cause.
     reason: 'runner_endpoint_probe_exhausted',
-    match: {
-      code: 'COMMAND_FAILED',
-      details: hasRunnerConnectFailureReason('runner_endpoint_probe_exhausted'),
-    },
+    match: { code: 'COMMAND_FAILED', details: hasConnectReason('runner_endpoint_probe_exhausted') },
     verdicts: { artifactSuspect: true },
   },
   {
@@ -453,6 +449,26 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
   // builder — it classifies a runner that DID build and then exited early, whose reason axis is the
   // `BootFailureReason` `classifyBootFailure` already returns, and a build that never produced a
   // binary has no boot to classify.
+  {
+    // RunnerTests.swift logs `AGENT_DEVICE_RUNNER_LISTENER_FAILED=<NWError>` on bind failure;
+    // POSIXErrorCode(rawValue: 48) is Darwin EADDRINUSE.
+    reason: 'runner_listener_port_in_use_posix_48',
+    match: {
+      toolTextLineIncludesAll: [
+        'agent_device_runner_listener_failed=',
+        'posixerrorcode(rawvalue: 48)',
+      ],
+    },
+    verdicts: {},
+    buildFailure: {
+      reason: RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason,
+      hint: 'The runner listener could not bind its assigned port because the address was already in use. Retry runner startup, or close any lingering runner session holding the port.',
+      messageSuffix: (details) =>
+        typeof details.port === 'number'
+          ? `runner listener port ${details.port} is already in use`
+          : undefined,
+    },
+  },
   {
     // A scoped set's simulator is reachable to xcodebuild only through `-DVTSimulatorSetLocation`, a
     // private Xcode user default; an Xcode that stops reading it finds no simulator with that id.
@@ -598,21 +614,20 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
 
 function matchesRunnerErrorRule(error: AppError, match: RunnerErrorMatch): boolean {
   if (match.code !== undefined && error.code !== match.code) return false;
-  if (!matchesRunnerErrorDetails(error, match.details)) return false;
-  if (!matchesRunnerToolText(error, match.toolTextIncludesAll)) return false;
-  if (!matchesRunnerToolTextLine(error, match.toolTextLineIncludesAll)) return false;
-  return matchesRunnerErrorMessage(error, match.foreignMessageIncludesAll);
-}
-
-function matchesRunnerErrorDetails(error: AppError, details: RunnerErrorMatch['details']): boolean {
-  if (details === undefined) return true;
-  return details(error.details ?? {});
-}
-
-function matchesRunnerErrorMessage(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
+  if (match.details !== undefined && !match.details(error.details ?? {})) return false;
+  if (match.toolTextIncludesAll) {
+    const text = runnerToolText(error);
+    if (!match.toolTextIncludesAll.every((part) => text.includes(part))) return false;
+  }
+  if (
+    match.toolTextLineIncludesAll &&
+    !matchesRunnerToolTextLine(error, match.toolTextLineIncludesAll)
+  ) {
+    return false;
+  }
+  if (!match.foreignMessageIncludesAll) return true;
   const message = `${error.message ?? ''}`.toLowerCase();
-  return parts.every((part) => message.includes(part));
+  return match.foreignMessageIncludesAll.every((part) => message.includes(part));
 }
 
 /**
@@ -629,19 +644,12 @@ function runnerToolText(error: AppError): string {
     .toLowerCase();
 }
 
-function matchesRunnerToolText(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
-  const text = runnerToolText(error);
-  return parts.every((part) => text.includes(part));
-}
-
 /**
  * The same haystack read one line at a time, so a row can require its phrases to be in one sentence
  * rather than merely in one file (#2688 review). A captured build log is thousands of lines long, and
  * two unrelated lines can hold any pair of words.
  */
-function matchesRunnerToolTextLine(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
+function matchesRunnerToolTextLine(error: AppError, parts: readonly string[]): boolean {
   return runnerToolText(error)
     .split('\n')
     .some((line) => parts.every((part) => line.includes(part)));
@@ -660,8 +668,7 @@ function runnerErrorVerdict<Axis extends keyof RunnerErrorVerdicts>(
 }
 
 export function isRetryableRunnerError(err: unknown): boolean {
-  if (!(err instanceof AppError)) return false;
-  if (err.code !== 'COMMAND_FAILED') return false;
+  if (!(err instanceof AppError) || err.code !== 'COMMAND_FAILED') return false;
   return runnerErrorVerdict(err, 'retryable') ?? false;
 }
 
@@ -797,12 +804,8 @@ export function shouldRestartRunnerBeforeCommandSend(
   error: unknown,
   command: RunnerCommand,
 ): boolean {
-  if (!isRunnerConnectRefusal(error)) return false;
+  if (!(runnerErrorVerdict(error, 'restartBeforeSend') ?? false)) return false;
   return resolveFirstAttemptDispatch(error) === 'no' || isReadOnlyRunnerCommand(command);
-}
-
-function isRunnerConnectRefusal(error: unknown): boolean {
-  return runnerErrorVerdict(error, 'restartBeforeSend') ?? false;
 }
 
 /**
@@ -812,7 +815,8 @@ function isRunnerConnectRefusal(error: unknown): boolean {
  */
 export function isRunnerPreSendRefusal(error: unknown): boolean {
   return (
-    (isRunnerConnectRefusal(error) && isRunnerCommandProvablyUnwritten(error)) ||
+    ((runnerErrorVerdict(error, 'restartBeforeSend') ?? false) &&
+      isRunnerCommandProvablyUnwritten(error)) ||
     shouldRestartRunnerAfterReadinessPreflight(error) ||
     isRunnerBusyError(error)
   );
@@ -932,7 +936,7 @@ export function enrichRunnerStartupFailureWithDeviceStates(
 ): unknown {
   if (!states || !(error instanceof AppError)) return error;
   const details: AppErrorDetails = {
-    ...(error.details ?? {}),
+    ...error.details,
     developerDiskImage: states.developerDiskImage,
   };
   if (states.passcodeRequired !== undefined) details.passcodeRequired = states.passcodeRequired;
@@ -961,13 +965,10 @@ export function enrichRunnerStartupFailureWithDeviceStates(
  */
 function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReason | undefined {
   const reason = error.details?.reason;
-  if (
-    typeof reason !== 'string' ||
-    reason === RUNNER_STARTUP_FAILURE_REASONS.buildFailedUnclassified.reason
-  ) {
-    return undefined;
-  }
-  return reason as RunnerStartupFailureReason;
+  const unclassified = RUNNER_STARTUP_FAILURE_REASONS.buildFailedUnclassified.reason;
+  return typeof reason === 'string' && reason !== unclassified
+    ? (reason as RunnerStartupFailureReason)
+    : undefined;
 }
 
 /**
@@ -981,8 +982,7 @@ function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReaso
  */
 function startupFailureHostDeadlineHit(error: AppError): boolean {
   const published = error.details?.startupHostDeadlineHit;
-  if (typeof published === 'boolean') return published;
-  return isCommandTimeoutError(error);
+  return typeof published === 'boolean' ? published : isCommandTimeoutError(error);
 }
 
 /**
@@ -994,6 +994,5 @@ function startupFailureHostDeadlineHit(error: AppError): boolean {
  */
 function startupFailureRuleMatched(error: AppError): boolean {
   const published = error.details?.startupRuleMatched;
-  if (typeof published === 'boolean') return published;
-  return classifyRunnerStartupFailure(error).matched;
+  return typeof published === 'boolean' ? published : classifyRunnerStartupFailure(error).matched;
 }

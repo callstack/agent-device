@@ -534,3 +534,92 @@ test('buildScreenshotOverlayRefs reads each parent link a bounded number of time
   );
   assert.ok(parentReads < 20 * depth, `read ${parentReads} parent links for ${depth} nodes`);
 });
+
+test('Android menu text keeps separate row refs while blocked background controls stay out', () => {
+  const snapshot = makeSnapshotState(
+    [
+      {
+        index: 0,
+        type: 'android.widget.Button',
+        label: 'Search',
+        interactionBlocked: 'covered',
+        rect: { x: 0, y: 0, width: 80, height: 50 },
+      },
+      {
+        index: 1,
+        type: 'android.widget.ListView',
+        hittable: true,
+        rect: { x: 320, y: 56, width: 392, height: 192 },
+      },
+      ...['Screen saver', 'Settings'].map((label, i) => ({
+        index: i + 2,
+        parentIndex: 1,
+        type: 'android.widget.TextView',
+        label,
+        rect: { x: 352, y: 82 + i * 96, width: 328, height: 43 },
+      })),
+    ],
+    { backend: 'android' },
+  );
+  const refs = buildScreenshotOverlayRefs(snapshot, 720, 1600);
+  assert.deepEqual(
+    refs.map((r) => [r.ref, r.label]),
+    [
+      ['e3', 'Screen saver'],
+      ['e4', 'Settings'],
+    ],
+  );
+  assert.ok(refs[0]!.center.y < 152 && refs[1]!.center.y > 152);
+});
+
+test('Android passive list headings do not acquire a marker from a clickable sibling', () => {
+  const snapshot = makeSnapshotState(
+    [
+      {
+        index: 0,
+        type: 'android.widget.ListView',
+        hittable: false,
+        rect: { x: 10, y: 100, width: 350, height: 300 },
+      },
+      {
+        index: 1,
+        parentIndex: 0,
+        type: 'android.widget.TextView',
+        label: 'Actions',
+        hittable: false,
+        rect: { x: 20, y: 110, width: 250, height: 60 },
+      },
+      {
+        index: 2,
+        parentIndex: 0,
+        type: 'android.widget.Button',
+        label: 'Edit',
+        hittable: true,
+        rect: { x: 20, y: 180, width: 250, height: 60 },
+      },
+    ],
+    { backend: 'android' },
+  );
+  assert.deepEqual(
+    buildScreenshotOverlayRefs(snapshot, 720, 1600).map((r) => r.label),
+    ['Edit'],
+  );
+});
+
+test('React Native warning dismissal cannot restore a covered marker', () => {
+  const banner = {
+    index: 0,
+    type: 'Other',
+    label: '!, Warning above it',
+    hittable: true,
+    rect: { x: 0, y: 794, width: 402, height: 52 },
+  };
+  const refs = (blocked: boolean) =>
+    buildScreenshotOverlayRefs(
+      makeSnapshotState([{ ...banner, interactionBlocked: blocked ? 'covered' : undefined }]),
+      402,
+      874,
+    );
+  assert.equal(refs(false).length, 1);
+  assert.deepEqual(refs(true), []);
+});

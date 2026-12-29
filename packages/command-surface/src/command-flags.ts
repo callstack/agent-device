@@ -99,7 +99,6 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     verify: options.verify,
     settle: options.settle,
     settleQuietMs: options.settleQuietMs,
-    settleIgnore: options.settleIgnore,
     clickButton: options.clickButton,
     pauseMs: options.pauseMs,
     pattern: options.pattern,

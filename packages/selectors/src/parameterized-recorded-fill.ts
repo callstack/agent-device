@@ -71,6 +71,7 @@ const STRUCTURAL_KEYS_BY_PATH = new Map<string, ReadonlySet<string>>([
     'settle',
     new Set([
       'captures',
+      'changingNodes',
       'diff',
       'hint',
       'quietMs',
@@ -83,6 +84,7 @@ const STRUCTURAL_KEYS_BY_PATH = new Map<string, ReadonlySet<string>>([
       'waitedMs',
     ]),
   ],
+  ['settle.changingNodes', new Set(['label', 'ref'])],
   ['settle.diff', new Set(['lines', 'summary', 'truncated'])],
   ['settle.diff.lines', new Set(['kind', 'ref', 'text'])],
   ['settle.diff.summary', new Set(['additions', 'removals', 'unchanged'])],
@@ -102,6 +104,7 @@ const STABLE_STRUCTURAL_STRING_PATHS = new Set([
   'resolution.tiebreak',
   'resolution.winnerDiagnostic.diagnosticRef',
   'resolution.winnerDiagnostic.role',
+  'settle.changingNodes.ref',
   'settle.diff.lines.kind',
   'settle.diff.lines.ref',
   'settle.refs.ref',

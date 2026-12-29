@@ -1,8 +1,12 @@
 import { createTestHostEnvironment } from '@agent-device/test-kit';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
 import { test } from 'vitest';
-import type { CloudArtifactsQuery } from '@agent-device/contracts/observability';
+import type {
+  CloudArtifactsQuery,
+  CloudArtifactsResult,
+} from '@agent-device/contracts/observability';
 import type { DeviceLease, ProviderLeaseRelease } from '@agent-device/contracts/device';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { clearRequestCanceled, markRequestCanceled } from '@agent-device/host-kit/request';
@@ -333,7 +337,39 @@ test('artifacts refuses a provider session returned after release expiry retenti
   assert.deepEqual(world.providerCalls, []);
 });
 
+test('a remote release registers its file, and artifacts names the id to that lease only', async () => {
+  const world = createWorld();
+  const network = {
+    provider: CLOUD_PROVIDER,
+    status: 'ready',
+    cloudArtifacts: [{ provider: CLOUD_PROVIDER, kind: 'network', name: 'HAR', url: '/a.har' }],
+  } satisfies CloudArtifactsResult;
+  world.listed = network;
+  world.lifecycle.release = async () => ({
+    release: 'confirmed',
+    provider: { cloudArtifacts: network },
+    download: {
+      kind: 'network',
+      fileName: 'network.har',
+      write: async (destination) => await writeFile(destination, '{}'),
+    },
+  });
+  const lease = await allocateLease(world, 'tenant-a', 'run-a');
+
+  await releaseLease(world, lease, { publicNetworkOnly: true });
+
+  const artifactIdFor = async (leaseId: string, tenantId = 'tenant-a') => {
+    const listed = await listArtifacts(world, { tenantId, runId: 'run-a', leaseId });
+    assert.ok(listed.ok);
+    return (listed.data as CloudArtifactsResult).cloudArtifacts[0]?.artifactId;
+  };
+  assert.match(String(await artifactIdFor(lease.leaseId)), /^[0-9a-f-]{36}$/);
+  assert.equal(await artifactIdFor(lease.leaseId, 'tenant-b'), undefined);
+  assert.equal(await artifactIdFor('f'.repeat(32)), undefined);
+});
+
 type World = {
+  listed?: CloudArtifactsResult;
   leaseRegistry: LeaseRegistry;
   sessionStore: ReturnType<typeof makeSessionStore>;
   providerCalls: CloudArtifactsQuery[];
@@ -388,16 +424,23 @@ async function allocateLease(world: World, tenantId: string, runId: string): Pro
   return response.data?.lease as DeviceLease;
 }
 
-async function releaseLease(world: World, lease: DeviceLease): Promise<void> {
+async function releaseLease(
+  world: World,
+  lease: DeviceLease,
+  internal: DaemonRequest['internal'] = {},
+): Promise<void> {
   const response = await handleLeaseCommands({
     host: createTestHostEnvironment(),
-    req: leaseRequest('lease_release', {
-      tenantId: lease.tenantId,
-      runId: lease.runId,
-      leaseId: lease.leaseId,
-      leaseBackend: lease.backend,
-      leaseProvider: lease.leaseProvider,
-    }),
+    req: {
+      ...leaseRequest('lease_release', {
+        tenantId: lease.tenantId,
+        runId: lease.runId,
+        leaseId: lease.leaseId,
+        leaseBackend: lease.backend,
+        leaseProvider: lease.leaseProvider,
+      }),
+      internal,
+    },
     sessionName: 'artifact-test',
     sessionStore: world.sessionStore,
     leaseRegistry: world.leaseRegistry,
@@ -441,6 +484,7 @@ async function listArtifacts(
     cloudArtifactProvider: {
       listCloudArtifacts: async (query) => {
         world.providerCalls.push({ ...query });
+        if (world.listed) return world.listed;
         return {
           provider: CLOUD_PROVIDER,
           status: 'ready',

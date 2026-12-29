@@ -2,6 +2,7 @@ import type { CommandFlags } from '@agent-device/contracts/command';
 import { AppError } from '@agent-device/kernel/errors';
 import type { SessionRef, SessionState } from './session-state.ts';
 import {
+  isApplePlatform,
   isIosFamily,
   isSerialAddressablePlatform,
   matchesDeviceNameSelector,
@@ -63,7 +64,7 @@ export function listSessionSelectorConflicts(
     mismatches.push({ key: 'target', value: flags.target });
   }
 
-  if (flags.udid && (!isIosFamily(device) || flags.udid !== device.id)) {
+  if (flags.udid && (!isApplePlatform(device.platform) || flags.udid !== device.id)) {
     mismatches.push({ key: 'udid', value: flags.udid });
   }
 

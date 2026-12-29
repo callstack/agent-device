@@ -610,12 +610,14 @@ class WebDriverInteractor implements Interactor {
   async readClipboard(): Promise<string> {
     this.requireSupport('clipboard.read');
     const value = await this.client.executeReadScript('mobile: getClipboard', [{}]);
-    return typeof value === 'string' ? value : '';
+    // Appium carries clipboard text as base64-encoded UTF-8 in both directions.
+    return typeof value === 'string' ? Buffer.from(value, 'base64').toString('utf8') : '';
   }
 
   async writeClipboard(text: string): Promise<void> {
     this.requireSupport('clipboard.write');
-    await this.client.executeScript('mobile: setClipboard', [{ content: text }]);
+    const content = Buffer.from(text, 'utf8').toString('base64');
+    await this.client.executeScript('mobile: setClipboard', [{ content }]);
   }
 
   async setSetting(

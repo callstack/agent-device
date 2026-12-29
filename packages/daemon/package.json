@@ -22,7 +22,6 @@
   },
   "devDependencies": {
     "@agent-device/apple-runner": "workspace:*",
-    "@agent-device/command-runtime": "workspace:*",
     "@agent-device/proxy": "workspace:*",
     "@agent-device/test-kit": "workspace:*",
     "@types/node": "^22.20.1",

@@ -20,6 +20,7 @@ import { setIosSetting } from '../app-settings.ts';
 import { captureSimulatorScreenshotWithFallback } from '../screenshot.ts';
 import {
   invalidateSimulatorStatusBarOverrideCache,
+  pendingStatusBarRepaint,
   STATUS_BAR_COMMAND_TIMEOUT_MS,
 } from '../screenshot-status-bar.ts';
 import {
@@ -391,6 +392,25 @@ test('a settings write to the status bar waits for the capture window', async ()
     },
   );
 });
+
+test.each(['wifi', 'airplane'] as const)(
+  'a %s edit marks the bar pending until the next display repaint',
+  async (setting) => {
+    const device = { ...IOS_TEST_SIMULATOR, id: 'repaint-' + setting };
+    const statusBar = createFakeStatusBarSimctl(device.id, {});
+    vi.useFakeTimers();
+    try {
+      await withFakeAppleTool(statusBar.script, () =>
+        setIosSetting(device, setting, 'off', undefined, undefined, process.env),
+      );
+      assert.ok(pendingStatusBarRepaint(device));
+      await vi.advanceTimersByTimeAsync(50);
+      assert.equal(pendingStatusBarRepaint(device), undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test('a settings write queued behind a capture window can still be cancelled', async () => {
   const device: DeviceInfo = { ...IOS_TEST_SIMULATOR, id: 'sim-bar-cancel' };

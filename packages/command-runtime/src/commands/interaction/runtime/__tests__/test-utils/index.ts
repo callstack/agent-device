@@ -420,6 +420,7 @@ export function createInteractionDevice(
       | 'scroll'
       | 'performGesture'
       | 'confirmOffscreenTargetVisible'
+      | 'probeTouchReceiver'
     >
   > & {
     platform?: AgentDeviceBackend['platform'];
@@ -450,6 +451,7 @@ export function createInteractionDevice(
         : undefined,
       scroll: overrides.scroll ? async (...args) => await overrides.scroll?.(...args) : undefined,
       performGesture: overrides.performGesture,
+      probeTouchReceiver: overrides.probeTouchReceiver,
       // #1542: undefined by default, so every existing test keeps proving the
       // fail-closed refusal unchanged; only tests that opt in exercise the
       // rescue/agreement paths.

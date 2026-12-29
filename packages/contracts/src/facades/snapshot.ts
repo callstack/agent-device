@@ -39,6 +39,7 @@ export {
   collectViewportRects,
   createSnapshotVisibility,
   findNearestScrollableAncestor,
+  isIosApplicationElement,
   isUsefulVisibilityAnchor,
   isViewportRootNode,
   isTapPointInsideViewport,
@@ -49,6 +50,10 @@ export {
 export {
   androidFieldValue,
   extractNodeText,
+  extractReadableText,
+  sharedReadableText,
+  prefersValueForReadableText,
+  trimText,
   isFillableType,
   isMeaningfulLabel,
   isMeaningfulSignal,

@@ -45,6 +45,13 @@ import {
 } from './session-replay-target-verification.ts';
 import type { ReplayTestAttemptStepSink } from '@agent-device/contracts/replay-test-execution';
 
+function assertionCaptureFlags(action: SessionAction) {
+  if (action.command !== 'is') return undefined;
+  const { snapshotRaw, snapshotScope, snapshotDepth } = action.flags;
+  if (!snapshotRaw && snapshotScope === undefined && snapshotDepth === undefined) return undefined;
+  return { snapshotRaw, snapshotScope, snapshotDepth };
+}
+
 /**
  * #1555 P5 (decomposition): the daemon's `AdReplayStepRuntime` adapter — extracted verbatim out
  * of `native-command.ts`, which now only constructs a `ReplayStepContext` and calls
@@ -84,10 +91,8 @@ import type { ReplayTestAttemptStepSink } from '@agent-device/contracts/replay-t
  * failed, so the client-visible wire output never changes even though the
  * engine itself never touches it.
  *
- * `lastObservation` is the analogous side-map for `buildTargetBindingFailure`
- * — it reuses the SAME capture `observeTarget` last took (for its
- * `screen`), mirroring the pre-R3 code's single-capture-serves-both-paths
- * invariant instead of taking a second, possibly-different snapshot.
+ * `buildTargetBindingFailure` reuses `lastObservation` unless an assertion changed the
+ * projection. Its scoped node indexes can identify different elements on the full screen.
  *
  * #1555 structural-quality review ("fix lastObservation to be genuinely
  * per-step"): both this closure and `armStep` live for the whole RUN (one
@@ -171,6 +176,7 @@ export function createAdReplayStepRuntime(params: {
   // transition instead of failing closed on the first unlucky capture.
   const captureTargetObservation = async (
     action: SessionAction,
+    purpose: 'verify' | 'report',
   ): Promise<DivergenceObservation> => {
     const session = ctx.observationStore.get();
     if (!session) {
@@ -185,7 +191,8 @@ export function createAdReplayStepRuntime(params: {
       observationStore: ctx.observationStore,
       logPath: ctx.logPath,
       action,
-      retryLaunchRace: true,
+      retryLaunchRace: purpose === 'verify',
+      verificationFlags: purpose === 'verify' ? assertionCaptureFlags(action) : undefined,
       signal: ctx.signal,
     });
   };
@@ -201,7 +208,7 @@ export function createAdReplayStepRuntime(params: {
     },
 
     async observeTarget({ action, token }) {
-      const observation = await captureTargetObservation(action);
+      const observation = await captureTargetObservation(action, 'verify');
       lastObservation = observation;
       if (observation.state !== 'available') {
         return { state: 'unavailable', reason: observation.reason, hint: observation.hint };
@@ -269,6 +276,14 @@ export function createAdReplayStepRuntime(params: {
     },
 
     async buildTargetBindingFailure(action, index, evidence, stepArtifactPaths, scrubVars) {
+      if (lastObservation?.state === 'available' && assertionCaptureFlags(action)) {
+        lastObservation = await captureTargetObservation(action, 'report');
+        // Refs from a projected tree cannot be used against the full diagnostic screen.
+        evidence = {
+          ...evidence,
+          candidateNodes: evidence.candidateNodes.map(({ ref: _ref, ...node }) => node),
+        };
+      }
       const observation: DivergenceObservation = lastObservation ?? {
         state: 'unavailable',
         reason: 'observation-missing',

@@ -261,7 +261,7 @@ test('runtime fill #1280: fill is excluded from retargeting — the chain stays 
   const resolved = resolveRecordedTarget(result.selectorChain!.join(' || '), snapshot.nodes, {
     platform: 'android',
     requireRect: true,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assert.equal(resolved.kind === 'resolved' ? resolved.winner.type : undefined, 'EditText');
 });

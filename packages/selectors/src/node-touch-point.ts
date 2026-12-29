@@ -14,6 +14,7 @@ import {
   isDescendantOf,
   isPointBesideFloatingBar,
   resolveInteractionTouchPoint,
+  type InteractionTouchPointResolution,
 } from './interaction-touch-point.ts';
 import type { TouchWarningReason } from '@agent-device/contracts/interaction';
 
@@ -159,10 +160,25 @@ function scrollContainerRecovery(
   };
 }
 
+/** The touch point of a node inside what the screen and its scroll container show. */
+export function resolveVisibleTouchPoint(
+  node: SnapshotNode,
+  nodes: SnapshotState['nodes'],
+  tap?: boolean,
+): InteractionTouchPointResolution {
+  const visibility = createSnapshotVisibility(nodes);
+  const effectiveViewport = visibility.resolveEffectiveViewport(node);
+  const rootViewport = node.rect ? visibility.resolveViewport(node.rect) : null;
+  return resolveInteractionTouchPoint(nodes, node, {
+    parentOwnedBounds: [effectiveViewport, rootViewport].filter((rect) => rect !== null),
+    tap,
+  });
+}
+
 export function resolveNodeTouchPoint(
   node: SnapshotNode,
   nodes: SnapshotState['nodes'],
-  failure: { invalidMessage: string; blockedTargetLabel: string } & (
+  request: { tap?: boolean; invalidMessage: string; blockedTargetLabel: string } & (
     | { blockedTargetDetails: { ref: string }; shellQuotedSelector?: never }
     /**
      * The recovery names a command that takes the selector, so the caller hands it over as one
@@ -171,19 +187,14 @@ export function resolveNodeTouchPoint(
     | { blockedTargetDetails: { selector: string }; shellQuotedSelector: string }
   ),
 ): Point {
-  const visibility = createSnapshotVisibility(nodes);
-  const effectiveViewport = visibility.resolveEffectiveViewport(node);
-  const rootViewport = node.rect ? visibility.resolveViewport(node.rect) : null;
-  const resolution = resolveInteractionTouchPoint(nodes, node, {
-    parentOwnedBounds: [effectiveViewport, rootViewport].filter((rect) => rect !== null),
-  });
+  const resolution = resolveVisibleTouchPoint(node, nodes, request.tap);
   if (resolution.kind === 'resolved') return resolution.point;
   if (resolution.kind === 'invalid') {
     throw discloseDispatch(
-      new AppError('COMMAND_FAILED', failure.invalidMessage, {
+      new AppError('COMMAND_FAILED', request.invalidMessage, {
         reason: INTERACTION_ERROR_REASONS.targetBoundsInvalid.reason,
-        ...bareTargetDetails(failure.blockedTargetDetails),
-        ...scrollContainerRecovery(node, nodes, failure.shellQuotedSelector),
+        ...bareTargetDetails(request.blockedTargetDetails),
+        ...scrollContainerRecovery(node, nodes, request.shellQuotedSelector),
       }),
       'no',
     );
@@ -191,10 +202,10 @@ export function resolveNodeTouchPoint(
   throw discloseDispatch(
     new AppError(
       'COMMAND_FAILED',
-      `${failure.blockedTargetLabel} has no parent-owned touch point outside its interactive descendants`,
+      `${request.blockedTargetLabel} has no parent-owned touch point outside its interactive descendants`,
       {
         reason: INTERACTION_ERROR_REASONS.coveredByInteractiveDescendants.reason,
-        ...failure.blockedTargetDetails,
+        ...request.blockedTargetDetails,
         competitorRefs: resolution.competitorRefs.slice(0, 5).map((ref) => `@${ref}`),
         competitorCount: resolution.competitorCount,
         hint: 'Tap the specific interactive child you intend, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',

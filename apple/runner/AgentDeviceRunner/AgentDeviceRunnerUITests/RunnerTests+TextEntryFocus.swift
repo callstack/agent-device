@@ -1,7 +1,6 @@
 import XCTest
 
-/// The focus step tapped, but no input under the point was shown to take focus from that tap, so
-/// nothing was typed.
+/// The runner could not confirm keyboard focus on the intended input, so it typed nothing.
 struct TextEntryFocusNotConfirmed: Error {}
 
 extension RunnerTests {
@@ -57,9 +56,8 @@ extension RunnerTests {
     return TextEntryTarget(
       element: element,
       refreshPoint: nil,
-      prefersFocusedElement: false,
-      contentTranslation: contentTranslation,
-      fromTapWitness: true
+      origin: .tapWitness,
+      contentTranslation: contentTranslation
     )
   }
 
@@ -131,7 +129,7 @@ extension RunnerTests {
         return TextEntryTarget(
           element: focusedTextInput(app: app),
           refreshPoint: nil,
-          prefersFocusedElement: true,
+          origin: .focusedInput,
           contentTranslation: contentTranslation
         )
       }
@@ -140,11 +138,11 @@ extension RunnerTests {
         target: TextEntryTarget(
           element: focusedTextInput(app: app),
           refreshPoint: nil,
-          prefersFocusedElement: true,
+          origin: .focusedInput,
           contentTranslation: contentTranslation
         )
       )
-      return TextEntryTarget(element: focused, refreshPoint: nil, prefersFocusedElement: true, contentTranslation: contentTranslation)
+      return TextEntryTarget(element: focused, refreshPoint: nil, origin: .focusedInput, contentTranslation: contentTranslation)
     }
 
     let candidates = try textInputCandidatesAt(
@@ -161,7 +159,6 @@ extension RunnerTests {
       return TextEntryTarget(
         element: reached.read.element,
         refreshPoint: textEntryRefreshPoint(frame: reached.read.frameOnScreen, fallbackTo: requestedPoint),
-        prefersFocusedElement: false,
         contentTranslation: contentTranslation,
         boundIdentity: reached.input.identity,
         postFocusRead: reached.read
@@ -174,7 +171,6 @@ extension RunnerTests {
         return TextEntryTarget(
           element: input.element,
           refreshPoint: textEntryRefreshPoint(frame: input.frameOnScreen, fallbackTo: requestedPoint),
-          prefersFocusedElement: false,
           contentTranslation: contentTranslation,
           clearPreparation: .alreadyFocused,
           boundIdentity: identity,
@@ -227,7 +223,6 @@ extension RunnerTests {
     let readyTarget = TextEntryTarget(
       element: stabilized.element ?? target,
       refreshPoint: requestedPoint,
-      prefersFocusedElement: false,
       contentTranslation: contentTranslation
     )
     let element = stabilized.focusConfirmed
@@ -321,6 +316,36 @@ extension RunnerTests {
   }
 #endif
 
+  /// Waits for the reader's input to take keyboard focus, before the first key. XCTest sends keys to an
+  /// element only while it or a descendant has focus; without it, XCTest waits for seconds and then
+  /// records a failure, which ends the runner session. An input that was never read, or
+  /// cannot be read at the deadline, is not refused: it can stop answering once it has focus (#3060).
+  func requireKeyboardFocus(_ reader: inout TextEntryReader) throws {
+#if os(iOS)
+    let deadline = Date().addingTimeInterval(TextEntryTiming.readinessTimeout)
+    var sawNoFocus = false
+    while true {
+      let timedOut = Date() >= deadline
+      if let snapshot = try reader.input()?.snapshot {
+        if holdsKeyboardFocus(snapshot) { return }
+        sawNoFocus = true
+      } else if !sawNoFocus || timedOut {
+        return
+      }
+      guard !timedOut else {
+        NSLog("%@none before-first-key=1", TextEntryFocusEvidence.logMarker)
+        throw TextEntryFocusNotConfirmed()
+      }
+      reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
+    }
+#endif
+  }
+
+  /// A snapshot that does not answer the focus key counts as focused.
+  func holdsKeyboardFocus(_ snapshot: XCUIElementSnapshot) -> Bool {
+    keyboardFocus(of: snapshot) != false || snapshot.children.contains { holdsKeyboardFocus($0) }
+  }
+
   /// The target the focus step hands to text entry, with the read its refresh point came from.
   private func focusedTextEntryTarget(
     _ element: XCUIElement?,
@@ -328,7 +353,7 @@ extension RunnerTests {
     contentTranslation: TextEntryContentTranslation
   ) -> TextEntryTarget {
     guard let element else {
-      return TextEntryTarget(element: nil, refreshPoint: requestedPoint, prefersFocusedElement: false, contentTranslation: contentTranslation)
+      return TextEntryTarget(element: nil, refreshPoint: requestedPoint, contentTranslation: contentTranslation)
     }
     let read = ResolvedTextEntryInput(reading: element, contentTranslation: contentTranslation)
     return focusedTextEntryTarget(element, read: read, requestedPoint: requestedPoint, contentTranslation: contentTranslation)
@@ -358,7 +383,6 @@ extension RunnerTests {
     return TextEntryTarget(
       element: element,
       refreshPoint: textEntryRefreshPoint(frame: read?.frameOnScreen, fallbackTo: requestedPoint),
-      prefersFocusedElement: false,
       contentTranslation: contentTranslation,
       clearPreparation: clearPreparation,
       boundIdentity: boundIdentity,

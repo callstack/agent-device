@@ -1027,7 +1027,6 @@ extension RunnerTests {
     return TextEntryTarget(
       element: nil,
       refreshPoint: CGPoint(x: frame.midX, y: frame.midY),
-      prefersFocusedElement: false,
       contentTranslation: .none,
       boundIdentity: TextEntryInputIdentity(elementType: .textField, identifier: identifier)
     )

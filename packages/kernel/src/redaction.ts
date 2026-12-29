@@ -2,6 +2,9 @@ const SENSITIVE_KEY_RE =
   /(token|secret|password|authorization|cookie|api[_-]?key|access[_-]?key|private[_-]?key|user[_-]?code|device[_-]?code|refresh[_-]?credential)/i;
 const SECRET_TOKEN_RE =
   /\b(?:bearer\s+[a-z0-9._-]+|adc_(?:agent|live|refresh|cli)_[a-z0-9._-]+)\b/gi;
+const FIRST_PARTY_TOKEN_RE = /adc_(?:agent|live|refresh|cli)_[a-z0-9._-]/i;
+/** The names of environment variables that hold an agent-device credential. */
+export const CREDENTIAL_VARIABLE_RE = /^AGENT_DEVICE_\w*(?:KEY|TOKEN|SECRET|PASSWORD)$/;
 const SENSITIVE_ASSIGNMENT_RE =
   /\b([a-z0-9_-]*(?:api[_-]?key|token|secret|password|user[_-]?code|device[_-]?code|refresh[_-]?credential)[a-z0-9_-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi;
 const URL_RE = /https?:\/\/[^\s"'<>]+/gi;
@@ -10,6 +13,74 @@ const REDACTED_STDERR_MAX_LENGTH = 8192;
 /** Tool-authored recovery prose keeps the head of the final hint inside a bounded diagnostic. */
 const REDACTED_HINT_MAX_LENGTH = 8192;
 const TRUNCATION_SUFFIX = '...<truncated>';
+
+/** Whether the text contains an agent-device token or one of these credentials. */
+export function containsCredential(text: string, held: Iterable<string | undefined>): boolean {
+  if (FIRST_PARTY_TOKEN_RE.test(text)) return true;
+  return [...held].some((value) => value?.trim() && text.includes(value.trim()));
+}
+
+/** A shorter value also matches ordinary output, such as a line number, so it is not hidden. */
+export const MIN_HIDDEN_LENGTH = 8;
+
+/**
+ * Each line of the values that are long enough to hide, because output can repeat only one line. A
+ * short line with punctuation only, such as `{`, is no secret unless the whole value is like that.
+ */
+export function linesToHide(values: Iterable<string>): string[] {
+  const readable = /[\p{L}\p{N}]/u;
+  return [...values]
+    .filter((value) => value.trim().length >= MIN_HIDDEN_LENGTH)
+    .flatMap((value) =>
+      value
+        .split(/[\r\n]+/)
+        .map((line) => line.trim())
+        .filter(
+          (line) =>
+            line.length >= MIN_HIDDEN_LENGTH || readable.test(line) || !readable.test(value),
+        ),
+    )
+    .filter(Boolean);
+}
+
+function findLiteral(text: string, literal: string): [start: number, end: number][] {
+  const found: [number, number][] = [];
+  if (!literal) return found;
+  for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + 1)) {
+    const last = found.at(-1);
+    // A value that repeats itself also matches inside its own match.
+    if (last && at <= last[1]) last[1] = at + literal.length;
+    else found.push([at, at + literal.length]);
+  }
+  return found;
+}
+
+/**
+ * Hides every literal, also with backslash escapes or a `\0` record end inside it. It finds all
+ * matches in the original text, so one literal cannot break up another.
+ */
+export function hideLiterals(text: string, literals: Iterable<string>): string {
+  const ignored = /[\0\\]/g;
+  const plain = text.replace(ignored, '');
+  const positions = new Uint32Array(text.length);
+  for (let i = 0, kept = 0; i < text.length; i++) {
+    positions[kept] = i;
+    if (text[i] === plain[kept]) kept++;
+  }
+  const ranges = [...literals].flatMap((literal) => [
+    ...findLiteral(text, literal),
+    ...findLiteral(plain, literal.replace(ignored, '')).map(
+      ([start, end]) => [positions[start]!, positions[end - 1]! + 1] as const,
+    ),
+  ]);
+  let output = '';
+  let position = 0;
+  for (const [start, end] of ranges.sort(([left], [right]) => left - right)) {
+    if (start >= position) output += `${text.slice(position, start)}[redacted]`;
+    position = Math.max(position, end);
+  }
+  return output + text.slice(position);
+}
 
 export function redactDiagnosticData<T>(input: T): T {
   return redactValue(input, {

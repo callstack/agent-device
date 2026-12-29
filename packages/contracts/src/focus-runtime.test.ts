@@ -5,6 +5,7 @@ import {
   focusRuntimeOperationFacts,
 } from './focus-runtime.ts';
 import type { Interactor } from './interactor-types.ts';
+import { createUnsupportedInteractor } from './unsupported-interactor.ts';
 
 const device = {
   platform: 'android',
@@ -40,6 +41,21 @@ test('a local binding drives the interactor at the resolved point', async () => 
   // Positional (x, y), not an object: the `Interactor` seam takes two numbers, and swapping them
   // is the one transposition a point-shaped assertion would not catch.
   expect(focus).toHaveBeenCalledWith(176, 132);
+});
+
+test('web focus uses the matched ref without clicking the captured point', async () => {
+  const focus = vi.fn(async () => undefined);
+  const focusRef = vi.fn(async () => undefined);
+  const operations = bindLocalFocusInteractor({
+    device: { platform: 'web', id: 'browser', name: 'Browser', kind: 'device', booted: true },
+    signal: new AbortController().signal,
+    resolveInteractor: async () => ({ ...createUnsupportedInteractor('web'), focus, focusRef }),
+  });
+
+  await operations.focusPoint({ point: { x: 101, y: 1771 }, ref: 'e5' });
+
+  expect(focusRef).toHaveBeenCalledExactlyOnceWith('e5');
+  expect(focus).not.toHaveBeenCalled();
 });
 
 test('a provider binding drives its own resolved interactor at the point', async () => {

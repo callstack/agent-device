@@ -231,7 +231,6 @@ extension RunnerTests {
         target: TextEntryTarget(
           element: nil,
           refreshPoint: CGPoint(x: frame.midX, y: frame.midY),
-          prefersFocusedElement: false,
           contentTranslation: .none,
           inputAtRefreshPoint: found
         ),
@@ -262,7 +261,6 @@ extension RunnerTests {
       target: TextEntryTarget(
         element: nil,
         refreshPoint: CGPoint(x: frame.midX, y: frame.midY),
-        prefersFocusedElement: false,
         contentTranslation: .none,
         inputAtRefreshPoint: input
       ),

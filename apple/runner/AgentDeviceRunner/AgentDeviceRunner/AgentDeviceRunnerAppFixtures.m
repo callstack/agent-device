@@ -37,6 +37,82 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
   return alert;
 }
 
+static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel *answer) {
+  UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"Delete this draft?"
+                                                                  message:nil
+                                                           preferredStyle:UIAlertControllerStyleActionSheet];
+  [dialog addAction:[UIAlertAction actionWithTitle:@"Delete"
+                                             style:UIAlertActionStyleDestructive
+                                           handler:^(UIAlertAction *action) {
+                                             (void)action;
+                                             answer.text = @"Deleted";
+                                           }]];
+  [dialog addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                             style:UIAlertActionStyleCancel
+                                           handler:^(UIAlertAction *action) {
+                                             (void)action;
+                                             answer.text = @"Cancelled";
+                                           }]];
+  dialog.popoverPresentationController.sourceView = anchor;
+  return dialog;
+}
+
+static UIViewController *RunnerAlertViewFixture(NSString *title, NSArray<NSString *> *buttons, UILabel *answer) {
+  UIViewController *controller = [UIViewController new];
+  UILabel *titleLabel = [UILabel new];
+  titleLabel.text = title;
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ titleLabel ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.frame = CGRectMake(40, 40, 240, 132);
+  stack.distribution = UIStackViewDistributionFillEqually;
+  __weak UIViewController *weakController = controller;
+  for (NSString *name in buttons) {
+    UIAction *action = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *sender) {
+      answer.text = sender.title;
+      [weakController dismissViewControllerAnimated:NO completion:nil];
+    }];
+    [stack addArrangedSubview:[UIButton buttonWithType:UIButtonTypeSystem primaryAction:action]];
+  }
+  controller.view.backgroundColor = UIColor.systemBackgroundColor;
+  [controller.view addSubview:stack];
+  return controller;
+}
+
+// UIKit puts a dismiss region over a half-height sheet and another over the screen behind it.
+static UIViewController *RunnerAlertHalfSheetFixture(UILabel *answer) {
+  UIViewController *sheet = RunnerAlertViewFixture(@"Delete this draft?", @[ @"Delete", @"Cancel" ], answer);
+  sheet.sheetPresentationController.detents = @[ UISheetPresentationControllerDetent.mediumDetent ];
+  return sheet;
+}
+
+// Each row has a button with the label that a popup over the table can also have.
+@interface AgentDeviceLongTableFixture : UITableViewController
+@property(nonatomic, strong) UILabel *answer;
+@end
+
+@implementation AgentDeviceLongTableFixture
++ (NSInteger)rowCount {
+  return [NSUserDefaults.standardUserDefaults integerForKey:@"agent-device-long-table"];
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+  return AgentDeviceLongTableFixture.rowCount;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"]
+      ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
+  cell.textLabel.text = [NSString stringWithFormat:@"Table row %ld", (long)indexPath.row];
+  UILabel *answer = self.answer;
+  UIAction *cancel = [UIAction actionWithTitle:@"Cancel" image:nil identifier:nil handler:^(UIAction *sender) {
+    (void)sender;
+    answer.text = @"Row cancelled";
+  }];
+  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:cancel];
+  [button sizeToFit];
+  cell.accessoryView = button;
+  return cell;
+}
+@end
+
 @interface AgentDeviceRunnerFixtureViewController : AgentDeviceRunnerViewController
 @end
 
@@ -44,7 +120,7 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
 // so the bar shows UIKit's system back button; the interactive pop is off, so only that button can
 // pop it. `--blocked-back` keeps that button but replaces its action, so pressing it navigates
 // nowhere. `--shifting-back` makes that press move the bar down instead, so the back button moves
-// without any navigation. `--ticking-title` counts the detail screen's title down every 0.2 s, as a timer does (`--fast-ticking-title`: every 0.02 s),
+// without any navigation, and `--retitling-back` makes it change the title once instead. `--ticking-title` counts the detail screen's title down every 0.2 s, as a timer does (`--fast-ticking-title`: every 0.02 s),
 // so its bar changes without any navigation. `--custom-back-item` instead puts a bar button titled
 // "Back" on the root, which is not the system back button and must never be pressed.
 // `--floating-back` hides the bar's back button and floats an unlabeled one in the screen's content
@@ -54,6 +130,9 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
 // bottom of the detail screen, which is not the system back button; `--moving-content-back` also moves
 // it every 0.05 s; `--top-content-back` puts it just below the bar instead. The root's label reports
 // what happened. `--alert-back` makes the back press present an alert over the screen instead of popping.
+// `--same-back-title` sets `backButtonDisplayMode = .minimal` on the root and the detail screen and
+// pushes a third screen. On iOS 27 every such back button reads "Back", so a pop between the two
+// pushed screens keeps the back button's label and only the bar title changes.
 @interface AgentDeviceBackNavigationFixture : UINavigationController <UINavigationControllerDelegate>
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) NSTimer *titleTimer;
@@ -89,9 +168,12 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
     if (blockedBack) {
       if (@available(iOS 16.0, *)) {
         BOOL shifting = [NSProcessInfo.processInfo.arguments containsObject:@"--shifting-back"];
+        BOOL retitling = [NSProcessInfo.processInfo.arguments containsObject:@"--retitling-back"];
         __weak UINavigationController *weakSelf = self;
+        __weak UIViewController *weakDetail = detail;
         detail.navigationItem.backAction = [UIAction actionWithHandler:^(__kindof UIAction *action) {
           if (shifting) weakSelf.additionalSafeAreaInsets = UIEdgeInsetsMake(30, 0, 0, 0);
+          if (retitling) weakDetail.title = @"Unsaved changes";
         }];
       }
     }
@@ -172,6 +254,14 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
       }];
     }
     [self pushViewController:detail animated:NO];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--same-back-title"]) {
+      root.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      detail.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      UIViewController *third = [UIViewController new];
+      third.title = @"Third";
+      third.view.backgroundColor = UIColor.systemIndigoColor;
+      [self pushViewController:third animated:NO];
+    }
   }
   return self;
 }
@@ -578,6 +668,49 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
   completionHandler(UNNotificationPresentationOptionBanner);
 }
 
+- (void)postReplyNotification {
+  UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+  center.delegate = self;
+  UNTextInputNotificationAction *reply = [UNTextInputNotificationAction actionWithIdentifier:@"reply"
+                                                                                    title:@"Reply"
+                                                                                  options:0
+                                                                     textInputButtonTitle:@"Send"
+                                                                     textInputPlaceholder:@"Reply"];
+  UNNotificationCategory *category = [UNNotificationCategory categoryWithIdentifier:@"message"
+                                                                            actions:@[reply]
+                                                                  intentIdentifiers:@[]
+                                                                            options:0];
+  [center setNotificationCategories:[NSSet setWithObject:category]];
+  [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
+    if (!granted) return;
+    UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+    content.title = @"Reply test";
+    content.categoryIdentifier = category.identifier;
+    UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"reply" content:content trigger:nil];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--background-reply"]) {
+      [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                     object:nil
+                                                      queue:nil
+                                                 usingBlock:^(NSNotification *note) {
+        [center addNotificationRequest:request withCompletionHandler:nil];
+      }];
+      dispatch_async(dispatch_get_main_queue(), ^{ self.label.text = @"Ready to background"; });
+    } else {
+      [center addNotificationRequest:request withCompletionHandler:nil];
+    }
+  }];
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+    didReceiveNotificationResponse:(UNNotificationResponse *)response
+             withCompletionHandler:(void (^)(void))completionHandler {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if ([response isKindOfClass:UNTextInputNotificationResponse.class]) {
+      self.label.text = [@"Reply: " stringByAppendingString:((UNTextInputNotificationResponse *)response).userText];
+    }
+    completionHandler();
+  });
+}
 
 - (void)updateAlertActionStatus {
   self.alertActionStatus.text = [NSString stringWithFormat:@"First actions: %lu; replacement actions: %lu",
@@ -594,6 +727,70 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
                      (unsigned long)llround(burstSpan * 1000),
                      (unsigned long)llround(self.textEntryBurstMinGap * 1000),
                      (unsigned long)self.textEntryTotalEdits];
+}
+
+// One 18x18 container carrying an identity, with an accessibility-hidden 18x18 decoration box
+// inside it that holds a 23.6x23.6 glyph centered on the container: the glyph overflows the
+// container by 2.8 pt on every side, so the hit test at the container's centre answers the glyph,
+// which carries no identity of its own. The container takes the tap through its gesture
+// recognizer, as a Pressable takes a tap on its own decoration. `withOverlay` adds an independent
+// 60x60 control over the container's centre, so the overlay, not the container, receives the tap.
+- (void)addCoverLabContainerWithIdentifier:(NSString *)identifier
+                                     label:(NSString *)label
+                                   originY:(CGFloat)originY
+                               withOverlay:(BOOL)withOverlay {
+  UIView *container = [[UIView alloc] initWithFrame:CGRectMake(40, originY, 18, 18)];
+  container.isAccessibilityElement = YES;
+  container.accessibilityIdentifier = identifier;
+  container.accessibilityLabel = label;
+  [container addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabContainerTapped:)]];
+  [self.view addSubview:container];
+
+  UIView *decoration = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
+  decoration.accessibilityElementsHidden = YES;
+  [container addSubview:decoration];
+
+  UIView *glyph = [[UIView alloc] initWithFrame:CGRectMake(-2.8, -2.8, 23.6, 23.6)];
+  glyph.layer.borderColor = UIColor.separatorColor.CGColor;
+  glyph.layer.borderWidth = 0.42;
+  [decoration addSubview:glyph];
+
+  if (withOverlay) {
+    UIView *overlay = [[UIView alloc] initWithFrame:CGRectMake(19, originY - 21, 60, 60)];
+    overlay.isAccessibilityElement = YES;
+    overlay.accessibilityIdentifier = @"cover-lab-overlay";
+    overlay.accessibilityLabel = @"Cover lab overlay";
+    [overlay addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabOverlayTapped:)]];
+    [self.view addSubview:overlay];
+  }
+}
+
+// A 40x40 container with an identifier and a tap handler that is no accessibility element. Its small
+// accessible text sits in an unnamed 46x46 wrapper that overflows the container by 3 pt on every side.
+- (void)addCoverLabTextContainer {
+  UIView *container = [[UIView alloc] initWithFrame:CGRectMake(120, 200, 40, 40)];
+  container.accessibilityIdentifier = @"cover-lab-text-container";
+  [container addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabContainerTapped:)]];
+  UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(-3, -3, 46, 46)];
+  UILabel *text = [[UILabel alloc] initWithFrame:CGRectMake(13, 13, 20, 20)];
+  text.text = @"Go";
+  [wrapper addSubview:text];
+  [container addSubview:wrapper];
+  [self.view addSubview:container];
+}
+
+- (void)agentDeviceCoverLabContainerTapped:(UITapGestureRecognizer *)recognizer {
+  self.label.text = @"container tapped";
+}
+
+- (void)agentDeviceCoverLabOverlayTapped:(UITapGestureRecognizer *)recognizer {
+  self.label.text = @"overlay tapped";
 }
 
 - (void)presentAlertFixtureReplacement:(BOOL)replacement {
@@ -638,12 +835,49 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
 - (void)presentAlertDeclineChoiceFixture {
   BOOL affirmativeOnly =
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-affirmative-only"];
-  UIAlertController *alert = RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
-  [self presentViewController:alert animated:NO completion:nil];
+  BOOL frontDialog = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-front-dialog"];
+  BOOL halfSheet = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-half-sheet"];
+  if (AgentDeviceLongTableFixture.rowCount > 0) {
+    AgentDeviceLongTableFixture *table = [AgentDeviceLongTableFixture new];
+    table.answer = self.alertDeclineAnswer;
+    [self addChildViewController:table];
+    table.view.frame = self.view.bounds;
+    [self.view insertSubview:table.view atIndex:0];
+  }
+  UIViewController *alert =
+      frontDialog || halfSheet ? RunnerAlertHalfSheetFixture(self.alertDeclineAnswer)
+      : [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
+          ? RunnerAlertPopupDialogFixture(self.label, self.alertDeclineAnswer)
+          : RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-pass-through"]) {
+    UILabel *answer = self.alertDeclineAnswer;
+    UIAction *action = [UIAction actionWithTitle:@"Cancel" image:nil identifier:nil handler:^(UIAction *sender) {
+      (void)sender;
+      answer.text = @"Pressed behind";
+    }];
+    UIButton *behind = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:action];
+    behind.frame = CGRectMake(40, 600, 240, 44);
+    [self.view addSubview:behind];
+    alert.popoverPresentationController.passthroughViews = @[ self.view ];
+  }
+  [self presentViewController:alert animated:NO completion:^{
+    if (!frontDialog) return;
+    // The shape of a transparent React Native Modal: no dismiss region of its own.
+    UIViewController *dialog = RunnerAlertViewFixture(@"Discard changes?", @[ @"Discard", @"Keep" ], self.alertDeclineAnswer);
+    dialog.view.backgroundColor = UIColor.clearColor;
+    dialog.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    [alert presentViewController:dialog animated:NO completion:nil];
+  }];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  if (!self.alertFixtureStarted &&
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-notification"]) {
+    self.alertFixtureStarted = YES;
+    self.textEntryField.text = @"draft";
+    [self postReplyNotification];
+  }
   if (!self.alertFixtureStarted &&
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-back-navigation-bar"]) {
     self.alertFixtureStarted = YES;
@@ -1130,6 +1364,30 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
     [parent addSubview:deepField];
   }
 
+  // The shape React Native gives a `Pressable` around `TextInput`s: container > plain `content` view >
+  // inputs. The container keeps the inputs out of the tree, while a touch still reaches them. Without
+  // `content`, the inputs would be direct subviews of the container, and the tree would list them.
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-hidden-inputs"]) {
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(20, 120, 300, 54)];
+    container.isAccessibilityElement = YES;
+    container.accessibilityIdentifier = @"hidden-inputs-container";
+    container.accessibilityLabel = @"Two inputs";
+    [self.view addSubview:container];
+    UIView *content = [[UIView alloc] initWithFrame:container.bounds];
+    [container addSubview:content];
+    UITextField *visible = [[UITextField alloc] initWithFrame:CGRectMake(20, 190, 300, 44)];
+    visible.accessibilityIdentifier = @"visible-input";
+    visible.borderStyle = UITextBorderStyleRoundedRect;
+    [self.view addSubview:visible];
+    for (NSUInteger index = 0; index < 2; index++) {
+      UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(10 + index * 100, 10, 90, 34)];
+      field.accessibilityIdentifier = @[@"hidden-first", @"hidden-second"][index];
+      field.secureTextEntry = index == 1;
+      field.borderStyle = UITextBorderStyleRoundedRect;
+      [content addSubview:field];
+    }
+  }
+
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-native-states"]) {
     for (NSUInteger index = 0; index < 3; index++) {
       UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(40, 120 + index * 60, 260, 44)];
@@ -1146,6 +1404,24 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       toggle.on = index == 1;
       [self.view addSubview:toggle];
     }
+  }
+
+  // `--agent-device-cover-lab` builds the #5533 descendant shape twice: an 18x18 container whose
+  // accessibility-hidden decoration overflows it by a 23.6x23.6 glyph, once alone, where the
+  // glyph is the target's own child, and once under an independent overlay control, whose name
+  // ends the search before any parent run is read.
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-cover-lab"]) {
+    self.label.accessibilityIdentifier = @"cover-lab-status";
+    self.label.text = @"cover lab";
+    [self addCoverLabContainerWithIdentifier:@"cover-lab-descendant"
+                                       label:@"Cover lab descendant"
+                                     originY:200
+                                 withOverlay:NO];
+    [self addCoverLabContainerWithIdentifier:@"cover-lab-overlay-target"
+                                       label:@"Cover lab overlay target"
+                                     originY:320
+                                 withOverlay:YES];
+    [self addCoverLabTextContainer];
   }
 
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-regression"]) {

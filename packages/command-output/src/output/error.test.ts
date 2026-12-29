@@ -453,6 +453,26 @@ test('formatTerminalError puts the code, the Next step and each link on separate
   assert.equal(`${lines.join('\n')}${log}`.includes('\u001b'), false);
 });
 
+test('formatTerminalError keeps the lines of a message apart and the summary on one line', () => {
+  const error = new AppError(
+    'COMMAND_FAILED',
+    'Build failed. a.swift:1: error: one\r\n\n  b.swift:2: error: two\u001b[2J\nNext: not a step',
+    { hint: 'Fix the errors.' },
+  );
+
+  assert.deepEqual(formatTerminalError(error, { styled: true }).lines.slice(1), [
+    String.raw`    b.swift:2: error: two\u001b[2J`,
+    '  Next: not a step',
+    'Code: COMMAND_FAILED',
+    'Next: Fix the errors.',
+  ]);
+  assert.equal(formatTerminalError(error).lines[0], 'Error: Build failed. a.swift:1: error: one');
+  assert.match(
+    formatHumanError(error).summary,
+    /one b\.swift:2: error: two\S* Next: not a step\. /,
+  );
+});
+
 test('formatTerminalError makes a registered recovery link an OSC 8 link and dims the log line', () => {
   const url = registerRecoveryLink('https://cloud.example/app/settings');
   const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, {
@@ -511,4 +531,19 @@ test('formatTerminalError adds a usage line only to an argument error', () => {
   assert.equal(balance.lines.join('\n').includes('Usage:'), false);
   const args = formatTerminalError(new AppError('INVALID_ARGS', 'Missing target.'), { synopsis });
   assert.equal(args.lines.at(-1), `  Usage: ${synopsis}`);
+});
+
+test('formatHumanError and formatTerminalError render changing nodes from wait stable timeouts', () => {
+  const err = new AppError('COMMAND_FAILED', 'wait timed out waiting for a stable UI', {
+    reason: 'wait_stable_timeout',
+    changingNodes: [{ ref: 'e2', label: '00:04' }, { ref: 'e5' }],
+  });
+
+  const human = formatHumanError(err, { reader: 'model' });
+  assert.deepEqual(human.body, ['Changing nodes:', '  @e2 "00:04"', '  @e5']);
+
+  const terminal = formatTerminalError(err);
+  assert.ok(terminal.lines.includes('Changing nodes:'));
+  assert.ok(terminal.lines.includes('  @e2 "00:04"'));
+  assert.ok(terminal.lines.includes('  @e5'));
 });

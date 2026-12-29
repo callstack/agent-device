@@ -7,6 +7,8 @@ import {
   resolveAndroidAdbProvider,
   runAdbShell,
 } from './adb-executor.ts';
+import { withFailureReason } from './adb-failure.ts';
+import { PORT_REVERSE_REASONS } from './adb-port-reverse.ts';
 
 export async function forwardAndroidMetro(
   device: DeviceInfo,
@@ -16,7 +18,11 @@ export async function forwardAndroidMetro(
   const reverse = createAndroidPortReverseManager(adb);
   const endpoint = `tcp:${port}` as const;
   const ownerId = `metro:${randomUUID()}`;
-  return reverse.acquire({ local: endpoint, remote: endpoint, ownerId });
+  try {
+    return await reverse.acquire({ local: endpoint, remote: endpoint, ownerId });
+  } catch (error) {
+    throw withFailureReason(error, PORT_REVERSE_REASONS.reverseFailed.reason, 'metro-reverse');
+  }
 }
 
 export async function prepareAndroidMetro(

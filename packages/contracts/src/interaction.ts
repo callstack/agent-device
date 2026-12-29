@@ -2,6 +2,7 @@ import type {
   IosTargetActivation,
   PresentedSurface,
   Point,
+  RawSnapshotNode,
   SnapshotKeyboardBandFact,
   SnapshotNode,
   SnapshotPresentation,
@@ -197,6 +198,8 @@ export type ResolvedInteractionTarget =
        * (#1654), which no reconciliation chose.
        */
       adoptedFrom?: RefObservationSource;
+      /** Private complete capture that issued the ref, not a later observation. */
+      completeTree?: readonly RawSnapshotNode[];
     }
   | {
       kind: 'selector';
@@ -262,6 +265,15 @@ export type SettleTailEntry = {
 };
 
 /**
+ * One node that kept changing across captures when `--settle` or `wait stable` ended without a
+ * stable screen. Diagnostic only: unsettled captures do not issue a ref frame.
+ */
+export type SettleChangingNode = {
+  ref?: string;
+  label?: string;
+};
+
+/**
  * Opt-in (`--settle`, #1101) post-action settled observation for mutating
  * interaction commands. After the action, the daemon re-captures the
  * interactive tree with `wait stable`'s quiet-window semantics and returns the
@@ -280,7 +292,6 @@ export type SettleTailEntry = {
 /** Tuning for the settle wait; defaults live with the loop (stable-capture.ts). */
 export type SettleParams = {
   quietMs?: number;
-  ignoreSelector?: string;
   timeoutMs?: number;
 };
 
@@ -336,6 +347,11 @@ export type SettleObservation = {
    */
   tail?: SettleTailEntry[];
   tailTruncated?: true;
+  /**
+   * Nodes that kept changing across captures when `settled` is `false` (capped to 5). Diagnostic
+   * only: unsettled captures never issue a ref frame.
+   */
+  changingNodes?: SettleChangingNode[];
   hint?: string;
 };
 
