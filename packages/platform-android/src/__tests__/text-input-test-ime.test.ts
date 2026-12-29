@@ -218,6 +218,44 @@ test('fillAndroid batches ASCII text when the device is already on the helper IM
   );
 });
 
+// `--delay-ms` is a pause between characters on every text channel. A delayed fill that goes out
+// as one broadcast hands a field that reacts to each character the whole text at once.
+test('fillAndroid commits a delayed fill one code point per broadcast through the test IME', async () => {
+  setAndroidTestImeActiveForTests(ANDROID_EMULATOR, true);
+  const state = { currentText: 'stale value' };
+  const calls: (readonly string[])[] = [];
+  const committedAt: number[] = [];
+  const adb: AndroidAdbExecutor = createAndroidSnapshotHelperExecutor({
+    exec: async (args) => {
+      calls.push(args);
+      if (args[1] === 'am' && args[2] === 'broadcast') {
+        if (args.includes(INPUT_ACTION)) committedAt.push(Date.now());
+        return imeBroadcastAck(args, state);
+      }
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+    captureXml: () => androidInputXml({ text: state.currentText }),
+  });
+
+  await withAndroidAdbProvider(
+    { exec: adb, snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT },
+    { serial: ANDROID_EMULATOR.id },
+    async () => {
+      await fillAndroid(ANDROID_EMULATOR, 10, 10, 'a🎉b', 20);
+    },
+  );
+
+  assert.equal(state.currentText, 'a🎉b');
+  const broadcasts = dispatchBroadcasts(calls);
+  assert.ok(broadcasts[0]?.includes(CLEAR_ACTION), 'the clear still precedes the text');
+  assert.deepEqual(broadcasts.slice(1).map(decodeBroadcastText), ['a', '🎉', 'b']);
+  for (const [index, at] of committedAt.entries()) {
+    if (index === 0) continue;
+    const gap = at - committedAt[index - 1]!;
+    assert.ok(gap >= 15, `expected >= 15ms between characters, got ${gap}`);
+  }
+});
+
 test('the helper declares the per-broadcast bound that the host chunks under', async () => {
   const java = await fs.readFile(
     new URL(

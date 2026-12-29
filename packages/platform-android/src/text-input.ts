@@ -176,9 +176,7 @@ async function fillAndroidAfterPreRead(
         const verification = await fillAndroidImeHelper(
           device,
           channel.packageName,
-          x,
-          y,
-          text,
+          input,
           beforeTarget,
           helper,
         );
@@ -402,8 +400,7 @@ async function typeAndroidImeHelper(
   delayMs: number,
 ): Promise<void> {
   const adb = resolveAndroidAdbExecutor(device);
-  const chunkLine =
-    delayMs > 0 ? (line: string) => chunkAndroidInputText(line, 1) : chunkAndroidImeHelperText;
+  const chunkLine = (line: string) => chunkAndroidImeText(line, delayMs);
   await sendAndroidTextSteps(device, planAndroidTextSteps(text, chunkLine, delayMs), {
     delayMs,
     sendChunk: (chunk) => sendAndroidImeHelperTextCommitted(adb, packageName, chunk),
@@ -411,15 +408,19 @@ async function typeAndroidImeHelper(
   emitAndroidTextDiagnostic('type', 'test-ime', text);
 }
 
+/** A paced entry commits one code point per broadcast; an unpaced one fills each broadcast. */
+function chunkAndroidImeText(text: string, delayMs: number): string[] {
+  return delayMs > 0 ? chunkAndroidInputText(text, 1) : chunkAndroidImeHelperText(text);
+}
+
 async function fillAndroidImeHelper(
   device: DeviceInfo,
   packageName: string,
-  x: number,
-  y: number,
-  text: string,
+  input: { x: number; y: number; text: string; delayMs: number },
   beforeTarget: AndroidFillVerification['targetInput'],
   helper: AndroidHelperSessionOptions,
 ): Promise<AndroidFillVerification> {
+  const { x, y, text, delayMs } = input;
   const adb = resolveAndroidAdbExecutor(device);
   let dispatchedSteps = 0;
   // Text chunks of the current attempt that the helper acked as committed. The clear is not one of
@@ -443,7 +444,8 @@ async function fillAndroidImeHelper(
     if (text) {
       // Dispatched in code-point-safe chunks within the helper's declared byte bound; every chunk
       // must ack as committed. Field content stays owned by the single read-back below.
-      for (const piece of chunkAndroidImeHelperText(text)) {
+      for (const piece of chunkAndroidImeText(text, delayMs)) {
+        if (delayMs > 0 && ackedTextChunks > 0) await sleep(delayMs);
         await sendAndroidImeHelperTextCommitted(adb, packageName, piece);
         dispatchedSteps += 1;
         ackedTextChunks += 1;
