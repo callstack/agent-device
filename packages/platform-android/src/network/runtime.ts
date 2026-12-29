@@ -14,8 +14,13 @@ import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { assertAndroidLogPackageSafe } from '../logs/package-name.ts';
 
 type RecoveryContext =
-  | Readonly<{ reason: 'inactive' }>
-  | Readonly<{ reason: 'stale-active'; trackedPid: string; currentPid: string }>;
+  | Readonly<{ reason: 'inactive'; appBundleId: string }>
+  | Readonly<{
+      reason: 'stale-active';
+      appBundleId: string;
+      trackedPid: string;
+      currentPid: string;
+    }>;
 
 export async function dumpAndroidNetworkTraffic(
   host: PlatformRuntimeHost,
@@ -27,9 +32,9 @@ export async function dumpAndroidNetworkTraffic(
   let scan = recent.scan;
   const notes: string[] = [];
   const context = await recoveryContext(host, device, input, signal);
-  if (context && input.appBundleId) {
-    assertAndroidLogPackageSafe(input.appBundleId);
-    const recovered = await recoverPackageTraffic(host, device, input.appBundleId, context, signal);
+  if (context) {
+    assertAndroidLogPackageSafe(context.appBundleId);
+    const recovered = await recoverPackageTraffic(host, device, context, signal);
     if (recovered) {
       const recoveryScan = await readNetworkScan(
         recovered.text,
@@ -93,15 +98,16 @@ async function recoveryContext(
   input: NetworkDumpInput,
   signal: AbortSignal,
 ): Promise<RecoveryContext | undefined> {
-  if (!input.appBundleId) return undefined;
+  const { appBundleId } = input;
+  if (!appBundleId) return undefined;
   if (input.appLogSnapshot?.state === undefined) return undefined;
-  if (input.appLogSnapshot.state !== 'active') return { reason: 'inactive' };
+  if (input.appLogSnapshot.state !== 'active') return { reason: 'inactive', appBundleId };
   const marker = await host.appLogs.readProcessMarker(input);
   const trackedPid = trackedAndroidPid(marker);
   if (!trackedPid) return undefined;
-  const currentPid = await resolveAndroidPid(host, device.id, input.appBundleId, signal);
+  const currentPid = await resolveAndroidPid(host, device.id, appBundleId, signal);
   if (!currentPid || currentPid === trackedPid) return undefined;
-  return { reason: 'stale-active', trackedPid, currentPid };
+  return { reason: 'stale-active', appBundleId, trackedPid, currentPid };
 }
 
 function trackedAndroidPid(
@@ -114,10 +120,10 @@ function trackedAndroidPid(
 async function recoverPackageTraffic(
   host: PlatformRuntimeHost,
   device: DeviceInfo,
-  appBundleId: string,
   context: RecoveryContext,
   signal: AbortSignal,
 ): Promise<{ text: string; pids: readonly string[] } | undefined> {
+  const { appBundleId } = context;
   const currentPid =
     context.reason === 'stale-active'
       ? context.currentPid

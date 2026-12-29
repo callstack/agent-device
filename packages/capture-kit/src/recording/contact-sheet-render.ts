@@ -4,7 +4,6 @@ import { encodePngPixels } from '../png-encode.ts';
 import { PNG } from '../png.ts';
 import { resizePngBox } from '../png-resize.ts';
 import { drawPngGlyphText, measurePngGlyphTextHeight } from '../screenshot-overlay-draw.ts';
-import { CONTACT_SHEET_FRAME_WIDTH } from './contact-sheet-plan.ts';
 import type { ContactSheetCell } from './contact-sheet-selection.ts';
 
 /** Cells per row. Four keeps a portrait phone frame readable without a canvas wider than a screen. */
@@ -87,7 +86,7 @@ function drawCell(
     image.height === cellHeight &&
     image.data.byteLength === cellWidth * cellHeight * 4
       ? image
-      : resizePngBox(toPng(image), cellWidth, cellHeight);
+      : resizePngBox(image, cellWidth, cellHeight);
   blit(canvas, source, x, y + LABEL_HEIGHT);
 }
 
@@ -105,20 +104,17 @@ function fitLayout(
   cellCount: number,
   input: ContactSheetRenderInput,
 ): ContactSheetLayout {
-  const decodedWidth = Math.min(
-    CONTACT_SHEET_FRAME_WIDTH,
-    ...input.cells.map(({ image }) => image.width),
-  );
-  let layout = layoutAt(aspect, cellCount, decodedWidth);
-  for (const width of SMALLER_CELL_WIDTHS) {
-    if (width >= decodedWidth) continue;
-    if (layout.width * layout.height <= input.maxPixels) return layout;
-    layout = layoutAt(aspect, cellCount, width);
+  const decodedWidth = Math.min(...input.cells.map(({ image }) => image.width));
+  const smallerWidths = SMALLER_CELL_WIDTHS.filter((width) => width < decodedWidth);
+  let pixels = 0;
+  for (const width of [decodedWidth, ...smallerWidths]) {
+    const layout = layoutAt(aspect, cellCount, width);
+    pixels = layout.width * layout.height;
+    if (pixels <= input.maxPixels) return layout;
   }
-  if (layout.width * layout.height <= input.maxPixels) return layout;
   throw new AppError(
     'COMMAND_FAILED',
-    `Contact sheet would be ${layout.width * layout.height} pixels, above the configured maxImagePixels limit of ${input.maxPixels}`,
+    `Contact sheet would be ${pixels} pixels, above the configured maxImagePixels limit of ${input.maxPixels}`,
     {
       reason: CONTACT_SHEET_REASONS.pixelBudgetExceeded.reason,
       cellCount: input.cells.length,
@@ -152,12 +148,6 @@ function blit(canvas: PNG, source: ContactSheetCell['image'], x: number, y: numb
       ((y + row) * canvas.width + x) * 4,
     );
   }
-}
-
-function toPng(image: ContactSheetCell['image']): PNG {
-  const png = new PNG({ width: image.width, height: image.height });
-  Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength).copy(png.data);
-  return png;
 }
 
 /** Elapsed time from the clip start as `HH:MM:SS.mmm`, the shape the glyph table spells. */

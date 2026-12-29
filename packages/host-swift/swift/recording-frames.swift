@@ -58,9 +58,6 @@ func run() throws {
   let requestedTimesMs = try parseTimes(try requiredOption(arguments, "--times"))
   let maxWidth = try parseMaxWidth(optionValue(arguments, "--max-width"))
 
-  guard !requestedTimesMs.isEmpty else {
-    throw RecordingScriptError.invalidArgs("--times must name at least one presentation time")
-  }
   try FileManager.default.createDirectory(at: outputDirectoryURL, withIntermediateDirectories: true)
 
   let asset = AVURLAsset(url: inputURL)
@@ -175,7 +172,7 @@ private final class FrameBatch {
       FrameManifest.Frame(
         index: index,
         requestedTimeMs: requestedTimeMs,
-        actualTimeMs: timeIntervalMs(actualTime),
+        actualTimeMs: CMTimeGetSeconds(actualTime) * 1000,
         width: cgImage.width,
         height: cgImage.height,
         path: outputURL.path
@@ -217,11 +214,6 @@ func parseMaxWidth(_ value: String?) throws -> Int {
     throw RecordingScriptError.invalidArgs("Invalid --max-width: \(value)")
   }
   return parsed
-}
-
-func timeIntervalMs(_ time: CMTime) -> Double {
-  guard CMTIME_IS_VALID(time), time.timescale != 0 else { return 0 }
-  return CMTimeGetSeconds(time) * 1000
 }
 
 func frameFileName(index: Int) -> String {

@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { AppError } from '@agent-device/kernel/errors';
 import { SCREENSHOT_SCALE_LIMITS } from '@agent-device/contracts/capture';
+import type { PngRgbImage } from './png-rgb-difference.ts';
 import { PNG } from './png.ts';
 import { decodePngAsync, encodePngAsync } from './png-worker-client.ts';
 
@@ -39,7 +40,7 @@ export async function resizePngFile(
   await fs.writeFile(filePath, await encodePngAsync(resizePngBox(source, width, height)));
 }
 
-export function resizePngBox(source: PNG, width: number, height: number): PNG {
+export function resizePngBox(source: PngRgbImage, width: number, height: number): PNG {
   const output = new PNG({ width, height });
   for (let y = 0; y < height; y += 1) {
     const sourceTop = (y * source.height) / height;
