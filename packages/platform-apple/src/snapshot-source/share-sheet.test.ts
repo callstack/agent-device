@@ -176,3 +176,73 @@ test('share sheets require a verified scene, local coordinates and a selector pr
   ])
     assert.throws(() => decode(options), SnapshotSourceError);
 });
+
+test('standalone document picker requires a verified full-screen scene and scopes tabs to the picker bar', () => {
+  const screen = { X: 0, Y: 0, Width: 402, Height: 874 };
+  const id = 'XC_kAXXCAttributeIdentifier';
+  const node = (role: string, props: Record<string, unknown> = {}, items: unknown[] = []) => ({
+    [application]: role,
+    [frame]: screen,
+    [children]: items,
+    ...props,
+  });
+  const button = (name: string) => node('_UITabButton', { [label]: name });
+  const read = (scale = 2, width = 402, tabs = 'DOC.browsingModeTabBar', extra = {}) => {
+    const bar = node(
+      'DocumentManagerExecutables.DOCNavigationBar',
+      { [id]: 'FullDocumentManagerViewControllerNavigationBar' },
+      [
+        node('_UIButtonBarButton', { [label]: 'Cancel' }),
+        node('_UIButtonBarButton', { [label]: 'More' }),
+      ],
+    );
+    const tabBar = node('UITabBar', { [id]: tabs }, [
+      button('Recents'),
+      button('Shared'),
+      button('Browse'),
+      button('Other'),
+    ]);
+    const transition = node('UITransitionView', { [frame]: { ...screen, Width: width } }, [
+      bar,
+      tabBar,
+      button('Recents'),
+      node('UIDocument', { [label]: 'Example' }),
+    ]);
+    const remote = node(
+      'AXRemoteElement',
+      { pickerPid: 74, [frame]: { ...screen, Width: 402 * scale, Height: 874 * scale }, ...extra },
+      [transition],
+    );
+    const host = node('_UISceneHostingView', {}, [node('_UIScenePresentationView', {}, [remote])]);
+    return decodeSnapshotBridgeTree(
+      node('Application', {}, [
+        node('UIView', {}, [host]),
+        node('DOCRemoteBarButtonTrackingView', { [label]: 'Cancel' }),
+      ]),
+      { truncated: false },
+      limits,
+    ).nodes;
+  };
+  for (const scale of [1, 2]) {
+    const nodes = read(scale);
+    assert.deepEqual(nodes.find((n) => n.role === 'AXRemoteElement')?.rect, {
+      x: 0,
+      y: 0,
+      width: 402,
+      height: 874,
+    });
+    assert.deepEqual(
+      nodes.filter((n) => n.hittable).map((n) => [n.pid, n.label]),
+      [
+        [74, 'Cancel'],
+        [74, 'Recents'],
+        [74, 'Shared'],
+        [74, 'Browse'],
+      ],
+    );
+  }
+  assert.throws(() => read(1.5), SnapshotSourceError);
+  assert.throws(() => read(2, 401), SnapshotSourceError);
+  assert.throws(() => read(2, 402, 'another-tab-bar'), SnapshotSourceError);
+  assert.throws(() => read(2, 402, undefined, { filesPid: 75 }), SnapshotSourceError);
+});

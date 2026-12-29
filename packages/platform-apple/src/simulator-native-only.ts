@@ -168,7 +168,10 @@ export function nativeOnlySnapshotRefusal(cause: SnapshotFallbackCause): AppErro
     });
   }
   const notRunning = isSimulatorTargetNotRunning(cause.error);
-  const retriable = notRunning || cause.retriable === true;
+  // During presentation the host can expose the remote scene before its AX tree.
+  // A budgeted wait can observe again. Never issue refs from the incomplete tree.
+  const retriable =
+    notRunning || cause.retriable === true || cause.code === 'remote-content-boundary';
   return new AppError(
     'COMMAND_FAILED',
     notRunning

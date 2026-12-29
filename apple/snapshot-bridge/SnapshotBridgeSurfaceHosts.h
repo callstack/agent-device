@@ -16,5 +16,6 @@ NSString *_Nullable runningSurfaceHost(NSArray<NSString *> *executables,
 BOOL isSimulatorWebContent(pid_t pid);
 BOOL isSimulatorSharingService(pid_t pid);
 BOOL isSimulatorSaveToFiles(pid_t pid);
+BOOL isSimulatorDocumentPicker(pid_t pid);
 
 NS_ASSUME_NONNULL_END

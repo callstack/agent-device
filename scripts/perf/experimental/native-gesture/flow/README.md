@@ -1153,3 +1153,23 @@ XCTTargetBootstrap. The extension had already launched during probing.
 On INV-0292, the slim iOS 26.2 simulator returned a Save to Files hit in the
 sharing service at (157, 795), with identifier actionGroupCell and local
 frame (106.67, 228.33, 82, 138.33). The probe did not open the picker.
+
+### Standalone Files picker, iPhone 17, iOS 27.0
+
+The `picker` scenario presents a plain-text document picker. The full SimLock
+simulator reported a 402 × 874 hosting view and remote root, but an 804 × 1748
+remote leaf. The service had a second empty touch fallback view. The host
+also exposed a duplicate Cancel tracking view. Only the service button was
+hittable.
+
+During presentation, an initial wait failed on an incomplete remote tree.
+During a tab change, Shared once failed to settle. After classifying that
+native refusal as retriable for polling and verifying tab selection after
+delivery, two relaunches passed `wait 'label="Cancel" hittable=true' 8000`.
+Recents, Shared, Browse and Cancel settled in both runs. The fixture logged
+one cancellation per run and no selection. The final app and job lists
+showed no runner. The app reported Apple's XCTTargetBootstrap.
+
+On INV-0292, a full iPhone 17 on iOS 26.2 exposed Cancel in the same service
+and navigation bar. The probe only inspected the hit and its ancestors.
+It did not press any controls.

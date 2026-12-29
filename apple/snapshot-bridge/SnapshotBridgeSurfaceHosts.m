@@ -123,6 +123,11 @@ BOOL isSimulatorWebContent(pid_t pid)
   return simulatorProcessMatches(pid, "WebContentExtension.appex/com.apple.WebKit.WebContent");
 }
 
+BOOL isSimulatorDocumentPicker(pid_t pid)
+{
+  return simulatorProcessMatches(pid, "RuntimeRoot/System/Library/PrivateFrameworks/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager.Service.appex/com.apple.DocumentManager.Service");
+}
+
 BOOL isSimulatorSaveToFiles(pid_t pid)
 {
   return simulatorProcessMatches(pid, "RuntimeRoot/System/Library/PrivateFrameworks/DocumentManagerUICore.framework/PlugIns/SaveToFiles.appex/SaveToFiles");

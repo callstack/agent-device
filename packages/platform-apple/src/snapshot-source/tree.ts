@@ -26,6 +26,7 @@ const ATTRIBUTE = Object.freeze({
   visiblePoint: 'XC_kAXXCAttributeVisiblePoint',
   sharingPid: 'sharingPid',
   filesPid: 'filesPid',
+  pickerPid: 'pickerPid',
   webContentPid: 'webContentPid',
   webScreenCoordinates: 'webScreenCoordinates',
   children: 'XC_kAXXCAttributeChildren',
@@ -207,9 +208,7 @@ export function decodeSnapshotBridgeTree(
   }
   const nodes: RawSnapshotNode[] = [];
   const hostedRemoteLeaves: (Rect | undefined)[] = [];
-  let sharing: number | undefined;
-  let overlay: number | undefined;
-  let filesPid: number | undefined;
+  let activeScene: HostedScene | undefined;
   let maxTraversalDepth = 0;
   for (const root of roots) {
     visitNode(root, undefined, 0, false);
@@ -229,11 +228,12 @@ export function decodeSnapshotBridgeTree(
   if (typeof envelope.truncated !== 'boolean') {
     throw snapshotSourceError('malformed-tree', 'truncated-invalid');
   }
-  if (sharing) {
+  if (activeScene) {
     if (envelope.truncated || envelope.refuseShareSheet)
       throw snapshotSourceError('unsupported', 'remote-content-boundary');
-    if (filesPid) constrainFilesControls(nodes, filesPid);
-    else constrainShareControls(nodes, sharing, overlay);
+    const { pid } = activeScene;
+    if (activeScene.kind === 'share') constrainShareControls(nodes, pid, activeScene.overlay);
+    else constrainFilesControls(nodes, pid, activeScene.kind);
   }
   const windowRoots = nodes.filter(isWindowRoot);
   const viewport = viewportFromRoot(windowRoots[0]);
@@ -285,34 +285,29 @@ export function decodeSnapshotBridgeTree(
       else if (node.rect)
         node.rect = { ...node.rect, x: node.rect.x + page.dx, y: node.rect.y + page.dy };
     }
-    const files = value[ATTRIBUTE.filesPid] !== undefined;
-    const service = files ? value[ATTRIBUTE.filesPid] : value[ATTRIBUTE.sharingPid];
-    if (service !== undefined) {
+    if (
+      value[ATTRIBUTE.pickerPid] !== undefined ||
+      value[ATTRIBUTE.filesPid] !== undefined ||
+      value[ATTRIBUTE.sharingPid] !== undefined
+    ) {
+      const next = hostedScene(value, activeScene, index);
       const presentation = parentIndex === undefined ? undefined : nodes[parentIndex];
       const scene =
         presentation?.parentIndex === undefined ? undefined : nodes[presentation.parentIndex];
       const container = scene?.parentIndex === undefined ? undefined : nodes[scene.parentIndex];
       const root = children.length === 1 && isRecord(children[0]) ? children[0] : undefined;
       const frame = frameFromGuest(root?.[ATTRIBUTE.frame]);
+      if (next.kind === 'picker')
+        node.rect = pickerFrame(nodes.find(isWindowRoot)?.rect, scene?.rect, node.rect);
       const host = node.rect;
       if (
         page ||
-        overlay !== undefined ||
-        (files
-          ? !sharing ||
-            service === sharing ||
-            value[ATTRIBUTE.sharingPid] !== undefined ||
-            container?.role !== 'UIView' ||
-            container.identifier
-          : (sharing !== undefined && sharing !== service) ||
-            container?.identifier !== 'ShareSheet.RemoteContainerView') ||
+        (next.kind === 'share'
+          ? container?.identifier !== 'ShareSheet.RemoteContainerView'
+          : container?.role !== 'UIView' || container.identifier) ||
         node.role !== REMOTE_ELEMENT_CLASS ||
         presentation?.role !== '_UIScenePresentationView' ||
         scene?.role !== SCENE_HOSTING_VIEW_CLASS ||
-        typeof service !== 'number' ||
-        !Number.isSafeInteger(service) ||
-        service <= 0 ||
-        service > 2147483647 ||
         !host ||
         !isPositiveFiniteRect(host) ||
         !frame ||
@@ -324,11 +319,20 @@ export function decodeSnapshotBridgeTree(
       ) {
         throw snapshotSourceError('unsupported', 'remote-content-boundary');
       }
-      if (sharing !== undefined) overlay = index;
-      if (files) filesPid = service;
-      else sharing = service;
-      page = { pid: service, host, dx: host.x, dy: host.y };
-      node.pid = service;
+      activeScene = next;
+      page = {
+        pid: next.pid,
+        host,
+        dx: host.x,
+        dy: host.y,
+        accepts:
+          next.kind === 'picker'
+            ? isPickerControl
+            : next.kind === 'export'
+              ? isFilesControl
+              : isShareControl,
+      };
+      node.pid = next.pid;
     }
     const pid = value[ATTRIBUTE.webContentPid];
     if (pid !== undefined) {
@@ -346,11 +350,7 @@ export function decodeSnapshotBridgeTree(
     }
     if (page) {
       node.hittable =
-        (page.pid === filesPid
-          ? isFilesControl(node)
-          : page.pid === sharing
-            ? isShareControl(node)
-            : isWebPressTarget(node)) &&
+        page.accepts(node) &&
         isGeometricallyActionable(node.enabled !== false, node.rect, page.host);
     }
     nodes.push(interpretIosNode(node));
@@ -366,6 +366,67 @@ export function decodeSnapshotBridgeTree(
   }
 }
 
+type HostedScene =
+  | { kind: 'share'; pid: number; overlay?: number }
+  | { kind: 'picker' | 'export'; pid: number };
+
+function hostedScene(
+  value: Record<string, unknown>,
+  prior: HostedScene | undefined,
+  index: number,
+): HostedScene {
+  const keys = [ATTRIBUTE.pickerPid, ATTRIBUTE.filesPid, ATTRIBUTE.sharingPid].filter(
+    (key) => value[key] !== undefined,
+  );
+  const key = keys[0];
+  const pid = key && value[key];
+  if (
+    keys.length !== 1 ||
+    typeof pid !== 'number' ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    pid > 2147483647
+  )
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  if (!prior) {
+    if (key === ATTRIBUTE.pickerPid) return { kind: 'picker', pid };
+    if (key === ATTRIBUTE.sharingPid) return { kind: 'share', pid };
+  } else if (prior.kind === 'share' && prior.overlay === undefined) {
+    if (key === ATTRIBUTE.filesPid && prior.pid !== pid) return { kind: 'export', pid };
+    if (key === ATTRIBUTE.sharingPid && prior.pid === pid)
+      return { kind: 'share', pid, overlay: index };
+  }
+  throw snapshotSourceError('unsupported', 'remote-content-boundary');
+}
+
+// UIKit can report a double-sized leaf. The hosting view, app and remote root
+// must still agree in screen points before any child frame is used.
+function pickerFrame(
+  screen: Rect | undefined,
+  host: Rect | undefined,
+  leaf: Rect | undefined,
+): Rect {
+  if (
+    !screen ||
+    !host ||
+    !leaf ||
+    screen.x !== 0 ||
+    screen.y !== 0 ||
+    host.x !== 0 ||
+    host.y !== 0 ||
+    host.width !== screen.width ||
+    host.height !== screen.height ||
+    leaf.x !== 0 ||
+    leaf.y !== 0 ||
+    !(
+      (leaf.width === host.width && leaf.height === host.height) ||
+      (leaf.width === 2 * host.width && leaf.height === 2 * host.height)
+    )
+  )
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  return host;
+}
+
 export function isShareDone(node: RawSnapshotNode): boolean {
   return node.role === '_UIButtonBarButton' && node.label === 'Done' && !node.identifier;
 }
@@ -379,7 +440,26 @@ export function isFilesControl(node: RawSnapshotNode): boolean {
   );
 }
 
-function constrainFilesControls(nodes: RawSnapshotNode[], pid: number) {
+export function isPickerControl(node: RawSnapshotNode) {
+  return (
+    (node.role === '_UITabButton' &&
+      !node.identifier &&
+      (node.label === 'Browse' || node.label === 'Recents' || node.label === 'Shared')) ||
+    (isFilesControl(node) && node.label === 'Cancel')
+  );
+}
+
+function inPickerTabs(nodes: RawSnapshotNode[], node: RawSnapshotNode, pid: number) {
+  let current: RawSnapshotNode | undefined = node;
+  while (current?.pid === pid) {
+    if (current.role === 'UITabBar' && current.identifier === 'DOC.browsingModeTabBar') return true;
+    current = current.parentIndex === undefined ? undefined : nodes[current.parentIndex];
+  }
+  return false;
+}
+
+function constrainFilesControls(nodes: RawSnapshotNode[], pid: number, kind: 'picker' | 'export') {
+  const standalone = kind === 'picker';
   const targets = nodes.filter((n) => n.pid === pid && isFilesControl(n));
   const target = targets.length === 1 ? targets[0] : undefined;
   const bar = target?.parentIndex === undefined ? undefined : nodes[target.parentIndex];
@@ -388,10 +468,27 @@ function constrainFilesControls(nodes: RawSnapshotNode[], pid: number) {
     bar?.pid !== pid ||
     bar.role !== 'DocumentManagerExecutables.DOCNavigationBar' ||
     bar.identifier !== 'FullDocumentManagerViewControllerNavigationBar' ||
-    !nodes.some((n) => n.pid === pid && n.identifier === 'DOCPicker.filenameTextField')
+    (standalone
+      ? target.label !== 'Cancel' ||
+        !nodes.some(
+          (n) =>
+            n.pid === pid && n.identifier === 'DOC.browsingModeTabBar' && n.role === 'UITabBar',
+        )
+      : !nodes.some((n) => n.pid === pid && n.identifier === 'DOCPicker.filenameTextField'))
   )
     throw snapshotSourceError('unsupported', 'remote-content-boundary');
-  for (const node of nodes) if (node !== target) node.hittable = false;
+  for (const node of nodes) {
+    if (
+      node !== target &&
+      !(
+        standalone &&
+        node.role === '_UITabButton' &&
+        isPickerControl(node) &&
+        inPickerTabs(nodes, node, pid)
+      )
+    )
+      node.hittable = false;
+  }
 }
 
 function constrainShareControls(
@@ -465,7 +562,13 @@ export function isWebPressTarget(node: Pick<RawSnapshotNode, 'type' | 'role' | '
   );
 }
 
-type RemoteSurface = Readonly<{ pid: number; host: Rect; dx: number; dy: number }>;
+type RemoteSurface = Readonly<{
+  pid: number;
+  host: Rect;
+  dx: number;
+  dy: number;
+  accepts: (node: RawSnapshotNode) => boolean;
+}>;
 
 // The WebKit page object stays local. Its first wrapper and descendants can switch
 // to screen coordinates after a hit test. Accept only a measured viewport in either space.
@@ -496,7 +599,13 @@ function webPage(
   ) {
     throw snapshotSourceError('unsupported', 'remote-content-boundary');
   }
-  return { pid, host, dx: screen ? 0 : host.x - frame.x, dy: screen ? 0 : host.y - frame.y };
+  return {
+    pid,
+    host,
+    accepts: isWebPressTarget,
+    dx: screen ? 0 : host.x - frame.x,
+    dy: screen ? 0 : host.y - frame.y,
+  };
 }
 
 // fallow-ignore-next-line complexity

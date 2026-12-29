@@ -60,12 +60,12 @@ static NSString *elementClass(NSDictionary *tree)
   if (!element || !getPid || getPid((__bridge const void *)element, &pid) || pid <= 0) return leaf;
   NSString *start = SnapshotBridgeProcessStartTime(pid);
   if (!start) return leaf;
-  BOOL files = NO;
+  NSString *ownerKey = @"webContentPid";
   if (sharing) {
-    if (!isSimulatorSharingService(pid)) {
-      if (!self.hasShareScene || !isSimulatorSaveToFiles(pid)) return leaf;
-      files = YES;
-    }
+    if (isSimulatorSharingService(pid)) ownerKey = @"sharingPid";
+    else if (self.hasShareScene && isSimulatorSaveToFiles(pid)) ownerKey = @"filesPid";
+    else if (!self.hasShareScene && isSimulatorDocumentPicker(pid)) ownerKey = @"pickerPid";
+    else return leaf;
   } else if (!isSimulatorWebContent(pid)) return leaf;
   NSError *failure = nil;
   NSDictionary *root = [self read:element depth:depth error:&failure];
@@ -98,14 +98,19 @@ static NSString *elementClass(NSDictionary *tree)
     empty[@"emptySharingPid"] = @(pid);
     return empty;
   }
+  if ([ownerKey isEqual:@"pickerPid"] && children.count == 2 &&
+      [elementClass(children.lastObject) isEqual:@"_UITouchFallbackView"] &&
+      [children.lastObject[childCountKey] isEqual:@0] && ![children.lastObject[kSnapshotChildren] count]) {
+    children = @[children.firstObject];
+  }
   NSString *expectedRoot = sharing ? @"UITransitionView" : @"WKAccessibilityWebPageObject";
   if (children.count != 1 || ![elementClass(children.firstObject) isEqual:expectedRoot] ||
       ![children.firstObject[kSnapshotChildren] count]) return leaf;
   NSMutableDictionary *page = [leaf mutableCopy];
   page[kSnapshotChildren] = children;
   page[childCountKey] = @1;
-  if (sharing && !files) self.hasShareScene = YES;
-  page[files ? @"filesPid" : (sharing ? @"sharingPid" : @"webContentPid")] = @(pid);
+  if ([ownerKey isEqual:@"sharingPid"]) self.hasShareScene = YES;
+  page[ownerKey] = @(pid);
   return page;
 }
 #endif
@@ -175,7 +180,7 @@ static NSString *elementClass(NSDictionary *tree)
     return bounded;
   }
 #if AGENT_DEVICE_NATIVE_AX
-  if (self.readingRemote && (withheld || (!tree[@"webContentPid"] && !tree[@"sharingPid"] && !tree[@"filesPid"] && [elementClass(tree) isEqual:@"AXRemoteElement"]))) {
+  if (self.readingRemote && (withheld || (!tree[@"webContentPid"] && !tree[@"sharingPid"] && !tree[@"filesPid"] && !tree[@"pickerPid"] && [elementClass(tree) isEqual:@"AXRemoteElement"]))) {
     if (error) *error = [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorMalformedContinuation userInfo:nil];
     return nil;
   }
@@ -235,7 +240,7 @@ static NSString *elementClass(NSDictionary *tree)
   if (materialized.count == 2 && [elementClass(tree) isEqual:@"_UIScenePresentationView"]) {
     for (NSUInteger i = 0; i < 2; i++) {
       NSDictionary *scene = materialized[1-i];
-      if ([materialized[i][@"emptySharingPid"] isEqual:scene[@"sharingPid"] ?: scene[@"filesPid"]]) {
+      if ([materialized[i][@"emptySharingPid"] isEqual:scene[@"sharingPid"] ?: scene[@"filesPid"] ?: scene[@"pickerPid"]]) {
         [materialized removeObjectAtIndex:i];
         break;
       }

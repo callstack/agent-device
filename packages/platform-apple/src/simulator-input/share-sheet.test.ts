@@ -45,14 +45,20 @@ const dismiss = {
   hittable: true,
 };
 const point = { x: 69, y: 740 };
-async function setup(node: typeof copy | typeof dismiss = copy, at = point, stacked = false) {
+async function setup(
+  node: typeof copy | typeof dismiss = copy,
+  at = point,
+  stacked: boolean | 'picker' = false,
+) {
   delivered.mockClear();
   const nodes = [
     { index: 0, pid: 13, type: 'Other', role: '_UIScenePresentationView' },
-    sheet,
-    { ...(node.role === copy.role ? node : copy), rect: { ...copy.rect, x: 29, y: 700 } },
+    stacked === 'picker' ? { ...sheet, pid: node.pid, rect: dismiss.rect } : sheet,
+    stacked === 'picker'
+      ? node
+      : { ...(node.role === copy.role ? node : copy), rect: { ...copy.rect, x: 29, y: 700 } },
     dismiss,
-    ...(stacked
+    ...(stacked === true
       ? [
           { ...sheet, index: 4, pid: node.pid, rect: dismiss.rect },
           { ...node, index: 5 },
@@ -78,6 +84,7 @@ async function setup(node: typeof copy | typeof dismiss = copy, at = point, stac
   return {
     nativeHitTest,
     captureForegroundOwner,
+    appOnly: snapshot(nodes.slice(0, 1)),
     original: snapshot(nodes.slice(0, 4)),
     view: snapshot(nodes),
     probe: () =>
@@ -219,4 +226,27 @@ test('the picker cannot save or switch services while browsing', async () => {
     details: { dispatched: 'unknown', reason: 'share_sheet_navigation_unconfirmed' },
   });
   expect(delivered).toHaveBeenCalledExactlyOnceWith(13, 91);
+});
+
+test('standalone picker verifies return to the host app after a single Cancel', async () => {
+  const cancel = { ...done, pid: 91, label: 'Cancel' };
+  const b = await setup(cancel, { x: 38, y: 100 }, 'picker');
+  await b.probe();
+  b.captureForegroundOwner.mockResolvedValueOnce(b.appOnly);
+  await b.tap();
+  expect(delivered).toHaveBeenCalledExactlyOnceWith(13, 91);
+  expect(b.captureForegroundOwner).toHaveBeenCalledTimes(2);
+});
+
+test('picker navigation waits for the selected tab without repeating the touch', async () => {
+  const tab = { ...done, pid: 91, role: '_UITabButton', label: 'Browse' };
+  const selected = { ...tab, selected: true };
+  const at = { x: 38, y: 100 };
+  const after = await setup(selected, at, 'picker');
+  const b = await setup(tab, at, 'picker');
+  await b.probe();
+  b.captureForegroundOwner.mockResolvedValueOnce(b.view).mockResolvedValueOnce(after.view);
+  await b.tap();
+  expect(delivered).toHaveBeenCalledExactlyOnceWith(13, 91);
+  expect(b.captureForegroundOwner).toHaveBeenCalledTimes(3);
 });

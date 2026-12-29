@@ -285,7 +285,7 @@ test('an ordinary snapshot comes from the bridge', async () => {
 
 test.for([
   ['bridge-request-deadline', failing('timeout', 'bridge-request-deadline'), undefined],
-  ['remote-content-boundary', failing('unsupported', 'remote-content-boundary'), undefined],
+  ['remote-content-boundary', failing('unsupported', 'remote-content-boundary'), true],
   ['foreground-owner-changed', failing('unsupported', 'foreground-owner-changed'), true],
   ['system-surface-presented', surfaceHostPresent, undefined],
 ] as const)(

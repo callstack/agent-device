@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <mach-o/dyld.h>
@@ -61,12 +62,19 @@ static WKWebView *webView(CGRect frame) {
     return [[WKWebView alloc] initWithFrame:frame configuration:config];
 }
 
-@interface ViewController : UIViewController <UITableViewDelegate, UITableViewDataSource, UITextFieldDelegate, UIGestureRecognizerDelegate>
+@interface ViewController : UIViewController <UIDocumentPickerDelegate, UITableViewDelegate, UITableViewDataSource, UITextFieldDelegate, UIGestureRecognizerDelegate>
+@property(nonatomic) BOOL presentedPicker;
 @property(nonatomic,strong) UIScrollView *rail;
 @property(nonatomic,strong) UILabel *header;
 @property(nonatomic,strong) UITableView *table;
 @end
 @implementation ViewController
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    logEvent(@"picker-cancel", @{});
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    logEvent(@"picker-selection", @{@"count":@(urls.count)});
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor=UIColor.systemBackgroundColor;
@@ -221,6 +229,12 @@ static WKWebView *webView(CGRect frame) {
                 logEvent(@"permission", @{@"granted":@(granted), @"error":@(error.code)});
             });
         }];
+    }
+    if ([scenario isEqual:@"picker"] && !self.presentedPicker) {
+        self.presentedPicker = YES;
+        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypePlainText]];
+        picker.delegate = self;
+        [self presentViewController:picker animated:YES completion:nil];
     }
     if ([scenario isEqual:@"share"]) {
         UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[@"Example"] applicationActivities:nil];

@@ -739,6 +739,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     [builtChildren addObject:built];
   }
 #if AGENT_DEVICE_NATIVE_AX
+  if (snapshot[@"pickerPid"]) node[@"pickerPid"] = snapshot[@"pickerPid"];
   if (snapshot[@"filesPid"]) node[@"filesPid"] = snapshot[@"filesPid"];
   if (snapshot[@"sharingPid"]) node[@"sharingPid"] = snapshot[@"sharingPid"];
   NSNumber *pid = snapshot[@"webContentPid"];

@@ -40,6 +40,7 @@ import {
 import type { AppleSnapshotRoute } from '../snapshot-route.ts';
 import {
   isFilesControl,
+  isPickerControl,
   isShareControl,
   isShareDismiss,
   isShareDone,
@@ -144,7 +145,9 @@ export function bindNativeSimulatorInput(
         refuse('no share sheet proof');
       const remote =
         hit.pid === sheet.pid &&
-        (sheet.pid === sheetPid ? isShareControl(hit.node) : isFilesControl(hit.node));
+        (sheet.pid === sheetPid
+          ? isShareControl(hit.node) || isPickerControl(hit.node)
+          : isFilesControl(hit.node));
       const dismiss = hit.pid === pid && isShareDismiss(hit.node);
       if ((!remote && !dismiss) || inside(sheet.rect, x, y) !== remote)
         refuse('unverified share sheet action');
@@ -231,9 +234,12 @@ export function bindNativeSimulatorInput(
   // Retry only observations. The tap already reached the verified process.
   async function observeShareNavigation(proof: ReceiverProof) {
     const { node, pid } = proof.hit;
+    const tab = isPickerControl(node) && node.role === '_UITabButton';
+    const closingPicker =
+      pid === proof.sheetPid && isPickerControl(node) && node.label === 'Cancel';
     const opening = node.label === 'Save to Files';
     const browsing = isFilesControl(node) && node.identifier === 'BackButton';
-    if (!opening && !isFilesControl(node) && !isShareDone(node)) return;
+    if (!tab && !opening && !isFilesControl(node) && !isShareDone(node)) return;
     const deadline = performance.now() + (opening ? 6000 : 1500);
     try {
       do {
@@ -243,9 +249,23 @@ export function bindNativeSimulatorInput(
           const tree = readSnapshotCompleteTree(snapshot);
           if (!tree || portraitOwner(snapshot, proof.app)?.pid !== proof.ownerPid) break;
           const scenes = shareScenes(tree, proof.ownerPid);
+          if (closingPicker && !scenes.length) return;
           if (scenes[0]?.pid !== proof.sheetPid) break;
           const top = scenes.at(-1)?.pid;
-          if (opening || browsing) {
+          if (tab) {
+            if (top !== pid) break;
+            if (
+              tree.some(
+                (n) =>
+                  n.pid === pid &&
+                  n.role === node.role &&
+                  n.label === node.label &&
+                  n.hittable &&
+                  n.selected,
+              )
+            )
+              return;
+          } else if (opening || browsing) {
             if (browsing && top !== pid) break;
             if (
               top !== proof.sheetPid &&
@@ -258,7 +278,7 @@ export function bindNativeSimulatorInput(
               )
             )
               return;
-          } else if (scenes.length === 1) return;
+          } else if (!closingPicker && scenes.length === 1) return;
         } catch (error) {
           if (
             !(error instanceof AppError) ||
@@ -270,7 +290,7 @@ export function bindNativeSimulatorInput(
       } while (performance.now() < deadline);
       throw new AppError(
         'OBSERVATION_UNAVAILABLE',
-        'The tap was delivered but the next share sheet view could not be verified.',
+        'The tap was delivered but the next sheet or picker view could not be verified.',
         { reason: 'share_sheet_navigation_unconfirmed' },
       );
     } catch (error) {
