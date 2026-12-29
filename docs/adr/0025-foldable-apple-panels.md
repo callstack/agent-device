@@ -830,7 +830,7 @@ Rejected alternatives:
 - **A lit panel from the host with each request: rejected.** It costs a process launch and can be stale when the read starts.
 - **A repeat of only the full-screen check: rejected.** After a fold, the app fills the primary panel and passes, but the tree comes from the inner panel.
 
-Consequence: each capture on an unfolded device reads the panels again. A single-panel full-screen capture reads none.
+Consequence: each capture that the bridge accepts on a secondary panel reads the panels again. A single-panel full-screen capture reads none.
 In unfolded landscape, a fresh `currentOrientation` of the lit panel gives the size that the app's first window must span.
 If the orientation is unknown, the bridge expects an upright window, so landscape is refused.
 A letterboxed portrait-only app is refused.

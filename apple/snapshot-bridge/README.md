@@ -148,6 +148,7 @@ The only cheap service read is device orientation, which differs from the app's 
 Thus, the host decoder counts window roots that report the app's box turned through a quarter.
 If it finds one, it refuses the capture (`window-coordinate-space-unresolved`, kind `unsupported`), and the route uses the runner, which reads the orientation.
 This refusal is evidence about the screen, so it has capture scope.
+On an unfolded iPhone Duo, the reader already gave the root the box of the turned first window, so the decoder does not refuse a full-screen landscape app there ([Window placement](#window-placement)).
 
 ## Tree changes between reads
 
