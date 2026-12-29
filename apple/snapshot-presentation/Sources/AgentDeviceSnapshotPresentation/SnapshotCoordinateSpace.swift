@@ -287,14 +287,14 @@ extension SnapshotGeometrySpace {
         !nodes[parentIndex].isRemote,
         !nodeIsSurfaceHost,
         !hasWebViewAncestor(from: parentIndex, in: nodes),
-        let offset = remoteHostOffset(
+        let remoteSpace = remoteHostSpace(
           for: node.rect.cgRect,
           startingAt: parentIndex,
           in: nodes,
           spaces: spaces
         )
       {
-        nodeSpace = .windowContent(offset: offset)
+        nodeSpace = remoteSpace
       } else {
         nodeSpace = baseSpace
       }
@@ -325,21 +325,26 @@ extension SnapshotGeometrySpace {
     return false
   }
 
-  private static func remoteHostOffset(
+  private static func remoteHostSpace(
     for reportedBox: CGRect,
     startingAt startIndex: Int,
     in nodes: [RawAXNode],
     spaces: [SnapshotGeometrySpace]
-  ) -> CGSize? {
+  ) -> SnapshotGeometrySpace? {
     var current: Int? = startIndex
     while let index = current {
       let ancestor = nodes[index]
       let orientedBox = spaces[index].orientedFrame(of: ancestor.rect.cgRect)
+      if case .windowContent = spaces[startIndex],
+        SnapshotGeometry.isPositiveFinite(reportedBox), reportedBox == orientedBox
+      {
+        return .appOrientation
+      }
       if let offset = SnapshotContentTranslation.offset(
         reportedBox: reportedBox,
         viewportBox: orientedBox
       ) {
-        return offset
+        return .windowContent(offset: offset)
       }
       current = ancestor.parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
     }

@@ -411,13 +411,14 @@ final class CoordinateSpaceTests: XCTestCase {
   }
 
   private func coordinateNode(
-    _ index: Int, _ type: String, _ rect: CGRect, _ parent: Int?, _ depth: Int, label: String? = nil
+    _ index: Int, _ type: String, _ rect: CGRect, _ parent: Int?, _ depth: Int,
+    label: String? = nil, isRemote: Bool = false
   ) -> RawAXNode {
     RawAXNode(
       index: index, type: type, label: label, identifier: nil, value: nil,
       rect: SnapshotRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
       enabled: true, focused: nil, selected: nil, hittable: false,
-      depth: depth, parentIndex: parent, hiddenContentAbove: nil, hiddenContentBelow: nil
+      depth: depth, parentIndex: parent, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: isRemote
     )
   }
 
@@ -547,6 +548,27 @@ final class CoordinateSpaceTests: XCTestCase {
     XCTAssertEqual(placedNodes[3].hittable, true, "hittability reads the translated frame")
     XCTAssertEqual(Array(placed[4...]), Array(reported[4...]), "system windows already report screen space")
     XCTAssertEqual(normalized(viewport: reportedRoot).map(\.rect.cgRect), reported, "a window at the screen origin is unchanged")
+  }
+
+  func testPlacedWindowPreservesScreenSpaceAuthSheetInRegularSnapshot() throws {
+    let screenBox = CGRect(x: 270, y: 0, width: 417, height: 1210)
+    let localBox = CGRect(origin: .zero, size: screenBox.size)
+    let cancel = CGRect(x: 336, y: 42, width: 44, height: 44)
+    let viewport = SnapshotViewport.reported(box: screenBox, interfaceOrientation: RunnerInterfaceOrientation.portrait)
+    let nodes = SnapshotGeometrySpace.normalized(
+      nodes: [
+        coordinateNode(0, "Application", localBox, nil, 0),
+        coordinateNode(1, "Window", localBox, 0, 1),
+        coordinateNode(2, "Other", localBox, 1, 2),
+        coordinateNode(3, "Other", screenBox, 2, 3, isRemote: true),
+        coordinateNode(4, "Button", cancel, 3, 4, label: "Cancel", isRemote: true),
+      ],
+      viewport: viewport
+    )
+    let regular = SnapshotVisibilityFold.fold(nodes, viewport: viewport, interactiveOnly: false, policy: .cursorProjected)
+    let control = try XCTUnwrap(regular.nodes.first { $0.raw.label == "Cancel" })
+    XCTAssertEqual(control.effectiveRect.cgRect, cancel)
+    XCTAssertEqual(control.raw.hittable, true)
   }
 
   func testNormalizedPreservesRemoteSurfaceHostsAndTranslatesOnlyRemoteSheets() {
