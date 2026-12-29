@@ -14,6 +14,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
@@ -387,7 +388,11 @@ final class AutomationCommandHandler {
     Bitmap image = automation.takeScreenshot();
     if (image == null) throw new IllegalStateException("Screen capture was unavailable");
     try {
-      result.putString("payloadBase64", Base64.encodeToString(ScreenshotPng.encode(image), Base64.NO_WRAP));
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      if (!image.compress(Bitmap.CompressFormat.PNG, 100, bytes)) {
+        throw new IllegalStateException("PNG encoding failed");
+      }
+      result.putString("payloadBase64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
     } finally {
       image.recycle();
     }
