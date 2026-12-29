@@ -26,12 +26,20 @@ export function limrunTunnelNetworkDump(
   return {
     source: 'provider',
     backend: LIMRUN_TUNNEL_NETWORK_BACKEND,
-    entries: recent.map((entry) => projectNetworkProviderEntry(providerEntry(entry, input), input)),
+    entries: recent.map((entry) => shownNetworkEntry(entry, input)),
     notes:
       recent.length === 0
         ? ['No requests have passed through the Limrun network capture yet.']
         : [],
   };
+}
+
+/** One captured request as it may be shown: redacted, capped, and only what the include mode asks for. */
+export function shownNetworkEntry(
+  entry: DestinationTunnelHAREntry,
+  projection: DumpProjection,
+): NetworkProviderEntry {
+  return projectNetworkProviderEntry(providerEntry(entry, projection), projection);
 }
 
 /** Headers are read only when the dump shows them. */

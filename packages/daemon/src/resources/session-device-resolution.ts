@@ -95,8 +95,7 @@ export async function resolveCommandDevice(params: {
 }
 
 /**
- * Boot's device with its selection evidence. Boot alone reads the `--pick` opt-in; other
- * commands keep refusing a tie.
+ * Boot's device with its selection evidence. Boot alone reads the `--pick` opt-in.
  */
 export async function resolveBootCommandSelection(
   params: Parameters<typeof resolveCommandDevice>[0],
@@ -107,7 +106,7 @@ export async function resolveBootCommandSelection(
   return await resolveRequestTargetDeviceSelection(params.req, {
     env: params.env,
     androidAvdSelection: params.androidAvdSelection,
-    boot: { pick: params.req.flags?.pick },
+    coldPick: { command: 'boot', pick: params.req.flags?.pick },
   });
 }
 

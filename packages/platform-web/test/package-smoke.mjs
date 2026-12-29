@@ -28,7 +28,15 @@ function managedBackendEntrySource(logFile) {
     '  fs.mkdirSync(require("node:path").dirname(out), { recursive: true });',
     '  fs.writeFileSync(out, Buffer.from([0x89, 0x50, 0x4e, 0x47]));',
     '}',
-    String.raw`process.stdout.write(JSON.stringify({ success: true, data: {} }) + "\n");`,
+    // Pointer input arrives on stdin as a batch, answered with one entry per command.
+    'const batch = args[0] === "batch" ? JSON.parse(fs.readFileSync(0, "utf8")) : undefined;',
+    'for (const command of batch ?? []) {',
+    '  fs.appendFileSync(' +
+      JSON.stringify(logFile) +
+      String.raw`, "STDIN: " + command.join(" ") + "\n");`,
+    '}',
+    'const answer = batch?.map((command) => ({ command, success: true, result: {} }));',
+    String.raw`process.stdout.write(JSON.stringify(answer ?? { success: true, data: {} }) + "\n");`,
   ].join('\n');
 }
 
@@ -355,8 +363,10 @@ test('packed core discovers web only after the managed platform is installed', (
       `open never reached the backend: ${invoked.join(' | ')}`,
     );
     assert.ok(
-      ['mouse move 100 200', 'mouse down', 'mouse up'].every((argv) => sent(argv)),
-      `the press never sent its pointer sequence: ${invoked.join(' | ')}`,
+      ['mouse move 100 200', 'mouse down', 'mouse up'].every((command) =>
+        recorded.includes(`STDIN: ${command}`),
+      ),
+      `the press never sent its pointer sequence: ${recorded.join(' | ')}`,
     );
     assert.ok(
       sent(`screenshot ${shot}`),

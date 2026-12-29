@@ -606,6 +606,18 @@ async function assertWebInteractions(context: WebSmokeContext): Promise<void> {
     'Paris',
     ...context.common,
   ]);
+  await runStep(context, 'click the button below the viewport', [
+    'click',
+    'label="Deep button"',
+    ...context.common,
+  ]);
+  await runStep(context, 'wait for the deep click', [
+    'wait',
+    'text',
+    'Clicked deep',
+    '5000',
+    ...context.common,
+  ]);
   const snapshot = await runStep(context, 'check both fields', [
     'snapshot',
     '-i',
@@ -884,6 +896,13 @@ function fixtureHtml(): string {
         <div data-testid="loading-spinner"></div>
       </section>
       <input id="city" aria-label="City" autocomplete="off" style="margin-top: 200vh" />
+      <button
+        type="button"
+        style="margin-top: 200vh"
+        onclick="document.querySelector('#status').textContent = 'Clicked deep'"
+      >
+        Deep button
+      </button>
     </main>
     <script>
       document.querySelector('#ready').onclick = () => document.querySelector('#notifications').remove();

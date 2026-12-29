@@ -128,7 +128,7 @@ extension RunnerTests {
   func testUnavailableBridgeRefusalCarriesProtocolVersions() throws {
     let envelope = RunnerSnapshotBridgeHandle("describe", "app", ["requestId": "r"])
     XCTAssertEqual(envelope["protocolVersion"] as? Int, 1)
-    XCTAssertEqual(envelope["sourceVersion"] as? String, "agent-device-simulator-ax-v1.10.0")
+    XCTAssertEqual(envelope["sourceVersion"] as? String, "agent-device-simulator-ax-v1.11.0")
     XCTAssertEqual(envelope["error_code"] as? String, "runner-bridge-unavailable")
   }
   #endif

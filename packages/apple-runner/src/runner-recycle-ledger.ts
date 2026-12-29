@@ -1,5 +1,5 @@
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
-import { emitDiagnostic, runnerRuntimeSlot } from './host.ts';
+import { emitDiagnostic, getRequestSignal, runnerRuntimeSlot } from './host.ts';
 import type { RunnerCommand } from './runner-contract.ts';
 
 // Caps how many times one daemon request may pay for a full runner recycle
@@ -13,16 +13,21 @@ const MAX_RUNNER_RECYCLES_PER_REQUEST = 1;
 const LEDGER_ENTRY_TTL_MS = 10 * 60_000;
 const LEDGER_MAX_ENTRIES = 512;
 
+/** A registered request's own signal, so a request that reuses its ID starts with a clean entry. */
+type RunnerRecycleLedgerKey = AbortSignal | string;
+
+type RunnerStartupFailure = { error: AppError; blocksNewStart: boolean };
+
 type RunnerRecycleLedgerEntry = {
   touchedSession: boolean;
   recycles: number;
-  restartFirstError?: AppError;
+  startupFailures?: Map<string, RunnerStartupFailure>;
   lastAtMs: number;
 };
 
 const LEDGER_SLOT = Symbol('apple-runner-recycle-ledger');
-const ledgerEntries = (): Map<string, RunnerRecycleLedgerEntry> =>
-  runnerRuntimeSlot(LEDGER_SLOT, () => new Map<string, RunnerRecycleLedgerEntry>());
+const ledgerEntries = (): Map<RunnerRecycleLedgerKey, RunnerRecycleLedgerEntry> =>
+  runnerRuntimeSlot(LEDGER_SLOT, () => new Map<RunnerRecycleLedgerKey, RunnerRecycleLedgerEntry>());
 
 /** A stopped build exits like a failed one, and its fence can lift before it exits. */
 export const stoppedRunnerBuilds = new WeakSet<object>();
@@ -44,7 +49,9 @@ export function failedRunnerBuildsOf(
 export function runnerRecycleLedgerKey(
   options: { requestId?: string },
   command: Pick<RunnerCommand, 'commandId'>,
-): string | undefined {
+): RunnerRecycleLedgerKey | undefined {
+  const signal = getRequestSignal(options.requestId);
+  if (signal) return signal;
   const requestId = options.requestId?.trim();
   if (requestId) return `request:${requestId}`;
   const commandId = command.commandId?.trim();
@@ -53,14 +60,14 @@ export function runnerRecycleLedgerKey(
 }
 
 /** Marks that this request has used a runner session (so a later boot counts as a recycle). */
-export function markRunnerRequestTouchedSession(key: string | undefined): void {
+export function markRunnerRequestTouchedSession(key: RunnerRecycleLedgerKey | undefined): void {
   if (!key) return;
   const entry = readEntry(key);
   entry.touchedSession = true;
   writeEntry(key, entry);
 }
 
-export function hasRunnerRequestTouchedSession(key: string | undefined): boolean {
+export function hasRunnerRequestTouchedSession(key: RunnerRecycleLedgerKey | undefined): boolean {
   if (!key) return false;
   return ledgerEntries().get(key)?.touchedSession === true;
 }
@@ -71,7 +78,7 @@ export function hasRunnerRequestTouchedSession(key: string | undefined): boolean
  * transient xcodebuild/simulator startup failure does not spend the request's
  * only hostile-screen recovery slot.
  */
-export function tryBeginRunnerRecycle(key: string | undefined): boolean {
+export function tryBeginRunnerRecycle(key: RunnerRecycleLedgerKey | undefined): boolean {
   if (!key) return true;
   const entry = readEntry(key);
   if (entry.recycles >= MAX_RUNNER_RECYCLES_PER_REQUEST) {
@@ -83,25 +90,35 @@ export function tryBeginRunnerRecycle(key: string | undefined): boolean {
 }
 
 /** Consumes one recycle after the replacement runner has booted successfully. */
-export function commitRunnerRecycle(key: string | undefined): void {
+export function commitRunnerRecycle(key: RunnerRecycleLedgerKey | undefined): void {
   if (!key) return;
   const entry = readEntry(key);
   entry.recycles += 1;
   writeEntry(key, entry);
 }
 
-/** Records the first failure that a deadline-bounded restart surfaced for this request. */
-export function recordRunnerRestartFirstError(key: string | undefined, error: AppError): void {
+/**
+ * Records the first start failure on this device that the request has no time left to retry: a
+ * physical start that spent its startup window, or a restart that ran out of request time. Neither
+ * is resent; only the physical start also keeps later steps of the request from a new start.
+ */
+export function recordRunnerStartupFailure(
+  key: RunnerRecycleLedgerKey | undefined,
+  deviceId: string,
+  failure: RunnerStartupFailure,
+): void {
   if (!key) return;
   const entry = readEntry(key);
-  entry.restartFirstError = error;
+  (entry.startupFailures ??= new Map()).set(deviceId, failure);
   writeEntry(key, entry);
 }
 
-/** Returns the first failure surfaced by a deadline-bounded restart for this request, if any. */
-export function readRunnerRestartFirstError(key: string | undefined): AppError | undefined {
+export function readRunnerStartupFailure(
+  key: RunnerRecycleLedgerKey | undefined,
+  deviceId: string,
+): RunnerStartupFailure | undefined {
   if (!key) return undefined;
-  return ledgerEntries().get(key)?.restartFirstError;
+  return ledgerEntries().get(key)?.startupFailures?.get(deviceId);
 }
 
 export function buildRunnerRecycleBudgetExhaustedError(
@@ -144,12 +161,12 @@ export function resetRunnerRecycleLedgerForTests(): void {
   ledgerEntries().clear();
 }
 
-function readEntry(key: string): RunnerRecycleLedgerEntry {
+function readEntry(key: RunnerRecycleLedgerKey): RunnerRecycleLedgerEntry {
   pruneLedger();
   return ledgerEntries().get(key) ?? { touchedSession: false, recycles: 0, lastAtMs: Date.now() };
 }
 
-function writeEntry(key: string, entry: RunnerRecycleLedgerEntry): void {
+function writeEntry(key: RunnerRecycleLedgerKey, entry: RunnerRecycleLedgerEntry): void {
   entry.lastAtMs = Date.now();
   ledgerEntries().delete(key);
   ledgerEntries().set(key, entry);

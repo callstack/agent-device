@@ -26,6 +26,7 @@ A scroll-typed node with the indicator label describes itself and owns nothing.
 
 Presentation derives the visible band from the owner's frame and indicator track; a producer never reports the band.
 Removal because a scroll band hides a node requires the clip fold's result or a band owned by the indicator's parent.
+An accessibility visible point inside a node's own frame and outside an inherited scroll clip proves that UIKit renders and hit-tests that node past the scroll frame, starting a subtree without the inherited scroll clip while leaving the scroll container's own clip and directional hints intact for its other descendants.
 Inferred ownership cannot authorize removal.
 Evidence weaker than a parent edge emits only `hiddenContentAbove` or `hiddenContentBelow` directional hints and does not change membership.
 Semantic delegation (a collapsed row, duplicate label, or wrapper content) and decoration removal (a system indicator) are outside this decision and retain their own authority.

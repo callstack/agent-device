@@ -856,6 +856,7 @@ These reasons can come from more than one command.
 | `simulator_set_destination_not_found` | xcodebuild found no simulator with this id in the requested simulator set. |
 | `device_developer_mode_disabled` | Developer Mode is off on the physical device, so it refuses the runner. |
 | `device_developer_disk_image_unavailable` | The physical device reports no developer disk image, and the runner build named no other cause. |
+| `runner_listener_port_in_use` | The runner's listener failed to bind its assigned port because that port was already in use. |
 | `build_failed_unclassified` | The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps. |
 | `runner_process_exited` | The runner launcher exited before the runner accepted a connection. |
 | `runner_termination_failed` | The runner launcher could not stop its runner process. |
@@ -1530,6 +1531,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `text-entry-result-unusable` | The batch call for a text entry answered with something other than its one echoed entry. |
 | `text-entry-failed` | The backend ran the fill or type entry and the page refused it. |
+| `window-check-failed` | The window check ahead of pointer input failed, so none of that input was sent. |
 | `snapshot-refs-unmeasurable` | Every snapshot ref failed to measure, so the capture's refs belong to no live nodes. |
 | `batch-result-not-a-list` | The batch call answered with something that is not an entry list. |
 | `entry-count` | The batch answer has a different entry count than the commands that were sent. |

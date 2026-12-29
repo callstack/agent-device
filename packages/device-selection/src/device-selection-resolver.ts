@@ -7,6 +7,7 @@ import type {
 import {
   deviceCandidateSummary,
   hasExplicitDeviceIdentitySelector,
+  isHandheldAppleDevice,
   isApplePlatform,
   isIosFamily,
   isSerialAddressablePlatform,
@@ -38,12 +39,15 @@ export type InventoryDeviceSelectionParams = {
    * simulators match the selector, the one with the app installed wins.
    */
   appleSimulatorAppTarget?: string;
-  /** Set only by `boot`, the one command that may settle a tie between shut-down local devices. */
-  boot?: BootSelectionIntent;
+  /** The command that may settle a tie between shut-down local devices; any other one refuses it. */
+  coldPick?: ColdPickIntent;
 };
 
-/** A boot request. `pick` is its `--pick` opt-in; without it, a shut-down tie names the opt-in. */
-export type BootSelectionIntent = { pick?: BootPickPolicy };
+/**
+ * `boot` picks with its `--pick` opt-in; without it, a shut-down tie names the opt-in. An iOS
+ * `open` picks an iPhone simulator while no iPhone or iPad runs.
+ */
+export type ColdPickIntent = { command: 'boot'; pick?: BootPickPolicy } | { command: 'open' };
 
 const BOOT_PICK_HINT =
   'To boot one of these shut-down devices, pass --pick newest (pick: "newest" from Node or MCP).';
@@ -69,25 +73,43 @@ export async function resolveInventoryDeviceSelection(
   const candidates = devices.filter((device) =>
     matchesDeviceSelector(device, selector, { includeExplicitSelectors: explicitSelector }),
   );
-  const bootPickable =
-    params.boot && source === 'local' && !explicitSelector
-      ? pickNewestBootableDevice(candidates)
-      : undefined;
-  if (bootPickable && params.boot?.pick === 'newest') {
-    return {
-      device: bootPickable,
-      reason: 'newest-bootable-local',
-      source,
-      candidateCount: candidates.length,
-      bootOccurred: false,
-    };
-  }
   try {
     const device = await resolveDevice([...devices], selector);
     return describeSelection(device, candidates, { explicitSelector, source });
   } catch (error) {
-    throw withDeviceRetrySelectors(error, candidates, bootPickable ? BOOT_PICK_HINT : undefined);
+    const refusedTie = error instanceof AppError && error.code === 'AMBIGUOUS_MATCH';
+    const mayPick = refusedTie && source === 'local' && !explicitSelector;
+    return settleRefusal(error, candidates, mayPick ? params.coldPick : undefined);
   }
+}
+
+/** Picks the stopped device the command may take, or throws the refusal with retry selectors. */
+function settleRefusal(
+  error: unknown,
+  candidates: DeviceInfo[],
+  coldPick: ColdPickIntent | undefined,
+): DeviceSelectionResult {
+  const hasCandidate =
+    coldPick !== undefined && (coldPick.command === 'boot' || onlyStoppedIphonesTie(candidates));
+  const device = hasCandidate ? pickNewestBootableDevice(candidates) : undefined;
+  const optedIn = coldPick?.command === 'open' || coldPick?.pick === 'newest';
+  if (!device || !optedIn) {
+    throw withDeviceRetrySelectors(error, candidates, device && BOOT_PICK_HINT);
+  }
+  return {
+    device,
+    reason: 'newest-bootable-local',
+    source: 'local',
+    candidateCount: candidates.length,
+    bootOccurred: false,
+  };
+}
+
+function onlyStoppedIphonesTie(candidates: DeviceInfo[]): boolean {
+  if (candidates.some((device) => device.booted && isHandheldAppleDevice(device))) return false;
+  return preferredDeviceCandidates(candidates).every(
+    (device) => device.kind === 'simulator' && device.appleOs === 'ios',
+  );
 }
 
 export function resolveExistingSessionDeviceSelection(device: DeviceInfo): DeviceSelectionResult {

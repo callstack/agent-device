@@ -5,10 +5,14 @@ import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-h
 import type { DestinationTunnelInspectionEvent } from '@limrun/api/destination-tunnel-inspection';
 import type { DestinationTcpTunnel } from '@limrun/api/destination-tunnel-dialer';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
+import type { ProviderReleaseDownload } from '@agent-device/contracts/device';
 import { errorMessage } from '@agent-device/kernel/errors';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate as yieldToEvents } from 'node:timers/promises';
 import { LIMRUN_PROVIDER } from './device.ts';
+import { redactedHarEntry } from './redacted-har.ts';
 
 /**
  * The Limrun network capture: one destination tunnel with inspection. Completed requests stay in
@@ -35,6 +39,8 @@ const DEFAULT_LIMRUN_HAR_SELECTORS = Object.freeze([
 
 const HAR_BODY_LIMIT_BYTES = 64 * 1024;
 const HAR_MAX_ENTRIES = 500;
+/** How much of each body and of each side's headers a download holds. It keeps a full capture quick to redact. */
+const DOWNLOAD_TEXT_CHARS = 8 * 1024;
 const TUNNEL_STATUS_BUDGET_MS = 2_000;
 
 export type LimrunHarTunnelClient = Readonly<{
@@ -156,12 +162,62 @@ async function writeLimrunHar(
   entries: readonly DestinationTunnelHAREntry[],
 ): Promise<void> {
   await fs.promises.mkdir(path.dirname(harPath), { recursive: true, mode: 0o700 });
-  const har = {
-    log: { version: '1.2', creator: { name: 'agent-device', version: '1' }, entries },
+  // Written beside its place and then moved there, so a write that fails leaves no partial HAR.
+  const partPath = `${harPath}.${crypto.randomUUID()}.part`;
+  try {
+    await fs.promises.writeFile(partPath, `${JSON.stringify(harOf(entries))}\n`, { mode: 0o600 });
+    await fs.promises.rename(partPath, harPath);
+  } catch (error) {
+    await fs.promises.rm(partPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function harOf<Entry>(entries: readonly Entry[]) {
+  return { log: { version: '1.2', creator: { name: 'agent-device', version: '1' }, entries } };
+}
+
+/**
+ * The download of a capture's final HAR: a redacted copy of the file on the daemon host. The file is the
+ * source, so the capture's record holds no traffic.
+ */
+export function networkDownload(
+  capture: SettledNetworkCapture,
+): ProviderReleaseDownload | undefined {
+  if (capture.phase !== 'written') return undefined;
+  const { harPath } = capture;
+  return {
+    kind: 'network',
+    fileName: 'network.har',
+    write: async (destination, signal) => await writeRedactedHar(harPath, destination, signal),
   };
-  await fs.promises.writeFile(harPath, `${JSON.stringify(har)}\n`, { mode: 0o600 });
-  // `mode` applies only when the file is created.
-  await fs.promises.chmod(harPath, 0o600);
+}
+
+/** Redacts one entry at a time and lets the daemon serve other requests between them. */
+async function writeRedactedHar(
+  harPath: string,
+  destination: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const har = parseHar(await fs.promises.readFile(harPath, { encoding: 'utf8', signal }));
+  const entries: unknown[] = [];
+  for (const entry of har.log.entries) {
+    await yieldToEvents(undefined, { signal });
+    entries.push(redactedHarEntry(entry, DOWNLOAD_TEXT_CHARS));
+  }
+  await fs.promises.writeFile(destination, `${JSON.stringify(harOf(entries))}\n`, {
+    mode: 0o600,
+    signal,
+  });
+}
+
+/** The parser's own error quotes the raw text, and a client may read why its download failed. */
+function parseHar(text: string): ReturnType<typeof harOf<DestinationTunnelHAREntry>> {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('The HAR on the daemon host does not parse');
+  }
 }
 
 /** The status read takes no signal, so a slow read is abandoned after the budget. */
