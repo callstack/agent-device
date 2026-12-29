@@ -377,6 +377,47 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
+    name: 'a fatal tap reply at the deadline stays dispatched unknown after the runner stops',
+    requestId: 'req-restart-fatal-reply',
+    readOnly: false,
+    run: async (requestId) => {
+      const restarted = makeRunnerSession({ port: 8101, state: 'starting' });
+      mockEnsureRunnerSession
+        .mockResolvedValueOnce(makeRunnerSession({ port: 8100, state: 'starting' }))
+        .mockResolvedValueOnce(restarted);
+      mockExecuteRunnerCommandWithSession
+        .mockRejectedValueOnce(
+          new AppError('COMMAND_FAILED', 'Runner did not accept connection', {
+            reason: 'IOS_RUNNER_CONNECT_TIMEOUT',
+            runnerConnectFailureReason: 'runner_connect_refused',
+            dispatched: 'no',
+          }),
+        )
+        .mockImplementationOnce(async () => {
+          restarted.state = 'ready';
+          await sleep(NORMAL_REQUEST_DEADLINE_MS);
+          restarted.state = 'stopped';
+          throw new AppError('XCTEST_RECORDED_FAILURE', 'Tap failed', {
+            runner: { uptimeMs: 42 },
+            dispatched: 'unknown',
+          });
+        });
+
+      const settled = runAppleRunnerCommand(
+        IOS_SIMULATOR,
+        { command: 'tap', x: 120, y: 240 },
+        { requestId },
+      ).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(NORMAL_REQUEST_DEADLINE_MS);
+      const error = await settled;
+
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'XCTEST_RECORDED_FAILURE');
+      assert.equal(error.details?.dispatched, 'unknown');
+      assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 2);
+    },
+  },
+  {
     name: 'restart goes ahead with the remaining 40 s of a 60 s request and recovers',
     requestId: 'req-restart-goes-ahead',
     readOnly: false,

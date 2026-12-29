@@ -542,7 +542,7 @@ async function restartSessionAndRunCommand(
     }
     return recovered;
   } catch (error) {
-    if (restartedSession.state !== 'ready') {
+    if (restartedSession.state === 'starting') {
       throwIfRestartDeadlineExhausted(recycleKey, params, requestDeadlineMs, restartedSession);
     }
     return await handleRunnerCommandFailure(
