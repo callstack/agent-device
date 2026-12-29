@@ -148,7 +148,7 @@ export async function runStableCaptureLoop(
     stalled: boolean,
     waitedMs: number,
   ): StableCaptureLoopResult => {
-    const changingNodes = !settled && !stalled ? pacing.changingNodes() : [];
+    const changingNodes = !settled ? pacing.changingNodes() : [];
     return {
       settled,
       stalled,

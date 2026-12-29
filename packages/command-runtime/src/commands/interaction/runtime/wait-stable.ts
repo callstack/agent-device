@@ -30,9 +30,7 @@ export async function waitForStable<Runtime extends SelectorWaitRuntime>(
       timeoutMs: timeout,
       captures: outcome.captures,
       nodeCount: outcome.nodeCount,
-      ...(!outcome.stalled && outcome.changingNodes?.length
-        ? { changingNodes: outcome.changingNodes }
-        : {}),
+      ...(outcome.changingNodes?.length ? { changingNodes: outcome.changingNodes } : {}),
       ...(outcome.stalled
         ? {
             hint: 'A snapshot capture stalled past the wait timeout, so no settle verdict is available. The UI may still be readable: retry, or use screenshot to inspect the surface.',
