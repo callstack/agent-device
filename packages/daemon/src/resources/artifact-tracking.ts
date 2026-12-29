@@ -655,12 +655,14 @@ function cancelArtifactDownload(
 export async function listDownloadableArtifacts(
   reader: DownloadableArtifactReader,
   hostEnv: NodeJS.ProcessEnv,
+  kinds?: ReadonlySet<string>,
 ): Promise<DaemonArtifactInventoryEntry[]> {
   const artifacts: DaemonArtifactInventoryEntry[] = [];
   for (const [id, entry] of pendingArtifacts()) {
     if (!canReadArtifact(entry, reader)) continue;
     const stat = statRegisteredOutput(id, entry);
     if (!stat) continue;
+    if (kinds && (entry.artifactType === undefined || !kinds.has(entry.artifactType))) continue;
     const payload = await prepareArtifactPayloadForInventory(id, entry, stat, hostEnv);
     if (!payload || entry.cleanupRequested) continue;
     artifacts.push({
