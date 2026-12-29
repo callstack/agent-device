@@ -403,7 +403,7 @@ test('boot --pick reaches selection and reports the picked device it started', a
   expect(response?.ok, JSON.stringify(response)).toBe(true);
   expect(mockSelection.mock.calls.at(-1)?.[1]).toMatchObject({
     androidAvdSelection: 'include-stopped',
-    boot: { pick: 'newest' },
+    coldPick: { command: 'boot', pick: 'newest' },
   });
   if (!response?.ok) return;
   expect(response.data).toMatchObject({

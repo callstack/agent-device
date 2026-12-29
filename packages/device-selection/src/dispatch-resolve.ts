@@ -21,7 +21,7 @@ import {
   shouldPropagateDeviceInventoryProbeError,
 } from './device-inventory-context.ts';
 import type {
-  BootSelectionIntent,
+  ColdPickIntent,
   DeviceSelectionResult,
   InventoryDeviceSelectionParams,
 } from './device-selection-resolver.ts';
@@ -76,8 +76,8 @@ export type ResolveTargetDeviceOptions = {
    * a web session holds, locks, and claims its own browser, and the host stays an inventory entry.
    */
   webSession?: WebSessionIdentity;
-  /** Only `boot` sets this; every other command keeps refusing a tie. */
-  boot?: BootSelectionIntent;
+  /** Only `boot` and a local `open` set this; every other command keeps refusing a tie. */
+  coldPick?: ColdPickIntent;
 };
 
 function canFallbackAfterAppleDeviceNotFound(
@@ -144,11 +144,11 @@ export async function resolveTargetDeviceSelection(
       if (isApplePlatform(selector.platform) && inventory.source === 'local') {
         const selection = await resolveLocalAppleDeviceSelection(
           devices,
-          selector as AppleDeviceSelector,
+          { ...selector, platform: selector.platform },
           {
             simulatorSetPath: iosSimulatorSetPath,
             appleSimulatorAppTarget: options.appleSimulatorAppTarget,
-            boot: options.boot,
+            coldPick: options.coldPick,
           },
         );
         return await selectScopedDevice(cacheResolvedTargetDevice(cacheKey, selection), options);
@@ -158,7 +158,7 @@ export async function resolveTargetDeviceSelection(
         devices,
         selector,
         source: inventory.source,
-        boot: options.boot,
+        coldPick: options.coldPick,
       });
       return await selectScopedDevice(cacheResolvedTargetDevice(cacheKey, selection), options);
     },
@@ -194,7 +194,7 @@ async function resolveLocalAppleDeviceSelection(
   context: {
     simulatorSetPath?: string;
     appleSimulatorAppTarget?: string;
-    boot?: BootSelectionIntent;
+    coldPick?: ColdPickIntent;
   },
 ): Promise<DeviceSelectionResult> {
   let selection: DeviceSelectionResult | undefined;
@@ -204,7 +204,7 @@ async function resolveLocalAppleDeviceSelection(
       selector,
       source: 'local',
       appleSimulatorAppTarget: context.appleSimulatorAppTarget,
-      boot: context.boot,
+      coldPick: context.coldPick,
     });
   } catch (error) {
     if (!canFallbackAfterAppleDeviceNotFound(error, selector)) throw error;
@@ -222,10 +222,12 @@ async function resolveLocalAppleDeviceSelection(
 
 async function resolveAppleSimulatorFallback(
   selector: AppleDeviceSelector,
-  context: { simulatorSetPath?: string; boot?: BootSelectionIntent },
+  context: { simulatorSetPath?: string; coldPick?: ColdPickIntent },
   selected: DeviceInfo | undefined,
 ): Promise<DeviceSelectionResult | undefined> {
   if (!shouldUseAppleSimulatorFallback(selector, selected)) return undefined;
+  // An open keeps the physical device it already found.
+  const coldPick = selected && context.coldPick?.command === 'open' ? undefined : context.coldPick;
   try {
     const localDevices = await listLocalDeviceInventory({
       platform: selector.platform ?? 'ios',
@@ -237,7 +239,7 @@ async function resolveAppleSimulatorFallback(
       devices: localDevices,
       selector,
       source: 'local',
-      boot: context.boot,
+      coldPick,
     });
   } catch (error) {
     if (shouldPropagateDeviceInventoryProbeError(error)) throw error;

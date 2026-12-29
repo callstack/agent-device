@@ -396,3 +396,31 @@ test('openIosApp with app and URL on iOS device launches app bundle with payload
     },
   );
 });
+
+test('opening an app that is not installed names the simulator', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+  const stderr = 'FBSOpenApplicationServiceErrorDomain: The request to open "com.example" failed.';
+  try {
+    await withFakeAppleTool(
+      (args) => {
+        if (args.includes('launch')) return { exitCode: 4, stderr };
+        return args.includes('get_app_container') ? { exitCode: 2 } : '';
+      },
+      async () => {
+        mockEnsureBootedSimulator.mockResolvedValue(undefined);
+        let settled = false;
+        const refused = assertRejectsAppError(() => openIosApp(IOS_TEST_SIMULATOR, 'com.example'), {
+          code: 'COMMAND_FAILED',
+          hint: `The app bundle is not installed on this simulator. Run install before open. Device: ${IOS_TEST_SIMULATOR.name}.`,
+        }).finally(() => (settled = true));
+        while (!settled) {
+          await vi.advanceTimersByTimeAsync(1_000);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        await refused;
+      },
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
