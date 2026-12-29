@@ -290,18 +290,10 @@ function wrapDependencyInstallError(
   );
 }
 
-const FETCH_TIMEOUT_REASON = 'fetch_timeout';
-const METRO_RELOAD_FAILURE_HINT =
-  'Verify Metro or Re.Pack is running and the target React Native app is connected to this dev server instance.';
-
-function isFetchTimeoutError(error: unknown): error is AppError {
-  return error instanceof AppError && error.details?.reason === FETCH_TIMEOUT_REASON;
-}
-
 async function fetchText(
   url: string,
   timeoutMs: number,
-): Promise<{ ok: boolean; status: number; body: string }> {
+): Promise<{ ok: boolean; status: number; body: string } | 'timed-out'> {
   try {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
@@ -313,11 +305,7 @@ async function fetchText(
     };
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
-      throw new AppError('COMMAND_FAILED', `Timed out fetching ${url} after ${timeoutMs}ms`, {
-        reason: FETCH_TIMEOUT_REASON,
-        url,
-        timeoutMs,
-      });
+      return 'timed-out';
     }
     throw error;
   }
@@ -1044,42 +1032,32 @@ async function reloadViaMessageSocketFallback(
   reloadUrl: string,
   messageSocketUrl: string,
   timeoutMs: number,
-  response: { status: number; body: string } | undefined,
+  response: { status: number; body: string } | 'timed-out',
 ): Promise<ReloadMetroResult> {
   try {
     await broadcastReloadOverMessageSocket(messageSocketUrl, timeoutMs);
   } catch (error) {
-    const cause = error instanceof Error ? error : undefined;
-    if (!response) {
-      throw new AppError(
-        'COMMAND_FAILED',
-        `React Native dev server reload timed out fetching ${reloadUrl} after ${timeoutMs}ms and message socket fallback failed.`,
-        {
-          reloadUrl,
-          messageSocketUrl,
-          timeoutMs,
-          hint: METRO_RELOAD_FAILURE_HINT,
-        },
-        cause,
-      );
-    }
+    const timedOut = response === 'timed-out';
     throw new AppError(
       'COMMAND_FAILED',
-      `React Native dev server reload failed (${response.status}).`,
+      timedOut
+        ? `React Native dev server reload timed out fetching ${reloadUrl} after ${timeoutMs}ms and message socket fallback failed.`
+        : `React Native dev server reload failed (${response.status}).`,
       {
         reloadUrl,
-        status: response.status,
-        body: response.body.slice(0, 500),
+        ...(timedOut
+          ? { timeoutMs }
+          : { status: response.status, body: response.body.slice(0, 500) }),
         messageSocketUrl,
-        hint: METRO_RELOAD_FAILURE_HINT,
+        hint: 'Verify Metro or Re.Pack is running and the target React Native app is connected to this dev server instance.',
       },
-      cause,
+      error instanceof Error ? error : undefined,
     );
   }
   return {
     reloaded: true,
     reloadUrl: messageSocketUrl,
-    status: response?.status ?? 0,
+    status: response === 'timed-out' ? 0 : response.status,
     body: '',
     transport: 'message-socket',
   };
@@ -1088,18 +1066,11 @@ async function reloadViaMessageSocketFallback(
 export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<ReloadMetroResult> {
   const timeoutMs = parseTimeout(input.timeoutMs, 10_000, 1_000);
   const { reloadUrl, messageSocketUrl } = await resolveReloadEndpoints(input);
-  let response: { ok: boolean; status: number; body: string } | undefined;
-  try {
-    response = await fetchText(reloadUrl, timeoutMs);
-  } catch (error) {
-    // Expo Router with static/server web output renders /reload as a web page whose first compile
-    // can exceed the timeout; fall back to /message so reload still reaches the app (an
-    // unresponsive server now takes up to 2x timeoutMs to fail).
-    if (!isFetchTimeoutError(error)) {
-      throw error;
-    }
-  }
-  if (response && response.ok && !looksLikeHtmlDocumentBody(response.body)) {
+  // Expo Router with static/server web output renders /reload as a web page whose first compile
+  // can exceed the timeout; fall back to /message so reload still reaches the app (an
+  // unresponsive server now takes up to 2x timeoutMs to fail).
+  const response = await fetchText(reloadUrl, timeoutMs);
+  if (response !== 'timed-out' && response.ok && !looksLikeHtmlDocumentBody(response.body)) {
     return {
       reloaded: true,
       reloadUrl,

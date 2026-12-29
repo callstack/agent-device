@@ -1,14 +1,15 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { prepareMetroRuntime, reloadMetro } from './index.ts';
+import { createMetroReloadTestServer } from './metro/metro-reload-server.fixtures.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   closeLoopbackServer,
+  listenOnLoopback,
   mkdtempForTestSync,
   writeFakeMetroNpx,
   findFreeMetroPort,
@@ -555,82 +556,32 @@ test('reloadMetro defaults to local Metro host and port', async () => {
 });
 
 test('reloadMetro falls back to the /message websocket when the HTTP route answers with the app page', async () => {
-  const receivedMessages: string[] = [];
-  const upgradedSockets = new Set<import('node:stream').Duplex>();
-  const server = createServer((req, res) => {
-    if (req.url === '/reload') {
+  const { server, receivedMessages, close } = createMetroReloadTestServer({
+    onReload: (_req, res) => {
       // Expo-style: no HTTP reload route; the SPA fallback answers with the app page.
       res.statusCode = 200;
       res.setHeader('content-type', 'text/html');
       res.end('<!DOCTYPE html>\n<html><body>app page</body></html>');
-      return;
-    }
-    res.statusCode = 404;
-    res.end('not found');
+    },
   });
-  server.on('upgrade', (req, socket) => {
-    if (req.url !== '/message') {
-      socket.destroy();
-      return;
-    }
-    // Upgraded sockets leave the server's connection tracking; keep them for teardown.
-    upgradedSockets.add(socket);
-    socket.on('close', () => upgradedSockets.delete(socket));
-    const key = req.headers['sec-websocket-key'] ?? '';
-    const accept = createHash('sha1')
-      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
-      .digest('base64');
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\n' +
-        'Upgrade: websocket\r\n' +
-        'Connection: Upgrade\r\n' +
-        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
-    );
-    socket.on('data', (frame: Buffer) => {
-      const text = decodeMaskedTextFrame(frame);
-      if (text) receivedMessages.push(text);
-    });
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
+  const port = await listenOnLoopback(server);
 
   try {
     const result = await reloadMetro({
-      bundleUrl: `http://127.0.0.1:${address.port}/.expo/.virtual-metro-entry.bundle?platform=ios`,
+      bundleUrl: `http://127.0.0.1:${port}/.expo/.virtual-metro-entry.bundle?platform=ios`,
       timeoutMs: 3_000,
     });
 
     assert.equal(result.transport, 'message-socket');
-    assert.equal(result.reloadUrl, `ws://127.0.0.1:${address.port}/message`);
+    assert.equal(result.reloadUrl, `ws://127.0.0.1:${port}/message`);
     assert.deepEqual(
       receivedMessages.map((message) => JSON.parse(message)),
       [{ version: 2, method: 'reload' }],
     );
   } finally {
-    for (const socket of upgradedSockets) {
-      socket.destroy();
-    }
-    await closeLoopbackServer(server);
+    await close();
   }
 });
-
-// Minimal RFC 6455 decode for one small (<126 byte) masked client text frame; enough for the
-// single broadcast message this suite sends without adding a websocket-server dependency.
-function decodeMaskedTextFrame(frame: Buffer): string | null {
-  if (frame.length < 6) return null;
-  const opcode = frame[0]! & 0x0f;
-  if (opcode !== 0x1) return null;
-  const length = frame[1]! & 0x7f;
-  if (length > 125 || frame.length < 6 + length) return null;
-  const mask = frame.subarray(2, 6);
-  const payload = Buffer.from(frame.subarray(6, 6 + length));
-  for (let i = 0; i < payload.length; i += 1) {
-    payload[i] = payload[i]! ^ mask[i % 4]!;
-  }
-  return payload.toString('utf8');
-}
 
 function writeFakePackageManager(binDir: string, name: string, argsFile: string): void {
   const filePath = path.join(binDir, name);

@@ -1,73 +1,18 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import type { Duplex } from 'node:stream';
 import { AppError } from '@agent-device/kernel/errors';
 import { closeLoopbackServer, listenOnLoopback } from '@agent-device/test-kit';
 import { reloadMetro } from './client-metro.ts';
-
-function decodeMaskedTextFrame(frame: Buffer): string | null {
-  if (frame.length < 6) return null;
-  const opcode = frame[0]! & 0x0f;
-  if (opcode !== 0x1) return null;
-  const length = frame[1]! & 0x7f;
-  if (length > 125 || frame.length < 6 + length) return null;
-  const mask = frame.subarray(2, 6);
-  const payload = Buffer.from(frame.subarray(6, 6 + length));
-  for (let i = 0; i < payload.length; i += 1) {
-    payload[i] = payload[i]! ^ mask[i % 4]!;
-  }
-  return payload.toString('utf8');
-}
+import { createMetroReloadTestServer } from './metro-reload-server.fixtures.ts';
 
 function createSlowReloadServer(options: { acceptMessageUpgrade: boolean }) {
-  const upgradePaths: string[] = [];
-  const receivedMessages: string[] = [];
-  const upgradedSockets = new Set<Duplex>();
-
-  const server = createServer((req, res) => {
-    if (req.url === '/reload') {
+  return createMetroReloadTestServer({
+    acceptMessageUpgrade: options.acceptMessageUpgrade,
+    onReload: () => {
       // Simulate an Expo server rendering /reload as a slow web page past the client timeout.
-      return;
-    }
-    res.statusCode = 404;
-    res.end('not found');
+    },
   });
-
-  server.on('upgrade', (req, socket) => {
-    upgradePaths.push(req.url ?? '');
-    if (!options.acceptMessageUpgrade || req.url !== '/message') {
-      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    upgradedSockets.add(socket);
-    socket.on('close', () => upgradedSockets.delete(socket));
-    const key = req.headers['sec-websocket-key'] ?? '';
-    const accept = createHash('sha1')
-      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
-      .digest('base64');
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\n' +
-        'Upgrade: websocket\r\n' +
-        'Connection: Upgrade\r\n' +
-        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
-    );
-    socket.on('data', (frame: Buffer) => {
-      const text = decodeMaskedTextFrame(frame);
-      if (text) receivedMessages.push(text);
-    });
-  });
-
-  const close = async (): Promise<void> => {
-    for (const socket of upgradedSockets) {
-      socket.destroy();
-    }
-    await closeLoopbackServer(server);
-  };
-
-  return { server, upgradePaths, receivedMessages, close };
 }
 
 test('reloadMetro falls back to /message websocket when /reload times out', async () => {
