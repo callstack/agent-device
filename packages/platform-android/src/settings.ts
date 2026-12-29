@@ -5,6 +5,7 @@ import {
   type CommandAttemptFailure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import { sleep } from '@agent-device/host-kit/retry';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { requireLocationCoordinates } from '@agent-device/kernel/location-coordinates';
@@ -49,6 +50,10 @@ const ANDROID_SETTINGS_APP_REASONS = {
   // The named app resolves to an intent such as `settings`, not to an installed package.
   appNotPackage: { reason: 'setting_app_not_package' },
 } as const satisfies ReasonTable<'settings'>;
+
+// Android kills the package's processes 1000 ms after `pm clear` removes a visible task
+// (KILL_TASK_PROCESSES_TIMEOUT_MS). A launch that is still starting then dies with them.
+const ANDROID_REMOVED_TASK_KILL_WAIT_MS = 1_250;
 
 /** The settings {@link setAndroidSetting} applies over adb, wherever an owner runs it. */
 export const ANDROID_SETTINGS = [
@@ -215,6 +220,7 @@ export async function setAndroidSetting(
           },
         );
       }
+      await sleep(ANDROID_REMOVED_TASK_KILL_WAIT_MS, signal);
       return { package: packageName, cleared: true };
     }
     case 'fingerprint': {

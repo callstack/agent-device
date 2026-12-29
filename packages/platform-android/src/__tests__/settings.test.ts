@@ -45,25 +45,35 @@ test('setAndroidSetting appearance toggle rejects unknown current mode output', 
   );
 });
 
-test('setAndroidSetting clear-app-state force stops and clears package data', async () => {
-  await withFakeAdb(
-    (args) => {
-      const flat = args.join(' ');
-      if (flat === 'shell pm list packages') return 'package:com.example.app\n';
-      if (flat === 'shell am force-stop com.example.app') return '';
-      if (flat === 'shell pm clear com.example.app') return 'Success';
-      return { stderr: `unexpected args: ${flat}`, exitCode: 1 };
-    },
-    async ({ calls, device }) => {
-      const result = await setAndroidSetting(device, 'clear-app-state', 'clear', 'com.example.app');
-      assert.deepEqual(result, { package: 'com.example.app', cleared: true });
-      assert.deepEqual(calls, [
-        ['shell', 'pm', 'list', 'packages'],
-        ['shell', 'am', 'force-stop', 'com.example.app'],
-        ['shell', 'pm', 'clear', 'com.example.app'],
-      ]);
-    },
-  );
+test('setAndroidSetting clear-app-state clears package data and waits out the removed-task kill', async () => {
+  vi.useFakeTimers();
+  try {
+    await withFakeAdb(
+      (args) => {
+        const flat = args.join(' ');
+        if (flat === 'shell pm list packages') return 'package:com.example.app\n';
+        if (flat === 'shell am force-stop com.example.app') return '';
+        if (flat === 'shell pm clear com.example.app') return 'Success';
+        return { stderr: `unexpected args: ${flat}`, exitCode: 1 };
+      },
+      async ({ calls, device }) => {
+        const onCleared = vi.fn();
+        const cleared = setAndroidSetting(device, 'clear-app-state', 'clear', 'com.example.app');
+        void cleared.then(onCleared);
+        await vi.advanceTimersByTimeAsync(1_000);
+        assert.equal(onCleared.mock.calls.length, 0);
+        await vi.advanceTimersByTimeAsync(1_000);
+        assert.deepEqual(await cleared, { package: 'com.example.app', cleared: true });
+        assert.deepEqual(calls, [
+          ['shell', 'pm', 'list', 'packages'],
+          ['shell', 'am', 'force-stop', 'com.example.app'],
+          ['shell', 'pm', 'clear', 'com.example.app'],
+        ]);
+      },
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('canceling the pre-launch force-stop prevents pm clear', async () => {
