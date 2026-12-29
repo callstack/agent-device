@@ -10,7 +10,7 @@ import {
 } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ReadinessPhase } from '@agent-device/contracts/wait';
-import { emitDiagnostic } from './host.ts';
+import { emitDiagnostic, getRequestDeadlineMs } from './host.ts';
 import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
 import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 import {
@@ -22,6 +22,7 @@ import {
   markRunnerSessionServed,
   readRunnerSessionLiveness,
 } from './runner-session.ts';
+import { normalizeRunnerStartupTimeoutMs } from './runner-session-types.ts';
 import {
   assertRunnerRequestActive,
   callerDeadlineExpired,
@@ -57,6 +58,7 @@ import {
   commitRunnerRecycle,
   hasRunnerRequestTouchedSession,
   markRunnerRequestTouchedSession,
+  recordRunnerRestartFirstError,
   runnerRecycleLedgerKey,
   tryBeginRunnerRecycle,
 } from './runner-recycle-ledger.ts';
@@ -376,11 +378,7 @@ async function executeRunnerCommandAttempt(
       commitRunnerRecycle(recycleKey);
     }
     markRunnerRequestTouchedSession(recycleKey);
-    let timeoutMs = RUNNER_COMMAND_TIMEOUT_MS;
-    if (session.state !== 'ready') {
-      const { readRunnerStartupTimeoutMs } = await import('./runner-exchange.ts');
-      timeoutMs = readRunnerStartupTimeoutMs(session);
-    }
+    const timeoutMs = await readRunnerCommandTimeoutMs(session);
     exchange.entered = true;
     return await executeRunnerCommandWithSession(
       device,
@@ -444,10 +442,10 @@ async function handleRunnerCommandFailure(
   if (attempt === 'first') {
     const connect = shouldRestartRunnerBeforeCommandSend(appErr, context.command);
     if (connect || shouldRestartRunnerAfterReadinessPreflight(appErr)) {
-      assertRunnerRequestActive(context.options.requestId);
       return await restartSessionAndRunCommand({
         ...context,
         session,
+        firstError: appErr,
         ...(connect
           ? {
               restartReason: 'runner_connect_failed_before_command_send',
@@ -476,6 +474,7 @@ async function handleRunnerCommandFailure(
 
 type RunnerRestart = RunnerCommandContext & {
   session: RunnerSession;
+  firstError: AppError;
   restartReason:
     | 'runner_connect_failed_before_command_send'
     | 'runner_readiness_preflight_failed_before_command_send';
@@ -494,6 +493,9 @@ async function restartSessionAndRunCommand(
   // session — if the runner is merely busy draining abandoned work it answers the next request
   // cheaply, and a dead process is detected and cleaned by the next ensureRunnerSession (#1105).
   const recycleKey = runnerRecycleLedgerKey(options, command);
+  const requestDeadlineMs = getRequestDeadlineMs(options.requestId);
+  throwIfRestartDeadlineExhausted(recycleKey, params, requestDeadlineMs);
+  assertRunnerRequestActive(options.requestId);
   if (!tryBeginRunnerRecycle(recycleKey)) {
     throw discloseDispatch(
       buildRunnerRecycleBudgetExhaustedError(command, options),
@@ -501,20 +503,29 @@ async function restartSessionAndRunCommand(
     );
   }
   await invalidateRunnerSession(params.session, restartReason);
+  throwIfRestartDeadlineExhausted(recycleKey, params, requestDeadlineMs);
+  const restartStartupTimeoutMs = resolveRestartStartupTimeoutMs(
+    options.startupTimeoutMs,
+    remainingRequestMs(requestDeadlineMs),
+  );
   const restartedSession = await ensureRunnerSession(device, {
     ...options,
     cleanStaleBundles: true,
+    ...(restartStartupTimeoutMs !== undefined ? { startupTimeoutMs: restartStartupTimeoutMs } : {}),
   }).catch((error: unknown) => {
+    throwIfRestartDeadlineExhausted(recycleKey, params, requestDeadlineMs);
     throw markRunnerRestartError(error, params);
   });
   commitRunnerRecycle(recycleKey);
+  throwIfRestartDeadlineExhausted(recycleKey, params, requestDeadlineMs, restartedSession);
+  const restartTimeoutMs = await readRunnerCommandTimeoutMs(restartedSession);
   try {
     const recovered = await executeRunnerCommandWithSession(
       device,
       restartedSession,
       command,
       options.logPath,
-      RUNNER_STARTUP_TIMEOUT_MS,
+      restartTimeoutMs,
       signal,
     );
     if (restartReason === 'runner_readiness_preflight_failed_before_command_send') {
@@ -531,6 +542,9 @@ async function restartSessionAndRunCommand(
     }
     return recovered;
   } catch (error) {
+    if (restartedSession.state === 'starting') {
+      throwIfRestartDeadlineExhausted(recycleKey, params, requestDeadlineMs, restartedSession);
+    }
     return await handleRunnerCommandFailure(
       { device, command, options, signal },
       restartedSession,
@@ -540,6 +554,54 @@ async function restartSessionAndRunCommand(
       throw markRunnerRestartError(error, params, restartedSession);
     });
   }
+}
+
+async function readRunnerCommandTimeoutMs(session: RunnerSession): Promise<number> {
+  if (session.state === 'ready') return RUNNER_COMMAND_TIMEOUT_MS;
+  const { readRunnerStartupTimeoutMs } = await import('./runner-exchange.ts');
+  return readRunnerStartupTimeoutMs(session);
+}
+
+function remainingRequestMs(requestDeadlineMs: number | undefined): number | undefined {
+  return requestDeadlineMs === undefined ? undefined : Math.floor(requestDeadlineMs - Date.now());
+}
+
+function resolveRestartStartupTimeoutMs(
+  explicitStartupTimeoutMs: number | undefined,
+  remainingMs: number | undefined,
+): number | undefined {
+  const explicitMs = normalizeRunnerStartupTimeoutMs(explicitStartupTimeoutMs);
+  if (remainingMs === undefined) return explicitMs;
+  return explicitMs === undefined ? remainingMs : Math.min(explicitMs, remainingMs);
+}
+
+function throwIfRestartDeadlineExhausted(
+  recycleKey: string | undefined,
+  params: RunnerRestart,
+  requestDeadlineMs: number | undefined,
+  restartedSession?: RunnerSession,
+): void {
+  const remainingMs = remainingRequestMs(requestDeadlineMs);
+  const requestExpired = remainingMs !== undefined && remainingMs <= 0;
+  const launchExpired =
+    restartedSession !== undefined &&
+    restartedSession.state !== 'ready' &&
+    restartedSession.launchDeadline?.isExpired() === true;
+  if (!requestExpired && !launchExpired) return;
+  emitDiagnostic({
+    level: 'warn',
+    phase: 'ios_runner_restart_deadline_exhausted',
+    data: {
+      command: params.command.command,
+      commandId: params.command.commandId,
+      requestId: params.options.requestId,
+      restartReason: params.restartReason,
+      remainingMs,
+    },
+  });
+  const failure = discloseDispatch(params.firstError, params.firstAttemptDispatched);
+  recordRunnerRestartFirstError(recycleKey, failure);
+  throw failure;
 }
 
 function markRunnerRestartError(
