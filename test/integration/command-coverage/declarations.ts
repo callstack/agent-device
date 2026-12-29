@@ -397,10 +397,9 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:fixture-replays',
       'a fixture .ad flow runs through public replay',
     ),
-    macos: macos.contract(
-      'test/integration/provider-scenarios/macos-replay-audit.test.ts',
-      'Provider-backed integration macOS replay runs script steps against the open app session',
-      'replay runs a macOS script against the open app session and its click reaches the scripted runner at the resolved point; no real app is driven',
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario replays a macOS script in the open app session and its click reaches the scripted runner at the resolved point',
     ),
     tvos: tvos.gap('No tvOS-specific replay command evidence exists yet'),
     web: web.contract(
@@ -811,10 +810,9 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'Provider-backed integration audit publishes pinned finding refs and keeps stale plain refs refused',
       'audit publishes pinned finding refs the next press accepts and keeps stale plain refs refused',
     ),
-    macos: macos.contract(
-      'test/integration/provider-scenarios/macos-replay-audit.test.ts',
-      'Provider-backed integration macOS audit reports an unnamed control and leaves size unchecked',
-      'audit of a scripted app window reports the unnamed control with a ref the next press accepts and reports that macOS target size is not checked',
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario audits the scripted app window, reports its unnamed control and leaves target size unchecked',
     ),
     tvos: tvos.gap('No tvOS audit evidence exists yet'),
     web: web.contract(
@@ -1042,9 +1040,8 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:automation-input',
       'an 800ms hold increments the durable long-press counter',
     ),
-    macos: macos.live(
-      'provider:macos-desktop',
-      'the provider scenario sends the 800ms hold at the requested point to the scripted runner',
+    macos: macos.gap(
+      'An 800ms hold on macOS 27.3.1 answered "Tapped" and the app did not react (live run in #6106), so no evidence shows a macOS long press taking effect',
     ),
     tvos: tvos.gap('No tvOS-specific long-press command evidence exists yet'),
     web: web.contract(

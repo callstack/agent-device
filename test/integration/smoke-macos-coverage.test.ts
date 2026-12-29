@@ -13,6 +13,7 @@ import {
 } from './support/coverage-classification.ts';
 import type { MacOsLiveScenario } from './macos-e2e/live-scenarios.ts';
 import {
+  MACOS_COVERAGE_GAP_ISSUE,
   MACOS_LIVE_SCENARIOS,
   MACOS_PLATFORM_COVERAGE,
   MACOS_PLATFORM_COVERAGE_CLASSIFICATION_SUMMARY,
@@ -29,7 +30,7 @@ test('macOS coverage declarations cover exactly the public catalog with an asser
   for (const command of publicCommands) {
     const entry = MACOS_PLATFORM_COVERAGE[command];
     assert.ok(entry.assertion.trim().length > 0, `${command} needs an observable assertion`);
-    if (entry.level === 'accepted-gap') {
+    if (entry.level === 'known-gap' || entry.level === 'accepted-gap') {
       continue;
     }
     assert.ok(entry.owner.path.trim().length > 0, `${command} needs an evidence path`);
@@ -91,7 +92,7 @@ test('macOS live declarations name commands present in their scenario source fil
 
 test('macOS non-live evidence declarations name an existing file containing the evidence test text', () => {
   for (const [command, entry] of Object.entries(MACOS_PLATFORM_COVERAGE)) {
-    if (entry.level === 'live' || entry.level === 'accepted-gap') {
+    if (entry.level === 'live' || entry.level === 'known-gap' || entry.level === 'accepted-gap') {
       continue;
     }
     const evidencePath = path.resolve(entry.owner.path);
@@ -102,6 +103,15 @@ test('macOS non-live evidence declarations name an existing file containing the 
       `${command} owner file lacks the evidence test text: ${entry.owner.test}`,
     );
   }
+});
+
+test('macOS known gaps use one grouped tracking issue', () => {
+  const gapIssues = new Set(
+    Object.values(MACOS_PLATFORM_COVERAGE)
+      .filter((entry) => entry.level === 'known-gap')
+      .map((entry) => entry.trackingIssue),
+  );
+  assert.deepEqual([...gapIssues], [MACOS_COVERAGE_GAP_ISSUE]);
 });
 
 test('macOS coverage report persists the manifest rollup and live command list', async () => {

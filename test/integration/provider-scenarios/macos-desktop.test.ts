@@ -103,6 +103,19 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
         'agent-device-provider-scenario-macos-scaled',
         'png',
       );
+      const replayScriptPath = createProviderScenarioTempPath(
+        'agent-device-provider-scenario-macos-replay',
+        'ad',
+      );
+      fs.writeFileSync(
+        replayScriptPath,
+        [
+          'context platform=macos',
+          'is exists "role=button label=General"',
+          'click "role=button label=General"',
+          '',
+        ].join('\n'),
+      );
       try {
         await runProviderScenario(daemon, [
           {
@@ -197,7 +210,7 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
             positionals: ['snapshot'],
             expectData: {
               baselineInitialized: false,
-              summary: { additions: 1, removals: 1, unchanged: 2 },
+              summary: { additions: 1, removals: 1, unchanged: 3 },
             },
             assert: (diff) => {
               const lines = diff.json?.result?.data?.lines as Array<{ kind: string; text: string }>;
@@ -215,12 +228,6 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
             command: 'fill',
             positionals: ['label=Search', 'Wi-Fi'],
             expectData: { x: 110, y: 74, text: 'Wi-Fi' },
-          },
-          {
-            name: 'long press sidebar row coordinates',
-            command: 'longpress',
-            positionals: ['110', '124', '800'],
-            expectData: { x: 110, y: 124, durationMs: 800 },
           },
           {
             name: 'swipe app window coordinates',
@@ -243,6 +250,27 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
               assert.equal(search?.data?.node?.value, 'Wi-Fi', JSON.stringify(batch.json));
               assert.equal(general?.data?.pass, true, JSON.stringify(batch.json));
             },
+          },
+          {
+            name: 'audit app window without a size check',
+            command: 'audit',
+            assert: (audit) => {
+              const data = audit.json?.result?.data;
+              // The unnamed button is 20x20, so a checked size would add a `small-target` finding.
+              assert.deepEqual(
+                data?.findings?.map(({ kind, ref }: { kind: string; ref: string }) => [kind, ref]),
+                [['missing-name', '@e4']],
+              );
+              assert.match(String(data?.limitations), /Target size was not checked/);
+            },
+          },
+          {
+            // Without an open session or a device selector, replay steps drive the real Mac.
+            name: 'replay script steps against the open app session',
+            command: 'replay',
+            positionals: [replayScriptPath],
+            flags: { platform: 'macos' },
+            expectData: { replayed: 2 },
           },
           {
             name: 'read logs path',
@@ -697,6 +725,7 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
       } finally {
         fs.rmSync(screenshotPath, { force: true });
         fs.rmSync(scaledScreenshotPath, { force: true });
+        fs.rmSync(replayScriptPath, { force: true });
       }
       assertMacOsSettingsSnapshotRequests(runnerTranscript);
       runnerTranscript.assertComplete();

@@ -2,6 +2,7 @@ import { projectCoverage } from '../command-coverage/declarations.ts';
 import type { PublicCommand } from '../command-coverage/entries.ts';
 import { buildCoverageClassificationSummary } from '../support/coverage-classification.ts';
 
+export { MACOS_COVERAGE_GAP_ISSUE } from '../command-coverage/evidence.ts';
 export { MACOS_LIVE_SCENARIOS } from './live-scenarios.ts';
 
 /**

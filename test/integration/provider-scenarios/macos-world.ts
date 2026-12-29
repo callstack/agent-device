@@ -68,7 +68,7 @@ export async function createMacOsDesktopWorld(
 }
 
 /** One exact request the scripted XCTest runner answers for the System Settings session. */
-export function macOsSettingsRunnerEntry(
+function macOsSettingsRunnerEntry(
   request: { command: string } & Record<string, unknown>,
   result: () => Record<string, unknown> = () => ({}),
 ): ProviderScenarioProviderEntry {
@@ -112,6 +112,7 @@ export function macOsSettingsWindowRunnerEntries(): ProviderScenarioProviderEntr
       result: () => ({ nodes: settingsWindowNodes(searchText), truncated: false }),
     },
     macOsSettingsRunnerEntry({ command: 'tap', x: 110, y: 74 }),
+    macOsSettingsRunnerEntry({ command: 'tap', x: 110, y: 124 }),
     macOsSettingsRunnerEntry(
       { command: 'type', text: 'blue', delayMs: 0, textEntryMode: 'append' },
       () => {
@@ -126,7 +127,6 @@ export function macOsSettingsWindowRunnerEntries(): ProviderScenarioProviderEntr
         return {};
       },
     ),
-    macOsSettingsRunnerEntry({ command: 'longPress', x: 110, y: 124, durationMs: 800 }),
     macOsSettingsRunnerEntry({ command: 'gestureViewport' }, () => ({
       x: 0,
       y: 0,
@@ -168,6 +168,13 @@ function settingsWindowNodes(searchText: string) {
       label: 'General',
       hittable: true,
       rect: { x: 20, y: 100, width: 180, height: 48 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      type: 'Button',
+      hittable: true,
+      rect: { x: 300, y: 100, width: 20, height: 20 },
     },
   ];
 }
