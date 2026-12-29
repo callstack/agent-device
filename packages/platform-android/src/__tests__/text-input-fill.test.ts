@@ -344,6 +344,43 @@ test('fillAndroid returns target-bound unconfirmed evidence when an input mask r
   assert.equal(calls.length, 1, 'an ambiguous committed fill must not be repeated');
 });
 
+test('fillAndroid reports an empty field the app formats into its hint string as unconfirmed, with no old value', async () => {
+  let filled = false;
+  const phoneHintXml = (hintShowing: boolean) =>
+    `<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" text="(555) 123-4567" hint="(555) 123-4567" hint-showing="${hintShowing}" resource-id="com.example:id/phone" focused="true" bounds="[0,0][200,100]"/></hierarchy>`;
+  await withAndroidAdbProvider(
+    {
+      snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+      exec: createAndroidSnapshotHelperExecutor({
+        exec: async (args) => {
+          throw new Error(`unexpected adb call: ${args.join(' ')}`);
+        },
+        captureXml: () => phoneHintXml(!filled),
+      }),
+      text: async () => {
+        filled = true;
+      },
+    },
+    { serial: ANDROID_EMULATOR.id },
+    async () => {
+      const result = await fillAndroid(ANDROID_EMULATOR, 100, 50, '5551234567');
+
+      assert.deepEqual(result, {
+        verification: 'unconfirmed',
+        requested: '5551234567',
+        before: null,
+        after: '(555) 123-4567',
+        target: {
+          resourceId: 'com.example:id/phone',
+          className: 'android.widget.EditText',
+          packageName: 'com.example',
+          rect: { x: 0, y: 0, width: 200, height: 100 },
+        },
+      });
+    },
+  );
+});
+
 test('fillAndroid fails, not unconfirmed, when a fill leaves a pre-filled field on its hint', async () => {
   let hintShowing = false;
   await withAndroidAdbProvider(
