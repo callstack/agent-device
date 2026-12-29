@@ -1,3 +1,4 @@
+import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { ScrollDirection } from './scroll-gesture.ts';
 import type { SessionSurface } from './session-surface.ts';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
@@ -14,17 +15,25 @@ export type WebScreenshotOptions = {
   surface?: SessionSurface;
 };
 
+export const WEB_SNAPSHOT_REASONS = {
+  // A compound selector required a test ID that the browser could not read.
+  testIdReadFailed: { reason: 'web-test-id-read-failed' },
+} as const satisfies ReasonTable<'web provider'>;
+
 export type WebSnapshotOptions = {
   interactiveOnly?: boolean;
   depth?: number;
   scope?: string;
   includeRects?: boolean;
+  requireTestIds?: boolean;
+  testIdsOnly?: boolean;
   surface?: SessionSurface;
   signal?: AbortSignal;
 };
 
 export type WebSnapshotResult = {
   nodes: RawSnapshotNode[];
+  testIds?: readonly string[];
   truncated?: boolean;
 };
 

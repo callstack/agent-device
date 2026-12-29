@@ -1540,6 +1540,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `web-test-id-read-failed` | A compound selector required a test ID that the browser could not read. |
 | `web-provider-missing` | A web-device request arrived with no composed provider for it. |
 
 ### Web session naming

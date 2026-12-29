@@ -12,8 +12,7 @@ import {
   absenceUnreadableError,
 } from '@agent-device/selectors/absence-observation-errors';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
-import { resolveAbsenceObservationState } from '@agent-device/selectors/absence-observation-resolution';
-import { deriveSelectorCapturePolicy } from './selector-capture-policy.ts';
+import { observeAbsence } from './selector-capture-policy.ts';
 import type {
   SelectorWaitOperations,
   SelectorWaitRuntime,
@@ -44,43 +43,31 @@ export async function waitForAbsent<Runtime extends SelectorWaitRuntime>(
     isUnreadableError: isWaitAbsentUnreadableError,
     preserveUnreadableOnStall: true,
   });
-  const capturePolicy = deriveSelectorCapturePolicy(
-    'absent',
-    runtime.backend.platform,
-    selectorExpression,
-  );
   let present: PresentObservation | undefined;
   let deadline: WaitPollDeadline | undefined;
 
   while (polling.hasTimeRemaining()) {
     const poll = await polling.capture(async (signal) => {
       try {
-        const capture = await operations.captureSnapshot(
+        const context = { ...options, signal };
+        const { observation } = await observeAbsence(
           runtime,
-          { ...options, signal },
-          {
-            updateSession: true,
-            includeHiddenContentHints: false,
-            ...capturePolicy,
-          },
-        );
-        const { observation } = await resolveAbsenceObservationState(
-          capture.snapshot,
+          context,
+          'wait',
           selectorExpression,
-          runtime.backend.platform,
+          (policy) =>
+            operations.captureSnapshot(runtime, context, {
+              updateSession: true,
+              includeHiddenContentHints: false,
+              ...policy,
+            }),
         );
         if (isUnprovableAbsence(observation.kind)) {
           throw absenceObservationError(selectorExpression, observation, 'wait');
         }
         return observation;
       } catch (error) {
-        if (
-          isUnreadableCaptureContentError(error) ||
-          (capturePolicy.includeRects &&
-            error instanceof AppError &&
-            error.details?.identifierUnreadable === true &&
-            error.details?.retriable !== true)
-        ) {
+        if (isUnreadableCaptureContentError(error)) {
           throw absenceUnreadableError(selectorExpression, error, 'wait');
         }
         throw error;
@@ -142,6 +129,6 @@ function isWaitAbsentUnreadableError(error: unknown): boolean {
   return (
     details?.command === 'wait' &&
     details.predicate === 'absent' &&
-    isUnprovableAbsence(details.observation)
+    (isUnprovableAbsence(details.observation) || details.observation === 'unreadable')
   );
 }

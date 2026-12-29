@@ -70,6 +70,7 @@ export async function captureSelectorSnapshot(
     updateSession: boolean;
     scope?: string;
     includeRects?: boolean;
+    requireTestIds?: boolean;
     interactiveOnly?: boolean;
     includeHiddenContentHints?: boolean;
     preferredBackend?: SnapshotPreferredBackend;
@@ -105,6 +106,7 @@ export async function captureSelectorSnapshot(
           raw: options.raw,
         }),
     includeRects: captureOptions.includeRects,
+    ...(captureOptions.requireTestIds ? { requireTestIds: true } : {}),
     ...(captureOptions.preferredBackend
       ? { preferredBackend: captureOptions.preferredBackend }
       : {}),

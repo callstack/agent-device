@@ -1,7 +1,10 @@
 import { snapshotFlagsFromOptions } from '@agent-device/kernel/snapshot';
 import type { BackendSnapshotOptions } from './backend.ts';
 
-type RoutedSnapshotOption = keyof Omit<BackendSnapshotOptions, 'includeRects' | 'outPath'>;
+type RoutedSnapshotOption = keyof Omit<
+  BackendSnapshotOptions,
+  'includeRects' | 'requireTestIds' | 'outPath'
+>;
 
 /**
  * Which backend snapshot options route as request flags. Still pinned to

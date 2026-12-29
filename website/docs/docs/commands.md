@@ -1621,7 +1621,7 @@ agent-device is text 'id="greeting"' "Welcome back"
 - `is text` compares the same text that `get text` prints. When a selector matches several elements, both answer only if every match shows the same complete, non-empty text; otherwise they fail with `AMBIGUOUS_MATCH`.
 - `is visible` passes when the element is in the visible viewport. `is exists` only checks that the selector matches.
 - `is checked` passes only on a switch, checkbox, or radio that is explicitly checked. An iOS `mixed` state fails it.
-- On Web, `is absent` and `wait absent` read `data-testid` when any selector alternative uses `id`. A failed attribute read cannot prove absence.
+- On web, `is absent` and `wait absent` check `data-testid` across the page and readable frames, including elements without snapshot refs. An unreadable frame prevents proof of absence by ID. When an ID exists, a compound selector such as `id=reply-beta role=button` also checks the snapshot.
 - `is absent` passes only when a complete, readable, settled capture has zero matches. It does not mean hidden, and it refuses `--scope` and `--depth`.
 - Any other predicate about one element fails with `AMBIGUOUS_MATCH` when the selector matches several nodes; that is not a missing element. The error lists up to five candidate refs, so you can act on one directly. See [Selectors](/docs/selectors#find-an-element).
 - On iOS, React Native text appears as two nodes with the same label. `is`, `get attrs`, and replay treat the pair as one; `find ... list` and `snapshot --json` show both.

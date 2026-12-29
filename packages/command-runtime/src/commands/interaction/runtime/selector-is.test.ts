@@ -178,10 +178,15 @@ test('web is absent reads test IDs only for selectors that need them', async () 
   const button = { index: 0, depth: 0, type: 'Button', label: 'Reply' };
   const snapshot = makeSnapshotState([button]);
   let captures = 0;
+  let reads = 0;
   let captureOptions: BackendSnapshotOptions | undefined;
   const device = createAgentDevice({
     backend: {
       platform: 'web',
+      readTestIds: async () => {
+        reads += 1;
+        return [' Reply-Beta '];
+      },
       captureSnapshot: async (_context, options) => {
         captures += 1;
         captureOptions = options;
@@ -207,6 +212,7 @@ test('web is absent reads test IDs only for selectors that need them', async () 
     matches: 0,
   });
   assert.equal(captures, 1);
+  assert.equal(reads, 0);
   assert.equal(captureOptions?.includeRects, false);
   assert.equal(captureOptions?.depth, undefined);
   assert.equal(captureOptions?.scope, undefined);
@@ -215,6 +221,12 @@ test('web is absent reads test IDs only for selectors that need them', async () 
     device.selectors.is({ predicate: 'absent', selector: 'label=Gone || id=reply-beta' }),
     (error: unknown) => error instanceof AppError && error.details?.observation === 'present',
   );
+
+  assert.equal(captureOptions?.includeRects, false);
+  await device.selectors.is({ predicate: 'absent', selector: 'id=missing role=button' });
+  assert.equal(captures, 2);
+  await device.selectors.is({ predicate: 'absent', selector: 'id=reply-beta label=Other' });
+  assert.equal(captureOptions?.requireTestIds, true);
 });
 
 test('runtime is absent reports one matching node without visibility or geometry claims', async () => {

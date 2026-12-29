@@ -192,6 +192,8 @@ export type SnapshotOptions = BaseSnapshotOptions & {
   appBundleId?: string;
   signal?: AbortSignal;
   includeRects?: boolean;
+  requireTestIds?: boolean;
+  testIdsOnly?: boolean;
   includeHiddenContentHints?: boolean;
   keepVerticalScrollers?: true;
   surface?: SessionSurface;
@@ -309,6 +311,7 @@ export type KeyboardEnterResult =
  */
 export type SnapshotResult = Omit<InteractorSnapshotCapture, 'backend' | 'nodes'> & {
   nodes?: RawSnapshotNode[];
+  testIds?: readonly string[];
   comparisonIdentity?: IosSnapshotComparisonIdentity;
   /**
    * Set when the capture describes an in-place iOS system surface (a web sign-in sheet) presented

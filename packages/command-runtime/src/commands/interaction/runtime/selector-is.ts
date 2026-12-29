@@ -10,7 +10,7 @@ import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pip
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
-import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import type { RuntimeCommand } from '../../runtime-types.ts';
 import { assertExpectedResolvedTarget } from './replay-target-guard.ts';
@@ -23,12 +23,9 @@ import {
   refuseClippedText,
   selectorNotFoundFailure,
 } from './selector-read-shared.ts';
-import { deriveSelectorCapturePolicy } from './selector-capture-policy.ts';
+import { deriveSelectorCapturePolicy, observeAbsence } from './selector-capture-policy.ts';
 import { absenceCaptureOptionRefusal } from '@agent-device/selectors/absence-observation';
-import {
-  absenceCaptureOptionError,
-  absenceUnreadableError,
-} from '@agent-device/selectors/absence-observation-errors';
+import { absenceCaptureOptionError } from '@agent-device/selectors/absence-observation-errors';
 import { resolveAbsenceObservation } from '@agent-device/selectors/absence-observation-resolution';
 
 export type IsCommandOptions = CommandContext &
@@ -59,45 +56,26 @@ export const isCommand: RuntimeCommand<IsCommandOptions, IsCommandResult> = asyn
   const admitted = checkIsPredicate(options.predicate);
   if (!admitted.ok) throw new AppError(admitted.code, admitted.message, { hint: admitted.hint });
   const predicate = admitted.predicate;
+  const selectorExpression = options.selector;
   if (predicate === 'absent') {
     const refusedOption = absenceCaptureOptionRefusal(options);
-    if (refusedOption) {
-      throw absenceCaptureOptionError(refusedOption);
-    }
+    if (refusedOption) throw absenceCaptureOptionError(refusedOption);
+    const resolved = await observeAbsence(runtime, options, 'is', selectorExpression, (policy) =>
+      captureSelectorSnapshot(runtime, options, { updateSession: true, ...policy }),
+    );
+    return resolveAbsenceObservation(resolved, selectorExpression);
   }
   if (predicate === 'text' && !options.expectedText) {
     throw new AppError('INVALID_ARGS', IS_TEXT_VALUE_REQUIRED_MESSAGE);
   }
-  const selectorExpression = options.selector;
-  const capture = await captureIsSnapshot(runtime, options, predicate, selectorExpression);
+  const capture = await captureSelectorSnapshot(runtime, options, {
+    updateSession: true,
+    ...deriveSelectorCapturePolicy(predicate),
+  });
   if (predicate === 'exists')
     return await resolveExistsPredicate(runtime, capture, selectorExpression);
-  if (predicate === 'absent') {
-    return await resolveAbsenceObservation(
-      capture.snapshot,
-      selectorExpression,
-      runtime.backend.platform,
-    );
-  }
   return await resolveAssertedPredicate(runtime, options, capture, predicate, selectorExpression);
 };
-
-async function captureIsSnapshot(
-  runtime: AgentDeviceRuntime,
-  options: IsCommandOptions,
-  predicate: IsPredicate,
-  selectorExpression: string,
-): Promise<CapturedSnapshot> {
-  try {
-    return await captureSelectorSnapshot(runtime, options, {
-      updateSession: true,
-      ...deriveSelectorCapturePolicy(predicate, runtime.backend.platform, selectorExpression),
-    });
-  } catch (error) {
-    if (predicate !== 'absent' || isRequestCanceledError(error)) throw error;
-    throw absenceUnreadableError(selectorExpression, error);
-  }
-}
 
 async function resolveExistsPredicate(
   runtime: AgentDeviceRuntime,

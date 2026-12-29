@@ -1,6 +1,7 @@
 import { AppError } from '@agent-device/kernel/errors';
 import { findNodeByRef, normalizeRef, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { DaemonWaitTarget } from '@agent-device/contracts/daemon-command-surface';
+import type { AgentDeviceBackend } from '@agent-device/contracts/backend';
 import type { PublicPlatform } from '@agent-device/kernel/device';
 import type { CapturedSnapshot } from './selector-read-shared.ts';
 import { checkWaitText, STALE_REF_HINT } from '@agent-device/selectors';
@@ -53,6 +54,7 @@ export type WaitCommandResult =
 export type SelectorWaitRuntime = {
   backend: {
     platform: PublicPlatform;
+    readTestIds?: AgentDeviceBackend['readTestIds'];
     /**
      * The backend's native text reading, present only when the bound runtime advertised the
      * conditional `findText` operation. It is consulted first and is authoritative ONLY when it
@@ -84,6 +86,7 @@ export type SelectorWaitOperations<Runtime extends SelectorWaitRuntime> = {
       updateSession: boolean;
       scope?: string;
       includeRects?: boolean;
+      requireTestIds?: boolean;
       interactiveOnly?: boolean;
       includeHiddenContentHints?: boolean;
     },

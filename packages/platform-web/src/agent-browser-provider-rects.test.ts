@@ -62,12 +62,19 @@ test('agent-browser provider fetches snapshot geometry in one batch for the whol
     ]);
     assertGeometryRects(snapshot);
     assert.deepEqual(
-      snapshot.nodes.map((node) => node.identifierUnreadable),
-      [true, undefined, undefined, undefined],
-    );
-    assert.deepEqual(
       snapshot.nodes.map((node) => node.identifier),
       [undefined, 'name', undefined, 'docs'],
+    );
+  });
+});
+
+test('compound absence cannot use a partial test ID batch', async () => {
+  await withWebProvider(async (provider) => {
+    await assert.rejects(
+      withCommandExecutorOverride(geometryExecutor([]), () =>
+        provider.snapshot({ includeRects: true, requireTestIds: true }),
+      ),
+      (error: unknown) => error instanceof AppError && error.code === 'COMMAND_FAILED',
     );
   });
 });
@@ -214,7 +221,6 @@ test('agent-browser provider refuses snapshot geometry when the batch resolves n
         error instanceof AppError &&
         error.code === 'COMMAND_FAILED' &&
         error.details?.reason === 'snapshot-refs-unmeasurable' &&
-        error.details?.identifierUnreadable === true &&
         error.details?.measuredRects === 0,
     );
   });
@@ -256,10 +262,7 @@ test('agent-browser provider refuses geometry when the batch answers with an obj
               : snapshotPayload(),
           async () => await provider.snapshot({ includeRects: true }),
         ),
-      (error: unknown) =>
-        error instanceof AppError &&
-        error.details?.identifierUnreadable === true &&
-        refusedFor('batch-result-not-a-list')(error),
+      refusedFor('batch-result-not-a-list'),
     );
   });
 });

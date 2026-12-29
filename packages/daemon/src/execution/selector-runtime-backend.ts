@@ -37,6 +37,7 @@ import { getRequestSignal } from '@agent-device/host-kit/request';
 import { snapshotOptionsToFlags } from '@agent-device/contracts/backend-snapshot-options';
 import type { RequestCaptureProof } from '../core/capture-disclosure.ts';
 import { checkIsArgs } from '@agent-device/selectors';
+import { AppError } from '@agent-device/kernel/errors';
 import { noActiveSessionError } from '@agent-device/kernel/contracts';
 
 export type SelectorRuntimeParams = {
@@ -208,6 +209,21 @@ function createSelectorBackend(params: SelectorRuntimeDeviceParams): AgentDevice
   });
   return {
     platform: publicPlatformString(device),
+    ...(device.platform === 'web'
+      ? {
+          readTestIds: async (context: BackendCommandContext) => {
+            const result = await boundOperations.capture({
+              options: { testIdsOnly: true, surface: session?.surface },
+              execution: runnerExecution,
+              signal: context.signal,
+            });
+            if (!result.testIds || result.truncated) {
+              throw new AppError('COMMAND_FAILED', 'Web capture did not report all test IDs.');
+            }
+            return result.testIds;
+          },
+        }
+      : {}),
     captureSnapshot: async (context, options): Promise<BackendSnapshotResult> => {
       const flags = {
         ...req.flags,
@@ -227,6 +243,7 @@ function createSelectorBackend(params: SelectorRuntimeDeviceParams): AgentDevice
         signal: context.signal,
         snapshotScope,
         includeRects,
+        requireTestIds: options?.requireTestIds,
         cache: {
           forceFresh: needsFreshSnapshot,
           useSessionSnapshot: true,

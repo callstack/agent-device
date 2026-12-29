@@ -96,46 +96,50 @@ test('wait absent succeeds immediately when the selector has zero matches', asyn
   assert.deepEqual(result, { kind: 'absent', waitedMs: 0 });
 });
 
-test('web wait absent reads test IDs on each poll until the button disappears', async () => {
-  const device = absentDevice([], 'web');
-  let captures = 0;
-  device.backend.captureSnapshot = async (_context, options) => {
-    assert.equal(options?.includeRects, true);
-    return ++captures === 1 ? snapshot('Removed') : snapshot();
-  };
-
+test('web ID-only waits read the page on each poll without capturing a tree', async () => {
+  const device = absentDevice([snapshot()], 'web');
+  let reads = 0;
+  device.backend.readTestIds = async () => (++reads === 1 ? ['loading-spinner'] : []);
+  device.backend.captureSnapshot = async () => assert.fail('ID-only checks need no tree');
   const result = await device.selectors.wait({
-    target: { kind: 'absent', selector: 'id=removed', timeoutMs: 1000 },
+    target: { kind: 'absent', selector: 'id=loading-spinner', timeoutMs: 1000 },
   });
-
   assert.equal(result.kind, 'absent');
-  assert.equal(captures, 2);
+  assert.equal(reads, 2);
 });
 
-test('web wait absent cannot prove a missing ID after a failed attribute read', async () => {
-  const unreadable = makeSnapshotState([
-    { index: 0, depth: 0, type: 'Button', label: 'Reply', identifierUnreadable: true },
-  ]);
-  for (const capture of [
-    { snapshot: unreadable },
-    new AppError('COMMAND_FAILED', 'batch failed', { identifierUnreadable: true }),
-  ]) {
-    const device = absentDevice([capture], 'web');
-    await assert.rejects(
-      device.selectors.wait({
-        target: { kind: 'absent', selector: 'id=reply-beta', timeoutMs: 300 },
-      }),
-      (error: unknown) => error instanceof AppError && error.details?.observation === 'unreadable',
-    );
-  }
+test('web wait absent retries unreadable documents without treating them as empty', async () => {
+  const device = absentDevice([snapshot()], 'web');
+  device.backend.readTestIds = async () => {
+    throw new AppError('COMMAND_FAILED', 'unreadable frame');
+  };
+  await assert.rejects(
+    device.selectors.wait({ target: { kind: 'absent', selector: 'id=toast', timeoutMs: 300 } }),
+    (error: unknown) => error instanceof AppError && error.details?.observation === 'unreadable',
+  );
 });
 
-test('web wait absent preserves failures before the ID batch', async () => {
+test('a mixed selector cannot disappear between the DOM and tree reads', async () => {
+  const device = absentDevice([snapshot()], 'web');
+  let ids: string[] = [];
+  device.backend.readTestIds = async () => ids;
+  device.backend.captureSnapshot = async () => {
+    ids = ['reply-beta'];
+    return snapshot('Reply');
+  };
+  await assert.rejects(
+    device.selectors.is({ predicate: 'absent', selector: 'id=reply-beta || label=Loading' }),
+    (error: unknown) => error instanceof AppError && error.details?.observation === 'unsettled',
+  );
+});
+
+test('web compound waits preserve snapshot failures after a successful DOM read', async () => {
   const failure = new AppError('COMMAND_FAILED', 'invalid snapshot');
   const device = absentDevice([failure], 'web');
+  device.backend.readTestIds = async () => ['toast'];
   await assert.rejects(
     device.selectors.wait({
-      target: { kind: 'absent', selector: 'id=reply-beta', timeoutMs: 300 },
+      target: { kind: 'absent', selector: 'id=toast label=Saved', timeoutMs: 300 },
     }),
     (error: unknown) => error === failure,
   );

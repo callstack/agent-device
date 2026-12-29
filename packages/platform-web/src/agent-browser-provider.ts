@@ -5,7 +5,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   AppError,
   commandFailureDetails,
-  isRequestCanceledError,
   type DispatchDisclosure,
   discloseDispatchAfterSteps,
 } from '@agent-device/kernel/errors';
@@ -33,6 +32,7 @@ import {
   type JsonObject,
 } from './json-utils.ts';
 import type { WebToolbox } from './toolbox.ts';
+import { WEB_SNAPSHOT_REASONS } from '@agent-device/contracts/web-provider';
 import type {
   WebProvider,
   WebSnapshotOptions,
@@ -338,16 +338,42 @@ async function movePointer(send: AgentBrowserSend, x: number, y: number): Promis
   await send(['mouse', 'move', String(Math.round(x)), String(Math.round(y))]);
 }
 
+// Keep selector values out of the page script. A cross-origin frame has no readable document.
+const READ_TEST_IDS = `(() => {
+  const ids = [];
+  const roots = [document];
+  for (const root of roots) {
+    for (const element of root.querySelectorAll('*')) {
+      const id = element.getAttribute('data-testid');
+      if (id !== null) ids.push(id);
+      if (element.shadowRoot) roots.push(element.shadowRoot);
+      if (element.matches('iframe,frame')) {
+        if (!element.contentDocument) return null;
+        roots.push(element.contentDocument);
+      }
+    }
+  }
+  return ids;
+})()`;
+
 async function captureAgentBrowserSnapshot(
   runJson: AgentBrowserRunJson,
   options: WebSnapshotOptions | undefined,
 ): Promise<WebSnapshotResult> {
+  if (options?.testIdsOnly) {
+    const data = await runJson(['eval', READ_TEST_IDS]);
+    const testIds = readProperty(data, 'result');
+    if (!Array.isArray(testIds) || !testIds.every((id) => typeof id === 'string')) {
+      throw new AppError('COMMAND_FAILED', 'Could not read test IDs from every web frame.');
+    }
+    return { nodes: [], testIds };
+  }
   const data = await runJson(buildSnapshotArgs(options));
   return await normalizeAgentBrowserSnapshot(
     data,
     options?.includeRects
       ? {
-          details: (refs) => fetchRefDetails(runJson, refs),
+          details: (refs) => fetchRefDetails(runJson, refs, options.requireTestIds),
           frameContentInsets: (frameRefs) =>
             readRefsInBatches(runJson, frameRefs, 'styles', parseFrameContentInset),
         }
@@ -416,29 +442,19 @@ async function readRefsInBatches<T>(
 async function fetchRefDetails(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
+  requireTestIds: boolean | undefined,
 ): Promise<Map<string, SnapshotRefDetails>> {
   // A capture with no addressable node asks nothing, which is also what keeps it from tripping the
   // refusal below: nothing failed, there was nothing to measure.
-  let details: Map<string, SnapshotRefDetails>;
-  try {
-    details = await readRefsInBatches(runJson, refs, 'box', (box, attr) => {
-      const value = attr?.success ? readProperty(attr.result, 'value') : undefined;
-      return {
-        rect: parseRect(box),
-        identifier: typeof value === 'string' ? value : undefined,
-        identifierUnreadable: value !== null && typeof value !== 'string',
-      };
-    });
-  } catch (error) {
-    if (
-      error instanceof AppError &&
-      error.code === 'COMMAND_FAILED' &&
-      !isRequestCanceledError(error)
-    ) {
-      error.details = { ...error.details, identifierUnreadable: true };
+  const details = await readRefsInBatches(runJson, refs, 'box', (box, attr) => {
+    const value = attr?.success ? readProperty(attr.result, 'value') : undefined;
+    if (requireTestIds && value !== null && typeof value !== 'string') {
+      throw new AppError('COMMAND_FAILED', 'Could not read a required web test ID.', {
+        reason: WEB_SNAPSHOT_REASONS.testIdReadFailed.reason,
+      });
     }
-    throw error;
-  }
+    return { rect: parseRect(box), identifier: typeof value === 'string' ? value : undefined };
+  });
   if (refs.length > 0 && ![...details.values()].some((detail) => detail.rect)) {
     // An element the backend CAN see measures as a box even when it is hidden or zero-sized, so a
     // capture whose every ref failed answered to a ref namespace the snapshot does not publish —
@@ -454,7 +470,6 @@ async function fetchRefDetails(
         reason: AGENT_BROWSER_REFUSAL_REASONS.snapshotRefsUnmeasurable.reason,
         requestedRefs: refs.length,
         measuredRects: 0,
-        identifierUnreadable: [...details.values()].some((detail) => detail.identifierUnreadable),
         hint: AGENT_BROWSER_DOCTOR_HINT,
       },
     );

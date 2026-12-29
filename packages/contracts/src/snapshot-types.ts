@@ -57,6 +57,7 @@ export type InteractorSnapshotCapture = {
 };
 export type BackendSnapshotOptions = SnapshotOptions & {
   includeRects?: boolean;
+  requireTestIds?: boolean;
   includeHiddenContentHints?: boolean;
   outPath?: string;
 };
