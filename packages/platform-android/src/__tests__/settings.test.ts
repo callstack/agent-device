@@ -45,35 +45,49 @@ test('setAndroidSetting appearance toggle rejects unknown current mode output', 
   );
 });
 
-test('setAndroidSetting clear-app-state clears package data and waits out the removed-task kill', async () => {
-  vi.useFakeTimers();
-  try {
-    await withFakeAdb(
-      (args) => {
-        const flat = args.join(' ');
-        if (flat === 'shell pm list packages') return 'package:com.example.app\n';
-        if (flat === 'shell am force-stop com.example.app') return '';
-        if (flat === 'shell pm clear com.example.app') return 'Success';
-        return { stderr: `unexpected args: ${flat}`, exitCode: 1 };
-      },
-      async ({ calls, device }) => {
-        const onCleared = vi.fn();
-        const cleared = setAndroidSetting(device, 'clear-app-state', 'clear', 'com.example.app');
-        void cleared.then(onCleared);
-        await vi.advanceTimersByTimeAsync(1_000);
-        assert.equal(onCleared.mock.calls.length, 0);
-        await vi.advanceTimersByTimeAsync(1_000);
-        assert.deepEqual(await cleared, { package: 'com.example.app', cleared: true });
-        assert.deepEqual(calls, [
-          ['shell', 'pm', 'list', 'packages'],
-          ['shell', 'am', 'force-stop', 'com.example.app'],
-          ['shell', 'pm', 'clear', 'com.example.app'],
-        ]);
-      },
+/** `am stack list` with the app's own activity on top, and with another app's on top of it. */
+const APP_TASK =
+  '  taskId=7: com.example.app/com.example.app.Main bounds=[0,0][1080,2400] userId=0 visible=true topActivity=ComponentInfo{com.example.app/com.example.app.Main}\n';
+const COVERED_TASK = APP_TASK.replace(/ComponentInfo.*/, 'ComponentInfo{com.other/com.other.Main}');
+
+function clearAppStateAdb(taskLists: string[]) {
+  return (args: string[]) => {
+    const flat = args.join(' ');
+    if (flat === 'shell pm list packages') return 'package:com.example.app\n';
+    if (flat === 'shell am stack list') return taskLists.shift() ?? '';
+    if (flat === 'shell am force-stop com.example.app') return '';
+    if (flat === 'shell pm clear com.example.app') return 'Success';
+    return { stderr: `unexpected args: ${flat}`, exitCode: 1 };
+  };
+}
+
+test('setAndroidSetting clear-app-state clears only after the task on screen is gone', async () => {
+  const closing = APP_TASK.replace('visible=true', 'visible=false');
+  await withFakeAdb(
+    clearAppStateAdb([APP_TASK, closing, closing, '']),
+    async ({ calls, device }) => {
+      const result = await setAndroidSetting(device, 'clear-app-state', 'clear', 'com.example.app');
+      assert.deepEqual(result, { package: 'com.example.app', cleared: true });
+      assert.deepEqual(
+        calls.map((args) => args.slice(1, 3).join(' ')),
+        ['pm list', 'am stack', 'am force-stop', 'am stack', 'am stack', 'am stack', 'pm clear'],
+      );
+    },
+  );
+});
+
+test.each([
+  ['in the background', APP_TASK.replace('visible=true', 'visible=false')],
+  ['under another app', COVERED_TASK],
+  ['not listed', ''],
+])('setAndroidSetting clear-app-state does not wait for a task %s', async (_, tasks) => {
+  await withFakeAdb(clearAppStateAdb([tasks, tasks]), async ({ calls, device }) => {
+    await setAndroidSetting(device, 'clear-app-state', 'clear', 'com.example.app');
+    assert.deepEqual(
+      calls.map((args) => args.slice(1, 3).join(' ')),
+      ['pm list', 'am stack', 'am force-stop', 'pm clear'],
     );
-  } finally {
-    vi.useRealTimers();
-  }
+  });
 });
 
 test('canceling the pre-launch force-stop prevents pm clear', async () => {
@@ -93,7 +107,7 @@ test('canceling the pre-launch force-stop prevents pm clear', async () => {
       );
       assert.deepEqual(
         calls.map((args) => args[2]),
-        ['list', 'force-stop'],
+        ['list', 'stack', 'force-stop'],
       );
     },
   );
