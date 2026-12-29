@@ -80,19 +80,16 @@ export async function ensureAppleReady(
     return { ...device, booted: true };
   }
   const state = await simulatorState(host, device, signal);
-  let bootPerformed: DeviceBootPerformance | undefined;
+  let bootPerformed: DeviceBootPerformance = { performed: false, reason: 'already-booted' };
   if (state !== 'Booted') {
     (options.onColdBootStart ?? keepHot)();
-    const startedBoot = await bootSimulator(host, device, signal, options);
-    bootPerformed = startedBoot
-      ? { performed: true }
-      : { performed: false, reason: 'already-booted' };
+    if (await bootSimulator(host, device, signal, options)) bootPerformed = { performed: true };
   } else {
     keepHot();
   }
   // Publish the fresh observation so the boot checks later in this flow skip their own listing.
   host.deviceReadiness.appleAutomation.markBooted(device);
-  reportBoot(bootPerformed ?? { performed: false, reason: 'already-booted' });
+  reportBoot(bootPerformed);
   return { ...device, booted: true };
 }
 

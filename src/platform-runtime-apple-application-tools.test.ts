@@ -11,6 +11,7 @@ import {
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import {
   clearRequestAbortRegistration,
+  markRequestCanceled,
   registerRequestAbort,
 } from '@agent-device/host-kit/request';
 import { createAppleApplicationTools } from './platform-runtime-apple-application-tools.ts';
@@ -75,6 +76,45 @@ test('the runner session prewarm forwards the request execution, signal, and err
   );
 });
 
+async function bootReadySimulator(signal: AbortSignal): Promise<void> {
+  const keepHotHost = createAppleAutomationKeepHotHost();
+  const appleAutomation = { ...keepHotHost, wasRecentlyObservedBooted: async () => true };
+  const host = {
+    deviceReadiness: { appleAutomation },
+    screenRecording: { apple: { availability: async () => ({ available: true }) } },
+    localInteractors: {},
+    audioProbe: {},
+  };
+  const runtime = await runtimeModule.loadRuntime(host as unknown as PlatformRuntimeHost);
+  const { operations } = await runtime.bind({
+    device: iosSimulator,
+    intent: { kind: 'ordinary' },
+    scope: { signal } as never,
+  });
+  await operations.bootTarget?.({});
+}
+
+test('canceling the request ends the runner preparation that readiness started', async () => {
+  vi.mocked(prewarmAppleRunnerCache).mockClear();
+  const registration = registerRequestAbort('open-canceled')!;
+  const { signal } = registration.controller;
+  const ended = vi.fn();
+  vi.mocked(prewarmAppleRunnerCache).mockImplementationOnce(async (_device, options) => {
+    options?.signal?.addEventListener('abort', ended);
+  });
+
+  await withDiagnosticsScope({ requestId: 'open-canceled', command: 'boot' }, async () => {
+    await bootReadySimulator(signal);
+  });
+  await vi.waitFor(() => expect(prewarmAppleRunnerCache).toHaveBeenCalledOnce());
+  expect(ended).not.toHaveBeenCalled();
+  markRequestCanceled('open-canceled');
+
+  expect(ended).toHaveBeenCalledOnce();
+  clearRequestAbortRegistration(registration);
+  vi.mocked(prewarmAppleRunnerCache).mockClear();
+});
+
 test('a boot and every prewarm build for the request that scheduled them and in its runner log', async () => {
   mockPrewarmIosRunnerSession.mockClear();
   const registration = registerRequestAbort('open-1')!;
@@ -85,23 +125,7 @@ test('a boot and every prewarm build for the request that scheduled them and in 
 
   await withDiagnosticsScope(
     { session: 'default', requestId: 'open-1', command: 'boot', runnerLogPath: logPath },
-    async () => {
-      const keepHotHost = createAppleAutomationKeepHotHost();
-      const appleAutomation = { ...keepHotHost, wasRecentlyObservedBooted: async () => true };
-      const host = {
-        deviceReadiness: { appleAutomation },
-        screenRecording: { apple: { availability: async () => ({ available: true }) } },
-        localInteractors: {},
-        audioProbe: {},
-      };
-      const runtime = await runtimeModule.loadRuntime(host as unknown as PlatformRuntimeHost);
-      const { operations } = await runtime.bind({
-        device: iosSimulator,
-        intent: { kind: 'ordinary' },
-        scope: { signal: buildRequest } as never,
-      });
-      await operations.bootTarget?.({});
-    },
+    async () => await bootReadySimulator(buildRequest),
   );
   const prewarms = [
     tools.prewarmRunnerCache(iosSimulator, execution, buildRequest),
