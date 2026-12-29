@@ -98,7 +98,7 @@ async function bindSimulator(signal: AbortSignal, booted: boolean) {
   return operations;
 }
 
-test('the one runner preparation of a cold open keeps running after the request is canceled', async () => {
+test('the one runner preparation of a cold open gets no request signal', async () => {
   vi.mocked(prewarmAppleRunnerCache).mockClear();
   const registration = registerRequestAbort('open-canceled')!;
   const { signal } = registration.controller;
