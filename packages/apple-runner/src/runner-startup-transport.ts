@@ -181,9 +181,7 @@ export async function waitForRunner(
       throw canceledRunnerConnect(commandMayHaveBeenWritten);
     }
     if (isUsbmuxDeviceUnattachedError(error)) throw error;
-    if (!lastError) {
-      lastError = error;
-    }
+    lastError ??= error;
   }
   if (answered) return requireTokenEnforcingRunner(answered);
 
@@ -203,14 +201,12 @@ export async function waitForRunner(
       commandMayHaveBeenWritten,
     );
   }
-  const derivedPath = session?.xctestrunArtifact?.derived;
-  const launchedAtMs = session?.launch.local?.lease.createdAtMs;
   const testmanagerdLog =
-    device.kind === 'device' && derivedPath && launchedAtMs !== undefined
+    device.kind === 'device'
       ? (await import('./runner-testmanagerd-stall.ts')).readPhysicalTestmanagerdLog({
           device,
-          derivedPath,
-          launchedAtMs,
+          derivedPath: session?.xctestrunArtifact?.derived,
+          launchedAtMs: session?.launch.local?.lease.createdAtMs,
         })
       : undefined;
   throw withRunnerWriteEvidence(
@@ -494,6 +490,8 @@ type RunnerLaunchLogCause = Readonly<{
   message: string;
   reason: RunnerStartupFailureReason;
   hint: string;
+  fromLaunchLog: boolean;
+  extraDetails?: Readonly<{ testmanagerdLogPath: string }>;
 }>;
 
 /**
@@ -508,19 +506,34 @@ function resolveRunnerLaunchLogCause(params: {
   output: string;
   device: DeviceInfo;
   port: number;
+  testmanagerdLog?: PhysicalTestmanagerdLogRead;
 }): RunnerLaunchLogCause | undefined {
-  const classified = classifyRunnerStartupFailure(
-    new AppError('COMMAND_FAILED', params.message, {
-      stderr: params.output,
-      port: params.port,
-      ...runnerLaunchLogClassificationDetails(params.device),
-    }),
-  );
-  if (!classified.messageSuffix) return undefined;
+  const classify = (stderr: string) =>
+    classifyRunnerStartupFailure(
+      new AppError('COMMAND_FAILED', params.message, {
+        stderr,
+        port: params.port,
+        ...runnerLaunchLogClassificationDetails(params.device),
+      }),
+    );
+  const fromLaunch = classify(params.output);
+  if (fromLaunch.messageSuffix) {
+    return {
+      message: `${params.message}: ${fromLaunch.messageSuffix}`,
+      reason: fromLaunch.reason,
+      hint: fromLaunch.hint,
+      fromLaunchLog: true,
+    };
+  }
+  if (!params.testmanagerdLog) return undefined;
+  const fromTestmanagerd = classify(params.testmanagerdLog.text);
+  if (!fromTestmanagerd.messageSuffix) return undefined;
   return {
-    message: `${params.message}: ${classified.messageSuffix}`,
-    reason: classified.reason,
-    hint: classified.hint,
+    message: `${params.message}: ${fromTestmanagerd.messageSuffix}`,
+    reason: fromTestmanagerd.reason,
+    hint: fromTestmanagerd.hint,
+    fromLaunchLog: false,
+    extraDetails: { testmanagerdLogPath: params.testmanagerdLog.logPath },
   };
 }
 
@@ -538,34 +551,23 @@ function buildRunnerConnectError(params: {
 }): AppError {
   const { device, port, url, logPath, lastError, session } = params;
   const message = 'Runner did not accept connection';
-  const launchLogCause = resolveRunnerLaunchLogCause({
+  const retainLastError = lastError instanceof AppError && shouldRetainRunnerSession(lastError);
+  const cause = resolveRunnerLaunchLogCause({
     message,
     output:
       params.launchLogOutput ?? session?.launch.readLogTail(RUNNER_EARLY_EXIT_LOG_TAIL_BYTES) ?? '',
     device,
     port,
+    testmanagerdLog: retainLastError ? undefined : params.testmanagerdLog,
   });
-  if (!launchLogCause && lastError instanceof AppError && shouldRetainRunnerSession(lastError))
-    return lastError;
-  const testmanagerdCause =
-    !launchLogCause && params.testmanagerdLog
-      ? resolveRunnerLaunchLogCause({
-          message,
-          output: params.testmanagerdLog.text,
-          device,
-          port,
-        })
-      : undefined;
-  const cause = launchLogCause ?? testmanagerdCause;
+  if (!cause && retainLastError) return lastError;
   const error = new AppError('COMMAND_FAILED', cause?.message ?? message, {
     port,
     url,
     // A cause read from the launch log has to name the file the reader can check it against; the
     // request's own log is not necessarily that file (#2681).
-    logPath: launchLogCause ? (session?.runnerLogPath ?? logPath) : logPath,
-    ...(testmanagerdCause && params.testmanagerdLog
-      ? { testmanagerdLogPath: params.testmanagerdLog.logPath }
-      : {}),
+    logPath: cause?.fromLaunchLog ? (session?.runnerLogPath ?? logPath) : logPath,
+    ...cause?.extraDetails,
     lastError: lastError ? String(lastError) : undefined,
     reason:
       cause?.reason ??

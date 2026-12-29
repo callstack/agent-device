@@ -72,6 +72,7 @@ const HINT_FOR_REASON: Record<RunnerStartupFailureReason, string> = {
   device_developer_mode_disabled: IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
   device_developer_disk_image_unavailable: IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
   runner_listener_port_in_use: 'already in use',
+  testmanagerd_control_session_stalled: 'UI Automation prompt',
   build_failed_unclassified: 'clean:xcuitest',
 };
 
