@@ -421,6 +421,41 @@ test('verifyAndroidFilledTextInHierarchy accepts Android sentence autocapitaliza
   assert.equal(verification.ok, true);
 });
 
+// The keyboard opening moves the field off the fill point, so the read-back finds it only as the
+// focused input. That must hold for every field the snapshot publishes, not only an EditText class.
+test.for([
+  { name: 'an AutoCompleteTextView', attrs: 'class="android.widget.AutoCompleteTextView"' },
+  {
+    name: 'a custom class the helper reports as editable',
+    attrs: 'class="com.example.CityInput" editable="true"',
+  },
+])(
+  'verifyAndroidFilledTextInHierarchy follows $name the keyboard moved off the fill point',
+  ({ attrs }) => {
+    const verification = verifyFilledXml(
+      `<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.FrameLayout" bounds="[0,0][1080,2400]"/><node package="com.example" ${attrs} text="Ber" resource-id="com.example:id/city" focused="true" bounds="[42,1399][1038,1517]"/></hierarchy>`,
+      540,
+      2116,
+      'Ber',
+    );
+
+    assert.equal(verification.ok, true);
+    assert.equal(verification.actualInput?.resourceId, 'com.example:id/city');
+  },
+);
+
+test('verifyAndroidFilledTextInHierarchy does not take a focused non-input away from the fill point as the field', () => {
+  const verification = verifyFilledXml(
+    '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.FrameLayout" bounds="[0,0][1080,2400]"/><node package="com.example" class="android.widget.Button" text="Ber" focused="true" bounds="[42,1399][1038,1517]"/></hierarchy>',
+    540,
+    2116,
+    'Ber',
+  );
+
+  assert.equal(verification.ok, false);
+  assert.equal(verification.actualInput, null);
+});
+
 // `fill <target> ""` is the clear-field primitive (#2063). A cleared EditText carries no `text`
 // attribute at all, so the dump reads back as null while the expectation is "": without an
 // explicit empty rule the clear succeeds on the device and is still reported as text_mismatch.

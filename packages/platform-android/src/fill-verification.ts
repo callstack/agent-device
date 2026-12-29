@@ -13,6 +13,7 @@ import {
 } from './fill-diagnostics.ts';
 import { getAndroidKeyboardState } from './device-input-state.ts';
 import { isAndroidInputMethodOwnedNode } from '@agent-device/contracts/android-input-ownership';
+import { isFillableType } from '@agent-device/contracts/snapshot';
 import { captureAndroidUiHierarchy } from './snapshot.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
@@ -651,7 +652,7 @@ function androidFillCandidateFromNode(
         activeInputMethodPackage: context.activeInputMethodPackage,
       }),
     area,
-    editText: isEditTextClass(node.className ?? ''),
+    editText: isAndroidFillInput(node),
     textClipped: node.textClipped === true,
     hintShowing: node.hintShowing === true,
     placeholder: node.hint ?? null,
@@ -725,6 +726,21 @@ function androidTextAtPointInspection(scan: AndroidTextAtPointScan): AndroidText
     targetInput,
     actualInput: focusedInput ?? targetInput,
   };
+}
+
+/**
+ * The helper's editable fact, or a field class when the dump carries no such fact. The class test
+ * alone misses the fields the snapshot publishes by another class, such as an
+ * `AutoCompleteTextView`, and a field the keyboard moved off the fill point is found only as the
+ * focused input.
+ */
+function isAndroidFillInput(node: AndroidUiNodeMetadata): boolean {
+  const className = node.className ?? '';
+  return (
+    node.editable === true ||
+    isEditTextClass(className) ||
+    (className !== '' && isFillableType(className, 'android'))
+  );
 }
 
 function isEditTextClass(className: string): boolean {
