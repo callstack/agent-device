@@ -975,3 +975,11 @@ presses then alternated the value. Four relaunches with one immediate
 press each switched it on. Four repeats of the original pair each logged
 on then off. The first discrepancy remains unexplained. A delivery receipt
 does not confirm a value change. Do not retry a delivered press.
+
+Repeat the Form experiment without the accessibility identifier on a
+slim iPhone 17 with iOS 27.0. At `1d2ce6baf7`, the label selector
+refused the enclosing row as a cover. With the label-only check, the
+first press switched it on. In each of five relaunches, press by label,
+read a raw snapshot and press the named switch by its new reference.
+The app recorded exactly one on and one off transition in each round.
+These rounds do not explain the earlier missed transition with an ID.

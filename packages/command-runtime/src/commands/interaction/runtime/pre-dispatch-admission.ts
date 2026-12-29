@@ -309,7 +309,11 @@ async function refuseUnreachedTarget(
     const { toggleOwner } = resolved;
     const { receiver } = verdict;
     if (
-      toggleOwner?.identifier?.trim() &&
+      toggleOwner &&
+      (toggleOwner.identifier?.trim() ||
+        (toggleOwner.role === 'SwiftUI.AccessibilityNode' &&
+          toggleOwner.label?.trim() &&
+          toggleOwner.label !== toggleOwner.value)) &&
       receiver.type === 'Switch' &&
       receiver.identifier === toggleOwner.identifier &&
       receiver.label === toggleOwner.label &&

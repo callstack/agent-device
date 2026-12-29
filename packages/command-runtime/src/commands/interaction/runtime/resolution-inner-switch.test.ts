@@ -319,3 +319,33 @@ test.each([
     assert.deepEqual(taps, accepted ? [ON_SWITCH] : []);
   },
 );
+
+test.each([
+  { name: 'same row', change: {}, accepted: true },
+  { name: 'different label', change: { label: 'Bluetooth' }, accepted: false },
+  { name: 'new identifier', change: { identifier: 'overlay' }, accepted: false },
+  { name: 'same label elsewhere', change: { rect: SWITCH }, accepted: false },
+])(
+  'a label-only SwiftUI Toggle requires the same owner at the switch ($name)',
+  async ({ change, accepted }) => {
+    const tree = listTree(toggle({}));
+    const owner = { ...tree[3]!, role: 'SwiftUI.AccessibilityNode', identifier: undefined };
+    tree[3] = owner;
+    const { device, nodes, taps } = pressDevice(simulatorSnapshot(tree), {
+      probeTouchReceiver: async (_context, { point }) =>
+        point.x === ROW_CENTER.x
+          ? { kind: 'target' }
+          : { kind: 'other', receiver: { type: 'Switch', label: 'Wi-Fi', rect: ROW, ...change } },
+    });
+    const row = nodes.find((n) => n.type === 'Switch' && n.label === 'Wi-Fi')!;
+    const result = device.interactions.press(ref(`@${row.ref}`), { session: 'default' });
+    if (accepted) await result;
+    else
+      await assert.rejects(
+        result,
+        ({ details }: AppError) =>
+          details?.reason === 'target_covered' && details.dispatched === 'no',
+      );
+    assert.deepEqual(taps, accepted ? [ON_SWITCH] : []);
+  },
+);
