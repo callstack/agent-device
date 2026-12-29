@@ -5,16 +5,43 @@ static uint64_t alertTraits(id element) {
   return [element respondsToSelector:traits] ? ((uint64_t (*)(id, SEL))objc_msgSend)(element, traits) : 0;
 }
 
+static NSString *permissionSubject(NSString *title) {
+  BOOL request = [title hasPrefix:@"Allow “"];
+  if (!request && ![title hasPrefix:@"“"]) return nil;
+  NSUInteger start = request ? @"Allow “".length : 1;
+  NSRange end = [title rangeOfString:@"”" options:0 range:NSMakeRange(start, title.length - start)];
+  if (end.location == NSNotFound || end.location == start) return nil;
+  NSString *rest = [title substringFromIndex:NSMaxRange(end)];
+  if (![rest hasPrefix:request ? @" to " : @" "]) return nil;
+  if ([title rangeOfString:@"“" options:0 range:NSMakeRange(start, title.length - start)].location != NSNotFound ||
+      [rest containsString:@"”"]) return nil;
+  return [title substringWithRange:NSMakeRange(start, end.location - start)];
+}
+
 static BOOL namesSessionApp(NSString *title, NSString *bundle) {
+  NSString *subject = permissionSubject(title);
+  if (!subject) return NO;
   id workspace = ask(NSClassFromString(@"LSApplicationWorkspace"), "defaultWorkspace");
   NSString *match = nil;
   for (id app in ask(workspace, "allInstalledApplications")) {
     NSString *name = ask(app, "localizedName");
-    if (!name.length || ![title hasPrefix:[NSString stringWithFormat:@"“%@” ", name]]) continue;
+    if (![subject isEqualToString:name]) continue;
     if (match || ![ask(app, "bundleIdentifier") isEqual:bundle]) return NO;
     match = name;
   }
   return match != nil;
+}
+
+static NSString *dialogViewClass(id item, int pid) {
+  if (elementPid(item) != pid) return nil;
+  id ui = ask(item, "uiElement");
+  SEL raw = sel_registerName("axElement");
+  if (![ui respondsToSelector:raw]) return nil;
+  CFTypeRef ref = ((CFTypeRef (*)(id, SEL))objc_msgSend)(ui, raw);
+  CFTypeRef name = NULL;
+  int status = ref ? copyAttribute(ref, 5003, &name) : -1;
+  id value = CFBridgingRelease(name);
+  return status == 0 && [value isKindOfClass:NSString.class] ? value : nil;
 }
 
 static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
@@ -26,14 +53,19 @@ static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
   NSArray *level = ask(app, "children");
   if (!level.count) return nil;
   id dialog = nil;
-  for (int depth = 1; depth <= 3; depth++) {
+  for (int depth = 1; depth <= 5 && level.count; depth++) {
     NSMutableArray *next = [NSMutableArray array];
     if (level.count > 128) return nil;
     for (id item in level) {
-      if (alertTraits(item) & (1ULL << 56)) {
+      // Action sheets lack the alert trait. Only follow the two extra levels
+      // when UIKit presents the controller inside an app-owned popover.
+      NSString *view = !system && depth >= 3 ? dialogViewClass(item, pid) : nil;
+      if ((depth <= 3 && (alertTraits(item) & (1ULL << 56))) ||
+          [view isEqual:@"_UIAlertControllerPhoneTVMacView"]) {
         if (dialog) return nil;
         dialog = item;
-      } else if (depth < 3) {
+      } else if (depth < 3 || (depth == 3 && [view isEqual:@"_UIPopoverView"]) ||
+                 (depth == 4 && [view isEqual:@"UIView"])) {
         NSArray *children = ask(item, "children");
         if (children) [next addObjectsFromArray:children];
       }

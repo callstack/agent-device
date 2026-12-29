@@ -65,7 +65,7 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
   });
 
   test(
-    'a boot touchscreen needs matching display evidence and a lift cannot replace a modern receipt',
+    'the helper verifies permission subjects, touchscreen ownership and delivery receipts',
     async () => {
       const binary = path.join(dir, 'delivery');
       await compile([

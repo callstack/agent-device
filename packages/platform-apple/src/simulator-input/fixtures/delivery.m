@@ -22,6 +22,13 @@ static CFTypeRef property(CFTypeRef service, CFStringRef key) {
 
 int main(void) {
   @autoreleasepool {
+    assert([permissionSubject(@"Allow “Calendar” to use your location?") isEqual:@"Calendar"]);
+    assert([permissionSubject(@"“FlowFixture” Would Like to Send You Notifications") isEqual:@"FlowFixture"]);
+    assert(!permissionSubject(@"Open “Calendar” in another app?"));
+    assert(!permissionSubject(@"Allow “Calendar” and “Other” to use your location?"));
+    assert(!permissionSubject(@"Allow “Calendar” access?"));
+    assert(!permissionSubject(@"Allow “” to use your location?"));
+    assert(!permissionSubject(@"Allow “Calendar"));
     copyProperty = property;
     NSDictionary *boot = @{@"Transport": @"CoreDevice", @"Built-In": @1};
     assert(servesDisplay((__bridge CFTypeRef)boot, nil));

@@ -222,8 +222,12 @@ static WKWebView *webView(CGRect frame) {
             });
         }];
     }
-    if ([scenario isEqual:@"alert"]) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Save changes?" message:@"Choose an action." preferredStyle:UIAlertControllerStyleAlert];
+    if ([scenario isEqual:@"share"]) {
+        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[@"Example"] applicationActivities:nil];
+        [self presentViewController:share animated:YES completion:nil];
+    }
+    if ([scenario isEqual:@"alert"] || [scenario isEqual:@"sheet"]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Save changes?" message:@"Choose an action." preferredStyle:[scenario isEqual:@"sheet"] ? UIAlertControllerStyleActionSheet : UIAlertControllerStyleAlert];
         for (NSString *label in @[@"Cancel",@"Save"]) {
             [alert addAction:[UIAlertAction actionWithTitle:label style:[label isEqual:@"Cancel"] ? UIAlertActionStyleCancel : UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
                 logEvent(@"alert",@{@"choice":action.title});

@@ -1017,3 +1017,42 @@ Verification runs outside the timer.
   above the limit of 24. The repeat ended at 23.89 with a 1,984.5 ms median.
 - From the top, search and press row 92, then row 3. Each took ten passes.
   The two calls took 6,337 ms and 5,725 ms.
+
+### Action sheets and permission prompts on a slim iPhone 17, iOS 27.0
+
+Use the native-only checkout CLI with a fresh session. These checks used
+the change on top of `df2249bcc0`. Use a disposable device for the first
+launch prompts. Do not sign in or save a contact.
+
+- For each of `alert` and `sheet`, relaunch, run `alert wait 4000`, then
+  `alert accept --label Save`. Relaunch and repeat with `alert dismiss`.
+  Each run produced exactly one matching Save or Cancel callback.
+  Before the change the sheet returned `none`. The UIKit alert and sheet
+  shared a title and buttons. Only the alert exposed trait bit 56.
+  A separate AX probe on INV-0292 reproduced that distinction on iOS 26.2.
+- In Calendar, press Continue on the first launch. The location prompt
+  previously returned `undecided`. Read it with `alert get`, then run
+  `alert dismiss`. The notification prompt appeared next. Dismiss it
+  separately. Both reported Don’t Allow. The day view became readable.
+- Open Maps. With the location prompt still present, open Settings and run
+  `alert dismiss`. It returned `alert_capture_undecided` with no dispatch.
+  Reopen Maps. Run `alert wait 4000` and `alert dismiss`. The Maps
+  onboarding screen became readable. An alert dismissal there sent nothing.
+- In Contacts, press Add and run `fill 'id="First name"' Example`.
+  Press close. The confirmation appeared under a UIKit popover.
+  `alert dismiss` returned `alert_button_undecided` without dispatch.
+  The next read still showed the same confirmation. Only after checking
+  that it refers to the unsaved test draft, run
+  `alert accept --label "Discard Changes"`. The list returned.
+- In Settings, press `id=com.apple.settings.primaryAppleAccount`. In
+  Calendar, press Calendars. Neither ordinary sheet registered as an
+  alert. Press Close in Settings and close in Calendar. Both returned to
+  the original screen. The first cold Settings read had refused ownership.
+  Once stable, Settings also supported General and About by label.
+- For `share`, the AX tree contained `ShareSheet.RemoteContainerView`.
+  `alert dismiss` sent nothing. Snapshot refused with
+  `remote-content-boundary`. Remote share actions remain unsupported.
+
+The final service and app inventories contained no XCTest runner.
+The fixture loaded Apple's XCTTargetBootstrap. The iOS 26.2 probe did
+not exercise the checkout CLI.
