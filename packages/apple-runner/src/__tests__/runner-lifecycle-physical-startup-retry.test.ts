@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { Deadline } from '../host.ts';
 import { IOS_DEVICE } from './device-fixtures.ts';
@@ -331,6 +331,61 @@ test('a read-only command that exhausts its cold physical startup does not resen
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
 });
 
+test('a later step of the request does not turn an uncertain physical tap into "not dispatched"', async () => {
+  mockEnsureRunnerSession.mockResolvedValueOnce(
+    makeRunnerSession({ device: IOS_DEVICE, port: 8100, state: 'starting' }),
+  );
+  const firstError = runnerConnectFailure('runner_connect_refused', undefined, {
+    dispatched: 'unknown',
+  });
+  mockExecuteRunnerCommandWithSession.mockRejectedValueOnce(firstError);
+  const options = { requestId: 'req-uncertain-tap' };
+
+  await assert.rejects(
+    () => runAppleRunnerCommand(IOS_DEVICE, { command: 'tap', x: 120, y: 240 }, options),
+    firstError,
+  );
+  await assert.rejects(
+    () => runAppleRunnerCommand(IOS_DEVICE, { command: 'snapshot' }, options),
+    firstError,
+  );
+
+  assert.equal(firstError.details?.dispatched, 'unknown');
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
+});
+
+for (const { cause, remainingMs } of [
+  { cause: 'user cancellation', remainingMs: 10_000 },
+  { cause: 'request deadline', remainingMs: 0 },
+]) {
+  test(`a ${cause} during the teardown of a failed physical start keeps its own meaning`, async () => {
+    const requestId = 'req-physical-teardown';
+    const firstError = runnerConnectFailure('runner_connect_refused');
+    let canceled = false;
+    appleRunnerTestHost.update({
+      isRequestCanceled: () => canceled,
+      getRequestDeadlineMs: () => Date.now() + remainingMs,
+    });
+    mockEnsureRunnerSession.mockResolvedValueOnce(
+      makeRunnerSession({ device: IOS_DEVICE, port: 8100, state: 'starting' }),
+    );
+    mockExecuteRunnerCommandWithSession.mockRejectedValueOnce(firstError);
+    mockInvalidateRunnerSession.mockImplementationOnce(async () => {
+      canceled = true;
+    });
+
+    const error = await runAppleRunnerCommand(
+      IOS_DEVICE,
+      { command: 'snapshot' },
+      { requestId },
+    ).catch((error: unknown) => error);
+
+    if (remainingMs > 0) assert.equal(isRequestCanceledError(error), true);
+    else assert.equal(error, firstError);
+    assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
+  });
+}
+
 test('a physical-device listener EADDRINUSE early exit restarts once instead of short-circuiting as exhausted startup', async () => {
   const collidedSession = makeRunnerSession({
     device: IOS_DEVICE,
@@ -359,6 +414,9 @@ test('a physical-device listener EADDRINUSE early exit restarts once instead of 
     .mockRejectedValueOnce(portInUseError)
     .mockResolvedValueOnce({ nodes: [] });
 
+  const requestDeadlineMs = Date.now() + 30_000;
+  appleRunnerTestHost.update({ getRequestDeadlineMs: () => requestDeadlineMs });
+
   const result = await runAppleRunnerCommand(
     IOS_DEVICE,
     { command: 'snapshot', interactiveOnly: true },
@@ -372,6 +430,8 @@ test('a physical-device listener EADDRINUSE early exit restarts once instead of 
     'runner_connect_failed_before_command_send',
   ]);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], freshSession);
+  const restartTimeoutMs = mockEnsureRunnerSession.mock.calls[1]?.[1]?.startupTimeoutMs;
+  assert.ok(restartTimeoutMs > 0 && restartTimeoutMs <= 30_000);
 });
 
 test('prepareIosRunner on a physical device retries a listener EADDRINUSE early exit without marking the artifact bad', async () => {

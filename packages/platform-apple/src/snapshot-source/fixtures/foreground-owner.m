@@ -195,6 +195,23 @@ static NSArray *siblingNodes(NSString *scenario)
               @"UIAccessibilitySnapshotKeyElement": element,
               @"UIAccessibilitySnapshotKeyChildren": @[] };
   }
+  if ([captureScenario hasPrefix:@"keyboard-"]) {
+    // The responder read asks for one attribute of the app element alone.
+    if ([options[@"maxDepth"] isEqual:@0]) {
+      BOOL named = ![captureScenario isEqual:@"keyboard-no-responder"];
+      return @{ @"UIAccessibilitySnapshotKeyAttributes": named ? @{ @0: [FixtureElement new] } : @{} };
+    }
+    // The numbers of the frame, automation type and traits attributes; 19 is a keyboard, bit 21 is focus.
+    BOOL focused = [captureScenario isEqual:@"keyboard-focused-input"];
+    NSDictionary *input = @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @8: @(focused ? 1ULL << 21 : 0) },
+                             @"UIAccessibilitySnapshotKeyChildren": @[] };
+    NSDictionary *window = @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @6: [NSObject new], @7: @19 },
+                              @"UIAccessibilitySnapshotKeyChildren": focused ? @[ input ] : @[] };
+    return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @2: @"fixture app" },
+              @"UIAccessibilitySnapshotKeyElement": element,
+              @"UIAccessibilitySnapshotKeyChildrenCount": [captureScenario isEqual:@"keyboard-cut-tree"] ? @10 : @1,
+              @"UIAccessibilitySnapshotKeyChildren": @[ window ] };
+  }
   if (replacementApplication) primaryApplication = replacementApplication;
   if ([captureScenario hasPrefix:@"duo-"]) {
     // The dimming view's interaction probe is the last native read, after the acquisition's proof.
@@ -466,6 +483,18 @@ int main(int argc, const char *argv[])
     } else if ([scenario isEqual:@"unavailable"] || [scenario isEqual:@"rejected"]) {
       expectedCaptures = [scenario isEqual:@"rejected"] ? 3 : 1;
       expectedCode = @"application-server-unavailable";
+    } else if ([scenario hasPrefix:@"keyboard-"]) {
+      // Only a complete tree with a keyboard and no focused node costs the responder read.
+      BOOL duo = [scenario isEqual:@"keyboard-hidden-input-duo"];
+      BOOL refused = duo || [scenario isEqual:@"keyboard-hidden-input"];
+      systemApplicationElement = system;
+      system.frame = target.frame = CGRectMake(0, 0, 820, 1180);
+      if (duo) {
+        fixtureWindowFrame = CGRectMake(0, 0, 669, 951);
+        showFoldedDevice(NO);
+      }
+      expectedCode = refused ? @"keyboard-focus-outside-tree" : nil;
+      expectedCaptures = refused || [scenario isEqual:@"keyboard-no-responder"] ? 2 : 1;
     } else if ([scenario isEqualToString:@"stable"] || [scenario hasPrefix:@"siblings-"]) {
       expectedCaptures = 1;
     } else if ([scenario isEqualToString:@"full-screen"] || [scenario isEqualToString:@"windowed"]) {
@@ -537,6 +566,7 @@ int main(int argc, const char *argv[])
     BOOL exactFit = [scenario isEqual:@"wide-exact"];
     NSUInteger maxNodes = [scenario isEqual:@"runtime-budget"] ? 1000 : 10;
     if ([scenario hasPrefix:@"wide-"] || [scenario isEqual:@"depth-nodes"]) maxNodes = exactFit ? 11 : 3;
+    if ([scenario isEqual:@"keyboard-cut-tree"]) maxNodes = 2;
     SnapshotBridgeRead read = {
       .maxDepth = [scenario isEqual:@"zero-depth"] ? 0 : [scenario isEqual:@"depth-bound"] ? 4 : 8,
       .maxNodes = maxNodes,
@@ -588,6 +618,9 @@ int main(int argc, const char *argv[])
           for (NSDictionary *parent in children) require([parent[@"XC_kAXXCAttributeChildren"] count] == 1, @"each parent keeps its own child");
         }
       } else require([result[@"tree"][@"XC_kAXXCAttributeLabel"] isEqual:@"fixture app"], @"stable capture must publish the materialized app tree");
+    }
+    if ([scenario isEqual:@"keyboard-cut-tree"]) {
+      require([result[@"truncated"] boolValue] && [result[@"tree"][@"XC_kAXXCAttributeChildren"] count] == 1, @"the cut tree must keep its keyboard");
     }
     require(captureCount == expectedCaptures, @"covered apps must be refused before native acquisition");
     if ([scenario isEqual:@"wide-tree-children"]) {

@@ -37,6 +37,12 @@ export function expandUserHomePath(inputPath: string, options: PathResolutionOpt
   return inputPath;
 }
 
+/** Whether a raw path string contains a `..` step using the host's own separators. */
+export function hasParentPathStep(value: string): boolean {
+  // Before expansion, and of the host's own separators only: a POSIX file name may hold `\`.
+  return value.split(process.platform === 'win32' ? /[\\/]/ : '/').includes('..');
+}
+
 export function resolveUserPath(
   inputPath: string,
   options: PathResolutionOptions & { cwd: string },

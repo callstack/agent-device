@@ -14,12 +14,20 @@ const MICRO_USD_PATTERN = new RegExp(`^\\d{1,${MAX_USD_WHOLE_DIGITS + USD_FRACTI
 const TOP_UP_URL_PATTERN = /^[!-~]{1,2048}$/;
 export const ACCOUNT_LIMIT_ACTION = 'raise the limit in the dashboard or wait for the next month';
 export const ACCOUNT_LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
-/** The message for each spending-limit refusal, shared by session create and the readiness check. */
-export const LIMIT_REFUSAL_MESSAGES = {
-  key_budget_exceeded: 'This API key reached its spending limit, so no session was started.',
-  account_cap_exceeded: 'The account reached its spending cap, so no session was started.',
-  sponsored_budget_exceeded: 'The sponsored budget is used up, so no session was started.',
+const LIMIT_REFUSALS = {
+  key_budget_exceeded: 'This API key reached its spending limit',
+  account_cap_exceeded: 'The account reached its spending cap',
+  member_budget_exceeded: 'You reached your spending limit in this team',
+  sponsored_budget_exceeded: 'The sponsored budget is used up',
 } as const;
+export type LimitRefusal = keyof typeof LIMIT_REFUSALS;
+/**
+ * The message for each spending-limit refusal, shared by both creates and the readiness check. A
+ * build can follow a create that got no answer, so its text does not claim that nothing started.
+ */
+export function limitRefusalMessage(reason: LimitRefusal, noun: 'session' | 'build' = 'session') {
+  return `${LIMIT_REFUSALS[reason]}${noun === 'session' ? ', so no session was started' : ''}.`;
+}
 /** The message for a refusal while the account runs its maximum number of sessions. */
 export const CONCURRENCY_LIMIT_MESSAGE =
   'The account already runs its maximum number of cloud sessions.';

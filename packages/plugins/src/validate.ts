@@ -573,9 +573,15 @@ function readProviderContribution(value: Record<string, unknown>): string {
   const provider = value.provider;
   if (
     value.build !== undefined &&
-    !(isRecord(value.build) && typeof value.build.run === 'function')
+    !(
+      isRecord(value.build) &&
+      typeof value.build.run === 'function' &&
+      ['undefined', 'function'].includes(typeof value.build.prepareOnMachine)
+    )
   )
-    throw invalidPlugin('Plugin build must provide run(request, context)');
+    throw invalidPlugin(
+      'Plugin build must provide run(request, context); prepareOnMachine, when present, must be a function',
+    );
   if (
     value.build !== undefined &&
     value.setup === undefined &&

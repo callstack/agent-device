@@ -75,20 +75,16 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `build_invalid_options` | Specify --send-source, a builder, iOS and a positive vendor time limit. |
+| `build_env_invalid` | --env takes the name of an environment variable, never its value. |
+| `build_env_unset` | A variable that --env names is unset or empty. Set it in the environment of the command. |
+| `build_env_credential` | --env names a variable that contains a credential of agent-device or the build account key. |
+| `build_invalid_options` | Specify iOS. To use your own build account, also specify a builder, its key and a positive vendor time limit. |
 | `build_key_required` | Name an environment variable that holds the build account key. |
 | `build_provider_unavailable` | The selected provider has no installed builder. |
 | `build_plugin_load_failed` | The selected plugin could not load. Check pluginReason. |
 | `build_not_started` | The provider refused the request before starting a job. Check pluginReason. |
 | `build_end_unconfirmed` | The provider did not confirm the end of compute. Check the build and job IDs. The vendor still enforces the time limit. |
 | `build_run_failed` | Compute ended but the build or download failed. |
-| `build_git_unavailable` | Git could not list the working tree or the index has unresolved conflicts. |
-| `build_submodule` | A tracked submodule requires a separate checkout. |
-| `build_invalid_path` | A source path is unsafe or an explicit file is missing. |
-| `build_link_escape` | A symbolic link leaves the source tree. |
-| `build_lfs_pointer` | The working file is a Git LFS pointer. Run git lfs pull. |
-| `build_source_changed` | A source file changed during staging. Retry after saving your work. |
-| `build_staging_failed` | The working files could not be staged. |
 | `build_output_unavailable` | The builder must return a regular file directly inside its private output directory. |
 | `build_canceled` | The caller canceled the build. After download, use artifactPath to retry install. |
 | `build_device_unavailable` | Device selection failed. Check the connection or select a booted iOS simulator with install, open and snapshot. |
@@ -96,6 +92,28 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_install_failed` | Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath. |
 | `build_open_unconfirmed` | Open did not capture the installed app without activating the target. The archive is at artifactPath. |
 | `build_foreground_unconfirmed` | The simulator supports prepare but the runner did not confirm the same app in the foreground. The archive is at artifactPath. |
+| `build_git_unavailable` | Git could not list the working tree or the index has unresolved conflicts. |
+| `build_submodule` | A tracked submodule requires a separate checkout. |
+| `build_invalid_path` | A source path is unsafe or an explicit file is missing. |
+| `build_link_escape` | A symbolic link leaves the source tree. |
+| `build_lfs_pointer` | The working file is a Git LFS pointer. Run git lfs pull. |
+| `build_source_changed` | A source file changed during staging. Retry after saving your work. |
+| `build_staging_failed` | The working files could not be staged. |
+| `build_not_enabled` | DeviceRouter builds are not enabled for this account. Use your own build account instead. |
+| `build_service_unavailable` | No builder can take the build now. Try again in a few minutes. |
+| `build_limit` | The account already runs its maximum number of builds. Wait for one to finish. |
+| `build_quote_changed` | The price quote expired or its payer changed, so nothing was started. Run the command again. |
+| `build_machine_lost` | The build machine stopped before the app was ready. The CLI does not start another one. |
+| `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
+| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session or build. |
+| `insufficient_balance` | The account balance cannot cover the cost to start the session or build. |
+| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session or build until the limit lifts. |
+| `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
+| `account_cap_exceeded` | The account reached its spending cap. |
+| `key_budget_exceeded` | The API key reached its spending limit. |
+| `member_budget_exceeded` | The team member reached their spending limit. |
+| `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
+| `setup_required` | The cloud account has not finished setup, so it cannot start a session or build yet. |
 
 ### `click`
 
@@ -155,13 +173,14 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `app_preload_failed` | The cloud provider could not preload the app before the session started. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
-| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
-| `insufficient_balance` | The account balance cannot cover the cost to start the session. |
-| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session until the limit lifts. |
+| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session or build. |
+| `insufficient_balance` | The account balance cannot cover the cost to start the session or build. |
+| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session or build until the limit lifts. |
 | `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
 | `account_cap_exceeded` | The account reached its spending cap. |
 | `key_budget_exceeded` | The API key reached its spending limit. |
-| `sponsored_budget_exceeded` | The sponsored budget the session would draw on is used up. |
+| `member_budget_exceeded` | The team member reached their spending limit. |
+| `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
 | `unknown_blocker` | The cloud reported an account blocker this client does not know; details.blockers names it. |
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
@@ -169,7 +188,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session. |
 | `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
-| `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
+| `setup_required` | The cloud account has not finished setup, so it cannot start a session or build yet. |
 | `connect_timeout` | The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step. |
 | `connect_cancelled` | The caller interrupted connect before the hosted device was ready. |
 | `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation. |
@@ -916,13 +935,14 @@ These reasons can come from more than one command.
 | `app_preload_failed` | The cloud provider could not preload the app before the session started. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
-| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
-| `insufficient_balance` | The account balance cannot cover the cost to start the session. |
-| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session until the limit lifts. |
+| `budget_exceeded` | The requested spend cap cannot cover the cost to start the session or build. |
+| `insufficient_balance` | The account balance cannot cover the cost to start the session or build. |
+| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session or build until the limit lifts. |
 | `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
 | `account_cap_exceeded` | The account reached its spending cap. |
 | `key_budget_exceeded` | The API key reached its spending limit. |
-| `sponsored_budget_exceeded` | The sponsored budget the session would draw on is used up. |
+| `member_budget_exceeded` | The team member reached their spending limit. |
+| `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
 | `unknown_blocker` | The cloud reported an account blocker this client does not know; details.blockers names it. |
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
@@ -930,7 +950,7 @@ These reasons can come from more than one command.
 | `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session. |
 | `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
-| `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
+| `setup_required` | The cloud account has not finished setup, so it cannot start a session or build yet. |
 
 ### Command flags
 
@@ -1181,6 +1201,7 @@ These reasons can come from more than one command.
 | `PROVIDER_SESSION_NOT_OWNED` | The provider session belongs to another tenant. |
 | `MACOS_APP_LEASE_HOST_OWNED` | Only the host administrator releases a `macos-app` lease. |
 | `MACOS_APP_LEASE_HOST_ALLOCATED` | Only the host administrator allocates a `macos-app` lease. |
+| `adc-tunnel-not-ready` | The first connection to a leased ADC device did not succeed: the short time for retries ran out, the device server could not run, or the start was canceled. `details.connection` names the last connection failure, if there was one. |
 | `LEASE_LEDGER_OVERWRITE` | The CLI already tracks an allocated lease and must release or transfer it before it allocates another. |
 | `hosted_lease_grant_refused` | The hosted lease reply named no recognized device, or a device on another target than the connection. |
 
@@ -1188,14 +1209,17 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |
-| `limrun_build_input_unreadable` | Check that the staged project is readable and its package.json is valid JSON. |
 | `limrun_build_custom_headers` | Clear LIMRUN_CUSTOM_HEADERS so the SDK cannot override the selected build account. |
 | `limrun_build_missing_id` | Limrun returned no usable machine ID. Check the build ID before retrying. |
 | `limrun_build_time_limit` | The Xcode machine reached the hard time limit. Increase --max-build-minutes to retry. |
 | `limrun_build_stopped` | The machine stopped or the SDK stopped receiving build results. |
 | `limrun_build_failed` | The Xcode workspace could not sync or compile the project. |
+| `limrun_build_xcode_unavailable` | The machine did not select the version of --xcode. Name an installed version, or remove --xcode. |
+| `limrun_build_install_failed` | The dependencies of an app with its own lockfile did not install. Fix the reported install error. |
 | `limrun_build_asset_unavailable` | The build account needs permission to upload and download the app. |
+| `limrun_build_app_not_found` | The build passed, but the machine has no single app to return. Name the app's scheme with --scheme. |
+| `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |
+| `limrun_build_input_unreadable` | Check that the staged project is readable and its package.json is valid JSON. |
 | `limrun_api_unauthorized` | The account key was refused or lacks access to what was asked for. |
 | `limrun_api_not_found` | The account API has nothing under the identifier the request named. |
 | `limrun_api_rate_limited` | The account API is taking this key's requests too fast to answer them. |

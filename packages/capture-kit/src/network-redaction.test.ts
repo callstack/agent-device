@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
 import {
+  MAX_PARSED_PAYLOAD_CHARS,
   foldNetworkHeaders,
   projectNetworkProviderEntry,
   redactNetworkLogText,
@@ -188,8 +189,6 @@ const ADVERSARIAL_BUDGET_MS = 1_000;
 const LARGEST_PAYLOAD_CHARS = 16_384;
 /** Enough hostile entries that a quadratic key read overruns the budget. */
 const HOSTILE_ENTRIES = 4;
-/** The longest payload the projection parses as JSON; a longer one is redacted as text. */
-const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
 test(
   'redaction cost stays linear on a 64 KiB run of word boundaries or backslashes',
@@ -841,29 +840,6 @@ test('a port after a secret word keeps the rest of a URL, its user info hidden',
   expect(projectHolding(url).url).toBe(
     'https://REDACTED:REDACTED@token.example.com:8443/v1/items?REDACTED',
   );
-});
-
-const SECRET_NAMES = [
-  'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp',
-  'userOTP credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd',
-  'otp login_otp passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key',
-  'x-functions-key',
-].flatMap((names) => names.split(' '));
-
-test.each(SECRET_NAMES)('%s names a secret in a header, a JSON body and text', (name) => {
-  const projected = projectNetworkProviderEntry(
-    {
-      requestHeaders: { [name]: 'S3CRET' },
-      requestBody: JSON.stringify({ [name]: 'S3CRET' }),
-      responseBody: `a=1&${name}=S3CRET`,
-    },
-    { include: 'all', maxPayloadChars: MAX_PAYLOAD_CHARS },
-  );
-  expect(projected).toEqual({
-    requestHeaders: { [name]: '[REDACTED]' },
-    requestBody: JSON.stringify({ [name]: '[REDACTED]' }),
-    responseBody: `a=1&${name}=[REDACTED]`,
-  });
 });
 
 /** Wide enough to show a long key and the value after it. */

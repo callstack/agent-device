@@ -431,15 +431,13 @@ export function classifyPreDispatchTarget(params: {
   platform: Platform | PublicPlatform;
 }): AdReplayTargetClassification {
   const { recorded, token, action, nodes, platform } = params;
-  const config = resolveSuggestionMatchingConfig(action);
   const classification = classifyReplayTarget({
     recorded,
     token,
     nodes,
     platform,
     refLabel: readRefLabel(action),
-    requireRect: config.requiresRect,
-    allowDisambiguation: config.allowDisambiguation,
+    ...resolveSuggestionMatchingConfig(action),
   });
   if (classification.verified) {
     return {

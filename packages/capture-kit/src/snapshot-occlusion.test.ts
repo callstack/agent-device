@@ -1,3 +1,4 @@
+import { attachSnapshotOcclusionContextEvidence } from '@agent-device/contracts/capture';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
@@ -959,4 +960,32 @@ test('a node qualifies as a touch candidate through a semantic role alone, witho
   const annotated = annotateCoveredSnapshotNodes([semantic, dialog]);
 
   assert.equal(annotated[0]?.interactionBlocked, 'covered');
+});
+
+test('Android drawer coverage follows the original source index after scoping', () => {
+  const nodes = [
+    {
+      index: 0,
+      type: 'android.widget.Button',
+      label: 'Search',
+      hittable: true,
+      rect: { x: 600, y: 80, width: 64, height: 64 },
+    },
+  ];
+  const capture = attachSnapshotOcclusionContextEvidence(
+    { backend: 'android' as const, producer: 'android-uiautomator' as const, nodes },
+    {
+      nodes: [
+        { index: 0, type: 'android.widget.FrameLayout' },
+        { ...nodes[0]!, index: 1 },
+      ],
+      sourceIndexByNodeIndex: new Map([[0, 1]]),
+      androidDrawerBackground: new Set([1]),
+    },
+  );
+  assert.equal(buildSnapshotState(capture, undefined).nodes[0]?.interactionBlocked, 'covered');
+  assert.equal(
+    buildSnapshotState(capture, { snapshotRaw: true }).nodes[0]?.interactionBlocked,
+    undefined,
+  );
 });

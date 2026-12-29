@@ -287,7 +287,7 @@ function assertChainAndEvidenceAgreeOnRecordedNode(params: {
   const resolved = resolveRecordedTarget(chain.join(' || '), nodes, {
     platform,
     requireRect: true,
-    allowDisambiguation: false,
+    ambiguity: 'fail-closed',
   });
   assert.equal(
     resolved.kind,

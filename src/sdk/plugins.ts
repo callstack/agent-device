@@ -3,9 +3,12 @@ export type { AttachmentInput, AttachmentJson } from '@agent-device/contracts/ho
 export type {
   AgentDevicePlugin,
   BuildContext,
+  BuildMachine,
   BuildRequest,
   BuildSupport,
   HostedAttachmentSupport,
+  MachineBuild,
+  MachineBuildRequest,
   MacOsPlatformLeafContribution,
   PlatformBackgroundProcess,
   PlatformContribution,

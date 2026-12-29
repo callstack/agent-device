@@ -35,7 +35,7 @@ const CREDENTIAL_SCHEMES = new Set(['bearer', 'basic', 'token', 'digest']);
  * the form an instance echoes. A short credential is still a credential — the reader of an attached
  * instance's token accepts any nonempty value — so no candidate is skipped for being brief.
  */
-function instanceSecrets(sentValues: Iterable<string | undefined>): string[] {
+export function instanceSecrets(sentValues: Iterable<string | undefined>): string[] {
   const secrets = new Set<string>();
   for (const value of sentValues) {
     const trimmed = value?.trim();

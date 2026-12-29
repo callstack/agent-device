@@ -183,9 +183,9 @@ export type AdReplayStepRuntime = Readonly<{
     targetRole?: 'source' | 'destination',
   ): AdReplayVerificationEntry;
   /**
-   * Capture a fresh screen, retrying a launch race, and resolve the target as dispatch would. A
-   * miss fails the step and the report uses this screen. Scripts must wait explicitly for loading
-   * content.
+   * Capture a fresh screen, retrying a launch race, and resolve the target as dispatch would.
+   * Single-target steps supply the resolved action so capture options include variable values.
+   * Scripts must wait explicitly for loading content.
    */
   observeTarget(params: {
     action: SessionAction;
@@ -222,11 +222,9 @@ export type AdReplayStepRuntime = Readonly<{
     scrubVars: readonly AdReplayScrubValue[],
   ): Promise<AdReplayStepFailure>;
   /**
-   * Builds a target-binding divergence from `evidence`, reusing the LAST
-   * `observeTarget` capture for its `screen` (the pre-dispatch capture
-   * and classification/capture-failure evidence share one capture) —
-   * daemon authority. `artifactPaths` is the pre-step snapshot, as above;
-   * `scrubVars` as above.
+   * Build a target-binding divergence from `evidence`. Reuse the last verification screen
+   * unless the assertion requested a different projection from the diagnostic screen.
+   * `artifactPaths` is the pre-step snapshot, as above. `scrubVars` as above.
    */
   buildTargetBindingFailure(
     action: SessionAction,

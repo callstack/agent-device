@@ -566,7 +566,6 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/snapshot-state-fixtures',
     '@agent-device/capture-kit/snapshot-timeout-policy',
     '@agent-device/capture-kit/snapshot-visibility',
-    '@agent-device/capture-kit/text-surface',
     '@agent-device/capture-kit/touch-reference-frame',
   ]);
 

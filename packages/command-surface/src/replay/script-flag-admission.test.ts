@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { SCRIPT_FLAG_COMMANDS, scriptFlagEntries } from '@agent-device/ad-script';
+import {
+  formatPortableActionLine,
+  parseReplayScriptDetailed,
+  SCRIPT_FLAG_COMMANDS,
+  scriptFlagEntries,
+} from '@agent-device/ad-script';
+import { parseWaitPositionals } from '@agent-device/command-registry/wait-positionals';
+import { checkFindArgs } from '@agent-device/selectors';
 import {
   COMMON_COMMAND_SUPPORTED_FLAG_KEYS,
   DEVICE_SELECTION_FLAG_KEYS,
@@ -112,3 +119,46 @@ test('a command outside the declared set carries no script flags, so its line st
   expect(scriptFlagEntries('press')).toEqual([]);
   expect(scriptFlagEntries('snapshot')).toEqual([]);
 });
+
+function parseStep(line: string) {
+  return parseReplayScriptDetailed(line).actions[0]!;
+}
+
+test('a quoted find query keeps an exists check from becoming a click', () => {
+  const { positionals, flags } = parseStep('find text "--first" exists');
+  expect(checkFindArgs(positionals, flags)).toEqual({
+    ok: true,
+    parsed: { locator: 'text', query: '--first', action: 'exists' },
+  });
+  expect(flags).toEqual({});
+});
+
+test('a saved find keeps a literal fill value alongside a match option', () => {
+  const line = formatPortableActionLine({
+    ts: 0,
+    command: 'find',
+    positionals: ['label', 'Search', 'fill', '--last'],
+    flags: { findFirst: true },
+  });
+  const { positionals, flags } = parseStep(line);
+  expect(checkFindArgs(positionals, flags)).toEqual({
+    ok: true,
+    parsed: { locator: 'label', query: 'Search', action: 'fill', value: '--last' },
+  });
+  expect(flags).toEqual({ findFirst: true });
+});
+
+test.each(['--raw', '--scope', '--depth'])(
+  'wait keeps the literal text %s and its timeout',
+  (text) => {
+    const { positionals, flags } = parseStep(
+      `wait text '${text}' 2500 --raw --depth 0 --scope Cart`,
+    );
+    expect(parseWaitPositionals(positionals)).toEqual({
+      kind: 'text',
+      text,
+      timeoutMs: 2500,
+    });
+    expect(flags).toEqual({ snapshotRaw: true, snapshotDepth: 0, snapshotScope: 'Cart' });
+  },
+);

@@ -24,7 +24,7 @@ test('an unchanged snapshot prints compactly and keeps its warnings', async () =
   assert.match(text, /\nWarning: Snapshot warning stays visible\.$/);
   assert.match(text, /Snapshot unchanged since previous read 8\.2s ago/);
   assert.equal(text.includes('Refs from the previous snapshot are still valid'), true);
-  assert.equal(text.includes('find/get/is'), true);
+  assert.equal(text.includes('get or is'), true);
   assert.equal(text.includes('@e1'), false);
 });
 

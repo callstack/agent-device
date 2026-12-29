@@ -163,10 +163,12 @@ async function resolveSelectorInteractionTarget(
           node,
           tree,
           offscreenSelectorFailure(selected.selector, params.action),
+          params.tap,
         ),
     },
     resolveTapPoint: (node) =>
       resolveNodeTouchPoint(node, capture.snapshot.nodes, {
+        tap: params.tap,
         invalidMessage: `Selector ${resolved.selector} resolved to invalid bounds`,
         blockedTargetLabel: `Selector ${selectorExpression}`,
         blockedTargetDetails: { selector: selectorExpression },

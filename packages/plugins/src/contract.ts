@@ -173,6 +173,8 @@ export type BuildRequest = Readonly<{
   platform: 'ios';
   target?: string;
   configuration?: 'debug' | 'release';
+  /** The text of `--xcode`, only for a builder that declares `xcode`. */
+  xcodeVersion?: string;
   /**
    * The vendor must enforce this limit on the build even if the client loses contact.
    * Queueing and preparation may add time. A builder whose vendor cannot enforce the limit must
@@ -194,6 +196,12 @@ export const BUILDER_STAGES = [
 export type BuildContext = Readonly<{
   /** Only the explicitly selected account key, under AGENT_DEVICE_BUILD_KEY. */
   env: Readonly<Record<string, string | undefined>>;
+  /**
+   * The variables that the caller named, only for a builder that declares `variables`. Put them in
+   * the environment of dependency install and compile, and nowhere else: no command text, file or
+   * label. Each value can be a secret, so never log it.
+   */
+  variables?: Readonly<Record<string, string>>;
   /** After abort the CLI waits up to 10 seconds for the builder to stop compute and report ended(). */
   signal: AbortSignal;
   /** End the previous stage. Supply a name to start the next observed stage. */
@@ -206,6 +214,20 @@ export type BuildContext = Readonly<{
   ended(): void;
 }>;
 
+/** One build machine that the host rents and ends. The token is a secret: never log it. */
+export type BuildMachine = Readonly<{ apiUrl: string; token: string }>;
+
+export type MachineBuildRequest = Omit<BuildRequest, 'maxMinutes'>;
+
+/** `xcodeVersion` is the version that the build selected for `BuildRequest.xcodeVersion`. */
+type BuildOutput = Readonly<{ artifactPath: string; xcodeVersion?: string }>;
+
+/** Builds on the machine and returns the app. Stop work when the signal aborts. Never end the machine. */
+export type MachineBuild = (
+  machine: BuildMachine,
+  context: Pick<BuildContext, 'signal' | 'stage' | 'log' | 'variables'>,
+) => Promise<BuildOutput>;
+
 export type BuildSupport = Readonly<{
   /**
    * Later CLI versions may add platforms and values. Before contacting the vendor,
@@ -213,7 +235,17 @@ export type BuildSupport = Readonly<{
    * Return a regular file directly inside outDir with a file extension that matches its contents.
    * Only a definite refusal before a job starts may set AppError.details.dispatched to 'no'.
    */
-  run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;
+  run(request: BuildRequest, context: BuildContext): Promise<BuildOutput>;
+  /**
+   * Declares that the builder can work on a machine the host owns, without an account key.
+   * Check the staged project here and refuse what the builder cannot build, because no machine
+   * exists yet. The host rents one only after this returns. The file rules of `run` apply.
+   */
+  prepareOnMachine?(request: MachineBuildRequest): Promise<MachineBuild>;
+  /** Declares that every build passes on `BuildContext.variables`. Without it, the host refuses them. */
+  variables?: true;
+  /** Declares that every build selects `BuildRequest.xcodeVersion`. Without it, the host refuses it. */
+  xcode?: true;
 }>;
 
 /** Offers devices, and optionally builds: declares an id and builds a runtime with a provider host. */

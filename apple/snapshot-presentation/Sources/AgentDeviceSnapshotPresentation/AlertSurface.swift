@@ -8,13 +8,18 @@ public struct AlertSurfaceNode: Equatable {
   public let identifier: String
   public let label: String
   public let frame: CGRect
+  /// A recorded tree does not carry this fact, and no surface rule reads it.
+  public let isEnabled: Bool
   public let children: [AlertSurfaceNode]
 
-  public init(type: String, identifier: String, label: String, frame: CGRect, children: [AlertSurfaceNode]) {
+  public init(
+    type: String, identifier: String, label: String, frame: CGRect, isEnabled: Bool = true, children: [AlertSurfaceNode]
+  ) {
     self.type = type
     self.identifier = identifier
     self.label = label
     self.frame = frame
+    self.isEnabled = isEnabled
     self.children = children
   }
 }
@@ -57,6 +62,23 @@ public enum AlertSurface {
     text.range(of: "^\(dismissPopupMarkerPattern)$", options: [.regularExpression, .caseInsensitive]) != nil
   }
 
+  /// Chrome that an alert's tree can hold beside its copy.
+  public static func isChromeLabel(_ label: String) -> Bool {
+    let normalized = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return isDismissPopupMarker(normalized) ||
+      normalized.hasPrefix("vertical scroll bar") ||
+      normalized.hasPrefix("horizontal scroll bar") ||
+      normalized == "tab bar"
+  }
+
+  /// Whether a trimmed label can title an alert: copy that is neither a button nor chrome.
+  /// `buttonLabels` are lowercased. `type` is read last, because a live element pays a round trip for it.
+  public static func isTitleText(_ text: String, type: @autoclosure () -> String, buttonLabels: Set<String>) -> Bool {
+    guard !text.isEmpty, !isChromeLabel(text), !buttonLabels.contains(text.lowercased()) else { return false }
+    let type = type()
+    return type != "NavigationBar" && !actionableTypes.contains(type)
+  }
+
   /// Whether a node is on screen in the window that hosts it. A foldable's SpringBoard has a
   /// window on each panel, and the application frame names only one of them.
   public static func isPlaced(_ frame: CGRect, in hostWindow: CGRect) -> Bool {
@@ -65,9 +87,11 @@ public enum AlertSurface {
   }
 
   /// The surfaces of `source` in `root`, each placed in the box it sits in. A window is placed in
-  /// its parent's box and is itself the box of what it hosts.
+  /// its parent's box and is itself the box of what it hosts. A popup is its own part of its window.
   public static func candidates(in root: AlertSurfaceNode, source: AlertSurfaceSource, viewport: CGRect) -> [AlertSurfaceNode] {
-    if matches(root, source: source) && isPlaced(root.frame, in: viewport) { return [root] }
+    if matches(root, source: source) && isPlaced(root.frame, in: viewport) {
+      return [source == .dismissPopup ? popup(in: root) ?? root : root]
+    }
     let childViewport = root.type == "Window" && SnapshotGeometry.isPositiveFinite(root.frame) ? root.frame : viewport
     return root.children.flatMap { candidates(in: $0, source: source, viewport: childViewport) }
   }
@@ -102,6 +126,15 @@ public enum AlertSurface {
       return node.identifier == safariDialogIdentifier
     case .dismissPopup:
       return node.type == "Window" && containsDismissPopupMarker(node)
+    }
+  }
+
+  /// The popover beside the last dismiss region in tree order, or that region's parent when the popup is
+  /// a sheet. A half-height sheet also puts a region over the screen behind it, before the sheet's own.
+  /// When the app lets touches through a popover, UIKit puts the screen behind it beside the popover.
+  private static func popup(in node: AlertSurfaceNode) -> AlertSurfaceNode? {
+    node.children.last(where: containsDismissPopupMarker).map { region in
+      popup(in: region) ?? node.children.last { $0.type == "Popover" } ?? node
     }
   }
 

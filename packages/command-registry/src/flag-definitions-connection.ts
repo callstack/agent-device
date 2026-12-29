@@ -376,6 +376,16 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'disconnectAll',
+    names: ['--all'],
+    type: 'boolean',
+    usageLabel: '--all',
+    usageDescription:
+      'Disconnect: release every remote connection saved in the state directory, also a booking that a stopped connect left',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'clean',
     names: ['--clean'],
     type: 'boolean',
@@ -420,7 +430,8 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--max-usd'],
     type: 'string',
     usageLabel: '--max-usd <decimal>',
-    usageDescription: 'Connect cloud: cap the charge for this session in USD, for example 0.50',
+    usageDescription:
+      'Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50',
     projectConfig: false,
     recorded: false,
   },

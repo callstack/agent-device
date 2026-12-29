@@ -133,10 +133,12 @@ export async function resolveRefInteractionTarget(
           node,
           tree,
           offscreenRefFailure(target.ref, params.action),
+          params.tap,
         ),
     },
     resolveTapPoint: (node) =>
       resolveNodeTouchPoint(node, nodes, {
+        tap: params.tap,
         invalidMessage: `Ref ${target.ref} has no usable bounds`,
         blockedTargetLabel: `Ref ${target.ref}`,
         blockedTargetDetails: { ref: `@${normalizeRef(target.ref) ?? node.ref}` },

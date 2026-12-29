@@ -466,8 +466,7 @@ async function dispatchFocusForFindMatch(
   let target: SnapshotAddressableNode;
   let coords: Point;
   // The same off-screen, touch-point and keyboard decisions the acting paths run
-  // (#1542/#2589/#2622/#3734): this seam dispatches the point itself instead of re-entering the
-  // interaction leaf, so they have to run here. find's ranking already preferred an on-screen match.
+  // (#1542/#2589/#2622/#3734) apply here because focus does not re-enter the interaction leaf.
   try {
     await assertSnapshotScreenOrigin(match.tree.nodes, `Ref ${targetRef}`);
     const refFailure = offscreenRefFailure(targetRef, 'focus');
@@ -511,6 +510,7 @@ async function dispatchFocusForFindMatch(
     { operations: { focusPoint } },
     coords,
     contextFromTargetContext(ctx),
+    target.ref,
   );
   return {
     ok: true,

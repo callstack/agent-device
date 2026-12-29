@@ -131,6 +131,11 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
   [super selectAll:sender];
 }
 
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)textField {
+  (void)textField;
+  return ![NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-refuse-focus"];
+}
+
 - (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
   NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
   if ([arguments containsObject:@"--agent-device-text-entry-witness-refuse-edits"] ||

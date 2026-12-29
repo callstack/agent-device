@@ -44,6 +44,13 @@ Each contribution has one kind and a narrow host type for that kind.
 A `provider` declares its provider id, credentials, optional connection, and setup with a provider host.
 This extends the provider claim with optional `build.run(request, context)`.
 The CLI selects the provider by id without device setup because the build account is independent of the session.
+The optional `build.prepareOnMachine(request)` declares that the builder can work on a machine that core owns.
+It checks the staged project before core creates the machine.
+Core then gives the returned build step the machine as only its URL and token, and a context with the abort signal, the stage report and the log.
+Core alone starts, keeps alive and ends the machine.
+A plugin without this member is refused before the machine is created.
+A builder declares `build.variables` if it passes the variables that the caller names to install and compile.
+Core refuses named variables for a builder without this member, because an ignored variable would fail only after paid compute starts.
 A provider that offers no devices declares `build` without credentials, connection, hosted attachment, or setup.
 The registry holds the claim of a build-only provider and sets nothing up for it, so version 3 needs no new kind or metadata field.
 A separate plugin kind would duplicate claim selection.

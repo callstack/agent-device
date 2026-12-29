@@ -1,6 +1,7 @@
 import Foundation
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
+import AgentDeviceSnapshotPresentation
 import XCTest
 
 private struct SystemSurfaceHostFixture: Decodable {
@@ -32,127 +33,116 @@ extension RunnerTests {
     XCTAssertEqual(registry, golden, "SystemSurfaceHostRegistry drifted from the golden fixture")
   }
 
-  func testSpringboardOverlayPolicyDetectsFullScreenOverlayAndAvoidsFalsePositives() {
-    let portraitSize = CGSize(width: 390, height: 844)
-    let portraitFrame = CGRect(origin: .zero, size: portraitSize)
-    let landscapeFrame = CGRect(x: 0, y: 0, width: 844, height: 390)
-    let appPid = 410
-    let sbPid = 55
+  func testFullScreenGeometryNeedsTheWholeScreenInTheGivenOrientation() {
+    let portraitSize = CGSize(width: 393, height: 852)
+    let portrait = CGRect(origin: .zero, size: portraitSize)
+    let landscape = CGRect(x: 0, y: 0, width: 852, height: 393)
+    // What an iPhone 16 reports in landscape-right.
+    let roundedLandscape = CGRect(x: 0, y: -2.8421709430404007e-14, width: 852, height: 393)
+    let cases: [(String, CGRect?, Int, CGSize, CGRect?)] = [
+      ("portrait", portrait, RunnerInterfaceOrientation.portrait, portraitSize, portrait),
+      ("unknown", portrait, RunnerInterfaceOrientation.unknown, portraitSize, portrait),
+      ("upside down", portrait, RunnerInterfaceOrientation.portraitUpsideDown, portraitSize, portrait),
+      ("landscape left", landscape, RunnerInterfaceOrientation.landscapeLeft, portraitSize, landscape),
+      ("landscape right", roundedLandscape, RunnerInterfaceOrientation.landscapeRight, portraitSize, landscape),
+      ("landscape frame, unknown turn", landscape, RunnerInterfaceOrientation.unknown, portraitSize, nil),
+      ("landscape frame, portrait turn", landscape, RunnerInterfaceOrientation.portrait, portraitSize, nil),
+      ("portrait frame, landscape turn", portrait, RunnerInterfaceOrientation.landscapeLeft, portraitSize, nil),
+      ("moved", landscape.offsetBy(dx: 1, dy: 0), RunnerInterfaceOrientation.landscapeLeft, portraitSize, nil),
+      ("inset", portrait.insetBy(dx: 20, dy: 0), RunnerInterfaceOrientation.portrait, portraitSize, nil),
+      ("null", .null, RunnerInterfaceOrientation.portrait, portraitSize, nil),
+      ("empty", .zero, RunnerInterfaceOrientation.portrait, portraitSize, nil),
+      ("missing", nil, RunnerInterfaceOrientation.portrait, portraitSize, nil),
+      ("unmeasured screen", portrait, RunnerInterfaceOrientation.portrait, .zero, nil),
+    ]
+    for (name, frame, orientation, size, expected) in cases {
+      let screen = SystemOverlayOwnershipPolicy.fullScreenGeometry(
+        frame: frame, interfaceOrientation: orientation, portraitSize: size)
+      XCTAssertEqual(screen?.windowOnScreen.rect, expected, name)
+    }
+  }
 
-    // Only a `reported` viewport filling the display at origin produces a reference frame.
-    XCTAssertEqual(
-      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
-        viewportKind: "reported",
-        viewportRect: portraitFrame,
-        portraitSize: portraitSize
+  func testSpringboardOverlayPolicyProbesPortraitScreenPointsInEveryOrientation() throws {
+    let portraitSize = CGSize(width: 400, height: 800)
+    let portrait = CGRect(origin: .zero, size: portraitSize)
+    let landscape = CGRect(x: 0, y: 0, width: 800, height: 400)
+    let cases: [(String, CGRect, Int, [CGPoint])] = [
+      ("portrait", portrait, RunnerInterfaceOrientation.portrait, [CGPoint(x: 200, y: 400), CGPoint(x: 200, y: 240)]),
+      (
+        "upside down", portrait, RunnerInterfaceOrientation.portraitUpsideDown,
+        [CGPoint(x: 200, y: 400), CGPoint(x: 200, y: 560)]
       ),
-      portraitFrame
-    )
-    XCTAssertEqual(
-      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
-        viewportKind: "reported",
-        viewportRect: landscapeFrame,
-        portraitSize: portraitSize
+      (
+        "landscape left", landscape, RunnerInterfaceOrientation.landscapeLeft,
+        [CGPoint(x: 200, y: 400), CGPoint(x: 120, y: 400)]
       ),
-      landscapeFrame
-    )
-    XCTAssertNil(
-      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
-        viewportKind: "derived",
-        viewportRect: portraitFrame,
-        portraitSize: portraitSize
-      )
-    )
-    XCTAssertNil(
-      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
-        viewportKind: "missing",
-        viewportRect: nil,
-        portraitSize: portraitSize
-      )
-    )
-    XCTAssertNil(
-      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
-        viewportKind: "reported",
-        viewportRect: CGRect(x: 40, y: 40, width: 600, height: 800),
-        portraitSize: CGSize(width: 1024, height: 1366)
-      )
-    )
-
-    // Portrait full-screen overlay probes exact center and upper-center points.
-    var probedPoints: [CGPoint] = []
-    let coveredPortrait = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      referenceFrame: portraitFrame,
-      targetBundleId: "com.example.app",
-      targetProcessId: appPid,
-      springboardProcessId: sbPid
-    ) { point in
-      probedPoints.append(point)
-      return true
+      (
+        "landscape right", landscape, RunnerInterfaceOrientation.landscapeRight,
+        [CGPoint(x: 200, y: 400), CGPoint(x: 280, y: 400)]
+      ),
+    ]
+    for (name, frame, orientation, expected) in cases {
+      let screen = try XCTUnwrap(
+        SystemOverlayOwnershipPolicy.fullScreenGeometry(
+          frame: frame, interfaceOrientation: orientation, portraitSize: portraitSize),
+        name)
+      var probed: [CGPoint] = []
+      XCTAssertTrue(springboardCovers(screen) { probed.append($0); return true }, name)
+      XCTAssertEqual(probed, expected, name)
     }
-    XCTAssertTrue(coveredPortrait)
-    XCTAssertEqual(probedPoints, [CGPoint(x: 195, y: 422), CGPoint(x: 195, y: 253.2)])
+  }
 
-    // Landscape uses the reported oriented frame so both probes stay on screen.
-    probedPoints.removeAll()
-    let coveredLandscape = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      referenceFrame: landscapeFrame,
-      targetBundleId: "com.example.app",
-      targetProcessId: appPid,
-      springboardProcessId: sbPid
-    ) { point in
-      probedPoints.append(point)
-      return true
-    }
-    XCTAssertTrue(coveredLandscape)
-    XCTAssertEqual(probedPoints, [CGPoint(x: 422, y: 195), CGPoint(x: 422, y: 117)])
+  func testLandscapeSnapshotWithoutAnOrientationStillGetsTheOverlayCheck() throws {
+    let portraitSize = CGSize(width: 400, height: 800)
+    let landscape = CGRect(x: 0, y: 0, width: 800, height: 400)
+    // The query sweep reports its viewport without an orientation.
+    let viewport = SnapshotViewportPayload(.reported(box: landscape))
+    let frame = try XCTUnwrap(viewport.rect?.cgRect)
+    XCTAssertTrue(SystemOverlayOwnershipPolicy.fillsScreen(frame, portraitSize: portraitSize))
+    let screen = SystemOverlayOwnershipPolicy.fullScreenGeometry(
+      frame: frame, interfaceOrientation: RunnerInterfaceOrientation.landscapeLeft, portraitSize: portraitSize)
+    var probed: [CGPoint] = []
+    XCTAssertTrue(springboardCovers(screen) { probed.append($0); return true })
+    XCTAssertEqual(probed, [CGPoint(x: 200, y: 400), CGPoint(x: 120, y: 400)])
 
-    // Missing reference frame skips probing entirely.
-    probedPoints.removeAll()
-    let missingFrame = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      referenceFrame: nil,
-      targetBundleId: "com.example.app",
-      targetProcessId: appPid,
-      springboardProcessId: sbPid
-    ) { point in
-      probedPoints.append(point)
-      return true
-    }
-    XCTAssertFalse(missingFrame)
-    XCTAssertTrue(probedPoints.isEmpty)
+    // A window that leaves part of the screen free is not probed.
+    XCTAssertFalse(
+      SystemOverlayOwnershipPolicy.fillsScreen(
+        CGRect(x: 0, y: 0, width: 400, height: 400), portraitSize: portraitSize))
+  }
+
+  func testSpringboardOverlayPolicyAvoidsFalsePositives() {
+    let screen = Self.screenGeometry(
+      portraitSize: CGSize(width: 400, height: 800), interfaceOrientation: RunnerInterfaceOrientation.portrait)
+
+    // Missing geometry skips probing entirely.
+    XCTAssertFalse(springboardCovers(nil) { _ in XCTFail("probed"); return true })
 
     // Normal visible app: short-circuits on the first probe without extra IPC.
-    probedPoints.removeAll()
-    let normal = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      referenceFrame: portraitFrame,
-      targetBundleId: "com.example.app",
-      targetProcessId: appPid,
-      springboardProcessId: sbPid
-    ) { point in
-      probedPoints.append(point)
-      return false
-    }
-    XCTAssertFalse(normal)
-    XCTAssertEqual(probedPoints.count, 1)
+    var probes = 0
+    XCTAssertFalse(springboardCovers(screen) { _ in probes += 1; return false })
+    XCTAssertEqual(probes, 1)
 
-    // Partial overlay covering only center or only upper band must not trigger.
-    let partial = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      referenceFrame: portraitFrame,
-      targetBundleId: "com.example.app",
-      targetProcessId: appPid,
-      springboardProcessId: sbPid
-    ) { point in
-      point.y > portraitFrame.height * 0.4
-    }
-    XCTAssertFalse(partial)
+    // An overlay that covers only one probe must not trigger.
+    XCTAssertFalse(springboardCovers(screen) { $0.y > 320 })
 
-    // Explicit SpringBoard target must never trigger the overlay warning.
-    let explicitSpringboard = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      referenceFrame: portraitFrame,
-      targetBundleId: "com.apple.springboard",
-      targetProcessId: sbPid,
-      springboardProcessId: sbPid
-    ) { _ in true }
-    XCTAssertFalse(explicitSpringboard)
+    // An explicit SpringBoard target must never trigger the overlay warning.
+    XCTAssertFalse(springboardCovers(screen, targetBundleId: "com.apple.springboard", targetProcessId: 55) { _ in true })
+  }
+
+  private func springboardCovers(
+    _ screen: SurfaceGeometry?,
+    targetBundleId: String = "com.example.app",
+    targetProcessId: Int = 410,
+    owns: (CGPoint) -> Bool
+  ) -> Bool {
+    SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
+      screen: screen,
+      targetBundleId: targetBundleId,
+      targetProcessId: targetProcessId,
+      springboardProcessId: 55,
+      springboardOwnsPoint: { owns($0.point) }
+    )
   }
 }
 #endif

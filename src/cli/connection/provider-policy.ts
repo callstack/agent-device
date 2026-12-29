@@ -75,10 +75,12 @@ export function connectionLeaseProvider(
 export async function preparePluginProvider(
   provider: string | undefined,
   env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<void> {
   // The sync moves only first-party plugins, so an unknown name fails as unknown before any install.
   if (provider === undefined || !getProviderPluginDeclaration(provider)) return;
-  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins({ env });
+  const { prepareInstalledPlugins } = await import('@agent-device/plugins/plugin-sync');
+  await prepareInstalledPlugins({ env }, { signal });
 }
 
 /**

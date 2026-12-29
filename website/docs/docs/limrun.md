@@ -149,7 +149,9 @@ At the Git root, Limrun detects the project. In a subfolder, the builder looks f
 
 Each build uses a fresh Xcode machine with snapshots off. Limrun applies `--max-build-minutes` as the machine’s hard timeout. The machine handles source upload and compilation. Download and simulator verification happen separately. The builder requests machine deletion after compilation and app deletion after download. If the create reply is lost, it checks once for the build ID label and requests deletion if found. An empty lookup can miss a machine that appears later.
 
-A hard timeout reports `limrun_build_time_limit` in `error.details.pluginReason`. An interrupted SDK result reports `limrun_build_stopped`. Compiler failures show up to 20 distinct error lines or the end of the log.
+A hard timeout reports `limrun_build_time_limit` in `error.details.pluginReason`. An interrupted SDK result reports `limrun_build_stopped`. Compiler failures show up to 20 distinct error lines or the end of the log. With `--env`, output over 4 million characters is not shown, so print less from the build scripts.
+
+If a script does not see a variable from [`--env`](/docs/commands#pass-environment-variables-to-a-build), the build server may be too old to accept it.
 
 ## Use an iOS simulator
 
@@ -224,7 +226,8 @@ HPROF file to your machine; the app must permit heap dumps. Reading frame statis
 the app's frame counters, as it does locally. Native Simpleperf and Perfetto captures remain
 unavailable through the Limrun provider.
 
-Android `get text` also uses the shared live text reader when the selected element supports it.
+Android `get text` also uses the shared live text reader when you pass a ref or the selector matches
+one element that supports it. Several matches with the same text print the captured text.
 
 ## Read iOS memory data
 

@@ -10,7 +10,9 @@ import type { SelectorResolutionOptions } from './public-resolution-types.ts';
  *
  * Ambiguity kinds:
  * - `disambiguate` — unique match required, but the engine's visible→deepest→
- *   smallest-area tiebreak may pick a winner from an ambiguous set (`get text`).
+ *   smallest-area tiebreak may pick a winner from an ambiguous set (touch and fill replay).
+ * - `same-text` — several matches resolve to the first one only when they all show one
+ *   complete, non-empty text (`get text`, `is text`, and their replay).
  * - `fail-closed` — unique match required, ties reject (by design: `is`
  *   predicates and `get attrs` must never guess). A set that is one control
  *   reported through its own accessibility wrapper is not a tie and nothing
@@ -39,8 +41,13 @@ import type { SelectorResolutionOptions } from './public-resolution-types.ts';
  * would be a claim nothing in this package could enforce (#1649 review).
  */
 
-export type KnobBackedSelectorAmbiguity = 'disambiguate' | 'fail-closed' | 'first-match';
-export type SelectorAmbiguityPolicy = KnobBackedSelectorAmbiguity | 'reject-candidates';
+export type KnobBackedSelectorAmbiguity = Exclude<SelectorAmbiguityPolicy, 'reject-candidates'>;
+export type SelectorAmbiguityPolicy =
+  | 'disambiguate'
+  | 'same-text'
+  | 'fail-closed'
+  | 'first-match'
+  | 'reject-candidates';
 
 export type SelectorResolutionPolicy = {
   ambiguity: SelectorAmbiguityPolicy;
@@ -59,12 +66,12 @@ export const SELECTOR_RESOLUTION_POLICIES = {
     ambiguity: 'first-match',
     requireRect: true,
   },
-  /** `get text` — reads through the same tiebreak acting uses. */
+  /** `get text` and `is text` — the question is the text, not which element shows it. */
   readText: {
-    ambiguity: 'disambiguate',
+    ambiguity: 'same-text',
     requireRect: false,
   },
-  /** `is` predicates other than `exists`/`absent`, and `get attrs` — ties reject, never guess. */
+  /** `is` predicates other than `exists`/`absent`/`text`, and `get attrs` — ties reject, never guess. */
   readUnique: {
     ambiguity: 'fail-closed',
     requireRect: false,
@@ -117,7 +124,10 @@ export const SELECTOR_RESOLUTION_POLICIES = {
  */
 export function selectorResolutionKnobs(
   policy: SelectorResolutionPolicy & { ambiguity: KnobBackedSelectorAmbiguity },
-): Pick<SelectorResolutionOptions, 'requireRect' | 'requireUnique' | 'disambiguateAmbiguous'> {
+): Pick<
+  SelectorResolutionOptions,
+  'requireRect' | 'requireUnique' | 'disambiguateAmbiguous' | 'acceptSharedText'
+> {
   if (policy.ambiguity === 'first-match') {
     return { requireRect: policy.requireRect, requireUnique: false };
   }
@@ -125,5 +135,6 @@ export function selectorResolutionKnobs(
     requireRect: policy.requireRect,
     requireUnique: true,
     disambiguateAmbiguous: policy.ambiguity === 'disambiguate',
+    acceptSharedText: policy.ambiguity === 'same-text',
   };
 }

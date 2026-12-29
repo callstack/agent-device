@@ -82,17 +82,11 @@ const SCROLL_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
 ]);
 
 /**
- * `wait`'s capture-scope flags (#3197): the command declares them
- * (`SELECTOR_SNAPSHOT_FLAGS`) and they are recorded, so the script grammar
- * recognizes them too. Otherwise they land inside the positional list and the
- * wait parser refuses the line as selector-shaped text. Long spellings only:
- * this is the spelling the writer emits for `wait`, so nothing the recorder can
- * write needs an alias, and matching `-d`/`-s` would reclassify realistic
- * waited text (`wait text -s so funny`) to buy almost nothing — the only line
- * losing its old reading is one whose whole token is a literal long flag word,
- * which a hand-written script can spell with the selector wrapped instead.
+ * `wait` and `is` record the same capture flags (#3197, #6070). Only the long
+ * forms are script flags. Reading the CLI aliases would change the meaning
+ * of literal text such as `wait text -s so funny`.
  */
-const WAIT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
+const SELECTOR_CAPTURE_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--raw', { key: 'snapshotRaw', kind: 'boolean' }],
   ['--depth', { key: 'snapshotDepth', kind: 'int' }],
   ['--scope', { key: 'snapshotScope', kind: 'string' }],
@@ -136,13 +130,14 @@ type ScriptFlagEntry = {
   max?: number;
 };
 
-/** The commands whose script line carries flags (`scroll`, `wait`, `find`, `alert`). */
-export type ScriptFlagCommand = 'scroll' | 'wait' | 'find' | 'alert';
+/** The commands whose script line carries flags from the parse tables. */
+export type ScriptFlagCommand = 'scroll' | 'wait' | 'is' | 'find' | 'alert';
 
 /** Which script flag tokens each flag-carrying command reads. */
 const SCRIPT_FLAG_MAPS: Record<ScriptFlagCommand, Map<string, ScriptFlagEntry>> = {
   scroll: SCROLL_SCRIPT_FLAG_MAP,
-  wait: WAIT_SCRIPT_FLAG_MAP,
+  wait: SELECTOR_CAPTURE_FLAG_MAP,
+  is: SELECTOR_CAPTURE_FLAG_MAP,
   find: FIND_SCRIPT_FLAG_MAP,
   alert: ALERT_SCRIPT_FLAG_MAP,
 };
@@ -200,6 +195,7 @@ function parseScriptFlagValue(
 export function parseReplayCommandFlags(
   command: ScriptFlagCommand,
   args: string[],
+  quoted?: readonly boolean[],
 ): { positionals: string[]; flags: SessionAction['flags'] } {
   const positionals: string[] = [];
   const flags: SessionAction['flags'] = {};
@@ -207,7 +203,7 @@ export function parseReplayCommandFlags(
 
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
-    const entry = flagMap.get(token);
+    const entry = quoted?.[index] ? undefined : flagMap.get(token);
     if (entry === undefined) {
       positionals.push(token);
       continue;
@@ -403,6 +399,7 @@ export function appendSnapshotActionScriptArgs(parts: string[], action: SessionA
     parts.push('-s', formatScriptArg(action.flags.snapshotScope));
   }
   if (action.flags.snapshotRaw) parts.push('--raw');
+  if (action.flags.snapshotCustomActions) parts.push('--actions');
 }
 
 export function appendScreenshotActionScriptArgs(parts: string[], action: SessionAction): void {
@@ -443,44 +440,21 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
   appendScriptSeriesFlags(parts, action);
 }
 
+type RecordedScriptFlags = ReadonlyArray<
+  readonly [string, keyof SessionAction['flags'], ScriptFlagEntry['kind']]
+>;
+
 /**
  * The recorded flags each command's script line carries, written in this order and in the long
  * spelling its parser reads. A boolean writes its bare token when set.
  */
-const RECORDED_SCRIPT_FLAGS: ReadonlyMap<
-  string,
-  ReadonlyArray<readonly [string, keyof SessionAction['flags'], ScriptFlagEntry['kind']]>
-> = new Map([
+const RECORDED_SCRIPT_FLAGS: ReadonlyMap<string, RecordedScriptFlags> = new Map([
   ['keyboard', [['--modifiers', 'modifiers', 'string']]],
   ['fold', [['--keyframes', 'keyframes', 'string']]],
-  ['alert', [['--label', 'label', 'string']]],
-  [
-    'scroll',
-    [
-      ['--until', 'until', 'string'],
-      ['--max-passes', 'maxPasses', 'int'],
-      ['--pixels', 'pixels', 'int'],
-    ],
-  ],
-  // `wait`'s capture-scope flags (`SELECTOR_SNAPSHOT_FLAGS`, all declared recorded).
-  [
-    'wait',
-    [
-      ['--raw', 'snapshotRaw', 'boolean'],
-      ['--depth', 'snapshotDepth', 'int'],
-      ['--scope', 'snapshotScope', 'string'],
-    ],
-  ],
-  // `find`'s flags, in the spelling `FIND_SCRIPT_FLAG_MAP` reads.
-  [
-    'find',
-    [
-      ['--first', 'findFirst', 'boolean'],
-      ['--last', 'findLast', 'boolean'],
-      ['--raw', 'snapshotRaw', 'boolean'],
-      ['--depth', 'snapshotDepth', 'int'],
-    ],
-  ],
+  ...SCRIPT_FLAG_COMMANDS.map((command): [string, RecordedScriptFlags] => [
+    command,
+    scriptFlagEntries(command).map(({ token, key, kind }) => [token, key, kind] as const),
+  ]),
 ]);
 
 // fallow-ignore-next-line complexity

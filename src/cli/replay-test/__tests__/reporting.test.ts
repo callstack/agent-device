@@ -53,6 +53,8 @@ test('both JUnit options expand ~/ on the CLI host and keep relative paths in th
   const home = await mkdtempForTest('agent-device-junit-home-');
   const flow = path.join(cwd, 'smoke.ad');
   await fs.writeFile(flow, 'wait 1\n');
+  await fs.mkdir(path.join(cwd, 'reports'));
+  await fs.writeFile(path.join(cwd, 'reports/relative.xml'), 'old report');
 
   const result = await runCliCapture(
     [
@@ -80,6 +82,54 @@ test('both JUnit options expand ~/ on the CLI host and keep relative paths in th
     assert.equal(await fs.readFile(path.join(home, 'reports', name), 'utf8'), xml);
   }
   await assert.rejects(fs.stat(path.join(cwd, '~')), { code: 'ENOENT' });
+});
+
+test.each([
+  ['--report-junit', './second.ad'],
+  ['--reporter', 'junit:report.xml', '--json'],
+])('CLI protects globbed test inputs from %s before dispatch', async (...options) => {
+  const cwd = await mkdtempForTest('agent-device-junit-input-');
+  const first = path.join(cwd, 'first.ad');
+  const second = path.join(cwd, 'second.ad');
+  await fs.writeFile(first, 'wait 1\n');
+  await fs.writeFile(second, 'wait 2\n');
+  await fs.link(second, path.join(cwd, 'report.xml'));
+
+  const result = await runCliCapture(['test', '*.ad', ...options], {
+    cwd,
+    defaultResponse: { ok: true, data: passingSuite(first) },
+  });
+
+  assert.equal(await fs.readFile(second, 'utf8'), 'wait 2\n');
+  assert.equal(result.calls.length, 0);
+  assert.equal(result.code, 1);
+  if (options.includes('--json')) {
+    assert.equal(JSON.parse(result.stdout).error.code, 'INVALID_ARGS');
+  } else {
+    assert.match(result.stderr, /INVALID_ARGS/);
+  }
+});
+
+test('JUnit rechecks an existing report that becomes a link to the source during the run', async () => {
+  const cwd = await mkdtempForTest('agent-device-junit-link-');
+  const flow = path.join(cwd, 'smoke.ad');
+  const report = path.join(cwd, 'results.xml');
+  await fs.writeFile(flow, 'wait 1\n');
+  await fs.writeFile(report, 'old report');
+
+  const result = await runCliCapture(
+    ['test', flow, '--report-junit', report, '--json'],
+    async () => {
+      await fs.unlink(report);
+      await fs.link(flow, report);
+      return { ok: true, data: passingSuite(flow) };
+    },
+  );
+
+  assert.equal(await fs.readFile(flow, 'utf8'), 'wait 1\n');
+  assert.equal(result.calls.length, 1);
+  assert.equal(result.code, 1);
+  assert.equal(JSON.parse(result.stdout).error.code, 'INVALID_ARGS');
 });
 
 test.each([false, true])(

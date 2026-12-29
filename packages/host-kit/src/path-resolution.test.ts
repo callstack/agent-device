@@ -7,6 +7,7 @@ import { executablePaths } from './command.ts';
 import { mkdtempForTestSync } from './internal/tmp-dir.fixtures.ts';
 import {
   expandUserHomePath,
+  hasParentPathStep,
   resolveDeviceClaimRoot,
   resolveNpmCommand,
   resolveUserConfigPath,
@@ -36,6 +37,26 @@ test('expandUserHomePath expands backslash home prefix only on Windows', () => {
       expandUserHomePath(String.raw`~\flows\replay.ad`, { env: { HOME: '/tmp/home' } }),
       String.raw`~\flows\replay.ad`,
     );
+  } finally {
+    Object.defineProperty(process, 'platform', original!);
+  }
+});
+
+test('hasParentPathStep checks host separators before expansion', () => {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    assert.equal(hasParentPathStep('../state'), true);
+    assert.equal(hasParentPathStep('/tmp/agent-device/../state'), true);
+    assert.equal(hasParentPathStep('..'), true);
+    assert.equal(hasParentPathStep('./state'), false);
+    assert.equal(hasParentPathStep(String.raw`state\..\other`), false);
+
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    assert.equal(hasParentPathStep(String.raw`..\state`), true);
+    assert.equal(hasParentPathStep('../state'), true);
+    assert.equal(hasParentPathStep(String.raw`C:\state\..\other`), true);
+    assert.equal(hasParentPathStep(String.raw`C:\state`), false);
   } finally {
     Object.defineProperty(process, 'platform', original!);
   }

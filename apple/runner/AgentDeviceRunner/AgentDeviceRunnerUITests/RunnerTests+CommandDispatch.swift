@@ -1,4 +1,5 @@
 import XCTest
+import AgentDeviceSnapshotPresentation
 
 extension RunnerTests {
   // MARK: - Main Thread Dispatch
@@ -920,20 +921,21 @@ extension RunnerTests {
     guard targetState == .runningBackground || targetState == .runningBackgroundSuspended else {
       return false
     }
-    // The hit test waits on the main thread, so a point it cannot answer is not sent to it.
-    guard let screen = soleDisplayPortraitSize() else { return false }
+    // The hit test waits on the main thread, so a point it cannot answer is not sent to it. The tap
+    // would be dispatched in SpringBoard's orientation, so the hit test turns the point the same way.
+    guard let portraitSize = soleDisplayPortraitSize() else { return false }
+    let screen = Self.screenGeometry(
+      portraitSize: portraitSize, interfaceOrientation: capturedInterfaceOrientation(app: springboard))
     let point = CGPoint(x: x, y: y)
-    guard CGRect(origin: .zero, size: screen).contains(point)
-      || CGRect(x: 0, y: 0, width: screen.height, height: screen.width).contains(point)
-    else { return false }
-    return springboardOwns(point: point)
+    guard screen.windowOnScreen.rect.contains(point) else { return false }
+    return springboardOwns(point: screen.digitizerPoint(from: SurfacePoint(point)))
 #else
     return false
 #endif
   }
 
   @MainActor
-  func springboardOwns(point: CGPoint) -> Bool {
+  func springboardOwns(point: SurfacePoint<NativeDigitizerSpace>) -> Bool {
 #if os(iOS)
     guard let springboardPid = Self.processIdentifier(of: springboard), springboardPid > 0 else {
       return false

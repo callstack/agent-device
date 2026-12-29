@@ -57,6 +57,62 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
   return dialog;
 }
 
+static UIViewController *RunnerAlertViewFixture(NSString *title, NSArray<NSString *> *buttons, UILabel *answer) {
+  UIViewController *controller = [UIViewController new];
+  UILabel *titleLabel = [UILabel new];
+  titleLabel.text = title;
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ titleLabel ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.frame = CGRectMake(40, 40, 240, 132);
+  stack.distribution = UIStackViewDistributionFillEqually;
+  __weak UIViewController *weakController = controller;
+  for (NSString *name in buttons) {
+    UIAction *action = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *sender) {
+      answer.text = sender.title;
+      [weakController dismissViewControllerAnimated:NO completion:nil];
+    }];
+    [stack addArrangedSubview:[UIButton buttonWithType:UIButtonTypeSystem primaryAction:action]];
+  }
+  controller.view.backgroundColor = UIColor.systemBackgroundColor;
+  [controller.view addSubview:stack];
+  return controller;
+}
+
+// UIKit puts a dismiss region over a half-height sheet and another over the screen behind it.
+static UIViewController *RunnerAlertHalfSheetFixture(UILabel *answer) {
+  UIViewController *sheet = RunnerAlertViewFixture(@"Delete this draft?", @[ @"Delete", @"Cancel" ], answer);
+  sheet.sheetPresentationController.detents = @[ UISheetPresentationControllerDetent.mediumDetent ];
+  return sheet;
+}
+
+// Each row has a button with the label that a popup over the table can also have.
+@interface AgentDeviceLongTableFixture : UITableViewController
+@property(nonatomic, strong) UILabel *answer;
+@end
+
+@implementation AgentDeviceLongTableFixture
++ (NSInteger)rowCount {
+  return [NSUserDefaults.standardUserDefaults integerForKey:@"agent-device-long-table"];
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+  return AgentDeviceLongTableFixture.rowCount;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row"]
+      ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
+  cell.textLabel.text = [NSString stringWithFormat:@"Table row %ld", (long)indexPath.row];
+  UILabel *answer = self.answer;
+  UIAction *cancel = [UIAction actionWithTitle:@"Cancel" image:nil identifier:nil handler:^(UIAction *sender) {
+    (void)sender;
+    answer.text = @"Row cancelled";
+  }];
+  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:cancel];
+  [button sizeToFit];
+  cell.accessoryView = button;
+  return cell;
+}
+@end
+
 @interface AgentDeviceRunnerFixtureViewController : AgentDeviceRunnerViewController
 @end
 
@@ -779,11 +835,39 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
 - (void)presentAlertDeclineChoiceFixture {
   BOOL affirmativeOnly =
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-affirmative-only"];
-  UIAlertController *alert =
-      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
+  BOOL frontDialog = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-front-dialog"];
+  BOOL halfSheet = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-half-sheet"];
+  if (AgentDeviceLongTableFixture.rowCount > 0) {
+    AgentDeviceLongTableFixture *table = [AgentDeviceLongTableFixture new];
+    table.answer = self.alertDeclineAnswer;
+    [self addChildViewController:table];
+    table.view.frame = self.view.bounds;
+    [self.view insertSubview:table.view atIndex:0];
+  }
+  UIViewController *alert =
+      frontDialog || halfSheet ? RunnerAlertHalfSheetFixture(self.alertDeclineAnswer)
+      : [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
           ? RunnerAlertPopupDialogFixture(self.label, self.alertDeclineAnswer)
           : RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
-  [self presentViewController:alert animated:NO completion:nil];
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-pass-through"]) {
+    UILabel *answer = self.alertDeclineAnswer;
+    UIAction *action = [UIAction actionWithTitle:@"Cancel" image:nil identifier:nil handler:^(UIAction *sender) {
+      (void)sender;
+      answer.text = @"Pressed behind";
+    }];
+    UIButton *behind = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:action];
+    behind.frame = CGRectMake(40, 600, 240, 44);
+    [self.view addSubview:behind];
+    alert.popoverPresentationController.passthroughViews = @[ self.view ];
+  }
+  [self presentViewController:alert animated:NO completion:^{
+    if (!frontDialog) return;
+    // The shape of a transparent React Native Modal: no dismiss region of its own.
+    UIViewController *dialog = RunnerAlertViewFixture(@"Discard changes?", @[ @"Discard", @"Keep" ], self.alertDeclineAnswer);
+    dialog.view.backgroundColor = UIColor.clearColor;
+    dialog.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    [alert presentViewController:dialog animated:NO completion:nil];
+  }];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -1278,6 +1362,30 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
     deepField.placeholder = @"Deep field";
     deepField.borderStyle = UITextBorderStyleRoundedRect;
     [parent addSubview:deepField];
+  }
+
+  // The shape React Native gives a `Pressable` around `TextInput`s: container > plain `content` view >
+  // inputs. The container keeps the inputs out of the tree, while a touch still reaches them. Without
+  // `content`, the inputs would be direct subviews of the container, and the tree would list them.
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-hidden-inputs"]) {
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(20, 120, 300, 54)];
+    container.isAccessibilityElement = YES;
+    container.accessibilityIdentifier = @"hidden-inputs-container";
+    container.accessibilityLabel = @"Two inputs";
+    [self.view addSubview:container];
+    UIView *content = [[UIView alloc] initWithFrame:container.bounds];
+    [container addSubview:content];
+    UITextField *visible = [[UITextField alloc] initWithFrame:CGRectMake(20, 190, 300, 44)];
+    visible.accessibilityIdentifier = @"visible-input";
+    visible.borderStyle = UITextBorderStyleRoundedRect;
+    [self.view addSubview:visible];
+    for (NSUInteger index = 0; index < 2; index++) {
+      UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(10 + index * 100, 10, 90, 34)];
+      field.accessibilityIdentifier = @[@"hidden-first", @"hidden-second"][index];
+      field.secureTextEntry = index == 1;
+      field.borderStyle = UITextBorderStyleRoundedRect;
+      [content addSubview:field];
+    }
   }
 
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-native-states"]) {
