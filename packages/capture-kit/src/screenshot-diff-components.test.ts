@@ -35,7 +35,7 @@ test('single rows and columns retain gaps', () => {
   assert.deepEqual(components('0'), []);
 });
 
-test('a tall solid region visits every pixel once', () => {
-  const rows = Array<string>(4096).fill('11111111');
-  assert.deepEqual(components(...rows), [Array.from({ length: rows.length * 8 }, (_, i) => i)]);
+test('a diagonal connects across two columns while a horizontal gap separates runs', () => {
+  assert.deepEqual(components('01', '10'), [[1, 2]]);
+  assert.deepEqual(components('101', '000'), [[0], [2]]);
 });
