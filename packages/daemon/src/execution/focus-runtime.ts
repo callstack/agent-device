@@ -18,9 +18,14 @@ export function readFocusPoint(positionals: readonly string[]): Point {
 }
 
 /** The neutral intent one focus carries, projected from a resolved command context. */
-function focusPointInput(point: Point, context: DaemonCommandContext): FocusPointInput {
+function focusPointInput(
+  point: Point,
+  context: DaemonCommandContext,
+  ref?: string,
+): FocusPointInput {
   return {
     point,
+    ...(ref === undefined ? {} : { ref }),
     ...(context.appBundleId === undefined ? {} : { options: { appBundleId: context.appBundleId } }),
     execution: runtimeExecutionFromContext(context),
   };
@@ -62,7 +67,8 @@ export async function executeFocusPoint(
   }>,
   point: Point,
   context: DaemonCommandContext,
+  ref?: string,
 ): Promise<Record<string, unknown>> {
-  await runtime.operations.focusPoint(focusPointInput(point, context));
+  await runtime.operations.focusPoint(focusPointInput(point, context, ref));
   return { x: point.x, y: point.y, ...successText(`Focused (${point.x}, ${point.y})`) };
 }

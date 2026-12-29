@@ -477,7 +477,7 @@ export function isNestedTouchControl(nodes: readonly SnapshotNode[], node: Snaps
  * likely no-op tap and re-target with a ref or a more specific selector/longer text.
  *
  * The annotation half of the `nonHittable` guarantee, shared by the acting runtime paths and
- * `find <locator> focus|type`, which dispatches its point itself.
+ * `find <locator> focus|type`, which dispatches focus directly.
  */
 export function describeNonHittableTarget(
   node: SnapshotNode,
@@ -491,7 +491,7 @@ export function describeNonHittableTarget(
 }
 
 /**
- * How `find` orders the candidates its locator matched. Ordering is a separate question from
+ * How native `find` orders the candidates its locator matched. Ordering is a separate question from
  * matching: it asks which candidate an agent most plausibly meant to touch, using the same
  * actionability policy the interaction itself will run.
  */

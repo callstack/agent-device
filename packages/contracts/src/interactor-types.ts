@@ -406,6 +406,7 @@ export type Interactor = InteractorAppActions & {
   ): Promise<Record<string, unknown> | void>;
   /** Owner-native ref routes; currently the managed web runtime is their only local owner. */
   tapRef?(ref: string): Promise<Record<string, unknown> | void>;
+  focusRef?(ref: string): Promise<void>;
   tapElementSelector?(selector: ElementSelectorTapOptions): Promise<Record<string, unknown> | void>;
   /**
    * Fused double-click for owners that have one. The shared `--count` series cannot stand in for it —

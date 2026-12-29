@@ -387,8 +387,8 @@ export function selectorPollBudget(policy: SelectorPipelinePolicy): WaitPollBudg
 
 /**
  * The candidate set of every `find` action that binds one node: mutating actions and the value
- * reads (`get text`, `get attrs`). The root interaction container is never a candidate, and
- * on-screen matches rank first. Callers count this list and narrow it with `narrowFindMatches`,
+ * reads (`get text`, `get attrs`). Exclude the root interaction container. Rank on-screen matches
+ * first on native platforms. Callers count this list and narrow it with `narrowFindMatches`,
  * so a read and a tap on the same query bind the same node. Which nodes are addressable comes from
  * the action's row: `findAct` for click/fill/focus/type, `findRead` for get text/attrs. The caller
  * passes the row, which the type pins, so this module stays clear of the policy table's eager import
@@ -410,5 +410,6 @@ export function findOneNodeCandidates(params: {
     : findBestMatchesByLocator(rooted, locator, query, {
         requireRect: pipeline.resolution.requireRect,
       }).matches;
-  return preferOnscreenMatches(matches, nodes);
+  // The first web snapshot node does not define the viewport.
+  return platform === 'web' ? matches : preferOnscreenMatches(matches, nodes);
 }

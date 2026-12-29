@@ -17,6 +17,8 @@ import type { SnapshotRuntimeExecution } from './snapshot-runtime.ts';
  */
 export type FocusPointInput = Readonly<{
   point: Point;
+  /** The resolved element handle for owners that can scroll it into view before focus. */
+  ref?: string;
   options?: Readonly<{ appBundleId?: string }>;
   /** Same runner metadata a capture needs; reuses that type rather than restating it. */
   execution?: SnapshotRuntimeExecution;
@@ -57,6 +59,10 @@ function bindFocusPoint(
         appBundleId: input.options?.appBundleId,
         signal,
       });
+      if (input.ref && interactor.focusRef) {
+        await interactor.focusRef(input.ref);
+        return;
+      }
       await interactor.focus(input.point.x, input.point.y);
     },
   });
