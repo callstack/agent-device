@@ -28,6 +28,17 @@ test('exported literal IDs match only the original target in either node order',
   }
 });
 
+test.each([
+  ['id="cart.pay" || id="cart.pay"', 'cart\\.pay'],
+  ['id="cart.${ID}+"', 'cart\\.${ID}\\+'],
+])('preserves the literal parts of %s as an ID selector', (expression, id) => {
+  const { yaml } = exportReplayActionsToMaestro(
+    [action('open', ['com.example.app']), action('press', [expression])],
+    { resolveSelector },
+  );
+  expect(parseAllDocuments(yaml)[1]!.toJSON()[1]).toEqual({ tapOn: { id } });
+});
+
 test('reports the source line when escaping an ID exceeds the Maestro pattern limit', () => {
   const id = 'x'.repeat(255) + '.';
   expect(() =>
