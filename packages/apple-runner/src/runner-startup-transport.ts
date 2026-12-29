@@ -489,10 +489,12 @@ function resolveRunnerLaunchLogCause(params: {
   message: string;
   output: string;
   device: DeviceInfo;
+  port: number;
 }): RunnerLaunchLogCause | undefined {
   const classified = classifyRunnerStartupFailure(
     new AppError('COMMAND_FAILED', params.message, {
       stderr: params.output,
+      port: params.port,
       ...runnerLaunchLogClassificationDetails(params.device),
     }),
   );
@@ -521,6 +523,7 @@ function buildRunnerConnectError(params: {
     output:
       params.launchLogOutput ?? session?.launch.readLogTail(RUNNER_EARLY_EXIT_LOG_TAIL_BYTES) ?? '',
     device,
+    port,
   });
   if (!launchLogCause && lastError instanceof AppError && shouldRetainRunnerSession(lastError))
     return lastError;
@@ -582,7 +585,12 @@ export async function buildLocalRunnerEarlyExitError(
     context: { platform: 'ios', phase: 'connect' },
   });
   const simulatorSet = runnerSimulatorSetFailureDetails(session.device);
-  const launchLogCause = resolveRunnerLaunchLogCause({ message, output, device: session.device });
+  const launchLogCause = resolveRunnerLaunchLogCause({
+    message,
+    output,
+    device: session.device,
+    port,
+  });
   // exec-guard-allow: xcodebuild can exit 0 and still count as an early exit;
   // the trio is nested tool context under `xcodebuild`, classified into
   // `reason`/`hint` above — not a process-exit wrap.
