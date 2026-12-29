@@ -983,3 +983,37 @@ first press switched it on. In each of five relaunches, press by label,
 read a raw snapshot and press the named switch by its new reference.
 The app recorded exactly one on and one off transition in each round.
 These rounds do not explain the earlier missed transition with an ID.
+
+### Dialog freshness and dispatch on iPhone 17, iOS 27.0
+
+The final 100 ms check starts before the helper rereads the dialog. It
+includes comparing the buttons, checking the hit, reading the foreground
+process and arming the supervisor. In a separate build, a 150 ms delay
+before the comparison produced `alert-unproven` with `delivery: none`.
+The same dialog remained available. The normal helper produced one Save
+callback and, after relaunch, one Cancel callback.
+
+Under heavy boot load, a three-second wait for the notification prompt
+expired. Dismiss reported no alert and sent nothing. A subsequent read
+identified the system dialog. Dismiss then removed it, the next read
+reported no alert and the app recorded one denial without an error.
+This run checks behavior only. It does not establish a prompt latency.
+
+If a press returns and the confirmation read fails, the read's own
+no-dispatch result cannot describe the press. The shared tree driver
+reports uncertain dispatch for that failure. Do not retry the press.
+
+On the same disposable iPhone after a restart, Oskar at `7c5e40ba`
+again refused to open because dtuhidd was active. No paired time is
+available. With the checkout SDK and a running private daemon, the rows
+fixture recorded exactly the requested selection on all 50 calls,
+including warmups and a repeated block. Times measure SDK return.
+Verification runs outside the timer.
+
+- Two blocks of 17 visible presses, excluding the first of each, gave
+  116 ms median and 173 ms nearest-rank p95.
+- After a warmup on row 4, search and press rows 24, 48, 22, 1, 33 and 5.
+  The first median was 2,009 ms. The five-minute load ended at 24.31,
+  above the limit of 24. The repeat ended at 23.89 with a 1,984.5 ms median.
+- From the top, search and press row 92, then row 3. Each took ten passes.
+  The two calls took 6,337 ms and 5,725 ms.

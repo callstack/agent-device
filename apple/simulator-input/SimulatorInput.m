@@ -358,7 +358,7 @@ static Failure stopReason(double began) {
   return (Failure){0};
 }
 
-static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, BOOL settled, CGSize screen) {
+static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, BOOL settled, CGSize screen, double dialogReadAt) {
   Outcome outcome = {.delivery = @"none"};
   const ContactFrame from = points[0], to = points[count - 1];
   const double distance = hypot(to.positions[0].x - from.positions[0].x, to.positions[0].y - from.positions[0].y);
@@ -382,11 +382,15 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
 
   // The last steps before the touch-down. The app in front is read here, not taken from an earlier reading.
   readFront();
-  const double readMs = nowMs() - atomic_load(&shared.frontAt);
+  // A fresh foreground PID cannot renew an older dialog and button check.
+  const double proofAt = dialogReadAt > 0 ? dialogReadAt : atomic_load(&shared.frontAt);
+  const double readMs = nowMs() - proofAt;
   CFTypeRef down = createFrame(&from, screen, kRange | kTouch | kPosition, true);
   if (!cancel || !down) outcome.failure = fail(@"unavailable", @"the touch events could not be created; nothing was sent");
   else if (atomic_load(&shared.front) != atomic_load(&shared.expected)) {
     outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
+  } else if (dialogReadAt > 0 && readMs > kFrontReadLimitMs) {
+    outcome.failure = fail(@"alert-unproven", @"the alert verification took too long; nothing was sent");
   } else if (readMs > kFrontReadLimitMs) {
     outcome.failure = fail(@"foreground-unproven", @"the simulator took too long to name the app in front; nothing was sent");
   } else if (atomic_load(&shared.stop)) {
@@ -395,7 +399,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     atomic_store(&shared.observing, true);
     // From here on the supervisor ends the contact if this process cannot.
     if (write(kLink, "D", 1) != 1) outcome.failure = fail(@"unavailable", @"the supervisor is gone; nothing was sent");
-    else if (nowMs() - atomic_load(&shared.frontAt) > kFrontReadLimitMs) {
+    else if (nowMs() - proofAt > kFrontReadLimitMs) {
       // This process was held up here, so the reading is old. 'E' takes the supervisor's order back.
       outcome.failure = fail(@"foreground-unproven", @"the host held the contact up before its touch-down; nothing was sent");
       write(kLink, "E", 1);
@@ -595,11 +599,12 @@ static Outcome sendContact(void) {
   const SEL raw = sel_registerName("axElement");
   CFTypeRef element = [wrapper respondsToSelector:raw] ? ((CFTypeRef (*)(id, SEL))objc_msgSend)(wrapper, raw) : NULL;
   if (settled && (!element || !start(watchApp, (void *)CFRetain(element)))) return outcome;
+  const double dialogReadAt = plan[@"alert"] ? nowMs() : 0;
   if (plan[@"alert"] && !matchesDialog(plan, screen, points[0].positions[0])) {
     outcome.failure = fail(@"alert-changed", @"the alert or its button changed before dispatch");
   } else {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-    outcome = perform(client, points, count, settled, screen);
+    outcome = perform(client, points, count, settled, screen, dialogReadAt);
   }
   @synchronized (observer) {
     atomic_store(&shared.observing, false);

@@ -82,7 +82,5 @@ static BOOL matchesDialog(NSDictionary *plan, CGSize screen, Position point) {
     if (match || point.x != [button[@"x"] doubleValue] || point.y != [button[@"y"] doubleValue]) return NO;
     match = targets[i];
   }
-  const double start = nowMs();
-  return match && [match isEqual:receiverAtPoint(CGPointMake(point.x,point.y))] &&
-      nowMs() - start <= kFrontReadLimitMs;
+  return match && [match isEqual:receiverAtPoint(CGPointMake(point.x,point.y))];
 }

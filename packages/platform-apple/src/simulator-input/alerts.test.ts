@@ -1,3 +1,4 @@
+import { AppError } from '@agent-device/kernel/errors';
 import { expect, test, vi } from 'vitest';
 import { nativeAlert } from './alerts.ts';
 
@@ -62,4 +63,37 @@ test('never retries uncertain delivery', async () => {
 test('unreadable alert evidence is not absence', async () => {
   const result = await nativeAlert('get', input, signal, async () => ({ ...prompt, buttons: [] }));
   expect(result).not.toEqual(await nativeAlert('get', input, signal, async () => null));
+});
+
+test.each(['accept', 'dismiss'] as const)(
+  '%s never reports no dispatch when the confirmation read fails',
+  async (action) => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(prompt)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(
+        new AppError('COMMAND_FAILED', 'reader gone', { reason: 'no-report', dispatched: 'no' }),
+      );
+    await expect(nativeAlert(action, input, signal, request)).rejects.toMatchObject({
+      details: { reason: 'no-report', dispatched: 'unknown', dispatchedSteps: 1 },
+    });
+    expect(request).toHaveBeenCalledTimes(3);
+  },
+);
+
+test('a live dialog mismatch still refuses before any dispatch', async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(prompt)
+    .mockRejectedValueOnce(
+      new AppError('COMMAND_FAILED', 'dialog changed', {
+        reason: 'alert-changed',
+        dispatched: 'no',
+      }),
+    );
+  await expect(nativeAlert('accept', input, signal, request)).rejects.toMatchObject({
+    details: { reason: 'alert-changed', dispatched: 'no' },
+  });
+  expect(request).toHaveBeenCalledTimes(2);
 });

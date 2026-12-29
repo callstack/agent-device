@@ -16,7 +16,11 @@ import {
   pollUntilSettled,
   sleep,
 } from '@agent-device/host-kit/retry';
-import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  discloseDispatchAfterSteps,
+} from '@agent-device/kernel/errors';
 import { successText } from '@agent-device/kernel/success-text';
 
 /**
@@ -264,14 +268,16 @@ async function actOnTreeAlert<
   // cancel (a transport with no abort resolves normally on an aborted request: the post-press
   // check), or the cancel arrives during the post-press confirm window. None of them may read
   // as a clean 'no'.
+  let dispatchedSteps = 0;
   try {
     await driver.press(choice, { signal: driver.signal ?? neverSignal });
+    dispatchedSteps = 1;
     await confirmTreeAlertGone(driver, candidate.alert, action);
   } catch (error) {
     if (driver.signal?.aborted) {
       throw createRequestCanceledError({ dispatched: 'unknown' }, error);
     }
-    throw error;
+    throw discloseDispatchAfterSteps(error, dispatchedSteps);
   }
   return {
     kind: 'alertHandled',
