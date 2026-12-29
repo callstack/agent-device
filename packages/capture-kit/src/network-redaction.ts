@@ -485,7 +485,8 @@ export function projectNetworkProviderEntry(
     metadata: mapDefined(
       entry.metadata,
       (metadata) =>
-        redactStructured(metadata, maxPayloadChars, 0, {
+        redactStructured(metadata, 0, {
+          max: maxPayloadChars,
           remaining: Number.POSITIVE_INFINITY,
         }) as Readonly<Record<string, unknown>>,
     ),
@@ -611,7 +612,7 @@ function redactNetworkPayload(whole: string, head: string, max: number, cut: boo
       const parsed: unknown = JSON.parse(
         whole.startsWith(BYTE_ORDER_MARK) ? whole.slice(1) : whole,
       );
-      return JSON.stringify(redactStructured(parsed, max, 0, { remaining: max }));
+      return JSON.stringify(redactStructured(parsed, 0, { max, remaining: max }));
     } catch {
       // Not one whole JSON value: read its head below.
     }
@@ -783,39 +784,30 @@ function skipJsonWhitespace(read: JsonPrefixRead): void {
  * draws down no more than it adds to the output, so a field reached after the budget is spent lies past the
  * cap, and it is dropped without being redacted. A value that is not cut to the cap has no limit.
  */
-type OutputBudget = { remaining: number; redactedKeys?: Map<string, string> };
+type OutputBudget = { readonly max: number; remaining: number; redactedKeys?: Map<string, string> };
 
-function redactStructuredKey(key: string, max: number, budget: OutputBudget): string {
-  if (key.length > 128) return capRedacted(key, max, redactNetworkLogText);
+function redactStructuredKey(key: string, budget: OutputBudget): string {
+  if (key.length > 128) return capRedacted(key, budget.max, redactNetworkLogText);
   const keys = (budget.redactedKeys ??= new Map());
   const known = keys.get(key);
   if (known !== undefined) return known;
-  const redacted = capRedacted(key, max, redactNetworkLogText);
+  const redacted = capRedacted(key, budget.max, redactNetworkLogText);
   if (keys.size < 128) keys.set(key, redacted);
   return redacted;
 }
 
-function redactStructured(
-  value: unknown,
-  max: number,
-  depth: number,
-  budget: OutputBudget,
-): unknown {
+function redactStructured(value: unknown, depth: number, budget: OutputBudget): unknown {
   if (value === null || (typeof value !== 'object' && typeof value !== 'string')) return value;
   if (budget.remaining <= 0 || depth >= MAX_JSON_DEPTH) return TRUNCATION_SUFFIX;
   if (typeof value === 'string')
-    return drawDown(budget, capRedacted(value, max, redactNetworkLogText));
+    return drawDown(budget, capRedacted(value, budget.max, redactNetworkLogText));
   if (Array.isArray(value)) {
-    return mapWithinBudget(value, budget, (entry) =>
-      redactStructured(entry, max, depth + 1, budget),
-    );
+    return mapWithinBudget(value, budget, (entry) => redactStructured(entry, depth + 1, budget));
   }
   return Object.fromEntries(
     mapWithinBudget(ownEntries(value), budget, ([key, entry]) => [
-      drawDown(budget, redactStructuredKey(key, max, budget)),
-      isSecretName(key)
-        ? drawDown(budget, REDACTED)
-        : redactStructured(entry, max, depth + 1, budget),
+      drawDown(budget, redactStructuredKey(key, budget)),
+      isSecretName(key) ? drawDown(budget, REDACTED) : redactStructured(entry, depth + 1, budget),
     ]),
   );
 }
