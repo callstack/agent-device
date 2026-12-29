@@ -732,8 +732,8 @@ export function deviceIdentityFlag(
  * this refuses with the candidates rather than picking one. A quietly chosen device produces a
  * successful response describing the WRONG device — indistinguishable from the right one — and
  * reads are no safer than writes: three successful snapshots of the wrong emulator are still three
- * wrong answers. Multi-device operations (`devices`) never enter this path. The one opt-in
- * exception is `boot --pick`, which never reaches here; see `pickNewestBootableDevice`.
+ * wrong answers. Multi-device operations (`devices`) never enter this path. The two
+ * exceptions, `boot --pick` and an iOS `open`, never reach here; see `pickNewestBootableDevice`.
  */
 function selectDefaultDevice(
   candidates: DeviceInfo[],
@@ -828,9 +828,9 @@ export const BOOT_PICK_POLICIES = ['newest'] as const;
 export type BootPickPolicy = (typeof BOOT_PICK_POLICIES)[number];
 
 /**
- * COLD PICK, the one opt-in exception to SINGULAR RESOLUTION, for `boot --pick newest` only. It
+ * COLD PICK, the exception to SINGULAR RESOLUTION for `boot --pick newest` and an iOS `open`. It
  * decides only when several candidates survive the preference tiers and NONE of them is booted:
- * the opt-in says any of them is acceptable, nothing runs on them yet to be misread, and once the
+ * any of them is acceptable, nothing runs on them yet to be misread, and once the
  * pick boots, booted-over-offline resolves every later unscoped request to it. A booted tie stays
  * ambiguous, because the next command would still have to choose. Order: mobile target, newest
  * OS version, name, id.

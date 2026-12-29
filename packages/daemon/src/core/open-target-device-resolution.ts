@@ -15,10 +15,11 @@ export function resolveOpenTargetDeviceOptions(
   req: Pick<DaemonRequest, 'positionals' | 'flags'>,
   env: EnvMap,
 ): ResolveTargetDeviceOptions {
-  return buildOpenTargetDeviceResolutionOptions(
+  const options = buildOpenTargetDeviceResolutionOptions(
     req.positionals?.[0],
     env,
     req.flags?.surface,
     req.flags?.device ? resolveCommandAndroidAvdSelection('open') : 'running-only',
   );
+  return req.flags?.platform === 'ios' ? { ...options, pickStoppedIphone: true } : options;
 }

@@ -40,6 +40,7 @@ export type InventoryDeviceSelectionParams = {
   appleSimulatorAppTarget?: string;
   /** Set only by `boot`, the one command that may settle a tie between shut-down local devices. */
   boot?: BootSelectionIntent;
+  pickStoppedIphone?: boolean;
 };
 
 /** A boot request. `pick` is its `--pick` opt-in; without it, a shut-down tie names the opt-in. */
@@ -70,10 +71,8 @@ export async function resolveInventoryDeviceSelection(
     matchesDeviceSelector(device, selector, { includeExplicitSelectors: explicitSelector }),
   );
   const bootPickable =
-    params.boot && source === 'local' && !explicitSelector
-      ? pickNewestBootableDevice(candidates)
-      : undefined;
-  if (bootPickable && params.boot?.pick === 'newest') {
+    source === 'local' && !explicitSelector ? pickStoppedDevice(params, candidates) : undefined;
+  if (bootPickable && (!params.boot || params.boot.pick === 'newest')) {
     return {
       device: bootPickable,
       reason: 'newest-bootable-local',
@@ -88,6 +87,17 @@ export async function resolveInventoryDeviceSelection(
   } catch (error) {
     throw withDeviceRetrySelectors(error, candidates, bootPickable ? BOOT_PICK_HINT : undefined);
   }
+}
+
+/** `boot` may take any stopped device; an iOS `open` only an iPhone while no simulator is booted. */
+function pickStoppedDevice(
+  { boot, pickStoppedIphone }: InventoryDeviceSelectionParams,
+  candidates: DeviceInfo[],
+): DeviceInfo | undefined {
+  if (boot) return pickNewestBootableDevice(candidates);
+  const simulators = candidates.filter((device) => device.kind === 'simulator');
+  if (!pickStoppedIphone || simulators.some((device) => device.booted)) return undefined;
+  return pickNewestBootableDevice(simulators.filter((device) => device.appleOs === 'ios'));
 }
 
 export function resolveExistingSessionDeviceSelection(device: DeviceInfo): DeviceSelectionResult {
