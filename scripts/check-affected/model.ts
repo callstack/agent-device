@@ -447,7 +447,7 @@ const replayCompatOwnership: OwnershipRule = ({ file }) => {
 //
 // `ledger.json` needs the rule for the second reason `.ad` corpus data does:
 // a non-.ts file under test/ resolves to `format` alone and would fail open.
-// (`scripts/wire-compat/` needs no branch — all of scripts/ already fails open.)
+// `scripts/wire-compat/` is shared tooling and still selects the full plan.
 const daemonWireCompatOwnership: OwnershipRule = ({ file }) => {
   if (!file.startsWith('test/wire-compat/') && !WIRE_SURFACE_FILES.includes(file)) return [];
   return [
