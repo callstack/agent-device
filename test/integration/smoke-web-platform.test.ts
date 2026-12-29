@@ -562,6 +562,22 @@ async function assertWebInteractions(context: WebSmokeContext): Promise<void> {
     '5000',
     ...context.common,
   ]);
+  await runStep(context, 'type into the field below the viewport', [
+    'find',
+    'label',
+    'City',
+    'type',
+    'Paris',
+    ...context.common,
+  ]);
+  const snapshot = await runStep(context, 'check both fields', [
+    'snapshot',
+    '-i',
+    ...context.common,
+  ]);
+  const labels = readSnapshotLabels(snapshot.json);
+  assert.ok(labels.includes('City Paris'), `snapshot labels: ${labels.join(', ')}`);
+  assert.ok(labels.includes('Email qa@example.test'), `snapshot labels: ${labels.join(', ')}`);
 }
 
 async function assertWebScreenshot(context: WebSmokeContext): Promise<void> {
@@ -827,6 +843,7 @@ function fixtureHtml(): string {
       <button id=":r0:" data-testid="reply-alpha" onclick="this.textContent='Sent to Alpha'">Reply</button>
       <button id=":r1:" data-testid="reply-beta" onclick="this.textContent='Sent to Beta'">Reply</button>
       <p id="status" role="status" aria-live="polite">Idle</p>
+      <input id="city" aria-label="City" autocomplete="off" style="margin-top: 200vh" />
     </main>
     <script>
       const email = document.querySelector('#email');
@@ -839,6 +856,10 @@ function fixtureHtml(): string {
       email.addEventListener('input', () => {
         email.setAttribute('aria-label', 'Email ' + email.value);
         status.textContent = 'Email: ' + email.value;
+      });
+      const city = document.querySelector('#city');
+      city.addEventListener('input', () => {
+        city.setAttribute('aria-label', 'City ' + city.value);
       });
     </script>
   </body>

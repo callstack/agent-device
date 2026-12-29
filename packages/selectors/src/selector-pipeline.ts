@@ -410,6 +410,6 @@ export function findOneNodeCandidates(params: {
     : findBestMatchesByLocator(rooted, locator, query, {
         requireRect: pipeline.resolution.requireRect,
       }).matches;
-  // Web snapshots start with a page element. Its bounds cannot serve as the viewport.
+  // The first web snapshot node does not define the viewport.
   return platform === 'web' ? matches : preferOnscreenMatches(matches, nodes);
 }

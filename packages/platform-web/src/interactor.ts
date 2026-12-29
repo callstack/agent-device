@@ -27,6 +27,7 @@ export async function createWebInteractor(
     tap: (x, y) => resolvedProvider.click(x, y),
     ...(clickRef
       ? {
+          focusRef: clickRef,
           tapRef: async (ref: string) => {
             await clickRef(ref);
             return { ref: stripAtPrefix(ref) };

@@ -178,6 +178,9 @@ function runWebFind(positionals: string[], flags?: CommandFlags) {
 test('web find fill requests bounds for the matching input', async () => {
   const { response, invokeCalls } = await runWebFind(['label', 'City', 'fill', 'Paris']);
   expect(response.ok).toBe(true);
+  expect(mockDispatch.mock.calls.find((call) => call[1] === 'snapshot')?.[4]).toMatchObject({
+    snapshotIncludeRects: true,
+  });
   expect(invokeCalls[0]?.internal?.findResolvedTarget?.ref).toBe('@e3');
 });
 
