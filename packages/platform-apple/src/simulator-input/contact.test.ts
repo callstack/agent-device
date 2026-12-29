@@ -4,6 +4,8 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
+import { simulatorAddressFor } from '../core/simctl.ts';
+import { ios } from '../snapshot-route.fixtures.ts';
 import { buildSimulatorInput } from './build.ts';
 import {
   prewarmSimulatorInput,
@@ -23,8 +25,10 @@ vi.mock('../simulator-display/build.ts', () => ({
 }));
 
 const UDID = '00000000-0000-4000-8000-000000000001';
+const address = (id = UDID, simulatorSetPath?: string) =>
+  simulatorAddressFor({ ...ios, id, simulatorSetPath });
 const TAP: SimulatorContact = {
-  udid: UDID,
+  address: address(),
   expectedPid: 42,
   points: [
     { x: 10, y: 20, ms: 0 },
@@ -100,7 +104,7 @@ test('a confirmed contact resolves, and the plan names the process that must get
 });
 
 test.each([
-  ['udid', { udid: 'booted' }],
+  ['udid', { address: address('booted') }],
   ['process 0', { expectedPid: 0 }],
   ['a fraction of a process', { expectedPid: 1.5 }],
   ['one point', { points: [{ x: 1, y: 1, ms: 0 }] }],
@@ -432,26 +436,27 @@ test('a tap after a scroll reuses the sender but only listens to the current req
   await run.answer('');
 });
 
-test.each([{ expectedPid: 43 }, { udid: UDID.replace(/1$/, '2') }])(
-  'a different target retires the idle sender before dispatch (%j)',
-  async (change) => {
-    const runtime = new AbortController();
-    const first = helper();
-    const tap = sendSimulatorContact({ ...TAP, runtimeLifetime: runtime.signal });
-    await first.started;
-    first.reply(COMPLETE);
-    await tap;
-    const second = helper();
-    const again = sendSimulatorContact({ ...TAP, ...change, runtimeLifetime: runtime.signal });
-    await second.started;
-    assert.equal(first.inputEnded(), true);
-    await first.answer('');
-    second.reply(COMPLETE);
-    await again;
-    runtime.abort();
-    await second.answer('');
-  },
-);
+test.each([
+  { expectedPid: 43 },
+  { address: address(UDID.replace(/1$/, '2')) },
+  { address: address(UDID, '/private/lease') },
+])('a different target retires the idle sender before dispatch (%j)', async (change) => {
+  const runtime = new AbortController();
+  const first = helper();
+  const tap = sendSimulatorContact({ ...TAP, runtimeLifetime: runtime.signal });
+  await first.started;
+  first.reply(COMPLETE);
+  await tap;
+  const second = helper();
+  const again = sendSimulatorContact({ ...TAP, ...change, runtimeLifetime: runtime.signal });
+  await second.started;
+  assert.equal(first.inputEnded(), true);
+  await first.answer('');
+  second.reply(COMPLETE);
+  await again;
+  runtime.abort();
+  await second.answer('');
+});
 
 test('Unicode typing sends one private stdin plan without putting the value on argv', async () => {
   const run = helper();
@@ -561,12 +566,12 @@ test('a Return acknowledgement cannot confirm touch delivery', async () => {
 test('open prepares no coordinates and the first verified plan binds the parked sender to its PID', async () => {
   const runtime = new AbortController();
   const run = helper();
-  const warming = prewarmSimulatorInput(UDID, runtime.signal);
+  const warming = prewarmSimulatorInput(TAP.address, runtime.signal);
   await run.started;
   assert.equal(run.sent(), '{"prepare":true}\n');
   run.reply({ ok: true, delivery: 'none' });
   await warming;
-  await prewarmSimulatorInput(UDID, runtime.signal);
+  await prewarmSimulatorInput(TAP.address, runtime.signal);
   const tap = sendSimulatorContact({ ...TAP, runtimeLifetime: runtime.signal });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(JSON.parse(run.sent().split('\n')[1]!).expectedPid, 42);
@@ -588,9 +593,9 @@ test('overlapping open and press share preparation and an aborted press sends no
   const runtime = new AbortController();
   const request = new AbortController();
   const run = helper();
-  const warming = prewarmSimulatorInput(UDID, runtime.signal);
+  const warming = prewarmSimulatorInput(TAP.address, runtime.signal);
   await run.started;
-  const joining = prewarmSimulatorInput(UDID, runtime.signal);
+  const joining = prewarmSimulatorInput(TAP.address, runtime.signal);
   const canceled = failureOf(
     sendSimulatorContact({
       ...TAP,
@@ -694,4 +699,32 @@ test('only plain multiline WebKit edit plans permit LF, never CR or tabs', async
   assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text: 'a\nb', focus: multiline });
   await run.answer(COMPLETE);
   await typing;
+});
+
+test('prewarm and text use the same leased simulator set', async () => {
+  const runtime = new AbortController();
+  const scoped = address(UDID, '/private/lease');
+  const run = helper();
+  const warming = prewarmSimulatorInput(scoped, runtime.signal);
+  await run.started;
+  assert.deepEqual(vi.mocked(runCmdBackground).mock.calls[0]?.[1], [
+    'simctl',
+    '--set',
+    '/private/lease',
+    'spawn',
+    UDID,
+    '/cache/simulator-input',
+  ]);
+  run.reply({ ok: true, delivery: 'none' });
+  await warming;
+  const typing = sendSimulatorText(
+    { ...TAP, address: scoped, runtimeLifetime: runtime.signal },
+    'Hi',
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  run.reply(COMPLETE);
+  await typing;
+  assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 1);
+  runtime.abort();
+  await run.answer('');
 });

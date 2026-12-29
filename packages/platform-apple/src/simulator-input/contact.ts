@@ -1,20 +1,19 @@
 import { GESTURE_MAX_CONTACTS } from '@agent-device/contracts/gesture-plan-types';
 import type { Point } from '@agent-device/kernel/snapshot';
 import { runCmdBackground } from '@agent-device/host-kit/command';
-import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   AppError,
   createRequestCanceledError,
   discloseDispatch,
   type AppErrorDetails,
 } from '@agent-device/kernel/errors';
-import { buildSimctlArgsForDevice } from '../core/simctl.ts';
+import { buildSimctlArgsForAddress, type SimulatorAddress } from '../core/simctl.ts';
 import { hasScopedAppleToolProvider } from '../core/tool-provider.ts';
 import { selectedDisplayToolchain, type DisplayToolchain } from '../simulator-display/build.ts';
 import { buildSimulatorInput } from './build.ts';
 
 type InputTarget = Readonly<{
-  udid: string;
+  address: SimulatorAddress;
   /** The process that must be in front before dispatch. */
   expectedPid: number;
   signal?: AbortSignal;
@@ -190,7 +189,8 @@ async function sendPlan(
     toolchain = selectedDisplayToolchain();
     binary = await untilAborted(helperFor(toolchain), signal);
     const preparation = contact.runtimeLifetime && warming.get(contact.runtimeLifetime);
-    if (preparation?.udid === contact.udid) await untilAborted(preparation.ready, signal);
+    if (preparation && sameAddress(preparation.address, contact.address))
+      await untilAborted(preparation.ready, signal);
   } catch (error) {
     throw error instanceof AppError ? notSent(error) : error;
   }
@@ -219,7 +219,7 @@ function canceled(details: AppErrorDetails = {}): AppError {
   return createRequestCanceledError({ phase: 'simulator-contact', ...details });
 }
 
-function validTarget({ udid, expectedPid }: InputTarget): boolean {
+function validTarget({ address: { udid }, expectedPid }: InputTarget): boolean {
   return (
     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(udid) &&
     Number.isInteger(expectedPid) &&
@@ -310,27 +310,35 @@ type Supervisor = ReturnType<typeof launchSupervisor>;
 // A parked process holds no pending command. Each new plan needs fresh display,
 // foreground and delivery checks.
 const idle = new WeakMap<AbortSignal, Supervisor>();
-const warming = new WeakMap<AbortSignal, { udid: string; ready: Promise<void> }>();
+const warming = new WeakMap<AbortSignal, { address: SimulatorAddress; ready: Promise<void> }>();
 const IDLE_MS = 2500;
 
 const PREPARE = '{"prepare":true}';
 type SupervisorTarget = Omit<InputTarget, 'expectedPid'> & { expectedPid?: number };
 
 // Prepare only the sender. No app, coordinates or input are known until the first real plan.
-export async function prewarmSimulatorInput(udid: string, runtimeLifetime: AbortSignal) {
+export async function prewarmSimulatorInput(
+  address: SimulatorAddress,
+  runtimeLifetime: AbortSignal,
+) {
   if (runtimeLifetime.aborted || hasScopedAppleToolProvider() || idle.has(runtimeLifetime)) return;
   const pending = warming.get(runtimeLifetime);
-  if (pending) return pending.udid === udid ? pending.ready : undefined;
-  const ready = prepareSender(udid, runtimeLifetime).finally(() => warming.delete(runtimeLifetime));
-  warming.set(runtimeLifetime, { udid, ready });
+  if (pending) return sameAddress(pending.address, address) ? pending.ready : undefined;
+  const ready = prepareSender(address, runtimeLifetime).finally(() =>
+    warming.delete(runtimeLifetime),
+  );
+  warming.set(runtimeLifetime, { address, ready });
   return ready;
 }
 
-async function prepareSender(udid: string, runtimeLifetime: AbortSignal) {
+async function prepareSender(address: SimulatorAddress, runtimeLifetime: AbortSignal) {
   const toolchain = selectedDisplayToolchain();
   const binary = await untilAborted(helperFor(toolchain), runtimeLifetime);
   if (runtimeLifetime.aborted || idle.has(runtimeLifetime)) return;
-  await runHelper({ udid, runtimeLifetime }, { binary, toolchain, plan: PREPARE, durationMs: 0 });
+  await runHelper(
+    { address, runtimeLifetime },
+    { binary, toolchain, plan: PREPARE, durationMs: 0 },
+  );
 }
 
 function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
@@ -338,7 +346,7 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
   const lifetime = new AbortController();
   const { child, wait } = runCmdBackground(
     'xcrun',
-    buildSimctlArgsForDevice(localSimulator(contact.udid), ['spawn', contact.udid, helper.binary]),
+    buildSimctlArgsForAddress(contact.address, ['spawn', contact.address.udid, helper.binary]),
     {
       stdio: ['pipe', 'pipe', 'ignore'],
       captureOutput: false,
@@ -378,7 +386,7 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
     done,
     stop,
     detach,
-    udid: contact.udid,
+    address: contact.address,
     expectedPid: contact.expectedPid,
     binary: helper.binary,
     park() {
@@ -399,7 +407,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
   let supervisor = previous;
   if (
     !supervisor ||
-    supervisor.udid !== contact.udid ||
+    !sameAddress(supervisor.address, contact.address) ||
     supervisor.binary !== helper.binary ||
     (supervisor.expectedPid !== undefined && supervisor.expectedPid !== contact.expectedPid)
   ) {
@@ -467,8 +475,8 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
   }
 }
 
-function localSimulator(udid: string): DeviceInfo {
-  return { platform: 'apple', appleOs: 'ios', kind: 'simulator', id: udid, name: udid };
+function sameAddress(left: SimulatorAddress, right: SimulatorAddress) {
+  return left.udid === right.udid && left.simulatorSetPath === right.simulatorSetPath;
 }
 
 /** Without a whole report nothing is known, so the touch counts as sent. */

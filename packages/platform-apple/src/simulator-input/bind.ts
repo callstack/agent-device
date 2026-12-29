@@ -79,12 +79,10 @@ export function bindNativeSimulatorInput(
 } {
   function prepareSender(readyDevice: DeviceInfo) {
     if (runtimeLifetime)
-      void prewarmSimulatorInput(simulatorAddressFor(readyDevice).udid, runtimeLifetime).catch(
-        () => {},
-      );
+      void prewarmSimulatorInput(simulatorAddressFor(readyDevice), runtimeLifetime).catch(() => {});
   }
   function target(expectedPid: number) {
-    return { udid: simulatorAddressFor(device).udid, expectedPid, signal, runtimeLifetime };
+    return { address: simulatorAddressFor(device), expectedPid, signal, runtimeLifetime };
   }
   async function capture(app: string | undefined, readSignal: AbortSignal, forPress = false) {
     await prepareSimulatorContact(readSignal);
@@ -303,7 +301,7 @@ export function bindNativeSimulatorInput(
     const { nativeAlert } = await import('./alerts.ts');
     return nativeAlert(action, input, signal, (app, choice) =>
       requestSimulatorAlert(
-        { udid: simulatorAddressFor(device).udid, signal, runtimeLifetime },
+        { address: simulatorAddressFor(device), signal, runtimeLifetime },
         app,
         choice,
       ),
