@@ -346,10 +346,7 @@ extension RunnerTests {
       sheetNode.index,
       "remote root must be reparented directly to sheet after deduplicating the bridge"
     )
-    let normalized = SnapshotGeometrySpace.normalized(
-      nodes: capture.acquisition.nodes,
-      viewport: capture.acquisition.viewport
-    )
+    let normalized = capture.acquisition.normalized().nodes
     let search = try XCTUnwrap(normalized.first { $0.type == "SearchField" })
     XCTAssertEqual(search.rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
   }
@@ -382,6 +379,54 @@ extension RunnerTests {
     }
   }
 
+  /// A screen-space window nested in a sheet keeps its button where the platform reported it, though
+  /// the walk drops that window and the button's surviving parent sits in a translated space.
+  @MainActor
+  func testRegularTreeWalkKeepsAScreenSpaceButtonOfADroppedNestedWindow() throws {
+    let local = CGRect(x: 0, y: 0, width: 417, height: 1210)
+    func overlay(_ children: [XCUIElementSnapshot]) -> ElementAttributesFixture {
+      ElementAttributesFixture(
+        .window, CGRect(x: 0, y: 0, width: 834, height: 1210), label: "Overlay", identifier: "overlay", children: children)
+    }
+    let button = ElementAttributesFixture(.button, CGRect(x: 336, y: 42, width: 44, height: 44), label: "Cancel")
+    let sheet = ElementAttributesFixture(
+      .other, CGRect(x: 0, y: 32, width: 417, height: 1178), label: "Sheet", children: [overlay([button])])
+    func window(_ children: [XCUIElementSnapshot]) -> ElementAttributesFixture {
+      ElementAttributesFixture(.window, local, label: "Window", children: [
+        ElementAttributesFixture(.other, local, label: "Content", children: children),
+      ])
+    }
+    let root = ElementAttributesFixture(
+      .application, local, label: "Safari", children: [window([sheet]), window([]), overlay([])])
+    for raw in [false, true] {
+      XCTAssertEqual(
+        try buttonFrames(root: root, viewport: CGRect(x: 270, y: 0, width: 417, height: 1210), raw: raw),
+        ["Cancel": button.frame], "raw \(raw)")
+    }
+  }
+
+  /// A remote sheet takes its origin from its host's box, though the walk drops that host.
+  @MainActor
+  func testRegularTreeWalkPlacesARemoteSheetUnderADroppedHost() throws {
+    let local = CGRect(x: 0, y: 0, width: 410, height: 1180)
+    let cancel = ElementAttributesFixture(
+      .button, CGRect(x: 10, y: 10, width: 44, height: 44), label: "Cancel", isRemote: true)
+    let remote = ElementAttributesFixture(
+      .other, CGRect(x: 0, y: 0, width: 410, height: 1104), children: [cancel], isRemote: true)
+    func window(_ children: [XCUIElementSnapshot]) -> ElementAttributesFixture {
+      ElementAttributesFixture(.window, local, label: "Window", children: [
+        ElementAttributesFixture(
+          .other, CGRect(x: 205, y: 76, width: 410, height: 1104), label: "Host", identifier: "host", children: children),
+      ])
+    }
+    let root = ElementAttributesFixture(.application, local, label: "App", children: [window([remote]), window([])])
+    for raw in [false, true] {
+      XCTAssertEqual(
+        try buttonFrames(root: root, viewport: CGRect(x: 205, y: 0, width: 410, height: 1180), raw: raw),
+        ["Cancel": CGRect(x: 215, y: 86, width: 44, height: 44)], "raw \(raw)")
+    }
+  }
+
   @MainActor
   private func sheetControlFrames(viewport: CGRect, raw: Bool) throws -> [String: CGRect] {
     let window = CGRect(x: 0, y: 0, width: 410, height: 1180)
@@ -400,6 +445,11 @@ extension RunnerTests {
       ElementAttributesFixture(.window, window, children: [ElementAttributesFixture(.other, window, children: [browser])]),
       ElementAttributesFixture(.window, window, children: [ElementAttributesFixture(.other, window)]),
     ])
+    return try buttonFrames(root: root, viewport: viewport, raw: raw)
+  }
+
+  @MainActor
+  private func buttonFrames(root: XCUIElementSnapshot, viewport: CGRect, raw: Bool) throws -> [String: CGRect] {
     let context = SnapshotTraversalContext(
       queryRoot: app, rootSnapshot: root, rootReadDuration: 0,
       viewport: .reported(box: viewport, interfaceOrientation: RunnerInterfaceOrientation.portrait),
@@ -414,8 +464,7 @@ extension RunnerTests {
       : try recursiveTreeSnapshotAcquisition(
         context: context, policy: .fullBounds, hint: hint, processingDeadline: .distantFuture
       ).acquisition
-    let normalized = SnapshotGeometrySpace.normalized(nodes: acquisition.nodes, viewport: acquisition.viewport)
-    return Dictionary(uniqueKeysWithValues: normalized.filter { $0.type == "Button" }.map { ($0.label ?? "", $0.rect.cgRect) })
+    return Dictionary(uniqueKeysWithValues: acquisition.normalized().nodes.filter { $0.type == "Button" }.map { ($0.label ?? "", $0.rect.cgRect) })
   }
 }
 

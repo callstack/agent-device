@@ -52,8 +52,6 @@ public struct RawAXNode: Equatable {
   public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
   public var isRemote: Bool
-  /// The space declared by the surface host this node lost when the regular walk dropped it as a duplicate.
-  public var droppedHostSpace: SnapshotGeometrySpace?
 
   public init(
     index: Int,
@@ -235,6 +233,21 @@ public enum SnapshotViewport: Equatable {
   }
 }
 
+/// Every node a walk visited, under its real parent, and where each acquired node sits in it.
+public struct SnapshotReportedTree {
+  public private(set) var nodes: [RawAXNode] = []
+  private(set) var acquiredPositions: [Int] = []
+
+  public init() {}
+
+  public mutating func append(_ node: RawAXNode, parentIndex: Int?, acquired: Bool) -> Int {
+    let index = nodes.count
+    nodes.append(node.reindexed(index: index, depth: node.depth, parentIndex: parentIndex))
+    if acquired { acquiredPositions.append(index) }
+    return index
+  }
+}
+
 public struct SnapshotAcquisition {
   public let hint: CaptureHint
   public var nodes: [RawAXNode]
@@ -242,6 +255,8 @@ public struct SnapshotAcquisition {
   public let effectiveDepth: Int?
   public var customActions: SnapshotCustomActionCoverage?
   public let viewport: SnapshotViewport
+  /// Set by a walk that drops duplicates; nil when `nodes` keeps every real parent.
+  let reportedTree: SnapshotReportedTree?
 
   public init(
     hint: CaptureHint,
@@ -249,9 +264,11 @@ public struct SnapshotAcquisition {
     truncated: Bool,
     effectiveDepth: Int?,
     customActions: SnapshotCustomActionCoverage? = nil,
-    viewport: SnapshotViewport
+    viewport: SnapshotViewport,
+    reportedTree: SnapshotReportedTree? = nil
   ) {
     self.hint = hint
+    self.reportedTree = reportedTree
     // Acquisition precedes scoping and interactive projection, which can remove these hosts.
     var keyboardSurfaceIndexes = Set<Int>()
     self.nodes = nodes.map { captured in
@@ -269,6 +286,15 @@ public struct SnapshotAcquisition {
     self.effectiveDepth = effectiveDepth
     self.customActions = customActions
     self.viewport = viewport
+  }
+
+  /// Spaces resolve against real parents, so a dropped duplicate still places the nodes below it (#6112).
+  public func normalized() -> SnapshotAcquisition {
+    let placed = SnapshotGeometrySpace.normalized(nodes: reportedTree?.nodes ?? nodes, viewport: viewport)
+    guard let reportedTree else { return replacingNodes(placed) }
+    return replacingNodes(zip(nodes, reportedTree.acquiredPositions).map { node, position in
+      node.replacing(rect: placed[position].rect, hittable: placed[position].hittable)
+    })
   }
 
   public func replacingNodes(_ nodes: [RawAXNode]) -> SnapshotAcquisition {

@@ -48,9 +48,8 @@ extension RunnerTests {
   private struct SnapshotTraversalEntry {
     let snapshot: XCUIElementSnapshot
     let depth: Int
-    let parentIndex: Int?
-    let reportedParentType: String
-    var droppedHostSpace: SnapshotGeometrySpace?
+    let parentIndex: Int
+    let reportedParentIndex: Int
   }
 
   /// The acquisition work bound for a tree walk: raw traversal depth only. A regular capture carries
@@ -267,7 +266,8 @@ extension RunnerTests {
     }
 
     // Acquisition serializes reported frames only; no coordinate space or fold decision is carried
-    // down the walk (#2661). Its sole bounds are raw traversal depth (nil for a regular capture) and
+    // down the walk (#2661). Dropped duplicates stay in `reportedTree`, where normalization reads real
+    // parents. The walk's sole bounds are raw traversal depth (nil for a regular capture) and
     // the node cap; `SnapshotPresentation` folds and cuts the normalized array.
     var root = makeSnapshotNode(
       snapshot: context.rootSnapshot,
@@ -280,21 +280,30 @@ extension RunnerTests {
     Self.publishLitPanelRoot(&root, surface: context.litPanelSurface)
     let rootChildren = try Self.litPanelRootChildren(context.rootSnapshot, surface: context.litPanelSurface)
     var nodes: [RawAXNode] = [root]
-    if Self.canDescendAtRawDepth(0, hint: hint) {
+    var reportedTree = SnapshotReportedTree()
+    _ = reportedTree.append(root, parentIndex: nil, acquired: true)
+    func appendCollapsedTabs(of container: XCUIElementSnapshot, depth: Int, parentIndex: Int, reportedParentIndex: Int) throws {
+      let firstFallback = nodes.count
       try appendCollapsedTabFallbackNodes(
         to: &nodes,
-        containerSnapshot: context.rootSnapshot,
+        containerSnapshot: container,
         resolveCandidates: collapsedTabCandidatesOnce,
-        depth: 1,
-        parentIndex: 0
+        depth: depth,
+        parentIndex: parentIndex
       )
+      for fallback in nodes[firstFallback...] {
+        _ = reportedTree.append(fallback, parentIndex: reportedParentIndex, acquired: true)
+      }
+    }
+    if Self.canDescendAtRawDepth(0, hint: hint) {
+      try appendCollapsedTabs(of: context.rootSnapshot, depth: 1, parentIndex: 0, reportedParentIndex: 0)
     }
 
     var regularTree = RegularSnapshotTree(policy: policy)
     var stack: [SnapshotTraversalEntry] = []
     if Self.canDescendAtRawDepth(0, hint: hint) {
       stack = rootChildren.map {
-        SnapshotTraversalEntry(snapshot: $0, depth: 1, parentIndex: 0, reportedParentType: root.type)
+        SnapshotTraversalEntry(snapshot: $0, depth: 1, parentIndex: 0, reportedParentIndex: 0)
       }
     }
 
@@ -304,7 +313,7 @@ extension RunnerTests {
       if let limit = hint.rawTraversalDepth, depth > limit { continue }
 
       let evaluation = evaluateSnapshot(snapshot)
-      var node = makeSnapshotNode(
+      let node = makeSnapshotNode(
         snapshot: snapshot,
         evaluation: evaluation,
         depth: depth,
@@ -312,33 +321,13 @@ extension RunnerTests {
         parentIndex: entry.parentIndex,
         isRemote: snapshotIsRemote(snapshot)
       )
-      let isSurfaceHost = SnapshotGeometrySpace.isSurfaceHost(
-        reportedType: node.type, parentType: entry.reportedParentType)
-      node.droppedHostSpace = isSurfaceHost ? nil : entry.droppedHostSpace
       let included = regularTree.append(node, elementType: String(describing: snapshot.elementType), to: &nodes)
       let currentIndex = included ? node.index : entry.parentIndex
-      // A dropped duplicate still names the space of the subtree it hosted (#6112).
-      let droppedHostSpace: SnapshotGeometrySpace? = if included {
-        nil
-      } else if isSurfaceHost {
-        SnapshotGeometrySpace.space(
-          reportedBySurfaceHost: true,
-          reportedFrame: node.rect.cgRect,
-          inheritedFrom: .appOrientation,
-          viewport: context.viewport
-        )
-      } else {
-        entry.droppedHostSpace
-      }
+      let reportedIndex = reportedTree.append(node, parentIndex: entry.reportedParentIndex, acquired: included)
       for child in context.children(of: snapshot).reversed() {
         stack.append(
           SnapshotTraversalEntry(
-            snapshot: child,
-            depth: depth + 1,
-            parentIndex: currentIndex,
-            reportedParentType: node.type,
-            droppedHostSpace: droppedHostSpace
-          )
+            snapshot: child, depth: depth + 1, parentIndex: currentIndex, reportedParentIndex: reportedIndex)
         )
       }
 
@@ -347,13 +336,8 @@ extension RunnerTests {
         throw regularSnapshotTooLargeFailure(nodeCount: nodes.count)
       }
       if Self.canDescendAtRawDepth(depth, hint: hint) {
-        try appendCollapsedTabFallbackNodes(
-          to: &nodes,
-          containerSnapshot: snapshot,
-          resolveCandidates: collapsedTabCandidatesOnce,
-          depth: depth + 1,
-          parentIndex: node.index
-        )
+        try appendCollapsedTabs(
+          of: snapshot, depth: depth + 1, parentIndex: node.index, reportedParentIndex: reportedIndex)
       }
     }
 
@@ -363,7 +347,8 @@ extension RunnerTests {
         nodes: nodes,
         truncated: outcome == .deadlineExhausted,
         effectiveDepth: nil,
-        viewport: context.viewport
+        viewport: context.viewport,
+        reportedTree: reportedTree
       ),
       outcome
     )

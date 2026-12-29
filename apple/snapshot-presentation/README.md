@@ -153,7 +153,10 @@ Thus, identical rows collapse under one addressable owner.
 
 One published capture publishes one space: the app's orientation space.
 `SnapshotGeometrySpace.normalized` settles the space in one pass over the flat acquired array, in `captureWithBackend`, between acquisition and presentation.
-The pass keys on each node's `type`, `parentIndex`, and `rect`.
+The pass keys on each node's `type`, `isRemote`, `rect`, and real parent.
+The regular walk drops duplicates, so it also hands over every node that it visited (`SnapshotReportedTree`).
+The pass resolves spaces in that tree, then places the nodes that the walk kept.
+Thus, the regular and raw projections publish the same frames.
 A window declares the space of its own subtree from its own box.
 That box is the app's box, or that box turned through a quarter.
 A node that is not a window inherits the space of the window above it.
@@ -185,7 +188,6 @@ A placed iPad window publishes screen space in points.
 A carrier declares an offset only when its box is a `(0,0)`-anchored copy of the reported viewport box and the viewport starts elsewhere.
 The offset is the viewport origin.
 Every other carrier keeps its frames, so screen-space system windows do not move.
-The regular walk drops a carrier that duplicates another one. The children it leaves behind keep the space that the dropped carrier declared (`RawAXNode.droppedHostSpace`).
 A full-screen window, an iPhone, and each foldable panel start at `(0,0)`, so they publish unchanged.
 The fixture replays this rule in Swift only, because the bridge refuses a windowed tree before the host decoder reads one.
 
