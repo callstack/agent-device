@@ -112,7 +112,7 @@ Exact behavior: `agent-device help shutdown`.
 Select a device:
 
 - `--platform apple` covers iOS, tvOS, and macOS. Add `--target mobile|tv|desktop` to choose phone or tablet, TV, or desktop targets.
-- With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. Commands inside a session use the session's device.
+- With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. When only stopped iPhone simulators tie and no iPhone or iPad is connected or booted, an `open --platform ios` without a lease or a proxy boots the one with the newest iOS version and names it. Commands inside a session use the session's device.
 - Commands without `--session` use an implicit session for your worktree and platform. For named sessions and `--session-lock`, see [Sessions](/docs/sessions).
 
 #### Run an Android app with apksim (experimental)
@@ -677,6 +677,8 @@ agent-device close --platform web
 - Each web session has its own browser, cookies, and storage. Sessions with different `--session` names run at once. A session name is 1 to 30 letters, digits, `_`, or `-` (1 to 17 under tenant isolation); another name fails with `web_session_name_invalid`. Without `--session`, each workspace gets its own browser.
 - Supported: URL open, snapshot refs, `get text/attrs`, `is visible/hidden/exists/absent/focused/text`, `find text/selector`, click/press, hover, fill/type, wait, `network dump`, `audio probe`, screenshot, close, and replay scripts made from those commands.
 - Web `find` uses the matched element to bring fields into view for `focus` and `type`. If `click`, `fill`, `focus`, or `type` matches multiple elements, narrow the selector or use `--first` or `--last` in snapshot order.
+- Web `click`, `press`, and `hover` press the point resolved for a selector. A browser drops input outside its window: there, a target resolved at the centre of its box is scrolled to and acted on through its element, and any other point, including a selector `fill` target or raw coordinates, is refused with `window-check-failed` and nothing is sent. Scroll it into view and target it again.
+- A web `@ref` carries no bounds, so `press @ref`, or `click @ref` with options such as `--count` or `--settle`, needs a selector target.
 - A coordinate or selector `fill` clicks the point and replaces the field's text. When the click does not reach an editable text field, such as a date input or a field in a cross-origin frame, it fails with `text_entry_focus_not_observed` and types nothing. Run `snapshot -i` and fill the field by ref instead.
 - If the backend requires confirmation, `close` reports a cleanup failure and the browser stays open. Leave the browser session idle so the managed backend can close it after its idle timeout (5 minutes by default). See `agent-device help web`.
 - `hover --settle` on web needs a selector or coordinate target, because web refs carry no geometry.

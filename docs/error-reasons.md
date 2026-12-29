@@ -1527,6 +1527,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `text-entry-result-unusable` | The batch call for a text entry answered with something other than its one echoed entry. |
 | `text-entry-failed` | The backend ran the fill or type entry and the page refused it. |
+| `window-check-failed` | The window check ahead of pointer input failed, so none of that input was sent. |
 | `snapshot-refs-unmeasurable` | Every snapshot ref failed to measure, so the capture's refs belong to no live nodes. |
 | `batch-result-not-a-list` | The batch call answered with something that is not an entry list. |
 | `entry-count` | The batch answer has a different entry count than the commands that were sent. |
