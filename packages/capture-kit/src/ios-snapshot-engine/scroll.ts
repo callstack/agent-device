@@ -1,4 +1,4 @@
-import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import { containsPoint, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
 import {
   inferVerticalScrollIndicatorDirections,
@@ -105,11 +105,14 @@ function clipDescendantsToDerivedScrollViewports(
   const states = new Map<number, DerivedViewportState>();
   for (const node of nodes) {
     const parentState = states.get(node.parentIndex ?? -1);
-    const ancestorClip = parentState?.clip;
+    const inheritedClip = parentState?.clip;
     const current = context.replacements.get(node.index) ?? node;
+    const escapes = escapesDerivedScrollClip(current, inheritedClip);
+    const ancestorClip = escapes ? undefined : inheritedClip;
+    const effectiveParentState = escapes ? { projectedOut: false } : parentState;
     const effectiveRect = intersectRect(current.rect, ancestorClip);
     const fullyClipped = isFullyClipped(current, ancestorClip, effectiveRect);
-    const projectedOut = projectNodeOut(parentState, fullyClipped, current);
+    const projectedOut = projectNodeOut(effectiveParentState, fullyClipped, current);
     applyViewportClip(
       context,
       node,
@@ -134,6 +137,15 @@ function clipDescendantsToDerivedScrollViewports(
 }
 
 type DerivedViewportState = Readonly<{ clip?: Rect; projectedOut: boolean }>;
+
+function escapesDerivedScrollClip(node: RawSnapshotNode, ancestorClip: Rect | undefined): boolean {
+  const point = node.visiblePoint;
+  if (!ancestorClip || !point || !node.rect || !isPositiveFiniteRect(node.rect)) return false;
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  return (
+    containsPoint(node.rect, point.x, point.y) && !containsPoint(ancestorClip, point.x, point.y)
+  );
+}
 
 function isFullyClipped(
   node: RawSnapshotNode,

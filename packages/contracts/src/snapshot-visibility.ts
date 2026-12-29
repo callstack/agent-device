@@ -12,7 +12,7 @@ import { buildSnapshotNodeMap, findSnapshotAncestor } from './snapshot-model.ts'
 
 type SnapshotVisibilityNode = Pick<
   SnapshotNode,
-  'rect' | 'index' | 'parentIndex' | 'type' | 'role' | 'subrole' | 'clipsToBounds'
+  'rect' | 'index' | 'parentIndex' | 'type' | 'role' | 'subrole' | 'visiblePoint'
 >;
 
 const snapshotVisibilityBrand: unique symbol = Symbol('SnapshotVisibility');
@@ -62,12 +62,16 @@ export function createSnapshotVisibility(
       probe.onContainingRectFallback,
     );
   const resolveEffectiveViewport = (node: SnapshotVisibilityNode): Rect | null => {
-    const clippingAncestorRect = findNearestScrollableAncestor(
-      node,
-      getNodeByIndex(),
-      (ancestor) => Boolean(ancestor.rect) && ancestor.clipsToBounds !== false,
-    )?.rect;
-    if (clippingAncestorRect) return clippingAncestorRect;
+    const byIndex = getNodeByIndex();
+    const clippingAncestor = findNearestScrollableAncestor(node, byIndex, (ancestor) =>
+      Boolean(ancestor.rect),
+    );
+    if (
+      clippingAncestor?.rect &&
+      !hasVisiblePointEscapingClip(node, byIndex, clippingAncestor.index, clippingAncestor.rect)
+    ) {
+      return clippingAncestor.rect;
+    }
     const roots = getViewportRects();
     if (roots.length === 0) return null;
     return resolveViewportRectInternal(
@@ -125,6 +129,34 @@ export function createSnapshotVisibility(
  * spelling of this predicate matches anything on Android — see
  * `resolveViewportRect`'s third fallback, which is what Android actually uses.
  */
+function hasVisiblePointEscapingClip(
+  node: SnapshotVisibilityNode,
+  byIndex: ReadonlyMap<number, SnapshotNode>,
+  clipAncestorIndex: number,
+  clipRect: Rect,
+): boolean {
+  let current: SnapshotVisibilityNode | undefined = node;
+  const visited = new Set<number>();
+  while (current && current.index !== clipAncestorIndex && !visited.has(current.index)) {
+    visited.add(current.index);
+    const point = current.visiblePoint;
+    if (
+      point &&
+      Number.isFinite(point.x) &&
+      Number.isFinite(point.y) &&
+      current.rect &&
+      isPositiveFiniteRect(current.rect) &&
+      containsPoint(current.rect, point.x, point.y) &&
+      !containsPoint(clipRect, point.x, point.y)
+    ) {
+      return true;
+    }
+    current =
+      typeof current.parentIndex === 'number' ? byIndex.get(current.parentIndex) : undefined;
+  }
+  return false;
+}
+
 export function isViewportRootNode(node: Pick<SnapshotNode, 'type' | 'role' | 'subrole'>): boolean {
   const kind = [node.type, node.role, node.subrole]
     .map((value) => normalizeType(value ?? ''))

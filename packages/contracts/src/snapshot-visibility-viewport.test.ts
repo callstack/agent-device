@@ -93,7 +93,7 @@ test('snapshot visibility uses the nearest scrollable viewport before applying t
   assert.equal(isTapPointInsideViewport(nodes[2]!.rect!, null), true);
 });
 
-test('snapshot visibility skips a scroll container proven not to clip its bounds', () => {
+test('snapshot visibility skips scroll clip only for a proven visiblePoint subtree', () => {
   const windowRect: Rect = { x: 0, y: 0, width: 390, height: 844 };
   const nodes = [
     node({ index: 0, type: 'Window', rect: windowRect }),
@@ -102,25 +102,25 @@ test('snapshot visibility skips a scroll container proven not to clip its bounds
       type: 'ScrollView',
       parentIndex: 0,
       rect: { x: 20, y: 100, width: 300, height: 60 },
-      clipsToBounds: false,
     }),
     node({
       index: 2,
       type: 'Button',
       parentIndex: 1,
       rect: { x: 30, y: 180, width: 200, height: 40 },
+      visiblePoint: { x: 130, y: 200 },
     }),
     node({
       index: 3,
-      type: 'ScrollView',
-      parentIndex: 0,
-      rect: { x: 20, y: 300, width: 300, height: 60 },
+      type: 'StaticText',
+      parentIndex: 2,
+      rect: { x: 40, y: 188, width: 120, height: 24 },
     }),
     node({
       index: 4,
       type: 'Button',
-      parentIndex: 3,
-      rect: { x: 30, y: 380, width: 200, height: 40 },
+      parentIndex: 1,
+      rect: { x: 30, y: 260, width: 200, height: 40 },
     }),
   ];
   const visibility = createSnapshotVisibility(nodes);
@@ -128,6 +128,8 @@ test('snapshot visibility skips a scroll container proven not to clip its bounds
   assert.deepEqual(visibility.resolveEffectiveViewport(nodes[2]!), windowRect);
   assert.equal(visibility.isVisibleInEffectiveViewport(nodes[2]!), true);
   assert.equal(visibility.isVisibleOnScreen(nodes[2]!), true);
-  assert.deepEqual(visibility.resolveEffectiveViewport(nodes[4]!), nodes[3]!.rect);
+  assert.deepEqual(visibility.resolveEffectiveViewport(nodes[3]!), windowRect);
+  assert.equal(visibility.isVisibleOnScreen(nodes[3]!), true);
+  assert.deepEqual(visibility.resolveEffectiveViewport(nodes[4]!), nodes[1]!.rect);
   assert.equal(visibility.isVisibleOnScreen(nodes[4]!), false);
 });

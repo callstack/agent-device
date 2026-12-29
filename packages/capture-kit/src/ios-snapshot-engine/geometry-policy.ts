@@ -1,5 +1,5 @@
-import type { PresentedSurface, Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { isPositiveFiniteRect, rectContains } from '@agent-device/kernel/rect';
+import type { Point, PresentedSurface, Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import { containsPoint, isPositiveFiniteRect, rectContains } from '@agent-device/kernel/rect';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { collectChildrenByParent, collectSubtreeByParentLinks } from './tree.ts';
 import type { IosSnapshotFoldPolicy } from './types.ts';
@@ -98,34 +98,33 @@ export function traversalDecision(
   hasChildren: boolean,
   policy: IosSnapshotFoldPolicy,
 ): GeometryDecision {
-  const ancestorClip = policy === 'cursor-projected' ? parentTraversal.ancestorClip : undefined;
+  const inheritedClip = policy === 'cursor-projected' ? parentTraversal.ancestorClip : undefined;
+  const normalizedRect = normalizeRect(node.rect);
+  const escapesClip =
+    policy === 'cursor-projected' &&
+    escapesScrollClip(normalizedRect, node.visiblePoint, viewport, inheritedClip);
+  const ancestorClip = escapesClip ? undefined : inheritedClip;
+  const parentProjectedOut = escapesClip ? false : parentTraversal.projectedOut;
   const effectiveRect = effectiveSnapshotRect(node.rect, viewport, ancestorClip);
-  const hasFrame = isPositiveFiniteRect(normalizeRect(node.rect));
+  const hasFrame = isPositiveFiniteRect(normalizedRect);
   const intersectsClip = isPositiveFiniteRect(effectiveRect);
   const type = normalizeType(node.type ?? '');
   const projectedOut = descendantsProjectedOut(
     policy,
-    parentTraversal.projectedOut,
+    parentProjectedOut,
     hasFrame,
     intersectsClip,
     type,
     hasChildren,
-    node.clipsToBounds,
   );
   const visible =
-    presentationVisible(policy, parentTraversal.projectedOut, hasFrame, intersectsClip) &&
+    presentationVisible(policy, parentProjectedOut, hasFrame, intersectsClip) &&
     !isNegligibleDecoration(node, hasFrame, policy);
   const isIncluded = shouldInclude(node, visible, interactiveOnly, policy);
-  const establishesScrollAnchor = ownsScrollAnchor(
-    type,
-    isIncluded,
-    intersectsClip,
-    hasChildren,
-    node.clipsToBounds,
-  );
+  const establishesScrollAnchor = ownsScrollAnchor(type, isIncluded, intersectsClip, hasChildren);
   const hiddenFrame = hiddenContentFrame(
     policy,
-    parentTraversal.projectedOut,
+    parentProjectedOut,
     hasFrame,
     intersectsClip,
     node,
@@ -143,6 +142,21 @@ export function traversalDecision(
     ...(hiddenFrame ? { hiddenContentFrame: hiddenFrame } : {}),
     establishesScrollAnchor,
   };
+}
+
+function escapesScrollClip(
+  reportedRect: Rect | undefined,
+  visiblePoint: Point | undefined,
+  viewport: Rect,
+  ancestorClip: Rect | undefined,
+): boolean {
+  if (!ancestorClip || !visiblePoint || !isPositiveFiniteRect(reportedRect)) return false;
+  if (!Number.isFinite(visiblePoint.x) || !Number.isFinite(visiblePoint.y)) return false;
+  return (
+    containsPoint(viewport, visiblePoint.x, visiblePoint.y) &&
+    containsPoint(reportedRect, visiblePoint.x, visiblePoint.y) &&
+    !containsPoint(ancestorClip, visiblePoint.x, visiblePoint.y)
+  );
 }
 
 function effectiveSnapshotRect(
@@ -164,13 +178,9 @@ function descendantsProjectedOut(
   intersectsClip: boolean,
   type: string,
   hasChildren: boolean,
-  clipsToBounds: boolean | undefined,
 ): boolean {
   if (policy === 'plain-viewport') return !intersectsClip;
-  return (
-    parentProjectedOut ||
-    (hasFrame && !intersectsClip && ownsDescendants(type, hasChildren, clipsToBounds))
-  );
+  return parentProjectedOut || (hasFrame && !intersectsClip && ownsDescendants(type, hasChildren));
 }
 
 function presentationVisible(
@@ -230,15 +240,8 @@ function hiddenContentFrame(
   return normalizeRect(node.rect);
 }
 
-function ownsDescendants(
-  type: string,
-  hasChildren: boolean,
-  clipsToBounds: boolean | undefined,
-): boolean {
-  return (
-    hasChildren &&
-    (type === 'cell' || (clipsToBounds !== false && SCROLL_CONTAINER_TYPES.has(type)))
-  );
+function ownsDescendants(type: string, hasChildren: boolean): boolean {
+  return hasChildren && (type === 'cell' || SCROLL_CONTAINER_TYPES.has(type));
 }
 
 function ownsScrollAnchor(
@@ -246,15 +249,8 @@ function ownsScrollAnchor(
   isIncluded: boolean,
   intersectsClip: boolean,
   hasChildren: boolean,
-  clipsToBounds: boolean | undefined,
 ): boolean {
-  return (
-    clipsToBounds !== false &&
-    isIncluded &&
-    intersectsClip &&
-    hasChildren &&
-    SCROLL_CONTAINER_TYPES.has(type)
-  );
+  return isIncluded && intersectsClip && hasChildren && SCROLL_CONTAINER_TYPES.has(type);
 }
 
 function shouldInclude(

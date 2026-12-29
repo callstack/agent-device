@@ -30,18 +30,31 @@ public enum SnapshotPresentationInvariant {
     let rootClip = viewport.rect
 
     for node in nodes {
-      let ancestorClip: CGRect?
+      let inheritedClip: CGRect?
       if let parentIndex = node.raw.parentIndex {
         parentClipLookups += 1
-        ancestorClip = clipIncludingNodeByIndex[parentIndex] ?? rootClip
+        inheritedClip = clipIncludingNodeByIndex[parentIndex] ?? rootClip
       } else {
-        ancestorClip = rootClip
+        inheritedClip = rootClip
       }
 
       let frame = node.effectiveRect.cgRect
+      let ancestorClip: CGRect?
+      if policy == .cursorProjected,
+        SnapshotVisibilityFold.escapesScrollClip(
+          reportedFrame: frame,
+          visiblePoint: node.raw.visiblePoint,
+          viewport: viewport,
+          ancestorClip: inheritedClip
+        )
+      {
+        ancestorClip = rootClip
+      } else {
+        ancestorClip = inheritedClip
+      }
+
       let clipIncludingNode: CGRect?
       if policy == .cursorProjected,
-        node.raw.clipsToBounds != false,
         SnapshotVisibilityFold.scrollContainerTypeNames.contains(node.raw.type),
         !frame.isNull,
         !frame.isEmpty

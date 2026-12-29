@@ -868,7 +868,7 @@ for (const row of traitClassification.cases) {
   });
 }
 
-test('visiblePoint outside a scroll container marks that ancestor clipsToBounds: false', () => {
+test('visiblePoint outside a scroll container is published on the probed control only', () => {
   const result = decodeSnapshotBridgeTree(
     {
       [application]: 'Application',
@@ -905,6 +905,6 @@ test('visiblePoint outside a scroll container marks that ancestor clipsToBounds:
     { truncated: false },
     limits,
   );
-  assert.equal(result.nodes[1]?.clipsToBounds, false);
-  assert.equal(result.nodes[3]?.clipsToBounds, undefined);
+  assert.deepEqual(result.nodes[2]?.visiblePoint, { x: 130, y: 200 });
+  assert.equal(result.nodes[4]?.visiblePoint, undefined);
 });

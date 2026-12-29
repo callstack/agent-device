@@ -1,6 +1,24 @@
 import Foundation
 import CoreGraphics
 
+public struct SnapshotPoint: Codable, Equatable {
+  public let x: Double
+  public let y: Double
+
+  public init(x: Double, y: Double) {
+    self.x = x
+    self.y = y
+  }
+
+  public var cgPoint: CGPoint {
+    CGPoint(x: x, y: y)
+  }
+
+  public init(_ point: CGPoint) {
+    self.init(x: Double(point.x), y: Double(point.y))
+  }
+}
+
 public struct SnapshotRect: Codable, Equatable {
   public let x: Double
   public let y: Double
@@ -52,8 +70,8 @@ public struct RawAXNode: Equatable {
   public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
   public var isRemote: Bool
-  /// UIKit `clipsToBounds`; `false` when a scroll container was proven not to clip descendants.
-  public var clipsToBounds: Bool?
+  /// UIKit accessibility hit-test point (`XC_kAXXCAttributeVisiblePoint`), when proven outside an ancestor scroll clip.
+  public var visiblePoint: SnapshotPoint?
 
   public init(
     index: Int,
@@ -73,7 +91,7 @@ public struct RawAXNode: Equatable {
     hiddenContentBelow: Bool?,
     actions: [String]? = nil,
     isRemote: Bool = false,
-    clipsToBounds: Bool? = nil
+    visiblePoint: SnapshotPoint? = nil
   ) {
     self.index = index
     self.type = type
@@ -92,7 +110,7 @@ public struct RawAXNode: Equatable {
     self.hiddenContentBelow = hiddenContentBelow
     self.actions = actions
     self.isRemote = isRemote
-    self.clipsToBounds = clipsToBounds
+    self.visiblePoint = visiblePoint
   }
 
   func replacing(rect: SnapshotRect, hittable: Bool?) -> RawAXNode {
@@ -327,7 +345,7 @@ public struct PresentedNode: Codable, Equatable {
   public let keyboardOwned: Bool?
   public let roleContext: SnapshotRoleContext?
   public let actions: [String]?
-  public let clipsToBounds: Bool?
+  public let visiblePoint: SnapshotPoint?
 
   internal init(
     presenting raw: RawAXNode,
@@ -354,7 +372,7 @@ public struct PresentedNode: Codable, Equatable {
     self.keyboardOwned = raw.keyboardOwned
     self.roleContext = raw.roleContext
     self.actions = raw.actions
-    self.clipsToBounds = raw.clipsToBounds
+    self.visiblePoint = raw.visiblePoint
   }
 
   internal init(presenting node: SnapshotPresentationNode) {

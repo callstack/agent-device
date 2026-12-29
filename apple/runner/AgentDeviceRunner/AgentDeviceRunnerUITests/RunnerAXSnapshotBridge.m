@@ -1,4 +1,5 @@
 #import "RunnerAXSnapshotBridge.h"
+#import "SnapshotBridgeRuntime.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <objc/message.h>
@@ -844,6 +845,33 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
   }
   return nil;
+}
+
++ (NSDictionary<NSNumber *, NSValue *> *)overflowVisiblePointsForNodes:(const AgentDeviceOverflowProbeNode *)nodes
+                                                                 count:(NSUInteger)count
+                                                              elements:(NSArray *)elements
+                                                                screen:(CGRect)screen
+                                                                before:(NSDate *)deadline
+{
+  if (!nodes || count == 0 || elements.count != count) return @{};
+  return AgentDeviceProbeOverflowVisiblePoints(
+      nodes,
+      count,
+      screen,
+      deadline.timeIntervalSinceReferenceDate,
+      ^BOOL(NSUInteger nodeIndex) {
+        id element = elements[nodeIndex];
+        return element != nil && element != [NSNull null];
+      },
+      ^BOOL(NSUInteger nodeIndex, CGPoint *outPoint, BOOL *timedOut) {
+        NSValue *value = [self visiblePointForElement:elements[nodeIndex] before:deadline];
+        if (!value) {
+          if (timedOut && deadline.timeIntervalSinceNow <= 0) *timedOut = YES;
+          return NO;
+        }
+        [value getValue:outPoint];
+        return YES;
+      });
 }
 
 + (nullable id)responderElementForApplication:(XCUIApplication *)application before:(NSDate *)deadline

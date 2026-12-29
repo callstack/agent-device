@@ -9,7 +9,6 @@ extension SnapshotVisibilityFold {
     intersectsClip: Bool,
     typeName: String,
     hasChildren: Bool,
-    clipsToBounds: Bool?,
     cursor: ProjectionCursor,
     policy: Policy
   ) -> ProjectionTransition {
@@ -26,7 +25,7 @@ extension SnapshotVisibilityFold {
     let hasFrame = !frame.isNull && !frame.isEmpty
     let geometry: Geometry = hasFrame ? .framed(intersectsClip: intersectsClip) : .geometryless
     let ownsDescendants = hasChildren
-      && (typeName == "Cell" || (clipsToBounds != false && scrollContainerTypeNames.contains(typeName)))
+      && (typeName == "Cell" || scrollContainerTypeNames.contains(typeName))
     return ProjectionTransition(
       decision: cursor.project(
         geometry: geometry,

@@ -235,7 +235,7 @@ export function decodeSnapshotBridgeTree(
   // reported viewport, with unresolved coordinate-space windows already refused above.
   if (viewport.kind === 'reported') {
     publishDerivedHittability(nodes, viewport.rect);
-    markUnclippedScrollContainers(nodes, visiblePoints, viewport.rect);
+    publishOverflowVisiblePoints(nodes, visiblePoints, viewport.rect);
   }
   return {
     nodes,
@@ -401,7 +401,7 @@ function pointFromGuest(value: unknown): Point | undefined {
   return { x, y };
 }
 
-function markUnclippedScrollContainers(
+function publishOverflowVisiblePoints(
   nodes: RawSnapshotNode[],
   visiblePoints: ReadonlyMap<number, Point>,
   viewport: Rect,
@@ -429,7 +429,8 @@ function markUnclippedScrollContainers(
         isRectVisibleInViewport(ancestor.rect, viewport) &&
         !containsPoint(ancestor.rect, point.x, point.y)
       ) {
-        ancestor.clipsToBounds = false;
+        node.visiblePoint = point;
+        break;
       }
       parentIndex = ancestor.parentIndex;
     }

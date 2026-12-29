@@ -337,7 +337,7 @@ extension RunnerTests {
 
     if !hint.isRaw {
       let probeDeadline = min(processingDeadline, Date(timeIntervalSinceNow: 0.25))
-      Self.markUnclippedScrollContainers(
+      Self.annotateOverflowVisiblePoints(
         &nodes,
         viewport: context.viewport,
         elementForIndex: { snapshotsByIndex[$0].flatMap { RunnerAXSnapshotBridge.accessibilityElement(of: $0) } },
@@ -357,106 +357,80 @@ extension RunnerTests {
     )
   }
 
-  static func markUnclippedScrollContainers(
+  static func annotateOverflowVisiblePoints(
     _ nodes: inout [RawAXNode],
     viewport: SnapshotViewport,
     elementForIndex: (Int) -> Any?,
     deadline: Date
   ) {
-    var screen = CGRect.zero
-    for node in nodes where node.type == "Application" || node.type == "Window" {
-      let frame = node.rect.cgRect
-      if !frame.isNull, !frame.isEmpty, frame.minX.isFinite, frame.minY.isFinite,
-         frame.width.isFinite, frame.height.isFinite,
-         frame.width * frame.height > screen.width * screen.height
-      {
-        screen = frame
-      }
-    }
-    if screen.isEmpty { return }
-    let screenOriginOffset: CGPoint
-    if let viewportRect = viewport.rect, screen.origin == .zero, viewportRect.origin != .zero {
-      screenOriginOffset = viewportRect.origin
+    if nodes.isEmpty { return }
+    let normalized = SnapshotGeometrySpace.normalized(nodes: nodes, viewport: viewport)
+    let screen: CGRect
+    if let viewportRect = viewport.rect, SnapshotGeometry.isPositiveFinite(viewportRect) {
+      screen = viewportRect
     } else {
-      screenOriginOffset = .zero
-    }
-
-    func containsRect(_ outer: CGRect, _ inner: CGRect) -> Bool {
-      let eps: CGFloat = 0.5
-      return inner.minX >= outer.minX - eps && inner.minY >= outer.minY - eps
-        && inner.maxX <= outer.maxX + eps && inner.maxY <= outer.maxY + eps
-    }
-
-    var scrollers: [(at: Int, candidates: [(priority: Bool, at: Int)])] = []
-    var open: [(at: Int, slot: Int?, skip: Bool, markedSlots: [Int])] = []
-    for (at, node) in nodes.enumerated() {
-      while let last = open.last, nodes[last.at].depth >= node.depth { open.removeLast() }
-      let frame = node.rect.cgRect
-      let finite = !frame.isNull && !frame.isEmpty && frame.minX.isFinite && frame.minY.isFinite
-        && frame.width.isFinite && frame.height.isFinite
-      let skip = (open.last?.skip ?? false) || node.type == "WebView"
-      let onScreen = finite ? frame.intersection(screen) : .null
-      var markedSlots: [Int] = []
-      if !skip, !onScreen.isNull, !onScreen.isEmpty, node.type != "ScrollBar" {
-        let interactive = node.type == "Button" || node.type == "Link" || node.type == "TextField"
-          || node.type == "SecureTextField" || node.type == "SearchField" || node.type == "TextView"
-          || node.type == "Switch" || node.type == "Toggle" || node.type == "CheckBox"
-          || node.type == "RadioButton"
-        let priority = interactive || !(node.identifier ?? "").isEmpty || !(node.label ?? "").isEmpty
-        for ancestor in open {
-          guard let slot = ancestor.slot else { continue }
-          let scrollerFrame = nodes[ancestor.at].rect.cgRect
-          if containsRect(scrollerFrame, onScreen) { continue }
-          if open.contains(where: { $0.markedSlots.contains(slot) }) { continue }
-          scrollers[slot].candidates.append((priority, at))
-          if interactive && !scrollerFrame.intersects(onScreen) { markedSlots.append(slot) }
+      var best = CGRect.zero
+      for node in normalized where node.type == "Application" || node.type == "Window" {
+        let frame = node.rect.cgRect
+        if SnapshotGeometry.isPositiveFinite(frame), frame.width * frame.height > best.width * best.height {
+          best = frame
         }
       }
-      let isScroller = !skip && finite
-        && SnapshotVisibilityFold.scrollContainerTypeNames.contains(node.type)
-        && frame.intersects(screen)
-      let slot: Int? = isScroller ? {
-        let index = scrollers.count
-        scrollers.append((at, []))
-        return index
-      }() : nil
-      open.append((at, slot, skip, markedSlots))
+      screen = best
+    }
+    if !SnapshotGeometry.isPositiveFinite(screen) { return }
+
+    var inputs: [AgentDeviceOverflowProbeNode] = []
+    var elements: [Any] = []
+    inputs.reserveCapacity(normalized.count)
+    elements.reserveCapacity(normalized.count)
+
+    for (index, node) in normalized.enumerated() {
+      var flags: AgentDeviceOverflowProbeFlags = []
+      if SnapshotVisibilityFold.scrollContainerTypeNames.contains(node.type) {
+        flags.insert(.scrollContainer)
+      }
+      if node.type == "ScrollBar" { flags.insert(.scrollIndicator) }
+      if node.type == "WebView" { flags.insert(.webView) }
+      if node.type == "Button" || node.type == "Link" || node.type == "TextField"
+        || node.type == "SecureTextField" || node.type == "SearchField" || node.type == "TextView"
+        || node.type == "Switch" || node.type == "Toggle" || node.type == "CheckBox"
+        || node.type == "RadioButton"
+      {
+        flags.insert(.interactive)
+      }
+      if !(node.identifier ?? "").isEmpty || !(node.label ?? "").isEmpty { flags.insert(.named) }
+      let rawFrame = nodes[index].rect.cgRect
+      let normFrame = node.rect.cgRect
+      let pointOffset = CGPoint(x: normFrame.minX - rawFrame.minX, y: normFrame.minY - rawFrame.minY)
+      inputs.append(
+        AgentDeviceOverflowProbeNode(
+          depth: UInt(node.depth),
+          frame: normFrame,
+          pointOffset: pointOffset,
+          flags: flags
+        )
+      )
+      elements.append(elementForIndex(index) ?? NSNull())
     }
 
-    var remaining = 8
-    var points: [Int: CGPoint?] = [:]
-    for entry in scrollers where !entry.candidates.isEmpty && remaining > 0 {
-      if nodes[entry.at].clipsToBounds == false { continue }
-      let ordered = entry.candidates.sorted { $0.priority && !$1.priority }
-      let limit = min(ordered.count, min(3, remaining))
-      remaining -= limit
-      let scrollerFrame = nodes[entry.at].rect.cgRect
-      for candidate in ordered.prefix(limit) {
-        if deadline.timeIntervalSinceNow <= 0 { return }
-        let point: CGPoint?
-        if let cached = points[candidate.at] {
-          point = cached
-        } else if let element = elementForIndex(candidate.at) {
-          let probed: CGPoint?
-          if let value = RunnerAXSnapshotBridge.visiblePoint(of: element, before: deadline) {
-            var decoded = CGPoint.zero
-            value.getValue(&decoded)
-            probed = CGPoint(x: decoded.x - screenOriginOffset.x, y: decoded.y - screenOriginOffset.y)
-          } else {
-            probed = nil
-          }
-          points[candidate.at] = probed
-          point = probed
-        } else {
-          points[candidate.at] = nil
-          point = nil
-        }
-        guard let point, point.x.isFinite, point.y.isFinite else { continue }
-        let frame = nodes[candidate.at].rect.cgRect
-        if screen.contains(point), frame.contains(point), !scrollerFrame.contains(point) {
-          nodes[entry.at].clipsToBounds = false
-          break
-        }
+    let proven = inputs.withUnsafeBufferPointer { buffer -> [NSNumber: NSValue] in
+      guard let baseAddress = buffer.baseAddress else { return [:] }
+      return RunnerAXSnapshotBridge.overflowVisiblePoints(
+        nodes: baseAddress,
+        count: UInt(buffer.count),
+        elements: elements,
+        screen: screen,
+        before: deadline
+      )
+    }
+    for (indexNumber, pointValue) in proven {
+      let index = indexNumber.intValue
+      guard index >= 0, index < nodes.count else { continue }
+      var point = CGPoint.zero
+      pointValue.getValue(&point)
+      if point.x.isFinite, point.y.isFinite {
+        nodes[index].visiblePoint = SnapshotPoint(point)
       }
     }
   }

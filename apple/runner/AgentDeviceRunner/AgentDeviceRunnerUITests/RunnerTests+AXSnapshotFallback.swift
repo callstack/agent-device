@@ -229,7 +229,7 @@ extension RunnerTests {
       )
       if !hint.isRaw, let elements = response["elements"] as? [Any], elements.count == nodes.count {
         let probeDeadline = min(deadline, Date(timeIntervalSinceNow: 0.25))
-        Self.markUnclippedScrollContainers(
+        Self.annotateOverflowVisiblePoints(
           &nodes,
           viewport: viewport,
           elementForIndex: { index in

@@ -18,7 +18,7 @@ private struct ConformanceInput: Decodable {
     let parentIndex: Int?
     let hiddenContentAbove: Bool?
     let hiddenContentBelow: Bool?
-    let clipsToBounds: Bool?
+    let visiblePoint: SnapshotPoint?
   }
 
   let name: String
@@ -72,7 +72,7 @@ private func acquisition(for input: ConformanceInput) -> SnapshotAcquisition {
       parentIndex: node.parentIndex,
       hiddenContentAbove: node.hiddenContentAbove,
       hiddenContentBelow: node.hiddenContentBelow,
-      clipsToBounds: node.clipsToBounds
+      visiblePoint: node.visiblePoint
     )
   }
   let hint = SnapshotPresentation.captureHint(for: inputOptions)

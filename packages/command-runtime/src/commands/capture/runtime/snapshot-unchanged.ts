@@ -106,7 +106,7 @@ type ComparableSnapshotNode = Omit<
 
 type ScalarPresentationField = Exclude<
   keyof ComparableSnapshotNode,
-  'rect' | 'coveredBy' | 'presentationHints' | 'actions'
+  'rect' | 'visiblePoint' | 'coveredBy' | 'presentationHints' | 'actions'
 >;
 
 const PRESENTATION_SCALAR_FIELDS = {
@@ -139,7 +139,6 @@ const PRESENTATION_SCALAR_FIELDS = {
   focusable: true,
   longClickable: true,
   scrollable: true,
-  clipsToBounds: true,
   bundleId: true,
   systemBar: true,
   appName: true,
@@ -160,10 +159,19 @@ function areSnapshotNodesEquivalent(previous: SnapshotNode, current: SnapshotNod
   return (
     PRESENTATION_SCALAR_KEYS.every((field) => previous[field] === current[field]) &&
     areRectsEquivalent(previous.rect, current.rect) &&
+    arePointsEquivalent(previous.visiblePoint, current.visiblePoint) &&
     areCoveringNodesEquivalent(previous.coveredBy, current.coveredBy) &&
     areStringArraysEquivalent(previous.presentationHints, current.presentationHints) &&
     areStringArraysEquivalent(previous.actions, current.actions)
   );
+}
+
+function arePointsEquivalent(
+  previous: SnapshotNode['visiblePoint'],
+  current: SnapshotNode['visiblePoint'],
+): boolean {
+  if (!previous || !current) return previous === current;
+  return previous.x === current.x && previous.y === current.y;
 }
 
 /** The occlusion scan's cover description is presentation evidence: two captures agree when every carried component does. */

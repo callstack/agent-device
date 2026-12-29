@@ -47,31 +47,43 @@ final class SnapshotVisibilityFoldTests: XCTestCase {
     }
   }
 
-  func testFoldKeepsOverflowingDescendantWhenScrollContainerDoesNotClip() throws {
+  func testFoldKeepsOverflowingDescendantWithVisiblePointWhileKeepingScrollHintsAndSiblingClip() throws {
     let viewport = SnapshotViewport.reported(box: CGRect(x: 0, y: 0, width: 390, height: 844))
     let root = node(0, "Application", y: 0, height: 844, depth: 0, parent: nil)
     let scroll = RawAXNode(
       index: 1, type: "ScrollView", label: nil, identifier: "scroll-bar", value: nil,
       rect: SnapshotRect(x: 20, y: 100, width: 300, height: 60),
       enabled: true, focused: nil, selected: nil, hittable: true,
-      depth: 1, parentIndex: 0, hiddenContentAbove: nil, hiddenContentBelow: nil,
-      clipsToBounds: false
+      depth: 1, parentIndex: 0, hiddenContentAbove: nil, hiddenContentBelow: nil
     )
     let below = RawAXNode(
       index: 2, type: "Button", label: "scroll below", identifier: "scroll-below", value: nil,
       rect: SnapshotRect(x: 30, y: 180, width: 200, height: 40),
       enabled: true, focused: nil, selected: nil, hittable: true,
+      depth: 2, parentIndex: 1, hiddenContentAbove: nil, hiddenContentBelow: nil,
+      visiblePoint: SnapshotPoint(x: 130, y: 200)
+    )
+    let childLabel = RawAXNode(
+      index: 3, type: "StaticText", label: "child label", identifier: "child-label", value: nil,
+      rect: SnapshotRect(x: 40, y: 188, width: 120, height: 24),
+      enabled: true, focused: nil, selected: nil, hittable: true,
+      depth: 3, parentIndex: 2, hiddenContentAbove: nil, hiddenContentBelow: nil
+    )
+    let hiddenSibling = RawAXNode(
+      index: 4, type: "Button", label: "hidden sibling", identifier: "hidden-sibling", value: nil,
+      rect: SnapshotRect(x: 30, y: 260, width: 200, height: 40),
+      enabled: true, focused: nil, selected: nil, hittable: true,
       depth: 2, parentIndex: 1, hiddenContentAbove: nil, hiddenContentBelow: nil
     )
     let folded = SnapshotVisibilityFold.fold(
-      [root, scroll, below],
+      [root, scroll, below, childLabel, hiddenSibling],
       viewport: viewport,
       interactiveOnly: false,
       policy: .cursorProjected
     ).nodes
 
-    XCTAssertEqual(folded.count, 3)
-    XCTAssertEqual(folded[2].raw.identifier, "scroll-below")
+    XCTAssertEqual(folded.map { $0.raw.identifier }, [nil, "scroll-bar", "scroll-below", "child-label"])
+    XCTAssertEqual(folded[1].raw.hiddenContentBelow, true)
     XCTAssertEqual(folded[2].raw.hittable, true)
     XCTAssertEqual(folded[2].effectiveRect, below.rect)
     try SnapshotPresentationInvariant.validateRegular(

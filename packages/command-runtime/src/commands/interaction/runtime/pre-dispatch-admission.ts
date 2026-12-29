@@ -20,6 +20,7 @@ import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts
 import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
 import {
   buildSnapshotNodeMap,
+  createSnapshotVisibility,
   findNearestScrollableAncestor,
   findSnapshotAncestor,
   normalizeType,
@@ -477,11 +478,15 @@ function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
   if (!node || node.label?.trim() || node.identifier?.trim() || !preAction) return false;
   const rect = node.rect;
   if (!isPositiveFiniteRect(rect)) return false;
-  const viewport = findNearestScrollableAncestor(
-    node,
-    buildSnapshotNodeMap(preAction.nodes),
-    (ancestor) => Boolean(ancestor.rect) && ancestor.clipsToBounds !== false,
-  )?.rect;
+  const byIndex = buildSnapshotNodeMap(preAction.nodes);
+  const scroller = findNearestScrollableAncestor(node, byIndex, (ancestor) =>
+    Boolean(ancestor.rect),
+  );
+  const viewport =
+    scroller?.rect &&
+    createSnapshotVisibility(preAction.nodes).resolveEffectiveViewport(node) === scroller.rect
+      ? scroller.rect
+      : undefined;
   if (!isPositiveFiniteRect(viewport) || !intersectRects(rect, viewport)) return false;
   return (
     touchesScrollEdge(rect.x, rect.width, viewport.x, viewport.width) ||

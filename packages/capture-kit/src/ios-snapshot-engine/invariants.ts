@@ -45,7 +45,7 @@ function validateIosRegularInvariant(
   let parentClipLookups = 0;
 
   for (const node of nodes) {
-    const ancestorClip = resolveAncestorClip(node, indexTree, clipByIndex, viewport, () => {
+    const inheritedClip = resolveAncestorClip(node, indexTree, clipByIndex, viewport, () => {
       parentClipLookups += 1;
     });
 
@@ -53,9 +53,15 @@ function validateIosRegularInvariant(
     validateHittabilityEvidence(node, indexTree, hittabilityAvailable);
     if (!frame || !isPositiveFiniteRect(frame)) {
       validateDegenerateActionability(node, indexTree, frame);
-      clipByIndex.set(node.index, ancestorClip);
+      clipByIndex.set(node.index, inheritedClip);
       continue;
     }
+
+    const ancestorClip =
+      policy === 'cursor-projected' &&
+      escapesClip(frame, node.visiblePoint, viewport, inheritedClip)
+        ? viewport
+        : inheritedClip;
 
     validateContainedFrame(node, indexTree, frame, ancestorClip);
     validateActionability(node, indexTree, frame, viewport);
@@ -145,15 +151,29 @@ function validateActionability(
   );
 }
 
+function escapesClip(
+  frame: Rect,
+  visiblePoint: RawSnapshotNode['visiblePoint'],
+  viewport: Rect,
+  clip: Rect,
+): boolean {
+  if (!visiblePoint || !Number.isFinite(visiblePoint.x) || !Number.isFinite(visiblePoint.y)) {
+    return false;
+  }
+  return (
+    containsPoint(viewport, visiblePoint.x, visiblePoint.y) &&
+    containsPoint(frame, visiblePoint.x, visiblePoint.y) &&
+    !containsPoint(clip, visiblePoint.x, visiblePoint.y)
+  );
+}
+
 function clipForNode(
   node: RawSnapshotNode,
   frame: Rect,
   ancestorClip: Rect,
   policy: IosSnapshotFoldPolicy,
 ): Rect {
-  return policy === 'cursor-projected' &&
-    node.clipsToBounds !== false &&
-    SCROLL_CONTAINER_TYPES.has(normalizeType(node.type ?? ''))
+  return policy === 'cursor-projected' && SCROLL_CONTAINER_TYPES.has(normalizeType(node.type ?? ''))
     ? frame
     : ancestorClip;
 }
