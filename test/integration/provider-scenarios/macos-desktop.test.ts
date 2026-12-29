@@ -10,7 +10,11 @@ import {
 } from './assertions.ts';
 import { PROVIDER_SCENARIO_MACOS } from './fixtures.ts';
 import { createProviderScenarioTempPath, withProviderScenarioResource } from './harness.ts';
-import { createMacOsDesktopWorld, macOsSettingsWindowRunnerEntries } from './macos-world.ts';
+import {
+  assertMacOsSettingsSnapshotRequests,
+  createMacOsDesktopWorld,
+  macOsSettingsWindowRunnerEntries,
+} from './macos-world.ts';
 import { createAppleRunnerProviderFromTranscript } from './providers.ts';
 import { runProviderScenario } from './scenario.ts';
 import { createProviderTranscript } from './transcript.ts';
@@ -694,6 +698,7 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
         fs.rmSync(screenshotPath, { force: true });
         fs.rmSync(scaledScreenshotPath, { force: true });
       }
+      assertMacOsSettingsSnapshotRequests(runnerTranscript);
       runnerTranscript.assertComplete();
     },
   );

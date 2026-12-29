@@ -9,7 +9,11 @@ import {
   withProviderScenarioResource,
   withProviderScenarioTempDir,
 } from './harness.ts';
-import { createMacOsDesktopWorld, macOsSettingsRunnerEntry } from './macos-world.ts';
+import {
+  assertMacOsSettingsSnapshotRequests,
+  createMacOsDesktopWorld,
+  macOsSettingsRunnerEntry,
+} from './macos-world.ts';
 import { createAppleRunnerProviderFromTranscript } from './providers.ts';
 import { createProviderTranscript, type ProviderScenarioProviderEntry } from './transcript.ts';
 
@@ -62,6 +66,7 @@ async function withSettingsSession(
     async ({ daemon }) => {
       assertRpcOk(await daemon.callCommand('open', ['settings'], { platform: 'macos' }));
       await run(daemon);
+      assertMacOsSettingsSnapshotRequests(runnerTranscript);
       runnerTranscript.assertComplete();
     },
   );

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type { AppleRunnerProvider } from '@agent-device/apple-runner';
 import type { AppleRunnerScreenRecordingTransport } from '../../../src/platform-runtime-screen-recording-apple-runner-transport.ts';
@@ -5,7 +6,7 @@ import { PROVIDER_SCENARIO_MACOS } from './fixtures.ts';
 import { createProviderScenarioHarness, type ProviderScenarioHarness } from './harness.ts';
 import { createRecordingAppleToolProvider, type FlatToolCall } from './providers.ts';
 import { validPng } from './assertions.ts';
-import type { ProviderScenarioProviderEntry } from './transcript.ts';
+import type { ProviderScenarioProviderEntry, ProviderScenarioTranscript } from './transcript.ts';
 
 export type MacOsDesktopWorld = {
   daemon: ProviderScenarioHarness;
@@ -78,6 +79,21 @@ export function macOsSettingsRunnerEntry(
     request: { ...request, appBundleId: 'com.apple.systempreferences' },
     result,
   };
+}
+
+/** Every capture must name the session app and carry no option besides `interactiveOnly`. */
+export function assertMacOsSettingsSnapshotRequests(transcript: ProviderScenarioTranscript): void {
+  const requests = transcript.calls
+    .filter((call) => call.command === 'macos.runner.snapshot')
+    // The runner receives JSON, which drops the options the daemon leaves undefined.
+    .map((call) => JSON.parse(JSON.stringify(call.request)) as Record<string, unknown>);
+  assert.ok(requests.length > 0, 'Expected the app session to capture snapshots');
+  for (const { interactiveOnly: _, ...request } of requests) {
+    assert.deepEqual(request, {
+      command: 'snapshot',
+      appBundleId: 'com.apple.systempreferences',
+    });
+  }
 }
 
 /**
