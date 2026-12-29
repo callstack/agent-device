@@ -9,7 +9,7 @@ import {
 } from '@agent-device/command-surface';
 import {
   getFlagDefinition,
-  getFlagDefinitions,
+  getFlagDefinitionsForName,
 } from '@agent-device/command-registry/flag-registry';
 import { HELP_REQUEST_FLAG_KEYS } from '@agent-device/command-registry/flag-groups';
 import type { FlagDefinition, FlagKey } from '@agent-device/command-registry/flag-types';
@@ -121,10 +121,11 @@ function consumeFlag(argv: string[], index: number, parsed: RawParsedArgs, mode:
   const [token, inlineValue] = arg.startsWith('--') ? splitLongFlag(arg) : [arg, undefined];
   if (isLegacyIgnoredSnapshotShortFlag(parsed.command, token)) return index + 1;
 
-  // The command decides between options that share a name, also when it comes after them.
-  const rest = mode === 'strict' ? argv.slice(index + (inlineValue === undefined ? 2 : 1)) : [];
-  const command = parsed.command ?? scanArgs(rest, 'diagnostics').command;
-  const definition = resolveFlagDefinition(token, command);
+  const definition = resolveFlagDefinition(token, parsed.command, () => {
+    if (mode === 'diagnostics') return null;
+    const rest = argv.slice(index + (inlineValue === undefined ? 2 : 1));
+    return scanArgs(rest, 'diagnostics').command;
+  });
   if (shouldPassThroughLocalToolFlag(parsed.command, definition)) {
     parsed.positionals.push(arg);
     return index + 1;
@@ -195,12 +196,17 @@ function shouldPreservePostCommandArgs(command: string | null): boolean {
   return command === 'cdp';
 }
 
-function resolveFlagDefinition(token: string, command: string | null): FlagDefinition | undefined {
-  const definitions = getFlagDefinitions().filter((definition) => definition.names.includes(token));
-  if (definitions.length <= 1) return definitions[0] ?? getFlagDefinition(token);
-  if (command) {
+function resolveFlagDefinition(
+  token: string,
+  command: string | null,
+  lookAhead?: () => string | null,
+): FlagDefinition | undefined {
+  const definitions = getFlagDefinitionsForName(token);
+  if (definitions.length <= 1) return definitions[0];
+  const target = command ?? lookAhead?.();
+  if (target) {
     const commandDefinition = definitions.find((definition) =>
-      isFlagSupportedForCommand(definition.key, command),
+      isFlagSupportedForCommand(definition.key, target),
     );
     if (commandDefinition) return commandDefinition;
   }

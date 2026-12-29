@@ -18,13 +18,21 @@ const FLAG_DEFINITIONS: readonly FlagDefinition[] = [
   ...WORKFLOW_FLAG_DEFINITIONS,
 ];
 
-const flagDefinitionByName = new Map<string, FlagDefinition>();
+const flagDefinitionsByName = new Map<string, FlagDefinition[]>();
 for (const definition of FLAG_DEFINITIONS) {
-  for (const name of definition.names) flagDefinitionByName.set(name, definition);
+  for (const name of definition.names) {
+    const definitions = flagDefinitionsByName.get(name);
+    if (definitions) definitions.push(definition);
+    else flagDefinitionsByName.set(name, [definition]);
+  }
 }
 
 export function getFlagDefinition(token: string): FlagDefinition | undefined {
-  return flagDefinitionByName.get(token);
+  return flagDefinitionsByName.get(token)?.at(-1);
+}
+
+export function getFlagDefinitionsForName(token: string): readonly FlagDefinition[] {
+  return flagDefinitionsByName.get(token) ?? [];
 }
 
 export function getFlagDefinitions(): readonly FlagDefinition[] {

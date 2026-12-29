@@ -1,6 +1,7 @@
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { parseArgs } from '../args.ts';
+import * as aliases from '@agent-device/command-registry/cli-command-aliases';
+import { parseArgs, parseRawArgs, readDiagnosticFlags } from '../args.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { listCliCommandNames } from '@agent-device/command-registry/catalog';
 import { getCliCommandSchema } from '@agent-device/command-surface';
@@ -13,6 +14,32 @@ test('parseArgs rejects test retries above the supported ceiling', () => {
       error.code === 'INVALID_ARGS' &&
       /Invalid retries: 4\. Expected number from 0 to 3/.test(error.message),
   );
+});
+
+test('only shared flag names need a command lookahead', () => {
+  const normalize = vi.spyOn(aliases, 'normalizeCliCommandAlias');
+  try {
+    const replay = parseRawArgs(['-e', 'A=b', '-e', 'C=d', 'replay', 'x.ad']);
+    assert.deepEqual(replay.flags.replayEnv, ['A=b', 'C=d']);
+    assert.deepEqual(normalize.mock.calls, [['replay']]);
+
+    normalize.mockClear();
+    assert.deepEqual(parseRawArgs(['--env=A', 'build']).flags.buildEnv, ['A']);
+    assert.deepEqual(normalize.mock.calls, [['build'], ['build']]);
+  } finally {
+    normalize.mockRestore();
+  }
+});
+
+test('shared flags use the registry fallback without a known command', () => {
+  assert.deepEqual(parseRawArgs(['--env=A']).flags.replayEnv, ['A']);
+  assert.deepEqual(readDiagnosticFlags(['--env=A', 'build', '--json']), {
+    command: 'build',
+    providedFlags: [
+      { key: 'replayEnv', token: '--env' },
+      { key: 'json', token: '--json' },
+    ],
+  });
 });
 
 test('an option before the command resolves to the one of that command', () => {
