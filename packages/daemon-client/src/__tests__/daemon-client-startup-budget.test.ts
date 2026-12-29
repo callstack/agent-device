@@ -765,7 +765,7 @@ test('a busy exit while a live lock holder defers publication reaches the ceilin
   }
 });
 
-test('a repeated phase message keeps the first receipt time', async () => {
+test('early registered messages wake one poll and keep the first receipt without proving readiness', async () => {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '30000');
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-duplicate-phase-'));
   fs.mkdirSync(paths.baseDir, { recursive: true });
@@ -789,26 +789,29 @@ test('a repeated phase message keeps the first receipt time', async () => {
     ]),
   );
   let sent = 0;
-  pause.mockImplementation(async () => {
+  const wakes: number[] = [];
+  pause.mockImplementation(async (_ms, signal) => {
     if (!booted()) return await realPause();
     if (now.value - started < 30_000) {
       now.value += 1_000;
       const elapsed = now.value - started;
       if (elapsed === 1_000 || elapsed === 10_000) {
-        publishFileSync({ destination: gate, contents: 'lock-acquired' });
+        publishFileSync({ destination: gate, contents: 'registered' });
         sent += 1;
         for (let attempt = 0; reported.length < sent && attempt < 400; attempt += 1)
           await realPause(5);
       }
     }
+    if (signal?.aborted) wakes.push(now.value - started);
     await realPause(20);
   });
   try {
     const failure = await expectStartupFailure(sendToDaemon(request(paths)));
     assert.equal(failure.details?.reason, 'startup-ceiling');
+    assert.deepEqual(wakes, [1_000]);
     assert.equal(reported.length, 2, 'the child must have sent the phase twice');
     assert.equal(
-      startupPhases(failure)['lock-acquired'],
+      startupPhases(failure).registered,
       1_000,
       'the duplicate must keep the first receipt time, not the latest',
     );
