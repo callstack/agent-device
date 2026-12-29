@@ -3,7 +3,7 @@ import { beforeEach, test, vi } from 'vitest';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { Deadline } from '../host.ts';
-import { IOS_DEVICE } from './device-fixtures.ts';
+import { IOS_DEVICE, IOS_SIMULATOR } from './device-fixtures.ts';
 import {
   createTestRequestCancellation,
   makeRunnerArtifact,
@@ -385,3 +385,55 @@ for (const { cause, remainingMs } of [
     assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
   });
 }
+
+test('a simulator restart that ran out of time does not block a later start in the same request', async () => {
+  const requestId = 'req-replay-without-deadline';
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(makeRunnerSession({ port: 8100, state: 'starting' }))
+    .mockResolvedValueOnce(
+      makeRunnerSession({
+        port: 8101,
+        state: 'starting',
+        launchDeadline: Deadline.fromTimeoutMs(0),
+      }),
+    )
+    .mockResolvedValueOnce(makeRunnerSession({ port: 8102, state: 'starting' }));
+  const firstError = runnerConnectFailure('runner_connect_refused', undefined, {
+    dispatched: 'no',
+  });
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(firstError)
+    .mockResolvedValueOnce({ uptimeMs: 42 });
+
+  await assert.rejects(
+    () => runAppleRunnerCommand(IOS_SIMULATOR, { command: 'tap', x: 1, y: 2 }, { requestId }),
+    firstError,
+  );
+  await prewarmIosRunnerSession(IOS_SIMULATOR, { requestId, propagateError: true });
+
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 3);
+});
+
+test('a new request that reuses the ID of a failed one starts its own runner', async () => {
+  const options = { requestId: 'req-reused' };
+  let signal = new AbortController().signal;
+  appleRunnerTestHost.update({ getRequestSignal: () => signal });
+  mockEnsureRunnerSession.mockImplementation(async () =>
+    makeRunnerSession({ device: IOS_DEVICE, port: 8100, state: 'starting' }),
+  );
+  const firstError = runnerConnectFailure('runner_connect_refused');
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(firstError)
+    .mockResolvedValueOnce({ nodes: [] });
+
+  await assert.rejects(
+    () => runAppleRunnerCommand(IOS_DEVICE, { command: 'snapshot' }, options),
+    firstError,
+  );
+  signal = new AbortController().signal;
+
+  assert.deepEqual(await runAppleRunnerCommand(IOS_DEVICE, { command: 'snapshot' }, options), {
+    nodes: [],
+  });
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+});
