@@ -350,6 +350,9 @@ function defaultStateDir(host: HostEnvironment): string {
   return path.join(host.env.HOME ?? host.cwd, '.agent-device');
 }
 
+export const AGENT_BROWSER_DOCTOR_HINT =
+  'Run `agent-device web setup` to install the managed web backend.';
+
 export function mapManagedAgentBrowserError(error: unknown): AppError {
   const appError = asAppError(error);
   if (appError.code !== 'TOOL_MISSING') return appError;
@@ -358,7 +361,7 @@ export function mapManagedAgentBrowserError(error: unknown): AppError {
     hint:
       typeof appError.details?.hint === 'string'
         ? appError.details.hint
-        : 'Run `agent-device web setup` to install the managed web backend.',
+        : AGENT_BROWSER_DOCTOR_HINT,
   });
 }
 
@@ -367,9 +370,6 @@ export function mapManagedAgentBrowserError(error: unknown): AppError {
  * JSON; these rows are the shapes that JSON can have which prove the round trip went wrong, and
  * the text-entry refusals the entry's own verdict gives.
  */
-export const AGENT_BROWSER_DOCTOR_HINT =
-  'Run `agent-device web setup` to install the managed web backend.';
-
 export const AGENT_BROWSER_REFUSAL_REASONS = {
   // The batch call for a text entry answered with something other than its one echoed entry.
   textEntryResultUnusable: { reason: 'text-entry-result-unusable' },

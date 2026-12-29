@@ -18,7 +18,9 @@ import type {
 import { describeKeyboardOccludedPointWarning } from '@agent-device/selectors/keyboard-occlusion';
 import { resolveNodeTouchPoint } from '@agent-device/selectors/node-touch-point';
 import type { InteractionAction } from '@agent-device/selectors/interaction-action';
-import type { BackendElementHandle } from '@agent-device/contracts/backend';
+import type { AimedPoint } from '@agent-device/contracts/interactor-types';
+import type { Point } from '@agent-device/kernel/snapshot';
+import { pointInsideRect } from '@agent-device/kernel/rect-center';
 import { assertReplayTargetResolution } from './replay-target-guard.ts';
 import type { ResolveInteractionTargetParams } from './interaction-resolution-request.ts';
 import { resolveRefInteractionTarget } from './ref-target-resolution.ts';
@@ -34,9 +36,16 @@ import {
 
 export type { InteractionRequestTarget, ResolvedInteractionTarget };
 
-/** The resolved element's handle, which the web backend acts on so it can scroll to it. */
-export function resolvedElementHandle(resolved: ResolvedInteractionTarget): BackendElementHandle {
-  return { ref: resolved.kind === 'point' ? undefined : resolved.node?.ref };
+/** A handle presses the box centre, which may be a child control the resolver aimed away from. */
+export function aimedPoint(
+  platform: string,
+  resolved: ResolvedInteractionTarget,
+  point: Point,
+): AimedPoint {
+  const node = platform === 'web' && resolved.kind !== 'point' ? resolved.node : undefined;
+  if (!node?.ref || !node.rect) return point;
+  const centre = pointInsideRect(node.rect);
+  return centre.x === point.x && centre.y === point.y ? { ...point, ref: node.ref } : point;
 }
 
 export async function resolveInteractionTarget(

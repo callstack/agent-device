@@ -23,7 +23,7 @@ import {
   type PostActionObservationOptions,
 } from './post-action-observation.ts';
 import {
-  resolvedElementHandle,
+  aimedPoint,
   resolveInteractionTarget,
   type InteractionRequestTarget,
 } from './resolution.ts';
@@ -132,8 +132,6 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult> 
       delayMs: options.delayMs,
       allowNonHittableCoordinateFallback: useMaestroNonHittableCoordinateFallback,
       ...resolvedFillTarget(resolved),
-      // Only an explicit @ref fills by handle: the handle skips the point path's editable check.
-      ...(resolved.kind === 'ref' ? resolvedElementHandle(resolved) : {}),
     },
   );
   const formattedBackendResult = toBackendResult(backendResult);
@@ -191,7 +189,7 @@ async function tapCommand(
     throw new AppError('UNSUPPORTED_OPERATION', 'tap is not supported by this backend');
   }
   const atRest = await admitResolvedTarget(runtime, options, resolutionRequest, resolved);
-  const point = requireResolvedPoint(atRest);
+  const point = aimedPoint(runtime.backend.platform, atRest, requireResolvedPoint(atRest));
   const pointObservation = pointObservationOf(atRest);
   let backendResult;
   try {
@@ -203,7 +201,6 @@ async function tapCommand(
       jitterPx: options.jitterPx,
       doubleTap: options.doubleTap,
       ...(pointObservation ? { pointObservation } : {}),
-      ...resolvedElementHandle(atRest),
     });
   } catch (error) {
     // Resolution is complete before the backend call. Preserve it out of
@@ -326,7 +323,6 @@ async function tapRefPlanCommand(
           jitterPx: options.jitterPx,
           doubleTap: options.doubleTap,
           ...(pointObservation ? { pointObservation } : {}),
-          ...resolvedElementHandle(member.atRest),
         },
       );
     } catch (error) {
@@ -385,7 +381,7 @@ async function maybeTapRefTarget(
   options: PressCommandOptions,
   action: 'click' | 'press',
 ): Promise<PressCommandResult | null> {
-  if (options.target.kind !== 'ref' || !runtime.backend.tapTarget) {
+  if (action !== 'click' || options.target.kind !== 'ref' || !runtime.backend.tapTarget) {
     return null;
   }
   if (hasNonDefaultTapOptions(options)) return null;

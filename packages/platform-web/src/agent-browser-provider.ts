@@ -42,7 +42,7 @@ import {
   isBatchEntry,
   sendPointerInput,
   type AgentBrowserBatchEntry,
-} from './agent-browser-batch.ts';
+} from './agent-browser-pointer.ts';
 import {
   AGENT_BROWSER_DOCTOR_HINT,
   AGENT_BROWSER_REFUSAL_REASONS,
@@ -114,11 +114,11 @@ export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptio
     async setViewport(width, height) {
       await runJson(['set', 'viewport', String(width), String(height)]);
     },
-    async click(x, y) {
-      await sendPointerInput(runJson, x, y, CLICK_INPUT);
+    async click(x, y, ref) {
+      await sendPointerInput(runJson, { x, y, ref }, CLICK_INPUT, 'click');
     },
-    async hover(x, y) {
-      await sendPointerInput(runJson, x, y, []);
+    async hover(x, y, ref) {
+      await sendPointerInput(runJson, { x, y, ref }, [], 'hover');
     },
     async hoverRef(ref) {
       await runJson(['hover', browserRefSelector(ref)]);
@@ -130,7 +130,7 @@ export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptio
       // The shared web interactor is coordinate-first; bridge that to low-level
       // browser input until a future ref-targeted web path can call native fill.
       // The click's own pointer commands count toward a later failure's disclosure.
-      const clicked = await sendPointerInput(runJson, x, y, CLICK_INPUT);
+      const clicked = await sendPointerInput(runJson, { x, y }, CLICK_INPUT);
       const sends = createAgentBrowserSendLedger(runJson, clicked);
       try {
         const outcome = readSelectFocusedContentOutcome(

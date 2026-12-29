@@ -1,12 +1,11 @@
+import type { AimedPoint } from '@agent-device/contracts/interactor-types';
 import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import { AGENT_BROWSER_DOCTOR_HINT, AGENT_BROWSER_REFUSAL_REASONS } from './agent-browser-tool.ts';
 import { isJsonObject } from './json-utils.ts';
 
-type RunBatch = (args: string[], run: { stdin: string }) => Promise<unknown>;
-
 export type AgentBrowserBatchEntry = {
   command?: unknown;
-  success?: unknown;
+  success: boolean;
   result?: unknown;
   error?: unknown;
 };
@@ -24,40 +23,45 @@ export const CLICK_INPUT: readonly string[][] = [
 ];
 
 /**
- * Moves the pointer to a point and sends what follows, as one batch that opens with a window
- * check. The browser drops input outside its window without an error, so `--bail` stops there.
- * Answers how many pointer commands were sent.
+ * Moves the pointer to a point and sends what follows. The browser drops input outside its window
+ * without an error, so one batch opens with a window check and `--bail` stops there. Only then,
+ * with nothing sent, does the point's element handle act. Answers how many commands were sent.
  */
 export async function sendPointerInput(
-  run: RunBatch,
-  x: number,
-  y: number,
-  after: readonly string[][],
+  run: (args: string[], run?: { stdin: string }) => Promise<unknown>,
+  { x, y, ref }: AimedPoint,
+  input: readonly string[][],
+  refVerb?: 'click' | 'hover',
 ): Promise<number> {
   const [left, top] = [Math.round(x), Math.round(y)];
   const inside = `${left} >= 0 && ${top} >= 0 && ${left} < innerWidth && ${top} < innerHeight`;
   const check = `if (!(${inside})) throw new Error('outside the ' + innerWidth + 'x' + innerHeight + ' window')`;
-  const commands = [['eval', check], ['mouse', 'move', String(left), String(top)], ...after];
+  const commands = [['eval', check], ['mouse', 'move', String(left), String(top)], ...input];
   const data = await run(['batch', '--bail'], { stdin: JSON.stringify(commands) });
-  const entries = Array.isArray(data) ? data.filter(isBatchEntry) : [];
-  const failed = entries.find((entry) => !entry.success);
-  if (!failed && entries.length === commands.length) return commands.length - 1;
-  const refused = failed !== undefined && failed === entries[0];
-  const sent = entries.slice(1).filter((entry) => entry.success).length;
+  const entries: unknown[] = Array.isArray(data) ? data : [];
+  const stopped = entries.findIndex((entry) => !(isBatchEntry(entry) && entry.success));
+  if (stopped < 0 && entries.length === commands.length) return commands.length - 1;
+  const failed = entries[stopped];
+  const refused = stopped === 0 && isBatchEntry(failed);
+  if (refused && ref && refVerb) {
+    await run([refVerb, `@${ref}`]);
+    return 1;
+  }
   const error = new AppError(
     'COMMAND_FAILED',
     refused
-      ? `No pointer input was sent: (${x}, ${y}) did not pass the check that it is inside the browser window`
+      ? `No pointer input was sent to (${x}, ${y}): it did not pass the check that it is inside the browser window`
       : 'agent-browser pointer input failed',
     {
-      agentBrowserError: failed?.error,
+      agentBrowserError: isBatchEntry(failed) ? failed.error : undefined,
       hint: AGENT_BROWSER_DOCTOR_HINT,
       ...(refused && {
         reason: AGENT_BROWSER_REFUSAL_REASONS.windowCheckFailed.reason,
         dispatched: 'no',
-        hint: 'Scroll the point into view, or run snapshot -i and use the element @ref (click, hover or fill @eN), which scrolls to it.',
+        hint: 'Scroll the target into view, then target it again.',
       }),
     },
   );
-  throw discloseDispatchAfterSteps(error, sent);
+  const sent = (stopped < 0 ? entries.length : stopped) - 1;
+  throw discloseDispatchAfterSteps(error, Math.max(0, sent));
 }

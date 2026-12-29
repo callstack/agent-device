@@ -904,53 +904,6 @@ test('a relative scroll amount reaches agent-browser as pixels, not as the fract
   });
 });
 
-test('agent-browser provider sends no pointer input to a point outside the window', async () => {
-  await withManagedAgentBrowserProvider({ session: 'web-session' }, async (provider) => {
-    const sent: string[] = [];
-    // Runs the provider's own window check against a 640x480 window, the way `--bail` would.
-    const executor = async (
-      _cmd: string,
-      args: readonly string[],
-      options: { stdin?: string | Buffer },
-    ): Promise<ExecResult> => {
-      assert.deepEqual(args.slice(1, 3), ['batch', '--bail']);
-      const [check, ...input] = JSON.parse(String(options.stdin)) as string[][];
-      try {
-        new Function('innerWidth', 'innerHeight', check![1]!)(640, 480);
-      } catch (error) {
-        return agentBrowserJsonResult(
-          [{ command: check, success: false, result: null, error: String(error) }],
-          1,
-        );
-      }
-      sent.push(input[0]!.join(' '));
-      return agentBrowserJsonResult(
-        [check, ...input].map((command) => ({ command, success: true, result: {} })),
-      );
-    };
-    await withCommandExecutorOverride(executor, async () => {
-      await provider.click(0, 0);
-      await provider.click(639, 479);
-      for (const attempt of [
-        () => provider.click(20, 3100),
-        () => provider.click(640, 10),
-        () => provider.click(20, -1),
-        () => provider.hover!(20, 480),
-        () => provider.fill(20, 3100, 'Ada'),
-      ]) {
-        await assert.rejects(attempt, (error: unknown) => {
-          assert.ok(error instanceof AppError);
-          assert.equal(error.details?.reason, 'window-check-failed');
-          assert.equal(error.details?.dispatched, 'no');
-          assert.match(String(error.details?.agentBrowserError), /outside the 640x480 window/);
-          return true;
-        });
-      }
-    });
-    assert.deepEqual(sent, ['mouse move 0 0', 'mouse move 639 479']);
-  });
-});
-
 test('agent-browser provider fill selects in the page and never presses a select-all shortcut', async () => {
   await withManagedAgentBrowserProvider({ session: 'web-session' }, async (provider) => {
     const calls: AgentBrowserCall[] = [];

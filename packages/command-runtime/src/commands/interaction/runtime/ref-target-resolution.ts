@@ -330,7 +330,7 @@ function refMissRefusal(
           // A web snapshot measures no boxes, so observing again cannot help this form.
           hint:
             platform === 'web'
-              ? 'A web @ref has no bounds for this form. Drop the options (click, press, fill and hover act on the @ref itself), or target the element by selector.'
+              ? 'A web @ref has no bounds for this form. Use click, fill or hover on the @ref without options, or target the element by selector.'
               : STALE_REF_HINT,
         })
       : new AppError('COMMAND_FAILED', `Ref ${refInput} not found`, {

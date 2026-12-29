@@ -10,6 +10,7 @@ import {
   type ProviderInteractorOperationResolver,
 } from './interactor-operation-binding.ts';
 import type {
+  AimedPoint,
   ElementSelectorTapOptions,
   FillBackendResult,
   Interactor,
@@ -24,21 +25,23 @@ type TouchExecutionInput = Readonly<{
   appBundleId?: string;
 }>;
 
-/** A point resolved from an element carries its handle; an owner that can act on it does. */
-type ElementPointInput = TouchExecutionInput & Readonly<{ point: Point; ref?: string }>;
-
-export type TapPointInput = ElementPointInput & Readonly<{ options: PressPointOptions }>;
+export type TapPointInput = TouchExecutionInput &
+  Readonly<{
+    point: AimedPoint;
+    options: PressPointOptions;
+  }>;
 
 export type TapRefInput = TouchExecutionInput & Readonly<{ ref: string }>;
 
 export type LongPressPointInput = TouchExecutionInput &
   Readonly<{ point: Point; durationMs?: number }>;
 
-export type HoverPointInput = ElementPointInput;
+export type HoverPointInput = TouchExecutionInput & Readonly<{ point: AimedPoint }>;
 export type HoverRefInput = TouchExecutionInput & Readonly<{ ref: string }>;
 
-export type FillPointInput = ElementPointInput &
+export type FillPointInput = TouchExecutionInput &
   Readonly<{
+    point: Point;
     text: string;
     delayMs: number;
     allowNonHittableCoordinateFallback: boolean;
@@ -146,22 +149,19 @@ function bindTouch(
     if (interactor.pressPoint) {
       return await interactor.pressPoint(input.point, input.options);
     }
-    return await executeGenericPress(interactor, input, pause);
+    return await executeGenericPress(interactor, input.point, input.options, pause);
   };
   const hoverPoint = async (input: HoverPointInput) => {
     const interactor = await interactorFor(input);
-    if (input.ref && interactor.hoverRef) return void (await interactor.hoverRef(input.ref));
     return await requireInteractorMethod(interactor.hover, 'hoverPoint').call(
       interactor,
       input.point.x,
       input.point.y,
+      input.point.ref,
     );
   };
   const fillPoint = async (input: FillPointInput) => {
     const interactor = await interactorFor(input);
-    if (input.ref && interactor.fillRef) {
-      return void (await interactor.fillRef(input.ref, input.text, input.delayMs));
-    }
     return await interactor.fill(input.point.x, input.point.y, input.text, input.delayMs, {
       allowNonHittableCoordinateFallback: input.allowNonHittableCoordinateFallback,
       ...(input.target ? { target: input.target } : {}),
@@ -259,7 +259,8 @@ function requireDoubleTapMechanic(interactor: Interactor): NonNullable<Interacto
 
 async function executeGenericPress(
   interactor: Interactor,
-  { point, ref, options }: TapPointInput,
+  point: AimedPoint,
+  options: PressPointOptions,
   pause: (milliseconds: number) => Promise<void>,
 ): Promise<Record<string, unknown> | void> {
   if (options.button !== 'primary') {
@@ -274,7 +275,7 @@ async function executeGenericPress(
   try {
     for (let index = 0; index < options.count; index += 1) {
       const [dx, dy] = pressJitter(index, options.jitterPx);
-      const at = { x: point.x + dx, y: point.y + dy, ref };
+      const at = { x: point.x + dx, y: point.y + dy, ref: point.ref };
       const result = await pressOnce(interactor, doubleTap, at, options);
       dispatchedPresses += 1;
       first ??= result;
@@ -291,17 +292,12 @@ async function executeGenericPress(
 async function pressOnce(
   interactor: Interactor,
   doubleTap: NonNullable<Interactor['doubleTap']> | undefined,
-  { x, y, ref }: Point & { ref?: string },
+  { x, y, ref }: AimedPoint,
   options: PressPointOptions,
 ): Promise<Record<string, unknown> | void> {
   if (doubleTap) return await doubleTap.call(interactor, x, y);
   if (options.holdMs > 0) return await interactor.longPress(x, y, options.holdMs);
-  // Jitter asks for points around the target, which an element handle cannot express. The
-  // handle's own answer is dropped: it would rename the target in the response.
-  if (ref && interactor.tapRef && options.jitterPx === 0) {
-    return void (await interactor.tapRef(ref));
-  }
-  return await interactor.tap(x, y);
+  return ref ? await interactor.tap(x, y, ref) : await interactor.tap(x, y);
 }
 
 const PRESS_JITTER = [

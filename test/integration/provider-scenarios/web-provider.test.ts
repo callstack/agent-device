@@ -301,3 +301,101 @@ test('non-dense browser refs survive snapshot storage and routed fill and click'
     );
   });
 });
+
+// A browser drops pointer input outside its window, and an element handle presses the box centre.
+// So the resolved point is pressed where it can be, and the handle only stands in for a centre.
+test('web selector presses keep the resolved point and use the ref only for a centre off-window', async () => {
+  // Two cells with a button in the middle, one in the 640x480 window and one below it.
+  const boxes: Record<string, { x: number; y: number; width: number; height: number }> = {
+    '@e2': { x: 0, y: 20, width: 300, height: 40 },
+    '@e3': { x: 120, y: 25, width: 60, height: 30 },
+    '@e4': { x: 0, y: 900, width: 300, height: 40 },
+    '@e5': { x: 120, y: 905, width: 60, height: 30 },
+    '@e6': { x: 0, y: 1200, width: 300, height: 40 },
+  };
+  const sent: string[] = [];
+  const stateDir = mkdtempForTestSync('web-point-route-');
+  installFakeManagedAgentBrowser(stateDir);
+  await withNodeRuntime({ version: '24.0.0' }, async () => {
+    const web = webSelectionFixture({ env: process.env, cwd: process.cwd() }, stateDir);
+    const provider = await web.get().operations.createProvider('default');
+    const answer = (value: unknown) => ({
+      stdout: JSON.stringify(value),
+      stderr: '',
+      exitCode: 0,
+    });
+    await withCommandExecutorOverride(
+      async (_command, args, options) => {
+        const [command, ref] = args.slice(1);
+        if (command === 'batch') {
+          const entries = JSON.parse(String(options.stdin)) as string[][];
+          if (entries[0]![0] === 'eval') {
+            try {
+              new Function('innerWidth', 'innerHeight', entries[0]![1]!)(640, 480);
+            } catch (error) {
+              return answer([{ command: entries[0], success: false, error: String(error) }]);
+            }
+            sent.push(entries[1]!.join(' '));
+          }
+          return answer(
+            entries.map((entry) => ({
+              command: entry,
+              success: true,
+              result: entry[1] === 'box' ? boxes[entry[2]!] : {},
+            })),
+          );
+        }
+        if (command === 'click' || command === 'hover') sent.push(`${command} ${ref}`);
+        const data =
+          command === 'snapshot'
+            ? {
+                snapshot: [
+                  '- gridcell "Near row" [ref=e2]',
+                  '  - button "Delete near" [ref=e3]',
+                  '- gridcell "Far row" [ref=e4]',
+                  '  - button "Delete far" [ref=e5]',
+                  '- button "Far button" [ref=e6]',
+                ].join('\n'),
+                refs: {
+                  e2: { role: 'gridcell', name: 'Near row' },
+                  e3: { role: 'button', name: 'Delete near' },
+                  e4: { role: 'gridcell', name: 'Far row' },
+                  e5: { role: 'button', name: 'Delete far' },
+                  e6: { role: 'button', name: 'Far button' },
+                },
+              }
+            : {};
+        return answer({ success: true, data });
+      },
+      async () => {
+        const harness = await createProviderScenarioHarness({
+          deviceInventoryProvider: async () => [WEB_DESKTOP_DEVICE],
+          webProvider: () => provider,
+        });
+        try {
+          await harness.callCommand('open', ['https://example.test'], { platform: 'web' });
+          const run = async (command: string, selector: string) => {
+            sent.length = 0;
+            const response = await harness.callCommand(command, [selector]);
+            return { error: response.json.error, sent: [...sent] };
+          };
+
+          const near = await run('click', 'label="Near row"');
+          assert.equal(near.error, undefined);
+          const [, , x] = near.sent[0]!.split(' ').map(Number);
+          assert.ok(x! < 120 || x! > 180, `pressed the child button: ${near.sent[0]}`);
+
+          assert.deepEqual((await run('click', 'label="Far button"')).sent, ['click @e6']);
+          assert.deepEqual((await run('hover', 'label="Far button"')).sent, ['hover @e6']);
+
+          const far = await run('click', 'label="Far row"');
+          assert.deepEqual(far.sent, []);
+          assert.equal(far.error?.data?.details?.reason, 'window-check-failed');
+          assert.equal(far.error?.data?.details?.dispatched, 'no');
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+  });
+});
