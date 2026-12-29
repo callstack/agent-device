@@ -5,6 +5,7 @@ import { PROVIDER_SCENARIO_MACOS } from './fixtures.ts';
 import { createProviderScenarioHarness, type ProviderScenarioHarness } from './harness.ts';
 import { createRecordingAppleToolProvider, type FlatToolCall } from './providers.ts';
 import { validPng } from './assertions.ts';
+import type { ProviderScenarioProviderEntry } from './transcript.ts';
 
 export type MacOsDesktopWorld = {
   daemon: ProviderScenarioHarness;
@@ -63,6 +64,77 @@ export async function createMacOsDesktopWorld(
     appleTool,
     close: async () => await daemon.close(),
   };
+}
+
+/**
+ * The System Settings window as the scripted XCTest runner serves it to an app session. Only the
+ * exact text-entry requests change the search field, so a later capture shows what reached the
+ * runner.
+ */
+export function macOsSettingsWindowRunnerEntries(): ProviderScenarioProviderEntry[] {
+  let searchText = '';
+  const runnerEntry = (
+    request: { command: string } & Record<string, unknown>,
+    result: () => Record<string, unknown>,
+  ): ProviderScenarioProviderEntry => ({
+    command: `macos.runner.${request.command}`,
+    deviceId: PROVIDER_SCENARIO_MACOS.id,
+    platform: 'apple',
+    request: { ...request, appBundleId: 'com.apple.systempreferences' },
+    result,
+  });
+  return [
+    {
+      command: 'macos.runner.snapshot',
+      deviceId: PROVIDER_SCENARIO_MACOS.id,
+      platform: 'apple',
+      repeat: true,
+      result: () => ({ nodes: settingsWindowNodes(searchText), truncated: false }),
+    },
+    runnerEntry({ command: 'tap', x: 110, y: 74 }, () => ({ x: 110, y: 74 })),
+    runnerEntry({ command: 'type', text: 'blue', delayMs: 0, textEntryMode: 'append' }, () => {
+      searchText += 'blue';
+      return {};
+    }),
+    runnerEntry(
+      { command: 'type', x: 110, y: 74, text: 'Wi-Fi', delayMs: 0, textEntryMode: 'replace' },
+      () => {
+        searchText = 'Wi-Fi';
+        return {};
+      },
+    ),
+    runnerEntry({ command: 'longPress', x: 110, y: 124, durationMs: 800 }, () => ({})),
+    runnerEntry({ command: 'gestureViewport' }, () => ({ x: 0, y: 0, x2: 800, y2: 600 })),
+    runnerEntry({ command: 'drag', x: 500, y: 500, x2: 500, y2: 200, durationMs: 100 }, () => ({})),
+  ];
+}
+
+function settingsWindowNodes(searchText: string) {
+  return [
+    {
+      index: 0,
+      type: 'Application',
+      label: 'System Settings',
+      rect: { x: 0, y: 0, width: 800, height: 600 },
+    },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'SearchField',
+      label: 'Search',
+      value: searchText,
+      hittable: true,
+      rect: { x: 20, y: 60, width: 180, height: 28 },
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      type: 'Button',
+      label: 'General',
+      hittable: true,
+      rect: { x: 20, y: 100, width: 180, height: 48 },
+    },
+  ];
 }
 
 function runScriptedMacOsHelper(args: readonly string[]): {

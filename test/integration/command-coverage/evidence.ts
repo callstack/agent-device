@@ -12,9 +12,8 @@ export type RepositoryEvidence = {
 
 const C = PUBLIC_COMMANDS;
 
-// The tracking issues that own the `known-gap` rows each platform still carries. An
-// accepted-gap row states a `reason` instead of citing one of these.
-export const MACOS_COVERAGE_GAP_ISSUE = 1916;
+// The tracking issue that owns the `known-gap` rows tvOS still carries. An accepted-gap row
+// states a `reason` instead of citing it.
 export const TVOS_COVERAGE_GAP_ISSUE = 1914;
 
 // Android contract evidence. Each owner is the repository path of the test file that carries the

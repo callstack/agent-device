@@ -397,7 +397,11 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:fixture-replays',
       'a fixture .ad flow runs through public replay',
     ),
-    macos: macos.gap('No command-specific macOS replay evidence exists beyond the suite runner'),
+    macos: macos.contract(
+      'test/integration/provider-scenarios/macos-replay-audit.test.ts',
+      'Provider-backed integration macOS replay runs script steps against the open app session',
+      'replay runs a macOS script against the open app session and its click reaches the scripted runner at the resolved point; no real app is driven',
+    ),
     tvos: tvos.gap('No tvOS-specific replay command evidence exists yet'),
     web: web.contract(
       'packages/daemon/src/sessions/handlers/__tests__/session-command-replay.test.ts',
@@ -417,7 +421,11 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:fixture-replays',
       'fixture scripts run as a suite with JUnit artifacts',
     ),
-    macos: macos.gap('No command-specific macOS test-suite evidence exists yet'),
+    macos: macos.contract(
+      'package.json',
+      'src/bin.ts test test/integration/replays/macos',
+      'the replay-macos CI gate runs the System Settings script through the test command and fails when the suite fails; no lane asserts the JUnit content',
+    ),
     tvos: tvos.gap('No tvOS-specific test-suite command evidence exists yet'),
     web: web.accepted(
       'No command-specific web test-suite evidence exists',
@@ -713,7 +721,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:observability-artifacts',
       'nested get/is results are asserted',
     ),
-    macos: macos.gap('No command-specific macOS batch evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario batches two reads and gets the filled field value back from the scripted runner',
+    ),
     tvos: tvos.gap('No tvOS-specific batch command evidence exists yet'),
     web: web.contract(
       'packages/daemon/src/sessions/session-lifecycle/internal/__tests__/session-devices-batch-runtime.test.ts',
@@ -776,7 +787,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:form-input',
       'snapshot diff observes a form state mutation',
     ),
-    macos: macos.gap('No command-specific macOS snapshot-diff evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario diffs the scripted app window and sees only the typed field change',
+    ),
     tvos: tvos.gap('No tvOS-specific snapshot-diff command evidence exists yet'),
     web: web.contract(
       'packages/platform-web/src/runtime.test.ts',
@@ -797,7 +811,11 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'Provider-backed integration audit publishes pinned finding refs and keeps stale plain refs refused',
       'audit publishes pinned finding refs the next press accepts and keeps stale plain refs refused',
     ),
-    macos: macos.gap('No macOS audit evidence exists yet'),
+    macos: macos.contract(
+      'test/integration/provider-scenarios/macos-replay-audit.test.ts',
+      'Provider-backed integration macOS audit reports an unnamed control and leaves size unchecked',
+      'audit names the unnamed control with a ref the next press accepts and reports that macOS target size is not checked',
+    ),
     tvos: tvos.gap('No tvOS audit evidence exists yet'),
     web: web.contract(
       'packages/capture-kit/src/snapshot/__tests__/snapshot-audit.test.ts',
@@ -965,7 +983,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:automation-input',
       'find reports the automation heading',
     ),
-    macos: macos.gap('No command-specific macOS find evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario finds the search field of the scripted app window by label',
+    ),
     tvos: tvos.gap('No tvOS-specific find command evidence exists yet'),
     web: web.live('find locates the ready marker through text and selector expressions'),
     linux: linux.commandEvidenceLive('the command-evidence lane resolves a live AT-SPI role match'),
@@ -1000,7 +1021,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:form-input',
       'replacement text is read back from the fixture input',
     ),
-    macos: macos.gap('No command-specific macOS fill evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends a replacing text entry at the field point to the scripted runner and reads the value back',
+    ),
     tvos: tvos.gap('No tvOS-specific fill command evidence exists yet'),
     web: web.live('fill updates the accessible email value and fixture status'),
     linux: linux.contract(
@@ -1018,7 +1042,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:automation-input',
       'an 800ms hold increments the durable long-press counter',
     ),
-    macos: macos.gap('No command-specific macOS long-press evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends the 800ms hold at the requested point to the scripted runner',
+    ),
     tvos: tvos.gap('No tvOS-specific long-press command evidence exists yet'),
     web: web.contract(
       'packages/platform-web/src/runtime.ts',
@@ -1096,7 +1123,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:form-input',
       'AX-independent first-responder typing appends and is read back from a focused fixture field',
     ),
-    macos: macos.gap('No command-specific macOS type evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends an appending text entry to the scripted runner and the diff shows the typed text',
+    ),
     tvos: tvos.gap('No tvOS-specific type command evidence exists yet'),
     web: web.contract(
       'test/integration/provider-scenarios/web-desktop.test.ts',
@@ -1340,7 +1370,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:fixture-replays',
       'fixture direction canary proves both compact-safe directional swipes move content',
     ),
-    macos: macos.gap('No command-specific macOS swipe evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends the swipe to the scripted runner as a drag between the requested points',
+    ),
     tvos: tvos.gap('No tvOS-specific swipe command evidence exists yet'),
     web: web.contract(
       'packages/platform-web/src/runtime.test.ts',
@@ -1358,7 +1391,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:form-input',
       'snapshot-derived field coordinates focus the target before typed text is read back',
     ),
-    macos: macos.gap('No command-specific macOS focus evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends the focus to the scripted runner as a tap at the requested point',
+    ),
     tvos: tvos.gap('No tvOS-specific focus command evidence exists yet'),
     web: web.contract(
       'packages/platform-web/src/interactor.test.ts',

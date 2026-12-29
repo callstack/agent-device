@@ -8,7 +8,6 @@ import {
 import {
   LINUX_COMMAND_EVIDENCE,
   LINUX_REPLAY_EVIDENCE,
-  MACOS_COVERAGE_GAP_ISSUE,
   TVOS_COVERAGE_GAP_ISSUE,
   WEB_SMOKE_EVIDENCE,
   type RepositoryEvidence,
@@ -51,11 +50,6 @@ export type MacOsPlatformCoverageEntry =
       assertion: string;
       level: 'command-contract';
       owner: RepositoryEvidence;
-    }
-  | {
-      assertion: string;
-      level: 'known-gap';
-      trackingIssue: number;
     }
   | {
       assertion: string;
@@ -167,11 +161,6 @@ export const macos = {
     assertion,
     level: 'command-contract',
     owner: { path, test },
-  }),
-  gap: (assertion: string): MacOsPlatformCoverageEntry => ({
-    assertion,
-    level: 'known-gap',
-    trackingIssue: MACOS_COVERAGE_GAP_ISSUE,
   }),
   accepted: (assertion: string, reason: string): MacOsPlatformCoverageEntry => ({
     assertion,
