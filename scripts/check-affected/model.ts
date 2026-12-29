@@ -169,15 +169,29 @@ function toolingOwners(file: string): readonly [CheckId, ...CheckId[]] | undefin
   if (/^scripts\/di-seams\/(?:model(?:\.test)?|check)\.ts$/.test(file)) return ['di-seams'];
   if (/^scripts\/integration-progress(?:-model(?:\.test)?)?\.ts$/.test(file))
     return ['integration-progress'];
-  // Command docs import the matrix sections and drift reporter.
-  if (
-    /^scripts\/capability-matrix\/(?:annotations|collect|documented-columns|generate|run|seams|targets)\.ts$/.test(
-      file,
-    )
-  )
+  // Command docs consume the matrix sections and drift reporter.
+  if (/^scripts\/capability-matrix\/(?:annotations|generate)\.ts$/.test(file))
     return ['capabilities-matrix', 'command-docs'];
+  if (
+    /^scripts\/capability-matrix\/(?:collect|documented-columns|run|seams|targets)\.ts$/.test(file)
+  )
+    return ['capabilities-matrix'];
   if (file === 'scripts/command-docs/generate.ts') return ['command-docs'];
   return undefined;
+}
+
+function toolingOwnership(file: string): SelectionReason[] | undefined {
+  const owners = toolingOwners(file);
+  if (!owners) return undefined;
+  const checks: CheckId[] = ['format', 'lint', 'typecheck', 'fallow', ...owners];
+  return checks.map((check) =>
+    reason(
+      check,
+      file,
+      'tooling:' + owners[0],
+      'static checks and the gates that exercise this tool',
+    ),
+  );
 }
 
 function isWorkflowTooling(file: string): boolean {
@@ -819,19 +833,9 @@ export function selectChecks(input: SelectInput): CheckPlan {
   const docsOnlyPaths: string[] = [];
 
   for (const file of input.changedFiles) {
-    const owners = toolingOwners(file);
-    if (owners) {
-      const checks: CheckId[] = ['format', 'lint', 'typecheck', 'fallow', ...owners];
-      for (const check of checks) {
-        reasons.push(
-          reason(
-            check,
-            file,
-            'tooling:' + owners[0],
-            'static checks and the gates that exercise this tool',
-          ),
-        );
-      }
+    const tooling = toolingOwnership(file);
+    if (tooling) {
+      reasons.push(...tooling);
       continue;
     }
     const failOpen = failOpenFor(file);

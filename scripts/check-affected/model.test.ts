@@ -633,6 +633,12 @@ test('private tooling selects static checks and all of its owning gates', () => 
     ['scripts/integration-progress-model.test.ts', ['integration-progress']],
     ['scripts/command-docs/generate.ts', ['command-docs']],
     ['scripts/capability-matrix/annotations.ts', ['command-docs', 'capabilities-matrix']],
+    ['scripts/capability-matrix/generate.ts', ['command-docs', 'capabilities-matrix']],
+    ['scripts/capability-matrix/collect.ts', ['capabilities-matrix']],
+    ['scripts/capability-matrix/documented-columns.ts', ['capabilities-matrix']],
+    ['scripts/capability-matrix/run.ts', ['capabilities-matrix']],
+    ['scripts/capability-matrix/seams.ts', ['capabilities-matrix']],
+    ['scripts/capability-matrix/targets.ts', ['capabilities-matrix']],
   ];
   for (const [file, gates] of cases) {
     const result = plan([file]);
