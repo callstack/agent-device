@@ -36,11 +36,13 @@ export const NATIVE_PHONE_INPUT = [
   'keyboardStatus',
   'keyboardDismiss',
   'keyboardEnter',
+  'keyboardPress',
   'readAlert',
   'awaitAlert',
   'acceptAlert',
   'dismissAlert',
   'typeText',
+  'focusPoint',
   'fillPoint',
   'tapPoint',
   'longPressPoint',
@@ -61,6 +63,7 @@ const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set(NATIVE_PHONE_INPU
  * route for another operation adds its name here.
  */
 const NATIVELY_SERVED_RUNNER_OPERATIONS: ReadonlySet<RuntimeOperationName> = new Set([
+  'writeClipboard',
   'findText',
   'triggerAppEvent',
   'perfFrames',

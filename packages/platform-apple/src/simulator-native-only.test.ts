@@ -93,7 +93,6 @@ test('operations that need the runner are refused at admission and left unbound'
   const { facts, operations } = await bindRuntime(ios);
   for (const refused of [
     'readTextAtPoint',
-    'writeClipboard',
     'accessibilityAudit',
     'prepareAppleRunner',
     'captureSnapshotWithCustomActions',
@@ -111,11 +110,13 @@ test('operations that need the runner are refused at admission and left unbound'
     'keyboardStatus',
     'keyboardDismiss',
     'keyboardEnter',
+    'keyboardPress',
     'readAlert',
     'awaitAlert',
     'acceptAlert',
     'dismissAlert',
     'typeText',
+    'focusPoint',
     'fillPoint',
     'tapPoint',
     'longPressPoint',
@@ -133,6 +134,7 @@ test('operations that need the runner are refused at admission and left unbound'
     'captureScreenshot',
     'findText',
     'readClipboard',
+    'writeClipboard',
     'screenRecordingStart',
     'perfFrames',
   ] as const) {
@@ -559,3 +561,24 @@ test('only full SpringBoard press captures reach the native probe and pin the sy
   );
   expect(runner).not.toHaveBeenCalled();
 });
+
+test.for([ios, ipad])(
+  'native-only admission removes every unavailable stock binding on $appleOs',
+  async (device) => {
+    const current = { ...device, osVersion: '27.0' };
+    setMode(undefined);
+    const stock = (await bindRuntime(current)).facts.operations;
+    setMode('1');
+    const { facts, operations } = await bindRuntime(current);
+    for (const [name, fact] of Object.entries(stock)) {
+      if (!fact.available) continue;
+      const native = facts.operations[name as keyof typeof stock];
+      if (native.available) {
+        expect(operations, name).toHaveProperty(name, expect.any(Function));
+      } else {
+        expect(native, name).toMatchObject({ reason: 'unsupported-device-backend' });
+        expect(operations, name).not.toHaveProperty(name);
+      }
+    }
+  },
+);

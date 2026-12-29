@@ -1,3 +1,4 @@
+import type { KEYBOARD_PRESS_NAMED_KEYS } from '@agent-device/contracts/input-validation';
 import { GESTURE_MAX_CONTACTS } from '@agent-device/contracts/gesture-plan-types';
 import type { Point } from '@agent-device/kernel/snapshot';
 import { runCmdBackground } from '@agent-device/host-kit/command';
@@ -58,8 +59,14 @@ const KILL_GRACE_MS = 3_000;
 const builds = new Map<string, Promise<string>>();
 
 export async function prepareSimulatorContact(signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  await untilAborted(helperFor(selectedDisplayToolchain()), signal);
+  await resolveSimulatorInput(signal);
+}
+
+export async function resolveSimulatorInput(signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const toolchain = selectedDisplayToolchain();
+  const binary = await untilAborted(helperFor(toolchain), signal);
+  return { binary, toolchain };
 }
 
 /**
@@ -114,7 +121,7 @@ export function validateSimulatorText(text: string, fill?: FillField, focus?: Fi
 export async function sendSimulatorFieldKey(
   target: InputTarget,
   field: FillField,
-  dismissKey?: Point,
+  action: Point | (typeof KEYBOARD_PRESS_NAMED_KEYS)[number],
 ): Promise<void> {
   if (!validTarget(target) || !validField(field))
     throw notSent(
@@ -122,7 +129,11 @@ export async function sendSimulatorFieldKey(
     );
   await sendPlan(
     target,
-    JSON.stringify({ expectedPid: target.expectedPid, field, dismissKey }),
+    JSON.stringify({
+      expectedPid: target.expectedPid,
+      field,
+      ...(typeof action === 'string' ? { key: action } : { dismissKey: action }),
+    }),
     0,
     'sent',
   );
@@ -190,8 +201,7 @@ async function sendPlan(
   let toolchain: DisplayToolchain;
   let binary: string;
   try {
-    toolchain = selectedDisplayToolchain();
-    binary = await untilAborted(helperFor(toolchain), signal);
+    ({ toolchain, binary } = await resolveSimulatorInput(signal));
     const preparation = contact.runtimeLifetime && warming.get(contact.runtimeLifetime);
     if (preparation && sameAddress(preparation.address, contact.address))
       await untilAborted(preparation.ready, signal);
@@ -337,8 +347,7 @@ export async function prewarmSimulatorInput(
 }
 
 async function prepareSender(address: SimulatorAddress, runtimeLifetime: AbortSignal) {
-  const toolchain = selectedDisplayToolchain();
-  const binary = await untilAborted(helperFor(toolchain), runtimeLifetime);
+  const { toolchain, binary } = await resolveSimulatorInput(runtimeLifetime);
   if (runtimeLifetime.aborted || idle.has(runtimeLifetime)) return;
   await runHelper(
     { address, runtimeLifetime },

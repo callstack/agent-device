@@ -1,3 +1,7 @@
+import {
+  KEYBOARD_PRESS_NAMED_KEYS,
+  type KeyboardPress,
+} from '@agent-device/contracts/input-validation';
 import { createFoldHelper } from '../foldable/fold-helper.ts';
 
 import { SPRINGBOARD_BUNDLE_ID, type NATIVE_PHONE_INPUT } from '../simulator-native-only.ts';
@@ -317,6 +321,27 @@ export function bindNativeSimulatorInput(
     if (!owner) refuse('foreground portrait owner is unknown');
     return owner;
   }
+  async function pressFieldKey(
+    input: Parameters<PlatformRuntimeOperations['keyboardEnter']>[0],
+    press?: KeyboardPress,
+  ) {
+    const key = press ? KEYBOARD_PRESS_NAMED_KEYS.find((name) => name === press.key) : 'return';
+    if (!key || press?.modifiers.length)
+      throw discloseDispatch(
+        new AppError(
+          'UNSUPPORTED_OPERATION',
+          'Native simulator keyboard press requires a named key without modifiers.',
+          {
+            hint: 'Use type for text or press an unmodified named key in a focused field.',
+          },
+        ),
+        'no',
+      );
+    const { pid, snapshot } = await keyboardOwner(input, true);
+    const field = focusedField(snapshot, pid);
+    if (!field) refuse('A keyboard press requires a unique focused field');
+    await sendSimulatorFieldKey(target(pid), field, key);
+  }
   function keyboardVisible({ keyboard }: SnapshotResult) {
     if (
       !keyboard ||
@@ -554,12 +579,10 @@ export function bindNativeSimulatorInput(
         }
       },
       keyboardEnter: async (input) => {
-        const { pid, snapshot } = await keyboardOwner(input, true);
-        const field = focusedField(snapshot, pid);
-        if (!field) refuse('Return requires a unique focused field');
-        await sendSimulatorFieldKey(target(pid), field);
+        await pressFieldKey(input);
         return { kind: 'visibility-echo' };
       },
+      keyboardPress: (input) => pressFieldKey(input, input),
       scrollDirection: async (input) => {
         pending = undefined;
         return scrollOnSimulator(
@@ -568,6 +591,45 @@ export function bindNativeSimulatorInput(
           () => capture(input.target?.appBundleId, signal),
           (points, pid) => sendSimulatorContact({ ...target(pid), points, settledScroll: true }),
         );
+      },
+      focusPoint: async ({ point, options, execution }) => {
+        pending = undefined;
+        const app = options?.appBundleId;
+        if (!app || app === SPRINGBOARD_BUNDLE_ID || execution?.surface === 'springboard')
+          refuse('focus requires an app session');
+        const prior = await capture(app, signal, true);
+        const { proof, matched } = await receiver(app, point, signal, prior);
+        const tree = readSnapshotCompleteTree(prior);
+        const { identifier, type } = matched;
+        if (
+          'sheetPid' in proof ||
+          proof.hit.pid !== proof.ownerPid ||
+          !identifier?.trim() ||
+          (type !== 'TextField' && type !== 'SecureTextField' && type !== 'TextView') ||
+          tree?.filter((n) => n.identifier === identifier).length !== 1
+        )
+          refuse('focus requires one identified app field');
+        await press(proof, 20);
+        try {
+          const after = await capture(app, signal, true);
+          const field =
+            portraitOwner(after, app)?.pid === proof.ownerPid &&
+            focusedField(after, proof.ownerPid);
+          if (
+            !field ||
+            !('identifier' in field) ||
+            field.identifier !== identifier ||
+            field.secure !== (type === 'SecureTextField') ||
+            !!field.multiline !== (type === 'TextView')
+          )
+            throw new AppError(
+              'OBSERVATION_UNAVAILABLE',
+              'The tap was delivered but field focus could not be verified.',
+              { reason: 'simulator_focus_unconfirmed' },
+            );
+        } catch (error) {
+          throw discloseDispatchAfterSteps(error, 1);
+        }
       },
       fillPoint: async ({
         point,

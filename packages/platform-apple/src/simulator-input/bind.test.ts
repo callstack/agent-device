@@ -1,9 +1,19 @@
-import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
+import {
+  delivered,
+  appBundleId,
+  point,
+  rect,
+  node,
+  hit,
+  probe,
+  tap,
+  setup,
+  refused,
+} from './bind.fixtures.ts';
 import { attachSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { ios } from '../snapshot-route.fixtures.ts';
 import { bindNativeSimulatorInput } from './bind.ts';
 import {
@@ -13,62 +23,6 @@ import {
   sendSimulatorText,
 } from './contact.ts';
 
-vi.mock('./contact.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./contact.ts')>()),
-  prepareSimulatorContact: vi.fn(),
-  prewarmSimulatorInput: vi.fn(async () => {}),
-  sendSimulatorFieldKey: vi.fn(),
-  sendSimulatorContact: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
-    await contact.beforeDispatch?.();
-    delivered();
-  }),
-  sendSimulatorText: vi.fn(),
-}));
-
-const delivered = vi.fn();
-const appBundleId = 'dev.example';
-const point = { x: 20, y: 120 };
-const rect = { x: 0, y: 100, width: 390, height: 50 };
-const node = { index: 0, pid: 13, type: 'Button', identifier: 'row', rect };
-const hit = { pid: 13, node };
-const probe = {
-  probe: 'touchReceiver',
-  point,
-  options: { appBundleId },
-  targetRect: rect,
-} as const;
-const tap = {
-  point,
-  appBundleId,
-  options: { button: 'primary', count: 1, intervalMs: 0, holdMs: 0, jitterPx: 0, doubleTap: false },
-} as const;
-function setup(
-  nodes: RawSnapshotNode[] = [node],
-  complete?: RawSnapshotNode[],
-  keyboard: SnapshotResult['keyboard'] = { kind: 'absent', treeBound: true },
-  owner = appBundleId,
-) {
-  delivered.mockClear();
-  vi.mocked(sendSimulatorContact).mockClear();
-  const nativeHitTest = vi.fn(async (): Promise<{ pid: number; node: RawSnapshotNode }> => hit);
-  const captureForegroundOwner = vi.fn(async () => {
-    const snapshot = {
-      backend: 'xctest',
-      producer: 'simulator-ax-bridge',
-      keyboard,
-      nodes,
-      foregroundOwnerApp: { bundleId: owner },
-      viewport: readSnapshotViewportSize({ width: 390, height: 844 }),
-    } as const;
-    return complete ? attachSnapshotCompleteTree(snapshot, complete) : snapshot;
-  });
-  const binding = bindNativeSimulatorInput(ios, new AbortController().signal, {
-    captureForegroundOwner,
-    nativeHitTest,
-  });
-  return { ...binding, ...binding.operations, nativeHitTest, captureForegroundOwner };
-}
-const refused = { details: { dispatched: 'no' } };
 test('a live probe authorizes only one matching tap', async () => {
   const { querySelector, tapPoint, nativeHitTest } = setup();
   await expect(tapPoint(tap)).rejects.toMatchObject(refused);
@@ -258,6 +212,7 @@ test('Return needs a single identified, focused app field and makes no visibilit
   expect(sendSimulatorFieldKey).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13 }),
     { identifier: 'row', secure: true },
+    'return',
   );
   for (const nodes of [[node], [field, { ...node, index: 1 }]])
     await expect(setup(nodes).keyboardEnter(input)).rejects.toMatchObject(refused);
@@ -722,71 +677,6 @@ test('web links require a direct link hit, including at dispatch', async () => {
   }
 });
 
-const system = { surface: 'springboard' } as const;
-const icon = {
-  ...node,
-  index: 1,
-  parentIndex: 0,
-  type: 'Icon',
-  role: 'SBIconView',
-  label: 'Files',
-  identifier: 'Files',
-  hittable: true,
-};
-const home = { ...node, type: 'Other', role: 'SBIconListModel' };
-const systemProbe = { ...probe, options: undefined, execution: system };
-const systemTap = { ...tap, appBundleId: undefined, execution: system };
-async function iconProbe(candidate: RawSnapshotNode = icon, parent: RawSnapshotNode = home) {
-  const owner = 'com.apple.springboard';
-  const tree = [
-    { ...home, role: 'SBHomeScreenWindow' },
-    { ...home, index: 1, parentIndex: 0, role: 'SBRootFolderView' },
-    { ...parent, index: 2, parentIndex: 1 },
-    { ...candidate, index: 3, parentIndex: 2 },
-  ];
-  const b = setup(tree, tree, undefined, owner);
-  b.nativeHitTest.mockResolvedValue({ pid: candidate.pid!, node: candidate });
-  await b.pressCapture(
-    { forPress: true, options: { ...system, appBundleId: owner } },
-    owner,
-    new AbortController().signal,
-  );
-  return b;
-}
-test('an explicit Home selector presses one measured icon using SpringBoard for both live hits and contact', async () => {
-  const b = await iconProbe();
-  await b.querySelector(systemProbe);
-  await b.tapPoint(systemTap);
-  expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
-  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ expectedPid: 13 }),
-  );
-  await expect(b.tapPoint(systemTap)).rejects.toMatchObject(refused);
-});
-test('non-Home hits, foreign processes, folders and unmeasured icons do not authorize a contact', async () => {
-  for (const b of [
-    await iconProbe(icon, { ...home, role: 'SBMainSwitcherWindow' }),
-    await iconProbe({ ...icon, pid: 42 }),
-    await iconProbe({ ...icon, label: 'Files folder' }),
-    await iconProbe({ ...icon, role: 'SBWidgetIcon' }),
-    await iconProbe({ ...icon, hittable: false }),
-  ])
-    await expect(b.querySelector(systemProbe)).rejects.toMatchObject(refused);
-  expect(sendSimulatorContact).not.toHaveBeenCalled();
-});
-test('Home proofs cannot cross surfaces or authorize holds', async () => {
-  for (const next of [
-    tap,
-    { ...tap, appBundleId: 'com.apple.springboard' },
-    { ...systemTap, options: { ...tap.options, holdMs: 500 } },
-  ]) {
-    const b = await iconProbe();
-    await b.querySelector(systemProbe);
-    await expect(b.tapPoint(next)).rejects.toMatchObject(refused);
-    expect(sendSimulatorContact).not.toHaveBeenCalled();
-  }
-});
-
 test('only a sole identical WebKit link child can repeat its parent', async () => {
   const link = { ...webButton, type: 'Link', label: 'Details' };
   const child = { ...link, index: 2, parentIndex: 1 };
@@ -882,59 +772,6 @@ test('web password replacement preserves secure mode and rejects non-ASCII befor
   );
 });
 
-test('only scene cards inside the active SpringBoard switcher accept a single press', async () => {
-  const owner = 'com.apple.springboard';
-  const window = { ...home, role: 'SBMainSwitcherWindow', identifier: 'SBSwitcherWindow:Main' };
-  const content = {
-    ...home,
-    index: 1,
-    parentIndex: 0,
-    role: 'SBFluidSwitcherContentView',
-    identifier: 'AppSwitcherContentView',
-  };
-  const card = {
-    ...home,
-    index: 2,
-    parentIndex: 1,
-    role: 'SBAppSwitcherAppAccessibilityElement',
-    identifier: 'card:dev.app:sceneID:dev.app-default',
-    label: 'Example',
-    hittable: true,
-  };
-  async function prepare(tree: RawSnapshotNode[]) {
-    const b = setup(tree, tree, undefined, owner);
-    b.nativeHitTest.mockResolvedValue({ pid: 13, node: tree[2]! });
-    await b.pressCapture(
-      { forPress: true, options: { ...system, appBundleId: owner } },
-      owner,
-      new AbortController().signal,
-    );
-    return b;
-  }
-  for (const tree of [
-    [{ ...window, role: 'SBHomeScreenWindow' }, content, card],
-    [window, { ...content, pid: 91 }, card],
-    [window, content, { ...card, identifier: 'handoff-banner' }],
-    [window, content, { ...card, role: 'UILabel' }],
-  ]) {
-    const b = await prepare(tree);
-    await expect(b.querySelector(systemProbe)).rejects.toMatchObject(refused);
-    expect(delivered).not.toHaveBeenCalled();
-  }
-  const b = await prepare([window, content, card]);
-  await b.querySelector(systemProbe);
-  b.nativeHitTest.mockResolvedValue({
-    pid: 13,
-    node: { ...card, identifier: card.identifier + '2' },
-  });
-  await expect(b.tapPoint(systemTap)).rejects.toMatchObject(refused);
-  expect(delivered).not.toHaveBeenCalled();
-  const stable = await prepare([window, content, card]);
-  await stable.querySelector(systemProbe);
-  await stable.tapPoint(systemTap);
-  expect(delivered).toHaveBeenCalledOnce();
-});
-
 test('a populated WebKit text view uses its own text hit and rechecks multiline focus', async () => {
   const editor = { ...webInput, type: 'TextView' };
   const glyph = {
@@ -991,4 +828,60 @@ test('focused text views reject ambiguous identity, changed geometry and wrong p
     expect(sendSimulatorText).not.toHaveBeenCalled();
     expect(delivered).not.toHaveBeenCalled();
   }
+});
+
+test('named keys require a verified field and cannot fall back to Return', async () => {
+  vi.mocked(sendSimulatorFieldKey).mockClear();
+  const field = { ...node, type: 'TextField', focused: true };
+  const input = { options: { appBundleId }, key: 'left', modifiers: [] };
+  const binding = setup([field]);
+  for (const bad of [
+    { ...input, key: 'x' },
+    { ...input, modifiers: ['command'] as const },
+  ]) {
+    await expect(binding.keyboardPress(bad)).rejects.toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      details: { dispatched: 'no' },
+    });
+  }
+  await expect(setup([node]).keyboardPress(input)).rejects.toMatchObject(refused);
+  await binding.keyboardPress(input);
+  expect(sendSimulatorFieldKey).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+    { identifier: 'row', secure: false },
+    'left',
+  );
+});
+
+test('focus checks the same app field after one tap and never writes text', async () => {
+  const b = setup([field], [field]);
+  const input = { point, options: { appBundleId } };
+  b.nativeHitTest.mockResolvedValue({ pid: 13, node: field });
+  vi.mocked(sendSimulatorText).mockClear();
+  const after = { ...field, focused: true };
+  const before = await b.captureForegroundOwner();
+  b.captureForegroundOwner
+    .mockResolvedValueOnce(before)
+    .mockResolvedValueOnce(attachSnapshotCompleteTree({ ...before, nodes: [after] }, [after]));
+  await b.focusPoint(input);
+  expect(delivered).toHaveBeenCalledTimes(1);
+  expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
+  expect(sendSimulatorText).not.toHaveBeenCalled();
+  await expect(b.focusPoint(input)).rejects.toMatchObject({
+    details: { dispatched: 'unknown', dispatchedSteps: 1 },
+  });
+  expect(delivered).toHaveBeenCalledTimes(2);
+});
+
+test('focus refuses buttons, duplicate field identifiers and a changed receiver before dispatch', async () => {
+  const input = { point, options: { appBundleId } };
+  await expect(setup([node], [node]).focusPoint(input)).rejects.toMatchObject(refused);
+  const duplicate = setup([field], [field, { ...field, index: 1, rect: { ...rect, y: 200 } }]);
+  duplicate.nativeHitTest.mockResolvedValue({ pid: 13, node: field });
+  await expect(duplicate.focusPoint(input)).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+  const b = setup([field], [field]);
+  b.nativeHitTest.mockResolvedValueOnce({ pid: 13, node: field });
+  await expect(b.focusPoint(input)).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
 });

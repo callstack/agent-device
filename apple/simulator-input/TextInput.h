@@ -115,9 +115,16 @@ static BOOL liveKeyboardKey(NSDictionary *point, int pid) {
 }
 
 static Outcome sendFieldKey(NSDictionary *plan) {
-  Outcome refused = {.delivery = @"none", .failure = fail(@"keyboard_return_unavailable", @"Return requires the same focused app field")};
+  // USB HID keyboard page (0x07). Never treat an unknown plan as Return.
+  NSDictionary *codes = @{@"return":@40, @"escape":@41, @"delete":@42, @"tab":@43, @"space":@44,
+                          @"home":@74, @"page-up":@75, @"forward-delete":@76, @"end":@77,
+                          @"page-down":@78, @"right":@79, @"left":@80, @"down":@81, @"up":@82};
   NSDictionary *point = plan[@"dismissKey"];
+  NSString *key = plan[@"key"];
+  Outcome refused = {.delivery = @"none", .failure = fail(@"keyboard_press_unavailable", @"A keyboard press requires the same focused app field")};
   if (point) refused.failure = fail(@"keyboard_dismiss_unavailable", @"Dismiss requires a visible keyboard and the same focused field");
+  if (point ? key != nil : (![key isKindOfClass:NSString.class] || !codes[key])) return refused;
+  if ([key isEqual:@"return"]) refused.failure = fail(@"keyboard_return_unavailable", @"Return requires the same focused app field");
   NSDictionary *field = plan[@"field"];
   if (!validField(field) || ![plan[@"expectedPid"] isKindOfClass:NSNumber.class]) return refused;
   const int pid = [plan[@"expectedPid"] intValue];
@@ -128,7 +135,7 @@ static Outcome sendFieldKey(NSDictionary *plan) {
   // Consumer Eject toggles the software keyboard. Never send it without a fresh key hit.
   const double start = nowMs();
   BOOL sent = (!point || liveKeyboardKey(point, pid)) && stillFocused(focused, pid, field) &&
-      nowMs() - start <= kFrontReadLimitMs && (point ? sendKey(client, 12, 184) : sendKey(client, 7, 40));
+      nowMs() - start <= kFrontReadLimitMs && (point ? sendKey(client, 12, 184) : sendKey(client, 7, [codes[key] unsignedIntValue]));
   if (sent) usleep(100000); // Allow the event client to flush both keys before release.
   CFRelease(client);
   // Return can navigate or dismiss the keyboard. Never repeat it based on the next screen.

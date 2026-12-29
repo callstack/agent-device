@@ -3,11 +3,11 @@
 // Send the next line only after a complete reply.
 // stdin:  one JSON line {"expectedPid":pid,"points":[[ms,x,y,x2,y2,...],...],"settled":bool}, in portrait points.
 //         {"prepare":true} waits for a sender with a delivery observer.
-//         A Return plan uses {"expectedPid":pid,"enter":{"identifier":string,"secure":bool}}.
+//         A named key uses {"expectedPid":pid,"key":"return","field":{"identifier":string,"secure":bool}}.
 //         A text plan uses {"expectedPid":pid,"text":string} instead.
 //         Keep stdin open: its end cancels the contact, so a host that dies leaves no finger down.
 // stdout: one JSON line {"ok","reason","message","delivery",...}. `delivery` is what the caller may assume:
-//         none (no touch was sent), cancelled, unconfirmed (it may have acted), complete or sent (Return only, no submission proof).
+//         none (no touch was sent), cancelled, unconfirmed (it may have acted), complete or sent (key dispatch only).
 //
 // Two processes run. This one supervises (Supervisor.h), and its child sends the contact. Either one ends the
 // contact when the other dies. Nothing is sent again after a failure.
@@ -722,8 +722,11 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   return reportLine(outcome);
 }
 
+#include "Pasteboard.h"
+
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc == 3 && !strcmp(argv[1], "pasteboard")) return writePasteboard(argv[2]);
     signal(SIGPIPE, SIG_IGN);
     const int stops[] = {SIGTERM, SIGINT, SIGHUP};
     if (argc >= 2 && !strcmp(argv[1], "send")) {

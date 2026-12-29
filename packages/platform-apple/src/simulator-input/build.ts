@@ -26,6 +26,7 @@ export const SIMULATOR_INPUT_SOURCES = [
   'Contact.h',
   'Supervisor.h',
   'TextInput.h',
+  'Pasteboard.h',
   '../native-ax/WebEditorHit.h',
   'Alert.h',
   'Entitlements.plist',

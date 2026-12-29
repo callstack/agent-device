@@ -633,6 +633,8 @@ const focusCommandFacet = defineCommandFacet({
   effect: 'write',
   text: {
     summary: 'Focus input at screen coordinates',
+    cliDetail:
+      'On native-only iPhone simulators, use a point inside a uniquely identified app text field.',
     searchHint: 'field cursor',
   },
   metadata: metadata('focus'),

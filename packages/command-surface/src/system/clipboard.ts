@@ -85,6 +85,7 @@ export const clipboardCommandFacet = defineCommandFacet({
   effect: 'destructive',
   text: {
     summary: 'Read or write device clipboard text',
+    cliDetail: 'Native-only iOS simulator writes stay on the simulator.',
     searchHint: 'copy paste pasteboard',
   },
   metadata: clipboardCommandMetadata,

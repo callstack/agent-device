@@ -91,7 +91,7 @@ export const keyboardCommandFacet = defineCommandFacet({
   text: {
     summary: 'Inspect, press, or dismiss the device keyboard',
     cliDetail:
-      'For example, run keyboard press f --modifiers command or keyboard press z --modifiers command,shift.',
+      'For example, run keyboard press f --modifiers command or keyboard press z --modifiers command,shift. Native-only iPhone simulators accept named keys without modifiers in a focused field.',
     searchHint: 'ime gboard shortcut',
   },
   metadata: keyboardCommandMetadata,

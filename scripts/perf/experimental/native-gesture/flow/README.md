@@ -1173,3 +1173,29 @@ showed no runner. The app reported Apple's XCTTargetBootstrap.
 On INV-0292, a full iPhone 17 on iOS 26.2 exposed Cancel in the same service
 and navigation bar. The probe only inspected the hit and its ancestors.
 It did not press any controls.
+
+## Native input and operation inventory, 2026-12-29
+
+The iOS 27.0 runtime fixture admitted 70 of 81 stock iPhone operations and
+48 of 81 iPad operations in native-only mode. These counts describe the
+bindings. They do not measure feature parity. For example, keyboard presses
+require a focused field and do not support modifier chords.
+
+The missing iPhone features are accessibility audits, custom-action snapshots,
+Back, Action button, lock, unlock, orientation changes and VoiceOver.
+The direct selector tap and point-text shortcuts are also absent. Ordinary
+selectors can use the snapshot route. Preparing an XCTest runner is excluded
+by design. Keep native-only mode opt-in.
+
+On a disposable SimLock slim iPhone 17 with iOS 27.0 in portrait, the checkout
+CLI used its own native-only daemon. Focus sent one tap to the field and
+none to the list row. Left and Delete changed abc to ac. Return fired once
+in each of the plain and secure fixtures. A repeat after blur was refused.
+One fill after a secure-to-plain transition returned remote-content-boundary
+with unknown dispatch. The fixture recorded no edit. A fresh launch worked.
+
+Multiline Unicode text survived writer exit. An empty write cleared the text.
+A truncated input left the previous value intact. The writer's loader trace
+and the running bridge's image map contained no XCT or XCUI images. No runner
+was installed or running. The app itself loaded Apple's XCTTargetBootstrap,
+so this evidence is limited to the inspected automation processes.

@@ -529,9 +529,9 @@ test('failed preparation cannot dispatch a contact', async () => {
 test('Return sends only field identity and accepts an unconfirmed submission', async () => {
   const run = helper();
   const enter = { identifier: 'password', secure: true };
-  const result = sendSimulatorFieldKey(TAP, enter);
+  const result = sendSimulatorFieldKey(TAP, enter, 'return');
   await run.started;
-  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, field: enter });
+  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, field: enter, key: 'return' });
   await run.answer({ ok: true, delivery: 'sent' });
   await result;
 });

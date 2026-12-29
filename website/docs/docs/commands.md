@@ -1211,6 +1211,8 @@ Exact behavior: `agent-device help focus`.
 
 <!-- /generated -->
 
+On a native-only iPhone simulator, aim inside an app text field with a unique accessibility identifier. If the tap was delivered but focus could not be confirmed, inspect the screen before retrying.
+
 ```bash
 agent-device click @e1
 agent-device click @e1 --button secondary   # macOS secondary click / context menu
@@ -2271,6 +2273,7 @@ agent-device clipboard write ""   # clear clipboard
 
 Things to know:
 
+- Native-only iOS simulator writes stay on the simulator. An empty string clears the text.
 - Treat `clipboard read` output as sensitive. It can contain copied secrets.
 - The command works without a session when you pass a device selector (`--platform`, `--device`, `--udid`, `--serial`).
 - iOS physical devices return `UNSUPPORTED_OPERATION` for both halves.
@@ -2300,6 +2303,7 @@ Exact behavior: `agent-device help keyboard`.
 
 Things to know:
 
+- On native-only iPhone simulators, use a named key without modifiers in a focused field, for example `keyboard press left`. Use `type` for text. A successful key dispatch does not confirm an edit or submission.
 - `keyboard press <key>` sends one hardware key to the open app on an iPhone or iPad that uses the native runner. Open the app before you press the key. Use one printable ASCII character or a named key such as `escape` or `tab`. For `keyboard_press_app_session_required`, open an app in the same session. For `keyboard_press_app_unavailable`, check for a system prompt with `alert get` and bring the app to the foreground. If you receive `keyboard_press_unverified`, check the app before you retry.
 - `keyboard status` reports whether the software keyboard is visible and, when it can tell, the Return key's action as `returnKey`.
 - `keyboard enter` sends Return to the focused input, so focus the intended field first. The app decides what Return does. If it returns `keyboard_return_unavailable`, check the screen before you retry, because Return may have reached the app.
