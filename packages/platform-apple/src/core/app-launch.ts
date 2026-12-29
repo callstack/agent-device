@@ -418,7 +418,8 @@ async function launchIosSimulatorApp(
       const appError = error as AppError;
       const probe = await probeSimulatorLaunchContext(device, bundleId);
       const reason = classifyLaunchFailure(probe);
-      appError.details = { ...appError.details, hint: launchFailureHint(reason) };
+      const hint = `${launchFailureHint(reason)} Device: ${device.name}.`;
+      appError.details = { ...appError.details, hint };
     }
     throw error;
   }
