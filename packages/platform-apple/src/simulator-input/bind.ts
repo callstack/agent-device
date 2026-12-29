@@ -8,6 +8,7 @@ import type {
   SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
 import { portraitOwner, inside } from './owner.ts';
+import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
@@ -16,7 +17,7 @@ import {
   discloseDispatch,
   discloseDispatchAfterSteps,
 } from '@agent-device/kernel/errors';
-import type { Point } from '@agent-device/kernel/snapshot';
+import type { Point, RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { simulatorAddressFor } from '../core/simctl.ts';
 import {
   MAX_CONTACT_DURATION_MS,
@@ -27,6 +28,7 @@ import {
   sendSimulatorFieldKey,
   requestSimulatorAlert,
   validateSimulatorText,
+  type WebField,
 } from './contact.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
 import {
@@ -84,9 +86,13 @@ export function bindNativeSimulatorInput(
   function target(expectedPid: number) {
     return { udid: simulatorAddressFor(device).udid, expectedPid, signal, runtimeLifetime };
   }
-  async function capture(app: string | undefined, readSignal: AbortSignal) {
+  async function capture(app: string | undefined, readSignal: AbortSignal, forPress = false) {
     await prepareSimulatorContact(readSignal);
-    return route.captureForegroundOwner(device, { options: { appBundleId: app } }, readSignal);
+    return route.captureForegroundOwner(
+      device,
+      { ...(forPress ? { forPress: true } : {}), options: { appBundleId: app } },
+      readSignal,
+    );
   }
   async function receiver(
     app: string,
@@ -197,11 +203,50 @@ export function bindNativeSimulatorInput(
       );
     return keyboard.kind !== 'absent';
   }
-  function focusedField({ nodes }: SnapshotResult) {
+  function webField(node: RawSnapshotNode, ownerPid: number): WebField {
+    const { pid, label, rect } = node;
+    if (
+      !pid ||
+      pid === ownerPid ||
+      node.role !== 'WebAccessibilityObjectWrapper' ||
+      (node.type !== 'TextField' && node.type !== 'SecureTextField') ||
+      !label?.trim() ||
+      !rect ||
+      node.hittable !== true ||
+      node.enabled === false ||
+      node.visibleToUser === false
+    )
+      refuse('no visible web field');
+    return {
+      webPid: pid,
+      label,
+      secure: node.type === 'SecureTextField',
+      point: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+    };
+  }
+  async function resolveFill(app: string, point: Point, field: ElementTextTarget, text: string) {
+    if (field.role !== 'WebAccessibilityObjectWrapper') {
+      if (!field.identifier) refuse('no field identifier');
+      const fill = { identifier: field.identifier, secure: field.type === 'SecureTextField' };
+      validateSimulatorText(text, fill);
+      const { proof, matched } = await identifiedReceiver(app, point, fill.identifier);
+      if (matched.type !== field.type) refuse('field type changed');
+      return { proof, matched, fill };
+    }
+    const { proof, matched } = await receiver(app, point, signal, await capture(app, signal, true));
+    if (field.pid !== proof.hit.pid || !isSameElement(matched, field)) refuse('web field changed');
+    const fill = webField(matched, proof.ownerPid);
+    validateSimulatorText(text, fill);
+    return { proof, matched, fill };
+  }
+  function focusedField(snapshot: SnapshotResult, pid: number) {
+    const nodes = readSnapshotCompleteTree(snapshot) ?? snapshot.nodes;
     const fields = nodes?.filter(
       (n) => n.focused && (n.type === 'TextField' || n.type === 'SecureTextField'),
     );
     const field = fields?.[0];
+    if (fields?.length === 1 && field?.role === 'WebAccessibilityObjectWrapper')
+      return webField(field, pid);
     if (
       !field?.identifier?.trim() ||
       fields?.length !== 1 ||
@@ -266,7 +311,7 @@ export function bindNativeSimulatorInput(
         const { pid, snapshot } = await keyboardOwner(input, false);
         if (!keyboardVisible(snapshot))
           return { kind: 'mechanism', wasVisible: false, visible: false, dismissed: false };
-        const field = focusedField(snapshot);
+        const field = focusedField(snapshot, pid);
         const key = (readSnapshotCompleteTree(snapshot) ?? snapshot.nodes)?.find(
           (n) => n.type === 'Key' && n.hittable && n.rect,
         )?.rect;
@@ -310,7 +355,7 @@ export function bindNativeSimulatorInput(
       },
       keyboardEnter: async (input) => {
         const { pid, snapshot } = await keyboardOwner(input, true);
-        const field = focusedField(snapshot);
+        const field = focusedField(snapshot, pid);
         if (!field) refuse('Return requires a unique focused field');
         await sendSimulatorFieldKey(target(pid), field);
         return { kind: 'visibility-echo' };
@@ -334,10 +379,9 @@ export function bindNativeSimulatorInput(
         allowNonHittableCoordinateFallback,
       }) => {
         pending = undefined;
-        const identifier = field?.identifier;
         if (
           !app ||
-          !identifier ||
+          !field ||
           delayMs !== 0 ||
           execution?.surface === 'springboard' ||
           allowNonHittableCoordinateFallback ||
@@ -347,19 +391,16 @@ export function bindNativeSimulatorInput(
           throw discloseDispatch(
             new AppError(
               'UNSUPPORTED_OPERATION',
-              'Native fill needs an identified text field in the session app and zero delay.',
+              'Native fill needs an identified app field or a labelled WebKit field in the session app and zero delay.',
             ),
             'no',
           );
         }
-        const fill = { identifier, secure: field.type === 'SecureTextField' };
-        validateSimulatorText(text, fill);
-        const { proof, matched } = await identifiedReceiver(app, point, identifier);
-        if (matched.type !== field.type) refuse('field type changed');
+        const { proof, matched, fill } = await resolveFill(app, point, field, text);
         const needsFocus = matched.focused !== true;
         if (needsFocus) await press(proof, 50);
         try {
-          await sendSimulatorText(target(proof.ownerPid), text, fill);
+          await sendSimulatorText(target(proof.ownerPid), text, { fill });
         } catch (error) {
           throw discloseDispatchAfterSteps(error, needsFocus ? 1 : 0);
         }
@@ -385,7 +426,13 @@ export function bindNativeSimulatorInput(
             'no',
           );
         const { pid } = owner;
-        await sendSimulatorText(target(pid), text);
+        const nodes = readSnapshotCompleteTree(owner.snapshot) ?? owner.snapshot.nodes;
+        if (nodes?.some((n) => n.focused && n.role === 'WebAccessibilityObjectWrapper')) {
+          const field = focusedField(owner.snapshot, pid);
+          if (!field || field.secure || !('webPid' in field))
+            refuse('typing requires one focused, non-secure web field');
+          await sendSimulatorText(target(pid), text, { focus: field });
+        } else await sendSimulatorText(target(pid), text);
       },
       querySelector: async (input) => {
         const candidate = pending;

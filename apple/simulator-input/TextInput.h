@@ -1,22 +1,46 @@
+static id receiverAtPoint(CGPoint point) {
+  Class cls = NSClassFromString(@"AXElement");
+  SEL hit = sel_registerName("elementAtCoordinate:withVisualPadding:");
+  return [cls respondsToSelector:hit] ? ((id (*)(id, SEL, CGPoint, BOOL))objc_msgSend)(cls, hit, point, NO) : nil;
+}
+
+static BOOL validField(NSDictionary *field) {
+  if (![field isKindOfClass:NSDictionary.class] || ![field[@"secure"] isKindOfClass:NSNumber.class]) return NO;
+  if (!field[@"webPid"]) return [field[@"identifier"] isKindOfClass:NSString.class] && [field[@"identifier"] length];
+  NSDictionary *point = field[@"point"];
+  return [field[@"webPid"] isKindOfClass:NSNumber.class] && [field[@"webPid"] intValue] > 0 &&
+    [field[@"label"] isKindOfClass:NSString.class] && [field[@"label"] length] &&
+    [point isKindOfClass:NSDictionary.class] && [point[@"x"] isKindOfClass:NSNumber.class] && [point[@"y"] isKindOfClass:NSNumber.class];
+}
+
 // Each event requires confirmation. Focus loss or a missing confirmation never permits another event.
-static id focusedField(int expectedPid, NSDictionary *fill) {
+static id focusedField(int expectedPid, NSDictionary *identity) {
   int pid = 0;
   id app = frontApp(&pid);
   if (pid != expectedPid || pid <= 0) return nil;
   id field = ask(app, "firstResponder");
-  if (elementPid(field) != expectedPid) return nil;
+  const int webPid = [identity[@"webPid"] intValue];
+  if (elementPid(field) != (webPid ?: expectedPid)) return nil;
   SEL traits = sel_registerName("traits");
   if (![field respondsToSelector:traits] || ![field respondsToSelector:sel_registerName("selectedTextRange")]) return nil;
-  BOOL secure = (((uint64_t (*)(id, SEL))objc_msgSend)(field, traits) & 0x1000000) != 0;
+  const uint64_t word = ((uint64_t (*)(id, SEL))objc_msgSend)(field, traits);
+  BOOL secure = (word & 0x1000000) != 0;
   // A secure field can discard the previous password on the first insertion. Never append.
-  if (secure != [fill[@"secure"] boolValue]) return nil;
-  if (fill && ![fill[@"identifier"] isEqual:ask(field, "axIdentifier")]) return nil;
+  if (secure != [identity[@"secure"] boolValue]) return nil;
+  if (webPid) {
+    // WebKit exposes no AX identifier. The app's first responder must be the same
+    // remote editing element as the live hit, even after the keyboard appears.
+    NSDictionary *point = identity[@"point"];
+    if (webPid == pid || !(word & (1ULL << 18)) || !(word & (1ULL << 21)) ||
+        ![identity[@"label"] isEqual:ask(field, "label")] ||
+        ![field isEqual:receiverAtPoint(CGPointMake([point[@"x"] doubleValue], [point[@"y"] doubleValue]))]) return nil;
+  } else if (identity && ![identity[@"identifier"] isEqual:ask(field, "axIdentifier")]) return nil;
   return field;
 }
 
-static BOOL stillFocused(id field, int pid, NSDictionary *fill) {
+static BOOL stillFocused(id field, int pid, NSDictionary *identity) {
   const double start = nowMs();
-  return [field isEqual:focusedField(pid, fill)] && nowMs() - start <= kFrontReadLimitMs;
+  return [field isEqual:focusedField(pid, identity)] && nowMs() - start <= kFrontReadLimitMs;
 }
 
 static NSRange selectionOf(id field) {
@@ -60,12 +84,6 @@ static BOOL sendKey(CFTypeRef client, uint32_t page, uint32_t usage) {
   return ready;
 }
 
-static id receiverAtPoint(CGPoint point) {
-  Class cls = NSClassFromString(@"AXElement");
-  SEL hit = sel_registerName("elementAtCoordinate:withVisualPadding:");
-  return [cls respondsToSelector:hit] ? ((id (*)(id, SEL, CGPoint, BOOL))objc_msgSend)(cls, hit, point, NO) : nil;
-}
-
 static BOOL liveKeyboardKey(NSDictionary *point, int pid) {
   if (![point isKindOfClass:NSDictionary.class] || ![point[@"x"] isKindOfClass:NSNumber.class] ||
       ![point[@"y"] isKindOfClass:NSNumber.class]) return NO;
@@ -79,9 +97,7 @@ static Outcome sendFieldKey(NSDictionary *plan) {
   NSDictionary *point = plan[@"dismissKey"];
   if (point) refused.failure = fail(@"keyboard_dismiss_unavailable", @"Dismiss requires a visible keyboard and the same focused field");
   NSDictionary *field = plan[@"field"];
-  if (![field isKindOfClass:NSDictionary.class] || ![field[@"identifier"] isKindOfClass:NSString.class] ||
-      ![field[@"identifier"] length] || ![field[@"secure"] isKindOfClass:NSNumber.class] ||
-      ![plan[@"expectedPid"] isKindOfClass:NSNumber.class]) return refused;
+  if (!validField(field) || ![plan[@"expectedPid"] isKindOfClass:NSNumber.class]) return refused;
   const int pid = [plan[@"expectedPid"] intValue];
   id focused = focusedField(pid, field);
   if (!focused) return refused;
@@ -118,10 +134,11 @@ static Outcome typeText(NSDictionary *plan) {
   NSDictionary *fill = plan[@"fill"];
   if (![text isKindOfClass:NSString.class] || (!fill && !text.length) || text.length > 1024 ||
       ![plan[@"expectedPid"] isKindOfClass:NSNumber.class]) return refused;
-  if (fill && (![fill isKindOfClass:NSDictionary.class] || ![fill[@"identifier"] isKindOfClass:NSString.class] ||
-      ![fill[@"identifier"] length] || ![fill[@"secure"] isKindOfClass:NSNumber.class])) return refused;
+  NSDictionary *identity = fill ?: plan[@"focus"];
+  if ((fill && plan[@"focus"]) || (identity && !validField(identity)) ||
+      (!fill && identity && (!identity[@"webPid"] || [identity[@"secure"] boolValue]))) return refused;
   const int pid = [plan[@"expectedPid"] intValue];
-  id field = focusedField(pid, fill);
+  id field = focusedField(pid, identity);
   // A delivered tap can precede UIKit's change of first responder. Wait only
   // for the named field in this app, before any text has been sent.
   if (!field && fill) {
@@ -131,7 +148,7 @@ static Outcome typeText(NSDictionary *plan) {
       frontApp(&front);
       if (front != pid) return refused;
       usleep(10000);
-      field = focusedField(pid, fill);
+      field = focusedField(pid, identity);
     }
   }
   if (!field) return refused;
@@ -149,11 +166,11 @@ static Outcome typeText(NSDictionary *plan) {
   BOOL ambiguous = [raw isKindOfClass:NSString.class] && raw.length;
   if (ambiguous) value = raw;
   if (fill && !ambiguous && (!secure || !text.length) && [value isEqual:text])
-    return stillFocused(field, pid, fill) ? complete : refused;
+    return stillFocused(field, pid, identity) ? complete : refused;
   BOOL selected = NO;
   if (fill && !NSEqualRanges(range, NSMakeRange(0, value.length))) {
     SEL select = sel_registerName("setSelectedTextRange:");
-    if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, fill)) return refused;
+    if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, identity)) return refused;
     range = NSMakeRange(0, value.length);
     ((void (*)(id, SEL, NSRange))objc_msgSend)(field, select, range);
     selected = YES;
@@ -176,16 +193,16 @@ static Outcome typeText(NSDictionary *plan) {
     NSString *expected = [value stringByReplacingCharactersInRange:range withString:secure && part.length ? @"•" : part];
     if (!fill && [expected isEqual:value]) break;
     // AX wrappers can cache the old value after a successful edit.
-    id current = focusedField(pid, fill);
+    id current = focusedField(pid, identity);
     if (![field isEqual:current] || ![value isEqual:fieldValue(current)] || !NSEqualRanges(selectionOf(current), range) ||
-        !stillFocused(field, pid, fill) || !sendEdit(client, part)) break;
+        !stillFocused(field, pid, identity) || !sendEdit(client, part)) break;
     result = uncertain;
     range = NSMakeRange(range.location + part.length, 0);
     const double deadline = nowMs() + 750;
     BOOL confirmed = NO;
     do {
       usleep(10000);
-      current = focusedField(pid, fill);
+      current = focusedField(pid, identity);
       if (![field isEqual:current]) break;
       confirmed = [expected isEqual:fieldValue(current)] && NSEqualRanges(selectionOf(current), range);
     } while (!confirmed && nowMs() < deadline && !inputStopped());

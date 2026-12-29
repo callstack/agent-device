@@ -176,7 +176,7 @@ test('fill taps only an unfocused matching field and sends its identity', async 
     expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ expectedPid: 13 }),
       'new',
-      { identifier: 'field', secure: false },
+      { fill: { identifier: 'field', secure: false } },
     );
   }
 });
@@ -201,8 +201,7 @@ test('secure fill refuses unsupported characters before focus and carries the se
   expect(nativeHitTest).not.toHaveBeenCalled();
   await fillPoint({ ...command, text: '' });
   expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(expect.anything(), '', {
-    identifier: 'field',
-    secure: true,
+    fill: { identifier: 'field', secure: true },
   });
 });
 
@@ -810,4 +809,75 @@ test('only a sole identical WebKit link child can repeat its parent', async () =
       expect(delivered).not.toHaveBeenCalled();
     }
   }
+});
+
+const webInput = { ...webButton, type: 'TextField', label: 'Name' };
+const webIdentity = { webPid: 42, label: 'Name', point: { x: 195, y: 125 }, secure: false };
+test('web fill binds the selector, both hits and editing focus to one page under the app', async () => {
+  const nodes = [node, webInput];
+  const b = setup(nodes, nodes);
+  b.nativeHitTest.mockResolvedValue({ pid: 42, node: webInput });
+  vi.mocked(sendSimulatorText).mockClear();
+  await b.fillPoint({ ...fill, target: webInput });
+  expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+  );
+  expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+    fill.text,
+    { fill: webIdentity },
+  );
+});
+test('web fill refuses changed page, label, frame, cover or password before contact', async () => {
+  for (const changed of [
+    { pid: 43 },
+    { label: 'Other' },
+    { rect: { ...rect, y: 110 } },
+    { type: 'SecureTextField' },
+    { hittable: false },
+  ]) {
+    const input = { ...webInput, ...changed };
+    const nodes = [node, input];
+    const b = setup(nodes, nodes);
+    b.nativeHitTest.mockResolvedValue({ pid: input.pid, node: input });
+    vi.mocked(sendSimulatorText).mockClear();
+    await expect(b.fillPoint({ ...fill, target: webInput })).rejects.toMatchObject(refused);
+    expect(sendSimulatorText).not.toHaveBeenCalled();
+    expect(delivered).not.toHaveBeenCalled();
+  }
+});
+test('web typing pins the unique focused plain field and never replaces its value', async () => {
+  const focused = { ...webInput, focused: true };
+  const command = { text: 'abc', delayMs: 0, options: { appBundleId } };
+  vi.mocked(sendSimulatorText).mockClear();
+  await setup([node, focused]).typeText(command);
+  expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+    command.text,
+    { focus: webIdentity },
+  );
+  for (const nodes of [
+    [node, focused, { ...focused, index: 2 }],
+    [node, { ...focused, type: 'SecureTextField' }],
+    [node, { ...focused, pid: 13 }],
+  ]) {
+    await expect(setup(nodes).typeText(command)).rejects.toMatchObject(refused);
+  }
+  expect(sendSimulatorText).toHaveBeenCalledTimes(1);
+});
+test('web password replacement preserves secure mode and rejects non-ASCII before focusing', async () => {
+  const secure = { ...webInput, type: 'SecureTextField' };
+  const nodes = [node, secure];
+  const b = setup(nodes, nodes);
+  b.nativeHitTest.mockResolvedValue({ pid: 42, node: secure });
+  vi.mocked(sendSimulatorText).mockClear();
+  await expect(b.fillPoint({ ...fill, text: 'é', target: secure })).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+  await b.fillPoint({ ...fill, target: secure });
+  expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+    fill.text,
+    { fill: { ...webIdentity, secure: true } },
+  );
 });

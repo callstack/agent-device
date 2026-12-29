@@ -485,7 +485,7 @@ test('secure replacement travels only on stdin and never retries on unconfirmed 
   const run = helper();
   const text = 'Sample7!';
   const fill = { identifier: 'pass', secure: true };
-  const error = failureOf(sendSimulatorText(TAP, text, fill));
+  const error = failureOf(sendSimulatorText(TAP, text, { fill }));
   await run.started;
   assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text, fill });
   assert.equal(JSON.stringify(vi.mocked(runCmdBackground).mock.calls).includes(text), false);
@@ -659,4 +659,19 @@ test('a request signal alone cannot park a scroll sender', async () => {
   await run.answer(COMPLETE);
   await pass;
   assert.equal(run.inputEnded(), true);
+});
+
+test('web typing sends focus separately from replacement and rejects secure append', async () => {
+  const focus = { webPid: 17, label: 'Name', point: { x: 50, y: 80 }, secure: false };
+  const refusal = await failureOf(
+    sendSimulatorText(TAP, 'a', { focus: { ...focus, secure: true } }),
+    0,
+  );
+  assert.equal(refusal.details?.dispatched, 'no');
+  const run = helper();
+  const typing = sendSimulatorText(TAP, 'a', { focus });
+  await run.started;
+  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text: 'a', focus });
+  await run.answer(COMPLETE);
+  await typing;
 });

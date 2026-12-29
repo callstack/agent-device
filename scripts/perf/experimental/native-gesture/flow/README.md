@@ -897,3 +897,30 @@ app lists contained no XCTest runner. The fixture reported XCTTargetBootstrap.
 
 The web fixture uses local HTML. It does not check remote navigation, changing
 URLs, mixed-content links or DOM overlays that accessibility cannot see.
+
+### WebKit editing on iOS 27.0
+
+Tested the web text change on top of `810355f509` with the checkout CLI,
+native-only mode and a disposable portrait iPhone 17. An unrelated runner
+installation predated the first CLI launch. After rebooting the simulator
+and removing that installation, the final run started and ended with no
+runner installed. All 20 reported captures used the simulator AX bridge.
+The fixture still reported Apple's XCTTargetBootstrap image.
+
+Set `Documents/scenario` to `web-text` and relaunch the fixture.
+
+- Fill `label="Full name"` with Jules. Type é, replace with Alice, then clear.
+  The input events reported lengths 5, 6, 5 and 0. The snapshot showed the
+  placeholder after clearing.
+- Fill `label=Passcode` with seven printable ASCII characters. Verify that
+  `type X` refuses. Replace with five characters and clear. The DOM reported
+  lengths 1 through 7, 1 through 5, then 0. A non-ASCII fill refused.
+- Fill `label=Redirect`. Its focus handler moves focus to Passcode. The tap
+  was dispatched. The helper refused with `typing-unproven` and neither
+  field emitted an input event.
+- Dismiss the keyboard. Press Full name and type Zażółć. The DOM reported
+  length 6 and the snapshot matched. Return reported dispatch only.
+
+The trace contained exactly these 18 input events. It records lengths only.
+The native `type` and `type-secure` scenarios each accepted fill, clear
+and Return. Each produced one Return callback.

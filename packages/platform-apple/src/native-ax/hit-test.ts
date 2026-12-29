@@ -58,7 +58,10 @@ export function acceptNativeAxHit(
 }
 
 /** A value can change between the two reads, so it is not part of the identity. */
-export function isSameElement(left: RawSnapshotNode, right: RawSnapshotNode): boolean {
+export function isSameElement(
+  left: RawSnapshotNode,
+  right: Pick<RawSnapshotNode, 'type' | 'role' | 'label' | 'identifier' | 'rect'>,
+): boolean {
   return (
     left.type === right.type &&
     left.role === right.role &&

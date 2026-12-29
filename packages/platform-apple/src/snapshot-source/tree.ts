@@ -306,10 +306,12 @@ export function decodeSnapshotBridgeTree(
   }
 }
 
-export function isWebPressTarget(node: Pick<RawSnapshotNode, 'type' | 'role'>): boolean {
+export function isWebPressTarget(node: Pick<RawSnapshotNode, 'type' | 'role' | 'label'>): boolean {
   return (
     node.role === 'WebAccessibilityObjectWrapper' &&
-    (node.type === 'Button' || node.type === 'Link')
+    (node.type === 'Button' ||
+      node.type === 'Link' ||
+      ((node.type === 'TextField' || node.type === 'SecureTextField') && !!node.label?.trim()))
   );
 }
 

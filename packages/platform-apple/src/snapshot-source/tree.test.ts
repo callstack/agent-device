@@ -912,10 +912,12 @@ test('WebContent keeps its process and maps either measured WebKit coordinate sp
     nested = false,
     screen = false,
     buttonType = 1,
+    fieldLabel?: string,
   ) => {
     const button = {
       [application]: nested ? 'AXRemoteElement' : 'WebAccessibilityObjectWrapper',
       [automationType]: buttonType,
+      ...(fieldLabel ? { [label]: fieldLabel } : {}),
       [frame]: { X: 8, Y: y + 68, Width: 86, Height: 21 },
       [children]: [],
     };
@@ -962,6 +964,14 @@ test('WebContent keeps its process and maps either measured WebKit coordinate sp
     assert.equal(result.nodes.at(-1)?.pid, 73);
     assert.equal(result.nodes.at(-1)?.rect?.y, 198);
     assert.equal(result.nodes.at(-1)?.hittable, false);
+  }
+  for (const [type, name, hittable] of [
+    [49, 'Name', true],
+    [49, undefined, false],
+    [50, 'Password', true],
+  ] as const) {
+    const field = decode(130, 73, 'WKContentView', false, false, type, name).nodes.at(-1);
+    assert.equal(field?.hittable, hittable);
   }
   for (const type of [9, 42]) {
     const control = decode(130, 73, 'WKContentView', false, false, type).nodes.at(-1);

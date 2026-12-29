@@ -70,9 +70,9 @@ Provider Simulators, physical devices, and the other Apple platforms do not chan
 - Horizontal and vertical controlled scrolls require a portrait foreground capture and measured keyboard state. A selector press or long press requires a unique, named accessibility receiver at the point, checked again after the sender registers its delivery observer and before the host sends coordinates. Long presses require a unique accessibility identifier. The helper checks the receiver PID. It matches nonzero touch identifiers and counts anonymous downs and lifts separately on iOS 27. On iOS 26.2 alone, the legacy observer can verify only a lift in that app. It cannot verify delivery of the touch-down.
 - `alert` reads UIKit alert containers. For SpringBoard prompts it requires a unique installed display name in the title. Before sending a press, the sender compares the complete dialog and hit-tests the chosen button. The host then verifies disappearance.
 - `keyboard dismiss` checks the focused field and a live keyboard key, sends Consumer Eject once, and verifies that the keyboard hides. The field can keep focus.
-- `keyboard status` reads keyboard visibility from the foreground snapshot. `keyboard enter` requires one focused plain or secure field with a unique accessibility identifier. The sender checks focus again before sending Return once. A successful command does not prove that the app submitted a form.
+- `keyboard status` reads keyboard visibility from the foreground snapshot. `keyboard enter` requires one focused plain or secure field with a unique accessibility identifier or a verified WebKit focus. The sender checks focus again before sending Return once. A successful command does not prove that the app submitted a form.
 - Zero-delay `type` sends one Unicode event to a focused plain field. It checks the foreground process, field, value and selection before dispatch. It waits for the expected value and insertion point afterward. An `edit-unconfirmed` result may have changed the field. The helper never repeats the edit.
-- Zero-delay `fill` requires a unique accessibility identifier on a `TextField` or `SecureTextField`. It checks the receiver, taps only to obtain focus, verifies the focused identifier and secure trait, then selects the old value before replacing it. An empty argument clears the selection. Secure fields accept printable ASCII one character at a time. The helper confirms the masked length and caret after each event. It cannot detect a same-length substitution. If confirmation fails, a partial edit can remain. Secure `type` stays unavailable because the first insertion can erase the old password.
+- For native app fields, zero-delay `fill` requires a unique accessibility identifier on a `TextField` or `SecureTextField`. It checks the receiver, taps only to obtain focus, verifies the focused identifier and secure trait, then selects the old value before replacing it. An empty argument clears the selection. Secure fields accept printable ASCII one character at a time. The helper confirms the masked length and caret after each event. It cannot detect a same-length substitution. If confirmation fails, a partial edit can remain. Secure `type` stays unavailable because the first insertion can erase the old password.
 - Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
 - `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.
 - A bridge refusal is the snapshot's answer: `native_only_simulator_snapshot_refused`, with the bridge code in `details.snapshotRefusal`.
@@ -90,12 +90,20 @@ The alert command still uses its separate dialog checks.
 On iOS 27, a WKContentView can expose a page through its own AXRemoteElement.
 The reader checks the referenced WebContent executable, simulator UDID and process start time.
 It reacquires the app tree if WebContent returns AX error -25215 during startup.
-Page nodes keep the WebContent PID. Only a button or link whose center is inside the page and the screen can report `hittable: true`.
+Page nodes keep the WebContent PID. Only a button, link or labelled single-line text field whose center is inside the page and the screen can report `hittable: true`.
 A single selector press requires a unique control in the complete selector capture and two matching live hits in the same WebContent process.
 WebKit can repeat a link on its only child. The reader accepts this pair only when both
 elements have matching identities, frames and page PIDs and the child has no descendants.
 The foreground app must receive the contact. A receipt cannot prove the URL, DOM event
-target or navigation result. Check the resulting screen. Holds, text entry and ambiguous matches still refuse.
+target or navigation result. Check the resulting screen. Holds and ambiguous matches still refuse.
+
+For WebKit `fill`, the resolved label, page PID, field type and frame must match a fresh hit in the complete tree.
+The foreground app must report that the element at the field center is its first responder in that WebContent process.
+The helper checks the editing and secure traits, selection and value before each edit.
+If the keyboard moves the field or the page redirects focus, the edit can stop after the focus tap.
+Plain fields support `type`. For passwords, use printable ASCII with `fill`.
+The helper verifies the mask length and caret position only. It never appends to a password.
+Return and keyboard dismissal use the same focused element check.
 For a shifted viewport, a live hit must match a visible label by reference, PID and frame.
 An unverified page can still cause the entire snapshot to refuse.
 

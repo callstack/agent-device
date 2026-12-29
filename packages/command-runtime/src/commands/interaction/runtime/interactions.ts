@@ -449,14 +449,21 @@ function formatTargetForWarning(result: {
   return 'point';
 }
 
-/**
- * The identity a backend can match against the node at the fill point just before input. A point
- * fill has no resolved node, and a node without an identifier has nothing the match could prove.
- */
+/** Carry the resolved identity, without the field value, into the backend's live check. */
 function resolvedFillTarget(
   resolved: ResolvedInteractionTarget,
 ): { target: ElementTextTarget } | Record<string, never> {
   const node = resolved.kind === 'point' ? undefined : resolved.node;
+  if (
+    node?.role === 'WebAccessibilityObjectWrapper' &&
+    (node.type === 'TextField' || node.type === 'SecureTextField') &&
+    node.pid &&
+    node.label &&
+    node.rect
+  ) {
+    const { role, type, pid, label, rect, bundleId, identifier } = node;
+    return { target: { role, type, pid, label, rect, bundleId, identifier } };
+  }
   if (!node?.identifier) return {};
   return { target: { identifier: node.identifier, bundleId: node.bundleId, type: node.type } };
 }

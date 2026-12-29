@@ -73,11 +73,21 @@ export async function sendSimulatorContact(contact: SimulatorContact): Promise<v
   await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms);
 }
 
-export type FillField = Readonly<{ identifier: string; secure: boolean }>;
+export type WebField = Readonly<{ webPid: number; label: string; point: Point; secure: boolean }>;
+export type FillField = Readonly<{ identifier: string; secure: boolean }> | WebField;
+function validField(field: FillField) {
+  return 'webPid' in field
+    ? Number.isSafeInteger(field.webPid) &&
+        field.webPid > 0 &&
+        !!field.label.trim() &&
+        Number.isFinite(field.point.x) &&
+        Number.isFinite(field.point.y)
+    : !!field.identifier.trim();
+}
 export function validateSimulatorText(text: string, fill?: FillField) {
   if (
     (!fill && !text) ||
-    (fill && !fill.identifier.trim()) ||
+    (fill && !validField(fill)) ||
     (fill?.secure && /[^ -~]/u.test(text)) ||
     text.length > 1024 ||
     /[\p{Cs}\p{Cc}\p{Zl}\p{Zp}]/u.test(text)
@@ -95,7 +105,7 @@ export async function sendSimulatorFieldKey(
   field: FillField,
   dismissKey?: Point,
 ): Promise<void> {
-  if (!validTarget(target) || !field.identifier.trim())
+  if (!validTarget(target) || !validField(field))
     throw notSent(
       new AppError('INVALID_ARGS', 'A keyboard action requires an identified app field.'),
     );
@@ -110,12 +120,15 @@ export async function sendSimulatorFieldKey(
 export async function sendSimulatorText(
   target: InputTarget,
   text: string,
-  fill?: FillField,
+  edit?: { fill: FillField; focus?: never } | { focus: WebField; fill?: never },
 ): Promise<void> {
   if (!validTarget(target))
     throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
+  const { fill, focus } = edit ?? {};
+  if (focus && (focus.secure || !validField(focus)))
+    throw notSent(new AppError('INVALID_ARGS', 'Invalid web focus.'));
   validateSimulatorText(text, fill);
-  await sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text, fill }), 0);
+  await sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text, fill, focus }), 0);
 }
 
 export type AlertChoice = {
