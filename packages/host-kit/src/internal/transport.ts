@@ -5,11 +5,13 @@ import type { Socket } from 'node:net';
 import { AppError } from '@agent-device/kernel/errors';
 
 export function consumeTextLines(
-  currentBuffer: string,
+  newlineFreeRemainder: string,
   chunk: string | Buffer,
 ): { lines: string[]; buffer: string } {
   const lines: string[] = [];
-  let buffer = currentBuffer + chunk.toString();
+  const text = chunk.toString();
+  let buffer = newlineFreeRemainder + text;
+  if (!text.includes('\n')) return { lines, buffer };
   let idx = buffer.indexOf('\n');
   while (idx !== -1) {
     const line = buffer.slice(0, idx).trim();
