@@ -424,7 +424,7 @@ const COMMAND_COVERAGE_DECLARATIONS = {
     macos: macos.contract(
       'package.json',
       'src/bin.ts test test/integration/replays/macos',
-      'the replay-macos CI gate runs the System Settings script through the test command and fails when the suite fails; no lane asserts the JUnit content',
+      'the replay-macos CI gate runs the System Settings script through the test command and fails when the suite fails; no macOS lane asserts the JUnit content',
     ),
     tvos: tvos.gap('No tvOS-specific test-suite command evidence exists yet'),
     web: web.accepted(
@@ -814,7 +814,7 @@ const COMMAND_COVERAGE_DECLARATIONS = {
     macos: macos.contract(
       'test/integration/provider-scenarios/macos-replay-audit.test.ts',
       'Provider-backed integration macOS audit reports an unnamed control and leaves size unchecked',
-      'audit names the unnamed control with a ref the next press accepts and reports that macOS target size is not checked',
+      'audit of a scripted app window reports the unnamed control with a ref the next press accepts and reports that macOS target size is not checked',
     ),
     tvos: tvos.gap('No tvOS audit evidence exists yet'),
     web: web.contract(
@@ -1023,7 +1023,7 @@ const COMMAND_COVERAGE_DECLARATIONS = {
     ),
     macos: macos.live(
       'provider:macos-desktop',
-      'the provider scenario sends a replacing text entry at the field point to the scripted runner and reads the value back',
+      'the provider scenario sends a replacing text entry at the field point to the scripted runner, and a later get reads the scripted value back',
     ),
     tvos: tvos.gap('No tvOS-specific fill command evidence exists yet'),
     web: web.live('fill updates the accessible email value and fixture status'),

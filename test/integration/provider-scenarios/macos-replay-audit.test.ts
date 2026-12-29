@@ -9,11 +9,9 @@ import {
   withProviderScenarioResource,
   withProviderScenarioTempDir,
 } from './harness.ts';
-import { createMacOsDesktopWorld } from './macos-world.ts';
+import { createMacOsDesktopWorld, macOsSettingsRunnerEntry } from './macos-world.ts';
 import { createAppleRunnerProviderFromTranscript } from './providers.ts';
 import { createProviderTranscript, type ProviderScenarioProviderEntry } from './transcript.ts';
-
-const SETTINGS_BUNDLE_ID = 'com.apple.systempreferences';
 
 const WINDOW_NODES = [
   {
@@ -46,16 +44,6 @@ const WINDOW_SNAPSHOT: ProviderScenarioProviderEntry = {
   repeat: true,
   result: { nodes: WINDOW_NODES, truncated: false },
 };
-
-function tapEntry(x: number, y: number): ProviderScenarioProviderEntry {
-  return {
-    command: 'macos.runner.tap',
-    deviceId: PROVIDER_SCENARIO_MACOS.id,
-    platform: 'apple',
-    request: { command: 'tap', x, y, appBundleId: SETTINGS_BUNDLE_ID },
-    result: { x, y },
-  };
-}
 
 async function withSettingsSession(
   entries: ProviderScenarioProviderEntry[],
@@ -91,28 +79,34 @@ test('Provider-backed integration macOS replay runs script steps against the ope
         '',
       ].join('\n'),
     );
-    await withSettingsSession([tapEntry(110, 124)], async (daemon) => {
-      // The open session is what scopes a replay to the scripted providers. Without a session or a
-      // device selector the steps run on the real Mac, so this script carries no `open`.
-      const replay = assertRpcOk(
-        await daemon.callCommand('replay', [scriptPath], { platform: 'macos' }),
-      );
-      assert.equal(replay.replayed, 2);
-    });
+    await withSettingsSession(
+      [macOsSettingsRunnerEntry({ command: 'tap', x: 110, y: 124 })],
+      async (daemon) => {
+        // Without an open session or a device selector on the request, replay steps get no scripted
+        // provider and drive the real Mac.
+        const replay = assertRpcOk(
+          await daemon.callCommand('replay', [scriptPath], { platform: 'macos' }),
+        );
+        assert.equal(replay.replayed, 2);
+      },
+    );
   });
 });
 
 test('Provider-backed integration macOS audit reports an unnamed control and leaves size unchecked', async () => {
-  await withSettingsSession([tapEntry(310, 110)], async (daemon) => {
-    const audit = assertRpcOk(await daemon.callCommand('audit'));
-    const findings = audit.findings as Array<{ kind: string; ref: string }>;
-    // The unnamed control is 20x20, so a checked size would add a `small-target` finding.
-    assert.deepEqual(
-      findings.map(({ kind, ref }) => [kind, ref]),
-      [['missing-name', '@e3']],
-    );
-    assert.match(String(audit.limitations), /Target size was not checked/);
-    // The pinned finding ref presses the control the finding names.
-    assertRpcOk(await daemon.callCommand('press', [`@e3-s${audit.refsGeneration}`]));
-  });
+  await withSettingsSession(
+    [macOsSettingsRunnerEntry({ command: 'tap', x: 310, y: 110 })],
+    async (daemon) => {
+      const audit = assertRpcOk(await daemon.callCommand('audit'));
+      const findings = audit.findings as Array<{ kind: string; ref: string }>;
+      // The unnamed control is 20x20, so a checked size would add a `small-target` finding.
+      assert.deepEqual(
+        findings.map(({ kind, ref }) => [kind, ref]),
+        [['missing-name', '@e3']],
+      );
+      assert.match(String(audit.limitations), /Target size was not checked/);
+      // The pinned finding ref presses the control the finding names.
+      assertRpcOk(await daemon.callCommand('press', [`@e3-s${audit.refsGeneration}`]));
+    },
+  );
 });

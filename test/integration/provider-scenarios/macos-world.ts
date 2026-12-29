@@ -66,6 +66,20 @@ export async function createMacOsDesktopWorld(
   };
 }
 
+/** One exact request the scripted XCTest runner answers for the System Settings session. */
+export function macOsSettingsRunnerEntry(
+  request: { command: string } & Record<string, unknown>,
+  result: () => Record<string, unknown> = () => ({}),
+): ProviderScenarioProviderEntry {
+  return {
+    command: `macos.runner.${request.command}`,
+    deviceId: PROVIDER_SCENARIO_MACOS.id,
+    platform: 'apple',
+    request: { ...request, appBundleId: 'com.apple.systempreferences' },
+    result,
+  };
+}
+
 /**
  * The System Settings window as the scripted XCTest runner serves it to an app session. Only the
  * exact text-entry requests change the search field, so a later capture shows what reached the
@@ -73,16 +87,6 @@ export async function createMacOsDesktopWorld(
  */
 export function macOsSettingsWindowRunnerEntries(): ProviderScenarioProviderEntry[] {
   let searchText = '';
-  const runnerEntry = (
-    request: { command: string } & Record<string, unknown>,
-    result: () => Record<string, unknown>,
-  ): ProviderScenarioProviderEntry => ({
-    command: `macos.runner.${request.command}`,
-    deviceId: PROVIDER_SCENARIO_MACOS.id,
-    platform: 'apple',
-    request: { ...request, appBundleId: 'com.apple.systempreferences' },
-    result,
-  });
   return [
     {
       command: 'macos.runner.snapshot',
@@ -91,21 +95,36 @@ export function macOsSettingsWindowRunnerEntries(): ProviderScenarioProviderEntr
       repeat: true,
       result: () => ({ nodes: settingsWindowNodes(searchText), truncated: false }),
     },
-    runnerEntry({ command: 'tap', x: 110, y: 74 }, () => ({ x: 110, y: 74 })),
-    runnerEntry({ command: 'type', text: 'blue', delayMs: 0, textEntryMode: 'append' }, () => {
-      searchText += 'blue';
-      return {};
-    }),
-    runnerEntry(
+    macOsSettingsRunnerEntry({ command: 'tap', x: 110, y: 74 }),
+    macOsSettingsRunnerEntry(
+      { command: 'type', text: 'blue', delayMs: 0, textEntryMode: 'append' },
+      () => {
+        searchText += 'blue';
+        return {};
+      },
+    ),
+    macOsSettingsRunnerEntry(
       { command: 'type', x: 110, y: 74, text: 'Wi-Fi', delayMs: 0, textEntryMode: 'replace' },
       () => {
         searchText = 'Wi-Fi';
         return {};
       },
     ),
-    runnerEntry({ command: 'longPress', x: 110, y: 124, durationMs: 800 }, () => ({})),
-    runnerEntry({ command: 'gestureViewport' }, () => ({ x: 0, y: 0, x2: 800, y2: 600 })),
-    runnerEntry({ command: 'drag', x: 500, y: 500, x2: 500, y2: 200, durationMs: 100 }, () => ({})),
+    macOsSettingsRunnerEntry({ command: 'longPress', x: 110, y: 124, durationMs: 800 }),
+    macOsSettingsRunnerEntry({ command: 'gestureViewport' }, () => ({
+      x: 0,
+      y: 0,
+      x2: 800,
+      y2: 600,
+    })),
+    macOsSettingsRunnerEntry({
+      command: 'drag',
+      x: 500,
+      y: 500,
+      x2: 500,
+      y2: 200,
+      durationMs: 100,
+    }),
   ];
 }
 
