@@ -964,26 +964,29 @@ test('runtime press plan names the refused key and the pending keys when a membe
   assert.equal(taps.length, 2);
 });
 
-test('a WebKit fill carries the page and frame but never the captured value', async () => {
-  const identity = {
-    role: 'WebAccessibilityObjectWrapper',
-    pid: 81,
-    type: 'SecureTextField',
-    label: 'Code',
-    rect: { x: 20, y: 10, width: 60, height: 40 },
-  };
-  const device = createInteractionDevice(
-    makeSnapshotState([{ ...identity, index: 0, depth: 0, hittable: true, value: '•••' }]),
-    {
-      fill: async (_ctx, _point, _text, options) => {
-        assert.deepEqual(options?.target, {
-          ...identity,
-          bundleId: undefined,
-          identifier: undefined,
-        });
-        return { ok: true };
+test.each(['SecureTextField', 'TextView'])(
+  'a WebKit %s fill carries the page and frame but never the captured value',
+  async (type) => {
+    const identity = {
+      role: 'WebAccessibilityObjectWrapper',
+      pid: 81,
+      type,
+      label: 'Code',
+      rect: { x: 20, y: 10, width: 60, height: 40 },
+    };
+    const device = createInteractionDevice(
+      makeSnapshotState([{ ...identity, index: 0, depth: 0, hittable: true, value: '•••' }]),
+      {
+        fill: async (_ctx, _point, _text, options) => {
+          assert.deepEqual(options?.target, {
+            ...identity,
+            bundleId: undefined,
+            identifier: undefined,
+          });
+          return { ok: true };
+        },
       },
-    },
-  );
-  await device.interactions.fill(selector('label=Code'), 'hi', { session: 'default' });
-});
+    );
+    await device.interactions.fill(selector('label=Code'), 'hi', { session: 'default' });
+  },
+);

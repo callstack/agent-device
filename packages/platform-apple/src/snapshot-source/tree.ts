@@ -311,7 +311,8 @@ export function isWebPressTarget(node: Pick<RawSnapshotNode, 'type' | 'role' | '
     node.role === 'WebAccessibilityObjectWrapper' &&
     (node.type === 'Button' ||
       node.type === 'Link' ||
-      ((node.type === 'TextField' || node.type === 'SecureTextField') && !!node.label?.trim()))
+      ((node.type === 'TextField' || node.type === 'SecureTextField' || node.type === 'TextView') &&
+        !!node.label?.trim()))
   );
 }
 

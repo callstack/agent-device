@@ -97,6 +97,14 @@ static WKWebView *webView(CGRect frame) {
         WKWebView *page = webView(area);
         page.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self.view addSubview:page];
+        if ([scenario isEqual:@"web-editor"]) {
+            [page loadHTMLString:@"<meta name=viewport content='width=device-width'><style>textarea,div,button{display:block;font:18px sans-serif;margin:12px;width:280px;height:80px}</style>"
+                "<textarea id=notes aria-label='Notes'></textarea>"
+                "<div id=rich contenteditable role=textbox aria-multiline=true aria-label='Draft'></div>"
+                "<button onclick='document.querySelector(&quot;textarea&quot;).focus()'>Focus notes</button>"
+                "<script>document.addEventListener('input', ({target:t}) => {const s=t.value??t.innerText;window.webkit.messageHandlers.click.postMessage('edit:'+t.id+':'+s.length+':'+s.split('\\n').length)})</script>" baseURL:nil];
+            return;
+        }
         if ([scenario isEqual:@"web-text"]) {
             [page loadHTMLString:@"<meta name=viewport content='width=device-width'><style>input,button{display:block;font:20px sans-serif;margin:12px;height:44px}</style>"
                 "<input id=name aria-label='Full name' placeholder='Your name'><input id=secret type=password aria-label='Passcode'>"

@@ -23,6 +23,7 @@ export const NATIVE_AX_SOURCE_FILENAMES = [
   'NativeAxRequest.m',
   'NativeAxClient.h',
   'NativeAxRuntime.h',
+  'WebEditorHit.h',
 ] as const;
 
 export const NATIVE_BRIDGE_SOURCE_FILENAMES = [

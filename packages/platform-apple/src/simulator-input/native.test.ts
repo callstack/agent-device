@@ -48,7 +48,10 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
         '-Werror',
       ]);
       assert.ok(readFileSync(binary).includes('com.apple.backboardd.touchDeliveryObservation'));
-      assert.deepEqual((await readdir(ROOT)).sort(), [...SIMULATOR_INPUT_SOURCES].sort());
+      assert.deepEqual(
+        [...(await readdir(ROOT)), '../native-ax/WebEditorHit.h'].sort(),
+        [...SIMULATOR_INPUT_SOURCES].sort(),
+      );
     },
     SIMULATOR_INPUT_BUILD_MS,
   );

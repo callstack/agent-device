@@ -83,6 +83,9 @@ Use `open --surface springboard` and `snapshot -i` when SpringBoard owns the for
 The native route reads Home and the app switcher. In an explicit SpringBoard session,
 a single selector press can reach a measured Home or Dock icon on a portrait iPhone.
 The icon must have a matching label and identifier, Home ancestry and two matching live hits.
+In the app switcher, use the full card identifier from `snapshot --raw`.
+The engine checks the card under the main switcher window and verifies its scene ID twice.
+A title label, a suggestion or a held press does not qualify.
 The session stays on SpringBoard. If the tap opens an app, use `open <app>` before inspecting it.
 Switching owners can make `--settle` unavailable after a successful tap.
 The alert command still uses its separate dialog checks.
@@ -90,7 +93,7 @@ The alert command still uses its separate dialog checks.
 On iOS 27, a WKContentView can expose a page through its own AXRemoteElement.
 The reader checks the referenced WebContent executable, simulator UDID and process start time.
 It reacquires the app tree if WebContent returns AX error -25215 during startup.
-Page nodes keep the WebContent PID. Only a button, link or labelled single-line text field whose center is inside the page and the screen can report `hittable: true`.
+Page nodes keep the WebContent PID. Only a button, link or labelled text field whose center is inside the page and the screen can report `hittable: true`.
 A single selector press requires a unique control in the complete selector capture and two matching live hits in the same WebContent process.
 WebKit can repeat a link on its only child. The reader accepts this pair only when both
 elements have matching identities, frames and page PIDs and the child has no descendants.
@@ -98,7 +101,13 @@ The foreground app must receive the contact. A receipt cannot prove the URL, DOM
 target or navigation result. Check the resulting screen. Holds and ambiguous matches still refuse.
 
 For WebKit `fill`, the resolved label, page PID, field type and frame must match a fresh hit in the complete tree.
-The foreground app must report that the element at the field center is its first responder in that WebContent process.
+The field must be the foreground app's first responder in the measured WebContent process.
+For a populated multiline editor, the engine targets a text child because blank space can return no hit.
+The hit must be the editor itself or static text inside it, with at most one intervening plain group.
+Before each edit, the sender verifies the hit and the multiline trait.
+After text reflows, the same first responder must confirm the new value and caret.
+Only plain multiline editors accept LF line breaks. A rich editor can retain a newline after Delete.
+If the value is not empty, clearing reports `edit-unconfirmed`.
 The helper checks the editing and secure traits, selection and value before each edit.
 If the keyboard moves the field or the page redirects focus, the edit can stop after the focus tap.
 Plain fields support `type`. For passwords, use printable ASCII with `fill`.

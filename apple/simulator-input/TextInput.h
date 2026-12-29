@@ -1,3 +1,5 @@
+#import "../native-ax/WebEditorHit.h"
+
 static id receiverAtPoint(CGPoint point) {
   Class cls = NSClassFromString(@"AXElement");
   SEL hit = sel_registerName("elementAtCoordinate:withVisualPadding:");
@@ -6,6 +8,7 @@ static id receiverAtPoint(CGPoint point) {
 
 static BOOL validField(NSDictionary *field) {
   if (![field isKindOfClass:NSDictionary.class] || ![field[@"secure"] isKindOfClass:NSNumber.class]) return NO;
+  if (field[@"multiline"] && (!field[@"webPid"] || ![field[@"multiline"] isEqual:@YES] || [field[@"secure"] boolValue])) return NO;
   if (!field[@"webPid"]) return [field[@"identifier"] isKindOfClass:NSString.class] && [field[@"identifier"] length];
   NSDictionary *point = field[@"point"];
   return [field[@"webPid"] isKindOfClass:NSNumber.class] && [field[@"webPid"] intValue] > 0 &&
@@ -14,7 +17,7 @@ static BOOL validField(NSDictionary *field) {
 }
 
 // Each event requires confirmation. Focus loss or a missing confirmation never permits another event.
-static id focusedField(int expectedPid, NSDictionary *identity) {
+static id readFocusedField(int expectedPid, NSDictionary *identity, BOOL verifyHit) {
   int pid = 0;
   id app = frontApp(&pid);
   if (pid != expectedPid || pid <= 0) return nil;
@@ -31,11 +34,19 @@ static id focusedField(int expectedPid, NSDictionary *identity) {
     // WebKit exposes no AX identifier. The app's first responder must be the same
     // remote editing element as the live hit, even after the keyboard appears.
     NSDictionary *point = identity[@"point"];
+    if (((word & (1ULL << 47)) != 0) != [identity[@"multiline"] boolValue]) return nil;
     if (webPid == pid || !(word & (1ULL << 18)) || !(word & (1ULL << 21)) ||
-        ![identity[@"label"] isEqual:ask(field, "label")] ||
-        ![field isEqual:receiverAtPoint(CGPointMake([point[@"x"] doubleValue], [point[@"y"] doubleValue]))]) return nil;
+        ![identity[@"label"] isEqual:ask(field, "label")]) return nil;
+    if (verifyHit) {
+      id hit = receiverAtPoint(CGPointMake([point[@"x"] doubleValue], [point[@"y"] doubleValue]));
+      if (![field isEqual:webEditorHit(hit, webPid)]) return nil;
+    }
   } else if (identity && ![identity[@"identifier"] isEqual:ask(field, "axIdentifier")]) return nil;
   return field;
+}
+
+static id focusedField(int pid, NSDictionary *identity) {
+  return readFocusedField(pid, identity, YES);
 }
 
 static BOOL stillFocused(id field, int pid, NSDictionary *identity) {
@@ -138,6 +149,7 @@ static Outcome typeText(NSDictionary *plan) {
   if ((fill && plan[@"focus"]) || (identity && !validField(identity)) ||
       (!fill && identity && (!identity[@"webPid"] || [identity[@"secure"] boolValue]))) return refused;
   const int pid = [plan[@"expectedPid"] intValue];
+  if ([text containsString:@"\n"] && ![identity[@"multiline"] boolValue]) return refused;
   id field = focusedField(pid, identity);
   // A delivered tap can precede UIKit's change of first responder. Wait only
   // for the named field in this app, before any text has been sent.
@@ -202,7 +214,9 @@ static Outcome typeText(NSDictionary *plan) {
     BOOL confirmed = NO;
     do {
       usleep(10000);
-      current = focusedField(pid, identity);
+      // Editing can reflow the text under the old point. Confirm on the same
+      // first responder. Each subsequent dispatch still requires a fresh hit.
+      current = readFocusedField(pid, identity, ![identity[@"multiline"] boolValue]);
       if (![field isEqual:current]) break;
       confirmed = [expected isEqual:fieldValue(current)] && NSEqualRanges(selectionOf(current), range);
     } while (!confirmed && nowMs() < deadline && !inputStopped());

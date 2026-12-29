@@ -118,30 +118,51 @@ export function matchingReceiver(
   return first;
 }
 
-export function isHomeIcon(
+export function isSpringBoardTarget(
   tree: readonly RawSnapshotNode[],
-  icon: RawSnapshotNode,
+  target: RawSnapshotNode,
   pid: number,
 ): boolean {
-  if (
-    icon.pid !== pid ||
-    icon.type !== 'Icon' ||
-    icon.role !== 'SBIconView' ||
-    icon.hittable !== true ||
-    !icon.identifier ||
-    icon.label !== icon.identifier
+  if (target.pid !== pid || target.hittable !== true || !target.identifier) return false;
+  const card = target.role === 'SBAppSwitcherAppAccessibilityElement';
+  if (card) {
+    if (
+      target.type !== 'Other' ||
+      !target.label?.trim() ||
+      !/^card:[^:]+:sceneID:.+$/u.test(target.identifier)
+    )
+      return false;
+  } else if (
+    target.type !== 'Icon' ||
+    target.role !== 'SBIconView' ||
+    target.label !== target.identifier
   )
     return false;
   // The unpruned bridge tree is in preorder. Only follow parents in this SpringBoard process.
-  let child = icon;
+  let child = target;
   let rootFolder = false;
   while (child.parentIndex !== undefined && child.parentIndex < child.index) {
     const parent = tree[child.parentIndex];
     if (!parent || parent.index !== child.parentIndex || parent.pid !== pid) return false;
-    if (child === icon && parent.role !== 'SBIconListModel' && parent.role !== 'SBDockIconListView')
-      return false;
-    if (parent.role === 'SBRootFolderView') rootFolder = true;
-    if (parent.role === 'SBHomeScreenWindow') return rootFolder;
+    if (card) {
+      if (
+        child === target &&
+        (parent.role !== 'SBFluidSwitcherContentView' ||
+          parent.identifier !== 'AppSwitcherContentView')
+      )
+        return false;
+      if (parent.role === 'SBMainSwitcherWindow')
+        return parent.identifier === 'SBSwitcherWindow:Main';
+    } else {
+      if (
+        child === target &&
+        parent.role !== 'SBIconListModel' &&
+        parent.role !== 'SBDockIconListView'
+      )
+        return false;
+      if (parent.role === 'SBRootFolderView') rootFolder = true;
+      if (parent.role === 'SBHomeScreenWindow') return rootFolder;
+    }
     child = parent;
   }
   return false;

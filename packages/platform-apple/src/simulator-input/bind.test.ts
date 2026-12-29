@@ -881,3 +881,81 @@ test('web password replacement preserves secure mode and rejects non-ASCII befor
     { fill: { ...webIdentity, secure: true } },
   );
 });
+
+test('only scene cards inside the active SpringBoard switcher accept a single press', async () => {
+  const owner = 'com.apple.springboard';
+  const window = { ...home, role: 'SBMainSwitcherWindow', identifier: 'SBSwitcherWindow:Main' };
+  const content = {
+    ...home,
+    index: 1,
+    parentIndex: 0,
+    role: 'SBFluidSwitcherContentView',
+    identifier: 'AppSwitcherContentView',
+  };
+  const card = {
+    ...home,
+    index: 2,
+    parentIndex: 1,
+    role: 'SBAppSwitcherAppAccessibilityElement',
+    identifier: 'card:dev.app:sceneID:dev.app-default',
+    label: 'Example',
+    hittable: true,
+  };
+  async function prepare(tree: RawSnapshotNode[]) {
+    const b = setup(tree, tree, undefined, owner);
+    b.nativeHitTest.mockResolvedValue({ pid: 13, node: tree[2]! });
+    await b.pressCapture(
+      { forPress: true, options: { ...system, appBundleId: owner } },
+      owner,
+      new AbortController().signal,
+    );
+    return b;
+  }
+  for (const tree of [
+    [{ ...window, role: 'SBHomeScreenWindow' }, content, card],
+    [window, { ...content, pid: 91 }, card],
+    [window, content, { ...card, identifier: 'handoff-banner' }],
+    [window, content, { ...card, role: 'UILabel' }],
+  ]) {
+    const b = await prepare(tree);
+    await expect(b.querySelector(systemProbe)).rejects.toMatchObject(refused);
+    expect(delivered).not.toHaveBeenCalled();
+  }
+  const b = await prepare([window, content, card]);
+  await b.querySelector(systemProbe);
+  b.nativeHitTest.mockResolvedValue({
+    pid: 13,
+    node: { ...card, identifier: card.identifier + '2' },
+  });
+  await expect(b.tapPoint(systemTap)).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+  const stable = await prepare([window, content, card]);
+  await stable.querySelector(systemProbe);
+  await stable.tapPoint(systemTap);
+  expect(delivered).toHaveBeenCalledOnce();
+});
+
+test('a populated WebKit text view uses its own text hit and rechecks multiline focus', async () => {
+  const editor = { ...webInput, type: 'TextView' };
+  const glyph = {
+    ...webInput,
+    index: 2,
+    parentIndex: 1,
+    type: 'StaticText',
+    rect: { x: 10, y: 110, width: 50, height: 20 },
+  };
+  const nodes = [node, editor, glyph];
+  const b = setup(nodes, nodes);
+  b.nativeHitTest.mockResolvedValue({ pid: 42, node: editor });
+  vi.mocked(sendSimulatorText).mockClear();
+  const text = 'First\nSecond';
+  await b.fillPoint({ ...fill, target: editor, text });
+  const at = { x: 35, y: 120 };
+  expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
+  for (const call of b.nativeHitTest.mock.calls) expect(call.at(2)).toEqual(at);
+  expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13 }),
+    text,
+    { fill: { ...webIdentity, point: at, multiline: true } },
+  );
+});

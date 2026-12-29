@@ -33,7 +33,7 @@ import {
 import { scrollOnSimulator } from '../simulator-scroll.ts';
 import {
   isSameElement,
-  isHomeIcon,
+  isSpringBoardTarget,
   matchingReceiver,
   type NativeAxHit,
 } from '../native-ax/hit-test.ts';
@@ -126,9 +126,9 @@ export function bindNativeSimulatorInput(
     if (!matched) refuse('receiver is absent or ambiguous');
     if (
       app === SPRINGBOARD_BUNDLE_ID &&
-      (!prior || hit.pid !== pid || !isHomeIcon(tree, matched, pid))
+      (!prior || hit.pid !== pid || !isSpringBoardTarget(tree, matched, pid))
     )
-      refuse('a visible Home icon is required');
+      refuse('a visible Home icon or app switcher card is required');
     readSignal.throwIfAborted();
 
     return { proof: { app, point, hit, ownerPid: pid }, rect, nodes: snapshot.nodes, matched };
@@ -203,13 +203,35 @@ export function bindNativeSimulatorInput(
       );
     return keyboard.kind !== 'absent';
   }
-  function webField(node: RawSnapshotNode, ownerPid: number): WebField {
+  function editorPoint(node: RawSnapshotNode, tree: readonly RawSnapshotNode[]) {
+    if (node.type !== 'TextView' || !node.rect) return;
+    const glyph = tree.find(
+      (n) =>
+        n.parentIndex === node.index &&
+        n.pid === node.pid &&
+        n.role === node.role &&
+        n.type === 'StaticText' &&
+        n.rect &&
+        n.rect.width > 0 &&
+        n.rect.height > 0,
+    )?.rect;
+    if (!glyph) return;
+    // A blank editor center can miss WebKit. Aim inside the first rendered line.
+    const x = glyph.x + glyph.width / 2;
+    const y = glyph.y + Math.min(10, glyph.height / 2);
+    if (inside(node.rect, x, y)) return { x, y };
+  }
+  function webField(
+    node: RawSnapshotNode,
+    ownerPid: number,
+    tree: readonly RawSnapshotNode[],
+  ): WebField {
     const { pid, label, rect } = node;
     if (
       !pid ||
       pid === ownerPid ||
       node.role !== 'WebAccessibilityObjectWrapper' ||
-      (node.type !== 'TextField' && node.type !== 'SecureTextField') ||
+      (node.type !== 'TextField' && node.type !== 'SecureTextField' && node.type !== 'TextView') ||
       !label?.trim() ||
       !rect ||
       node.hittable !== true ||
@@ -221,7 +243,8 @@ export function bindNativeSimulatorInput(
       webPid: pid,
       label,
       secure: node.type === 'SecureTextField',
-      point: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+      ...(node.type === 'TextView' ? { multiline: true as const } : {}),
+      point: editorPoint(node, tree) ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
     };
   }
   async function resolveFill(app: string, point: Point, field: ElementTextTarget, text: string) {
@@ -233,20 +256,36 @@ export function bindNativeSimulatorInput(
       if (matched.type !== field.type) refuse('field type changed');
       return { proof, matched, fill };
     }
-    const { proof, matched } = await receiver(app, point, signal, await capture(app, signal, true));
+    const snapshot = await capture(app, signal, true);
+    const tree = readSnapshotCompleteTree(snapshot);
+    if (!tree) refuse('no complete web field tree');
+    const editor =
+      field.type === 'TextView'
+        ? tree.find((n) => n.pid === field.pid && isSameElement(n, field))
+        : undefined;
+    const { proof, matched } = await receiver(
+      app,
+      (editor && editorPoint(editor, tree)) ?? point,
+      signal,
+      snapshot,
+    );
     if (field.pid !== proof.hit.pid || !isSameElement(matched, field)) refuse('web field changed');
-    const fill = webField(matched, proof.ownerPid);
+    const fill = webField(matched, proof.ownerPid, tree);
     validateSimulatorText(text, fill);
     return { proof, matched, fill };
   }
   function focusedField(snapshot: SnapshotResult, pid: number) {
     const nodes = readSnapshotCompleteTree(snapshot) ?? snapshot.nodes;
     const fields = nodes?.filter(
-      (n) => n.focused && (n.type === 'TextField' || n.type === 'SecureTextField'),
+      (n) =>
+        n.focused &&
+        (n.type === 'TextField' ||
+          n.type === 'SecureTextField' ||
+          (n.role === 'WebAccessibilityObjectWrapper' && n.type === 'TextView')),
     );
     const field = fields?.[0];
     if (fields?.length === 1 && field?.role === 'WebAccessibilityObjectWrapper')
-      return webField(field, pid);
+      return webField(field, pid, nodes ?? []);
     if (
       !field?.identifier?.trim() ||
       fields?.length !== 1 ||
@@ -386,7 +425,9 @@ export function bindNativeSimulatorInput(
           execution?.surface === 'springboard' ||
           allowNonHittableCoordinateFallback ||
           (field.bundleId && field.bundleId !== app) ||
-          (field.type !== 'TextField' && field.type !== 'SecureTextField')
+          (field.type !== 'TextField' &&
+            field.type !== 'SecureTextField' &&
+            !(field.role === 'WebAccessibilityObjectWrapper' && field.type === 'TextView'))
         ) {
           throw discloseDispatch(
             new AppError(
@@ -487,7 +528,7 @@ export function bindNativeSimulatorInput(
           (proof.ownerPid !== proof.hit.pid || proof.app === SPRINGBOARD_BUNDLE_ID) &&
           options.holdMs !== 0
         )
-          refuse('web controls and Home icons support a single tap only');
+          refuse('web controls and SpringBoard targets support a single tap only');
         await press(proof, options.holdMs || 20);
       },
       longPressPoint: async ({

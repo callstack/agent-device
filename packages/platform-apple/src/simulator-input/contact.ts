@@ -73,7 +73,13 @@ export async function sendSimulatorContact(contact: SimulatorContact): Promise<v
   await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms);
 }
 
-export type WebField = Readonly<{ webPid: number; label: string; point: Point; secure: boolean }>;
+export type WebField = Readonly<{
+  webPid: number;
+  label: string;
+  point: Point;
+  secure: boolean;
+  multiline?: true;
+}>;
 export type FillField = Readonly<{ identifier: string; secure: boolean }> | WebField;
 function validField(field: FillField) {
   return 'webPid' in field
@@ -84,18 +90,20 @@ function validField(field: FillField) {
         Number.isFinite(field.point.y)
     : !!field.identifier.trim();
 }
-export function validateSimulatorText(text: string, fill?: FillField) {
+export function validateSimulatorText(text: string, fill?: FillField, focus?: WebField) {
+  const field = fill ?? focus;
+  const multiline = field && 'webPid' in field && field.multiline && !field.secure;
   if (
     (!fill && !text) ||
     (fill && !validField(fill)) ||
     (fill?.secure && /[^ -~]/u.test(text)) ||
     text.length > 1024 ||
-    /[\p{Cs}\p{Cc}\p{Zl}\p{Zp}]/u.test(text)
+    /[\p{Cs}\p{Cc}\p{Zl}\p{Zp}]/u.test(multiline ? text.replaceAll('\n', '') : text)
   ) {
     throw notSent(
       new AppError(
         'INVALID_ARGS',
-        'Use up to 1024 UTF-16 units without control characters. Secure fill requires printable ASCII.',
+        'Use up to 1024 UTF-16 units without control characters except LF in multiline web editors. Secure fill requires printable ASCII.',
       ),
     );
   }
@@ -127,7 +135,7 @@ export async function sendSimulatorText(
   const { fill, focus } = edit ?? {};
   if (focus && (focus.secure || !validField(focus)))
     throw notSent(new AppError('INVALID_ARGS', 'Invalid web focus.'));
-  validateSimulatorText(text, fill);
+  validateSimulatorText(text, fill, focus);
   await sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text, fill, focus }), 0);
 }
 

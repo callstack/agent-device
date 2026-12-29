@@ -1,5 +1,6 @@
 #import "NativeAxRuntime.h"
 #import "NativeAxClient.h"
+#import "WebEditorHit.h"
 
 // Clang exempts a main file from this check, and an imported one loses the exemption.
 #pragma clang diagnostic push
@@ -72,6 +73,7 @@
     return captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
   }
   id<NativeAxHitElement> element = [elementClass elementAtCoordinate:point withVisualPadding:NO];
+  if (element && element.pid != pid) element = webEditorHit((id)element, element.pid);
   id reference = [element respondsToSelector:@selector(elementRef)] ? (__bridge id)[element elementRef] : nil;
   id hit = NSNull.null;
   if (reference) {

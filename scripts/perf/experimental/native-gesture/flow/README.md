@@ -924,3 +924,24 @@ Set `Documents/scenario` to `web-text` and relaunch the fixture.
 The trace contained exactly these 18 input events. It records lengths only.
 The native `type` and `type-secure` scenarios each accepted fill, clear
 and Return. Each produced one Return callback.
+
+### Multiline WebKit and the app switcher
+
+On a disposable iPhone 17 with iOS 27.0, use the native-only checkout CLI
+and set the fixture scenario to `web-editor`. This run used the changes
+on top of `164793a002`. No runner was installed before or after the run.
+
+- Fill Notes (textarea) and Draft (contenteditable textbox) separately
+  with `First\nSecond`, append `\nCafé`, then replace with `Hello\nWorld`.
+  Use literal LF for each `\n`. The snapshots matched all six values.
+- Clear each editor. Notes cleared. Draft retained a single LF with the
+  caret at zero. The helper reported `edit-unconfirmed` and did not retry.
+- Relaunch. Fill both, then switch between populated editors and replace
+  both. Notes reported `Moved\nBack` and Draft reported `More\nText`.
+- Use `app-switcher`, `open --surface springboard` and `snapshot --raw`.
+  Press the full scene ID of the fixture card. Both trials restored the
+  expected process. A 150 ms hold refused before dispatch.
+
+An independent iOS 26.2 probe found the multiline trait on both editors.
+A blank textarea point could return no hit. That probe did not exercise
+the checkout CLI or prove card support on 26.2.

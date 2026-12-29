@@ -969,6 +969,8 @@ test('WebContent keeps its process and maps either measured WebKit coordinate sp
     [49, 'Name', true],
     [49, undefined, false],
     [50, 'Password', true],
+    [52, 'Notes', true],
+    [52, undefined, false],
   ] as const) {
     const field = decode(130, 73, 'WKContentView', false, false, type, name).nodes.at(-1);
     assert.equal(field?.hittable, hittable);

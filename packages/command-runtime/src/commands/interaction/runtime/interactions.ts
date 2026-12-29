@@ -456,7 +456,7 @@ function resolvedFillTarget(
   const node = resolved.kind === 'point' ? undefined : resolved.node;
   if (
     node?.role === 'WebAccessibilityObjectWrapper' &&
-    (node.type === 'TextField' || node.type === 'SecureTextField') &&
+    (node.type === 'TextField' || node.type === 'SecureTextField' || node.type === 'TextView') &&
     node.pid &&
     node.label &&
     node.rect
