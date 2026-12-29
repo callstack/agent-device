@@ -164,7 +164,7 @@ test.each([
       },
     );
     const flags = { ...approval, session: undefined, udid: undefined, ...target };
-    await expect(sendBuild(fakeBuilder(run), flags, client)).rejects.toHaveProperty(
+    await expect(sendBuild(fakeBuilder(run), flags, client, [])).rejects.toHaveProperty(
       'details.reason',
       'build_device_unavailable',
     );
@@ -486,7 +486,7 @@ test('keeps a device-free download returned during the cancellation grace period
   try {
     await withCapturedStderrAsync(async () => {
       const flags = { ...approval, session: undefined, udid: undefined };
-      const failure = await sendBuild(host, flags, client).catch((error) => error);
+      const failure = await sendBuild(host, flags, client, []).catch((error) => error);
       const file = path.join(root, 'app.tar.gz');
       expect(failure).toMatchObject({
         details: {

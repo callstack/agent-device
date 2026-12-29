@@ -133,10 +133,12 @@ export async function resolveRefInteractionTarget(
           node,
           tree,
           offscreenRefFailure(target.ref, params.action),
+          params.tap,
         ),
     },
     resolveTapPoint: (node) =>
       resolveNodeTouchPoint(node, nodes, {
+        tap: params.tap,
         invalidMessage: `Ref ${target.ref} has no usable bounds`,
         blockedTargetLabel: `Ref ${target.ref}`,
         blockedTargetDetails: { ref: `@${normalizeRef(target.ref) ?? node.ref}` },
@@ -185,7 +187,9 @@ async function resolveSnapshotForRef(
   // exactly the positional-coincidence retarget the frame model forbids. A stale
   // read is observable and recoverable; a stale mutation can act on the wrong
   // element. The caller re-observes (snapshot) or uses a selector.
-  if (outcome.kind !== 'resolved') throw refMissRefusal(outcome, target.ref);
+  if (outcome.kind !== 'resolved') {
+    throw refMissRefusal(outcome, target.ref, runtime.backend.platform);
+  }
   const capture = reconcileFreshObservation({
     platform: runtime.backend.platform,
     session,
@@ -315,6 +319,7 @@ export function tryResolveRefNode(
 function refMissRefusal(
   miss: Exclude<RefResolutionOutcome, { kind: 'resolved' }>,
   refInput: string,
+  platform: string,
 ): AppError {
   const ref = normalizeRef(refInput) ?? refInput;
   const refusal =
@@ -322,7 +327,11 @@ function refMissRefusal(
       ? new AppError('COMMAND_FAILED', `Ref ${refInput} has no usable bounds`, {
           reason: INTERACTION_ERROR_REASONS.targetBoundsInvalid.reason,
           ref,
-          hint: STALE_REF_HINT,
+          // A web snapshot measures no boxes, so observing again cannot help this form.
+          hint:
+            platform === 'web'
+              ? 'A web @ref has no bounds for this form. Use click, fill or hover on the @ref without options, or target the element by selector.'
+              : STALE_REF_HINT,
         })
       : new AppError('COMMAND_FAILED', `Ref ${refInput} not found`, {
           reason: INTERACTION_ERROR_REASONS.refNotFound.reason,

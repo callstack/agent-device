@@ -274,6 +274,55 @@ extension RunnerTests {
     XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
   }
 
+  /// A coordinate tap routed in place to SpringBoard must not run the optional pre-tap text-input
+  /// probe against SpringBoard (crawling `springboard.descendants` on physical iOS can stall past
+  /// the 30s watchdog) and must clear any preceding session-app typing witness before dispatch.
+  @MainActor
+  func testCoordinateTapOverSpringboardSkipsTextInputProbeAndClearsTypingWitness() throws {
+    app.launchArguments = ["--agent-device-text-entry-regression"]
+    bindRunnerHostAppInBackground()
+    defer {
+      textInputProbeIssueForTesting = nil
+      clearSnapshotXCTestChannelPenalty(reason: "test-cleanup")
+      unbindRunnerHostApp()
+      app.launchArguments = []
+    }
+    clearSnapshotXCTestChannelPenalty(reason: "fresh-runner")
+    mainOwned.processIdentifier = try XCTUnwrap(Self.processIdentifier(of: app))
+    rememberTextEntryTap(app.textFields["agent-device-hardware-keyboard-input"])
+    XCTAssertNotNil(textEntryTapWitness)
+
+    let overSpringboard = try runnerCommandFixture(
+      #"{"command":"tap","commandId":"tap-springboard-no-probe","appBundleId":"com.callstack.agentdevice.runner","x":200,"y":400,"synthesized":true}"#
+    )
+    guard case .context(let context) = prepareActiveCommandContext(command: overSpringboard) else {
+      return XCTFail("a tap over SpringBoard must prepare a context")
+    }
+    XCTAssertTrue(context.app === springboard)
+    XCTAssertTrue(context.servesSpringboard)
+
+    textInputProbeIssueForTesting = XCTIssue(
+      type: .assertionFailure,
+      compactDescription: "SpringBoard coordinate tap must not probe text inputs"
+    )
+    let (response, queries) = try countingElementQueries {
+      try executeOnMainPrepared(
+        command: overSpringboard,
+        activeApp: context.app,
+        activeAppBundleId: Self.springboardBundleId
+      )
+    }
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertNotNil(textInputProbeIssueForTesting, "skipping must bypass all optional text-input queries")
+    textInputProbeIssueForTesting = nil
+    if UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count == 1 {
+      XCTAssertEqual(queries, 0, "a sole-screen iPhone tap over SpringBoard must issue no XCTest element queries")
+    }
+    XCTAssertNil(textEntryTapWitness, "a SpringBoard tap must clear the preceding session app's typing witness")
+    XCTAssertEqual(app.state, .runningBackground)
+    XCTAssertNil(pendingTargetActivation)
+  }
+
   @MainActor
   func testMissingBundleCommandInvalidatesCompleteCachedTargetState() throws {
     app.launch()

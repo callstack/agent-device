@@ -1,5 +1,6 @@
 import type { RequestProgressEvent } from '@agent-device/contracts/progress';
-import type { ReplaySuiteResult } from '@agent-device/contracts/replay';
+import type { ReplayScriptSourceBundle, ReplaySuiteResult } from '@agent-device/contracts/replay';
+import { protectJunitSources } from './reporters/junit.ts';
 import {
   getReplayTestReporterExitCode,
   resolveReplayTestReporters,
@@ -16,6 +17,7 @@ import type {
 export type ReplayTestReporterRuntime = {
   reporters: ReplayTestReporter[];
   context: ReplayTestReporterContext;
+  protectSources(sources: readonly ReplayScriptSourceBundle[]): void;
   onProgress(event: RequestProgressEvent): void;
 };
 
@@ -63,6 +65,7 @@ export async function createReplayTestReporterRuntime(options: {
   return {
     reporters,
     context,
+    protectSources: (sources) => protectJunitSources(reporters, sources),
     onProgress(event) {
       // A command progress line (an upload, for one) is not a reporter event.
       if (event.type === 'command') runReplayTestCommandProgress(reporters, event.message, context);

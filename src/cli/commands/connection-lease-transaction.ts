@@ -1,5 +1,9 @@
+import type { CloudProviderSessionResult } from '@agent-device/contracts/observability';
 import { selectPlannedRuntimeUses } from '@agent-device/command-registry/planned-operations';
-import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import {
+  describeRefusedOperation,
+  resolveOpenApplicationRuntimeUse,
+} from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import {
   resolveDeviceReadinessRuntimePlan,
   resolveGestureRuntimePlan,
@@ -443,6 +447,28 @@ export async function releaseRemoteConnectionLease(
   return result;
 }
 
+/** A lease end is confirmed by its release or its absence. The host ends its own leases. */
+export async function endProviderLease(
+  client: AgentDeviceClient,
+  state: RemoteConnectionState,
+  daemonAuthToken: string | undefined,
+): Promise<{
+  released: boolean;
+  confirmed: boolean;
+  error?: string;
+  provider?: CloudProviderSessionResult;
+}> {
+  if (!state.leaseId || isHostAllocatedLease(state)) return { released: false, confirmed: true };
+  try {
+    const release = await releaseRemoteConnectionLease(client, state, daemonAuthToken);
+    const { released, absent, provider } = release;
+    return { released, confirmed: released || absent === true, provider };
+  } catch (error) {
+    if (isInactiveLeaseError(error)) return { released: false, confirmed: true };
+    return { released: false, confirmed: false, error: errorMessage(error) };
+  }
+}
+
 /**
  * Releases the lease of a proxy-front attachment through the hosted daemon that issued it. The
  * attachment token authorizes the release, so the connection's own daemon settings are not used.
@@ -640,15 +666,18 @@ async function requireProfileSupport(
       const fact = facts[operation];
       if (!fact) continue;
       const selected = subject ? runtimeSubjectFact(fact, subject) : fact;
-      if (!selected.available) return selected;
+      if (!selected.available) return { ...selected, operation };
     }
     return undefined;
   });
   const refusal = refusals[0];
   if (refusal && refusals.every(Boolean)) {
-    throw new AppError('UNSUPPORTED_OPERATION', `${step.command} is not supported on this device`, {
-      reason: refusal.reason,
-      hint: refusal.hint,
+    const { operation, reason } = refusal;
+    const { command, hint } = describeRefusedOperation(step.command, operation, refusal.hint);
+    throw new AppError('UNSUPPORTED_OPERATION', `${command} is not supported on this device`, {
+      reason,
+      hint,
+      dispatched: 'no',
     });
   }
 }

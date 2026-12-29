@@ -87,7 +87,7 @@ async function runnerFixture(
   return { session, provider, scoped, requests, warm, pinnedRead };
 }
 
-test('the warm probe finds the second host with two sends, and ordinary reads still preflight', async () => {
+test('the warm probe finds the second host with one send per registry host, and ordinary reads still preflight', async () => {
   const runner = await runnerFixture((command) =>
     ok({
       applicationState:
@@ -102,10 +102,11 @@ test('the warm probe finds the second host with two sends, and ordinary reads st
     foreground: { kind: 'foreground', host: secondHost },
     sessionId: runner.session.sessionId,
   });
-  expect(runner.requests.map(({ command, appBundleId }) => [command, appBundleId])).toEqual([
-    ['appState', firstHost.bundleId],
-    ['appState', secondHost.bundleId],
-  ]);
+  // The probe sends every registry host's read together, then answers in registry order, so the
+  // sends include the hosts the answer never waits for.
+  expect(runner.requests.map(({ command, appBundleId }) => [command, appBundleId])).toEqual(
+    IOS_SYSTEM_SURFACE_HOSTS.map((host) => ['appState', host.bundleId]),
+  );
   expect(runner.session.commandCharges.outstandingChargeCount).toBe(0);
   runner.requests.length = 0;
   await runner.scoped(async () => {

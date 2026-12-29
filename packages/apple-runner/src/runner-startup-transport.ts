@@ -6,7 +6,7 @@ import {
   AppError,
 } from '@agent-device/kernel/errors';
 import { Deadline, retryWithPolicy, classifyBootFailure, bootFailureHint } from './host.ts';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import type { BootFailureReason } from '@agent-device/provision-kit/boot-diagnostics';
 import {
   createRunnerCommandRouteResolver,
@@ -15,16 +15,15 @@ import {
 } from './runner-command-route.ts';
 import {
   classifyRunnerStartupFailure,
-  enrichRunnerStartupFailureWithDeviceStates,
   isRunnerCommandProvablyUnwritten,
   shouldRetainRunnerSession,
   isUsbmuxDeviceUnattachedError,
   RUNNER_CACHE_RECOVERY_HINT,
-  RUNNER_EXCHANGE_REASONS,
   runnerConnectFailureDetails,
   shouldRetryRunnerConnectError,
   type RunnerStartupFailureReason,
 } from './runner-error-classification.ts';
+import { enrichRunnerStartupFailureWithDeviceStates } from './runner-device-state-enrichment.ts';
 import {
   type RunnerCommand,
   requireTokenEnforcingRunner,
@@ -37,7 +36,7 @@ import {
   runnerSimulatorSetFailureDetails,
 } from './runner-device-set.ts';
 import { canFallBackFromUsbmux, postRunnerCommandOverRoute } from './runner-transport.ts';
-import type { TestmanagerdControlSessionStallResult } from './runner-testmanagerd-stall.ts';
+import type { PhysicalTestmanagerdLogRead } from './runner-testmanagerd-stall.ts';
 
 type RunnerProcessConnectionSession = Pick<
   RunnerSession,
@@ -48,7 +47,6 @@ type RunnerProcessConnectionSession = Pick<
   | 'runnerLogPath'
   | 'state'
   | 'xctestrunArtifact'
-  | 'launchedAtMs'
 >;
 export type RunnerConnectionSession = RunnerProcessConnectionSession;
 
@@ -71,6 +69,30 @@ function buildRunnerSessionTerminalError(session: RunnerConnectionSession, port:
 }
 
 export const RUNNER_STARTUP_TIMEOUT_MS = 45_000;
+/**
+ * Physical Apple devices run `XCTAutomationSupport`'s 60-second `enabling automation mode`
+ * waiter during XCTest runner launch. Aborting `xcodebuild` at the 45-second simulator ceiling
+ * interrupts that handshake mid-flight and can leave on-device `testmanagerd` unresponsive until
+ * reboot; 75 seconds lets XCTest complete or surface its own error while staying below the
+ * 90-second default daemon request timeout.
+ */
+export const RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS = 75_000;
+
+export function isPhysicalAppleRunnerDevice(
+  device?: Pick<DeviceInfo, 'kind' | 'platform' | 'target' | 'appleOs'>,
+): boolean {
+  return Boolean(device && device.kind === 'device' && !isMacOs(device));
+}
+
+export function resolveDefaultRunnerStartupTimeoutMs(
+  device?: Pick<DeviceInfo, 'kind' | 'platform' | 'target' | 'appleOs'>,
+): number {
+  if (isPhysicalAppleRunnerDevice(device)) {
+    return RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS;
+  }
+  return RUNNER_STARTUP_TIMEOUT_MS;
+}
+
 const RUNNER_CONNECT_ATTEMPT_INTERVAL_MS = 250;
 const RUNNER_CONNECT_RETRY_BASE_DELAY_MS = 300;
 const RUNNER_CONNECT_RETRY_MAX_DELAY_MS = 2_000;
@@ -85,7 +107,7 @@ export async function waitForRunner(
   endpoint: RunnerEndpoint,
   command: RunnerCommand,
   logPath?: string,
-  timeoutMs: number = RUNNER_STARTUP_TIMEOUT_MS,
+  timeoutMs: number = resolveDefaultRunnerStartupTimeoutMs(device),
   session?: RunnerConnectionSession,
   signal?: AbortSignal,
 ): Promise<Response> {
@@ -181,7 +203,16 @@ export async function waitForRunner(
       commandMayHaveBeenWritten,
     );
   }
-  const testmanagerdStall = await resolveTimedOutTestmanagerdStall(device, session);
+  const derivedPath = session?.xctestrunArtifact?.derived;
+  const launchedAtMs = session?.launch.local?.lease.createdAtMs;
+  const testmanagerdLog =
+    device.kind === 'device' && derivedPath && launchedAtMs !== undefined
+      ? (await import('./runner-testmanagerd-stall.ts')).readPhysicalTestmanagerdLog({
+          device,
+          derivedPath,
+          launchedAtMs,
+        })
+      : undefined;
   throw withRunnerWriteEvidence(
     buildRunnerConnectError({
       device,
@@ -190,31 +221,10 @@ export async function waitForRunner(
       logPath,
       lastError,
       session,
-      testmanagerdStall,
+      testmanagerdLog,
     }),
     commandMayHaveBeenWritten,
   );
-}
-
-async function resolveTimedOutTestmanagerdStall(
-  device: DeviceInfo,
-  session?: RunnerConnectionSession,
-): Promise<{ stall: TestmanagerdControlSessionStallResult; hint: string } | undefined> {
-  if (device.kind !== 'device' || !session?.xctestrunArtifact?.derived || !session.launchedAtMs) {
-    return undefined;
-  }
-  const {
-    readPhysicalTestmanagerdControlSessionStall,
-    RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT,
-  } = await import('./runner-testmanagerd-stall.ts');
-  const stall = readPhysicalTestmanagerdControlSessionStall({
-    device,
-    derivedPath: session.xctestrunArtifact.derived,
-    launchedAtMs: session.launchedAtMs,
-  });
-  return stall.stalled
-    ? { stall, hint: RUNNER_TESTMANAGERD_CONTROL_SESSION_STALLED_HINT }
-    : undefined;
 }
 
 function canceledRunnerConnect(commandMayHaveBeenWritten: boolean): AppError {
@@ -497,10 +507,12 @@ function resolveRunnerLaunchLogCause(params: {
   message: string;
   output: string;
   device: DeviceInfo;
+  port: number;
 }): RunnerLaunchLogCause | undefined {
   const classified = classifyRunnerStartupFailure(
     new AppError('COMMAND_FAILED', params.message, {
       stderr: params.output,
+      port: params.port,
       ...runnerLaunchLogClassificationDetails(params.device),
     }),
   );
@@ -509,44 +521,6 @@ function resolveRunnerLaunchLogCause(params: {
     message: `${params.message}: ${classified.messageSuffix}`,
     reason: classified.reason,
     hint: classified.hint,
-  };
-}
-
-function resolveRunnerConnectCause(params: {
-  device: DeviceInfo;
-  message: string;
-  output: string;
-  testmanagerdStall?: { stall: TestmanagerdControlSessionStallResult; hint: string };
-}):
-  | Readonly<{
-      message: string;
-      reason: string;
-      hint: string;
-      source: 'launch_log';
-    }>
-  | Readonly<{
-      message: string;
-      reason: string;
-      hint: string;
-      source: 'testmanagerd_stall';
-      testmanagerdLogPath: string;
-    }>
-  | undefined {
-  const launchLogCause = resolveRunnerLaunchLogCause({
-    message: params.message,
-    output: params.output,
-    device: params.device,
-  });
-  if (launchLogCause) {
-    return { ...launchLogCause, source: 'launch_log' };
-  }
-  if (!params.testmanagerdStall?.stall.stalled) return undefined;
-  return {
-    message: `${params.message}: physical iOS device testmanagerd stopped replying to control session initiation`,
-    reason: RUNNER_EXCHANGE_REASONS.testmanagerdControlSessionStalled.reason,
-    hint: params.testmanagerdStall.hint,
-    source: 'testmanagerd_stall',
-    testmanagerdLogPath: params.testmanagerdStall.stall.testmanagerdLogPath,
   };
 }
 
@@ -559,28 +533,38 @@ function buildRunnerConnectError(params: {
   session?: RunnerConnectionSession;
   /** The launch tail already read for this decision; read here when it is absent. */
   launchLogOutput?: string;
-  /** Post-deadline testmanagerd control-session stall read; never populated mid-handshake. */
-  testmanagerdStall?: { stall: TestmanagerdControlSessionStallResult; hint: string };
+  /** Post-deadline physical testmanagerd.log read; never populated mid-handshake. */
+  testmanagerdLog?: PhysicalTestmanagerdLogRead;
 }): AppError {
   const { device, port, url, logPath, lastError, session } = params;
   const message = 'Runner did not accept connection';
-  const cause = resolveRunnerConnectCause({
-    device,
+  const launchLogCause = resolveRunnerLaunchLogCause({
     message,
     output:
       params.launchLogOutput ?? session?.launch.readLogTail(RUNNER_EARLY_EXIT_LOG_TAIL_BYTES) ?? '',
-    testmanagerdStall: params.testmanagerdStall,
+    device,
+    port,
   });
-  if (!cause && lastError instanceof AppError && shouldRetainRunnerSession(lastError))
+  if (!launchLogCause && lastError instanceof AppError && shouldRetainRunnerSession(lastError))
     return lastError;
+  const testmanagerdCause =
+    !launchLogCause && params.testmanagerdLog
+      ? resolveRunnerLaunchLogCause({
+          message,
+          output: params.testmanagerdLog.text,
+          device,
+          port,
+        })
+      : undefined;
+  const cause = launchLogCause ?? testmanagerdCause;
   const error = new AppError('COMMAND_FAILED', cause?.message ?? message, {
     port,
     url,
     // A cause read from the launch log has to name the file the reader can check it against; the
     // request's own log is not necessarily that file (#2681).
-    logPath: cause?.source === 'launch_log' ? (session?.runnerLogPath ?? logPath) : logPath,
-    ...(cause?.source === 'testmanagerd_stall'
-      ? { testmanagerdLogPath: cause.testmanagerdLogPath }
+    logPath: launchLogCause ? (session?.runnerLogPath ?? logPath) : logPath,
+    ...(testmanagerdCause && params.testmanagerdLog
+      ? { testmanagerdLogPath: params.testmanagerdLog.logPath }
       : {}),
     lastError: lastError ? String(lastError) : undefined,
     reason:
@@ -634,7 +618,12 @@ export async function buildLocalRunnerEarlyExitError(
     context: { platform: 'ios', phase: 'connect' },
   });
   const simulatorSet = runnerSimulatorSetFailureDetails(session.device);
-  const launchLogCause = resolveRunnerLaunchLogCause({ message, output, device: session.device });
+  const launchLogCause = resolveRunnerLaunchLogCause({
+    message,
+    output,
+    device: session.device,
+    port,
+  });
   // exec-guard-allow: xcodebuild can exit 0 and still count as an early exit;
   // the trio is nested tool context under `xcodebuild`, classified into
   // `reason`/`hint` above — not a process-exit wrap.

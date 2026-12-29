@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { resolveRemoteConfigPath, resolveRemoteConfigProfile } from './remote-config-core.ts';
 import type { RemoteConfigProfile } from './remote-config-schema.ts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError } from '@agent-device/kernel/errors';
 import {
   deviceIdentityFlag,
   isDeviceTarget,
@@ -276,6 +276,45 @@ export function readRemoteConnectionState(options: {
 }): RemoteConnectionState | null {
   const observed = observeRemoteConnectionState(options);
   return observed.kind === 'valid' ? observed.state : null;
+}
+
+/**
+ * The session of every valid saved connection, or the refusal for a file that is damaged or not at a
+ * path of the session it names. Reads only.
+ */
+export function listRemoteConnectionSessions(stateDir: string): Array<string | AppError> {
+  if (lacksRemoteConnectionRecords(stateDir)) return [];
+  const recordsDir = remoteConnectionRecordsDir(stateDir);
+  const names = fs.readdirSync(recordsDir).filter((name) => name.endsWith('.json'));
+  return names.flatMap((name) => listedSession(stateDir, path.join(recordsDir, name)) ?? []);
+}
+
+function listedSession(stateDir: string, source: string): string | AppError | undefined {
+  const file = readRecordFile(source);
+  if (file.kind === 'absent') return undefined;
+  const fileSession = path.basename(source, '.json');
+  if (file.kind === 'unknown') return recordOwnerUnknownError(fileSession, source, file.cause);
+  const { session, record } = file;
+  if (source === activeConnectionStatePath(stateDir) && isActiveSessionPointer(record)) {
+    return undefined;
+  }
+  if (observedRemoteConnectionState(session, source, record).kind === 'invalid') {
+    return recordOwnerUnknownError(session, source, 'The file holds no valid connection.');
+  }
+  const recordsDir = path.dirname(source);
+  const ownPath =
+    canonicalRemoteConnectionStatePath(recordsDir, session) === source ||
+    isMovableLegacyRecord(recordsDir, source, file);
+  try {
+    // A case-sensitive disk can hold an older name that the session's own lookup never opens.
+    if (ownPath && observeRemoteConnectionState({ stateDir, session }).kind === 'valid') {
+      return session;
+    }
+  } catch (error) {
+    return asAppError(error);
+  }
+  const message = 'The saved connection belongs to a different session.';
+  return sessionMismatchError(fileSession, source, message);
 }
 
 export function observeRemoteConnectionState(options: {

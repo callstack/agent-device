@@ -182,6 +182,9 @@ extension RunnerTests {
 
   func readModalValue<T>(deadline: Date, _ fetch: () -> T) throws -> T {
     guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+    modalReadCountForTesting += 1
+#endif
     let (result, exception) = catchingObjCException(fallback: nil as T?) { fetch() }
     guard exception == nil, let result else { throw ModalReadFailure.queryFailed }
     guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }

@@ -309,6 +309,21 @@ test('a repeated single tap keeps running where the owner refuses a hold and has
   ]);
 });
 
+test('a jittered press carries no element handle', async () => {
+  const tap = vi.fn(async () => undefined);
+  const operations = bindSharedSeries(holdRefused(), { tap });
+
+  await operations.tapPoint!({
+    point: { x: 630, y: 30, ref: 'e1' },
+    options: { ...pressOptions, count: 2, jitterPx: 20 },
+  });
+
+  expect(tap.mock.calls).toEqual([
+    [630, 30],
+    [650, 30],
+  ]);
+});
+
 // The mechanic is read off the interactor, so an owner written as a class has to keep its own
 // receiver: both provider interactors are classes that reach their session through `this`.
 test('the fused double-click keeps the interactor as its receiver', async () => {

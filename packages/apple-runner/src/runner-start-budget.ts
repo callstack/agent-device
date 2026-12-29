@@ -1,4 +1,5 @@
-import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { resolveDefaultRunnerStartupTimeoutMs } from './runner-startup-transport.ts';
 import {
   AppError,
   createRequestCanceledError,
@@ -204,13 +205,17 @@ function emitDetachedRunnerStartFailed(error: unknown): void {
 /**
  * What the launched runner has to answer its first command, measured from launch. An explicit
  * `startupTimeoutMs` bounds the whole start, readiness included, so readiness gets what is left of
- * it. A defaulted start keeps the runner's own readiness window ({@link RUNNER_STARTUP_TIMEOUT_MS}):
+ * it. A defaulted start keeps the runner's own readiness window ({@link resolveDefaultRunnerStartupTimeoutMs}):
  * the default budget is sized for a cold build, and a runner that never answers must not be joined
  * for the rest of it. Neither exceeds what the start budget has left.
  */
-export function resolveRunnerLaunchReadinessMs(budget: RunnerStartBudget): number {
+export function resolveRunnerLaunchReadinessMs(
+  budget: RunnerStartBudget,
+  device?: Pick<DeviceInfo, 'kind' | 'platform' | 'target' | 'appleOs'>,
+): number {
   const remainingMs = Math.floor(budget.phase.deadline?.remainingMs() ?? budget.timeoutMs);
-  return budget.explicit ? remainingMs : Math.min(RUNNER_STARTUP_TIMEOUT_MS, remainingMs);
+  const defaultWindowMs = resolveDefaultRunnerStartupTimeoutMs(device);
+  return budget.explicit ? remainingMs : Math.min(defaultWindowMs, remainingMs);
 }
 
 /**

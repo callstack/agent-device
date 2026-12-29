@@ -2,7 +2,7 @@
 // server here so it can always be reaped before its directory is removed.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { statSync, renameSync } from 'node:fs';
+import { renameSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import path from 'node:path';
@@ -30,8 +30,8 @@ function stop() {
 process.once('disconnect', stop);
 if (!process.connected) stop();
 async function listening() {
-  if (!port) return statSync(socket, { throwIfNoEntry: false })?.isSocket();
-  const probe = createConnection({ host: '127.0.0.1', port });
+  // The socket file exists before the server listens on it, so only a connection proves readiness.
+  const probe = createConnection(port ? { host: '127.0.0.1', port } : { path: socket });
   try {
     await once(probe, 'connect');
     return true;

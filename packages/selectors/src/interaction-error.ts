@@ -91,6 +91,17 @@ export function sparseFindRefusal(verdict: SnapshotQualityVerdict) {
   } as const;
 }
 
+/** The message and details both `find` routes publish when nothing matches. */
+export function findNoMatchRefusal() {
+  return {
+    message: 'find did not match any element',
+    details: {
+      reason: INTERACTION_ERROR_REASONS.selectorNotFound.reason,
+      hint: 'Run snapshot -i to see current elements and refs, or scroll first if the element may be off-screen.',
+    },
+  } as const;
+}
+
 /** The part of a covered node a refusal reports. */
 type CoveredNodeFacts = Pick<SnapshotAddressableNode, 'ref' | 'interactionBlocked' | 'coveredBy'>;
 

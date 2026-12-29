@@ -195,6 +195,23 @@ static NSArray *siblingNodes(NSString *scenario)
               @"UIAccessibilitySnapshotKeyElement": element,
               @"UIAccessibilitySnapshotKeyChildren": @[] };
   }
+  if ([captureScenario hasPrefix:@"keyboard-"]) {
+    // The responder read asks for one attribute of the app element alone.
+    if ([options[@"maxDepth"] isEqual:@0]) {
+      BOOL named = ![captureScenario isEqual:@"keyboard-no-responder"];
+      return @{ @"UIAccessibilitySnapshotKeyAttributes": named ? @{ @0: [FixtureElement new] } : @{} };
+    }
+    // The numbers of the frame, automation type and traits attributes; 19 is a keyboard, bit 21 is focus.
+    BOOL focused = [captureScenario isEqual:@"keyboard-focused-input"];
+    NSDictionary *input = @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @8: @(focused ? 1ULL << 21 : 0) },
+                             @"UIAccessibilitySnapshotKeyChildren": @[] };
+    NSDictionary *window = @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @6: [NSObject new], @7: @19 },
+                              @"UIAccessibilitySnapshotKeyChildren": focused ? @[ input ] : @[] };
+    return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @2: @"fixture app" },
+              @"UIAccessibilitySnapshotKeyElement": element,
+              @"UIAccessibilitySnapshotKeyChildrenCount": [captureScenario isEqual:@"keyboard-cut-tree"] ? @10 : @1,
+              @"UIAccessibilitySnapshotKeyChildren": @[ window ] };
+  }
   if (replacementApplication) primaryApplication = replacementApplication;
   if ([captureScenario hasPrefix:@"duo-"]) {
     // The dimming view's interaction probe is the last native read, after the acquisition's proof.
@@ -242,13 +259,16 @@ static void showFoldedDevice(BOOL folded)
 {
   panelReads++;
   if (foldsDuringRead && panelReads > 1) fixturePanels.firstObject.lit = YES;
-  return fixturePanels;
+  // Each read measures new panels, so a later read cannot change the panel that an earlier one accepted.
+  NSMutableArray<SnapshotBridgePanel *> *panels = [NSMutableArray array];
+  for (SnapshotBridgePanel *panel in fixturePanels) [panels addObject:fixturePanel(panel.points, panel.primary, panel.lit)];
+  return fixturePanels ? panels : nil;
 }
 - (BOOL)contentIsTurnedOnPanel:(SnapshotBridgePanel *)panel
 {
-  require(panel == fixturePanels.lastObject, @"only the matched secondary panel may be asked for its orientation");
+  require(panel.displayId == fixturePanels.lastObject.displayId, @"only the matched secondary panel may be asked for its orientation");
   orientationReads++;
-  return [captureScenario isEqual:@"duo-turned"] || (turnsDuringRead && orientationReads > 1);
+  return [captureScenario hasPrefix:@"duo-turned"] != (turnsDuringRead && orientationReads > 1);
 }
 - (BOOL)assertAutomationMode:(BOOL)wanted { return YES; }
 @end
@@ -466,6 +486,18 @@ int main(int argc, const char *argv[])
     } else if ([scenario isEqual:@"unavailable"] || [scenario isEqual:@"rejected"]) {
       expectedCaptures = [scenario isEqual:@"rejected"] ? 3 : 1;
       expectedCode = @"application-server-unavailable";
+    } else if ([scenario hasPrefix:@"keyboard-"]) {
+      // Only a complete tree with a keyboard and no focused node costs the responder read.
+      BOOL duo = [scenario isEqual:@"keyboard-hidden-input-duo"];
+      BOOL refused = duo || [scenario isEqual:@"keyboard-hidden-input"];
+      systemApplicationElement = system;
+      system.frame = target.frame = CGRectMake(0, 0, 820, 1180);
+      if (duo) {
+        fixtureWindowFrame = CGRectMake(0, 0, 669, 951);
+        showFoldedDevice(NO);
+      }
+      expectedCode = refused ? @"keyboard-focus-outside-tree" : nil;
+      expectedCaptures = refused || [scenario isEqual:@"keyboard-no-responder"] ? 2 : 1;
     } else if ([scenario isEqualToString:@"stable"] || [scenario hasPrefix:@"siblings-"]) {
       expectedCaptures = 1;
     } else if ([scenario isEqualToString:@"full-screen"] || [scenario isEqualToString:@"windowed"]) {
@@ -490,15 +522,15 @@ int main(int argc, const char *argv[])
       if ([scenario isEqual:@"duo-one-panel"]) fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, YES) ];
       if ([scenario isEqual:@"duo-unmeasured"]) fixturePanels = nil;
       foldsDuringRead = [scenario isEqual:@"duo-folds-during-read"];
-      turnsDuringRead = [scenario isEqual:@"duo-turns-during-read"];
-      BOOL turned = [scenario isEqual:@"duo-turned"];
+      turnsDuringRead = [scenario hasPrefix:@"duo-turn"] && [scenario hasSuffix:@"-during-read"];
       // AXRuntime reports the full panel for a Split View pane too; only the pane's own window is narrow.
-      BOOL pane = [scenario isEqual:@"duo-split-pane"];
-      BOOL landscape = pane || [scenario isEqual:@"duo-landscape"];
+      BOOL pane = [scenario hasSuffix:@"split-pane"];
+      BOOL landscape = pane || [scenario containsString:@"landscape"];
       fixtureWindowFrame = pane ? CGRectMake(0, 0, 469, 669) : landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
-      BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded"] containsObject:scenario];
-      expectedCode = served ? nil : landscape || turned ? @"window-coordinate-space-unresolved" : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : @"app-window-not-full-screen";
-      expectedCaptures = served || landscape || foldsDuringRead || turnsDuringRead ? 1 : 0;
+      BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded", @"duo-turned-landscape"] containsObject:scenario];
+      BOOL unspanned = landscape || [scenario isEqual:@"duo-turned-upright-window"];
+      expectedCode = served ? nil : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : unspanned ? @"window-coordinate-space-unresolved" : @"app-window-not-full-screen";
+      expectedCaptures = served || unspanned || foldsDuringRead || turnsDuringRead ? 1 : 0;
     } else if ([scenario hasPrefix:@"owner-lost-"]) {
       replacementApplication = system;
       expectedCode = @"foreground-owner-changed";
@@ -537,6 +569,7 @@ int main(int argc, const char *argv[])
     BOOL exactFit = [scenario isEqual:@"wide-exact"];
     NSUInteger maxNodes = [scenario isEqual:@"runtime-budget"] ? 1000 : 10;
     if ([scenario hasPrefix:@"wide-"] || [scenario isEqual:@"depth-nodes"]) maxNodes = exactFit ? 11 : 3;
+    if ([scenario isEqual:@"keyboard-cut-tree"]) maxNodes = 2;
     SnapshotBridgeRead read = {
       .maxDepth = [scenario isEqual:@"zero-depth"] ? 0 : [scenario isEqual:@"depth-bound"] ? 4 : 8,
       .maxNodes = maxNodes,
@@ -589,6 +622,9 @@ int main(int argc, const char *argv[])
         }
       } else require([result[@"tree"][@"XC_kAXXCAttributeLabel"] isEqual:@"fixture app"], @"stable capture must publish the materialized app tree");
     }
+    if ([scenario isEqual:@"keyboard-cut-tree"]) {
+      require([result[@"truncated"] boolValue] && [result[@"tree"][@"XC_kAXXCAttributeChildren"] count] == 1, @"the cut tree must keep its keyboard");
+    }
     require(captureCount == expectedCaptures, @"covered apps must be refused before native acquisition");
     if ([scenario isEqual:@"wide-tree-children"]) {
       require([requestedAttributes containsObject:@2], @"the native read must request labels");
@@ -597,7 +633,11 @@ int main(int argc, const char *argv[])
     // One read answers ownership and window placement before acquisition, the first request needs no
     // read of its own, each later request reads once, and so does the check after acquisition.
     if (expectedCode && [expectedCode isEqual:@"app-window-not-full-screen"]) require(orientationReads == 0, @"a window that fills no secondary panel must not cost an orientation read");
-    if ([scenario isEqual:@"duo-turned"]) require(orientationReads == 1, @"a turned panel is refused by its first orientation read");
+    if ([scenario isEqual:@"duo-turned-landscape"]) {
+      CGRect root = CGRectNull;
+      CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)result[@"tree"][@"XC_kAXXCAttributeFrame"], &root);
+      require(CGRectEqualToRect(root, CGRectMake(0, 0, 951, 669)), @"a turned root must take the box of its first window");
+    }
     if ([scenario isEqual:@"full-screen"]) require(panelReads == 0, @"an app that fills the system app's screen must not cost a panel read");
     if ([scenario isEqual:@"stable"]) require(primaryAppReads == 2, @"a one-request capture reads the primary app twice");
     if ([scenario isEqual:@"wide-continuation"]) require(primaryAppReads == 3, @"a continuation reads the primary app once more");

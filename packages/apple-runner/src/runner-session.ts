@@ -40,7 +40,7 @@ import {
   RUNNER_ERROR_REASONS,
   type RunnerEndpoint,
 } from './runner-contract.ts';
-import { enrichRunnerStartupFailureWithDeviceStates } from './runner-error-classification.ts';
+import { enrichRunnerStartupFailureWithDeviceStates } from './runner-device-state-enrichment.ts';
 import { isRunnerReadinessProbeCommand } from './runner-command-traits.ts';
 import {
   prepareRunnerLeaseForStartup,
@@ -365,13 +365,12 @@ async function startRunnerSessionWithLease(
     endpoint,
     xctestrunArtifact,
     runnerLogPath,
-    launchedAtMs: Date.now(),
     launch: runnerProcess.launch,
     state: 'starting',
     commandCharges: new RunnerCommandAccounting(),
     startupRetryWake: runnerProcess.startupRetryWake,
     launchDeadline: Deadline.fromTimeoutMs(
-      (await import('./runner-start-budget.ts')).resolveRunnerLaunchReadinessMs(budget),
+      (await import('./runner-start-budget.ts')).resolveRunnerLaunchReadinessMs(budget, device),
     ),
     startupTimings,
     startupDeviceStates: deviceStates,

@@ -202,15 +202,15 @@ test('a leaf that can set a setting can be refused the right to read one back', 
 });
 
 /**
- * `alert`'s retired admission was the host-or-simulator closure widened by one leaf: physical
- * iOS, whose XCTest alert path is device-verified. Every other physical Apple leaf stays closed
- * exactly as `supportsAlertSurface` left it.
+ * `alert`'s retired admission was the host-or-simulator closure widened by physical iOS. The
+ * physical iPad joins it, because it shares the iPhone's runner profile. Every other physical
+ * Apple leaf stays closed exactly as `supportsAlertSurface` left it.
  */
 test.each([
   { appleOs: 'ios', kind: 'simulator', expected: true },
   { appleOs: 'ios', kind: 'device', expected: true },
   { appleOs: 'ipados', kind: 'simulator', expected: true },
-  { appleOs: 'ipados', kind: 'device', expected: false },
+  { appleOs: 'ipados', kind: 'device', expected: true },
   { appleOs: 'tvos', kind: 'simulator', expected: true },
   { appleOs: 'tvos', kind: 'device', expected: false },
   { appleOs: 'visionos', kind: 'simulator', expected: true },

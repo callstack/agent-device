@@ -37,6 +37,8 @@ test('classifyBootFailure reads stderr from AppError details', () => {
 test('bootFailureHint returns actionable guidance', () => {
   const hint = bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT');
   assert.equal(hint.includes('xcodebuild logs'), true);
+  assert.match(hint, /target device is unlocked and responsive/);
+  assert.doesNotMatch(hint, /simulator/i);
 });
 
 const HINT_CASES = [

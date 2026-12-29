@@ -190,7 +190,7 @@ const snapshotKindUnavailable = unavailableFact(
 );
 const snapshotCustomActionsUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'Re-run without --actions, or target an iOS simulator.',
+  'Re-run without --actions, or target an iOS simulator or a physical iPhone or iPad.',
 );
 const viewportUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,

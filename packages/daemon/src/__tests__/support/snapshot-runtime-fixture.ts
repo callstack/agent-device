@@ -4,7 +4,10 @@ import {
   narrowDeviceBinding,
   providerRuntimeOwner,
 } from '@agent-device/contracts/platform-runtime';
-import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
+import type {
+  PlatformRuntimeHost,
+  PlatformRuntimeOperations,
+} from '@agent-device/contracts/platform-runtime-operations';
 import { daemonPlatformServicesFixture } from './platform-services-fixture.ts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import { legacyDispatchCapture } from './legacy-snapshot-capture-fixture.ts';
@@ -35,7 +38,7 @@ import {
   isMacOs,
   type DeviceInfo,
 } from '@agent-device/kernel/device';
-import { applePlugin } from '@agent-device/platform-apple';
+import { applePlugin, runtimeModule as appleRuntimeModule } from '@agent-device/platform-apple';
 import { textSizeSettingPayload } from '@agent-device/contracts/settings';
 import { type DispatchContext } from '../../core/dispatch-context.ts';
 import { getRequestSignal } from '@agent-device/host-kit/request';
@@ -249,6 +252,16 @@ function alertCell(device: DeviceInfo) {
   return isApplePlatform(device.platform) ? ({ available: true } as const) : alertUnavailable;
 }
 
+/** The Apple owner's own fact: a copy of its rule would keep passing after the rule changed. */
+async function appleCustomActionsFact(device: DeviceInfo) {
+  const host = {
+    hostEnvironment: { env: {}, cwd: process.cwd() },
+    screenRecording: { apple: { availability: async () => ({ available: true }) } },
+  } as unknown as PlatformRuntimeHost;
+  const facts = await (await appleRuntimeModule.loadRuntime(host)).inspectFacts(device);
+  return facts.operations.captureSnapshotWithCustomActions;
+}
+
 async function snapshotFacts(device: DeviceInfo): Promise<RuntimeFacts<PlatformRuntimeOperations>> {
   const base = await unavailableDeviceRuntimeGateway.inspectFacts(device);
   const providerOwned = isActiveProviderDevice(device);
@@ -256,7 +269,7 @@ async function snapshotFacts(device: DeviceInfo): Promise<RuntimeFacts<PlatformR
   const customActionsUnavailable = {
     available: false,
     reason: 'unsupported-platform-leaf',
-    hint: 'Re-run without --actions, or target an iOS simulator.',
+    hint: 'Re-run without --actions, or target an iOS simulator or a physical iPhone or iPad.',
   } as const;
   const activeAppRequired = {
     available: false,
@@ -273,8 +286,9 @@ async function snapshotFacts(device: DeviceInfo): Promise<RuntimeFacts<PlatformR
       ...screenshotRuntimeOperationFacts({ capture: available }),
       ...snapshotRuntimeOperationFacts({
         capture: available,
-        customActions:
-          isIosFamily(device) && device.kind === 'simulator' ? available : customActionsUnavailable,
+        customActions: isApplePlatform(device.platform)
+          ? await appleCustomActionsFact(device)
+          : customActionsUnavailable,
         withoutActiveApp: providerOwned || !isIosFamily(device) ? available : activeAppRequired,
       }),
       ...settingsFacts(device),

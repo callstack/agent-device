@@ -81,6 +81,26 @@ export function agentBrowserJsonResult(value: unknown, exitCode = 0): ExecResult
   return { stdout: JSON.stringify(value), stderr: '', exitCode };
 }
 
+/**
+ * The answer to one `batch --bail`: an entry per command up to and including the first whose
+ * leading words are `failOn`, which the backend refuses.
+ */
+export function agentBrowserBatchResult(
+  stdin: string | Buffer | undefined,
+  failOn?: string,
+): ExecResult {
+  const commands = JSON.parse(String(stdin)) as string[][];
+  const failedAt = commands.findIndex((command) => command.join(' ').startsWith(failOn ?? '\0'));
+  const entries = commands
+    .slice(0, failedAt < 0 ? commands.length : failedAt + 1)
+    .map((command, index) =>
+      index === failedAt
+        ? { command, success: false, result: null, error: 'refused' }
+        : { command, success: true, result: {} },
+    );
+  return agentBrowserJsonResult(entries, failedAt < 0 ? 0 : 1);
+}
+
 /** A web provider whose every operation succeeds with nothing; a test overrides the ones it reads. */
 export function makeWebProvider(overrides: Partial<WebProvider> = {}): WebProvider {
   return {

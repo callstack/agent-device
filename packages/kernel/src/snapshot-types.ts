@@ -226,6 +226,11 @@ type SnapshotNodeFields = {
   importantForAccessibility?: boolean;
   /** UIKit `isUserInteractionEnabled`; absent means the producer did not read it, not false. */
   userInteractionEnabled?: boolean;
+  /**
+   * UIKit accessibility hit-test point (`XC_kAXXCAttributeVisiblePoint`), published when a node
+   * outside an enclosing scroll container's frame was proven visible on screen.
+   */
+  visiblePoint?: Point;
   hittable?: boolean;
   clickable?: boolean;
   focusable?: boolean;

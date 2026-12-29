@@ -106,8 +106,18 @@ extension RunnerTests {
       return
     }
     NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_RETAP x=%.1f y=%.1f", frame.midX, frame.midY)
-    _ = try tapAt(app: app, x: frame.midX, y: frame.midY)
+    try tapInputAgain(app: app, point: CGPoint(x: frame.midX, y: frame.midY))
     _ = waitForTextEntryFocus(app: app, element: element, timeout: TextEntryTiming.readinessTimeout)
+  }
+
+  /// A tap after the focus tap. That tap can raise a keyboard over the input, where another tap would
+  /// press a key, so a covered point is not tapped.
+  func tapInputAgain(app: XCUIApplication, point: CGPoint) throws {
+    if visibleKeyboardFrame(app: app)?.contains(point) == true {
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_RETAP skipped reason=under-keyboard")
+      return
+    }
+    _ = try tapAt(app: app, x: point.x, y: point.y)
   }
 
   private func waitForTextEntryFocus(app: XCUIApplication, element: XCUIElement, timeout: TimeInterval) -> Bool {

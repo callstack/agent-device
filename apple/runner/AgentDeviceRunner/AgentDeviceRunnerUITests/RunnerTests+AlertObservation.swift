@@ -57,6 +57,7 @@ extension RunnerTests {
       identifier: snapshot.identifier,
       label: snapshot.label,
       frame: snapshot.frame,
+      isEnabled: snapshot.isEnabled,
       children: snapshot.children.map { alertSurfaceNode($0) }
     )
   }

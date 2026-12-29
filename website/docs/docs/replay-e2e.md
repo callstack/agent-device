@@ -123,6 +123,7 @@ close
 - Values in double quotes are JSON strings, so escape `\\`, `\"`, `\t`, and `\n`. Values in single quotes are literal, as at the shell: a backslash keeps its own character, and the only escape is `\'` for an apostrophe.
 - A script line keeps only the flags that command records; CLI-only spellings and per-request options are not part of a step. The common flags a script does not carry are `--settle`, `--verify`, `scroll --duration-ms`, and the device-selection flags (`--platform`, `--serial`, `--device`).
 - `snapshot --depth 2`, `snapshot --depth=2`, and `snapshot -d 2` set the same depth limit. Use a finite number greater than or equal to zero. Replay rounds fractions down and reports `INVALID_ARGS` with the script line number if the value is missing or invalid.
+- Use `snapshot --actions` to request custom accessibility action names on [supported devices](/docs/snapshots). When a repair saves a snapshot step, it keeps `--actions`.
 - `help <command>` prints the flags each command accepts. `help scripting` prints this grammar.
 
 To reach an off-screen element, use a stop condition rather than a fixed scroll amount. A fixed amount passes on one screen size and fails on another:
@@ -137,6 +138,10 @@ scroll bottom
 ```
 
 A `#` only starts a comment at the beginning of a line. A scroll line carries `--until` and `--max-passes`, and keeps its distance either as a relative amount positional (`scroll down 0.8` or `scroll down 0.8 --until <selector>`) or as an explicit pixel distance (`scroll down --pixels <n>` or `scroll down --pixels <n> --until <selector>`). `wait` carries `--raw`, `--depth <n>`, and `--scope <selector|@ref>` to choose the capture its target is read from. Scripts use only these long spellings: the `-d`/`-s` CLI aliases are not flags in a script, so a hand-written line such as `wait text -s so funny` still waits for that literal text.
+
+An `is` step also keeps `--raw`, `--depth` and `--scope`. For example, `is visible id="checkout" --scope Cart` checks the Cart subtree. `is absent` requires a full-depth, unscoped capture.
+
+In `find`, `wait` and `is` steps, quote text that looks like a flag and leave the flags themselves unquoted. For example, `find text "--first" exists` checks for the text `--first` without clicking. `wait text "--raw" 2500` waits up to 2500 ms for the text `--raw`. In `is text id="status" "--raw" --raw`, the quoted value is the expected text and the final flag requests a raw capture.
 
 In a `.ad` script, `wait text "@e12-s3"` searches for the literal substring `@e12-s3`. A reference target such as `wait @e12-s3` replays as `wait @e12` because the generation belongs to the session that issued the ref.
 
@@ -171,7 +176,7 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
   line above it), `error.details.divergence.kind` is `selector-miss` and the step is never sent.
   For a step without an annotation, `error.details.reason` is `selector_not_found`, as for a live
   command.
-- A step whose read names one element (`is` with a predicate other than `exists`/`absent`, or
+- A step whose read names one element (`is` with a predicate other than `exists`/`absent`/`text`, or
   `get attrs`) that reaches dispatch with an ambiguous selector fails with `AMBIGUOUS_MATCH` as
   the divergence cause — the same code the live command reports, so an ambiguous recorded
   screen is not replayed as a missing one. An annotated step can also stop earlier, before the
@@ -180,6 +185,8 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
   fresh snapshot can be captured to verify against), the divergence cause is
   `IDENTITY_UNVERIFIABLE` instead. Both codes say the recorded screen changed; only
   `AMBIGUOUS_MATCH` proves your selector matched more than one element.
+- `get text` and `is text` steps pass when all matches show the same text. They fail with
+  `AMBIGUOUS_MATCH` when the texts differ, are empty, or are cut off.
 
 ## Run a lightweight `.ad` suite
 
@@ -210,6 +217,7 @@ agent-device test ./workflows --record-video --hide-touches
 - The default reporter prints a `Warnings:` section after the summary when any test accumulated composable warnings — for example a Maestro step with `optional: true` that was skipped — whether that test passed or failed. A failing `replay` run repeats the warnings it accumulated as `Warning:` lines after the error. `--json` carries the same strings in each test result's `warnings` array.
 - `--reporter` is repeatable. Built-ins are `default` for the console summary and `junit:<path>` for JUnit XML. Passing any explicit reporter list replaces the implicit default reporter, so include `--reporter default` when you also want terminal output. `--report-junit <path>` is an alias for `--reporter junit:<path>`. Both require a non-empty output path. If a variable such as `"$JUNIT_PATH"` expands to an empty string, the CLI reports `INVALID_ARGS` before running the suite.
 - In both JUnit options, a leading `~/` refers to the home directory on the machine running the CLI. For example, `--reporter 'junit:~/reports/results.xml'` writes to `reports/results.xml` under that directory.
+- Choose a separate file for the JUnit report. If the report path points to any script collected for the suite, even through a symbolic link or hard link, the CLI returns `INVALID_ARGS` and leaves the script intact. You can reuse an existing report file.
 - `--level digest`, `--level default`, and `--level full` all run the configured reporters. If any test fails, the CLI exits with a nonzero status, including with `--json`.
 - With `--json`, stdout carries a single JSON result. If you also request `--reporter default`, its summary and failure details go to stderr. Custom reporters should use the supplied streams. Both `context.stdout` and `context.stderr` write to stderr in JSON mode. Writing directly to `process.stdout` can break JSON parsing.
 - After an early stop, the JUnit total counts the test cases in the report, including explicit skips. The JSON result retains the planned `total` and counts unstarted tests in `notRun`.

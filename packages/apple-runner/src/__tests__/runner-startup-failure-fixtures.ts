@@ -430,6 +430,42 @@ export const RUNNER_STARTUP_FAILURE_FIXTURES: readonly RunnerStartupFailureFixtu
     output: 'Developer mode is currently disabled for development tools.\n',
     note: "Host-side refusal. It says nothing about the device's Developer Mode toggle (#2683 reads that).",
   },
+  {
+    id: 'runner-listener-port-in-use',
+    reason: 'runner_listener_port_in_use',
+    site: 'launch-test-without-building',
+    xcodeVersion: 'Xcode 27.3 (iOS 18.7.11 physical device)',
+    provenance: 'reported-log-excerpt',
+    output: [
+      'AGENT_DEVICE_RUNNER_HEADLESS_STARTUP=1',
+      'AGENT_DEVICE_RUNNER_AUTH=required',
+      'AGENT_DEVICE_RUNNER_DESIRED_PORT=54277',
+      'AGENT_DEVICE_RUNNER_WAITING',
+      '[] nw_path_evaluator_evaluate NECP_CLIENT_ACTION_ADD error [48: Address already in use]',
+      '[listener] nw_listener_start_on_queue [L1] nw_path_create_evaluator_for_listener failed',
+      'AGENT_DEVICE_RUNNER_LISTENER_FAILED=POSIXErrorCode(rawValue: 48): Address already in use',
+      'AGENT_DEVICE_RUNNER_WAIT_RESULT=XCTWaiterResult(rawValue: 1)',
+      '** TEST EXECUTE SUCCEEDED **',
+      '',
+    ].join('\n'),
+    note: 'Sanitized runner.log excerpt from a physical iPhone run where NWListener failed to bind the desired port with EADDRINUSE and xcodebuild exited early.',
+  },
+  {
+    id: 'testmanagerd-control-session-stalled',
+    reason: 'testmanagerd_control_session_stalled',
+    site: 'launch-test-without-building',
+    xcodeVersion: 'Xcode 27.3 (iOS 18.7.11 physical device)',
+    provenance: 'reported-log-excerpt',
+    output: [
+      '14:23:52.878 xcodebuild[2300:7245528] Successfully connected to service com.apple.dt.testmanagerd.remote on Core Device device TestPhone (Connected, iOS 18.7.11 22H384, 00000000-0000-0000-0000-000000000000)',
+      '14:23:52.879 xcodebuild[2300:7245528] Successfully connected to testmanagerd',
+      '14:23:52.879 xcodebuild[2300:7245528] Initiating control session with IDE capabilities: <XCTCapabilities: 0x798a978780>: {',
+      '    "report crashes capability" = 3;',
+      '}',
+      '',
+    ].join('\n'),
+    note: 'Sanitized testmanagerd.log excerpt from a timed-out physical iPhone launch where testmanagerd accepted the connection and never replied to control-session initiation before the connect deadline.',
+  },
 ];
 
 export function buildForTestingFixtures(): RunnerStartupFailureFixture[] {

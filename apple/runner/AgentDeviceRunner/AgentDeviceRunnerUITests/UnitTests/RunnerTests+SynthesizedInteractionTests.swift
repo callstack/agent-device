@@ -985,7 +985,7 @@ extension RunnerTests {
 
   /// Reports a 320x568 pt sole display, smaller than the app window, until the returned closure runs.
   @MainActor
-  private func reportUndersizedSoleDisplay() throws -> () -> Void {
+  func reportUndersizedSoleDisplay() throws -> () -> Void {
     let cached = mainOwned.soleDisplayPortraitSize
     let cachedMeasurement = mainOwned.soleDisplayMeasurement
     let restoreValues = try overrideSoleScreenValues([

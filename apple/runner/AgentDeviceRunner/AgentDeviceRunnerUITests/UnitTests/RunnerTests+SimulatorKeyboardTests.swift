@@ -3,10 +3,25 @@ import XCTest
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
   func testUnavailableKeyboardFallsBackToTheXCTestClearRoute() {
-    let keys = Self.simulatorClearKeys { _ in nil }
+    let keys = Self.simulatorClearKeys(endsEntry: false) { _ in nil }
     var events: [String] = []
     XCTAssertNil(keys.send(selectAll: { events.append("select") }, delete: { events.append("delete") }))
     XCTAssertEqual(events, ["select", "delete"])
+  }
+
+  /// Before iOS 27 a HID Delete that ends the entry leaves the software keyboard hidden.
+  func testAClearThatEndsTheEntryDeletesThroughXCTestBeforeIOS27() {
+    var prepared = 0
+    let keys = Self.simulatorClearKeys(endsEntry: true) { _ in
+      prepared += 1
+      return nil
+    }
+    XCTAssertEqual(keys.name, "xctest")
+    if #available(iOS 27.0, *) {
+      XCTAssertEqual(prepared, 1, "iOS 27 hides the keyboard for every XCTest key record")
+    } else {
+      XCTAssertEqual(prepared, 0)
+    }
   }
 
   func testFailedHIDDeleteNeverRepeatsTheKeyThroughXCTest() {

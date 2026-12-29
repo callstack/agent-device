@@ -287,7 +287,7 @@ function parseSnapshotDepth(value: string | undefined, lineNumber: number): numb
 
 // fallow-ignore-next-line complexity
 function parseReplayScriptLine(line: string, lineNumber: number): SessionAction | null {
-  const [command, ...args] = tokenizeReplayAction(line);
+  const { command, args, quoted } = tokenizeReplayAction(line);
   if (command === undefined) return null;
 
   const action: SessionAction = {
@@ -306,6 +306,10 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
       }
       if (token === '--raw') {
         action.flags.snapshotRaw = true;
+        continue;
+      }
+      if (token === '--actions') {
+        action.flags.snapshotCustomActions = true;
         continue;
       }
       if (token === '--force-full') {
@@ -481,24 +485,18 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
     return action;
   }
 
-  if (command === 'find') {
-    // #4685: a recorded `--first`/`--last` replays with the same positional choice.
-    const parsed = parseReplayCommandFlags(command, args);
+  if (command === 'find' || command === 'is' || command === 'wait') {
+    const parsed = parseReplayCommandFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
-    action.positionals = parsed.positionals;
+    action.positionals =
+      command === 'wait' ? parsed.positionals.map(stripWaitRefGeneration) : parsed.positionals;
     return action;
   }
 
-  if (command === 'scroll' || command === 'wait') {
-    // #3197: these two commands carry their own flags in the script grammar, so
-    // a script can hunt for an off-screen target (`scroll down --until <selector>`)
-    // and scope a capture (`wait <selector> --raw`) the same way the CLI does.
+  if (command === 'scroll') {
     const parsed = parseReplayCommandFlags(command, args);
-
     Object.assign(action.flags, parsed.flags);
-    action.positionals = parsed.positionals.map(
-      command === 'wait' ? stripWaitRefGeneration : stripRecordedRefGeneration,
-    );
+    action.positionals = parsed.positionals.map(stripRecordedRefGeneration);
     return action;
   }
 
@@ -545,8 +543,10 @@ function isNumericToken(token: string | undefined): token is string {
   return !Number.isNaN(Number(token));
 }
 
-function tokenizeReplayAction(line: string): string[] {
-  const tokens: string[] = [];
+function tokenizeReplayAction(line: string) {
+  let command: string | undefined;
+  const args: string[] = [];
+  const quoted: boolean[] = [];
   let cursor = 0;
   while (cursor < line.length) {
     cursor = skipReplayWhitespace(line, cursor);
@@ -555,12 +555,17 @@ function tokenizeReplayAction(line: string): string[] {
       line[cursor] === '"'
         ? readQuotedReplayToken(line, cursor)
         : (readSingleQuotedReplayToken(line, cursor) ?? readBareReplayToken(line, cursor));
-    // Only the metadata reader understands quotes inside fields such as device="Pixel QA ".
-    if (tokens.length === 0 && parsed.value === 'context') return [];
-    tokens.push(parsed.value);
+    if (command === undefined) {
+      // Only the metadata reader understands quotes inside fields such as device="Pixel QA ".
+      if (parsed.value === 'context') break;
+      command = parsed.value;
+    } else {
+      args.push(parsed.value);
+      quoted.push(line[cursor] === '"' || line[cursor] === "'");
+    }
     cursor = parsed.nextCursor;
   }
-  return tokens;
+  return { command, args, quoted };
 }
 
 function skipReplayWhitespace(line: string, cursor: number): number {

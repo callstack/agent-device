@@ -15,7 +15,7 @@ import { clientUpgradeRequired, isClientUpgradeRequired } from './cloud-client-u
 import {
   ACCOUNT_LIMIT_HINT,
   CONCURRENCY_LIMIT_MESSAGE,
-  LIMIT_REFUSAL_MESSAGES,
+  limitRefusalMessage,
   formatUsdMicros,
   readBalanceRefusal,
   readMicroUsd,
@@ -41,6 +41,8 @@ export function parseCreateRejection(
 ): AppError {
   const reason = body?.error;
   if (status === 400) return requestRejection(body);
+  const account = accountRefusal(status, body, origin, 'session');
+  if (account) return account;
   if (status === 422 && reason === CLOUD_ATTACHMENT_REASONS.pluginRequired.reason) {
     return pluginRequiredRejection(body?.requiredPackage, status);
   }
@@ -48,20 +50,11 @@ export function parseCreateRejection(
   if (status === 422 && isClientUpgradeRequired(body))
     return clientUpgradeRequired(status, body, []);
   if (status === 422) return eligibilityRejection(body, needs);
-  if (status === 402)
-    return accountLimitRejection(reason, status) ?? insufficientBalance(body, origin);
   if (status === 409 && reason === 'session_not_running') {
     return new AppError('COMMAND_FAILED', 'The cloud session is no longer running.', {
       status,
       reason,
     });
-  }
-  if (status === 429 && reason === 'concurrency_limit') {
-    return new AppError(
-      'COMMAND_FAILED',
-      `${CONCURRENCY_LIMIT_MESSAGE} Disconnect one, then try again.`,
-      { status, reason },
-    );
   }
   return genericCreateRejection(status, undefined, body);
 }
@@ -236,19 +229,33 @@ function eligibilityRejection(
       });
     }
     default:
-      return (
-        accountLimitRejection(reason, status) ?? genericCreateRejection(status, undefined, body)
-      );
+      return genericCreateRejection(status, undefined, body);
   }
 }
 
-function accountLimitRejection(reason: unknown, status: 402 | 422): AppError | undefined {
-  if (reason !== 'key_budget_exceeded' && reason !== 'account_cap_exceeded') return;
-  return new AppError('ACCOUNT_ACTION_REQUIRED', LIMIT_REFUSAL_MESSAGES[reason], {
-    status,
-    reason,
-    hint: ACCOUNT_LIMIT_HINT,
-  });
+/** The refusals that name an account limit or its balance, for a session or a build. */
+export function accountRefusal(
+  status: number,
+  body: Record<string, unknown> | undefined,
+  origin: string,
+  noun: 'session' | 'build',
+): AppError | undefined {
+  const reason = body?.error;
+  if (
+    reason === 'key_budget_exceeded' ||
+    reason === 'account_cap_exceeded' ||
+    reason === 'member_budget_exceeded'
+  )
+    return new AppError('ACCOUNT_ACTION_REQUIRED', limitRefusalMessage(reason, noun), {
+      status,
+      reason,
+      hint: ACCOUNT_LIMIT_HINT,
+    });
+  if (status === 402) return insufficientBalance(body, origin, noun);
+  if (status === 429 && reason === 'concurrency_limit') {
+    const message = `${CONCURRENCY_LIMIT_MESSAGE} Disconnect one, then try again.`;
+    return new AppError('COMMAND_FAILED', message, { status, reason });
+  }
 }
 
 export function budgetCapUnsupported(status: 404 | 405): AppError {
@@ -281,11 +288,15 @@ function budgetExceeded(body: Record<string, unknown> | undefined): AppError {
   );
 }
 
-function insufficientBalance(body: Record<string, unknown> | undefined, origin: string): AppError {
+function insufficientBalance(
+  body: Record<string, unknown> | undefined,
+  origin: string,
+  noun: string,
+): AppError {
   const balance = readBalanceRefusal(body, origin);
   return new AppError(
     'ACCOUNT_ACTION_REQUIRED',
-    `The cloud balance is too low to start a session.${balance.amounts}`,
+    `The cloud balance is too low to start a ${noun}.${balance.amounts}`,
     {
       status: 402,
       reason: CLOUD_SESSION_API_REASONS.insufficientBalance.reason,

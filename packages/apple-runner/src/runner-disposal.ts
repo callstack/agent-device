@@ -138,7 +138,7 @@ export async function stopRunnerPrepProcesses(deviceId?: string): Promise<void> 
 }
 
 /**
- * Stops the device builds no live caller owns any more (#3177), the way #3193 did it and for the
+ * Stops the start-owned device builds no live caller owns any more (#3177), as #3193 did and for the
  * same reason: a canceled waiter may stop the build it waited on, but a build still owned by a
  * caller who can cancel it belongs to that caller and dies through that caller's own signal. The
  * difference is the mechanism — the waiter set on the start's own admission answers who owns a

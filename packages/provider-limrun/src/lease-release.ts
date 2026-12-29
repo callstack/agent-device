@@ -1,5 +1,9 @@
 import type Limrun from '@limrun/api';
-import type { DeviceLease, ProviderRentalIdentity } from '@agent-device/contracts/device';
+import type {
+  DeviceLease,
+  ProviderLeaseRelease,
+  ProviderRentalIdentity,
+} from '@agent-device/contracts/device';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { cleanupLimrunAndroidAdbTunnel } from './android.ts';
 import { CAPTURE_OPEN_BUDGET_MS } from './capture-lifecycle.ts';
@@ -377,7 +381,7 @@ async function awaitLocalTeardown(local: Promise<void>): Promise<string | undefi
 }
 
 /** What a release answers for one lease: the instance it ended, with what it left and wrote. */
-type LimrunReleaseRecord = Record<string, unknown>;
+type LimrunReleaseRecord = Pick<ProviderLeaseRelease, 'provider' | 'download'>;
 
 /**
  * Ends one lease from the disposal its runtime already started for it, or from what the lease's own labels
@@ -412,8 +416,8 @@ export async function releaseLimrunLease(
   const outcome = await disposal;
   if (outcome.cleanup === 'uncertain') throw releaseLeftInstanceRunning(lease.leaseId, outcome);
   if (outcome.instanceId === undefined) return undefined;
-  const { networkArtifacts } = await import('./network-har.ts');
-  return {
+  const { networkArtifacts, networkDownload } = await import('./network-har.ts');
+  const provider = {
     limrunInstanceId: outcome.instanceId,
     // The instance is gone, so the lease is released; what the release stopped waiting for is a warning the
     // caller still has to see, because it is a host resource this process left behind.
@@ -430,6 +434,8 @@ export async function releaseLimrunLease(
         }),
     ...(outcome.capture ? { cloudArtifacts: networkArtifacts(outcome.capture) } : {}),
   };
+  const download = outcome.capture && networkDownload(outcome.capture);
+  return { provider, ...(download ? { download } : {}) };
 }
 
 export async function recoverLimrunRental(
@@ -490,9 +496,11 @@ async function releaseLabeledInstances(
     byIdentity.delete(key);
   if (instanceIds.length === 0) return undefined;
   return {
-    limrunInstanceId: instanceIds[0],
-    limrunInstanceIds: instanceIds,
-    limrunInstanceCount: instanceIds.length,
+    provider: {
+      limrunInstanceId: instanceIds[0],
+      limrunInstanceIds: instanceIds,
+      limrunInstanceCount: instanceIds.length,
+    },
   };
 }
 

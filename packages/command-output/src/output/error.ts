@@ -107,7 +107,7 @@ export function isRecoveryLink(text: unknown): text is string {
 
 /**
  * A failure as a person reads it in a terminal: printed once, as separate lines. `lines` opens
- * with `Error:`, then the code, the dispatch fact and `Next:` with each extra hint line (such as a
+ * with `Error:` and the message, with its extra lines indented below, then the code, the dispatch fact and `Next:` with each extra hint line (such as a
  * link) on its own indented line, then the body. `log` is the `Log:` line, which the writer puts
  * last. With `styled`, every line is already escaped for the raw writer.
  */
@@ -133,8 +133,10 @@ export function formatTerminalError(
   const label = options.styled
     ? colorize('Error:', ['bold', 'red'], { validateStream: false })
     : 'Error:';
+  const [first = '', ...more] = normalized.message.split(/\r\n?|\n/).filter((line) => line.trim());
   const lines = [
-    `${label} ${style(withFullStop(oneLine(normalized.message)))}`,
+    `${label} ${style(more.length ? oneLine(first) : withFullStop(oneLine(first)))}`,
+    ...more.map((line) => style(`  ${line.trimEnd()}`)),
     style(`Code: ${normalized.code}${reason ? ` (${reason})` : ''}`),
     ...(dispatched ? [style(DISPATCH_SENTENCE[dispatched])] : []),
     ...next.map((line, index) => stepStyle(index === 0 ? `Next: ${line}` : `  ${line}`)),

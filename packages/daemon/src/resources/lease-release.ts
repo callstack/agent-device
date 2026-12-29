@@ -6,6 +6,7 @@ import type {
   ProviderLeaseRelease,
 } from '@agent-device/contracts/device';
 import type { LeaseRegistry } from './lease-registry.ts';
+import { registerReleaseDownload } from './release-download.ts';
 import { providerSessionIdFromData } from './provider-session-ownership.ts';
 
 export async function releaseLease(
@@ -19,7 +20,7 @@ export async function releaseLease(
   },
 ): Promise<ProviderLeaseRelease> {
   registry.beginLeaseEnd(lease, { ...options, providerRelease: 'pending' });
-  return await registry.joinProviderRelease(lease.leaseId, async () => {
+  const released = await registry.joinProviderRelease(lease.leaseId, async () => {
     const outcome = await Promise.resolve()
       .then(() => provider?.release?.(lease, options.context))
       .catch((error: unknown): ProviderLeaseRelease => ({ release: 'unknown', error }));
@@ -31,6 +32,10 @@ export async function releaseLease(
     registry.markLeaseReleaseUnknown(lease.leaseId, 'provider-release-unconfirmed');
     return outcome?.release === 'unknown' ? outcome : { release: 'unknown' };
   });
+  // A client on another host cannot read this host's disk, so it can only download files.
+  return options.context?.publicNetworkOnly
+    ? await registerReleaseDownload(lease, released)
+    : released;
 }
 
 export function recordProviderSession(

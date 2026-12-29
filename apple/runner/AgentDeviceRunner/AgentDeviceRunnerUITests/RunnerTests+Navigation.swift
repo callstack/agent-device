@@ -299,6 +299,9 @@ extension RunnerTests {
   /// still, or a tap that did not navigate, spends the whole budget.
   static let navigationBarBackReadInterval: TimeInterval = 0.05
   static let navigationBarBackReadBudgetMs = 1000.0
+  /// How long a pop must last before a second read confirms it. A screen that refuses to close can show
+  /// the bar of the screen below for up to 0.1 s while its pop is undone.
+  static let navigationBarBackPopHold: TimeInterval = 0.15
 
   /// `retitle` is the bar title change the reads after the tap saw, when it was the only change.
   static func navigationBarBackUnverified(retitle: NavigationBarRetitle?) -> ErrorPayload {
@@ -451,11 +454,12 @@ extension RunnerTests {
   }
 
   /// Whether a later read of the bar differs from `before`. Reads start until `deadlineMs`, and
-  /// unless one of them confirmed or hung, one final read starts after it with no deadline: a read
-  /// of a bar that vanishes mid-pop can spend the whole budget in XCTest's retries. A read in
-  /// flight ends at XCTest's own query timeout, which is a hung query. A read that fails proves
-  /// nothing, so it never confirms. A retitle never confirms either: the last one read is reported
-  /// with the unchanged or hung answer.
+  /// unless one of them confirmed or hung, one final read starts after it with no deadline. A read in
+  /// flight ends at XCTest's own query timeout, which is a hung query. A pop confirms when the next
+  /// readable read, `navigationBarBackPopHold` or more after the one that showed it, shows it too. The
+  /// final read starts long after the tap, so it confirms alone. A read that fails proves nothing: it
+  /// never confirms, and the last readable answer stands. A retitle never confirms either: when it is
+  /// that last answer, it is reported with the unchanged or hung answer.
   @MainActor
   private func navigationBarBackConfirmation(
     app: XCUIApplication,
@@ -463,7 +467,7 @@ extension RunnerTests {
     windowHeight: CGFloat,
     deadlineMs: Double
   ) -> NavigationBarBackConfirmation {
-    var retitle: NavigationBarRetitle?
+    var last = NavigationBarBackPopRead.notPopped
     while true {
       let isFinalRead = currentUptimeMs() >= deadlineMs
       let readDeadlineMs = isFinalRead ? Double.infinity : deadlineMs
@@ -471,14 +475,18 @@ extension RunnerTests {
       switch readNavigationBarBackPop(
         app: app, from: before, phase: phase, deadlineMs: readDeadlineMs, windowHeight: windowHeight
       ) {
-      case .read(.popped(let evidence)): return .changed(evidence)
-      case .read(.retitled(let read)): retitle = read
-      case .read(.notPopped): retitle = nil
-      case .hung: return .hung(retitle)
+      case .read(let answer):
+        if case .popped(let evidence) = answer, isFinalRead || last.isPop { return .changed(evidence) }
+        last = answer
+      case .hung: return .hung(last.retitle)
       case .unreadable: break
       }
-      if isFinalRead { return .unchanged(retitle) }
-      sleepFor(min(Self.navigationBarBackReadInterval, max(0, deadlineMs - currentUptimeMs()) / 1000))
+      if isFinalRead { return .unchanged(last.retitle) }
+      sleepFor(
+        last.isPop
+          ? Self.navigationBarBackPopHold
+          : min(Self.navigationBarBackReadInterval, max(0, deadlineMs - currentUptimeMs()) / 1000)
+      )
     }
   }
 
@@ -489,13 +497,15 @@ extension RunnerTests {
   }
 
   /// The phase a bar read belongs to: the lookup before the tap, a confirmation read after it, the
-  /// final confirmation read, or the dismiss control read after a swipe that changed nothing. The
-  /// read passes it to the test read hook.
+  /// final confirmation read, or the dismiss control read after a swipe that changed nothing.
+  /// `windowCardLookup` is SpringBoard's card for the app's window, read before the swipe. The read
+  /// passes it to the test read hook.
   enum NavigationBarBackReadPhase {
     case lookup
     case confirmation
     case finalConfirmation
     case dismissControlLookup
+    case windowCardLookup
   }
 
   /// One read of the bar: its value, a read that proved nothing, or an XCTest query that hung.
@@ -578,6 +588,8 @@ extension RunnerTests {
   /// are not a subsequence of theirs, the candidates' labels differ from `before` whatever bars they
   /// are judged by: the read answers the pop and sends no bar query, so a bar read that would fail or
   /// hang cannot turn it unverified. Otherwise the bars are read and `navigationBarBackPop` decides.
+  /// Buttons and bars both come from `matchesInOneRead`, so their frames share a space. A retitle reads
+  /// the bars again for the visible titles that its report names, and keeps the candidates.
   @MainActor
   private func readNavigationBarBackPop(
     app: XCUIApplication,
@@ -587,15 +599,55 @@ extension RunnerTests {
     windowHeight: CGFloat
   ) -> NavigationBarBackRead<NavigationBarBackPopRead> {
     heldNavigationBarRead(phase) {
-      guard let read = readBackButtons(app: app, deadlineMs: deadlineMs) else { return nil }
-      if !Self.backButtonLabels(read.labels, canHold: before.backButtonLabels) { return .popped(.backButtons) }
-      guard let bars = navigationBarSnapshots(under: read.roots, phase: phase, deadlineMs: deadlineMs) else { return nil }
-      let after = NavigationBarBackSample(
-        buttons: read.buttons, labels: read.labels, frames: read.frames, roots: read.roots, bars: bars,
-        barsWereRead: true, windowHeight: windowHeight
-      )
-      return Self.navigationBarBackPop(from: before, to: after.state(of: after.candidates(by: bars), bars: bars))
+      guard let roots = try? elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID),
+        let buttons = matchesInOneRead(
+          of: roots.map { $0.descendants(matching: .button).matching(identifier: Self.navigationBarBackButtonIdentifier) },
+          deadlineMs: deadlineMs)
+      else { return nil }
+      if !Self.backButtonLabels(buttons.map(\.label), canHold: before.backButtonLabels) { return .popped(.backButtons) }
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+      if let description = navigationBarQueryForTesting?(phase) {
+        record(XCTIssue(type: .assertionFailure, compactDescription: description))
+      }
+#endif
+      let barQueries = roots.map { $0.descendants(matching: .navigationBar) }
+      guard let bars = matchesInOneRead(of: barQueries, deadlineMs: deadlineMs) else { return nil }
+      let candidates = Self.backButtonCandidates(
+        buttons.map(\.frame), barFrames: bars.map(\.frame), windowHeight: windowHeight
+      ).map { buttons[$0] }
+      let state = NavigationBarBackState(
+        barCount: 0, backButtonLabels: candidates.map(\.label), backButtonFrames: candidates.map(\.frame))
+      func pop(by bars: [NavigationBarSnapshot]) -> NavigationBarBackPopRead {
+        Self.navigationBarBackPop(from: before, to: Self.addingBars(bars, to: state))
+      }
+      let read = pop(by: bars.map {
+        NavigationBarSnapshot(frame: $0.frame, title: $0.identifier.isEmpty ? $0.label : $0.identifier, visibleTitle: nil)
+      })
+      guard case .retitled = read else { return read }
+      return barSnapshots(barQueries.flatMap(\.allElementsBoundByIndex), deadlineMs: deadlineMs).map(pop(by:))
     }
+  }
+
+  /// Every match of `queries` with its own attributes and no children, each query in one read of the
+  /// tree. An element listed first and then snapshotted is read twice, and XCTest retries one that left
+  /// in between, as a bar does during a pop, for 2 s. In a placed iPad window these frames are not in
+  /// the space of `snapshot()` frames: compare them only with each other. Nil when the read budget ran
+  /// out or the tree did not answer. XCTest returns the failure instead of recording it, so it is
+  /// recorded here, where `heldNavigationBarRead` tells a hung query from a failed one.
+  private func matchesInOneRead(of queries: [XCUIElementQuery], deadlineMs: Double) -> [XCUIElementSnapshot]? {
+    let selector = NSSelectorFromString("allMatchingSnapshotsWithError:")
+    typealias Read = @convention(c) (AnyObject, Selector, AutoreleasingUnsafeMutablePointer<NSError?>) -> AnyObject?
+    var matches: [XCUIElementSnapshot] = []
+    for query in queries {
+      guard currentUptimeMs() < deadlineMs, query.responds(to: selector) else { return nil }
+      let read = unsafeBitCast(query.method(for: selector), to: Read.self)
+      var error: NSError?
+      let found = read(query, selector, &error) as? NSOrderedSet
+      if let error { record(XCTIssue(type: .assertionFailure, compactDescription: error.localizedDescription)) }
+      guard let snapshots = found?.array as? [XCUIElementSnapshot] else { return nil }
+      matches += snapshots
+    }
+    return matches
   }
 
   /// Whether candidates drawn from `labels`, every back button's label in tree order, can carry
@@ -842,6 +894,7 @@ extension RunnerTests {
     context: SynthesizedCoordinateContext,
     trace: inout BackSwipeTrace
   ) throws -> InAppBackOutcome {
+    if let refusal = placedWindowRefusal(context) { return .refused(refusal) }
     // Everything but the contact is resolved before settling, so the last still sample is the one
     // the change is measured from and the swipe follows it at once.
     let dispatchGesture: @MainActor () throws -> TouchDispatch
@@ -889,6 +942,49 @@ extension RunnerTests {
       )
     }
     return Self.backSwipeOutcome(observation: observation)
+  }
+
+  static let backInAPlacedWindowRefusal = ErrorPayload(
+    code: RunnerWireErrorCode.backSwipeNotDispatched,
+    message: "back sent nothing: the app is in an iPad window that does not fill the screen, where a swipe from the window's edge resizes the window instead of going back.",
+    hint: "Press the app's visible back or close control by its ref, or make its window fill the screen first."
+  )
+
+  static let backWindowCardHungLookup = ErrorPayload(
+    code: RunnerWireErrorCode.backSwipeNotDispatched,
+    message: "back sent nothing: an XCTest query on the app's window in SpringBoard hung before the swipe.",
+    hint: "Take a snapshot to check that the app responds, then retry back."
+  )
+
+  /// The refusal when iPadOS, not the app, would take the back swipe (#6073). On iPadOS 26.5 the edges
+  /// of a window that does not fill the screen are resize handles, and the app never gets the touch.
+  /// SpringBoard's card tells such a window, whose frame it has, from an iPhone-only app under
+  /// Full-Screen Apps, whose card fills the screen and which gets the swipe. When the card cannot be
+  /// read, back swipes as elsewhere; after a hung query it sends nothing.
+  @MainActor
+  private func placedWindowRefusal(_ context: SynthesizedCoordinateContext) -> ErrorPayload? {
+    let window = context.geometry.windowOnScreen.rect
+    guard #available(iOS 26.0, *), requestLitPanel == nil, UIDevice.current.userInterfaceIdiom == .pad,
+      let bundleId = mainOwned.bundleId, let portraitSize = soleDisplayPortraitSize(),
+      !SystemOverlayOwnershipPolicy.fillsScreen(window, portraitSize: portraitSize)
+    else { return nil }
+    let cards = springboard.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@", "card:\(bundleId):"))
+    let deadlineMs = currentUptimeMs() + Self.navigationBarBackReadBudgetMs
+    switch heldNavigationBarRead(.windowCardLookup, { matchesInOneRead(of: [cards], deadlineMs: deadlineMs) }) {
+    case .read(let found):
+      return Self.isPlacedWindow(window, cardFrames: found.map(\.frame)) ? Self.backInAPlacedWindowRefusal : nil
+    case .unreadable: return nil
+    case .hung: return Self.backWindowCardHungLookup
+    }
+  }
+
+  /// Whether one of the app's SpringBoard cards has the frame of `window`, to within a point.
+  static func isPlacedWindow(_ window: CGRect, cardFrames: [CGRect]) -> Bool {
+    cardFrames.contains { card in
+      [(card.minX, window.minX), (card.minY, window.minY), (card.maxX, window.maxX), (card.maxY, window.maxY)]
+        .allSatisfy { abs($0 - $1) <= 1 }
+    }
   }
 
   /// One back sample, with its capture time kept for the trace.
@@ -948,8 +1044,8 @@ extension RunnerTests {
   /// `navigationBarBackPop`'s rule.
   /// Limit: on the Duo no structural signal shows every pop (closed, the button and one bar stay after
   /// a pop). So under an unlabeled button a bar that retitles itself can be misread as a pop: one that
-  /// retitles more slowly than the still check samples passes it, and after the tap a single changed
-  /// read counts as a pop for the whole confirmation window.
+  /// retitles more slowly than the still check samples passes it, and after the tap two reads in
+  /// a row with a changed title count as a pop.
   struct NavigationBarBackState: Equatable {
     var barCount: Int
     let backButtonLabels: [String]
@@ -1011,6 +1107,16 @@ extension RunnerTests {
     /// Only a bar title changed, under a labeled back button. Nil when the bar did not show both titles.
     case retitled(NavigationBarRetitle?)
     case notPopped
+
+    var isPop: Bool {
+      if case .popped = self { return true }
+      return false
+    }
+
+    var retitle: NavigationBarRetitle? {
+      if case .retitled(let retitle) = self { return retitle }
+      return nil
+    }
   }
 
   /// The visible title of the first bar that differs, before the tap and in a read after it.

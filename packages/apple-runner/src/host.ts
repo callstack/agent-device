@@ -119,6 +119,7 @@ export type AppleRunnerHost = Pick<
   Pick<
     typeof HostRequest,
     | 'emitRequestProgress'
+    | 'getRequestDeadlineMs'
     | 'getRequestReadOnlyDeadlineMs'
     | 'getRequestSignal'
     | 'isRequestCanceled'
@@ -229,6 +230,7 @@ export const withProcessLock = delegate('withProcessLock');
 export const publishFileSync = delegate('publishFileSync');
 export const extractRunnerReleaseArchive = delegate('extractRunnerReleaseArchive');
 export const emitRequestProgress = delegate('emitRequestProgress');
+export const getRequestDeadlineMs = delegate('getRequestDeadlineMs');
 export const getRequestReadOnlyDeadlineMs = delegate('getRequestReadOnlyDeadlineMs');
 export const getRequestSignal = delegate('getRequestSignal');
 export const isRequestCanceled = delegate('isRequestCanceled');

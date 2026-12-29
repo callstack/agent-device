@@ -151,13 +151,14 @@ function parseCloudAppSource(value: string): { url: string } {
   return { url: url.href };
 }
 
-// A positive plain decimal of at most six fractional digits, as integer micro-USD in a string.
-export function parseMaxUsdMicros(value: string): string {
+// A plain decimal of at most six fractional digits, as integer micro-USD in a string. Only a build
+// accepts 0, which approves a build that costs nothing.
+export function parseMaxUsdMicros(value: string, { zero = false } = {}): string {
   const match = MAX_USD_PATTERN.exec(value);
   const micros = match
     ? BigInt(match[1]!) * MICROS_PER_USD + BigInt((match[2] ?? '').padEnd(USD_FRACTION_DIGITS, '0'))
-    : 0n;
-  if (micros <= 0n) {
+    : -1n;
+  if (micros < 0n || (micros === 0n && !zero)) {
     throw new AppError(
       'INVALID_ARGS',
       `--max-usd requires a positive amount in USD, such as 0.50, with at most ${USD_FRACTION_DIGITS} decimal places.`,

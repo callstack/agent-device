@@ -29,6 +29,7 @@ export const RUNTIME_GATEWAY_REASONS = {
 /** Builds the failure a command reports when its exact device cell does not admit an operation. */
 export type UnavailableRuntimeResponse = (
   unavailable: RuntimeOperationUnavailability,
+  operation: RuntimeOperationKey<PlatformRuntimeOperations>,
 ) => DaemonFailureResponse;
 
 export type AdmittedRuntimeGateway =
@@ -105,7 +106,7 @@ export async function admitRuntimeOperations(
         : runtimeSubjectFact(operationFact, request.subject, request.subjectForms);
     if (fact.available) continue;
     const response = request.unavailableResponse
-      ? request.unavailableResponse(fact)
+      ? request.unavailableResponse(fact, operation)
       : unsupportedOperationResponse(request.command, fact);
     return { type: 'response', response };
   }

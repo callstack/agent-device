@@ -54,8 +54,9 @@ const loadRetry = () => (retryModule ??= import('@agent-device/host-kit/retry'))
 export function createAppleApplicationTools(env: Readonly<EnvMap>): AppleApplicationTools {
   return Object.freeze({
     resolveOpenTarget: async (device, input) => await resolveAppleOpenTarget(device, input, env),
-    prewarmRunnerCache: async (device, execution, signal) => {
-      const runnerOptions = appleRunnerOptions(execution, signal);
+    prewarmRunnerCache: async (device, execution) => {
+      // The build outlives a canceled request, so the next one finds it running or finished.
+      const runnerOptions = appleRunnerOptions(execution);
       const { prewarmAppleRunnerCache } = await loadRunnerOperations();
       await prewarmAppleRunnerCache(device, runnerOptions);
     },
@@ -164,7 +165,7 @@ async function resolveMacOsSurface(
   return { appBundleId: frontmost.bundleId, appName: frontmost.appName };
 }
 
-function appleRunnerOptions(execution: PrepareAppleRunnerInput['execution'], signal: AbortSignal) {
+function appleRunnerOptions(execution: PrepareAppleRunnerInput['execution'], signal?: AbortSignal) {
   return {
     requestId: execution.requestId,
     buildRequest: getRequestSignal(execution.requestId),

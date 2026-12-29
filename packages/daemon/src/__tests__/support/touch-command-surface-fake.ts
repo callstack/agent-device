@@ -32,7 +32,7 @@ import type {
   SnapshotQualityVerdict,
 } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
-import { extractReadableText } from '@agent-device/capture-kit/text-surface';
+import { extractReadableText } from '@agent-device/contracts/snapshot';
 import { buildSelectorChainForNode, recordedSelectorExpression } from '@agent-device/selectors';
 import { fakeCreateCommandSurface } from './command-surface-fake.ts';
 import {
