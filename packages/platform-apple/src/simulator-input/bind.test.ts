@@ -959,3 +959,36 @@ test('a populated WebKit text view uses its own text hit and rechecks multiline 
     { fill: { ...webIdentity, point: at, multiline: true } },
   );
 });
+
+test('identified native text views carry multiline proof on both fill and type', async () => {
+  const notes = { ...field, type: 'TextView', role: 'UITextView', focused: true };
+  const b = setup([notes], [notes]);
+  b.nativeHitTest.mockResolvedValue({ ...hit, node: notes });
+  vi.mocked(sendSimulatorText).mockClear();
+  const text = 'First\nSecond';
+  await b.fillPoint({ ...fill, text, target: notes });
+  expect(b.nativeHitTest).not.toHaveBeenCalled();
+  await b.typeText({ text, delayMs: 0, options: { appBundleId } });
+  const identity = { identifier: 'field', secure: false, multiline: true };
+  expect(sendSimulatorText).toHaveBeenNthCalledWith(1, expect.anything(), text, { fill: identity });
+  expect(sendSimulatorText).toHaveBeenNthCalledWith(2, expect.anything(), text, {
+    focus: identity,
+  });
+  expect(delivered).not.toHaveBeenCalled();
+});
+
+test('focused text views reject ambiguous identity, changed geometry and wrong processes', async () => {
+  const notes = { ...field, type: 'TextView', role: 'UITextView', focused: true };
+  for (const tree of [
+    [notes, { ...notes, index: 2 }],
+    [node, { ...notes, pid: 99 }],
+    [{ ...notes, rect: { ...rect, x: 120 } }],
+    [{ ...notes, focused: false }],
+  ]) {
+    const b = setup(tree, tree);
+    vi.mocked(sendSimulatorText).mockClear();
+    await expect(b.fillPoint({ ...fill, target: notes })).rejects.toMatchObject(refused);
+    expect(sendSimulatorText).not.toHaveBeenCalled();
+    expect(delivered).not.toHaveBeenCalled();
+  }
+});

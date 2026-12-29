@@ -131,8 +131,13 @@ export function bindNativeSimulatorInput(
 
     return { proof: { app, point, hit, ownerPid: pid }, rect, nodes: snapshot.nodes, matched };
   }
-  async function identifiedReceiver(app: string, point: Point, identifier: string) {
-    const { proof, nodes, matched } = await receiver(app, point, signal);
+  async function identifiedReceiver(
+    app: string,
+    point: Point,
+    identifier: string,
+    snapshot?: SnapshotResult,
+  ) {
+    const { proof, nodes, matched } = await receiver(app, point, signal, snapshot);
     if (
       matched.identifier !== identifier ||
       nodes?.filter((n) => n.identifier === identifier).length !== 1
@@ -245,14 +250,47 @@ export function bindNativeSimulatorInput(
       point: editorPoint(node, tree) ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
     };
   }
+  function appField(identifier: string, type: string | undefined) {
+    return {
+      identifier,
+      secure: type === 'SecureTextField',
+      ...(type === 'TextView' ? { multiline: true as const } : {}),
+    };
+  }
   async function resolveFill(app: string, point: Point, field: ElementTextTarget, text: string) {
     if (field.role !== 'WebAccessibilityObjectWrapper') {
       if (!field.identifier) refuse('no field identifier');
-      const fill = { identifier: field.identifier, secure: field.type === 'SecureTextField' };
+      const fill = appField(field.identifier, field.type);
       validateSimulatorText(text, fill);
-      const { proof, matched } = await identifiedReceiver(app, point, fill.identifier);
+      const snapshot = fill.multiline ? await capture(app, signal, true) : undefined;
+      if (snapshot) {
+        const owner = portraitOwner(snapshot, app);
+        const tree = readSnapshotCompleteTree(snapshot);
+        if (!owner || !tree || field.pid !== owner.pid) refuse('text view owner changed');
+        const view = tree.find((n) => n.identifier === fill.identifier);
+        if (view?.focused) {
+          // UIKit can return no hit inside a focused text view after Return.
+          // No tap is needed. The sender checks the first responder before every edit.
+          const focus = focusedField(snapshot, owner.pid);
+          if (
+            !focus ||
+            !('identifier' in focus) ||
+            focus.identifier !== fill.identifier ||
+            !focus.multiline ||
+            view.pid !== owner.pid ||
+            view.role !== 'UITextView' ||
+            view.visibleToUser === false ||
+            !view.rect ||
+            !inside(view.rect, point.x, point.y) ||
+            !isSameElement(view, field)
+          )
+            refuse('focused text view changed');
+          return { ownerPid: owner.pid, fill };
+        }
+      }
+      const { proof, matched } = await identifiedReceiver(app, point, fill.identifier, snapshot);
       if (matched.type !== field.type) refuse('field type changed');
-      return { proof, matched, fill };
+      return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
     }
     const snapshot = await capture(app, signal, true);
     const tree = readSnapshotCompleteTree(snapshot);
@@ -270,16 +308,14 @@ export function bindNativeSimulatorInput(
     if (field.pid !== proof.hit.pid || !isSameElement(matched, field)) refuse('web field changed');
     const fill = webField(matched, proof.ownerPid, tree);
     validateSimulatorText(text, fill);
-    return { proof, matched, fill };
+    return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
   }
   function focusedField(snapshot: SnapshotResult, pid: number) {
     const nodes = readSnapshotCompleteTree(snapshot) ?? snapshot.nodes;
     const fields = nodes?.filter(
       (n) =>
         n.focused &&
-        (n.type === 'TextField' ||
-          n.type === 'SecureTextField' ||
-          (n.role === 'WebAccessibilityObjectWrapper' && n.type === 'TextView')),
+        (n.type === 'TextField' || n.type === 'SecureTextField' || n.type === 'TextView'),
     );
     const field = fields?.[0];
     if (fields?.length === 1 && field?.role === 'WebAccessibilityObjectWrapper')
@@ -291,7 +327,7 @@ export function bindNativeSimulatorInput(
       nodes?.filter((n) => n.identifier === field.identifier).length !== 1
     )
       return;
-    return { identifier: field.identifier, secure: field.type === 'SecureTextField' };
+    return appField(field.identifier, field.type);
   }
   async function alert(
     action: import('@agent-device/contracts/alert-contract').AlertAction,
@@ -425,7 +461,7 @@ export function bindNativeSimulatorInput(
           (field.bundleId && field.bundleId !== app) ||
           (field.type !== 'TextField' &&
             field.type !== 'SecureTextField' &&
-            !(field.role === 'WebAccessibilityObjectWrapper' && field.type === 'TextView'))
+            field.type !== 'TextView')
         ) {
           throw discloseDispatch(
             new AppError(
@@ -435,13 +471,12 @@ export function bindNativeSimulatorInput(
             'no',
           );
         }
-        const { proof, matched, fill } = await resolveFill(app, point, field, text);
-        const needsFocus = matched.focused !== true;
-        if (needsFocus) await press(proof, 50);
+        const { ownerPid, tap, fill } = await resolveFill(app, point, field, text);
+        if (tap) await press(tap, 50);
         try {
-          await sendSimulatorText(target(proof.ownerPid), text, { fill });
+          await sendSimulatorText(target(ownerPid), text, { fill });
         } catch (error) {
-          throw discloseDispatchAfterSteps(error, needsFocus ? 1 : 0);
+          throw discloseDispatchAfterSteps(error, tap ? 1 : 0);
         }
       },
       typeText: async ({ text, delayMs, options, execution }) => {
@@ -466,10 +501,15 @@ export function bindNativeSimulatorInput(
           );
         const { pid } = owner;
         const nodes = readSnapshotCompleteTree(owner.snapshot) ?? owner.snapshot.nodes;
-        if (nodes?.some((n) => n.focused && n.role === 'WebAccessibilityObjectWrapper')) {
+        if (
+          nodes?.some(
+            (n) =>
+              n.focused && (n.role === 'WebAccessibilityObjectWrapper' || n.type === 'TextView'),
+          )
+        ) {
           const field = focusedField(owner.snapshot, pid);
-          if (!field || field.secure || !('webPid' in field))
-            refuse('typing requires one focused, non-secure web field');
+          if (!field || field.secure || (!('webPid' in field) && !field.multiline))
+            refuse('typing requires one focused, non-secure editor');
           await sendSimulatorText(target(pid), text, { focus: field });
         } else await sendSimulatorText(target(pid), text);
       },

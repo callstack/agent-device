@@ -8,7 +8,7 @@ static id receiverAtPoint(CGPoint point) {
 
 static BOOL validField(NSDictionary *field) {
   if (![field isKindOfClass:NSDictionary.class] || ![field[@"secure"] isKindOfClass:NSNumber.class]) return NO;
-  if (field[@"multiline"] && (!field[@"webPid"] || ![field[@"multiline"] isEqual:@YES] || [field[@"secure"] boolValue])) return NO;
+  if (field[@"multiline"] && (![field[@"multiline"] isEqual:@YES] || [field[@"secure"] boolValue])) return NO;
   if (!field[@"webPid"]) return [field[@"identifier"] isKindOfClass:NSString.class] && [field[@"identifier"] length];
   NSDictionary *point = field[@"point"];
   return [field[@"webPid"] isKindOfClass:NSNumber.class] && [field[@"webPid"] intValue] > 0 &&
@@ -30,11 +30,12 @@ static id readFocusedField(int expectedPid, NSDictionary *identity, BOOL verifyH
   BOOL secure = (word & 0x1000000) != 0;
   // A secure field can discard the previous password on the first insertion. Never append.
   if (secure != [identity[@"secure"] boolValue]) return nil;
+  if (identity && ((word & (1ULL << 47)) != 0) != [identity[@"multiline"] boolValue]) return nil;
+  if (identity[@"multiline"] && (!(word & (1ULL << 18)) || !(word & (1ULL << 21)))) return nil;
   if (webPid) {
     // WebKit exposes no AX identifier. The app's first responder must be the same
     // remote editing element as the live hit, even after the keyboard appears.
     NSDictionary *point = identity[@"point"];
-    if (((word & (1ULL << 47)) != 0) != [identity[@"multiline"] boolValue]) return nil;
     if (webPid == pid || !(word & (1ULL << 18)) || !(word & (1ULL << 21)) ||
         ![identity[@"label"] isEqual:ask(field, "label")]) return nil;
     if (verifyHit) {
@@ -63,15 +64,26 @@ static BOOL inputStopped(void) {
   return atomic_load(&shared.stop) || poll(&host, 1, 0) != 0;
 }
 
-static NSString *fieldValue(id field) {
+static NSString *fieldValue(id field, NSDictionary *identity) {
   NSString *value = ask(field, "value");
-  if (![value isKindOfClass:NSString.class]) return nil;
-  if (!value.length) return @"";
+  if (value && ![value isKindOfClass:NSString.class]) return nil;
+  if (value && !value.length) return @"";
   // AX can return the placeholder as the value of an empty field.
   id ui = ask(field, "uiElement");
   SEL raw = sel_registerName("axElement");
   if (![ui respondsToSelector:raw]) return nil;
   CFTypeRef ref = ((CFTypeRef (*)(id, SEL))objc_msgSend)(ui, raw);
+  if (!value) {
+    // An empty UIKit text view reports kAXErrorNoValue for its value attribute.
+    if (!ref || !identity[@"multiline"] || identity[@"webPid"] ||
+        !NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) return nil;
+    CFTypeRef name = NULL, content = NULL;
+    BOOL empty = copyAttribute(ref, 5003, &name) == 0 && [(__bridge id)name isEqual:@"UITextView"] &&
+        copyAttribute(ref, 2006, &content) == -25212 && !content;
+    if (name) CFRelease(name);
+    if (content) CFRelease(content);
+    return empty ? @"" : nil;
+  }
   CFTypeRef placeholder = NULL;
   if (ref && copyAttribute(ref, 5043, &placeholder) == 0 && placeholder &&
       [value isEqual:(__bridge id)placeholder] && NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) value = @"";
@@ -147,7 +159,7 @@ static Outcome typeText(NSDictionary *plan) {
       ![plan[@"expectedPid"] isKindOfClass:NSNumber.class]) return refused;
   NSDictionary *identity = fill ?: plan[@"focus"];
   if ((fill && plan[@"focus"]) || (identity && !validField(identity)) ||
-      (!fill && identity && (!identity[@"webPid"] || [identity[@"secure"] boolValue]))) return refused;
+      (!fill && identity && ((!identity[@"webPid"] && !identity[@"multiline"]) || [identity[@"secure"] boolValue]))) return refused;
   const int pid = [plan[@"expectedPid"] intValue];
   if ([text containsString:@"\n"] && ![identity[@"multiline"] boolValue]) return refused;
   id field = focusedField(pid, identity);
@@ -164,7 +176,7 @@ static Outcome typeText(NSDictionary *plan) {
     }
   }
   if (!field) return refused;
-  NSString *value = fieldValue(field);
+  NSString *value = fieldValue(field, identity);
   NSRange range = selectionOf(field);
   if (!value || range.location > value.length || range.length > value.length - range.location) return refused;
   BOOL secure = [fill[@"secure"] boolValue];
@@ -180,14 +192,23 @@ static Outcome typeText(NSDictionary *plan) {
   if (fill && !ambiguous && (!secure || !text.length) && [value isEqual:text])
     return stillFocused(field, pid, identity) ? complete : refused;
   BOOL selected = NO;
+  BOOL emptyWebLine = NO;
   if (fill && !NSEqualRanges(range, NSMakeRange(0, value.length))) {
     SEL select = sel_registerName("setSelectedTextRange:");
     if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, identity)) return refused;
+    BOOL startedAtZero = NSEqualRanges(range, NSMakeRange(0, 0));
     range = NSMakeRange(0, value.length);
     ((void (*)(id, SEL, NSRange))objc_msgSend)(field, select, range);
     selected = YES;
     const double limit = nowMs() + 350;
     while (!NSEqualRanges(selectionOf(field), range) && nowMs() < limit && !inputStopped()) usleep(10000);
+    // After Delete, an empty contenteditable can expose a non-selectable LF.
+    // A real newline selects normally. Never infer clear success from this.
+    if (startedAtZero && identity[@"webPid"] && identity[@"multiline"] && text.length && [value isEqual:@"\n"] &&
+        NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) {
+      emptyWebLine = YES;
+      range = NSMakeRange(0, 0);
+    }
     if (ambiguous && NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) {
       if (!text.length) return uncertain;
       value = @"";
@@ -202,11 +223,11 @@ static Outcome typeText(NSDictionary *plan) {
   const NSUInteger count = secure && text.length ? text.length : 1;
   for (NSUInteger i = 0; i < count; i++) {
     NSString *part = secure && text.length ? [text substringWithRange:NSMakeRange(i, 1)] : text;
-    NSString *expected = [value stringByReplacingCharactersInRange:range withString:secure && part.length ? @"•" : part];
+    NSString *expected = emptyWebLine ? part : [value stringByReplacingCharactersInRange:range withString:secure && part.length ? @"•" : part];
     if (!fill && [expected isEqual:value]) break;
     // AX wrappers can cache the old value after a successful edit.
     id current = focusedField(pid, identity);
-    if (![field isEqual:current] || ![value isEqual:fieldValue(current)] || !NSEqualRanges(selectionOf(current), range) ||
+    if (![field isEqual:current] || ![value isEqual:fieldValue(current, identity)] || !NSEqualRanges(selectionOf(current), range) ||
         !stillFocused(field, pid, identity) || !sendEdit(client, part)) break;
     result = uncertain;
     range = NSMakeRange(range.location + part.length, 0);
@@ -218,7 +239,7 @@ static Outcome typeText(NSDictionary *plan) {
       // first responder. Each subsequent dispatch still requires a fresh hit.
       current = readFocusedField(pid, identity, ![identity[@"multiline"] boolValue]);
       if (![field isEqual:current]) break;
-      confirmed = [expected isEqual:fieldValue(current)] && NSEqualRanges(selectionOf(current), range);
+      confirmed = [expected isEqual:fieldValue(current, identity)] && NSEqualRanges(selectionOf(current), range);
     } while (!confirmed && nowMs() < deadline && !inputStopped());
     if (!confirmed) break;
     value = expected;

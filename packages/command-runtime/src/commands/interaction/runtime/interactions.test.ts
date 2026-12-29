@@ -964,11 +964,16 @@ test('runtime press plan names the refused key and the pending keys when a membe
   assert.equal(taps.length, 2);
 });
 
-test.each(['SecureTextField', 'TextView'])(
-  'a WebKit %s fill carries the page and frame but never the captured value',
-  async (type) => {
+test.each([
+  ['WebAccessibilityObjectWrapper', 'SecureTextField', undefined],
+  ['WebAccessibilityObjectWrapper', 'TextView', undefined],
+  ['UITextView', 'TextView', 'notes'],
+] as const)(
+  'a %s %s fill carries the process and frame but never the captured value',
+  async (role, type, identifier) => {
     const identity = {
-      role: 'WebAccessibilityObjectWrapper',
+      role,
+      identifier,
       pid: 81,
       type,
       label: 'Code',
@@ -981,7 +986,6 @@ test.each(['SecureTextField', 'TextView'])(
           assert.deepEqual(options?.target, {
             ...identity,
             bundleId: undefined,
-            identifier: undefined,
           });
           return { ok: true };
         },

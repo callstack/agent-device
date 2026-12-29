@@ -945,3 +945,19 @@ on top of `164793a002`. No runner was installed before or after the run.
 An independent iOS 26.2 probe found the multiline trait on both editors.
 A blank textarea point could return no hit. That probe did not exercise
 the checkout CLI or prove card support on 26.2.
+
+### Multiline editing on a SimLock slim iPhone 17, iOS 27.0
+
+Use the lease device set for the snapshot bridge and the input sender.
+In the `notes` scenario, fill `id=notes` with `First\nSecond`, then type
+`\nCafé`. The raw snapshot showed all three lines. Replace the value with
+`Hello\nWorld`, send Return and clear the field. The snapshots showed a
+trailing newline, then no value. After keyboard dismissal, a new fill
+reported `Again`. A focused text view can return no hit after Return.
+An earlier fixture with a table behind it returned the underlying row
+instead. Neither result authorizes a tap.
+
+In `web-editor`, clearing Draft left a non-selectable newline. The command
+reported `edit-unconfirmed`. A separate fill with `Fresh` and an append
+with `Fresh` produced `FreshFresh`. In Notes, Return produced a selectable
+newline. Filling with `Real` replaced it without a trailing newline.

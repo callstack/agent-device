@@ -79,8 +79,11 @@ export type WebField = Readonly<{
   secure: boolean;
   multiline?: true;
 }>;
-export type FillField = Readonly<{ identifier: string; secure: boolean }> | WebField;
+export type FillField =
+  | Readonly<{ identifier: string; secure: boolean; multiline?: true }>
+  | WebField;
 function validField(field: FillField) {
+  if (field.multiline && field.secure) return false;
   return 'webPid' in field
     ? Number.isSafeInteger(field.webPid) &&
         field.webPid > 0 &&
@@ -89,9 +92,9 @@ function validField(field: FillField) {
         Number.isFinite(field.point.y)
     : !!field.identifier.trim();
 }
-export function validateSimulatorText(text: string, fill?: FillField, focus?: WebField) {
+export function validateSimulatorText(text: string, fill?: FillField, focus?: FillField) {
   const field = fill ?? focus;
-  const multiline = field && 'webPid' in field && field.multiline && !field.secure;
+  const multiline = field?.multiline && !field.secure;
   if (
     (!fill && !text) ||
     (fill && !validField(fill)) ||
@@ -102,7 +105,7 @@ export function validateSimulatorText(text: string, fill?: FillField, focus?: We
     throw notSent(
       new AppError(
         'INVALID_ARGS',
-        'Use up to 1024 UTF-16 units without control characters except LF in multiline web editors. Secure fill requires printable ASCII.',
+        'Use up to 1024 UTF-16 units without control characters except LF in multiline editors. Secure fill requires printable ASCII.',
       ),
     );
   }
@@ -127,13 +130,13 @@ export async function sendSimulatorFieldKey(
 export async function sendSimulatorText(
   target: InputTarget,
   text: string,
-  edit?: { fill: FillField; focus?: never } | { focus: WebField; fill?: never },
+  edit?: { fill: FillField; focus?: never } | { focus: FillField; fill?: never },
 ): Promise<void> {
   if (!validTarget(target))
     throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
   const { fill, focus } = edit ?? {};
-  if (focus && (focus.secure || !validField(focus)))
-    throw notSent(new AppError('INVALID_ARGS', 'Invalid web focus.'));
+  if (focus && (focus.secure || !validField(focus) || (!('webPid' in focus) && !focus.multiline)))
+    throw notSent(new AppError('INVALID_ARGS', 'Invalid text focus.'));
   validateSimulatorText(text, fill, focus);
   await sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text, fill, focus }), 0);
 }

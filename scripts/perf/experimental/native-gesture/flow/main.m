@@ -207,6 +207,14 @@ static WKWebView *webView(CGRect frame) {
             [field selectAll:nil];
         }
     }
+    if ([scenario isEqual:@"notes"]) {
+        self.table.hidden = YES;
+        UITextView *notes = [[UITextView alloc] initWithFrame:CGRectMake(20, 140, 320, 160)];
+        notes.accessibilityIdentifier = @"notes";
+        notes.accessibilityLabel = @"Notes";
+        notes.font = [UIFont systemFontOfSize:18];
+        [self.view addSubview:notes];
+    }
     if ([scenario isEqual:@"permission"]) {
         [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{

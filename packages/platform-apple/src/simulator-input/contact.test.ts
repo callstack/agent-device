@@ -681,25 +681,29 @@ test('web typing sends focus separately from replacement and rejects secure appe
   await typing;
 });
 
-test('only plain multiline WebKit edit plans permit LF, never CR or tabs', async () => {
-  const field = { webPid: 17, label: 'Notes', point: { x: 50, y: 80 }, secure: false };
-  const multiline = { ...field, multiline: true as const };
-  for (const [text, fill] of [
-    ['a\nb', field],
-    ['a\nb', { ...multiline, secure: true }],
-    ['a\rb', multiline],
-    ['a\tb', multiline],
-  ] as const) {
-    const error = await failureOf(sendSimulatorText(TAP, text, { fill }), 0);
-    assert.equal(error.details?.dispatched, 'no');
-  }
-  const run = helper();
-  const typing = sendSimulatorText(TAP, 'a\nb', { focus: multiline });
-  await run.started;
-  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text: 'a\nb', focus: multiline });
-  await run.answer(COMPLETE);
-  await typing;
-});
+for (const field of [
+  { identifier: 'notes', secure: false },
+  { webPid: 17, label: 'Notes', point: { x: 50, y: 80 }, secure: false },
+]) {
+  test(`only plain multiline ${'webPid' in field ? 'WebKit' : 'native'} edit plans permit LF, never CR or tabs`, async () => {
+    const multiline = { ...field, multiline: true as const };
+    for (const [text, fill] of [
+      ['a\nb', field],
+      ['a\nb', { ...multiline, secure: true }],
+      ['a\rb', multiline],
+      ['a\tb', multiline],
+    ] as const) {
+      const error = await failureOf(sendSimulatorText(TAP, text, { fill }), 0);
+      assert.equal(error.details?.dispatched, 'no');
+    }
+    const run = helper();
+    const typing = sendSimulatorText(TAP, 'a\nb', { focus: multiline });
+    await run.started;
+    assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text: 'a\nb', focus: multiline });
+    await run.answer(COMPLETE);
+    await typing;
+  });
+}
 
 test('prewarm and text use the same leased simulator set', async () => {
   const runtime = new AbortController();

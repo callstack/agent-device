@@ -72,7 +72,7 @@ Provider Simulators, physical devices, and the other Apple platforms do not chan
 - `keyboard dismiss` checks the focused field and a live keyboard key, sends Consumer Eject once, and verifies that the keyboard hides. The field can keep focus.
 - `keyboard status` reads keyboard visibility from the foreground snapshot. `keyboard enter` requires one focused plain or secure field with a unique accessibility identifier or a verified WebKit focus. The sender checks focus again before sending Return once. A successful command does not prove that the app submitted a form.
 - Zero-delay `type` sends one Unicode event to a focused plain field. It checks the foreground process, field, value and selection before dispatch. It waits for the expected value and insertion point afterward. An `edit-unconfirmed` result may have changed the field. The helper never repeats the edit.
-- For native app fields, zero-delay `fill` requires a unique accessibility identifier on a `TextField` or `SecureTextField`. It checks the receiver, taps only to obtain focus, verifies the focused identifier and secure trait, then selects the old value before replacing it. An empty argument clears the selection. Secure fields accept printable ASCII one character at a time. The helper confirms the masked length and caret after each event. It cannot detect a same-length substitution. If confirmation fails, a partial edit can remain. Secure `type` stays unavailable because the first insertion can erase the old password.
+- For native app fields, zero-delay `fill` requires a unique accessibility identifier on a `TextField`, `TextView` or `SecureTextField`. It checks the receiver before a focus tap. For an already focused UIKit text view, it checks the unique identifier, process and frame because the center can return no hit after Return. The sender checks the first responder and secure trait before replacement. An empty argument clears the selection. Secure fields accept printable ASCII one character at a time. The helper confirms the masked length and caret after each event. It cannot detect a same-length substitution. If confirmation fails, a partial edit can remain. Secure `type` stays unavailable because the first insertion can erase the old password.
 - Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
 - `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.
 - A bridge refusal is the snapshot's answer: `native_only_simulator_snapshot_refused`, with the bridge code in `details.snapshotRefusal`.
@@ -106,8 +106,8 @@ For a populated multiline editor, the engine targets a text child because blank 
 The hit must be the editor itself or static text inside it, with at most one intervening plain group.
 Before each edit, the sender verifies the hit and the multiline trait.
 After text reflows, the same first responder must confirm the new value and caret.
-Only plain multiline editors accept LF line breaks. A rich editor can retain a newline after Delete.
-If the value is not empty, clearing reports `edit-unconfirmed`.
+Identified UIKit text views and labelled multiline WebKit editors accept LF line breaks. A rich editor can retain a newline after Delete.
+If the value is not empty, clearing reports `edit-unconfirmed`. A later fill can replace a non-selectable newline. It must confirm the new value and caret.
 The helper checks the editing and secure traits, selection and value before each edit.
 If the keyboard moves the field or the page redirects focus, the edit can stop after the focus tap.
 Plain fields support `type`. For passwords, use printable ASCII with `fill`.

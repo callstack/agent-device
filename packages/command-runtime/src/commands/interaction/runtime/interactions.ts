@@ -455,11 +455,12 @@ function resolvedFillTarget(
 ): { target: ElementTextTarget } | Record<string, never> {
   const node = resolved.kind === 'point' ? undefined : resolved.node;
   if (
-    node?.role === 'WebAccessibilityObjectWrapper' &&
-    (node.type === 'TextField' || node.type === 'SecureTextField' || node.type === 'TextView') &&
-    node.pid &&
-    node.label &&
-    node.rect
+    node?.pid &&
+    node.rect &&
+    ((node.role === 'WebAccessibilityObjectWrapper' &&
+      node.label &&
+      (node.type === 'TextField' || node.type === 'SecureTextField' || node.type === 'TextView')) ||
+      (node.role === 'UITextView' && node.type === 'TextView' && node.identifier))
   ) {
     const { role, type, pid, label, rect, bundleId, identifier } = node;
     return { target: { role, type, pid, label, rect, bundleId, identifier } };
