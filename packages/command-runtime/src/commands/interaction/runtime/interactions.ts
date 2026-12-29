@@ -22,7 +22,11 @@ import {
   planPostActionObservation,
   type PostActionObservationOptions,
 } from './post-action-observation.ts';
-import { resolveInteractionTarget, type InteractionRequestTarget } from './resolution.ts';
+import {
+  aimedPoint,
+  resolveInteractionTarget,
+  type InteractionRequestTarget,
+} from './resolution.ts';
 import { admitResolvedTarget } from './pre-dispatch-admission.ts';
 import { pointObservationOf } from './target-visibility-stages.ts';
 import { dispatchNativeRefInteraction } from './native-ref-interaction.ts';
@@ -185,7 +189,7 @@ async function tapCommand(
     throw new AppError('UNSUPPORTED_OPERATION', 'tap is not supported by this backend');
   }
   const atRest = await admitResolvedTarget(runtime, options, resolutionRequest, resolved);
-  const point = requireResolvedPoint(atRest);
+  const point = aimedPoint(runtime.backend.tapTarget, atRest, requireResolvedPoint(atRest));
   const pointObservation = pointObservationOf(atRest);
   let backendResult;
   try {

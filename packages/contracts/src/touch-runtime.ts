@@ -10,6 +10,7 @@ import {
   type ProviderInteractorOperationResolver,
 } from './interactor-operation-binding.ts';
 import type {
+  AimedPoint,
   ElementSelectorTapOptions,
   FillBackendResult,
   Interactor,
@@ -26,7 +27,7 @@ type TouchExecutionInput = Readonly<{
 
 export type TapPointInput = TouchExecutionInput &
   Readonly<{
-    point: Point;
+    point: AimedPoint;
     options: PressPointOptions;
   }>;
 
@@ -35,7 +36,7 @@ export type TapRefInput = TouchExecutionInput & Readonly<{ ref: string }>;
 export type LongPressPointInput = TouchExecutionInput &
   Readonly<{ point: Point; durationMs?: number }>;
 
-export type HoverPointInput = TouchExecutionInput & Readonly<{ point: Point }>;
+export type HoverPointInput = TouchExecutionInput & Readonly<{ point: AimedPoint }>;
 export type HoverRefInput = TouchExecutionInput & Readonly<{ ref: string }>;
 
 export type FillPointInput = TouchExecutionInput &
@@ -156,6 +157,7 @@ function bindTouch(
       interactor,
       input.point.x,
       input.point.y,
+      input.point.ref,
     );
   };
   const fillPoint = async (input: FillPointInput) => {
@@ -257,7 +259,7 @@ function requireDoubleTapMechanic(interactor: Interactor): NonNullable<Interacto
 
 async function executeGenericPress(
   interactor: Interactor,
-  point: Point,
+  point: AimedPoint,
   options: PressPointOptions,
   pause: (milliseconds: number) => Promise<void>,
 ): Promise<Record<string, unknown> | void> {
@@ -270,10 +272,12 @@ async function executeGenericPress(
   const doubleTap = options.doubleTap ? requireDoubleTapMechanic(interactor) : undefined;
   let first: Record<string, unknown> | void = undefined;
   let dispatchedPresses = 0;
+  const ref = options.jitterPx > 0 ? undefined : point.ref;
   try {
     for (let index = 0; index < options.count; index += 1) {
       const [dx, dy] = pressJitter(index, options.jitterPx);
-      const result = await pressOnce(interactor, doubleTap, point.x + dx, point.y + dy, options);
+      const at = { x: point.x + dx, y: point.y + dy, ref };
+      const result = await pressOnce(interactor, doubleTap, at, options);
       dispatchedPresses += 1;
       first ??= result;
       if (index < options.count - 1 && options.intervalMs > 0) {
@@ -289,13 +293,12 @@ async function executeGenericPress(
 async function pressOnce(
   interactor: Interactor,
   doubleTap: NonNullable<Interactor['doubleTap']> | undefined,
-  x: number,
-  y: number,
+  { x, y, ref }: AimedPoint,
   options: PressPointOptions,
 ): Promise<Record<string, unknown> | void> {
   if (doubleTap) return await doubleTap.call(interactor, x, y);
   if (options.holdMs > 0) return await interactor.longPress(x, y, options.holdMs);
-  return await interactor.tap(x, y);
+  return ref ? await interactor.tap(x, y, ref) : await interactor.tap(x, y);
 }
 
 const PRESS_JITTER = [
