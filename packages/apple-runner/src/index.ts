@@ -137,8 +137,7 @@ import {
   type PrepareIosRunnerOptions,
   type PrepareIosRunnerResult,
 } from './runner-lifecycle.ts';
-import { readRunnerRestartFirstError, runnerRecycleLedgerKey } from './runner-recycle-ledger.ts';
-import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
+import { readRunnerStartupFailure, runnerRecycleLedgerKey } from './runner-recycle-ledger.ts';
 
 // --- Runner command execution ---
 
@@ -255,7 +254,7 @@ export async function runAppleRunnerCommand(
         ...READ_ONLY_RESEND_POLICY,
         maxAttempts: budget.maxAttempts,
         shouldRetry: (error, attempt) => {
-          if (readRunnerRestartFirstError(recycleKey) === error) return false;
+          if (readRunnerStartupFailure(recycleKey, device.id)?.error === error) return false;
           assertRunnerRequestActive(options.requestId);
           if (isRunnerBusyError(error) && error instanceof AppError) lastBusyRefusal = error;
           return budget.resends(error, attempt);
@@ -457,7 +456,6 @@ const LOCAL_APPLE_RUNNER_RUNTIME = createLocalAppleRunnerProvider(executeRunnerC
     await prepareLocalIosRunner(device, {
       ...runnerOptions,
       speculative: true,
-      healthTimeoutMs: RUNNER_COMMAND_TIMEOUT_MS,
     });
   },
 });
