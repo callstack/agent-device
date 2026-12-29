@@ -3,12 +3,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { encodePngPixels } from '../png-encode.ts';
 import { PNG } from '../png.ts';
 import { resizePngBox } from '../png-resize.ts';
-import {
-  drawPngGlyphText,
-  measurePngGlyphTextHeight,
-  setPngPixel,
-  type PngGlyphColor,
-} from '../screenshot-overlay-draw.ts';
+import { drawPngGlyphText, measurePngGlyphTextHeight } from '../screenshot-overlay-draw.ts';
 import { CONTACT_SHEET_FRAME_WIDTH } from './contact-sheet-plan.ts';
 import type { ContactSheetCell } from './contact-sheet-selection.ts';
 
@@ -34,7 +29,7 @@ const CELL_GAP = 8;
 const LABEL_INSET = 4;
 const LABEL_SCALE = 2;
 const LABEL_COLOR = [255, 255, 255, 255] as const;
-const SHEET_BACKGROUND = [17, 24, 39, 255] as const;
+const SHEET_BACKGROUND = Buffer.from([17, 24, 39, 255]);
 const LABEL_HEIGHT = measurePngGlyphTextHeight(LABEL_SCALE) + LABEL_INSET * 2;
 
 export type ContactSheetRenderInput = Readonly<{
@@ -58,7 +53,8 @@ export function renderContactSheet(input: ContactSheetRenderInput): ContactSheet
 
   const aspect = cells[0]!.image.height / Math.max(1, cells[0]!.image.width);
   const layout = fitLayout(aspect, cells.length, input);
-  const canvas = createCanvas(layout.width, layout.height, SHEET_BACKGROUND);
+  const canvas = new PNG({ width: layout.width, height: layout.height });
+  canvas.data.fill(SHEET_BACKGROUND);
 
   cells.forEach((cell, index) => {
     const column = index % layout.columns;
@@ -96,7 +92,14 @@ function drawCell(
     color: LABEL_COLOR,
     scale: LABEL_SCALE,
   });
-  blit(canvas, resizePngBox(toPng(cell.image), cellWidth, cellHeight), x, y + LABEL_HEIGHT);
+  const { image } = cell;
+  const source =
+    image.width === cellWidth &&
+    image.height === cellHeight &&
+    image.data.byteLength === cellWidth * cellHeight * 4
+      ? image
+      : resizePngBox(toPng(image), cellWidth, cellHeight);
+  blit(canvas, source, x, y + LABEL_HEIGHT);
 }
 
 type ContactSheetLayout = Readonly<{
@@ -163,27 +166,14 @@ function layoutAt(aspect: number, cellCount: number, cellWidth: number): Contact
   };
 }
 
-function createCanvas(width: number, height: number, color: PngGlyphColor): PNG {
-  const canvas = new PNG({ width, height });
-  for (let row = 0; row < height; row += 1) {
-    for (let column = 0; column < width; column += 1) {
-      setPngPixel(canvas, column, row, color);
-    }
-  }
-  return canvas;
-}
-
-function blit(canvas: PNG, source: PNG, x: number, y: number): void {
+function blit(canvas: PNG, source: ContactSheetCell['image'], x: number, y: number): void {
+  const rowBytes = source.width * 4;
   for (let row = 0; row < source.height; row += 1) {
-    for (let column = 0; column < source.width; column += 1) {
-      const sourceOffset = (row * source.width + column) * 4;
-      setPngPixel(canvas, x + column, y + row, [
-        source.data[sourceOffset]!,
-        source.data[sourceOffset + 1]!,
-        source.data[sourceOffset + 2]!,
-        source.data[sourceOffset + 3]!,
-      ]);
-    }
+    const start = row * rowBytes;
+    canvas.data.set(
+      source.data.subarray(start, start + rowBytes),
+      ((y + row) * canvas.width + x) * 4,
+    );
   }
 }
 
