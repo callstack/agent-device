@@ -326,11 +326,13 @@ export function prewarmAppleRunnerCache(
     options,
     failurePhase: 'ios_runner_cache_prewarm_failed',
     task: async (runnerOptions) => {
-      // A cache prewarm owns the build phase it starts: one budget for the
-      // `xcodebuild` the cache decision may call for.
+      // A cache prewarm owns the build phase it starts: one budget for the wait on another
+      // build's lock and the `xcodebuild` the cache decision may call for.
+      const { DEFAULT_RUNNER_START_BUDGET_MS } = await import('./runner-start-budget.ts');
+      const { buildTimeoutMs = 2 * DEFAULT_RUNNER_START_BUDGET_MS, signal } = runnerOptions;
       await ensureXctestrunArtifact(device, {
         ...runnerOptions,
-        budget: createRunnerPhaseBudget(runnerOptions.buildTimeoutMs, runnerOptions.signal),
+        budget: createRunnerPhaseBudget(buildTimeoutMs, signal),
       });
     },
   });

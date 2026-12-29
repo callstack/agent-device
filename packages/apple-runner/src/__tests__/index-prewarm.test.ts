@@ -138,6 +138,8 @@ test('prewarmAppleRunnerCache builds the runner artifact when the host serves Ap
   assert.equal(mockEnsureXctestrunArtifact.mock.calls.length, 1);
   assert.equal(mockEnsureXctestrunArtifact.mock.calls[0]?.[0], IOS_SIMULATOR);
   assert.equal(mockEnsureXctestrunArtifact.mock.calls[0]?.[1]?.requestId, 'cache-request');
+  const limitMs = mockEnsureXctestrunArtifact.mock.calls[0]?.[1]?.budget.deadline.remainingMs();
+  assert.ok(limitMs > 19 * 60_000 && limitMs <= 20 * 60_000, `a hung build ends, got ${limitMs}`);
 });
 
 test('prewarmAppleRunnerCache starts no host build while a provider serves Apple tooling', async () => {

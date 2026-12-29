@@ -1,6 +1,10 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { execFailureDetails, requireExecSuccess } from '@agent-device/host-kit/command';
+import {
+  execFailureDetails,
+  requireExecSuccess,
+  type ExecResult,
+} from '@agent-device/host-kit/command';
 import { Deadline, retryWithPolicy } from '@agent-device/host-kit/retry';
 
 import { createTtlMemo } from '@agent-device/kernel/ttl-memo';
@@ -10,14 +14,11 @@ import {
   classifyBootFailure,
 } from '@agent-device/provision-kit/boot-diagnostics';
 
-import {
-  IOS_BOOT_TIMEOUT_MS,
-  IOS_SIMCTL_LIST_TIMEOUT_MS,
-  IOS_SIMULATOR_SHOW_TIMEOUT_MS,
-} from './config.ts';
+import { IOS_BOOT_TIMEOUT_MS, IOS_SIMCTL_LIST_TIMEOUT_MS } from './config.ts';
 import {
   buildSimctlArgsForDevice,
   isSimctlStateOff,
+  openIosSimulatorApp,
   readSimctlDeviceState,
   simctlBootRefusedAlreadyBooted,
 } from './simctl.ts';
@@ -59,14 +60,6 @@ export function requireSimulatorDevice(device: DeviceInfo, command: string): voi
   }
 }
 
-export async function openIosSimulatorApp(options: SimulatorCommandOptions = {}): Promise<void> {
-  await runAppleToolCommand('open', ['-g', '-a', 'Simulator'], {
-    allowFailure: true,
-    signal: options.signal,
-    timeoutMs: IOS_SIMULATOR_SHOW_TIMEOUT_MS,
-  });
-}
-
 export async function ensureBootedSimulator(
   device: DeviceInfo,
   options: SimulatorCommandOptions = {},
@@ -81,20 +74,8 @@ export async function ensureBootedSimulator(
   }
 
   const deadline = Deadline.fromTimeoutMs(IOS_BOOT_TIMEOUT_MS);
-  let bootResult:
-    | {
-        stdout: string;
-        stderr: string;
-        exitCode: number;
-      }
-    | undefined;
-  let bootStatusResult:
-    | {
-        stdout: string;
-        stderr: string;
-        exitCode: number;
-      }
-    | undefined;
+  let bootResult: ExecResult | undefined;
+  let bootStatusResult: ExecResult | undefined;
 
   // The retry policy, the deadline classifier, and the final rethrow classify the same failure
   // against the same captured output. Either capture may still be absent when a classifier runs
@@ -189,7 +170,11 @@ export async function ensureBootedSimulator(
   }
 
   markSimulatorBooted(device);
-  await openIosSimulatorApp({ signal: options.signal });
+  openIosSimulatorApp(
+    ({ executable, args, timeoutMs }, signal) =>
+      runAppleToolCommand(executable, [...args], { signal, timeoutMs }),
+    options.signal,
+  );
 }
 
 /**
