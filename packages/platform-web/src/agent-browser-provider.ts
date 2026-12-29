@@ -32,7 +32,6 @@ import {
   type JsonObject,
 } from './json-utils.ts';
 import type { WebToolbox } from './toolbox.ts';
-import { WEB_SNAPSHOT_REASONS } from '@agent-device/contracts/web-provider';
 import type {
   WebProvider,
   WebSnapshotOptions,
@@ -345,10 +344,10 @@ const READ_TEST_IDS = `(() => {
   for (const root of roots) {
     for (const element of root.querySelectorAll('*')) {
       const id = element.getAttribute('data-testid');
-      if (id !== null) ids.push(id);
+      if (id !== null && element.checkVisibility({ visibilityProperty: true })) ids.push(id);
       if (element.shadowRoot) roots.push(element.shadowRoot);
-      if (element.matches('iframe,frame')) {
-        if (!element.contentDocument) return null;
+      if (element.matches('iframe,frame') && element.contentDocument &&
+          element.checkVisibility({ visibilityProperty: true })) {
         roots.push(element.contentDocument);
       }
     }
@@ -364,7 +363,7 @@ async function captureAgentBrowserSnapshot(
     const data = await runJson(['eval', READ_TEST_IDS]);
     const testIds = readProperty(data, 'result');
     if (!Array.isArray(testIds) || !testIds.every((id) => typeof id === 'string')) {
-      throw new AppError('COMMAND_FAILED', 'Could not read test IDs from every web frame.');
+      throw new AppError('COMMAND_FAILED', 'Could not read test IDs from the page.');
     }
     return { nodes: [], testIds };
   }
@@ -373,7 +372,7 @@ async function captureAgentBrowserSnapshot(
     data,
     options?.includeRects
       ? {
-          details: (refs) => fetchRefDetails(runJson, refs, options.requireTestIds),
+          details: (refs) => fetchRefDetails(runJson, refs),
           frameContentInsets: (frameRefs) =>
             readRefsInBatches(runJson, frameRefs, 'styles', parseFrameContentInset),
         }
@@ -411,7 +410,7 @@ async function readRefsInBatches<T>(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
   property: 'box' | 'styles',
-  parse: (result: unknown, attr?: AgentBrowserBatchEntry) => T | undefined,
+  parse: (result: unknown, identifier?: string) => T | undefined,
 ): Promise<Map<string, T>> {
   const values = new Map<string, T>();
   // No refs is an empty group list, so the loop below never runs and the backend is never called.
@@ -432,7 +431,8 @@ async function readRefsInBatches<T>(
     for (const [index, ref] of group.entries()) {
       const entry = entries[index];
       const attr = entries[group.length + index];
-      const value = parse(entry?.success ? entry.result : undefined, attr);
+      const identifier = attr?.success ? readStringProperty(attr.result, 'value') : undefined;
+      const value = parse(entry?.success ? entry.result : undefined, identifier);
       if (value !== undefined) values.set(ref, value);
     }
   }
@@ -442,19 +442,13 @@ async function readRefsInBatches<T>(
 async function fetchRefDetails(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
-  requireTestIds: boolean | undefined,
 ): Promise<Map<string, SnapshotRefDetails>> {
   // A capture with no addressable node asks nothing, which is also what keeps it from tripping the
   // refusal below: nothing failed, there was nothing to measure.
-  const details = await readRefsInBatches(runJson, refs, 'box', (box, attr) => {
-    const value = attr?.success ? readProperty(attr.result, 'value') : undefined;
-    if (requireTestIds && value !== null && typeof value !== 'string') {
-      throw new AppError('COMMAND_FAILED', 'Could not read a required web test ID.', {
-        reason: WEB_SNAPSHOT_REASONS.testIdReadFailed.reason,
-      });
-    }
-    return { rect: parseRect(box), identifier: typeof value === 'string' ? value : undefined };
-  });
+  const details = await readRefsInBatches(runJson, refs, 'box', (box, identifier) => ({
+    rect: parseRect(box),
+    identifier,
+  }));
   if (refs.length > 0 && ![...details.values()].some((detail) => detail.rect)) {
     // An element the backend CAN see measures as a box even when it is hidden or zero-sized, so a
     // capture whose every ref failed answered to a ref namespace the snapshot does not publish —

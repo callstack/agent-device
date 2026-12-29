@@ -243,7 +243,6 @@ function createSelectorBackend(params: SelectorRuntimeDeviceParams): AgentDevice
         signal: context.signal,
         snapshotScope,
         includeRects,
-        requireTestIds: options?.requireTestIds,
         cache: {
           forceFresh: needsFreshSnapshot,
           useSessionSnapshot: true,

@@ -86,7 +86,6 @@ export type SelectorWaitOperations<Runtime extends SelectorWaitRuntime> = {
       updateSession: boolean;
       scope?: string;
       includeRects?: boolean;
-      requireTestIds?: boolean;
       interactiveOnly?: boolean;
       includeHiddenContentHints?: boolean;
     },

@@ -108,15 +108,18 @@ test('web ID-only waits read the page on each poll without capturing a tree', as
   assert.equal(reads, 2);
 });
 
-test('web wait absent retries unreadable documents without treating them as empty', async () => {
+test('web wait absent propagates a browser tool failure on the first read', async () => {
   const device = absentDevice([snapshot()], 'web');
-  device.backend.readTestIds = async () => {
-    throw new AppError('COMMAND_FAILED', 'unreadable frame');
-  };
+  const failure = new AppError('COMMAND_FAILED', 'browser unavailable');
+  const read = vi.fn(async () => {
+    throw failure;
+  });
+  device.backend.readTestIds = read;
   await assert.rejects(
     device.selectors.wait({ target: { kind: 'absent', selector: 'id=toast', timeoutMs: 300 } }),
-    (error: unknown) => error instanceof AppError && error.details?.observation === 'unreadable',
+    (error: unknown) => error === failure,
   );
+  assert.equal(read.mock.calls.length, 1);
 });
 
 test('a mixed selector cannot disappear between the DOM and tree reads', async () => {

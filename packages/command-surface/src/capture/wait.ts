@@ -62,7 +62,7 @@ export const WAIT_COMMAND_OUTPUT_SCHEMAS = {
   ),
 } satisfies Pick<Record<keyof CommandResultMap, JsonSchema>, 'wait'>;
 
-const waitCommandDescription = `Wait for a duration, text, snapshot ref, selector to appear, selector to be strictly absent, or stable UI. Fixed waits and explicit timeouts can be at most ${MAX_ARMABLE_WAIT_WINDOW_MS} ms. Text matches a label, identifier, or value. An editable field never matches by its current value or by a label that only repeats it, so text you typed does not satisfy it. The strict absence target requires zero selector matches. Web checks data-testid even on elements without refs. An unreadable frame prevents proof of absence by ID. Stable waits until the UI stays quiet for the requested window. Use it instead of polling with snapshot to verify results such as text appearing after a network call.`;
+const waitCommandDescription = `Wait for a duration, text, snapshot ref, selector to appear, selector to be strictly absent, or stable UI. Fixed waits and explicit timeouts can be at most ${MAX_ARMABLE_WAIT_WINDOW_MS} ms. Text matches a label, identifier, or value. An editable field never matches by its current value or by a label that only repeats it, so text you typed does not satisfy it. The strict absence target requires zero selector matches. Web absence checks read data-testid on rendered elements, including those without refs. They skip cross-origin frames. Stable waits until the UI stays quiet for the requested window. Use it instead of polling with snapshot to verify results such as text appearing after a network call.`;
 
 const waitCommandMetadata = defineFieldCommandMetadata(WAIT_COMMAND_NAME, waitCommandDescription, {
   kind: enumField(WAIT_KIND_VALUES),

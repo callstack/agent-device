@@ -73,7 +73,6 @@ type SelectorCaptureRequest = {
   flags: CommandFlags | undefined;
   signal?: AbortSignal;
   includeRects?: boolean;
-  requireTestIds?: boolean;
   outPath?: string;
   snapshotScope?: string;
   cache?: SelectorCaptureCachePolicy;
@@ -221,7 +220,6 @@ async function runCapture(
           session,
           snapshotScope,
           includeRects: request.includeRects,
-          requireTestIds: request.requireTestIds,
           // The POLL's remaining budget, not the request's. A binding's signal is fixed at
           // bind time and `wait` binds once and polls many times, so without this the
           // deadline never reaches the platform: a stalled capture would consume the whole

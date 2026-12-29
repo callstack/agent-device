@@ -30,7 +30,6 @@ export function buildRuntimeCaptureInput(
      * its first consumer; `snapshot`/`diff` pass nothing and are unaffected.
      */
     includeRects?: boolean;
-    requireTestIds?: boolean;
     /** Per-capture cancellation for polling consumers; see `CaptureSnapshotInput.signal`. */
     signal?: AbortSignal;
   }>,
@@ -47,7 +46,6 @@ export function buildRuntimeCaptureInput(
       // The session-resolved scope wins over the raw flag.
       scope: snapshotScope,
       includeRects: params.includeRects,
-      ...(params.requireTestIds ? { requireTestIds: true } : {}),
       surface,
     },
     execution: runtimeExecutionFromContext({ ...context, surface }),

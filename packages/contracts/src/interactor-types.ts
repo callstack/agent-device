@@ -192,7 +192,6 @@ export type SnapshotOptions = BaseSnapshotOptions & {
   appBundleId?: string;
   signal?: AbortSignal;
   includeRects?: boolean;
-  requireTestIds?: boolean;
   testIdsOnly?: boolean;
   includeHiddenContentHints?: boolean;
   keepVerticalScrollers?: true;

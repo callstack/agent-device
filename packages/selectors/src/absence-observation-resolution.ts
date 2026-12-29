@@ -23,7 +23,7 @@ export type ResolvedAbsenceObservation = {
 /** Keep alternative order. Only a positive compound ID needs the tree's other fields. */
 export function planTestIdAbsence(expression: string, ids: readonly string[]) {
   const pending: string[] = [];
-  let includeRects = false;
+  const compoundIds = new Map<string, number>();
   let skippedId = false;
   let fallback: ResolvedAbsenceObservation = {
     selector: expression,
@@ -49,11 +49,25 @@ export function planTestIdAbsence(expression: string, ids: readonly string[]) {
         };
         break;
       }
-      includeRects = true;
+      compoundIds.set(key, matches.length);
     }
     pending.push(selector.raw);
   }
-  return { selector: pending.join(' || '), includeRects, skippedId, fallback };
+  return {
+    selector: pending.join(' || '),
+    includeRects: compoundIds.size > 0,
+    skippedId,
+    fallback,
+    coversCompoundIds(snapshot: SnapshotState) {
+      for (const [id, count] of compoundIds) {
+        const matches = snapshot.nodes.filter(
+          (node) => node.identifier !== undefined && normalizeText(node.identifier) === id,
+        );
+        if (matches.length < count) return false;
+      }
+      return true;
+    },
+  };
 }
 
 export async function resolveAbsenceObservationState(

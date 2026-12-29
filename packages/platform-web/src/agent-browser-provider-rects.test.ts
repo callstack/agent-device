@@ -68,17 +68,6 @@ test('agent-browser provider fetches snapshot geometry in one batch for the whol
   });
 });
 
-test('compound absence cannot use a partial test ID batch', async () => {
-  await withWebProvider(async (provider) => {
-    await assert.rejects(
-      withCommandExecutorOverride(geometryExecutor([]), () =>
-        provider.snapshot({ includeRects: true, requireTestIds: true }),
-      ),
-      (error: unknown) => error instanceof AppError && error.code === 'COMMAND_FAILED',
-    );
-  });
-});
-
 test('agent-browser provider keeps the geometry a batch did measure', async () => {
   await withWebProvider(async (provider) => {
     const calls: AgentBrowserCall[] = [];

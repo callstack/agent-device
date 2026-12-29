@@ -226,7 +226,21 @@ test('web is absent reads test IDs only for selectors that need them', async () 
   await device.selectors.is({ predicate: 'absent', selector: 'id=missing role=button' });
   assert.equal(captures, 2);
   await device.selectors.is({ predicate: 'absent', selector: 'id=reply-beta label=Other' });
-  assert.equal(captureOptions?.requireTestIds, true);
+  assert.equal(captureOptions?.includeRects, true);
+});
+
+test('web is absent cannot rule out a compound match when one test ID lacks a ref', async () => {
+  const snapshot = makeSnapshotState([
+    { index: 0, depth: 0, type: 'Button', identifier: 'toast', label: 'Dismiss' },
+    { index: 1, depth: 0, type: 'status', label: 'Saved' },
+  ]);
+  const device = createSelectorDevice(snapshot);
+  device.backend.platform = 'web';
+  device.backend.readTestIds = async () => ['toast', ' Toast '];
+  await assert.rejects(
+    device.selectors.is({ predicate: 'absent', selector: 'id=toast text=Saved' }),
+    (error: unknown) => error instanceof AppError && error.details?.observation === 'unreadable',
+  );
 });
 
 test('runtime is absent reports one matching node without visibility or geometry claims', async () => {
