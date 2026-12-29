@@ -224,20 +224,28 @@ test('a caller cancel while the press waits for rest presses nothing', async () 
   runAndroidAdb.mockClear();
   const caller = new AbortController();
   let reads = 0;
-  let markRestRead!: () => void;
-  const restRead = new Promise<void>((resolve) => {
-    markRestRead = resolve;
+  let markRestReadStarted!: () => void;
+  const restReadStarted = new Promise<void>((resolve) => {
+    markRestReadStarted = resolve;
+  });
+  let answerRestRead!: () => void;
+  const restReadAnswered = new Promise<void>((resolve) => {
+    answerRestRead = resolve;
   });
   const result = actOnAlert(device, 'accept', {
     signal: caller.signal,
     captureNodes: async () => {
-      if (++reads === 2) markRestRead();
+      if (++reads === 2) {
+        markRestReadStarted();
+        await restReadAnswered;
+      }
       return grantSheetAt(1262);
     },
   });
   result.catch(() => {});
-  await restRead;
+  await restReadStarted;
   caller.abort();
+  answerRestRead();
 
   await assert.rejects(
     result,
