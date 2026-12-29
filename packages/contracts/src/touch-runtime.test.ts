@@ -319,7 +319,7 @@ test('a jittered press carries no element handle', async () => {
   });
 
   expect(tap.mock.calls).toEqual([
-    [630, 30, 'e1'],
+    [630, 30],
     [650, 30],
   ]);
 });

@@ -272,10 +272,11 @@ async function executeGenericPress(
   const doubleTap = options.doubleTap ? requireDoubleTapMechanic(interactor) : undefined;
   let first: Record<string, unknown> | void = undefined;
   let dispatchedPresses = 0;
+  const ref = options.jitterPx > 0 ? undefined : point.ref;
   try {
     for (let index = 0; index < options.count; index += 1) {
       const [dx, dy] = pressJitter(index, options.jitterPx);
-      const at = { x: point.x + dx, y: point.y + dy, ref: dx || dy ? undefined : point.ref };
+      const at = { x: point.x + dx, y: point.y + dy, ref };
       const result = await pressOnce(interactor, doubleTap, at, options);
       dispatchedPresses += 1;
       first ??= result;
