@@ -571,6 +571,23 @@ final class CoordinateSpaceTests: XCTestCase {
     XCTAssertEqual(control.raw.hittable, true)
   }
 
+  func testLocalRemoteRootMatchingAnUntranslatedAncestorKeepsWindowOffset() {
+    let screen = CGRect(x: 0, y: 0, width: 834, height: 1210)
+    let placed = CGRect(x: 270, y: 0, width: 417, height: 1210)
+    let local = CGRect(origin: .zero, size: placed.size)
+    let nodes = SnapshotGeometrySpace.normalized(
+      nodes: [
+        coordinateNode(0, "Application", screen, nil, 0),
+        coordinateNode(1, "Window", local, 0, 1),
+        coordinateNode(2, "Other", local, 1, 2),
+        coordinateNode(3, "Other", screen, 2, 3, isRemote: true),
+        coordinateNode(4, "Button", CGRect(x: 66, y: 42, width: 44, height: 44), 3, 4, isRemote: true),
+      ],
+      viewport: .reported(box: placed, interfaceOrientation: RunnerInterfaceOrientation.portrait)
+    )
+    XCTAssertEqual(nodes[4].rect.x, 336)
+  }
+
   func testNormalizedPreservesRemoteSurfaceHostsAndTranslatesOnlyRemoteSheets() {
     // 1. Remote system windows under a placed iPad window keep their screen coordinates.
     let windowOnScreen = CGRect(x: 224, y: 207, width: 386, height: 682)

@@ -335,7 +335,7 @@ extension SnapshotGeometrySpace {
     while let index = current {
       let ancestor = nodes[index]
       let orientedBox = spaces[index].orientedFrame(of: ancestor.rect.cgRect)
-      if case .windowContent = spaces[startIndex],
+      if case .windowContent = spaces[index],
         SnapshotGeometry.isPositiveFinite(reportedBox), reportedBox == orientedBox
       {
         return .appOrientation
