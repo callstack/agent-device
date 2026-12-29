@@ -1,3 +1,4 @@
+import type { SimulatorCaptureSource } from './screenshot.ts';
 import type {
   SnapshotNode,
   SnapshotOptions,
@@ -21,6 +22,7 @@ export type ScreenshotResultData = {
   pixelDensity?: number;
   /** Display rotation the capture was rendered in; absent when the target reports none. */
   displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
   overlayRefs?: ScreenshotOverlayRef[];
   warnings?: string[];
 };

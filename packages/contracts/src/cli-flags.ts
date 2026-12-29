@@ -158,6 +158,13 @@ export type CliFlags = CloudProviderProfileFields &
     activity?: string;
     launchConsole?: string;
     launchArgs?: string[];
+    sendFile?: string[];
+    builder?: string;
+    scheme?: string;
+    configuration?: 'debug' | 'release';
+    maxBuildMinutes?: number;
+    sendSource?: boolean;
+    buildKeyEnv?: string;
     header?: string[];
     saveScript?: boolean | string;
     shutdown?: boolean;

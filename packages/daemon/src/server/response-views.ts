@@ -1,3 +1,4 @@
+import { isSimulatorCaptureSource } from '@agent-device/contracts/capture';
 import { isDeviceRotation } from '@agent-device/contracts/device';
 import type { DaemonResponseData, ResponseLevel } from '@agent-device/kernel/contracts';
 import type { ScreenshotOverlayRef, SnapshotNode } from '@agent-device/kernel/snapshot';
@@ -98,6 +99,8 @@ function pickScreenshotDigestMetadata(data: DaemonResponseData): DaemonResponseD
   const metadata: DaemonResponseData = {};
   if (typeof data.path === 'string') metadata.path = data.path;
   if (isDeviceRotation(data.displayRotation)) metadata.displayRotation = data.displayRotation;
+  if (isSimulatorCaptureSource(data.simulatorCaptureSource))
+    metadata.simulatorCaptureSource = data.simulatorCaptureSource;
   for (const field of SCREENSHOT_DIGEST_NUMBER_FIELDS) {
     if (typeof data[field] === 'number') metadata[field] = data[field];
   }

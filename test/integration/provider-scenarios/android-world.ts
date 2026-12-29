@@ -560,9 +560,6 @@ function androidForegroundWindowDump(foreground: string | null): string {
 }
 
 function androidMetricsAdbResult(key: string): AndroidAdbResult | undefined {
-  if (key === 'shell wm size') {
-    return { stdout: 'Physical size: 1080x1920\n', stderr: '', exitCode: 0 };
-  }
   if (key === 'shell dumpsys cpuinfo') {
     return {
       stdout: [
@@ -676,11 +673,11 @@ function androidLaunchablePackagesAdbResult(args: readonly string[]): AndroidAdb
     args.slice(0, 7).join(' ') ===
     'shell cmd package query-activities --brief -a android.intent.action.MAIN'
   ) {
-    return {
-      stdout: 'com.android.settings/.Settings\ncom.example.demo/.MainActivity\n',
-      stderr: '',
-      exitCode: 0,
-    };
+    // Neither app declares an INFO activity.
+    const stdout = args.includes('android.intent.category.INFO')
+      ? 'No activities found\n'
+      : '2 activities found:\ncom.android.settings/.Settings\ncom.example.demo/.MainActivity\n';
+    return { stdout, stderr: '', exitCode: 0 };
   }
   return undefined;
 }
@@ -706,12 +703,14 @@ function androidForegroundReadAdbResult(
 ): AndroidAdbResult | undefined {
   if (
     key === 'shell dumpsys window windows' ||
-    key === 'shell dumpsys window' ||
-    key === 'shell dumpsys activity activities' ||
-    key === 'shell dumpsys activity'
+    key === 'shell dumpsys window displays' ||
+    key === 'shell dumpsys activity activities'
   ) {
+    const focus =
+      dumpsysWindow?.() ?? 'mCurrentFocus=Window{42 u0 com.android.settings/.Settings}\n';
+    const display = '  Display: mDisplayId=0\n    init=1080x1920 420dpi cur=1080x1920\n';
     return {
-      stdout: dumpsysWindow?.() ?? 'mCurrentFocus=Window{42 u0 com.android.settings/.Settings}\n',
+      stdout: key === 'shell dumpsys window displays' ? `${display}${focus}` : focus,
       stderr: '',
       exitCode: 0,
     };

@@ -65,14 +65,17 @@ export async function readAndroidGestureViewportReading(
 const DISPLAY_DENSITY_READ_TIMEOUT_MS = 5_000;
 
 /**
- * Physical pixels per dp of the device's display, from one `adb shell wm density` read through the
- * device's adb (local, or the provider's own route when one is in scope); `undefined` when the read
- * fails or prints no density.
+ * Physical pixels per dp of the device's display, read now: by the live helper session when it can
+ * answer, else by one `adb shell wm density` through the device's adb (local, or the provider's own
+ * route when one is in scope). `undefined` when neither read answers.
  */
 export async function readAndroidDisplayDensity(
   device: DeviceInfo,
   signal?: AbortSignal,
 ): Promise<number | undefined> {
+  const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
+  const live = await runAndroidAutomationHelper(device, { action: 'density', signal });
+  if (live !== undefined) return live;
   const result = await runAndroidShell(device, ['wm', 'density'], {
     allowFailure: true,
     timeoutMs: DISPLAY_DENSITY_READ_TIMEOUT_MS,

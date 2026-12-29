@@ -2,6 +2,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   backAndroid,
+  getAndroidScreenSize,
   homeAndroid,
   longPressAndroid,
   pressAndroid,
@@ -451,6 +452,25 @@ test('pressAndroidHardwareButton presses each named key as its own one keyevent'
       },
     );
   }
+});
+
+test.each([
+  {
+    stdout: '  Display: mDisplayId=0\n    init=1440x3120 560dpi cur=1440x3120\n',
+    size: { width: 1440, height: 3120 },
+  },
+  {
+    stdout:
+      '  Display: mDisplayId=0\n    init=1440x3120 560dpi base=1080x2340 560dpi cur=2340x1080\n',
+    size: { width: 2340, height: 1080 },
+  },
+])('getAndroidScreenSize reads $size.width x $size.height', async ({ stdout, size }) => {
+  await withFakeAdb(
+    () => ({ stdout, stderr: '', exitCode: 0 }),
+    async () => {
+      assert.deepEqual(await getAndroidScreenSize(ANDROID_EMULATOR), size);
+    },
+  );
 });
 
 test('pressAndroidEnter presses the ENTER keyevent', async () => {

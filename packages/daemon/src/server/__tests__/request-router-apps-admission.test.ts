@@ -59,6 +59,13 @@ function createAppsAdmissionHarness(apps: readonly string[] = []) {
         error: { code: 'INVALID_ARGS', message: 'Plugin failed to load' },
         credentials: { variables: [], byBackend: {} },
       },
+      {
+        source: 'store',
+        provider: 'example-builds',
+        state: 'active',
+        buildsOnly: true,
+        credentials: { variables: [], byBackend: {} },
+      },
     ],
     trackDownloadableArtifact: () => 'artifact-id',
   });
@@ -130,6 +137,22 @@ test('tenant apps names the plugin when a managed provider is absent', async () 
     },
   });
   expect(listProviderApps).not.toHaveBeenCalled();
+  expect(inspectFacts).not.toHaveBeenCalled();
+  expect(bind).not.toHaveBeenCalled();
+});
+
+test('tenant apps points a build-only provider at the build command', async () => {
+  const { handler, inspectFacts, bind } = createAppsAdmissionHarness();
+  const response = await handler(appsRequest('example-builds'));
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      hint: expect.stringContaining('agent-device build --builder example-builds'),
+      details: { provider: 'example-builds', reason: 'provider-builds-only' },
+    },
+  });
   expect(inspectFacts).not.toHaveBeenCalled();
   expect(bind).not.toHaveBeenCalled();
 });

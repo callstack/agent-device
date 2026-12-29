@@ -19,9 +19,9 @@ For an iOS simulator, build the app for the simulator on a Mac or use an existin
 
 ## DeviceRouter
 
-[DeviceRouter by Callstack](https://agent-device.dev/router) lets you choose a provider or have it find the lowest available rate for your iOS or Android device.
+[DeviceRouter by Callstack](https://agent-device.dev/router) lets you choose a provider or have it find the lowest available rate for your iOS, Android or OpenHarmony device.
 
-For CI, install the provider plugins with `agent-device plugins add @agent-device/router` before booking. If automatic installation fails, the CLI can still book a more expensive device. Use `--vendor` to require a specific provider. For Limrun Android, install Android SDK Platform-Tools on the machine running agent-device and put `adb` on PATH.
+For CI, install the provider plugins with `agent-device plugins add @agent-device/router` before booking. If automatic installation fails, the CLI can still book a more expensive device. Use `--vendor` to require a specific provider. For Limrun Android, install Android SDK Platform-Tools on the machine running agent-device and put `adb` on PATH. For OpenHarmony, `connect cloud` adds the HarmonyOS plugin, and you install `hdc`.
 
 - **Choose a provider.** [Compare rates and capabilities](https://router.agent-device.dev/providers). After sign-in, run `agent-device connect cloud list --live` to see provider IDs. Add `--vendor <id>` to `agent-device connect cloud` to use only that provider. For example, `--vendor limrun` keeps the request on Limrun even if another provider has capacity.
 - **Let DeviceRouter choose.** Leave out `--vendor`. DeviceRouter tries matching providers in order of price per minute, lowest first. Use `--device`, `--os` and `--needs` to narrow the matches.
@@ -38,6 +38,7 @@ Available providers:
 | Limrun | iOS and Android | `@agent-device/router` |
 | Revyl | iOS and Android | `@agent-device/router` |
 | ADC | Android, including Android TV | `@agent-device/router` |
+| ADC | [OpenHarmony](/docs/adc#openharmony-through-devicerouter) (when enabled) | `@agent-device/router`, `@agent-device/harmonyos` and `hdc` |
 | run.cloud | iOS and Android | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
 
@@ -52,6 +53,7 @@ Expo Simulators and Simlock pools need no plugin. The table shows which capabili
 | Revyl | iOS and Android | `app-install`; no viewer and no start-time app URL |
 | ADC | Android phones | `app-install`, `adb`, `viewer`, `metro-tunnel` |
 | ADC | Android TV | `app-install`, `adb`, `viewer` |
+| ADC | OpenHarmony phones | `device-eu` |
 | run.cloud | iOS and Android | `viewer` |
 
 ### How do I choose an Android emulator for an AI agent?
@@ -129,7 +131,22 @@ To book an ADC Android phone for Metro, use version 0.22.11 or later of both `ag
 agent-device connect cloud --platform android --max-minutes 10 --max-usd 0.50 --vendor adc --needs metro-tunnel --session metro-phone
 ```
 
-With a local daemon and an ADC Android phone or a Limrun device, start Metro in your project and run `agent-device open <app> --metro-port 8085 --session metro-phone` after `connect cloud`. Substitute your port. The client verifies the project before opening the app. No public tunnel is needed. When you finish, run `agent-device disconnect --session metro-phone` to remove the route and release the device. For Limrun, book with `--vendor limrun --needs metro-tunnel`. The capability alone also matches public tunnels.
+To book Limrun Android instead of ADC, use this command with your unique session name. The `metro-tunnel` capability alone also matches public tunnels.
+
+```bash
+agent-device connect cloud --platform android --max-minutes 10 --max-usd 0.50 --vendor limrun --needs metro-tunnel --session metro-phone
+```
+
+These steps are for Android on ADC and Limrun. For iOS, see [Connect an app to local Metro on Limrun](/docs/limrun#connect-an-app-to-local-metro).
+
+With a local daemon, start Metro in your project. Install your development APK and open it in the session you booked. Substitute your package name, APK path and Metro port.
+
+```bash
+agent-device install com.example.app ./app.apk --session metro-phone
+agent-device open com.example.app --metro-port 8085 --session metro-phone
+```
+
+The client verifies the project before opening the app. No public tunnel is needed. When you finish, run `agent-device disconnect --session metro-phone` to remove the route and release the device.
 
 - **Limrun Android:** verified live with a development client and Metro over `adb reverse`.
 - **Limrun iOS:** verified live. `--metro-port` forwards `localhost:<port>` through the instance's destination tunnel with network inspection off. Network capture uses the same tunnel, so a session that already captures traffic must route Metro through it. See [local Metro on Limrun](/docs/limrun#connect-an-app-to-local-metro).

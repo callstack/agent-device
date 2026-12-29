@@ -3,8 +3,10 @@ import { AppError, normalizeError, type NormalizedError } from '@agent-device/ke
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import {
+  assertProcessTableNotRefused,
   classifyOwnerLiveness,
   isProcessAlive,
+  isProcessTableRefused,
   readProcessIdentityFacts,
   judgeProcessIdentity,
 } from '@agent-device/host-kit/process';
@@ -215,6 +217,7 @@ export async function readReusableLocalDaemon(
   // it may not retire was refused above. This is the first point a takeover would end the registered
   // daemon, and a configuration that cannot produce a usable one is not a reason to end it.
   assertServerModeAnswersClientTransport(settings);
+  assertProcessTableNotRefused();
   const notice = {
     stateDir: settings.paths.baseDir,
     previous: { pid: existing.pid, ...(existing.version ? { version: existing.version } : {}) },
@@ -516,11 +519,7 @@ async function attemptLocalDaemonStartup(
       observation.receipts[phase] = Date.now();
   });
   const startup = await waitForDaemonStartup(deadline, settings, launch, observation);
-  if (startup.kind === 'ready') {
-    // Ready means the launch's birth probe can decide nothing more; its CIM query is spent.
-    launch.releaseRetirementProbe();
-    return { daemon: startup.daemon };
-  }
+  if (startup.kind === 'ready') return { daemon: startup.daemon };
   if (startup.kind === 'retry') {
     return { retry: true, phases: observation };
   }
@@ -575,6 +574,7 @@ async function recoverFailedDaemonLaunch(
         observed: null,
         lockTimeoutMs: 0,
       });
+  if (isProcessTableRefused(error)) throw error;
   return {
     cleanup,
     startError: normalizeError(error).message,
@@ -798,9 +798,7 @@ async function readReadyLaunchedDaemon(
     // The host refused this client's connect to the daemon it launched, so readiness cannot be
     // observed and the outcome is terminal. It is not a failed startup: the stalled and ceiling paths
     // call `retireStartupAttempt`, which would signal a daemon this client cannot see, and a daemon
-    // that registered is healthy — this sandbox is not. The launch stays alive and unretired, so
-    // its birth probe is released here: nothing of this client's will read it again.
-    launch.releaseRetirementProbe();
+    // that registered is healthy — this sandbox is not. The launch stays alive and unretired.
     throw daemonConnectDeniedError({
       info,
       denial: probe.denial,

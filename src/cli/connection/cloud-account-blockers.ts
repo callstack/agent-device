@@ -5,6 +5,7 @@
 import { isRecoveryLink, registerRecoveryLink } from '@agent-device/command-output';
 import { parseCloudEndpoint } from '../cloud-origin.ts';
 
+export const MAX_RETRY_AFTER_SECONDS = 86_400;
 export const MAX_USD_WHOLE_DIGITS = 13;
 export const USD_FRACTION_DIGITS = 6;
 export const MICROS_PER_USD = 10n ** BigInt(USD_FRACTION_DIGITS);

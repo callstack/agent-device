@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { DaemonResponse, LeaseBackend } from '@agent-device/kernel/contracts';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { namesSessionExplicitly, stripUndefined } from '@agent-device/kernel/record';
+import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
+import { isRecord, namesSessionExplicitly, stripUndefined } from '@agent-device/kernel/record';
 import type { CloudProviderProfileFields } from './remote-config-fields.ts';
 import type { CommandFlags } from './command-flags.ts';
 import type { DaemonWireRequest } from './daemon-wire-request.ts';
@@ -609,6 +609,8 @@ export const LEASE_REASONS = {
   deviceSpecInvalid: { reason: 'device-spec-invalid' },
   // The device instance behind the lease ended outside the daemon, which ends the lease with it.
   instanceEnded: { reason: 'provider-instance-ended' },
+  // The device session no longer exists at the provider.
+  sessionGone: { reason: 'provider-session-gone' },
   // The provider closed this lease's device connection for good; a later call cannot reach the device.
   connectionClosed: { reason: 'lease-connection-closed' },
 } as const satisfies ReasonTable<'leases'>;
@@ -627,15 +629,22 @@ const INACTIVE_LEASE_REASONS: ReadonlySet<unknown> = new Set([
   'LEASE_REVOKED',
 ]);
 
+const LOST_DEVICE_REASONS: ReadonlySet<unknown> = new Set([
+  LEASE_REASONS.connectionClosed.reason,
+  LEASE_REASONS.sessionGone.reason,
+  CLOUD_ATTACHMENT_REASONS.sessionEnded.reason,
+]);
+
+function leaseErrorDetails(error: unknown) {
+  return isRecord(error) && isRecord(error.details) ? error.details : undefined;
+}
+
 /** Whether `error` says the lease is gone rather than merely unavailable to this request. */
 export function isInactiveLeaseError(error: unknown): boolean {
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as Readonly<{ code?: unknown }>).code === 'UNAUTHORIZED' &&
-    INACTIVE_LEASE_REASONS.has(
-      (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason,
-    )
+    isRecord(error) &&
+    error.code === 'UNAUTHORIZED' &&
+    INACTIVE_LEASE_REASONS.has(leaseErrorDetails(error)?.reason)
   );
 }
 
@@ -645,31 +654,29 @@ export function isInactiveLeaseError(error: unknown): boolean {
  * capability) reallocates and resends on this refusal alone.
  */
 export function isUndispatchedInactiveLeaseRefusal(error: unknown): boolean {
-  return (
-    isInactiveLeaseError(error) &&
-    (error as Readonly<{ details?: Readonly<{ dispatched?: unknown }> }>).details?.dispatched ===
-      'no'
-  );
+  return isInactiveLeaseError(error) && leaseErrorDetails(error)?.dispatched === 'no';
 }
 
 /** Whether `error` says the provider closed the lease's device connection for good. */
 export function isLeaseConnectionClosedError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason ===
-      LEASE_REASONS.connectionClosed.reason
-  );
+  return leaseErrorDetails(error)?.reason === LEASE_REASONS.connectionClosed.reason;
 }
 
 /** Whether `error` says the provider's device instance ended, which ends its lease. */
 export function isProviderInstanceEndedError(error: unknown): boolean {
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as Readonly<{ code?: unknown }>).code === 'COMMAND_FAILED' &&
-    (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason ===
-      LEASE_REASONS.instanceEnded.reason
+    isRecord(error) &&
+    error.code === 'COMMAND_FAILED' &&
+    leaseErrorDetails(error)?.reason === LEASE_REASONS.instanceEnded.reason
+  );
+}
+
+/** Whether the lease or its device has ended and cannot be renewed. */
+export function isDeviceLostError(error: unknown): boolean {
+  return (
+    isInactiveLeaseError(error) ||
+    isProviderInstanceEndedError(error) ||
+    LOST_DEVICE_REASONS.has(leaseErrorDetails(error)?.reason)
   );
 }
 

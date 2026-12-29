@@ -110,7 +110,6 @@
     "runtime-unavailable",
     "scalar-invalid",
     "simulator-runtime-missing",
-    "snapshot-root-invalid",
     "snapshot-tree-malformed",
     "snapshot-tree-required",
     "source-closed",

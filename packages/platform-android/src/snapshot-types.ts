@@ -1,3 +1,4 @@
+import type { AndroidUiHierarchyEntry } from './ui-hierarchy.ts';
 import type { AndroidSnapshotBackendMetadata as PublishedAndroidSnapshotBackendMetadata } from '@agent-device/contracts/capture';
 import type {
   AndroidSnapshotCaptureMode,
@@ -13,10 +14,14 @@ import type {
  * viewport question is `snapshotAndroid`, through the shared guard. The backend metadata stays free
  * of a second copy of the display read: the response publishes that fact once, as `viewport` (#3182).
  */
-export type AndroidUiHierarchyCapture = {
+export type AndroidUiHierarchyReply = {
   xml: string;
   metadata: AndroidSnapshotBackendMetadata;
   helperMetadata: AndroidSnapshotHelperMetadata;
+};
+
+export type AndroidUiHierarchyCapture = AndroidUiHierarchyReply & {
+  entries: readonly AndroidUiHierarchyEntry[];
 };
 
 /**

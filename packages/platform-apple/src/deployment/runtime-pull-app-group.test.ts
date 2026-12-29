@@ -155,10 +155,11 @@ test.each([
   [
     'of a missing file names the path',
     'ERROR: Failed to retrieve the file node for Library/missing.json (com.apple.dt.CoreDeviceError error 7000 (0x1B58))',
-    /^(?!.*debug crashes).*path/,
+    { domain: 'com.apple.dt.CoreDeviceError', code: 7000 },
+    /^That file may not exist(?!.*debug crashes).*path/,
   ],
-  ['from a locked phone says to unlock it', 'The device is locked.', /^Unlock/],
-])('a failed App Group pull %s', async (_name, stderr, hint) => {
+  ['from a locked phone says to unlock it', 'The device is locked.', undefined, /^Unlock/],
+])('a failed App Group pull %s', async (_name, stderr, error, hint) => {
   const tempDir = await mkdtempForTest('apple-pull-missing-');
   const operations = createAppleAppDeploymentOperations({
     host: makeHost(),
@@ -171,10 +172,10 @@ test.each([
     appGroupIdentifiers: ['group.com.example.shared'],
   };
   const runCommand = async (_cmd: string, args: readonly string[]) => {
-    if (args.includes('copy')) return { stdout: '', stderr, exitCode: 1 };
-    const payload = JSON.stringify({ result: { apps: [app] } });
-    await writeFile(args[args.indexOf('--json-output') + 1]!, payload);
-    return { stdout: '', stderr: '', exitCode: 0 };
+    const copying = args.includes('copy');
+    const payload = copying ? { error } : { result: { apps: [app] } };
+    await writeFile(args[args.indexOf('--json-output') + 1]!, JSON.stringify(payload));
+    return copying ? { stdout: '', stderr, exitCode: 1 } : { stdout: '', stderr: '', exitCode: 0 };
   };
 
   await withAppleToolProvider(createLocalAppleToolProvider({ runCommand }), async () => {

@@ -7,10 +7,10 @@ final class TextInputProbeIssues {
   var held: [XCTIssue] = []
 }
 
-enum TextInputProbeFailure: String, Error {
-  case recordedIssue = "text_input_probe_recorded_issue"
-  case exception = "text_input_probe_exception"
-  case emptyTree = "text_input_probe_empty_tree"
+enum TextInputProbeFailure: Error {
+  case recordedIssue
+  case exception
+  case emptyTree
 }
 
 enum TextInputProbeOutcome {
@@ -28,20 +28,32 @@ extension RunnerTests {
   ) throws -> [ResolvedTextEntryInput] {
     let roots = try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID)
     return safely("TEXT_INPUT_AT_POINT", []) {
-      let queries = textInputQueries(in: roots, forFill: forFill)
-      return queryTextInputs(queries: queries, point: point, contentTranslation: contentTranslation, shouldStop: { false })
+#if os(iOS) && targetEnvironment(simulator)
+      if forFill {
+        return roots.flatMap { fillTextInputs(in: $0, point: point, contentTranslation: contentTranslation) }
+          .sorted { smallestElementFirst($0.attributes, $1.attributes) }
+      }
+#endif
+      return queryTextInputs(in: roots, point: point, contentTranslation: contentTranslation, shouldStop: { false })
     }
   }
 
+  @MainActor
   func coordinateTapTextInputAt(app: XCUIApplication, x: Double, y: Double) throws -> XCUIElement? {
-    switch try probeTextInputs(app: app, point: CGPoint(x: x, y: y), contentTranslation: liveContentTranslation(app: app)) {
-    case .matches(let inputs):
+    let point = CGPoint(x: x, y: y)
+#if os(iOS) && targetEnvironment(simulator)
+    if requestLitPanel == nil, UIDevice.current.userInterfaceIdiom == .phone {
+      let probe = containingTextInputProbeIssues(fallback: [ResolvedTextEntryInput]()) { shouldStop in
+        simulatorPhoneTapInputs(app: app, point: point, shouldStop: shouldStop)
+      }
+      guard case .success(let inputs) = probe else { return nil }
       return inputs.first?.element
-    case .absent:
-      return nil
-    case .unavailable:
-      return nil
     }
+#endif
+    guard case .matches(let inputs) = try probeTextInputs(
+      app: app, point: point, contentTranslation: liveContentTranslation(app: app)
+    ) else { return nil }
+    return inputs.first?.element
   }
 
   /// What the point's text-input lookup can say before a coordinate gesture is dispatched: the
@@ -105,14 +117,14 @@ extension RunnerTests {
   }
 
   func probeTextInputs(app: XCUIApplication, point: CGPoint, contentTranslation: TextEntryContentTranslation) throws -> TextInputProbeOutcome {
-    let queries = textInputQueries(in: try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID), forFill: false)
+    let roots = try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID)
     switch containingTextInputProbeIssues(fallback: TextInputProbeOutcome.unavailable(.emptyTree), { shouldStop in
       var treeReadable = app.descendants(matching: .any).firstMatch.exists
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
       if textInputProbeBlindForTesting { treeReadable = false }
 #endif
       guard treeReadable else { return .unavailable(.emptyTree) }
-      let inputs = queryTextInputs(queries: queries, point: point, contentTranslation: contentTranslation, shouldStop: shouldStop)
+      let inputs = queryTextInputs(in: roots, point: point, contentTranslation: contentTranslation, shouldStop: shouldStop)
       return inputs.isEmpty ? .absent : .matches(inputs)
     }) {
     case .success(let outcome):
@@ -183,35 +195,74 @@ extension RunnerTests {
     return true
   }
 
-  private func textInputQueries(in roots: [XCUIElement], forFill: Bool) -> [XCUIElementQuery] {
-    let types: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
+  private static let textInputTypes: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
+
 #if os(iOS) && targetEnvironment(simulator)
-    if forFill {
-      // A grouped index can name a different kind of input after the focus tap. Use one listing
-      // per window to rule out absent types, but bind every handle within its own type as before.
-      let predicate = NSPredicate(format: "elementType IN %@", types.map { NSNumber(value: $0.rawValue) })
-      let windows = roots.map { root in
-        var observed: [XCUIElement.ElementType] = []
-        let record = NSPredicate { object, _ in
-          if let attributes = object as? XCUIElementAttributes { observed.append(attributes.elementType) }
-          return true
-        }
-        let listed = listTextInputs(root.descendants(matching: .any).matching(predicate).matching(record))
-        return (root, observed.count == listed.count ? Set(observed) : Set(types))
+  /// Only a full-screen window proves that the input frames are in screen space. A mixed listing
+  /// cannot supply a handle because focus can insert another input type ahead of the field.
+  @MainActor
+  private func simulatorPhoneTapInputs(
+    app: XCUIApplication,
+    point: CGPoint,
+    shouldStop: () -> Bool
+  ) -> [ResolvedTextEntryInput] {
+    var windows: [CGRect] = []
+    var present: [XCUIElement.ElementType] = []
+    var candidates: [XCUIElement.ElementType] = []
+    let predicate = NSPredicate { object, _ in
+      // An unrecorded match makes the counts disagree, so it cannot exclude any type.
+      guard let item = object as? XCUIElementAttributes else { return true }
+      let type = item.elementType
+      if type == .window {
+        windows.append(item.frame)
+        return true
       }
-      return types.flatMap { type in
-        windows.compactMap { root, present in present.contains(type) ? root.descendants(matching: type) : nil }
+      guard Self.textInputTypes.contains(type) else { return false }
+      present.append(type)
+      let frame = item.frame
+      if !SnapshotGeometry.isPositiveFinite(frame) || Self.textInputBox(frame, holds: point, contentTranslation: .none) {
+        candidates.append(type)
       }
+      return true
     }
-#endif
-    return queries(matching: types, in: roots)
+    let listed = listTextInputs(app.descendants(matching: .any).matching(predicate))
+    let complete = listed.count == windows.count + present.count
+    let fullScreen = complete && Self.fullScreenWindowFrame(
+      windowFrames: windows, fullScreenFrame: CGRect(origin: .zero, size: commandSoleScreenSize())
+    ) != nil
+    let possible = fullScreen ? candidates : present
+    let types = complete ? Self.textInputTypes.filter(possible.contains) : Self.textInputTypes
+    let translation: TextEntryContentTranslation = fullScreen ? .none : liveContentTranslation(app: app)
+    return queryTextInputs(in: [app], types: types, point: point, contentTranslation: translation, shouldStop: shouldStop)
   }
 
+  /// The inputs of one window at `point`. A query for every input type without an index snapshots only
+  /// when it matches one element, so that snapshot proves the window's sole input and names its type.
+  /// Any other window is listed by type; the snapshot of a query with several matches throws at once.
+  private func fillTextInputs(
+    in root: XCUIElement,
+    point: CGPoint,
+    contentTranslation: TextEntryContentTranslation
+  ) -> [ResolvedTextEntryInput] {
+    let predicate = NSPredicate(format: "elementType IN %@", Self.textInputTypes.map { NSNumber(value: $0.rawValue) })
+    let query = root.descendants(matching: .any).matching(predicate)
+    guard let input = ResolvedTextEntryInput(soleMatchOf: query, in: root, contentTranslation: contentTranslation) else {
+      return queryTextInputs(in: [root], point: point, contentTranslation: contentTranslation, shouldStop: { false })
+    }
+    return textInput(input, holds: point) ? [input] : []
+  }
+#endif
+
   private func listTextInputs(_ query: XCUIElementQuery) -> [XCUIElement] {
+    let listed = query.allElementsBoundByIndex
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
     textInputListingsForTesting += 1
+    if let issue = textInputProbeIssueForTesting {
+      textInputProbeIssueForTesting = nil
+      record(issue)
+    }
 #endif
-    return query.allElementsBoundByIndex
+    return listed
   }
 
   /// One listing pass of the lookup, with the screen box each of its candidates carried. A nil box says
@@ -284,30 +335,30 @@ extension RunnerTests {
     }
   }
 
+  /// Whether the live read puts `input` at `point`. A read with no screen box compares its own frame.
+  private func textInput(_ input: ResolvedTextEntryInput, holds point: CGPoint) -> Bool {
+    isCoordinateTextInputCandidate(
+      enabled: input.attributes.isEnabled, frame: input.frameOnScreen ?? input.element.frame, point: point
+    )
+  }
+
   private func queryTextInputs(
-    queries: [XCUIElementQuery],
+    in roots: [XCUIElement],
+    types: [XCUIElement.ElementType] = RunnerTests.textInputTypes,
     point: CGPoint,
     contentTranslation: TextEntryContentTranslation,
     shouldStop: () -> Bool
   ) -> [ResolvedTextEntryInput] {
     var inputs: [ResolvedTextEntryInput] = []
-    for query in queries {
+    for query in queries(matching: types, in: roots) {
       if shouldStop() { break }
       let listing = textInputListing(of: query)
-#if AGENT_DEVICE_RUNNER_UNIT_TESTS
-      if let issue = textInputProbeIssueForTesting {
-        textInputProbeIssueForTesting = nil
-        record(issue)
-      }
-#endif
       for candidate in listing {
         if shouldStop() { break }
         guard Self.textInputBox(candidate.box, holds: point, contentTranslation: contentTranslation) else { continue }
         guard let resolved = ResolvedTextEntryInput(readingListed: candidate.element, contentTranslation: contentTranslation) else { continue }
-        // A recorded box only refuses candidates, so the live read still decides every match, and a
-        // read with no screen box compares its own frame.
-        let frame = resolved.frameOnScreen ?? resolved.element.frame
-        if isCoordinateTextInputCandidate(enabled: resolved.attributes.isEnabled, frame: frame, point: point) {
+        // A recorded box only refuses candidates, so the live read still decides every match.
+        if textInput(resolved, holds: point) {
           inputs.append(resolved)
         }
       }

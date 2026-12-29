@@ -52,7 +52,6 @@ beforeAll(async () => {
 
 async function openContractApp(
   daemon: Pick<ProviderScenarioHarness, 'callCommand'>,
-  options: { saveScript?: boolean | string } = {},
 ): Promise<void> {
   const open = await daemon.callCommand('open', [CONTRACT_APP], {
     platform: 'ios',
@@ -60,7 +59,6 @@ async function openContractApp(
     // The transcript scripts its own snapshot next; the open composes none.
     snapshot: false,
     postGestureStabilization: false,
-    ...(options.saveScript !== undefined ? { saveScript: options.saveScript } : {}),
   });
   assertRpcOk(open);
   assertRpcOk(await daemon.callCommand('snapshot'));
@@ -94,7 +92,6 @@ async function createContractDaemon(
 export async function withIosContractDaemon(
   entries: readonly ProviderScenarioProviderEntry[],
   run: (daemon: ProviderScenarioHarness, transcript: ProviderScenarioTranscript) => Promise<void>,
-  options: { saveScript?: boolean | string } = {},
 ): Promise<void> {
   const startedAt = performance.now();
   const timings: Array<{ stage: string; startMs: number; endMs: number }> = [];
@@ -154,7 +151,7 @@ export async function withIosContractDaemon(
       };
     },
     async (daemon) => {
-      await openContractApp(daemon, options);
+      await openContractApp(daemon);
       enter('scenario');
       await run(daemon, scenarioTranscript);
       transcript.assertComplete();

@@ -1,68 +1,23 @@
-import { execFile, fork, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdtempSync, renameSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { createConnection, createServer, type Server, type Socket } from 'node:net';
+import { execFile } from 'node:child_process';
+import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import WebSocket, { createWebSocketStream } from 'ws';
-import { AppError } from '@agent-device/kernel/errors';
-import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { adbEnvironment, adbExecutable } from './adb.ts';
 import type { Attach } from './client.ts';
+import { preparePrivateServer } from './private-server.ts';
 
 const exec = promisify(execFile);
 
 export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSignal) {
-  if (process.platform === 'win32')
-    throw new AppError('UNSUPPORTED_OPERATION', 'ADC requires Unix domain sockets.');
-  signal.throwIfAborted();
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
-  const directory = mkdtempSync('/tmp/agent-device-adc-');
+  const server = preparePrivateServer(access, signal);
+  const { directory, relay, fault, track } = server;
   const devicePath = path.join(directory, 'device');
   const serverPath = path.join(directory, 'server');
   const clientPath = path.join(directory, 'client');
   const socketSpec = 'localfilesystem:' + clientPath;
   const serial = 'localfilesystem:' + devicePath;
-  const sockets = new Set<Socket>();
-  const closed = new AbortController();
-  const fault = () =>
-    closed.abort(
-      new AppError('DEVICE_NOT_FOUND', 'ADC device connection ended.', {
-        reason: LEASE_REASONS.connectionClosed.reason,
-      }),
-    );
-  function track(socket: Socket) {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-  }
-  const relay = createServer((socket) => {
-    track(socket);
-    let ws: WebSocket;
-    try {
-      ws = new WebSocket(access.url, {
-        headers: { Authorization: 'Bearer ' + access.token },
-        handshakeTimeout: 10_000,
-      });
-    } catch {
-      socket.destroy();
-      fault();
-      return;
-    }
-    const stream = createWebSocketStream(ws);
-    stream.on('error', () => {
-      if (!socket.destroyed) fault();
-      socket.destroy();
-    });
-    ws.on('close', () => {
-      if (!socket.destroyed) fault();
-      socket.destroy();
-    });
-    socket.on('error', () => ws.terminate());
-    socket.on('close', () => ws.terminate());
-    socket.pipe(stream).pipe(socket);
-  });
   // adb auto-starts a server on ECONNREFUSED. Its clients always reach this listener, even if
   // the foreground server dies. Retire the entire directory before closing the listener.
   const control = createServer((socket) => {
@@ -78,91 +33,31 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
     socket.on('close', () => upstream.destroy());
     socket.pipe(upstream).pipe(socket);
   });
-  let supervisor: ChildProcess | undefined;
-  let stopped: Promise<unknown> | undefined;
-  let closing: Promise<void> | undefined;
-  function close() {
-    closing ??= teardown().catch((error) => {
-      closing = undefined;
-      throw error;
-    });
-    return closing;
-  }
-  let retired = false;
-  async function teardown() {
-    if (!retired) {
-      // The supervisor can already have retired the paths after losing its parent.
-      try {
-        renameSync(directory, directory + '-closed');
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
-      retired = true;
-    }
-    try {
-      const listeners = [control, relay]
-        .filter((server) => server.listening)
-        .map((server) => new Promise<void>((resolve) => server.close(() => resolve())));
-      for (const socket of sockets) socket.destroy();
-      if (supervisor?.connected) supervisor.disconnect();
-      await Promise.all([...listeners, stopped]);
-    } finally {
-      await rm(directory + '-closed', { recursive: true, force: true });
-    }
-  }
-  async function listen(server: Server, address: string) {
-    const listening = once(server, 'listening');
-    server.listen(address);
-    await listening;
-  }
   async function connect() {
-    signal.throwIfAborted();
-    await listen(relay, devicePath);
-    await listen(control, clientPath);
-    const helper = new URL('./adb-server.mjs', import.meta.url);
-    supervisor = fork(helper, [adb, directory], {
-      env: childEnv,
-      detached: true,
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      execArgv: [],
-    });
-    const group = supervisor.pid;
-    // Failed spawns emit error without exit. There is no process to reap.
-    stopped =
-      group === undefined
-        ? once(supervisor, 'error').then(fault)
-        : once(supervisor, 'exit').then(([, termination]) => {
-            // An unexpectedly killed supervisor cannot reap its foreground adb. Both belong to this group.
-            if (termination) {
-              try {
-                process.kill(-group, 'SIGKILL');
-              } catch (error) {
-                // macOS can report EPERM for a group whose processes have already exited.
-                const { code } = error as NodeJS.ErrnoException;
-                if (code !== 'ESRCH' && !(process.platform === 'darwin' && code === 'EPERM'))
-                  throw error;
-              }
-            }
-            fault();
-          });
-    const budget = AbortSignal.any([signal, closed.signal, AbortSignal.timeout(45_000)]);
-    try {
-      await once(supervisor, 'message', { signal: budget });
+    // Registration calls connect synchronously after prepareAdb checks the signal.
+    await server.listen(relay, { path: devicePath });
+    await server.listen(control, { path: clientPath });
+    const command = {
+      executable: adb,
+      args: [
+        '-L',
+        'localfilesystem:' + serverPath,
+        '--one-device',
+        'adc-no-usb',
+        'server',
+        'nodaemon',
+      ],
+      // ADB pipelines writes only when the device also advertises delayed_ack.
+      env: { ...childEnv, ADB_BURST_MODE: '1' },
+    };
+    await server.start('ADB', command, async (budget) => {
       const run = (args: string[]) =>
         exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal: budget, timeout: 15_000 });
       await run(['connect', serial]);
       await run(['-s', serial, 'wait-for-device']);
       const result = await run(['-s', serial, 'get-state']);
       if (result.stdout.trim() !== 'device') fault();
-      budget.throwIfAborted();
-    } catch (error) {
-      throw new AppError(
-        'COMMAND_FAILED',
-        'The leased ADC device did not become ready over ADB.',
-        undefined,
-        error,
-      );
-    }
+    });
   }
-  return { serial, socketSpec, closed: closed.signal, connect, close };
+  return { serial, socketSpec, closed: server.closed, connect, close: server.close };
 }

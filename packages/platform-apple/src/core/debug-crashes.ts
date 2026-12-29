@@ -12,7 +12,11 @@ import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { IOS_DEVICECTL_TIMEOUT_MS } from './config.ts';
-import { runIosDevicectl, runIosDevicectlJsonCommand } from './devicectl.ts';
+import {
+  copyFileFromIosDevice,
+  createIosDevicectlFailure,
+  runIosDevicectlJsonCommand,
+} from './devicectl.ts';
 
 const DEFAULT_CRASH_LIMIT = 20;
 const MAX_CRASH_LIMIT = 200;
@@ -234,23 +238,8 @@ async function copySelectedCrashReports(
     const localPath = path.join(outDir, ...file.relativePath.split('/'));
     try {
       await ensureHostDirectory(path.dirname(localPath));
-      await runIosDevicectl(
-        [
-          'device',
-          'copy',
-          'from',
-          '--device',
-          deviceId,
-          '--domain-type',
-          CRASH_LOG_DOMAIN,
-          '--source',
-          file.relativePath,
-          '--destination',
-          localPath,
-        ],
-        { action: `copy crash log ${file.relativePath}`, deviceId },
-        { timeoutMs: remainingDevicectlTimeoutMs(deadlineAtMs), signal },
-      );
+      const timeoutMs = remainingDevicectlTimeoutMs(deadlineAtMs);
+      await copyCrashReport(deviceId, file.relativePath, localPath, { timeoutMs, signal });
       reports.push({ ...file, outcome: 'pulled', localPath });
     } catch (copyError) {
       if (isRequestCanceledError(copyError)) throw copyError;
@@ -266,6 +255,19 @@ async function copySelectedCrashReports(
   }
   signal?.throwIfAborted();
   return { reports, error, hint };
+}
+
+async function copyCrashReport(
+  deviceId: string,
+  source: string,
+  destination: string,
+  options: { timeoutMs: number; signal: AbortSignal | undefined },
+): Promise<void> {
+  const copy = { deviceId, source, destination, domain: CRASH_LOG_DOMAIN, ...options } as const;
+  const failure = await copyFileFromIosDevice(copy);
+  if (failure) {
+    throw createIosDevicectlFailure(`Failed to copy crash log ${source}`, deviceId, failure);
+  }
 }
 
 function remainingDevicectlTimeoutMs(deadlineAtMs: number): number {

@@ -25,7 +25,8 @@ type AndroidAutomationRequest =
   | { action: 'input'; input: AndroidHelperInput }
   | { action: 'app'; input: { kind: 'open'; packageName: string }; signal: AbortSignal }
   | { action: 'screenshot' }
-  | { action: 'focus' };
+  | { action: 'focus' }
+  | { action: 'density'; signal?: AbortSignal };
 
 type AndroidHelperFocus = { focusedPackage?: string; windowType?: string };
 /**
@@ -35,7 +36,7 @@ type AndroidHelperFocus = { focusedPackage?: string; windowType?: string };
  */
 export type AndroidHelperScreenshot = {
   png: Buffer;
-  displays?: { count: number; rotationIndex?: number };
+  displays?: { count: number; rotationIndex?: number; pixelDensity?: number };
 };
 type AndroidHelperAppResult =
   | { kind: 'component-unavailable' }
@@ -48,6 +49,7 @@ const ACTION_POLICY = {
   app: { mutation: true, timeoutMs: 30_000 },
   screenshot: { mutation: false, timeoutMs: 30_000 },
   focus: { mutation: false, timeoutMs: 2_000 },
+  density: { mutation: false, timeoutMs: 2_000 },
 } as const;
 
 /** The helper must answer input this long before the host timeout so its typed result arrives. */
@@ -75,27 +77,32 @@ export function runAndroidAutomationHelper(
 ): Promise<AndroidHelperFocus | undefined>;
 export function runAndroidAutomationHelper(
   device: DeviceInfo,
+  request: Extract<AndroidAutomationRequest, { action: 'density' }>,
+): Promise<number | undefined>;
+export function runAndroidAutomationHelper(
+  device: DeviceInfo,
   request: Extract<AndroidAutomationRequest, { action: 'app' }>,
 ): Promise<AndroidHelperAppResult | undefined>;
 export async function runAndroidAutomationHelper(
   device: DeviceInfo,
   request: AndroidAutomationRequest,
 ): Promise<
-  true | AndroidHelperAppResult | AndroidHelperScreenshot | AndroidHelperFocus | undefined
+  true | number | AndroidHelperAppResult | AndroidHelperScreenshot | AndroidHelperFocus | undefined
 > {
   const { action } = request;
-  const signal = request.action === 'app' ? request.signal : undefined;
+  const signal = 'signal' in request ? request.signal : undefined;
   signal?.throwIfAborted();
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
   const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
   if (!session?.commands.has(action)) return undefined;
   const timeoutMs = action === 'input' ? admitInputTimeoutMs() : ACTION_POLICY[action].timeoutMs;
-  const { artifact } = await planAndroidAutomationHelper(
-    bindAndroidHelperRoute(device, signal),
-    signal,
-  );
-  signal?.throwIfAborted();
   try {
+    const { artifact } = await planAndroidAutomationHelper(
+      bindAndroidHelperRoute(device, signal),
+      signal,
+    );
+    signal?.throwIfAborted();
+    let screenshotBody: Buffer | undefined;
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,
       session,
@@ -103,6 +110,13 @@ export async function runAndroidAutomationHelper(
       helper: androidAutomationHelperIdentity(artifact),
       signal,
       payloadBase64: encodeHelperPayload(request, timeoutMs),
+      ...(action === 'screenshot'
+        ? {
+            rawScreenshot: (body: Buffer) => {
+              screenshotBody = body;
+            },
+          }
+        : {}),
       timeoutMs,
     });
     if (!headers) return undefined;
@@ -110,12 +124,17 @@ export async function runAndroidAutomationHelper(
       case 'input':
         return true;
       case 'screenshot':
+        if (!screenshotBody) {
+          throw new AppError('COMMAND_FAILED', 'Android screenshot helper returned no body');
+        }
         return {
-          png: decodeHelperPayload(headers, 'payloadBase64', false),
+          png: screenshotBody,
           displays: decodeHelperDisplays(headers),
         };
       case 'focus':
         return { focusedPackage: headers.focusedPackage, windowType: headers.windowType };
+      case 'density':
+        return decodeHelperDensity(headers);
       case 'app':
         return headers.componentUnavailable === 'true'
           ? { kind: 'component-unavailable' }
@@ -126,6 +145,7 @@ export async function runAndroidAutomationHelper(
     }
   } catch (error) {
     if (shouldRethrowHelperError(request, error)) throw error;
+    signal?.throwIfAborted();
     await stopAndroidSnapshotHelperSession(session);
     emitDiagnostic({
       level: 'warn',
@@ -164,7 +184,13 @@ function decodeHelperDisplays(
   const count = decodeHelperIndex(headers.displayCount);
   if (count === undefined) return undefined;
   const rotationIndex = decodeHelperIndex(headers.displayRotation);
-  return rotationIndex === undefined ? { count } : { count, rotationIndex };
+  if (rotationIndex === undefined) return { count };
+  return { count, rotationIndex, pixelDensity: decodeHelperDensity(headers) };
+}
+
+function decodeHelperDensity(headers: Record<string, string>): number | undefined {
+  const dpi = decodeHelperIndex(headers.densityDpi);
+  return dpi ? dpi / 160 : undefined;
 }
 
 function decodeHelperIndex(value: string | undefined): number | undefined {

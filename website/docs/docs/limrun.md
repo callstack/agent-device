@@ -133,6 +133,24 @@ Use a selector from your app's snapshot in place of `Continue`.
 
 For Android, install Android SDK Platform-Tools and put `adb` on PATH on the machine running agent-device. The CLI connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server. `push` sends the same broadcast as on a local emulator, with the same payload format.
 
+## Build an iOS app
+
+Specify a scheme and a limit of 1 to 60 minutes. The Limrun SDK waits at most one hour. Preview the [build source](/docs/commands#build-and-verify-an-ios-app) offline, then approve a paid build with the name of your build account key variable. To avoid paying for an idle hosted simulator, build before connecting. With no selected device or booted iPhone or iPad simulator, the CLI saves the app. Use the printed path in the last command.
+
+```bash
+unset AGENT_DEVICE_SESSION
+agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15
+agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --build-key-env MY_BUILD_KEY --send-source
+agent-device connect limrun --session demo --platform ios
+agent-device install /path/to/app.tar.gz --platform ios --session demo
+```
+
+At the Git root, Limrun detects the project. In a subfolder, the builder looks for one staged Xcode workspace or project, an Expo dependency in `package.json`, then a workspace or project under `ios/`. A workspace takes precedence over a project in the same folder. For a subfolder app, include a `package.json` at the repository root (a workspace root with its lockfile works) to avoid `no .xcodeproj found`. The upload includes staged files from the whole repository.
+
+Each build uses a fresh Xcode machine with snapshots off. Limrun applies `--max-build-minutes` as the machine’s hard timeout. The machine handles source upload and compilation. Download and simulator verification happen separately. The builder requests machine deletion after compilation and app deletion after download. If the create reply is lost, it checks once for the build ID label and requests deletion if found. An empty lookup can miss a machine that appears later.
+
+A hard timeout reports `limrun_build_time_limit` in `error.details.pluginReason`. An interrupted SDK result reports `limrun_build_stopped`. Compiler failures show up to 20 distinct error lines or the end of the log.
+
 ## Use an iOS simulator
 
 For nightly and development builds, set `AGENT_DEVICE_LIMRUN_IOS_RUNNER_APP` to the extracted runner `.app` before connecting. Build the runner with Xcode 27 to match Limrun's XCTest version. If the daemon is already running, stop it with `agent-device daemon stop` using the same `--state-dir`, then reconnect.

@@ -68,6 +68,7 @@ export type PersistentSnapshotHelperProviderOptions = {
   sockets?: net.Socket[];
   /** Commands the session reads but never answers. */
   stalledCommands?: string[];
+  onStalledCommand?: () => void;
   sessionResponseMode?: 'ok' | 'malformed';
   sessionXml?: (sessionIndex: number, snapshotCount: number) => string;
   sessionRequests?: string[];
@@ -75,6 +76,7 @@ export type PersistentSnapshotHelperProviderOptions = {
   sessionInput?: (input: { kind: string; text?: string }) => void;
   sessionCommands?: string[];
   sessionCommand?: (command: string) => Record<string, string> | undefined;
+  sessionCommandBody?: (command: string) => Buffer | undefined;
   stalledSessionCleanup?: boolean;
   oneShotAttempts?: (readonly string[])[];
   oneShotXml?: string;
@@ -106,7 +108,10 @@ export function createPersistentSnapshotHelperProvider(
         options.sockets?.push(socket);
         onSessionCommand(socket, (command) => {
           options.sessionRequests?.push(command);
-          if (options.stalledCommands?.some((prefix) => command.startsWith(prefix))) return;
+          if (options.stalledCommands?.some((prefix) => command.startsWith(prefix))) {
+            options.onStalledCommand?.();
+            return;
+          }
           const [, requestId = ''] = command.split(/\s+/, 2);
           if (command.startsWith('quit')) {
             socket.end(sessionResponse({ requestId, body: '' }));
@@ -119,7 +124,13 @@ export function createPersistentSnapshotHelperProvider(
           }
           const response = options.sessionCommand?.(command);
           if (response) {
-            socket.end(sessionResponse({ requestId, body: '', metadata: response }));
+            socket.end(
+              sessionResponse({
+                requestId,
+                body: options.sessionCommandBody?.(command) ?? '',
+                metadata: response,
+              }),
+            );
             return;
           }
           if (command.startsWith('input')) {
@@ -564,21 +575,24 @@ function rejectWhenAborted(signal: AbortSignal): Promise<{
 
 function sessionResponse(params: {
   requestId: string;
-  body: string;
+  body: string | Buffer;
   metadata?: Record<string, string>;
-}): string {
+}): string | Buffer {
   const headers = {
     agentDeviceProtocol: 'android-snapshot-helper-v1',
     helperApiVersion: '1',
     outputFormat: 'uiautomator-xml',
     requestId: params.requestId,
     ok: 'true',
-    byteLength: String(Buffer.byteLength(params.body, 'utf8')),
+    byteLength: String(Buffer.byteLength(params.body)),
     ...params.metadata,
   };
-  return `${Object.entries(headers)
+  const head = `${Object.entries(headers)
     .map(([key, value]) => `${key}=${value}`)
-    .join('\n')}\n\n${params.body}`;
+    .join('\n')}\n\n`;
+  return Buffer.isBuffer(params.body)
+    ? Buffer.concat([Buffer.from(head), params.body])
+    : head + params.body;
 }
 
 /**

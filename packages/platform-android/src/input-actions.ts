@@ -29,6 +29,7 @@ import type { Rect } from '@agent-device/kernel/snapshot';
 import { sleep } from '@agent-device/host-kit/retry';
 import { runAndroidShell } from './adb.ts';
 import { androidAdbResultError, discloseAdbInputDispatch } from './adb-failure.ts';
+import { parseAndroidDisplaySize } from './app-parsers.ts';
 import { executeAndroidTouchPlan, readAndroidGestureViewportReading } from './touch-executor.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
 
@@ -423,8 +424,8 @@ function resolveAndroidUserRotation(orientation: DeviceRotation): string {
 export async function getAndroidScreenSize(
   device: DeviceInfo,
 ): Promise<{ width: number; height: number }> {
-  const result = await runAndroidShell(device, ['wm', 'size']);
-  const match = result.stdout.match(/Physical size:\s*(\d+)x(\d+)/);
-  if (!match) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
-  return { width: Number(match[1]), height: Number(match[2]) };
+  const result = await runAndroidShell(device, ['dumpsys', 'window', 'displays']);
+  const size = parseAndroidDisplaySize(result.stdout);
+  if (!size) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
+  return size;
 }

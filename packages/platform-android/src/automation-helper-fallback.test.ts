@@ -3,6 +3,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
 import type net from 'node:net';
+import {
+  openDisplayDensityScope,
+  recordDisplayDensity,
+} from '@agent-device/host-kit/display-density-scope';
 import { withAndroidAdbProvider } from './adb-executor.ts';
 import { fillAndroid } from './text-input.ts';
 import { pressAndroid, backAndroid } from './input-actions.ts';
@@ -24,7 +28,7 @@ const png = Buffer.from(
 const helper = { helperSessionScope: 'daemon-session' } as const;
 afterEach(resetAndroidSnapshotHelperSessions);
 
-function fixture(response: Record<string, string>) {
+function fixture(response: Record<string, string>, screenshotBody: Buffer = png) {
   const calls: (readonly string[])[] = [];
   const requests: string[] = [];
   const processes: FakeAndroidProcess[] = [];
@@ -39,6 +43,8 @@ function fixture(response: Record<string, string>) {
     sessionCommands: ['input', 'screenshot', 'focus', 'snapshot-immediate'],
     sessionCommand: (command) =>
       /^(input|screenshot|focus) /.test(command) ? response : undefined,
+    sessionCommandBody: (command) =>
+      command.startsWith('screenshot ') ? screenshotBody : undefined,
     sessionXml: () =>
       `<hierarchy><node package="com.example" resource-id="com.example:id/field" class="android.widget.EditText" focused="true" editable="true" text="${value}" bounds="[0,0][200,100]"/></hierarchy>`,
   });
@@ -154,11 +160,11 @@ test.each<[string, Record<string, string>, object, number]>([
   ],
   ['two displays', { displayCount: '2', displayRotation: '1' }, {}, 0],
   ['a rotation mid-capture', { displayCount: '1' }, {}, 0],
-  ['an older helper', {}, { displayRotation: 'landscape-right' }, 1],
+  ['unavailable display facts', {}, { displayRotation: 'landscape-right' }, 1],
 ])(
   'a helper screenshot from %s reports its rotation facts without screencap',
   async (_name, displays, facts, dumpsysReads) => {
-    const f = fixture({ ok: 'true', payloadBase64: png.toString('base64'), ...displays });
+    const f = fixture({ ok: 'true', ...displays });
     const exec = f.provider.exec;
     f.provider.exec = async (args, options) => {
       if (args[0] === 'shell' && args[1] === 'dumpsys' && args[2] === 'display') {
@@ -174,10 +180,97 @@ test.each<[string, Record<string, string>, object, number]>([
       expect(await screenshotAndroid(device, output)).toEqual(facts);
     });
     expect(await fs.readFile(output)).toEqual(png);
+    expect(f.requests.filter((request) => request.startsWith('screenshot '))).toHaveLength(1);
     expect(f.calls.filter((args) => args[1] === 'dumpsys' && args[2] === 'display')).toHaveLength(
       dumpsysReads,
     );
     expect(f.calls.some((args) => args[0] === 'exec-out')).toBe(false);
+  },
+);
+
+test('a helper screenshot returns the exact raw PNG and display facts', async () => {
+  const f = fixture({ ok: 'true', displayCount: '1', displayRotation: '1', densityDpi: '421' });
+  const dir = await mkdtempForTest('android-helper-screenshot-raw-');
+  const output = path.join(dir, 'helper.png');
+  const scope = openDisplayDensityScope();
+  await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
+    await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
+    await scope.run(async () => {
+      expect(await screenshotAndroid(device, output)).toEqual({
+        displayRotation: 'landscape-left',
+      });
+    });
+  });
+  expect(await fs.readFile(output)).toEqual(png);
+  expect(scope.measured(device.id)).toBe(421 / 160);
+  expect(f.requests.filter((request) => request.startsWith('screenshot '))).toHaveLength(1);
+  expect(f.calls.some((args) => args[0] === 'exec-out')).toBe(false);
+});
+
+test.each<Record<string, string>>([
+  { byteLength: '' },
+  { byteLength: 'abc' },
+  { byteLength: '01' },
+  { byteLength: String(png.length + 1) },
+  { byteLength: String(png.length - 1) },
+  { requestId: 'stale-request' },
+  { ok: 'false', message: 'Screen capture was unavailable' },
+])('a bad raw screenshot response %j falls back to screencap', async (response) => {
+  const f = fixture({ ok: 'true', ...response });
+  const dir = await mkdtempForTest('android-helper-screenshot-raw-fallback-');
+  const output = path.join(dir, 'fallback.png');
+  await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
+    await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
+    await screenshotAndroid(device, output);
+  });
+  expect(await fs.readFile(output)).toEqual(png);
+  expect(f.requests.filter((request) => request.startsWith('screenshot '))).toHaveLength(1);
+  expect(
+    f.calls.filter((args) => args[0] === 'exec-out' && args.includes('screencap')),
+  ).toHaveLength(1);
+});
+
+test('a Base64-only screenshot response is not accepted as raw PNG', async () => {
+  const f = fixture({ ok: 'true', payloadBase64: png.toString('base64') }, Buffer.alloc(0));
+  const dir = await mkdtempForTest('android-helper-screenshot-base64-');
+  const output = path.join(dir, 'fallback.png');
+  await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
+    await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
+    await screenshotAndroid(device, output);
+  });
+  expect(await fs.readFile(output)).toEqual(png);
+  expect(
+    f.calls.filter((args) => args[0] === 'exec-out' && args.includes('screencap')),
+  ).toHaveLength(1);
+});
+
+test.each<[Record<string, string>, number | undefined]>([
+  [{ densityDpi: '421' }, 421 / 160],
+  [{}, undefined],
+  [{ densityDpi: '0' }, undefined],
+  [{ densityDpi: '420.5' }, undefined],
+  [{ densityDpi: '420', displayCount: '2' }, undefined],
+  [{ densityDpi: '420', displayRotation: '' }, undefined],
+  [{ densityDpi: '420', displayRotation: '4' }, undefined],
+])(
+  'a screenshot replaces prior density with its own usable reading for %j',
+  async (headers, expected) => {
+    const f = fixture({
+      ok: 'true',
+      displayCount: '1',
+      displayRotation: '1',
+      ...headers,
+    });
+    const dir = await mkdtempForTest('android-helper-screenshot-density-');
+    const scope = openDisplayDensityScope();
+    await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
+      await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
+      await scope.run(async () => {
+        recordDisplayDensity(device.id, 3, 'screenshot');
+        await screenshotAndroid(device, path.join(dir, 'helper.png'));
+      });
+    });
+    expect(scope.measured(device.id)).toBe(expected);
   },
 );
 

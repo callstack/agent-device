@@ -1,7 +1,7 @@
 import type { RuntimeOperationName } from './runtime-operation-names.ts';
 import type { RuntimeOperationFact } from './platform-runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { Interactor, RunnerContext } from './interactor-types.ts';
+import type { ApplicationLaunchReport, Interactor, RunnerContext } from './interactor-types.ts';
 import type { RunnerLogicalLeaseContext } from './runner-lease-context.ts';
 import type { SessionSurface } from './session-surface.ts';
 import type { ProviderPortReverseOptions } from './provider-device-runtime.ts';
@@ -289,6 +289,12 @@ export type LaunchConfirmationAbsent = Readonly<{
 type OpenApplicationOutcomeBase = Readonly<{
   /** The app the open reached. The daemon reads it only when the input carried no `appBundleId`. */
   appBundleId?: string;
+  /** `performance.now()` at the launch, from an owner whose `appState` can tell how it ended. */
+  launchedAtMs?: number;
+  /** The launch itself proved that the app ended, so no state read has to confirm it. */
+  endedBy?: ApplicationLaunchReport['endedBy'];
+  /** As the launch reports it: `open --activity` opens one of these. */
+  otherLauncherActivities?: ApplicationLaunchReport['otherLauncherActivities'];
   /** The owner dispatched a URL without identifying its handler. */
   urlHandlerUnknown?: true;
   /** Launching the app before sending a URL can restart a running instance. */

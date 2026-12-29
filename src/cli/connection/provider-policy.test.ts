@@ -121,6 +121,16 @@ test('a v2 plugin declares its capabilities in code, so they are read once the s
   assert.deepEqual(connectionProviderCapabilities('example-v2', env), connection);
 });
 
+test('connect keeps catalog guidance when the selected provider fails to load', async () => {
+  const { home, env } = pluginHome();
+  selectPlugin(home, '@agent-device/limrun', 'throw new Error("broken module");', {
+    claims: { apiVersion: 3, provider: 'limrun' },
+  });
+  await expect(primeProviderConnection('limrun', env)).rejects.toMatchObject({
+    details: { reason: 'plugin-unavailable', hint: expect.stringContaining('plugins list --json') },
+  });
+});
+
 test('a store plugin that fails to load is named where an unknown connect provider is refused', async () => {
   const { home, env } = pluginHome();
   selectPlugin(home, 'broken-v2', 'throw new Error("import failed");');

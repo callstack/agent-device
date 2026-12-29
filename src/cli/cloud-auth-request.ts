@@ -6,7 +6,7 @@ import { readCloudJsonResponse } from './cloud-response.ts';
  * first request: login for start, poll and exchange, and a refresh for the stored issuer.
  */
 
-const HTTP_TIMEOUT_MS = 15_000;
+export const CLOUD_AUTH_TIMEOUT_MS = 15_000;
 const MAX_CLOUD_AUTH_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 // Fetch turns a POST into a GET without a body on these. A 307 or 308 keeps the method and body.
@@ -43,7 +43,7 @@ export async function postCloudAuthJson<T>(options: {
     body: JSON.stringify(options.body),
   };
   // One timeout covers the whole redirect chain.
-  const signal = AbortSignal.timeout(HTTP_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(CLOUD_AUTH_TIMEOUT_MS);
   let url = requestUrl;
   let init = post;
   for (let redirects = 0; ; redirects += 1) {

@@ -122,7 +122,16 @@ async function captureAndroidScreenshotWithRotation(
   const helper = await runAndroidAutomationHelper(device, { action: 'screenshot' });
   if (!helper) return await captureAndroidScreencapWithRotation(device, outPath);
   await writeAndroidPng(helper.png, outPath);
-  if (helper.displays) return rotationFacts(helperDisplayRotation(helper.displays));
+  if (helper.displays) {
+    const { recordDisplayDensity } = await import('@agent-device/host-kit/display-density-scope');
+    const rotation = helperDisplayRotation(helper.displays);
+    recordDisplayDensity(
+      device.id,
+      rotation ? helper.displays.pixelDensity : undefined,
+      'screenshot',
+    );
+    return rotationFacts(rotation);
+  }
   // A helper without display facts is only known once it answers, so the probe cannot overlap it.
   return rotationFacts(
     await probeAndroidDisplayRotation(device, {

@@ -68,6 +68,8 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'api-depth-128',
     'rejected',
     'wide-nodes',
+    'wide-exact',
+    'wide-tree-children',
     'wide-continuation',
     'zero-depth',
     'covered',

@@ -1,8 +1,19 @@
 import { attachRefs } from '@agent-device/kernel/snapshot';
 import { withoutSettleChrome } from '@agent-device/capture-kit/snapshot-chrome';
 import { expect, test } from 'vitest';
-import { parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { androidUiHierarchyEntries, parseUiHierarchyTree } from '../ui-hierarchy.ts';
 import { buildUiHierarchySnapshot } from '../ui-hierarchy-builder.ts';
+
+test('a decoded hierarchy must keep the parent of each retained node', () => {
+  const entries = [
+    ...androidUiHierarchyEntries(
+      '<node><node><node/></node></node><node><node><node/></node></node>',
+    ),
+  ];
+  expect(() => parseUiHierarchyTree(entries.slice(1))).toThrow(RangeError);
+  expect(() => parseUiHierarchyTree(entries.filter((_, index) => index !== 4))).toThrow(RangeError);
+  expect(parseUiHierarchyTree(entries).children).toHaveLength(2);
+});
 
 test('builder clips each Android node to its owning window before regular presentation', () => {
   // Planted red on the pre-#1968 builder: the dialog descendant inherited the largest application

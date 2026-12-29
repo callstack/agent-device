@@ -43,11 +43,12 @@ test('routes an internal runner screenshot without changing the default backend'
   );
 
   await interactor.screenshot('/tmp/default.png');
-  await interactor.screenshot('/tmp/runner.png', {
+  const facts = await interactor.screenshot('/tmp/runner.png', {
     appBundleId: 'com.example.app',
     captureBackend: 'runner',
   });
 
+  expect(facts).toEqual({ simulatorCaptureSource: 'xctest' });
   expect(screenshotIos).toHaveBeenCalledOnce();
   expect(screenshotIos).toHaveBeenCalledWith(
     device,

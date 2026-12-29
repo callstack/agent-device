@@ -5,7 +5,7 @@ import * as adbModule from './adb.ts';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { PLATFORM_RUNTIME_REASONS } from '@agent-device/contracts/platform-runtime';
 import { afterEach, expect, it, vi } from 'vitest';
-import { fakeAndroidHost, lease, url } from './__tests__/runtime-fixtures.ts';
+import { fakeAndroidHost, fakeTunnel, lease, url } from './__tests__/runtime-fixtures.ts';
 import { adcClient, credentials } from './client.ts';
 import { createRegistration } from './runtime.ts';
 import { prepareAdb } from './tunnel.ts';
@@ -21,19 +21,6 @@ const PERF_OPERATIONS = [
   'perfNativeCaptureCleanup',
   'perfProfileReport',
 ] as const;
-function fakeTunnel(
-  overrides: Partial<ReturnType<typeof prepareAdb>> = {},
-): ReturnType<typeof prepareAdb> {
-  return {
-    serial: 'localfilesystem:/test-device',
-    socketSpec: 'localfilesystem:/test-server',
-    connect: async () => {},
-    closed: new AbortController().signal,
-    close: async () => {},
-    ...overrides,
-  };
-}
-
 function mockReusedSerial() {
   for (const socketSpec of ['localfilesystem:/first-server', 'localfilesystem:/second-server']) {
     vi.mocked(prepareAdb).mockReturnValueOnce(

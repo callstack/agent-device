@@ -12,6 +12,8 @@ static NSUInteger systemFrameLostAfterReads;
 static NSUInteger windowedAtRead;
 static id replacementApplication;
 static NSUInteger captureCount;
+static const NSUInteger childrenAttributeNumber = 5001;
+static NSArray<NSNumber *> *requestedAttributes;
 static NSUInteger primaryAppReads;
 static NSString *captureScenario;
 
@@ -59,6 +61,7 @@ static NSString *captureScenario;
 - (id)userTestingSnapshotForElement:(id)element options:(NSDictionary *)options error:(NSError **)error
 {
   captureCount++;
+  requestedAttributes = options[@"attributes"];
   if ([captureScenario isEqual:@"runtime-budget"]) {
     BOOL root = ![element isKindOfClass:NSNumber.class];
     NSMutableArray *children = [NSMutableArray array];
@@ -159,7 +162,9 @@ static NSDictionary *defaultParameters(void) { return @{}; }
 static NSArray *attributeNumbers(NSArray *names)
 {
   NSMutableArray *numbers = [NSMutableArray array];
-  for (NSUInteger index = 0; index < names.count; index++) [numbers addObject:@(index)];
+  for (NSUInteger index = 0; index < names.count; index++) {
+    [numbers addObject:[names[index] isEqual:@"XC_kAXXCAttributeChildren"] ? @(childrenAttributeNumber) : @(index)];
+  }
   return numbers;
 }
 static uint32_t valueType(const void *value) { return 0; }
@@ -308,9 +313,12 @@ int main(int argc, const char *argv[])
     BridgeRuntime *runtime = [[FixtureRuntime alloc] initWithError:&setupError];
     require(runtime != nil, setupError ?: @"fixture initialization failed");
     NSDictionary *error = nil;
+    BOOL exactFit = [scenario isEqual:@"wide-exact"];
+    NSUInteger maxNodes = [scenario isEqual:@"runtime-budget"] ? 1000 : 10;
+    if ([scenario hasPrefix:@"wide-"] || [scenario isEqual:@"depth-nodes"]) maxNodes = exactFit ? 11 : 3;
     SnapshotBridgeRead read = {
       .maxDepth = [scenario isEqual:@"zero-depth"] ? 0 : [scenario isEqual:@"depth-bound"] ? 4 : 8,
-      .maxNodes = ([scenario isEqual:@"depth-nodes"] || [scenario hasPrefix:@"wide-"]) ? 3 : [scenario isEqual:@"runtime-budget"] ? 1000 : 10,
+      .maxNodes = maxNodes,
       .nativeLevelsHint = 0,
       .maxDurationMs = 4000,
       .requireFullScreenWindow = [scenario containsString:@"proof"],
@@ -324,10 +332,12 @@ int main(int argc, const char *argv[])
     } else {
       require(error == nil && [result[@"ok"] boolValue], @"stable foreground must publish successfully");
       if ([scenario hasPrefix:@"wide-"] || [scenario isEqual:@"zero-depth"]) {
-        require([result[@"truncated"] boolValue], @"bounded capture must disclose omitted content");
+        require([result[@"truncated"] isEqual:@(!exactFit)], @"only omitted content makes the tree truncated");
         NSArray *children = result[@"tree"][@"XC_kAXXCAttributeChildren"];
-        require(children.count == ([scenario isEqual:@"zero-depth"] ? 0 : 2), @"bounded capture must retain the permitted children");
-        if (children.count) require([children[1][@"XC_kAXXCAttributeLabel"] isEqual:@"1"], @"bounded capture must preserve sibling order");
+        require(children.count == (read.maxDepth ? read.maxNodes - 1 : 0), @"bounded capture must retain the permitted children");
+        for (NSUInteger i = 0; i < children.count; i++) {
+          require([children[i][@"XC_kAXXCAttributeLabel"] isEqual:@(i).stringValue], @"bounded capture must preserve sibling order");
+        }
       } else if ([scenario isEqual:@"depth-bound"] || [scenario isEqual:@"depth-nodes"]) {
         require([result[@"truncated"] boolValue], @"bounded capture must disclose omitted content");
         NSDictionary *node = result[@"tree"];
@@ -342,6 +352,10 @@ int main(int argc, const char *argv[])
       } else require([result[@"tree"][@"XC_kAXXCAttributeLabel"] isEqual:@"fixture app"], @"stable capture must publish the materialized app tree");
     }
     require(captureCount == expectedCaptures, @"covered apps must be refused before native acquisition");
+    if ([scenario isEqual:@"wide-tree-children"]) {
+      require([requestedAttributes containsObject:@2], @"the native read must request labels");
+      require(![requestedAttributes containsObject:@(childrenAttributeNumber)], @"the native tree already supplies children without a second list of references");
+    }
     // One read answers ownership and window placement before acquisition, the first request needs no
     // read of its own, each later request reads once, and so does the check after acquisition.
     if ([scenario isEqual:@"stable"]) require(primaryAppReads == 2, @"a one-request capture reads the primary app twice");

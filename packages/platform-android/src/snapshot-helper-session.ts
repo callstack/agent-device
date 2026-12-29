@@ -16,6 +16,7 @@ import {
   ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES,
   isAndroidSnapshotHelperSessionRequestTimeout,
   parseAndroidSnapshotHelperSessionTouchResponse,
+  parseAndroidSnapshotHelperScreenshotBody,
   requestAndroidSnapshotHelperSessionSnapshot,
   androidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionGenerationChanged,
@@ -135,6 +136,7 @@ export type AndroidTouchHelperAction =
   | 'input'
   | 'screenshot'
   | 'focus'
+  | 'density'
   | 'app';
 
 /**
@@ -244,6 +246,7 @@ type AndroidSnapshotHelperSessionTouchCommand = {
   action: AndroidTouchHelperAction;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   payloadBase64?: string;
+  rawScreenshot?: (body: Buffer) => void;
   timeoutMs: number;
   signal?: AbortSignal;
 };
@@ -402,7 +405,12 @@ async function readSessionTouchAnswer(
 ): Promise<Record<string, string>> {
   try {
     if (outcome.kind === 'sentUnknown') throw outcome.error;
-    return parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
+    const headers = parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
+    if (params.action === 'screenshot' && headers.ok === 'true') {
+      const body = parseAndroidSnapshotHelperScreenshotBody(headers, outcome.body);
+      params.rawScreenshot?.(body);
+    }
+    return headers;
   } catch (error) {
     const stopped = await stopAndroidSnapshotHelperSession(session, {
       signal: params.signal,

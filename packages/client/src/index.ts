@@ -54,6 +54,7 @@ import {
   readResponseCoordinates,
   type ResponseCoordinates,
   type ResponseLevel,
+  readOptionalStringArrayField,
 } from '@agent-device/kernel/contracts';
 import { AppError, throwDaemonError } from '@agent-device/kernel/errors';
 import { createRequestId } from '@agent-device/host-kit/diagnostics';
@@ -422,6 +423,10 @@ export function createAgentDeviceClient(
         const device = normalizeOpenDevice(data);
         const appBundleId = readOptionalString(data, 'appBundleId');
         const appId = appBundleId;
+        const otherLauncherActivities = readOptionalStringArrayField(
+          data,
+          'otherLauncherActivities',
+        );
         const selection = normalizeDeviceSelection(data.selection);
         await devServer.recordOpenedMetroSession(
           { ...effective, session, host },
@@ -446,6 +451,7 @@ export function createAgentDeviceClient(
           appName: readOptionalString(data, 'appName'),
           appBundleId,
           appId,
+          ...(otherLauncherActivities ? { otherLauncherActivities } : {}),
           selection,
           startup: normalizeStartupSample(data.startup),
           runtime: normalizeRuntimeHints(data.runtime),

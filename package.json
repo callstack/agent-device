@@ -1,6 +1,6 @@
 {
   "name": "agent-device",
-  "version": "0.22.12-dev",
+  "version": "0.22.16-dev",
   "description": "Open source device layer for AI coding agents: a CLI, MCP server, and typed Node.js API to control mobile, web, TV, and desktop apps on devices and simulators, locally or in the cloud.",
   "mcpName": "io.github.callstack/agent-device",
   "license": "MIT",
@@ -201,6 +201,7 @@
     "apple/snapshot-bridge",
     "!apple/snapshot-bridge/README.md",
     "apple/fold-helper",
+    "apple/simulator-framebuffer",
     "android/snapshot-helper/dist",
     "!android/snapshot-helper/dist/*.idsig",
     "!android/snapshot-helper/README.md",

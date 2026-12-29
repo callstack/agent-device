@@ -50,7 +50,7 @@ export const REPLAY_METADATA_PLATFORMS = PLATFORM_SELECTORS.filter(
 );
 
 // Consume quoted values as a unit so a device label can contain text like "timeout=1".
-const CONTEXT_FIELD_RE = /\s([^\s=]+)=("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
+const CONTEXT_FIELD_RE = /\s([^\s=]+)=("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S*)/g;
 
 export type ParsedReplayScript = {
   actions: SessionAction[];
@@ -164,24 +164,40 @@ export function readReplayScriptMetadata(script: string): ReplayScriptMetadata {
     }
     if (!/^context\s/.test(trimmed)) break;
     for (const field of trimmed.matchAll(CONTEXT_FIELD_RE)) {
-      ingestContextField(metadata, field[1]!, field[2]!);
+      ingestContextField(metadata, field[1]!, field[2]!, index + 1);
     }
   }
   return metadata;
 }
 
-function ingestContextField(metadata: ReplayScriptMetadata, key: string, value: string): void {
+function ingestContextField(
+  metadata: ReplayScriptMetadata,
+  key: string,
+  value: string,
+  lineNumber: number,
+): void {
   if (key === 'platform') {
     const platform = REPLAY_METADATA_PLATFORMS.find((candidate) => candidate === value);
     if (platform) assignReplayMetadataValue(metadata, 'platform', platform);
   } else if (key === 'target' && isDeviceTarget(value)) {
     assignReplayMetadataValue(metadata, 'target', value);
   } else if (key === 'timeout' || key === 'retries') {
-    const count = Number(/^\d+/.exec(value)?.[0]);
-    if (!Number.isFinite(count)) return;
-    if (key === 'retries') assignReplayMetadataValue(metadata, 'retries', count);
-    else if (count >= 1) assignReplayMetadataValue(metadata, 'timeoutMs', count);
+    const count = parseContextCount(key, value, lineNumber);
+    assignReplayMetadataValue(metadata, key === 'timeout' ? 'timeoutMs' : 'retries', count);
   }
+}
+
+function parseContextCount(key: 'timeout' | 'retries', value: string, lineNumber: number): number {
+  const count = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(count) || (key === 'timeout' && count === 0)) {
+    const expected =
+      key === 'timeout' ? 'a positive integer in milliseconds' : 'a nonnegative integer';
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid context ${key} on line ${lineNumber}. Expected ${expected}.`,
+    );
+  }
+  return count;
 }
 
 function isReplayEnvLine(trimmed: string): boolean {
@@ -254,17 +270,15 @@ function assignReplayMetadataValue<Key extends keyof ReplayScriptMetadata>(
         : `Conflicting replay test metadata "${key}" in context header: ${String(previous)} vs ${String(value)}.`;
     throw new AppError('INVALID_ARGS', duplicateMessage);
   }
-  metadata[key] = value as ReplayScriptMetadata[Key];
+  metadata[key] = value;
 }
 
 // fallow-ignore-next-line complexity
 function parseReplayScriptLine(line: string): SessionAction | null {
   const trimmed = line.trim();
   if (trimmed.length === 0 || trimmed.startsWith('#')) return null;
-  const tokens = tokenizeReplayLine(trimmed);
-  const [command, ...args] = tokens;
+  const [command, ...args] = tokenizeReplayAction(trimmed);
   if (command === undefined) return null;
-  if (command === 'context') return null;
 
   const action: SessionAction = {
     ts: Date.now(),
@@ -521,7 +535,7 @@ function isNumericToken(token: string | undefined): token is string {
   return !Number.isNaN(Number(token));
 }
 
-function tokenizeReplayLine(line: string): string[] {
+function tokenizeReplayAction(line: string): string[] {
   const tokens: string[] = [];
   let cursor = 0;
   while (cursor < line.length) {
@@ -531,6 +545,8 @@ function tokenizeReplayLine(line: string): string[] {
       line[cursor] === '"'
         ? readQuotedReplayToken(line, cursor)
         : (readSingleQuotedReplayToken(line, cursor) ?? readBareReplayToken(line, cursor));
+    // Only the metadata reader understands quotes inside fields such as device="Pixel QA ".
+    if (tokens.length === 0 && parsed.value === 'context') return [];
     tokens.push(parsed.value);
     cursor = parsed.nextCursor;
   }

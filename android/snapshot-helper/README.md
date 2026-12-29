@@ -181,11 +181,14 @@ another frame. The session keeps serving the next connection:
 - `snapshot-short-idle <requestId>` — capture with at most a 100 ms idle wait, capped by the session's configured timeout
 - `input <requestId> <payloadBase64>` — inject a tap, key, or point-targeted text replacement
 - `focus <requestId>` — read the focused window type and root package after clearing the accessibility cache
-- `screenshot <requestId>` — return a PNG of the default display in the `payloadBase64` header,
-  with the number of logical displays the helper can see in `displayCount` and the default
-  display's logical `Surface.ROTATION_*` index in `displayRotation`. `displayRotation` is omitted
+- `density <requestId>` — read the default display's effective density now, a `wm density` override
+  included, into `densityDpi`; omitted when the display could not be read
+- `screenshot <requestId>` — return a PNG of the default display as raw bytes in the response body,
+  with its byte count in `byteLength`, the number of logical displays in `displayCount`, and the
+  default display's logical `Surface.ROTATION_*` index in `displayRotation`. `displayRotation` is omitted
   when the rotation changed during the capture or could not be read. Both are omitted when the
-  helper could not read its displays.
+  helper could not read its displays. For one display with stable rotation, `densityDpi` reports
+  the effective density if positive readings before and after the capture agree.
 - `viewport <requestId>` — return interactive-window viewport bounds
 - `gesture <requestId> <payloadBase64>` — inject a planned touch gesture (same payload as the
   one-shot `gesture` mode)
@@ -228,6 +231,9 @@ the daemon uses it to annotate covered actions without adding it to normalized s
 On API 33+ an input method window root also carries `window-region-rect`, whether its touchable
 region is a single rectangle (`window-bounds` is that region's bounding box). It is omitted on other
 window types, on API 32 and lower, and when the region reads empty.
+On API 29+ a scrollable node carries `scroll-axis`, `vertical` or `horizontal`, when its directional
+scroll actions name one axis. It is omitted when they name both axes or neither, and on a node with
+vertical page actions, such as a Compose `VerticalPager`.
 
 Each XML chunk is sent with:
 
