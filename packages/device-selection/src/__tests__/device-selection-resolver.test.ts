@@ -264,6 +264,19 @@ test('boot --pick newest settles a tie between shut-down devices that otherwise 
   assert.equal(selection.candidateCount, 3);
 });
 
+test('boot --pick newest keeps the error of a blank selector', async () => {
+  await assert.rejects(
+    () =>
+      resolveInventoryDeviceSelection({
+        devices: STOCK_SIMULATORS,
+        selector: { platform: 'ios', udid: ' ' },
+        source: 'local',
+        coldPick: { command: 'boot', pick: 'newest' },
+      }),
+    (error: unknown) => error instanceof AppError && error.code === 'DEVICE_NOT_FOUND',
+  );
+});
+
 test('boot --pick newest orders OS versions numerically before names', async () => {
   const selection = await resolveInventoryDeviceSelection({
     devices: [

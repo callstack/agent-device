@@ -83,6 +83,7 @@ test('apps.open resolves an open response that names no host device or paths', a
 
   const result = await client.apps.open({ app: 'com.example.app', platform: 'macos' });
 
+  assert.equal(result.message, 'Opened: Leased');
   assert.equal(result.appBundleId, 'com.example.app');
   assert.equal(result.identifiers.appId, 'com.example.app');
   assert.equal(result.device, undefined);

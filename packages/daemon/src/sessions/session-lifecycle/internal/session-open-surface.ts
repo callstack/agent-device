@@ -80,8 +80,8 @@ export function buildOpenResult(params: {
   if (otherLaunchers) result.otherLauncherActivities = otherLaunchers;
   if (runtime && runtimeHintCount(runtime) > 0) result.runtime = runtime;
   if (device) Object.assign(result, deviceResponseData(device));
-  const opened = params.openedUrl ?? appName ?? appBundleId;
-  Object.assign(result, successText(`Opened: ${opened ?? sessionName}`));
+  const opened = params.openedUrl ?? appName ?? appBundleId ?? sessionName;
+  Object.assign(result, successText(`Opened: ${opened}${pickedDeviceText(selection)}`));
 
   for (const warning of [
     deviceClaimTakeoverWarning(tookOverDeviceClaim, hidePreviousClaimOwner),
@@ -94,6 +94,12 @@ export function buildOpenResult(params: {
     if (warning) appendResponseWarning(result, warning);
   }
   return result;
+}
+
+function pickedDeviceText(selection?: DeviceSelectionResult): string {
+  if (selection?.reason !== 'newest-bootable-local') return '';
+  const { name, osVersion = 'version unknown' } = selection.device;
+  return ` on ${name} (iOS ${osVersion})`;
 }
 
 function openActivationWarning(outcome?: OpenApplicationOutcome): string | undefined {

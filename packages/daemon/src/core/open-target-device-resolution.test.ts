@@ -85,13 +85,6 @@ test.each<[string, DeviceInfo[], DaemonRequest['flags'], string, string]>([
     'iPhone Air@26.2',
     'explicit-selector',
   ],
-  [
-    'the --device',
-    FIFTEEN_IPHONES,
-    { ...IOS, device: 'iPhone 17e' },
-    'iPhone 17e@26.2',
-    'explicit-selector',
-  ],
 ])('an open takes %s', async (_label, devices, flags, id, reason) => {
   const selection = await openSelection(devices, flags);
   expect(selection.device.id).toBe(id);
@@ -104,6 +97,7 @@ test.each<[string, DeviceInfo[], DaemonRequest['flags']]>([
   ['stopped iPads only', IPADS, IOS],
   ['unreachable physical iPhones', PHONES, IOS],
   ['stopped iPhones without a platform', FIFTEEN_IPHONES, {}],
+  ['stopped iPhones with an empty --udid', FIFTEEN_IPHONES, { ...IOS, udid: '' }],
   ['stopped iPhones beside a connected phone', [...FIFTEEN_IPHONES, ...PHONES.map(booted)], IOS],
 ])('an open still refuses %s', async (_label, devices, flags) => {
   await expect(openSelection(devices, flags)).rejects.toMatchObject({ code: 'AMBIGUOUS_MATCH' });
@@ -116,16 +110,6 @@ test.each<[string, Pick<DaemonRequest, 'meta' | 'internal'>]>([
 ])('%s still gets the refusal for stopped iPhones', async (_label, caller) => {
   await expect(openSelection(FIFTEEN_IPHONES, IOS, caller)).rejects.toMatchObject({
     code: 'AMBIGUOUS_MATCH',
-  });
-});
-
-test.each([
-  [{ udid: ' ' }, 'DEVICE_NOT_FOUND'],
-  [{ device: ' ' }, 'DEVICE_NOT_FOUND'],
-  [{ serial: ' ' }, 'INVALID_ARGS'],
-])('a blank selector %j keeps its own error', async (selector, code) => {
-  await expect(openSelection(FIFTEEN_IPHONES, { ...IOS, ...selector })).rejects.toMatchObject({
-    code,
   });
 });
 

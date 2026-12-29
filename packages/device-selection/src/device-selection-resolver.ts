@@ -89,7 +89,8 @@ function settleRefusal(
   candidates: DeviceInfo[],
   coldPick: ColdPickIntent | undefined,
 ): DeviceSelectionResult {
-  const device = coldPick && pickStoppedDevice(coldPick, candidates);
+  const mayPick = coldPick?.command === 'open' ? onlyStoppedIphonesTie(candidates) : coldPick;
+  const device = mayPick ? pickNewestBootableDevice(candidates) : undefined;
   const optedIn = coldPick?.command === 'open' || coldPick?.pick === 'newest';
   if (!device || !optedIn) {
     throw withDeviceRetrySelectors(error, candidates, device && BOOT_PICK_HINT);
@@ -103,20 +104,11 @@ function settleRefusal(
   };
 }
 
-function pickStoppedDevice(
-  coldPick: ColdPickIntent,
-  candidates: DeviceInfo[],
-): DeviceInfo | undefined {
-  if (coldPick.command === 'open') {
-    const onlyIphonesTie = preferredDeviceCandidates(candidates).every(
-      (device) => device.kind === 'simulator' && device.appleOs === 'ios',
-    );
-    const handheldRuns = candidates.some(
-      (device) => device.booted && isHandheldAppleDevice(device),
-    );
-    if (!onlyIphonesTie || handheldRuns) return undefined;
-  }
-  return pickNewestBootableDevice(candidates);
+function onlyStoppedIphonesTie(candidates: DeviceInfo[]): boolean {
+  if (candidates.some((device) => device.booted && isHandheldAppleDevice(device))) return false;
+  return preferredDeviceCandidates(candidates).every(
+    (device) => device.kind === 'simulator' && device.appleOs === 'ios',
+  );
 }
 
 export function resolveExistingSessionDeviceSelection(device: DeviceInfo): DeviceSelectionResult {

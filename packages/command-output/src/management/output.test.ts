@@ -49,27 +49,15 @@ describe('openCliOutput', () => {
     });
   });
 
-  test('names the simulator that open picked from several shut-down ones', async () => {
+  test('prints the message of the daemon, which names a simulator that open picked', async () => {
+    const message = 'Opened: com.apple.Preferences on iPhone 17 (iOS 26.5)';
     const output = await openCliOutput({
       session: 'default',
-      device: {
-        platform: 'ios',
-        target: 'mobile',
-        id: 'sim-17',
-        name: 'iPhone 17',
-        osVersion: '26.5',
-        identifiers: { deviceId: 'sim-17', deviceName: 'iPhone 17', udid: 'sim-17' },
-      },
-      selection: {
-        reason: 'newest-bootable-local',
-        source: 'local',
-        candidateCount: 15,
-        bootOccurred: true,
-      },
+      message,
       identifiers: { session: 'default' },
     });
 
-    expect(output.text).toBe('Opened: default\nDevice: iPhone 17 (iOS 26.5, booted automatically)');
+    expect(output.text).toBe(message);
   });
 
   test('leaves the session state directory out of the text a model reads', async () => {

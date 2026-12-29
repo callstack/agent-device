@@ -27,9 +27,10 @@ export function resolveOpenTargetDeviceOptions(
   };
 }
 
-/** A remote or leased caller has a device of its own, so a pick on this host could name another. */
+/** Only without a lease or a proxy, whose device is another one, and without any device selector. */
 function mayPickIphone(req: Pick<DaemonRequest, 'flags' | 'meta' | 'internal'>): boolean {
   const { leaseId, leaseProvider, deviceKey } = resolveLeaseScope(req);
+  const { platform, udid, device, serial } = req.flags ?? {};
   const bound = req.internal?.publicNetworkOnly || leaseId || leaseProvider || deviceKey;
-  return req.flags?.platform === 'ios' && !bound;
+  return platform === 'ios' && !bound && (udid ?? device ?? serial) === undefined;
 }
