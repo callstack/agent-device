@@ -908,12 +908,69 @@ test('rejects a link retargeted while it is staged', async () => {
   await assert.rejects(preview(), sourceChanged('link'));
 });
 
-test('a later save to an already copied file leaves the staged bytes and preview unchanged', async () => {
-  const { host, write, controller } = checkout({ a: 'old', b: 'second' });
+test('shares private directory creation and stages bounded batches in index order', async () => {
+  const { cwd, git, write, preview } = checkout();
+  const names = Array.from({ length: 10 }, (_, i) => 'sub/' + i);
+  fs.mkdirSync(path.join(cwd, 'sub'));
+  for (const name of names) write(name, name);
+  git('add', 'sub');
+  const mkdir = vi.spyOn(fs.promises, 'mkdir');
   const copy = fs.promises.copyFile;
+  let active = 0;
+  let peak = 0;
   vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (...args) => {
-    if (path.basename(String(args[0])) === 'b') write('a', 'new');
+    peak = Math.max(peak, ++active);
     await copy(...args);
+    active--;
+  });
+  assert.deepEqual((await preview()).files.map((file) => file.path), names);
+  expect(mkdir.mock.calls.filter(([dir]) => path.basename(String(dir)) === 'sub')).toHaveLength(1);
+  assert.equal(peak, 4);
+});
+
+test('cancellation drains the current copies and prevents the next batch', async () => {
+  const { preview, controller } = checkout({ a: 'a', b: 'b', c: 'c', d: 'd', e: 'e' });
+  const copy = fs.promises.copyFile;
+  let completed = 0;
+  const copies = vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (...args) => {
+    await copy(...args);
+    completed++;
+    controller.abort();
+  });
+  const remove = fs.promises.rm;
+  let completedAtCleanup = 0;
+  vi.spyOn(fs.promises, 'rm').mockImplementationOnce(async (...args) => {
+    completedAtCleanup = completed;
+    await remove(...args);
+  });
+  await expect(preview()).rejects.toMatchObject({ details: { reason: 'request_canceled' } });
+  expect(copies).toHaveBeenCalledTimes(4);
+  assert.equal(completedAtCleanup, 4);
+});
+
+test('drains copies and reports the first source error even if a later copy fails first', async () => {
+  const { preview } = checkout({ a: 'version https://git-lfs.github.com/spec/v1\n', b: 'b' });
+  const copy = fs.promises.copyFile;
+  const failed = Promise.withResolvers<void>();
+  vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (...args) => {
+    if (path.basename(String(args[0])) === 'b') {
+      failed.resolve();
+      throw new Error('copy failed');
+    }
+    await failed.promise;
+    await copy(...args);
+  });
+  await assert.rejects(preview(), { details: { reason: 'build_lfs_pointer', path: 'a' } });
+});
+
+test('a later save to an already copied file leaves the staged bytes and preview unchanged', async () => {
+  const { host, write, controller, git } = checkout({ a: 'old' });
+  fs.symlinkSync('a', path.join(host.cwd, 'link'));
+  git('add', 'link');
+  const symlink = fs.promises.symlink;
+  vi.spyOn(fs.promises, 'symlink').mockImplementationOnce(async (...args) => {
+    write('a', 'new');
+    await symlink(...args);
   });
   await withBuildSource(host, [], controller.signal, async ({ files }, dir) => {
     assert.equal(fs.readFileSync(path.join(host.cwd, 'a'), 'utf8'), 'new');
