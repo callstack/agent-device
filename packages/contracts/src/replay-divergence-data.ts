@@ -315,7 +315,7 @@ function formatResumeCommand(from: number, planDigest: string): string {
  * both clauses can legitimately apply to the same divergence.
  */
 const REPAIR_DIAGNOSTICS_DEFAULT_EXCLUSION_CLAUSE =
-  'Read-only inspection while armed (snapshot -i, get attrs, find, is) is excluded from the healed script by default — no --no-record needed. If the step you are repairing is itself a read, add --record to that command so it lands in the heal.';
+  'Read-only inspection while armed (snapshot -i, get attrs, find ... list, is) is excluded from the healed script by default — no --no-record needed. If the step you are repairing is itself a read, add --record to that command so it lands in the heal.';
 
 /**
  * Gated on `resume.repairSessionHeld === true` (decision 6, R7 C1): that is

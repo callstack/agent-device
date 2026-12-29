@@ -261,6 +261,9 @@ final class RunnerTests: XCTestCase {
   var privateAXAcquisitionOverrideForTesting: (() -> SnapshotAcquisition?)?
   var blockingSystemModalPresenceOverrideForTesting: Bool?
   var modalElementsQueryOverrideForTesting: (() -> [XCUIElement])?
+  // Counts the deadline-checked modal reads, so a test can prove that their number does not depend on
+  // the screen behind an alert. Production never compiles this property.
+  var modalReadCountForTesting = 0
   // Stands in for the platform's blocking-system-modal host application in a unit test: a host
   // bundle id the macOS host cannot construct. Unset builds `systemModalHostApp`'s own host.
   // Production never compiles this property.

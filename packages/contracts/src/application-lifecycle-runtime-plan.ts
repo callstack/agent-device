@@ -1,4 +1,5 @@
 import { defineUse } from './platform-runtime-operations.ts';
+import type { RuntimeOperationName } from './runtime-operation-names.ts';
 
 const openOperations = ['resolveOpenTarget', 'prepareApplicationOpen', 'openApplication'] as const;
 
@@ -25,6 +26,22 @@ export function resolveOpenApplicationRuntimeUse(input: {
   return input.clearRemovedRuntimeHints
     ? openApplicationWithRuntimeHintClearUse
     : openApplicationRuntimeUse;
+}
+
+/**
+ * How a refusal for an unavailable operation is worded. The open uses list `applyRuntimeHints`
+ * after the open operations, so its refusal means that only the Metro settings are refused.
+ */
+export function describeRefusedOperation(
+  command: string,
+  operation: RuntimeOperationName,
+  ownerHint: string | undefined,
+) {
+  if (operation !== 'applyRuntimeHints') return { command, hint: ownerHint };
+  return {
+    command: 'open with --metro-host, --metro-port or --bundle-url',
+    hint: 'Run open without Metro settings: drop these flags, and any default from the environment, the config file or the connection.',
+  };
 }
 
 /** An initial capture that failed or does not show the app can need a live state read and recovery guidance. */

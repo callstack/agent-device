@@ -534,7 +534,7 @@ extension RunnerTests {
     )
 
     /// The hit test takes a portrait-native point; the frames it answers with are in the app's space.
-    func testTouchReceiverGeometryTurnsThePointAndTheBoxWithTheApp() {
+    func testScreenGeometryTurnsThePointAndTheBoxWithTheApp() {
       let proofFrame = CGRect(x: 0, y: 0, width: 402, height: 874)
       let turned = CGRect(x: 0, y: 0, width: 874, height: 402)
       let cases: [(String, Int, CGPoint, CGPoint, CGRect)] = [
@@ -554,7 +554,7 @@ extension RunnerTests {
         ),
       ]
       for (name, orientation, point, native, box) in cases {
-        let geometry = Self.touchReceiverGeometry(fullScreenFrame: proofFrame, interfaceOrientation: orientation)
+        let geometry = Self.screenGeometry(portraitSize: proofFrame.size, interfaceOrientation: orientation)
         XCTAssertEqual(geometry.digitizerPoint(from: SurfacePoint(point)).point, native, name)
         XCTAssertEqual(geometry.digitizerBasis.rect, box, name)
       }

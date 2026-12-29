@@ -67,7 +67,14 @@ extension RunnerTests {
       rootReadDuration: rootReadDuration,
       viewport: viewport,
       keyboardBand: keyboardBand,
-      litPanelSurface: litPanelSurface
+      litPanelSurface: litPanelSurface,
+      hiddenFocusedInput: captureHiddenFocusedInput(
+        app: app,
+        rootSnapshot: rootSnapshot,
+        viewport: viewport,
+        keyboardBand: keyboardBand,
+        deadline: captureDeadline
+      )
     )
   }
 

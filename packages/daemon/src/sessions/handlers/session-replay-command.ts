@@ -506,7 +506,7 @@ export function createReplaySession(
                           logPath: captureLogPath,
                           meta: capture?.meta,
                           session,
-                          snapshotScope: undefined,
+                          snapshotScope: flags?.snapshotScope,
                           includeRects,
                           signal,
                         }),

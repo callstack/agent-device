@@ -32,6 +32,8 @@ static const NSTimeInterval RunnerAXElementAtPointTimeout = 1.0;
 static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
 // The walk visits the hit element and at most this many ancestors in all.
 static const NSUInteger RunnerAXTouchReceiverMaxElements = 128;
+// The is-editing trait, which XCTest reads as keyboard focus.
+static const unsigned long long RunnerAXKeyboardFocusTrait = 1ULL << 21;
 // Points by which an element's frame may miss the target's and still hold it.
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 // Parent reads the walk makes past an unnamed element that holds a larger-than-target frame: the
@@ -402,10 +404,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     return nil;
   }
   RunnerAXSnapshotMsgSend send = (RunnerAXSnapshotMsgSend)objc_msgSend;
-  id result = send(axClient, requestSelector, target, attributes, parameters.copy, error);
-  if (nil == result) {
-    return nil;
-  }
+  return [self rootSnapshotFromResult:send(axClient, requestSelector, target, attributes, parameters.copy, error)];
+}
+
++ (nullable id)rootSnapshotFromResult:(nullable id)result
+{
   id root = nil;
   @try {
     root = [result valueForKey:@"_rootElementSnapshot"];
@@ -750,15 +753,15 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
 // Sends one request to testmanagerd through the runner daemon session and waits for its reply until
 // `deadline`. The session replies on its own queue, so the wait blocks only the caller. On timeout
-// the box is never read, so a late reply cannot race this thread. Nil on timeout, when the session
-// lacks `selector`, when the send raises, or when the reply carries nothing.
+// the box is never read, so a late reply cannot race this thread. Nil on timeout, after `deadline`,
+// when the session lacks `selector`, when the send raises, or when the reply carries nothing.
 + (nullable id)daemonSessionReplyTo:(SEL)selector
                              before:(NSDate *)deadline
                                send:(void (^)(id session, void (^reply)(id _Nullable value)))send
 {
   Class sessionClass = NSClassFromString(@"XCTRunnerDaemonSession");
   id session = [self objectFrom:sessionClass selectorName:@"sharedSession"];
-  if (nil == session || ![session respondsToSelector:selector]) {
+  if (nil == session || ![session respondsToSelector:selector] || deadline.timeIntervalSinceNow <= 0) {
     return nil;
   }
   NSMutableArray *box = [NSMutableArray array];
@@ -810,6 +813,93 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     });
   }];
   return [values isKindOfClass:NSDictionary.class] ? values : nil;
+}
+
++ (nullable id)responderElementForApplication:(XCUIApplication *)application before:(NSDate *)deadline
+{
+  NSString *responderKey = @"XC_kAXXCAttributeResponderElement";
+  id target = [self accessibilityApplicationForApplication:application axClient:[self accessibilityClient]];
+  if (nil == target) {
+    return nil;
+  }
+  id responder = [self attributes:@[ responderKey ] ofElement:target before:deadline][responderKey];
+  BOOL named = nil != responder && ![responder isKindOfClass:NSNull.class] && ![responder isEqual:target];
+  return named ? responder : nil;
+}
+
++ (nullable id<XCUIElementSnapshot>)focusedInputInContainer:(id)container
+                                                   atPoints:(NSArray<NSValue *> *)points
+                                                     before:(NSDate *)deadline
+{
+  NSInteger containerProcessID = [self integerFrom:container selectorName:@"processIdentifier"];
+  NSString *traitsKey = @"XC_kAXXCAttributeTraits";
+  // Neighboring points mostly hit the same element, so each element is read once.
+  NSMutableArray *rejected = [NSMutableArray arrayWithObject:container];
+  @try {
+    for (NSValue *value in points) {
+      if (deadline.timeIntervalSinceNow <= 0) {
+        return nil;
+      }
+      CGPoint point = CGPointZero;
+      [value getValue:&point size:sizeof(point)];
+      id hit = [self elementAtPoint:point before:deadline];
+      if (nil == hit || [rejected containsObject:hit]) {
+        continue;
+      }
+      [rejected addObject:hit];
+      if (containerProcessID <= 0
+          || [self integerFrom:hit selectorName:@"processIdentifier"] != containerProcessID) {
+        continue;
+      }
+      id traits = [self attributes:@[ traitsKey ] ofElement:hit before:deadline][traitsKey];
+      if (![traits isKindOfClass:NSNumber.class]
+          || ([(NSNumber *)traits unsignedLongLongValue] & RunnerAXKeyboardFocusTrait) == 0
+          || ![self element:hit isInsideContainer:container before:deadline]) {
+        continue;
+      }
+      return [self snapshotOfElement:hit before:deadline];
+    }
+  } @catch (NSException *exception) {
+    NSLog(@"AGENT_DEVICE_RUNNER_FOCUSED_INPUT_FAILED error=%@", exception.reason);
+  }
+  return nil;
+}
+
+// One element without its children. The AX client's own snapshot request has no time limit, so this
+// asks the daemon session, where a late reply leaves no work on the caller's thread.
++ (nullable id<XCUIElementSnapshot>)snapshotOfElement:(id)element before:(NSDate *)deadline
+{
+  SEL selector = NSSelectorFromString(@"requestSnapshotForElement:attributes:parameters:reply:");
+  NSArray *attributes = [self snapshotAttributes];
+  NSDictionary *parameters = [self snapshotParametersForClient:[self accessibilityClient] maxDepth:0 maxNodes:1];
+  id result = [self daemonSessionReplyTo:selector
+                                  before:deadline
+                                    send:^(id session, void (^reply)(id)) {
+    typedef void (*RunnerAXSnapshotReplyMsgSend)(id, SEL, id, id, id, void (^)(id, NSError *));
+    ((RunnerAXSnapshotReplyMsgSend)objc_msgSend)(
+      session, selector, element, attributes, parameters, ^(id snapshot, NSError *error) {
+        reply(snapshot);
+      });
+  }];
+  return [self rootSnapshotFromResult:result];
+}
+
+// Reads parents until the container, the top of the chain, a repeated element, or the deadline.
++ (BOOL)element:(id)element isInsideContainer:(id)container before:(NSDate *)deadline
+{
+  NSString *parentKey = @"XC_kAXXCAttributeParent";
+  NSMutableArray *visited = [NSMutableArray arrayWithObject:element];
+  while (deadline.timeIntervalSinceNow > 0) {
+    id parent = [self attributes:@[ parentKey ] ofElement:visited.lastObject before:deadline][parentKey];
+    if (nil == parent || [parent isKindOfClass:NSNull.class] || [visited containsObject:parent]) {
+      return NO;
+    }
+    if ([parent isEqual:container]) {
+      return YES;
+    }
+    [visited addObject:parent];
+  }
+  return NO;
 }
 
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point

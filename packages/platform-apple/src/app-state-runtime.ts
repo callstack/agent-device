@@ -25,6 +25,7 @@ export function bindAppleAppStateRuntime(
     device: DeviceInfo;
     signal: AbortSignal;
     resolveInteractor: AppStateInteractorResolver;
+    readExitReason?: (pid: number, requestDeadlineAtMs?: number) => Promise<string | undefined>;
   }>,
 ): AppStateRuntimeOperations {
   return Object.freeze({
@@ -43,7 +44,11 @@ export function bindAppleAppStateRuntime(
           'Runtime owner advertised appState without an interactor implementation',
         );
       }
-      return await interactor.appState();
+      const state = await interactor.appState();
+      const { launchedPid, requestDeadlineAtMs } = input;
+      if (state.applicationState !== 'notRunning' || !launchedPid) return state;
+      const exitReason = await params.readExitReason?.(launchedPid, requestDeadlineAtMs);
+      return { ...state, exitReason };
     },
   });
 }

@@ -70,7 +70,7 @@ test('parseFindArgs attaches the supported-actions hint with the two-step recove
   expect(UNSUPPORTED_FIND_ACTION_HINT).toContain('get attrs');
   // #1625: inspection guidance must point at the read-only list action, never
   // at bare `find` (which clicks a unique match).
-  expect(UNSUPPORTED_FIND_ACTION_HINT).toMatch(/find "<text>" list to inspect/);
+  expect(UNSUPPORTED_FIND_ACTION_HINT).toMatch(/find text "<text>" list to inspect/);
   expect(UNSUPPORTED_FIND_ACTION_HINT).not.toMatch(/find "<text>" to list matches/);
 });
 

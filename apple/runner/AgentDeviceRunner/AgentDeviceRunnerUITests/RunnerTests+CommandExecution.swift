@@ -179,10 +179,22 @@ extension RunnerTests {
           textInput = nil
           // Clear before dispatch so a throwing gesture cannot retain the preceding field's witness.
           clearRememberedTextEntryTap()
+          let skippedForSpringboardTarget =
+            !xCTestChannelPenalized &&
+            activeAppBundleId == Self.springboardBundleId &&
+            !(command.coordinateTapTextInputEvidence.map {
+              $0.targetBundleId == Self.springboardBundleId && $0.point.x == x && $0.point.y == y
+            } ?? false)
+          let skipReason = xCTestChannelPenalized
+            ? "penalized-xctest-channel"
+            : skippedForSpringboardTarget ? "springboard-target" : "evidence"
+          let loggedBundleId = skippedForSpringboardTarget
+            ? Self.springboardBundleId
+            : (mainOwned.bundleId ?? "")
           NSLog(
             "AGENT_DEVICE_RUNNER_COORDINATE_TAP_TEXT_INPUT_PROBE_SKIPPED bundle=%@ reason=%@",
-            mainOwned.bundleId ?? "",
-            xCTestChannelPenalized ? "penalized-xctest-channel" : "evidence"
+            loggedBundleId,
+            skipReason
           )
         }
         if command.synthesized == true {

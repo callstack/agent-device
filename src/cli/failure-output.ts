@@ -42,6 +42,11 @@ export async function printHumanError(
   err: AppError | NormalizedError,
   options: PrintHumanErrorOptions = {},
 ): Promise<void> {
+  // The message of a canceled build says all: whether its machine stopped.
+  if (err.details?.machine !== undefined && !options.debugTier) {
+    writeStderr(`${err.message}\n`);
+    return;
+  }
   const command = options.command ?? (options.argv ? failedParseCommand(options.argv) : null);
   const synopsis =
     err.code === 'INVALID_ARGS' && command ? await synopsisForNextStep(command) : undefined;

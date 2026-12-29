@@ -247,3 +247,36 @@ test('user and explicit config retain remote auth through the ordinary CLI adapt
 
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('AGENT_DEVICE_STATE_DIR with a parent step is still refused with --remote-config', async () => {
+  const { root, home, project } = makeTempWorkspace();
+  const remoteConfig = path.join(project, 'agent-device.remote.json');
+  fs.writeFileSync(
+    remoteConfig,
+    JSON.stringify({
+      daemonBaseUrl: 'http://remote-mac.example.test:9124/agent-device',
+      tenant: 'acme',
+      runId: 'run-123',
+      platform: 'android',
+    }),
+    'utf8',
+  );
+
+  const result = await runCliCapture(['connect', '--remote-config', remoteConfig, '--json'], {
+    cwd: project,
+    env: { HOME: home, AGENT_DEVICE_STATE_DIR: '../state' },
+  });
+
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  const payload = JSON.parse(result.stdout) as {
+    success?: boolean;
+    error?: { message?: string; details?: { problem?: string } };
+  };
+  assert.equal(payload.success, false);
+  assert.equal(payload.error?.details?.problem, 'parent-step');
+  assert.match(payload.error?.message ?? '', /steps out of its parent with "\.\."/);
+  assert.equal(fs.existsSync(path.join(root, 'state')), false);
+
+  fs.rmSync(root, { recursive: true, force: true });
+});

@@ -3,7 +3,7 @@ import {
   type RuntimeOperationFact,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
-import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isHandheldAppleDevice, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { snapshotRuntimeOperationFacts } from '@agent-device/contracts/snapshot-runtime';
 import { selectorObservationRuntimeOperationFacts } from '@agent-device/contracts/selector-observation-runtime';
 import { focusRuntimeOperationFacts } from '@agent-device/contracts/focus-runtime';
@@ -44,7 +44,7 @@ const snapshotKindUnavailable = unsupportedAppleDeviceKind(
 
 const snapshotCustomActionsUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'Re-run without --actions, or target an iOS simulator.',
+  'Re-run without --actions, or target an iOS simulator or a physical iPhone or iPad.',
 );
 
 const snapshotActiveAppRequired = unavailableFact(
@@ -89,7 +89,9 @@ function appleSnapshotFacts(device: DeviceInfo) {
   return snapshotRuntimeOperationFacts({
     capture,
     customActions:
-      capture.available && isIosFamily(device) && device.kind === 'simulator'
+      capture.available &&
+      isIosFamily(device) &&
+      (device.kind === 'simulator' || isHandheldAppleDevice(device))
         ? available
         : snapshotCustomActionsUnavailable,
     withoutActiveApp: isIosFamily(device) ? snapshotActiveAppRequired : capture,

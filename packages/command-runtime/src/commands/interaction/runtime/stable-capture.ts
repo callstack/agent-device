@@ -38,6 +38,9 @@ import { withoutSettleChrome } from '@agent-device/capture-kit/snapshot-chrome';
 
 const STABLE_POLL_INTERVAL_MS = 300;
 const STABLE_MIN_POLL_MS = 25;
+// When a settle looks again after a first capture that still shows the pre-action screen: that capture
+// was read before the app answered, and the answer usually lands within a frame or two.
+const EARLY_LOOK_DELAY_MS = 100;
 // Never slower than the default poll, never faster than the minimum: a tight window gets a cadence
 // that can measure it, and a window the confirmation extends is not sampled on the caller's grid.
 function stableCapturePollMs(quietMs: number): number {
@@ -155,6 +158,7 @@ export async function runStableCaptureLoop(
     ...(read.kind === 'failed' ? { failure: { error: read.error } } : {}),
   });
   while (now(runtime) < deadlineMs) {
+    const captureStartedMs = now(runtime);
     const read = await captureStableSignalWithinDeadline(
       runtime,
       options,
@@ -202,7 +206,17 @@ export async function runStableCaptureLoop(
     }
     const step = recovered
       ? { settled: false, delayMs: recovered.delayMs }
-      : pacing.observe({ signal, nodeCount, nowMs, requiredQuietMs, pollMs, deadlineMs, captures });
+      : pacing.observe({
+          signal,
+          nodeCount,
+          nowMs,
+          captureMs: nowMs - captureStartedMs,
+          requiredQuietMs,
+          pollMs,
+          deadlineMs,
+          showsPreActionScreen: () =>
+            showsPreActionScreen(capture.snapshot, signal, params.broadTransitionBaseline),
+        });
     if (step.settled) return result(true, false, nowMs - start);
     if (step.delayMs <= 0) break;
     await sleep(runtime, step.delayMs);
@@ -223,6 +237,18 @@ function stableCaptureWindow(
   const quietMs = requestedQuietMs ?? defaultQuietMsForCapture(snapshot);
   const requiredQuietMs = confirmation.requiredQuietMs(snapshot, quietMs);
   return { quietMs, requiredQuietMs, pollMs: stableCapturePollMs(requiredQuietMs) };
+}
+
+function showsPreActionScreen(
+  snapshot: SnapshotState,
+  signal: StableCaptureSignal,
+  baseline: SurfaceScopedNodes | undefined,
+): boolean {
+  if (!baseline) return false;
+  return stableCaptureSignalsEqual(
+    stableCaptureSignal({ ...snapshot, nodes: baseline.nodes }),
+    signal,
+  );
 }
 
 /**
@@ -278,11 +304,25 @@ type StableCapturePacing = ReturnType<typeof createStableCapturePacing>;
  * The settle loop's per-capture bookkeeping: the last capture's shape, when the UI last changed, and
  * the quiet-window arithmetic that decides whether a capture settles the run. Owns that state so the
  * loop above stays the read of one capture at a time.
+ *
+ * When the first capture still shows the pre-action screen, one early look may run before the regular
+ * second capture. It can only discover a change, which restarts the quiet window: it never settles the
+ * run, and the regular capture keeps its time. It is taken only when a look as slow as the first
+ * capture ends before that time, so a slow capture route keeps the regular cadence.
  */
 function createStableCapturePacing(start: number) {
   let lastSignal: StableCaptureSignal | undefined;
   let lastNodeCount = 0;
   let quietSinceMs = start;
+  // The time of the regular second capture while the early look runs ahead of it.
+  let regularCaptureAtMs: number | undefined;
+  /** The wait for the regular second capture after an early look, whatever that look found. */
+  const takeRegularCaptureDelayMs = (nowMs: number): number | undefined => {
+    if (regularCaptureAtMs === undefined) return undefined;
+    const delayMs = Math.max(1, regularCaptureAtMs - nowMs);
+    regularCaptureAtMs = undefined;
+    return delayMs;
+  };
   return {
     /** Node count of the most recent capture, reported on every result shape. */
     get lastNodeCount(): number {
@@ -293,29 +333,39 @@ function createStableCapturePacing(start: number) {
       signal: StableCaptureSignal;
       nodeCount: number;
       nowMs: number;
+      captureMs: number;
       requiredQuietMs: number;
       pollMs: number;
       deadlineMs: number;
-      captures: number;
+      showsPreActionScreen: () => boolean;
     }): { settled: boolean; delayMs: number } {
-      if (!stableCaptureSignalsEqual(lastSignal, params.signal)) {
+      const { nowMs } = params;
+      const isFirst = lastSignal === undefined;
+      const changed = !stableCaptureSignalsEqual(lastSignal, params.signal);
+      if (changed) {
         // The UI is still moving: the quiet window restarts from this capture.
         lastSignal = params.signal;
         lastNodeCount = params.nodeCount;
-        quietSinceMs = params.nowMs;
-      } else if (params.captures >= 2 && params.nowMs - quietSinceMs >= params.requiredQuietMs) {
+        quietSinceMs = nowMs;
+      }
+      const regularDelayMs = takeRegularCaptureDelayMs(nowMs);
+      if (regularDelayMs !== undefined) return { settled: false, delayMs: regularDelayMs };
+      if (!changed && nowMs - quietSinceMs >= params.requiredQuietMs) {
         return { settled: true, delayMs: 0 };
       }
-      return {
-        settled: false,
-        delayMs: stableCaptureDelayMs({
-          nowMs: params.nowMs,
-          quietSinceMs,
-          quietMs: params.requiredQuietMs,
-          pollMs: params.pollMs,
-          deadlineMs: params.deadlineMs,
-        }),
-      };
+      const delayMs = stableCaptureDelayMs({
+        nowMs,
+        quietSinceMs,
+        quietMs: params.requiredQuietMs,
+        pollMs: params.pollMs,
+        deadlineMs: params.deadlineMs,
+      });
+      const earlyLookFits = EARLY_LOOK_DELAY_MS + params.captureMs < delayMs;
+      if (isFirst && earlyLookFits && params.showsPreActionScreen()) {
+        regularCaptureAtMs = nowMs + delayMs;
+        return { settled: false, delayMs: EARLY_LOOK_DELAY_MS };
+      }
+      return { settled: false, delayMs };
     },
     /** Adopts a capture as the new start of the quiet window without deciding anything. */
     restart(params: { signal: StableCaptureSignal; nodeCount: number; nowMs: number }): void {
@@ -330,6 +380,8 @@ function createStableCapturePacing(start: number) {
       pollMs: number;
       deadlineMs: number;
     }): number {
+      const regularDelayMs = takeRegularCaptureDelayMs(params.nowMs);
+      if (regularDelayMs !== undefined) return regularDelayMs;
       return stableCaptureDelayMs({
         nowMs: params.nowMs,
         quietSinceMs,

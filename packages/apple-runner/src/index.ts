@@ -137,10 +137,7 @@ import {
   type PrepareIosRunnerOptions,
   type PrepareIosRunnerResult,
 } from './runner-lifecycle.ts';
-import {
-  readExhaustedPhysicalStartupFailure,
-  runnerRecycleLedgerKey,
-} from './runner-recycle-ledger.ts';
+import { readRunnerStartupFailure, runnerRecycleLedgerKey } from './runner-recycle-ledger.ts';
 
 // --- Runner command execution ---
 
@@ -257,8 +254,8 @@ export async function runAppleRunnerCommand(
         ...READ_ONLY_RESEND_POLICY,
         maxAttempts: budget.maxAttempts,
         shouldRetry: (error, attempt) => {
+          if (readRunnerStartupFailure(recycleKey, device.id) === error) return false;
           assertRunnerRequestActive(options.requestId);
-          if (readExhaustedPhysicalStartupFailure(recycleKey, device.id)) return false;
           if (isRunnerBusyError(error) && error instanceof AppError) lastBusyRefusal = error;
           return budget.resends(error, attempt);
         },
@@ -292,7 +289,6 @@ export async function notifyIosRunnerAppRelaunched(
   options: AppleRunnerCommandOptions = {},
 ): Promise<void> {
   if (!isIosFamily(device)) return;
-  if (readExhaustedPhysicalStartupFailure(runnerRecycleLedgerKey(options, {}), device.id)) return;
   try {
     await runAppleRunnerCommand(device, { command: 'targetReset' }, options);
   } catch (error) {

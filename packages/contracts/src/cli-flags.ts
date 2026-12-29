@@ -60,6 +60,7 @@ export type CliFlags = CloudProviderProfileFields &
     providerSessionId?: string;
     force?: boolean;
     forget?: boolean;
+    disconnectAll?: boolean;
     clean?: boolean;
     noLogin?: boolean;
     vendor?: string;
@@ -159,9 +160,11 @@ export type CliFlags = CloudProviderProfileFields &
     launchConsole?: string;
     launchArgs?: string[];
     sendFile?: string[];
+    buildEnv?: string[];
     builder?: string;
     scheme?: string;
     configuration?: 'debug' | 'release';
+    xcodeVersion?: string;
     maxBuildMinutes?: number;
     sendSource?: boolean;
     buildKeyEnv?: string;

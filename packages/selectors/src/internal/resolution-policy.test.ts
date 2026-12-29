@@ -19,7 +19,7 @@ test('knobs stay consistent with the ambiguity each knob-backed row names', () =
       assert.equal(knobs.requireUnique, false, name);
     } else {
       assert.equal(knobs.requireUnique, true, name);
-      assert.equal(knobs.disambiguateAmbiguous, policy.ambiguity === 'disambiguate', name);
+      assert.equal(knobs.disambiguateAmbiguous, false, name);
     }
   }
 });

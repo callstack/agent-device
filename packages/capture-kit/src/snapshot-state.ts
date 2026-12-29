@@ -213,7 +213,10 @@ function annotateAndroidReplacementSurfaces(
   );
   return annotateSnapshotNodesCoveredByPolicy(nodes, (node) => {
     const sourceIndex = context?.sourceIndexByNodeIndex.get(node.index) ?? node.index;
-    return coveredSourceIndexes.has(sourceIndex);
+    return (
+      coveredSourceIndexes.has(sourceIndex) ||
+      context?.androidDrawerBackground?.has(sourceIndex) === true
+    );
   });
 }
 

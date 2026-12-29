@@ -40,8 +40,6 @@ import {
   parseFindSelectorExpression,
   splitFindLocator,
   FIND_LOCATORS,
-  FIND_NO_MATCH_HINT,
-  FIND_NO_MATCH_MESSAGE,
   FIND_VALUE_REQUIRED_MESSAGE,
   UNSUPPORTED_FIND_ACTION_HINT,
 } from './internal/find.ts';
@@ -53,6 +51,7 @@ import {
   resolveReplaySuggestionCandidate,
 } from './internal/replay.ts';
 
+export type { ReplayRecordedTargetPolicy } from './internal/replay.ts';
 export type { FindAction, FindLocator } from './internal/find.ts';
 export type { IsPredicate } from './internal/predicates.ts';
 export type {
@@ -104,8 +103,6 @@ export {
 
 export {
   FIND_LOCATORS,
-  FIND_NO_MATCH_HINT,
-  FIND_NO_MATCH_MESSAGE,
   FIND_VALUE_REQUIRED_MESSAGE,
   IS_PREDICATE_USAGE_HINT,
   IS_TEXT_VALUE_REQUIRED_MESSAGE,

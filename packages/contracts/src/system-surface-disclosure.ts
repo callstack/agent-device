@@ -22,6 +22,7 @@ export function systemSurfaceDisclosure(
       return ANDROID_SYSTEM_SURFACE_DISCLOSURE;
     case 'web-auth':
     case 'payment':
+    case 'in-app-purchase':
       return iosSystemSurfaceDisclosure(surface.bundleId);
   }
 }

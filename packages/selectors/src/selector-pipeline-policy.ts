@@ -136,7 +136,7 @@ export const SELECTOR_PIPELINE_POLICIES = {
     promotion: 'none',
     poll: 'none',
   },
-  /** `get text`. */
+  /** `get text` and `is text`. */
   readText: {
     resolution: SELECTOR_RESOLUTION_POLICIES.readText,
     occlusion: 'ignore',
@@ -144,7 +144,7 @@ export const SELECTOR_PIPELINE_POLICIES = {
     promotion: 'none',
     poll: 'none',
   },
-  /** `is` predicates other than `exists`/`absent`, and `get attrs`. */
+  /** `is` predicates other than `exists`/`absent`/`text`, and `get attrs`. */
   readUnique: {
     resolution: SELECTOR_RESOLUTION_POLICIES.readUnique,
     occlusion: 'ignore',
@@ -182,11 +182,9 @@ export const SELECTOR_PIPELINE_POLICIES = {
     occlusion: 'ignore',
   },
   /**
-   * Mutating `find` (#1625), through `findOneNodeCandidates`. `offscreen: 'ignore'` is deliberate for the ranking (`preferOnscreen
-   * Matches` prefers an on-screen twin rather than refusing an off-screen one), and each action then
-   * decides what to do with the winner: click/fill hand it to the acting leaf, while focus/type
-   * dispatch a point themselves, which is why ADR 0011 classifies this row's stages per action on
-   * the `find-focus-dispatch` path rather than reusing an acting row's cells.
+   * Mutating `find` (#1625) defers off-screen refusal until after candidate selection. Native
+   * platforms prefer on-screen matches. Web preserves snapshot order. Click/fill hand the winner
+   * to the acting leaf. Focus/type dispatch focus directly (ADR 0011, `find-focus-dispatch`).
    */
   findAct: {
     resolution: SELECTOR_RESOLUTION_POLICIES.findAct,
@@ -197,7 +195,7 @@ export const SELECTOR_PIPELINE_POLICIES = {
   },
   /**
    * `find <q> get text|attrs` (#4685), through `findOneNodeCandidates`: it shares `findAct`'s
-   * candidate rule (root excluded, on-screen first, several matches refuse) so a read and a tap on
+   * candidate rule (root excluded, on-screen first on native platforms) so a read and a tap on
    * one query bind the same node. A read neither taps nor waits, so a node without a rect or ref
    * stays a candidate and occlusion does not matter.
    */

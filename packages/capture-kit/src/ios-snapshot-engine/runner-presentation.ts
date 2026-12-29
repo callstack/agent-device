@@ -1,7 +1,7 @@
 import { buildIosSnapshotPresentationKey } from '../ios-snapshot-planning.ts';
 import type { IosSnapshotInput, IosSnapshotRequest } from '@agent-device/contracts/ios-snapshot';
 import type { Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { markIosFloatingBarAreas } from './geometry.ts';
+import { markIosFloatingBarAreas, markIosInnerSwitches } from './geometry.ts';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { resolveViewportEvidence, validateIosPayload } from './invariants.ts';
 import type { IosSnapshotEnginePresentation, IosSnapshotFoldPolicy } from './types.ts';
@@ -30,7 +30,11 @@ export function presentIosRunnerSnapshot(
   const tree = qualityPayload
     ? { whole: qualityPayload.nodes, reduced: payload.nodes }
     : { whole: payload.nodes };
-  const compacted = compactRunnerPayload(markIosFloatingBarAreas(tree), projection, request);
+  const withBars = markIosFloatingBarAreas(tree);
+  // The switch inside a wider one is measured on iPhone and iPad, which project by cursor.
+  const marked =
+    foldPolicy === 'cursor-projected' ? markIosInnerSwitches(withBars, tree.whole) : withBars;
+  const compacted = compactRunnerPayload(marked, projection, request);
   const validationStats = compacted.compacted
     ? validateRunnerOutput(
         compacted.nodes,

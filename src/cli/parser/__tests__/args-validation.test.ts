@@ -15,6 +15,12 @@ test('parseArgs rejects test retries above the supported ceiling', () => {
   );
 });
 
+test('an option before the command resolves to the one of that command', () => {
+  assert.deepEqual(parseArgs(['--env', 'NAME', 'build']).flags.buildEnv, ['NAME']);
+  assert.deepEqual(parseArgs(['--json', '--env=NAME', 'build']).flags.buildEnv, ['NAME']);
+  assert.deepEqual(parseArgs(['--env', 'A=b', 'replay', 'x.ad']).flags.replayEnv, ['A=b']);
+});
+
 test('parseArgs rejects --launch-args on commands that do not allow it', () => {
   assert.throws(
     () => parseArgs(['tap', '100', '200', '--launch-args', 'foo'], { strictFlags: true }),
