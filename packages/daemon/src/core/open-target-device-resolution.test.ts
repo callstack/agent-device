@@ -56,31 +56,46 @@ async function openSelection(
   );
 }
 
-test.each<[string, DeviceInfo[], DaemonRequest['flags'], string]>([
+test.each<[string, DeviceInfo[], DaemonRequest['flags'], string, string]>([
   [
     'the newest of 15 stopped iPhones',
     [...TVS, ...IPADS, ...FIFTEEN_IPHONES],
     IOS,
     'iPhone 17@26.5',
+    'newest-bootable-local',
   ],
   [
     'the one booted simulator',
     [...FIFTEEN_IPHONES, booted(simulator('Mine', 'ios', '26.2'))],
     IOS,
     'Mine@26.2',
+    'single-booted-local',
   ],
   [
     'an iPhone beside a booted watch',
     [...FIFTEEN_IPHONES, booted(simulator('Watch', 'watchos', '26.5'))],
     IOS,
     'iPhone 17@26.5',
+    'newest-bootable-local',
   ],
-  ['the --udid', FIFTEEN_IPHONES, { ...IOS, udid: 'iPhone Air@26.2' }, 'iPhone Air@26.2'],
-  ['the --device', FIFTEEN_IPHONES, { ...IOS, device: 'iPhone 17e' }, 'iPhone 17e@26.2'],
-])('an open takes %s', async (_label, devices, flags, id) => {
+  [
+    'the --udid',
+    FIFTEEN_IPHONES,
+    { ...IOS, udid: 'iPhone Air@26.2' },
+    'iPhone Air@26.2',
+    'explicit-selector',
+  ],
+  [
+    'the --device',
+    FIFTEEN_IPHONES,
+    { ...IOS, device: 'iPhone 17e' },
+    'iPhone 17e@26.2',
+    'explicit-selector',
+  ],
+])('an open takes %s', async (_label, devices, flags, id, reason) => {
   const selection = await openSelection(devices, flags);
   expect(selection.device.id).toBe(id);
-  expect(selection.reason === 'newest-bootable-local').toBe(id === 'iPhone 17@26.5');
+  expect(selection.reason).toBe(reason);
 });
 
 test.each<[string, DeviceInfo[], DaemonRequest['flags']]>([
