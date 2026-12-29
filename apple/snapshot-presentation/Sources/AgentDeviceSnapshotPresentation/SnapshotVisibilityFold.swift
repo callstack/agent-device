@@ -105,17 +105,8 @@ public enum SnapshotVisibilityFold {
     hasChildren: Bool,
     policy: Policy
   ) -> TraversalDecision {
-    let inheritedClip = policy == .cursorProjected ? parent.ancestorClip : nil
+    let ancestorClip = policy == .cursorProjected ? parent.ancestorClip : nil
     let rect = node.rect.cgRect
-    let escapes = policy == .cursorProjected
-      && escapesScrollClip(
-        reportedFrame: rect,
-        visiblePoint: node.visiblePoint,
-        viewport: viewport,
-        ancestorClip: inheritedClip
-      )
-    let ancestorClip = escapes ? nil : inheritedClip
-    let parentCursor = escapes ? .root : parent.cursor
     let effectiveFrame = SnapshotGeometry.effectiveFrame(
       reportedFrame: rect,
       viewport: viewport,
@@ -127,7 +118,7 @@ public enum SnapshotVisibilityFold {
       intersectsClip: intersects,
       typeName: node.type,
       hasChildren: hasChildren,
-      cursor: parentCursor,
+      cursor: parent.cursor,
       policy: policy
     )
     let negligibleDecoration = policy == .cursorProjected
@@ -158,22 +149,6 @@ public enum SnapshotVisibilityFold {
       hiddenContentFrame: transition.hiddenContentFrame,
       establishesScrollAnchor: establishesScrollAnchor
     )
-  }
-
-  static func escapesScrollClip(
-    reportedFrame: CGRect,
-    visiblePoint: SnapshotPoint?,
-    viewport: SnapshotViewport,
-    ancestorClip: CGRect?
-  ) -> Bool {
-    guard let ancestorClip, let visiblePoint else { return false }
-    guard visiblePoint.x.isFinite, visiblePoint.y.isFinite else { return false }
-    guard SnapshotGeometry.isPositiveFinite(reportedFrame) else { return false }
-    let point = visiblePoint.cgPoint
-    if let viewportRect = viewport.rect, !viewportRect.contains(point) {
-      return false
-    }
-    return reportedFrame.contains(point) && !ancestorClip.contains(point)
   }
 
   public struct Result {

@@ -1,6 +1,5 @@
 import { interpretIosNode } from '@agent-device/capture-kit/ios-node-interpretation';
 import {
-  containsPoint,
   isGeometricallyActionable,
   isPositiveFiniteRect,
   isRectVisibleInViewport,
@@ -27,8 +26,6 @@ const ATTRIBUTE = Object.freeze({
   visiblePoint: 'XC_kAXXCAttributeVisiblePoint',
   children: 'XC_kAXXCAttributeChildren',
 });
-
-const SCROLL_CONTAINER_TYPES = new Set(['CollectionView', 'ScrollView', 'Table']);
 
 /**
  * The bridge's half of the element-type names both iOS producers publish, indexed by the raw value the
@@ -206,7 +203,6 @@ export function decodeSnapshotBridgeTree(
   }
   const nodes: RawSnapshotNode[] = [];
   const hostedRemoteLeaves: (Rect | undefined)[] = [];
-  const visiblePoints = new Map<number, Point>();
   let maxTraversalDepth = 0;
   for (const root of roots) {
     visitNode(root, undefined, 0, false);
@@ -235,7 +231,6 @@ export function decodeSnapshotBridgeTree(
   // reported viewport, with unresolved coordinate-space windows already refused above.
   if (viewport.kind === 'reported') {
     publishDerivedHittability(nodes, viewport.rect);
-    publishOverflowVisiblePoints(nodes, visiblePoints, viewport.rect);
   }
   return {
     nodes,
@@ -268,8 +263,6 @@ export function decodeSnapshotBridgeTree(
     }
     const index = nodes.length;
     const node = nodeFacts(value, index, parentIndex, depth);
-    const visiblePoint = pointFromGuest(value[ATTRIBUTE.visiblePoint]);
-    if (visiblePoint !== undefined) visiblePoints.set(index, visiblePoint);
     nodes.push(interpretIosNode(node));
     maxTraversalDepth = Math.max(maxTraversalDepth, depth);
     if (isHostedRemoteLeaf(node, children.length, underRemoteHost)) {
@@ -301,6 +294,7 @@ function nodeFacts(
   const selected = traits === undefined || (traits & SELECTED_TRAIT) === 0n ? undefined : true;
   const focused = traits === undefined || (traits & KEYBOARD_FOCUS_TRAIT) === 0n ? undefined : true;
   const userInteractionEnabled = optionalBoolean(value[ATTRIBUTE.userInteractionEnabled]);
+  const visiblePoint = pointFromGuest(value[ATTRIBUTE.visiblePoint]);
   // Trimmed like the runner's `placeholderText`: a whitespace placeholder is no placeholder.
   const placeholder = optionalString(value[ATTRIBUTE.placeholder])?.trim();
   return {
@@ -326,6 +320,7 @@ function nodeFacts(
     ...(selected === undefined ? {} : { selected }),
     ...(focused === undefined ? {} : { focused }),
     ...(userInteractionEnabled === undefined ? {} : { userInteractionEnabled }),
+    ...(visiblePoint === undefined ? {} : { visiblePoint }),
     depth,
   };
 }
@@ -399,42 +394,6 @@ function pointFromGuest(value: unknown): Point | undefined {
     throw snapshotSourceError('malformed-tree', 'visible-point-invalid');
   }
   return { x, y };
-}
-
-function publishOverflowVisiblePoints(
-  nodes: RawSnapshotNode[],
-  visiblePoints: ReadonlyMap<number, Point>,
-  viewport: Rect,
-): void {
-  if (visiblePoints.size === 0) return;
-  for (const [index, point] of visiblePoints) {
-    const node = nodes[index];
-    if (
-      !node?.rect ||
-      !isPositiveFiniteRect(node.rect) ||
-      !containsPoint(viewport, point.x, point.y) ||
-      !containsPoint(node.rect, point.x, point.y)
-    ) {
-      continue;
-    }
-    let parentIndex = node.parentIndex;
-    while (parentIndex !== undefined) {
-      const ancestor = nodes[parentIndex];
-      if (!ancestor) break;
-      if (
-        ancestor.type !== undefined &&
-        SCROLL_CONTAINER_TYPES.has(ancestor.type) &&
-        ancestor.rect &&
-        isPositiveFiniteRect(ancestor.rect) &&
-        isRectVisibleInViewport(ancestor.rect, viewport) &&
-        !containsPoint(ancestor.rect, point.x, point.y)
-      ) {
-        node.visiblePoint = point;
-        break;
-      }
-      parentIndex = ancestor.parentIndex;
-    }
-  }
 }
 
 function viewportFromRoot(root: RawSnapshotNode | undefined): IosViewportEvidence {

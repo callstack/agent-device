@@ -278,7 +278,6 @@ extension RunnerTests {
     Self.publishLitPanelRoot(&root, surface: context.litPanelSurface)
     let rootChildren = try Self.litPanelRootChildren(context.rootSnapshot, surface: context.litPanelSurface)
     var nodes: [RawAXNode] = [root]
-    var snapshotsByIndex: [Int: XCUIElementSnapshot] = [0: context.rootSnapshot]
     if Self.canDescendAtRawDepth(0, hint: hint) {
       try appendCollapsedTabFallbackNodes(
         to: &nodes,
@@ -320,7 +319,6 @@ extension RunnerTests {
       }
 
       if !included { continue }
-      snapshotsByIndex[node.index] = snapshot
       if nodes.count > Self.regularSnapshotMaxNodes {
         throw regularSnapshotTooLargeFailure(nodeCount: nodes.count)
       }
@@ -335,16 +333,6 @@ extension RunnerTests {
       }
     }
 
-    if !hint.isRaw {
-      let probeDeadline = min(processingDeadline, Date(timeIntervalSinceNow: 0.25))
-      Self.annotateOverflowVisiblePoints(
-        &nodes,
-        viewport: context.viewport,
-        elementForIndex: { snapshotsByIndex[$0].flatMap { RunnerAXSnapshotBridge.accessibilityElement(of: $0) } },
-        deadline: probeDeadline
-      )
-    }
-
     return (
       SnapshotAcquisition(
         hint: hint,
@@ -355,84 +343,6 @@ extension RunnerTests {
       ),
       outcome
     )
-  }
-
-  static func annotateOverflowVisiblePoints(
-    _ nodes: inout [RawAXNode],
-    viewport: SnapshotViewport,
-    elementForIndex: (Int) -> Any?,
-    deadline: Date
-  ) {
-    if nodes.isEmpty { return }
-    let normalized = SnapshotGeometrySpace.normalized(nodes: nodes, viewport: viewport)
-    let screen: CGRect
-    if let viewportRect = viewport.rect, SnapshotGeometry.isPositiveFinite(viewportRect) {
-      screen = viewportRect
-    } else {
-      var best = CGRect.zero
-      for node in normalized where node.type == "Application" || node.type == "Window" {
-        let frame = node.rect.cgRect
-        if SnapshotGeometry.isPositiveFinite(frame), frame.width * frame.height > best.width * best.height {
-          best = frame
-        }
-      }
-      screen = best
-    }
-    if !SnapshotGeometry.isPositiveFinite(screen) { return }
-
-    var inputs: [AgentDeviceOverflowProbeNode] = []
-    var elements: [Any] = []
-    inputs.reserveCapacity(normalized.count)
-    elements.reserveCapacity(normalized.count)
-
-    for (index, node) in normalized.enumerated() {
-      var flags: AgentDeviceOverflowProbeFlags = []
-      if SnapshotVisibilityFold.scrollContainerTypeNames.contains(node.type) {
-        flags.insert(.scrollContainer)
-      }
-      if node.type == "ScrollBar" { flags.insert(.scrollIndicator) }
-      if node.type == "WebView" { flags.insert(.webView) }
-      if node.type == "Button" || node.type == "Link" || node.type == "TextField"
-        || node.type == "SecureTextField" || node.type == "SearchField" || node.type == "TextView"
-        || node.type == "Switch" || node.type == "Toggle" || node.type == "CheckBox"
-        || node.type == "RadioButton"
-      {
-        flags.insert(.interactive)
-      }
-      if !(node.identifier ?? "").isEmpty || !(node.label ?? "").isEmpty { flags.insert(.named) }
-      let rawFrame = nodes[index].rect.cgRect
-      let normFrame = node.rect.cgRect
-      let pointOffset = CGPoint(x: normFrame.minX - rawFrame.minX, y: normFrame.minY - rawFrame.minY)
-      inputs.append(
-        AgentDeviceOverflowProbeNode(
-          depth: UInt(node.depth),
-          frame: normFrame,
-          pointOffset: pointOffset,
-          flags: flags
-        )
-      )
-      elements.append(elementForIndex(index) ?? NSNull())
-    }
-
-    let proven = inputs.withUnsafeBufferPointer { buffer -> [NSNumber: NSValue] in
-      guard let baseAddress = buffer.baseAddress else { return [:] }
-      return RunnerAXSnapshotBridge.overflowVisiblePoints(
-        nodes: baseAddress,
-        count: UInt(buffer.count),
-        elements: elements,
-        screen: screen,
-        before: deadline
-      )
-    }
-    for (indexNumber, pointValue) in proven {
-      let index = indexNumber.intValue
-      guard index >= 0, index < nodes.count else { continue }
-      var point = CGPoint.zero
-      pointValue.getValue(&point)
-      if point.x.isFinite, point.y.isFinite {
-        nodes[index].visiblePoint = SnapshotPoint(point)
-      }
-    }
   }
 
   /// A lit-panel snapshot's root, raw or regular, is the booked box (ADR 0025).

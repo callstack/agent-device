@@ -868,7 +868,7 @@ for (const row of traitClassification.cases) {
   });
 }
 
-test('visiblePoint outside a scroll container is published on the probed control only', () => {
+test('visiblePoint is decoded and published on the probed control', () => {
   const result = decodeSnapshotBridgeTree(
     {
       [application]: 'Application',
@@ -885,17 +885,10 @@ test('visiblePoint outside a scroll container is published on the probed control
               XC_kAXXCAttributeVisiblePoint: { X: 130, Y: 200 },
               [children]: [],
             },
-          ],
-        },
-        {
-          [automationType]: 46,
-          [frame]: { X: 20, Y: 300, Width: 300, Height: 60 },
-          [children]: [
             {
               [automationType]: 9,
-              [label]: 'PartialClipped',
-              [frame]: { X: 30, Y: 350, Width: 200, Height: 40 },
-              XC_kAXXCAttributeVisiblePoint: { X: 50, Y: 354 },
+              [label]: 'Unprobed',
+              [frame]: { X: 30, Y: 260, Width: 200, Height: 40 },
               [children]: [],
             },
           ],
@@ -906,5 +899,5 @@ test('visiblePoint outside a scroll container is published on the probed control
     limits,
   );
   assert.deepEqual(result.nodes[2]?.visiblePoint, { x: 130, y: 200 });
-  assert.equal(result.nodes[4]?.visiblePoint, undefined);
+  assert.equal(result.nodes[3]?.visiblePoint, undefined);
 });

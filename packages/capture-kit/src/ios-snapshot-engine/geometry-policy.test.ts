@@ -278,20 +278,23 @@ test('node-level visiblePoint keeps proven overflow, preserves scroll hints, kee
   const nodes: RawSnapshotNode[] = [
     snapshotNode(0, 0, undefined, 'UIApplication', 'Application', 'App', VIEWPORT),
     snapshotNode(1, 1, 0, 'UIScrollView', 'ScrollView', undefined, VIEWPORT),
-    snapshotNode(
-      2,
-      2,
-      1,
-      '_UIScrollViewScrollIndicator',
-      'ScrollBar',
-      'Vertical scroll bar, 2 pages',
-      {
-        x: 382,
-        y: 0,
-        width: 6,
-        height: 760,
-      },
-    ),
+    {
+      ...snapshotNode(
+        2,
+        2,
+        1,
+        '_UIScrollViewScrollIndicator',
+        'ScrollBar',
+        'Vertical scroll bar, 2 pages',
+        {
+          x: 382,
+          y: 0,
+          width: 6,
+          height: 760,
+        },
+      ),
+      value: '0%',
+    },
     snapshotNode(3, 2, 1, 'UIScrollView', 'ScrollView', undefined, {
       x: 20,
       y: 100,

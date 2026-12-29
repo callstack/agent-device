@@ -1,6 +1,5 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
-#import "SnapshotBridgeRuntime.h"
 #import <XCTest/XCTest.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -129,16 +128,6 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// The accessibility element that a snapshot describes.
 + (nullable id)accessibilityElementForSnapshot:(id)snapshot
   NS_SWIFT_NAME(accessibilityElement(of:));
-
-/// Probes on-screen descendants whose visible frame extends past an enclosing scroll container
-/// using the shared `AgentDeviceSelectOverflowProbeCandidates` selector, returning proven screen
-/// visible points keyed by preorder node index.
-+ (NSDictionary<NSNumber *, NSValue *> *)overflowVisiblePointsForNodes:(const AgentDeviceOverflowProbeNode *)nodes
-                                                                 count:(NSUInteger)count
-                                                              elements:(NSArray *)elements
-                                                                screen:(CGRect)screen
-                                                                before:(NSDate *)deadline
-  NS_SWIFT_NAME(overflowVisiblePoints(nodes:count:elements:screen:before:));
 
 /// Whether an attribute value carries a name: an NSString that trims to something. The walk uses
 /// it so a whitespace-only identifier or label does not end the search past a cover, matching the

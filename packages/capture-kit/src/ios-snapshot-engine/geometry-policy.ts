@@ -1,5 +1,5 @@
-import type { Point, PresentedSurface, Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { containsPoint, isPositiveFiniteRect, rectContains } from '@agent-device/kernel/rect';
+import type { PresentedSurface, Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import { isPositiveFiniteRect, pointEscapesClip, rectContains } from '@agent-device/kernel/rect';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { collectChildrenByParent, collectSubtreeByParentLinks } from './tree.ts';
 import type { IosSnapshotFoldPolicy } from './types.ts';
@@ -102,7 +102,7 @@ export function traversalDecision(
   const normalizedRect = normalizeRect(node.rect);
   const escapesClip =
     policy === 'cursor-projected' &&
-    escapesScrollClip(normalizedRect, node.visiblePoint, viewport, inheritedClip);
+    pointEscapesClip(node.visiblePoint, normalizedRect, inheritedClip, viewport);
   const ancestorClip = escapesClip ? undefined : inheritedClip;
   const parentProjectedOut = escapesClip ? false : parentTraversal.projectedOut;
   const effectiveRect = effectiveSnapshotRect(node.rect, viewport, ancestorClip);
@@ -142,21 +142,6 @@ export function traversalDecision(
     ...(hiddenFrame ? { hiddenContentFrame: hiddenFrame } : {}),
     establishesScrollAnchor,
   };
-}
-
-function escapesScrollClip(
-  reportedRect: Rect | undefined,
-  visiblePoint: Point | undefined,
-  viewport: Rect,
-  ancestorClip: Rect | undefined,
-): boolean {
-  if (!ancestorClip || !visiblePoint || !isPositiveFiniteRect(reportedRect)) return false;
-  if (!Number.isFinite(visiblePoint.x) || !Number.isFinite(visiblePoint.y)) return false;
-  return (
-    containsPoint(viewport, visiblePoint.x, visiblePoint.y) &&
-    containsPoint(reportedRect, visiblePoint.x, visiblePoint.y) &&
-    !containsPoint(ancestorClip, visiblePoint.x, visiblePoint.y)
-  );
 }
 
 function effectiveSnapshotRect(

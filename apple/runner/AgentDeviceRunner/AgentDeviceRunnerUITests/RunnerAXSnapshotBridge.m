@@ -1,5 +1,4 @@
 #import "RunnerAXSnapshotBridge.h"
-#import "SnapshotBridgeRuntime.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <objc/message.h>
@@ -193,13 +192,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                                   rootFrame:rootNode.frame
                                                                    deadline:deadline];
 
-    NSMutableArray *publishedElements = [NSMutableArray array];
-    NSDictionary *publishedRoot = [self publishNode:rootNode actions:actions elements:publishedElements];
-
     NSMutableDictionary *response = [NSMutableDictionary dictionaryWithDictionary:@{
       RunnerAXSnapshotOkKey: @YES,
-      RunnerAXSnapshotRootKey: publishedRoot,
-      @"elements": publishedElements,
+      RunnerAXSnapshotRootKey: [self publishNode:rootNode actions:actions],
       RunnerAXSnapshotTruncatedKey: @(truncated),
     }];
     if (nil != deepExtension) {
@@ -217,21 +212,14 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 // An app can list one element twice under one parent. Only equal element references prove that:
 // distinct controls can share every published fact. A child is dropped when it equals the last kept
 // sibling with its reference, descendants included.
-+ (NSDictionary *)publishNode:(RunnerAXSnapshotNode *)node
-                      actions:(NSMapTable *)actions
-                     elements:(NSMutableArray *)elements
++ (NSDictionary *)publishNode:(RunnerAXSnapshotNode *)node actions:(NSMapTable *)actions
 {
-  [elements addObject:node.element ?: [NSNull null]];
   NSMutableArray *children = [NSMutableArray arrayWithCapacity:node.children.count];
   NSMapTable *last = node.children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
   for (RunnerAXSnapshotNode *child in node.children) {
-    NSUInteger mark = elements.count;
-    NSDictionary *published = [self publishNode:child actions:actions elements:elements];
+    NSDictionary *published = [self publishNode:child actions:actions];
     if (child.element) {
-      if ([[last objectForKey:child.element] isEqual:published]) {
-        [elements removeObjectsInRange:NSMakeRange(mark, elements.count - mark)];
-        continue;
-      }
+      if ([[last objectForKey:child.element] isEqual:published]) continue;
       [last setObject:published forKey:child.element];
     }
     [children addObject:published];
@@ -825,53 +813,6 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     });
   }];
   return [values isKindOfClass:NSDictionary.class] ? values : nil;
-}
-
-+ (nullable NSValue *)visiblePointForElement:(id)element
-                                      before:(NSDate *)deadline
-{
-  if (nil == element || deadline.timeIntervalSinceNow <= 0) {
-    return nil;
-  }
-  NSString *key = @"XC_kAXXCAttributeVisiblePoint";
-  id value = [self attributes:@[ key ] ofElement:element before:deadline][key];
-  if ([value isKindOfClass:NSValue.class]) {
-    return (NSValue *)value;
-  }
-  if ([value isKindOfClass:NSDictionary.class]) {
-    CGPoint point = CGPointZero;
-    if (CGPointMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)value, &point)) {
-      return [NSValue valueWithBytes:&point objCType:@encode(CGPoint)];
-    }
-  }
-  return nil;
-}
-
-+ (NSDictionary<NSNumber *, NSValue *> *)overflowVisiblePointsForNodes:(const AgentDeviceOverflowProbeNode *)nodes
-                                                                 count:(NSUInteger)count
-                                                              elements:(NSArray *)elements
-                                                                screen:(CGRect)screen
-                                                                before:(NSDate *)deadline
-{
-  if (!nodes || count == 0 || elements.count != count) return @{};
-  return AgentDeviceProbeOverflowVisiblePoints(
-      nodes,
-      count,
-      screen,
-      deadline.timeIntervalSinceReferenceDate,
-      ^BOOL(NSUInteger nodeIndex) {
-        id element = elements[nodeIndex];
-        return element != nil && element != [NSNull null];
-      },
-      ^BOOL(NSUInteger nodeIndex, CGPoint *outPoint, BOOL *timedOut) {
-        NSValue *value = [self visiblePointForElement:elements[nodeIndex] before:deadline];
-        if (!value) {
-          if (timedOut && deadline.timeIntervalSinceNow <= 0) *timedOut = YES;
-          return NO;
-        }
-        [value getValue:outPoint];
-        return YES;
-      });
 }
 
 + (nullable id)responderElementForApplication:(XCUIApplication *)application before:(NSDate *)deadline

@@ -13,7 +13,6 @@
 
 #import <dlfcn.h>
 #import <signal.h>
-#import <stdatomic.h>
 #import <sys/sysctl.h>
 #import <unistd.h>
 
@@ -49,6 +48,8 @@ static const NSInteger kScrollBarAutomationType = 47;
 static const NSInteger kWebViewAutomationType = 58;
 static const NSInteger kButtonAutomationType = 9;
 static const NSInteger kLinkAutomationType = 42;
+static const NSUInteger kMaxOverflowProbesTotal = 8;
+static const NSTimeInterval kOverflowProbeBudgetSeconds = 0.25;
 
 /// The wire refusal for a reader error. A tree that changed between two reads and a foreground that
 /// changed during a continuation describe the screen at that moment, so their codes are capture-scoped;
@@ -142,17 +143,10 @@ static BOOL readNodeRect(NSDictionary *node, CGRect *out)
   return YES;
 }
 
-static dispatch_queue_t SnapshotBridgeVisiblePointQueue(void)
+static BOOL hasNonEmptyString(id value)
 {
-  static dispatch_queue_t queue;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    queue = dispatch_queue_create("dev.agent-device.snapshot-bridge.visible-point", DISPATCH_QUEUE_SERIAL);
-  });
-  return queue;
+  return [value isKindOfClass:NSString.class] && ((NSString *)value).length > 0;
 }
-
-static atomic_int gSnapshotBridgeVisiblePointInFlight = 0;
 
 static BOOL isOverflowScrollContainer(NSDictionary *node)
 {
@@ -464,87 +458,49 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     CGRect rect = CGRectZero;
     if (_valueGetValue(raw, 3, &rect)) return rectDictionary(rect);
   }
-  if (_valueGetType(raw) == 1) {
-    CGPoint point = CGPointZero;
-    if (_valueGetValue(raw, 1, &point)) return pointDictionary(point);
-  }
   return nil;
 }
 
-- (BOOL)visiblePointForElement:(id)element
-                       options:(NSDictionary *)options
-                        before:(CFAbsoluteTime)deadline
-                         point:(CGPoint *)out
-                      timedOut:(BOOL *)timedOut
+- (BOOL)visiblePointForElement:(id)element options:(NSDictionary *)options point:(CGPoint *)out
 {
-  if (timedOut) *timedOut = NO;
   NSNumber *attribute = [options[@"attributes"] firstObject];
   if (!element || ![attribute isKindOfClass:NSNumber.class]) return NO;
-  NSTimeInterval remaining = deadline - CFAbsoluteTimeGetCurrent();
-  if (remaining <= 0) {
-    if (timedOut) *timedOut = YES;
-    return NO;
-  }
-  int expected = 0;
-  if (!atomic_compare_exchange_strong(&gSnapshotBridgeVisiblePointInFlight, &expected, 1)) {
-    if (timedOut) *timedOut = YES;
-    return NO;
-  }
-  XCTAccessibilityFramework *framework = _framework;
-  AXValueGetTypeFn valueGetType = _valueGetType;
-  AXValueGetValueFn valueGetValue = _valueGetValue;
-  __block BOOL found = NO;
-  __block CGPoint result = CGPointZero;
-  dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  dispatch_async(SnapshotBridgeVisiblePointQueue(), ^{
-    @try {
-      NSDictionary *read = [framework userTestingSnapshotForElement:element options:options error:NULL];
-      if ([read isKindOfClass:NSDictionary.class]) {
-        NSDictionary *attributes = read[kSnapshotAttributes];
-        id value = [attributes isKindOfClass:NSDictionary.class] ? attributes[attribute] : nil;
-        if (value && value != [NSNull null]) {
-          const void *raw = (__bridge const void *)value;
-          CGPoint point = CGPointZero;
-          if (valueGetType(raw) == 1 && valueGetValue(raw, 1, &point) &&
-              isfinite(point.x) && isfinite(point.y)) {
-            result = point;
-            found = YES;
-          }
-        }
-      }
-    } @catch (NSException *exception) {
-      (void)exception;
+  @try {
+    NSDictionary *read = [_framework userTestingSnapshotForElement:element options:options error:NULL];
+    if (![read isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *attributes = read[kSnapshotAttributes];
+    id value = [attributes isKindOfClass:NSDictionary.class] ? attributes[attribute] : nil;
+    if (!value || value == [NSNull null]) return NO;
+    const void *raw = (__bridge const void *)value;
+    CGPoint point = CGPointZero;
+    if (_valueGetType(raw) != 1 || !_valueGetValue(raw, 1, &point) ||
+        !isfinite(point.x) || !isfinite(point.y)) {
+      return NO;
     }
-    atomic_store(&gSnapshotBridgeVisiblePointInFlight, 0);
-    dispatch_semaphore_signal(done);
-  });
-  int64_t waitNs = (int64_t)(remaining * (double)NSEC_PER_SEC);
-  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, waitNs > 0 ? waitNs : 1)) != 0) {
-    if (timedOut) *timedOut = YES;
+    *out = point;
+    return YES;
+  } @catch (NSException *exception) {
+    (void)exception;
     return NO;
   }
-  if (!found) return NO;
-  *out = result;
-  return YES;
 }
 
 /*
  * A scroll container with clipsToBounds = false can render and accept touches on descendants outside
- * its own frame. Read XC_kAXXCAttributeVisiblePoint only for bounded on-screen descendants whose
- * on-screen portion extends past an enclosing scroll container's frame; full-screen lists pay zero
- * extra requests. Reads run on a bounded background queue so one stalled read never loses the
- * finished snapshot tree.
+ * its own frame. Probe interactive or named descendants whose on-screen frame lies completely outside
+ * the nearest enclosing scroll container; round-robin gives every scroll container one probe first,
+ * and one miss ends probing for that scroll container.
  */
 - (void)annotateOverflowVisiblePointsInTree:(NSMutableDictionary *)tree
                                    elements:(NSMapTable<NSMutableDictionary *, id> *)elementsByNode
                                     options:(nullable NSDictionary *)visiblePointOptions
 {
   if (!visiblePointOptions) return;
+  CGRect screen = CGRectZero;
   NSMutableArray<NSMutableDictionary *> *flatNodes = [NSMutableArray array];
   NSMutableArray<NSNumber *> *flatDepths = [NSMutableArray array];
   NSMutableArray<NSMutableDictionary *> *stackNodes = [NSMutableArray arrayWithObject:tree];
   NSMutableArray<NSNumber *> *stackDepths = [NSMutableArray arrayWithObject:@0];
-  CGRect screen = CGRectZero;
 
   while (stackNodes.count > 0) {
     NSMutableDictionary *node = stackNodes.lastObject;
@@ -575,62 +531,105 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   }
   if (CGRectIsEmpty(screen) || flatNodes.count == 0) return;
 
-  NSUInteger count = flatNodes.count;
-  AgentDeviceOverflowProbeNode *inputs = (AgentDeviceOverflowProbeNode *)calloc(count, sizeof(AgentDeviceOverflowProbeNode));
-  if (!inputs) return;
-  for (NSUInteger i = 0; i < count; i++) {
-    NSDictionary *node = flatNodes[i];
-    CGRect frame = CGRectNull;
-    readNodeRect(node, &frame);
+  NSMutableArray<NSNumber *> *scrollerNodeIndexes = [NSMutableArray array];
+  NSMutableArray<NSMutableArray<NSNumber *> *> *candidatesByScroller = [NSMutableArray array];
+  NSMutableArray<NSNumber *> *openDepths = [NSMutableArray array];
+  NSMutableArray<NSNumber *> *openNearestSlot = [NSMutableArray array];
+  NSMutableArray<NSNumber *> *openSkips = [NSMutableArray array];
+  NSMutableArray<NSNumber *> *openCoveredSlot = [NSMutableArray array];
+
+  for (NSUInteger at = 0; at < flatNodes.count; at++) {
+    NSUInteger depth = flatDepths[at].unsignedIntegerValue;
+    while (openDepths.count > 0 && openDepths.lastObject.unsignedIntegerValue >= depth) {
+      [openDepths removeLastObject];
+      [openNearestSlot removeLastObject];
+      [openSkips removeLastObject];
+      [openCoveredSlot removeLastObject];
+    }
+
+    NSDictionary *node = flatNodes[at];
     NSString *type = node[kAttributeElementType];
     NSNumber *automation = node[kAttributeAutomationType];
     NSInteger autoType = [automation isKindOfClass:NSNumber.class] ? automation.integerValue : -1;
-    AgentDeviceOverflowProbeFlags flags = 0;
-    if (isOverflowScrollContainer(node)) flags |= AgentDeviceOverflowProbeFlagScrollContainer;
-    if ([type isEqualToString:kScrollIndicatorClass] || autoType == kScrollBarAutomationType) {
-      flags |= AgentDeviceOverflowProbeFlagScrollIndicator;
+    BOOL skip = (openSkips.count > 0 && openSkips.lastObject.boolValue) ||
+        autoType == kWebViewAutomationType || [type isEqualToString:@"WebView"];
+    BOOL indicator = [type isEqualToString:kScrollIndicatorClass] || autoType == kScrollBarAutomationType;
+    CGRect frame = CGRectZero;
+    BOOL hasFrame = readNodeRect(node, &frame);
+    CGRect onScreen = hasFrame ? CGRectIntersection(frame, screen) : CGRectNull;
+    BOOL onScreenValid = !CGRectIsNull(onScreen) && !CGRectIsEmpty(onScreen);
+
+    NSInteger nearestSlot = openNearestSlot.count > 0 ? openNearestSlot.lastObject.integerValue : -1;
+    NSInteger coveredSlot = openCoveredSlot.count > 0 ? openCoveredSlot.lastObject.integerValue : -1;
+    if (!skip && !indicator && onScreenValid && nearestSlot >= 0 && coveredSlot != nearestSlot) {
+      BOOL interactive = autoType == kButtonAutomationType || autoType == kLinkAutomationType ||
+          autoType == 40 || autoType == 41 || autoType == 12 || autoType == 10 ||
+          autoType == 45 || autoType == 49 || autoType == 50 || autoType == 52;
+      BOOL named = hasNonEmptyString(node[kAttributeIdentifier]) ||
+          hasNonEmptyString(node[kAttributeLabel]);
+      CGRect scrollerFrame = CGRectZero;
+      if ((interactive || named) &&
+          readNodeRect(flatNodes[scrollerNodeIndexes[(NSUInteger)nearestSlot].unsignedIntegerValue], &scrollerFrame) &&
+          !CGRectIntersectsRect(scrollerFrame, onScreen)) {
+        [candidatesByScroller[(NSUInteger)nearestSlot] addObject:@(at)];
+        if (interactive) coveredSlot = nearestSlot;
+      }
     }
-    if (autoType == kWebViewAutomationType || [type isEqualToString:@"WebView"]) {
-      flags |= AgentDeviceOverflowProbeFlagWebView;
+
+    if (!skip && hasFrame && onScreenValid && isOverflowScrollContainer(node)) {
+      nearestSlot = (NSInteger)scrollerNodeIndexes.count;
+      coveredSlot = -1;
+      [scrollerNodeIndexes addObject:@(at)];
+      [candidatesByScroller addObject:[NSMutableArray array]];
     }
-    if (autoType == kButtonAutomationType || autoType == kLinkAutomationType ||
-        autoType == 40 || autoType == 41 || autoType == 12 || autoType == 10 ||
-        autoType == 45 || autoType == 49 || autoType == 50 || autoType == 52) {
-      flags |= AgentDeviceOverflowProbeFlagInteractive;
-    }
-    if ([node[kAttributeIdentifier] isKindOfClass:NSString.class] ||
-        [node[kAttributeLabel] isKindOfClass:NSString.class]) {
-      flags |= AgentDeviceOverflowProbeFlagNamed;
-    }
-    inputs[i].depth = flatDepths[i].unsignedIntegerValue;
-    inputs[i].frame = frame;
-    inputs[i].flags = flags;
+    [openDepths addObject:@(depth)];
+    [openNearestSlot addObject:@(nearestSlot)];
+    [openSkips addObject:@(skip)];
+    [openCoveredSlot addObject:@(coveredSlot)];
   }
 
-  CFAbsoluteTime probeDeadline = CFAbsoluteTimeGetCurrent() + kAgentDeviceOverflowProbeBudgetSeconds;
-  NSDictionary<NSNumber *, NSValue *> *proven = AgentDeviceProbeOverflowVisiblePoints(
-      inputs,
-      count,
-      screen,
-      probeDeadline,
-      ^BOOL(NSUInteger nodeIndex) {
-        return [elementsByNode objectForKey:flatNodes[nodeIndex]] != nil;
-      },
-      ^BOOL(NSUInteger nodeIndex, CGPoint *outPoint, BOOL *timedOut) {
-        id element = [elementsByNode objectForKey:flatNodes[nodeIndex]];
-        return [self visiblePointForElement:element
-                                    options:visiblePointOptions
-                                     before:probeDeadline
-                                      point:outPoint
-                                   timedOut:timedOut];
-      });
-  for (NSNumber *indexNumber in proven) {
-    CGPoint point = CGPointZero;
-    [proven[indexNumber] getValue:&point];
-    NSDictionary *encoded = pointDictionary(point);
-    if (encoded) flatNodes[indexNumber.unsignedIntegerValue][kAttributeVisiblePoint] = encoded;
+  NSUInteger maxLen = 0;
+  for (NSArray *list in candidatesByScroller) {
+    if (list.count > maxLen) maxLen = list.count;
   }
-  free(inputs);
+  if (maxLen == 0) return;
+
+  CFAbsoluteTime probeDeadline = CFAbsoluteTimeGetCurrent() + kOverflowProbeBudgetSeconds;
+  NSMutableSet<NSNumber *> *missedScrollers = [NSMutableSet set];
+  NSUInteger readsSent = 0;
+
+  for (NSUInteger round = 0; round < maxLen && readsSent < kMaxOverflowProbesTotal; round++) {
+    for (NSUInteger s = 0; s < scrollerNodeIndexes.count && readsSent < kMaxOverflowProbesTotal; s++) {
+      if (CFAbsoluteTimeGetCurrent() >= probeDeadline) return;
+      NSNumber *slotKey = @(s);
+      if ([missedScrollers containsObject:slotKey]) continue;
+      NSArray<NSNumber *> *list = candidatesByScroller[s];
+      if (round >= list.count) continue;
+
+      NSMutableDictionary *candidate = flatNodes[list[round].unsignedIntegerValue];
+      id element = [elementsByNode objectForKey:candidate];
+      if (!element) continue;
+
+      CGRect candidateFrame = CGRectZero;
+      CGRect scrollerFrame = CGRectZero;
+      if (!readNodeRect(candidate, &candidateFrame) ||
+          !readNodeRect(flatNodes[scrollerNodeIndexes[s].unsignedIntegerValue], &scrollerFrame)) {
+        continue;
+      }
+
+      readsSent += 1;
+      CGPoint point = CGPointZero;
+      if ([self visiblePointForElement:element options:visiblePointOptions point:&point] &&
+          CGRectContainsPoint(screen, point) &&
+          CGRectContainsPoint(candidateFrame, point) &&
+          !CGRectContainsPoint(scrollerFrame, point)) {
+        NSDictionary *encoded = pointDictionary(point);
+        if (encoded) candidate[kAttributeVisiblePoint] = encoded;
+      } else {
+        [missedScrollers addObject:slotKey];
+      }
+    }
+  }
 }
 
 /*

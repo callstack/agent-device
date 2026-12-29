@@ -5,6 +5,7 @@ import {
   isPositiveFiniteRect,
   isRectVisibleInViewport,
   pickLargestRect,
+  pointEscapesClip,
 } from '@agent-device/kernel/rect';
 import { isScrollableNodeLike } from './snapshot-scroll.ts';
 import { normalizeType } from './snapshot-text.ts';
@@ -139,18 +140,7 @@ function hasVisiblePointEscapingClip(
   const visited = new Set<number>();
   while (current && current.index !== clipAncestorIndex && !visited.has(current.index)) {
     visited.add(current.index);
-    const point = current.visiblePoint;
-    if (
-      point &&
-      Number.isFinite(point.x) &&
-      Number.isFinite(point.y) &&
-      current.rect &&
-      isPositiveFiniteRect(current.rect) &&
-      containsPoint(current.rect, point.x, point.y) &&
-      !containsPoint(clipRect, point.x, point.y)
-    ) {
-      return true;
-    }
+    if (pointEscapesClip(current.visiblePoint, current.rect, clipRect)) return true;
     current =
       typeof current.parentIndex === 'number' ? byIndex.get(current.parentIndex) : undefined;
   }

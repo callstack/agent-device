@@ -3,7 +3,12 @@ import type {
   IosViewportEvidence,
 } from '@agent-device/contracts/ios-snapshot';
 import type { Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { containsPoint, rectContains, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import {
+  containsPoint,
+  isPositiveFiniteRect,
+  pointEscapesClip,
+  rectContains,
+} from '@agent-device/kernel/rect';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
 import { IosSnapshotEngineError } from './types.ts';
@@ -59,7 +64,7 @@ function validateIosRegularInvariant(
 
     const ancestorClip =
       policy === 'cursor-projected' &&
-      escapesClip(frame, node.visiblePoint, viewport, inheritedClip)
+      pointEscapesClip(node.visiblePoint, frame, inheritedClip, viewport)
         ? viewport
         : inheritedClip;
 
@@ -148,22 +153,6 @@ function validateActionability(
     'invalid-presented-payload',
     'regular iOS snapshot payload marked a disabled or off-viewport node actionable',
     { index: node.index, indexTree, frame },
-  );
-}
-
-function escapesClip(
-  frame: Rect,
-  visiblePoint: RawSnapshotNode['visiblePoint'],
-  viewport: Rect,
-  clip: Rect,
-): boolean {
-  if (!visiblePoint || !Number.isFinite(visiblePoint.x) || !Number.isFinite(visiblePoint.y)) {
-    return false;
-  }
-  return (
-    containsPoint(viewport, visiblePoint.x, visiblePoint.y) &&
-    containsPoint(frame, visiblePoint.x, visiblePoint.y) &&
-    !containsPoint(clip, visiblePoint.x, visiblePoint.y)
   );
 }
 
