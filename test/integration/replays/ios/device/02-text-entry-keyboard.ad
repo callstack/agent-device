@@ -6,3 +6,4 @@ click "role=searchField || label=Search"
 wait 'editable=true focused=true'
 type "General"
 is exists "role=keyboard"
+is exists 'editable=true value="General"'
