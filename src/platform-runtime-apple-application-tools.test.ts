@@ -117,6 +117,26 @@ test('a boot and every prewarm build for the request that scheduled them and in 
   expect(mockPrewarmIosRunnerSession).toHaveBeenCalledExactlyOnceWith(iosSimulator, scheduled);
 });
 
+test('a boot is proof only for the request that performed it', async () => {
+  const simulator = { ...iosSimulator, id: 'own-boot-sim' };
+  const { markBooted, wasRecentlyObservedBooted } = createAppleAutomationKeepHotHost();
+  const open = { session: 'default', command: 'open' };
+  const clock = vi.spyOn(Date, 'now');
+  try {
+    await withDiagnosticsScope(open, async () => {
+      markBooted(simulator, true);
+      await vi.waitFor(async () => expect(await wasRecentlyObservedBooted(simulator)).toBe(true));
+      clock.mockReturnValue(Date.now() + 60_000);
+      expect(await wasRecentlyObservedBooted(simulator)).toBe(true);
+    });
+    await withDiagnosticsScope(open, async () => {
+      expect(await wasRecentlyObservedBooted(simulator)).toBe(false);
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test('preparing the runner spends the requested budget on stale-bundle cleanup, build, health, and startup', async () => {
   const signal = new AbortController().signal;
 

@@ -40,8 +40,13 @@ function simulatorBootedMemoKey(device: DeviceInfo): string {
   return `${device.id}|${device.simulatorSetPath ?? ''}`;
 }
 
+// A boot stays its own request's proof after the memo expired, because on a busy host the launch can
+// come much later. The stored check answers whether that request is asking; any other one looks again.
+const simulatorBootProofs = new Map<string, () => boolean>();
+
 export function wasSimulatorRecentlyObservedBooted(device: DeviceInfo): boolean {
-  return simulatorBootedMemo.get(simulatorBootedMemoKey(device)) === true;
+  const key = simulatorBootedMemoKey(device);
+  return simulatorBootedMemo.get(key) === true || simulatorBootProofs.get(key)?.() === true;
 }
 
 // Also called by the device-inventory parser: a `simctl list` that reports a
@@ -49,8 +54,10 @@ export function wasSimulatorRecentlyObservedBooted(device: DeviceInfo): boolean 
 // so resolving a device seeds the memo and the boot checks that follow in the
 // same request cost nothing. Callers must only pass FRESH observations —
 // seeding from a cached or persisted device listing would poison the memo.
-export function markSimulatorBooted(device: DeviceInfo): void {
-  simulatorBootedMemo.set(simulatorBootedMemoKey(device), true);
+export function markSimulatorBooted(device: DeviceInfo, holdsProof?: () => boolean): void {
+  const key = simulatorBootedMemoKey(device);
+  simulatorBootedMemo.set(key, true);
+  if (holdsProof) simulatorBootProofs.set(key, holdsProof);
 }
 
 export function requireSimulatorDevice(device: DeviceInfo, command: string): void {
@@ -209,7 +216,10 @@ export async function readSimulatorBootState(
   });
   if (result.exitCode !== 0) return null;
   const state = readSimctlDeviceState(result.stdout, device.id);
-  if (isSimctlStateOff(state)) simulatorBootedMemo.delete(simulatorBootedMemoKey(device));
+  if (isSimctlStateOff(state)) {
+    simulatorBootedMemo.delete(simulatorBootedMemoKey(device));
+    simulatorBootProofs.delete(simulatorBootedMemoKey(device));
+  }
   return state;
 }
 

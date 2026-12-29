@@ -18,9 +18,13 @@ export function createAppleAutomationKeepHotHost(): DeviceReadinessRuntimeHost['
         await import('@agent-device/platform-apple/simulator');
       return wasSimulatorRecentlyObservedBooted(device);
     },
-    markBooted: (device) => {
+    markBooted: (device, bootedByThisRequest) => {
+      const { diagnosticId } = getDiagnosticsMeta();
+      const holdsProof = () => getDiagnosticsMeta().diagnosticId === diagnosticId;
       void import('@agent-device/platform-apple/simulator')
-        .then(({ markSimulatorBooted }) => markSimulatorBooted(device))
+        .then(({ markSimulatorBooted }) =>
+          markSimulatorBooted(device, bootedByThisRequest && diagnosticId ? holdsProof : undefined),
+        )
         .catch(() => {});
     },
   });

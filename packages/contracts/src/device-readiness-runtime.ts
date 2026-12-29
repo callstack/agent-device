@@ -104,9 +104,10 @@ export type DeviceReadinessRuntimeHost = Readonly<{
     /**
      * Publishes a FRESH Booted observation. `simctl list devices -j` costs ~0.7s per spawn and one
      * flow makes several boot checks, so the host memoizes what readiness just observed. Callers
-     * must never publish a cached or persisted listing.
+     * must never publish a cached or persisted listing. `bootedByThisRequest` keeps the observation
+     * for the rest of the request that performed the boot.
      */
-    markBooted(device: DeviceInfo): void;
+    markBooted(device: DeviceInfo, bootedByThisRequest?: boolean): void;
   }>;
   androidEmulator: Readonly<{
     discover(request: DeviceInventoryRequest, signal: AbortSignal): Promise<readonly DeviceInfo[]>;

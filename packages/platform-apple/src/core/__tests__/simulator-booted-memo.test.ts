@@ -3,6 +3,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   ensureBootedSimulator,
   markSimulatorBooted,
+  readSimulatorBootState,
   SIMULATOR_BOOTED_MEMO_TTL_MS,
   wasSimulatorRecentlyObservedBooted,
 } from '../simulator.ts';
@@ -99,6 +100,32 @@ test(
     expect(countSimctlListCalls()).toBe(1);
   },
 );
+
+test('a boot stays the proof of its own request only', async () => {
+  let ownRequest = true;
+  markSimulatorBooted(simulator, () => ownRequest);
+
+  vi.advanceTimersByTime(60_000);
+  await ensureBootedSimulator(simulator);
+  expect(countSimctlListCalls()).toBe(0);
+
+  ownRequest = false;
+  await ensureBootedSimulator(simulator);
+  expect(countSimctlListCalls()).toBe(1);
+});
+
+test('a simulator seen off loses the proof of the request that booted it', async () => {
+  mockRunXcrun.mockImplementation(async () => ({
+    stdout: JSON.stringify({ devices: { ios: [{ udid: 'sim-1', state: 'Shutdown' }] } }),
+    stderr: '',
+    exitCode: 0,
+  }));
+  markSimulatorBooted(simulator, () => true);
+
+  await readSimulatorBootState(simulator, { timeoutMs: 1_000 });
+
+  expect(wasSimulatorRecentlyObservedBooted(simulator)).toBe(false);
+});
 
 test('repeated memo hits expire and recover an externally stopped simulator', async () => {
   let state = 'Booted';

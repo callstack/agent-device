@@ -86,7 +86,7 @@ export async function ensureAppleReady(
   }
   keepHot();
   // Publish the fresh observation so the boot checks later in this flow skip their own listing.
-  host.deviceReadiness.appleAutomation.markBooted(device);
+  host.deviceReadiness.appleAutomation.markBooted(device, bootPerformed?.performed === true);
   reportBoot(bootPerformed ?? { performed: false, reason: 'already-booted' });
   return { ...device, booted: true };
 }

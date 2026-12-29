@@ -340,6 +340,16 @@ test('a cold boot reports that this readiness call performed the boot', async ()
   expect(reports).toEqual([{ performed: true }]);
 });
 
+test('only a boot this call performed is published as its own', async () => {
+  const cold = coldSimulatorHost({});
+  await ensureAppleReady(cold.host, simulator(), new AbortController().signal);
+  expect(cold.markBooted).toHaveBeenCalledWith(expect.anything(), true);
+
+  // The simulator of the same host is booted now, so the second call only observes it.
+  await ensureAppleReady(cold.host, simulator(), new AbortController().signal);
+  expect(cold.markBooted).toHaveBeenLastCalledWith(expect.anything(), false);
+});
+
 test('a boot refused as already booted reports no boot and says why', async () => {
   // The foreign-boot race: the listing said Shutdown, and by the time `simctl boot` ran somebody
   // else's boot had won. `ensureBootedSimulator` absorbs the refusal, so this is the only answer
@@ -493,7 +503,7 @@ test('repeated readiness hits expire and boot an externally stopped simulator', 
         ...base.deviceReadiness,
         appleAutomation: {
           keepHot: vi.fn(),
-          markBooted: markSimulatorBooted,
+          markBooted: (device: DeviceInfo) => markSimulatorBooted(device),
           wasRecentlyObservedBooted: async (device) => wasSimulatorRecentlyObservedBooted(device),
         },
       },
