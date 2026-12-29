@@ -7,10 +7,10 @@ import {
 import type { SettleChangingNode } from '@agent-device/contracts/interaction';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { createSnapshotVisibility, isViewportRootNode } from '@agent-device/contracts/snapshot';
-import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
+import { buildTextPreview, displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import { areCapturedRectsAtSamePosition } from '@agent-device/kernel/rect-center';
 
-export const MAX_SETTLE_CHANGING_NODES = 5;
+const MAX_SETTLE_CHANGING_NODES = 5;
 
 export type StableCaptureSignal = {
   captureBackend?: SnapshotCaptureBackend;
@@ -86,7 +86,7 @@ export function stableCaptureSignalsHaveBroadReplacement(
 export type StableChangingNodeTracker = {
   recordTransition: (previous: StableCaptureSignal, current: StableCaptureSignal) => void;
   reset: () => void;
-  topNodes: (limit?: number) => SettleChangingNode[];
+  topNodes: () => SettleChangingNode[];
 };
 
 type TrackedChangingNode = {
@@ -110,7 +110,7 @@ export function createChangingNodeTracker(): StableChangingNodeTracker {
       transitionCount += 1;
       const seenThisStep = new Set<string>();
       for (const node of changed) {
-        if (!node.ref && !node.label) continue;
+        if (!node.label) continue;
         const key = changingNodeTrackingKey(node);
         if (seenThisStep.has(key)) continue;
         seenThisStep.add(key);
@@ -128,18 +128,15 @@ export function createChangingNodeTracker(): StableChangingNodeTracker {
       tracked.clear();
       transitionCount = 0;
     },
-    topNodes(limit = MAX_SETTLE_CHANGING_NODES) {
-      if (transitionCount === 0 || tracked.size === 0 || limit <= 0) return [];
+    topNodes() {
+      if (transitionCount === 0 || tracked.size === 0) return [];
       const kept = [...tracked.values()].filter(
         (entry) => entry.count >= 2 || entry.lastStep === transitionCount,
       );
       kept.sort(
         (a, b) => b.count - a.count || b.lastStep - a.lastStep || a.node.order - b.node.order,
       );
-      return kept.slice(0, limit).map(({ node }) => ({
-        ...(node.ref ? { ref: node.ref } : {}),
-        ...(node.label ? { label: node.label } : {}),
-      }));
+      return kept.slice(0, MAX_SETTLE_CHANGING_NODES).map(({ node }) => ({ label: node.label! }));
     },
   };
 }
@@ -194,7 +191,8 @@ function changingNodeTrackingKey(node: SignalNode): string {
  * mints a rect keeps that band while leaving the comparison itself in `@agent-device/kernel`.
  */
 function stableCaptureNodeSignal(node: SnapshotNode, order: number): SignalNode {
-  const label = displayLabel(node, snapshotNodeKind(node));
+  const rawLabel = displayLabel(node, snapshotNodeKind(node));
+  const label = rawLabel ? buildTextPreview(rawLabel) : '';
   return {
     identity: `${node.type ?? ''}#${stableSemanticIdentity(node)}`,
     type: node.type ?? '',

@@ -52,7 +52,7 @@ test('post-action observation CLI output formatters follow descriptor traits', a
   }
 });
 
-test('unsettled settle output renders changing nodes with ref and label', async () => {
+test('unsettled settle output renders changing node labels', async () => {
   const format = listCliOutputFormatters().press;
   assert.ok(format);
   const rendered = await format({
@@ -64,7 +64,7 @@ test('unsettled settle output renders changing nodes with ref and label', async 
       settle: {
         settled: false,
         waitedMs: 2000,
-        changingNodes: [{ ref: 'e3', label: '00:04' }, { ref: 'e5' }, { label: 'Loading\n40%' }],
+        changingNodes: [{ label: '00:04' }, { label: 'Loading\n40%' }],
         hint: 'The UI kept changing.',
       },
     },
@@ -72,6 +72,6 @@ test('unsettled settle output renders changing nodes with ref and label', async 
 
   const text = String(rendered.text ?? '');
   assert.match(text, /not settled after 2000ms/);
-  assert.match(text, /changing nodes \(3\):\n~ @e3 "00:04"\n~ @e5\n~ "Loading 40%"/);
+  assert.match(text, /changing nodes \(2\):\n~ "00:04"\n~ "Loading 40%"/);
   assert.match(text, /hint: The UI kept changing\./);
 });

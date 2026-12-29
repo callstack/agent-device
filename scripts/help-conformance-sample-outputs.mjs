@@ -67,7 +67,7 @@ export const NOT_SETTLED_SAMPLE = {
   output: `Tapped @e12 (166, 240)
 not settled after 10000ms
 changing nodes (1):
-~ @e1 "Tick 35"
+~ "Tick 35"
 hint: The UI kept changing for the whole settle budget (animation, carousel, or ticker?), so no settled diff is shown. Raise --timeout, wait for specific content, or take a fresh snapshot.`,
 };
 

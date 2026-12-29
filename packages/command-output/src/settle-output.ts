@@ -1,5 +1,10 @@
 import { commandSupportsSettleObservation } from '@agent-device/command-registry/registry';
-import { pinnedRefText, type CliOutputFormatter, type CliOutput } from './output-common.ts';
+import {
+  formatChangingNodeLabels,
+  pinnedRefText,
+  type CliOutputFormatter,
+  type CliOutput,
+} from './output-common.ts';
 
 /**
  * Compact `--settle` (#1101) rendering appended to a command's own success
@@ -22,7 +27,7 @@ type SettleTextView = {
   };
   tail?: Array<{ ref?: string; role?: string; label?: string }>;
   tailTruncated?: boolean;
-  changingNodes?: Array<{ ref?: string; label?: string }>;
+  changingNodes?: Array<{ label?: string }>;
   refsGeneration?: number;
 };
 
@@ -126,17 +131,10 @@ function formatSettleTailLines(view: SettleTextView): string[] {
 }
 
 function formatSettleChangingNodeLines(view: SettleTextView): string[] {
-  const changing = view.changingNodes ?? [];
-  if (changing.length === 0) return [];
-  const lines: string[] = [];
-  for (const entry of changing) {
-    const ref = entry.ref ? `@${entry.ref}` : '';
-    const collapsed = entry.label ? entry.label.replaceAll(/\s+/g, ' ').trim() : '';
-    const label = collapsed ? JSON.stringify(collapsed) : '';
-    const item = [ref, label].filter(Boolean).join(' ');
-    if (item) lines.push(`~ ${item}`);
-  }
-  return lines.length > 0 ? [`changing nodes (${lines.length}):`, ...lines] : [];
+  const labels = formatChangingNodeLabels(view.changingNodes);
+  return labels.length > 0
+    ? [`changing nodes (${labels.length}):`, ...labels.map((label) => `~ ${label}`)]
+    : [];
 }
 
 function formatSettleVerdict(view: SettleTextView): string {

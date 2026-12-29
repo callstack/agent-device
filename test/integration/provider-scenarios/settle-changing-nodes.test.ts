@@ -151,14 +151,14 @@ test('Provider-backed integration never-settled press --settle and wait stable n
         settled: boolean;
         refsGeneration?: number;
         diff?: unknown;
-        changingNodes?: Array<{ ref?: string; label?: string }>;
+        changingNodes?: Array<{ label: string }>;
       };
       assert.equal(settle.settled, false);
       assert.equal(settle.refsGeneration, undefined);
       assert.equal(settle.diff, undefined);
       assert.equal(settle.changingNodes?.length, 1);
-      assert.equal(settle.changingNodes?.[0]?.ref, 'e4');
       assert.match(settle.changingNodes?.[0]?.label ?? '', /^00:0\d+$/);
+      assert.equal('ref' in (settle.changingNodes?.[0] ?? {}), false);
 
       const waitStable = await daemon.callCommand('wait', ['stable', '25', '300']);
       const waitErrorData = assertRpcError(
@@ -170,13 +170,13 @@ test('Provider-backed integration never-settled press --settle and wait stable n
       const details = waitErrorData.details as
         | {
             reason?: string;
-            changingNodes?: Array<{ ref?: string; label?: string }>;
+            changingNodes?: Array<{ label: string }>;
           }
         | undefined;
       assert.equal(details?.reason, 'wait_stable_timeout');
       assert.equal(details?.changingNodes?.length, 1);
-      assert.equal(details?.changingNodes?.[0]?.ref, 'e4');
       assert.match(details?.changingNodes?.[0]?.label ?? '', /^00:0\d+$/);
+      assert.equal('ref' in (details?.changingNodes?.[0] ?? {}), false);
 
       runnerTranscript.assertComplete();
     },

@@ -3,7 +3,6 @@ import { test } from 'vitest';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
 import {
   createChangingNodeTracker,
-  MAX_SETTLE_CHANGING_NODES,
   stableCaptureSignal,
   stableCaptureSignalsEqual,
 } from './stable-capture-signal.ts';
@@ -281,7 +280,7 @@ test('changing node tracker names only nodes that kept changing and ignores 1px 
   tracker.recordTransition(s1, s2);
   tracker.recordTransition(s2, s3);
 
-  assert.deepEqual(tracker.topNodes(), [{ ref: 'e3', label: '00:03' }]);
+  assert.deepEqual(tracker.topNodes(), [{ label: '00:03' }]);
 });
 
 test('changing node tracker excludes one-time navigation nodes once a timer keeps ticking', () => {
@@ -340,10 +339,7 @@ test('changing node tracker excludes one-time navigation nodes once a timer keep
   tracker.recordTransition(s2, s3);
   tracker.recordTransition(s3, s4);
 
-  assert.deepEqual(tracker.topNodes(), [
-    { ref: 'e3', label: '00:03' },
-    { ref: 'e4', label: 'Sync 2' },
-  ]);
+  assert.deepEqual(tracker.topNodes(), [{ label: '00:03' }, { label: 'Sync 2' }]);
 });
 
 test('changing node tracker caps output to the first five nodes in frequency and tree order', () => {
@@ -368,13 +364,41 @@ test('changing node tracker caps output to the first five nodes in frequency and
   tracker.recordTransition(s2, s3);
 
   const result = tracker.topNodes();
-  assert.equal(result.length, MAX_SETTLE_CHANGING_NODES);
+  assert.equal(result.length, 5);
   assert.deepEqual(result, [
-    { ref: 'e1', label: 'Counter 1: 3' },
-    { ref: 'e2', label: 'Counter 2: 3' },
-    { ref: 'e3', label: 'Counter 3: 3' },
-    { ref: 'e4', label: 'Counter 4: 3' },
-    { ref: 'e5', label: 'Counter 5: 3' },
+    { label: 'Counter 1: 3' },
+    { label: 'Counter 2: 3' },
+    { label: 'Counter 3: 3' },
+    { label: 'Counter 4: 3' },
+    { label: 'Counter 5: 3' },
+  ]);
+});
+
+test('changing node tracker shortens long labels with buildTextPreview and skips unlabeled nodes', () => {
+  const frame = (suffix: string) =>
+    stableCaptureSignal(
+      makeSnapshotState([
+        {
+          index: 0,
+          depth: 0,
+          type: 'StaticText',
+          label: `A very long streaming transcript line that keeps growing ${suffix}`,
+          rect: { x: 0, y: 0, width: 320, height: 40 },
+        },
+        {
+          index: 1,
+          depth: 0,
+          type: 'Image',
+          rect: { x: 0, y: suffix === '1' ? 50 : 90, width: 40, height: 40 },
+        },
+      ]),
+    );
+
+  const tracker = createChangingNodeTracker();
+  tracker.recordTransition(frame('1'), frame('2'));
+
+  assert.deepEqual(tracker.topNodes(), [
+    { label: 'A very long streaming transcript line that ke...' },
   ]);
 });
 
@@ -413,7 +437,7 @@ test('changing node tracker reports blinking nodes that disappear on the last tr
   tracker.recordTransition(hidden, visible);
   tracker.recordTransition(visible, hidden);
 
-  assert.deepEqual(tracker.topNodes(), [{ ref: 'e2', label: 'Live' }]);
+  assert.deepEqual(tracker.topNodes(), [{ label: 'Live' }]);
 });
 
 test('changing node tracker ignores pure backend switches and resets cleanly', () => {

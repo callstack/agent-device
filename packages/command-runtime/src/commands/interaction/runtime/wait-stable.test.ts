@@ -420,59 +420,11 @@ test('runtime wait stable times out with capture stats and changing nodes when n
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(details?.reason, 'wait_stable_timeout');
       assert.equal(typeof details?.captures, 'number');
-      assert.deepEqual(details?.changingNodes, [{ ref: 'e2', label: `00:0${captures}` }]);
+      assert.deepEqual(details?.changingNodes, [{ label: `00:0${captures}` }]);
       return true;
     },
   );
   assert.ok(captures > 1);
-});
-
-test('runtime wait stable caps changingNodes to the first five nodes on timeout', async () => {
-  const clock = createFakeClock();
-  let captures = 0;
-  const device = createAgentDevice({
-    backend: {
-      platform: 'ios',
-      captureSnapshot: async () => {
-        captures += 1;
-        return {
-          snapshot: makeSnapshotState(
-            Array.from({ length: 7 }, (_, index) => ({
-              index,
-              depth: 0,
-              type: 'StaticText',
-              label: `Ticker ${index + 1}: ${captures}`,
-              rect: { x: 0, y: index * 30, width: 100, height: 24 },
-            })),
-          ),
-        };
-      },
-    } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
-    sessions: createMemorySessionStore([{ name: 'default' }]),
-    policy: localCommandPolicy(),
-    clock,
-  });
-
-  await assert.rejects(
-    () =>
-      device.selectors.wait({
-        session: 'default',
-        target: { kind: 'stable', quietMs: 500, timeoutMs: 1_000 },
-      }),
-    (error: unknown) => {
-      assert.ok(error instanceof Error);
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.deepEqual(details?.changingNodes, [
-        { ref: 'e1', label: `Ticker 1: ${captures}` },
-        { ref: 'e2', label: `Ticker 2: ${captures}` },
-        { ref: 'e3', label: `Ticker 3: ${captures}` },
-        { ref: 'e4', label: `Ticker 4: ${captures}` },
-        { ref: 'e5', label: `Ticker 5: ${captures}` },
-      ]);
-      return true;
-    },
-  );
 });
 
 test('runtime wait stable surfaces a capture failure instead of reporting a timeout', async () => {

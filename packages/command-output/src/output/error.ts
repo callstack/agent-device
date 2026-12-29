@@ -11,7 +11,7 @@ import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 import type { OutputReader } from '../output-common.ts';
 import { formatReplayDivergenceReport } from '@agent-device/contracts/replay-divergence-data';
-import { collapseWarningText, pinnedRefText } from '../output-common.ts';
+import { collapseWarningText, formatChangingNodeLabels, pinnedRefText } from '../output-common.ts';
 import { colorize } from './color.ts';
 
 /**
@@ -303,29 +303,8 @@ function formatAlertChoiceLines(details: NormalizedError['details']): string[] {
 }
 
 function formatChangingNodeLines(details: NormalizedError['details']): string[] {
-  const raw = details?.changingNodes;
-  if (!Array.isArray(raw)) return [];
-  const lines = raw
-    .map(formatChangingNodeEntry)
-    .filter((line): line is string => line !== undefined);
-  return lines.length > 0 ? ['Changing nodes:', ...lines] : [];
-}
-
-function formatChangingNodeEntry(entry: unknown): string | undefined {
-  if (!entry || typeof entry !== 'object') return undefined;
-  const record = entry as { ref?: unknown; label?: unknown };
-  const ref = readNonEmptyString(record.ref);
-  const label = readChangingNodeLabel(record.label);
-  const item = [ref ? `@${ref}` : '', label ? JSON.stringify(label) : ''].filter(Boolean).join(' ');
-  return item ? `  ${item}` : undefined;
-}
-
-function readNonEmptyString(value: unknown): string {
-  return typeof value === 'string' && value.length > 0 ? value : '';
-}
-
-function readChangingNodeLabel(value: unknown): string {
-  return typeof value === 'string' ? oneLine(value) : '';
+  const labels = formatChangingNodeLabels(details?.changingNodes);
+  return labels.length > 0 ? ['Changing nodes:', ...labels.map((label) => `  ${label}`)] : [];
 }
 
 /**

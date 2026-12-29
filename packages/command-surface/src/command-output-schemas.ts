@@ -118,10 +118,12 @@ const settleObservationSchema: JsonSchema = objectSchema(
     changingNodes: {
       type: 'array',
       description: 'Nodes that kept changing when the screen did not settle (up to 5).',
-      items: objectSchema({
-        ref: stringSchema(),
-        label: stringSchema(),
-      }),
+      items: objectSchema(
+        {
+          label: stringSchema(),
+        },
+        ['label'],
+      ),
     },
     hint: stringSchema(),
   },

@@ -266,11 +266,10 @@ export type SettleTailEntry = {
 
 /**
  * One node that kept changing across captures when `--settle` or `wait stable` ended without a
- * stable screen. Diagnostic only: unsettled captures do not issue a ref frame.
+ * stable screen.
  */
 export type SettleChangingNode = {
-  ref?: string;
-  label?: string;
+  label: string;
 };
 
 /**
@@ -348,8 +347,7 @@ export type SettleObservation = {
   tail?: SettleTailEntry[];
   tailTruncated?: true;
   /**
-   * Nodes that kept changing across captures when `settled` is `false` (capped to 5). Diagnostic
-   * only: unsettled captures never issue a ref frame.
+   * Nodes that kept changing across captures when `settled` is `false` (capped to 5).
    */
   changingNodes?: SettleChangingNode[];
   hint?: string;

@@ -536,14 +536,14 @@ test('formatTerminalError adds a usage line only to an argument error', () => {
 test('formatHumanError and formatTerminalError render changing nodes from wait stable timeouts', () => {
   const err = new AppError('COMMAND_FAILED', 'wait timed out waiting for a stable UI', {
     reason: 'wait_stable_timeout',
-    changingNodes: [{ ref: 'e2', label: '00:04' }, { ref: 'e5' }],
+    changingNodes: [{ label: '00:04' }, { label: 'Loading\n40%' }],
   });
 
   const human = formatHumanError(err, { reader: 'model' });
-  assert.deepEqual(human.body, ['Changing nodes:', '  @e2 "00:04"', '  @e5']);
+  assert.deepEqual(human.body, ['Changing nodes:', '  "00:04"', '  "Loading 40%"']);
 
   const terminal = formatTerminalError(err);
   assert.ok(terminal.lines.includes('Changing nodes:'));
-  assert.ok(terminal.lines.includes('  @e2 "00:04"'));
-  assert.ok(terminal.lines.includes('  @e5'));
+  assert.ok(terminal.lines.includes('  "00:04"'));
+  assert.ok(terminal.lines.includes('  "Loading 40%"'));
 });
