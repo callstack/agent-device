@@ -40,7 +40,8 @@ export type UntypedReasonLiterals = Readonly<Record<string, readonly UntypedReas
 export function measureUntypedReasonLiterals(
   sources: ReadonlyMap<string, string>,
 ): UntypedReasonLiterals {
-  const parsed = new Map<string, AstNode>();
+  const parsed = new Map<string, ReasonFacts>();
+  const parents = new Map<string, string>();
   for (const [file, source] of sources) {
     if (!isProductionSourceFile(file)) continue;
     const result = parseSync(file, source);
@@ -51,12 +52,15 @@ export function measureUntypedReasonLiterals(
           .join('; ')}`,
       );
     }
-    parsed.set(file, result.program as unknown as AstNode);
+    const facts = collectReasonFacts(file, source, result.program as unknown as AstNode);
+    for (const [name, parent] of facts.subclasses) parents.set(name, parent);
+    if (facts.candidates.length) parsed.set(file, facts);
   }
-  const constructors = appErrorConstructors(parsed.values());
+  const constructors = appErrorConstructors(parents);
   const measured: Record<string, readonly UntypedReasonSite[]> = {};
-  for (const [file, program] of parsed) {
-    const sites = publishedReasonSites(file, sources.get(file)!, program, constructors);
+  for (const [file, facts] of parsed) {
+    const names = fileConstructorNames(facts, constructors);
+    const sites = facts.candidates.filter((c) => names.has(c.name)).map((c) => c.site);
     if (sites.length === 0) continue;
     measured[file] = [...sites].sort((left, right) => left.line - right.line);
   }
@@ -97,16 +101,7 @@ export function checkUntypedReasonLiterals(
  * class whose superclass is already in the set. Resolved across files to a fixed point because a
  * subclass is constructed in files that never see its declaration.
  */
-function appErrorConstructors(programs: IterableIterator<AstNode>): ReadonlySet<string> {
-  const parents = new Map<string, string>();
-  for (const program of programs) {
-    visitAst(program, (node) => {
-      if (node.type !== 'ClassDeclaration' && node.type !== 'ClassExpression') return;
-      const name = propertyName(node.id);
-      const parentName = propertyName(node.superClass);
-      if (name !== undefined && parentName !== undefined) parents.set(name, parentName);
-    });
-  }
+function appErrorConstructors(parents: ReadonlyMap<string, string>): ReadonlySet<string> {
   const constructors = new Set(['AppError']);
   let grew = true;
   while (grew) {
@@ -121,41 +116,56 @@ function appErrorConstructors(programs: IterableIterator<AstNode>): ReadonlySet<
   return constructors;
 }
 
-function publishedReasonSites(
-  file: string,
-  source: string,
-  program: AstNode,
-  globalConstructors: ReadonlySet<string>,
-): UntypedReasonSite[] {
-  const constructors = fileConstructorNames(program, globalConstructors);
+type ReasonFacts = {
+  imports: Array<[string, string]>;
+  subclasses: Array<[string, string]>;
+  candidates: Array<{ name: string; site: UntypedReasonSite }>;
+};
+
+// Constructor declarations may come after their callers. Keep the candidate sites
+// and name relationships across files so each syntax tree can be released immediately.
+function collectReasonFacts(file: string, source: string, program: AstNode): ReasonFacts {
+  const imports: ReasonFacts['imports'] = [];
+  const subclasses: ReasonFacts['subclasses'] = [];
+  const candidates: ReasonFacts['candidates'] = [];
   const consts = moduleScopeConstInits(program);
-  const sites: UntypedReasonSite[] = [];
-  const record = (property: AstNode, value: string): void => {
-    sites.push({
-      file,
-      line: source.slice(0, property.start as number).split('\n').length,
-      value,
-    });
-  };
-  const scanArguments = (args: unknown): void => {
+  const scanArguments = (name: string, args: unknown): void => {
     for (const argument of (args as AstNode[] | undefined) ?? []) {
       for (const property of publishedReasonProperties(argument)) {
         for (const value of resolveReasonValues(property.value, consts, new Set())) {
-          record(property, value);
+          candidates.push({
+            name,
+            site: {
+              file,
+              line: source.slice(0, property.start as number).split('\n').length,
+              value,
+            },
+          });
         }
       }
     }
   };
   visitAst(program, (node) => {
+    if (node.type === 'ImportDeclaration') {
+      for (const specifier of (node.specifiers as AstNode[] | undefined) ?? []) {
+        if (specifier.type !== 'ImportSpecifier') continue;
+        const imported = propertyName(specifier.imported);
+        const local = propertyName(specifier.local);
+        if (imported !== undefined && local !== undefined) imports.push([imported, local]);
+      }
+      return;
+    }
     if (node.type === 'NewExpression') {
       const calleeName = propertyName(node.callee);
-      if (calleeName !== undefined && constructors.has(calleeName)) scanArguments(node.arguments);
+      if (calleeName !== undefined) scanArguments(calleeName, node.arguments);
       return;
     }
     if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression') {
       // A subclass stamps its own published reason in its super(...) call, inside its own body.
       const parentName = propertyName(node.superClass);
-      if (parentName === undefined || !constructors.has(parentName)) return;
+      if (parentName === undefined) return;
+      const name = propertyName(node.id);
+      if (name !== undefined) subclasses.push([name, parentName]);
       const body = node.body as AstNode | undefined;
       for (const element of (body?.body as AstNode[] | undefined) ?? []) {
         if (element.type !== 'MethodDefinition' || element.kind !== 'constructor') continue;
@@ -167,13 +177,13 @@ function publishedReasonSites(
               inner.type === 'CallExpression' &&
               (inner.callee as AstNode | undefined)?.type === 'Super'
             )
-              scanArguments(inner.arguments);
+              scanArguments(parentName, inner.arguments);
           });
         }
       }
     }
   });
-  return sites;
+  return { imports, subclasses, candidates };
 }
 
 /**
@@ -183,27 +193,10 @@ function publishedReasonSites(
  * out of the scan.
  */
 function fileConstructorNames(
-  program: AstNode,
+  { imports, subclasses }: ReasonFacts,
   globalConstructors: ReadonlySet<string>,
 ): ReadonlySet<string> {
   const names = new Set(globalConstructors);
-  const imports: Array<[string, string]> = [];
-  const subclasses: Array<[string, string]> = [];
-  visitAst(program, (node) => {
-    if (node.type === 'ImportDeclaration') {
-      for (const specifier of (node.specifiers as AstNode[] | undefined) ?? []) {
-        if (specifier.type !== 'ImportSpecifier') continue;
-        const imported = propertyName(specifier.imported);
-        const local = propertyName(specifier.local);
-        if (imported !== undefined && local !== undefined) imports.push([imported, local]);
-      }
-      return;
-    }
-    if (node.type !== 'ClassDeclaration' && node.type !== 'ClassExpression') return;
-    const name = propertyName(node.id);
-    const parent = propertyName(node.superClass);
-    if (name !== undefined && parent !== undefined) subclasses.push([name, parent]);
-  });
   let grew = true;
   while (grew) {
     grew = false;
