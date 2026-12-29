@@ -40,7 +40,7 @@ describe('formatContactSheetTimestamp', () => {
 describe('renderContactSheet', () => {
   test('encodes one grid whose bytes carry the reported size', () => {
     const sheet = renderContactSheet({
-      cells: [cell(0), cell(250)],
+      cells: [cell(0, CONTACT_SHEET_FRAME_WIDTH), cell(250, CONTACT_SHEET_FRAME_WIDTH)],
       maxPixels: 20_000_000,
     });
 
@@ -60,9 +60,30 @@ describe('renderContactSheet', () => {
     expect(countPixels(decoded, WHITE)).toBeGreaterThan(0);
   });
 
+  test('starts at the narrowest decoded width before trying smaller budget steps', () => {
+    const cells = [cell(0, 180, 360), cell(250, 165, 330)];
+    const sheet = renderContactSheet({ cells, maxPixels: 200_000 });
+    expect(sheet.cellWidth).toBe(165);
+    expect(sheet.width).toBe(165 * 2 + 24);
+    const smaller = renderContactSheet({ cells, maxPixels: sheet.width * sheet.height - 1 });
+    expect(smaller.cellWidth).toBe(160);
+  });
+
+  test('reserves room for full timestamps without enlarging narrow frames', () => {
+    const cells = [cell(0), cell(0)];
+    const sheet = renderContactSheet({ cells, maxPixels: 20_000 });
+    const decoded = decodePng(sheet.bytes, 'narrow sheet');
+    expect(sheet.width).toBe(MIN_CONTACT_SHEET_CELL_WIDTH * 2 + 24);
+    expect(countPixels(decoded, BLACK)).toBe(2 * 20 * 10);
+    const reference = renderContactSheet({ cells: [cell(0, 360)], maxPixels: 20_000 });
+    expect(countPixels(decoded, WHITE)).toBe(
+      2 * countPixels(decodePng(reference.bytes, 'label'), WHITE),
+    );
+  });
+
   test('shrinks cells to stay inside the caller’s pixel budget', () => {
     const sheet = renderContactSheet({
-      cells: Array.from({ length: 12 }, (_, index) => cell(index * 250, 80, 40)),
+      cells: Array.from({ length: 12 }, (_, index) => cell(index * 250, 360, 180)),
       maxPixels: 250_000,
     });
 
