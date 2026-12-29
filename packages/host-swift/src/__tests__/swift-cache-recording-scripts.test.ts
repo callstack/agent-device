@@ -14,14 +14,15 @@ const SWIFT_TYPECHECK_TIMEOUT_MS = 60_000;
 
 type TypecheckOutcome = { exitCode: number; stderr: string; source: string };
 
-// The three `swiftc -typecheck` invocations run in beforeAll, not in the test bodies: each is a
+// The two `swiftc -typecheck` invocations run in beforeAll, not in the test bodies: each is a
 // real compiler launch, and the unit slow-test gate budgets `packages/**` test cases far below one
 // compile. The snapshot-bridge and fold-helper
 // gates in platform-apple keep their native compiles out of test-case wall time the same way.
-// One beforeAll covers all three so the SDK probe and the two shared-source compiles are paid once
+// One beforeAll covers all three so the SDK probe and the shared-source compiles are paid once
 // per file rather than once per case.
 describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => {
   let outcomes: TypecheckOutcome[] = [];
+  let extraction: Awaited<ReturnType<typeof exerciseFrameExtraction>>;
   let exports: OverlayExportOutcome[] = [];
   let omissions: OmissionOutcome[] = [];
 
@@ -38,10 +39,6 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
         { source: path.join(recordingTestSupportDir, 'recording-inspect.swift'), extraSources: [] },
         {
           source: path.join(recordingScriptsDir, 'recording-overlay.swift'),
-          extraSources: [sharedSupport],
-        },
-        {
-          source: path.join(recordingScriptsDir, 'recording-frames.swift'),
           extraSources: [sharedSupport],
         },
       ];
@@ -64,6 +61,7 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
         dir,
       );
       exports = await exerciseOverlayExports(tools, dir);
+      extraction = await exerciseFrameExtraction(tools, dir);
       omissions = await exerciseOverlayReferenceOmission(tools, dir);
     },
     SWIFT_TYPECHECK_TIMEOUT_MS * 3 + 120_000,
@@ -77,8 +75,36 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
     assertTypechecked(outcomes, 'recording-overlay.swift');
   });
 
-  test('recording frames Swift script typechecks', () => {
-    assertTypechecked(outcomes, 'recording-frames.swift');
+  test('frame extraction preserves request order, rounded duplicates and skipped indices', () => {
+    const { frames, skipped } = extraction;
+    assert.deepEqual(
+      frames.map((f) => [f.index, f.requestedTimeMs, f.actualTimeMs]),
+      [
+        [0, 500, 500],
+        [2, 0, 0],
+        [3, 0.1, 0],
+        [4, 500, 500],
+      ],
+    );
+    assert.deepEqual(
+      skipped.map((f) => [f.index, f.requestedTimeMs]),
+      [
+        [1, 9000],
+        [5, 8000],
+      ],
+    );
+    for (const frame of frames) {
+      assert.equal(path.basename(frame.path), `frame-000${frame.index}.png`);
+      const { width, height } = PNG.sync.read(fs.readFileSync(frame.path));
+      assert.deepEqual([width, height], [360, 270]);
+    }
+  });
+
+  test('a failed PNG write aborts the batch without a partial manifest', () => {
+    const { failed } = extraction;
+    assert.equal(failed.exitCode, 1, failed.stderr);
+    assert.equal(failed.stdout, '');
+    assert.match(failed.stderr, /Could not write frame 0/);
   });
 
   for (const transform of ['identity', 'rot90-negative-origin', 'rot90-translated']) {
@@ -145,7 +171,7 @@ type OverlayExportOutcome = {
   markerDistance?: number;
 };
 
-type RecordingToolBinaries = { overlay: string; fixture: string; inspect: string };
+type RecordingToolBinaries = { frames: string; overlay: string; fixture: string; inspect: string };
 
 async function compileRecordingTools(
   compiler: string,
@@ -153,11 +179,13 @@ async function compileRecordingTools(
   sharedSupport: string,
   dir: string,
 ): Promise<RecordingToolBinaries> {
+  const frames = path.join(dir, 'frames');
   const overlay = path.join(dir, 'overlay');
   const fixture = path.join(dir, 'fixture');
   const inspect = path.join(dir, 'inspect');
   await Promise.all(
     [
+      [frames, path.join(recordingScriptsDir, 'recording-frames.swift'), sharedSupport],
       [overlay, path.join(recordingScriptsDir, 'recording-overlay.swift'), sharedSupport],
       [fixture, path.join(recordingTestSupportDir, 'recording-overlay-fixture.swift')],
       [inspect, path.join(recordingTestSupportDir, 'recording-inspect.swift')],
@@ -167,7 +195,27 @@ async function compileRecordingTools(
       });
     }),
   );
-  return { overlay, fixture, inspect };
+  return { frames, overlay, fixture, inspect };
+}
+
+async function exerciseFrameExtraction(tools: RecordingToolBinaries, dir: string) {
+  const input = path.join(dir, 'rot90-translated.mp4');
+  const extract = (output: string, times: string) =>
+    runCmd(tools.frames, ['--input', input, '--output-dir', output, '--times', times], {
+      allowFailure: true,
+      timeoutMs: 15_000,
+    });
+  const result = await extract(path.join(dir, 'samples'), '500,9000,0,0.1,500,8000');
+  assert.equal(result.exitCode, 0, result.stderr);
+  type Sample = { index: number; requestedTimeMs: number };
+  const manifest: {
+    frames: Array<Sample & { actualTimeMs: number; path: string }>;
+    skipped: Sample[];
+  } = JSON.parse(result.stdout);
+  const blocked = path.join(dir, 'blocked');
+  fs.mkdirSync(path.join(blocked, 'frame-0000.png'), { recursive: true });
+  const failed = await extract(blocked, '0,100,200');
+  return { ...manifest, failed };
 }
 
 async function exerciseOverlayExports(tools: RecordingToolBinaries, dir: string) {
