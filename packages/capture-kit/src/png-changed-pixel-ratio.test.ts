@@ -13,6 +13,17 @@ describe('computePngChangedPixelRatio', () => {
     ).toEqual({ status: 'compared', changedPixelRatio: 0 });
   });
 
+  test('counts a final blue change in distinct views of the same backing buffer', () => {
+    const bytes = new Uint8Array(16);
+    bytes[14] = 9;
+    expect(
+      computePngChangedPixelRatio(
+        { width: 2, height: 1, data: bytes.subarray(0, 8) },
+        { width: 2, height: 1, data: bytes.subarray(8) },
+      ),
+    ).toEqual({ status: 'compared', changedPixelRatio: 0.5 });
+  });
+
   test('counts a pixel whose blue channel alone moved', () => {
     const blue = paintPng(
       solidPng(4, 4, BLACK),
@@ -41,7 +52,22 @@ describe('computePngChangedPixelRatio', () => {
 
   test('refuses a ratio across frames of different shapes', () => {
     expect(
-      computePngChangedPixelRatio(pixels(solidPng(4, 4, BLACK)), pixels(solidPng(4, 8, BLACK))),
+      computePngChangedPixelRatio(pixels(solidPng(4, 4, BLACK)), pixels(solidPng(2, 8, BLACK))),
     ).toEqual({ status: 'dimension_mismatch' });
+  });
+
+  test('rejects unequal data lengths for matching dimensions', () => {
+    const frame = pixels(solidPng(2, 1, BLACK));
+    expect(computePngChangedPixelRatio(frame, { ...frame, data: frame.data.subarray(4) })).toEqual({
+      status: 'dimension_mismatch',
+    });
+  });
+
+  test('returns zero for empty frames before comparing data lengths', () => {
+    const empty = { width: 0, height: 1, data: new Uint8Array() };
+    expect(computePngChangedPixelRatio(empty, { ...empty, data: new Uint8Array(4) })).toEqual({
+      status: 'compared',
+      changedPixelRatio: 0,
+    });
   });
 });

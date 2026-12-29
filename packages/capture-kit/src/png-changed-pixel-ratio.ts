@@ -31,6 +31,9 @@ export function computePngChangedPixelRatio(
   if (first.data.length !== second.data.length) {
     return { status: 'dimension_mismatch' };
   }
+  if (Buffer.compare(first.data, second.data) === 0) {
+    return { status: 'compared', changedPixelRatio: 0 };
+  }
 
   let changedPixels = 0;
   for (let offset = 0; offset + 3 < first.data.length; offset += 4) {
