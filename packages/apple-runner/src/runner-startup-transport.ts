@@ -26,6 +26,7 @@ import {
 } from './runner-error-classification.ts';
 import {
   type RunnerCommand,
+  RUNNER_ERROR_REASONS,
   requireTokenEnforcingRunner,
   type RunnerEndpoint,
 } from './runner-contract.ts';
@@ -93,7 +94,8 @@ const RUNNER_CONNECT_REQUEST_TIMEOUT_MS = 20_000;
 
 /**
  * Retries one command until the runner answers. The reply is proven to come from a runner that
- * enforces its token; a runner that does not is refused, never retried.
+ * enforces its token. An answer without one is refused, and is retried only while the launch has yet
+ * to report its listener, when another program may be the one answering (#6075).
  */
 export async function waitForRunner(
   device: DeviceInfo,
@@ -258,11 +260,31 @@ async function attemptRunnerConnection(params: {
   setLastError: (error: unknown) => void;
 }): Promise<Response | null> {
   await ensureRunnerAttemptCanStart(params);
+  // Read before the send: an answer to a request sent while the listener was not up yet comes from
+  // another program that holds the port, not from this runner (#6075).
+  const listenerPending =
+    params.session?.state === 'starting' && params.session.startupRetryWake?.aborted === false;
 
-  const primary = await tryPrimaryRunnerRoute(params);
-  if (primary.response) return primary.response;
+  const attempt = { ...params, listenerPending };
+  const primary = await tryPrimaryRunnerRoute(attempt);
+  const response =
+    primary.response ?? (await tryRefreshedDeviceTunnel(attempt, primary.usedCachedTunnelIp));
+  const refusal = response && listenerPending ? runnerTokenRefusal(response) : undefined;
+  if (!refusal) return response;
 
-  return await tryRefreshedDeviceTunnel(params, primary.usedCachedTunnelIp);
+  // The next attempt reads the launch log first, so a failed bind is reported as its own cause.
+  params.setLastError(refusal);
+  await response?.body?.cancel().catch(() => {});
+  return null;
+}
+
+function runnerTokenRefusal(response: Response): unknown {
+  try {
+    requireTokenEnforcingRunner(response);
+    return undefined;
+  } catch (error) {
+    return error;
+  }
 }
 
 async function ensureRunnerAttemptCanStart(params: {
@@ -318,6 +340,7 @@ async function tryPrimaryRunnerRoute(params: {
   endpoint: RunnerEndpoint;
   command: RunnerCommand;
   timeoutMs: number;
+  listenerPending: boolean;
   route: RunnerCommandRoute;
   resolveRoute: RunnerRouteResolver;
   signal?: AbortSignal;
@@ -339,6 +362,7 @@ async function tryPrimaryRunnerRoute(params: {
       command: params.command,
       endpoint: params.endpoint,
       timeoutMs: params.timeoutMs,
+      listenerPending: params.listenerPending,
       signal: params.signal,
       attemptDeadline: params.attemptDeadline,
       onUsbmuxUnattached: params.markUsbmuxUnattached,
@@ -370,6 +394,7 @@ async function tryRefreshedDeviceTunnel(
     endpoint: RunnerEndpoint;
     command: RunnerCommand;
     timeoutMs: number;
+    listenerPending: boolean;
     resolveRoute: RunnerRouteResolver;
     signal?: AbortSignal;
     attemptDeadline?: Deadline;
@@ -386,6 +411,7 @@ async function tryRefreshedDeviceTunnel(
     command: params.command,
     endpoint: params.endpoint,
     timeoutMs: params.timeoutMs,
+    listenerPending: params.listenerPending,
     signal: params.signal,
     attemptDeadline: params.attemptDeadline,
     onError: params.setLastError,
@@ -416,6 +442,7 @@ async function tryRunnerRoute(
     command: RunnerCommand;
     endpoint: RunnerEndpoint;
     timeoutMs: number;
+    listenerPending: boolean;
     signal?: AbortSignal;
     attemptDeadline?: Deadline;
     onUsbmuxUnattached?: () => void;
@@ -429,6 +456,7 @@ async function tryRunnerRoute(
       command: params.command,
       timeoutMs: Math.min(RUNNER_CONNECT_REQUEST_TIMEOUT_MS, remainingMs),
       signal: params.signal,
+      closeConnection: params.listenerPending,
     });
   } catch (error) {
     if (params.signal?.aborted || isRequestCanceledError(error)) {
@@ -525,7 +553,12 @@ function buildRunnerConnectError(params: {
     device,
     port,
   });
-  if (!launchLogCause && lastError instanceof AppError && shouldRetainRunnerSession(lastError))
+  if (
+    !launchLogCause &&
+    lastError instanceof AppError &&
+    (shouldRetainRunnerSession(lastError) ||
+      lastError.details?.reason === RUNNER_ERROR_REASONS.tokenUnsupported.reason)
+  )
     return lastError;
   const error = new AppError('COMMAND_FAILED', launchLogCause?.message ?? message, {
     port,
