@@ -13,10 +13,9 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { assertAndroidLogPackageSafe } from '../logs/package-name.ts';
 
-type RecoveryContext = Readonly<{
-  reason: 'inactive' | 'stale-active';
-  trackedPid?: string;
-}>;
+type RecoveryContext =
+  | Readonly<{ reason: 'inactive' }>
+  | Readonly<{ reason: 'stale-active'; trackedPid: string; currentPid: string }>;
 
 export async function dumpAndroidNetworkTraffic(
   host: PlatformRuntimeHost,
@@ -30,7 +29,7 @@ export async function dumpAndroidNetworkTraffic(
   const context = await recoveryContext(host, device, input, signal);
   if (context && input.appBundleId) {
     assertAndroidLogPackageSafe(input.appBundleId);
-    const recovered = await recoverPackageTraffic(host, device, input.appBundleId, signal);
+    const recovered = await recoverPackageTraffic(host, device, input.appBundleId, context, signal);
     if (recovered) {
       const recoveryScan = await readNetworkScan(
         recovered.text,
@@ -102,7 +101,7 @@ async function recoveryContext(
   if (!trackedPid) return undefined;
   const currentPid = await resolveAndroidPid(host, device.id, input.appBundleId, signal);
   if (!currentPid || currentPid === trackedPid) return undefined;
-  return { reason: 'stale-active', trackedPid };
+  return { reason: 'stale-active', trackedPid, currentPid };
 }
 
 function trackedAndroidPid(
@@ -116,9 +115,13 @@ async function recoverPackageTraffic(
   host: PlatformRuntimeHost,
   device: DeviceInfo,
   appBundleId: string,
+  context: RecoveryContext,
   signal: AbortSignal,
 ): Promise<{ text: string; pids: readonly string[] } | undefined> {
-  const currentPid = await resolveAndroidPid(host, device.id, appBundleId, signal);
+  const currentPid =
+    context.reason === 'stale-active'
+      ? context.currentPid
+      : await resolveAndroidPid(host, device.id, appBundleId, signal);
   const result = await runOptionalRecoveryCommand(
     host,
     {
