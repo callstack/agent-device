@@ -1,4 +1,4 @@
-import type { Rect, SnapshotCaptureScale, SnapshotViewportSize } from './snapshot.ts';
+import type { Point, Rect, SnapshotCaptureScale, SnapshotViewportSize } from './snapshot.ts';
 
 /**
  * CoreGraphics' `CGRectInfinite`, spelled in the four doubles Apple builds it from. This is what a
@@ -143,6 +143,19 @@ export function unionRects(rects: readonly Rect[]): Rect {
 /** Point-in-rect with inclusive edges on all four bounds. */
 export function containsPoint(rect: Rect, x: number, y: number): boolean {
   return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+}
+
+/** Whether a finite visible point lies inside `frame` (and `viewport`, when given) and outside `clip`. */
+export function pointEscapesClip(
+  point: Point | undefined,
+  frame: Rect | undefined,
+  clip: Rect | undefined,
+  viewport?: Rect,
+): boolean {
+  if (!point || !clip || !isPositiveFiniteRect(frame)) return false;
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  if (viewport && !containsPoint(viewport, point.x, point.y)) return false;
+  return containsPoint(frame, point.x, point.y) && !containsPoint(clip, point.x, point.y);
 }
 
 /**

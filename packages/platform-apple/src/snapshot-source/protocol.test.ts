@@ -208,7 +208,7 @@ test('wire vocabulary guard keeps TS and Objective-C literals aligned', async ()
   assert.match(nativeSource, /^#define SNAPSHOT_BRIDGE_PROTOCOL_VERSION 1$/m);
   assert.match(
     nativeSource,
-    /^#define SNAPSHOT_BRIDGE_SOURCE_VERSION @"agent-device-simulator-ax-v1\.10\.0"$/m,
+    /^#define SNAPSHOT_BRIDGE_SOURCE_VERSION @"agent-device-simulator-ax-v1\.11\.0"$/m,
   );
   for (const key of [
     ...wireVocabulary.requestKeys,
