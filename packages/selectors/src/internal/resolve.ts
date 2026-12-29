@@ -178,7 +178,7 @@ export function formatSelectorFailure(
 }
 
 type DisambiguationState = {
-  best: SnapshotNode | null;
+  best: SnapshotNode;
   bestVisible: boolean;
   tie: boolean;
 };
@@ -199,12 +199,13 @@ function disambiguateMatches(
   nodes: SnapshotState['nodes'],
   candidates: readonly SnapshotNode[],
 ): { node: SnapshotNode; tiebreak: DisambiguationTiebreak } | null {
-  const state: DisambiguationState = { best: null, bestVisible: false, tie: false };
   const isVisible = createSnapshotVisibility(nodes).isVisibleOnScreen;
-  for (const node of candidates) {
-    accumulateDisambiguationCandidate(state, node, isVisible);
+  const best = candidates[0]!;
+  const state: DisambiguationState = { best, bestVisible: isVisible(best), tie: false };
+  for (let i = 1; i < candidates.length; i += 1) {
+    accumulateDisambiguationCandidate(state, candidates[i]!, isVisible);
   }
-  if (state.tie || !state.best) return null;
+  if (state.tie) return null;
   const tiebreak = findDecidingTiebreak(candidates, state.best, isVisible);
   return tiebreak ? { node: state.best, tiebreak } : null;
 }
@@ -219,11 +220,6 @@ function accumulateDisambiguationCandidate(
   node: SnapshotNode,
   isVisible: (node: SnapshotNode) => boolean,
 ): void {
-  if (!state.best) {
-    state.best = node;
-    return;
-  }
-  state.bestVisible ||= isVisible(state.best);
   const nodeVisible = isVisible(node);
   if (nodeVisible !== state.bestVisible) {
     if (nodeVisible) {

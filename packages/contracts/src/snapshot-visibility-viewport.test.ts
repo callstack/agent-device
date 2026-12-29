@@ -57,10 +57,6 @@ test('collectViewportRects reports exactly what resolveViewportRect gathers when
 
   assert.deepEqual(collectViewportRects(nodes), [viewport]);
 
-  // A caller sharing this precomputed set across several `resolveViewportRect`
-  // calls (as `analyzeSelectorMatches` now does for its lazily-built
-  // visibility index) must get the identical answer a fresh, uncached call
-  // would — precomputing must not change which viewport wins.
   const target: Rect = { x: 20, y: 20, width: 40, height: 40 };
   assert.deepEqual(
     resolveViewportRect(nodes, target, collectViewportRects(nodes)),
