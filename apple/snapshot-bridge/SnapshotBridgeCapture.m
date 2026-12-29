@@ -37,6 +37,7 @@ id SnapshotNodeElement(NSDictionary *node)
 @property(nonatomic) BOOL truncated;
 #if AGENT_DEVICE_NATIVE_AX
 @property(nonatomic) BOOL readingRemote;
+@property(nonatomic) BOOL hasShareScene;
 #endif
 - (nullable NSDictionary *)read:(id)element depth:(NSUInteger)depth error:(NSError **)error;
 - (nullable NSDictionary *)materialize:(NSDictionary *)tree depth:(NSUInteger)depth nativeLevels:(NSUInteger)nativeLevels error:(NSError **)error;
@@ -58,7 +59,14 @@ static NSString *elementClass(NSDictionary *tree)
   pid_t pid = 0;
   if (!element || !getPid || getPid((__bridge const void *)element, &pid) || pid <= 0) return leaf;
   NSString *start = SnapshotBridgeProcessStartTime(pid);
-  if (!start || !(sharing ? isSimulatorSharingService(pid) : isSimulatorWebContent(pid))) return leaf;
+  if (!start) return leaf;
+  BOOL files = NO;
+  if (sharing) {
+    if (!isSimulatorSharingService(pid)) {
+      if (!self.hasShareScene || !isSimulatorSaveToFiles(pid)) return leaf;
+      files = YES;
+    }
+  } else if (!isSimulatorWebContent(pid)) return leaf;
   NSError *failure = nil;
   NSDictionary *root = [self read:element depth:depth error:&failure];
   if (!root && [failure.userInfo[@"accessibility-error"] isEqual:@(-25215)]) {
@@ -80,13 +88,24 @@ static NSString *elementClass(NSDictionary *tree)
       return empty;
     }
   }
+  // Editing adds a second window beside the scene. Drop only its empty gesture
+  // container paired with a live scene of the same process below.
+  if (sharing && children.count == 1 && [elementClass(children.firstObject) isEqual:@"UITrackingWindowView"]) {
+    NSArray *views = children.firstObject[kSnapshotChildren];
+    if (![children.firstObject[childCountKey] isEqual:@1] || views.count != 1 || ![elementClass(views.firstObject) isEqual:@"UIEditingOverlayGestureView"] ||
+        ![views.firstObject[childCountKey] isEqual:@0] || [views.firstObject[kSnapshotChildren] count]) return leaf;
+    NSMutableDictionary *empty = [leaf mutableCopy];
+    empty[@"emptySharingPid"] = @(pid);
+    return empty;
+  }
   NSString *expectedRoot = sharing ? @"UITransitionView" : @"WKAccessibilityWebPageObject";
   if (children.count != 1 || ![elementClass(children.firstObject) isEqual:expectedRoot] ||
       ![children.firstObject[kSnapshotChildren] count]) return leaf;
   NSMutableDictionary *page = [leaf mutableCopy];
   page[kSnapshotChildren] = children;
   page[childCountKey] = @1;
-  page[sharing ? @"sharingPid" : @"webContentPid"] = @(pid);
+  if (sharing && !files) self.hasShareScene = YES;
+  page[files ? @"filesPid" : (sharing ? @"sharingPid" : @"webContentPid")] = @(pid);
   return page;
 }
 #endif
@@ -156,7 +175,7 @@ static NSString *elementClass(NSDictionary *tree)
     return bounded;
   }
 #if AGENT_DEVICE_NATIVE_AX
-  if (self.readingRemote && (withheld || (!tree[@"webContentPid"] && !tree[@"sharingPid"] && [elementClass(tree) isEqual:@"AXRemoteElement"]))) {
+  if (self.readingRemote && (withheld || (!tree[@"webContentPid"] && !tree[@"sharingPid"] && !tree[@"filesPid"] && [elementClass(tree) isEqual:@"AXRemoteElement"]))) {
     if (error) *error = [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorMalformedContinuation userInfo:nil];
     return nil;
   }
@@ -215,7 +234,8 @@ static NSString *elementClass(NSDictionary *tree)
 #if AGENT_DEVICE_NATIVE_AX
   if (materialized.count == 2 && [elementClass(tree) isEqual:@"_UIScenePresentationView"]) {
     for (NSUInteger i = 0; i < 2; i++) {
-      if ([materialized[i][@"emptySharingPid"] isEqual:materialized[1-i][@"sharingPid"]]) {
+      NSDictionary *scene = materialized[1-i];
+      if ([materialized[i][@"emptySharingPid"] isEqual:scene[@"sharingPid"] ?: scene[@"filesPid"]]) {
         [materialized removeObjectAtIndex:i];
         break;
       }

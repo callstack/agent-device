@@ -1132,3 +1132,24 @@ On INV-0292, an iPhone 17 running iOS 26.2 returned a SharingUIService
 hit at (157, 665). The More cell had role UIShareGroupActivityCell,
 identifier shareCell and local frame (106.667, 104.333, 82, 122.333).
 This probe did not press More or verify the Apps panel.
+
+### Save to Files navigation, iPhone 17, iOS 27.0
+
+A slim simulator with the apps exception displayed the picker but returned
+AX error -25215 for the extension. Hit tests inside the picker returned no
+element. The full simulator exposed SaveToFiles in a second scene. Its local
+origin was 62 points above the screen origin of the picker. Browse and Cancel
+both received touches in the extension process. UIKit also supplied an empty
+tracking window beside the live scene.
+
+The checkout CLI completed three Save to Files → Browse → Cancel cycles with
+`--settle`, including one after relaunch. The first cycle preceded the extra
+native check for an existing share scene. Each picker snapshot had one
+hittable control. Save stayed non-hittable. More and Done still settled after
+returning. Both final dismissals reported completed=false and no activity.
+The final app and job lists showed no runner. The fixture reported Apple's
+XCTTargetBootstrap. The extension had already launched during probing.
+
+On INV-0292, the slim iOS 26.2 simulator returned a Save to Files hit in the
+sharing service at (157, 795), with identifier actionGroupCell and local
+frame (106.67, 228.33, 82, 138.33). The probe did not open the picker.

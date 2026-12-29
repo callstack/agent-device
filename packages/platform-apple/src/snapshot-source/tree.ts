@@ -25,6 +25,7 @@ const ATTRIBUTE = Object.freeze({
   userInteractionEnabled: 'XC_kAXXCAttributeIsUserInteractionEnabled',
   visiblePoint: 'XC_kAXXCAttributeVisiblePoint',
   sharingPid: 'sharingPid',
+  filesPid: 'filesPid',
   webContentPid: 'webContentPid',
   webScreenCoordinates: 'webScreenCoordinates',
   children: 'XC_kAXXCAttributeChildren',
@@ -208,6 +209,7 @@ export function decodeSnapshotBridgeTree(
   const hostedRemoteLeaves: (Rect | undefined)[] = [];
   let sharing: number | undefined;
   let overlay: number | undefined;
+  let filesPid: number | undefined;
   let maxTraversalDepth = 0;
   for (const root of roots) {
     visitNode(root, undefined, 0, false);
@@ -230,7 +232,8 @@ export function decodeSnapshotBridgeTree(
   if (sharing) {
     if (envelope.truncated || envelope.refuseShareSheet)
       throw snapshotSourceError('unsupported', 'remote-content-boundary');
-    constrainShareControls(nodes, sharing, overlay);
+    if (filesPid) constrainFilesControls(nodes, filesPid);
+    else constrainShareControls(nodes, sharing, overlay);
   }
   const windowRoots = nodes.filter(isWindowRoot);
   const viewport = viewportFromRoot(windowRoots[0]);
@@ -282,7 +285,8 @@ export function decodeSnapshotBridgeTree(
       else if (node.rect)
         node.rect = { ...node.rect, x: node.rect.x + page.dx, y: node.rect.y + page.dy };
     }
-    const service = value[ATTRIBUTE.sharingPid];
+    const files = value[ATTRIBUTE.filesPid] !== undefined;
+    const service = files ? value[ATTRIBUTE.filesPid] : value[ATTRIBUTE.sharingPid];
     if (service !== undefined) {
       const presentation = parentIndex === undefined ? undefined : nodes[parentIndex];
       const scene =
@@ -294,11 +298,17 @@ export function decodeSnapshotBridgeTree(
       if (
         page ||
         overlay !== undefined ||
-        (sharing !== undefined && sharing !== service) ||
+        (files
+          ? !sharing ||
+            service === sharing ||
+            value[ATTRIBUTE.sharingPid] !== undefined ||
+            container?.role !== 'UIView' ||
+            container.identifier
+          : (sharing !== undefined && sharing !== service) ||
+            container?.identifier !== 'ShareSheet.RemoteContainerView') ||
         node.role !== REMOTE_ELEMENT_CLASS ||
         presentation?.role !== '_UIScenePresentationView' ||
         scene?.role !== SCENE_HOSTING_VIEW_CLASS ||
-        container?.identifier !== 'ShareSheet.RemoteContainerView' ||
         typeof service !== 'number' ||
         !Number.isSafeInteger(service) ||
         service <= 0 ||
@@ -315,7 +325,8 @@ export function decodeSnapshotBridgeTree(
         throw snapshotSourceError('unsupported', 'remote-content-boundary');
       }
       if (sharing !== undefined) overlay = index;
-      sharing = service;
+      if (files) filesPid = service;
+      else sharing = service;
       page = { pid: service, host, dx: host.x, dy: host.y };
       node.pid = service;
     }
@@ -335,7 +346,11 @@ export function decodeSnapshotBridgeTree(
     }
     if (page) {
       node.hittable =
-        (page.pid === sharing ? isShareControl(node) : isWebPressTarget(node)) &&
+        (page.pid === filesPid
+          ? isFilesControl(node)
+          : page.pid === sharing
+            ? isShareControl(node)
+            : isWebPressTarget(node)) &&
         isGeometricallyActionable(node.enabled !== false, node.rect, page.host);
     }
     nodes.push(interpretIosNode(node));
@@ -353,6 +368,30 @@ export function decodeSnapshotBridgeTree(
 
 export function isShareDone(node: RawSnapshotNode): boolean {
   return node.role === '_UIButtonBarButton' && node.label === 'Done' && !node.identifier;
+}
+
+export function isFilesControl(node: RawSnapshotNode): boolean {
+  return (
+    (node.role === 'UIAccessibilityBackButtonElement' &&
+      node.identifier === 'BackButton' &&
+      node.label === 'Browse') ||
+    (node.role === '_UIButtonBarButton' && !node.identifier && node.label === 'Cancel')
+  );
+}
+
+function constrainFilesControls(nodes: RawSnapshotNode[], pid: number) {
+  const targets = nodes.filter((n) => n.pid === pid && isFilesControl(n));
+  const target = targets.length === 1 ? targets[0] : undefined;
+  const bar = target?.parentIndex === undefined ? undefined : nodes[target.parentIndex];
+  if (
+    !target ||
+    bar?.pid !== pid ||
+    bar.role !== 'DocumentManagerExecutables.DOCNavigationBar' ||
+    bar.identifier !== 'FullDocumentManagerViewControllerNavigationBar' ||
+    !nodes.some((n) => n.pid === pid && n.identifier === 'DOCPicker.filenameTextField')
+  )
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  for (const node of nodes) if (node !== target) node.hittable = false;
 }
 
 function constrainShareControls(
@@ -408,7 +447,7 @@ export function isShareControl(node: RawSnapshotNode): boolean {
   return (
     node.role === 'UIActivityActionHorizontalCell' &&
     node.identifier === 'actionGroupCell' &&
-    node.label === 'Copy'
+    (node.label === 'Copy' || node.label === 'Save to Files')
   );
 }
 

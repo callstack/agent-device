@@ -50,11 +50,11 @@ async function setup(node: typeof copy | typeof dismiss = copy, at = point, stac
   const nodes = [
     { index: 0, pid: 13, type: 'Other', role: '_UIScenePresentationView' },
     sheet,
-    { ...copy, rect: { ...copy.rect, x: 29, y: 700 } },
+    { ...(node.role === copy.role ? node : copy), rect: { ...copy.rect, x: 29, y: 700 } },
     dismiss,
     ...(stacked
       ? [
-          { ...sheet, index: 4, rect: dismiss.rect },
+          { ...sheet, index: 4, pid: node.pid, rect: dismiss.rect },
           { ...node, index: 5 },
         ]
       : []),
@@ -79,6 +79,7 @@ async function setup(node: typeof copy | typeof dismiss = copy, at = point, stac
     nativeHitTest,
     captureForegroundOwner,
     original: snapshot(nodes.slice(0, 4)),
+    view: snapshot(nodes),
     probe: () =>
       binding.operations.querySelector({
         probe: 'touchReceiver',
@@ -161,4 +162,61 @@ test('Done discloses an already delivered tap if observation fails for another r
   });
   expect(b.captureForegroundOwner).toHaveBeenCalledTimes(2);
   expect(delivered).toHaveBeenCalledExactlyOnceWith(13, 42);
+});
+
+test('Files navigation tracks host, sharing service and picker separately', async () => {
+  const picker = { ...done, pid: 91, label: 'Cancel' };
+  const at = { x: 38, y: 100 };
+  const cancel = await setup(picker, at, true);
+  const browse = await setup(
+    {
+      ...picker,
+      label: 'Browse',
+      role: 'UIAccessibilityBackButtonElement',
+      identifier: 'BackButton',
+    },
+    at,
+    true,
+  );
+  const open = await setup({ ...copy, label: 'Save to Files' });
+  open.captureForegroundOwner.mockResolvedValueOnce(browse.view);
+  browse.captureForegroundOwner.mockResolvedValueOnce(cancel.view);
+  cancel.captureForegroundOwner.mockResolvedValueOnce(cancel.original);
+  for (const step of [open, browse, cancel]) {
+    await step.probe();
+    await step.tap();
+  }
+  expect(delivered.mock.calls).toEqual([
+    [13, 42],
+    [13, 91],
+    [13, 91],
+  ]);
+});
+
+test('the picker cannot save or switch services while browsing', async () => {
+  const at = { x: 38, y: 100 };
+  const picker = { ...done, pid: 91 };
+  const save = await setup(
+    { ...picker, label: 'Save', identifier: 'DOCPicker.actionButton' },
+    at,
+    true,
+  );
+  await expect(save.probe()).rejects.toMatchObject(refused);
+  const other = await setup({ ...picker, pid: 92, label: 'Cancel' }, at, true);
+  const b = await setup(
+    {
+      ...picker,
+      label: 'Browse',
+      role: 'UIAccessibilityBackButtonElement',
+      identifier: 'BackButton',
+    },
+    at,
+    true,
+  );
+  b.captureForegroundOwner.mockResolvedValueOnce(other.view);
+  await b.probe();
+  await expect(b.tap()).rejects.toMatchObject({
+    details: { dispatched: 'unknown', reason: 'share_sheet_navigation_unconfirmed' },
+  });
+  expect(delivered).toHaveBeenCalledExactlyOnceWith(13, 91);
 });

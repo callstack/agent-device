@@ -38,27 +38,29 @@ import {
   type NativeAxHit,
 } from '../native-ax/hit-test.ts';
 import type { AppleSnapshotRoute } from '../snapshot-route.ts';
-import { isShareControl, isShareDismiss, isShareDone } from '../snapshot-source/tree.ts';
+import {
+  isFilesControl,
+  isShareControl,
+  isShareDismiss,
+  isShareDone,
+} from '../snapshot-source/tree.ts';
 
 type ReceiverProof = Readonly<{
   app: string;
   point: Point;
   ownerPid: number;
   hit: NativeAxHit;
-  shareAction?: 'remote' | 'dismiss';
+  sheetPid?: number;
 }>;
 
-function topShareScene(tree: readonly RawSnapshotNode[], ownerPid: number) {
-  for (let i = tree.length - 1; i >= 0; i--) {
-    const n = tree[i];
-    if (
-      n?.role === 'AXRemoteElement' &&
+function shareScenes(tree: readonly RawSnapshotNode[], ownerPid: number) {
+  return tree.filter(
+    (n) =>
+      n.role === 'AXRemoteElement' &&
       n.pid !== ownerPid &&
       n.parentIndex !== undefined &&
-      tree[n.parentIndex]?.role === '_UIScenePresentationView'
-    )
-      return n;
-  }
+      tree[n.parentIndex]?.role === '_UIScenePresentationView',
+  );
 }
 
 function refuse(reason: string): never {
@@ -134,11 +136,15 @@ export function bindNativeSimulatorInput(
     // Interactive presentation can hide duplicate receivers. Compare the complete acquisition.
     const tree = prior ? readSnapshotCompleteTree(snapshot) : snapshot.nodes;
     if (!tree) refuse('no receiver tree');
-    const sheet = topShareScene(tree, pid);
+    const scenes = shareScenes(tree, pid);
+    const sheet = scenes.at(-1);
+    const sheetPid = scenes[0]?.pid;
     if (sheet) {
-      if (!prior || !sheet.rect || !sheet.pid || app === SPRINGBOARD_BUNDLE_ID)
+      if (!prior || !sheetPid || !sheet.rect || !sheet.pid || app === SPRINGBOARD_BUNDLE_ID)
         refuse('no share sheet proof');
-      const remote = hit.pid === sheet.pid && isShareControl(hit.node);
+      const remote =
+        hit.pid === sheet.pid &&
+        (sheet.pid === sheetPid ? isShareControl(hit.node) : isFilesControl(hit.node));
       const dismiss = hit.pid === pid && isShareDismiss(hit.node);
       if ((!remote && !dismiss) || inside(sheet.rect, x, y) !== remote)
         refuse('unverified share sheet action');
@@ -158,7 +164,7 @@ export function bindNativeSimulatorInput(
         point,
         hit,
         ownerPid: pid,
-        shareAction: remote ? 'remote' : 'dismiss',
+        sheetPid,
       };
       return {
         proof,
@@ -188,19 +194,19 @@ export function bindNativeSimulatorInput(
   ) {
     const { proof, nodes, matched } = await receiver(app, point, signal, snapshot);
     if (
-      'shareAction' in proof ||
+      'sheetPid' in proof ||
       matched.identifier !== identifier ||
       nodes?.filter((n) => n.identifier === identifier).length !== 1
     )
       refuse('target changed or is ambiguous');
     return { proof, matched };
   }
-  async function press({ point, hit, ownerPid, shareAction }: ReceiverProof, durationMs: number) {
+  async function press({ point, hit, ownerPid, sheetPid }: ReceiverProof, durationMs: number) {
     if (!route.nativeHitTest) refuse('receiver probe is unavailable');
     const { pid, node } = hit;
     await sendSimulatorContact({
       // SharingUIService receives its own touches. WebKit delivers through the host app.
-      ...(shareAction === 'remote' ? { sharingPid: pid } : {}),
+      ...(sheetPid && pid !== ownerPid ? { sharingPid: pid } : {}),
       ...target(ownerPid),
       beforeDispatch: async () => {
         const current = await route.nativeHitTest?.(device, ownerPid, point, signal);
@@ -221,37 +227,51 @@ export function bindNativeSimulatorInput(
       settledScroll: false,
     });
   }
-  // UIKit tears down the Apps scene asynchronously. Never repeat the delivered tap.
-  async function waitForShareSheet(proof: ReceiverProof) {
-    const deadline = performance.now() + 1200;
+  // UIKit keeps the old scene visible while an extension starts or tears down.
+  // Retry only observations. The tap already reached the verified process.
+  async function observeShareNavigation(proof: ReceiverProof) {
+    const { node, pid } = proof.hit;
+    const opening = node.label === 'Save to Files';
+    const browsing = isFilesControl(node) && node.identifier === 'BackButton';
+    if (!opening && !isFilesControl(node) && !isShareDone(node)) return;
+    const deadline = performance.now() + (opening ? 6000 : 1500);
     try {
       do {
         signal.throwIfAborted();
         try {
           const snapshot = await capture(proof.app, signal, true);
           const tree = readSnapshotCompleteTree(snapshot);
-          if (
-            !tree ||
-            portraitOwner(snapshot, proof.app)?.pid !== proof.ownerPid ||
-            topShareScene(tree, proof.ownerPid)?.pid !== proof.hit.pid
-          )
-            break;
-          if (!tree.some((n) => n.pid === proof.hit.pid && isShareDone(n))) return;
+          if (!tree || portraitOwner(snapshot, proof.app)?.pid !== proof.ownerPid) break;
+          const scenes = shareScenes(tree, proof.ownerPid);
+          if (scenes[0]?.pid !== proof.sheetPid) break;
+          const top = scenes.at(-1)?.pid;
+          if (opening || browsing) {
+            if (browsing && top !== pid) break;
+            if (
+              top !== proof.sheetPid &&
+              tree.some(
+                (n) =>
+                  n.pid === top &&
+                  n.hittable &&
+                  isFilesControl(n) &&
+                  (!browsing || n.label === 'Cancel'),
+              )
+            )
+              return;
+          } else if (scenes.length === 1) return;
         } catch (error) {
           if (
-            !(
-              error instanceof AppError &&
-              error.details?.snapshotRefusal === 'remote-content-boundary'
-            )
+            !(error instanceof AppError) ||
+            error.details?.snapshotRefusal !== 'remote-content-boundary'
           )
             throw error;
         }
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await new Promise((resolve) => setTimeout(resolve, 75));
       } while (performance.now() < deadline);
       throw new AppError(
         'OBSERVATION_UNAVAILABLE',
-        'Done was delivered but the original share sheet could not be verified.',
-        { reason: 'share_sheet_return_unconfirmed' },
+        'The tap was delivered but the next share sheet view could not be verified.',
+        { reason: 'share_sheet_navigation_unconfirmed' },
       );
     } catch (error) {
       throw discloseDispatchAfterSteps(error, 1);
@@ -651,14 +671,13 @@ export function bindNativeSimulatorInput(
           refuse('only single primary taps are supported');
         if (
           (proof.ownerPid !== proof.hit.pid ||
-            proof.shareAction ||
+            proof.sheetPid ||
             proof.app === SPRINGBOARD_BUNDLE_ID) &&
           options.holdMs !== 0
         )
           refuse('web, share sheet and SpringBoard targets support a single tap only');
         await press(proof, options.holdMs || 20);
-        if (proof.shareAction === 'remote' && isShareDone(proof.hit.node))
-          await waitForShareSheet(proof);
+        if (proof.sheetPid && proof.hit.pid !== proof.ownerPid) await observeShareNavigation(proof);
       },
       longPressPoint: async ({
         point,

@@ -24,6 +24,13 @@ test('share sheets require a verified scene, local coordinates and a selector pr
       pid?: number;
       title?: string;
       apps?: string[];
+      files?: {
+        pid?: number;
+        back?: boolean;
+        noField?: boolean;
+        wrongBar?: boolean;
+        alone?: boolean;
+      };
       panel?: { pid?: number; id?: string; compact?: boolean };
       id?: string;
       x?: number;
@@ -83,6 +90,39 @@ test('share sheets require a verified scene, local coordinates and a selector pr
         [children]: [wrap('_UISceneHostingView', wrap('_UIScenePresentationView', remote))],
       });
     }
+    if (options.files) {
+      const f = options.files;
+      const button = {
+        ...action,
+        [application]: f.back ? 'UIAccessibilityBackButtonElement' : '_UIButtonBarButton',
+        [label]: f.back ? 'Browse' : 'Cancel',
+        XC_kAXXCAttributeIdentifier: f.back ? 'BackButton' : undefined,
+      };
+      const bar = wrap('DocumentManagerExecutables.DOCNavigationBar', button, {
+        XC_kAXXCAttributeIdentifier: f.wrongBar
+          ? 'other'
+          : 'FullDocumentManagerViewControllerNavigationBar',
+      });
+      bar[children].push({
+        ...button,
+        [label]: 'Save',
+        XC_kAXXCAttributeIdentifier: 'DOCPicker.actionButton',
+      });
+      const transition = wrap('UITransitionView', bar, { [frame]: { ...screen, Height: 812 } });
+      if (!f.noField)
+        transition[children].push({
+          ...action,
+          XC_kAXXCAttributeIdentifier: 'DOCPicker.filenameTextField',
+        });
+      const remote = wrap('AXRemoteElement', transition, {
+        [frame]: { ...screen, Y: 62, Height: 812 },
+        filesPid: f.pid ?? 74,
+      });
+      if (f.alone) app[children].length = 0;
+      app[children].push(
+        wrap('UIView', wrap('_UISceneHostingView', wrap('_UIScenePresentationView', remote))),
+      );
+    }
     return decodeSnapshotBridgeTree(
       app,
       { truncated: options.truncated ?? false, refuseShareSheet: options.proof ?? false },
@@ -111,7 +151,19 @@ test('share sheets require a verified scene, local coordinates and a selector pr
       .map((n) => n.label),
     ['Done'],
   );
+  for (const back of [false, true]) {
+    const files = decode({ files: { back } }).nodes.filter((n) => n.hittable);
+    assert.deepEqual(
+      files.map((n) => [n.pid, n.label, n.rect?.y]),
+      [[74, back ? 'Browse' : 'Cancel', 292]],
+    );
+  }
+  assert.equal(decode({ title: 'Save to Files' }).nodes.at(-1)?.hittable, true);
   for (const options of [
+    { files: { pid: 73 } },
+    { files: { wrongBar: true } },
+    { files: { noField: true } },
+    { files: { alone: true } },
     { panel: { pid: 74 } },
     { panel: { id: 'another-view' } },
     { panel: { compact: true } },
