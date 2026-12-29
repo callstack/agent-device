@@ -103,11 +103,20 @@ function diffComparableLinesMyers(
   ];
 }
 
-function haveCommonLine(a: SnapshotComparableLine[], b: SnapshotComparableLine[]): boolean {
+const DISJOINT_CHECK_EDIT_DISTANCE = 32;
+
+function isDisjointReplacement(
+  a: SnapshotComparableLine[],
+  b: SnapshotComparableLine[],
+  distance: number,
+  foundMatch: boolean,
+): boolean {
+  // Let small edits finish without hashing. Any match already rules out a full replacement.
+  if (distance !== DISJOINT_CHECK_EDIT_DISTANCE || foundMatch) return false;
   const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
   const keys = new Set<string>();
   for (const line of shorter) keys.add(line.comparable);
-  return longer.some((line) => keys.has(line.comparable));
+  return !longer.some((line) => keys.has(line.comparable));
 }
 
 /**
@@ -127,9 +136,8 @@ function diffMiddleMyers(
   let foundMatch = false;
 
   for (let d = 0; d <= max; d += 1) {
-    // Let small edits finish without hashing. With no common key, Myers can only
-    // remove every old line and then add every new one, regardless of duplicates.
-    if (d === 32 && !foundMatch && !haveCommonLine(previous, current)) {
+    if (isDisjointReplacement(previous, current, d, foundMatch)) {
+      // Myers breaks ties by removing the old lines first.
       return [...previous.map(removedLine), ...current.map(addedLine)];
     }
     trace.push(v.slice(offset - d - 1, offset + d + 2));
@@ -137,7 +145,7 @@ function diffMiddleMyers(
       const read = (diagonal: number) => v[offset + diagonal]!;
       const start = shouldGoDown(read, k, d) ? read(k + 1) : read(k - 1) + 1;
       const x = followSnake(previous, current, start, start - k);
-      if (x > start) foundMatch = true;
+      foundMatch ||= x > start;
       v[offset + k] = x;
       if (x >= n && x - k >= m) {
         return backtrackMyers(trace, previous, current, n, m);
