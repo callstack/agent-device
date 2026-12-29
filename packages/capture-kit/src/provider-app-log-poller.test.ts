@@ -53,6 +53,26 @@ describe('provider app-log poller', () => {
     },
   );
 
+  test.each([
+    ['unchanged', 'a\nb\nc\n', []],
+    ['shorter suffix', 'b\nc\n', []],
+    ['shorter rolling window', 'c\nd\n', ['d\n']],
+    ['repeated append', 'a\nb\nc\nc\n', ['c\n']],
+  ] as const)('writes only new lines when the tail shows %s', async (_, current, expected) => {
+    const sleeps = deferredSleeps();
+    const writes: string[] = [];
+    const handle = await startProviderAppLogPoller(
+      pollerOptions(providerReader({ readLogs: async () => current }), {
+        existingTail: 'a\nb\nc\n',
+        writes,
+        sleeps,
+      }),
+    );
+    await vi.waitFor(() => expect(sleeps.hasPending(1_000)).toBe(true));
+    await handle.finish();
+    expect(writes).toEqual(expected);
+  });
+
   test('uses linear overlap matching for a near-limit tail without overlap', async () => {
     const sleeps = deferredSleeps();
     const writes: string[] = [];
