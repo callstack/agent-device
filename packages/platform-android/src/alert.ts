@@ -25,6 +25,15 @@ import { backAndroid, pressAndroid } from './input-actions.ts';
  * mechanics façade and break its merge-base closure budget (ADR-0019).
  */
 
+/**
+ * While a prompt's window slides in, the accessibility tree keeps answering its buttons at the
+ * slide's start position, and reads taken back to back all agree on that stale point. On a Pixel
+ * 10a (Android 17) the tree caught up about 0.5 s after the sheet appeared: the framework holds
+ * window geometry back while windows keep changing, for up to 450 ms
+ * (`AccessibilityWindowsPopulator`). Only reads further apart than that prove the button rests.
+ */
+const ANDROID_ALERT_PRESS_REST_MS = 600;
+
 type AndroidAlertOptions = {
   timeoutMs?: number;
   /** The daemon request's cancellation; the driver hands it to every capture and press seam. */
@@ -49,6 +58,7 @@ export async function handleAndroidAlert(
     platform: 'android',
     timeoutMs: options.timeoutMs,
     ...(options.signal ? { signal: options.signal } : {}),
+    pressRestMs: ANDROID_ALERT_PRESS_REST_MS,
     capture: (seam) =>
       withDiagnosticTimer('snapshot_capture', () => options.captureNodes(seam), {
         backend: 'android',
