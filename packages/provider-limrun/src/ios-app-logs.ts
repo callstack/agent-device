@@ -18,15 +18,9 @@ export function createLimrunIosAppLogReader(
   const metadataReads = new Set<Promise<void>>();
   let activeApp: string | undefined;
   let failure: Error | undefined;
-  const lines: string[] = [];
-  let bytes = 0;
+  const lines = createLogTail();
   const credentials = [`Bearer ${input.token}`];
-  const append = (line: string) => {
-    const scrubbed = safeInstanceErrorText(line, credentials);
-    lines.push(scrubbed);
-    bytes += Buffer.byteLength(scrubbed) + 1;
-    while (bytes > MAX_LOG_BYTES && lines.length) bytes -= Buffer.byteLength(lines.shift()!) + 1;
-  };
+  const append = (line: string) => lines.push(safeInstanceErrorText(line, credentials));
   const stop = () => {
     const owned = active;
     active = undefined;
@@ -43,8 +37,7 @@ export function createLimrunIosAppLogReader(
     owned.streams.push(systemStream);
     let executable: string | undefined;
     let metadataReady = false;
-    const pendingLines: string[] = [];
-    let pendingBytes = 0;
+    const pendingLines = createLogTail();
     consoleStream.on('line', (line) => {
       if (active === owned) append(line);
     });
@@ -54,9 +47,6 @@ export function createLimrunIosAppLogReader(
         if (matchesAppleLogTarget(line, app, executable)) append(line);
       } else {
         pendingLines.push(line);
-        pendingBytes += Buffer.byteLength(line) + 1;
-        while (pendingBytes > MAX_LOG_BYTES && pendingLines.length)
-          pendingBytes -= Buffer.byteLength(pendingLines.shift()!) + 1;
       }
     });
     for (const stream of owned.streams) {
@@ -87,13 +77,13 @@ export function createLimrunIosAppLogReader(
         executable =
           typeof info?.CFBundleExecutable === 'string' ? info.CFBundleExecutable : undefined;
         metadataReady = true;
-        for (const line of pendingLines)
+        for (const line of pendingLines.recent())
           if (matchesAppleLogTarget(line, app, executable)) append(line);
       } catch (error) {
         if (!signal.aborted && active === owned)
           failure = error instanceof Error ? error : new Error(String(error));
       } finally {
-        pendingLines.length = 0;
+        pendingLines.clear();
       }
     })();
     metadataReads.add(pending);
@@ -112,15 +102,13 @@ export function createLimrunIosAppLogReader(
       if (active?.app !== app) {
         stop();
         if (activeApp !== app) {
-          lines.length = 0;
-          bytes = 0;
+          lines.clear();
           activeApp = app;
         }
         try {
           // Read retained console history before subscribing; restarting the collector must not lose it.
           const history = await awaitWithSignal(input.client.appLogTail(app, limit), bounded);
-          lines.length = 0;
-          bytes = 0;
+          lines.clear();
           for (const line of history.split('\n')) if (line) append(line);
           start(app);
         } catch (error) {
@@ -128,12 +116,41 @@ export function createLimrunIosAppLogReader(
           throw error;
         }
       }
-      return lines.slice(-limit).join('\n');
+      return lines.recent(limit).join('\n');
     },
     [Symbol.asyncDispose]: async () => {
       lifetime.abort();
       stop();
       await Promise.all(metadataReads);
+    },
+  };
+}
+
+function createLogTail() {
+  let lines: string[] = [];
+  let head = 0;
+  let bytes = 0;
+  return {
+    push(line: string) {
+      lines.push(line);
+      bytes += Buffer.byteLength(line) + 1;
+      while (bytes > MAX_LOG_BYTES) {
+        bytes -= Buffer.byteLength(lines[head]!) + 1;
+        lines[head++] = '';
+      }
+      if (head * 2 >= lines.length) {
+        lines = lines.slice(head);
+        head = 0;
+      }
+    },
+    recent(limit = Infinity) {
+      const count = Math.trunc(limit) || 0;
+      return lines.slice(count > 0 ? Math.max(head, lines.length - count) : head - count);
+    },
+    clear() {
+      lines.length = 0;
+      head = 0;
+      bytes = 0;
     },
   };
 }

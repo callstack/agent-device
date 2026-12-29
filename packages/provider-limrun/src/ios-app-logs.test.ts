@@ -29,6 +29,8 @@ test('scrubs retained, live console, and buffered unified app logs', async () =>
   try {
     const retained = await reader.readLogs(app, 20, signal);
     consoleStream.emit('line', 'console ' + token);
+    systemStream.emit('line', unified + 'evicted');
+    systemStream.emit('line', 'x'.repeat(1024 * 1024 - Buffer.byteLength(unified + token) - 2));
     systemStream.emit('line', unified + token);
     await vi.waitFor(async () => {
       expect(await reader.readLogs(app, 20, signal)).toBe(
@@ -114,6 +116,50 @@ test('plaintext iOS log attachments keep console and bundle-ID system logs', asy
     expect(fetch).not.toHaveBeenCalled();
     expect(consoleStream.stop).not.toHaveBeenCalled();
     expect(systemStream.stop).not.toHaveBeenCalled();
+  } finally {
+    await reader[Symbol.asyncDispose]();
+  }
+});
+
+test('keeps the newest whole UTF-8 lines across evictions, disconnects and app changes', async () => {
+  const stream = () => Object.assign(new EventEmitter(), { stop: vi.fn() });
+  const first = stream();
+  const second = stream();
+  const third = stream();
+  const consoles = [first, second, third];
+  const reader = createLimrunIosAppLogReader(
+    {
+      apiUrl: 'http://127.0.0.1:8080/api',
+      token: 'syntheticInstanceCredential',
+      client: {
+        appLogTail: async (app: string) => app,
+        streamAppLog: () => consoles.shift(),
+        streamSyslog: stream,
+      },
+    } as unknown as Parameters<typeof createLimrunIosAppLogReader>[0],
+    async () => () => ({}),
+  );
+  const signal = new AbortController().signal;
+  const read = (limit = 10) => reader.readLogs('app', limit, signal);
+  const chunk = 'é'.repeat(128 * 1024 - 1);
+  try {
+    await read();
+    for (const id of '123456789') first.emit('line', id + chunk);
+    expect(await read()).toBe(['6', '7', '8', '9'].map((id) => id + chunk).join('\n'));
+    expect(await read(2)).toBe(`8${chunk}\n9${chunk}`);
+    first.emit('line', 'x'.repeat(1024 * 1024));
+    expect(await read()).toBe('');
+    first.emit('line', 'after overflow');
+    expect(await read()).toBe('after overflow');
+    first.emit('close');
+    await expect(read()).rejects.toThrow('Limrun log stream closed');
+    expect(first.stop).toHaveBeenCalledOnce();
+    expect(await read()).toBe('app');
+    second.emit('line', 'old');
+    expect(await reader.readLogs('next', 10, signal)).toBe('next');
+    second.emit('line', 'stale');
+    third.emit('line', 'live');
+    expect(await reader.readLogs('next', 10, signal)).toBe('next\nlive');
   } finally {
     await reader[Symbol.asyncDispose]();
   }
