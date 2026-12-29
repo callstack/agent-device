@@ -10,7 +10,12 @@ import {
   DEFAULT_ALERT_TIMEOUT_MS,
   MAX_ALERT_WINDOW_MS,
 } from '@agent-device/contracts/alert-contract';
-import { Deadline, type DeadlineClock, pollUntilSettled } from '@agent-device/host-kit/retry';
+import {
+  Deadline,
+  type DeadlineClock,
+  pollUntilSettled,
+  sleep,
+} from '@agent-device/host-kit/retry';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { successText } from '@agent-device/kernel/success-text';
 
@@ -71,6 +76,12 @@ export type TreeAlertDriver<
   timeoutMs?: number;
   /** The daemon request's cancellation, when the caller rides one; the only seam stop signal. */
   signal?: AbortSignal;
+  /**
+   * How long a chosen button's point must hold before it is pressed. A backend declares it when
+   * its tree can keep answering a point the button has already left: two reads this far apart
+   * must agree, because reads taken back to back agree on the stale point too.
+   */
+  pressRestMs?: number;
   capture: (seam: TreeAlertSeam) => Promise<TCapture>;
   findCandidate: (capture: TCapture) => TreeAlertObservation<TCandidate>;
   choose: (candidate: TCandidate, action: 'accept' | 'dismiss') => TreeAlertPress<TButton> | null;
@@ -241,20 +252,11 @@ async function actOnTreeAlert<
   if (driver.signal?.aborted) {
     throw createRequestCanceledError({ dispatched: 'no' });
   }
-  const candidate = polled.candidate;
-  const choice = driver.choose(candidate, action);
-  if (!choice) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      `alert ${action} found an alert but no button that clearly matches the action`,
-      {
-        reason: ALERT_REFUSAL_REASONS.buttonUndecided.reason,
-        dispatched: 'no',
-        alert: candidate.alert,
-        hint: 'Inspect alert get --json for the visible buttons, then press the choice you want by label/ref.',
-      },
-    );
-  }
+  const { candidate, choice } = await holdTreeAlertPress(
+    action,
+    driver,
+    chooseTreeAlertPress(action, driver, polled.candidate),
+  );
   // The press rides only the caller's cancellation: once the loop has chosen, the press is the
   // action itself, not a probe a budget may end. From the moment the press starts, every
   // caller-cancelled exit is typed `dispatched: unknown` — the device may already have received
@@ -281,6 +283,103 @@ async function actOnTreeAlert<
     ...(choice.kind === 'press' ? { coordinates: { x: choice.button.x, y: choice.button.y } } : {}),
     ...successText(`Alert ${action}ed`),
   };
+}
+
+type TreeAlertChosenPress<TCandidate, TButton extends TreeAlertButton> = Readonly<{
+  candidate: TCandidate;
+  choice: TreeAlertPress<TButton>;
+}>;
+
+/** The one choice the action's role names on this candidate, or the typed refusal to press. */
+function chooseTreeAlertPress<
+  TCapture,
+  TAlert extends AlertInfo & { buttons: string[] },
+  TButton extends TreeAlertButton,
+  TCandidate extends TreeAlertCandidate<TAlert, TButton>,
+  TPlatform extends AlertPlatform,
+>(
+  action: 'accept' | 'dismiss',
+  driver: TreeAlertDriver<TCapture, TAlert, TButton, TCandidate, TPlatform>,
+  candidate: TCandidate,
+): TreeAlertChosenPress<TCandidate, TButton> {
+  const choice = driver.choose(candidate, action);
+  if (choice) return { candidate, choice };
+  throw new AppError(
+    'COMMAND_FAILED',
+    `alert ${action} found an alert but no button that clearly matches the action`,
+    {
+      reason: ALERT_REFUSAL_REASONS.buttonUndecided.reason,
+      dispatched: 'no',
+      alert: candidate.alert,
+      hint: 'Inspect alert get --json for the visible buttons, then press the choice you want by label/ref.',
+    },
+  );
+}
+
+/**
+ * The acting leg's rest phase, for a backend that declares `pressRestMs`: the chosen button is
+ * pressed only at a point two reads that far apart agree on. Each later read chooses again on the
+ * alert it finds, and that alert is the one pressed, confirmed, and reported: when another alert
+ * replaced the first, its button is held the same way. A read with no alert, or with no single
+ * choice, refuses as the lookup would. A point still moving after the default alert window is
+ * refused, never pressed: a tap where the button was can land on another button of the same
+ * sheet. A fallback key has no point and is not held.
+ */
+async function holdTreeAlertPress<
+  TCapture,
+  TAlert extends AlertInfo & { buttons: string[] },
+  TButton extends TreeAlertButton,
+  TCandidate extends TreeAlertCandidate<TAlert, TButton>,
+  TPlatform extends AlertPlatform,
+>(
+  action: 'accept' | 'dismiss',
+  driver: TreeAlertDriver<TCapture, TAlert, TButton, TCandidate, TPlatform>,
+  first: TreeAlertChosenPress<TCandidate, TButton>,
+): Promise<TreeAlertChosenPress<TCandidate, TButton>> {
+  const restMs = driver.pressRestMs ?? 0;
+  if (restMs <= 0 || first.choice.kind !== 'press') return first;
+  const deadline = Deadline.fromTimeoutMs(DEFAULT_ALERT_TIMEOUT_MS);
+  let held = first;
+  for (;;) {
+    await sleep(restMs, driver.signal);
+    // Nothing was pressed yet, so a cancel during the hold is the clean pre-press exit.
+    if (driver.signal?.aborted) throw createRequestCanceledError({ dispatched: 'no' });
+    const observation = await observeTreeAlert(driver);
+    if (driver.signal?.aborted) throw createRequestCanceledError({ dispatched: 'no' });
+    if (observation.kind !== 'alert') throw lookupRefusal(action, observation);
+    const next = chooseTreeAlertPress(action, driver, observation.candidate);
+    if (next.choice.kind !== 'press' || pressesSamePoint(held.choice, next.choice)) return next;
+    if (deadline.isExpired()) {
+      throw new AppError(
+        'COMMAND_FAILED',
+        `alert ${action} refused: the alert button was still moving`,
+        {
+          reason: ALERT_REFUSAL_REASONS.buttonMoving.reason,
+          dispatched: 'no',
+          alert: next.candidate.alert,
+          hint: 'Nothing was pressed. Retry once the alert stops moving, or press the visible button by label/ref.',
+        },
+      );
+    }
+    held = next;
+  }
+}
+
+/**
+ * The same button at the same point. The rest of the alert is not compared: text that changes on
+ * every read, such as a countdown, does not move the button.
+ */
+function pressesSamePoint<TButton extends TreeAlertButton>(
+  left: TreeAlertPress<TButton>,
+  right: TreeAlertPress<TButton>,
+): boolean {
+  return (
+    left.kind === 'press' &&
+    right.kind === 'press' &&
+    left.button.label === right.button.label &&
+    left.button.x === right.button.x &&
+    left.button.y === right.button.y
+  );
 }
 
 /**

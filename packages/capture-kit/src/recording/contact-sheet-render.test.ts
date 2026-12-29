@@ -40,7 +40,7 @@ describe('formatContactSheetTimestamp', () => {
 describe('renderContactSheet', () => {
   test('encodes one grid whose bytes carry the reported size', () => {
     const sheet = renderContactSheet({
-      cells: [cell(0), cell(250)],
+      cells: [cell(0, CONTACT_SHEET_FRAME_WIDTH), cell(250, CONTACT_SHEET_FRAME_WIDTH)],
       maxPixels: 20_000_000,
     });
 
@@ -48,6 +48,35 @@ describe('renderContactSheet', () => {
     expect([decoded.width, decoded.height]).toEqual([sheet.width, sheet.height]);
     // Two cells in one row of four columns: padding, two cells, and the gap between them.
     expect(sheet.width).toBe(CONTACT_SHEET_FRAME_WIDTH * 2 + 8 * 3);
+  });
+
+  test('copies exact RGBA rows and resizes a same-width cell with a different height', () => {
+    const width = CONTACT_SHEET_FRAME_WIDTH;
+    const rowBytes = width * 4;
+    const data = new Uint8Array(rowBytes * 2 + 5).subarray(3, -2);
+    data.set([1, 2, 3, 4]);
+    data.set([5, 6, 7, 8], data.length - 4);
+    const taller = cell(250, width, 4);
+    taller.image.data.set([20, 40, 60, 1]);
+    taller.image.data.set([40, 60, 80, 3], rowBytes);
+
+    const sheet = renderContactSheet({
+      cells: [{ timeMs: 0, changedPixelRatio: 1, image: { width, height: 2, data } }, taller],
+      maxPixels: 100_000,
+    });
+
+    const decoded = decodePng(sheet.bytes, 'contact sheet');
+    const start = ((sheet.height - 8 - 2) * sheet.width + 8) * 4;
+    for (let row = 0; row < 2; row += 1) {
+      const offset = start + row * sheet.width * 4;
+      expect(decoded.data.subarray(offset, offset + rowBytes)).toEqual(
+        Buffer.from(data.subarray(row * rowBytes, (row + 1) * rowBytes)),
+      );
+    }
+    const second = start + rowBytes + 8 * 4;
+    expect([...decoded.data.subarray(second - 4, second + 4)]).toEqual([
+      17, 24, 39, 255, 30, 50, 70, 2,
+    ]);
   });
 
   test('burns a timestamp label above every cell', () => {
@@ -60,9 +89,30 @@ describe('renderContactSheet', () => {
     expect(countPixels(decoded, WHITE)).toBeGreaterThan(0);
   });
 
+  test('starts at the narrowest decoded width before trying smaller budget steps', () => {
+    const cells = [cell(0, 180, 360), cell(250, 165, 330)];
+    const sheet = renderContactSheet({ cells, maxPixels: 200_000 });
+    expect(sheet.cellWidth).toBe(165);
+    expect(sheet.width).toBe(165 * 2 + 24);
+    const smaller = renderContactSheet({ cells, maxPixels: sheet.width * sheet.height - 1 });
+    expect(smaller.cellWidth).toBe(160);
+  });
+
+  test('reserves room for full timestamps without enlarging narrow frames', () => {
+    const cells = [cell(0), cell(0)];
+    const sheet = renderContactSheet({ cells, maxPixels: 20_000 });
+    const decoded = decodePng(sheet.bytes, 'narrow sheet');
+    expect(sheet.width).toBe(MIN_CONTACT_SHEET_CELL_WIDTH * 2 + 24);
+    expect(countPixels(decoded, BLACK)).toBe(2 * 20 * 10);
+    const reference = renderContactSheet({ cells: [cell(0, 360)], maxPixels: 20_000 });
+    expect(countPixels(decoded, WHITE)).toBe(
+      2 * countPixels(decodePng(reference.bytes, 'label'), WHITE),
+    );
+  });
+
   test('shrinks cells to stay inside the caller’s pixel budget', () => {
     const sheet = renderContactSheet({
-      cells: Array.from({ length: 12 }, (_, index) => cell(index * 250, 80, 40)),
+      cells: Array.from({ length: 12 }, (_, index) => cell(index * 250, 360, 180)),
       maxPixels: 250_000,
     });
 

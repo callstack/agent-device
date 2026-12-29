@@ -31,6 +31,7 @@ export async function completeAppleRecording(params: {
   try {
     finalization = await host.screenRecording.finalize.complete({
       outputPath: snapshot.outPath,
+      startedAt: snapshot.startedAt,
       showTouches:
         snapshot.invalidatedReason || snapshot.overlaySkipped ? false : snapshot.showTouches,
       gestureEvents: snapshot.gestureEvents,
@@ -94,6 +95,7 @@ export async function finalizeAppleRecordingFromCollected(
     finalization = await asAppErrorAsync(() =>
       host.screenRecording.finalize.complete({
         outputPath: exportPath,
+        startedAt: snapshot.startedAt,
         showTouches:
           overlayUnavailability === undefined && !snapshot.overlaySkipped && snapshot.showTouches,
         gestureEvents: snapshot.gestureEvents,

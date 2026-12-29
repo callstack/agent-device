@@ -37,6 +37,7 @@ vi.mock('@agent-device/capture-kit/recording-overlay', async (importOriginal) =>
 // the next pass for the wrong reason. Restore the hoisted defaults and clear history per test; the
 // per-test mockRejectedValueOnce/mockResolvedValueOnce overrides run after this and still win.
 beforeEach(() => {
+  telemetry.mockClear();
   overlay.mockReset().mockResolvedValue(undefined);
   video.stable.mockReset().mockResolvedValue(undefined);
   video.playable.mockReset().mockResolvedValue(true);
@@ -47,6 +48,7 @@ beforeEach(() => {
 test('requires stable playable media before publishing finalization telemetry', async () => {
   const result = await createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
     outputPath: '/tmp/capture.mp4',
+    startedAt: 1_700_000_000_000,
     showTouches: false,
     gestureEvents: [],
     targetLabel: 'test recording',
@@ -57,6 +59,13 @@ test('requires stable playable media before publishing finalization telemetry', 
     host: expect.objectContaining({ cwd: process.cwd() }),
     deadline: expect.any(Deadline),
   });
+  expect(telemetry).toHaveBeenCalledWith({
+    recording: {
+      outPath: '/tmp/capture.mp4',
+      startedAt: 1_700_000_000_000,
+      gestureEvents: [],
+    },
+  });
   expect(result).toEqual({ telemetryPath: '/tmp/capture.telemetry.json' });
 });
 
@@ -66,6 +75,7 @@ test('names the retry and the escape for a recording that never became playable'
   await expect(
     createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
       outputPath: '/tmp/capture.mp4',
+      startedAt: 1_700_000_000_000,
       showTouches: false,
       gestureEvents: [],
       targetLabel: 'test recording',
@@ -91,6 +101,7 @@ test('a validator compile that outlasts the budget reaches the caller as its own
   await expect(
     createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
       outputPath: '/tmp/capture.mp4',
+      startedAt: 1_700_000_000_000,
       showTouches: false,
       gestureEvents: [],
       targetLabel: 'test recording',
@@ -102,6 +113,7 @@ test('a validator compile that outlasts the budget reaches the caller as its own
 test('burns touches into a playable recording without a warning', async () => {
   const result = await createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
     outputPath: '/tmp/capture.mp4',
+    startedAt: 1_700_000_000_000,
     showTouches: true,
     gestureEvents: [{ kind: 'tap', tMs: 500, x: 10, y: 20 }],
     targetLabel: 'test recording',
@@ -114,6 +126,7 @@ test('burns touches into a playable recording without a warning', async () => {
 test('hands the caller fps to the touch overlay', async () => {
   await createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
     outputPath: '/tmp/capture.mp4',
+    startedAt: 1_700_000_000_000,
     showTouches: true,
     gestureEvents: [{ kind: 'tap', tMs: 500, x: 10, y: 20 }],
     fps: 15,
@@ -135,6 +148,7 @@ test('the overlay budget covers the playability checks that run before the overl
 
     await createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
       outputPath: '/tmp/capture.mp4',
+      startedAt: 1_700_000_000_000,
       showTouches: true,
       gestureEvents: [{ kind: 'tap', tMs: 500, x: 10, y: 20 }],
       targetLabel: 'test recording',
@@ -164,6 +178,7 @@ test('a recording confirmed playable as the budget runs out is not refused by a 
     await expect(
       createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
         outputPath: '/tmp/capture.mp4',
+        startedAt: 1_700_000_000_000,
         showTouches: false,
         gestureEvents: [],
         targetLabel: 'test recording',
@@ -189,6 +204,7 @@ test('#2707 reports a dropped overlay and keeps the raw when compositing throws'
 
   const result = await createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
     outputPath: '/tmp/capture.mp4',
+    startedAt: 1_700_000_000_000,
     showTouches: true,
     gestureEvents: [{ kind: 'tap', tMs: 500, x: 10, y: 20 }],
     targetLabel: 'test recording',
@@ -211,6 +227,7 @@ test('#2707 reports a warning when a composited recording turns unplayable after
 
   const result = await createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
     outputPath: '/tmp/capture.mp4',
+    startedAt: 1_700_000_000_000,
     showTouches: true,
     gestureEvents: [{ kind: 'tap', tMs: 500, x: 10, y: 20 }],
     targetLabel: 'test recording',

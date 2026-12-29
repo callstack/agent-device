@@ -1,7 +1,8 @@
 import XCTest
 
-// XCTest key events can temporarily minimize the iOS 27 simulator keyboard. Wait for
-// the layout to recover after successful typing without sending another key (#5658).
+// XCTest key events can temporarily minimize the iOS software keyboard, on a simulator and on a
+// physical device. Wait for the layout to recover after successful typing without sending
+// another key (#5658).
 extension RunnerTests {
   enum TextEntryKeyboardSettleTiming {
     static let timeout: TimeInterval = 2.0
@@ -121,7 +122,7 @@ extension RunnerTests {
     return !text.isEmpty || repairMode == .replacement
   }
 
-#if os(iOS) && targetEnvironment(simulator)
+#if os(iOS)
   func textEntryKeyboardFrame(app: XCUIApplication) -> CGRect? {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
     if let injected = textEntryKeyboardSettleReadForTesting { return injected() }

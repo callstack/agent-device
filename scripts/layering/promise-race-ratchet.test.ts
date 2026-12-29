@@ -79,3 +79,16 @@ test('a shrink or a race-free tree passes without editing the reference', () => 
   const sources = new Map([['packages/daemon/src/a.ts', 'await settleWithin(work, ms);']]);
   assert.deepEqual(checkPromiseRaceCounts(sources, { 'packages/daemon': 5 }), []);
 });
+
+test('shared source keeps each file and every call when measuring another tree', () => {
+  const source = '\nPromise.race([]); Promise.race([]);';
+  countPromiseRaces(new Map([['src/old.ts', source]]));
+  const files = ['packages/a/src/x.ts', 'packages/b/src/y.ts'];
+  assert.deepEqual(
+    findPromiseRaceCalls(new Map(files.map((file) => [file, source]))),
+    files.flatMap((file) => [
+      { file, line: 2 },
+      { file, line: 2 },
+    ]),
+  );
+});

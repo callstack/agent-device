@@ -183,7 +183,7 @@ test('an exhausted accept carries the scoped-snapshot fallback the agent needs n
   assert.match(String(error.details?.hint), /scoped snapshot/i);
 });
 
-test('an action gives every retry at least the minimum read budget', async () => {
+test('an action gives every retry the first attempt budget', async () => {
   vi.useFakeTimers();
   mockRunner.mockRejectedValue(runnerAbsence());
 
@@ -202,9 +202,45 @@ test('an action gives every retry at least the minimum read budget', async () =>
   await outcome;
   const budgets = mockRunner.mock.calls.map((call) => (call[1] as { timeoutMs: number }).timeoutMs);
   assert.ok(budgets.length >= 2, 'the act loop never retried');
-  for (const budget of budgets.slice(1)) {
-    assert.ok(budget >= ALERT_MIN_READ_BUDGET_MS, `retry started with only ${budget} ms`);
-  }
+  assert.deepEqual(new Set(budgets), new Set([DEFAULT_ALERT_TIMEOUT_MS]));
+});
+
+// A live simulator run: the tap that raises a permission prompt and `alert accept` go back to
+// back, the first attempt answers absence in 80 ms, and the retry needs 1.6 to 1.7 s to find the
+// button, press it and confirm the dismissal. The runner ends an attempt at its budget.
+test('a retry that meets the prompt has the budget to press it and confirm the dismissal', async () => {
+  vi.useFakeTimers();
+  const pressAndConfirmMs = 1_700;
+  mockRunner.mockImplementation(async (_device, command) => {
+    if (mockRunner.mock.calls.length === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      throw runnerAbsence();
+    }
+    const budgetMs = (command as { timeoutMs: number }).timeoutMs;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(budgetMs, pressAndConfirmMs)));
+    if (budgetMs < pressAndConfirmMs) {
+      throw new AppError('ALERT_DEADLINE_EXCEEDED', 'alert accept exhausted its deadline', {
+        runnerErrorCode: 'ALERT_DEADLINE_EXCEEDED',
+        dispatched: 'unknown',
+      });
+    }
+    return { message: 'accepted' };
+  });
+
+  const outcome = actOnAppleAlert(
+    IOS_SIMULATOR,
+    runnerOptions,
+    'accept',
+    undefined,
+    process.env,
+  ).then(
+    (value) => value,
+    (error: unknown) => error,
+  );
+  await vi.advanceTimersByTimeAsync(5_000);
+
+  assert.deepEqual(await outcome, { message: 'accepted' });
+  assert.equal(mockRunner.mock.calls.length, 2);
 });
 
 test('a runner action still reaches a prompt that appears 0.8 s into its window', async () => {
@@ -229,7 +265,7 @@ test('a runner action still reaches a prompt that appears 0.8 s into its window'
 
   assert.deepEqual(await outcome, { accepted: true });
   const lastRead = mockRunner.mock.calls.at(-1)?.[1] as { timeoutMs: number };
-  assert.ok(lastRead.timeoutMs >= ALERT_MIN_READ_BUDGET_MS);
+  assert.equal(lastRead.timeoutMs, DEFAULT_ALERT_TIMEOUT_MS);
 });
 
 test('a slow first action read still retries within the two-second window', async () => {
@@ -259,7 +295,7 @@ test('a slow first action read still retries within the two-second window', asyn
   const retryCall = mockRunner.mock.calls[1];
   assert.ok(retryCall);
   const retry = retryCall[1] as { timeoutMs: number };
-  assert.equal(retry.timeoutMs, ALERT_MIN_READ_BUDGET_MS);
+  assert.equal(retry.timeoutMs, DEFAULT_ALERT_TIMEOUT_MS);
 });
 
 // The whole point of typing absence: a backend that failed for any other reason must not be

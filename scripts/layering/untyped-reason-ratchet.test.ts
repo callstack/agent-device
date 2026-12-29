@@ -248,3 +248,15 @@ test('the documented escapes stay escapes: an imported name and a hoisted detail
     ['the_control_counts'],
   );
 });
+
+test('late subclass declarations resolve earlier uses without leaking file-local aliases', () => {
+  const sources = tree({
+    'src/use.ts':
+      "const code = 'late'; new LateError('x', { reason: code }); new Other('x', { reason: 'ignored' });",
+    'src/definition.ts':
+      "import { AppError as Other } from './kernel'; class LateError extends AppError {}",
+  });
+  assert.deepEqual(measureUntypedReasonLiterals(sources), {
+    'src/use.ts': [{ file: 'src/use.ts', line: 1, value: 'late' }],
+  });
+});

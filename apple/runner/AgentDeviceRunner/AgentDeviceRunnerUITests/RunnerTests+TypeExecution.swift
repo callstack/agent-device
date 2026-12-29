@@ -144,7 +144,7 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(message: message))
       }
     }
-#if os(iOS) && targetEnvironment(simulator)
+#if os(iOS)
     let observeKeyboard = !xCTestUnavailable && Self.textEntryKeyboardSettleApplies(
       repairMode: textEntryMode, text: text
     )
@@ -179,7 +179,7 @@ extension RunnerTests {
         )
       )
     }
-#if os(iOS) && targetEnvironment(simulator)
+#if os(iOS)
     if observeKeyboard {
       settleTextEntryKeyboard(
         app: activeApp,
