@@ -318,12 +318,12 @@ function chooseTreeAlertPress<
 
 /**
  * The acting leg's rest phase, for a backend that declares `pressRestMs`: the chosen button is
- * pressed only at a point two reads that far apart agree on. Each later read chooses again, so an
- * alert that left, changed, or lost its single choice meanwhile refuses exactly as the lookup
- * would. A point still moving after the default alert window is refused, never pressed: a tap
- * where the button was can land on another button of the same sheet. That window is longer than
- * the lookup's, because a tree that catches up in steps needs one more read per step and slow
- * captures spread those reads out. A fallback key has no point and is not held.
+ * pressed only at a point two reads that far apart agree on. Each later read chooses again on the
+ * alert it finds, and that alert is the one pressed, confirmed, and reported: when another alert
+ * replaced the first, its button is held the same way. A read with no alert, or with no single
+ * choice, refuses as the lookup would. A point still moving after the default alert window is
+ * refused, never pressed: a tap where the button was can land on another button of the same
+ * sheet. A fallback key has no point and is not held.
  */
 async function holdTreeAlertPress<
   TCapture,
@@ -348,7 +348,7 @@ async function holdTreeAlertPress<
     if (driver.signal?.aborted) throw createRequestCanceledError({ dispatched: 'no' });
     if (observation.kind !== 'alert') throw lookupRefusal(action, observation);
     const next = chooseTreeAlertPress(action, driver, observation.candidate);
-    if (next.choice.kind !== 'press' || pressesSamePoint(held, next)) return next;
+    if (next.choice.kind !== 'press' || pressesSamePoint(held.choice, next.choice)) return next;
     if (deadline.isExpired()) {
       throw new AppError(
         'COMMAND_FAILED',
@@ -365,21 +365,20 @@ async function holdTreeAlertPress<
   }
 }
 
-function pressesSamePoint<
-  TAlert extends AlertInfo & { buttons: string[] },
-  TButton extends TreeAlertButton,
-  TCandidate extends TreeAlertCandidate<TAlert, TButton>,
->(
-  left: TreeAlertChosenPress<TCandidate, TButton>,
-  right: TreeAlertChosenPress<TCandidate, TButton>,
+/**
+ * The same button at the same point. The rest of the alert is not compared: text that changes on
+ * every read, such as a countdown, does not move the button.
+ */
+function pressesSamePoint<TButton extends TreeAlertButton>(
+  left: TreeAlertPress<TButton>,
+  right: TreeAlertPress<TButton>,
 ): boolean {
   return (
-    left.choice.kind === 'press' &&
-    right.choice.kind === 'press' &&
-    sameTreeAlert(left.candidate.alert, right.candidate.alert) &&
-    left.choice.button.label === right.choice.button.label &&
-    left.choice.button.x === right.choice.button.x &&
-    left.choice.button.y === right.choice.button.y
+    left.kind === 'press' &&
+    right.kind === 'press' &&
+    left.button.label === right.button.label &&
+    left.button.x === right.button.x &&
+    left.button.y === right.button.y
   );
 }
 

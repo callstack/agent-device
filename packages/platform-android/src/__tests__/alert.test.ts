@@ -248,6 +248,121 @@ test('a caller cancel while the press waits for rest presses nothing', async () 
   assert.equal(runAndroidAdb.mock.calls.length, 0);
 });
 
+test('a caller cancel during the rest sleep ends the action before another read', async () => {
+  runAndroidAdb.mockClear();
+  const caller = new AbortController();
+  let reads = 0;
+  await assert.rejects(
+    actOnAlert(device, 'accept', {
+      signal: caller.signal,
+      captureNodes: async () => {
+        if (++reads === 1) setTimeout(() => caller.abort(), 100);
+        return grantSheetAt(1262);
+      },
+    }),
+    (error: unknown) =>
+      isRequestCanceledError(error) &&
+      (error as { details?: { dispatched?: unknown } }).details?.dispatched === 'no',
+  );
+  assert.equal(reads, 1);
+  assert.equal(runAndroidAdb.mock.calls.length, 0);
+});
+
+test('a resting button is pressed after one hold while other alert text changes on every read', async () => {
+  // An untitled dialog takes its title from its first text, and here that text counts down. The
+  // alert never reads the same twice, but its button does not move.
+  runAndroidAdb.mockClear();
+  let readsBeforePress = 0;
+  const result = await actOnAlert(device, 'accept', {
+    captureNodes: async () => {
+      if (runAndroidAdb.mock.calls.length > 0) return [];
+      readsBeforePress += 1;
+      return [
+        node(0, 'android.app.AlertDialog'),
+        text(1, `Restarting in ${10 - readsBeforePress} s`, 'android:id/message'),
+        button(2, 'OK', 'android:id/button1', { x: 52, y: 612 }),
+      ];
+    },
+  });
+
+  assert.equal(readsBeforePress, 2);
+  assert.equal(
+    result.kind === 'alertHandled' ? result.alert.title : undefined,
+    'Restarting in 8 s',
+  );
+  const taps = runAndroidAdb.mock.calls.filter(([, args]) => args.includes('tap'));
+  assert.deepEqual(
+    taps.map(([, args]) => args),
+    [['shell', 'input', 'tap', '116', '638']],
+  );
+});
+
+test('an alert that replaces the first during the hold is held, pressed, and reported in its place', async () => {
+  runAndroidAdb.mockClear();
+  const replacement = [
+    node(0, 'android.app.AlertDialog'),
+    text(1, 'Second confirmation', 'android:id/alertTitle'),
+    button(2, 'Continue', 'android:id/button1', { x: 300, y: 900 }),
+  ];
+  let readsBeforePress = 0;
+  const result = await actOnAlert(device, 'accept', {
+    captureNodes: async () => {
+      if (runAndroidAdb.mock.calls.length > 0) return [];
+      readsBeforePress += 1;
+      return readsBeforePress === 1
+        ? [
+            node(0, 'android.app.AlertDialog'),
+            text(1, 'Automation confirmation', 'android:id/alertTitle'),
+            button(2, 'OK', 'android:id/button1', { x: 52, y: 612 }),
+          ]
+        : replacement;
+    },
+  });
+
+  // One read finds the replacement, one more proves its button rests.
+  assert.equal(readsBeforePress, 3);
+  assert.equal(
+    result.kind === 'alertHandled' ? result.alert.title : undefined,
+    'Second confirmation',
+  );
+  assert.equal(result.kind === 'alertHandled' ? result.button : undefined, 'Continue');
+  const taps = runAndroidAdb.mock.calls.filter(([, args]) => args.includes('tap'));
+  assert.deepEqual(
+    taps.map(([, args]) => args),
+    [['shell', 'input', 'tap', '364', '926']],
+  );
+});
+
+test('a sheet that loses its single choice during the hold refuses and presses nothing', async () => {
+  // The lookup saw one lasting grant. By the rest read a grant no slot declares stands beside it.
+  runAndroidAdb.mockClear();
+  let reads = 0;
+  await assert.rejects(
+    actOnAlert(device, 'accept', {
+      captureNodes: async () =>
+        ++reads === 1
+          ? grantSheetAt(1262)
+          : [
+              ...grantSheetAt(1262),
+              button(
+                5,
+                'Allow with sync',
+                'com.vendor.permissioncontroller:id/permission_allow_with_sync_button',
+                { x: 32, y: 1703 },
+                false,
+              ),
+            ],
+    }),
+    (error: unknown) =>
+      error instanceof Error &&
+      (error as { details?: { reason?: unknown; dispatched?: unknown } }).details?.reason ===
+        'alert_button_undecided' &&
+      (error as { details?: { dispatched?: unknown } }).details?.dispatched === 'no',
+  );
+  assert.equal(reads, 2);
+  assert.equal(runAndroidAdb.mock.calls.length, 0);
+});
+
 test('accepting the Android 14+ partial-media sheet taps "Allow all" once', async () => {
   runAndroidAdb.mockClear();
   // The media-sheet regression at the action seam: "Allow all" and "Select photos and videos"
