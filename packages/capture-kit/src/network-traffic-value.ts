@@ -1,3 +1,76 @@
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
+const METHOD_WITH_URL_REGEX = new RegExp(`\\b(${HTTP_METHODS.join('|')})\\b\\s+https?:\\/\\/`, 'i');
+const URL_REGEX = /https?:\/\/[^\s"'<>\])]+/i;
+// `url: <value>,` is a delimited field, so the separator belongs to the format
+// rather than to the URL. A bare URL elsewhere keeps whatever it matched, since
+// nothing there establishes that trailing punctuation is not part of the path.
+const URL_FIELD = /\burl:\s*(https?:\/\/[^\s,\]]+)/i;
+
+export type ParsedNetworkIdentity = Readonly<{
+  method?: string;
+  url: string;
+  status?: number;
+}>;
+
+export function parseNetworkIdentity(
+  line: string,
+  maybeJson: Record<string, unknown> | null = parseEmbeddedNetworkJson(line),
+): ParsedNetworkIdentity | null {
+  const method = parseNetworkMethod(line, maybeJson);
+  const url = parseNetworkUrl(line, maybeJson);
+  if (!url) return null;
+  const status = parseNetworkStatus(line, maybeJson);
+  if (!hasExplicitNetworkSignal(line, method.explicit, status)) {
+    return null;
+  }
+  return { method: method.value, url, status };
+}
+
+function parseNetworkMethod(
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+): Readonly<{ value?: string; explicit: boolean }> {
+  const jsonMethod = readNetworkJsonString(maybeJson, ['method', 'httpMethod']);
+  const fieldMethod = /\bmethod["'=: ]+([A-Z]+)\b/i.exec(line)?.[1];
+  const inlineMethod = METHOD_WITH_URL_REGEX.exec(line)?.[1];
+  const value = jsonMethod ?? fieldMethod ?? inlineMethod;
+  return { value: value?.toUpperCase(), explicit: Boolean(value) };
+}
+
+function parseNetworkUrl(
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+): string | undefined {
+  const json = readNetworkJsonString(maybeJson, ['url', 'requestUrl']);
+  if (json) return json;
+  return URL_FIELD.exec(line)?.[1] ?? URL_REGEX.exec(line)?.[0];
+}
+
+function parseNetworkStatus(
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+): number | undefined {
+  return (
+    readNetworkJsonNumber(maybeJson, ['status', 'statusCode', 'responseCode']) ??
+    parseNetworkStatusCode(line) ??
+    undefined
+  );
+}
+
+function hasExplicitNetworkSignal(
+  line: string,
+  method: boolean,
+  status: number | undefined,
+): boolean {
+  return (
+    method ||
+    status !== undefined ||
+    /\bURL["'=: ]+https?:\/\//i.test(line) ||
+    /\bheaders?["'=: ]+/i.test(line) ||
+    /\b(?:requestBody|responseBody|payload|request|response)["'=: ]+/i.test(line)
+  );
+}
+
 export function parseNetworkStatusCode(line: string): number | null {
   for (const pattern of [
     /\bstatus(?:Code)?["'=: ]+([1-5]\d{2})\b/i,
