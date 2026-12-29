@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { parseImports } from '../layering/model.ts';
-import { selectChecks } from './model.ts';
+import { selectChecks } from '../check-affected/model.ts';
+import { parseImports } from './model.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const directory = 'scripts/layering/';

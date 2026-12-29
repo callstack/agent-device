@@ -166,7 +166,6 @@ function toolingOwners(file: string): readonly [CheckId, ...CheckId[]] | undefin
     file === 'scripts/layering/contracts-exports.snapshot.json'
   )
     return ['layering'];
-  if (/^scripts\/di-seams\/(?:model(?:\.test)?|check)\.ts$/.test(file)) return ['di-seams'];
   if (/^scripts\/integration-progress(?:-model(?:\.test)?)?\.ts$/.test(file))
     return ['integration-progress'];
   // Command docs consume the matrix sections and drift reporter.
@@ -183,7 +182,7 @@ function toolingOwners(file: string): readonly [CheckId, ...CheckId[]] | undefin
 function toolingOwnership(file: string): SelectionReason[] | undefined {
   const owners = toolingOwners(file);
   if (!owners) return undefined;
-  const checks: CheckId[] = ['format', 'lint', 'typecheck', 'fallow', ...owners];
+  const checks: CheckId[] = ['format', 'lint', 'typecheck', 'fallow', 'adr-citations', ...owners];
   return checks.map((check) =>
     reason(
       check,

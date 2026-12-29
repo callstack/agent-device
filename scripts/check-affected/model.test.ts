@@ -629,7 +629,6 @@ test('private tooling selects static checks and all of its owning gates', () => 
     ['scripts/layering/promise-race-ratchet.ts', ['layering']],
     ['scripts/layering/package-boundaries.test.ts', ['layering']],
     ['scripts/layering/contracts-exports.snapshot.json', ['layering']],
-    ['scripts/di-seams/model.ts', ['di-seams']],
     ['scripts/integration-progress-model.test.ts', ['integration-progress']],
     ['scripts/command-docs/generate.ts', ['command-docs']],
     ['scripts/capability-matrix/annotations.ts', ['command-docs', 'capabilities-matrix']],
@@ -643,7 +642,14 @@ test('private tooling selects static checks and all of its owning gates', () => 
   for (const [file, gates] of cases) {
     const result = plan([file]);
     assert.equal(result.failOpen, false, file);
-    const expected = new Set<CheckId>(['format', 'lint', 'typecheck', 'fallow', ...gates]);
+    const expected = new Set<CheckId>([
+      'format',
+      'lint',
+      'typecheck',
+      'fallow',
+      'adr-citations',
+      ...gates,
+    ]);
     assert.deepEqual(
       result.checks,
       ALL_CHECKS.filter((id) => expected.has(id)),
