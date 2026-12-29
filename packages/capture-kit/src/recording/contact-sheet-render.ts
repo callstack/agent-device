@@ -14,20 +14,9 @@ import type { ContactSheetCell } from './contact-sheet-selection.ts';
 
 /** Cells per row. Four keeps a portrait phone frame readable without a canvas wider than a screen. */
 const CONTACT_SHEET_COLUMNS = 4;
-/** Narrowest a cell may shrink to before the sheet refuses rather than print unreadable frames. */
+/** Keep the timestamp readable even when the decoded frame is narrower. */
 export const MIN_CONTACT_SHEET_CELL_WIDTH = 160;
-/**
- * Cell widths tried, widest first. A cell never grows past the width frames were decoded at, and it
- * shrinks in readable steps before the sheet refuses.
- */
-const LAYOUT_CELL_WIDTHS = [
-  CONTACT_SHEET_FRAME_WIDTH,
-  320,
-  280,
-  240,
-  200,
-  MIN_CONTACT_SHEET_CELL_WIDTH,
-] as const;
+const SMALLER_CELL_WIDTHS = [320, 280, 240, 200, MIN_CONTACT_SHEET_CELL_WIDTH];
 
 const SHEET_PADDING = 8;
 const CELL_GAP = 8;
@@ -65,7 +54,7 @@ export function renderContactSheet(input: ContactSheetRenderInput): ContactSheet
     const row = Math.floor(index / layout.columns);
     drawCell(
       canvas,
-      SHEET_PADDING + column * (layout.cellWidth + CELL_GAP),
+      SHEET_PADDING + column * (layout.columnWidth + CELL_GAP),
       SHEET_PADDING + row * (LABEL_HEIGHT + layout.cellHeight + CELL_GAP),
       cell,
       layout.cellWidth,
@@ -103,27 +92,30 @@ type ContactSheetLayout = Readonly<{
   width: number;
   height: number;
   columns: number;
+  columnWidth: number;
   cellWidth: number;
   cellHeight: number;
 }>;
 
-/**
- * Sizes the grid so it fits the caller's pixel budget.
- *
- * A cell shrinks before a sheet refuses: an over-budget clip is ordinary (a tall iPad recording
- * with many changes), and re-laying the same cells out at a smaller cell is always available.
- */
 function fitLayout(
   aspect: number,
   cellCount: number,
   input: ContactSheetRenderInput,
 ): ContactSheetLayout {
-  const fitted = fitToBudget(aspect, cellCount, input.maxPixels);
-  if (fitted) return fitted;
-  const smallest = layoutAt(aspect, cellCount, MIN_CONTACT_SHEET_CELL_WIDTH);
+  const decodedWidth = Math.min(
+    CONTACT_SHEET_FRAME_WIDTH,
+    ...input.cells.map(({ image }) => image.width),
+  );
+  let layout = layoutAt(aspect, cellCount, decodedWidth);
+  for (const width of SMALLER_CELL_WIDTHS) {
+    if (width >= decodedWidth) continue;
+    if (layout.width * layout.height <= input.maxPixels) return layout;
+    layout = layoutAt(aspect, cellCount, width);
+  }
+  if (layout.width * layout.height <= input.maxPixels) return layout;
   throw new AppError(
     'COMMAND_FAILED',
-    `Contact sheet would be ${smallest.width * smallest.height} pixels, above the configured maxImagePixels limit of ${input.maxPixels}`,
+    `Contact sheet would be ${layout.width * layout.height} pixels, above the configured maxImagePixels limit of ${input.maxPixels}`,
     {
       reason: CONTACT_SHEET_REASONS.pixelBudgetExceeded.reason,
       cellCount: input.cells.length,
@@ -133,32 +125,17 @@ function fitLayout(
   );
 }
 
-/**
- * Walks the cell-width ladder until the grid fits, because the label strip does not shrink with the
- * cell and a single proportional guess can land over budget. The ladder is finite and strictly
- * descending, so the narrowest readable cell is always the last thing tried.
- */
-function fitToBudget(
-  aspect: number,
-  cellCount: number,
-  budget: number,
-): ContactSheetLayout | undefined {
-  for (const cellWidth of LAYOUT_CELL_WIDTHS) {
-    const layout = layoutAt(aspect, cellCount, cellWidth);
-    if (layout.width * layout.height <= budget) return layout;
-  }
-  return undefined;
-}
-
 function layoutAt(aspect: number, cellCount: number, cellWidth: number): ContactSheetLayout {
   const columns = Math.min(CONTACT_SHEET_COLUMNS, cellCount);
+  const columnWidth = Math.max(cellWidth, MIN_CONTACT_SHEET_CELL_WIDTH);
   const rows = Math.ceil(cellCount / columns);
   const cellHeight = Math.max(1, Math.round(cellWidth * aspect));
   return {
     columns,
+    columnWidth,
     cellWidth,
     cellHeight,
-    width: SHEET_PADDING * 2 + columns * cellWidth + (columns - 1) * CELL_GAP,
+    width: SHEET_PADDING * 2 + columns * columnWidth + (columns - 1) * CELL_GAP,
     height: SHEET_PADDING * 2 + rows * (LABEL_HEIGHT + cellHeight) + (rows - 1) * CELL_GAP,
   };
 }
