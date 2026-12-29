@@ -424,7 +424,14 @@ test('verifyAndroidFilledTextInHierarchy accepts Android sentence autocapitaliza
 // The keyboard opening moves the field off the fill point, so the read-back finds it only as the
 // focused input. That must hold for every field the snapshot publishes, not only an EditText class.
 test.for([
-  { name: 'an AutoCompleteTextView', attrs: 'class="android.widget.AutoCompleteTextView"' },
+  {
+    name: 'an AutoCompleteTextView',
+    attrs: 'class="android.widget.AutoCompleteTextView" editable="true"',
+  },
+  {
+    name: 'an AutoCompleteTextView in a dump with no editable fact',
+    attrs: 'class="android.widget.AutoCompleteTextView"',
+  },
   {
     name: 'a custom class the helper reports as editable',
     attrs: 'class="com.example.CityInput" editable="true"',
@@ -432,28 +439,39 @@ test.for([
 ])(
   'verifyAndroidFilledTextInHierarchy follows $name the keyboard moved off the fill point',
   ({ attrs }) => {
-    const verification = verifyFilledXml(
-      `<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.FrameLayout" bounds="[0,0][1080,2400]"/><node package="com.example" ${attrs} text="Ber" resource-id="com.example:id/city" focused="true" bounds="[42,1399][1038,1517]"/></hierarchy>`,
-      540,
-      2116,
-      'Ber',
-    );
+    const verification = verifyFilledXml(movedFocusedNodeXml(attrs), 540, 2116, 'Ber');
 
     assert.equal(verification.ok, true);
     assert.equal(verification.actualInput?.resourceId, 'com.example:id/city');
   },
 );
 
-test('verifyAndroidFilledTextInHierarchy does not take a focused non-input away from the fill point as the field', () => {
+test.for([
+  { name: 'a button', attrs: 'class="android.widget.Button"' },
+  {
+    name: 'a field class the helper reports as not editable',
+    attrs: 'class="android.widget.AutoCompleteTextView" editable="false"',
+  },
+  { name: 'a node with no class', attrs: 'class=""' },
+])(
+  'verifyAndroidFilledTextInHierarchy does not take $name focused away from the fill point as the field',
+  ({ attrs }) => {
+    const verification = verifyFilledXml(movedFocusedNodeXml(attrs), 540, 2116, 'Ber');
+
+    assert.equal(verification.ok, false);
+    assert.equal(verification.actualInput, null);
+  },
+);
+
+test('verifyAndroidFilledTextInHierarchy accepts a cleared AutoCompleteTextView for an empty expectation', () => {
   const verification = verifyFilledXml(
-    '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.FrameLayout" bounds="[0,0][1080,2400]"/><node package="com.example" class="android.widget.Button" text="Ber" focused="true" bounds="[42,1399][1038,1517]"/></hierarchy>',
-    540,
-    2116,
-    'Ber',
+    '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.AutoCompleteTextView" editable="true" focused="true" bounds="[0,0][200,100]"/></hierarchy>',
+    10,
+    10,
+    '',
   );
 
-  assert.equal(verification.ok, false);
-  assert.equal(verification.actualInput, null);
+  assert.equal(verification.ok, true);
 });
 
 // `fill <target> ""` is the clear-field primitive (#2063). A cleared EditText carries no `text`
@@ -869,6 +887,10 @@ function passwordHierarchy(mask: string): string {
 
 function androidInputXml(options: { text: string }): string {
   return `<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" text="${options.text}" focused="true" bounds="[0,0][200,100]"/></hierarchy>`;
+}
+
+function movedFocusedNodeXml(attrs: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.FrameLayout" bounds="[0,0][1080,2400]"/><node package="com.example" ${attrs} text="Ber" resource-id="com.example:id/city" focused="true" bounds="[42,1399][1038,1517]"/></hierarchy>`;
 }
 
 function phoneInputXml(text: string): string {

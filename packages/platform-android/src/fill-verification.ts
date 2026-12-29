@@ -729,18 +729,15 @@ function androidTextAtPointInspection(scan: AndroidTextAtPointScan): AndroidText
 }
 
 /**
- * The helper's editable fact, or a field class when the dump carries no such fact. The class test
- * alone misses the fields the snapshot publishes by another class, such as an
- * `AutoCompleteTextView`, and a field the keyboard moved off the fill point is found only as the
- * focused input.
+ * A field the keyboard moved off the fill point is found only as the focused input, so a field the
+ * snapshot publishes by another class, such as an `AutoCompleteTextView`, has to count as one. A
+ * dump without the helper's editable fact has only the class to go by.
  */
 function isAndroidFillInput(node: AndroidUiNodeMetadata): boolean {
   const className = node.className ?? '';
-  return (
-    node.editable === true ||
-    isEditTextClass(className) ||
-    (className !== '' && isFillableType(className, 'android'))
-  );
+  if (isEditTextClass(className)) return true;
+  if (node.editable !== undefined) return node.editable;
+  return className.trim() !== '' && isFillableType(className, 'android');
 }
 
 function isEditTextClass(className: string): boolean {
