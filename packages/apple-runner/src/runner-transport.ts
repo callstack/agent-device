@@ -81,6 +81,8 @@ export async function postRunnerCommandOverRoute(
     command: RunnerCommand;
     timeoutMs: number;
     signal?: AbortSignal;
+    /** Set while another program may hold the port: a kept connection would go on reaching it. */
+    closeConnection?: boolean;
   }>,
 ): Promise<Response> {
   const { endpoint, command, timeoutMs, signal } = request;
@@ -109,7 +111,10 @@ export async function postRunnerCommandOverRoute(
     route.url,
     {
       method: 'POST',
-      headers: forwardedRunnerHeaders(endpoint),
+      headers: {
+        ...forwardedRunnerHeaders(endpoint),
+        ...(request.closeConnection ? { Connection: 'close' } : {}),
+      },
       body: JSON.stringify(command),
     },
     timeoutMs,
