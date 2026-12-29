@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { provesAndroidScreenRecordTermination } from '@agent-device/contracts/screen-recording-runtime-host';
 import { AppError } from '@agent-device/kernel/errors';
@@ -200,14 +201,37 @@ export async function pullChunks(
   outputPath: string,
   sniff: (hostPath: string) => Promise<void>,
 ): Promise<void> {
-  for (const [offset, chunk] of chunks.entries()) {
-    await pullPlayableChunk(
-      transport,
-      chunk.remotePath,
-      chunkPathAt(outputPath, offset + 1),
-      sniff,
-    );
+  const unplayableChunks: { index: number; remotePath: string }[] = [];
+  const playableChunks: { index: number; fileName: string }[] = [];
+  for (const { index, remotePath } of chunks) {
+    const hostPath = chunkPathAt(outputPath, index);
+    try {
+      await pullPlayableChunk(transport, remotePath, hostPath, sniff);
+      playableChunks.push({ index, fileName: path.basename(hostPath) });
+    } catch (error) {
+      // A single lost chunk still needs the reboot proof. Only a confirmed loss is local to a chunk.
+      if (chunks.length === 1 || !(error instanceof AndroidRecordingArtifactLost)) throw error;
+      unplayableChunks.push({ index, remotePath });
+    }
   }
+  if (unplayableChunks.length === 0) return;
+
+  // The collected set is incomplete. Leave it unjournaled so a retry pulls every chunk again.
+  const missing = unplayableChunks.map(({ index, remotePath }) => `chunk ${index} (${remotePath})`);
+  const copies = playableChunks.map(({ index, fileName }) => `chunk ${index} (${fileName})`);
+  throw new AppError(
+    'COMMAND_FAILED',
+    `No playable video in Android recording ${missing.join(', ')}.`,
+    {
+      reason: SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason,
+      retriable: true,
+      unplayableChunks,
+      playableChunks,
+      hint: copies.length
+        ? `Before retrying record stop, copy these playable files from the recording host's output directory: ${copies.join(', ')}.`
+        : 'No chunk was playable. The device files are still available for another record stop.',
+    },
+  );
 }
 
 /**

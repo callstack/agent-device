@@ -1,13 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { normalizeError } from '@agent-device/kernel/errors';
 import type { DurableCaptureProgress } from '@agent-device/contracts/durable-resource';
 import type { JsonObject } from '@agent-device/contracts/client';
 import { mp4Atom, mp4MovieHeader } from '@agent-device/capture-kit/recording-mp4-fixtures';
 import { mkdtempForTestSync } from '../__tests__/test-utils/tmp-dir.ts';
 import { finalizeAndroidRecording } from './finalize.ts';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
-import { androidRecordingDevice, recordingHost, recordingInput } from './fixtures.ts';
+import {
+  androidRecordingDevice,
+  noVideoContainerRefusal,
+  recordingHost,
+  recordingInput,
+} from './fixtures.ts';
 import { createNativeManifest, type NativeManifest } from './manifest.ts';
 import { snapshot } from './live-snapshot.ts';
 
@@ -92,6 +98,73 @@ test('serves the export from a copy of the collected chunk and retires the copy'
   expect(finalizedStartedAt).toBe(1_700_000_000_789);
   expect(files.exists('/tmp/capture.mp4')).toBe(true);
   expect(files.exists('/tmp/capture.collected.mp4')).toBe(false);
+});
+
+test('reports playable siblings of an unplayable chunk and retries the whole set', async () => {
+  const second = '/sdcard/agent-device-recording-2.mp4';
+  const files = recordingFileStore();
+  const removed: string[] = [];
+  const pulls: string[] = [];
+  let repaired = false;
+  const host = recordingHost({
+    files,
+    pullPlayable: async ({ remotePath }: { remotePath: string }) => {
+      pulls.push(remotePath);
+      return { stdout: '', stderr: '', exitCode: 0, playable: repaired || remotePath === second };
+    },
+    finalize: {
+      sniff: async ({ outputPath }: { outputPath: string }) => {
+        throw noVideoContainerRefusal(outputPath);
+      },
+    },
+    remove: async (remotePath: string) => {
+      removed.push(remotePath);
+      return true;
+    },
+  });
+  const transport = await host.screenRecording.android.resolve(androidRecordingDevice);
+  const manifest = journal();
+  const stop = () =>
+    finalizeAndroidRecording({
+      host,
+      transport,
+      evidence: evidenceFor([REMOTE_CHUNK, second]),
+      manifestPath: '/sdcard/agent-device-recording-active.json',
+      recording: snapshot(recordingInput(), 1),
+      startedAtMs: 1,
+      progress: manifest.progress(),
+    });
+
+  vi.useFakeTimers();
+  try {
+    const first = stop().catch((error: unknown) => normalizeError(error));
+    await vi.runAllTimersAsync();
+    expect(pulls).toEqual([REMOTE_CHUNK, REMOTE_CHUNK, REMOTE_CHUNK, second]);
+    expect(await first).toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: expect.stringContaining(REMOTE_CHUNK),
+      hint: expect.stringContaining('capture.collected.part-002.mp4'),
+      details: {
+        reason: 'recording-output-unplayable',
+        unplayableChunks: [{ index: 1, remotePath: REMOTE_CHUNK }],
+        playableChunks: [{ index: 2, fileName: 'capture.collected.part-002.mp4' }],
+      },
+    });
+    expect(files.exists('/tmp/capture.collected.part-002.mp4')).toBe(true);
+    expect(files.exists('/tmp/capture.mp4')).toBe(false);
+    expect(files.exists('/tmp/capture.part-002.mp4')).toBe(false);
+    expect(removed).toEqual([]);
+
+    repaired = true;
+    pulls.length = 0;
+    await expect(stop()).resolves.toMatchObject({ status: 'completed' });
+    expect(pulls).toEqual([REMOTE_CHUNK, second]);
+    expect(files.exists('/tmp/capture.part-002.mp4')).toBe(true);
+    expect(files.exists('/tmp/capture.collected.part-002.mp4')).toBe(false);
+    expect(removed).toEqual([REMOTE_CHUNK, second]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('a stop that already collected serves the export without signalling again', async () => {
