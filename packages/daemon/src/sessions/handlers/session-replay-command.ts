@@ -506,7 +506,7 @@ export function createReplaySession(
                           logPath: captureLogPath,
                           meta: capture?.meta,
                           session,
-                          snapshotScope: undefined,
+                          snapshotScope: flags?.snapshotScope,
                           includeRects,
                           signal,
                         }),
@@ -568,6 +568,7 @@ async function closeReplayTestSession(
         meta: req.meta,
         internal: {
           cleanupIntent: 'suite-owned-test-session',
+          ...(req.internal?.publicNetworkOnly ? { publicNetworkOnly: true } : {}),
           ...(params.testAttemptParent === undefined
             ? {}
             : { testAttemptParent: params.testAttemptParent }),

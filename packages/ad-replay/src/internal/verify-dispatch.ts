@@ -121,7 +121,7 @@ export async function verifyAndDispatchStep(
   }
   const token = preDispatchPlan.token;
 
-  const observation = await runtime.observeTarget({ action, index, token });
+  const observation = await runtime.observeTarget({ action: resolvedAction, index, token });
   if (observation.state !== 'classified') {
     return {
       status: 'failed',

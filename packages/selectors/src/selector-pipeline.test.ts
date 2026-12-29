@@ -210,6 +210,37 @@ const REFLESS_STRUCTURAL_ANCESTOR_TREE: SnapshotNode[] = [
   },
 ];
 
+const SETTINGS_APP: SnapshotNode = {
+  index: 0,
+  type: 'Other',
+  subrole: 'UIApplication',
+  label: 'Settings',
+  rect: { x: 0, y: 0, width: 402, height: 874 },
+  depth: 0,
+  hittable: false,
+  ref: 'e1',
+};
+const SETTINGS_BAR: SnapshotNode = {
+  index: 1,
+  parentIndex: 0,
+  type: 'NavigationBar',
+  rect: { x: 0, y: 62, width: 402, height: 54 },
+  depth: 1,
+  hittable: true,
+  ref: 'e2',
+};
+const SETTINGS_BACK: SnapshotNode = {
+  index: 2,
+  parentIndex: 1,
+  type: 'Button',
+  role: 'UIAccessibilityBackButtonElement',
+  label: 'Settings',
+  rect: { x: 16, y: 62, width: 44, height: 44 },
+  depth: 2,
+  hittable: true,
+  ref: 'e3',
+};
+
 function nodesOf(raw: RawSnapshotNode[]): SnapshotNode[] {
   return makeSnapshotState(raw).nodes;
 }
@@ -368,8 +399,9 @@ test('the uniqueness rows collapse one control reported through its own wrapper'
 test('a row that resolves on its own keeps its own answer on a wrapper chain', async () => {
   const nodes = nodesOf(WRAPPER_CHAIN_TREE);
   // `wait`/`is exists` take the document-order head, which is the wrapper: the
-  // question is presence, and this row never reaches the collapse.
-  for (const row of ['readAny', 'wait'] as const) {
+  // question is presence, and this row never reaches the collapse. A text read
+  // takes it too, because the wrapper and its control show one text.
+  for (const row of ['readAny', 'wait', 'readText'] as const) {
     const outcome = await resolveSelectorPipeline(
       SELECTOR_PIPELINE_POLICIES[row],
       nodes,
@@ -379,16 +411,6 @@ test('a row that resolves on its own keeps its own answer on a wrapper chain', a
     assert.equal(outcome.kind, 'target', row);
     if (outcome.kind === 'target') assert.equal(outcome.node.index, 0, row);
   }
-  // `get text` ranks visible→deepest→smallest-area, and depth separates a
-  // wrapper from its control, so the tiebreak already answers the control.
-  const readText = await resolveSelectorPipeline(
-    SELECTOR_PIPELINE_POLICIES.readText,
-    nodes,
-    WRAPPER_CHAIN_SELECTOR,
-    MATCH,
-  );
-  assert.equal(readText.kind, 'target');
-  if (readText.kind === 'target') assert.equal(readText.node.index, 1);
 });
 
 test('the uniqueness rows still refuse matches that are not one wrapper chain', async () => {
@@ -623,6 +645,57 @@ test('rect-requiring pipeline entries do not expose ref-less rect nodes as addre
     MATCH,
   );
   assert.equal(action.kind, 'none');
+});
+
+test('each iOS application root shape yields to its same-label back button', () => {
+  const roots = [
+    SETTINGS_APP,
+    { ...SETTINGS_APP, type: 'Application', role: 'UIApplication', subrole: undefined },
+    { ...SETTINGS_APP, type: 'Application', subrole: undefined },
+  ];
+  for (const root of roots) {
+    for (const row of ['promotedTarget', 'resolvedTarget'] as const) {
+      const action = resolveActionSelectorPipeline(
+        SELECTOR_PIPELINE_POLICIES[row],
+        [root, SETTINGS_BAR, SETTINGS_BACK],
+        'label="Settings"',
+        MATCH,
+      );
+      assert.equal(action.kind, 'resolved');
+      if (action.kind !== 'resolved') return;
+      assert.equal(action.resolution.node.ref, 'e3');
+      assert.equal(action.resolution.matches, 2);
+      assert.equal(action.resolution.disambiguation?.tiebreak, 'structural-equivalence');
+    }
+  }
+});
+
+test('only a proven non-hittable iOS app root can yield to a descendant control', () => {
+  const resolve = (nodes: SnapshotNode[], platform: 'ios' | 'android' = 'ios') =>
+    resolveActionSelectorPipeline(
+      SELECTOR_PIPELINE_POLICIES.promotedTarget,
+      nodes,
+      'label="Settings"',
+      { platform },
+    ).kind;
+  const chain = [SETTINGS_BAR, SETTINGS_BACK];
+  assert.equal(resolve([SETTINGS_APP, ...chain], 'android'), 'ambiguous');
+  assert.equal(resolve([{ ...SETTINGS_APP, subrole: 'UIWindow' }, ...chain]), 'ambiguous');
+  assert.equal(
+    resolve([{ ...SETTINGS_APP, type: 'Window', subrole: undefined }, ...chain]),
+    'ambiguous',
+  );
+  assert.equal(resolve([{ ...SETTINGS_APP, hittable: true }, ...chain]), 'ambiguous');
+  assert.equal(resolve([{ ...SETTINGS_APP, hittable: undefined }, ...chain]), 'ambiguous');
+  assert.equal(resolve([{ ...SETTINGS_APP, depth: 1 }, ...chain]), 'ambiguous');
+  assert.equal(resolve([{ ...SETTINGS_APP, parentIndex: 9 }, ...chain]), 'ambiguous');
+  assert.equal(resolve([SETTINGS_APP, SETTINGS_BACK]), 'ambiguous');
+  const bar = { ...SETTINGS_BAR, label: 'Settings' };
+  assert.equal(resolve([SETTINGS_APP, bar]), 'ambiguous');
+  const cell = { ...bar, type: 'Cell' };
+  assert.equal(resolve([SETTINGS_APP, cell, SETTINGS_BACK]), 'ambiguous');
+  const sibling = { ...SETTINGS_BACK, index: 3, ref: 'e4' };
+  assert.equal(resolve([SETTINGS_APP, ...chain, sibling]), 'ambiguous');
 });
 
 test('acting selector classification keeps full ancestry after candidate addressability filtering', () => {

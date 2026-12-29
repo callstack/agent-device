@@ -43,10 +43,11 @@ matches before you act. `find` has no `longpress` or `swipe` action; run `list`,
 on the ref you picked, for example `longpress @e14`.
 
 When more than one element matches, the actions that bind one element (`click`, `focus`, `fill`,
-`type`, `get text`, `get attrs`) reject the query and list the candidates. This applies to text
+`type`, `get attrs`) reject the query and list the candidates. This applies to text
 queries and selector expressions alike. `exists` and `wait` only ask whether something matches, so
-they accept any match, and `list` returns every match. Add `--first` or `--last` to pick a match by
-position instead.
+they accept any match, and `list` returns every match. `get text` answers when all matches show the
+same text, and rejects the query when the texts differ, are empty, or are cut off. Add
+`--first` or `--last` to pick a match by position instead.
 
 ```bash
 agent-device find "Follow" click --first
@@ -85,6 +86,11 @@ contains `=` or `||`, looks like a `@ref`, or is two numbers such as `10 20` (re
 If more than one actionable element matches, the command refuses before dispatch. Use a current
 `@ref` or a more specific selector to choose the target.
 
+On iOS, the app and its back button can share a label. When they match on one ancestor chain,
+`press`, `click`, `fill`, and `longpress` ignore the non-hittable `UIApplication` root when choosing
+the control. For example, `press 'label="Settings"'` can select the Settings back button.
+Two separate buttons with that label still give `AMBIGUOUS_MATCH`.
+
 A selector expression is one or more terms separated by spaces, and an element must match every
 term. A term is `key=value`, or a boolean key alone, which means `key=true`: `role=switch checked`
 is `role=switch checked=true`. `agent-device help selectors` prints this syntax.
@@ -121,7 +127,7 @@ Not every snapshot reports `appname` and `windowtitle`; `agent-device help selec
 ones that do.
 
 Text values match the whole field, ignoring case and extra whitespace: `label="sign in"` matches
-`Sign In` but not `Sign In Now`. For partial matches, use `find`.
+`Sign In` but not `Sign In Now`. For partial matches, use `find text "<text>" list`.
 
 On web, `agent-device click id=reply-beta` targets a button such as
 `<button data-testid="reply-beta">Reply</button>`. Web snapshots with bounds use

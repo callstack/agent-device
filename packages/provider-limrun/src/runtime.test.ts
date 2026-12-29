@@ -555,6 +555,13 @@ test('the platform module answers app state from the live Android provider sessi
       activity: '.MainActivity',
     });
 
+    // A scoped read answers the named app only while it is the foreground app.
+    assert.deepEqual(await binding.operations.appState?.({ appBundleId: 'com.other.app' }), {});
+    assert.deepEqual(await binding.operations.appState?.({ appBundleId: 'com.example.app' }), {
+      package: 'com.example.app',
+      activity: '.MainActivity',
+    });
+
     // An instance with no foreground application answers with an empty state rather than failing.
     state.foreground = undefined;
     assert.deepEqual(await binding.operations.appState?.(), {
@@ -661,7 +668,9 @@ test('a network capture writes a private HAR with its failures on artifacts and 
     await runtime.leaseLifecycle.allocate?.(lease);
     await runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } });
     for (let index = 0; index < 499; index += 1) {
-      state.onInspectionEvent?.(completedRequest(`https://api.example.com/${index}`));
+      state.onInspectionEvent?.(
+        completedRequest(`https://api.example.com/${index}?session=hunter2`),
+      );
     }
     state.onInspectionEvent?.(
       completedRequest('https://missing.example.com/', 'client_dial_failed'),
@@ -684,13 +693,20 @@ test('a network capture writes a private HAR with its failures on artifacts and 
       },
     });
 
-    const released = (await runtime.leaseLifecycle.release?.(lease))?.provider as {
-      cloudArtifacts?: { cloudArtifacts: { url?: string }[]; message?: string };
-    };
-    assert.equal(released.cloudArtifacts?.cloudArtifacts[0]?.url, harPath);
+    const outcome = await runtime.leaseLifecycle.release?.(lease);
+    const released = outcome?.provider;
+    assert.equal(released?.cloudArtifacts?.cloudArtifacts[0]?.url, harPath);
+    const downloadPath = path.join(harDir, 'download.har');
+    await outcome?.download?.write(downloadPath, new AbortController().signal);
+    const download = JSON.parse(fs.readFileSync(downloadPath, 'utf8'));
+    assert.equal(download.log.entries.length, 500);
+    assert.equal(download.log.entries[0].request.url, 'https://api.example.com/1?REDACTED');
+    assert.ok(fs.readFileSync(harPath, 'utf8').includes('session=hunter2'));
+    assert.ok(!fs.readFileSync(downloadPath, 'utf8').includes('hunter2'));
+    assert.equal(fs.statSync(downloadPath).mode & 0o777, 0o600);
     assert.equal(state.captureTunnelClose.mock.calls.length - captureCloses, 1);
     assert.match(
-      String(released.cloudArtifacts?.message),
+      String(released?.cloudArtifacts?.message),
       /last request-failed missing\.example\.com:443/,
     );
     const afterClose = await runtime.cloudArtifacts?.listCloudArtifacts?.({
@@ -921,6 +937,7 @@ function completedRequest(url: string, error?: string): unknown {
         httpVersion: '',
         headers: [],
         cookies: [],
+        content: { size: 0, mimeType: '' },
       },
       cache: {},
       timings: { send: 0, wait: 0, receive: 0 },

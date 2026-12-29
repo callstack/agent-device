@@ -11,7 +11,7 @@ import {
 } from './remote-config-schema.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { canonicalLeaseProvider } from '@agent-device/kernel/contracts';
-import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
+import { hasParentPathStep, resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { parseSourceValue, type EnvMap } from '@agent-device/kernel/source-value';
 
 // Deliberately narrower than `resolveRemoteConfigProfile`: this reads only
@@ -86,18 +86,40 @@ function parseProfileFieldValue(
   return parseSourceValue(spec, rawValue, `remote config file ${configPath}`, spec.key);
 }
 
-function readRemoteConfigEnvDefaults(env: EnvMap): RemoteConfigProfile {
+function resolveEnvPathFieldValue(
+  spec: RemoteConfigFieldSpec,
+  parsedValue: unknown,
+  cwd: string,
+  env: EnvMap,
+): unknown {
+  if (typeof parsedValue !== 'string' || !('path' in spec) || !spec.path) {
+    return parsedValue;
+  }
+  const trimmed = parsedValue.trim();
+  if (spec.key === 'stateDir' && hasParentPathStep(trimmed)) {
+    return trimmed;
+  }
+  return resolveUserPath(trimmed, { cwd, env });
+}
+
+function readRemoteConfigEnvDefaults(env: EnvMap, cwd: string): RemoteConfigProfile {
   const profile: RemoteConfigProfile = {};
   for (const spec of REMOTE_CONFIG_PROFILE_FIELD_SPECS) {
     const envMatch = getRemoteConfigEnvNames(spec.key)
       .map((name) => ({ name, value: env[name] }))
       .find((entry) => typeof entry.value === 'string' && entry.value.trim().length > 0);
     if (!envMatch) continue;
-    (profile as Record<string, unknown>)[spec.key] = parseSourceValue(
+    const parsedValue = parseSourceValue(
       spec,
       envMatch.value,
       `environment variable ${envMatch.name}`,
       envMatch.name,
+    );
+    (profile as Record<string, unknown>)[spec.key] = resolveEnvPathFieldValue(
+      spec,
+      parsedValue,
+      cwd,
+      env,
     );
   }
   return profile;
@@ -130,6 +152,9 @@ export function resolveRemoteConfigProfile(
   const loaded = readRemoteConfigFile(options);
   return {
     resolvedPath: loaded.resolvedPath,
-    profile: mergeRemoteConfigProfile(readRemoteConfigEnvDefaults(options.env), loaded.profile),
+    profile: mergeRemoteConfigProfile(
+      readRemoteConfigEnvDefaults(options.env, options.cwd),
+      loaded.profile,
+    ),
   };
 }

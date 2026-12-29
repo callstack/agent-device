@@ -5,37 +5,16 @@ import { HOST_COMMAND_REASONS } from '@agent-device/host-kit/command';
 import type { AgentDeviceDevice, AppOpenResult } from '@agent-device/contracts/client';
 import { isDeviceLostError } from '@agent-device/contracts/lease-scope';
 import type { CliFlags } from '@agent-device/contracts/command';
-import {
-  AppError,
-  errorMessage,
-  throwDaemonError,
-  type ReasonTable,
-} from '@agent-device/kernel/errors';
+import { AppError, errorMessage, throwDaemonError } from '@agent-device/kernel/errors';
 import {
   deviceFieldsFromPublicPlatform,
   matchesDeviceSelector,
   type DeviceSelector,
 } from '@agent-device/kernel/device';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import { VERIFICATION } from './build-reasons.ts';
 import type { ApprovedBuild, BuildFacts } from './build-run.ts';
 import type { BuildCleanup } from './build-source.ts';
-
-export const VERIFICATION = {
-  // The builder must return a regular file directly inside its private output directory.
-  output: { reason: 'build_output_unavailable' },
-  // The caller canceled the build. After download, use artifactPath to retry install.
-  canceled: { reason: 'build_canceled' },
-  // Device selection failed. Check the connection or select a booted iOS simulator with install, open and snapshot.
-  device: { reason: 'build_device_unavailable' },
-  // The simulator lease ended. Disconnect, connect again and install the download at artifactPath.
-  lease: { reason: 'build_lease_lost' },
-  // Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.
-  install: { reason: 'build_install_failed' },
-  // Open did not capture the installed app without activating the target. The archive is at artifactPath.
-  open: { reason: 'build_open_unconfirmed' },
-  // The simulator supports prepare but the runner did not confirm the same app in the foreground. The archive is at artifactPath.
-  foreground: { reason: 'build_foreground_unconfirmed' },
-} as const satisfies ReasonTable<'build'>;
 
 export async function keepDownload(file: string, outDir: string, build: BuildFacts) {
   try {

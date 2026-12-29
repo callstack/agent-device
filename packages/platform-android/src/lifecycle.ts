@@ -12,7 +12,7 @@ import {
   invokeApplicationOpen,
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
-import { withRequiredAdbDevice } from './adb-failure.ts';
+import { withFailureReason, withRequiredAdbDevice } from './adb-failure.ts';
 import { observeAndroidLaunch } from './launch-observation.ts';
 import { confirmAndroidDeviceOnline, ensureAndroidReady } from './readiness/runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -168,7 +168,11 @@ async function openAndroidApplication(
           positionals: [relaunchOwner],
         }),
       ),
-    );
+    ).catch(async (error: unknown) => {
+      const { ANDROID_APP_OPEN_REASONS } = await import('./app-lifecycle.ts');
+      const { reason } = ANDROID_APP_OPEN_REASONS.appLaunchFailed;
+      throw withFailureReason(error, reason, 'relaunch-close');
+    });
     timing.relaunchCloseDurationMs = elapsed(closeStartedAtMs);
   }
   const runtimeHints = input.runtimeHints;
@@ -196,6 +200,17 @@ async function openAndroidApplication(
     await host.androidApplications.activateTestIme(binding.device, {
       stateDir: input.stateDir,
     });
+  }
+  if (launch?.endedBy === 'crash-dialog') {
+    // The crashed process still exists but answers nothing, so no later step may ask it.
+    return {
+      appBundleId: launch.launchedAppBundleId,
+      endedBy: launch.endedBy,
+      ...(launch.otherLauncherActivities
+        ? { otherLauncherActivities: launch.otherLauncherActivities }
+        : {}),
+      timing: { ...timing, postOpenObservation: 'unobservable' },
+    };
   }
   const runtimeLaunchUrl = followUpRuntimeLaunchUrl(input);
   if (runtimeLaunchUrl) {

@@ -53,8 +53,7 @@ extension RunnerTests {
 
     let alert = try requireResolvedAlert(within: RunnerTests.defaultAlertCommandTimeout)
     XCTAssertEqual(alert.source, .dismissPopup)
-    XCTAssertEqual(alert.root.elementType, .window)
-    XCTAssertTrue(alert.actions.contains { $0.identifier == " Dismiss Popup " })
+    XCTAssertEqual(alert.popup?.actions.map(\.identifier), [" Dismiss Popup "])
   }
 
   @MainActor
@@ -65,22 +64,7 @@ extension RunnerTests {
     let alert = try requireResolvedAlert(within: RunnerTests.defaultAlertCommandTimeout)
     XCTAssertEqual(alert.source, .dismissPopup)
     XCTAssertEqual(alert.root.identifier, "Dismiss popup")
-    XCTAssertTrue(alert.actions.contains { $0.identifier == "agent-device-close-popover" })
-  }
-
-  /// `alert dismiss` on the marker window must still name its close button: the marker is the
-  /// app's own decline declaration, so the choice reaches it even though "Close popover" is on
-  /// no list (#3627 left this surface at base behavior).
-  @MainActor
-  func testAlertDismissOnADismissPopupWindowChoosesThePopoverCloseButton() throws {
-    launchCrowdedScreen(extraArguments: ["--agent-device-dismiss-popup-window"])
-    defer { terminateCrowdedScreen() }
-
-    let alert = try requireResolvedAlert(within: RunnerTests.defaultAlertCommandTimeout)
-    guard case .button(let button, _) = try chooseAlertButton(
-      alert, action: "dismiss", deadline: Date().addingTimeInterval(Self.defaultAlertCommandTimeout)
-    ) else { return XCTFail("dismiss chooses the popover close button") }
-    XCTAssertEqual(button.identifier, "agent-device-close-popover")
+    XCTAssertEqual(alert.popup?.actions.map(\.identifier), ["agent-device-close-popover"])
   }
 
   @MainActor

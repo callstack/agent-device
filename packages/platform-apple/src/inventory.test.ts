@@ -72,7 +72,22 @@ test('the non-macOS refusal names what this host can drive instead', async () =>
   assert.match(hint, /runs Linux/);
   assert.match(hint, /agent-device devices --platform android/);
   assert.match(hint, /agent-device open <app\.apk> --platform android/);
-  assert.match(hint, /--daemon-base-url/);
+  assert.match(hint, /--daemon-base-url.*ask before.*paid.*DeviceRouter.*agent-device help remote/);
+});
+
+test('the non-macOS hint skips hosted iOS for TV, physical devices and unspecified targets', async () => {
+  const source = createAppleInventorySource(createInventoryHost({ hostOs: 'linux' }));
+  for (const request of [
+    {},
+    { platform: 'ios', target: 'tv' },
+    { platform: 'ios', kind: 'device' },
+    { platform: 'ios', udid: 'specific-device' },
+  ] as const) {
+    const refusal = await source.discover(request, inventoryScope).catch((error: unknown) => error);
+    assert.ok(refusal instanceof AppError);
+    assert.equal(refusal.code, 'UNSUPPORTED_PLATFORM');
+    assert.doesNotMatch(String(refusal.details?.hint), /DeviceRouter/);
+  }
 });
 
 // The label is what makes the refusal readable, and an unmapped host must still refuse

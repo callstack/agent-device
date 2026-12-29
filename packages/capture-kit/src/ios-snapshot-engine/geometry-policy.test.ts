@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
+import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { foldIosSnapshot } from './geometry.ts';
 import { collectModalContainedIndexes } from './geometry-policy.ts';
+import { validateIosPayload } from './invariants.ts';
 import { projectIosSnapshot } from './projection.ts';
 
 const VIEWPORT = { x: 0, y: 0, width: 402, height: 874 };
@@ -270,4 +272,82 @@ test('fails closed when the producer did not read whether the dimming view takes
     }),
   ]);
   expect(collectModalContainedIndexes(nodes).size).toBe(0);
+});
+
+test('node-level visiblePoint keeps proven overflow, preserves scroll hints, keeps other siblings clipped, and survives interactive scroll-indicator clipping', () => {
+  const nodes: RawSnapshotNode[] = [
+    snapshotNode(0, 0, undefined, 'UIApplication', 'Application', 'App', VIEWPORT),
+    snapshotNode(1, 1, 0, 'UIScrollView', 'ScrollView', undefined, VIEWPORT),
+    {
+      ...snapshotNode(
+        2,
+        2,
+        1,
+        '_UIScrollViewScrollIndicator',
+        'ScrollBar',
+        'Vertical scroll bar, 2 pages',
+        {
+          x: 382,
+          y: 0,
+          width: 6,
+          height: 760,
+        },
+      ),
+      value: '0%',
+    },
+    snapshotNode(3, 2, 1, 'UIScrollView', 'ScrollView', undefined, {
+      x: 20,
+      y: 100,
+      width: 300,
+      height: 60,
+    }),
+    {
+      ...snapshotNode(4, 3, 3, 'UIButton', 'Button', 'Scroll below', {
+        x: 30,
+        y: 180,
+        width: 200,
+        height: 40,
+      }),
+      visiblePoint: { x: 130, y: 200 },
+    },
+    snapshotNode(5, 4, 4, 'UILabel', 'StaticText', 'Child label', {
+      x: 40,
+      y: 188,
+      width: 120,
+      height: 24,
+    }),
+    snapshotNode(6, 3, 3, 'UIButton', 'Button', 'Hidden sibling', {
+      x: 30,
+      y: 260,
+      width: 200,
+      height: 40,
+    }),
+  ];
+
+  const folded = foldIosSnapshot(nodes, VIEWPORT, false, 'cursor-projected');
+  const projected = projectIosSnapshot({
+    nodes: folded.nodes,
+    projection: 'regular',
+    scope: null,
+    depth: null,
+    foldPolicy: 'cursor-projected',
+  });
+  validateIosPayload(projected.nodes, 'presented', 'regular', VIEWPORT, 'cursor-projected');
+
+  const scrollContainer = projected.nodes.find(
+    (node) => node.rect?.y === 100 && node.rect?.height === 60,
+  );
+  expect(scrollContainer?.hiddenContentBelow).toBe(true);
+  const labels = projected.nodes.map((node) => node.label).filter(Boolean);
+  expect(labels).toContain('Scroll below');
+  expect(labels).toContain('Child label');
+  expect(labels).not.toContain('Hidden sibling');
+  const below = projected.nodes.find((node) => node.label === 'Scroll below');
+  expect(below?.hittable).toBe(true);
+  expect(below?.rect).toEqual({ x: 30, y: 180, width: 200, height: 40 });
+
+  const interactive = buildIosInteractiveSnapshotPresentation(projected.nodes);
+  const interactiveLabels = interactive.nodes.map((node) => node.label).filter(Boolean);
+  expect(interactiveLabels).toContain('Scroll below');
+  expect(interactiveLabels).not.toContain('Hidden sibling');
 });

@@ -16,7 +16,7 @@ Completed process history is in git history.
 - On the native-ref path, before `tapTarget`/`fillTarget`, check offscreen, occlusion, and non-hittable against the node from the daemon snapshot.
 - Explicitly unanchored capture geometry cannot authorize input. Check its viewport authority before point resolution, visibility rescue, or native-ref dispatch. Mutating find, Maestro selector coordinates, and snapshot-derived gesture bounds use the same check.
 - The Apple runner does not resend a mutating command whose first send may have run.
-- Multiple mutating selector matches collapse only if they form one ancestor–descendant chain and every member resolves to the same actionable node. Otherwise, the mutation fails with `AMBIGUOUS_MATCH`. Maestro's explicit expected-point/non-hittable compatibility path stays separate.
+- Multiple mutating selector matches collapse only if they form one ancestor–descendant chain and every match resolves to the same actionable node after excluding a proven non-hittable iOS application root above a matched control. Otherwise, the mutation fails with `AMBIGUOUS_MATCH`. Maestro's explicit expected-point/non-hittable compatibility path stays separate.
 - Keep synthesized iOS gesture policy outside the element dispatch-path matrix.
 - On Android, the press/click moving-target guard samples fresh geometry until the target remains on one surface at one position for 100 ms, within a 1,500 ms transition window. A target that cannot establish that evidence is refused. Other platforms retain their existing guard schedule.
 
@@ -346,7 +346,10 @@ Its visible/depth/area ranking silently chose a different semantic target.
 Mutating selectors no longer use geometry to choose among distinct subtrees.
 
 The replacement contract is structural.
-Multiple matches collapse only if all matches form one ancestor–descendant chain and every member resolves to the same actionable node.
+Multiple matches collapse only if all matches form one ancestor–descendant chain and the action candidates resolve to the same node.
+On iOS, a depth-zero, parentless `UIApplication` with explicit `hittable: false` can carry the same label as a descendant control, such as the Settings back button.
+After verifying the full chain, exclude that root from the action candidates when the chain contains a control.
+Keep the root in the match count and alternatives.
 Otherwise, the mutation fails with `AMBIGUOUS_MATCH`, a bounded list of snapshot candidate lines, and a partial ref frame generation.
 Thus, the caller can immediately retry one listed candidate.
 On the direct XCTest path, this applies only to mutating dispatches.
@@ -374,12 +377,10 @@ Also, the structural rule never reached the read door.
   The collapse now sits beside the classification that asks for it (`resolveUnverifiedWrapperControlWithIndex`).
   The collapse applies where a refusal was the answer.
   The uniqueness rows resolve the control instead of reporting no match:
-  - `is <predicate>`.
+  - `is <predicate>`, except `is text`.
   - `get attrs`.
   - `screenshot --crop-on`.
   The collapse does not touch a row that resolves before any refusal.
-  A wrapper chain always resolves before a refusal, because depth separates a wrapper from its control.
-  Thus, `get text` ranks onto the control.
   `wait`/`is exists` answer from the document-order head, and do not ask which element was meant.
   A candidate set that the rule does not recognize as one control still refuses.
   A cell and the button inside it, or matches in distinct subtrees, are such candidate sets.
@@ -387,6 +388,21 @@ Also, the structural rule never reached the read door.
   Thus, the screen that dispatch had resolved read as an identity mismatch on the first replay of the step.
   Verification names the collapsed control too.
   That control is the node that dispatch acted on, and the node that the recorded identity carries.
+
+### 2026-12-28 amendment: a text read answers with a text, not with an element
+
+- `get text`, `is text` and `find ... get text` ask which text the matches show.
+  If all matches of one selector alternative show the same complete, non-empty text, that text is the answer.
+  Otherwise, `get text` and `is text` try the next `||` alternative.
+  If no alternative answers, the read refuses and lists the candidates.
+- Geometry and the wrapper collapse do not choose the text.
+  The first match in document order supplies the reported node.
+- If several elements match, the command prints the shared text.
+  It does not read an element live, because a live read at one of them can return the text of another element.
+- `find ... get text` applies the rule to the `find` candidates, which exclude off-screen matches when an on-screen match exists and come from the first `||` alternative that matches.
+  `--first` or `--last` picks one candidate before the rule applies.
+- Replay of a recorded text read uses the same rule.
+  A different first match with the same text is not a divergence, if the recorded element is among the matches.
 
 ### Synthesized iOS gesture policy
 
@@ -459,6 +475,9 @@ A failed HID dispatch causes the same refusal.
 If typing has already started, an interrupted post or repair returns `TEXT_INPUT_COMMIT_NOT_OBSERVED`.
 If the simulator keyboard cannot be prepared before the first key, the clear uses XCTest for every pass. A viewer can occupy the keyboard service while XCTest still works. Once HID dispatch starts, a failure can mean a partial press, so the clear never retries it through XCTest.
 Physical devices and unreadable or masked fields keep the XCTest records.
+Before iOS 27, a clear of a readable field with keyboard focus that ends the entry (`fill` with an empty text) also deletes through XCTest.
+Command-A hides the software keyboard there. The next XCTest record brings it back, but a HID Delete leaves it hidden for about 1 s, and the entry must wait for it.
+iOS 27 hides the keyboard for every XCTest key record, so it keeps the HID Delete.
 The reason: each XCTest key record waits for its own round trip, and the HID Delete returns once it is dispatched.
 Rejected: a HID Command-A. After any XCTest key record with a modifier runs on a simulator boot, a HID Command-A no longer reaches `selectAll:` in apps launched later, while plain keys and Shift still do.
 Rejected: setting the value through accessibility (#5351). It skips UIKit's edit pipeline, so formatters, refusals, and the delivery budget did not run.

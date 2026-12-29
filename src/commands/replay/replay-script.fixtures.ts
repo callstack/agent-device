@@ -28,7 +28,7 @@ const WAIT_TIMEOUT_ARB: fc.Arbitrary<string> = fc
   .integer({ min: 100, max: 5000 })
   .map((timeout) => ` ${timeout}`);
 
-const WAIT_CAPTURE_FLAG_ARB: fc.Arbitrary<string> = fc.oneof(
+const SELECTOR_CAPTURE_FLAG_ARB: fc.Arbitrary<string> = fc.oneof(
   fc.constant(' --raw'),
   fc.integer({ min: 0, max: 6 }).map((depth) => ` --depth ${depth}`),
   scriptTextArb.map((scope) => ` --scope ${JSON.stringify(scope)}`),
@@ -83,7 +83,7 @@ const REPLAY_SCRIPT_LINE_PLANS = {
     .tuple(
       scriptTargetArb,
       fc.option(WAIT_TIMEOUT_ARB, { nil: '' }),
-      fc.option(WAIT_CAPTURE_FLAG_ARB, { nil: '' }),
+      fc.option(SELECTOR_CAPTURE_FLAG_ARB, { nil: '' }),
     )
     .map(([target, timeout, capture]) => `wait ${target}${timeout}${capture}`),
   fill: fc
@@ -154,7 +154,12 @@ const REPLAY_SCRIPT_LINE_PLANS = {
   home: GENERIC_REPLAY_LINE,
   install: GENERIC_REPLAY_LINE,
   'install-from-source': GENERIC_REPLAY_LINE,
-  is: GENERIC_REPLAY_LINE,
+  is: fc
+    .tuple(
+      fc.oneof(scriptTextArb, fc.constant('--raw')),
+      fc.option(SELECTOR_CAPTURE_FLAG_ARB, { nil: '' }),
+    )
+    .map(([value, capture]) => `is text id="status" ${JSON.stringify(value)}${capture}`),
   keyboard: GENERIC_REPLAY_LINE,
   voiceover: GENERIC_REPLAY_LINE,
   logs: GENERIC_REPLAY_LINE,

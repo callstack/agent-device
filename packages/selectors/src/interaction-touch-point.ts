@@ -7,6 +7,7 @@ import {
 import { containsPoint, intersectRects } from '@agent-device/kernel/rect';
 import {
   areRectsApproximatelyEqual,
+  attachSnapshotNodeFloatingBars,
   normalizeRect,
   pointInsideRect,
   readSnapshotNodeFloatingBars,
@@ -32,17 +33,51 @@ type InteractiveDescendantRect = { ref?: string; index: number; rect: Rect };
 type RankedPoint = { point: Point; distanceSquared: number; clearance: number };
 type PointClearance = { parentEdge: number; competitor: number };
 
-type TouchPointOptions = { parentOwnedBounds?: readonly Rect[] };
+type TouchPointOptions = {
+  parentOwnedBounds?: readonly Rect[];
+  /** Whether the touch is a tap, which the input bounds of a SwiftUI Toggle apply to. */
+  tap?: boolean;
+};
+
+/**
+ * Where to touch a target. A tap on a SwiftUI Toggle goes to the visible part of the switch inside it.
+ * The Toggle still needs a point of its own, because only a touch there can prove its name.
+ */
+export function resolveInteractionTouchPoint(
+  nodes: readonly SnapshotNode[],
+  node: SnapshotNode,
+  options: TouchPointOptions = {},
+): InteractionTouchPointResolution {
+  const own = resolveClearTouchPoint(nodes, node, options);
+  const inner = options.tap ? innerSwitchOf(node) : undefined;
+  if (own.kind !== 'resolved' || !inner) return own;
+  const rect = [node.rect, ...(options.parentOwnedBounds ?? [])].reduce<Rect | undefined>(
+    (part, bound) => (part && bound ? intersectRects(part, bound) : undefined),
+    inner.rect,
+  );
+  if (!rect) return { kind: 'invalid' };
+  return resolveClearTouchPoint([], { ...inner, rect }, { parentOwnedBounds: [rect] });
+}
+
+/** The switch that a tap on a SwiftUI Toggle needs, as a target without a name or other controls. */
+export function innerSwitchOf(node: SnapshotNode): SnapshotNode | undefined {
+  const bounds = readSnapshotNodeInteractionBounds(node);
+  if (!bounds?.tapOnly) return undefined;
+  const { tapOnly: _, ...rect } = bounds;
+  const inner = { ...node, label: undefined, identifier: undefined, rect };
+  const bars = readSnapshotNodeFloatingBars(node);
+  return bars?.inner ? attachSnapshotNodeFloatingBars(inner, { ...bars, inner: [] }) : inner;
+}
 
 /**
  * The usual touch point, unless a floating bar takes touches there and one step inside the target
  * clears every bar. Without such a step the usual point stands, and the command discloses it through
  * {@link isPointBesideFloatingBar}.
  */
-export function resolveInteractionTouchPoint(
+function resolveClearTouchPoint(
   nodes: readonly SnapshotNode[],
   node: SnapshotNode,
-  options: TouchPointOptions = {},
+  options: TouchPointOptions,
 ): InteractionTouchPointResolution {
   const usual = resolveUsualTouchPoint(nodes, node, options);
   if (usual.kind !== 'resolved' || !isPointBesideFloatingBar(node, usual.point)) return usual;
@@ -99,7 +134,8 @@ function resolveUsualTouchPoint(
   const targetRect = normalizeRect(node.rect);
   if (!targetRect || !hasArea(targetRect)) return { kind: 'invalid' };
   const inputBounds = readSnapshotNodeInteractionBounds(node);
-  const inputRect = inputBounds ? intersectRects(targetRect, inputBounds) : targetRect;
+  const inputRect =
+    inputBounds && !inputBounds.tapOnly ? intersectRects(targetRect, inputBounds) : targetRect;
   if (!inputRect || !hasArea(inputRect)) return { kind: 'invalid' };
   const center = pointInsideRect(inputRect);
   if (!Number.isFinite(center.x) || !Number.isFinite(center.y)) return { kind: 'invalid' };

@@ -11,9 +11,14 @@ const TRUNCATION_SUFFIX = '...<truncated>';
 const REDACTION_MARGIN_CHARS = 512;
 
 /** The secret words `@agent-device/kernel/redaction` names, and the ones network traffic adds. */
-const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
-/** A field name that holds a secret: one containing a secret word, or the bare `key` and `sig` of signed URLs. */
-const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^(?:key|sig)$`, 'i');
+const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|auth[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
+/** Header names that are secret only as a whole word: `X-Auth`, not `X-Author`. */
+const SECRET_HEADER = String.raw`(?<![A-Za-z0-9_-])(?:authentication|x[-_](?:auth|csrf|session))(?![A-Za-z0-9_-])`;
+/**
+ * A field name that holds a secret: one containing a secret word or a secret header name, or the bare `key` and
+ * `sig` of signed URLs.
+ */
+const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|${SECRET_HEADER}|^(?:key|sig)$`, 'i');
 /** A short secret word that is a whole part of a name, as in `db_pass`, `userPin` or `otpCode`, not in `passed`. */
 const SHORT_SECRET_PART =
   /(?<![A-Za-z0-9])(?:otp|pass|pin)(?![a-z0-9])|(?<![A-Z])(?:Otp|Pass|Pin)(?![a-z0-9])|(?<![A-Z0-9])(?:OTP|PASS|PIN)(?![A-Z0-9](?![a-z]))/;
@@ -95,7 +100,7 @@ const BYTE_ORDER_MARK = String.fromCodePoint(0xfe_ff);
 /** How deep a parsed payload is walked; anything deeper is cut, so a hostile nesting cannot exhaust the stack. */
 const MAX_JSON_DEPTH = 64;
 /** The longest payload parsed as JSON; a longer one is redacted as text from its head. */
-const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
+export const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
 /**
  * A credential and the words that introduce it: `start` is where those words start, and `hidden` to `end` is

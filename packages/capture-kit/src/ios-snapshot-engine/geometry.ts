@@ -7,6 +7,7 @@ import {
 import {
   areRectsApproximatelyEqual,
   attachSnapshotNodeFloatingBars,
+  attachSnapshotNodeInteractionBounds,
 } from '@agent-device/kernel/rect-center';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
@@ -255,29 +256,36 @@ const FLOATING_BAR_TOUCH_CLEARANCE = 32;
 type FloatingBar = { index: number; area: Rect; frames: Rect[] };
 
 /**
- * Marks each node with the areas over it where a floating toolbar takes touches. `complete` is the
- * whole tree, which scoping or compaction may have reduced to `nodes`. A node that shares a frame
- * with something the bar draws is that bar's own control, wherever the tree lists it. Tree order is
- * drawing order, so a bar listed before a node is beneath it; a scoped tree is renumbered and cannot
- * tell. A tab bar is not marked: it takes no touches outside its frame.
+ * Marks the areas where a floating toolbar takes touches. Only whole-tree indexes give drawing
+ * order. A bar listed before a node is beneath it. A reduced tree can be renumbered.
+ * A node sharing a frame with a bar's content belongs to that bar. Tab bars take no touches
+ * outside their frames.
  */
-export function markIosFloatingBarAreas(
-  nodes: readonly RawSnapshotNode[],
-  complete: readonly RawSnapshotNode[] = nodes,
-): RawSnapshotNode[] {
-  const bars = collectFloatingBars(complete);
+export function markIosFloatingBarAreas(tree: {
+  whole: readonly RawSnapshotNode[];
+  reduced?: readonly RawSnapshotNode[];
+}): RawSnapshotNode[] {
+  const nodes = tree.reduced ?? tree.whole;
+  const bars = collectFloatingBars(tree.whole);
   if (bars.length === 0) return [...nodes];
-  const childrenByParent = collectChildrenByParent(complete);
+  const childrenByParent = collectChildrenByParent(tree.whole);
+  const innerByFrame = new Map<string, readonly RawSnapshotNode[]>();
   return nodes.map((node) => {
     const { rect } = node;
     if (!isPositiveFiniteRect(rect)) return node;
     const areas = bars
-      .filter((bar) => complete !== nodes || bar.index > node.index)
+      .filter((bar) => tree.reduced !== undefined || bar.index > node.index)
       .filter(({ frames }) => !frames.some((frame) => areRectsApproximatelyEqual(frame, rect)))
       .filter(({ area }) => intersectRects(area, rect))
       .map(({ area }) => area);
     if (areas.length === 0) return node;
-    const owners = complete.filter((owner) => areRectsApproximatelyEqual(owner.rect, rect));
+    // Owners match approximately, but clipping depends on the exact frame. Bar order still
+    // depends on the node, even across wrappers that share the same frame.
+    const key = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+    const known = innerByFrame.get(key);
+    if (known) return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner: known });
+    const owners = tree.whole.filter((owner) => areRectsApproximatelyEqual(owner.rect, rect));
+    if (owners.length === 0) return attachSnapshotNodeFloatingBars({ ...node }, { areas });
     const held = owners.flatMap((owner) => collectSubtreeByParentLinks(owner, childrenByParent));
     const inner = held.flatMap((child) => {
       if (!isPositiveFiniteRect(child.rect) || areRectsApproximatelyEqual(child.rect, rect))
@@ -285,10 +293,8 @@ export function markIosFloatingBarAreas(
       const clipped = intersectRects(rect, child.rect);
       return clipped ? [{ ...child, rect: clipped }] : [];
     });
-    return attachSnapshotNodeFloatingBars(
-      { ...node },
-      owners.length > 0 ? { areas, inner } : { areas },
-    );
+    innerByFrame.set(key, inner);
+    return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner });
   });
 }
 
@@ -327,4 +333,50 @@ function isBarContent(type: string | undefined): boolean {
 function touchReachOf({ x, y, width, height }: Rect): Rect {
   const reach = FLOATING_BAR_TOUCH_CLEARANCE;
   return { x: x - reach, y: y - reach, width: width + 2 * reach, height: height + 2 * reach };
+}
+
+/**
+ * Bounds the taps of a switch to the one unnamed switch inside it. SwiftUI reports a Toggle as wide
+ * as its row, and only the switch inside takes the tap. The presented tree can lack that switch. An
+ * inner switch with a name is a control of its own.
+ */
+export function markIosInnerSwitches(
+  nodes: readonly RawSnapshotNode[],
+  whole: readonly RawSnapshotNode[] = nodes,
+): RawSnapshotNode[] {
+  const switches = whole.filter(isSwitch);
+  if (switches.length < 2) return [...nodes];
+  const childrenByParent = collectChildrenByParent(whole);
+  const owners = switches.map((owner) => {
+    const [inner, ...others] = collectSubtreeByParentLinks(owner, childrenByParent).filter(
+      isSwitch,
+    );
+    const isOnlyPart = inner && others.length === 0 && isUnnamedSwitch(inner);
+    const isInside = owner.rect && inner?.rect && intersectRects(owner.rect, inner.rect);
+    return { owner, inner: isOnlyPart && isInside ? inner.rect : undefined };
+  });
+  return nodes.map((node) => {
+    if (!isSwitch(node)) return node;
+    const [match, ...others] = owners.filter(({ owner }) => isSameSwitch(owner, node));
+    if (!match?.inner || others.length > 0) return node;
+    return attachSnapshotNodeInteractionBounds({ ...node }, { ...match.inner, tapOnly: true });
+  });
+}
+
+function isSwitch(node: RawSnapshotNode): boolean {
+  return normalizeType(node.type ?? '') === 'switch';
+}
+
+/** XCTest labels an unnamed switch with its value. */
+function isUnnamedSwitch({ identifier, label, value }: RawSnapshotNode): boolean {
+  return !identifier?.trim() && (!label?.trim() || label === value);
+}
+
+/** A reduced tree can be renumbered, so a switch is found again by its name and frame. */
+function isSameSwitch(left: RawSnapshotNode, right: RawSnapshotNode): boolean {
+  return (
+    left.identifier === right.identifier &&
+    left.label === right.label &&
+    areRectsApproximatelyEqual(left.rect, right.rect)
+  );
 }

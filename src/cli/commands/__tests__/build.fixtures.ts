@@ -32,7 +32,7 @@ export function checkout(files: Record<string, string> = {}) {
 }
 
 export function fakeBuilder(
-  run?: BuildSupport['run'],
+  run?: BuildSupport['run'] | BuildSupport,
   name = 'fake',
   ...plugins: PluginCandidate[]
 ) {
@@ -40,7 +40,7 @@ export function fakeBuilder(
     kind: 'provider',
     provider: name,
     credentials: { variables: [] },
-    build: run && { run },
+    build: typeof run === 'function' ? { run } : run,
     setup: () => assert.fail('device setup'),
   };
   vi.spyOn(store, 'storePluginCandidates').mockResolvedValue([

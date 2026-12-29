@@ -4,19 +4,20 @@ import XCTest
 // pipeline, readiness polling, and field clearing. Behavior-preserving extraction from
 // RunnerTests+Interaction.swift (no logic changes) to keep that file navigable.
 extension RunnerTests {
-  enum TextEntryFailure: String {
-    case notFocused = "TEXT_INPUT_NOT_FOCUSED"
-    case synthesisUnavailable = "TEXT_INPUT_SYNTHESIS_UNAVAILABLE"
-    case commitNotObserved = "TEXT_INPUT_COMMIT_NOT_OBSERVED"
+  enum TextEntryFailure {
+    case notFocused
+    case focusTapMissed
+    case synthesisUnavailable
+    case commitNotObserved
     case emptyAppendReadBack
-    case clearNotObserved = "TEXT_INPUT_CLEAR_NOT_OBSERVED"
-    case synthesisBudgetExceeded = "TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED"
+    case clearNotObserved
+    case synthesisBudgetExceeded
 
     /// Only this property selects the wire code. An empty append read-back shares the
-    /// unconfirmed commit code and gives the caller different recovery advice.
+    /// unconfirmed commit code, and a missed focus tap the unfocused one, with different recovery advice.
     var wireCode: String {
       switch self {
-      case .notFocused:
+      case .notFocused, .focusTapMissed:
         return RunnerPassThroughErrorCode.textInputNotFocused
       case .synthesisUnavailable:
         return RunnerPassThroughErrorCode.textInputSynthesisUnavailable
@@ -33,6 +34,8 @@ extension RunnerTests {
       switch self {
       case .notFocused:
         return "No focused text input was available for typing."
+      case .focusTapMissed:
+        return "The tap did not focus the text input, so nothing was typed."
       case .synthesisUnavailable:
         return "Reliable text synthesis is unavailable while the software keyboard is hidden."
       case .commitNotObserved:
@@ -50,6 +53,8 @@ extension RunnerTests {
       switch self {
       case .notFocused:
         return "Focus a visible text input, then retry type or fill. If the input is not exposed by accessibility, use a coordinate focus command before typing."
+      case .focusTapMissed:
+        return "The input may have moved, be covered, or not accept text. Run snapshot -i, then retry fill. If the input shows a keyboard but does not report focus, press it, then use type."
       case .synthesisUnavailable:
         return "Show the software keyboard, then retry type."
       case .commitNotObserved:
@@ -199,11 +204,16 @@ extension RunnerTests {
   }
 
   struct TextEntryTarget {
+    enum Origin {
+      case commandPoint, focusedInput, tapWitness
+      /// Set only by `notificationReply()`: only `element` itself, still focused, can answer for it.
+      case notificationReply
+    }
+
     let element: XCUIElement?
     let refreshPoint: CGPoint?
-    let prefersFocusedElement: Bool
+    let origin: Origin
     let contentTranslation: TextEntryContentTranslation
-    let fromTapWitness: Bool
     /// Only position the caret before Select All when focus has not been confirmed.
     let clearPreparation: ClearPreparation
     /// The input the first resolved element was. Once bound, resolution refuses any other input.
@@ -221,9 +231,8 @@ extension RunnerTests {
     init(
       element: XCUIElement?,
       refreshPoint: CGPoint?,
-      prefersFocusedElement: Bool,
+      origin: Origin = .commandPoint,
       contentTranslation: TextEntryContentTranslation,
-      fromTapWitness: Bool = false,
       clearPreparation: ClearPreparation = .positionCaret,
       boundIdentity: TextEntryInputIdentity? = nil,
       inputAtRefreshPoint: TextInputAtPoint? = nil,
@@ -231,9 +240,8 @@ extension RunnerTests {
     ) {
       self.element = element
       self.refreshPoint = refreshPoint
-      self.prefersFocusedElement = prefersFocusedElement
+      self.origin = origin
       self.contentTranslation = contentTranslation
-      self.fromTapWitness = fromTapWitness
       self.clearPreparation = clearPreparation
       self.boundIdentity = boundIdentity ?? inputAtRefreshPoint?.identity
       self.inputAtRefreshPoint = inputAtRefreshPoint
@@ -250,9 +258,8 @@ extension RunnerTests {
       return TextEntryTarget(
         element: input.element,
         refreshPoint: frame.isEmpty ? refreshPoint : CGPoint(x: frame.midX, y: frame.midY),
-        prefersFocusedElement: prefersFocusedElement,
+        origin: origin,
         contentTranslation: contentTranslation,
-        fromTapWitness: fromTapWitness,
         clearPreparation: clearPreparation,
         boundIdentity: boundIdentity ?? input.identity,
         inputAtRefreshPoint: inputAtRefreshPoint
@@ -343,7 +350,7 @@ extension RunnerTests {
   /// pause between reads goes through `dispatch`; the pause a typing plan takes itself follows a post.
   struct TextEntryReader {
     private(set) var target: TextEntryTarget
-    var focusedClear: (keys: String, passes: Int)?
+    var focusedClear: (keys: ClearKeys, passes: Int)?
     private var lastRead: ResolvedTextEntryInput?
     private let resolve: (TextEntryTarget) throws -> ResolvedTextEntryInput?
 
@@ -472,9 +479,14 @@ extension RunnerTests {
   /// and a value longer than one burst is read again after each burst until it reads empty, stops
   /// shortening, or has had at least one burst more than it needs. Returns `.clearNotObserved` when a
   /// simulator HID clear stopped with text possibly left, so the caller types nothing.
-  func clearTextInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
+  /// `endsEntry` says that no text follows the clear.
+  func clearTextInput(
+    app: XCUIApplication,
+    reader: inout TextEntryReader,
+    endsEntry: Bool
+  ) throws -> TextEntryFailure? {
     do {
-      return try clearBoundInput(app: app, reader: &reader)
+      return try clearBoundInput(app: app, reader: &reader, endsEntry: endsEntry)
     } catch is ClearFocusLost {
       return .clearNotObserved
     }
@@ -487,18 +499,22 @@ extension RunnerTests {
   func inputForTextPost(_ reader: inout TextEntryReader) throws -> ResolvedTextEntryInput? {
     guard let current = try reader.input() else { return nil }
     if let clear = reader.focusedClear, current.snapshot.map({ snapshotHasKeyboardFocus($0) }) != true {
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d stopped=focus-lost", clear.keys, clear.passes)
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d stopped=focus-lost", clear.keys.name, clear.passes)
       throw ClearFocusLost()
     }
     return current
   }
 
-  private func clearBoundInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
+  private func clearBoundInput(
+    app: XCUIApplication,
+    reader: inout TextEntryReader,
+    endsEntry: Bool
+  ) throws -> TextEntryFailure? {
     // Skip the clear only for confirmed empty text. A masked or unknown value still needs it.
     guard let clear = try reader.inputForClear(using: self), clear.value != .empty else { return nil }
     let input = clear.input
     let defersCaretTap = reader.target.clearPreparation != .positionCaret
-    var valueLength = normalizedElementText(input.attributes.value).count
+    var valueLength = input.attributes.shownText.trimmingCharacters(in: .whitespacesAndNewlines).count
 #if os(iOS)
     // A masked value cannot aim the caret tap, which lands at the field's right edge, where an app
     // often draws a show/hide control: pressing it swaps the input (tester-army/e2e#1631). iOS clears
@@ -510,6 +526,7 @@ extension RunnerTests {
       // its center, clear of a control at the edge, even when it is empty and needs no clear.
       if input.snapshot.map({ snapshotHasKeyboardFocus($0) }) != true {
         try reader.dispatch { try retapAt(read: input, app: app, element: input.element) }
+        try requireKeyboardFocus(&reader)
       }
       if maskedTextShown(by: input) == .empty {
         NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=masked-skip shown=empty")
@@ -531,6 +548,12 @@ extension RunnerTests {
 #if !os(tvOS)
     if !defersCaretTap {
       try reader.dispatch { try moveCaretToEnd(app: app, input: input) }
+      do {
+        try requireKeyboardFocus(&reader)
+      } catch is TextEntryFocusNotConfirmed where textValueRead(for: input.attributes) == .unreadable {
+        // An unreadable value already got its deletes above.
+        throw ClearFocusLost()
+      }
     }
 #endif
     // An input that stops answering once focused (#3060) cannot be read back, so it gets one burst.
@@ -564,8 +587,8 @@ extension RunnerTests {
 #if targetEnvironment(simulator)
           // Never switch routes after the first key. A failed HID dispatch can have sent key-down.
           if passes == 1, input.snapshot.map({ snapshotHasKeyboardFocus($0) }) == true {
-            keys = Self.simulatorClearKeys()
-            reader.focusedClear = (keys.name, passes)
+            keys = Self.simulatorClearKeys(endsEntry: endsEntry)
+            reader.focusedClear = (keys, passes)
           }
           reader.focusedClear?.passes = passes
           if case .simulatorHIDDelete = keys {
@@ -670,9 +693,14 @@ extension RunnerTests {
   }
 
 #if os(iOS) && targetEnvironment(simulator)
+  /// Command-A hides the software keyboard. Before iOS 27 the next XCTest key record brings it back,
+  /// but a HID Delete leaves it hidden for about 1 s. Typed text is such a record; an entry that ends
+  /// with the clear sends its Delete as one.
   static func simulatorClearKeys(
+    endsEntry: Bool,
     prepare: (AutoreleasingUnsafeMutablePointer<NSString?>) -> RunnerSimulatorKeyboard? = RunnerSimulatorKeyboard.prepare(failure:)
   ) -> ClearKeys {
+    if #unavailable(iOS 27.0), endsEntry { return .xCTest }
     var failure: NSString?
     guard let keyboard = prepare(&failure) else {
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable fallback=xctest reason=%@", failure ?? "unknown")
@@ -743,7 +771,7 @@ extension RunnerTests {
 
   /// `maskedTextShown(value:showsPlaceholder:)` for `input`, with the placeholder rule the shared read uses.
   func maskedTextShown(by input: ResolvedTextEntryInput) -> MaskedTextShown {
-    let value = normalizedElementText(input.attributes.value)
+    let value = input.attributes.shownText
     return Self.maskedTextShown(value: value, showsPlaceholder: isPlaceholderValue(value, for: input.attributes))
   }
 
@@ -780,7 +808,16 @@ extension RunnerTests {
         input.identity == boundIdentity else { return nil }
       return input
     }
-    if target.prefersFocusedElement, let focused = focusedTextInput(app: app), let input = boundInput(focused) {
+#if os(iOS) && targetEnvironment(simulator)
+    // The keyboard moves the reply bar. Only the original accessibility element can keep the
+    // binding, never another unnamed text view that now occupies the same point.
+    if target.origin == .notificationReply {
+      guard let editor = target.element, let input = boundInput(editor), let snapshot = input.snapshot,
+            snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot) else { return nil }
+      return input
+    }
+#endif
+    if target.origin == .focusedInput, let focused = focusedTextInput(app: app), let input = boundInput(focused) {
       return input
     }
     if let element = target.element, let input = boundInput(element) {
@@ -869,7 +906,7 @@ extension RunnerTests {
     let read = { (element: XCUIElement) in
       ResolvedTextEntryInput(reading: element, contentTranslation: target.contentTranslation)
     }
-    if target.prefersFocusedElement, let focused = focusedTextInput(app: app).flatMap(read) {
+    if target.origin == .focusedInput, let focused = focusedTextInput(app: app).flatMap(read) {
       return focused
     }
     if let element = target.element, let input = read(element) {
@@ -901,17 +938,11 @@ extension RunnerTests {
     guard let frame = input.frameOnScreen, !frame.isEmpty else {
       return
     }
-    _ = try tapAt(
+    try tapInputAgain(
       app: app,
-      x: frame.minX + max(2, frame.width - 4),
-      y: frame.minY + max(2, frame.height / 2)
+      point: CGPoint(x: frame.minX + max(2, frame.width - 4), y: frame.minY + max(2, frame.height / 2))
     )
 #endif
-  }
-
-  private func normalizedElementText(_ value: Any?) -> String {
-    String(describing: value ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   /// What a text entry element's value says about its text.
@@ -945,7 +976,7 @@ extension RunnerTests {
     let elementType = element.elementType
     switch elementType {
     case .textField, .searchField, .textView:
-      let value = String(describing: element.value ?? "")
+      let value = element.shownText
       if treatingPlaceholderAsEmpty && isPlaceholderValue(value, for: element) {
         return .text("")
       }
@@ -985,11 +1016,11 @@ extension RunnerTests {
 
   /// A masked placeholder can hide text of the same length, so it cannot prove emptiness.
   func textValueForClear(_ attributes: (any XCUIElementAttributes)?) -> ClearInput.Value {
-    guard let value = editableTextValue(for: attributes, treatingPlaceholderAsEmpty: true) else {
+    guard let attributes, let value = editableTextValue(for: attributes, treatingPlaceholderAsEmpty: true) else {
       return .unreadable
     }
     if !value.isEmpty { return .text(value) }
-    return Self.isMaskedTextValue(normalizedElementText(attributes?.value)) ? .unreadable : .empty
+    return Self.isMaskedTextValue(attributes.shownText) ? .unreadable : .empty
   }
 
   /// Whether an accessibility value is a masked rendering of a secure field: one or more
@@ -1019,4 +1050,9 @@ extension RunnerTests {
     let normalizedPlaceholder = placeholder?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return !normalizedPlaceholder.isEmpty && normalizedText == normalizedPlaceholder
   }
+}
+
+private extension XCUIElementAttributes {
+  /// The value as text, "" without one.
+  var shownText: String { String(describing: value ?? "") }
 }

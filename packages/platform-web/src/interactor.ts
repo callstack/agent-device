@@ -24,16 +24,17 @@ export async function createWebInteractor(
     open: (target, options) => resolvedProvider.open(options?.url ?? target, { url: options?.url }),
     openDevice: () => resolvedProvider.open('about:blank'),
     close: (target) => resolvedProvider.close(target),
-    tap: (x, y) => resolvedProvider.click(x, y),
+    tap: (x, y, ref) => resolvedProvider.click(x, y, ref),
     ...(clickRef
       ? {
+          focusRef: clickRef,
           tapRef: async (ref: string) => {
             await clickRef(ref);
             return { ref: stripAtPrefix(ref) };
           },
         }
       : {}),
-    ...(hover ? { hover: async (x: number, y: number) => await hover(x, y) } : {}),
+    ...(hover ? { hover } : {}),
     ...(hoverRef
       ? {
           hoverRef: async (ref: string) => {

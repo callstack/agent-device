@@ -14,7 +14,7 @@ type LaunchProbeResult = {
   simulatorCompatible?: boolean;
 };
 
-export function isSimulatorLaunchFBSError(error: unknown): boolean {
+export function isSimulatorLaunchFBSError(error: unknown): error is AppError {
   if (!(error instanceof AppError)) return false;
   if (error.code !== 'COMMAND_FAILED') return false;
 

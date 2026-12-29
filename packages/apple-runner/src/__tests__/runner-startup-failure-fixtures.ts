@@ -431,6 +431,26 @@ export const RUNNER_STARTUP_FAILURE_FIXTURES: readonly RunnerStartupFailureFixtu
     note: "Host-side refusal. It says nothing about the device's Developer Mode toggle (#2683 reads that).",
   },
   {
+    id: 'runner-listener-port-in-use',
+    reason: 'runner_listener_port_in_use',
+    site: 'launch-test-without-building',
+    xcodeVersion: 'Xcode 27.3 (iOS 18.7.11 physical device)',
+    provenance: 'reported-log-excerpt',
+    output: [
+      'AGENT_DEVICE_RUNNER_HEADLESS_STARTUP=1',
+      'AGENT_DEVICE_RUNNER_AUTH=required',
+      'AGENT_DEVICE_RUNNER_DESIRED_PORT=54277',
+      'AGENT_DEVICE_RUNNER_WAITING',
+      '[] nw_path_evaluator_evaluate NECP_CLIENT_ACTION_ADD error [48: Address already in use]',
+      '[listener] nw_listener_start_on_queue [L1] nw_path_create_evaluator_for_listener failed',
+      'AGENT_DEVICE_RUNNER_LISTENER_FAILED=POSIXErrorCode(rawValue: 48): Address already in use',
+      'AGENT_DEVICE_RUNNER_WAIT_RESULT=XCTWaiterResult(rawValue: 1)',
+      '** TEST EXECUTE SUCCEEDED **',
+      '',
+    ].join('\n'),
+    note: 'Sanitized runner.log excerpt from a physical iPhone run where NWListener failed to bind the desired port with EADDRINUSE and xcodebuild exited early.',
+  },
+  {
     id: 'physical-device-ui-automation-prompt-pending',
     reason: 'ui_automation_prompt_pending',
     site: 'launch-test-without-building',
@@ -438,7 +458,7 @@ export const RUNNER_STARTUP_FAILURE_FIXTURES: readonly RunnerStartupFailureFixtu
     provenance: 'reported-log-excerpt',
     output:
       'Testing started\n2026-12-22 10:00:00.000 xcodebuild[1234:5678] [Default] Running tests...\n',
-    note: 'Physical iOS device stalled after "Running tests..." while waiting on the on-device "Enter iPhone Passcode for \'XCTest\' — Enable UI Automation" modal before RunnerTests emitted its startup markers.',
+    note: 'Physical iPhone/iPad stalled after "Running tests..." while waiting on the on-device "Enter iPhone Passcode for \'XCTest\' — Enable UI Automation" modal before XCTest started a test suite.',
   },
 ];
 

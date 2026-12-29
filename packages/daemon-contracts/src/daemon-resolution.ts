@@ -2,7 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { admitPrivateRoot, type PrivateRootAdmission } from '@agent-device/host-kit/file';
-import { expandUserHomePath, resolveUserPath } from '@agent-device/host-kit/path-resolution';
+import {
+  expandUserHomePath,
+  hasParentPathStep,
+  resolveUserPath,
+} from '@agent-device/host-kit/path-resolution';
 import { findProjectRoot, isSourceCheckoutProjectRoot } from '@agent-device/host-kit/version';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { type EnvMap } from '@agent-device/kernel/source-value';
@@ -69,8 +73,7 @@ function resolveStateDir(raw: string | undefined, options: ResolveDaemonPathsOpt
   if (!value) {
     return resolveDefaultDaemonStateDir(options);
   }
-  // Before expansion, and of the host's own separators only: a POSIX file name may hold `\`.
-  if (value.split(process.platform === 'win32' ? /[\\/]/ : '/').includes('..')) {
+  if (hasParentPathStep(value)) {
     throw unsafeStateRoot(value, value, 'parent-step');
   }
   const expanded = expandUserHomePath(value, { env: options.env });

@@ -1,5 +1,5 @@
 import type { PresentedSurface, Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { isPositiveFiniteRect, rectContains } from '@agent-device/kernel/rect';
+import { isPositiveFiniteRect, pointEscapesClip, rectContains } from '@agent-device/kernel/rect';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { collectChildrenByParent, collectSubtreeByParentLinks } from './tree.ts';
 import type { IosSnapshotFoldPolicy } from './types.ts';
@@ -98,27 +98,33 @@ export function traversalDecision(
   hasChildren: boolean,
   policy: IosSnapshotFoldPolicy,
 ): GeometryDecision {
-  const ancestorClip = policy === 'cursor-projected' ? parentTraversal.ancestorClip : undefined;
+  const inheritedClip = policy === 'cursor-projected' ? parentTraversal.ancestorClip : undefined;
+  const normalizedRect = normalizeRect(node.rect);
+  const escapesClip =
+    policy === 'cursor-projected' &&
+    pointEscapesClip(node.visiblePoint, normalizedRect, inheritedClip, viewport);
+  const ancestorClip = escapesClip ? undefined : inheritedClip;
+  const parentProjectedOut = escapesClip ? false : parentTraversal.projectedOut;
   const effectiveRect = effectiveSnapshotRect(node.rect, viewport, ancestorClip);
-  const hasFrame = isPositiveFiniteRect(normalizeRect(node.rect));
+  const hasFrame = isPositiveFiniteRect(normalizedRect);
   const intersectsClip = isPositiveFiniteRect(effectiveRect);
   const type = normalizeType(node.type ?? '');
   const projectedOut = descendantsProjectedOut(
     policy,
-    parentTraversal.projectedOut,
+    parentProjectedOut,
     hasFrame,
     intersectsClip,
     type,
     hasChildren,
   );
   const visible =
-    presentationVisible(policy, parentTraversal.projectedOut, hasFrame, intersectsClip) &&
+    presentationVisible(policy, parentProjectedOut, hasFrame, intersectsClip) &&
     !isNegligibleDecoration(node, hasFrame, policy);
   const isIncluded = shouldInclude(node, visible, interactiveOnly, policy);
   const establishesScrollAnchor = ownsScrollAnchor(type, isIncluded, intersectsClip, hasChildren);
   const hiddenFrame = hiddenContentFrame(
     policy,
-    parentTraversal.projectedOut,
+    parentProjectedOut,
     hasFrame,
     intersectsClip,
     node,

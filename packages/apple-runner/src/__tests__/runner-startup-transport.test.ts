@@ -36,13 +36,11 @@ vi.mock('../runner-usbmux.ts', async (importOriginal) => {
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  classifyRunnerStartupFailure,
   isRetryableRunnerError,
   shouldRebuildCachedRunnerArtifact,
   shouldRestartRunnerBeforeCommandSend,
   shouldRetryRunnerConnectError,
 } from '../runner-error-classification.ts';
-import { runnerLaunchLogClassificationDetails } from '../runner-device-set.ts';
 import { clearDeviceTunnelIpCache } from '../runner-command-route.ts';
 import { readRunnerLogTail } from '../runner-io.ts';
 import { resolveRunnerEarlyExitHint, waitForRunner } from '../runner-startup-transport.ts';
@@ -820,46 +818,32 @@ test('physical iOS connect timeout after Running tests... surfaces Enable UI Aut
   assert.equal(error.details?.logPath, session.runnerLogPath);
   assert.equal(error.details?.dispatched, 'no');
   assert.equal(shouldRetryRunnerConnectError(error), true);
-  assert.equal(isRetryableRunnerError(error), false);
-  assert.equal(shouldRestartRunnerBeforeCommandSend(error, { command: 'snapshot' }), false);
-  assert.equal(shouldRebuildCachedRunnerArtifact(error), false);
-});
-
-test('physical iOS launch after Running tests... still retries and succeeds when runner answers', async () => {
-  const session = makeStartingSessionWithLog(xctestIosDevice, UI_AUTOMATION_STALL_LOG);
-  mockUsbmuxPostCommand
-    .mockRejectedValueOnce(ECONNREFUSED_ERROR())
-    .mockResolvedValueOnce(runnerTransportResponse());
-
-  const response = await waitForRunner(
-    xctestIosDevice,
-    RUNNER_ENDPOINT_FIXTURE,
-    { command: 'snapshot' },
-    undefined,
-    2_000,
-    session,
-  );
-
-  assert.equal(response.status, 200);
-  assert.equal(mockUsbmuxPostCommand.mock.calls.length, 2);
+  assert.equal(isRetryableRunnerError(error), true);
+  assert.equal(shouldRestartRunnerBeforeCommandSend(error, { command: 'snapshot' }), true);
+  assert.equal(shouldRebuildCachedRunnerArtifact(error), true);
 });
 
 test.each([
   ['simulator device', iosSimulator, UI_AUTOMATION_STALL_LOG],
   [
-    'physical device after headless startup',
-    xctestIosDevice,
-    `${UI_AUTOMATION_STALL_LOG}AGENT_DEVICE_RUNNER_HEADLESS_STARTUP=1\n`,
+    'physical tvOS device',
+    { ...xctestIosDevice, appleOs: 'tvos', target: 'tv' },
+    UI_AUTOMATION_STALL_LOG,
   ],
   [
-    'physical device after listener ready',
-    xctestIosDevice,
-    `${UI_AUTOMATION_STALL_LOG}AGENT_DEVICE_RUNNER_LISTENER_READY\n`,
+    'physical visionOS device',
+    { ...xctestIosDevice, appleOs: 'visionos' },
+    UI_AUTOMATION_STALL_LOG,
   ],
   [
-    'physical device after TEST EXECUTE FAILED',
+    'physical device after Test Suite started',
     xctestIosDevice,
-    `${UI_AUTOMATION_STALL_LOG}** TEST EXECUTE FAILED **\n`,
+    `${UI_AUTOMATION_STALL_LOG}Test Suite 'Selected tests' started at 2026-12-22 10:00:01.000.\n`,
+  ],
+  [
+    'physical device after unexpected exit restart',
+    xctestIosDevice,
+    `${UI_AUTOMATION_STALL_LOG}Restarting after unexpected exit, crash, or test timeout in -[RunnerTests testCommand]\n`,
   ],
 ] as const)(
   'connect timeout for %s does not emit UI Automation prompt hint',
@@ -869,16 +853,3 @@ test.each([
     assert.doesNotMatch(String(error.details?.hint), /Enable UI Automation/);
   },
 );
-
-test('physical iOS signing error preserves signing reason and hint even with Running tests...', () => {
-  const classified = classifyRunnerStartupFailure(
-    new AppError('COMMAND_FAILED', 'xcodebuild failed', {
-      stderr: `${UI_AUTOMATION_STALL_LOG}error: Signing for "AgentDeviceRunner" requires a development team\n`,
-      ...runnerLaunchLogClassificationDetails(xctestIosDevice),
-    }),
-  );
-
-  assert.equal(classified.reason, 'signing_no_development_team');
-  assert.match(classified.hint, /AGENT_DEVICE_IOS_TEAM_ID/);
-  assert.doesNotMatch(classified.hint, /Enable UI Automation/);
-});

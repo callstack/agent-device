@@ -70,7 +70,7 @@ test(
         assertRpcOk(await daemon.callCommand('snapshot', [], { snapshotInteractiveOnly: true }));
 
         const data = assertRpcOk(await daemon.callCommand('press', ['@e2']));
-        assertRunnerRequest(transcript, 'ios.runner.tap', tapRequest(200, 322));
+        assertRunnerRequest(transcript, 'ios.runner.tap', observedTapRequest(200, 322));
 
         assertCanonicalRef(data, {
           message: 'Tapped @e2 (200, 322)',
@@ -140,7 +140,7 @@ test(
       [runnerSnapshotEntry(RUNNER_CONTINUE_NODES), runnerTapEntry({})],
       async (daemon, transcript) => {
         const data = assertRpcOk(await daemon.callCommand('press', ['label=Continue']));
-        assertRunnerRequest(transcript, 'ios.runner.tap', tapRequest(200, 322));
+        assertRunnerRequest(transcript, 'ios.runner.tap', observedTapRequest(200, 322));
 
         assertCanonicalSelector(data, {
           message: 'Tapped label=Continue (200, 322)',
@@ -407,6 +407,17 @@ function stripUndefined(data: WireData): WireData {
 
 function tapRequest(x: number, y: number): WireData {
   return { command: 'tap', x, y, synthesized: true, appBundleId: CONTRACT_APP };
+}
+
+function observedTapRequest(x: number, y: number): WireData {
+  return {
+    ...tapRequest(x, y),
+    coordinateTapTextInputEvidence: {
+      targetBundleId: CONTRACT_APP,
+      point: { x, y },
+      textInputRects: [],
+    },
+  };
 }
 
 function typeRequest(x: number, y: number, text: string): WireData {

@@ -191,7 +191,7 @@ test('rejects an invalid start identity without attempting a numeric PID stop', 
   await expect(
     startChunkAt(
       transport,
-      '/sdcard/agent-device-recording-2.mp4',
+      { remotePath: '/sdcard/agent-device-recording-2.mp4' },
       recordingInput(),
       controller.signal,
     ),

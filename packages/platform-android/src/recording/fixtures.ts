@@ -36,9 +36,9 @@ export function recordingHost(overrides: Record<string, unknown>): PlatformRunti
   const transport = {
     ...overrides,
     mode: legacy.mode ?? ('local' as const),
-    start: async ({ remotePath, quality }: { remotePath: string; quality: 'medium' | 'high' }) => {
-      const started = await (legacy.start?.({ remotePath, quality }) ??
-        recordingProcess('42', remotePath));
+    start: async (input: { remotePath: string; quality: 'medium' | 'high'; size?: 'reduced' }) => {
+      const { remotePath } = input;
+      const started = await (legacy.start?.(input) ?? recordingProcess('42', remotePath));
       deviceFiles.add(remotePath);
       return 'process' in started
         ? { process: { ...started.process, remotePath } }

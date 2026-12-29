@@ -13,6 +13,7 @@ extension RunnerTests {
     command: Command,
     activeApp: XCUIApplication,
     activeAppBundleId: String? = nil,
+    notificationReply: TextEntryTarget? = nil,
     alertDeadline: Date? = nil
   ) throws -> Response {
     do {
@@ -20,6 +21,7 @@ extension RunnerTests {
         command: command,
         activeApp: activeApp,
         activeAppBundleId: activeAppBundleId,
+        notificationReply: notificationReply,
         alertDeadline: alertDeadline
       )
     } catch let refusal as RunnerAppScreenCaptureFailure {
@@ -43,6 +45,7 @@ extension RunnerTests {
     command: Command,
     activeApp: XCUIApplication,
     activeAppBundleId: String?,
+    notificationReply: TextEntryTarget?,
     alertDeadline: Date?
   ) throws -> Response {
     var activeApp = activeApp
@@ -176,14 +179,26 @@ extension RunnerTests {
           textInput = nil
           // Clear before dispatch so a throwing gesture cannot retain the preceding field's witness.
           clearRememberedTextEntryTap()
+          let skippedForSpringboardTarget =
+            !xCTestChannelPenalized &&
+            activeAppBundleId == Self.springboardBundleId &&
+            !(command.coordinateTapTextInputEvidence.map {
+              $0.targetBundleId == Self.springboardBundleId && $0.point.x == x && $0.point.y == y
+            } ?? false)
+          let skipReason = xCTestChannelPenalized
+            ? "penalized-xctest-channel"
+            : skippedForSpringboardTarget ? "springboard-target" : "evidence"
+          let loggedBundleId = skippedForSpringboardTarget
+            ? Self.springboardBundleId
+            : (mainOwned.bundleId ?? "")
           NSLog(
             "AGENT_DEVICE_RUNNER_COORDINATE_TAP_TEXT_INPUT_PROBE_SKIPPED bundle=%@ reason=%@",
-            mainOwned.bundleId ?? "",
-            xCTestChannelPenalized ? "penalized-xctest-channel" : "evidence"
+            loggedBundleId,
+            skipReason
           )
         }
         if command.synthesized == true {
-          let context = deferredWindowTapContext(app: activeApp)
+          let context = deferredWindowContext(app: activeApp)
           switch try performSynthesizedTapGesture(app: activeApp, x: x, y: y, context: context) {
           case .performed(let timing):
             rememberTextEntryTap(textInput)
@@ -232,7 +247,10 @@ extension RunnerTests {
       }
       let durationMs = command.durationMs ?? 800
 #if os(iOS)
-      let context = try synthesizedCoordinateContext(app: activeApp)
+      // A rotated point needs the window to check the reported display size against (#5804).
+      let deferred = deferredWindowContext(app: activeApp)
+      let context = try deferred?.geometry.orientation == RunnerInterfaceOrientation.portrait
+        ? deferred : synthesizedCoordinateContext(app: activeApp)
       switch try performSynthesizedGesture({
         try synthesizedLongPressAt(app: activeApp, x: x, y: y, durationMs: durationMs, context: context)
       }) {
@@ -416,7 +434,7 @@ extension RunnerTests {
     case .type:
       var outcome: Result<Response, Error>?
       withBoundedInteractionIdleTimeoutIfSupported(activeApp, waits: .bothSkipped) {
-        outcome = Result { try executeTypeCommand(activeApp: activeApp, command: command) }
+        outcome = Result { try executeTypeCommand(activeApp: activeApp, command: command, notificationReply: notificationReply) }
       }
       return try outcome?.get() ?? Response(ok: false, error: ErrorPayload(message: "type produced no response"))
     case .swipe:

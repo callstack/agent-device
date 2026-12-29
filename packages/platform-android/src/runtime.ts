@@ -190,7 +190,7 @@ const snapshotKindUnavailable = unavailableFact(
 );
 const snapshotCustomActionsUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'Re-run without --actions, or target an iOS simulator.',
+  'Re-run without --actions, or target an iOS simulator or a physical iPhone or iPad.',
 );
 const viewportUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
@@ -537,9 +537,9 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
                   request.scope.signal.throwIfAborted();
                   const { appBundleId, launchedAtMs } = input ?? {};
                   if (appBundleId && launchedAtMs !== undefined) {
-                    const { readAndroidLaunchEnded } = await import('./launch-ended.ts');
+                    const { readAndroidLaunchEnd } = await import('./launch-ended.ts');
                     const launch = { packageName: appBundleId, launchedAtMs };
-                    return (await readAndroidLaunchEnded(
+                    return (await readAndroidLaunchEnd(
                       request.device,
                       launch,
                       request.scope.signal,

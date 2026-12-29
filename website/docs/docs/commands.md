@@ -114,7 +114,7 @@ Exact behavior: `agent-device help shutdown`.
 Select a device:
 
 - `--platform apple` covers iOS, tvOS, and macOS. Add `--target mobile|tv|desktop` to choose phone or tablet, TV, or desktop targets.
-- With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. Commands inside a session use the session's device.
+- With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. When only stopped iPhone simulators tie and no iPhone or iPad is connected or booted, an `open --platform ios` without a lease or a proxy boots the one with the newest iOS version and names it. Commands inside a session use the session's device.
 - Commands without `--session` use an implicit session for your worktree and platform. For named sessions and `--session-lock`, see [Sessions](/docs/sessions).
 
 #### Run an Android app with apksim (experimental)
@@ -337,7 +337,7 @@ Exact behavior: `agent-device help close`.
 <!-- /generated -->
 
 - `open <app>`, `open <url>`, `open <app> <url>`, and `open --surface <surface>` return the interactive snapshot of the opened screen, as `snapshot -i` prints it. This includes a reopen, an app switch, and `--relaunch`. Pass `--no-snapshot` (`snapshot: false` in MCP and the Node client) when you discard the tree. An `open` with no target sets up the device and session only.
-- If the initial capture fails, `open` still succeeds and reports `initialSnapshotError` and a warning. When the platform confirms the app stopped, `initialSnapshotError.details.reason` is `app_exited_after_launch`. On Android 11 or later, `open` also reports this reason, without a snapshot, when the capture does not show the app and the system recorded that this launch ended. Follow any diagnostic command in the warning. An exit alone does not prove a crash. If the app is running or its state is unknown, retry with `snapshot -i`.
+- If the initial capture fails, `open` still succeeds and reports `initialSnapshotError` and a warning. When the platform confirms the app stopped, `initialSnapshotError.details.reason` is `app_exited_after_launch`. On iOS and iPadOS simulators on this machine, the warning and `initialSnapshotError.details.exitReason` can also show the fatal error of the app, if the system logged one. On Android 11 or later, `open` also reports this reason, without a snapshot, when the capture does not show the app and the system recorded that this launch ended. This includes an app that crashed on start while Android still shows its crash dialog. If the app crashes before its first activity starts, this needs an `open <app>` without launch arguments. `open` does not close the dialog. Follow any diagnostic command in the warning. An exit alone does not prove a crash. If the app is running or its state is unknown, retry with `snapshot -i`.
 - On Android, `open <package>` starts the activity that Android's launch intent names: the `INFO` activity if the app has one, else its first `LAUNCHER` activity. On TV, the first `LEANBACK_LAUNCHER` activity comes first. It does not show the app chooser. The result names the app's other launcher activities (`otherLauncherActivities`); open one with `--activity`. On a device that cannot list activities, such as Android 6, `open` launches the package and Android picks the activity.
 - `open <url>` opens deep links on Android and iOS, and `open <app> <url>` opens a deep link in that app on iOS. For macOS, see [Desktop targets](#desktop-targets).
 - On iOS devices, `http(s)://` URLs open in Safari when no app is active. Custom-scheme URLs need an active app.
@@ -493,8 +493,8 @@ Exact behavior: `agent-device help lock-screen`.
 - `back` uses the app's own back navigation: the back key on Android, the visible back control on macOS, and the Menu button on tvOS. On macOS, an app with no back control by identifier or "Back" label refuses with `in_app_back_control_unavailable` and nothing is pressed; press the app's control by its ref.
 - iOS has no system back. `back` presses the navigation bar's system back button when it finds exactly one, and otherwise swipes from the left edge. It never presses a custom "Back" button, and it does not dismiss a modal or sheet: press that screen's Close or Cancel control. On Android, system back also closes dialogs.
 - `back_swipe_no_change` means the swipe did not change the screen. `details.dismissControls` lists the Back, Close, and Cancel buttons at the top of the app window as selectors, for example `agent-device press 'role=button label="Close"'`. `back` never presses them itself, because they can discard a draft.
-- `back_swipe_unverified` means `back` cannot tell whether it navigated, for example because the screen kept changing. Check with `snapshot`.
-- `back_swipe_not_dispatched` means nothing reached the device, so a retry is safe.
+- `back_swipe_unverified` means `back` cannot tell whether it navigated, for example because the screen kept changing. Check with `snapshot`. When the back button was pressed and only the navigation bar title changed, `details.barTitleBefore` and `details.barTitleAfter` give the title. The screen may have popped, or it may have refused to close and changed its own title.
+- `back_swipe_not_dispatched` means nothing reached the device, so a retry is safe. `back` also answers this when it finds no back button to press in an iPadOS 26 or later window that you can resize and that does not fill the screen. A retry there answers the same: press the app's own back or close control by its ref, or make the window fill the screen.
 - An app with a left-edge drawer can open the drawer instead of going back. When the app shows its own back or close control, press it by its ref.
 - `back --system` sends system back: the Android back key or the tvOS Menu button. macOS has no system back and refuses it. visionOS refuses `back`.
 - `orientation` works on iOS and Android mobile targets only. On ADB-backed Android, it turns auto-rotate off, and the lock stays after the session ends. `orientation auto` gives rotation back to the sensor on ADB-backed Android only. An iPhone Duo refuses `portrait-upside-down`.
@@ -659,6 +659,8 @@ agent-device open "https://example.com" --platform web
 agent-device get text @e2 --platform web
 agent-device is visible 'label="Welcome"' --platform web
 agent-device find text "Welcome" exists --platform web
+agent-device find label "City" fill "Paris" --platform web
+agent-device find text "Continue" click --platform web
 agent-device click @e12 --platform web
 agent-device hover @e14 --settle --platform web
 agent-device fill @e13 "test@example.com" --platform web
@@ -676,6 +678,9 @@ agent-device close --platform web
 - Run `web setup` before first use and in CI bootstrap. Web commands never install the backend themselves. `web doctor` verifies the install.
 - Each web session has its own browser, cookies, and storage. Sessions with different `--session` names run at once. A session name is 1 to 30 letters, digits, `_`, or `-` (1 to 17 under tenant isolation); another name fails with `web_session_name_invalid`. Without `--session`, each workspace gets its own browser.
 - Supported: URL open, snapshot refs, `get text/attrs`, `is visible/hidden/exists/absent/focused/text`, `find text/selector`, click/press, hover, fill/type, wait, `network dump`, `audio probe`, screenshot, close, and replay scripts made from those commands.
+- Web `find` uses the matched element to bring fields into view for `focus` and `type`. If `click`, `fill`, `focus`, or `type` matches multiple elements, narrow the selector or use `--first` or `--last` in snapshot order.
+- Web `click`, `press`, and `hover` press the point resolved for a selector. A browser drops input outside its window: there, a target resolved at the centre of its box is scrolled to and acted on through its element, and any other point, including a selector `fill` target or raw coordinates, is refused with `window-check-failed` and nothing is sent. Scroll it into view and target it again.
+- A web `@ref` carries no bounds, so `press @ref`, or `click @ref` with options such as `--count` or `--settle`, needs a selector target.
 - A coordinate or selector `fill` clicks the point and replaces the field's text. When the click does not reach an editable text field, such as a date input or a field in a cross-origin frame, it fails with `text_entry_focus_not_observed` and types nothing. Run `snapshot -i` and fill the field by ref instead.
 - If the backend requires confirmation, `close` reports a cleanup failure and the browser stays open. Leave the browser session idle so the managed backend can close it after its idle timeout (5 minutes by default). See `agent-device help web`.
 - `hover --settle` on web needs a selector or coordinate target, because web refs carry no geometry.
@@ -980,7 +985,7 @@ agent-device snapshot [--diff] [-i] [--depth, -d <depth>] [--scope, -s <scope>] 
 | `--diff` | Snapshot: show structural diff against the previous session baseline |
 | `--record` | Force-record this action into a repair-armed heal; per-invocation only, the retired config key "record" no longer opts in (mutually exclusive with --no-record) |
 | `-i` | Snapshot: interactive elements only |
-| `--actions` | Snapshot: name the affordances merged inside an element (iOS sim); not directly invokable — reach them via the detail screen, labeled children, or coordinates |
+| `--actions` | Snapshot: name the affordances merged inside an element (iOS sim or physical iPhone/iPad); not directly invokable — reach them via the detail screen, labeled children, or coordinates |
 | `--observe-only` | Snapshot: Android geometry without refs or session; iOS refs without foreground repair |
 | `--force-full` | Snapshot: re-emit the full tree even when unchanged |
 
@@ -1020,13 +1025,15 @@ agent-device get text @e1
 agent-device get attrs @e1
 ```
 
+- `get text <selector>` answers when every match shows the same text. If the texts differ, or one is empty or cut off, it fails with `AMBIGUOUS_MATCH` and lists up to five candidates. Narrow the selector or read one by its ref.
+
 
 - `--observe-only` on Android ADB returns geometry without action refs or `refsGeneration`, preserves the session baseline and existing refs, and publishes no session. On local iOS/iPadOS, it issues refs for the existing session while refusing activation or foreground repair. See [Observe-only snapshots](/docs/snapshots#android-observe-only-snapshots).
 - `--raw` returns the full provider tree, including offscreen nodes and structural wrappers. See [iOS capture behavior](/docs/snapshots#ios-capture-behavior) and [Android capture behavior](/docs/snapshots#android-capture-behavior).
 - A source checkout must run `pnpm build:android` before Android verification, because Android snapshots install a bundled helper.
 - `truncated: true` means the capture hit a backend node limit and the last elements are missing; see [Truncated captures](/docs/snapshots#truncated-captures).
 - For `viewport`, `--scope`, and `--actions`, see [Snapshots](/docs/snapshots).
-- `diff snapshot` compares with the previous snapshot in the session, then makes the new one the baseline. A snapshot read with different flags starts a new baseline instead of listing changes.
+- `diff snapshot` (also `snapshot --diff`) compares with the previous snapshot in the session, then makes the new one the baseline. Both forms reject extra positional arguments, such as a filename, and leave the baseline unchanged on that error. A snapshot read with different flags starts a new baseline instead of listing changes.
 
 ### Audit the current screen
 
@@ -1108,10 +1115,10 @@ agent-device alert dismiss
 agent-device alert accept --label "Beim Verwenden der App erlauben"
 ```
 
-- Prefer `wait text` or a selector wait over a fixed `wait <ms>`. Selector waits resolve selectors the same way as `click` and `is`.
+- Prefer `wait text` or a selector wait over a fixed `wait <ms>`. A fixed wait takes one nonnegative duration in milliseconds. Selector waits resolve selectors the same way as `click` and `is`.
 - `wait absent <selector>` is strict absence: it passes only when a complete, readable capture has zero matches, so hidden or off-screen matches keep it pending. It refuses `--scope` and `--depth`.
 - `wait text <value>` never matches an editable field by its current value. So `wait text` after `fill` waits until the app shows that text elsewhere, for example after Save. To check the field itself, use `is text <selector> <value>` or `get text`.
-- `wait @ref` waits for the ref's label text, so a duplicate label can match another element. To wait for one field, use a selector such as `wait 'id="email"'`.
+- `wait @ref` waits for the ref's label text, so a duplicate label can match another element. You can add one nonnegative timeout in milliseconds, as in `wait @e12 2000`. To wait for one field, use a selector such as `wait 'id="email"'`.
 - Wait failures carry `error.details.reason`; see [error reasons](/docs/error-reasons#wait). Retry `wait_capture_stalled` and `wait_runner_restart_exhausted`. Retry `wait_readiness_exhausted` with a timeout that covers the iOS runner start. `wait_target_absent`, `wait_target_present`, `wait_stable_timeout`, and `wait_deadline_exceeded` mean the screen did not reach the expected state in time. `wait_landmark_identity_mismatch` comes from a replay guard. `predicate_failed` means strict `wait absent` could not prove absence because no valid capture arrived.
 - Branch on `readableCaptures`, `waitedMs`, `matches`, and `firstMatch` instead of parsing error text. A timed-out wait also lists its `polls` and a `logPath` to the full request log.
 
@@ -1122,7 +1129,8 @@ Handle system alerts:
 - Use `alert get` for a quick check, and `alert wait <short-ms>` only when a prompt may appear after async work. Do not use `settings permission` to answer a dialog already on screen; it is for setup before a flow.
 - `accept` and `dismiss` are sent once and never replayed, even if the response is lost. A closed alert does not prove that a permission was granted, so verify the app outcome.
 - `accept` picks the lasting grant, such as `Allow While Using App` over `Allow Once`, or "Allow all" on Android's partial-media sheet. On iOS, `dismiss` presses only a recognized decline button, such as `Cancel` or `Don't Allow`. iOS recognizes English labels only, on simulators and physical devices alike. When `open` answers the `Open in "<App>"?` prompt, it still does so in a simulator's preferred languages: it presses the prompt's own open button, and taps nothing if another alert has replaced the prompt.
-- On iOS, when no button fits, `accept` and `dismiss` press nothing and fail with `ALERT_BUTTON_NOT_FOUND` (`details.reason: alert_button_not_found`). Two buttons of equal rank fail with `ALERT_BUTTON_AMBIGUOUS` (`details.reason: alert_button_ambiguous`). Both errors list the alert in `details.alertTitle` and `details.alertButtons`. Pick the button you want and run `alert accept --label "<button>"`, or `alert dismiss --label "<button>"`. This is how you answer a prompt in another language.
+- On iOS, when no button fits, `accept` and `dismiss` press nothing and fail with `ALERT_BUTTON_NOT_FOUND` (`details.reason: alert_button_not_found`). Two buttons of equal rank fail with `ALERT_BUTTON_AMBIGUOUS` (`details.reason: alert_button_ambiguous`). Both errors list the alert in `details.alertTitle` and `details.alertButtons`. For a system alert, pick the button you want and run `alert accept --label "<button>"`, or `alert dismiss --label "<button>"`. This is how you answer a prompt in another language. For an app's own alert or popup, run `snapshot -i` and `press @ref`.
+- iOS can show a confirmation dialog as a popover without its Cancel button. When none of its buttons has a recognized decline label, `alert dismiss` fails with `ALERT_BUTTON_NOT_FOUND`. To close a popup without choosing a button, take a `screenshot` and press an empty point outside the popup. When the app lets touches through a popover (`passthroughViews`), that press may not close it.
 - `--label` presses the one enabled button of the system alert on screen when the command runs whose label is exactly that text, whatever its rank. It never presses an app's own alert or the app underneath. It refuses with the same reasons, and presses nothing, when no enabled button or several carry the label, or when the alert changes before the tap. It succeeds only when that alert is gone. Android and macOS refuse `--label` with `alert-label-unsupported`.
 - On Android, an unrecognized or ambiguous button fails with `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
 - With `alert`, `ALERT_UNRESOLVED` means the runner could not finish reading the prompt or found one without actionable controls. Inspect it with `screenshot` and `snapshot -i`, then `press @ref` if the visible button has a ref. On iOS, the same error can stop a coordinate press before it taps when the check for a blocking system prompt is inconclusive. Inspect the screen with `screenshot` before retrying.
@@ -1248,14 +1256,16 @@ After an action that animated the screen, a `click` or `press` on a ref or selec
 A raw-coordinate press has no ref to wait on and skips that check. To confirm that a coordinate press changed the screen, capture before and after, then diff:
 
 ```bash
-agent-device screenshot --out before.png
+agent-device screenshot --normalize-status-bar --out before.png
 agent-device press 201 500
 agent-device diff screenshot --baseline before.png --out diff.png --json
 ```
 
 `diff screenshot` ranks the changed regions and writes the tinted diff PNG. Before you retry a coordinate press that produced no change, see [Screenshots](#media-and-logs).
 
-On an iPhone or iPad, simulator or physical, a ref or selector press first checks what a touch at its point would reach. When another element covers the target, the press is not sent and refuses with `target_covered`. The hint names the covering element by its label or identifier. An unnamed cover is given only by its rect. This catches covers that `snapshot -i` does not show, such as an overlay that fades out on its own. A floating iOS toolbar, such as a bottom search bar, also takes touches in a narrow area around its frame. A ref or selector press beside one moves to a point of the target outside that area. When the target has no such point, the press is sent anyway, and the response adds `warningReason: "floating_bar_may_take_touch"` and a `warning`. Check the result, and if nothing changed, scroll the target clear of the toolbar, take a fresh `snapshot -i`, and retry. When the check cannot tell, the press refuses with `target_receiver_unconfirmed`. If the hint identifies a possible clipped target at a scroll edge, scroll it fully into view first. Take a new `snapshot -i` and retry. If it refuses again, inspect with `screenshot`. A coordinate press skips this check, so use one only at a point that the screenshot shows uncovered. These presses also skip the check: `find ... click`, replay steps that carry a target guard, Maestro replay taps, and presses in an app whose window is smaller than the screen.
+On an iPhone or iPad, simulator or physical, in an app that fills the screen, a ref or selector press first runs a hit test at its point. When the hit test finds that another element covers the target, the press is not sent and refuses with `target_covered`. The hint names the covering element by its label or identifier. An unnamed cover is given only by its rect. When the cover lies inside the target's frame, the hint gives one recovery each for the target's own content, a nested control and an overlay. This can catch covers that `snapshot -i` does not show, such as an overlay that fades out on its own. A hit test that runs can also miss a cover: for a button in a SwiftUI `List`, an overlay in the same hosting view can take the touch while the press reports success. This was tested on iOS 26.2 and 27.1 simulators. [#5981](https://github.com/callstack/agent-device/issues/5981) reports a missed cover on an iOS 27.0 simulator. Physical devices are untested. A reported success does not prove the effect, so take a `screenshot` and check that the intended effect happened. A floating iOS toolbar, such as a bottom search bar, also takes touches in a narrow area around its frame. A ref or selector press beside one moves to a point of the target outside that area. When the target has no such point, the press is sent anyway, and the response adds `warningReason: "floating_bar_may_take_touch"` and a `warning`. Check the result, and if nothing changed, scroll the target clear of the toolbar, take a fresh `snapshot -i`, and retry. When the check cannot tell, the press refuses with `target_receiver_unconfirmed`. If the hint identifies a possible clipped target at a scroll edge, scroll it fully into view first. Take a new `snapshot -i` and retry. If it refuses again, inspect with `screenshot`. A coordinate press skips this check, so use one only at a point that the screenshot shows uncovered. These presses also skip the check: `find ... click`, replay steps that carry a target guard, Maestro replay taps, presses in WebDriver and Revyl cloud sessions, and presses in an app whose window does not fill the screen. No hit test runs for them, so they do not refuse for a cover that only the hit test would find.
+
+On an iPhone or iPad, a SwiftUI Toggle can be as wide as its row, and only the switch inside it flips it. When iOS reports exactly one unnamed switch inside the Toggle, a ref or selector `press` or `click` on the Toggle is dispatched at that switch. Other shapes keep the usual point and can report `Tapped` without a flip, for example a button-style Toggle in a list or a Toggle combined with other views into one element. In an app whose window does not fill the screen, no hit test proves that an old ref still names the same row, so take a fresh `snapshot -i` first. When the switch is scrolled out of view and only a part of the row shows, the press refuses with `offscreen_ref` or `offscreen_selector`. A ref from a `--scope` snapshot can refuse with `target_covered` instead, because that snapshot leaves out the list. Scroll until the switch shows and retry with a selector or a fresh ref. In a list shorter than the screen, an XCTest snapshot cuts a switch at the edge of the list or leaves it out. The press on a cut switch refuses with `target_receiver_unconfirmed`. The press on a switch that is left out reports `Tapped` without a flip. `longpress` and `press --hold-ms` keep the usual point, because a hold can mean the row. This was tested on simulators. Physical devices and WebDriver sessions are untested.
 
 On iOS, a press on a control nested inside a larger touch control, such as a swipe action beside its row, refuses with `target_not_hittable` when a touch at its point would reach another element. Reveal the control, for example by swiping its row, and take a new `snapshot -i`.
 
@@ -1307,6 +1317,7 @@ Exact behavior: `agent-device help type`.
 <!-- /generated -->
 
 - `fill` replaces the field value. `type` appends to the focused field: use `fill @ref "text"` to target a field, or `press @ref` then `type "text"`.
+- On an iOS simulator, `type "Now"` appends text to the focused reply field in an expanded notification. Press Send separately. If `type` detects an expanded notification but cannot confirm reply focus, it returns `TEXT_INPUT_NOT_FOCUSED` without typing or activating the app.
 - Use plain `fill` or `type` first. Add `--delay-ms` only when a debounced or search-as-you-type field misses characters.
 - `fill --text-stdin` keeps a secret out of process arguments. Pipe it with `printf %s`. Output shows the value as `${VAR}` with `--record-as <VAR>`, and as `[REDACTED]` otherwise. While script recording is armed, pass `--record-as <VAR>` or `--no-record`. Batch steps do not accept `--text-stdin`.
 - `--text-stdin` and `--record-as` keep the text out of agent-device's own output and scripts. On iOS, XCTest's own logs and `.xcresult` bundle can still hold typed text, so use test-only credentials. See [Security and trust](/docs/security-trust).
@@ -1315,7 +1326,7 @@ Exact behavior: `agent-device help type`.
 
 Text-entry errors and what to do:
 
-- `TEXT_INPUT_NOT_FOCUSED` (`type`, iOS `fill`): focus a visible text input and retry. If accessibility does not expose the input, focus it by coordinates. If the input you want already has focus, end editing with a visible control, then retry.
+- `TEXT_INPUT_NOT_FOCUSED` (`type`, iOS `fill`): focus a visible text input and retry. If accessibility does not expose the input, focus it by coordinates. If the input you want already has focus, end editing with a visible control, then retry. When the tap of a `fill` does not focus the input, nothing is typed: run `snapshot -i`, then retry. For a custom input that shows a keyboard but does not report focus, `press` it, then use `type`.
 - `NO_TEXT_INPUT_AT_POINT` (`no_text_input_at_point`, iOS `fill`): no text input is under the point, and nothing changed. A ref or selector fill aims at the center of its node, so run `snapshot -i` and pick the input node itself.
 - `TEXT_INPUT_PROBE_UNAVAILABLE` (`text_input_probe_unavailable`, iOS `fill`): the runner could not look up the input, and nothing changed. Retry the fill.
 - `TEXT_INPUT_SYNTHESIS_UNAVAILABLE` (iOS `type "\n"`): show the software keyboard, then retry.
@@ -1503,7 +1514,8 @@ Things to know:
 - `scroll refresh` is one slow pull down. On Android and iOS, it starts inside the scroll container when the current snapshot identifies one.
 - On touch platforms (not the watchOS Digital Crown or desktop wheel scrolls), a directional scroll keeps its length and moves its start out of the outer 20% of the screen on its axis, where bottom bars, tab bars, and floating composers sit. It moves only as far as the edge padding allows, and a scroll container can still clamp, shorten, or move the swipe. On iOS, the built-in Apple runner uses the captured list and overlapping controls to choose a clear start for vertical scrolls, including refresh and repeated passes. WebDriver, Appium, and Revyl do not use this overlap information. When an `up` or `down` scroll moves nothing and its start lay on an element over the list, the `scroll_no_progress` refusal names that element in `details.swipeStartedOn`. Start a `swipe x1 y1 x2 y2` inside the list instead.
 - With a keyboard up, the scroll stays above the keyboard and leaves it open. If too little room is left, end editing first: on Android, use `keyboard dismiss`; on iOS, use a visible dismissal control.
-- A refused scroll names its cause in `details.reason`, and the hint gives the next step; see [error reasons](/docs/error-reasons#scroll). Run `scroll top` after `scroll_refresh_not_at_top`. Other reasons: `scroll_keyboard_occludes_surface`, `scroll_no_progress`, `scroll_until_pass_limit`, `scroll_until_edge_reached`, `scroll_until_no_progress`, `scroll_until_capture_unreadable`, `scroll_edge_pass_limit`, `scroll_edge_no_progress`, `scroll_edge_capture_unreadable`, `scroll_max_passes_requires_until`, and `scroll_max_passes_invalid`.
+- A refused scroll names its cause in `details.reason`, and the hint gives the next step; see [error reasons](/docs/error-reasons#scroll). Run `scroll top` after `scroll_refresh_not_at_top`. Other reasons: `scroll_keyboard_occludes_surface`, `scroll_no_progress`, `scroll_until_pass_limit`, `scroll_until_edge_reached`, `scroll_until_no_progress`, `scroll_until_capture_unreadable`, `scroll_until_app_not_foreground`, `scroll_edge_pass_limit`, `scroll_edge_no_progress`, `scroll_edge_capture_unreadable`, `scroll_max_passes_requires_until`, and `scroll_max_passes_invalid`.
+- On Android, in a session with an app, `scroll --until` fails with `scroll_until_app_not_foreground` when a capture shows the launcher, or when the foreground app changes between passes, for example after a crash. It can start in another app, such as a browser tab, photo picker, or Settings screen that the app opened.
 - `--no-post-gesture-stabilization` is for a caller that polls the screen itself, such as a test runner. Without your own polling, the next read can return a tree that is still moving. In the Node client or a batch step, pass `postGestureStabilization: false`. To apply it to every command, set `postGestureStabilization` to `false` in your user config, or set `AGENT_DEVICE_POST_GESTURE_STABILIZATION=0`.
 
 ## Retry after a failed command
@@ -1529,7 +1541,7 @@ An Apple runner that returns `COMMAND_ALREADY_FINISHED` cannot replay that comma
 - `malformed_request`: fix the client that built the request; resending it unchanged fails the same way.
 - `remote_daemon_unavailable` means the remote daemon was unavailable or too little time remained to send the command and receive its reply. The client reports `dispatched: no`. A refused connection fails immediately. For commands with a timeout, the client retries a timed-out or 5xx `/health` check for up to five seconds, including the first probe. This counts toward the command timeout. Make the daemon reachable, or clear `--daemon-base-url` or `AGENT_DEVICE_DAEMON_BASE_URL`. For a saved `connect` connection, run `disconnect` to return to the local daemon.
 - `webdriver_route_unsupported`: the device cloud's driver does not implement the route. The limit is the driver, not the device.
-- `find` with no match (`COMMAND_FAILED`, no reason): no `find` action ran. Run `snapshot -i` to see the current elements, or scroll first if the element may be off-screen.
+- `find` with no match (`COMMAND_FAILED`, `selector_not_found`): no `find` action ran. Run `snapshot -i` to see the current elements, or scroll first if the element may be off-screen.
 
 iOS runner refusals carry a typed `error.details.reason` too:
 
@@ -1608,10 +1620,11 @@ agent-device is text 'id="greeting"' "Welcome back"
 
 - `is` exits non-zero when the predicate fails. It takes selectors, not refs like `@e3`.
 - Supported predicates are `visible`, `hidden`, `exists`, `absent`, `editable`, `selected`, `checked`, `focused`, and `text`.
+- `is text` compares the same text that `get text` prints. When a selector matches several elements, both answer only if every match shows the same complete, non-empty text; otherwise they fail with `AMBIGUOUS_MATCH`.
 - `is visible` passes when the element is in the visible viewport. `is exists` only checks that the selector matches.
 - `is checked` passes only on a switch, checkbox, or radio that is explicitly checked. An iOS `mixed` state fails it.
 - `is absent` passes only when a complete, readable, settled capture has zero matches. It does not mean hidden, and it refuses `--scope` and `--depth`.
-- A predicate about one element fails with `AMBIGUOUS_MATCH` when the selector matches several nodes; that is not a missing element. The error lists up to five candidate refs, so you can act on one directly. See [Selectors](/docs/selectors#find-an-element).
+- Any other predicate about one element fails with `AMBIGUOUS_MATCH` when the selector matches several nodes; that is not a missing element. The error lists up to five candidate refs, so you can act on one directly. See [Selectors](/docs/selectors#find-an-element).
 - On iOS, React Native text appears as two nodes with the same label. `is`, `get attrs`, and replay treat the pair as one; `find ... list` and `snapshot --json` show both.
 - On the web, static page text is readable by `wait text`, `find text`, `get text`, and `text=`, but it has no ref and is never a tap target. Use `text=` for page text, or add `editable=true` to name a field.
 - The first read after a scroll or swipe can report `postGestureOutcome`. With `kind: "unsettled"` or `"loading"`, a miss does not prove absence, so read again. With `kind: "no-effect"`, nothing changed: the list may be at its edge or ignore synthesized scrolls, and a `swipe x1 y1 x2 y2` inside it can move it.
@@ -1738,27 +1751,47 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 Preview sources or request an iOS build.
 
 ```bash
-agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--send-source] [--send-file <path>]
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--xcode <version>] [--max-build-minutes <n>] [--build-key-env <name>] [--max-usd <decimal>] [--send-source] [--send-file <path>] [--env <name>]
 ```
 
 | Option | What it does |
 | --- | --- |
+| `--max-usd <decimal>` | Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50 |
 | `--platform apple\|android\|harmonyos\|vega\|linux\|web\|ios\|macos` | Platform to target (`apple` aliases the Apple automation backend) |
-| `--builder <id>` | build: select an installed provider by id |
-| `--scheme <name>` | build: Xcode scheme |
-| `--configuration debug\|release` | build: choose a configuration when the project needs one |
-| `--max-build-minutes <n>` | build: set the vendor-enforced build limit in minutes. Queueing and preparation may add time |
-| `--build-key-env <name>` | build: name the environment variable holding the build account key |
+| `--builder <id>` | build: use your own account with this installed provider |
+| `--scheme <name>` | build: Xcode scheme. Required with --builder; otherwise only when the project shares several |
+| `--configuration debug\|release` | build: choose a configuration. React Native and Expo apps default to release |
+| `--xcode <version>` | build: use an Xcode version installed on the build machine, such as 27 or 27.1 |
+| `--max-build-minutes <n>` | build: with --builder, set the vendor-enforced build limit in minutes. Queueing and preparation may add time |
+| `--build-key-env <name>` | build: with --builder, name the environment variable holding the build account key |
 | `--send-source` | build: approve uploading the staged source and starting a billable build |
 | `--send-file <path>` | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
+| `--env <name>` | build: pass this environment variable to dependency install and compile. Name only, never a value (repeatable) |
 
 Exact behavior: `agent-device help build`.
 
 <!-- /generated -->
 
-Use `--builder` to preview a destination offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example. The secret check looks at file names only.
+Sign in with `agent-device auth login` or set `AGENT_DEVICE_CLOUD_API_KEY`, then run these commands in the folder of your app:
 
-For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. With `--send-source`, the CLI stages the working files again and tells you before upload whether it will install the app. It never books a simulator.
+```bash
+agent-device build --platform ios
+agent-device build --platform ios --send-source --max-usd <amount from the preview>
+```
+
+The first command is a preview. It shows the files, who pays, the most the build can cost and the command to run next, with that amount in `--max-usd`. DeviceRouter receives the platform and nothing about your source. The second command approves the build up to that amount. It sends the source, builds the app and downloads it. With a booted simulator, it then installs and opens the app. Without one, it saves the app and prints the install command. Only accounts with builds enabled can use it; other accounts get `build_not_enabled`.
+
+- **Cost.** The build does not start if DeviceRouter can charge you more than `--max-usd`. Without `--max-usd`, it starts at the current quote. `--max-usd 0` approves only a build that DeviceRouter does not charge you for. If a quote is no longer valid, `build_quote_changed` asks you to run the command again. The final cost appears after the result if it is ready by then. Otherwise, team owners find it under Billing in the DeviceRouter dashboard.
+- **Configuration.** React Native and Expo apps default to a release build, and other projects to a debug build. With `--configuration debug`, keep Metro running so that a React Native app can load. Builds support only the `Debug` and `Release` configurations.
+- **Scheme.** Add `--scheme` if the project shares several.
+- **Dependencies.** The build installs the dependencies of the Git root, and also those of a React Native or Expo app in a subfolder that has its own lockfile. If a folder above the app declares a workspace, only the Git root is installed, unless the app folder has its own `pnpm-workspace.yaml`. The build uses the package manager versions of the build machine and does not read a version pinned in `packageManager`.
+- **Node.js.** The build uses the Node.js version of the build machine. It does not read `.nvmrc` or `engines`.
+
+The CLI ends the build machine after success, failure or Ctrl-C. If it cannot confirm that, the output says that the machine may still run. If the CLI is killed, DeviceRouter ends the machine within a few minutes. `build_machine_lost` means that the machine stopped early. Run the command again to start a new build.
+
+The secret check looks at file names only. With `--send-source`, the CLI stages the working files again and tells you before upload whether it will install the app. It never books a simulator.
+
+To build with your own provider account, add `--builder`, `--scheme`, `--max-build-minutes` and the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. A preview with `--builder` stays offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example.
 
 If you select a device, target, simulator set, session (including `AGENT_DEVICE_SESSION`), daemon, saved connection or lease, the CLI requires a booted iOS simulator with `install`, `open` and `snapshot`. If it cannot use that target, it stops before upload. With no selection, it checks for booted iPhone and iPad simulators. If several match, select one explicitly. If a booted simulator lacks a required command, the CLI stops before upload.
 
@@ -1779,9 +1812,11 @@ When a simulator is available, install checks the download and returns the bundl
 
 If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. The CLI removes the download after `opened` or `confirmed`.
 
-A successful build can still have a job warning. Check the build and job IDs before retrying. The vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
+A successful build can still have a job warning. Check the build and job IDs before retrying. With your own account, the vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
 
-Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview runs locally. It uploads nothing and incurs no charges.
+A build uses the default Xcode of the build machine. To use another one, add `--xcode`: `27` picks the newest release of that major and `27.1` is exact. Only versions installed on the build machine work, and the builder plugin must support `--xcode`. An older Expo or React Native app can build with Xcode 27 but exit at launch, because apps built with it must use the UIScene life cycle. Update the app, or build with `--xcode 26`.
+
+Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview uploads no source and incurs no charges.
 
 - The source includes the whole repository. `projectDir` gives the current directory relative to its root. The preview uses your working files, marks edits and keeps tracked files even when they match an ignore rule.
 - The preview counts omitted untracked files. With `--json`, `data.untracked` lists their paths. Both exclude ignored files. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
@@ -1789,6 +1824,25 @@ Run `build` inside a Git working tree. For example, use `agent-device build --se
 - The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
 - Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
 - With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing`, `hidden-edits` or `target-omitted`).
+
+### Pass environment variables to a build
+
+If a build needs a private package token or an upload key, name its environment variable with `--env`. Repeat the option for each variable:
+
+```bash
+agent-device build --platform ios --env GITHUB_TOKEN --env SENTRY_AUTH_TOKEN
+```
+
+The CLI reads the values from the environment of the command. It does not read `.env` files. `--env` takes only names, because a value in an argument can stay in your shell history. An unset or empty variable stops the command before a machine starts. The preview lists the names. With a DeviceRouter login, its next command includes them.
+
+Pass only what the build needs:
+
+- The values go to the build provider. Every script in the build can read them, including scripts from packages.
+- A value that the app bundles, such as `EXPO_PUBLIC_*`, ends up in the app.
+- The CLI hides the values in its output, to protect logs from an accidental print. It does not hide a changed form such as base64, a value that a script disguises on purpose, or a value under 8 characters. The preview warns about short values.
+- Do not print secrets in build scripts, because the build provider may keep the build output.
+
+A variable that contains an agent-device credential or the build account key is refused. If the builder plugin does not support `--env`, the CLI stops before the build starts.
 
 ### Build timings
 
@@ -1798,7 +1852,7 @@ Each entry has a `stage` and a duration in whole milliseconds, for example `{"st
 
 ### Cloud build receipts
 
-When you build on a saved `connect cloud` session, the CLI sends one receipt to the cloud session API after printing the result. Previews, builds without a device, local simulators and direct vendor connections send no build receipt.
+When you build on a saved `connect cloud` session, the CLI sends at most one receipt to the cloud session API after printing the result. A build that is refused while the CLI restores the booking sends none. Previews, builds without a device, local simulators and direct vendor connections send no build receipt.
 
 The receipt contains a random attempt ID, the builder (`limrun`, `runcloud`, `revyl` or `other`), CLI version, platform, outcome, total milliseconds and nonzero stage times. It includes the configuration and known builder version when available. Failed and canceled builds can include the last stage, and failures can include a reason code.
 
@@ -2302,14 +2356,12 @@ agent-device perf frames --json
 agent-device perf memory sample --json
 agent-device perf memory snapshot [--kind android-hprof|memgraph|memory-report] [--out <path>]
 agent-device perf cpu profile start --kind xctrace [--template <name>] --out <profile.trace>
-agent-device perf cpu profile stop --kind xctrace --out <profile.trace>
-agent-device perf cpu profile report --kind xctrace [--template <name>] --out <report.json>
-agent-device perf trace start --kind xctrace [--template <name>] --out <path>
-agent-device perf trace stop --kind xctrace --out <path>
 agent-device perf cpu profile start --kind simpleperf --out <cpu.perf.data>
-agent-device perf cpu profile stop --kind simpleperf
-agent-device perf cpu profile report --kind simpleperf --out <cpu-report.json>
-agent-device perf trace start|stop --kind perfetto [--out <path>]
+agent-device perf cpu profile stop [--kind xctrace|simpleperf] [--out <path>]
+agent-device perf cpu profile report [--kind xctrace|simpleperf] [--template <name>] [--out <report.json>]
+agent-device perf trace start --kind xctrace [--template <name>] --out <path>
+agent-device perf trace start --kind perfetto [--out <path>]
+agent-device perf trace stop [--kind xctrace|perfetto] [--out <path>]
 ```
 
 **`perf frames`**
@@ -2574,7 +2626,7 @@ agent-device screenshot [path] [--out <path>] [--overlay-refs] [--crop-on <selec
 | `--scale <0.01-1>` | Screenshot: resize both dimensions by this factor (or use AGENT_DEVICE_SCREENSHOT_SCALE) |
 | `--no-stabilize` | Screenshot: capture immediately without Android status-bar stabilization (the default) |
 | `--normalize-status-bar` | Screenshot: temporarily normalize iOS simulator or ADB-backed Android status-bar chrome for deterministic screenshot diffs; ADB-backed Android waits for transient UI to fade |
-| `--capture-backend runner` | Screenshot: on Apple targets capture through the XCTest runner (XCUIScreen), which leaves out the simulator-drawn Dynamic Island, instead of simctl; refused on other platforms, provider sessions and macOS surfaces the helper captures, and with --pixel-density, --screen-mask and --normalize-status-bar |
+| `--capture-backend runner` | Use XCTest on local Apple targets to leave out the simulator-drawn Dynamic Island. Unavailable for provider sessions, helper-captured macOS surfaces and requests with --pixel-density, --screen-mask or --normalize-status-bar |
 
 Also accepts: [common options](#common-options): `--out <path>`.
 
@@ -2615,10 +2667,11 @@ agent-device record stop
 
 - Set `AGENT_DEVICE_SCREENSHOT_SCALE=0.3` or `screenshotScale` in config to save tokens by default; `--scale` overrides it. Leave it unset or pass `--scale 1` for pixel-diff baselines. `--max-size` is refused; use `--scale`.
 - ADB-backed Android screenshots capture at once. Use `--normalize-status-bar` for repeatable status-bar chrome and to wait for transient UI to fade.
-- `--overlay-refs` takes a new snapshot and draws refs on the image. With `--json`, each ref also has a screenshot-space `center` for a `press <x> <y>` fallback. At small scales, labels can become unreadable.
+- `--overlay-refs` takes a new snapshot and draws refs on the image. The numbers identify elements in that image. Run `snapshot -i` to get current refs before pressing by ref. With `--json`, each ref also has a screenshot-space `center` for a `press <x> <y>` fallback. At small scales, labels can become unreadable.
 - `--crop-on` works on iOS simulators, Android emulators, physical iPhones in portrait, and the Tizen and webOS TV plugins. It needs exactly one framed node, and the crop is re-encoded, so do not byte-compare it with an older crop.
 - On macOS, `--fullscreen` applies only to app sessions. Other surfaces always capture the main display.
-- On iOS simulators with a Dynamic Island, use `--capture-backend runner` to leave the island out of the capture.
+- On iOS simulators, check `simulatorCaptureSource` in the JSON result. A live `display` capture includes the visible Dynamic Island. If the display is unavailable, `simctl` can omit the idle island. Use `--capture-backend runner` (`xctest`) to leave the island out.
+- For repeatable iOS simulator comparisons, use `--normalize-status-bar` when you save the baseline. Live screenshot diffs normalize the status bar by default.
 - `--screen-mask black` blacks out the screen's rounded corners on handheld iOS simulators. It does not redact app content.
 - The result can report `displayRotation`. The saved image is always upright.
 
@@ -2648,7 +2701,7 @@ agent-device diff snapshot [-i] [-d <depth>] [-s <scope>] [--raw] | diff screens
 | `--out <path>` | Output path |
 | `--overlay-refs` | Screenshot: draw current snapshot refs and target rectangles onto the saved PNG; diff screenshot: also write a separate current-screen overlay guide |
 | `--screen-mask <black>` | Screenshot or live screenshot diff: fill the iOS simulator screen outline with black; requires simctl capture |
-| `--baseline, -b <path>` | Diff screenshot: path to baseline image file |
+| `--baseline, -b <path>` | Baseline image for diff screenshot. Omit current.png for a live capture. An empty current path is invalid. |
 | `--threshold <0-1>` | Diff screenshot: color distance threshold (default 0.1) |
 
 Supported targets: [Accessibility snapshot, snapshot diff, and audit](/docs/capabilities#inspect-and-verify-the-ui).
@@ -2658,6 +2711,7 @@ Exact behavior: `agent-device help diff`.
 <!-- /generated -->
 
 - `diff screenshot` compares a live capture, or a saved `current.png` with no session, against `--baseline`. It ranks changed regions; `--out` writes a diff PNG with changed pixels tinted red. It reads no text, so look at the images yourself for a qualitative review.
+- Choose an `--out` file distinct from both input images. With `--overlay-refs`, `--out diff.png` also reserves `diff.current-overlay.png`. Reusing an input for either output returns `INVALID_ARGS`, even when the images match.
 - Keep `--threshold` above `0` when either input is JPEG.
 - An image of another size is scaled to the baseline width. Extra or missing rows at the bottom count as differences, and system bars are not cropped.
 - `--overlay-refs` also lists the refs under changed regions. It needs a live capture.
@@ -2704,7 +2758,8 @@ Exact behavior: `agent-device help record`.
 - On physical iOS devices, a recording is a series of runner screenshots: no audio, about 15 FPS by default, and dropped frames are expected.
 - Burned-in touch overlays export only on macOS hosts. Elsewhere, or when the export takes too long, `record stop` returns the raw video with `overlayWarning`.
 - Android splits long recordings into MP4 chunks. A clip can end early when the screen stops changing; `capturedDurationMs` and a warning report how much the video covers.
-- `android_screenrecord_startup_failed` means the device refused to record, and `details.stderr` holds the device's message. agent-device has no other Android recording backend.
+- If an Android encoder refuses the native screen size, `record start` retries once at a reduced size: the same aspect ratio, with the longer side at most 1280.
+- `android_screenrecord_startup_failed` means the device refused to record, also at the reduced size when its encoder was the cause, and `details.stderr` holds the device's message. agent-device has no other Android recording backend.
 - Limrun sessions always record the whole screen.
 - `apple_simulator_recording_busy` means another recording holds the simulator. Run `record stop` in the session that owns it.
 - `record stop` is safe to repeat. If it returns `video_validator_compile_timeout`, or the request ends during export, run `record stop` again; the recording is kept. `video_validator_unavailable` names a host failure to repair before you retry.
@@ -3043,7 +3098,7 @@ agent-device disconnect --remote-config ./agent-device.remote.json
 ```
 
 - `connect --remote-config <path>` uses a local profile with the host, tenant/run, and optional session, platform, lease backend, and Metro settings. Both save connection state and defer the device lease and Metro preparation until a command needs them (including a `batch` step that opens an app). Supply provider credentials when `connect` drives the provider from the client. A configured remote daemon uses its own provider credentials.
-- Cloud auth: `connect` uses your stored CLI session, and starts login in an interactive shell. For DeviceRouter CI, set `AGENT_DEVICE_CLOUD_API_KEY` to a DeviceRouter key (`dr_live_…`). Manage the CLI session with `agent-device auth status`, `auth login`, and `auth logout`. Interactive login prints the code that the browser page must show; approve only when they match. When the cloud rotates the session credential during a refresh, the CLI stores the replacement and any session expiry. One command refreshes a stored session at a time; a command that waits too long fails with a session-file lock timeout, so retry it. A revoked session fails with `cli_session_revoked`, a refresh without a token fails with `cli_session_refresh_unanswered`, and a session directory that cannot be written fails with `cli_session_store_unwritable`. A refresh goes only to the cloud origin stored with the session: an `AGENT_DEVICE_CLOUD_BASE_URL` with another origin fails with `cloud_login_origin_mismatch` until you log in again or unset it. A session saved by an older CLI fails with `cli_session_issuer_unverified`; run `agent-device auth login`. Cloud auth requests follow at most three redirects on the same origin. A 307 or 308 resends the POST; a 301, 302 or 303 continues as a GET without the body. A redirect to another origin, a fourth redirect, or a target with no readable Location or with a username or password fails with `cloud_auth_redirect_refused` before anything is sent to it.
+- Cloud auth: `connect` uses your stored CLI session, and starts login in an interactive shell. For DeviceRouter CI, set `AGENT_DEVICE_CLOUD_API_KEY` to a DeviceRouter key (`dr_live_…`). Manage the CLI session with `agent-device auth status`, `auth login`, and `auth logout`. Interactive login prints the code that the browser page must show; approve only when they match. When the cloud rotates the session credential during a refresh, the CLI stores the replacement and any session expiry. One command refreshes a stored session at a time; a command that waits too long fails with a session-file lock timeout, so retry it. A revoked session fails with `cli_session_revoked`, a refresh without a token fails with `cli_session_refresh_unanswered`, and a session directory that cannot be written fails with `cli_session_store_unwritable`. A refresh goes only to the cloud origin stored with the session: an `AGENT_DEVICE_CLOUD_BASE_URL` with another origin fails with `cloud_login_origin_mismatch` until you log in again or unset it. A session saved by an older CLI fails with `cli_session_issuer_unverified`; run `agent-device auth login`. Except for logout, which refuses redirects, cloud auth requests follow at most three redirects on the same origin. A 307 or 308 resends the POST; a 301, 302 or 303 continues as a GET without the body. A redirect to another origin, a fourth redirect, or a target with no readable Location or with a username or password fails with `cloud_auth_redirect_refused` before anything is sent to it.
 - `AGENT_DEVICE_CLOUD_BASE_URL` overrides the cloud API origin.
 - On a connection with a lease provider, such as the cloud or `connect proxy`, every command must name the session with `--session`, `AGENT_DEVICE_SESSION`, or config, or it fails with `REMOTE_SESSION_REQUIRED`. The exception is a hosted cloud session named `default`, which commands without a session use. On other profiles, commands without a session use the most recent connection, which is safe only for one sequential workflow. To replace a connection, pass `--session <name> --force`.
 - After `connect`, normal commands reuse the connection. `connection status` shows `leaseId=pending` until the first command that needs a device.
@@ -3111,7 +3166,7 @@ agent-device connect [cloud] list [--platform ios|android|harmonyos] [--form <fo
 | `--provider-network-profile <profile>` | Hosted cloud provider named network condition profile, for example 4g-lte-advanced-good. Mutually exclusive with --provider-custom-network |
 | `--provider-custom-network <shape>` | Hosted cloud provider custom network shape. Mutually exclusive with --provider-network-profile |
 | `--provider-no-resign-app` | iOS only: keep an Enterprise-signed app as uploaded instead of letting the provider re-sign it, which strips entitlements such as push notifications |
-| `--provider-network-logs` | Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture |
+| `--provider-network-logs` | Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures; after a remote or proxy close, they also print the id of a redacted download if one could be prepared. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR on the daemon host holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture |
 | `--provider-network-hosts <list>` | With --provider-network-logs: comma-separated hosts to capture, such as your app API hosts (exact hosts, wildcards like *.example.com, or localhost:&lt;port> routes). Replaces the noisy default of common public domains plus localhost:8081 |
 | `--provider-egress-hosts <list>` | Limrun: route only these comma-separated hosts (exact hosts, wildcards like *.example.com, or localhost:&lt;port> routes; at most 64 domains) through the daemon host, without inspection or a HAR file. Traffic exits from the machine running the daemon, which must stay connected, and DNS-over-HTTPS in the app bypasses the routing. Cannot be combined with --provider-network-logs |
 | `--aws-project-arn <arn>` | AWS Device Farm project ARN for hosted WebDriver sessions |
@@ -3123,7 +3178,7 @@ agent-device connect [cloud] list [--platform ios|android|harmonyos] [--form <fo
 | `--no-login` | Connect: fail instead of starting implicit cloud login |
 | `--vendor <id>` | Connect cloud: choose a device vendor |
 | `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes; the cloud service requires at least 5 |
-| `--max-usd <decimal>` | Connect cloud: cap the charge for this session in USD, for example 0.50 |
+| `--max-usd <decimal>` | Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50 |
 | `--app-url <url>` | Connect cloud: preload an app from an HTTPS archive |
 | `--needs <capability,...>` | Connect cloud: require each of these comma-separated capabilities |
 | `--show-viewer` | Connect cloud: open the live viewer in the browser |
@@ -3144,12 +3199,13 @@ Exact behavior: `agent-device help connect`.
 Clear remote connection state and release leases.
 
 ```bash
-agent-device disconnect [--shutdown] [--forget]
+agent-device disconnect [--shutdown] [--forget] [--all]
 ```
 
 | Option | What it does |
 | --- | --- |
 | `--forget` | Disconnect: clear the named hosted connection locally. The rental may continue until its deadline |
+| `--all` | Disconnect: release every remote connection saved in the state directory, also a booking that a stopped connect left |
 | `--shutdown` | close, disconnect: also shut down the session device where supported; a Limrun instance agent-device created is deleted with its data, an attached one keeps running. close also releases a lease or attachment kept on close |
 
 Exact behavior: `agent-device help disconnect`.
@@ -3158,13 +3214,15 @@ Exact behavior: `agent-device help disconnect`.
 
 A hosted session serves only the cloud identity that booked it: the same cloud API origin, and the same API key or the same CLI login account. An API key and a CLI login are different identities, even for one account. Another API key, another `AGENT_DEVICE_CLOUD_API_KEY_ORIGIN` or `AGENT_DEVICE_CLOUD_BASE_URL`, and a CLI login for another account are other identities. When no API key is set, the stored CLI login is the identity, even after it expires. Device commands, `connection status`, `connect`, `disconnect` and `disconnect --forget` refuse a credential of another identity with `cloud_connection_credential_mismatch`, and `connection status` then shows no lease, device or vendor. Device commands and `connection status` also need a readable record that names the booking's account and matches the saved connection. A caller with no API key and no stored CLI login is admitted to a booking whose record names its account. Plain `disconnect` still needs the owning credential to end the rental. When an unfinished connect left a record that names no account and the hosted session already ended, `connect` refuses every credential with `cloud_connection_credential_mismatch`, because nothing shows who owns the lease. Run `disconnect --forget --session <name>`, naming `default` if you connected without `--session`, then connect again. A command that names no session uses `default` while it holds a current booking. A bare `disconnect` also targets a pending `default` booking or retries its unfinished cleanup. Otherwise it fails with `REMOTE_SESSION_REQUIRED` before any identity check. A session command removes an expired booking only for a caller admitted to it, and only when the saved connection matches the record.
 
-If the original account is unavailable or the hosted broker cannot confirm the allocation, first check the original account and end any active rental. To clear the local hosted connection, run `agent-device disconnect --forget --session <name>`. Forget refuses only a credential that names another identity. If no record names the account, or the saved connection and its record name different bookings, forget still clears local state and does not use the saved attachment credentials. If neither a readable record nor a saved connection exists, forget refuses any credential. When forget refuses your credential, unset `AGENT_DEVICE_CLOUD_API_KEY` and run `agent-device auth logout` first, with the same `--state-dir` as the `disconnect --forget`. If the saved connection and its record name different bookings, plain `disconnect` refuses with `cloud_connection_changed`: run `disconnect --forget`, then connect again. Otherwise the CLI briefly attempts to stop the local hosted plugin daemon or release a proxy-front device lease with the saved attachment credentials. A rental may continue on the hosted broker until its deadline. If the local daemon might still be running, the CLI prints the command to stop it.
+If the original account is unavailable or the hosted broker cannot confirm the allocation, first check the original account and end any active rental. To clear the local hosted connection, run `agent-device disconnect --forget --session <name>`. Forget refuses only a credential that names another identity. If no record names the account, or the saved connection and its record name different bookings, forget still clears local state and does not use the saved attachment credentials. If neither a readable record nor a saved connection exists, forget refuses any credential. When forget refuses your credential, unset `AGENT_DEVICE_CLOUD_API_KEY` and retry `disconnect --forget`. If a stored login still blocks it, revoking that login ends devices booked with it. Run `agent-device auth logout` with the same `--state-dir`, then run `disconnect --forget` again. If the saved connection and its record name different bookings, plain `disconnect` refuses with `cloud_connection_changed`: run `disconnect --forget`, then connect again. Otherwise the CLI briefly attempts to stop the local hosted plugin daemon or release a proxy-front device lease with the saved attachment credentials. A rental may continue on the hosted broker until its deadline. If the local daemon might still be running, the CLI prints the command to stop it.
 
 To disconnect a legacy cloud profile, set `AGENT_DEVICE_DAEMON_BASE_URL` to its saved daemon URL. Provide that daemon's token with `--daemon-auth-token` or `AGENT_DEVICE_DAEMON_AUTH_TOKEN`, then run `agent-device disconnect --session <name>`. If the daemon cannot confirm release or absence of the saved lease, the CLI keeps the connection so you can retry. To clear the saved legacy profile without contacting its daemon, run `agent-device disconnect --forget --session <name>`.
 
 If agent-device cannot read or parse a session's own saved connection file or the active-session pointer, it cannot establish which session owns that file. It keeps the file and refuses with `connection_record_owner_unknown`. A session's own saved connection file that cannot be read refuses every command that uses that session's saved connection. An unreadable active-session pointer refuses `connect` and any command that rewrites the saved connection. The error names the file. Make it readable, or remove it if no session needs it. A file from an older build whose owner cannot be proven is left in place and is not used. A command that only reads the saved connection, such as `connection status`, changes no file. It uses an older build's file for the session where that file is, and it treats a file that fails validation as no connection. Only a command that saves or removes the saved connection moves an older file to its session's own file, or removes a file that fails validation. If an older file cannot move because its session's own file already exists, that command refuses with `connection_session_mismatch`. The refused file is kept, and so is the occupied session file. This is also true when both files name the same session, and when the occupied file cannot be read. An older file moves with a hard link. If the volume or the file's permissions refuse that link, the command refuses with `connection_record_migration_unsupported` and keeps the older file. The error names that file and the session's own path. If no file is at that path, rename the older file to it. If you ran an unnamed `disconnect`, retry with the exact `--session` value from the error. Remove the older file only if no session needs it.
 
 `auth login` signs the CLI in to your [DeviceRouter](https://agent-device.dev/router) account, which `connect cloud` and `connect list` use. In CI, set `AGENT_DEVICE_CLOUD_API_KEY` instead.
+
+`agent-device auth logout` removes the local login first, then asks the cloud that issued it to end the session. **Revoking the login ends all devices booked with it.** If the cloud is unreachable or does not support logout, the command still succeeds locally. Revoke the session in the cloud dashboard. With `--json`, `removed` reports local removal and `cloudSessionEnded` is true only when the cloud confirms the session ended or already expired. `auth login --force` replaces the local login without revoking the previous session.
 
 <!-- generated:command auth -->
 

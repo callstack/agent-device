@@ -649,7 +649,7 @@ const typeCommandFacet = defineCommandFacet({
     summary: 'Append text to the focused input',
     searchHint: 'keys keyboard',
     cliDetail:
-      'On iOS, an empty read-back after an append returns TEXT_INPUT_COMMIT_NOT_OBSERVED. The app may have consumed and cleared the input, or the entry may have been dropped. Text equal to the placeholder can also read back as empty. Inspect the resulting screen before entering more text.',
+      'On an iOS simulator, type appends text to the focused reply field in an expanded notification. Press Send separately. If type detects an expanded notification but cannot confirm reply focus, it stops without typing or activating the app. On iOS, an empty read-back after an append returns TEXT_INPUT_COMMIT_NOT_OBSERVED. The app may have consumed and cleared the input, or the entry may have been dropped. Text equal to the placeholder can also read back as empty. Inspect the resulting screen before entering more text.',
   },
   metadata: metadata('type'),
   run: (client, input) => client.interactions.type(input as TypeTextOptions),
@@ -681,7 +681,7 @@ const getCommandFacet = defineCommandFacet({
     summary: 'Read element text or attributes',
     searchHint: 'value label',
     cliDetail:
-      'get text refuses a node marked textClipped with reason text_clipped: Android snapshots keep only a prefix of very long text.',
+      'get text answers when every match shows the same complete, non-empty text and refuses with AMBIGUOUS_MATCH otherwise. It refuses a node marked textClipped with reason text_clipped: Android snapshots keep only a prefix of very long text.',
   },
   metadata: metadata('get'),
   run: (client, input) => client.interactions.get(toGetOptions(input)),
@@ -697,7 +697,7 @@ const isCommandFacet = defineCommandFacet({
     summary: 'Check a UI predicate on a selector',
     searchHint: 'assert enabled',
     cliDetail:
-      'is text refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
+      'is text compares the same text that get text prints. Several matches are accepted only when they all show the same complete, non-empty text; otherwise it refuses with AMBIGUOUS_MATCH. It refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
   },
   metadata: metadata('is'),
   run: (client, input) => client.interactions.is(input as IsOptions),

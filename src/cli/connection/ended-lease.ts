@@ -15,7 +15,7 @@ export type ConnectionStateLocation = { stateDir: string; session: string };
 
 /**
  * Forgets the stored connection lease once a daemon reply says its request ended that lease, so the next
- * `open` allocates instead of heartbeating a lease that no longer exists. A proxy connection keeps
+ * `open` allocates instead of heartbeating a lease that no longer exists. The connection keeps
  * the id as `endedLeaseId`: the daemon lists the output that it kept for an ended lease only to a
  * request that sends that lease's id.
  */
@@ -42,7 +42,7 @@ async function forgetLeaseAt(
       state: {
         ...state,
         leaseId: undefined,
-        ...(capabilities.leaseKind === 'proxy' ? { endedLeaseId: state.leaseId } : {}),
+        endedLeaseId: state.leaseId,
         updatedAt: new Date().toISOString(),
       },
     });

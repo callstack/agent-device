@@ -9,7 +9,10 @@ import {
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import type { CommandClock } from '@agent-device/contracts/runtime-contract';
 import { WAIT_REASONS } from '@agent-device/contracts/wait';
-import { FIND_NO_MATCH_HINT } from '@agent-device/selectors';
+import { makeTempWorkspace } from '@agent-device/test-kit';
+import { installIsolatedCliTestEnv } from '../../../src/__tests__/cli-test-env.ts';
+import { runCliCapture } from '../../../src/__tests__/cli-capture.ts';
+import { createCommandToolExecutor } from '../../../src/mcp/command-tools.ts';
 import { arrayEqual, assertCommandCall, assertRpcOk } from './assertions.ts';
 import { androidSettingsXml, androidSnapshotHelperOutput } from './android-world.ts';
 import {
@@ -72,6 +75,64 @@ describe('Provider-backed integration Android find flow', () => {
     assert.equal(open.device?.id, PROVIDER_SCENARIO_ANDROID.id);
   }, PROVIDER_SCENARIO_SETUP_TIMEOUT_MS);
 
+  test('every command answers a missing element with one reason, through --json and MCP', async ({
+    onTestFinished,
+  }) => {
+    const { home, project } = makeTempWorkspace();
+    const restoreEnv = installIsolatedCliTestEnv({
+      HOME: home,
+      USERPROFILE: home,
+      AGENT_DEVICE_STATE_DIR: daemon.stateDir,
+      AGENT_DEVICE_DAEMON_TRANSPORT: 'http',
+    });
+    onTestFinished(restoreEnv);
+    const mcp = createCommandToolExecutor({ structuredContent: 'always' });
+    const selector = 'label="Nowhere"';
+    const query = { locator: 'label' as const, query: 'Nowhere' };
+    const selectorMiss = `Selector did not match: ${selector}`;
+    const rows = [
+      ['is', ['visible', selector], { predicate: 'visible', selector }, false, selectorMiss],
+      ['is', ['exists', selector], { predicate: 'exists', selector }, false, selectorMiss],
+      ['get', ['text', selector], { format: 'text', selector }, false, selectorMiss],
+      ['find', ['label', 'Nowhere', 'exists'], { ...query, action: 'exists' }, false],
+      ['find', ['label', 'Nowhere', 'get', 'text'], { ...query, action: 'getText' }, false],
+      ['find', ['label', 'Nowhere', 'get', 'attrs'], { ...query, action: 'getAttrs' }, false],
+      ['find', ['label', 'Nowhere'], query, true],
+      ['find', ['label', 'Nowhere', 'focus'], { ...query, action: 'focus' }, true],
+    ] as const;
+
+    for (const [command, args, input, acts, message = 'find did not match any element'] of rows) {
+      const label = `${command} ${args.join(' ')}`;
+      const cli = await runCliCapture(
+        [command, ...args, '--json', '--session', 'default', '--serial', selection.serial],
+        {
+          cwd: project,
+          env: { HOME: home, AGENT_DEVICE_STATE_DIR: daemon.stateDir },
+          useRealDaemonClient: true,
+        },
+      );
+      const tool = await mcp.execute(command, { ...input, ...selection, session: 'default' });
+      for (const error of [JSON.parse(cli.stdout).error, tool.structuredContent]) {
+        assert.equal(error?.code, 'COMMAND_FAILED', `${label} ${JSON.stringify(error)}`);
+        assert.equal(error?.message, message, label);
+        assert.equal(error?.details?.reason, 'selector_not_found', label);
+      }
+      if (acts) {
+        assert.match(JSON.stringify(tool.structuredContent), /"dispatched":"no"/, label);
+        continue;
+      }
+      // Following a read's hint must not tap: the only `find` it may suggest is the list.
+      const hint = tool.structuredContent?.hint;
+      assert.ok(typeof hint === 'string', label);
+      assert.doesNotMatch(hint, /\bfind (?!text "<text>" list)/, label);
+    }
+
+    const list = await daemon
+      .client()
+      .interactions.find({ ...query, action: 'list', ...selection });
+    assert.deepEqual(list.matches, []);
+  });
+
   test('covers refs, wait, ambiguity, and first/last selection', async () => {
     const client = daemon.client();
     const snapshot = await client.capture.snapshot({ interactiveOnly: true, ...selection });
@@ -102,19 +163,6 @@ describe('Provider-backed integration Android find flow', () => {
       ...selection,
     });
     assert.equal(exists.found, true);
-
-    // The read-only no-match gets the acting route's recovery hint, without the click-only advice
-    // to switch to a lookup.
-    for (const args of [
-      ['label', 'Nowhere', 'exists'],
-      ['label', 'Nowhere', 'get', 'text'],
-      ['label', 'Nowhere', 'get', 'attrs'],
-    ]) {
-      const noMatch = (await daemon.callCommand('find', args, selection)).json?.error?.data;
-      assert.equal(noMatch?.code, 'COMMAND_FAILED', args.join(' '));
-      assert.equal(noMatch?.details?.dispatched, 'no', args.join(' '));
-      assert.equal(noMatch?.hint, FIND_NO_MATCH_HINT, args.join(' '));
-    }
 
     const pressFoundRef = await client.interactions.press({ ref: attrsPinnedRef, ...selection });
     assert.equal(pressFoundRef.x, 88);

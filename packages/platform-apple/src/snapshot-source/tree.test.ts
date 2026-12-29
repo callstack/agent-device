@@ -867,3 +867,37 @@ for (const row of traitClassification.cases) {
     assert.deepEqual(actual, row.bridge.expected, row.name);
   });
 }
+
+test('visiblePoint is decoded and published on the probed control', () => {
+  const result = decodeSnapshotBridgeTree(
+    {
+      [application]: 'Application',
+      [frame]: { X: 0, Y: 0, Width: 390, Height: 844 },
+      [children]: [
+        {
+          [automationType]: 46,
+          [frame]: { X: 20, Y: 100, Width: 300, Height: 60 },
+          [children]: [
+            {
+              [automationType]: 9,
+              [label]: 'Below',
+              [frame]: { X: 30, Y: 180, Width: 200, Height: 40 },
+              XC_kAXXCAttributeVisiblePoint: { X: 130, Y: 200 },
+              [children]: [],
+            },
+            {
+              [automationType]: 9,
+              [label]: 'Unprobed',
+              [frame]: { X: 30, Y: 260, Width: 200, Height: 40 },
+              [children]: [],
+            },
+          ],
+        },
+      ],
+    },
+    { truncated: false },
+    limits,
+  );
+  assert.deepEqual(result.nodes[2]?.visiblePoint, { x: 130, y: 200 });
+  assert.equal(result.nodes[3]?.visiblePoint, undefined);
+});

@@ -90,3 +90,45 @@ test('replay export prints each warning as one folded Warning line', async () =>
 
   expect(result.stderr).toBe('Warning: line 1: first part second part\n');
 });
+
+test.each(['same path', 'symbolic link', 'hard link'])(
+  'replay export preserves the source when --out refers to it by %s',
+  async (alias) => {
+    const dir = mkdtempForTestSync('agent-device-export-source-');
+    const source = path.join(dir, 'flow.ad');
+    const script = 'open com.example.app\n';
+    fs.writeFileSync(source, script);
+    const output = alias === 'same path' ? source : path.join(dir, 'flow.yaml');
+    if (alias === 'symbolic link') fs.symlinkSync(source, output);
+    if (alias === 'hard link') fs.linkSync(source, output);
+
+    const result = await runCliCapture(['replay', 'export', source, '--out', output, '--json'], {
+      env: installedReplayCliTestEnv(),
+    });
+
+    expect(fs.readFileSync(source, 'utf8')).toBe(script);
+    expect(fs.readFileSync(output, 'utf8')).toBe(script);
+    expect(result).toMatchObject({ code: 1, calls: [] });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      success: false,
+      error: { code: 'INVALID_ARGS', hint: expect.stringContaining('--out') },
+    });
+  },
+);
+
+test('replay export can replace an existing output separate from its source', async () => {
+  const dir = mkdtempForTestSync('agent-device-export-existing-');
+  const source = path.join(dir, 'flow.ad');
+  const output = path.join(dir, 'flow.yaml');
+  const script = 'open com.example.app\n';
+  fs.writeFileSync(source, script);
+  fs.writeFileSync(output, script);
+
+  const result = await runCliCapture(['replay', 'export', source, '--out', output], {
+    env: installedReplayCliTestEnv(),
+  });
+
+  expect(result).toMatchObject({ code: null, calls: [], stdout: `${output}\n` });
+  expect(fs.readFileSync(source, 'utf8')).toBe(script);
+  expect(fs.readFileSync(output, 'utf8')).toContain('appId: com.example.app');
+});

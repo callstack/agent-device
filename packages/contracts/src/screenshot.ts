@@ -1,4 +1,38 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
+import type { DeviceRotation } from './device-rotation.ts';
+
+const SIMULATOR_CAPTURE_SOURCES = ['display', 'simctl', 'xctest'] as const;
+export type SimulatorCaptureSource = (typeof SIMULATOR_CAPTURE_SOURCES)[number];
+
+function isSimulatorCaptureSource(value: unknown): value is SimulatorCaptureSource {
+  return SIMULATOR_CAPTURE_SOURCES.some((source) => source === value);
+}
+
+/** A runtime import of `device-rotation.ts` would load it with every capture entry (ADR 0027). */
+const DISPLAY_ROTATIONS = {
+  portrait: true,
+  'portrait-upside-down': true,
+  'landscape-left': true,
+  'landscape-right': true,
+} as const satisfies Record<DeviceRotation, true>;
+
+export function isDeviceRotation(value: unknown): value is DeviceRotation {
+  return typeof value === 'string' && Object.hasOwn(DISPLAY_ROTATIONS, value);
+}
+
+/** The capture facts a screenshot result publishes; an absent or invalid fact is omitted. */
+export function readScreenshotCaptureFacts(value: unknown): {
+  displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
+} {
+  if (!isRecord(value)) return {};
+  const { displayRotation, simulatorCaptureSource } = value;
+  return {
+    ...(isDeviceRotation(displayRotation) ? { displayRotation } : {}),
+    ...(isSimulatorCaptureSource(simulatorCaptureSource) ? { simulatorCaptureSource } : {}),
+  };
+}
 
 export const SCREENSHOT_SCREEN_MASKS = ['black'] as const;
 export type ScreenshotScreenMask = (typeof SCREENSHOT_SCREEN_MASKS)[number];
@@ -229,7 +263,7 @@ export const SCREENSHOT_SPECIFIC_FLAG_DEFINITIONS: readonly ScreenshotSpecificFl
     enumValues: SCREENSHOT_CAPTURE_BACKENDS,
     usageLabel: '--capture-backend runner',
     usageDescription:
-      'Screenshot: on Apple targets capture through the XCTest runner (XCUIScreen), which leaves out the simulator-drawn Dynamic Island, instead of simctl; refused on other platforms, provider sessions and macOS surfaces the helper captures, and with --pixel-density, --screen-mask and --normalize-status-bar',
+      'Use XCTest on local Apple targets to leave out the simulator-drawn Dynamic Island. Unavailable for provider sessions, helper-captured macOS surfaces and requests with --pixel-density, --screen-mask or --normalize-status-bar',
     projectConfig: true,
     recorded: false,
   },

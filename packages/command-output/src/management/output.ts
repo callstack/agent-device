@@ -106,6 +106,10 @@ export async function openCliOutput(
   const { serializeOpenResult } = await import('../output/result-serialization.ts');
   const data = serializeOpenResult(result);
   const lines = [readCommandMessage(data)].filter((line): line is string => Boolean(line));
+  if (result.device && result.selection?.reason === 'newest-bootable-local') {
+    const { name, osVersion } = result.device;
+    lines.push(`Device: ${name} (${osVersion ? `iOS ${osVersion}, ` : ''}booted automatically)`);
+  }
   if (reader === 'terminal' && typeof data.sessionStateDir === 'string') {
     lines.push(`Session state: ${data.sessionStateDir}`);
   }
@@ -302,7 +306,8 @@ function formatDeviceLine(device: AgentDeviceDevice): string {
 function formatCloudArtifactLine(artifact: CloudArtifactsResult['cloudArtifacts'][number]): string {
   const url = artifact.url ? ` ${artifact.url}` : '';
   const availability = artifact.availability ? ` ${artifact.availability}` : '';
-  return `${artifact.kind}: ${artifact.name}${availability}${url}`;
+  const id = artifact.artifactId ? ` id=${artifact.artifactId}` : '';
+  return `${artifact.kind}: ${artifact.name}${availability}${url}${id}`;
 }
 
 function formatDaemonArtifactLine(artifact: DaemonArtifactsResult['artifacts'][number]): string {

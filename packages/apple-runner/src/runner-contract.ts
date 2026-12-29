@@ -511,6 +511,8 @@ export type RunnerResponsePayload = {
     dismissControls?: unknown;
     alertTitle?: unknown;
     alertButtons?: unknown;
+    barTitleBefore?: unknown;
+    barTitleAfter?: unknown;
   };
   data?: unknown;
 };
@@ -581,6 +583,23 @@ export function readAlertChoiceRefusal(
   };
 }
 
+/**
+ * The navigation bar title before and after an iOS `back` tap, when that title was the only change
+ * the runner saw. A screen that refuses to close can retitle its bar too, so the outcome stays
+ * unknown. Other codes, and a pair with a missing title, publish nothing.
+ */
+function readBackBarTitles(
+  runnerErrorCode: string | undefined,
+  error: RunnerResponsePayload['error'],
+  scrubText: (text: string) => string,
+): Readonly<{ barTitleBefore?: string; barTitleAfter?: string }> {
+  if (runnerErrorCode !== ('BACK_SWIPE_UNVERIFIED' satisfies RunnerTableErrorCode)) return {};
+  const before = error?.barTitleBefore;
+  const after = error?.barTitleAfter;
+  if (typeof before !== 'string' || typeof after !== 'string') return {};
+  return { barTitleBefore: scrubText(before), barTitleAfter: scrubText(after) };
+}
+
 /** The refusal hint once dismiss controls are known; the runner's own hint otherwise. */
 function backDismissHint(controls: readonly BackDismissControl[]): string | undefined {
   const [only] = controls;
@@ -643,6 +662,7 @@ export function buildRunnerResponseError(
     ...classification.details,
     ...(dismissControls.length > 0 ? { dismissControls } : {}),
     ...readAlertChoiceRefusal(runnerErrorCode, payload.error),
+    ...readBackBarTitles(runnerErrorCode, payload.error, text),
     xcodebuild: {
       exitCode: 1,
       stdout: '',

@@ -7,6 +7,7 @@
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { LeaseBackend } from '@agent-device/kernel/contracts';
+import type { CloudArtifactKind, CloudProviderSessionResult } from './cloud-artifacts.ts';
 import type { ProviderDeviceInventoryRequest } from './device-inventory.ts';
 
 export type DeviceLease = {
@@ -48,9 +49,20 @@ export type LeaseLifecycleContext = {
   deadline?: number;
 };
 
+/** A file a release left on the daemon host, in the form a client on another host may download. */
+export type ProviderReleaseDownload = Readonly<{
+  /** The kind of the release's cloud artifact that this file is. */
+  kind: CloudArtifactKind;
+  /** Shown in the artifact inventory, so it holds no lease id. */
+  fileName: string;
+  /** Writes the file to `destination`. It stops soon after `signal` aborts. */
+  write(destination: string, signal: AbortSignal): Promise<void>;
+}>;
+
 export type ProviderLeaseRelease = {
   release: 'confirmed' | 'unknown';
-  provider?: Record<string, unknown>;
+  provider?: CloudProviderSessionResult;
+  download?: ProviderReleaseDownload;
   error?: unknown;
 };
 

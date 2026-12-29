@@ -1,12 +1,14 @@
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type {
   SnapshotAddressableNode,
+  RawSnapshotNode,
   SnapshotKeyboardBandFact,
   SnapshotNode,
 } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { findNodeByRef, hasSnapshotRef, normalizeRef } from '@agent-device/kernel/snapshot';
 import { resolveRectCenter } from '@agent-device/kernel/rect-center';
+import { readSnapshotCompleteTree } from '@agent-device/contracts/capture';
 import type {
   AgentDeviceRuntime,
   CommandContext,
@@ -44,6 +46,7 @@ import {
 type RefResolution = {
   tree: SurfaceScopedNodes;
   resolved: ResolvedRefNode;
+  completeTree?: readonly RawSnapshotNode[];
   /** The keyboard band the capture of `tree.nodes` measured, when it measured one (#2660). */
   keyboard?: SnapshotKeyboardBandFact;
   /**
@@ -99,6 +102,7 @@ async function readRefResolution(
     ...(capture.snapshot.keyboard ? { keyboard: capture.snapshot.keyboard } : {}),
     ...(capture.adoptedFrom ? { adoptedFrom: capture.adoptedFrom } : {}),
     resolved: capture.resolved,
+    completeTree: capture.completeTree,
   };
 }
 
@@ -108,7 +112,7 @@ export async function resolveRefInteractionTarget(
   target: Extract<InteractionRequestTarget, { kind: 'ref' }>,
   params: ResolveInteractionTargetParams,
 ): Promise<ResolvedInteractionTarget> {
-  const { tree, keyboard, resolved, adoptedFrom } = params.preresolvedTarget
+  const { tree, keyboard, resolved, adoptedFrom, completeTree } = params.preresolvedTarget
     ? adoptPreresolvedRefTarget(target, params.preresolvedTarget)
     : await readRefResolution(runtime, options, target);
   const nodes = tree.nodes;
@@ -129,16 +133,18 @@ export async function resolveRefInteractionTarget(
           node,
           tree,
           offscreenRefFailure(target.ref, params.action),
+          params.tap,
         ),
     },
     resolveTapPoint: (node) =>
       resolveNodeTouchPoint(node, nodes, {
+        tap: params.tap,
         invalidMessage: `Ref ${target.ref} has no usable bounds`,
         blockedTargetLabel: `Ref ${target.ref}`,
         blockedTargetDetails: { ref: `@${normalizeRef(target.ref) ?? node.ref}` },
       }),
   });
-  return {
+  const targetResolution: ResolvedInteractionTarget = {
     kind: 'ref',
     point,
     target: { kind: 'ref', ref: `@${resolved.ref}` },
@@ -151,6 +157,10 @@ export async function resolveRefInteractionTarget(
       resolved.resolution,
     ),
   };
+  // Command results spread resolved targets. Keep the private capture out of that public shape.
+  if (completeTree)
+    Object.defineProperty(targetResolution, 'completeTree', { value: completeTree });
+  return targetResolution;
 }
 
 /** What the frame model decided for one `@ref`: the node to act on, the tree it came from, and why. */
@@ -158,6 +168,7 @@ type RefObservationReconciliation = InteractionSnapshot & {
   resolved: ResolvedRefNode;
   /** Which of the candidate trees `resolved.node` was read from: what the rule chose. */
   adoptedFrom: RefObservationSource;
+  completeTree?: readonly RawSnapshotNode[];
 };
 
 async function resolveSnapshotForRef(
@@ -176,8 +187,10 @@ async function resolveSnapshotForRef(
   // exactly the positional-coincidence retarget the frame model forbids. A stale
   // read is observable and recoverable; a stale mutation can act on the wrong
   // element. The caller re-observes (snapshot) or uses a selector.
-  if (outcome.kind !== 'resolved') throw refMissRefusal(outcome, target.ref);
-  return reconcileFreshObservation({
+  if (outcome.kind !== 'resolved') {
+    throw refMissRefusal(outcome, target.ref, runtime.backend.platform);
+  }
+  const capture = reconcileFreshObservation({
     platform: runtime.backend.platform,
     session,
     frameTree,
@@ -185,6 +198,7 @@ async function resolveSnapshotForRef(
     fallbackLabel,
     authorized: outcome.resolved,
   });
+  return { ...capture, completeTree: readSnapshotCompleteTree(frameTree.nodes) };
 }
 
 /**
@@ -305,6 +319,7 @@ export function tryResolveRefNode(
 function refMissRefusal(
   miss: Exclude<RefResolutionOutcome, { kind: 'resolved' }>,
   refInput: string,
+  platform: string,
 ): AppError {
   const ref = normalizeRef(refInput) ?? refInput;
   const refusal =
@@ -312,7 +327,11 @@ function refMissRefusal(
       ? new AppError('COMMAND_FAILED', `Ref ${refInput} has no usable bounds`, {
           reason: INTERACTION_ERROR_REASONS.targetBoundsInvalid.reason,
           ref,
-          hint: STALE_REF_HINT,
+          // A web snapshot measures no boxes, so observing again cannot help this form.
+          hint:
+            platform === 'web'
+              ? 'A web @ref has no bounds for this form. Use click, fill or hover on the @ref without options, or target the element by selector.'
+              : STALE_REF_HINT,
         })
       : new AppError('COMMAND_FAILED', `Ref ${refInput} not found`, {
           reason: INTERACTION_ERROR_REASONS.refNotFound.reason,

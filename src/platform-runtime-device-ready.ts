@@ -12,7 +12,7 @@ export async function ensureLocalPlatformDeviceReady(
   if (isIosFamily(device)) {
     if (device.kind === 'simulator') {
       const { ensureBootedSimulator } = await import('@agent-device/platform-apple/simulator');
-      await ensureBootedSimulator(device);
+      await ensureBootedSimulator(device, { signal });
       return true;
     }
     if (device.kind === 'device') {

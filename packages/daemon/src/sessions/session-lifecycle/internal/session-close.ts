@@ -34,7 +34,15 @@ import {
 } from '../../../core/session-script-publication-capability.ts';
 import type { SessionCleanupFailure } from '../../session-teardown.ts';
 import { isWebSession } from '../../web-session-names.ts';
-import { clearDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
+import {
+  clearDeviceClaim,
+  findAbandonedDeviceClaims,
+  ownershipFromClaim,
+  type DeviceClaimSelectors,
+} from '@agent-device/daemon-contracts/device-claims';
+import { namesSessionExplicitly } from '@agent-device/kernel/record';
+import { callerSessionName } from '../../../core/session-tenant-scope.ts';
+import { claimOwnerVisible } from '../../session-routing.ts';
 import { applicationLifecycleExecutionFromRequest } from '../../application-lifecycle-execution.ts';
 import { requiresRuntimeHintsClear, runtimeHintsClearInput } from '../../session-runtime.ts';
 import type {
@@ -73,6 +81,7 @@ export type SessionCloseCommandInput = Readonly<{
   bindDevice?: BindDeviceRuntime;
   platformResourceCleanup?: PlatformResourceCleanup;
   deviceShutdownDenied?: boolean;
+  retainDeviceExecutionLock?: (deviceId: string) => Promise<void>;
 }>;
 
 function toRepairPlatformCloseFailure(error: unknown): AppError {
@@ -330,6 +339,8 @@ export async function handleSessionCloseCommands(
   const { req, sessionName, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider } = params;
   const ref = params.sessionRef ?? sessionStore.lookup(sessionName);
   if (!ref) {
+    const released = await releaseAbandonedClaimsOfSession({ ...params, env: params.host.env });
+    if (released) return released;
     return await closeWithoutSession({
       req,
       sessionName,
@@ -413,6 +424,9 @@ export async function handleSessionCloseCommands(
     }),
   );
   if (closed.kind === 'response') return closed.response;
+  // A session that a snapshot started after the failed open holds no claim of its own.
+  const { id, platform } = session.device;
+  await releaseAbandonedClaims({ ...params, env: params.host.env }, { platform }, id);
   const response = buildCloseSuccessResponse({
     session,
     repair,
@@ -786,6 +800,60 @@ async function closeAppWithoutEndingSession(params: {
       ...successText(`Closed: ${app}`),
     },
   };
+}
+
+type AbandonedClaimRelease = Readonly<{
+  req: DaemonRequest;
+  sessionName: string;
+  env: EnvMap;
+  sessionStore: SessionStore;
+  retainDeviceExecutionLock?: (deviceId: string) => Promise<void>;
+}>;
+
+/** Answers a close whose explicitly named session does not exist but left abandoned claims. */
+async function releaseAbandonedClaimsOfSession(
+  params: AbandonedClaimRelease,
+): Promise<DaemonResponse | undefined> {
+  const { req, sessionName } = params;
+  if (!namesSessionExplicitly(req)) return undefined;
+  // A script or a shutdown needs the session this address no longer has.
+  if (req.positionals?.length || req.flags?.shutdown || req.flags?.saveScript) return undefined;
+  const { platform, device, udid, serial } = req.flags ?? {};
+  if (!(await releaseAbandonedClaims(params, { platform, device }, udid ?? serial)))
+    return undefined;
+  const session = callerSessionName(req, sessionName);
+  return { ok: true, data: { session, ...successText(`Closed: ${session}`) } };
+}
+
+/**
+ * Clears the claims a failed open left in this daemon under this session name. The device lock is
+ * waited for first, so an operation that may still reach the device keeps its fence. `deviceId`
+ * names one claim exactly: a host and its app devices hold separate claims.
+ */
+async function releaseAbandonedClaims(
+  params: AbandonedClaimRelease,
+  selectors: Pick<DeviceClaimSelectors, 'platform' | 'device'>,
+  deviceId: string | undefined,
+): Promise<boolean> {
+  const { req, sessionName, env, sessionStore, retainDeviceExecutionLock } = params;
+  if (!retainDeviceExecutionLock) return false;
+  const claims = findAbandonedDeviceClaims({
+    session: sessionName,
+    stateDir: sessionStore.resolveDaemonStateDir(),
+    selectors,
+    env,
+  }).filter(
+    (claim) =>
+      (deviceId === undefined || claim.device.id === deviceId) &&
+      claimOwnerVisible(req, sessionStore, claim),
+  );
+  let released = false;
+  for (const claim of claims) {
+    await retainDeviceExecutionLock(claim.device.id);
+    // The token names this abandoned record alone: a newer open writes a token of its own.
+    if ((await clearDeviceClaim(ownershipFromClaim(claim), env)) === 'deleted') released = true;
+  }
+  return released;
 }
 
 async function closeWithoutSession(params: {

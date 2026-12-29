@@ -18,6 +18,7 @@ import {
 } from '@agent-device/contracts/capture';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  assertSeparateScreenshotOutput,
   compareScreenshots,
   type ScreenshotDiffResult,
 } from '@agent-device/capture-kit/screenshot-diff';
@@ -37,7 +38,6 @@ export type DiffScreenshotCommandOptions = CommandContext & {
   baseline: FileInputRef;
   current?: FileInputRef | LiveScreenshotInputRef;
   out?: FileOutputRef;
-  currentOverlayOut?: FileOutputRef;
   threshold?: number;
   overlayRefs?: boolean;
   normalizeStatusBar?: boolean;
@@ -70,6 +70,7 @@ export const diffScreenshotCommand: RuntimeCommand<
   let current: ResolvedInputFile | undefined;
   let liveCurrent: ResolvedInputFile | undefined;
   let output: ReservedOutputFile | undefined;
+  let overlay: ReservedOutputFile | undefined;
   const artifacts: ArtifactDescriptor[] = [];
 
   try {
@@ -93,14 +94,21 @@ export const diffScreenshotCommand: RuntimeCommand<
         })
       : undefined;
 
+    // Reserved before the comparison writes the diff, so an unsafe overlay path writes nothing.
+    if (options.overlayRefs) {
+      overlay = await reserveOverlayOutput(runtime, options, output?.path);
+      assertSeparateScreenshotOutput(overlay.path, baseline.path);
+    }
+
     let result: ScreenshotDiffResult = await compareScreenshots(baseline.path, currentPath, {
       threshold,
       outputPath: output?.path,
       maxPixels: runtime.policy.maxImagePixels,
     });
 
-    if (isLiveCurrentRef(currentRef)) {
-      result = await maybeAttachCurrentOverlay(runtime, options, output?.path, result, artifacts);
+    if (overlay) {
+      result = await settleCurrentOverlay(runtime, options, overlay, result, artifacts);
+      overlay = undefined;
     }
 
     const diffArtifact = result.diffPath ? await output?.publish() : undefined;
@@ -112,6 +120,7 @@ export const diffScreenshotCommand: RuntimeCommand<
       ...(artifacts.length > 0 ? { artifacts } : {}),
     };
   } catch (error) {
+    await overlay?.cleanup?.();
     await output?.cleanup?.();
     throw error;
   } finally {
@@ -167,55 +176,63 @@ async function captureLiveCurrentScreenshot(
   return temp;
 }
 
-// fallow-ignore-next-line complexity
-async function maybeAttachCurrentOverlay(
+function reserveOverlayOutput(
   runtime: AgentDeviceRuntime,
   options: DiffScreenshotCommandOptions,
   diffOutputPath: string | undefined,
-  result: ScreenshotDiffResult,
-  artifacts: ArtifactDescriptor[],
-): Promise<ScreenshotDiffResult> {
-  if (!options.overlayRefs) return result;
-  if (result.match) {
-    if (diffOutputPath) await removeStaleCurrentOverlay(diffOutputPath);
-    return result;
-  }
-
-  const overlayOutputRef = resolveCurrentOverlayOutputRef(options, diffOutputPath);
-  const overlayOutput = await reserveCommandOutput(runtime, overlayOutputRef, {
+) {
+  return reserveCommandOutput(runtime, resolveCurrentOverlayOutputRef(options, diffOutputPath), {
     field: 'currentOverlayPath',
     ext: '.png',
     artifactType: 'screenshot',
   });
+}
 
-  try {
-    const overlayResult = await captureScreenshot(runtime, options, overlayOutput.path, {
-      overlayRefs: true,
-      ...liveDiffScreenshotOptions(options),
-    });
-    const overlayArtifact = await overlayOutput.publish();
-    if (overlayArtifact) artifacts.push(overlayArtifact);
-
-    return {
-      ...result,
-      currentOverlayPath: overlayResult.path ?? overlayOutput.path,
-      ...(overlayResult.overlayRefs
-        ? { currentOverlayRefCount: overlayResult.overlayRefs.length }
-        : {}),
-      ...(result.regions && overlayResult.overlayRefs
-        ? {
-            regions: attachCurrentOverlayMatches(
-              result.regions,
-              overlayResult.overlayRefs,
-              result.normalization?.currentScale,
-            ),
-          }
-        : {}),
-    };
-  } catch (error) {
-    await overlayOutput.cleanup?.();
-    throw error;
+async function settleCurrentOverlay(
+  runtime: AgentDeviceRuntime,
+  options: DiffScreenshotCommandOptions,
+  overlayOutput: ReservedOutputFile,
+  result: ScreenshotDiffResult,
+  artifacts: ArtifactDescriptor[],
+): Promise<ScreenshotDiffResult> {
+  if (!result.match) {
+    return attachCurrentOverlay(runtime, options, overlayOutput, result, artifacts);
   }
+  await removeStaleCurrentOverlay(overlayOutput.path);
+  await overlayOutput.cleanup?.();
+  return result;
+}
+
+async function attachCurrentOverlay(
+  runtime: AgentDeviceRuntime,
+  options: DiffScreenshotCommandOptions,
+  overlayOutput: ReservedOutputFile,
+  result: ScreenshotDiffResult,
+  artifacts: ArtifactDescriptor[],
+): Promise<ScreenshotDiffResult> {
+  const overlayResult = await captureScreenshot(runtime, options, overlayOutput.path, {
+    overlayRefs: true,
+    ...liveDiffScreenshotOptions(options),
+  });
+  const overlayArtifact = await overlayOutput.publish();
+  if (overlayArtifact) artifacts.push(overlayArtifact);
+
+  return {
+    ...result,
+    currentOverlayPath: overlayResult.path ?? overlayOutput.path,
+    ...(overlayResult.overlayRefs
+      ? { currentOverlayRefCount: overlayResult.overlayRefs.length }
+      : {}),
+    ...(result.regions && overlayResult.overlayRefs
+      ? {
+          regions: attachCurrentOverlayMatches(
+            result.regions,
+            overlayResult.overlayRefs,
+            result.normalization?.currentScale,
+          ),
+        }
+      : {}),
+  };
 }
 
 async function captureScreenshot(
@@ -255,7 +272,6 @@ function resolveCurrentOverlayOutputRef(
   options: DiffScreenshotCommandOptions,
   diffOutputPath: string | undefined,
 ): FileOutputRef | undefined {
-  if (options.currentOverlayOut) return options.currentOverlayOut;
   if (options.out?.kind === 'path') {
     return {
       kind: 'path',
@@ -282,7 +298,7 @@ function deriveCurrentOverlayPath(outputPath: string): string {
 
 async function removeStaleCurrentOverlay(outputPath: string): Promise<void> {
   try {
-    await fs.unlink(deriveCurrentOverlayPath(outputPath));
+    await fs.unlink(outputPath);
   } catch (error) {
     if (!isFsError(error, 'ENOENT')) throw error;
   }

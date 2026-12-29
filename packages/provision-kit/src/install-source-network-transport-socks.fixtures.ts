@@ -42,8 +42,8 @@ export type SocksTunnelRequest = {
  */
 type SocksProxyMode = 'none' | 'required' | 'silent' | 'refused';
 
-/** The shared lab markers, plus the SOCKS greetings only this suite counts. */
-export type SocksLabMark = LabMark & { greetings: number };
+/** The shared lab markers, plus the SOCKS greetings and auth credentials only this suite counts. */
+export type SocksLabMark = LabMark & { greetings: number; authCredentials: number };
 
 export type SocksLab = Omit<LoopbackLabBase, 'mark'> & {
   /** SOCKS proxy that grants a no-auth handshake. */
@@ -59,6 +59,8 @@ export type SocksLab = Omit<LoopbackLabBase, 'mark'> & {
   mark(): SocksLabMark;
   /** SOCKS greetings any of this lab's proxies received after `mark`. */
   greetingsSince(mark: SocksLabMark): number;
+  /** Username/password pairs received during SOCKS5 subnegotiation after `mark`. */
+  authCredentialsSince(mark: SocksLabMark): Array<{ user: string; password: string }>;
   /** How each tunnel request granted after `mark` authenticated itself. */
   tunnelAuthMethodsSince(mark: SocksLabMark): SocksTunnelRequest['authMethod'][];
 };
@@ -79,11 +81,13 @@ const SOCKS_SUBNEGOTIATION_FAILED = 0x01;
 
 export async function startSocksLab(root: string): Promise<SocksLab> {
   const requests: SocksTunnelRequest[] = [];
+  const authCredentials: Array<{ user: string; password: string }> = [];
   let greetings = 0;
   const createProxy = (mode: SocksProxyMode): ProxyFixture =>
     createSocksProxyFixture({
       mode,
       requests,
+      authCredentials,
       onGreeting: () => {
         greetings += 1;
       },
@@ -111,8 +115,9 @@ export async function startSocksLab(root: string): Promise<SocksLab> {
       `${scheme}://${
         authenticated ? `${SOCKS_FIXTURE_USER}:${SOCKS_FIXTURE_PASSWORD}@` : ''
       }${APPROVED_ADDRESS}:${port}`,
-    mark: () => ({ ...base.mark(), greetings }),
+    mark: () => ({ ...base.mark(), greetings, authCredentials: authCredentials.length }),
     greetingsSince: (mark) => greetings - mark.greetings,
+    authCredentialsSince: (mark) => authCredentials.slice(mark.authCredentials),
     tunnelAuthMethodsSince: (mark) =>
       requests.slice(mark.connect).map((request) => request.authMethod),
   };
@@ -245,6 +250,7 @@ process.exit(0);
 function createSocksProxyFixture(params: {
   mode: SocksProxyMode;
   requests: SocksTunnelRequest[];
+  authCredentials: Array<{ user: string; password: string }>;
   onGreeting: () => void;
 }): ProxyFixture {
   const server = net.createServer((client) => {
@@ -306,6 +312,7 @@ function createSocksProxyFixture(params: {
       if (pending.length < total) return undefined;
       const user = pending.subarray(2, 2 + userLength).toString('utf8');
       const password = pending.subarray(3 + userLength, total).toString('utf8');
+      params.authCredentials.push({ user, password });
       if (user !== SOCKS_FIXTURE_USER || password !== SOCKS_FIXTURE_PASSWORD) {
         client.end(Buffer.from([SOCKS_SUBNEGOTIATION_REVISION, SOCKS_SUBNEGOTIATION_FAILED]));
         phase = 'relay';

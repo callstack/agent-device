@@ -25,7 +25,6 @@ vi.mock('../simulator.ts', async (importOriginal) => {
   return {
     ...actual,
     ensureBootedSimulator: vi.fn(actual.ensureBootedSimulator),
-    openIosSimulatorApp: vi.fn(actual.openIosSimulatorApp),
   };
 });
 vi.mock('../screenshot-status-bar.ts', async (importOriginal) => {
@@ -53,7 +52,7 @@ import {
   resolveRunnerScreenshotFilePaths,
   shouldRetryIosSimulatorScreenshot,
 } from '../screenshot.ts';
-import { ensureBootedSimulator, openIosSimulatorApp } from '../simulator.ts';
+import { ensureBootedSimulator } from '../simulator.ts';
 import {
   invalidateSimulatorStatusBarOverrideCache,
   withNormalizedSimulatorStatusBar,
@@ -76,7 +75,6 @@ const mockRunCmd = vi.mocked(runCmd);
 const mockRetryWithPolicy = vi.mocked(retryWithPolicy);
 const mockRunAppleRunnerCommand = vi.mocked(runAppleRunnerCommand);
 const mockEnsureBootedSimulator = vi.mocked(ensureBootedSimulator);
-const mockOpenIosSimulatorApp = vi.mocked(openIosSimulatorApp);
 const mockWithNormalizedStatusBar = vi.mocked(withNormalizedSimulatorStatusBar);
 
 // The wire key and a real measured capture come from the cross-language golden table, so this
@@ -101,7 +99,6 @@ beforeEach(() => {
   mockRetryWithPolicy.mockImplementation(retryActual.retryWithPolicy);
   mockRunAppleRunnerCommand.mockImplementation(runnerActual.runAppleRunnerCommand);
   mockEnsureBootedSimulator.mockImplementation(simulatorActual.ensureBootedSimulator);
-  mockOpenIosSimulatorApp.mockImplementation(simulatorActual.openIosSimulatorApp);
   mockWithNormalizedStatusBar.mockImplementation(async (_device, capture) => await capture());
 });
 
@@ -136,7 +133,6 @@ test('captureSimulatorScreenshotWithFallback falls back to runner after retry ex
   mockEnsureBootedSimulator.mockImplementation(async () => {
     ensureBootedCalls += 1;
   });
-  mockOpenIosSimulatorApp.mockResolvedValue(undefined);
   mockRetryWithPolicy.mockRejectedValue(
     new AppError('COMMAND_FAILED', 'xcrun exited with code 60', {
       stderr: 'Timeout waiting for screen surfaces',
@@ -184,7 +180,6 @@ test('captureSimulatorScreenshotWithFallback falls back to runner after simctl s
   await fs.mkdir(path.dirname(runnerImage), { recursive: true });
   await fs.writeFile(runnerImage, 'runner-timeout', 'utf8');
   mockEnsureBootedSimulator.mockResolvedValue(undefined);
-  mockOpenIosSimulatorApp.mockResolvedValue(undefined);
   mockRetryWithPolicy.mockRejectedValue(
     new AppError('COMMAND_FAILED', 'xcrun timed out after 20000ms', {
       args: ['simctl', 'io', 'sim-1', 'screenshot', '/tmp/out.png'],
@@ -231,7 +226,6 @@ test('captureSimulatorScreenshotWithFallback runs the capture inside status bar 
     return captured;
   });
   mockEnsureBootedSimulator.mockResolvedValue(undefined);
-  mockOpenIosSimulatorApp.mockResolvedValue(undefined);
   mockRetryWithPolicy.mockImplementation(async () => {
     steps.push('capture');
   });
@@ -342,7 +336,6 @@ test('captureSimulatorScreenshotWithFallback keeps runner fallback after skipped
 
 test('captureSimulatorScreenshotWithFallback skips status bar normalization by default', async () => {
   mockEnsureBootedSimulator.mockResolvedValue(undefined);
-  mockOpenIosSimulatorApp.mockResolvedValue(undefined);
   mockRetryWithPolicy.mockResolvedValue(undefined);
 
   await captureSimulatorScreenshotWithFallback(IOS_TEST_SIMULATOR, '/tmp/out.png', {
@@ -366,7 +359,6 @@ test('captureSimulatorScreenshotWithFallback keeps the runner fallback inside th
     return captured;
   });
   mockEnsureBootedSimulator.mockResolvedValue(undefined);
-  mockOpenIosSimulatorApp.mockResolvedValue(undefined);
   mockRetryWithPolicy.mockRejectedValue(
     new AppError('COMMAND_FAILED', 'xcrun timed out after 20000ms', {
       args: ['simctl', 'io', 'sim-1', 'screenshot', '/tmp/out.png'],
@@ -410,7 +402,6 @@ test('captureSimulatorScreenshotWithFallback emits fallback diagnostic before us
         await fs.mkdir(path.dirname(runnerImage), { recursive: true });
         await fs.writeFile(runnerImage, 'diag-fallback', 'utf8');
         mockEnsureBootedSimulator.mockResolvedValue(undefined);
-        mockOpenIosSimulatorApp.mockResolvedValue(undefined);
         mockWithNormalizedStatusBar.mockImplementation(async (_device, capture) => await capture());
         mockRetryWithPolicy.mockRejectedValue(
           new AppError('COMMAND_FAILED', 'xcrun timed out after 20000ms', {
@@ -461,7 +452,6 @@ test('captureSimulatorScreenshotWithFallback uses simulator runner fallback by d
   await fs.mkdir(path.dirname(runnerImage), { recursive: true });
   await fs.writeFile(runnerImage, 'default-fallback', 'utf8');
   mockEnsureBootedSimulator.mockResolvedValue(undefined);
-  mockOpenIosSimulatorApp.mockResolvedValue(undefined);
   mockRetryWithPolicy.mockRejectedValue(
     new AppError('COMMAND_FAILED', 'xcrun timed out after 20000ms', {
       args: ['simctl', 'io', 'sim-1', 'screenshot', '/tmp/out.png'],
@@ -831,7 +821,7 @@ test('captureSimulatorScreenshotWithFallback reports the panel rotation for a si
       captureWithRetry: async () => {},
     },
   });
-  assert.deepEqual(facts, { displayRotation: 'landscape-left' });
+  assert.deepEqual(facts, { displayRotation: 'landscape-left', simulatorCaptureSource: 'simctl' });
 });
 
 test('captureSimulatorScreenshotWithFallback keeps the panel rotation for a runner fallback capture', async () => {
@@ -850,7 +840,7 @@ test('captureSimulatorScreenshotWithFallback keeps the panel rotation for a runn
       },
     },
   });
-  assert.deepEqual(facts, { displayRotation: 'landscape-right' });
+  assert.deepEqual(facts, { displayRotation: 'landscape-right', simulatorCaptureSource: 'xctest' });
 });
 
 test('an explicit screen mask refuses an unmasked runner fallback after simctl exhaustion', async () => {

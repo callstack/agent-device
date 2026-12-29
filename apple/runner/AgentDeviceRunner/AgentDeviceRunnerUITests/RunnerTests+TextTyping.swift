@@ -12,9 +12,13 @@ extension RunnerTests {
     repairMode: TextTypingRepairMode = .none,
     xCTestUnavailable: Bool = false,
     synthesizer: any TextEntrySynthesizing,
-    commandId: String? = nil
+    command: Command? = nil
   ) throws -> TextEntryResult {
+    let commandId = command?.commandId
     let totalStartedAt = Date()
+#if os(iOS) && targetEnvironment(simulator)
+    var app = app
+#endif
     let resolve = { (target: TextEntryTarget) in try self.resolveTextEntryInput(app: app, target: target) }
     var reader = TextEntryReader(target: target, resolve: resolve)
     guard !text.isEmpty else {
@@ -36,7 +40,7 @@ extension RunnerTests {
             failure: .notFocused
           )
         }
-        if let failure = try clearTextInput(app: app, reader: &reader) {
+        if let failure = try clearTextInput(app: app, reader: &reader, endsEntry: true) {
           logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
           return TextEntryResult(verified: nil, repaired: false, expectedText: "", observedText: nil, failure: failure)
         }
@@ -83,11 +87,24 @@ extension RunnerTests {
     let shouldUseSynthesizedFirstResponderType = Self.shouldUseSynthesizedFirstResponderType(
       repairMode: repairMode,
       text: text,
-      fromTapWitness: reader.target.fromTapWitness,
+      fromTapWitness: reader.target.origin == .tapWitness,
       softwareKeyboardVisible: isKeyboardVisible(app: app)
     )
     let initialResolveStartedAt = Date()
+#if os(iOS) && targetEnvironment(simulator)
+    var initialTarget = try reader.input()
+    let keyboardReceiver = initialTarget == nil && reader.target.origin == .focusedInput && isKeyboardVisible(app: app)
+    let tapLostFocus = reader.target.origin == .tapWitness && initialTarget?.snapshot.flatMap(keyboardFocus(of:)) == false
+    if initialTarget == nil || tapLostFocus, !keyboardReceiver, let command, isBareAppendType(command), let reply = notificationReply() {
+      clearRememberedTextEntryTap()
+      app = springboard
+      reader = TextEntryReader(target: try reply.get(), resolve: resolve)
+      initialTarget = try reader.input()
+    }
+#else
     let initialTarget = try reader.input()
+    let keyboardReceiver = initialTarget == nil && reader.target.origin == .focusedInput && isKeyboardVisible(app: app)
+#endif
     let currentText = editableTextValue(for: initialTarget?.attributes, treatingPlaceholderAsEmpty: true)
     let initialText = repairMode == .append ? currentText : nil
     let expectedText = expectedTextEntryValue(typedText: text, mode: repairMode, initialText: initialText)
@@ -103,7 +120,7 @@ extension RunnerTests {
     // Dispatching text through XCTest without a resolved target or evidence of a focused
     // responder records a test failure. That tears down the long-lived runner and turns a
     // single invalid request into a restart cascade, so fail before entering that channel.
-    guard initialTarget != nil || (reader.target.prefersFocusedElement && isKeyboardVisible(app: app)) else {
+    guard initialTarget != nil || keyboardReceiver else {
       logTextEntryPhase(
         commandId: commandId,
         phase: "total",
@@ -128,7 +145,7 @@ extension RunnerTests {
       }
       if textValueForClear(initialTarget?.attributes) != .empty {
         let clearStartedAt = Date()
-        let clearFailure = try clearTextInput(app: app, reader: &reader)
+        let clearFailure = try clearTextInput(app: app, reader: &reader, endsEntry: false)
         logTextEntryPhase(
           commandId: commandId,
           phase: "clear",
@@ -142,6 +159,8 @@ extension RunnerTests {
             verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: clearFailure
           )
         }
+      } else {
+        try requireKeyboardFocus(&reader)
       }
       entryBaseline = textEntryObservation(for: try reader.input())
     }
@@ -167,7 +186,7 @@ extension RunnerTests {
     // falls back to, and what private synthesis falls back to. The route cannot read the value back
     // afterwards, so the text arrives unverified either way. The refusal is charged the whole command
     // and the post is a chunk of it, so the log names both lengths.
-    func typeApplicationWide(_ value: String, reason: String) -> TextEntryFailure? {
+    func typeApplicationWide(_ value: String, reason: String) {
       NSLog(
         "AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=xctest-application-fallback reason=%@ chars=%d commandChars=%d",
         reason,
@@ -176,7 +195,6 @@ extension RunnerTests {
       )
       textEntryRoute = "xctest-application-fallback"
       reader.dispatch { app.typeText(value) }
-      return nil
     }
 
     func typeIntoCurrentTarget(_ value: String) throws -> TextEntryFailure? {
@@ -212,20 +230,21 @@ extension RunnerTests {
         textEntryRoute = "xctest-element"
         reader.dispatch { currentTarget.element.typeText(value) }
         return nil
-      } else if reader.target.boundIdentity == nil && reader.target.prefersFocusedElement && isKeyboardVisible(app: app) {
+      } else if reader.target.boundIdentity == nil && reader.target.origin == .focusedInput && isKeyboardVisible(app: app) {
 #if os(iOS)
         // Two ways this post leaves the synthesized channel, and both hand the text to
         // application-wide typing: the command's own budget refused it, or XCTest's private synthesis
         // is unavailable. This branch's target has no element to type into, so nothing can be read
         // back afterwards: the value arrives unverified either way.
         guard synthesizedTypeCarriesTheCommand else {
-          return typeApplicationWide(value, reason: "delivery-budget")
+          typeApplicationWide(value, reason: "delivery-budget")
+          return nil
         }
         textEntryRoute = "synthesized-first-responder"
         NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=synthesized-first-responder")
         switch reader.dispatch({ synthesizer.enterText(app: app, text: value, replacingExistingText: false) }) {
         case .fallback:
-          return typeApplicationWide(value, reason: "synthesis-unavailable")
+          typeApplicationWide(value, reason: "synthesis-unavailable")
         case .raise(let message):
           NSException(
             name: NSExceptionName.internalInconsistencyException,
@@ -514,11 +533,11 @@ extension RunnerTests {
     let unconfirmed = TextEntryResult(
       verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .commitNotObserved
     )
-    guard try clearTextInput(app: app, reader: &reader) == nil else { return unconfirmed }
     do {
+      guard try clearTextInput(app: app, reader: &reader, endsEntry: false) == nil else { return unconfirmed }
       guard let input = try inputForTextPost(&reader) else { return unconfirmed }
       reader.dispatch { input.element.typeText(expectedText) }
-    } catch is ClearFocusLost {
+    } catch is ClearFocusLost, is TextEntryFocusNotConfirmed {
       return unconfirmed
     }
     return try verifyAppendTextEntry(reader: &reader, expectedText: expectedText, repaired: true)

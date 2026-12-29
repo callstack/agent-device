@@ -7,7 +7,7 @@ export {
 } from './ime-restore.ts';
 export {
   ANDROID_TEST_IME_SETTINGS_KEYS,
-  readAndroidDefaultInputMethod,
+  readAndroidDefaultInputMethodSetting,
 } from './ime-settings-record.ts';
 export {
   isAndroidTestImeActive,

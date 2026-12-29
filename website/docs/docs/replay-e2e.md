@@ -122,6 +122,8 @@ close
 - A token quoted with `"` or `'` is one argument. Single quotes keep a `"` literal, so `'id="far-button"'` and `"id=\"far-button\""` are the same selector — write whichever matches how you typed the command at the shell.
 - Values in double quotes are JSON strings, so escape `\\`, `\"`, `\t`, and `\n`. Values in single quotes are literal, as at the shell: a backslash keeps its own character, and the only escape is `\'` for an apostrophe.
 - A script line keeps only the flags that command records; CLI-only spellings and per-request options are not part of a step. The common flags a script does not carry are `--settle`, `--verify`, `scroll --duration-ms`, and the device-selection flags (`--platform`, `--serial`, `--device`).
+- `snapshot --depth 2`, `snapshot --depth=2`, and `snapshot -d 2` set the same depth limit. Use a finite number greater than or equal to zero. Replay rounds fractions down and reports `INVALID_ARGS` with the script line number if the value is missing or invalid.
+- Use `snapshot --actions` to request custom accessibility action names on [supported devices](/docs/snapshots). When a repair saves a snapshot step, it keeps `--actions`.
 - `help <command>` prints the flags each command accepts. `help scripting` prints this grammar.
 
 To reach an off-screen element, use a stop condition rather than a fixed scroll amount. A fixed amount passes on one screen size and fails on another:
@@ -136,6 +138,10 @@ scroll bottom
 ```
 
 A `#` only starts a comment at the beginning of a line. A scroll line carries `--until` and `--max-passes`, and keeps its distance either as a relative amount positional (`scroll down 0.8` or `scroll down 0.8 --until <selector>`) or as an explicit pixel distance (`scroll down --pixels <n>` or `scroll down --pixels <n> --until <selector>`). `wait` carries `--raw`, `--depth <n>`, and `--scope <selector|@ref>` to choose the capture its target is read from. Scripts use only these long spellings: the `-d`/`-s` CLI aliases are not flags in a script, so a hand-written line such as `wait text -s so funny` still waits for that literal text.
+
+An `is` step also keeps `--raw`, `--depth` and `--scope`. For example, `is visible id="checkout" --scope Cart` checks the Cart subtree. `is absent` requires a full-depth, unscoped capture.
+
+In `find`, `wait` and `is` steps, quote text that looks like a flag and leave the flags themselves unquoted. For example, `find text "--first" exists` checks for the text `--first` without clicking. `wait text "--raw" 2500` waits up to 2500 ms for the text `--raw`. In `is text id="status" "--raw" --raw`, the quoted value is the expected text and the final flag requests a raw capture.
 
 In a `.ad` script, `wait text "@e12-s3"` searches for the literal substring `@e12-s3`. A reference target such as `wait @e12-s3` replays as `wait @e12` because the generation belongs to the session that issued the ref.
 
@@ -170,7 +176,7 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
   line above it), `error.details.divergence.kind` is `selector-miss` and the step is never sent.
   For a step without an annotation, `error.details.reason` is `selector_not_found`, as for a live
   command.
-- A step whose read names one element (`is` with a predicate other than `exists`/`absent`, or
+- A step whose read names one element (`is` with a predicate other than `exists`/`absent`/`text`, or
   `get attrs`) that reaches dispatch with an ambiguous selector fails with `AMBIGUOUS_MATCH` as
   the divergence cause — the same code the live command reports, so an ambiguous recorded
   screen is not replayed as a missing one. An annotated step can also stop earlier, before the
@@ -179,6 +185,8 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
   fresh snapshot can be captured to verify against), the divergence cause is
   `IDENTITY_UNVERIFIABLE` instead. Both codes say the recorded screen changed; only
   `AMBIGUOUS_MATCH` proves your selector matched more than one element.
+- `get text` and `is text` steps pass when all matches show the same text. They fail with
+  `AMBIGUOUS_MATCH` when the texts differ, are empty, or are cut off.
 
 ## Run a lightweight `.ad` suite
 
@@ -192,10 +200,11 @@ agent-device test ./workflows --record-video --hide-touches
 ```
 
 - `test` discovers `.ad` files from files, directories, or globs and runs them serially.
+- An empty path or glob, even alongside a valid file, stops the run with `INVALID_ARGS`. Use `agent-device test .` to search the working directory and its subdirectories.
 - Quote globs so `agent-device test` expands them on the machine running the CLI. For example, `agent-device test '@(login|logout).ad'` selects `login.ad` and `logout.ad` in the working directory. Use `agent-device test '~/flows/*.ad'` to select scripts under your home directory. Both directory names are treated literally, even when they contain glob characters such as `[` or `{`. A missing file input without glob characters reports an error.
 - The `context platform=...` header inside each `.ad` file decides which platform that file runs on. You can use spaces or tabs after `context` and between fields.
 - `--platform` filters which files run; with a filter, files without a `context platform=` header are skipped. When filtering leaves no runnable sources, the no-match error reports how many sources were skipped for having no `context platform=` header versus how many declared another platform. Add the header to run a file under a filter, or omit `--platform` and let the selected device decide.
-- Set `context timeout=...` and `context retries=...` per script. CLI flags override them. Retries are capped at `3`.
+- Set per-script defaults with `context timeout=30000 retries=0`. Use decimal digits only. The timeout must be a positive number of milliseconds and the retry count can be zero or more. Invalid values such as `timeout=30s` or `retries=1.5` raise `INVALID_ARGS` with the field name and line number. CLI flags override valid defaults. Retries are capped at `3`.
 - Declare each of `platform`, `target`, `timeout` and `retries` at most once in the header. Repeating a key on one `context` line or across lines raises `INVALID_ARGS`. Quoted device names stay literal, including trailing spaces. For example, `context device="Pixel timeout=1 Lab " timeout=30000` sets a 30-second timeout.
 - By default, suite artifacts are written under `.agent-device/test-artifacts/<run-id>/...`. Each attempt writes `replay.ad`, `result.txt`, and `replay-timing.ndjson`. Failed attempts also keep copied logs and artifact files when the replay produced them.
 - With remote `test --record-video --json`, `recordingArtifacts` includes verified recordings collected before the suite responds. If the suite fails before returning a result, `error.details.recordingArtifacts` lists any recordings already published by the daemon. Each entry includes the attempt session, file name and `artifactId`. Use the producing lease to download each `artifactId`, even after downloading the suite archive. If cleanup finishes after the response or the suite warns that it could not include a recording, check the daemon host for the recording files.
@@ -207,6 +216,9 @@ agent-device test ./workflows --record-video --hide-touches
 - The default text reporter streams live progress on stderr while a suite runs, then prints the final summary, failed tests, and passed-on-retry flaky tests. Use `--verbose` to include step traces in completed-test progress output.
 - The default reporter prints a `Warnings:` section after the summary when any test accumulated composable warnings — for example a Maestro step with `optional: true` that was skipped — whether that test passed or failed. A failing `replay` run repeats the warnings it accumulated as `Warning:` lines after the error. `--json` carries the same strings in each test result's `warnings` array.
 - `--reporter` is repeatable. Built-ins are `default` for the console summary and `junit:<path>` for JUnit XML. Passing any explicit reporter list replaces the implicit default reporter, so include `--reporter default` when you also want terminal output. `--report-junit <path>` is an alias for `--reporter junit:<path>`. Both require a non-empty output path. If a variable such as `"$JUNIT_PATH"` expands to an empty string, the CLI reports `INVALID_ARGS` before running the suite.
+- In both JUnit options, a leading `~/` refers to the home directory on the machine running the CLI. For example, `--reporter 'junit:~/reports/results.xml'` writes to `reports/results.xml` under that directory.
+- Choose a separate file for the JUnit report. If the report path points to any script collected for the suite, even through a symbolic link or hard link, the CLI returns `INVALID_ARGS` and leaves the script intact. You can reuse an existing report file.
+- `--level digest`, `--level default`, and `--level full` all run the configured reporters. If any test fails, the CLI exits with a nonzero status, including with `--json`.
 - With `--json`, stdout carries a single JSON result. If you also request `--reporter default`, its summary and failure details go to stderr. Custom reporters should use the supplied streams. Both `context.stdout` and `context.stderr` write to stderr in JSON mode. Writing directly to `process.stdout` can break JSON parsing.
 - After an early stop, the JUnit total counts the test cases in the report, including explicit skips. The JSON result retains the planned `total` and counts unstarted tests in `notRun`.
 - JUnit reports preserve legal Unicode and whitespace, and replace characters forbidden by XML 1.0 (such as terminal ESC or NUL) with `U+FFFD` (`�`) so CI parsers can read the report. JSON and other reporters retain the original suite values.
@@ -352,11 +364,13 @@ wait ${WAIT_MS:-500}
 
 `${VAR:-default}` yields `default` when `VAR` is unset.
 
-```sh
-echo "Price: \${APP}"
+To match the literal text `Price: ${APP}` in a replay, put a backslash before the dollar sign. Single quotes preserve the backslash until replay resolves variables.
+
+```text
+wait text 'Price: \${APP}'
 ```
 
-`\${APP}` emits a literal `${APP}` with no substitution.
+Double quotes use JSON escaping, so the equivalent step is `wait text "Price: \\${APP}"`.
 
 ### Recipes
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import {
   androidRecordingDevice,
@@ -802,6 +803,72 @@ test('falls back to sequential rotation when concurrent start is unavailable', a
     await vi.advanceTimersByTimeAsync(170_000);
     expect(starts).toBe(5);
     expect(JSON.parse(manifest).chunks).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+const encoderRefusal = () =>
+  new AppError('COMMAND_FAILED', 'encoder refused', { encoderRefused: true });
+
+test.each([
+  { reduced: 'refused', chunks: 1 },
+  { reduced: 'accepted', chunks: 2 },
+])('tries the reduced size only after the live recorder stopped ($reduced)', async (row) => {
+  vi.useFakeTimers();
+  try {
+    const events: string[] = [];
+    const stopped = new Set<string>();
+    let manifest = '';
+    const runtime = await start({
+      start: async ({ size }: { size?: 'reduced' }) => {
+        events.push(size ?? 'native');
+        if (events.length === 1) return recordingProcess('42');
+        if (size === 'reduced' && row.reduced === 'accepted') return recordingProcess('43');
+        throw encoderRefusal();
+      },
+      signal: async ({ pid }: { pid: string }) => {
+        events.push(`stop:${pid}`);
+        stopped.add(pid);
+        return true;
+      },
+      isRunning: async (pid: string) => !stopped.has(pid),
+      writeManifest: async ({ contents }: { contents: string }) => {
+        manifest = contents;
+      },
+    });
+    await runtime.screenRecordingStart(recordingInput());
+    await vi.advanceTimersByTimeAsync(170_000);
+    expect(events).toEqual(['native', 'native', 'stop:42', 'native', 'reduced']);
+    expect(JSON.parse(manifest).chunks).toHaveLength(row.chunks);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('does not dispatch the reduced launch after the stop was claimed', async () => {
+  vi.useFakeTimers();
+  try {
+    const sizes: string[] = [];
+    let refuse = () => {};
+    const runtime = await start({
+      start: async ({ size }: { size?: 'reduced' }) => {
+        sizes.push(size ?? 'native');
+        if (sizes.length === 1) return recordingProcess('42');
+        if (sizes.length === 2) throw encoderRefusal();
+        await new Promise<void>((resolve) => {
+          refuse = resolve;
+        });
+        throw encoderRefusal();
+      },
+    });
+    const handle = (await runtime.screenRecordingStart(recordingInput())).pendingHandle.transfer();
+    await vi.advanceTimersByTimeAsync(170_000);
+    const finishing = handle.finish();
+    refuse();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(finishing).resolves.toMatchObject({ status: 'completed' });
+    expect(sizes).toEqual(['native', 'native', 'native']);
   } finally {
     vi.useRealTimers();
   }

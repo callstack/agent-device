@@ -11,7 +11,7 @@ agent-device snapshot -i                 # Interactive elements only (recommende
 agent-device snapshot -d 3               # Limit depth to 3 levels
 agent-device snapshot -s "Contacts"      # Scope to label/identifier
 agent-device snapshot -i -d 5            # Combine options
-agent-device snapshot --actions          # Name custom actions merged into elements (iOS simulator)
+agent-device snapshot --actions          # Name custom actions merged into elements (iOS)
 agent-device diff snapshot               # Structural diff vs previous session baseline
 ```
 
@@ -22,14 +22,14 @@ agent-device diff snapshot               # Structural diff vs previous session b
 | `-d <depth>`     | Limit tree depth                                                                 |
 | `-s <scope>`     | Scope to label, value, identifier, or `@ref` ([Scope a snapshot](#scope-a-snapshot)) |
 | `--raw`          | Full provider tree instead of the visible-first agent view                       |
-| `--actions`      | Name the custom accessibility actions merged inside an element (iOS simulator)   |
+| `--actions`      | Name the custom accessibility actions merged inside an element (iOS)             |
 | `--observe-only` | Android ADB geometry without refs or session publication; local iOS/iPadOS refs without activation or foreground repair |
 | `--force-full`   | Re-emit the full tree even when it is unchanged since the previous snapshot      |
 | `--timeout <ms>` | Maximum wall-clock time for the snapshot command                                 |
 
 `--actions` limits:
 
-- Works on iOS simulators only. Physical iOS devices, macOS, and Android targets reject the flag.
+- Works on iOS simulators and physical iPhones and iPads. macOS and Android targets reject the flag.
 - It names the affordances an element merged away (iOS `UIAccessibilityCustomAction`, React Native
   `accessibilityActions`), so a card whose reply/options controls are not separate elements still
   lists them.
@@ -95,9 +95,15 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 - iOS and Android produce the same kind of snapshot: visible elements first, refs you can act on
   now, and hints that point to hidden list content.
 - Use `snapshot -i` by default in agent loops.
+- On iOS, an accessible container, such as a React Native `Pressable` around a `TextInput`, hides the
+  input from the accessibility tree. While the keyboard is visible, a snapshot adds the focused input
+  under its container. The snapshot omits the input if something covers it or if the app window
+  does not fill the screen, and can omit an input that fills only a small part of the container.
+  A snapshot with `--actions` uses the private accessibility backend, which does not add the input.
 - On tvOS, regular snapshots can mark the outer tile as focused when duplicate accessibility
   wrappers collapse. Use `snapshot --raw` to see which wrapper the app reports as focused.
 - On Android, `snapshot -i` also keeps the title and message of a standard alert dialog, so you can see what its buttons confirm.
+- With the Android snapshot helper, `snapshot -i` shows `[checked]` or `[unchecked]` on a tappable row whose only switch, checkbox, or radio has no line of its own. When a regular snapshot lists the control on its own line, `is checked` reads the state there.
 - When the Android snapshot helper captures the tree, the `Page:` and `App:` lines (`appName` and `appBundleId` in `--json`) name the foreground application window: active or focused, at the highest layer, and not a system UI or keyboard window. After a failed `open`, for example, they name the launcher. An app other than the session app shows its package name in both lines. `androidSnapshot.foregroundWindowPackage` in `--json` carries it, and the session keeps its app. The UIAutomator fallback names the session app.
 - On Android, repeating an unfiltered snapshot when nothing on screen changed (content or bounds) returns a short acknowledgement instead of the tree. `-i`, `-d`, `-s`, `--json`, and `--raw` always print full output. Add `--force-full` to get the full tree anyway.
 - The default text output is a compact view for planning and targeting actions. It lists visible elements first and may collapse helper and accessibility noise. Use `--raw` or `--json` when you need the full provider tree. Keep `--raw` for troubleshooting, such as when you need the full off-screen tree that summaries abbreviate.
@@ -117,6 +123,8 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 - Run `diff snapshot` between UI changes to check what changed with less output. The first run
   records a baseline (`baselineInitialized: true` in JSON). Later runs print unified-style lines
   (`+` added, `-` removed, unchanged context) and update the baseline after each call.
+  When a node gains or loses `[covered]` or `[unmeasured]`, the diff removes the old line and
+  adds the new one. A change in position alone leaves the line unchanged.
 
 ## Example output
 
@@ -359,8 +367,8 @@ backends the XCTest runner tries.
   recovered raw capture shows the same hierarchy as a healthy one.
 - `-d` still applies with `--raw`, where it counts traversal depth. `-i` narrows only the default
   view, so `--raw -i` returns the same tree as `--raw`.
-- Private-accessibility recovery works on iOS simulators and physical iOS devices. `--actions`
-  works on simulators only.
+- Private-accessibility recovery and `--actions` work on iOS simulators and physical
+  iPhones and iPads.
 
 ## Android capture behavior
 
@@ -503,7 +511,8 @@ same native facts.
   selector, and a Maestro `selected:` qualifier all match on it.
 - `checked` is the checked state of a checkable control — a switch, a checkbox, a radio button, or a
   view an app marked checkable. Android reports it as `true` or `false` on those nodes only; a node
-  that cannot be checked, or an older helper APK, omits the field. Snapshot text marks the node
+  that cannot be checked, or an older helper APK, omits the field. The exception is `snapshot -i`,
+  where a tappable row can carry the state of its only control. Snapshot text marks the node
   `[checked]` or `[unchecked]`, so a toggle that reads as plain text is one Android did not report as
   checkable. On iOS and macOS, native switches, checkboxes, radio buttons, and toggles
   carry `checked` when their native value reports a boolean state; an unavailable or unrecognized
@@ -517,8 +526,8 @@ same native facts.
   password flag.
 - `heading` is the accessibility heading flag an app sets on a node, the way React Native's
   `accessibilityRole="header"` does on a plain `View`. The Android helper publishes true for a
-  heading; Appium preserves an explicit true or false when reported. A backend that does not
-  publish this fact leaves it absent.
+  heading; on iOS, Appium publishes true from the `Header` trait, and preserves an explicit true
+  or false when reported. A backend that does not publish this fact leaves it absent.
 - `roleDescription` is the localized role description an app sets beside the native class, verbatim
   (React Native writes `Tab`, `Tab List`, `Radio Group`, `Link`, `Menu`), when the class alone would
   not say what the control is. The `type` stays the class; `kind` uses a recognized description.

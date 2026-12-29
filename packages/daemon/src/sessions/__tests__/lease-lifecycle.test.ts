@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
 import { bindTestCommandHost } from '@agent-device/test-kit';
 import { test, expect, vi } from 'vitest';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -109,6 +111,7 @@ test('releaseSessionLease releases with the stored session owner scope', async (
   });
 
   const released = await releaseSessionLease({
+    req: makeRequest({ command: 'close' }),
     session,
     leaseRegistry,
     leaseLifecycleProvider: {
@@ -121,6 +124,53 @@ test('releaseSessionLease releases with the stored session owner scope', async (
 
   expect(leaseRegistry.listActiveLeases()).toHaveLength(0);
   expect(released).toEqual({ endedLeaseId: lease.leaseId, providerData: { provider: 'proxy' } });
+});
+
+test.each([
+  { client: 'remote', internal: { publicNetworkOnly: true as const }, writes: 1 },
+  { client: 'local', internal: {}, writes: 0 },
+])('a $client close prepares $writes downloads', async ({ internal, writes }) => {
+  const leaseRegistry = new LeaseRegistry();
+  const lease = leaseRegistry.allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-1',
+    leaseBackend: 'ios-instance',
+    leaseProvider: 'limrun',
+  });
+  const session = makeIosSession('default', {
+    lease: {
+      leaseId: lease.leaseId,
+      tenantId: lease.tenantId,
+      runId: lease.runId,
+      backend: lease.backend,
+      leaseProvider: lease.leaseProvider,
+    },
+  });
+  const write = vi.fn(async (destination: string) => fs.writeFileSync(destination, '{}'));
+
+  const { providerData } = await releaseSessionLease({
+    req: { ...makeRequest({ command: 'close' }), internal },
+    session,
+    leaseRegistry,
+    leaseLifecycleProvider: {
+      release: async () => ({
+        release: 'confirmed',
+        provider: {
+          cloudArtifacts: {
+            provider: 'limrun',
+            status: 'ready',
+            cloudArtifacts: [{ provider: 'limrun', kind: 'network', name: 'HAR', url: '/a.har' }],
+          },
+        },
+        download: { kind: 'network', fileName: 'network.har', write },
+      }),
+    },
+  });
+
+  expect(write).toHaveBeenCalledTimes(writes);
+  const listed = providerData?.cloudArtifacts as CloudArtifactsResult | undefined;
+  expect(listed?.cloudArtifacts).toHaveLength(1);
+  expect(listed?.cloudArtifacts.filter(({ artifactId }) => artifactId)).toHaveLength(writes);
 });
 
 test('releaseSessionLease leaves a retainOnClose lease and its provider device alone', async () => {
@@ -146,6 +196,7 @@ test('releaseSessionLease leaves a retainOnClose lease and its provider device a
   }));
 
   const retained = await releaseSessionLease({
+    req: makeRequest({ command: 'close' }),
     session,
     leaseRegistry,
     leaseLifecycleProvider: { release },
@@ -168,6 +219,7 @@ test('releaseSessionLease ends no lease for a session that holds none', async ()
   }));
 
   const outcome = await releaseSessionLease({
+    req: makeRequest({ command: 'close' }),
     session: makeIosSession('default'),
     leaseRegistry: new LeaseRegistry(),
     leaseLifecycleProvider: { release },
@@ -196,6 +248,7 @@ test('releaseSessionLease retains provider session ownership for artifact lookup
   });
 
   await releaseSessionLease({
+    req: makeRequest({ command: 'close' }),
     session,
     leaseRegistry,
     leaseLifecycleProvider: {
@@ -252,6 +305,7 @@ test('releaseSessionLease keeps the local lease when the provider release fails'
 
   await expect(
     releaseSessionLease({
+      req: makeRequest({ command: 'close' }),
       session,
       leaseRegistry,
       leaseLifecycleProvider: {

@@ -136,6 +136,8 @@ export async function resolveSelectorPipeline<const TPolicy extends SingleTarget
       hooks,
     );
   }
+  // A text read already accepted every match set that shows one text, so what is left differs.
+  if (policy.resolution.ambiguity === 'same-text') return outcome;
   const equivalent = resolveEquivalentControlTarget(nodes, outcome);
   return equivalent ? await stageResolvedRow(policy, nodes, equivalent, hooks) : outcome;
 }
@@ -161,9 +163,8 @@ type ResolvedRowTarget = {
  * there is nothing to choose among, and
  * `is <predicate>`/`get attrs`/`screenshot --crop-on` answer about that element
  * instead of reporting no match for something plainly on screen. A row that ranks or
- * takes the document-order head resolves on its own and never reaches here —
- * a wrapper chain has distinct depths, which is what its tiebreak decides on —
- * and an acting row collapses inside `classifyActionableTouchCandidates`, which
+ * takes the document-order head resolves on its own and never reaches here, and an
+ * acting row collapses inside `classifyActionableTouchCandidates`, which
  * additionally has to settle a touch point.
  *
  * The RN text pair is the same decision the interactive snapshot already makes:
@@ -260,7 +261,7 @@ export function resolveActionSelectorPipeline<const TPolicy extends ActingPipeli
     };
   }
 
-  const classification = classifyActionableTouchCandidates(nodes, matched);
+  const classification = classifyActionableTouchCandidates(nodes, matched, match.platform);
   if (classification.kind === 'ambiguous') {
     return { kind: 'ambiguous', selector: list.selector, candidates: classification.candidates };
   }
@@ -386,8 +387,8 @@ export function selectorPollBudget(policy: SelectorPipelinePolicy): WaitPollBudg
 
 /**
  * The candidate set of every `find` action that binds one node: mutating actions and the value
- * reads (`get text`, `get attrs`). The root interaction container is never a candidate, and
- * on-screen matches rank first. Callers count this list and narrow it with `narrowFindMatches`,
+ * reads (`get text`, `get attrs`). Exclude the root interaction container. Rank on-screen matches
+ * first on native platforms. Callers count this list and narrow it with `narrowFindMatches`,
  * so a read and a tap on the same query bind the same node. Which nodes are addressable comes from
  * the action's row: `findAct` for click/fill/focus/type, `findRead` for get text/attrs. The caller
  * passes the row, which the type pins, so this module stays clear of the policy table's eager import
@@ -409,5 +410,6 @@ export function findOneNodeCandidates(params: {
     : findBestMatchesByLocator(rooted, locator, query, {
         requireRect: pipeline.resolution.requireRect,
       }).matches;
-  return preferOnscreenMatches(matches, nodes);
+  // The first web snapshot node does not define the viewport.
+  return platform === 'web' ? matches : preferOnscreenMatches(matches, nodes);
 }

@@ -53,6 +53,7 @@ export function createFindTargetCapture(
     // Interaction targets need the full interactive tree so duplicate labels can
     // be resolved against viewport visibility before an off-screen subtree wins.
     const { snapshot } = await captureRuntime.capture({
+      includeRects: true,
       flags: {
         ...req.flags,
         snapshotInteractiveOnly: true,

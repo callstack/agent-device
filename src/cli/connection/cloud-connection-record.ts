@@ -362,6 +362,25 @@ export function readCloudConnection(location: ConnectionLocation): CloudConnecti
   }
 }
 
+/** The session of every hosted booking on record, or the refusal for a record that names none. */
+export function listCloudConnectionSessions(stateDir: string): Array<string | AppError> {
+  const root = path.join(stateDir, 'cloud-connections');
+  return readCloudConnectionDirectory(root).flatMap((entry): Array<string | AppError> => {
+    if (entry.isFile()) return [];
+    const { sessionMismatch, recordUnreadable } = CLOUD_CONNECTION_REASONS;
+    try {
+      const session = readRecordFile(path.join(root, entry.name, 'record.json'))?.session;
+      if (session === undefined) return [];
+      const named = hash(session) === entry.name;
+      return [named ? session : cloudConnectionUnavailable(sessionMismatch.reason)];
+    } catch (error) {
+      return [
+        error instanceof AppError ? error : cloudConnectionUnavailable(recordUnreadable.reason),
+      ];
+    }
+  });
+}
+
 function hasValidRefreshMarker(marker: unknown): boolean {
   const { revision, issued } = asCloudRecord(marker) ?? {};
   return marker === undefined || (Number.isSafeInteger(revision) && (issued ?? true) === true);
@@ -816,7 +835,7 @@ export const CLOUD_CONNECTION_FORGET_HINT =
 
 /** How a caller whose credential forget refuses still clears local state. */
 export const CLOUD_CONNECTION_DROP_CREDENTIAL_HINT =
-  'If forget refuses your credential, first unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout with the same --state-dir.';
+  'If forget refuses your credential, unset AGENT_DEVICE_CLOUD_API_KEY and retry disconnect --forget. If a stored login still blocks it, revoking that login ends devices booked with it. Run agent-device auth logout with the same --state-dir, then run disconnect --forget again.';
 
 function cloudConnectionRecoveryHint(
   reason: Parameters<typeof cloudConnectionUnavailable>[0],
@@ -828,7 +847,7 @@ function cloudConnectionRecoveryHint(
     case CLOUD_CONNECTION_REASONS.credentialStoreUnsafe.reason:
       return 'Verify the allocation with the hosted broker under the original account. End any active session there before repairing the local record or credential store.';
     case CLOUD_CONNECTION_REASONS.credentialMismatch.reason:
-      return `Use the API key or the CLI login that booked it. Without it, unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout with the same --state-dir as this command, then continue. ${CLOUD_CONNECTION_FORGET_HINT}`;
+      return `Use the API key or the CLI login that booked it. ${CLOUD_CONNECTION_FORGET_HINT} ${CLOUD_CONNECTION_DROP_CREDENTIAL_HINT}`;
     case CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason:
       return `Check the allocation with the hosted broker under the original account and retry. ${CLOUD_CONNECTION_FORGET_HINT}`;
     case CLOUD_CONNECTION_REASONS.rollbackFailed.reason:

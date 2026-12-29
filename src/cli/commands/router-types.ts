@@ -27,12 +27,22 @@ export type ClientCommandParams = {
   claimedCloudGeneration?: string;
   /** The state root that supplied the claim, even when its profile selects another daemon root. */
   claimedConnectionStateDir?: string;
+  /** Takes the outcome of `disconnect` in place of its printed output. */
+  onDisconnected?: (outcome: DisconnectOutcome) => void;
   /** Builds a client on this run's daemon transport for another daemon or host environment. */
   clientFor?: (
     config: AgentDeviceClientConfig,
     host: HostEnvironment,
     attachment?: { token: string; cloudSession: CloudSessionBinding },
   ) => AgentDeviceClient;
+};
+
+/** What one `disconnect` reports. */
+export type DisconnectOutcome = {
+  data: Record<string, unknown>;
+  text: () => string;
+  /** `unreleased`: the release failed, is pending or was not confirmed, so a device may still be held. */
+  status: 'released' | 'nothing-saved' | 'forgotten' | 'unreleased';
 };
 
 /**

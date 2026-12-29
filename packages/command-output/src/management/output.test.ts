@@ -18,6 +18,13 @@ import type { AppOpenResult } from '@agent-device/contracts/client';
 
 bindTestCommandHost();
 
+const PICKED_SELECTION = {
+  reason: 'newest-bootable-local',
+  source: 'local',
+  candidateCount: 3,
+  bootOccurred: true,
+} as const;
+
 describe('openCliOutput', () => {
   test('reports a successful forward once in text and as a port in JSON', async () => {
     const plain = await openCliOutput({ identifiers: { session: 'metro' }, session: 'metro' });
@@ -47,6 +54,24 @@ describe('openCliOutput', () => {
       session: 'default',
       sessionStateDir: '/tmp/agent-device/sessions/cwd_123_default',
     });
+  });
+
+  test('names the simulator that open picked from several shut-down ones', async () => {
+    const output = await openCliOutput({
+      session: 'default',
+      device: {
+        platform: 'ios',
+        target: 'mobile',
+        id: 'sim-17',
+        name: 'iPhone 17',
+        osVersion: '26.5',
+        identifiers: { deviceId: 'sim-17', deviceName: 'iPhone 17', udid: 'sim-17' },
+      },
+      selection: PICKED_SELECTION,
+      identifiers: { session: 'default' },
+    });
+
+    expect(output.text).toBe('Opened: default\nDevice: iPhone 17 (iOS 26.5, booted automatically)');
   });
 
   test('leaves the session state directory out of the text a model reads', async () => {
@@ -273,6 +298,7 @@ describe('artifactsCliOutput', () => {
             kind: 'network',
             name: 'Network traffic',
             url: '/tmp/state/network-har/i1.har',
+            artifactId: 'artifact-1',
             availability: 'ready',
           },
         ],
@@ -281,7 +307,7 @@ describe('artifactsCliOutput', () => {
 
     expect(output.text).toBe(
       [
-        'network: Network traffic ready /tmp/state/network-har/i1.har',
+        'network: Network traffic ready /tmp/state/network-har/i1.har id=artifact-1',
         'Network capture failures: 1 (request-failed 1).',
       ].join('\n'),
     );
@@ -567,12 +593,7 @@ describe('boot CLI output', () => {
     });
 
   test('names a --pick choice so it never reads as the only match', async () => {
-    const output = await boot({
-      reason: 'newest-bootable-local',
-      source: 'local',
-      candidateCount: 3,
-      bootOccurred: true,
-    });
+    const output = await boot(PICKED_SELECTION);
     expect(output.text).toBe(
       'Boot ready: iPhone 17 (ios), picked by --pick newest from 3 matching devices',
     );

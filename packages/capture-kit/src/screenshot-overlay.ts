@@ -75,12 +75,13 @@ export function buildScreenshotOverlayRefs(
   options: { maxRefs?: number } = {},
 ): ScreenshotOverlayRef[] {
   const snapshotBounds = resolveSnapshotBounds(snapshot.nodes);
+
   const nodeByIndex = buildSnapshotNodeMap(snapshot.nodes);
   const descendantLabels = buildDescendantOverlayLabels(snapshot.nodes, nodeByIndex);
   const candidatesByRef = new Map<string, OverlayCandidate>();
   for (const node of snapshot.nodes) {
-    if (!isOverlaySourceNode(snapshot, snapshotBounds, node)) continue;
-    const target = resolveOverlayTarget(snapshot.nodes, nodeByIndex, node);
+    if (node.interactionBlocked || !isOverlaySourceNode(snapshot, snapshotBounds, node)) continue;
+    const target = resolveOverlayTarget(snapshot, nodeByIndex, node);
     // The overlay labels each box with the ref an agent would act on, so a target the capture
     // issued no ref for gets no box: nothing can be addressed by it.
     if (!target?.ref || !target.rect || !hasPositiveRect(target.rect)) continue;
@@ -114,6 +115,7 @@ export function buildScreenshotOverlayRefs(
     screenshotHeight,
   );
 
+  removeCoveredMarkers(snapshot.nodes, candidatesByRef);
   const ranked = suppressContainedCandidates([...candidatesByRef.values()])
     .sort(compareOverlayCandidatesByScore)
     .slice(0, options.maxRefs ?? MAX_OVERLAY_REFS)
@@ -126,6 +128,15 @@ export function buildScreenshotOverlayRefs(
     overlayRect: candidate.overlayRect,
     center: centerOfRect(candidate.overlayRect),
   }));
+}
+
+function removeCoveredMarkers(
+  nodes: readonly SnapshotNode[],
+  candidates: Map<string, OverlayCandidate>,
+): void {
+  for (const node of nodes) {
+    if (node.interactionBlocked && node.ref) candidates.delete(node.ref);
+  }
 }
 
 function addReactNativeOverlayActionCandidates(
@@ -196,22 +207,33 @@ function isOverlaySourceNode(
 }
 
 function resolveOverlayTarget(
-  nodes: SnapshotState['nodes'],
+  snapshot: SnapshotState,
   nodeByIndex: ReadonlyMap<number, SnapshotNode>,
   node: SnapshotNode,
 ): SnapshotNode | null {
+  const { nodes } = snapshot;
   const nearest = (predicate: (ancestor: SnapshotNode) => boolean) =>
     findSnapshotAncestor(nodes, node, nodeByIndex, (ancestor) =>
       predicate(ancestor) ? ancestor : null,
     );
-  return (
+  const target =
     [
       isOverlayActionableNode(node) ? node : null,
       nearest(isOverlayActionableNode),
       node.hittable ? node : null,
       nearest((parent) => parent.hittable === true),
-    ].find(isUsableOverlayTarget) ?? null
-  );
+    ].find(isUsableOverlayTarget) ?? null;
+  // A flattened menu can otherwise put one ListView marker between unrelated titles.
+  if (
+    snapshot.backend === 'android' &&
+    node.type === 'android.widget.TextView' &&
+    target?.type === 'android.widget.ListView' &&
+    node.parentIndex === target.index &&
+    node.ref &&
+    hasPositiveRect(node.rect)
+  )
+    return node;
+  return target;
 }
 
 function resolveOverlayLabel(

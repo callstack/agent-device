@@ -91,6 +91,17 @@ export function sparseFindRefusal(verdict: SnapshotQualityVerdict) {
   } as const;
 }
 
+/** The message and details both `find` routes publish when nothing matches. */
+export function findNoMatchRefusal() {
+  return {
+    message: 'find did not match any element',
+    details: {
+      reason: INTERACTION_ERROR_REASONS.selectorNotFound.reason,
+      hint: 'Run snapshot -i to see current elements and refs, or scroll first if the element may be off-screen.',
+    },
+  } as const;
+}
+
 /** The part of a covered node a refusal reports. */
 type CoveredNodeFacts = Pick<SnapshotAddressableNode, 'ref' | 'interactionBlocked' | 'coveredBy'>;
 
@@ -131,6 +142,15 @@ function coveredInteractionHint(coveredBy: SnapshotCoveringNode | undefined): st
     return (
       `Covered by ${describeCoverForHint(coveredBy)}. Use a different visible target, ` +
       'or inspect with snapshot/screenshot before retrying.'
+    );
+  }
+  if (coveredBy.insideTarget) {
+    return (
+      `Covered by ${describeCoverForHint(coveredBy)}, which lies inside the target's frame. ` +
+      'If it is part of the target, dismissing or scrolling cannot help: move any identifier set ' +
+      'inside the target onto the pressable element. If it is a control of its own, act on it. ' +
+      'If it is an overlay such as a dialog or toast, dismiss it. ' +
+      'Inspect with snapshot/screenshot before retrying.'
     );
   }
   return (

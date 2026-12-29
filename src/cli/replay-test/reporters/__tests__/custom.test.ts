@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { createCustomReplayTestReporter } from '../custom.ts';
@@ -31,12 +32,14 @@ test.each([
   const modulePath = path.join(root, 'reporter.mjs');
   try {
     await fs.writeFile(modulePath, source, 'utf8');
-    const reporter = await createCustomReplayTestReporter({
-      kind: 'custom',
-      modulePath,
-      raw: modulePath,
-    });
-    assert.equal(reporter.name, expectedName);
+    for (const input of [modulePath, pathToFileURL(modulePath).href]) {
+      const reporter = await createCustomReplayTestReporter({
+        kind: 'custom',
+        modulePath: input,
+        raw: input,
+      });
+      assert.equal(reporter.name, expectedName);
+    }
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
