@@ -100,13 +100,6 @@ export function shouldReadDaemonProgressStream(
   );
 }
 
-function consumeProgressLines(remainder: string, chunk: string | Buffer) {
-  const text = chunk.toString();
-  // Only the unfinished line survives each read. Searching it again can flatten a large reply on every chunk.
-  if (!text.includes('\n')) return { lines: [], buffer: remainder + text };
-  return consumeTextLines(remainder, text);
-}
-
 export function readDaemonSocketProgressResponse(
   socket: Socket,
   options: {
@@ -138,7 +131,7 @@ export function readDaemonSocketProgressResponse(
   socket.setEncoding('utf8');
   socket.on('data', (chunk) => {
     if (isSettled()) return;
-    const parsed = consumeProgressLines(buffer, chunk);
+    const parsed = consumeTextLines(buffer, chunk);
     buffer = parsed.buffer;
     for (const line of parsed.lines) {
       if (lineReader.handleLine(line)) return;
@@ -185,7 +178,7 @@ export function readDaemonHttpProgressResponse(
   res.setEncoding('utf8');
   res.on('data', (chunk) => {
     if (settled) return;
-    const parsed = consumeProgressLines(buffer, chunk);
+    const parsed = consumeTextLines(buffer, chunk);
     buffer = parsed.buffer;
     for (const line of parsed.lines) {
       if (line && lineReader.handleLine(line)) return;
