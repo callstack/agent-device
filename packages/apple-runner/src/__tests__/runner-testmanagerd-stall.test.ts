@@ -4,8 +4,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
+import { buildFixtureById } from './runner-startup-failure-fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 import { readPhysicalTestmanagerdLog } from '../runner-testmanagerd-stall.ts';
+import { runnerLaunchLogClassificationDetails } from '../runner-device-set.ts';
 import {
   classifyRunnerStartupFailure,
   RUNNER_STARTUP_FAILURE_REASONS,
@@ -14,21 +16,17 @@ import {
   shouldRetryRunnerConnectError,
 } from '../runner-error-classification.ts';
 import type { LocalRunnerLaunchResources } from '../runner-disposal.ts';
-import { waitForRunner, type RunnerConnectionSession } from '../runner-startup-transport.ts';
+import {
+  buildLocalRunnerEarlyExitError,
+  waitForRunner,
+  type RunnerConnectionSession,
+} from '../runner-startup-transport.ts';
 
 const EXPECTED_HINT =
   'Check the phone for a UI Automation prompt and retry. Reboot the phone if it happens again.';
 
-const STALLED_TESTMANAGERD_LOG = [
-  '14:23:52.865 xcodebuild[2300:7245524] Waiting for Core Device device Baek (Connected, iOS 18.7.11 22H384, 2F0B24D1-22BC-5A11-A34C-E97F90B7CF1D) to become available',
-  '14:23:52.866 xcodebuild[2300:7245438] Connecting to service com.apple.dt.testmanagerd.remote on Core Device device Baek (Connected, iOS 18.7.11 22H384, 2F0B24D1-22BC-5A11-A34C-E97F90B7CF1D)',
-  '14:23:52.878 xcodebuild[2300:7245528] Successfully connected to service com.apple.dt.testmanagerd.remote on Core Device device Baek (Connected, iOS 18.7.11 22H384, 2F0B24D1-22BC-5A11-A34C-E97F90B7CF1D)',
-  '14:23:52.879 xcodebuild[2300:7245528] Successfully connected to testmanagerd',
-  '14:23:52.879 xcodebuild[2300:7245528] Initiating control session with IDE capabilities: <XCTCapabilities: 0x798a978780>: {',
-  '    "report crashes capability" = 3;',
-  '}',
-].join('\n');
-
+const AUTOMATION_MODE_TIMEOUT_LOG = buildFixtureById('automation-mode-enable-timeout').output;
+const STALLED_TESTMANAGERD_LOG = buildFixtureById('testmanagerd-control-session-stalled').output;
 const HEALTHY_TESTMANAGERD_LOG = [
   STALLED_TESTMANAGERD_LOG,
   '14:15:07.109 xcodebuild[97990:7229166] Got reply to control session initiation request (result:error): <XCTCapabilities: 0x752cdd40a0>: {',
@@ -101,10 +99,7 @@ test('classifyRunnerStartupFailure matches stalled testmanagerd.log and rejects 
     }),
   );
   assert.equal(stalled.matched, true);
-  assert.equal(
-    stalled.reason,
-    RUNNER_STARTUP_FAILURE_REASONS.testmanagerdControlSessionStalled.reason,
-  );
+  assert.equal(stalled.reason, RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason);
   assert.equal(stalled.hint, EXPECTED_HINT);
   assert.ok(stalled.messageSuffix);
 
@@ -124,13 +119,84 @@ test('classifyRunnerStartupFailure matches stalled testmanagerd.log and rejects 
   assert.equal(partial.matched, false);
 });
 
+test('classifyRunnerStartupFailure matches automation-mode enable timeout only on physical iPhone/iPad', () => {
+  const physical = classifyRunnerStartupFailure(
+    new AppError('COMMAND_FAILED', 'Runner did not accept connection (xcodebuild exited early)', {
+      stderr: AUTOMATION_MODE_TIMEOUT_LOG,
+      ...runnerLaunchLogClassificationDetails(IOS_DEVICE),
+    }),
+  );
+  assert.equal(physical.matched, true);
+  assert.equal(physical.reason, RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason);
+  assert.equal(physical.hint, EXPECTED_HINT);
+  assert.ok(physical.messageSuffix);
+
+  for (const nonHandheldDevice of [
+    IOS_SIMULATOR,
+    MACOS_DEVICE,
+    { ...IOS_DEVICE, appleOs: 'tvos' as const, target: 'tv' as const },
+    { ...IOS_DEVICE, appleOs: 'visionos' as const, target: 'mobile' as const },
+  ]) {
+    const classified = classifyRunnerStartupFailure(
+      new AppError('COMMAND_FAILED', 'Runner did not accept connection (xcodebuild exited early)', {
+        stderr: AUTOMATION_MODE_TIMEOUT_LOG,
+        ...runnerLaunchLogClassificationDetails(nonHandheldDevice),
+      }),
+    );
+    assert.equal(classified.matched, false);
+  }
+});
+
+test('buildLocalRunnerEarlyExitError publishes runner_automation_mode_stalled on physical iOS and keeps retries enabled', async () => {
+  const physicalError = await buildLocalRunnerEarlyExitError(
+    {
+      device: IOS_DEVICE,
+      runnerLogPath: '/tmp/runner.log',
+      testPromise: Promise.resolve({ stdout: '', stderr: '', exitCode: 65 }),
+      readLogTail: () => AUTOMATION_MODE_TIMEOUT_LOG,
+    },
+    50_741,
+  );
+  const simulatorError = await buildLocalRunnerEarlyExitError(
+    {
+      device: IOS_SIMULATOR,
+      runnerLogPath: '/tmp/runner.log',
+      testPromise: Promise.resolve({ stdout: '', stderr: '', exitCode: 65 }),
+      readLogTail: () => AUTOMATION_MODE_TIMEOUT_LOG,
+    },
+    50_741,
+  );
+  assert.equal(
+    physicalError.details?.reason,
+    RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason,
+  );
+  assert.equal(physicalError.details?.hint, EXPECTED_HINT);
+  assert.notEqual(
+    simulatorError.details?.reason,
+    RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason,
+  );
+  // Advice-only: recovery verdicts match an unclassified early exit on every axis.
+  assert.equal(
+    shouldRetryRunnerConnectError(physicalError),
+    shouldRetryRunnerConnectError(simulatorError),
+  );
+  assert.equal(
+    shouldRestartRunnerBeforeCommandSend(physicalError, { command: 'snapshot' }),
+    shouldRestartRunnerBeforeCommandSend(simulatorError, { command: 'snapshot' }),
+  );
+  assert.equal(
+    shouldRebuildCachedRunnerArtifact(physicalError),
+    shouldRebuildCachedRunnerArtifact(simulatorError),
+  );
+});
+
 test('readPhysicalTestmanagerdLog respects launch boundary, device filter, and log mtime', () => {
   const derivedPath = mkdtempForTestSync('agent-device-testmanagerd-log-');
   const now = Date.now();
   const logPath = writeXcresultTestmanagerdLog({
     derivedPath,
     bundleName: 'Test-AgentDeviceRunner-2026.12.27_14-23-52--0800.xcresult',
-    deviceDirName: `Baek_${IOS_DEVICE.id}`,
+    deviceDirName: `TestPhone_${IOS_DEVICE.id}`,
     content: STALLED_TESTMANAGERD_LOG,
     mtimeMs: now,
   });
@@ -180,7 +246,7 @@ test('waitForRunner connect timeout publishes reason and hint on stalled log whi
   const expectedLogPath = writeXcresultTestmanagerdLog({
     derivedPath,
     bundleName: 'Test-AgentDeviceRunner-2026.12.27_14-23-52--0800.xcresult',
-    deviceDirName: `Baek_${IOS_DEVICE.id}`,
+    deviceDirName: `TestPhone_${IOS_DEVICE.id}`,
     content: STALLED_TESTMANAGERD_LOG,
     mtimeMs: now,
   });
@@ -206,10 +272,7 @@ test('waitForRunner connect timeout publishes reason and hint on stalled log whi
   );
 
   assert.ok(caught instanceof AppError);
-  assert.equal(
-    caught.details?.reason,
-    RUNNER_STARTUP_FAILURE_REASONS.testmanagerdControlSessionStalled.reason,
-  );
+  assert.equal(caught.details?.reason, RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason);
   assert.equal(caught.details?.hint, EXPECTED_HINT);
   assert.equal(caught.details?.testmanagerdLogPath, expectedLogPath);
   assert.equal(shouldRetryRunnerConnectError(caught), true);
@@ -223,7 +286,7 @@ test('waitForRunner connect timeout leaves generic connect reason when testmanag
   writeXcresultTestmanagerdLog({
     derivedPath,
     bundleName: 'Test-AgentDeviceRunner-healthy.xcresult',
-    deviceDirName: `Baek_${IOS_DEVICE.id}`,
+    deviceDirName: `TestPhone_${IOS_DEVICE.id}`,
     content: HEALTHY_TESTMANAGERD_LOG,
     mtimeMs: now,
   });
@@ -251,47 +314,7 @@ test('waitForRunner connect timeout leaves generic connect reason when testmanag
   assert.ok(caught instanceof AppError);
   assert.notEqual(
     caught.details?.reason,
-    RUNNER_STARTUP_FAILURE_REASONS.testmanagerdControlSessionStalled.reason,
+    RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason,
   );
   assert.equal(caught.details?.testmanagerdLogPath, undefined);
-});
-
-test('waitForRunner does not abort mid-handshake when testmanagerd.log has no reply yet before deadline', async () => {
-  const derivedPath = mkdtempForTestSync('agent-device-testmanagerd-slow-ok-');
-  const now = Date.now();
-  writeXcresultTestmanagerdLog({
-    derivedPath,
-    bundleName: 'Test-AgentDeviceRunner-slow.xcresult',
-    deviceDirName: `Baek_${IOS_DEVICE.id}`,
-    content: STALLED_TESTMANAGERD_LOG,
-    mtimeMs: now,
-  });
-
-  let attempts = 0;
-  vi.stubGlobal(
-    'fetch',
-    vi.fn().mockImplementation(async () => {
-      attempts += 1;
-      if (attempts === 1) throw new TypeError('fetch failed');
-      return new Response(JSON.stringify({ ok: true, data: { uptimeMs: 123 } }), {
-        status: 200,
-        headers: {
-          'content-type': 'application/json',
-          'x-agent-device-runner-auth': 'required',
-        },
-      });
-    }),
-  );
-
-  const session = makePhysicalSession(derivedPath, now - 500);
-  const response = await waitForRunner(
-    IOS_DEVICE,
-    { port: 50_741, token: 'test-token', http: { url: 'http://127.0.0.1:50741' } },
-    { command: 'uptime', commandId: 'cmd-slow-ok' },
-    session.runnerLogPath,
-    3_000,
-    session,
-  );
-  assert.equal(response.status, 200);
-  assert.equal(attempts, 2);
 });

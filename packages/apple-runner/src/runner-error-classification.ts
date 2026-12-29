@@ -186,8 +186,8 @@ export const RUNNER_STARTUP_FAILURE_REASONS = {
   deviceDeveloperDiskImageUnavailable: { reason: 'device_developer_disk_image_unavailable' },
   // The runner's listener failed to bind its assigned port because that port was already in use.
   listenerPortInUse: { reason: 'runner_listener_port_in_use' },
-  // Physical iOS testmanagerd accepted the connection and stopped replying to control session initiation.
-  testmanagerdControlSessionStalled: { reason: 'testmanagerd_control_session_stalled' },
+  // Physical iPhone or iPad stalled while enabling UI Automation or initiating the testmanagerd control session.
+  automationModeStalled: { reason: 'runner_automation_mode_stalled' },
   /** An unclassified build is not evidence of a signing problem, so the hint names none. */
   // The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps.
   buildFailedUnclassified: { reason: 'build_failed_unclassified' },
@@ -244,13 +244,21 @@ type RunnerErrorRule = {
 };
 
 /**
- * The advice the provisioning-profile rows share (#2688). Named once so the three rows that require a
- * different complaint cannot drift into three different fixes for one lever.
+ * Advice shared across multiple rule rows so rows pointing at the same user action cannot drift
+ * (#2688): the three provisioning-profile complaints, and the two physical UI Automation stall
+ * checks (launch-log automation-mode timeout and `testmanagerd.log` control-session stall).
  */
-const PROFILE_UNUSABLE: RunnerErrorRule['buildFailure'] = {
-  reason: RUNNER_STARTUP_FAILURE_REASONS.signingProvisioningProfileMissing.reason,
-  hint: 'Install/select a valid iOS provisioning profile, or set AGENT_DEVICE_IOS_PROVISIONING_PROFILE.',
-};
+const SHARED_STARTUP_FAILURES = {
+  profileUnusable: {
+    reason: RUNNER_STARTUP_FAILURE_REASONS.signingProvisioningProfileMissing.reason,
+    hint: 'Install/select a valid iOS provisioning profile, or set AGENT_DEVICE_IOS_PROVISIONING_PROFILE.',
+  },
+  automationModeStalled: {
+    reason: RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason,
+    hint: 'Check the phone for a UI Automation prompt and retry. Reboot the phone if it happens again.',
+    messageSuffix: () => 'physical iOS device stalled while starting UI automation',
+  },
+} satisfies Record<string, NonNullable<RunnerErrorRule['buildFailure']>>;
 
 const NO_RETRY: RunnerErrorVerdicts = {
   retryable: false,
@@ -473,6 +481,17 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     },
   },
   {
+    // XCTest waits up to 60 s for UI Automation approval on a physical iPhone/iPad, then logs this
+    // sentence and exits before the 75 s connect deadline (#6062). Retries stay enabled.
+    reason: 'automation_mode_enable_timeout',
+    match: {
+      toolTextIncludesAll: ['timed out while enabling automation mode'],
+      details: (details) => details.isPhysicalHandheldAppleDevice === true,
+    },
+    verdicts: {},
+    buildFailure: SHARED_STARTUP_FAILURES.automationModeStalled,
+  },
+  {
     // Physical iOS testmanagerd accepted the CoreDevice connection and received control-session
     // initiation without replying before the connect deadline. Retries stay enabled because
     // testmanagerd can recover on its own without a reboot.
@@ -482,12 +501,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
       toolTextExcludesAny: ['got reply to control session'],
     },
     verdicts: {},
-    buildFailure: {
-      reason: RUNNER_STARTUP_FAILURE_REASONS.testmanagerdControlSessionStalled.reason,
-      hint: 'Check the phone for a UI Automation prompt and retry. Reboot the phone if it happens again.',
-      messageSuffix: () =>
-        'physical iOS device testmanagerd stopped replying to control session initiation',
-    },
+    buildFailure: SHARED_STARTUP_FAILURES.automationModeStalled,
   },
   {
     // A scoped set's simulator is reachable to xcodebuild only through `-DVTSimulatorSetLocation`, a
@@ -575,7 +589,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_no_profiles_for_bundle_id',
     match: { toolTextIncludesAll: ['no profiles for'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   // A profile named in the tool's output is only evidence when the output also says what is wrong with
   // that profile, in the same line (#2688 review). One bare `provisioning profile` substring was the
@@ -591,7 +605,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_xcode_error',
     match: { toolTextLineIncludesAll: ['provisioning profile', 'ideprovisioningerrordomain'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // "Provisioning profile \"X\" doesn't include application identifier ..." — the profile that is
@@ -599,7 +613,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_does_not_cover',
     match: { toolTextLineIncludesAll: ['provisioning profile', "doesn't include"] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // "Provisioning profile \"X\" has expired" — installing it again is not the fix; replacing it is,
@@ -608,7 +622,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_expired',
     match: { toolTextLineIncludesAll: ['provisioning profile', 'has expired'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // Signing is involved but nothing above names how: the reason says signing and the hint stays
