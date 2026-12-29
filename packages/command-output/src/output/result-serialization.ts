@@ -157,6 +157,7 @@ function serializeOpenMetro({ metroForwardedPort, metroPreferencesNotWritten }: 
 }
 
 export function serializeOpenResult(result: AppOpenResult): Record<string, unknown> {
+  const target = result.appName ?? result.appBundleId ?? result.session;
   return withSuccessText(
     {
       session: result.session,
@@ -182,7 +183,7 @@ export function serializeOpenResult(result: AppOpenResult): Record<string, unkno
       ...(result.snapshot ? { snapshot: result.snapshot } : {}),
       ...(result.initialSnapshotError ? { initialSnapshotError: result.initialSnapshotError } : {}),
     },
-    result.message ?? `Opened: ${result.appName ?? result.appBundleId ?? result.session}`,
+    target ? `Opened: ${target}` : 'Opened',
   );
 }
 

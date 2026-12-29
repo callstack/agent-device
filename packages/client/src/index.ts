@@ -443,7 +443,6 @@ export function createAgentDeviceClient(
         );
         return {
           session,
-          message: readOptionalString(data, 'message'),
           ...readScriptDeliveryDisclosure(data),
           sessionStateDir: readOptionalString(data, 'sessionStateDir'),
           runnerLogPath: readOptionalString(data, 'runnerLogPath'),

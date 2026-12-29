@@ -90,20 +90,6 @@ test('buildOpenResult exposes typed device-selection evidence once at response l
   });
 });
 
-test.each([
-  ['newest-bootable-local', 'Opened: ios-launch-url on iPhone 17 (iOS 26.5)'],
-  ['single-bootable-local', 'Opened: ios-launch-url'],
-] as const)('buildOpenResult names the device in its message for %s', (reason, message) => {
-  const device = { ...IOS_SIMULATOR, name: 'iPhone 17', osVersion: '26.5' };
-  const selection = { device, reason, source: 'local', candidateCount: 15, bootOccurred: true };
-  const result = buildOpenResult({
-    ...IOS_OPEN_RESULT_BASE,
-    hidePreviousClaimOwner: false,
-    selection: { ...selection, source: 'local' },
-  });
-  assert.equal(result.message, message);
-});
-
 test('buildOpenResult reports an answered launch confirmation and omits one that never appeared', () => {
   const base = { ...IOS_OPEN_RESULT_BASE, hidePreviousClaimOwner: false };
 

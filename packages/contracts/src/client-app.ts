@@ -33,7 +33,7 @@ export type DeviceSelectionReason =
   | 'single-booted-local'
   | 'single-bootable-local'
   | 'single-app-installed-local'
-  /** `boot --pick newest` or an iOS open chose among several equally preferred, shut-down local devices. */
+  /** `boot --pick newest` or an iOS open chose among equally preferred, shut-down local devices. */
   | 'newest-bootable-local'
   | 'preferred-local'
   | 'single-provider-device';
@@ -122,7 +122,6 @@ type AppOpenResultBase = {
   /** The app's dev-server preferences were not written; it reaches Metro on its default port. */
   metroPreferencesNotWritten?: { reason: RuntimeHintWriteReason };
   session: string;
-  message?: string;
   warnings?: string[];
   /**
    * ADR 0016 (#4564): a remote recording's first script version was not delivered. The open kept

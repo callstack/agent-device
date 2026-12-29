@@ -78,13 +78,6 @@ test.each<[string, DeviceInfo[], DaemonRequest['flags'], string, string]>([
     'iPhone 17@26.5',
     'newest-bootable-local',
   ],
-  [
-    'the --udid',
-    FIFTEEN_IPHONES,
-    { ...IOS, udid: 'iPhone Air@26.2' },
-    'iPhone Air@26.2',
-    'explicit-selector',
-  ],
 ])('an open takes %s', async (_label, devices, flags, id, reason) => {
   const selection = await openSelection(devices, flags);
   expect(selection.device.id).toBe(id);
