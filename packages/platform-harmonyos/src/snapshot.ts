@@ -374,6 +374,7 @@ function arkUiNodeFromAttributes(
   const label = arkUiDescription(attributes) ?? fallbackLabel;
   const identifier = stringAttribute(attributes, 'id') ?? stringAttribute(attributes, 'key');
   const rect = parseArkUiBounds(stringAttribute(attributes, 'bounds'));
+  const editable = arkUiEditableState(attributes);
   return {
     index,
     // ArkUI calls the application content root simply "root". The shared
@@ -388,7 +389,12 @@ function arkUiNodeFromAttributes(
     ...(identifier ? { identifier } : {}),
     ...(rect ? { rect } : {}),
     enabled: stringAttribute(attributes, 'enabled') !== 'false',
+    // ArkUI reports `checked` on every node; it is meaningful only on checkable controls.
+    ...(stringAttribute(attributes, 'checkable') === 'true'
+      ? { checked: stringAttribute(attributes, 'checked') === 'true' }
+      : {}),
     focused: stringAttribute(attributes, 'focused') === 'true',
+    ...(editable === undefined ? {} : { editable }),
     visibleToUser: stringAttribute(attributes, 'visible') !== 'false',
     hittable: stringAttribute(attributes, 'clickable') === 'true',
     depth,
@@ -396,19 +402,22 @@ function arkUiNodeFromAttributes(
   };
 }
 
+function arkUiIsTextEntryType(type: unknown): boolean {
+  return type === 'TextInput' || type === 'TextArea' || type === 'Search' || type === 'RichEditor';
+}
+
+function arkUiEditableState(attributes: Record<string, unknown>): boolean | undefined {
+  if (attributes.editable === false || attributes.editable === 'false') return false;
+  if (attributes.editable === true || attributes.editable === 'true') return true;
+  return arkUiIsTextEntryType(attributes.type) ? true : undefined;
+}
+
 /** Text entry widgets can expose their value through a descendant Text node. */
 function arkUiIsValueField(attributes: Record<string, unknown>): boolean {
-  switch (attributes.type) {
-    case 'TextInput':
-    case 'TextArea':
-    case 'Search':
-    case 'RichEditor':
-      return true;
-    default:
-      return [attributes.editable, attributes.password, attributes.secure].some(
-        (flag) => flag === true || flag === 'true',
-      );
-  }
+  if (arkUiIsTextEntryType(attributes.type)) return true;
+  return [attributes.editable, attributes.password, attributes.secure].some(
+    (flag) => flag === true || flag === 'true',
+  );
 }
 
 function arkUiNodeValue(attributes: Record<string, unknown>): string | undefined {

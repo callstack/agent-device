@@ -491,3 +491,80 @@ test('resolveRefLabel answers a HarmonyOS ref with its own row words', () => {
   // window's bridge view, 136 px above the back button (#4907).
   assert.equal(resolveRefLabel(backButton, nodes), 'Developer options');
 });
+
+test('collectArkUiNodes reports checked state only for checkable controls', () => {
+  const root = parseHarmonyLayout(JSON.stringify(harmonyDeveloperOptionsLayout()));
+  const { nodes } = collectArkUiNodes(root, { ...UNBOUNDED, maxNodes: 5_000 });
+
+  const usbDebugToggle = nodes.find((node) => node.identifier === 'entry_toggle_usb_debug');
+  const unlabelledToggle = nodes.find((node) => node.identifier === 'entry_toggle_unlabelled');
+  const titleText = nodes.find(
+    (node) => node.type === 'Text' && node.value === 'Developer options',
+  );
+
+  assert.equal(usbDebugToggle?.checked, true);
+  assert.equal(unlabelledToggle?.checked, false);
+  assert.equal(titleText?.checked, undefined);
+
+  // ArkUI emits `checked` on non-checkable nodes too; ignore it when `checkable` is not true.
+  const nonCheckable = parseHarmonyLayout(
+    JSON.stringify({
+      attributes: { type: 'root', bounds: '[0,0][1080,2340]' },
+      children: [
+        {
+          attributes: {
+            type: 'Button',
+            text: 'Save',
+            checkable: 'false',
+            checked: 'true',
+          },
+        },
+        {
+          attributes: {
+            type: 'Checkbox',
+            checkable: 'true',
+            checked: 'false',
+          },
+        },
+      ],
+    }),
+  );
+  const nonCheckableNodes = collectArkUiNodes(nonCheckable, {
+    ...UNBOUNDED,
+    maxNodes: 5_000,
+  }).nodes;
+  assert.equal(nonCheckableNodes.find((node) => node.type === 'Button')?.checked, undefined);
+  assert.equal(nonCheckableNodes.find((node) => node.type === 'Checkbox')?.checked, false);
+});
+
+test('collectArkUiNodes marks ArkUI editable fields as editable without flagging secure-only nodes', () => {
+  const root = parseHarmonyLayout(
+    JSON.stringify({
+      attributes: { type: 'root', bounds: '[0,0][1080,2340]' },
+      children: [
+        { attributes: { type: 'TextInput', text: 'hello' } },
+        { attributes: { type: 'TextInput', text: 'readonly', editable: 'false' } },
+        { attributes: { type: 'TextArea', text: 'locked', editable: false } },
+        { attributes: { type: 'Search', text: 'disabled-search', editable: 'false' } },
+        { attributes: { type: 'RichEditor', text: 'body' } },
+        { attributes: { type: 'Text', text: 'custom', editable: 'true' } },
+        { attributes: { type: 'Text', text: 'plain' } },
+        { attributes: { type: 'Text', text: 'masked-text', password: true } },
+        { attributes: { type: 'Button', text: 'masked-button', secure: 'true' } },
+        { attributes: { type: 'Button', text: 'Submit', clickable: 'true' } },
+      ],
+    }),
+  );
+
+  const { nodes } = collectArkUiNodes(root, { ...UNBOUNDED, maxNodes: 5_000 });
+  assert.equal(nodes.find((node) => node.value === 'hello')?.editable, true);
+  assert.equal(nodes.find((node) => node.value === 'readonly')?.editable, false);
+  assert.equal(nodes.find((node) => node.value === 'locked')?.editable, false);
+  assert.equal(nodes.find((node) => node.value === 'disabled-search')?.editable, false);
+  assert.equal(nodes.find((node) => node.type === 'RichEditor')?.editable, true);
+  assert.equal(nodes.find((node) => node.value === 'custom')?.editable, true);
+  assert.equal(nodes.find((node) => node.value === 'plain')?.editable, undefined);
+  assert.equal(nodes.find((node) => node.value === 'masked-text')?.editable, undefined);
+  assert.equal(nodes.find((node) => node.value === 'masked-button')?.editable, undefined);
+  assert.equal(nodes.find((node) => node.value === 'Submit')?.editable, undefined);
+});
