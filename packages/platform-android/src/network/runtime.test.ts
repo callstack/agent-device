@@ -15,10 +15,11 @@ const device: DeviceInfo = {
 };
 
 test('recovers inactive Android traffic for current and previous package pids before stale entries', async () => {
+  const command = vi.fn((request: HostCommandRequest) => commandResult(request, '222'));
   const result = await dumpAndroidNetworkTraffic(
     host({
       marker: { status: 'missing' },
-      command: (request) => commandResult(request, '222'),
+      command,
       appLogText: '01-01 00:00:00.000 D/App (99): GET https://stale.example.test status=200',
       logcat: [
         '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 111:com.example.app/u0a1',
@@ -31,6 +32,10 @@ test('recovers inactive Android traffic for current and previous package pids be
     new AbortController().signal,
   );
 
+  expect(command.mock.calls.map(([request]) => request.args)).toEqual([
+    expect.arrayContaining(['pidof', 'com.example.app']),
+    expect.arrayContaining(['logcat']),
+  ]);
   expect(result).toMatchObject({
     source: 'app-log',
     backend: 'android',
@@ -55,7 +60,10 @@ test('detects an active stream still bound to the previous Android pid', async (
         marker: { pid: 42, startTime: 'start', command: 'adb logcat --pid 111' },
       },
       command,
-      logcat: '01-01 00:00:02.000 D/App (222): GET https://fresh.example.test status=201',
+      logcat: [
+        '01-01 00:00:02.000 D/App (222): GET https://fresh.example.test status=201',
+        '01-01 00:00:03.000 D/Other (333): GET https://other.example.test status=200',
+      ].join('\n'),
     }),
     device,
     input({ appLogSnapshot: { state: 'active', startedAt: 1 } }),
@@ -63,8 +71,12 @@ test('detects an active stream still bound to the previous Android pid', async (
   );
 
   if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries.map((entry) => entry.url)).toEqual(['https://fresh.example.test']);
   expect(result.notes[0]).toContain('prior Android PID 111');
-  expect(command.mock.calls.some(([request]) => request.args.includes('logcat'))).toBe(true);
+  expect(command.mock.calls.map(([request]) => request.args)).toEqual([
+    expect.arrayContaining(['pidof', 'com.example.app']),
+    expect.arrayContaining(['logcat']),
+  ]);
 });
 
 test('keeps canonical traffic when optional logcat recovery fails', async () => {
