@@ -1,11 +1,7 @@
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import {
-  ensureBootedSimulator,
-  openIosSimulatorApp,
-  wasSimulatorRecentlyObservedBooted,
-} from '../simulator.ts';
-import { IOS_BOOT_TIMEOUT_MS, IOS_SIMULATOR_SHOW_TIMEOUT_MS } from '../config.ts';
+import { ensureBootedSimulator, wasSimulatorRecentlyObservedBooted } from '../simulator.ts';
+import { IOS_BOOT_TIMEOUT_MS } from '../config.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { runCmd } from '@agent-device/host-kit/command';
 import { IOS_TEST_SIMULATOR } from './apple-core-stub-helpers.ts';
@@ -79,19 +75,6 @@ test('ensureBootedSimulator opens Simulator after cold boot', async () => {
   );
 });
 
-test('openIosSimulatorApp opens Simulator', async () => {
-  mockRunCmdResponses({
-    'open -g -a Simulator': OK_RESULT,
-  });
-
-  await openIosSimulatorApp();
-
-  assert.deepEqual(
-    mockRunCmd.mock.calls.map(([cmd, args]) => [cmd, args.join(' ')]),
-    [['open', '-g -a Simulator']],
-  );
-});
-
 test('ensureBootedSimulator leaves the Simulator app alone when already booted', async () => {
   mockRunCmdResponses({
     'xcrun simctl list devices -j': simulatorListDevicesResult('Booted'),
@@ -105,25 +88,20 @@ test('ensureBootedSimulator leaves the Simulator app alone when already booted',
   );
 });
 
-test('openIosSimulatorApp times out instead of hanging indefinitely', async () => {
-  mockRunCmd.mockImplementation(async (cmd, args, options) => {
-    assert.equal(cmd, 'open');
-    assert.deepEqual(args, ['-g', '-a', 'Simulator']);
-    assert.equal(options?.timeoutMs, IOS_SIMULATOR_SHOW_TIMEOUT_MS);
-    throw new AppError('COMMAND_FAILED', 'open timed out after 10000ms', {
-      timeoutMs: options?.timeoutMs,
-    });
+test('ensureBootedSimulator resolves when the bounded Simulator window command times out', async () => {
+  mockRunCmdResponses({
+    'xcrun simctl list devices -j': simulatorStateSequence('Shutdown', 'Booted'),
+    'xcrun simctl boot sim-1': OK_RESULT,
+    'xcrun simctl bootstatus sim-1 -b': OK_RESULT,
+    'open -g -a Simulator': () => {
+      throw new AppError('COMMAND_FAILED', 'open timed out after 10000ms');
+    },
   });
 
-  await assert.rejects(
-    () => openIosSimulatorApp(),
-    (error: unknown) => {
-      assert.equal(error instanceof AppError, true);
-      assert.equal((error as AppError).code, 'COMMAND_FAILED');
-      assert.match((error as AppError).message, /open timed out after 10000ms/);
-      return true;
-    },
-  );
+  await ensureBootedSimulator(IOS_TEST_SIMULATOR);
+
+  const window = mockRunCmd.mock.calls.find(([cmd]) => cmd === 'open');
+  assert.equal(window?.[2]?.timeoutMs, 10_000);
 });
 
 function failedSimctlBoot(stderr: string): MockRunCmdResult {

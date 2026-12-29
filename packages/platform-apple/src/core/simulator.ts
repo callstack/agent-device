@@ -10,14 +10,11 @@ import {
   classifyBootFailure,
 } from '@agent-device/provision-kit/boot-diagnostics';
 
-import {
-  IOS_BOOT_TIMEOUT_MS,
-  IOS_SIMCTL_LIST_TIMEOUT_MS,
-  IOS_SIMULATOR_SHOW_TIMEOUT_MS,
-} from './config.ts';
+import { IOS_BOOT_TIMEOUT_MS, IOS_SIMCTL_LIST_TIMEOUT_MS } from './config.ts';
 import {
   buildSimctlArgsForDevice,
   isSimctlStateOff,
+  openIosSimulatorApp,
   readSimctlDeviceState,
   simctlBootRefusedAlreadyBooted,
 } from './simctl.ts';
@@ -57,14 +54,6 @@ export function requireSimulatorDevice(device: DeviceInfo, command: string): voi
   if (device.kind !== 'simulator') {
     throw new AppError('UNSUPPORTED_OPERATION', `${command} is only supported on iOS simulators`);
   }
-}
-
-export async function openIosSimulatorApp(options: SimulatorCommandOptions = {}): Promise<void> {
-  await runAppleToolCommand('open', ['-g', '-a', 'Simulator'], {
-    allowFailure: true,
-    signal: options.signal,
-    timeoutMs: IOS_SIMULATOR_SHOW_TIMEOUT_MS,
-  });
 }
 
 export async function ensureBootedSimulator(
@@ -189,8 +178,12 @@ export async function ensureBootedSimulator(
   }
 
   markSimulatorBooted(device);
-  // The booted device works without its window, so a slow Simulator app delays or fails nothing.
-  void openIosSimulatorApp({ signal: options.signal }).catch(() => {});
+  const { signal } = options;
+  openIosSimulatorApp(
+    ({ executable, args, timeoutMs }) =>
+      runAppleToolCommand(executable, args, { signal, timeoutMs }),
+    signal,
+  );
 }
 
 /**

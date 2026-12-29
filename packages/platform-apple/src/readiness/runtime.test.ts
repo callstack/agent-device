@@ -1,6 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import {
+  countDiagnosticEventsByPhase,
+  withDiagnosticsScope,
+} from '@agent-device/host-kit/diagnostics';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { platformRuntimeHostFixture } from '../runtime.fixtures.ts';
 import { ensureAppleReady } from './runtime.ts';
@@ -296,46 +300,50 @@ test('physical readiness forwards the request signal to the focused host port', 
   expect(ensureConnected).toHaveBeenCalledWith(expect.anything(), controller.signal);
 });
 
-test('cancellation while showing a booted simulator leaves it running', async () => {
-  const controller = new AbortController();
-  const { host, calls, showSimulator } = coldSimulatorHost({});
-  const reason = new Error('cancel reveal');
-  showSimulator.mockImplementationOnce(async () => {
-    controller.abort(reason);
-    return { exitCode: 0, stdout: '', stderr: '' };
-  });
-  await expect(ensureAppleReady(host, simulator(), controller.signal)).rejects.toBe(reason);
-  expect(calls.some(({ args }) => args.includes('shutdown'))).toBe(false);
-});
-
-test.each<[string, () => Promise<never>]>([
-  ['hangs', () => new Promise(() => {})],
+test.each<[string, number, () => Promise<never>]>([
+  ['hangs', 0, () => new Promise(() => {})],
   [
     'times out',
+    1,
     async () => {
       throw new Error('open timed out after 10000ms');
     },
   ],
-])('a boot succeeds while the Simulator window command %s', async (_label, window) => {
+])('a boot succeeds while the Simulator window command %s', async (_label, warnings, window) => {
   const { host, markBooted, showSimulator } = coldSimulatorHost({});
   showSimulator.mockImplementation(window);
 
-  const readied = await ensureAppleReady(host, simulator(), new AbortController().signal);
+  await withDiagnosticsScope({}, async () => {
+    const readied = await ensureAppleReady(host, simulator(), new AbortController().signal);
 
-  expect(readied.booted).toBe(true);
-  expect(markBooted).toHaveBeenCalledOnce();
-  expect(showSimulator).toHaveBeenCalledOnce();
+    expect(readied.booted).toBe(true);
+    expect(markBooted).toHaveBeenCalledOnce();
+    expect(showSimulator).toHaveBeenCalledOnce();
+    await vi.waitFor(() =>
+      expect(countDiagnosticEventsByPhase(['ios_simulator_window_failed'])).toBe(warnings),
+    );
+  });
 });
 
-test('canceling the request ends a Simulator window command that still runs', async () => {
+test('canceling the request ends the Simulator window command without a warning', async () => {
   const controller = new AbortController();
-  const { host, showSimulator } = coldSimulatorHost({});
+  const { host, calls, showSimulator } = coldSimulatorHost({});
+  const ended = vi.fn();
+  showSimulator.mockImplementation(async (_request?: unknown, signal?: AbortSignal) => {
+    await new Promise((resolve) => signal?.addEventListener('abort', resolve, { once: true }));
+    ended();
+    throw new Error('open was canceled');
+  });
 
-  await ensureAppleReady(host, simulator(), controller.signal);
-  const windowSignal = (showSimulator.mock.calls[0] as unknown[])[1] as AbortSignal;
-  controller.abort();
+  await withDiagnosticsScope({}, async () => {
+    await ensureAppleReady(host, simulator(), controller.signal);
+    controller.abort();
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
-  expect(windowSignal.aborted).toBe(true);
+    expect(countDiagnosticEventsByPhase(['ios_simulator_window_failed'])).toBe(0);
+    expect(calls.some(({ args }) => args.includes('shutdown'))).toBe(false);
+  });
 });
 
 test.each([

@@ -5,7 +5,11 @@ import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
 import { emitRequestProgress } from '@agent-device/host-kit/request';
-import { simctlBootRefusedAlreadyBooted, scopeSimctlArgsForDevice } from '../core/simctl.ts';
+import {
+  openIosSimulatorApp,
+  simctlBootRefusedAlreadyBooted,
+  scopeSimctlArgsForDevice,
+} from '../core/simctl.ts';
 import { getSimulatorState } from '../simulator-state.ts';
 
 /** Readiness reads exactly these host ports; the lifecycle binding composes the same subset. */
@@ -112,21 +116,18 @@ async function bootSimulator(
 ): Promise<boolean> {
   const deadlineAtMs = options.deadlineAtMs ?? Date.now() + BOOT_TIMEOUT_MS;
   let started = false;
-  let bootComplete = false;
   try {
     started = await startSimulatorBoot(host, device, signal, deadlineAtMs);
     await waitForSimulatorBoot(host, device, signal, deadlineAtMs);
-    bootComplete = true;
-    void showSimulator(host, signal).catch(() => {});
-    signal.throwIfAborted();
   } catch (error) {
-    if (started && !bootComplete && signal.aborted) await shutdownSimulator(host, device);
+    if (started && signal.aborted) await shutdownSimulator(host, device);
     signal.throwIfAborted();
     // The wait ended past its deadline: report the budget, not whichever tool call it cut short.
     // The Simulator keeps booting so the next attempt finds it further along or ready.
-    if (!bootComplete && Date.now() >= deadlineAtMs) throw bootDeadlineError(device, error);
+    if (Date.now() >= deadlineAtMs) throw bootDeadlineError(device, error);
     throw error;
   }
+  openIosSimulatorApp((command) => host.commands.run(command, signal), signal);
   return started;
 }
 
@@ -201,14 +202,6 @@ async function simulatorState(
   signal: AbortSignal,
 ): Promise<string | null> {
   return await getSimulatorState(host.appleTools, device, signal, LIST_TIMEOUT_MS);
-}
-
-/** Cosmetic: the booted device works without its window, so no caller waits for it or its failure. */
-async function showSimulator(host: AppleReadinessHost, signal: AbortSignal): Promise<void> {
-  await host.commands.run(
-    { executable: 'open', args: ['-g', '-a', 'Simulator'], allowFailure: true, timeoutMs: 10_000 },
-    signal,
-  );
 }
 
 async function shutdownSimulator(host: AppleReadinessHost, device: DeviceInfo): Promise<void> {
