@@ -111,15 +111,16 @@ only if all of these conditions are true:
 - The app's frame fills the lit panel in the same scale.
 
 During a fold, both panels are lit, so the reader refuses.
-For such a read, the reader keeps the identity of the accepted panel, and proves the same panel again before each
-continuation and after acquisition. If the app then fills another panel, the reader refuses the read.
+For such a read, the reader keeps the identity of the accepted panel and whether it is turned, and proves both again
+before each continuation and after acquisition. If the app then fills another panel, or the panel turned through a
+quarter, the reader refuses the read.
 The two frames stay upright when the interface turns, but the app's windows turn.
-If the lit panel reports `rot90` or `rot270`, the reader returns `window-coordinate-space-unresolved` before
-it reads the tree, and landscape stays on XCTest.
+If the lit panel reports `rot90` or `rot270`, the app's first window must span the panel turned through a quarter.
+The nodes below that window already use its space, so the reader publishes the window's box as the root's box.
 `CADisplay` caches this orientation, so the reader updates that panel's display before each read of it.
 The reader reads the orientation only of the secondary panel that the app fills, never on another frame mismatch.
-An unknown orientation proves nothing. The reader then reads the tree, and returns the same refusal if the first
-window does not span the upright panel.
+An unknown orientation counts as upright. If the first window does not span the panel as it is turned, such as in a
+Split View pane, the reader returns `window-coordinate-space-unresolved`.
 The host cannot replace this check: it accepts a turned SwiftUI app and a Split View pane, because neither has a
 window that is the quarter turn of the viewport that the host reads.
 
@@ -147,6 +148,7 @@ The only cheap service read is device orientation, which differs from the app's 
 Thus, the host decoder counts window roots that report the app's box turned through a quarter.
 If it finds one, it refuses the capture (`window-coordinate-space-unresolved`, kind `unsupported`), and the route uses the runner, which reads the orientation.
 This refusal is evidence about the screen, so it has capture scope.
+On an unfolded iPhone Duo, the reader already gave the root the box of the turned first window, so the decoder does not refuse a full-screen landscape app there ([Window placement](#window-placement)).
 
 ## Tree changes between reads
 
