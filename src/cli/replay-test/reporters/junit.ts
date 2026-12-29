@@ -1,8 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ReplaySuiteResult, ReplaySuiteTestResult } from '@agent-device/contracts/replay';
+import type {
+  ReplayScriptSourceBundle,
+  ReplaySuiteResult,
+  ReplaySuiteTestResult,
+} from '@agent-device/contracts/replay';
+import { readFileIdentity } from '@agent-device/host-kit/file';
 import { expandUserHomePath } from '@agent-device/host-kit/path-resolution';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, errorMessage } from '@agent-device/kernel/errors';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
 import type { ReplayTestReporter } from './types.ts';
 import {
@@ -20,13 +25,46 @@ import {
   type FailedReplayTestResult,
 } from './format.ts';
 
+type JunitOutput = { path: string; sourcePaths: string[] };
+const junitOutputs = new WeakMap<ReplayTestReporter, JunitOutput>();
+
 export function createJunitReplayTestReporter(reportPath: string | undefined): ReplayTestReporter {
-  const outputPath = readJunitReportPath(reportPath);
-  return {
+  const output: JunitOutput = { path: readJunitReportPath(reportPath), sourcePaths: [] };
+  const reporter: ReplayTestReporter = {
     name: 'junit',
-    onSuiteEnd: (suite) => writeReplayJunitReport(outputPath, suite),
+    onSuiteEnd: (suite) => writeReplayJunitReport(output, suite),
     getExitCode: getReplayTestExitCode,
   };
+  junitOutputs.set(reporter, output);
+  return reporter;
+}
+
+export function protectJunitSources(
+  reporters: ReplayTestReporter[],
+  sources: readonly ReplayScriptSourceBundle[],
+): void {
+  for (const reporter of reporters) {
+    const output = junitOutputs.get(reporter);
+    if (!output) continue;
+    output.sourcePaths = sources.flatMap((source) => Object.keys(source.files));
+    try {
+      assertSeparateJunitOutput(output);
+    } catch (error) {
+      throw junitReportError(output.path, error);
+    }
+  }
+}
+
+function assertSeparateJunitOutput(output: JunitOutput): void {
+  const identity = readFileIdentity(output.path);
+  if (
+    identity !== undefined &&
+    output.sourcePaths.some((file) => readFileIdentity(file) === identity)
+  ) {
+    throw new AppError('INVALID_ARGS', 'A JUnit report cannot overwrite a test script.', {
+      hint: 'Choose a different output file for --report-junit or --reporter junit:<path>.',
+    });
+  }
 }
 
 function readJunitReportPath(reportPath: string | undefined): string {
@@ -37,18 +75,24 @@ function readJunitReportPath(reportPath: string | undefined): string {
   );
 }
 
-function writeReplayJunitReport(reportPath: string, suite: ReplaySuiteResult): void {
-  const directory = path.dirname(reportPath);
+function writeReplayJunitReport(output: JunitOutput, suite: ReplaySuiteResult): void {
+  const reportPath = output.path;
   try {
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(reportPath, buildReplayJunitXml(suite), 'utf8');
+    fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+    const xml = buildReplayJunitXml(suite);
+    assertSeparateJunitOutput(output);
+    fs.writeFileSync(reportPath, xml, 'utf8');
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new AppError(
-      'COMMAND_FAILED',
-      `Failed to write JUnit report to ${reportPath}: ${message}`,
-    );
+    throw junitReportError(reportPath, error);
   }
+}
+
+function junitReportError(reportPath: string, error: unknown): AppError {
+  if (error instanceof AppError) return error;
+  return new AppError(
+    'COMMAND_FAILED',
+    `Failed to write JUnit report to ${reportPath}: ${errorMessage(error)}`,
+  );
 }
 
 function buildReplayJunitXml(suite: ReplaySuiteResult): string {

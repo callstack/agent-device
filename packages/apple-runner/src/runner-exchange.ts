@@ -3,7 +3,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { Deadline, emitDiagnostic, withDiagnosticTimer } from './host.ts';
 import {
   waitForRunner,
-  RUNNER_STARTUP_TIMEOUT_MS,
+  resolveDefaultRunnerStartupTimeoutMs,
   type RunnerConnectionSession,
 } from './runner-startup-transport.ts';
 import { sendRunnerCommandOnce, throwIfCanceledBeforeSend } from './runner-transport.ts';
@@ -648,8 +648,12 @@ function markRunnerPreflightError(error: unknown, details: Record<string, unknow
  * session's launch budget, never a fresh one per joiner. A session with no recorded launch (a
  * fixture, or one registered before the deadline existed) falls back to the default budget.
  */
-export function readRunnerStartupTimeoutMs(session: Pick<RunnerSession, 'launchDeadline'>): number {
+export function readRunnerStartupTimeoutMs(
+  session: Pick<RunnerSession, 'launchDeadline'> & {
+    device?: Pick<DeviceInfo, 'kind' | 'platform' | 'target' | 'appleOs'>;
+  },
+): number {
   const launchDeadline = session.launchDeadline;
-  if (!launchDeadline) return RUNNER_STARTUP_TIMEOUT_MS;
+  if (!launchDeadline) return resolveDefaultRunnerStartupTimeoutMs(session.device);
   return Math.max(0, Math.floor(launchDeadline.remainingMs()));
 }

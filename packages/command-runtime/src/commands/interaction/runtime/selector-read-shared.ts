@@ -28,7 +28,7 @@ import type { SelectorPipelineOutcome } from '@agent-device/selectors/selector-p
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import { elementMatchCandidateDetails } from '@agent-device/capture-kit/snapshot-lines';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
-import { extractReadableText } from '@agent-device/capture-kit/text-surface';
+import { extractReadableText } from '@agent-device/contracts/snapshot';
 import { toBackendContext } from '../../runtime-common.ts';
 import { findNodeByLabel } from './selector-read-utils.ts';
 
@@ -136,13 +136,18 @@ export function refuseClippedText(node: Pick<SnapshotNode, 'textClipped'>): void
   );
 }
 
+/**
+ * Several matches answer with the text they share. A live read at one of them can return another
+ * element's text, so only a single match is read live.
+ */
 export async function readText(
   runtime: AgentDeviceRuntime,
   capture: CapturedSnapshot,
   node: SnapshotNode,
+  matches = 1,
 ): Promise<string> {
   refuseClippedText(node);
-  if (runtime.backend.readText) {
+  if (matches === 1 && runtime.backend.readText) {
     const result = await runtime.backend.readText(
       toBackendContext(runtime, {
         session: capture.sessionName,
@@ -235,16 +240,15 @@ function selectorAmbiguousFailure(
       selector,
       // No `find '<selector>' list` echo here: an authored label can contain a
       // single quote, and a hard single-quoted re-run command is not CLI-safe.
-      hint: `Narrow the selector with role/id/longer text, or act on a printed candidate with a command that takes refs, such as press.`,
+      hint: `Narrow the selector with role/id/longer text, list every match with find text "<text>" list, or act on a printed candidate with a command that takes refs, such as press.`,
     },
   );
 }
 
 /**
  * The shared failure door for the observation reads that refuse to guess which
- * element they mean (`is` predicates other than `exists`/`absent`, and
- * `get attrs` — both `readUnique` rows). The pipeline reports three distinct
- * refusals and they are three different facts about the screen, so the door
+ * element they mean (the `readUnique` and `readText` rows). The pipeline reports
+ * three distinct refusals and they are three different facts about the screen, so the door
  * keys on the outcome kind, never on message text:
  *
  * - `none` — nothing matched: `selector_not_found`, which genuinely means the

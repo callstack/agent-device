@@ -103,7 +103,7 @@ const PROVIDER_FLAG_SPECS: Record<ProviderProfileField, ProviderFlagSpec> = {
   providerNetworkLogs: {
     type: 'boolean',
     usageDescription:
-      'Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture',
+      'Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures; after a remote or proxy close, they also print the id of a redacted download if one could be prepared. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR on the daemon host holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture',
   },
   providerNetworkHosts: {
     type: 'string',
@@ -376,6 +376,16 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'disconnectAll',
+    names: ['--all'],
+    type: 'boolean',
+    usageLabel: '--all',
+    usageDescription:
+      'Disconnect: release every remote connection saved in the state directory, also a booking that a stopped connect left',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'clean',
     names: ['--clean'],
     type: 'boolean',
@@ -420,7 +430,8 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--max-usd'],
     type: 'string',
     usageLabel: '--max-usd <decimal>',
-    usageDescription: 'Connect cloud: cap the charge for this session in USD, for example 0.50',
+    usageDescription:
+      'Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50',
     projectConfig: false,
     recorded: false,
   },

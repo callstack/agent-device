@@ -18,7 +18,6 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import {
-  type RecordingMarker,
   type ScreenRecordingLiveSnapshot,
   type ScreenRecordingRuntimeOperations,
   type ScreenRecordingStartInput,
@@ -98,7 +97,6 @@ export function createHarmonyScreenRecordingOperations(params: {
         (checkpoint.scope === 'device' || checkpoint.scope === 'system') &&
         typeof checkpoint.recordOnlySession === 'boolean'
       ) {
-        const markers = readCheckpointMarkers(checkpoint.markers);
         const handle = harmonyRecordingHandle(
           host,
           device,
@@ -111,7 +109,6 @@ export function createHarmonyScreenRecordingOperations(params: {
             recordOnlySession: checkpoint.recordOnlySession,
             showTouches: false,
             gestureEvents: [],
-            ...(markers ? { markers } : {}),
             ...(typeof checkpoint.appBundleId === 'string'
               ? {
                   activeSessionApp: {
@@ -262,9 +259,6 @@ function stoppedRecordingCheckpoint(
     startedAt: current.startedAt,
     scope: current.scope,
     recordOnlySession: current.recordOnlySession,
-    ...(current.markers?.length
-      ? { markers: current.markers.map((marker) => ({ tMs: marker.tMs, label: marker.label })) }
-      : {}),
     ...(current.activeSessionApp
       ? {
           appBundleId: current.activeSessionApp.bundleId,
@@ -273,23 +267,6 @@ function stoppedRecordingCheckpoint(
       : {}),
     ...(current.clientOutPath ? { clientOutPath: current.clientOutPath } : {}),
   };
-}
-
-function readCheckpointMarkers(value: unknown): readonly RecordingMarker[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const markers: RecordingMarker[] = [];
-  for (const entry of value) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const candidate = entry as Record<string, unknown>;
-    if (
-      typeof candidate.tMs === 'number' &&
-      Number.isFinite(candidate.tMs) &&
-      typeof candidate.label === 'string'
-    ) {
-      markers.push({ tMs: candidate.tMs, label: candidate.label });
-    }
-  }
-  return markers.length > 0 ? markers : undefined;
 }
 
 async function resumeHarmonyExport(
@@ -387,9 +364,9 @@ async function exportHarmonyRecording(
     if (pulled.exitCode !== 0) throw new Error('failed to retrieve HarmonyOS recording');
     const finalization = await host.screenRecording.finalize.complete({
       outputPath: snapshot.outPath,
+      startedAt: snapshot.startedAt,
       showTouches: false,
       gestureEvents: snapshot.gestureEvents,
-      ...(snapshot.markers?.length ? { markers: snapshot.markers } : {}),
       targetLabel: 'HarmonyOS recording',
     });
     if (progress) {

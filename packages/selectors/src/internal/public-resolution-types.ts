@@ -83,4 +83,6 @@ export type SelectorMatchOptions = {
 export type SelectorResolutionOptions = SelectorMatchOptions & {
   requireUnique?: boolean;
   disambiguateAmbiguous?: boolean;
+  /** Several matches that all show one text resolve to the first of them. */
+  acceptSharedText?: boolean;
 };

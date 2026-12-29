@@ -174,8 +174,8 @@ test('rejects an unavailable exact-owner fact before binding', async () => {
     refusal: {
       code: 'UNSUPPORTED_OPERATION',
       message:
-        '--actions requires an iOS simulator: custom actions are unavailable on this android/emulator target.',
-      hint: 'Re-run without --actions, or target an iOS simulator.',
+        '--actions requires an iOS simulator or a physical iPhone or iPad: custom actions are unavailable on this android/emulator target.',
+      hint: 'Re-run without --actions, or target an iOS simulator or a physical iPhone or iPad.',
       details: { reason: 'owner-capability-missing' },
     },
   });

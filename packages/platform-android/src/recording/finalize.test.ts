@@ -64,11 +64,13 @@ test('writes terminal coordinates before removing a fenced Android artifact', as
 
 test('serves the export from a copy of the collected chunk and retires the copy', async () => {
   const files = recordingFileStore();
+  let finalizedStartedAt: number | undefined;
   const host = recordingHost({
     files,
     finalize: {
-      complete: async ({ outputPath }: { outputPath: string }) => {
+      complete: async ({ outputPath, startedAt }: { outputPath: string; startedAt: number }) => {
         expect(files.exists(outputPath)).toBe(true);
+        finalizedStartedAt = startedAt;
         return {};
       },
     },
@@ -83,10 +85,11 @@ test('serves the export from a copy of the collected chunk and retires the copy'
       evidence: evidenceFor([REMOTE_CHUNK]),
       manifestPath: '/sdcard/agent-device-recording-active.json',
       recording: snapshot(input, 1),
-      startedAtMs: 1,
+      startedAtMs: 1_700_000_000_789,
     }),
   ).resolves.toMatchObject({ status: 'completed' });
 
+  expect(finalizedStartedAt).toBe(1_700_000_000_789);
   expect(files.exists('/tmp/capture.mp4')).toBe(true);
   expect(files.exists('/tmp/capture.collected.mp4')).toBe(false);
 });

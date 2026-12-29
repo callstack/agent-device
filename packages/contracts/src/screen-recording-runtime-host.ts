@@ -7,7 +7,7 @@ import type {
   ManagedProcessOwnership,
   OwnedProcessRecordWriter,
 } from './platform-runtime-host.ts';
-import type { RecordingGestureEvent, RecordingMarker } from './screen-recording-runtime.ts';
+import type { RecordingGestureEvent } from './screen-recording-runtime.ts';
 
 /** A long-lived native recorder process. It deliberately carries no request scope. */
 export type ScreenRecordingBackgroundProcess = Readonly<{
@@ -299,9 +299,9 @@ export type ScreenRecordingFinalizer = Readonly<{
   complete(
     input: Readonly<{
       outputPath: string;
+      startedAt: number;
       showTouches: boolean;
       gestureEvents: readonly RecordingGestureEvent[];
-      markers?: readonly RecordingMarker[];
       exportQuality?: RecordingExportQuality;
       /** The touch overlay renders at no more frames a second than this. */
       fps?: number;

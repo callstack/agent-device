@@ -104,9 +104,8 @@ export type AudioOptions = DeviceCommandBaseOptions & {
 };
 
 export type RecordOptions = AgentDeviceRequestOverrides & {
-  action: 'start' | 'stop' | 'mark';
+  action: 'start' | 'stop';
   path?: string;
-  label?: string;
   fps?: number;
   quality?: RecordingExportQuality;
   hideTouches?: boolean;

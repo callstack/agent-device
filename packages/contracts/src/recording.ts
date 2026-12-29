@@ -78,17 +78,10 @@ export type RecordingEndedStopCommandResult = {
   warning: string;
 };
 
-export type RecordingMarkCommandResult = {
-  recording: 'marked';
-  label: string;
-  tMs: number;
-};
-
 export type RecordingCommandResult =
   | RecordingStartCommandResult
   | RecordingStopCommandResult
-  | RecordingEndedStopCommandResult
-  | RecordingMarkCommandResult;
+  | RecordingEndedStopCommandResult;
 
 export type TraceCommandResult =
   | {

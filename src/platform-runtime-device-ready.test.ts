@@ -42,7 +42,7 @@ test('an iOS simulator is readied by booting it through the Apple simulator leaf
 
   await expect(ensureLocalPlatformDeviceReady(device, signal)).resolves.toBe(true);
 
-  expect(mockEnsureBootedSimulator).toHaveBeenCalledExactlyOnceWith(device);
+  expect(mockEnsureBootedSimulator).toHaveBeenCalledExactlyOnceWith(device, { signal });
 });
 
 test('a physical iOS device is readied by checking its connection tunnel', async () => {

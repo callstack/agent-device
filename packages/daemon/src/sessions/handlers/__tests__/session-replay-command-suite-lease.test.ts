@@ -4,7 +4,7 @@ import { daemonPlatformServicesFixture } from '../../../__tests__/support/platfo
 import { expect, test, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DeviceLease } from '@agent-device/contracts/device';
+import type { DeviceLease, ProviderLeaseRelease } from '@agent-device/contracts/device';
 import { handleSessionCommands } from '../../../__tests__/support/handlers/session-command-harness.ts';
 import { fakeCreateCommandSurface } from '../../../__tests__/support/command-surface-fake.ts';
 import { makeAndroidSession } from '../../../__tests__/support/session-factories.ts';
@@ -22,12 +22,22 @@ import {
 
 bindTestCommandHost();
 
-test.each(['uncontended', 'retry', 'replacement'] as const)(
-  'suite-owned test-session close respects its pinned lifetime with %s cleanup',
-  async (cleanup) => {
+test.each([
+  { cleanup: 'uncontended', client: 'local', internal: {}, writes: 0 },
+  { cleanup: 'uncontended', client: 'remote', internal: { publicNetworkOnly: true }, writes: 1 },
+  { cleanup: 'retry', client: 'local', internal: {}, writes: 0 },
+  { cleanup: 'replacement', client: 'local', internal: {}, writes: 0 },
+] as const)(
+  'suite-owned test-session close respects its pinned lifetime with $cleanup cleanup for a $client client',
+  async ({ cleanup, internal, writes }) => {
     const sessionStore = makeSessionStore();
     const leaseRegistry = new LeaseRegistry();
-    const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
+    const write = vi.fn(async (destination: string) => fs.writeFileSync(destination, '{}'));
+    const release = vi.fn(async (_lease: DeviceLease): Promise<ProviderLeaseRelease> => ({
+      release: 'confirmed',
+      provider: { cloudArtifacts: { provider: 'proxy', status: 'ready', cloudArtifacts: [] } },
+      download: { kind: 'network', fileName: 'network.har', write },
+    }));
     const root = mkdtempForTestSync('agent-device-test-suite-provider-lease-');
     fs.writeFileSync(path.join(root, '01-open.ad'), 'context platform=android\nopen "Settings"\n');
     const lease = leaseRegistry.allocateLease({
@@ -70,6 +80,7 @@ test.each(['uncontended', 'retry', 'replacement'] as const)(
         positionals: [root],
         meta: { cwd: root, requestId: 'suite-provider-lease', leaseId: lease.leaseId },
         flags: {},
+        internal,
       },
       sessionName: 'default',
       logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
@@ -97,6 +108,7 @@ test.each(['uncontended', 'retry', 'replacement'] as const)(
     });
 
     expect(expectOkData(response).passed).toBe(1);
+    expect(write).toHaveBeenCalledTimes(writes);
     if (cleanup === 'replacement') {
       expect(deviceAcquisitions).toBe(1);
       expect(release).not.toHaveBeenCalled();

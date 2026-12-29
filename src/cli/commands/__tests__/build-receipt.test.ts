@@ -248,7 +248,7 @@ test('the lease renews while receipt access is pending', async () => {
   vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   try {
     await expect(
-      sendBuild(host, { ...approval, leaseId }, client, async () => {
+      sendBuild(host, { ...approval, leaseId }, client, [], async () => {
         await vi.advanceTimersByTimeAsync(500);
         expect(beats).toEqual([0]);
         process.listeners('SIGINT').at(-1)!('SIGINT');
@@ -375,10 +375,10 @@ test('a replaced booking cannot receive the previous build receipt', async () =>
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test('a preview on a saved cloud session stays offline', async () => {
+test('a preview for a named builder on a saved cloud session stays offline', async () => {
   const { fetch, options } = await booking();
   fetch.mockClear();
-  const result = await runCliCapture(['build', '--json'], options);
+  const result = await runCliCapture(['build', '--builder', 'fake', '--json'], options);
   expect(result.code, result.stdout).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });

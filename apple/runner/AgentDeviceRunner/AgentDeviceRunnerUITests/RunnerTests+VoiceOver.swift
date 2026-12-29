@@ -1,4 +1,5 @@
 import XCTest
+import AgentDeviceSnapshotPresentation
 
 extension Command {
   var needsVoiceOverForeground: Bool {
@@ -10,11 +11,6 @@ extension Command {
 }
 
 extension RunnerTests {
-  static func voiceOverFillsDisplay(_ frame: CGRect, portrait: CGSize) -> Bool {
-    guard frame.origin == .zero, !frame.isEmpty else { return false }
-    return frame.size == portrait || frame.size == CGSize(width: portrait.height, height: portrait.width)
-  }
-
   var voiceOverAppUnavailable: Response {
     Response(ok: false, error: ErrorPayload(
       code: RunnerWireErrorCode.voiceoverAppNotForeground,
@@ -69,11 +65,13 @@ extension RunnerTests {
 
     // Physical devices can omit the primary AX app. Require a full-screen XCTest
     // frame and an independent hit test in the target process on the only display.
-    guard let screen = soleDisplayPortraitSize(), let frame = heldAppFrame(app: target),
-      Self.voiceOverFillsDisplay(frame, portrait: screen),
+    guard let portraitSize = soleDisplayPortraitSize(),
+      SystemOverlayOwnershipPolicy.fillsScreen(heldAppFrame(app: target), portraitSize: portraitSize),
       let pid = Self.processIdentifier(of: target)
     else { return false }
-    let center = CGPoint(x: frame.midX, y: frame.midY)
+    // The center is the same screen point in every orientation.
+    let center = SurfacePoint<NativeDigitizerSpace>(
+      CGPoint(x: portraitSize.width / 2, y: portraitSize.height / 2))
     return RunnerAXSnapshotBridge.processIdentifierOfElement(at: center) == pid
       && target.state == .runningForeground
   }

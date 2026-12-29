@@ -2,7 +2,7 @@ import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { DisambiguationTiebreak } from '@agent-device/contracts/interaction';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
-import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
+import { createSnapshotVisibility, sharedReadableText } from '@agent-device/contracts/snapshot';
 import { matchesSelector } from './match.ts';
 import type { Selector, SelectorChain } from './parse.ts';
 import type {
@@ -66,7 +66,9 @@ export function resolveSelectorChainDomain(
     diagnostics.push({ selector: selector.raw, matches: summary.count });
     if (summary.count === 0 || !summary.firstNode) continue;
     firstMatch ??= { selector, selectorIndex: i, matchedNodes: summary.candidates };
-    if (requireUnique && summary.count !== 1) {
+    const answersOneText =
+      options.acceptSharedText && sharedReadableText(summary.candidates) !== undefined;
+    if (requireUnique && summary.count !== 1 && !answersOneText) {
       if (!options.disambiguateAmbiguous || !summary.disambiguated || !summary.tiebreak) continue;
       return {
         matchedNodes: summary.candidates,
@@ -154,10 +156,10 @@ export function listSelectorChainMatches(
 }
 
 const SELECTOR_NO_MATCH_HINT =
-  'Selector text/label values match exactly (quote multi-word values: text="Sign in"). Run snapshot -i to see current elements and refs, or use find <text> for contains matching.';
+  'Selector text/label values match exactly (quote multi-word values: text="Sign in"). Run snapshot -i to see current elements and refs, or use find text "<text>" list for contains matching.';
 
 const SELECTOR_NOT_UNIQUE_HINT =
-  'Add more terms to disambiguate (e.g. role=button text="Sign in"), use an @ref from snapshot -i, or use find <text> --first/--last.';
+  'Add more terms to disambiguate (e.g. role=button text="Sign in") or use an @ref from snapshot -i; find text "<text>" list shows the candidates.';
 
 export const STALE_REF_HINT =
   'Snapshot refs expire when the UI changes. Run snapshot -i and retry with a fresh @ref.';

@@ -107,9 +107,8 @@ extension RunnerTests {
       target: TextEntryTarget(
         element: textField,
         refreshPoint: nil,
-        prefersFocusedElement: false,
-        contentTranslation: .none,
-        fromTapWitness: true
+        origin: .tapWitness,
+        contentTranslation: .none
       ),
       text: "\n",
       delaySeconds: 0,
@@ -170,7 +169,7 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-events"].label, "1")
     XCTAssertEqual(editableTextValue(for: textField, treatingPlaceholderAsEmpty: true), "")
     XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.wireCode)
     XCTAssertEqual(response.error?.hint, "Inspect the resulting screen before entering more text.")
   }
 
@@ -192,7 +191,7 @@ extension RunnerTests {
 
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-events"].label, "1")
     XCTAssertEqual(textField.value as? String, "12345")
-    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.wireCode)
   }
 
   @MainActor
@@ -221,7 +220,7 @@ extension RunnerTests {
     try tapHardwareKeyboardInput(commandId: "tap-late-echo")
     try skipUnlessSoftwareKeyboardIsHidden()
     let target = TextEntryTarget(
-      element: textField, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none
+      element: textField, refreshPoint: nil, contentTranslation: .none
     )
     var reads = 0
     var reader = TextEntryReader(target: target) { _ in
@@ -589,9 +588,8 @@ extension RunnerTests {
       target: TextEntryTarget(
         element: nil,
         refreshPoint: nil,
-        prefersFocusedElement: true,
-        contentTranslation: .none,
-        fromTapWitness: true
+        origin: .focusedInput,
+        contentTranslation: .none
       ),
       text: text,
       delaySeconds: 0,

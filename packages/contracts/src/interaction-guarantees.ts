@@ -550,12 +550,11 @@ export const INTERACTION_DISPATCH_PATHS: Record<InteractionPathId, InteractionPa
   },
   'find-focus-dispatch': {
     description:
-      'Mutating `find <locator> focus`, and the focus leg of `find <locator> type`: find captures its own tree, ranks its own candidate set, runs the node stages its `findAct` row declares, then dispatches a point focus itself (`type` then dispatches the text) instead of re-entering the interaction leaf. `find click`/`find fill` are NOT this path — they hand the resolved node to `runtime-ref` as a pre-resolved target (#1654). `focus <x> <y>` shares only `executeFocusPoint`; it is a generic-route command that never enters the interaction leaf and no row of this matrix classifies. Every cell below classifies what the `findAct` row plus this seam actually run, not what the acting rows run.',
+      'Mutating `find <locator> focus`, and the focus leg of `find <locator> type`: find captures its own tree, ranks its own candidate set, runs the node stages its `findAct` row declares, then dispatches focus directly. Managed web uses the resolved element ref. Native platforms use the point. `type` then dispatches the text. `find click`/`find fill` are NOT this path — they hand the resolved node to `runtime-ref` as a pre-resolved target (#1654). `focus <x> <y>` shares only `executeFocusPoint`; it is a generic-route command that never enters the interaction leaf and no row of this matrix classifies. Every cell below classifies what the `findAct` row plus this seam actually run, not what the acting rows run.',
     commands: ['find'],
     guarantees: {
-      // find's own ranking, but under the same ambiguity contract the runtime paths use: one
-      // `reject-candidates` policy row (#1625), `--first`/`--last` the only narrowing, and
-      // `preferOnscreenMatches` as the tie-break rather than a geometry-wins rule.
+      // Native platforms prefer on-screen matches. Web keeps snapshot order. Both require
+      // explicit narrowing with `--first` or `--last` when multiple matches remain (#1625).
       disambiguation: {
         kind: 'runtime',
         via: 'packages/daemon/src/execution/interaction/internal/find-match-resolution.ts#resolveFindMatch',
@@ -564,16 +563,13 @@ export const INTERACTION_DISPATCH_PATHS: Record<InteractionPathId, InteractionPa
         kind: 'runtime',
         via: 'packages/selectors/src/selector-pipeline.ts#runNodePipelineStages',
       },
-      // #2622: the seam dispatches the point itself, so the shared #2589 guard runs here rather
-      // than at the interaction leaf's door. Same refusal, same typed details, measured at the
-      // point the seam dispatches.
+      // #2622: focus runs the shared #2589 keyboard guard here because it bypasses the acting leaf.
       keyboardOcclusion: {
         kind: 'runtime',
         via: 'packages/selectors/src/keyboard-occlusion.ts#assertTapTargetClearOfVisibleKeyboard',
       },
-      // `findAct` declares `offscreen: "ignore"` so find can rank across the whole tree and prefer an
-      // on-screen match (#1625). The seam then applies the acting paths' rule, with the same `@ref`
-      // refusal shape and the same conditional #1542 live-read rescue, to the node it would focus.
+      // After ranking, apply the acting paths' rule to the focus target, with the same
+      // `@ref` refusal shape and conditional #1542 live-read rescue.
       offscreen: {
         kind: 'runtime',
         via: 'packages/selectors/src/interaction-offscreen.ts#throwIfOffscreenTarget',

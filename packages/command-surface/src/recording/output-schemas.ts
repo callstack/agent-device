@@ -92,14 +92,6 @@ export const RECORDING_COMMAND_OUTPUT_SCHEMAS = {
         },
         ['recording', 'reason', 'recorder', 'artifactStatus', 'artifacts', 'warning'],
       ),
-      objectSchema(
-        {
-          recording: constSchema('marked'),
-          label: stringSchema(),
-          tMs: numberSchema(),
-        },
-        ['recording', 'label', 'tMs'],
-      ),
     ],
   },
   trace: {

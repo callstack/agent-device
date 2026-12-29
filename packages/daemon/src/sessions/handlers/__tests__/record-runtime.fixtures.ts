@@ -143,10 +143,6 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
   let currentOutPath = '';
   let currentClientOutPath: string | undefined;
   const skipOverlay: Mock<() => void> = vi.fn();
-  const markers: Array<{ tMs: number; label: string }> = [];
-  const appendMarker: Mock<(marker: { tMs: number; label: string }) => void> = vi.fn((marker) => {
-    markers.push(marker);
-  });
   const handle = {
     inspect: () => ({
       backend: 'adb screenrecord',
@@ -157,10 +153,8 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
       showTouches: true,
       recordOnlySession: false,
       gestureEvents: [],
-      ...(markers.length ? { markers: [...markers] } : {}),
     }),
     appendGestureEvents: () => {},
-    appendMarker,
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},

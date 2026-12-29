@@ -57,6 +57,11 @@ export async function createIosSettingsWorld(): Promise<IosSettingsWorld> {
         command: 'tap',
         x: 196,
         y: 122,
+        coordinateTapTextInputEvidence: {
+          targetBundleId: 'com.apple.Preferences',
+          point: { x: 196, y: 122 },
+          textInputRects: [],
+        },
         synthesized: true,
         appBundleId: 'com.apple.Preferences',
       },
@@ -347,6 +352,11 @@ export const IOS_SETTLED_CLICK_TAP = {
   command: 'tap',
   x: 201,
   y: 428,
+  coordinateTapTextInputEvidence: {
+    targetBundleId: 'com.apple.Preferences',
+    point: { x: 201, y: 428 },
+    textInputRects: [],
+  },
   synthesized: true,
   appBundleId: 'com.apple.Preferences',
 } as const;

@@ -762,11 +762,17 @@ test('runtime find list on a unique match still lists instead of acting', async 
   );
 });
 
-// #4685: a text-locator value read sees every match (its capture is not scoped to the first one)
-// and shares the mutating find's refusal, so `get text` cannot silently read one of several rows.
+// #4685: a text-locator value read sees every match (its capture is not scoped to the first one),
+// so `get text` cannot silently read one of several rows with different texts.
 test('runtime find get text refuses several text matches unless --first or --last picks one', async () => {
   const device = createSelectorDevice(
-    makeSnapshotState([APPLICATION, followButton(1, 0), followButton(2, 90), followButton(3, 180)]),
+    makeSnapshotState([
+      APPLICATION,
+      ...['Follow Ann', 'Follow Ben', 'Follow Cat'].map((label, row) => ({
+        ...followButton(row + 1, row * 90),
+        label,
+      })),
+    ]),
   );
 
   const error = await device.selectors

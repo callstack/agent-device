@@ -653,12 +653,12 @@ function snapshotCustomActionsUnavailableResponse(
 ): DaemonResponse {
   return errorResponse(
     'UNSUPPORTED_OPERATION',
-    `--actions requires an iOS simulator: custom actions are unavailable on this ${params.device.platform}/${params.device.kind} target.`,
+    `--actions requires an iOS simulator or a physical iPhone or iPad: custom actions are unavailable on this ${params.device.platform}/${params.device.kind} target.`,
     { reason: params.fact.available ? undefined : params.fact.reason },
     {
       hint:
         params.command === 'diff' || params.fact.available || !params.fact.hint
-          ? 'Re-run without --actions, or target an iOS simulator.'
+          ? 'Re-run without --actions, or target an iOS simulator or a physical iPhone or iPad.'
           : params.fact.hint,
     },
   );

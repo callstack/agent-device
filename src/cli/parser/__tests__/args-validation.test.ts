@@ -15,6 +15,12 @@ test('parseArgs rejects test retries above the supported ceiling', () => {
   );
 });
 
+test('an option before the command resolves to the one of that command', () => {
+  assert.deepEqual(parseArgs(['--env', 'NAME', 'build']).flags.buildEnv, ['NAME']);
+  assert.deepEqual(parseArgs(['--json', '--env=NAME', 'build']).flags.buildEnv, ['NAME']);
+  assert.deepEqual(parseArgs(['--env', 'A=b', 'replay', 'x.ad']).flags.replayEnv, ['A=b']);
+});
+
 test('parseArgs rejects --launch-args on commands that do not allow it', () => {
   assert.throws(
     () => parseArgs(['tap', '100', '200', '--launch-args', 'foo'], { strictFlags: true }),
@@ -328,13 +334,6 @@ test('get accepts a snapshot ref with a multiword label', () => {
 
   assert.equal(parsed.command, 'get');
   assert.deepEqual(parsed.positionals, ['text', '@e5-s3', 'World', 'Clock']);
-});
-
-test('record mark accepts a multi-token label', () => {
-  const parsed = parseArgs(['record', 'mark', 'checkout', 'done'], { strictFlags: true });
-
-  assert.equal(parsed.command, 'record');
-  assert.deepEqual(parsed.positionals, ['mark', 'checkout', 'done']);
 });
 
 test('bounded commands reject excess positionals from their CLI schema', () => {

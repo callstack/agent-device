@@ -122,7 +122,6 @@ function startMockRecording(params: {
         gestureEvents: [],
       }),
       appendGestureEvents: () => {},
-      appendMarker: () => {},
       setTouchReferenceFrame: () => {},
       setRunnerSessionId: () => {},
       invalidate: () => {},

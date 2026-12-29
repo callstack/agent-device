@@ -81,7 +81,7 @@ extension RunnerTests {
       let value = try body()
       return (value, try XCTUnwrap(Int(valueReads.label)) - before)
     }
-    let target = TextEntryTarget(element: nil, refreshPoint: point, prefersFocusedElement: false, contentTranslation: .none)
+    let target = TextEntryTarget(element: nil, refreshPoint: point, contentTranslation: .none)
 
     let (lookup, lookupReads) = try countingReads { try textInputCandidatesAt(app: app, point: point, contentTranslation: .none).first }
     let (input, resolutionReads) = try countingReads { try resolveTextEntryInput(app: app, target: target) }

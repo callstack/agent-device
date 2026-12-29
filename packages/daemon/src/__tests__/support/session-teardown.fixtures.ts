@@ -35,7 +35,6 @@ export function makeRecordingSession(params: {
       gestureEvents: [],
     }),
     appendGestureEvents: () => {},
-    appendMarker: () => {},
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},

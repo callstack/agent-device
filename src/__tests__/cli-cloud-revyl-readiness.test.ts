@@ -226,6 +226,7 @@ const location = ['settings', 'location'];
 const splitView = ['gesture', 'swipe', 'split-view-left'];
 const bundleUrl = 'https://example.test/app.js';
 const bundle = ['open', app, '--bundle-url', bundleUrl];
+const metroHint = 'Run open without Metro settings';
 const batch = (command: string, input: Record<string, unknown> = {}) => [
   'batch',
   '--steps',
@@ -272,7 +273,7 @@ test('a fresh Revyl batch prepares a test script only once at dispatch', async (
 test.each([
   ['ios', ['back'], 'back button', undefined],
   ['ios', batch('back'), 'back button', undefined],
-  ['ios', batch('open', { app, bundleUrl }), 'Runtime hints', undefined],
+  ['ios', batch('open', { app, bundleUrl }), metroHint, undefined],
   ['android', batch('snapshot', { customActions: true }), 'Custom snapshot actions', batch('back')],
   ['ios', batch('gesture', { kind: 'pinch', scale: 2 }), 'multi-touch', undefined],
   ['android', ['clipboard', 'read'], 'pasteboard', ['back']],
@@ -291,7 +292,7 @@ test.each([
   ['ios', splitView, 'inner panel', ['gesture', 'swipe', 'left'], 'split_view_unavailable'],
   ['ios', ['gesture', 'path', pathGesture], 'held-drag', undefined],
   ['android', ['boot', '--headless'], 'Headless boot', ['boot']],
-  ['ios', bundle, 'Runtime hints', ['open', app, '--launch-url', url]],
+  ['ios', bundle, metroHint, ['open', app, '--launch-url', url]],
   ['ios', ['open', url, '--launch-args', 'x'], 'deep link', undefined],
 ] as const)(
   'a fresh Revyl %s profile refuses %j before allocation',
@@ -303,6 +304,12 @@ test.each([
     const { error } = JSON.parse(refused.stdout);
     expect(error).toMatchObject({ code: 'UNSUPPORTED_OPERATION', details: { reason } });
     if (hint) expect(error.hint).toContain(hint);
+    if (hint === metroHint)
+      expect(error).toMatchObject({
+        message:
+          'open with --metro-host, --metro-port or --bundle-url is not supported on this device',
+        details: { dispatched: 'no' },
+      });
     if (!control) return;
     const data =
       control[0] === 'batch'

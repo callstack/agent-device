@@ -1,3 +1,4 @@
+import AgentDeviceSnapshotPresentation
 import CoreGraphics
 import Foundation
 
@@ -9,6 +10,7 @@ import Foundation
 enum SystemSurfaceHostKind: String {
   case webAuth = "web-auth"
   case payment = "payment"
+  case inAppPurchase = "in-app-purchase"
 }
 
 struct SystemSurfaceHost: Equatable {
@@ -20,6 +22,7 @@ enum SystemSurfaceHostRegistry {
   static let hosts: [SystemSurfaceHost] = [
     SystemSurfaceHost(bundleId: "com.apple.SafariViewService", kind: .webAuth),
     SystemSurfaceHost(bundleId: "com.apple.PassbookUIService", kind: .payment),
+    SystemSurfaceHost(bundleId: "com.apple.ios.StoreKitUIService", kind: .inAppPurchase),
   ]
 }
 
@@ -30,10 +33,7 @@ enum SystemOverlayOwnershipPolicy {
   /// top chrome (status bar, Dynamic Island, transient banners) and bottom chrome (home indicator,
   /// software keyboard).
   static func probePoints(in referenceFrame: CGRect) -> [CGPoint] {
-    guard !referenceFrame.isNull, !referenceFrame.isEmpty,
-      referenceFrame.width > 0, referenceFrame.height > 0
-    else { return [] }
-    return [
+    [
       CGPoint(
         x: referenceFrame.minX + referenceFrame.width * 0.5,
         y: referenceFrame.minY + referenceFrame.height * 0.5
@@ -45,44 +45,47 @@ enum SystemOverlayOwnershipPolicy {
     ]
   }
 
-  /// Returns the screen reference frame when the finished capture already carries a `reported`
-  /// viewport that fills the sole display at origin in either portrait or landscape orientation.
-  /// Avoids any extra live `app.frame` or orientation read after capture.
-  static func reportedFullScreenFrame(
-    viewportKind: String?,
-    viewportRect: CGRect?,
-    portraitSize: CGSize
-  ) -> CGRect? {
-    guard viewportKind == "reported",
-      let frame = viewportRect,
-      !frame.isNull,
-      !frame.isEmpty,
-      portraitSize.width > 0,
-      portraitSize.height > 0,
-      frame.origin == .zero,
-      frame.size == portraitSize
-        || frame.size == CGSize(width: portraitSize.height, height: portraitSize.width)
-    else { return nil }
-    return frame
+  /// Whether `frame` fills the sole display, upright or on its side. It needs no orientation read.
+  static func fillsScreen(_ frame: CGRect?, portraitSize: CGSize) -> Bool {
+    [RunnerInterfaceOrientation.portrait, RunnerInterfaceOrientation.landscapeLeft].contains {
+      fullScreenGeometry(frame: frame, interfaceOrientation: $0, portraitSize: portraitSize) != nil
+    }
   }
 
-  /// True when SpringBoard owns every central probe point over a non-SpringBoard target inside a
-  /// proven full-screen `reported` viewport. Short-circuits on the first miss.
+  /// The screen as the app sees it, when `frame` fills the sole display in `interfaceOrientation`;
+  /// else nil. In landscape-right XCTest reports the origin as about -3e-14, so each edge may be
+  /// off by far less than a pixel.
+  static func fullScreenGeometry(
+    frame: CGRect?,
+    interfaceOrientation: Int,
+    portraitSize: CGSize
+  ) -> SurfaceGeometry? {
+    guard let frame, !frame.isNull, portraitSize.width > 0, portraitSize.height > 0 else { return nil }
+    let screen = RunnerTests.screenGeometry(portraitSize: portraitSize, interfaceOrientation: interfaceOrientation)
+    let expected = screen.windowOnScreen.rect
+    let edges = [
+      (frame.minX, expected.minX), (frame.minY, expected.minY),
+      (frame.maxX, expected.maxX), (frame.maxY, expected.maxY),
+    ]
+    return edges.allSatisfy { abs($0 - $1) < 0.01 } ? screen : nil
+  }
+
+  /// True when SpringBoard owns every central probe point over a non-SpringBoard target that fills
+  /// `screen`. Short-circuits on the first miss.
   static func isSpringboardOverlayCoveringTarget(
-    referenceFrame: CGRect?,
+    screen: SurfaceGeometry?,
     targetBundleId: String?,
     targetProcessId: Int?,
     springboardProcessId: Int?,
-    springboardOwnsPoint: (CGPoint) -> Bool
+    springboardOwnsPoint: (SurfacePoint<NativeDigitizerSpace>) -> Bool
   ) -> Bool {
-    guard let referenceFrame,
+    guard let screen,
       let springboardPid = springboardProcessId, springboardPid > 0
     else { return false }
     if targetBundleId == springboardBundleId { return false }
     if let targetPid = targetProcessId, targetPid == springboardPid { return false }
-    let points = probePoints(in: referenceFrame)
-    guard !points.isEmpty else { return false }
-    for point in points where !springboardOwnsPoint(point) {
+    for point in probePoints(in: screen.windowOnScreen.rect)
+    where !springboardOwnsPoint(screen.digitizerPoint(from: SurfacePoint(point))) {
       return false
     }
     return true

@@ -1,7 +1,9 @@
 import { beforeEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
-import { IOS_SIMULATOR } from './device-fixtures.ts';
+import { IOS_DEVICE, IOS_SIMULATOR } from './device-fixtures.ts';
+import { RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS } from '../runner-startup-transport.ts';
+import { RUNNER_COMMAND_TIMEOUT_MS } from '../runner-transport.ts';
 import { makeRunnerSession } from './runner-session-fixtures.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 
@@ -55,11 +57,45 @@ test('prewarmIosRunnerSession proves cached runner health with uptime', async ()
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
   assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.buildTimeoutMs, 300_000);
   assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.requestId, 'prewarm-request');
-  assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.healthTimeoutMs, 45_000);
+  assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.healthTimeoutMs, undefined);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[1], session);
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[2].command, 'uptime');
   assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[4], 45_000);
+});
+
+test('prewarmIosRunnerSession uses the physical startup timeout while a physical session is starting', async () => {
+  const session = makeRunnerSession({ device: IOS_DEVICE, port: 8100, state: 'starting' });
+  mockEnsureRunnerSession.mockResolvedValueOnce(session);
+  mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ uptimeMs: 42 });
+
+  await prewarmIosRunnerSession(IOS_DEVICE, {
+    buildTimeoutMs: 300_000,
+    requestId: 'physical-prewarm-request',
+  });
+
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
+  assert.equal(mockEnsureRunnerSession.mock.calls[0]?.[1]?.healthTimeoutMs, undefined);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
+  assert.equal(
+    mockExecuteRunnerCommandWithSession.mock.calls[0]?.[4],
+    RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS,
+  );
+});
+
+test('prewarmIosRunnerSession keeps the 45s command timeout when a physical session is ready', async () => {
+  const session = makeRunnerSession({ device: IOS_DEVICE, port: 8100, state: 'ready' });
+  mockEnsureRunnerSession.mockResolvedValueOnce(session);
+  mockExecuteRunnerCommandWithSession.mockResolvedValueOnce({ uptimeMs: 42 });
+
+  await prewarmIosRunnerSession(IOS_DEVICE, {
+    buildTimeoutMs: 300_000,
+    requestId: 'physical-ready-prewarm-request',
+  });
+
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls.length, 1);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[0]?.[4], RUNNER_COMMAND_TIMEOUT_MS);
 });
 
 test('prewarmIosRunnerSession can start a session without a redundant health command', async () => {
@@ -102,6 +138,8 @@ test('prewarmAppleRunnerCache builds the runner artifact when the host serves Ap
   assert.equal(mockEnsureXctestrunArtifact.mock.calls.length, 1);
   assert.equal(mockEnsureXctestrunArtifact.mock.calls[0]?.[0], IOS_SIMULATOR);
   assert.equal(mockEnsureXctestrunArtifact.mock.calls[0]?.[1]?.requestId, 'cache-request');
+  const limitMs = mockEnsureXctestrunArtifact.mock.calls[0]?.[1]?.budget.deadline.remainingMs();
+  assert.ok(limitMs > 19 * 60_000 && limitMs <= 20 * 60_000, `a hung build ends, got ${limitMs}`);
 });
 
 test('prewarmAppleRunnerCache starts no host build while a provider serves Apple tooling', async () => {

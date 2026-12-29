@@ -1,12 +1,8 @@
 import { isSystemScrollIndicatorLabel } from '@agent-device/kernel/scroll-indicator';
-import { isScrollIndicatorNode } from '@agent-device/contracts/snapshot';
+import { isScrollIndicatorNode, trimText } from '@agent-device/contracts/snapshot';
 import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { ElementMatchCandidateDetails } from '@agent-device/kernel/errors';
-import {
-  buildTextPreview,
-  describeTextSurface,
-  trimText,
-} from './snapshot-presentation/text-surface.ts';
+import { buildTextPreview, describeTextSurface } from './snapshot-presentation/text-surface.ts';
 
 type SnapshotDisplayLine = {
   node: SnapshotNode;

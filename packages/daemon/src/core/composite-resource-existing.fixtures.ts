@@ -96,7 +96,6 @@ export function seedExistingCapture(
             gestureEvents: [],
           }),
           appendGestureEvents: vi.fn(),
-          appendMarker: vi.fn(),
           setTouchReferenceFrame: vi.fn(),
           setRunnerSessionId: vi.fn(),
           invalidate: vi.fn(),

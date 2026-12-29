@@ -31,7 +31,7 @@ test('projects invalidated touch-overlay state without publishing a false overla
 });
 
 test('hands the caller fps to the finalizer that burns the touch overlay', async () => {
-  const requests: Readonly<{ showTouches: boolean; fps?: number }>[] = [];
+  const requests: Readonly<{ startedAt: number; showTouches: boolean; fps?: number }>[] = [];
   await completeAppleRecording({
     host: appleRecordingHost({
       complete: async (input) => {
@@ -42,7 +42,7 @@ test('hands the caller fps to the finalizer that burns the touch overlay', async
     snapshot: {
       backend: 'simctl',
       outPath: '/tmp/capture.mp4',
-      startedAt: 1,
+      startedAt: 1_700_000_000_123,
       scope: 'app',
       showTouches: true,
       recordOnlySession: false,
@@ -53,7 +53,9 @@ test('hands the caller fps to the finalizer that burns the touch overlay', async
     stopObservation: { recorder: 'confirmed' },
   });
 
-  expect(requests).toEqual([expect.objectContaining({ showTouches: true, fps: 15 })]);
+  expect(requests).toEqual([
+    expect.objectContaining({ startedAt: 1_700_000_000_123, showTouches: true, fps: 15 }),
+  ]);
 });
 
 test('hands the finalizer no fps when the caller asked for none', async () => {
@@ -84,7 +86,7 @@ test('hands the finalizer no fps when the caller asked for none', async () => {
 
 test('a collected simulator copy hands the caller fps to the finalizer, and none when unset', async () => {
   for (const fps of [10, undefined]) {
-    const requests: Readonly<{ fps?: number }>[] = [];
+    const requests: Readonly<{ startedAt: number; fps?: number }>[] = [];
     const files = recordingFileStore();
     files.files.set('/tmp/capture.collected.mp4', 'fake-video');
     await finalizeAppleRecordingFromCollected({
@@ -98,7 +100,7 @@ test('a collected simulator copy hands the caller fps to the finalizer, and none
       snapshot: {
         backend: 'simctl',
         outPath: '/tmp/capture.mp4',
-        startedAt: 1,
+        startedAt: 1_700_000_000_456,
         scope: 'app',
         showTouches: true,
         recordOnlySession: false,
@@ -112,6 +114,7 @@ test('a collected simulator copy hands the caller fps to the finalizer, and none
     });
 
     expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ startedAt: 1_700_000_000_456 });
     if (fps === undefined) expect(requests[0]).not.toHaveProperty('fps');
     else expect(requests[0]).toMatchObject({ showTouches: true, fps });
   }

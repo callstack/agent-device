@@ -49,9 +49,8 @@ extension RunnerTests {
               let snapshot = input.snapshot, snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot),
               editor.isHittable else { continue }
         return TextEntryTarget(
-          element: editor, refreshPoint: nil, prefersFocusedElement: false,
-          contentTranslation: translation, boundIdentity: input.identity, postFocusRead: input,
-          isNotificationReply: true
+          element: editor, refreshPoint: nil, origin: .notificationReply,
+          contentTranslation: translation, boundIdentity: input.identity, postFocusRead: input
         )
       }
       return nil

@@ -49,10 +49,10 @@ export type WebProvider = {
   snapshot(options?: WebSnapshotOptions): Promise<WebSnapshotResult>;
   screenshot(outPath: string, options?: WebScreenshotOptions): Promise<void>;
   setViewport(width: number, height: number): Promise<void>;
-  click(x: number, y: number): Promise<void>;
+  click(x: number, y: number, ref?: string): Promise<void>;
   clickRef?(ref: string): Promise<void>;
   /** Move the pointer to a point without pressing, raising the page's hover state. */
-  hover?(x: number, y: number): Promise<void>;
+  hover?(x: number, y: number, ref?: string): Promise<void>;
   /** Hover a snapshot ref through the provider's own element handle. */
   hoverRef?(ref: string): Promise<void>;
   fill(x: number, y: number, text: string, options?: { delayMs?: number }): Promise<void>;

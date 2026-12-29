@@ -126,9 +126,9 @@ export async function startTransportScreenRecording<Collectible>(params: {
         }
         const finalization = await host.screenRecording.finalize.complete({
           outputPath: current.outPath,
+          startedAt: current.startedAt,
           showTouches: false,
           gestureEvents: current.gestureEvents,
-          ...(current.markers?.length ? { markers: current.markers } : {}),
           ...(current.exportQuality === undefined ? {} : { exportQuality: current.exportQuality }),
           targetLabel: transport.targetLabel,
         });

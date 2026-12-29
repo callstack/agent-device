@@ -126,6 +126,7 @@ export const FUZZ_TARGETS: readonly FuzzTarget[] = [
       // generated case. They are seed regressions, not generated reach — #1781's table says so.
       rejectCase(['batch'], 'batch-step-source-none'),
       rejectCase(['batch', '--steps=[]', '--steps-file=steps.json'], 'batch-step-source-both'),
+      rejectCase(['disconnect', '--all', '--session=a'], 'disconnect-all-names-connection'),
       rejectCase(['back', '--in-app', '--system'], 'conflicting-flag-tokens'),
       rejectCase(['back', '--system', '--in-app'], 'conflicting-flag-tokens'),
     ],

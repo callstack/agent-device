@@ -235,9 +235,9 @@ async function exportCollectedChunks(
     await copyCollectedChunksToExport(host, files);
     finalization = await host.screenRecording.finalize.complete({
       outputPath: exportPath,
+      startedAt: params.startedAtMs,
       showTouches: chunked || recording.overlaySkipped ? false : recording.showTouches,
       gestureEvents: recording.gestureEvents,
-      ...(recording.markers?.length ? { markers: recording.markers } : {}),
       exportQuality: recording.exportQuality ?? 'medium',
       ...(recording.fps === undefined ? {} : { fps: recording.fps }),
       targetLabel: TARGET_LABEL,

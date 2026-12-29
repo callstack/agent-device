@@ -17,7 +17,6 @@ export type {
   RecordingAppIdentity,
   RecordingCommandResult,
   RecordingEndedStopCommandResult,
-  RecordingMarkCommandResult,
   RecordingStartCommandResult,
   RecordingStopCommandResult,
   TraceCommandResult,

@@ -8,7 +8,6 @@ import {
 } from '@agent-device/contracts/durable-resource';
 import type {
   RecordingGestureEvent,
-  RecordingMarker,
   ScreenRecordingCompletion,
   ScreenRecordingLiveHandle,
   ScreenRecordingLiveSnapshot,
@@ -79,13 +78,6 @@ export function createScreenRecordingLiveHandle(
         gestureEvents: [...snapshot.gestureEvents, ...events],
       });
     },
-    appendMarker: (marker: RecordingMarker) => {
-      if (terminal()) return;
-      snapshot = freezeSnapshot({
-        ...snapshot,
-        markers: [...(snapshot.markers ?? []), Object.freeze({ ...marker })],
-      });
-    },
     setTouchReferenceFrame: (touchReferenceFrame: GestureReferenceFrame | undefined) => {
       if (terminal()) return;
       snapshot = freezeSnapshot({
@@ -114,13 +106,7 @@ export function createScreenRecordingLiveHandle(
 }
 
 function freezeSnapshot(snapshot: ScreenRecordingLiveSnapshot): ScreenRecordingLiveSnapshot {
-  return Object.freeze({
-    ...snapshot,
-    gestureEvents: Object.freeze([...snapshot.gestureEvents]),
-    ...(snapshot.markers === undefined
-      ? {}
-      : { markers: Object.freeze(snapshot.markers.map((marker) => Object.freeze({ ...marker }))) }),
-  });
+  return Object.freeze({ ...snapshot, gestureEvents: Object.freeze([...snapshot.gestureEvents]) });
 }
 
 function assertConfirmedCleanup(outcome: CleanupOutcome, cause?: unknown): void {

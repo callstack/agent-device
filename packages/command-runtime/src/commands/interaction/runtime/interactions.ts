@@ -22,7 +22,11 @@ import {
   planPostActionObservation,
   type PostActionObservationOptions,
 } from './post-action-observation.ts';
-import { resolveInteractionTarget, type InteractionRequestTarget } from './resolution.ts';
+import {
+  aimedPoint,
+  resolveInteractionTarget,
+  type InteractionRequestTarget,
+} from './resolution.ts';
 import { admitResolvedTarget } from './pre-dispatch-admission.ts';
 import { pointObservationOf } from './target-visibility-stages.ts';
 import { dispatchNativeRefInteraction } from './native-ref-interaction.ts';
@@ -175,6 +179,7 @@ async function tapCommand(
     action,
     requireInteractive: true,
     pipeline: SELECTOR_PIPELINE_POLICIES.promotedTarget,
+    tap: isTap(options),
     captureEvidenceBaseline: observation.needsPreActionBaseline,
     expectedResolvedTarget: options.expectedResolvedTarget,
     preresolvedTarget: options.preresolvedTarget,
@@ -184,7 +189,7 @@ async function tapCommand(
     throw new AppError('UNSUPPORTED_OPERATION', 'tap is not supported by this backend');
   }
   const atRest = await admitResolvedTarget(runtime, options, resolutionRequest, resolved);
-  const point = requireResolvedPoint(atRest);
+  const point = aimedPoint(runtime.backend.tapTarget, atRest, requireResolvedPoint(atRest));
   const pointObservation = pointObservationOf(atRest);
   let backendResult;
   try {
@@ -218,6 +223,11 @@ async function tapCommand(
   );
 }
 
+/** Maestro replay taps the middle of what it resolved, so it keeps the point of a hold. */
+function isTap(options: PressCommandOptions): boolean {
+  return !options.holdMs && options.allowNonHittableCoordinateFallback !== true;
+}
+
 function requireResolvedPoint(result: { point?: Point }): Point {
   if (!result.point) {
     throw new AppError('COMMAND_FAILED', 'Interaction target resolved without coordinates');
@@ -243,6 +253,7 @@ async function resolveRefPlanMembers(
     action,
     requireInteractive: true,
     pipeline: SELECTOR_PIPELINE_POLICIES.promotedTarget,
+    tap: isTap(options),
   };
   const members: Array<{ ref: string; atRest: ResolvedInteractionTarget; point: Point }> = [];
   for (const [index, ref] of plannedRefs.entries()) {

@@ -23,10 +23,6 @@ test('declares separate start, live-stop, and recovery-stop plans', () => {
     kind: 'stop-recovery',
     use: screenRecordingRuntimePlanUses[1],
   });
-  assert.deepEqual(resolveScreenRecordingRuntimePlan({ action: 'mark' }), {
-    kind: 'mark',
-    use: { required: [], preferred: [] },
-  });
 });
 
 test('keeps an adopted live stop out of descriptor runtime admission', () => {
@@ -48,7 +44,7 @@ test('admission prefers start without rejecting an owner that only supports reco
 });
 
 test.each([
-  { input: { action: 'pause' }, message: 'record requires start, stop, or mark' },
+  { input: { action: 'pause' }, message: 'record requires start or stop' },
   {
     input: { action: 'start', scope: 'whole-screen' },
     message: 'record scope must be app, device, or system',

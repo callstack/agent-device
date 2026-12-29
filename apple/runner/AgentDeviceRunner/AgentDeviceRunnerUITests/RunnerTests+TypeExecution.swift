@@ -9,7 +9,7 @@ extension RunnerTests {
     do {
       return try typeCommandResponse(activeApp: activeApp, command: command, notificationReply: notificationReply)
     } catch is TextEntryFocusNotConfirmed {
-      return textEntryFailureResponse(.notFocused)
+      return textEntryFailureResponse(command.x == nil ? .notFocused : .focusTapMissed)
     }
   }
 
@@ -90,7 +90,6 @@ extension RunnerTests {
         resolvedCoordinateTarget = TextEntryTarget(
           element: nil,
           refreshPoint: CGPoint(x: x, y: y),
-          prefersFocusedElement: false,
           contentTranslation: contentTranslation,
           inputAtRefreshPoint: reached.input,
           postFocusRead: reached.read
@@ -149,7 +148,7 @@ extension RunnerTests {
     let observeKeyboard = !xCTestUnavailable && Self.textEntryKeyboardSettleApplies(
       repairMode: textEntryMode, text: text
     )
-    let keyboardBaseline = observeKeyboard ? textEntryKeyboardFrame(app: activeApp) : nil
+    let keyboardBaseline = observeKeyboard ? textEntryKeyboardBaseline(app: activeApp) : nil
     // A cold focus tap can expose a keyboard before XCTest can read its frame.
     if observeKeyboard && keyboardBaseline == nil && !keyboardUpAtFocus {
       keyboardUpAtFocus = keyboardElementExists(app: activeApp)

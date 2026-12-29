@@ -1,8 +1,10 @@
 import path from 'node:path';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { resolveIosSimulatorDeviceSetPath } from '@agent-device/kernel/device-isolation';
+import { normalizeError } from '@agent-device/kernel/errors';
 import type {
   AppleToolHost,
+  HostCommandRunner,
   ScopedSimctlArgs,
   ScopedSimctlCommand,
 } from '@agent-device/contracts/platform-runtime-host';
@@ -87,6 +89,11 @@ type SimctlListedDevice = { udid?: string; state?: string };
 /** The `state` value `simctl list devices -j` reports for a simulator that is turned off. */
 export const SIMCTL_SHUTDOWN_STATE = 'Shutdown';
 
+/** Whether a listed state means the simulator is off or on its way there. */
+export function isSimctlStateOff(state: string | null): boolean {
+  return state === SIMCTL_SHUTDOWN_STATE || state === 'Shutting Down';
+}
+
 /** Parses runtime-keyed device lists from `simctl list devices -j` output. */
 export function readSimctlDevicesByRuntime(stdout: string): Record<string, SimctlListedDevice[]> {
   const payload = JSON.parse(stdout) as { devices?: Record<string, SimctlListedDevice[]> };
@@ -161,4 +168,22 @@ export async function resolveSimulatorAppContainerPath(
   );
   const appPath = container.exitCode === 0 ? readSimctlContainerPath(container.stdout) : undefined;
   return appPath !== undefined && isAppBundlePath(appPath) ? appPath : undefined;
+}
+
+/**
+ * Shows the Simulator window in the background. The booted device works without it, so no caller
+ * waits for the window command, and its failure only warns.
+ */
+export function openIosSimulatorApp(runOpen: HostCommandRunner['run'], signal?: AbortSignal): void {
+  runOpen({ executable: 'open', args: ['-g', '-a', 'Simulator'], timeoutMs: 10_000 }, signal).catch(
+    async (error: unknown) => {
+      if (signal?.aborted) return;
+      const { emitDiagnostic } = await import('@agent-device/host-kit/diagnostics');
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'ios_simulator_window_failed',
+        data: { error: normalizeError(error) },
+      });
+    },
+  );
 }
