@@ -23,6 +23,10 @@ vi.mock('../adb.ts', () => ({ runAndroidAdb, runAndroidShell }));
 
 const { handleAndroidAlert } = await import('../alert.ts');
 
+/** An acting leg whose press rest and confirm sleeps are advanced instead of waited out. */
+const actOnAlert: typeof handleAndroidAlert = (...args) =>
+  underFakeTimers(async () => await handleAndroidAlert(...args));
+
 const dialog = [
   node(0, 'android.app.AlertDialog'),
   text(1, 'Automation confirmation', 'android:id/alertTitle'),
@@ -44,7 +48,7 @@ const device: DeviceInfo = {
 
 test('dismissing a button alert records the tapped button and its coordinates', async () => {
   runAndroidAdb.mockClear();
-  const result = await handleAndroidAlert(device, 'dismiss', {
+  const result = await actOnAlert(device, 'dismiss', {
     captureNodes: dialogUntilPressed(),
   });
 
@@ -69,7 +73,7 @@ test('dismissing a button alert records the tapped button and its coordinates', 
 
 test('accepting a button alert records the tapped button and its coordinates', async () => {
   runAndroidAdb.mockClear();
-  const result = await handleAndroidAlert(device, 'accept', {
+  const result = await actOnAlert(device, 'accept', {
     captureNodes: dialogUntilPressed([
       node(0, 'android.app.AlertDialog'),
       text(1, 'Automation confirmation', 'android:id/alertTitle'),
@@ -104,7 +108,7 @@ test('accepting the Android 11+ permission sheet taps the preferred grant once',
     button(3, 'Only this time', 'permission_allow_one_time_button', { x: 32, y: 1490 }, true),
     button(4, 'Deny', 'permission_deny_button', { x: 32, y: 1560 }, true),
   ];
-  const result = await handleAndroidAlert(device, 'accept', {
+  const result = await actOnAlert(device, 'accept', {
     captureNodes: dialogUntilPressed(sheet),
   });
 
@@ -112,6 +116,136 @@ test('accepting the Android 11+ permission sheet taps the preferred grant once',
   assert.equal(result.kind === 'alertHandled' ? result.button : undefined, 'While using the app');
   assert.deepEqual('coordinates' in result ? result.coordinates : undefined, { x: 96, y: 1446 });
   assert.equal(runAndroidAdb.mock.calls.filter(([, args]) => args.includes('tap')).length, 1);
+});
+
+/** The microphone sheet with its first grant button at `top`, the way one capture reports it. */
+function grantSheetAt(top: number): RawSnapshotNode[] {
+  return [
+    node(0, 'android.widget.FrameLayout', {
+      bundleId: 'com.google.android.permissioncontroller',
+    }),
+    text(
+      1,
+      'Allow Probe to record audio?',
+      'com.android.permissioncontroller:id/permission_message',
+    ),
+    button(
+      2,
+      'While using the app',
+      'permission_allow_foreground_only_button',
+      { x: 32, y: top },
+      true,
+    ),
+    button(3, 'Only this time', 'permission_allow_one_time_button', { x: 32, y: top + 147 }, true),
+    button(4, 'Don’t allow', 'permission_deny_button', { x: 32, y: top + 294 }, true),
+  ];
+}
+
+test('accept presses a sliding permission sheet only where its grant comes to rest', async () => {
+  // The Pixel timeline: while the sheet slides in, every read answers its buttons at the
+  // slide's start, 483 px below where they stop, and the tree catches up about half a second
+  // later. Back-to-back reads agree on the stale point, where a tap lands under the sheet; one
+  // slide step higher it lands on "Don't allow".
+  runAndroidAdb.mockClear();
+  let firstReadAt: number | undefined;
+  const result = await actOnAlert(device, 'accept', {
+    captureNodes: async () => {
+      if (runAndroidAdb.mock.calls.length > 0) return [];
+      firstReadAt ??= Date.now();
+      return grantSheetAt(Date.now() - firstReadAt < 500 ? 1745 : 1262);
+    },
+  });
+
+  assert.equal(result.kind, 'alertHandled');
+  const taps = runAndroidAdb.mock.calls.filter(([, args]) => args.includes('tap'));
+  assert.deepEqual(
+    taps.map(([, args]) => args),
+    [['shell', 'input', 'tap', '96', '1288']],
+  );
+});
+
+test('a sheet whose tree catches up in steps under slow captures is still pressed at rest', async () => {
+  // An emulator answers the slide in steps (start, part way, near rest, rest), and a busy
+  // accessibility stream makes every capture slow. Each step costs one more read, so the hold
+  // outlasts the 2 s lookup budget without the button ever being out of reach.
+  runAndroidAdb.mockClear();
+  const tops = [1745, 1400, 1266, 1262];
+  let reads = 0;
+  const result = await actOnAlert(device, 'accept', {
+    captureNodes: async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 700));
+      if (runAndroidAdb.mock.calls.length > 0) return [];
+      return grantSheetAt(tops[Math.min(reads++, tops.length - 1)]!);
+    },
+  });
+
+  assert.equal(result.kind, 'alertHandled');
+  const taps = runAndroidAdb.mock.calls.filter(([, args]) => args.includes('tap'));
+  assert.deepEqual(
+    taps.map(([, args]) => args),
+    [['shell', 'input', 'tap', '96', '1288']],
+  );
+});
+
+test('accept refuses a grant that never stops moving and presses nothing', async () => {
+  runAndroidAdb.mockClear();
+  let top = 1262;
+  await assert.rejects(
+    actOnAlert(device, 'accept', { captureNodes: async () => grantSheetAt((top += 10)) }),
+    (error: unknown) =>
+      error instanceof Error &&
+      (error as { details?: { reason?: unknown; dispatched?: unknown } }).details?.reason ===
+        'alert-button-moving' &&
+      (error as { details?: { dispatched?: unknown } }).details?.dispatched === 'no',
+  );
+  assert.equal(runAndroidAdb.mock.calls.length, 0);
+});
+
+test('an alert that leaves before its button rests answers alert-not-found', async () => {
+  runAndroidAdb.mockClear();
+  const captures = [grantSheetAt(1745), []];
+  let reads = 0;
+  await assert.rejects(
+    actOnAlert(device, 'accept', {
+      captureNodes: async () => captures[Math.min(reads++, captures.length - 1)] ?? [],
+    }),
+    (error: unknown) =>
+      error instanceof Error &&
+      (error as { details?: { reason?: unknown; dispatched?: unknown } }).details?.reason ===
+        'alert-not-found' &&
+      (error as { details?: { dispatched?: unknown } }).details?.dispatched === 'no',
+  );
+  assert.equal(runAndroidAdb.mock.calls.length, 0);
+});
+
+test('a caller cancel while the press waits for rest presses nothing', async () => {
+  // The cancel lands while the rest read is in flight, and that read still answers the sheet at
+  // the point the lookup saw: the withdrawn action must not go on to press it.
+  runAndroidAdb.mockClear();
+  const caller = new AbortController();
+  let reads = 0;
+  let markRestRead!: () => void;
+  const restRead = new Promise<void>((resolve) => {
+    markRestRead = resolve;
+  });
+  const result = actOnAlert(device, 'accept', {
+    signal: caller.signal,
+    captureNodes: async () => {
+      if (++reads === 2) markRestRead();
+      return grantSheetAt(1262);
+    },
+  });
+  result.catch(() => {});
+  await restRead;
+  caller.abort();
+
+  await assert.rejects(
+    result,
+    (error: unknown) =>
+      isRequestCanceledError(error) &&
+      (error as { details?: { dispatched?: unknown } }).details?.dispatched === 'no',
+  );
+  assert.equal(runAndroidAdb.mock.calls.length, 0);
 });
 
 test('accepting the Android 14+ partial-media sheet taps "Allow all" once', async () => {
@@ -141,7 +275,7 @@ test('accepting the Android 14+ partial-media sheet taps "Allow all" once', asyn
     ),
     button(4, "Don't allow", 'permission_deny_button', { x: 32, y: 1560 }, true),
   ];
-  const result = await handleAndroidAlert(device, 'accept', {
+  const result = await actOnAlert(device, 'accept', {
     captureNodes: dialogUntilPressed(sheet),
   });
 
@@ -273,8 +407,9 @@ test('accept refuses beside an undeclared grant even when a declared grant stand
 
 test('dismiss returns only after the dialog has left the tree', async () => {
   runAndroidAdb.mockClear();
-  // Pre-press lookup, then two captures that still show the closing dialog, then the app.
-  const captures = [dialog, dialog, dialog, []];
+  // Pre-press lookup and rest read, then two captures that still show the closing dialog, then
+  // the app.
+  const captures = [dialog, dialog, dialog, dialog, []];
   let reads = 0;
   const result = await underFakeTimers(
     async () =>
@@ -284,7 +419,7 @@ test('dismiss returns only after the dialog has left the tree', async () => {
   );
 
   assert.equal(result.kind, 'alertHandled');
-  assert.equal(reads, 4);
+  assert.equal(reads, 5);
   assert.equal(runAndroidAdb.mock.calls.length, 1);
 });
 
@@ -295,7 +430,7 @@ test('a different alert replacing the pressed one counts as dismissed', async ()
     text(1, 'Discard changes?', 'android:id/alertTitle'),
     button(2, 'Keep', 'android:id/button2', { x: 210, y: 612 }),
   ];
-  const result = await handleAndroidAlert(device, 'dismiss', {
+  const result = await actOnAlert(device, 'dismiss', {
     captureNodes: async () => (runAndroidAdb.mock.calls.length === 0 ? dialog : followUp),
   });
 
@@ -358,7 +493,7 @@ test('a caller cancel during the press discloses that the tap may or may not hav
     return { exitCode: 0, stdout: '', stderr: '' };
   });
 
-  const result = handleAndroidAlert(device, 'dismiss', {
+  const result = actOnAlert(device, 'dismiss', {
     signal: caller.signal,
     captureNodes: dialogUntilPressed(),
   });

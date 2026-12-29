@@ -91,6 +91,13 @@ export const ALERT_REFUSAL_REASONS = {
   // The capture is alert-shaped but resolves to no single alert.
   captureUndecided: { reason: 'alert_capture_undecided' },
   /**
+   * The acting leg chose a button, but its point kept changing between reads for the whole
+   * default alert window, so the alert never came to rest. `dispatched: 'no'`: a press where the
+   * button was could land on another button of the same sheet.
+   */
+  // The chosen alert button never came to rest, so nothing was pressed.
+  buttonMoving: { reason: 'alert-button-moving' },
+  /**
    * The confirm budget ran out after a press landed without settling whether the alert is gone:
    * the dialog was seen standing again after the press ("did not dismiss"), or no post-press read
    * ever resolved to an answer ("could not be confirmed"). Typed so a caller can tell "a press
