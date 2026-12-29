@@ -16,8 +16,9 @@ import { createHarmonyHdcRunnerStub } from '../toolbox.fixtures.ts';
 import { createHarmonyScreenRecorder } from './recorder.ts';
 
 test('runs whole-screen capture and finalizes through the closed Harmony host', async () => {
+  const complete = vi.fn(async () => ({}));
   const operations = createHarmonyScreenRecordingOperations({
-    host: harmonyHost(),
+    host: harmonyHost({ complete }),
     device,
     owner: localRuntimeOwner('harmonyos'),
     signal: new AbortController().signal,
@@ -31,7 +32,14 @@ test('runs whole-screen capture and finalizes through the closed Harmony host', 
     recordOnlySession: false,
     fence: { token: 'fence', generation: 1 },
   });
-  await assert.doesNotReject(async () => await started.pendingHandle.transfer().finish());
+  const handle = started.pendingHandle.transfer();
+  await assert.doesNotReject(async () => await handle.finish());
+  expect(complete).toHaveBeenCalledWith(
+    expect.objectContaining({
+      outputPath: '/tmp/harmony.mp4',
+      startedAt: handle.inspect().startedAt,
+    }),
+  );
 });
 
 test('keeps HarmonyOS recording physical-device-only', () => {

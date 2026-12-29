@@ -81,10 +81,11 @@ function harness(
 }
 
 test('a finish stops once, collects to the output path, finalizes, and confirms the recorder', async () => {
-  const { start, calls } = harness();
+  const { start, calls, complete } = harness();
   const started = await start();
+  const handle = started.pendingHandle.transfer();
 
-  const outcome = await started.pendingHandle.transfer().finish();
+  const outcome = await handle.finish();
 
   expect(calls).toEqual([
     'prepare',
@@ -93,6 +94,12 @@ test('a finish stops once, collects to the output path, finalizes, and confirms 
     'collect:https://recorder.example/clip.mp4->/tmp/capture.mp4',
     'finalize',
   ]);
+  expect(complete).toHaveBeenCalledWith(
+    expect.objectContaining({
+      outputPath: '/tmp/capture.mp4',
+      startedAt: handle.inspect().startedAt,
+    }),
+  );
   expect(outcome).toMatchObject({
     status: 'completed',
     result: {
