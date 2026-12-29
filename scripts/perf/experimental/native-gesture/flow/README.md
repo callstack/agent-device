@@ -1112,3 +1112,23 @@ one matching callback on separate presentations.
 On INV-0292, the iOS 26.2 probe found the same host dimming view and remote
 Copy cell for text and URLs. The service frame offset mapped the local cell
 to its screen hit. This was an AX probe only. No action was sent there.
+
+### Share sheet Apps navigation, iPhone 17, iOS 27.0
+
+A disposable SimLock slim simulator ran the checkout CLI against the share
+fixture. More opened Apps in a second scene of the same SharingUIService.
+The original sheet remained in the raw tree. Only Done was hittable. A
+request for hittable Copy failed before dispatch while Apps was open.
+
+Before the return check, Done delivered but its first settle read refused
+during the transition. With the check, four successive rounds of
+`press 'label="More" hittable=true' --settle` and
+`press 'label="Done" hittable=true' --settle` all reported settled.
+The final snapshot exposed dismissal, More and Copy. Only dismissal
+produced a completion callback, with no activity and completed=false.
+The final app and job lists showed no runner.
+
+On INV-0292, an iPhone 17 running iOS 26.2 returned a SharingUIService
+hit at (157, 665). The More cell had role UIShareGroupActivityCell,
+identifier shareCell and local frame (106.667, 104.333, 82, 122.333).
+This probe did not press More or verify the Apps panel.

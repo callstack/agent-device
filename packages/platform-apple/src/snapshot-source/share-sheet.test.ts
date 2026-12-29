@@ -23,6 +23,8 @@ test('share sheets require a verified scene, local coordinates and a selector pr
     options: {
       pid?: number;
       title?: string;
+      apps?: string[];
+      panel?: { pid?: number; id?: string; compact?: boolean };
       id?: string;
       x?: number;
       proof?: boolean;
@@ -43,13 +45,46 @@ test('share sheets require a verified scene, local coordinates and a selector pr
       [children]: [],
     };
     const root = wrap('UITransitionView', action, { [frame]: { ...box, X: options.x ?? 0, Y: 0 } });
+    if (options.apps)
+      root[children] = options.apps.map((name, i) => ({
+        ...action,
+        [application]: 'UIShareGroupActivityCell',
+        XC_kAXXCAttributeIdentifier: 'shareCell',
+        [label]: name,
+        [frame]: { ...action[frame], X: 20 + 90 * i },
+      }));
     const leaf = wrap('AXRemoteElement', root, { [frame]: box, sharingPid: options.pid ?? 73 });
     const scene = wrap('_UISceneHostingView', wrap('_UIScenePresentationView', leaf));
     const container = wrap('UIView', scene, {
       XC_kAXXCAttributeIdentifier: options.id ?? 'ShareSheet.RemoteContainerView',
     });
+    const screen = { X: 0, Y: 0, Width: 402, Height: 874 };
+    const app = wrap('Application', container, { [frame]: screen });
+    if (options.panel) {
+      const area = options.panel.compact ? box : screen;
+      const done = {
+        ...action,
+        [application]: '_UIButtonBarButton',
+        [label]: 'Done',
+        XC_kAXXCAttributeIdentifier: undefined,
+        [frame]: { X: 20, Y: 82, Width: 36, Height: 36 },
+      };
+      const bar = wrap('UINavigationBar', done, { XC_kAXXCAttributeIdentifier: 'Apps' });
+      const panel = wrap('UILayoutContainerView', bar, {
+        XC_kAXXCAttributeIdentifier: options.panel.id ?? 'ShareSheet.EditAppsView',
+      });
+      const transition = wrap('UITransitionView', panel, { [frame]: { ...area, X: 0, Y: 0 } });
+      const remote = wrap('AXRemoteElement', transition, {
+        [frame]: area,
+        sharingPid: options.panel.pid ?? 73,
+      });
+      app[children].push({
+        ...container,
+        [children]: [wrap('_UISceneHostingView', wrap('_UIScenePresentationView', remote))],
+      });
+    }
     return decodeSnapshotBridgeTree(
-      wrap('Application', container, { [frame]: { X: 0, Y: 0, Width: 402, Height: 874 } }),
+      app,
       { truncated: options.truncated ?? false, refuseShareSheet: options.proof ?? false },
       limits,
     );
@@ -62,7 +97,24 @@ test('share sheets require a verified scene, local coordinates and a selector pr
     ['Copy'],
   );
   assert.ok(decode({ title: 'Send' }).nodes.every((n) => n.hittable === false));
+  const targets = (apps: string[]) =>
+    decode({ apps })
+      .nodes.filter((n) => n.hittable)
+      .map((n) => n.label);
+  assert.deepEqual(targets(['Reminders', 'More']), ['More']);
+  assert.deepEqual(targets(['More', 'Reminders']), []);
+  assert.deepEqual(targets(['More', 'More']), []);
+  assert.deepEqual(targets(['Copy', 'Reminders']), []);
+  assert.deepEqual(
+    decode({ panel: {} })
+      .nodes.filter((n) => n.hittable)
+      .map((n) => n.label),
+    ['Done'],
+  );
   for (const options of [
+    { panel: { pid: 74 } },
+    { panel: { id: 'another-view' } },
+    { panel: { compact: true } },
     { pid: 0 },
     { id: 'other' },
     { x: 9 },

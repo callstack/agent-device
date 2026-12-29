@@ -1,9 +1,11 @@
+import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { attachSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
+import { AppError } from '@agent-device/kernel/errors';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { expect, test, vi } from 'vitest';
 import { ios } from '../snapshot-route.fixtures.ts';
 import { bindNativeSimulatorInput } from './bind.ts';
-import { type SimulatorContact } from './contact.ts';
+import type { SimulatorContact } from './contact.ts';
 
 const delivered = vi.fn();
 vi.mock('./contact.ts', async (original) => ({
@@ -43,33 +45,40 @@ const dismiss = {
   hittable: true,
 };
 const point = { x: 69, y: 740 };
-async function setup(node: typeof copy | typeof dismiss = copy, at = point) {
+async function setup(node: typeof copy | typeof dismiss = copy, at = point, stacked = false) {
   delivered.mockClear();
   const nodes = [
     { index: 0, pid: 13, type: 'Other', role: '_UIScenePresentationView' },
     sheet,
     { ...copy, rect: { ...copy.rect, x: 29, y: 700 } },
     dismiss,
+    ...(stacked
+      ? [
+          { ...sheet, index: 4, rect: dismiss.rect },
+          { ...node, index: 5 },
+        ]
+      : []),
   ];
   const nativeHitTest = vi.fn(async () => ({ pid: node.pid, node }));
   const signal = new AbortController().signal;
-  const binding = bindNativeSimulatorInput(ios, signal, {
-    nativeHitTest,
-    captureForegroundOwner: async () =>
-      attachSnapshotCompleteTree(
-        {
-          backend: 'xctest',
-          producer: 'simulator-ax-bridge',
-          nodes,
-          foregroundOwnerApp: { bundleId: appBundleId },
-          viewport: readSnapshotViewportSize({ width: 390, height: 844 }),
-        },
-        nodes,
-      ),
-  });
+  const snapshot = (tree: typeof nodes): SnapshotResult =>
+    attachSnapshotCompleteTree(
+      {
+        backend: 'xctest',
+        producer: 'simulator-ax-bridge',
+        nodes: tree,
+        foregroundOwnerApp: { bundleId: appBundleId },
+        viewport: readSnapshotViewportSize({ width: 390, height: 844 }),
+      },
+      tree,
+    );
+  const captureForegroundOwner = vi.fn(async () => snapshot(nodes));
+  const binding = bindNativeSimulatorInput(ios, signal, { nativeHitTest, captureForegroundOwner });
   await binding.pressCapture({ forPress: true, options: { appBundleId } }, appBundleId, signal);
   return {
     nativeHitTest,
+    captureForegroundOwner,
+    original: snapshot(nodes.slice(0, 4)),
     probe: () =>
       binding.operations.querySelector({
         probe: 'touchReceiver',
@@ -118,4 +127,38 @@ test('changed service, other actions and holds cannot dispatch', async () => {
   await held.probe();
   await expect(held.tap(20)).rejects.toMatchObject(refused);
   expect(delivered).not.toHaveBeenCalled();
+});
+
+const done = {
+  ...copy,
+  role: '_UIButtonBarButton',
+  identifier: '',
+  label: 'Done',
+  rect: { x: 20, y: 82, width: 36, height: 36 },
+};
+test('Done uses the top scene origin and the service delivery PID', async () => {
+  const b = await setup(done, { x: 38, y: 100 }, true);
+  b.captureForegroundOwner.mockRejectedValueOnce(
+    new AppError('COMMAND_FAILED', 'transition', { snapshotRefusal: 'remote-content-boundary' }),
+  );
+  await b.probe();
+  b.captureForegroundOwner.mockResolvedValueOnce(b.original);
+  await b.tap();
+  expect(delivered).toHaveBeenCalledExactlyOnceWith(13, 42);
+});
+
+test('Done discloses an already delivered tap if observation fails for another reason', async () => {
+  const b = await setup(done, { x: 38, y: 100 }, true);
+  await b.probe();
+  b.captureForegroundOwner.mockRejectedValueOnce(
+    new AppError('COMMAND_FAILED', 'lost owner', {
+      snapshotRefusal: 'app-not-running',
+      dispatched: 'no',
+    }),
+  );
+  await expect(b.tap()).rejects.toMatchObject({
+    details: { dispatched: 'unknown', dispatchedSteps: 1 },
+  });
+  expect(b.captureForegroundOwner).toHaveBeenCalledTimes(2);
+  expect(delivered).toHaveBeenCalledExactlyOnceWith(13, 42);
 });

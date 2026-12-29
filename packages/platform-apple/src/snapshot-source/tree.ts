@@ -207,6 +207,7 @@ export function decodeSnapshotBridgeTree(
   const nodes: RawSnapshotNode[] = [];
   const hostedRemoteLeaves: (Rect | undefined)[] = [];
   let sharing: number | undefined;
+  let overlay: number | undefined;
   let maxTraversalDepth = 0;
   for (const root of roots) {
     visitNode(root, undefined, 0, false);
@@ -229,10 +230,7 @@ export function decodeSnapshotBridgeTree(
   if (sharing) {
     if (envelope.truncated || envelope.refuseShareSheet)
       throw snapshotSourceError('unsupported', 'remote-content-boundary');
-    for (const node of nodes) {
-      if (!(node.pid === sharing ? isShareCopy(node) : !node.pid && isShareDismiss(node)))
-        node.hittable = false;
-    }
+    constrainShareControls(nodes, sharing, overlay);
   }
   const windowRoots = nodes.filter(isWindowRoot);
   const viewport = viewportFromRoot(windowRoots[0]);
@@ -295,7 +293,8 @@ export function decodeSnapshotBridgeTree(
       const host = node.rect;
       if (
         page ||
-        sharing ||
+        overlay !== undefined ||
+        (sharing !== undefined && sharing !== service) ||
         node.role !== REMOTE_ELEMENT_CLASS ||
         presentation?.role !== '_UIScenePresentationView' ||
         scene?.role !== SCENE_HOSTING_VIEW_CLASS ||
@@ -315,6 +314,7 @@ export function decodeSnapshotBridgeTree(
       ) {
         throw snapshotSourceError('unsupported', 'remote-content-boundary');
       }
+      if (sharing !== undefined) overlay = index;
       sharing = service;
       page = { pid: service, host, dx: host.x, dy: host.y };
       node.pid = service;
@@ -335,7 +335,7 @@ export function decodeSnapshotBridgeTree(
     }
     if (page) {
       node.hittable =
-        (page.pid === sharing ? isShareCopy(node) : isWebPressTarget(node)) &&
+        (page.pid === sharing ? isShareControl(node) : isWebPressTarget(node)) &&
         isGeometricallyActionable(node.enabled !== false, node.rect, page.host);
     }
     nodes.push(interpretIosNode(node));
@@ -351,7 +351,60 @@ export function decodeSnapshotBridgeTree(
   }
 }
 
-export function isShareCopy(node: RawSnapshotNode): boolean {
+export function isShareDone(node: RawSnapshotNode): boolean {
+  return node.role === '_UIButtonBarButton' && node.label === 'Done' && !node.identifier;
+}
+
+function constrainShareControls(
+  nodes: RawSnapshotNode[],
+  pid: number,
+  overlay: number | undefined,
+) {
+  const done = nodes.filter((n) => n.pid === pid && isShareDone(n));
+  if (overlay !== undefined || done.length) {
+    // More presents a second scene while the original actions remain in the tree.
+    const host = overlay === undefined ? undefined : nodes[overlay]?.rect;
+    const screen = nodes.find(isWindowRoot)?.rect;
+    const button = done.length === 1 ? done[0] : undefined;
+    const bar = button?.parentIndex === undefined ? undefined : nodes[button.parentIndex];
+    const panel = bar?.parentIndex === undefined ? undefined : nodes[bar.parentIndex];
+    if (
+      overlay === undefined ||
+      !host ||
+      !screen ||
+      host.x !== screen.x ||
+      host.y !== screen.y ||
+      host.width !== screen.width ||
+      host.height !== screen.height ||
+      !button ||
+      bar?.role !== 'UINavigationBar' ||
+      bar.identifier !== 'Apps' ||
+      panel?.role !== 'UILayoutContainerView' ||
+      panel.identifier !== 'ShareSheet.EditAppsView' ||
+      panel.pid !== pid ||
+      panel.index <= overlay
+    )
+      throw snapshotSourceError('unsupported', 'remote-content-boundary');
+    for (const node of nodes) if (node !== button) node.hittable = false;
+    return;
+  }
+  // App destinations use the same cell class. Only the unique trailing More cell navigates.
+  const apps = nodes.filter((n) => n.pid === pid && isShareApp(n));
+  const more = apps.filter((n) => n.label === 'More');
+  for (const node of nodes) {
+    if (node.pid === pid) {
+      if (isShareApp(node) && (more.length !== 1 || apps.at(-1) !== node)) node.hittable = false;
+    } else if (node.pid || !isShareDismiss(node)) node.hittable = false;
+  }
+}
+
+function isShareApp(node: RawSnapshotNode): boolean {
+  return node.role === 'UIShareGroupActivityCell' && node.identifier === 'shareCell';
+}
+
+export function isShareControl(node: RawSnapshotNode): boolean {
+  if (isShareDone(node)) return true;
+  if (isShareApp(node)) return node.label === 'More';
   return (
     node.role === 'UIActivityActionHorizontalCell' &&
     node.identifier === 'actionGroupCell' &&
