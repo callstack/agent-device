@@ -731,16 +731,6 @@ test('classifies runner listener EADDRINUSE on the marker line and restarts with
   assert.match(posix48.hint, /already in use/i);
   assert.doesNotMatch(posix48.hint, /fresh port|new port/i);
 
-  const withoutPort = classifyRunnerStartupFailure(
-    commandFailed('Runner did not accept connection (xcodebuild exited early)', {
-      stderr:
-        'AGENT_DEVICE_RUNNER_LISTENER_FAILED=POSIXErrorCode(rawValue: 48): Address already in use',
-    }),
-  );
-  assert.equal(withoutPort.matched, true);
-  assert.equal(withoutPort.reason, 'runner_listener_port_in_use');
-  assert.equal(withoutPort.messageSuffix, undefined);
-
   // Only POSIX error 48 on the marker line matches; text alone or split lines must not match.
   const textOnly = classifyRunnerStartupFailure(
     commandFailed('Runner did not accept connection (xcodebuild exited early)', {

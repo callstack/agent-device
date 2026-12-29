@@ -489,12 +489,12 @@ function resolveRunnerLaunchLogCause(params: {
   message: string;
   output: string;
   device: DeviceInfo;
-  port?: number;
+  port: number;
 }): RunnerLaunchLogCause | undefined {
   const classified = classifyRunnerStartupFailure(
     new AppError('COMMAND_FAILED', params.message, {
       stderr: params.output,
-      ...(params.port === undefined ? {} : { port: params.port }),
+      port: params.port,
       ...runnerLaunchLogClassificationDetails(params.device),
     }),
   );
