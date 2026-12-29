@@ -6,6 +6,11 @@ import {
   resolveSelectorChain,
   resolveSelectorChainDomain,
 } from './resolve.ts';
+import {
+  SELECTOR_RESOLUTION_POLICIES,
+  type SelectorResolutionPolicy,
+} from './resolution-policy.ts';
+import { resolveSelectorChainWithPolicy } from './resolve-with-policy.ts';
 import { loginFormNodes } from './__tests__/login-form-nodes.ts';
 
 test('resolveSelectorChain resolves unique match', () => {
@@ -110,4 +115,38 @@ test('listSelectorChainMatches lists every match from the first matching selecto
   assert.ok(match);
   assert.equal(match.selectorIndex, 0);
   assert.equal(match.matchedNodes.length, 2);
+});
+
+test('ambiguous reads skip geometry while disambiguation still ranks candidates', () => {
+  let rectReads = 0;
+  const nodes = loginFormNodes.slice(1).map((node, depth) => ({
+    ...node,
+    depth,
+    get rect() {
+      rectReads += 1;
+      return node.rect;
+    },
+  }));
+  const chain = parseSelectorChain('role=button');
+  const options = { platform: 'ios' } as const;
+  const resolve = (policy: SelectorResolutionPolicy) =>
+    resolveSelectorChainWithPolicy(nodes, chain, policy, options);
+
+  const unique = resolve(SELECTOR_RESOLUTION_POLICIES.readUnique);
+  assert.equal(unique.kind, 'ambiguous');
+  assert.deepEqual(unique.matchedNodes, nodes);
+  const text = resolve(SELECTOR_RESOLUTION_POLICIES.readText);
+  assert.equal(text.kind, 'resolved');
+  assert.equal(text.resolution.node, nodes[0]);
+  const second = nodes[1];
+  assert.ok(second);
+  second.label = 'Cancel';
+  assert.equal(resolve(SELECTOR_RESOLUTION_POLICIES.readText).kind, 'ambiguous');
+  assert.equal(rectReads, 0);
+
+  const ranked = resolve({ ambiguity: 'disambiguate', requireRect: true });
+  assert.equal(ranked.kind, 'resolved');
+  assert.equal(ranked.resolution.node, second);
+  assert.equal(ranked.resolution.disambiguation?.tiebreak, 'deepest');
+  assert.ok(rectReads > 0);
 });
