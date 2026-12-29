@@ -124,13 +124,7 @@ export async function runAndroidAutomationHelper(
       case 'input':
         return true;
       case 'screenshot':
-        if (!screenshotBody) {
-          throw new AppError('COMMAND_FAILED', 'Android screenshot helper returned no body');
-        }
-        return {
-          png: screenshotBody,
-          displays: decodeHelperDisplays(headers),
-        };
+        return decodeHelperScreenshot(headers, screenshotBody);
       case 'focus':
         return { focusedPackage: headers.focusedPackage, windowType: headers.windowType };
       case 'density':
@@ -157,6 +151,16 @@ export async function runAndroidAutomationHelper(
     });
     return undefined;
   }
+}
+
+function decodeHelperScreenshot(
+  headers: Record<string, string>,
+  body: Buffer | undefined,
+): AndroidHelperScreenshot {
+  if (!body) {
+    throw new AppError('COMMAND_FAILED', 'Android screenshot helper returned no body');
+  }
+  return { png: body, displays: decodeHelperDisplays(headers) };
 }
 
 const FILL_NO_EDITABLE_TARGET_MESSAGE = 'No editable field at the fill point';
