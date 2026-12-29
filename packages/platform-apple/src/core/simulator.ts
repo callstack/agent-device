@@ -1,6 +1,10 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { execFailureDetails, requireExecSuccess } from '@agent-device/host-kit/command';
+import {
+  execFailureDetails,
+  requireExecSuccess,
+  type ExecResult,
+} from '@agent-device/host-kit/command';
 import { Deadline, retryWithPolicy } from '@agent-device/host-kit/retry';
 
 import { createTtlMemo } from '@agent-device/kernel/ttl-memo';
@@ -70,20 +74,8 @@ export async function ensureBootedSimulator(
   }
 
   const deadline = Deadline.fromTimeoutMs(IOS_BOOT_TIMEOUT_MS);
-  let bootResult:
-    | {
-        stdout: string;
-        stderr: string;
-        exitCode: number;
-      }
-    | undefined;
-  let bootStatusResult:
-    | {
-        stdout: string;
-        stderr: string;
-        exitCode: number;
-      }
-    | undefined;
+  let bootResult: ExecResult | undefined;
+  let bootStatusResult: ExecResult | undefined;
 
   // The retry policy, the deadline classifier, and the final rethrow classify the same failure
   // against the same captured output. Either capture may still be absent when a classifier runs
@@ -178,11 +170,10 @@ export async function ensureBootedSimulator(
   }
 
   markSimulatorBooted(device);
-  const { signal } = options;
   openIosSimulatorApp(
-    ({ executable, args, timeoutMs }) =>
-      runAppleToolCommand(executable, args, { signal, timeoutMs }),
-    signal,
+    ({ executable, args, timeoutMs }, signal) =>
+      runAppleToolCommand(executable, [...args], { signal, timeoutMs }),
+    options.signal,
   );
 }
 

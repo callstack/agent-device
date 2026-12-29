@@ -124,7 +124,7 @@ async function bootSimulator(
     if (Date.now() >= deadlineAtMs) throw bootDeadlineError(device, error);
     throw error;
   }
-  openIosSimulatorApp((command) => host.commands.run(command, signal), signal);
+  openIosSimulatorApp(host.commands.run, signal);
   return started;
 }
 

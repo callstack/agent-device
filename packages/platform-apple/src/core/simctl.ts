@@ -4,6 +4,7 @@ import { resolveIosSimulatorDeviceSetPath } from '@agent-device/kernel/device-is
 import { normalizeError } from '@agent-device/kernel/errors';
 import type {
   AppleToolHost,
+  HostCommandRunner,
   ScopedSimctlArgs,
   ScopedSimctlCommand,
 } from '@agent-device/contracts/platform-runtime-host';
@@ -173,11 +174,8 @@ export async function resolveSimulatorAppContainerPath(
  * Shows the Simulator window in the background. The booted device works without it, so no caller
  * waits for the window command, and its failure only warns.
  */
-export function openIosSimulatorApp(
-  runOpen: (command: { executable: string; args: string[]; timeoutMs: number }) => Promise<unknown>,
-  signal?: AbortSignal,
-): void {
-  runOpen({ executable: 'open', args: ['-g', '-a', 'Simulator'], timeoutMs: 10_000 }).catch(
+export function openIosSimulatorApp(runOpen: HostCommandRunner['run'], signal?: AbortSignal): void {
+  runOpen({ executable: 'open', args: ['-g', '-a', 'Simulator'], timeoutMs: 10_000 }, signal).catch(
     async (error: unknown) => {
       if (signal?.aborted) return;
       const { emitDiagnostic } = await import('@agent-device/host-kit/diagnostics');
