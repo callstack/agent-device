@@ -11,6 +11,7 @@ import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import { inspectDeviceClaimAdmission } from '@agent-device/daemon-contracts/device-claim-recovery';
 import { runCliCapture } from './cli-capture.ts';
 import {
+  LIFETIME_TOKEN,
   mkdtempForTestSync,
   pinOwnProcessStartTime,
   publishDaemonRegistration,
@@ -285,6 +286,104 @@ async function statusDevices(claimsDir: string) {
     }[];
   };
 }
+
+function writeStatusClaim(dir: string, id: string, pid = process.pid) {
+  const deviceKey = `local:android:none:${id}`;
+  const file = path.join(dir, `${cryptoHashForTest(deviceKey)}.json`);
+  fs.writeFileSync(
+    file,
+    claimJson({
+      deviceKey,
+      id,
+      platform: 'android',
+      session: id,
+      stateDir: dir,
+      ownerPid: pid,
+      ownerStartTime: LIFETIME_TOKEN,
+    }),
+  );
+  return file;
+}
+
+test('JSON status observes unchanged owners once per report and open probes independently', async () => {
+  const dir = mkdtempForTestSync('agent-device-cli-claims-');
+  try {
+    writeStatusClaim(dir, 'first');
+    writeStatusClaim(dir, 'second');
+    const snapshot = vi.mocked(hostProcess.readHostProcessIdentityObservations);
+    const probe = vi.mocked(hostProcess.readHostProcessIdentityObservationsAsync);
+    for (const count of [1, 2]) {
+      const { devices } = await statusDevices(dir);
+      assert.deepEqual(
+        devices.map((device) => device.blockedBy),
+        ['live-owner', 'live-owner'],
+      );
+      assert.equal(snapshot.mock.calls.length, count);
+      assert.equal(probe.mock.calls.length, 0);
+    }
+    await openAdmissionFor(dir, { platform: 'android', id: 'first' });
+    assert.equal(probe.mock.calls.length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('JSON status probes a replaced claim and an owner absent from the snapshot', async () => {
+  const dir = mkdtempForTestSync('agent-device-cli-claims-');
+  try {
+    const file = writeStatusClaim(dir, 'first');
+    writeStatusClaim(dir, 'second', process.ppid);
+    const snapshot = vi.mocked(hostProcess.readHostProcessIdentityObservations);
+    const observe = snapshot.getMockImplementation()!;
+    snapshot.mockImplementationOnce((pids) => {
+      const observations = observe(pids);
+      const claim = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ ...claim, ownerToken: 'replacement', session: 'new' }),
+      );
+      return observations;
+    });
+    const { devices } = await statusDevices(dir);
+    assert.equal(devices.find((row) => row.device.id === 'first')?.owner?.session, 'new');
+    const probes = vi.mocked(hostProcess.readHostProcessIdentityObservationsAsync).mock.calls;
+    assert.deepEqual(
+      probes.flatMap(([pids]) => [...pids]).sort(),
+      [process.pid, process.ppid].sort(),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('JSON status rechecks daemon registration even when the owner process matches', async () => {
+  const dir = mkdtempForTestSync('agent-device-cli-claims-');
+  const file = writeStatusClaim(dir, 'first', process.ppid);
+  vi.mocked(hostProcess.readHostProcessIdentityObservations).mockReturnValueOnce(
+    new Map([[process.ppid, { state: 'S', startTime: LIFETIME_TOKEN }]]),
+  );
+  const read = fs.readFileSync;
+  let reads = 0;
+  const spy = vi
+    .spyOn(fs, 'readFileSync')
+    .mockImplementation((...args: Parameters<typeof read>) => {
+      if (args[0] === file && ++reads === 2)
+        publishDaemonRegistration(dir, readCurrentOwnerIdentity());
+      return read(...args);
+    });
+  try {
+    const { claims, devices } = await statusDevices(dir);
+    assert.equal(claims[0]?.classification, 'live');
+    assert.equal(devices[0]?.acquirable, true);
+    assert.equal(
+      vi.mocked(hostProcess.readHostProcessIdentityObservationsAsync).mock.calls.length,
+      0,
+    );
+  } finally {
+    spy.mockRestore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('status and open agree on an abandoned claim of a running daemon', async () => {
   const claimsDir = mkdtempForTestSync('agent-device-cli-claims-');

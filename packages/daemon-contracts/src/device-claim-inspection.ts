@@ -96,11 +96,38 @@ export function inspectDeviceClaims(
   selectors: DeviceClaimSelectors,
   env: EnvMap,
 ): InspectedDeviceClaim[] {
+  return inspectDeviceStatus(selectors, env).claims;
+}
+
+export type StatusOwnerObservation = (
+  entry: InspectedDeviceClaim,
+) => HostProcessIdentityObservation | undefined;
+
+/** Only the process observation survives the canonical reread within one status report. */
+export function inspectDeviceStatus(selectors: DeviceClaimSelectors, env: EnvMap) {
   const entries = readDeviceClaimEntries(selectors, env);
-  return classifyInspectedClaims(
-    entries,
-    readHostProcessIdentityObservations(claimOwnerPids(entries)),
+  const observations = readHostProcessIdentityObservations(claimOwnerPids(entries));
+  const claims = classifyInspectedClaims(entries, observations);
+  const owners = new Map(
+    claims
+      .filter(({ classification }) => classification === 'live' || classification === 'abandoned')
+      .map(({ filePath, claim }) => [filePath, claim]),
   );
+  const observationFor: StatusOwnerObservation = ({ filePath, claim }) => {
+    const previous = owners.get(filePath);
+    if (
+      !claim ||
+      !previous ||
+      previous.deviceKey !== claim.deviceKey ||
+      previous.ownerPid !== claim.ownerPid ||
+      previous.ownerToken !== claim.ownerToken ||
+      previous.ownerStartTime !== claim.ownerStartTime
+    )
+      return undefined;
+    const observed = observations.get(claim.ownerPid);
+    return observed?.startTime === claim.ownerStartTime ? observed : undefined;
+  };
+  return { claims, observationFor };
 }
 
 /** {@link inspectDeviceClaims} with the snapshot taken off the event loop. */
@@ -236,8 +263,11 @@ export async function inspectDeviceClaimFile(
 /** Judges the owner of a claim file already read by {@link readDeviceClaimEntry}. */
 export async function classifyDeviceClaimEntry(
   entry: InspectedDeviceClaim | null,
+  observationFor?: StatusOwnerObservation,
 ): Promise<InspectedDeviceClaim | null> {
   if (!entry) return null;
+  const observed = observationFor?.(entry);
+  if (observed) return classifyInspectedClaim(entry, observed);
   return (await classifyDeviceClaimEntries([entry]))[0]!;
 }
 

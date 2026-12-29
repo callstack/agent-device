@@ -7,7 +7,7 @@ import {
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
-  inspectDeviceClaims,
+  inspectDeviceStatus,
   type DeviceClaim,
   type DeviceClaimRefusalReason,
   type InspectedDeviceClaim,
@@ -29,7 +29,7 @@ export const deviceCommand: ClientCommandHandler = async ({ positionals, flags, 
     throw new AppError('INVALID_ARGS', 'device accepts only: status, release');
   }
   if (positionals[0] === 'release') return await runDeviceRelease(flags, host);
-  const inspectedClaims = inspectDeviceClaims(
+  const status = inspectDeviceStatus(
     {
       platform: flags.platform,
       device: flags.device,
@@ -38,6 +38,7 @@ export const deviceCommand: ClientCommandHandler = async ({ positionals, flags, 
     },
     host.env,
   );
+  const inspectedClaims = status.claims;
   const staleClaims = inspectedClaims.filter((claim) =>
     deviceClaimRequiresStaleInspection(claim.classification),
   );
@@ -47,7 +48,7 @@ export const deviceCommand: ClientCommandHandler = async ({ positionals, flags, 
   const claims = visible.map(serializeClaim);
   // Acquirability is a --json answer: each device weighs every claim, so the human view, which
   // renders claims and notices, never pays for it.
-  const devices = flags.json ? await reportDeviceAcquirability(inspectedClaims, host.env) : [];
+  const devices = flags.json ? await reportDeviceAcquirability(status, host.env) : [];
   const data = {
     claims,
     ...(flags.stale ? {} : { hiddenStaleClaims: staleClaims.length }),
@@ -94,12 +95,12 @@ type DeviceAcquirabilityReport = {
  * pending cleanup: `open` settles it through recovery, which status never runs.
  */
 async function reportDeviceAcquirability(
-  inspectedClaims: readonly InspectedDeviceClaim[],
+  status: ReturnType<typeof inspectDeviceStatus>,
   env: EnvMap,
 ): Promise<DeviceAcquirabilityReport[]> {
   const reports: DeviceAcquirabilityReport[] = [];
   const seen = new Set<string>();
-  for (const entry of inspectedClaims) {
+  for (const entry of status.claims) {
     const deviceKey = entry.deviceKey;
     const device = entry.claim?.device;
     if (!deviceKey || !device || seen.has(deviceKey)) continue;
@@ -108,6 +109,7 @@ async function reportDeviceAcquirability(
     const admission = await inspectNewSessionAdmission({
       device: { ...identity, platform: family } satisfies DeviceInfo,
       env,
+      observationFor: status.observationFor,
     });
     const { blockedBy, holder } = describeAdmission(admission);
     reports.push({

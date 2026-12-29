@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
-import type { InspectedDeviceClaim } from './device-claim-inspection.ts';
+import type { InspectedDeviceClaim, StatusOwnerObservation } from './device-claim-inspection.ts';
 import {
   inspectDeviceClaimRecovery,
   type ClaimRecoveryInspection,
@@ -39,9 +39,16 @@ export async function inspectDeviceClaimAdmission(
     inspectRecovery?: (claim: DeviceClaim) => ClaimRecoveryInspection | undefined;
   },
 ): Promise<DeviceClaimAdmission> {
+  return inspectAdmission(params);
+}
+
+async function inspectAdmission(
+  params: Parameters<typeof inspectDeviceClaimAdmission>[0],
+  observationFor?: StatusOwnerObservation,
+): Promise<DeviceClaimAdmission> {
   const { inspectRecovery = inspectDeviceClaimRecovery, ...acquisition } = params;
   const reclaimed: { claim: DeviceClaim; recovery?: ClaimRecoveryInspection }[] = [];
-  for (const settlement of await inspectDeviceClaimAcquisition(acquisition)) {
+  for (const settlement of await inspectDeviceClaimAcquisition(acquisition, observationFor)) {
     if (settlement.status === 'conflict')
       return { status: 'refused', conflict: settlement.conflict };
     if (settlement.status !== 'reconcile') continue;
@@ -62,17 +69,21 @@ export async function inspectDeviceClaimAdmission(
 export async function inspectNewSessionAdmission(params: {
   device: DeviceInfo;
   env: EnvMap;
+  observationFor?: StatusOwnerObservation;
 }): Promise<DeviceClaimAdmission> {
   // The acquirer below is deliberately unadoptable: no claim records this session, workspace, or
   // state dir, so every half of the decision that asks "is this claim already the caller's?" answers
   // no, which is the question a reporter with no session of its own must ask.
-  return await inspectDeviceClaimAdmission({
-    device: params.device,
-    command: 'open',
-    session: 'device-status',
-    workspace: path.sep,
-    stateDir: '',
-    env: params.env,
-    coveredClaimIsOwnedByRequest: () => false,
-  });
+  return await inspectAdmission(
+    {
+      device: params.device,
+      command: 'open',
+      session: 'device-status',
+      workspace: path.sep,
+      stateDir: '',
+      env: params.env,
+      coveredClaimIsOwnedByRequest: () => false,
+    },
+    params.observationFor,
+  );
 }

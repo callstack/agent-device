@@ -13,6 +13,7 @@ import {
   readDeviceClaimEntry,
   type DeviceClaimClassification,
   type InspectedDeviceClaim,
+  type StatusOwnerObservation,
 } from './device-claim-inspection.ts';
 import {
   emitClaimReleasedAfterDeviceReboot,
@@ -103,18 +104,21 @@ export async function resolveExistingClaim(params: {
 }
 
 /** Inspect the same ownership decision as acquisition without renewing or reconciling a claim. */
-export async function inspectExistingClaimSettlement(params: {
-  device: DeviceInfo;
-  deviceKey: string;
-  owner: ReturnType<typeof readCurrentOwnerIdentity>;
-  session: string;
-  workspace: string;
-  stateDir: string;
-  claimOwnerKind: DeviceClaimAcquirerKind;
-  transientCommand?: string;
-  observeDeviceBoot?: DeviceBootObservationService;
-  env: EnvMap;
-}): Promise<InspectedClaimSettlement> {
+export async function inspectExistingClaimSettlement(
+  params: {
+    device: DeviceInfo;
+    deviceKey: string;
+    owner: ReturnType<typeof readCurrentOwnerIdentity>;
+    session: string;
+    workspace: string;
+    stateDir: string;
+    claimOwnerKind: DeviceClaimAcquirerKind;
+    transientCommand?: string;
+    observeDeviceBoot?: DeviceBootObservationService;
+    env: EnvMap;
+  },
+  observationFor?: StatusOwnerObservation,
+): Promise<InspectedClaimSettlement> {
   const existing = readDeviceClaimEntry(resolveDeviceClaimPath(params.deviceKey, params.env));
   if (!existing) return { status: 'available' };
   const claim = existing.claim;
@@ -123,7 +127,7 @@ export async function inspectExistingClaimSettlement(params: {
     return { status: 'available', superseded: claim };
   }
   if (isCurrentClaimOwner(claim, params, params.owner)) return { status: 'held', claim };
-  const conflict = (await classifyDeviceClaimEntry(existing))!;
+  const conflict = (await classifyDeviceClaimEntry(existing, observationFor))!;
   const settlement = await foreignClaimSettlement({
     classification: conflict.classification,
     claim,

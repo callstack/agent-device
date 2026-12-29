@@ -28,6 +28,7 @@ import {
   type DeviceClaimClassification,
   type DeviceClaimSelectors,
   type InspectedDeviceClaim,
+  type StatusOwnerObservation,
 } from './device-claim-inspection.ts';
 import type { TakenOverDeviceClaim } from './device-claim-reboot.ts';
 import { resolveDeviceClaimRoot } from '@agent-device/host-kit/path-resolution';
@@ -64,6 +65,7 @@ export {
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
   inspectDeviceClaims,
+  inspectDeviceStatus,
   inspectDeviceClaimsAsync,
 } from './device-claim-inspection.ts';
 export type {
@@ -146,6 +148,7 @@ async function inspectExactClaimSettlement(
   deviceKey: string,
   owner: ReturnType<typeof readCurrentOwnerIdentity>,
   allowTransientCoverage = true,
+  observationFor?: StatusOwnerObservation,
 ): Promise<InspectedClaimSettlement> {
   const transient = params.command !== 'open';
   if (transient && allowTransientCoverage) {
@@ -158,7 +161,10 @@ async function inspectExactClaimSettlement(
     claimOwnerKind: transient ? ('transient-command' as const) : ('open-session' as const),
     ...(transient ? { transientCommand: params.command, observeDeviceBoot: undefined } : {}),
   };
-  return await inspectExistingClaimSettlement({ ...acquirer, device, deviceKey, owner });
+  return await inspectExistingClaimSettlement(
+    { ...acquirer, device, deviceKey, owner },
+    observationFor,
+  );
 }
 
 async function inspectOverlappingHostScopedClaims(
@@ -198,6 +204,7 @@ export function isClaimOfHostScopedDevice(identity: DeviceIdentity, claim: Devic
 /** Inspect every claim an acquisition could settle, without taking its locks or changing a claim. */
 export async function inspectDeviceClaimAcquisition(
   params: ClaimAcquisitionInspectionParams,
+  observationFor?: StatusOwnerObservation,
 ): Promise<InspectedClaimSettlement[]> {
   const identity = deviceClaimIdentity(params.device);
   const deviceKey = canonicalLocalDeviceKey(identity);
@@ -225,7 +232,16 @@ export async function inspectDeviceClaimAcquisition(
   } else if (canHostScopedDevices(params.device)) {
     settlements.push(...(await inspectOverlappingHostScopedClaims(params, identity, owner)));
   }
-  settlements.push(await inspectExactClaimSettlement(params, params.device, deviceKey, owner));
+  settlements.push(
+    await inspectExactClaimSettlement(
+      params,
+      params.device,
+      deviceKey,
+      owner,
+      true,
+      observationFor,
+    ),
+  );
   return settlements;
 }
 
