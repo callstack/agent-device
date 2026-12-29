@@ -565,6 +565,12 @@ function resolveRunnerLaunchLogCause(params: {
   };
 }
 
+function retainedRunnerConnectError(error: unknown): AppError | undefined {
+  if (!(error instanceof AppError)) return undefined;
+  const tokenUnsupported = error.details?.reason === RUNNER_ERROR_REASONS.tokenUnsupported.reason;
+  return tokenUnsupported || shouldRetainRunnerSession(error) ? error : undefined;
+}
+
 function buildRunnerConnectError(params: {
   device: DeviceInfo;
   port: number;
@@ -579,19 +585,16 @@ function buildRunnerConnectError(params: {
 }): AppError {
   const { device, port, url, logPath, lastError, session } = params;
   const message = 'Runner did not accept connection';
-  const retainLastError =
-    lastError instanceof AppError &&
-    (shouldRetainRunnerSession(lastError) ||
-      lastError.details?.reason === RUNNER_ERROR_REASONS.tokenUnsupported.reason);
+  const retainedError = retainedRunnerConnectError(lastError);
   const cause = resolveRunnerLaunchLogCause({
     message,
     output:
       params.launchLogOutput ?? session?.launch.readLogTail(RUNNER_EARLY_EXIT_LOG_TAIL_BYTES) ?? '',
     device,
     port,
-    testmanagerdLog: retainLastError ? undefined : params.testmanagerdLog,
+    testmanagerdLog: retainedError ? undefined : params.testmanagerdLog,
   });
-  if (!cause && retainLastError) return lastError;
+  if (!cause && retainedError) return retainedError;
   const error = new AppError('COMMAND_FAILED', cause?.message ?? message, {
     port,
     url,
