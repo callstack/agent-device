@@ -179,6 +179,8 @@ function boundedRead(
 /** The new tail minus its longest overlap with the previous tail's suffix. */
 function appendedTail(previous: string, current: string): string {
   if (!previous || !current) return current;
+  if (current.startsWith(previous)) return current.slice(previous.length);
+  if (current.length < previous.length && previous.endsWith(current)) return '';
   const prefix = buildPrefixTable(current);
   const maximum = Math.min(previous.length, current.length);
   const suffix = previous.slice(previous.length - maximum);
