@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { expect, test } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
@@ -85,6 +86,69 @@ test('listAndroidAppsWithAdb uses an injected executor', async () => {
     ],
     ['shell', 'pm', 'list', 'packages', '-3'],
   ]);
+});
+
+test.each(['mobile', 'tv'] as const)(
+  'default %s inventory starts the user read while launcher queries are pending',
+  async (target) => {
+    const launcher = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const apps = listAndroidAppsWithAdb(
+      async (args) => {
+        const user = args.includes('pm');
+        calls.push(user ? 'user' : 'launcher');
+        if (!user) await launcher.promise;
+        return {
+          exitCode: 0,
+          stdout: user ? 'package:com.example.beta' : 'com.example.beta/.MainActivity',
+          stderr: '',
+        };
+      },
+      { target },
+    );
+
+    const started = [...calls];
+    launcher.resolve();
+    assert.deepEqual(await apps, [{ package: 'com.example.beta', name: 'Beta' }]);
+    assert.deepEqual(
+      started,
+      target === 'tv' ? ['launcher', 'launcher', 'user'] : ['launcher', 'user'],
+    );
+  },
+);
+
+test.each(['launcher', 'user'])('waits for both reads when %s fails first', async (first) => {
+  const second = Promise.withResolvers<void>();
+  const launcherError = new Error('launcher');
+  const userError = new Error('user');
+  const adb: AndroidAdbExecutor = async (args) => {
+    const read = args.includes('pm') ? 'user' : 'launcher';
+    if (read !== first) await second.promise;
+    throw read === 'launcher' ? launcherError : userError;
+  };
+
+  let settled = false;
+  const result = listAndroidAppsWithAdb(adb, { target: 'mobile' }).catch((error) => {
+    settled = true;
+    return error;
+  });
+  await setImmediate();
+  const early = settled;
+  second.resolve();
+  assert.equal(await result, launcherError);
+  assert.equal(early, false);
+});
+
+test('reports the user package failure when launcher queries succeed', async () => {
+  const adb: AndroidAdbExecutor = async (args) =>
+    args.includes('pm')
+      ? { exitCode: 1, stdout: '', stderr: 'error: device offline' }
+      : { exitCode: 0, stdout: '', stderr: '' };
+
+  await expect(listAndroidAppsWithAdb(adb, { target: 'mobile' })).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { adbFailure: 'device_offline' },
+  });
 });
 
 test('Android app helpers work with a local ADB provider', async () => {
