@@ -78,28 +78,35 @@ export async function resolveInventoryDeviceSelection(
     return describeSelection(device, candidates, { explicitSelector, source });
   } catch (error) {
     const refusedTie = error instanceof AppError && error.code === 'AMBIGUOUS_MATCH';
-    const pickable =
-      refusedTie && source === 'local' && !explicitSelector
-        ? pickStoppedDevice(params, candidates)
-        : undefined;
-    if (pickable && (params.coldPick?.command === 'open' || params.coldPick?.pick === 'newest')) {
-      return {
-        device: pickable,
-        reason: 'newest-bootable-local',
-        source,
-        candidateCount: candidates.length,
-        bootOccurred: false,
-      };
-    }
-    throw withDeviceRetrySelectors(error, candidates, pickable ? BOOT_PICK_HINT : undefined);
+    const mayPick = refusedTie && source === 'local' && !explicitSelector;
+    return settleRefusal(error, candidates, mayPick ? params.coldPick : undefined);
   }
 }
 
+/** Picks the stopped device the command may take, or throws the refusal with retry selectors. */
+function settleRefusal(
+  error: unknown,
+  candidates: DeviceInfo[],
+  coldPick: ColdPickIntent | undefined,
+): DeviceSelectionResult {
+  const device = coldPick && pickStoppedDevice(coldPick, candidates);
+  const optedIn = coldPick?.command === 'open' || coldPick?.pick === 'newest';
+  if (!device || !optedIn) {
+    throw withDeviceRetrySelectors(error, candidates, device && BOOT_PICK_HINT);
+  }
+  return {
+    device,
+    reason: 'newest-bootable-local',
+    source: 'local',
+    candidateCount: candidates.length,
+    bootOccurred: false,
+  };
+}
+
 function pickStoppedDevice(
-  { coldPick, selector }: InventoryDeviceSelectionParams,
+  coldPick: ColdPickIntent,
   candidates: DeviceInfo[],
 ): DeviceInfo | undefined {
-  if (!coldPick) return undefined;
   if (coldPick.command === 'open') {
     const onlyIphonesTie = preferredDeviceCandidates(candidates).every(
       (device) => device.kind === 'simulator' && device.appleOs === 'ios',
@@ -107,7 +114,7 @@ function pickStoppedDevice(
     const handheldRuns = candidates.some(
       (device) => device.booted && isHandheldAppleDevice(device),
     );
-    if (selector.platform !== 'ios' || !onlyIphonesTie || handheldRuns) return undefined;
+    if (!onlyIphonesTie || handheldRuns) return undefined;
   }
   return pickNewestBootableDevice(candidates);
 }

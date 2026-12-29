@@ -23,12 +23,13 @@ export function resolveOpenTargetDeviceOptions(
       req.flags?.surface,
       req.flags?.device ? resolveCommandAndroidAvdSelection('open') : 'running-only',
     ),
-    ...(isLocalUnleasedRequest(req) ? { coldPick: { command: 'open' } } : {}),
+    ...(mayPickIphone(req) ? { coldPick: { command: 'open' } } : {}),
   };
 }
 
 /** A remote or leased caller has a device of its own, so a pick on this host could name another. */
-function isLocalUnleasedRequest(req: Pick<DaemonRequest, 'flags' | 'meta' | 'internal'>): boolean {
+function mayPickIphone(req: Pick<DaemonRequest, 'flags' | 'meta' | 'internal'>): boolean {
   const { leaseId, leaseProvider, deviceKey } = resolveLeaseScope(req);
-  return !(req.internal?.publicNetworkOnly || leaseId || leaseProvider || deviceKey);
+  const bound = req.internal?.publicNetworkOnly || leaseId || leaseProvider || deviceKey;
+  return req.flags?.platform === 'ios' && !bound;
 }
