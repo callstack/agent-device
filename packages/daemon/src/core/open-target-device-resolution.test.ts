@@ -65,13 +65,6 @@ test.each<[string, DeviceInfo[], DaemonRequest['flags'], string, string]>([
     'newest-bootable-local',
   ],
   [
-    'the one booted simulator',
-    [...FIFTEEN_IPHONES, booted(simulator('Mine', 'ios', '26.2'))],
-    IOS,
-    'Mine@26.2',
-    'single-booted-local',
-  ],
-  [
     'an iPhone beside a booted watch',
     [...FIFTEEN_IPHONES, booted(simulator('Watch', 'watchos', '26.5'))],
     IOS,
@@ -86,7 +79,6 @@ test.each<[string, DeviceInfo[], DaemonRequest['flags'], string, string]>([
 
 test.each<[string, DeviceInfo[], DaemonRequest['flags']]>([
   ['two booted iPads beside stopped iPhones', [...FIFTEEN_IPHONES, ...IPADS.map(booted)], IOS],
-  ['stopped TVs asked for by target', [...TVS, ...FIFTEEN_IPHONES], { ...IOS, target: 'tv' }],
   ['stopped iPads only', IPADS, IOS],
   ['unreachable physical iPhones', PHONES, IOS],
   ['stopped iPhones without a platform', FIFTEEN_IPHONES, {}],

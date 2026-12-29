@@ -89,8 +89,9 @@ function settleRefusal(
   candidates: DeviceInfo[],
   coldPick: ColdPickIntent | undefined,
 ): DeviceSelectionResult {
-  const mayPick = coldPick?.command === 'open' ? onlyStoppedIphonesTie(candidates) : coldPick;
-  const device = mayPick ? pickNewestBootableDevice(candidates) : undefined;
+  const hasCandidate =
+    coldPick !== undefined && (coldPick.command === 'boot' || onlyStoppedIphonesTie(candidates));
+  const device = hasCandidate ? pickNewestBootableDevice(candidates) : undefined;
   const optedIn = coldPick?.command === 'open' || coldPick?.pick === 'newest';
   if (!device || !optedIn) {
     throw withDeviceRetrySelectors(error, candidates, device && BOOT_PICK_HINT);

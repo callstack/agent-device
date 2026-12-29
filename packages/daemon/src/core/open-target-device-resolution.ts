@@ -32,5 +32,5 @@ function mayPickIphone(req: Pick<DaemonRequest, 'flags' | 'meta' | 'internal'>):
   const { leaseId, leaseProvider, deviceKey } = resolveLeaseScope(req);
   const { platform, udid, device, serial } = req.flags ?? {};
   const bound = req.internal?.publicNetworkOnly || leaseId || leaseProvider || deviceKey;
-  return platform === 'ios' && !bound && (udid ?? device ?? serial) === undefined;
+  return platform === 'ios' && !bound && [udid, device, serial].every((id) => id === undefined);
 }

@@ -144,7 +144,7 @@ export async function resolveTargetDeviceSelection(
       if (isApplePlatform(selector.platform) && inventory.source === 'local') {
         const selection = await resolveLocalAppleDeviceSelection(
           devices,
-          selector as AppleDeviceSelector,
+          { ...selector, platform: selector.platform },
           {
             simulatorSetPath: iosSimulatorSetPath,
             appleSimulatorAppTarget: options.appleSimulatorAppTarget,
