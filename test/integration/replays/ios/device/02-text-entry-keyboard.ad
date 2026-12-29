@@ -1,0 +1,8 @@
+# A typed entry answers with the software keyboard on screen. XCTest key events minimize the
+# keyboard for about a second on a physical device, and the next step must not read that gap.
+context platform=ios target=mobile
+open com.apple.Preferences --relaunch
+click "role=searchField || label=Search"
+wait 'editable=true focused=true'
+type "General"
+is exists "role=keyboard"
