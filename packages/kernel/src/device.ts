@@ -732,8 +732,8 @@ export function deviceIdentityFlag(
  * this refuses with the candidates rather than picking one. A quietly chosen device produces a
  * successful response describing the WRONG device — indistinguishable from the right one — and
  * reads are no safer than writes: three successful snapshots of the wrong emulator are still three
- * wrong answers. Multi-device operations (`devices`) never enter this path. The two
- * exceptions, `boot --pick` and an iOS `open`, never reach here; see `pickNewestBootableDevice`.
+ * wrong answers. Multi-device operations (`devices`) never enter this path. `boot
+ * --pick` and an iOS `open` may settle a refused tie; see `pickNewestBootableDevice`.
  */
 function selectDefaultDevice(
   candidates: DeviceInfo[],

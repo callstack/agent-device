@@ -233,7 +233,7 @@ const namesPickHint = (error: unknown) =>
   String(error.details?.hint).includes('--pick newest');
 
 test.each([
-  ['a boot without --pick', { boot: {} }, true],
+  ['a boot without --pick', { coldPick: { command: 'boot' as const } }, true],
   ['any other command', {}, false],
 ])('a shut-down tie fails, naming --pick newest only for %s', async (_label, intent, named) => {
   await assert.rejects(
@@ -256,7 +256,7 @@ test('boot --pick newest settles a tie between shut-down devices that otherwise 
     devices: STOCK_SIMULATORS,
     selector: { platform: 'ios' },
     source: 'local',
-    boot: { pick: 'newest' },
+    coldPick: { command: 'boot', pick: 'newest' },
   });
 
   assert.equal(selection.device.id, 'sim-17');
@@ -272,7 +272,7 @@ test('boot --pick newest orders OS versions numerically before names', async () 
     ],
     selector: { platform: 'ios' },
     source: 'local',
-    boot: { pick: 'newest' },
+    coldPick: { command: 'boot', pick: 'newest' },
   });
 
   assert.equal(selection.device.id, 'newer');
@@ -293,7 +293,7 @@ test.each(['26.5', '27.0'])(
       ],
       selector: { platform: 'ios' },
       source: 'local',
-      boot: { pick: 'newest' },
+      coldPick: { command: 'boot', pick: 'newest' },
     });
 
     assert.equal(selection.device.id, 'iphone');
@@ -310,7 +310,7 @@ test('boot --pick newest prefers iPads to visionOS when no iPhone is available',
     ],
     selector: { platform: 'ios' },
     source: 'local',
-    boot: { pick: 'newest' },
+    coldPick: { command: 'boot', pick: 'newest' },
   });
 
   assert.equal(selection.device.id, 'ipad');
@@ -328,7 +328,7 @@ test('ordinary selection remains ambiguous between equally preferred iPhones alo
         ],
         selector: { platform: 'ios' },
         source: 'local',
-        boot: {},
+        coldPick: { command: 'boot' },
       }),
     (error: unknown) => error instanceof AppError && error.code === 'AMBIGUOUS_MATCH',
   );
@@ -342,7 +342,7 @@ test('boot --pick newest prefers visionOS to a watch when no iPhone or iPad is a
     ],
     selector: { platform: 'ios' },
     source: 'local',
-    boot: { pick: 'newest' },
+    coldPick: { command: 'boot', pick: 'newest' },
   });
 
   assert.equal(selection.device.id, 'vision');
@@ -363,7 +363,7 @@ test('a watch simulator answers --platform ios only alone or by explicit UDID', 
       devices: [...devices],
       selector,
       source: 'local',
-      boot: { pick: 'newest' },
+      coldPick: { command: 'boot', pick: 'newest' },
     });
     assert.equal(selection.device.id, expected);
   }
@@ -384,7 +384,7 @@ test('visionOS remains selectable alone and by explicit name or UDID', async () 
       devices: [...devices],
       selector,
       source: 'local',
-      boot: { pick: 'newest' },
+      coldPick: { command: 'boot', pick: 'newest' },
     });
     assert.equal(selection.device.id, vision.id);
   }
@@ -396,7 +396,7 @@ test('boot --pick newest never overrides an already booted preferred device', as
     devices: [shutDownSimulator('newer', 'iPhone 17', '26.5'), booted],
     selector: { platform: 'ios' },
     source: 'local',
-    boot: { pick: 'newest' },
+    coldPick: { command: 'boot', pick: 'newest' },
   });
 
   assert.equal(selection.device.id, booted.id);
@@ -405,14 +405,14 @@ test('boot --pick newest never overrides an already booted preferred device', as
 
 test.each([{ pick: 'newest' as const }, {}])(
   'a booted tie stays ambiguous and never suggests --pick (boot %j)',
-  async (boot) => {
+  async (intent) => {
     await assert.rejects(
       () =>
         resolveInventoryDeviceSelection({
           devices: STOCK_SIMULATORS.map((device) => ({ ...device, booted: true })),
           selector: { platform: 'ios' },
           source: 'local',
-          boot,
+          coldPick: { command: 'boot', ...intent },
         }),
       (error: unknown) =>
         error instanceof AppError && error.code === 'AMBIGUOUS_MATCH' && !namesPickHint(error),
@@ -428,7 +428,7 @@ test('boot --pick newest prefers a mobile AVD over a TV AVD that sorts first by 
     ],
     selector: { platform: 'android' },
     source: 'local',
-    boot: { pick: 'newest' },
+    coldPick: { command: 'boot', pick: 'newest' },
   });
 
   assert.equal(selection.device.id, STOPPED_ANDROID_EMULATOR.id);
@@ -436,14 +436,14 @@ test('boot --pick newest prefers a mobile AVD over a TV AVD that sorts first by 
 
 test.each([{ pick: 'newest' as const }, {}])(
   'a boot never picks between provider devices nor suggests --pick (boot %j)',
-  async (boot) => {
+  async (intent) => {
     await assert.rejects(
       () =>
         resolveInventoryDeviceSelection({
           devices: STOCK_SIMULATORS,
           selector: { platform: 'ios' },
           source: 'provider',
-          boot,
+          coldPick: { command: 'boot', ...intent },
         }),
       (error: unknown) =>
         error instanceof AppError && error.code === 'AMBIGUOUS_MATCH' && !namesPickHint(error),

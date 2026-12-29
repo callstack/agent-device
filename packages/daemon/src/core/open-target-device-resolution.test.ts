@@ -36,16 +36,23 @@ const PHONES = ['a', 'b'].map((name): DeviceInfo => ({
 const booted = (device: DeviceInfo): DeviceInfo => ({ ...device, booted: true });
 const IOS = { platform: 'ios' } as const;
 
-async function openSelection(devices: DeviceInfo[], flags: DaemonRequest['flags']) {
+async function openSelection(
+  devices: DeviceInfo[],
+  flags: DaemonRequest['flags'],
+  caller: Pick<DaemonRequest, 'meta' | 'internal'> = {},
+  fullListing = devices,
+) {
   const req: DaemonRequest = {
     token: 't',
     session: 'default',
     command: 'open',
     positionals: ['com.apple.Preferences'],
     flags,
+    ...caller,
   };
-  return await withTestDeviceInventory({ local: async () => devices }, () =>
-    resolveRequestTargetDeviceSelection(req, resolveOpenTargetDeviceOptions(req, {})),
+  return await withTestDeviceInventory(
+    { local: async ({ kind }) => (kind === 'simulator' ? devices : fullListing) },
+    () => resolveRequestTargetDeviceSelection(req, resolveOpenTargetDeviceOptions(req, {})),
   );
 }
 
@@ -62,6 +69,12 @@ test.each<[string, DeviceInfo[], DaemonRequest['flags'], string]>([
     IOS,
     'Mine@26.2',
   ],
+  [
+    'an iPhone beside a booted watch',
+    [...FIFTEEN_IPHONES, booted(simulator('Watch', 'watchos', '26.5'))],
+    IOS,
+    'iPhone 17@26.5',
+  ],
   ['the --udid', FIFTEEN_IPHONES, { ...IOS, udid: 'iPhone Air@26.2' }, 'iPhone Air@26.2'],
   ['the --device', FIFTEEN_IPHONES, { ...IOS, device: 'iPhone 17e' }, 'iPhone 17e@26.2'],
 ])('an open takes %s', async (_label, devices, flags, id) => {
@@ -76,6 +89,38 @@ test.each<[string, DeviceInfo[], DaemonRequest['flags']]>([
   ['stopped iPads only', IPADS, IOS],
   ['unreachable physical iPhones', PHONES, IOS],
   ['stopped iPhones without a platform', FIFTEEN_IPHONES, {}],
+  ['stopped iPhones beside a connected phone', [...FIFTEEN_IPHONES, ...PHONES.map(booted)], IOS],
 ])('an open still refuses %s', async (_label, devices, flags) => {
   await expect(openSelection(devices, flags)).rejects.toMatchObject({ code: 'AMBIGUOUS_MATCH' });
+});
+
+test.each<[string, Pick<DaemonRequest, 'meta' | 'internal'>]>([
+  ['a remote caller', { internal: { publicNetworkOnly: true } }],
+  ['a leased request', { meta: { leaseId: 'lease-1' } }],
+  ['a device binding', { meta: { deviceKey: 'ios:mobile:A' } }],
+])('%s still gets the refusal for stopped iPhones', async (_label, caller) => {
+  await expect(openSelection(FIFTEEN_IPHONES, IOS, caller)).rejects.toMatchObject({
+    code: 'AMBIGUOUS_MATCH',
+  });
+});
+
+test.each([
+  [{ udid: ' ' }, 'DEVICE_NOT_FOUND'],
+  [{ device: ' ' }, 'DEVICE_NOT_FOUND'],
+  [{ serial: ' ' }, 'INVALID_ARGS'],
+])('a blank selector %j keeps its own error', async (selector, code) => {
+  await expect(openSelection(FIFTEEN_IPHONES, { ...IOS, ...selector })).rejects.toMatchObject({
+    code,
+  });
+});
+
+test('the simulator retry picks from iPhones the first listing missed', async () => {
+  const selection = await openSelection(FIFTEEN_IPHONES, IOS, {}, []);
+  expect(selection.device.id).toBe('iPhone 17@26.5');
+});
+
+test('the simulator retry keeps a connected phone the first listing found', async () => {
+  const phone = PHONES.slice(0, 1).map(booted);
+  const selection = await openSelection(FIFTEEN_IPHONES, IOS, {}, phone);
+  expect(selection.device.id).toBe('a@26.5');
 });

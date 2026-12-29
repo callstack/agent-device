@@ -57,6 +57,7 @@ describe('openCliOutput', () => {
         target: 'mobile',
         id: 'sim-17',
         name: 'iPhone 17',
+        osVersion: '26.5',
         identifiers: { deviceId: 'sim-17', deviceName: 'iPhone 17', udid: 'sim-17' },
       },
       selection: {
@@ -68,7 +69,7 @@ describe('openCliOutput', () => {
       identifiers: { session: 'default' },
     });
 
-    expect(output.text).toBe('Opened: default\nDevice: iPhone 17 (booted automatically)');
+    expect(output.text).toBe('Opened: default\nDevice: iPhone 17 (iOS 26.5, booted automatically)');
   });
 
   test('leaves the session state directory out of the text a model reads', async () => {

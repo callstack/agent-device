@@ -3,6 +3,7 @@ import type { ResolveTargetDeviceOptions } from '@agent-device/device-selection/
 import { buildOpenTargetDeviceResolutionOptions } from '@agent-device/device-selection/open-target';
 import type { DaemonRequest } from './daemon-request.ts';
 import { resolveCommandAndroidAvdSelection } from './daemon-command-registry.ts';
+import { resolveLeaseScope } from './lease-context.ts';
 
 /**
  * The device resolution of an `open` request. The request lock, bounded claim recovery, provider
@@ -12,14 +13,22 @@ import { resolveCommandAndroidAvdSelection } from './daemon-command-registry.ts'
  * running phone.
  */
 export function resolveOpenTargetDeviceOptions(
-  req: Pick<DaemonRequest, 'positionals' | 'flags'>,
+  req: Pick<DaemonRequest, 'positionals' | 'flags' | 'meta' | 'internal'>,
   env: EnvMap,
 ): ResolveTargetDeviceOptions {
-  const options = buildOpenTargetDeviceResolutionOptions(
-    req.positionals?.[0],
-    env,
-    req.flags?.surface,
-    req.flags?.device ? resolveCommandAndroidAvdSelection('open') : 'running-only',
-  );
-  return req.flags?.platform === 'ios' ? { ...options, pickStoppedIphone: true } : options;
+  return {
+    ...buildOpenTargetDeviceResolutionOptions(
+      req.positionals?.[0],
+      env,
+      req.flags?.surface,
+      req.flags?.device ? resolveCommandAndroidAvdSelection('open') : 'running-only',
+    ),
+    ...(isLocalUnleasedRequest(req) ? { coldPick: { command: 'open' } } : {}),
+  };
+}
+
+/** A remote or leased caller has a device of its own, so a pick on this host could name another. */
+function isLocalUnleasedRequest(req: Pick<DaemonRequest, 'flags' | 'meta' | 'internal'>): boolean {
+  const { leaseId, leaseProvider, deviceKey } = resolveLeaseScope(req);
+  return !(req.internal?.publicNetworkOnly || leaseId || leaseProvider || deviceKey);
 }
