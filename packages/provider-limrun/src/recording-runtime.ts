@@ -87,6 +87,7 @@ async function startLimrunRecording(
       stop: async () => (await session.stopRecording(recordingId)).downloadUrl,
       collect: async (downloadUrl, outputPath) => {
         await session.downloadRecording({ downloadUrl, outPath: outputPath });
+        return 'download' as const;
       },
     },
     support: {

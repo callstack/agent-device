@@ -34,7 +34,9 @@ async function finalizeScreenRecording(
   input: Parameters<ScreenRecordingRuntimeHost['finalize']['complete']>[0],
 ) {
   const finalizeDeadline = startRecordingOverlayBudget();
-  await waitForStableFile(input.outputPath);
+  if (input.completedWrite !== 'copy' && input.completedWrite !== 'download') {
+    await waitForStableFile(input.outputPath);
+  }
   if (!(await waitForPlayableVideo(input.outputPath, { host, deadline: finalizeDeadline }))) {
     throw unplayableRecording(input.outputPath);
   }

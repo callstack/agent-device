@@ -151,11 +151,15 @@ test('stop asks the instance once, downloads the served MP4 to the output path, 
 });
 
 test('a download that fails after the instance stopped is retried by the next stop without a second remote stop', async () => {
-  const { operations, calls, session } = recorder({ failDownloads: 1 });
+  const { operations, calls, session, host } = recorder({ failDownloads: 1 });
   const handle = (await operations.screenRecordingStart(input())).pendingHandle.transfer();
 
   await expect(handle.finish()).rejects.toThrow('download dropped');
+  expect(host.screenRecording.finalize.complete).not.toHaveBeenCalled();
   await expect(handle.finish()).resolves.toMatchObject({ status: 'completed' });
+  expect(host.screenRecording.finalize.complete).toHaveBeenCalledWith(
+    expect.objectContaining({ completedWrite: 'download' }),
+  );
 
   expect(session.stopRecording).toHaveBeenCalledOnce();
   expect(calls).toEqual([

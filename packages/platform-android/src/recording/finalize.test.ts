@@ -5,7 +5,7 @@ import type { DurableCaptureProgress } from '@agent-device/contracts/durable-res
 import type { JsonObject } from '@agent-device/contracts/client';
 import { mp4Atom, mp4MovieHeader } from '@agent-device/capture-kit/recording-mp4-fixtures';
 import { mkdtempForTestSync } from '../__tests__/test-utils/tmp-dir.ts';
-import { finalizeAndroidRecording } from './finalize.ts';
+import { finalizeAndroidRecording, finishFromJournal } from './finalize.ts';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
 import { androidRecordingDevice, recordingHost, recordingInput } from './fixtures.ts';
 import { createNativeManifest, type NativeManifest } from './manifest.ts';
@@ -68,7 +68,9 @@ test('serves the export from a copy of the collected chunk and retires the copy'
   const host = recordingHost({
     files,
     finalize: {
-      complete: async ({ outputPath, startedAt }: { outputPath: string; startedAt?: number }) => {
+      complete: async (input: { outputPath: string; startedAt?: number }) => {
+        expect(input).toHaveProperty('completedWrite', 'copy');
+        const { outputPath, startedAt } = input;
         expect(files.exists(outputPath)).toBe(true);
         finalizedStartedAt = startedAt;
         return {};
@@ -92,6 +94,30 @@ test('serves the export from a copy of the collected chunk and retires the copy'
   expect(finalizedStartedAt).toBe(1_700_000_000_789);
   expect(files.exists('/tmp/capture.mp4')).toBe(true);
   expect(files.exists('/tmp/capture.collected.mp4')).toBe(false);
+});
+
+test('an empty collected set cannot attest to a completed export copy', async () => {
+  const requests: unknown[] = [];
+  const host = recordingHost({
+    finalize: {
+      complete: async (input: unknown) => {
+        requests.push(input);
+        return {};
+      },
+    },
+  });
+  await finishFromJournal({
+    host,
+    recording: snapshot(recordingInput(), 1),
+    startedAtMs: 1,
+    chunkCount: 0,
+    progress: completedProgress({
+      stopObservation: { recorder: 'confirmed' },
+      collectedPath: '/tmp/capture.collected.mp4',
+    }),
+  });
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).not.toHaveProperty('completedWrite');
 });
 
 test('a stop that already collected serves the export without signalling again', async () => {

@@ -36,8 +36,9 @@ export type ScreenRecordingTransport<Collectible = void> = Readonly<{
   /**
    * Brings the finished media to `outputPath`. Omitted when the recorder writes `outputPath`
    * itself. Runs inside `finish`, so it owns its own deadline: nothing can cancel it.
+   * Return `download` only after the destination stream has closed successfully.
    */
-  collect?(collectible: Collectible, outputPath: string): Promise<void>;
+  collect?(collectible: Collectible, outputPath: string): Promise<void | 'download'>;
 }>;
 
 export type ScreenRecordingTransportSupport = Parameters<
@@ -121,11 +122,10 @@ export async function startTransportScreenRecording<Collectible>(params: {
     {
       finish: async (current) => {
         const collectible = await stopOnce();
-        if (transport.collect) {
-          await transport.collect(collectible, current.outPath);
-        }
+        const completedWrite = await transport.collect?.(collectible, current.outPath);
         const finalization = await host.screenRecording.finalize.complete({
           outputPath: current.outPath,
+          ...(completedWrite === 'download' ? { completedWrite } : {}),
           startedAt: current.startedAt,
           showTouches: false,
           gestureEvents: current.gestureEvents,

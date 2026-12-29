@@ -235,6 +235,7 @@ async function exportCollectedChunks(
     await copyCollectedChunksToExport(host, files);
     finalization = await host.screenRecording.finalize.complete({
       outputPath: exportPath,
+      ...(files.length > 0 ? { completedWrite: 'copy' as const } : {}),
       startedAt: params.startedAtMs,
       showTouches: chunked || recording.overlaySkipped ? false : recording.showTouches,
       gestureEvents: recording.gestureEvents,

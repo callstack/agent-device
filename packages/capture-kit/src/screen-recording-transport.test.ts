@@ -100,6 +100,9 @@ test('a finish stops once, collects to the output path, finalizes, and confirms 
       startedAt: handle.inspect().startedAt,
     }),
   );
+  expect(complete).not.toHaveBeenCalledWith(
+    expect.objectContaining({ completedWrite: expect.anything() }),
+  );
   expect(outcome).toMatchObject({
     status: 'completed',
     result: {

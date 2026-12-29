@@ -95,6 +95,7 @@ export async function finalizeAppleRecordingFromCollected(
     finalization = await asAppErrorAsync(() =>
       host.screenRecording.finalize.complete({
         outputPath: exportPath,
+        completedWrite: 'copy',
         startedAt: snapshot.startedAt,
         showTouches:
           overlayUnavailability === undefined && !snapshot.overlaySkipped && snapshot.showTouches,
