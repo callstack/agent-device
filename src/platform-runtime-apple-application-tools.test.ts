@@ -76,10 +76,14 @@ test('the runner session prewarm forwards the request execution, signal, and err
   );
 });
 
-async function bootReadySimulator(signal: AbortSignal): Promise<void> {
+async function bindSimulator(signal: AbortSignal, booted: boolean) {
   const keepHotHost = createAppleAutomationKeepHotHost();
-  const appleAutomation = { ...keepHotHost, wasRecentlyObservedBooted: async () => true };
+  const appleAutomation = { ...keepHotHost, wasRecentlyObservedBooted: async () => booted };
+  const run = async () => ({ stdout: '{"devices":{}}', stderr: '', exitCode: 0 });
   const host = {
+    appleApplications: createAppleApplicationTools(process.env),
+    appleTools: { run },
+    commands: { run },
     deviceReadiness: { appleAutomation },
     screenRecording: { apple: { availability: async () => ({ available: true }) } },
     localInteractors: {},
@@ -91,26 +95,33 @@ async function bootReadySimulator(signal: AbortSignal): Promise<void> {
     intent: { kind: 'ordinary' },
     scope: { signal } as never,
   });
-  await operations.bootTarget?.({});
+  return operations;
 }
 
-test('canceling the request ends the runner preparation that readiness started', async () => {
+test('the one runner preparation of a cold open keeps running after the request is canceled', async () => {
   vi.mocked(prewarmAppleRunnerCache).mockClear();
   const registration = registerRequestAbort('open-canceled')!;
   const { signal } = registration.controller;
-  const ended = vi.fn();
-  vi.mocked(prewarmAppleRunnerCache).mockImplementationOnce(async (_device, options) => {
-    options?.signal?.addEventListener('abort', ended);
-  });
+  const execution = { requestId: 'open-canceled' };
 
-  await withDiagnosticsScope({ requestId: 'open-canceled', command: 'boot' }, async () => {
-    await bootReadySimulator(signal);
+  await withDiagnosticsScope({ requestId: 'open-canceled', command: 'open' }, async () => {
+    const operations = await bindSimulator(signal, false);
+    await operations.prepareApplicationOpen?.({
+      target: 'com.example.app',
+      hasExistingSession: false,
+      surface: 'app',
+      prewarmRunnerOnColdBoot: true,
+      execution,
+    });
   });
-  await vi.waitFor(() => expect(prewarmAppleRunnerCache).toHaveBeenCalledOnce());
-  expect(ended).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(prewarmAppleRunnerCache).toHaveBeenCalled());
   markRequestCanceled('open-canceled');
+  await new Promise<void>((resolve) => setImmediate(resolve));
 
-  expect(ended).toHaveBeenCalledOnce();
+  expect(prewarmAppleRunnerCache).toHaveBeenCalledExactlyOnceWith(
+    iosSimulator,
+    expect.objectContaining({ buildRequest: signal, signal: undefined }),
+  );
   clearRequestAbortRegistration(registration);
   vi.mocked(prewarmAppleRunnerCache).mockClear();
 });
@@ -125,7 +136,10 @@ test('a boot and every prewarm build for the request that scheduled them and in 
 
   await withDiagnosticsScope(
     { session: 'default', requestId: 'open-1', command: 'boot', runnerLogPath: logPath },
-    async () => await bootReadySimulator(buildRequest),
+    async () => {
+      const operations = await bindSimulator(buildRequest, true);
+      await operations.bootTarget?.({});
+    },
   );
   const prewarms = [
     tools.prewarmRunnerCache(iosSimulator, execution, buildRequest),

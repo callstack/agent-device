@@ -6,10 +6,10 @@ export function createAppleAutomationKeepHotHost(): DeviceReadinessRuntimeHost['
   return Object.freeze({
     keepHot: (device) => {
       const { requestId, runnerLogPath: logPath } = getDiagnosticsMeta();
-      const signal = getRequestSignal(requestId);
+      const buildRequest = getRequestSignal(requestId);
       void import('@agent-device/platform-apple/runner/operations')
         .then(({ prewarmAppleRunnerCache }) =>
-          prewarmAppleRunnerCache(device, { signal, buildRequest: signal, logPath }),
+          prewarmAppleRunnerCache(device, { buildRequest, logPath }),
         )
         .catch(() => {});
     },
