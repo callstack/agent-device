@@ -565,12 +565,6 @@ function resolveRunnerLaunchLogCause(params: {
   };
 }
 
-function retainedRunnerConnectError(error: unknown): AppError | undefined {
-  if (!(error instanceof AppError)) return undefined;
-  const tokenUnsupported = error.details?.reason === RUNNER_ERROR_REASONS.tokenUnsupported.reason;
-  return tokenUnsupported || shouldRetainRunnerSession(error) ? error : undefined;
-}
-
 function buildRunnerConnectError(params: {
   device: DeviceInfo;
   port: number;
@@ -585,32 +579,36 @@ function buildRunnerConnectError(params: {
 }): AppError {
   const { device, port, url, logPath, lastError, session } = params;
   const message = 'Runner did not accept connection';
-  const retainedError = retainedRunnerConnectError(lastError);
+  const retainLastError =
+    lastError instanceof AppError &&
+    (shouldRetainRunnerSession(lastError) ||
+      lastError.details?.reason === RUNNER_ERROR_REASONS.tokenUnsupported.reason);
   const cause = resolveRunnerLaunchLogCause({
     message,
     output:
       params.launchLogOutput ?? session?.launch.readLogTail(RUNNER_EARLY_EXIT_LOG_TAIL_BYTES) ?? '',
     device,
     port,
-    testmanagerdLog: retainedError ? undefined : params.testmanagerdLog,
+    testmanagerdLog: retainLastError ? undefined : params.testmanagerdLog,
   });
-  if (!cause && retainedError) return retainedError;
+  if (!cause && retainLastError) return lastError;
+  const { fromLaunchLog, extraDetails, reason, hint } = cause ?? {};
   const error = new AppError('COMMAND_FAILED', cause?.message ?? message, {
     port,
     url,
     // A cause read from the launch log has to name the file the reader can check it against; the
     // request's own log is not necessarily that file (#2681).
-    logPath: cause?.fromLaunchLog ? (session?.runnerLogPath ?? logPath) : logPath,
-    ...cause?.extraDetails,
+    logPath: fromLaunchLog ? (session?.runnerLogPath ?? logPath) : logPath,
+    ...extraDetails,
     lastError: lastError ? String(lastError) : undefined,
     reason:
-      cause?.reason ??
+      reason ??
       classifyBootFailure({
         error: lastError,
         message,
         context: { platform: 'ios', phase: 'connect' },
       }),
-    hint: cause?.hint ?? bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT'),
+    hint: hint ?? bootFailureHint('IOS_RUNNER_CONNECT_TIMEOUT'),
     ...runnerConnectFailureDetails('runner_connect_refused'),
   });
   // The other way the connect stage gives up: `xcodebuild` is still alive at the deadline. It gets
