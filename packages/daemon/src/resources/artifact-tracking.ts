@@ -660,10 +660,7 @@ export async function listDownloadableArtifacts(
   const artifacts: DaemonArtifactInventoryEntry[] = [];
   for (const [id, entry] of pendingArtifacts()) {
     if (!canReadArtifact(entry, reader)) continue;
-    const stat = statRegisteredOutput(id, entry);
-    if (!stat) continue;
-    if (kinds && (entry.artifactType === undefined || !kinds.has(entry.artifactType))) continue;
-    const payload = await prepareArtifactPayloadForInventory(id, entry, stat, hostEnv);
+    const payload = await prepareArtifactPayloadForInventory(id, entry, hostEnv, kinds);
     if (!payload || entry.cleanupRequested) continue;
     artifacts.push({
       id,
@@ -695,15 +692,14 @@ function statRegisteredOutput(artifactId: string, entry: ArtifactEntry): fs.Stat
 async function prepareArtifactPayloadForInventory(
   artifactId: string,
   entry: ArtifactEntry,
-  stat: fs.Stats,
   hostEnv: NodeJS.ProcessEnv,
+  kinds?: ReadonlySet<string>,
 ): Promise<PreparedDownloadableArtifact | null> {
-  try {
-    return await prepareArtifactPayload(artifactId, entry, stat, hostEnv);
-  } catch {
-    // Inventory is best-effort; direct downloads still surface artifact-specific errors.
-    return null;
-  }
+  const stat = statRegisteredOutput(artifactId, entry);
+  if (!stat) return null;
+  if (kinds && (entry.artifactType === undefined || !kinds.has(entry.artifactType))) return null;
+  // Inventory is best-effort; direct downloads still surface artifact-specific errors.
+  return await prepareArtifactPayload(artifactId, entry, stat, hostEnv).catch(() => null);
 }
 
 function readDownloadableArtifactEntry(
