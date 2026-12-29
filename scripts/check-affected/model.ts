@@ -14,7 +14,7 @@
 //     only paths whose owning build the sources of truth cannot derive.
 //
 // Anything the model cannot confidently classify fails open to the full check
-// set: unknown paths, workflow/tooling, the selector's own sources, and
+// set: unknown paths, shared workflow/tooling, the selector's own sources, and
 // ambiguous files under an owned root that only resolve to `format` (e.g. a
 // non-.ts fixture whose owning suite cannot be derived). Existing GitHub CI
 // remains authoritative; this only optimizes local/agent feedback.
@@ -156,6 +156,28 @@ const ROOT_TOOLING = new Set([
 
 function isSelectorOwning(file: string): boolean {
   return file.startsWith('scripts/check-affected/') && !file.endsWith('.md');
+}
+
+// A gate's own checks run its private tests and implementation. Shared tooling
+// (including layering's import parser and source enumeration) still fails open.
+function toolingOwners(file: string): readonly [CheckId, ...CheckId[]] | undefined {
+  if (
+    /^scripts\/layering\/[^/]+(?:\.test|-policy|-ratchet)\.ts$/.test(file) ||
+    file === 'scripts/layering/contracts-exports.snapshot.json'
+  )
+    return ['layering'];
+  if (/^scripts\/di-seams\/(?:model(?:\.test)?|check)\.ts$/.test(file)) return ['di-seams'];
+  if (/^scripts\/integration-progress(?:-model(?:\.test)?)?\.ts$/.test(file))
+    return ['integration-progress'];
+  // Command docs import the matrix sections and drift reporter.
+  if (
+    /^scripts\/capability-matrix\/(?:annotations|collect|documented-columns|generate|run|seams|targets)\.ts$/.test(
+      file,
+    )
+  )
+    return ['capabilities-matrix', 'command-docs'];
+  if (file === 'scripts/command-docs/generate.ts') return ['command-docs'];
+  return undefined;
 }
 
 function isWorkflowTooling(file: string): boolean {
@@ -797,6 +819,21 @@ export function selectChecks(input: SelectInput): CheckPlan {
   const docsOnlyPaths: string[] = [];
 
   for (const file of input.changedFiles) {
+    const owners = toolingOwners(file);
+    if (owners) {
+      const checks: CheckId[] = ['format', 'lint', 'typecheck', 'fallow', ...owners];
+      for (const check of checks) {
+        reasons.push(
+          reason(
+            check,
+            file,
+            'tooling:' + owners[0],
+            'static checks and the gates that exercise this tool',
+          ),
+        );
+      }
+      continue;
+    }
     const failOpen = failOpenFor(file);
     if (failOpen) {
       failOpenReasons.push(failOpen);

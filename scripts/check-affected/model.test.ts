@@ -623,3 +623,54 @@ test('managed engine non-source inputs retain conservative full selection', () =
     assert.ok(result.checks.includes('package'), file);
   }
 });
+test('private tooling selects static checks and all of its owning gates', () => {
+  const cases: Array<[string, CheckId[]]> = [
+    ['scripts/layering/platform-package-source-policy.ts', ['layering']],
+    ['scripts/layering/promise-race-ratchet.ts', ['layering']],
+    ['scripts/layering/package-boundaries.test.ts', ['layering']],
+    ['scripts/layering/contracts-exports.snapshot.json', ['layering']],
+    ['scripts/di-seams/model.ts', ['di-seams']],
+    ['scripts/integration-progress-model.test.ts', ['integration-progress']],
+    ['scripts/command-docs/generate.ts', ['command-docs']],
+    ['scripts/capability-matrix/annotations.ts', ['command-docs', 'capabilities-matrix']],
+  ];
+  for (const [file, gates] of cases) {
+    const result = plan([file]);
+    assert.equal(result.failOpen, false, file);
+    const expected = new Set<CheckId>(['format', 'lint', 'typecheck', 'fallow', ...gates]);
+    assert.deepEqual(
+      result.checks,
+      ALL_CHECKS.filter((id) => expected.has(id)),
+      file,
+    );
+    for (const id of gates)
+      assert.ok(
+        result.reasons.some((r) => r.path === file && r.check === id),
+        file,
+      );
+  }
+});
+
+test('tooling ownership composes with device changes and fails open with shared tooling', () => {
+  const policy = 'scripts/layering/promise-race-ratchet.ts';
+  const android = 'packages/platform-android/src/perf.ts';
+  const mixed = plan([policy, android]);
+  assert.equal(mixed.failOpen, false);
+  assert.ok(mixed.checks.includes('replay-android'));
+  assert.ok(!mixed.checks.includes('replay-ios'));
+  assert.ok(mixed.reasons.some((r) => r.path === policy && r.check === 'layering'));
+  for (const path of [
+    'scripts/layering/model.ts',
+    'scripts/layering/layering-ast.ts',
+    'scripts/layering/tracked-sources.ts',
+    'scripts/layering/new-tool.ts',
+    'scripts/check-affected/model.ts',
+    'scripts/other/check.ts',
+    '.github/workflows/ci.yml',
+    'pnpm-lock.yaml',
+  ]) {
+    const result = plan([policy, path]);
+    assert.equal(result.failOpen, true, path);
+    assert.deepEqual(result.checks, ALL_CHECKS, path);
+  }
+});
