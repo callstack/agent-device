@@ -49,6 +49,8 @@ extension RunnerTests {
     let snapshot: XCUIElementSnapshot
     let depth: Int
     let parentIndex: Int?
+    let reportedParentType: String
+    var droppedHostSpace: SnapshotGeometrySpace?
   }
 
   /// The acquisition work bound for a tree walk: raw traversal depth only. A regular capture carries
@@ -292,7 +294,7 @@ extension RunnerTests {
     var stack: [SnapshotTraversalEntry] = []
     if Self.canDescendAtRawDepth(0, hint: hint) {
       stack = rootChildren.map {
-        SnapshotTraversalEntry(snapshot: $0, depth: 1, parentIndex: 0)
+        SnapshotTraversalEntry(snapshot: $0, depth: 1, parentIndex: 0, reportedParentType: root.type)
       }
     }
 
@@ -302,7 +304,7 @@ extension RunnerTests {
       if let limit = hint.rawTraversalDepth, depth > limit { continue }
 
       let evaluation = evaluateSnapshot(snapshot)
-      let node = makeSnapshotNode(
+      var node = makeSnapshotNode(
         snapshot: snapshot,
         evaluation: evaluation,
         depth: depth,
@@ -310,11 +312,33 @@ extension RunnerTests {
         parentIndex: entry.parentIndex,
         isRemote: snapshotIsRemote(snapshot)
       )
+      let isSurfaceHost = SnapshotGeometrySpace.isSurfaceHost(
+        reportedType: node.type, parentType: entry.reportedParentType)
+      node.droppedHostSpace = isSurfaceHost ? nil : entry.droppedHostSpace
       let included = regularTree.append(node, elementType: String(describing: snapshot.elementType), to: &nodes)
       let currentIndex = included ? node.index : entry.parentIndex
+      // A dropped duplicate still names the space of the subtree it hosted (#6112).
+      let droppedHostSpace: SnapshotGeometrySpace? = if included {
+        nil
+      } else if isSurfaceHost {
+        SnapshotGeometrySpace.space(
+          reportedBySurfaceHost: true,
+          reportedFrame: node.rect.cgRect,
+          inheritedFrom: .appOrientation,
+          viewport: context.viewport
+        )
+      } else {
+        entry.droppedHostSpace
+      }
       for child in context.children(of: snapshot).reversed() {
         stack.append(
-          SnapshotTraversalEntry(snapshot: child, depth: depth + 1, parentIndex: currentIndex)
+          SnapshotTraversalEntry(
+            snapshot: child,
+            depth: depth + 1,
+            parentIndex: currentIndex,
+            reportedParentType: node.type,
+            droppedHostSpace: droppedHostSpace
+          )
         )
       }
 

@@ -185,6 +185,7 @@ A placed iPad window publishes screen space in points.
 A carrier declares an offset only when its box is a `(0,0)`-anchored copy of the reported viewport box and the viewport starts elsewhere.
 The offset is the viewport origin.
 Every other carrier keeps its frames, so screen-space system windows do not move.
+The regular walk drops a carrier that duplicates another one. The children it leaves behind keep the space that the dropped carrier declared (`RawAXNode.droppedHostSpace`).
 A full-screen window, an iPhone, and each foldable panel start at `(0,0)`, so they publish unchanged.
 The fixture replays this rule in Swift only, because the bridge refuses a windowed tree before the host decoder reads one.
 

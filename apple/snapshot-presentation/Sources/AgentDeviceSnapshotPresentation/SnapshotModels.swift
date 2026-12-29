@@ -52,6 +52,8 @@ public struct RawAXNode: Equatable {
   public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
   public var isRemote: Bool
+  /// The space declared by the surface host this node lost when the regular walk dropped it as a duplicate.
+  public var droppedHostSpace: SnapshotGeometrySpace?
 
   public init(
     index: Int,

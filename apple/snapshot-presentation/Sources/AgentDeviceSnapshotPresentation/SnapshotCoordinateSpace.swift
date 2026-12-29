@@ -227,6 +227,14 @@ public enum SnapshotGeometrySpace: Equatable {
     isWindow || parentIsWindow
   }
 
+  public static func isSurfaceHost(reportedType: String, parentType: String?) -> Bool {
+    let carriers = SnapshotVisibilityFold.visibilityExemptCarrierTypes
+    return isSurfaceHost(
+      isWindow: carriers.contains(reportedType),
+      parentIsWindow: parentType.map { carriers.contains($0) } ?? false
+    )
+  }
+
   public static func space(
     reportedType: String,
     parentType: String?,
@@ -234,12 +242,8 @@ public enum SnapshotGeometrySpace: Equatable {
     inheritedFrom inherited: SnapshotGeometrySpace,
     viewport: SnapshotViewport
   ) -> SnapshotGeometrySpace {
-    let carriers = SnapshotVisibilityFold.visibilityExemptCarrierTypes
-    return space(
-      reportedBySurfaceHost: isSurfaceHost(
-        isWindow: carriers.contains(reportedType),
-        parentIsWindow: parentType.map { carriers.contains($0) } ?? false
-      ),
+    space(
+      reportedBySurfaceHost: isSurfaceHost(reportedType: reportedType, parentType: parentType),
       reportedFrame: reportedFrame,
       inheritedFrom: inherited,
       viewport: viewport
@@ -265,22 +269,19 @@ extension SnapshotGeometrySpace {
     var spaces = [SnapshotGeometrySpace](repeating: .appOrientation, count: nodes.count)
     var result: [RawAXNode] = []
     result.reserveCapacity(nodes.count)
-    let carriers = SnapshotVisibilityFold.visibilityExemptCarrierTypes
     for (position, node) in nodes.enumerated() {
       let parentIndex = node.parentIndex.flatMap { $0 >= 0 && $0 < position ? $0 : nil }
       let parentType = parentIndex.map { nodes[$0].type }
       let parentSpace = parentIndex.map { spaces[$0] } ?? .appOrientation
-      let baseSpace = space(
+      let baseSpace = node.droppedHostSpace ?? space(
         reportedType: node.type,
         parentType: parentType,
         reportedFrame: node.rect.cgRect,
         inheritedFrom: parentSpace,
         viewport: viewport
       )
-      let nodeIsSurfaceHost = isSurfaceHost(
-        isWindow: carriers.contains(node.type),
-        parentIsWindow: parentType.map { carriers.contains($0) } ?? false
-      )
+      let nodeIsSurfaceHost = node.droppedHostSpace == nil
+        && isSurfaceHost(reportedType: node.type, parentType: parentType)
       let nodeSpace: SnapshotGeometrySpace
       if node.isRemote,
         let parentIndex,

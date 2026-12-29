@@ -353,6 +353,70 @@ extension RunnerTests {
     let search = try XCTUnwrap(normalized.first { $0.type == "SearchField" })
     XCTAssertEqual(search.rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
   }
+
+  /// #6112: a sign-in sheet's window and content view report the same boxes as a second window. The
+  /// regular walk drops them as duplicates, and the controls still publish where the raw walk does.
+  @MainActor
+  func testRegularTreeWalkKeepsTheSpaceOfADroppedDuplicateWindow() throws {
+    let regular = try sheetControlFrames(viewport: CGRect(x: 205, y: 0, width: 410, height: 1180), raw: false)
+    XCTAssertEqual(regular, [
+      "Cancel": CGRect(x: 215, y: 86, width: 44, height: 44),
+      "Address": CGRect(x: 225, y: 86, width: 370, height: 44),
+      "Reload": CGRect(x: 564, y: 1130, width: 37, height: 36),
+    ])
+    XCTAssertEqual(
+      regular, try sheetControlFrames(viewport: CGRect(x: 205, y: 0, width: 410, height: 1180), raw: true))
+  }
+
+  /// A dropped duplicate declares no offset at the screen origin, or when its box is the whole
+  /// screen's rather than a copy of the placed window's.
+  @MainActor
+  func testRegularTreeWalkTranslatesNothingUnderADroppedWindowWithoutProof() throws {
+    let reported = [
+      "Cancel": CGRect(x: 10, y: 86, width: 44, height: 44),
+      "Address": CGRect(x: 20, y: 86, width: 370, height: 44),
+      "Reload": CGRect(x: 359, y: 1130, width: 37, height: 36),
+    ]
+    for viewport in [CGRect(x: 0, y: 0, width: 410, height: 1180), CGRect(x: 205, y: 100, width: 300, height: 900)] {
+      XCTAssertEqual(try sheetControlFrames(viewport: viewport, raw: false), reported, "\(viewport)")
+    }
+  }
+
+  @MainActor
+  private func sheetControlFrames(viewport: CGRect, raw: Bool) throws -> [String: CGRect] {
+    let window = CGRect(x: 0, y: 0, width: 410, height: 1180)
+    let controls = [
+      ElementAttributesFixture(.button, CGRect(x: 10, y: 86, width: 44, height: 44), label: "Cancel"),
+      ElementAttributesFixture(.button, CGRect(x: 20, y: 86, width: 370, height: 44), label: "Address"),
+      ElementAttributesFixture(.button, CGRect(x: 359, y: 1130, width: 37, height: 36), label: "Reload"),
+    ]
+    let sheetBox = CGRect(x: 0, y: 76, width: 410, height: 1104)
+    // The controls sit below the depth label aggregation reads, so both windows stay unlabeled.
+    let browser = (0..<3).reduce(
+      ElementAttributesFixture(.other, sheetBox, identifier: "BrowserView", children: controls)
+    ) { child, _ in ElementAttributesFixture(.other, sheetBox, children: [child]) }
+    // The walk visits the last window first, so the sheet's own window is the duplicate.
+    let root = ElementAttributesFixture(.application, window, label: "Safari", children: [
+      ElementAttributesFixture(.window, window, children: [ElementAttributesFixture(.other, window, children: [browser])]),
+      ElementAttributesFixture(.window, window, children: [ElementAttributesFixture(.other, window)]),
+    ])
+    let context = SnapshotTraversalContext(
+      queryRoot: app, rootSnapshot: root, rootReadDuration: 0,
+      viewport: .reported(box: viewport, interfaceOrientation: RunnerInterfaceOrientation.portrait),
+      keyboardBand: nil
+    )
+    let hint = CaptureHint(
+      projection: raw ? .raw : .regular, depth: nil, regularPresentedDepth: nil, interactiveOnly: false,
+      customActions: false
+    )
+    let acquisition = raw
+      ? try rawTreeSnapshotAcquisition(context: context, hint: hint)
+      : try recursiveTreeSnapshotAcquisition(
+        context: context, policy: .fullBounds, hint: hint, processingDeadline: .distantFuture
+      ).acquisition
+    let normalized = SnapshotGeometrySpace.normalized(nodes: acquisition.nodes, viewport: acquisition.viewport)
+    return Dictionary(uniqueKeysWithValues: normalized.filter { $0.type == "Button" }.map { ($0.label ?? "", $0.rect.cgRect) })
+  }
 }
 
 private struct CollapsedTabGeometryFixture: Decodable {
