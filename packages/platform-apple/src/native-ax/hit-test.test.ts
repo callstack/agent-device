@@ -27,7 +27,8 @@ test('receiver identity tolerates half-point rounding and value changes only', (
     rect: { x: 1, y: 2, width: 50, height: 44 },
   };
   const rect = { x: 1, y: 2, width: 50, height: 44 };
-  assert.ok(isSameElement(node, { ...node, value: '2', rect: { ...rect, x: 1.5 } }));
+  const updated: RawSnapshotNode = { ...node, value: '2', rect: { ...rect, x: 1.5 } };
+  assert.ok(isSameElement(node, updated));
   for (const change of [
     { identifier: 'other' },
     { role: 'other' },

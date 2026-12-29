@@ -58,7 +58,8 @@
   if (![snapshot isKindOfClass:NSDictionary.class]) return nil;
   return [self nodeFromSnapshot:snapshot
                   namesByNumber:[NSDictionary dictionaryWithObjects:names forKeys:numbers]
-             interactionOptions:nil];
+             interactionOptions:nil
+                       elements:nil];
 }
 
 - (NSDictionary *)readHitForProcess:(pid_t)pid point:(CGPoint)point requestId:(NSString *)requestId

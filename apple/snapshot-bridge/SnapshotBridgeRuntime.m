@@ -704,7 +704,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 - (NSMutableDictionary *)nodeFromSnapshot:(NSDictionary *)snapshot
                             namesByNumber:(NSDictionary<NSNumber *, NSString *> *)namesByNumber
                        interactionOptions:(nullable NSDictionary *)interactionOptions
-                                 elements:(NSMapTable<NSMutableDictionary *, id> *)elementsByNode
+                                 elements:(nullable NSMapTable<NSMutableDictionary *, id> *)elementsByNode
 {
   NSDictionary *attributes = snapshot[kSnapshotAttributes];
   NSMutableDictionary *node = [NSMutableDictionary dictionary];
