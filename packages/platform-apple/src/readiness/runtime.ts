@@ -27,7 +27,8 @@ export type AppleReadinessOptions = Readonly<{
   deadlineAtMs?: number;
   /**
    * Runs when this call is about to cold-boot the simulator. `open` uses it to start warming the
-   * runner cache in parallel with the boot, which is the whole reason the hook exists.
+   * runner cache in parallel with the boot, which is the whole reason the hook exists. The caller
+   * then owns that boot's one warmup, so readiness starts none of its own.
    */
   onColdBootStart?: () => void;
   /**
@@ -77,14 +78,14 @@ export async function ensureAppleReady(
   const state = await simulatorState(host, device, signal);
   let bootPerformed: DeviceBootPerformance | undefined;
   if (state !== 'Booted') {
-    options.onColdBootStart?.();
-    keepHot();
+    (options.onColdBootStart ?? keepHot)();
     const startedBoot = await bootSimulator(host, device, signal, options);
     bootPerformed = startedBoot
       ? { performed: true }
       : { performed: false, reason: 'already-booted' };
+  } else {
+    keepHot();
   }
-  keepHot();
   // Publish the fresh observation so the boot checks later in this flow skip their own listing.
   host.deviceReadiness.appleAutomation.markBooted(device);
   reportBoot(bootPerformed ?? { performed: false, reason: 'already-booted' });
@@ -116,7 +117,7 @@ async function bootSimulator(
     started = await startSimulatorBoot(host, device, signal, deadlineAtMs);
     await waitForSimulatorBoot(host, device, signal, deadlineAtMs);
     bootComplete = true;
-    await showSimulator(host, signal);
+    void showSimulator(host, signal).catch(() => {});
     signal.throwIfAborted();
   } catch (error) {
     if (started && !bootComplete && signal.aborted) await shutdownSimulator(host, device);
@@ -202,6 +203,7 @@ async function simulatorState(
   return await getSimulatorState(host.appleTools, device, signal, LIST_TIMEOUT_MS);
 }
 
+/** Cosmetic: the booted device works without its window, so no caller waits for it or its failure. */
 async function showSimulator(host: AppleReadinessHost, signal: AbortSignal): Promise<void> {
   await host.commands.run(
     { executable: 'open', args: ['-g', '-a', 'Simulator'], allowFailure: true, timeoutMs: 10_000 },

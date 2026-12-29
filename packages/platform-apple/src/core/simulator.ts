@@ -189,7 +189,8 @@ export async function ensureBootedSimulator(
   }
 
   markSimulatorBooted(device);
-  await openIosSimulatorApp({ signal: options.signal });
+  // The booted device works without its window, so a slow Simulator app delays or fails nothing.
+  void openIosSimulatorApp({ signal: options.signal }).catch(() => {});
 }
 
 /**

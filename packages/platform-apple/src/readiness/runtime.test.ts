@@ -308,6 +308,51 @@ test('cancellation while showing a booted simulator leaves it running', async ()
   expect(calls.some(({ args }) => args.includes('shutdown'))).toBe(false);
 });
 
+test.each<[string, () => Promise<never>]>([
+  ['hangs', () => new Promise(() => {})],
+  [
+    'times out',
+    async () => {
+      throw new Error('open timed out after 10000ms');
+    },
+  ],
+])('a boot succeeds while the Simulator window command %s', async (_label, window) => {
+  const { host, markBooted, showSimulator } = coldSimulatorHost({});
+  showSimulator.mockImplementation(window);
+
+  const readied = await ensureAppleReady(host, simulator(), new AbortController().signal);
+
+  expect(readied.booted).toBe(true);
+  expect(markBooted).toHaveBeenCalledOnce();
+  expect(showSimulator).toHaveBeenCalledOnce();
+});
+
+test('canceling the request ends a Simulator window command that still runs', async () => {
+  const controller = new AbortController();
+  const { host, showSimulator } = coldSimulatorHost({});
+
+  await ensureAppleReady(host, simulator(), controller.signal);
+  const windowSignal = (showSimulator.mock.calls[0] as unknown[])[1] as AbortSignal;
+  controller.abort();
+
+  expect(windowSignal.aborted).toBe(true);
+});
+
+test.each([
+  { boot: 'a cold boot', state: 'Shutdown', owned: false, own: 1 },
+  { boot: 'a cold boot whose caller owns the warmup', state: 'Shutdown', owned: true, own: 0 },
+  { boot: 'a booted simulator', state: 'Booted', owned: true, own: 1 },
+])('$boot starts one runner warmup', async ({ state, owned, own }) => {
+  const { host } = coldSimulatorHost({ initialState: state });
+  const onColdBootStart = vi.fn();
+
+  const options = owned ? { onColdBootStart } : {};
+  await ensureAppleReady(host, simulator(), new AbortController().signal, options);
+
+  expect(host.deviceReadiness.appleAutomation.keepHot).toHaveBeenCalledTimes(own);
+  expect(onColdBootStart).toHaveBeenCalledTimes(1 - own);
+});
+
 test('a cold boot reveals Simulator.app without taking focus from the frontmost app', async () => {
   const { host } = coldSimulatorHost({});
   const commandRun = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
@@ -402,9 +447,10 @@ function coldSimulatorHost(hooks: {
   onBootstatus?: () => void;
   bootstatusExitCode?: number;
   bootFailure?: { stderr: string; exitCode: number };
+  initialState?: string;
 }) {
   const calls: Array<{ args: string[]; timeoutMs?: number }> = [];
-  let state = 'Shutdown';
+  let state = hooks.initialState ?? 'Shutdown';
   const run: PlatformRuntimeHost['appleTools']['run'] = vi.fn(async (request) => {
     calls.push({ args: [...request.args], timeoutMs: request.timeoutMs });
     if (request.args.includes('list')) {
