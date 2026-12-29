@@ -70,8 +70,7 @@ export function resolveSelectorChainDomain(
     firstMatch ??= { selector, selectorIndex: i, matchedNodes: candidates };
     const answersOneText = options.acceptSharedText && sharedReadableText(candidates) !== undefined;
     if (requireUnique && count !== 1 && !answersOneText) {
-      if (!options.disambiguateAmbiguous) continue;
-      const winner = disambiguateMatches(nodes, candidates);
+      const winner = options.disambiguateAmbiguous && disambiguateMatches(nodes, candidates);
       if (!winner) continue;
       return {
         matchedNodes: candidates,
