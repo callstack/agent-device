@@ -304,18 +304,28 @@ function formatAlertChoiceLines(details: NormalizedError['details']): string[] {
 
 function formatChangingNodeLines(details: NormalizedError['details']): string[] {
   const raw = details?.changingNodes;
-  if (!Array.isArray(raw) || raw.length === 0) return [];
-  const lines: string[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') continue;
-    const record = entry as { ref?: unknown; label?: unknown };
-    const ref = typeof record.ref === 'string' && record.ref.length > 0 ? `@${record.ref}` : '';
-    const rawLabel = typeof record.label === 'string' ? oneLine(record.label) : '';
-    const label = rawLabel.length > 0 ? JSON.stringify(rawLabel) : '';
-    const item = [ref, label].filter(Boolean).join(' ');
-    if (item) lines.push(`  ${item}`);
-  }
+  if (!Array.isArray(raw)) return [];
+  const lines = raw
+    .map(formatChangingNodeEntry)
+    .filter((line): line is string => line !== undefined);
   return lines.length > 0 ? ['Changing nodes:', ...lines] : [];
+}
+
+function formatChangingNodeEntry(entry: unknown): string | undefined {
+  if (!entry || typeof entry !== 'object') return undefined;
+  const record = entry as { ref?: unknown; label?: unknown };
+  const ref = readNonEmptyString(record.ref);
+  const label = readChangingNodeLabel(record.label);
+  const item = [ref ? `@${ref}` : '', label ? JSON.stringify(label) : ''].filter(Boolean).join(' ');
+  return item ? `  ${item}` : undefined;
+}
+
+function readNonEmptyString(value: unknown): string {
+  return typeof value === 'string' && value.length > 0 ? value : '';
+}
+
+function readChangingNodeLabel(value: unknown): string {
+  return typeof value === 'string' ? oneLine(value) : '';
 }
 
 /**
