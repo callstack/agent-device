@@ -45,8 +45,8 @@ import {
 } from './session-replay-target-verification.ts';
 import type { ReplayTestAttemptStepSink } from '@agent-device/contracts/replay-test-execution';
 
-function assertionCaptureFlags(action: SessionAction) {
-  if (action.command !== 'is') return undefined;
+function verificationCaptureFlags(action: SessionAction) {
+  if (action.command !== 'is' && action.command !== 'get') return undefined;
   const { snapshotRaw, snapshotScope, snapshotDepth } = action.flags;
   if (!snapshotRaw && snapshotScope === undefined && snapshotDepth === undefined) return undefined;
   return { snapshotRaw, snapshotScope, snapshotDepth };
@@ -91,7 +91,7 @@ function assertionCaptureFlags(action: SessionAction) {
  * failed, so the client-visible wire output never changes even though the
  * engine itself never touches it.
  *
- * `buildTargetBindingFailure` reuses `lastObservation` unless an assertion changed the
+ * `buildTargetBindingFailure` reuses `lastObservation` unless a read changed the
  * projection. Its scoped node indexes can identify different elements on the full screen.
  *
  * #1555 structural-quality review ("fix lastObservation to be genuinely
@@ -192,7 +192,7 @@ export function createAdReplayStepRuntime(params: {
       logPath: ctx.logPath,
       action,
       retryLaunchRace: purpose === 'verify',
-      verificationFlags: purpose === 'verify' ? assertionCaptureFlags(action) : undefined,
+      verificationFlags: purpose === 'verify' ? verificationCaptureFlags(action) : undefined,
       signal: ctx.signal,
     });
   };
@@ -276,7 +276,7 @@ export function createAdReplayStepRuntime(params: {
     },
 
     async buildTargetBindingFailure(action, index, evidence, stepArtifactPaths, scrubVars) {
-      if (lastObservation?.state === 'available' && assertionCaptureFlags(action)) {
+      if (lastObservation?.state === 'available' && verificationCaptureFlags(action)) {
         lastObservation = await captureTargetObservation(action, 'report');
         // Refs from a projected tree cannot be used against the full diagnostic screen.
         evidence = {
