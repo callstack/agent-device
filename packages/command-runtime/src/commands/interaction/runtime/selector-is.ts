@@ -91,7 +91,7 @@ async function captureIsSnapshot(
   try {
     return await captureSelectorSnapshot(runtime, options, {
       updateSession: true,
-      ...deriveSelectorCapturePolicy(predicate),
+      ...deriveSelectorCapturePolicy(predicate, runtime.backend.platform, selectorExpression),
     });
   } catch (error) {
     if (predicate !== 'absent' || isRequestCanceledError(error)) throw error;

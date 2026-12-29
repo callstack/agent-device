@@ -38,7 +38,11 @@ const PRESENTATIONAL_REFLESS_ROLES = new Set(['listmarker']);
  */
 const LABEL_ELEMENT_ROLES = new Set(['labeltext']);
 
-export type SnapshotRefDetails = { rect?: Rect; identifier?: string };
+export type SnapshotRefDetails = {
+  rect?: Rect;
+  identifier?: string;
+  identifierUnreadable?: boolean;
+};
 
 /** The border and padding between an iframe's border box and the viewport its document renders into. */
 export type FrameContentInset = { left: number; top: number; right: number; bottom: number };
@@ -106,6 +110,7 @@ async function attachRefDetails(
   for (const [index, draft] of drafts.entries()) {
     if (draft.ref === undefined) continue;
     const detail = details.get(draft.ref);
+    if (detail?.identifierUnreadable) draft.node.identifierUnreadable = true;
     if (detail?.identifier?.trim()) draft.node.identifier = detail.identifier;
     const placed = detail?.rect && placeRect(detail.rect, frameViewports, frameIndexes[index]);
     if (!placed) continue;

@@ -31,10 +31,12 @@ export type AbsenceObservation =
   | { kind: 'sparse'; matches: number; firstMatch?: AbsenceFirstMatch; quality: SparseQuality }
   | { kind: 'truncated'; matches: number; firstMatch?: AbsenceFirstMatch }
   | { kind: 'unsettled'; matches: 0 }
-  | { kind: 'loading'; matches: 0 };
+  | { kind: 'loading'; matches: 0 }
+  | { kind: 'unreadable'; matches: 0 };
 
 /** Why a capture with no match still cannot prove absence. */
 export const UNPROVABLE_ABSENCE_CAUSES = {
+  unreadable: 'a test ID could not be read',
   sparse: 'capture was sparse',
   truncated: 'capture was truncated',
   unsettled: 'the surface was still changing after a gesture',

@@ -96,6 +96,51 @@ test('wait absent succeeds immediately when the selector has zero matches', asyn
   assert.deepEqual(result, { kind: 'absent', waitedMs: 0 });
 });
 
+test('web wait absent reads test IDs on each poll until the button disappears', async () => {
+  const device = absentDevice([], 'web');
+  let captures = 0;
+  device.backend.captureSnapshot = async (_context, options) => {
+    assert.equal(options?.includeRects, true);
+    return ++captures === 1 ? snapshot('Removed') : snapshot();
+  };
+
+  const result = await device.selectors.wait({
+    target: { kind: 'absent', selector: 'id=removed', timeoutMs: 1000 },
+  });
+
+  assert.equal(result.kind, 'absent');
+  assert.equal(captures, 2);
+});
+
+test('web wait absent cannot prove a missing ID after a failed attribute read', async () => {
+  const unreadable = makeSnapshotState([
+    { index: 0, depth: 0, type: 'Button', label: 'Reply', identifierUnreadable: true },
+  ]);
+  for (const capture of [
+    { snapshot: unreadable },
+    new AppError('COMMAND_FAILED', 'batch failed', { identifierUnreadable: true }),
+  ]) {
+    const device = absentDevice([capture], 'web');
+    await assert.rejects(
+      device.selectors.wait({
+        target: { kind: 'absent', selector: 'id=reply-beta', timeoutMs: 300 },
+      }),
+      (error: unknown) => error instanceof AppError && error.details?.observation === 'unreadable',
+    );
+  }
+});
+
+test('web wait absent preserves failures before the ID batch', async () => {
+  const failure = new AppError('COMMAND_FAILED', 'invalid snapshot');
+  const device = absentDevice([failure], 'web');
+  await assert.rejects(
+    device.selectors.wait({
+      target: { kind: 'absent', selector: 'id=reply-beta', timeoutMs: 300 },
+    }),
+    (error: unknown) => error === failure,
+  );
+});
+
 test('wait absent polls until a present selector disappears', async () => {
   let captures = 0;
   const device = absentDevice([snapshot('Removed'), snapshot()]);

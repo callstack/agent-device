@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   AppError,
   commandFailureDetails,
+  isRequestCanceledError,
   type DispatchDisclosure,
   discloseDispatchAfterSteps,
 } from '@agent-device/kernel/errors';
@@ -384,7 +385,7 @@ async function readRefsInBatches<T>(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
   property: 'box' | 'styles',
-  parse: (result: unknown, identifier?: string) => T | undefined,
+  parse: (result: unknown, attr?: AgentBrowserBatchEntry) => T | undefined,
 ): Promise<Map<string, T>> {
   const values = new Map<string, T>();
   // No refs is an empty group list, so the loop below never runs and the backend is never called.
@@ -405,8 +406,7 @@ async function readRefsInBatches<T>(
     for (const [index, ref] of group.entries()) {
       const entry = entries[index];
       const attr = entries[group.length + index];
-      const identifier = attr?.success ? readStringProperty(attr.result, 'value') : undefined;
-      const value = parse(entry?.success ? entry.result : undefined, identifier);
+      const value = parse(entry?.success ? entry.result : undefined, attr);
       if (value !== undefined) values.set(ref, value);
     }
   }
@@ -419,10 +419,26 @@ async function fetchRefDetails(
 ): Promise<Map<string, SnapshotRefDetails>> {
   // A capture with no addressable node asks nothing, which is also what keeps it from tripping the
   // refusal below: nothing failed, there was nothing to measure.
-  const details = await readRefsInBatches(runJson, refs, 'box', (box, identifier) => ({
-    rect: parseRect(box),
-    identifier,
-  }));
+  let details: Map<string, SnapshotRefDetails>;
+  try {
+    details = await readRefsInBatches(runJson, refs, 'box', (box, attr) => {
+      const value = attr?.success ? readProperty(attr.result, 'value') : undefined;
+      return {
+        rect: parseRect(box),
+        identifier: typeof value === 'string' ? value : undefined,
+        identifierUnreadable: value !== null && typeof value !== 'string',
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.code === 'COMMAND_FAILED' &&
+      !isRequestCanceledError(error)
+    ) {
+      error.details = { ...error.details, identifierUnreadable: true };
+    }
+    throw error;
+  }
   if (refs.length > 0 && ![...details.values()].some((detail) => detail.rect)) {
     // An element the backend CAN see measures as a box even when it is hidden or zero-sized, so a
     // capture whose every ref failed answered to a ref namespace the snapshot does not publish —
@@ -438,6 +454,7 @@ async function fetchRefDetails(
         reason: AGENT_BROWSER_REFUSAL_REASONS.snapshotRefsUnmeasurable.reason,
         requestedRefs: refs.length,
         measuredRects: 0,
+        identifierUnreadable: [...details.values()].some((detail) => detail.identifierUnreadable),
         hint: AGENT_BROWSER_DOCTOR_HINT,
       },
     );

@@ -1,5 +1,6 @@
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
+import { selectorContainsKey } from './index.ts';
 import { resolveSelectorPipeline } from './selector-pipeline.ts';
 import { SELECTOR_PIPELINE_POLICIES } from './selector-pipeline-policy.ts';
 import { classifyAbsenceObservation, type AbsenceObservation } from './absence-observation.ts';
@@ -34,12 +35,21 @@ export async function resolveAbsenceObservationState(
       : matched.kind === 'occluded'
         ? [matched.node]
         : [];
+  const observation = classifyAbsenceObservation(snapshot, matches);
+  if (
+    observation.kind === 'absent' &&
+    platform === 'web' &&
+    snapshot.nodes.some((node) => node.identifierUnreadable) &&
+    selectorContainsKey(selectorExpression, 'id')
+  ) {
+    return { selector: selectorExpression, observation: { kind: 'unreadable', matches: 0 } };
+  }
   return {
     selector:
       matched.kind === 'target' || matched.kind === 'ambiguous'
         ? matched.selector
         : selectorExpression,
-    observation: classifyAbsenceObservation(snapshot, matches),
+    observation,
   };
 }
 

@@ -44,7 +44,11 @@ export async function waitForAbsent<Runtime extends SelectorWaitRuntime>(
     isUnreadableError: isWaitAbsentUnreadableError,
     preserveUnreadableOnStall: true,
   });
-  const capturePolicy = deriveSelectorCapturePolicy();
+  const capturePolicy = deriveSelectorCapturePolicy(
+    'absent',
+    runtime.backend.platform,
+    selectorExpression,
+  );
   let present: PresentObservation | undefined;
   let deadline: WaitPollDeadline | undefined;
 
@@ -70,7 +74,13 @@ export async function waitForAbsent<Runtime extends SelectorWaitRuntime>(
         }
         return observation;
       } catch (error) {
-        if (isUnreadableCaptureContentError(error)) {
+        if (
+          isUnreadableCaptureContentError(error) ||
+          (capturePolicy.includeRects &&
+            error instanceof AppError &&
+            error.details?.identifierUnreadable === true &&
+            error.details?.retriable !== true)
+        ) {
           throw absenceUnreadableError(selectorExpression, error, 'wait');
         }
         throw error;
@@ -132,6 +142,6 @@ function isWaitAbsentUnreadableError(error: unknown): boolean {
   return (
     details?.command === 'wait' &&
     details.predicate === 'absent' &&
-    (isUnprovableAbsence(details.observation) || details.observation === 'unreadable')
+    isUnprovableAbsence(details.observation)
   );
 }

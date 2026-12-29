@@ -1,18 +1,21 @@
-import type { IsPredicate } from '@agent-device/selectors';
+import type { PublicPlatform } from '@agent-device/kernel/device';
+import { selectorContainsKey, type IsPredicate } from '@agent-device/selectors';
 
 export type SelectorCapturePolicy = {
   includeRects: boolean;
   interactiveOnly: boolean;
 };
 
-/**
- * What a selector read needs from its capture. Only `is` narrows this: the two
- * geometry predicates need rects, and every other selector read — including
- * every `find`, `wait`, and bare-selector lookup — takes the same default.
- */
-export function deriveSelectorCapturePolicy(predicate?: IsPredicate): SelectorCapturePolicy {
+export function deriveSelectorCapturePolicy(
+  predicate?: IsPredicate,
+  platform?: PublicPlatform,
+  selector = '',
+): SelectorCapturePolicy {
+  // Web reads data-testid in the same batch as the element bounds.
+  const needsTestIds =
+    predicate === 'absent' && platform === 'web' && selectorContainsKey(selector, 'id');
   return {
-    includeRects: predicate === 'visible' || predicate === 'hidden',
+    includeRects: predicate === 'visible' || predicate === 'hidden' || needsTestIds,
     interactiveOnly: false,
   };
 }
