@@ -513,7 +513,7 @@ async function typeAndroidShell(
     device,
     planAndroidTextSteps(
       options.text,
-      (line) => chunkAndroidInputText(line, options.chunkSize),
+      (line) => chunkAndroidShellText(line, options.chunkSize),
       options.delayMs,
     ),
     {
@@ -716,6 +716,11 @@ function isAndroidShellTextSupported(text: string): boolean {
     }
   }
   return true;
+}
+
+function chunkAndroidShellText(text: string, chunkSize: number): string[] {
+  // Each input text call decodes %s as a space. Split literal pairs before encoding real spaces.
+  return text.split(/(?<=%)(?=s)/).flatMap((part) => chunkAndroidInputText(part, chunkSize));
 }
 
 function encodeAndroidInputText(text: string): string {
