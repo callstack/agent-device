@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { SnapshotAddressableNode, SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { SnapshotAddressableNode } from '@agent-device/kernel/snapshot';
 import { resolveFocusTarget, resolveNodeTouchPoint } from './node-touch-point.ts';
 
 const ROOT: SnapshotAddressableNode = {
@@ -142,35 +142,24 @@ test('android reads its own field types', () => {
   assert.deepEqual(target, { kind: 'target', node: field });
 });
 
-function cellCoveredByButtons(buttons: Array<Partial<SnapshotNode>>): {
-  cell: SnapshotAddressableNode;
-  nodes: SnapshotNode[];
-} {
+test('covered_by_interactive_descendants hint lists up to 5 actionable child refs and kinds with overflow', () => {
   const cell = child(1, {
     type: 'Cell',
-    label: 'Shared limit, 1 app · 1 website, Limit 30m shared',
+    label: 'Account settings',
     rect: { x: 16, y: 200, width: 370, height: 64 },
   });
-  const children: SnapshotNode[] = buttons.map((overrides, offset) => ({
-    index: offset + 2,
-    ref: `e${offset + 3}`,
-    parentIndex: 1,
-    type: 'Button',
-    rect: { x: 24, y: 204, width: 354, height: 56 },
-    hittable: true,
-    ...overrides,
-  }));
-  return { cell, nodes: [ROOT, cell, ...children] };
-}
-
-test('covered_by_interactive_descendants hint names the actionable child ref, kind, and label', () => {
-  const { cell, nodes } = cellCoveredByButtons([
-    { label: 'Shared limit, 1 app · 1 website, Limit 30m shared' },
-  ]);
+  const children = Array.from({ length: 7 }, (_, i) =>
+    child(i + 2, {
+      parentIndex: 1,
+      type: i === 1 ? 'Switch' : 'Button',
+      label: i === 0 ? 'password="alpha bravo"' : `Action ${i + 1}`,
+      rect: { x: 20, y: 200 + i * 9, width: 362, height: 9 },
+    }),
+  );
 
   assert.throws(
     () =>
-      resolveNodeTouchPoint(cell, nodes, {
+      resolveNodeTouchPoint(cell, [ROOT, cell, ...children], {
         invalidMessage: 'Ref @e2 has no usable bounds',
         blockedTargetLabel: 'Ref @e2',
         blockedTargetDetails: { ref: '@e2' },
@@ -179,151 +168,12 @@ test('covered_by_interactive_descendants hint names the actionable child ref, ki
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(details?.reason, 'covered_by_interactive_descendants');
-      assert.deepEqual(details?.competitorRefs, ['@e3']);
-      assert.equal(details?.competitorCount, 1);
+      assert.deepEqual(details?.competitorRefs, ['@e3', '@e4', '@e5', '@e6', '@e7']);
+      assert.equal(details?.competitorCount, 7);
       assert.equal(
         details?.hint,
-        'Act on its interactive child @e3 [button] "Shared limit, 1 app · 1 website, Limit 30m shared", or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+        'Act on one of its interactive children: @e3 button, @e4 switch, @e5 button, @e6 button, @e7 button, +2 more, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
       );
-      return true;
-    },
-  );
-});
-
-test('covered_by_interactive_descendants hint omits quotes for an unlabeled actionable child', () => {
-  const { cell, nodes } = cellCoveredByButtons([{ type: 'Switch' }]);
-
-  assert.throws(
-    () =>
-      resolveNodeTouchPoint(cell, nodes, {
-        invalidMessage: 'Ref @e2 has no usable bounds',
-        blockedTargetLabel: 'Ref @e2',
-        blockedTargetDetails: { ref: '@e2' },
-        competitorRefsActionable: true,
-      }),
-    (error: unknown) => {
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(
-        details?.hint,
-        'Act on its interactive child @e3 [switch], or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
-      );
-      return true;
-    },
-  );
-});
-
-test('covered_by_interactive_descendants hint bounds actionable child list to 5 with overflow count', () => {
-  const { cell, nodes } = cellCoveredByButtons(
-    Array.from({ length: 7 }, (_, i) => ({
-      label: `Action ${i + 1}`,
-      rect: { x: 20, y: 200 + i * 9, width: 362, height: 9 },
-    })),
-  );
-
-  assert.throws(
-    () =>
-      resolveNodeTouchPoint(cell, nodes, {
-        invalidMessage: 'Ref @e2 has no usable bounds',
-        blockedTargetLabel: 'Ref @e2',
-        blockedTargetDetails: { ref: '@e2' },
-        competitorRefsActionable: true,
-      }),
-    (error: unknown) => {
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(
-        details?.hint,
-        'Act on one of its interactive children (@e3 [button] "Action 1", @e4 [button] "Action 2", @e5 [button] "Action 3", @e6 [button] "Action 4", @e7 [button] "Action 5"; +2 more), or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
-      );
-      return true;
-    },
-  );
-});
-
-test('covered_by_interactive_descendants hint describes named children without @refs when refs are not actionable', () => {
-  const single = cellCoveredByButtons([{ label: 'Shared limit' }]);
-  assert.throws(
-    () =>
-      resolveNodeTouchPoint(single.cell, single.nodes, {
-        invalidMessage: 'Selector invalid',
-        blockedTargetLabel: 'Selector label=Cell',
-        blockedTargetDetails: { selector: 'label=Cell' },
-        shellQuotedSelector: 'label=Cell',
-      }),
-    (error: unknown) => {
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(
-        details?.hint,
-        'Act on its interactive child (button "Shared limit") using a more specific selector, or run snapshot -i to inspect its ref. Every safely tappable region of the parent belongs to one of its child controls.',
-      );
-      assert.doesNotMatch(String(details?.hint), /@e\d+/);
-      return true;
-    },
-  );
-
-  const multiple = cellCoveredByButtons([
-    { label: 'Save', rect: { x: 20, y: 202, width: 175, height: 60 } },
-    { type: 'Switch', rect: { x: 200, y: 202, width: 180, height: 60 } },
-  ]);
-  assert.throws(
-    () =>
-      resolveNodeTouchPoint(multiple.cell, multiple.nodes, {
-        invalidMessage: 'Selector invalid',
-        blockedTargetLabel: 'Selector label=Cell',
-        blockedTargetDetails: { selector: 'label=Cell' },
-        shellQuotedSelector: 'label=Cell',
-      }),
-    (error: unknown) => {
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(
-        details?.hint,
-        'Act on one of its interactive children (button "Save", switch) using a more specific selector, or run snapshot -i to inspect their refs. Every safely tappable region of the parent belongs to one of its child controls.',
-      );
-      return true;
-    },
-  );
-});
-
-test('covered_by_interactive_descendants hint falls back to generic guidance when non-actionable children are unlabeled', () => {
-  const unlabeled = cellCoveredByButtons([{ type: 'Switch' }]);
-  assert.throws(
-    () =>
-      resolveNodeTouchPoint(unlabeled.cell, unlabeled.nodes, {
-        invalidMessage: 'Selector invalid',
-        blockedTargetLabel: 'Selector label=Cell',
-        blockedTargetDetails: { selector: 'label=Cell' },
-        shellQuotedSelector: 'label=Cell',
-      }),
-    (error: unknown) => {
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(
-        details?.hint,
-        'Tap the specific interactive child you intend, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
-      );
-      return true;
-    },
-  );
-});
-
-test('covered_by_interactive_descendants hint collapses whitespace, strips quotes, and bounds long labels', () => {
-  const longLabel = `Line 1\n  "Quoted" ${'a'.repeat(90)}`;
-  const { cell, nodes } = cellCoveredByButtons([{ label: longLabel }]);
-
-  assert.throws(
-    () =>
-      resolveNodeTouchPoint(cell, nodes, {
-        invalidMessage: 'Ref @e2 has no usable bounds',
-        blockedTargetLabel: 'Ref @e2',
-        blockedTargetDetails: { ref: '@e2' },
-        competitorRefsActionable: true,
-      }),
-    (error: unknown) => {
-      const hint = String((error as { details?: Record<string, unknown> }).details?.hint);
-      assert.doesNotMatch(hint, /[\r\n]/);
-      const match = /@e3 \[button\] "([^"]+)"/.exec(hint);
-      assert.ok(match?.[1]);
-      assert.ok(match[1].startsWith('Line 1 Quoted '));
-      assert.ok(match[1].endsWith('…'));
-      assert.ok(match[1].length <= 80);
       return true;
     },
   );

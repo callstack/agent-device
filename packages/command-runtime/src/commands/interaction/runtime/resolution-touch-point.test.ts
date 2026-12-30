@@ -403,7 +403,7 @@ function swiftUiCellWithInsetButtonSnapshot() {
   ]);
 }
 
-test('runtime press on a ref covered by one child button names that child ref in the hint and pressing it succeeds', async () => {
+test('runtime press on a ref in a complete snapshot names the child ref and kind in the hint', async () => {
   const taps: Point[] = [];
   const device = createInteractionDevice(swiftUiCellWithInsetButtonSnapshot(), {
     tap: async (_context, point) => {
@@ -419,9 +419,9 @@ test('runtime press on a ref covered by one child button names that child ref in
       assert.equal(details?.reason, 'covered_by_interactive_descendants');
       assert.equal(details?.dispatched, 'no');
       assert.deepEqual(details?.competitorRefs, ['@e3']);
-      assert.match(
-        String(details?.hint),
-        /Act on its interactive child @e3 \[button\] "Shared limit, 1 app · 1 website, Limit 30m shared"/,
+      assert.equal(
+        details?.hint,
+        'Act on its interactive child @e3 button, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       return true;
     },
@@ -432,52 +432,7 @@ test('runtime press on a ref covered by one child button names that child ref in
   assert.deepEqual(taps, [{ x: 201, y: 232 }]);
 });
 
-test('runtime press on a pinned ref or selector covered by a child omits unissued @refs from the hint', async () => {
-  const taps: Point[] = [];
-  const device = createInteractionDevice(swiftUiCellWithInsetButtonSnapshot(), {
-    tap: async (_context, point) => {
-      taps.push(point);
-      return { ok: true };
-    },
-  });
-
-  await assert.rejects(
-    () => device.interactions.press(ref('@e2-s7'), { session: 'default' }),
-    (error: unknown) => {
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(details?.reason, 'covered_by_interactive_descendants');
-      assert.equal(details?.dispatched, 'no');
-      assert.doesNotMatch(String(details?.hint), /@e\d+/);
-      assert.match(
-        String(details?.hint),
-        /button "Shared limit, 1 app · 1 website, Limit 30m shared"/,
-      );
-      return true;
-    },
-  );
-
-  await assert.rejects(
-    () =>
-      device.interactions.press(
-        selector('role=cell label="Shared limit, 1 app · 1 website, Limit 30m shared"'),
-        { session: 'default' },
-      ),
-    (error: unknown) => {
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(details?.reason, 'covered_by_interactive_descendants');
-      assert.equal(details?.dispatched, 'no');
-      assert.doesNotMatch(String(details?.hint), /@e\d+/);
-      assert.match(
-        String(details?.hint),
-        /button "Shared limit, 1 app · 1 website, Limit 30m shared"/,
-      );
-      return true;
-    },
-  );
-  assert.deepEqual(taps, []);
-});
-
-test('runtime press on a daemon-stripped ref from a partial ref frame omits unpinned @refs from the hint', async () => {
+test('runtime press on a ref in a partial snapshot keeps the generic hint', async () => {
   const taps: Point[] = [];
   const snapshot = swiftUiCellWithInsetButtonSnapshot();
   const device = createAgentDevice({
@@ -507,10 +462,9 @@ test('runtime press on a daemon-stripped ref from a partial ref frame omits unpi
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(details?.reason, 'covered_by_interactive_descendants');
       assert.equal(details?.dispatched, 'no');
-      assert.doesNotMatch(String(details?.hint), /@e\d+/);
-      assert.match(
-        String(details?.hint),
-        /Act on its interactive child \(button "Shared limit, 1 app · 1 website, Limit 30m shared"\)/,
+      assert.equal(
+        details?.hint,
+        'Tap the specific interactive child you intend, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       return true;
     },
