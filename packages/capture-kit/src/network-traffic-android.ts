@@ -65,6 +65,7 @@ function isDifferentAndroidRequest(
   if (
     other.method === undefined &&
     other.status === undefined &&
+    !/\b(?:url|requestUrl)["'=: ]+https?:\/\//i.test(line) &&
     /\b(?:headers?|requestBody|responseBody|payload)["'=: ]+/i.test(line)
   ) {
     return false;

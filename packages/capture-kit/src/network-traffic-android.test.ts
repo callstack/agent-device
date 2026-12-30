@@ -114,6 +114,34 @@ test('stops forward Android scan at a following request URL', () => {
   assert.equal(profile.durationMs, undefined);
 });
 
+test('stops forward Android scan at a following JSON request entry with headers', () => {
+  const { dump } = readRecentNetworkTrafficFromText(
+    [
+      'GET https://api.example.com/profile',
+      '{"url":"https://api.example.com/login","headers":{}}',
+      'status=500 duration=90',
+    ].join('\n'),
+    {
+      path: '/sessions/one/app.log',
+      exists: true,
+      backend: 'android',
+      maxEntries: 5,
+      include: 'summary',
+      maxPayloadChars: 2048,
+      maxScanLines: 100,
+    },
+  );
+
+  const profile = dump.entries.find((entry) => entry.url === 'https://api.example.com/profile');
+  const login = dump.entries.find((entry) => entry.url === 'https://api.example.com/login');
+  assert.ok(profile);
+  assert.equal(profile.status, undefined);
+  assert.equal(profile.durationMs, undefined);
+  assert.ok(login);
+  assert.equal(login.status, 500);
+  assert.equal(login.durationMs, 90);
+});
+
 test('stops Android scan at another network entry with the same URL', () => {
   const { dump } = readRecentNetworkTrafficFromText(
     [
