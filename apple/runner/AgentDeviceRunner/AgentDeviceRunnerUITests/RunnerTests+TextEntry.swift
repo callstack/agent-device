@@ -151,6 +151,8 @@ extension RunnerTests {
     let repaired: Bool
     let expectedText: String?
     let observedText: String?
+    /// The placeholder string the field still showed when `observedText` read as empty.
+    var placeholderText: String? = nil
     var textEntryRoute: String? = nil
     var failure: TextEntryFailure? = nil
     var unconfirmed: TextEntryUnconfirmedEvidence? = nil
@@ -197,7 +199,7 @@ extension RunnerTests {
       case unreadable
       case empty
       /// The field's snapshot reports its placeholder string: its text is the same string, or it is a
-      /// custom field that reports its placeholder while empty.
+      /// web or custom field that reports its placeholder while empty.
       case placeholder
       case text(String)
     }
@@ -573,8 +575,8 @@ extension RunnerTests {
     if clear.value != .unreadable {
       var passes = 0
       var clearStopped = false
-      // Placeholder text that a pass leaves in place gets no more passes: a custom field that
-      // reports its placeholder while empty reads the same after every one.
+      // Placeholder text that a pass leaves in place gets no more passes: a web or custom field
+      // that reports its placeholder while empty reads the same after every one.
       let placeholderText = clear.value == .placeholder ? TextValueRead.text(input.attributes.shownText) : nil
       let readsPlaceholderAsEmpty = placeholderText == nil
 #if targetEnvironment(simulator)

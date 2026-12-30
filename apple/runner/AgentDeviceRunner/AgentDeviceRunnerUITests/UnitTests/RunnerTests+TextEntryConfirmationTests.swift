@@ -48,6 +48,20 @@ extension RunnerTests {
     XCTAssertTrue(Self.replacementMismatchHint(observedText: "").contains("--delay-ms"))
   }
 
+  func testMismatchHintNamesThePlaceholderTheFieldStillShows() throws {
+    var shown = Self.otpObservation("")
+    shown.placeholderText = "Full name"
+    let started = Date()
+    var confirmation = ReplacementTextEntryConfirmation(requested: "ada", baseline: shown, startedAt: started)
+    XCTAssertNil(confirmation.observe(shown, at: started))
+    let result = try XCTUnwrap(confirmation.observe(shown, at: started.addingTimeInterval(60)))
+    XCTAssertEqual(result.verified, false)
+    let hint = Self.replacementMismatchHint(observedText: result.observedText, placeholderText: result.placeholderText)
+    XCTAssertTrue(hint.contains("placeholder \"Full name\""), hint)
+    XCTAssertFalse(hint.contains("overlay"), hint)
+    XCTAssertTrue(hint.contains("--delay-ms"), hint)
+  }
+
   func testReplacementReadsThePlaceholderStringAsTextOnlyAfterAnEmptyBaselineWithoutIt() {
     let shown = "(555) 123-4567"
     func placeholder() -> TextEntryObservation {
@@ -63,11 +77,13 @@ extension RunnerTests {
   }
 
   func testClearBindsThePlaceholderStringLeftBehindToTheClearedFieldOnly() {
-    func observation(_ placeholder: String?, _ identifier: String?, y: CGFloat = 0) -> TextEntryObservation {
+    func observation(
+      _ placeholder: String?, _ identifier: String?, y: CGFloat = 0, isFocused: Bool = true
+    ) -> TextEntryObservation {
       let identity = TextEntryElementIdentity(
         identifier: identifier, elementType: "TextField", frame: CGRect(x: 0, y: y, width: 200, height: 44)
       )
-      return TextEntryObservation(value: "", identity: identity, isFocused: true, placeholderText: placeholder)
+      return TextEntryObservation(value: "", identity: identity, isFocused: isFocused, placeholderText: placeholder)
     }
     let before = observation("Full name", "name")
     let same = Self.unprovenPlaceholderClear(before: before, after: before)
@@ -79,6 +95,7 @@ extension RunnerTests {
     let cases: [(TextEntryObservation, TextEntryObservation?)] = [
       (before, observation("Email", "email")), (before, observation(nil, "email")), (before, nil),
       (unidentified, observation("Email", nil, y: 60)),
+      (unidentified, observation("Full name", nil, y: 60, isFocused: false)),
     ]
     for (before, after) in cases {
       let result = Self.unprovenPlaceholderClear(before: before, after: after)
@@ -87,6 +104,12 @@ extension RunnerTests {
       XCTAssertNil(result?.unconfirmed)
       XCTAssertNil(result?.observedText)
     }
+    // The keyboard moved an unidentified field that still shows the same string.
+    let moved = observation("Full name", nil, y: 60)
+    let movedResult = Self.unprovenPlaceholderClear(before: unidentified, after: moved)
+    XCTAssertNil(movedResult?.verified)
+    XCTAssertEqual(movedResult?.unconfirmed?.target, moved.identity)
+
     XCTAssertNil(Self.unprovenPlaceholderClear(before: before, after: observation(nil, "name")))
     XCTAssertNil(Self.unprovenPlaceholderClear(before: observation(nil, "name"), after: before))
   }

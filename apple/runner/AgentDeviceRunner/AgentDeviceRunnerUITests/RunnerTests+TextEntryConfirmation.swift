@@ -53,13 +53,18 @@ extension RunnerTests {
   }
 
   /// The result of clearing a field that showed its placeholder string, nil when the same field no
-  /// longer shows one. A string left in place means the field refused the deletes or reports its
-  /// placeholder while empty. A read of another field, or no read, proves nothing about this one.
+  /// longer shows one. A string left in place means the field refused the deletes or, like a web
+  /// field, reports its placeholder while empty. The keyboard can move an unidentified field between
+  /// the reads, so there the same string has to match too. A read of another field, or no read,
+  /// proves nothing about this one.
   static func unprovenPlaceholderClear(
     before: TextEntryObservation?, after: TextEntryObservation?
   ) -> TextEntryResult? {
     guard let before, let text = before.placeholderText else { return nil }
-    guard let after, after.identity.isSameElement(as: before.identity) else {
+    guard let after,
+          after.identity.isSameElement(as: before.identity)
+            || (after.isMovedWhileFocused(since: before) && after.placeholderText == text)
+    else {
       return TextEntryResult(verified: nil, repaired: false, expectedText: "", observedText: nil)
     }
     guard let shown = after.placeholderText else { return nil }
@@ -123,7 +128,10 @@ extension RunnerTests {
     observed: TextEntryObservation?
   ) -> TextEntryResult {
     func result(_ verified: Bool?) -> TextEntryResult {
-      TextEntryResult(verified: verified, repaired: false, expectedText: requested, observedText: observed?.value)
+      TextEntryResult(
+        verified: verified, repaired: false, expectedText: requested, observedText: observed?.value,
+        placeholderText: observed?.placeholderText
+      )
     }
     guard let observed else { return result(nil) }
     let request = observed.identity.elementType == elementTypeNamesByRawValue[XCUIElement.ElementType.textView.rawValue]
