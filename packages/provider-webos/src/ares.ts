@@ -116,7 +116,7 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
 
       const { value: target } = await pollUntilSettled({
         deadline: Deadline.fromTimeoutMs(timeoutMs),
-        intervalMs: 500,
+        intervalMs: 100,
         signal,
         settled: (found) => found !== undefined,
         probe: async () => {
