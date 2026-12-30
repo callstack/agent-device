@@ -59,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -94,6 +95,34 @@ test.each([
     expect(signals).toEqual([]);
   },
 );
+
+test.each([
+  { pollMs: undefined, expectedMs: 10 },
+  { pollMs: 100, expectedMs: 100 },
+])(
+  'a released pid ends the first wait at $expectedMs ms with pollMs=$pollMs',
+  async ({ pollMs, expectedMs }) => {
+    vi.useFakeTimers();
+    setTimeout(() => state.alive.set(PID, false), 5);
+    const wait = waitForDaemonExit(
+      { pid: PID, startTime: OURS },
+      { timeoutMs: TIMEOUT_MS, pollMs },
+    );
+    await vi.runAllTimersAsync();
+    expect(await wait).toEqual({ exited: true, elapsedMs: expectedMs });
+  },
+);
+
+test('a held pid gets a full poll 100 ms after the early probe and at the deadline', async () => {
+  vi.useFakeTimers();
+  const observations = vi.spyOn(state.starts, 'get');
+  const wait = waitForDaemonExit({ pid: PID, startTime: OURS }, { timeoutMs: 115 });
+  await vi.advanceTimersByTimeAsync(109);
+  expect(observations).toHaveBeenCalledTimes(1);
+  await vi.runAllTimersAsync();
+  expect(await wait).toEqual({ exited: false, elapsedMs: 115 });
+  expect(observations).toHaveBeenCalledTimes(3);
+});
 
 test('waitForDaemonExit reports a pid recycled mid-wait as exited, without burning the deadline', async () => {
   setTimeout(() => state.starts.set(PID, RECYCLED), 20);
