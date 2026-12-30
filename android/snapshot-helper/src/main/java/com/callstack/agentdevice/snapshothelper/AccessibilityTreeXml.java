@@ -268,7 +268,26 @@ final class AccessibilityTreeXml {
       appendNonEmptyAttribute(xml, "state-description", node.getStateDescription());
     }
     appendTrueAttribute(xml, "collection", node.getCollectionInfo() != null);
-    appendTrueAttribute(xml, "range", node.getRangeInfo() != null);
+    AccessibilityNodeInfo.RangeInfo range = node.getRangeInfo();
+    if (range != null) {
+      appendRangeInfoAttributes(
+          xml, range.getType(), range.getMin(), range.getMax(), range.getCurrent());
+    }
+  }
+
+  static void appendRangeInfoAttributes(
+      StringBuilder xml, int type, float min, float max, float current) {
+    appendAttribute(xml, "range", "true");
+    appendAttribute(xml, "range-type", Integer.toString(type));
+    if (isFinite(min) && isFinite(max) && isFinite(current)) {
+      appendAttribute(xml, "range-min", Float.toString(min));
+      appendAttribute(xml, "range-max", Float.toString(max));
+      appendAttribute(xml, "range-current", Float.toString(current));
+    }
+  }
+
+  private static boolean isFinite(float value) {
+    return !Float.isNaN(value) && !Float.isInfinite(value);
   }
 
   @SuppressWarnings("deprecation")

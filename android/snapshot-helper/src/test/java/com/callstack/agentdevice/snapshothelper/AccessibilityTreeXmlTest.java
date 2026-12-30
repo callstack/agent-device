@@ -16,6 +16,29 @@ public final class AccessibilityTreeXmlTest {
     assertScrollAxis(false, false, false, "");
     assertScrollAxis(true, true, false, "");
     assertTextClipping();
+    assertRangeInfo();
+  }
+
+  private static void assertRangeInfo() {
+    StringBuilder xml = new StringBuilder();
+    AccessibilityTreeXml.appendRangeInfoAttributes(xml, 0, 0.0f, 100.0f, 42.0f);
+    String expected =
+        " range=\"true\" range-type=\"0\" range-min=\"0.0\" range-max=\"100.0\""
+            + " range-current=\"42.0\"";
+    if (!expected.equals(xml.toString())) {
+      throw new AssertionError("Expected " + expected + ", got " + xml);
+    }
+    xml.setLength(0);
+    AccessibilityTreeXml.appendRangeInfoAttributes(xml, 1, Float.NaN, 1.0f, 0.5f);
+    String expectedNaN = " range=\"true\" range-type=\"1\"";
+    if (!expectedNaN.equals(xml.toString())) {
+      throw new AssertionError("Expected " + expectedNaN + ", got " + xml);
+    }
+    xml.setLength(0);
+    AccessibilityTreeXml.appendRangeInfoAttributes(xml, 1, 0.0f, Float.POSITIVE_INFINITY, 0.5f);
+    if (!expectedNaN.equals(xml.toString())) {
+      throw new AssertionError("Expected " + expectedNaN + ", got " + xml);
+    }
   }
 
   private static void assertScrollAxis(
