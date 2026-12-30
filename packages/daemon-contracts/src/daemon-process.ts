@@ -104,7 +104,7 @@ export async function waitForDaemonExit(
       earlyProbe = false;
       await sleep(DAEMON_EXIT_EARLY_PROBE_MS);
       if (!isProcessAlive(identity.pid)) return { exited: true, elapsedMs: Date.now() - startedAt };
-      const remaining = now + delay - Date.now();
+      const remaining = Math.min(delay - DAEMON_EXIT_EARLY_PROBE_MS, now + delay - Date.now());
       if (remaining > 0) await sleep(remaining);
     } else {
       await sleep(delay);

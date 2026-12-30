@@ -113,6 +113,17 @@ test.each([
   },
 );
 
+test('a backward clock step during the early probe cannot postpone the first full poll', async () => {
+  vi.useFakeTimers();
+  const started = performance.now();
+  setTimeout(() => vi.setSystemTime(Date.now() - 10_000), 5);
+  setTimeout(() => state.alive.set(PID, false), 20);
+  const wait = waitForDaemonExit({ pid: PID, startTime: OURS }, { timeoutMs: TIMEOUT_MS });
+  await vi.runAllTimersAsync();
+  expect((await wait).exited).toBe(true);
+  expect(performance.now() - started).toBe(100);
+});
+
 test('a held pid keeps the default identity checks and deadline after the early probe', async () => {
   vi.useFakeTimers();
   const observations = vi.spyOn(state.starts, 'get');
