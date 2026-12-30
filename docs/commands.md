@@ -2758,6 +2758,7 @@ Exact behavior: `agent-device help record`.
 - Burned-in touch overlays export only on macOS hosts. Elsewhere, or when the export takes too long, `record stop` returns the raw video with `overlayWarning`.
 - `record stop` writes `startedAt` (ISO-8601 UTC, matching `generatedAt`) into `<video>.gesture-telemetry.json`. Subtract `startedAt` from a timestamp of `logs mark`, a session event, or a replay step to find the approximate position in the video; on an iOS simulator, the event appears about a second later in the video.
 - Android splits long recordings into MP4 chunks. A clip can end early when the screen stops changing; `capturedDurationMs` and a warning report how much the video covers.
+- If one of several Android chunks is empty, missing or lacks an MP4 index, `record stop` exports the playable chunks in order. The warning names each lost device file. The first surviving chunk takes the requested output path, including on a remote client. A failed transfer or an inconclusive check keeps the recording for another `record stop`.
 - If an Android encoder refuses the native screen size, `record start` retries once at a reduced size: the same aspect ratio, with the longer side at most 1280.
 - `android_screenrecord_startup_failed` means the device refused to record, also at the reduced size when its encoder was the cause, and `details.stderr` holds the device's message. agent-device has no other Android recording backend.
 - Limrun sessions always record the whole screen.
