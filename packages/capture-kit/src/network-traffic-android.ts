@@ -70,9 +70,10 @@ function isDifferentAndroidRequest(
 ): boolean {
   const other = parseIdentity(line);
   if (!other) return false;
+  const explicitStatus = hasExplicitRequestStatus(line, other.status);
   if (
     !hasExplicitRequestMethod(line, other.method) &&
-    !hasExplicitRequestStatus(line, other.status) &&
+    !explicitStatus &&
     !hasExplicitRequestUrl(line) &&
     NON_ENTRY_FIELD_PREFIX.test(line)
   ) {
@@ -81,7 +82,7 @@ function isDifferentAndroidRequest(
   return !(
     forward &&
     result.status === undefined &&
-    other.status !== undefined &&
+    explicitStatus &&
     other.url === result.url &&
     (other.method === undefined || result.method === undefined || other.method === result.method)
   );

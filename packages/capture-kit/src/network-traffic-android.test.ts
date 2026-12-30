@@ -246,3 +246,30 @@ test('prefers root JSON status over nested payload status in Android scan', () =
   assert.ok(profile);
   assert.equal(profile.status, 200);
 });
+
+test('stops forward Android scan at same-URL request with only nested payload status', () => {
+  const { dump } = readRecentNetworkTrafficFromText(
+    [
+      'GET https://api.example.com/profile',
+      '{"method":"GET","url":"https://api.example.com/profile","payload":{"status":500}}',
+      'status: 201 duration: 42',
+    ].join('\n'),
+    {
+      path: '/sessions/one/app.log',
+      exists: true,
+      backend: 'android',
+      maxEntries: 5,
+      include: 'summary',
+      maxPayloadChars: 2048,
+      maxScanLines: 100,
+    },
+  );
+
+  const first = dump.entries.find((entry) => entry.line === 1);
+  const second = dump.entries.find((entry) => entry.line === 2);
+  assert.ok(first);
+  assert.equal(first.status, undefined);
+  assert.equal(first.durationMs, undefined);
+  assert.ok(second);
+  assert.equal(second.durationMs, 42);
+});
