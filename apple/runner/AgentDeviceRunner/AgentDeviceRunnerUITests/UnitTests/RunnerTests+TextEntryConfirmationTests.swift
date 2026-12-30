@@ -62,6 +62,35 @@ extension RunnerTests {
     XCTAssertEqual(placeholder().resolvingPlaceholder(after: nil).value, "")
   }
 
+  func testClearBindsThePlaceholderStringLeftBehindToTheClearedFieldOnly() {
+    func observation(_ placeholder: String?, _ identifier: String?, y: CGFloat = 0) -> TextEntryObservation {
+      let identity = TextEntryElementIdentity(
+        identifier: identifier, elementType: "TextField", frame: CGRect(x: 0, y: y, width: 200, height: 44)
+      )
+      return TextEntryObservation(value: "", identity: identity, isFocused: true, placeholderText: placeholder)
+    }
+    let before = observation("Full name", "name")
+    let same = Self.unprovenPlaceholderClear(before: before, after: before)
+    XCTAssertNil(same?.verified)
+    XCTAssertEqual(same?.unconfirmed?.target, before.identity)
+
+    // The field that took its place, or no read at all, says nothing about the cleared one.
+    let unidentified = observation("Full name", nil)
+    let cases: [(TextEntryObservation, TextEntryObservation?)] = [
+      (before, observation("Email", "email")), (before, observation(nil, "email")), (before, nil),
+      (unidentified, observation("Email", nil, y: 60)),
+    ]
+    for (before, after) in cases {
+      let result = Self.unprovenPlaceholderClear(before: before, after: after)
+      XCTAssertNotNil(result)
+      XCTAssertNil(result?.verified)
+      XCTAssertNil(result?.unconfirmed)
+      XCTAssertNil(result?.observedText)
+    }
+    XCTAssertNil(Self.unprovenPlaceholderClear(before: before, after: observation(nil, "name")))
+    XCTAssertNil(Self.unprovenPlaceholderClear(before: observation(nil, "name"), after: before))
+  }
+
   func testReplacementDisclosesNonLiteralValuesWithoutInferringCorrectness() {
     let cases: [(String, String, String)] = [
       ("", "000629177", "00 062 91 77"),

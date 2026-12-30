@@ -48,19 +48,10 @@ extension RunnerTests {
         // nil means the value is unreadable (secure fields), not "not empty": leave `verified`
         // nil there rather than reporting a mismatch the runner cannot actually observe.
         let cleared = try reader.input()
-        // Without a snapshot the placeholder string proves nothing about a field that held it.
-        let observed = before?.placeholderText != nil && cleared?.snapshot == nil
-          ? nil : editableTextValue(for: cleared?.attributes, treatingPlaceholderAsEmpty: true)
+        let observed = editableTextValue(for: cleared?.attributes, treatingPlaceholderAsEmpty: true)
         logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
-        // The field refused the deletes, or it reports its placeholder while empty.
-        if let before = before?.placeholderText, let after = textEntryObservation(for: cleared),
-           let shown = after.placeholderText {
-          return TextEntryResult(
-            verified: nil, repaired: false, expectedText: "", observedText: shown,
-            unconfirmed: TextEntryUnconfirmedEvidence(
-              requested: "", before: before, after: shown, target: after.identity
-            )
-          )
+        if let result = Self.unprovenPlaceholderClear(before: before, after: textEntryObservation(for: cleared)) {
+          return result
         }
         return TextEntryResult(
           verified: observed.map { $0.isEmpty },

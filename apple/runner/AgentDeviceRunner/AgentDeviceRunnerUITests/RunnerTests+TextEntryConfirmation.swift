@@ -52,6 +52,25 @@ extension RunnerTests {
     }
   }
 
+  /// The result of clearing a field that showed its placeholder string, nil when the same field no
+  /// longer shows one. A string left in place means the field refused the deletes or reports its
+  /// placeholder while empty. A read of another field, or no read, proves nothing about this one.
+  static func unprovenPlaceholderClear(
+    before: TextEntryObservation?, after: TextEntryObservation?
+  ) -> TextEntryResult? {
+    guard let before, let text = before.placeholderText else { return nil }
+    guard let after, after.identity.isSameElement(as: before.identity) else {
+      return TextEntryResult(verified: nil, repaired: false, expectedText: "", observedText: nil)
+    }
+    guard let shown = after.placeholderText else { return nil }
+    return TextEntryResult(
+      verified: nil, repaired: false, expectedText: "", observedText: shown,
+      unconfirmed: TextEntryUnconfirmedEvidence(
+        requested: "", before: text, after: shown, target: after.identity
+      )
+    )
+  }
+
   /// Target-bound evidence that the entry changed the field while its value cannot confirm the text.
   struct TextEntryUnconfirmedEvidence: Equatable {
     let requested: String
