@@ -10,6 +10,10 @@ import {
   parseUiHierarchyTree,
 } from '@agent-device/platform-android/mechanics';
 import { createInteractionDevice } from './__tests__/test-utils/index.ts';
+import { createAgentDevice } from '../../../runtime.ts';
+import { createMemorySessionStore } from '../../../command-runtime/runtime-factory.ts';
+import { localCommandPolicy } from '@agent-device/contracts/command-policy';
+import { createLocalArtifactAdapter } from '@agent-device/host-kit/local-artifact-adapter';
 import { ref, selector } from './selector-read-utils.ts';
 
 function postSnapshot() {
@@ -413,10 +417,11 @@ test('runtime press on a ref covered by one child button names that child ref in
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.equal(details?.dispatched, 'no');
       assert.deepEqual(details?.competitorRefs, ['@e3']);
       assert.match(
         String(details?.hint),
-        /Tap its interactive child @e3 \[button\] "Shared limit, 1 app · 1 website, Limit 30m shared"/,
+        /Act on its interactive child @e3 \[button\] "Shared limit, 1 app · 1 website, Limit 30m shared"/,
       );
       return true;
     },
@@ -428,8 +433,12 @@ test('runtime press on a ref covered by one child button names that child ref in
 });
 
 test('runtime press on a pinned ref or selector covered by a child omits unissued @refs from the hint', async () => {
+  const taps: Point[] = [];
   const device = createInteractionDevice(swiftUiCellWithInsetButtonSnapshot(), {
-    tap: async () => ({ ok: true }),
+    tap: async (_context, point) => {
+      taps.push(point);
+      return { ok: true };
+    },
   });
 
   await assert.rejects(
@@ -437,6 +446,7 @@ test('runtime press on a pinned ref or selector covered by a child omits unissue
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.equal(details?.dispatched, 'no');
       assert.doesNotMatch(String(details?.hint), /@e\d+/);
       assert.match(
         String(details?.hint),
@@ -455,6 +465,7 @@ test('runtime press on a pinned ref or selector covered by a child omits unissue
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.equal(details?.dispatched, 'no');
       assert.doesNotMatch(String(details?.hint), /@e\d+/);
       assert.match(
         String(details?.hint),
@@ -463,4 +474,46 @@ test('runtime press on a pinned ref or selector covered by a child omits unissue
       return true;
     },
   );
+  assert.deepEqual(taps, []);
+});
+
+test('runtime press on a daemon-stripped ref from a partial ref frame omits unpinned @refs from the hint', async () => {
+  const taps: Point[] = [];
+  const snapshot = swiftUiCellWithInsetButtonSnapshot();
+  const device = createAgentDevice({
+    backend: {
+      platform: 'ios',
+      captureSnapshot: async () => ({ snapshot }),
+      tap: async (_context, point) => {
+        taps.push(point);
+        return { ok: true };
+      },
+    },
+    sessions: createMemorySessionStore([
+      {
+        name: 'default',
+        snapshot,
+        refFrameSnapshot: snapshot,
+        refFrameComplete: false,
+      },
+    ]),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
+    policy: localCommandPolicy(),
+  });
+
+  await assert.rejects(
+    () => device.interactions.press(ref('@e2'), { session: 'default' }),
+    (error: unknown) => {
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.equal(details?.dispatched, 'no');
+      assert.doesNotMatch(String(details?.hint), /@e\d+/);
+      assert.match(
+        String(details?.hint),
+        /Act on its interactive child \(button "Shared limit, 1 app · 1 website, Limit 30m shared"\)/,
+      );
+      return true;
+    },
+  );
+  assert.deepEqual(taps, []);
 });

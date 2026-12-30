@@ -272,7 +272,7 @@ function formatActionableCompetitorsHint(
     return label ? `@${candidate.ref} [${kind}] "${label}"` : `@${candidate.ref} [${kind}]`;
   });
   const target = formatCompetitorTargetList(items, competitorCount, false);
-  return `Tap ${target}, or use a more specific selector. ${COMPETITOR_HINT_REASON}`;
+  return `Act on ${target}, or use a more specific selector. ${COMPETITOR_HINT_REASON}`;
 }
 
 function formatDescriptiveCompetitorsHint(
@@ -290,7 +290,7 @@ function formatDescriptiveCompetitorsHint(
   const target = formatCompetitorTargetList(items, competitorCount, true);
   const inspectRef = competitorCount === 1 && items.length === 1 ? 'its ref' : 'their refs';
   return (
-    `Tap ${target} using a more specific selector, or run snapshot -i to inspect ${inspectRef}. ` +
+    `Act on ${target} using a more specific selector, or run snapshot -i to inspect ${inspectRef}. ` +
     COMPETITOR_HINT_REASON
   );
 }

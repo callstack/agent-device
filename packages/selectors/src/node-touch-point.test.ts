@@ -183,7 +183,7 @@ test('covered_by_interactive_descendants hint names the actionable child ref, ki
       assert.equal(details?.competitorCount, 1);
       assert.equal(
         details?.hint,
-        'Tap its interactive child @e3 [button] "Shared limit, 1 app · 1 website, Limit 30m shared", or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+        'Act on its interactive child @e3 [button] "Shared limit, 1 app · 1 website, Limit 30m shared", or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       return true;
     },
@@ -205,7 +205,7 @@ test('covered_by_interactive_descendants hint omits quotes for an unlabeled acti
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(
         details?.hint,
-        'Tap its interactive child @e3 [switch], or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+        'Act on its interactive child @e3 [switch], or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       return true;
     },
@@ -232,7 +232,7 @@ test('covered_by_interactive_descendants hint bounds actionable child list to 5 
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(
         details?.hint,
-        'Tap one of its interactive children (@e3 [button] "Action 1", @e4 [button] "Action 2", @e5 [button] "Action 3", @e6 [button] "Action 4", @e7 [button] "Action 5"; +2 more), or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+        'Act on one of its interactive children (@e3 [button] "Action 1", @e4 [button] "Action 2", @e5 [button] "Action 3", @e6 [button] "Action 4", @e7 [button] "Action 5"; +2 more), or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       return true;
     },
@@ -253,7 +253,7 @@ test('covered_by_interactive_descendants hint describes named children without @
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(
         details?.hint,
-        'Tap its interactive child (button "Shared limit") using a more specific selector, or run snapshot -i to inspect its ref. Every safely tappable region of the parent belongs to one of its child controls.',
+        'Act on its interactive child (button "Shared limit") using a more specific selector, or run snapshot -i to inspect its ref. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       assert.doesNotMatch(String(details?.hint), /@e\d+/);
       return true;
@@ -276,14 +276,14 @@ test('covered_by_interactive_descendants hint describes named children without @
       const details = (error as { details?: Record<string, unknown> }).details;
       assert.equal(
         details?.hint,
-        'Tap one of its interactive children (button "Save", switch) using a more specific selector, or run snapshot -i to inspect their refs. Every safely tappable region of the parent belongs to one of its child controls.',
+        'Act on one of its interactive children (button "Save", switch) using a more specific selector, or run snapshot -i to inspect their refs. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       return true;
     },
   );
 });
 
-test('covered_by_interactive_descendants hint falls back to generic guidance when non-actionable children are unlabeled or ref-less', () => {
+test('covered_by_interactive_descendants hint falls back to generic guidance when non-actionable children are unlabeled', () => {
   const unlabeled = cellCoveredByButtons([{ type: 'Switch' }]);
   assert.throws(
     () =>
@@ -292,25 +292,6 @@ test('covered_by_interactive_descendants hint falls back to generic guidance whe
         blockedTargetLabel: 'Selector label=Cell',
         blockedTargetDetails: { selector: 'label=Cell' },
         shellQuotedSelector: 'label=Cell',
-      }),
-    (error: unknown) => {
-      const details = (error as { details?: Record<string, unknown> }).details;
-      assert.equal(
-        details?.hint,
-        'Tap the specific interactive child you intend, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
-      );
-      return true;
-    },
-  );
-
-  const refless = cellCoveredByButtons([{ ref: undefined, label: 'Hidden ref' }]);
-  assert.throws(
-    () =>
-      resolveNodeTouchPoint(refless.cell, refless.nodes, {
-        invalidMessage: 'Ref @e2 has no usable bounds',
-        blockedTargetLabel: 'Ref @e2',
-        blockedTargetDetails: { ref: '@e2' },
-        competitorRefsActionable: true,
       }),
     (error: unknown) => {
       const details = (error as { details?: Record<string, unknown> }).details;

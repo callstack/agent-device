@@ -111,7 +111,9 @@ async function readRefResolution(
     resolved: capture.resolved,
     completeTree: capture.completeTree,
     competitorRefsActionable:
-      capture.sameFrameTree && splitRefGenerationSuffix(target.ref)?.generation === undefined,
+      capture.frameComplete &&
+      capture.sameFrameTree &&
+      splitRefGenerationSuffix(target.ref)?.generation === undefined,
   };
 }
 
@@ -180,6 +182,7 @@ type RefObservationReconciliation = InteractionSnapshot & {
   /** Which of the candidate trees `resolved.node` was read from: what the rule chose. */
   adoptedFrom: RefObservationSource;
   sameFrameTree: boolean;
+  frameComplete: boolean;
   completeTree?: readonly RawSnapshotNode[];
 };
 
@@ -213,6 +216,7 @@ async function resolveSnapshotForRef(
   return {
     ...capture,
     sameFrameTree: capture.snapshot === frameTree,
+    frameComplete: session.refFrameComplete !== false,
     completeTree: readSnapshotCompleteTree(frameTree.nodes),
   };
 }
@@ -234,7 +238,7 @@ function reconcileFreshObservation(params: {
   target: Extract<InteractionRequestTarget, { kind: 'ref' }>;
   fallbackLabel: string;
   authorized: ResolvedRefNode;
-}): Omit<RefObservationReconciliation, 'sameFrameTree'> {
+}): Omit<RefObservationReconciliation, 'sameFrameTree' | 'frameComplete'> {
   const { session, frameTree, target, fallbackLabel, authorized } = params;
   const observation = session.snapshot;
   if (!observation) {
@@ -263,7 +267,7 @@ function reconcileAndroidIdentifiedObservation(params: {
   frameTree: SnapshotState;
   observation: SnapshotState;
   authorized: ResolvedRefNode;
-}): Omit<RefObservationReconciliation, 'sameFrameTree'> | undefined {
+}): Omit<RefObservationReconciliation, 'sameFrameTree' | 'frameComplete'> | undefined {
   const { platform, frameTree, observation, authorized } = params;
   if (platform !== 'android' || !authorized.node.identifier || !authorized.node.bundleId)
     return undefined;
