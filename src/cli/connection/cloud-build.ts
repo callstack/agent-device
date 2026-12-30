@@ -277,7 +277,7 @@ export function buildMachine(
       refused = definite ?? refused;
       creating.uncertain ||= sent && !definite;
       if (definite && answer?.status !== 503) break;
-      await sleep(2_000, signal);
+      if (left > 1) await sleep(2_000, signal);
     }
     throw creating.uncertain
       ? new AppError('COMMAND_FAILED', 'DeviceRouter did not confirm the machine.')
@@ -313,7 +313,7 @@ export function buildMachine(
         return context.ended();
       }
       if (answer && answer.status < 500) return;
-      await sleep(1_000, signal);
+      if (left > 1) await sleep(1_000, signal);
     }
   }
 
