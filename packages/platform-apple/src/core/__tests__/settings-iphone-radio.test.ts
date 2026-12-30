@@ -325,14 +325,15 @@ test('scrolls a non-hittable Settings switch into view when banners push it belo
   let airplane = false;
   const { actions } = scriptedSettings({
     snapshot: () => [
-      { index: 0, type: 'NavigationBar', rect: { x: 0, y: 44, width: 375, height: 44 } },
+      { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 375, height: 812 } },
+      { index: 1, type: 'NavigationBar', rect: { x: 0, y: 44, width: 375, height: 44 } },
       {
         ...switchNode(
           'com.apple.settings.airplaneMode',
           scrolled ? onscreenRect : offscreenRect,
           String(Number(airplane)),
         ),
-        index: 1,
+        index: 2,
         hittable: scrolled,
       },
     ],
@@ -533,6 +534,96 @@ test('refuses to tap when the target switch keeps shifting across every settle s
           { x: 16, y: 300 + call * 20, width: 343, height: 44 },
           '0',
         ),
+      ],
+    });
+
+    const check = expect(setIphoneRadio(phone, 'airplane', true, app, {})).rejects.toMatchObject({
+      details: { reason: 'ios-radio-switch-unreadable' },
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    await check;
+    expect(actions.filter((action) => action.startsWith('tap '))).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('does not scroll an on-screen disabled switch and refuses with control-bounds-unavailable', async () => {
+  const { actions } = scriptedSettings({
+    snapshot: () => [
+      { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 375, height: 812 } },
+      { index: 1, type: 'NavigationBar', rect: { x: 0, y: 44, width: 375, height: 44 } },
+      {
+        ...switchNode(
+          'com.apple.settings.airplaneMode',
+          { x: 16, y: 310, width: 343, height: 44 },
+          '0',
+        ),
+        index: 2,
+        enabled: false,
+        hittable: false,
+      },
+    ],
+  });
+
+  await expect(setIphoneRadio(phone, 'airplane', true, app, {})).rejects.toMatchObject({
+    details: { reason: 'ios-radio-control-bounds-unavailable' },
+  });
+  expect(actions.filter((action) => action.startsWith('scroll '))).toEqual([]);
+  expect(actions.filter((action) => action.startsWith('tap '))).toEqual([]);
+});
+
+test('does not repeat a Wi-Fi row tap while Settings still reports the pre-transition root screen', async () => {
+  let lastSnapshotCall = 0;
+  let tappedWifiRowAt = 0;
+  let wifi = true;
+  const { actions } = scriptedSettings({
+    snapshot: (call) => {
+      lastSnapshotCall = call;
+      if (tappedWifiRowAt > 0 && call > tappedWifiRowAt + 2) {
+        return wifiNodes({ wifi });
+      }
+      return rootNodes({ airplane: false });
+    },
+    onTap: (point) => {
+      if (point.x === centers.wifiRow.x && point.y === centers.wifiRow.y) {
+        tappedWifiRowAt = lastSnapshotCall;
+      } else if (point.x === centers.wifiSwitch.x && point.y === centers.wifiSwitch.y) {
+        wifi = false;
+      }
+    },
+  });
+
+  expect(await setIphoneRadio(phone, 'wifi', false, app, {})).toEqual({
+    wifi: 'disabled',
+    previousState: 'enabled',
+  });
+  expect(actions.filter((action) => action.startsWith('tap '))).toEqual([
+    `tap ${centers.wifiRow.x},${centers.wifiRow.y}`,
+    `tap ${centers.wifiSwitch.x},${centers.wifiSwitch.y}`,
+  ]);
+});
+
+test('does not settle when an identifier-less back button changes label at the same rect', async () => {
+  vi.useFakeTimers();
+  try {
+    const { actions } = scriptedSettings({
+      snapshot: (call) => [
+        {
+          index: 9,
+          type: 'NavigationBar',
+          label: `Page ${call}`,
+          hittable: true,
+          rect: { x: 0, y: 44, width: 375, height: 44 },
+        },
+        {
+          index: 10,
+          parentIndex: 9,
+          type: 'Button',
+          label: `Page ${call}`,
+          hittable: true,
+          rect: { x: 0, y: 44, width: 93, height: 44 },
+        },
       ],
     });
 
