@@ -50,12 +50,18 @@ extension RunnerTests {
 
   #if os(iOS)
   @MainActor
-  func testHiddenFocusedInputRecoveryAcceptsAnOffscreenKeyboardFact() throws {
+  private func launchHiddenInputsFixture() -> XCUIElement {
     app.launchArguments = ["--agent-device-hidden-inputs"]
     app.launch()
-    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     let container = app.otherElements["hidden-inputs-container"]
     XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
+    return container
+  }
+
+  @MainActor
+  func testHiddenFocusedInputRecoveryAcceptsAnOffscreenKeyboardFact() throws {
+    let container = launchHiddenInputsFixture()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     container.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 55, dy: 27)).tap()
     try XCTSkipUnless(
       app.keyboards.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout),
@@ -80,11 +86,8 @@ extension RunnerTests {
 
   @MainActor
   func testOnlyAFocusedInputHiddenByItsContainerIsRecovered() throws {
-    app.launchArguments = ["--agent-device-hidden-inputs"]
-    app.launch()
+    let container = launchHiddenInputsFixture()
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
-    let container = app.otherElements["hidden-inputs-container"]
-    XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
     let hint = CaptureHint(
       projection: .raw, depth: nil, regularPresentedDepth: nil, interactiveOnly: false, customActions: false
     )
