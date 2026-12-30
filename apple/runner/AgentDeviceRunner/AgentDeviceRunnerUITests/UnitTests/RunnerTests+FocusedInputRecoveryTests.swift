@@ -50,6 +50,35 @@ extension RunnerTests {
 
   #if os(iOS)
   @MainActor
+  func testHiddenFocusedInputRecoveryAcceptsAnOffscreenKeyboardFact() throws {
+    app.launchArguments = ["--agent-device-hidden-inputs"]
+    app.launch()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let container = app.otherElements["hidden-inputs-container"]
+    XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
+    container.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 55, dy: 27)).tap()
+    try XCTSkipUnless(
+      app.keyboards.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout),
+      "software keyboard is down: this simulator cannot exercise the recovery"
+    )
+    let hint = CaptureHint(
+      projection: .raw, depth: nil, regularPresentedDepth: nil, interactiveOnly: false, customActions: false
+    )
+    let context = try XCTUnwrap(makeSnapshotTraversalContext(app: app, hint: hint))
+    // Hold the same captured tree and vary the keyboard fact to exercise the recovery gate.
+    let hidden = try XCTUnwrap(captureHiddenFocusedInput(
+      app: app, rootSnapshot: context.rootSnapshot, viewport: context.viewport,
+      keyboardBand: .offscreen, deadline: .distantFuture
+    ))
+    XCTAssertEqual(hidden.input.identifier, "hidden-first")
+    XCTAssertEqual(hidden.container.identifier, "hidden-inputs-container")
+    XCTAssertNil(captureHiddenFocusedInput(
+      app: app, rootSnapshot: context.rootSnapshot, viewport: context.viewport,
+      keyboardBand: .absent, deadline: .distantFuture
+    ))
+  }
+
+  @MainActor
   func testOnlyAFocusedInputHiddenByItsContainerIsRecovered() throws {
     app.launchArguments = ["--agent-device-hidden-inputs"]
     app.launch()

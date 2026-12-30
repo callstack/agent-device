@@ -16,8 +16,8 @@ extension RunnerTests.SnapshotTraversalContext {
 }
 
 extension RunnerTests {
-  /// What one capture may spend on the recovery. A capture spends nothing unless a keyboard is visible
-  /// and no captured node holds focus.
+  /// What one capture may spend on recovery. A capture spends nothing unless a keyboard is present
+  /// (visible or off-screen) and no captured node holds focus.
   static let hiddenFocusedInputBudget: TimeInterval = 0.5
   /// Below this, the capture has no time for the recovery.
   static let hiddenFocusedInputMinimumBudget: TimeInterval = 0.1
@@ -34,7 +34,7 @@ extension RunnerTests {
     deadline: Date
   ) -> HiddenFocusedInput? {
 #if os(iOS)
-    guard case .visible = keyboardBand, case .reported(_, let interfaceOrientation) = viewport else { return nil }
+    guard keyboardBand?.allowsFocusedInputRecovery == true, case .reported(_, let interfaceOrientation) = viewport else { return nil }
     let slice = min(Self.hiddenFocusedInputBudget, deadline.timeIntervalSinceNow)
     guard slice >= Self.hiddenFocusedInputMinimumBudget else { return nil }
     let startedAt = Date()

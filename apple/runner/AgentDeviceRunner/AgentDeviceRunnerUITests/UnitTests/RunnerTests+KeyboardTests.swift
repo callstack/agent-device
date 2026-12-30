@@ -186,14 +186,30 @@ extension RunnerTests {
     let keyboard = ElementAttributesFixture(.keyboard, CGRect(x: 0, y: 852, width: 393, height: 270))
     let root = ElementAttributesFixture(.application, viewport, children: [keyboard])
 
-    XCTAssertEqual(
-      captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
-      .absent
-    )
+    let fact = captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture)
+    XCTAssertEqual(fact, .offscreen)
+    XCTAssertEqual(fact?.payload.kind, "absent")
+    XCTAssertEqual(fact?.allowsFocusedInputRecovery, true)
     XCTAssertEqual(
       captureKeyboardBandFact(snapshot: root, viewport: .missing(reason: .notProvided), deadline: .distantFuture),
       .visible(keyboard.frame)
     )
+  }
+
+  @MainActor
+  func testCapturedKeyboardBandKeepsVisibleAssistantWhenKeyboardIsOffscreen() {
+    let viewport = CGRect(x: 0, y: 0, width: 393, height: 852)
+    let keyboard = ElementAttributesFixture(.keyboard, CGRect(x: 0, y: 852, width: 393, height: 270))
+    let assistant = ElementAttributesFixture(
+      .other, CGRect(x: 0, y: 808, width: 393, height: 44), identifier: "SystemInputAssistantView"
+    )
+    for children in [[keyboard, assistant], [assistant, keyboard]] {
+      let root = ElementAttributesFixture(.application, viewport, children: children)
+      XCTAssertEqual(
+        captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
+        .visible(assistant.frame)
+      )
+    }
   }
 
   @MainActor
@@ -291,6 +307,7 @@ extension RunnerTests {
     let cases: [RunnerKeyboardBandFact] = [
       .visible(CGRect(x: 0, y: 583, width: 402, height: 291)),
       .absent,
+      .offscreen,
       .unmeasurable(RunnerKeyboardBandReason.queryTimeout)
     ]
     for fact in cases {
@@ -303,7 +320,8 @@ extension RunnerTests {
         XCTAssertNil(object["reason"])
         XCTAssertNotNil(object["frame"])
         XCTAssertEqual(object["treeBound"] as? Bool, true)
-      case .absent:
+      case .absent, .offscreen:
+        XCTAssertEqual(object["kind"] as? String, "absent")
         XCTAssertNil(object["frame"])
         XCTAssertNil(object["reason"])
         XCTAssertEqual(object["treeBound"] as? Bool, true)
