@@ -11,7 +11,9 @@ import { withFakeAppleTool } from '../__tests__/fake-apple-tool.ts';
 import { injectMicrophone } from './microphone.ts';
 
 vi.mock('../core/simulator.ts', () => ({ ensureBootedSimulator: vi.fn() }));
-vi.mock('../core/ios-simulator-keyboard.ts', () => ({ prepareIosSimulatorKeyboardIntros: vi.fn() }));
+vi.mock('../core/ios-simulator-keyboard.ts', () => ({
+  prepareIosSimulatorKeyboardIntros: vi.fn(),
+}));
 
 test('refuses system apps and physical devices before running any tools', async () => {
   await withFakeAppleTool(

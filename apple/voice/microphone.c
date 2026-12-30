@@ -169,11 +169,15 @@ static OSStatus simee_mic_io(simee_device_id device, const AudioTimeStamp *now, 
         render(s, rate, p->frame, p->scratch[i], n, channels);
         if (n > frames) frames = n;
     }
-    p->frame += frames;
-    uint64_t done = s && p->frame * 48000.0 >= s->count * rate ? s->generation : 0;
+    uint64_t next = p->frame + frames;
+    uint64_t done = s && p->frame * 48000.0 < s->count * rate &&
+                    next * 48000.0 >= s->count * rate ? s->generation : 0;
     release_clip();
     OSStatus result = p->proc(device, now, (const AudioBufferList *)&p->input, in_time, out, out_time, p->client);
-    if (done && result == noErr) complete_clip(done);
+    if (result == noErr) {
+        p->frame = next;
+        if (done) complete_clip(done);
+    }
     return result;
 }
 
