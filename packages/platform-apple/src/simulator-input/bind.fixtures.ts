@@ -18,7 +18,7 @@ vi.mock('./contact.ts', async (importOriginal) => ({
   sendSimulatorText: vi.fn(),
 }));
 
-const delivered = vi.fn();
+const delivered = vi.fn<() => void>();
 const appBundleId = 'dev.example';
 const point = { x: 20, y: 120 };
 const rect = { x: 0, y: 100, width: 390, height: 50 };

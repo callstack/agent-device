@@ -17,6 +17,7 @@ import type { ElementTextTarget } from '@agent-device/contracts/element-text-run
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
+  type ReasonTable,
   AppError,
   KEYBOARD_DISMISS_REASONS,
   discloseDispatch,
@@ -51,6 +52,19 @@ import {
   isShareDone,
 } from '../snapshot-source/tree.ts';
 
+const INPUT_REASONS = {
+  // The simulator could not verify the press target.
+  press: { reason: 'simulator_press_unproven' },
+  // The share sheet did not show the expected destination after the press.
+  share: { reason: 'share_sheet_navigation_unconfirmed' },
+  // The keyboard was still visible or could not be measured after dismissal.
+  dismiss: { reason: 'keyboard_dismiss_unconfirmed' },
+  // The simulator could not confirm focus after the press.
+  focus: { reason: 'simulator_focus_unconfirmed' },
+  // The simulator could not verify the foreground portrait app for input.
+  owner: { reason: 'simulator_input_owner_unproven' },
+} as const satisfies ReasonTable<'simulator input'>;
+
 type ReceiverProof = Readonly<{
   app: string;
   point: Point;
@@ -72,7 +86,7 @@ function shareScenes(tree: readonly RawSnapshotNode[], ownerPid: number) {
 function refuse(reason: string): never {
   throw discloseDispatch(
     new AppError('COMMAND_FAILED', 'Simulator input was not sent: ' + reason, {
-      reason: 'simulator_press_unproven',
+      reason: INPUT_REASONS.press.reason,
     }),
     'no',
   );
@@ -296,7 +310,7 @@ export function bindNativeSimulatorInput(
       throw new AppError(
         'OBSERVATION_UNAVAILABLE',
         'The tap was delivered but the next sheet or picker view could not be verified.',
-        { reason: 'share_sheet_navigation_unconfirmed' },
+        { reason: INPUT_REASONS.share.reason },
       );
     } catch (error) {
       throw discloseDispatchAfterSteps(error, 1);
@@ -588,7 +602,7 @@ export function bindNativeSimulatorInput(
             await new Promise((resolve) => setTimeout(resolve, 50));
           } while (performance.now() < deadline && !signal.aborted);
           throw new AppError('COMMAND_FAILED', 'The keyboard did not confirm dismissal.', {
-            reason: 'keyboard_dismiss_unconfirmed',
+            reason: INPUT_REASONS.dismiss.reason,
           });
         } catch (error) {
           throw discloseDispatchAfterSteps(error, 1);
@@ -641,7 +655,7 @@ export function bindNativeSimulatorInput(
             throw new AppError(
               'OBSERVATION_UNAVAILABLE',
               'The tap was delivered but field focus could not be verified.',
-              { reason: 'simulator_focus_unconfirmed' },
+              { reason: INPUT_REASONS.focus.reason },
             );
         } catch (error) {
           throw discloseDispatchAfterSteps(error, 1);
@@ -700,7 +714,7 @@ export function bindNativeSimulatorInput(
         if (!owner)
           throw discloseDispatch(
             new AppError('COMMAND_FAILED', 'Native input requires a confirmed portrait app.', {
-              reason: 'simulator_input_owner_unproven',
+              reason: INPUT_REASONS.owner.reason,
             }),
             'no',
           );

@@ -13,14 +13,19 @@ import {
   type ScrollDirectionInput,
 } from '@agent-device/contracts/scroll-runtime';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
-import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
+import { type ReasonTable, AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import { inside, portraitOwner } from './simulator-input/owner.ts';
+
+const INPUT_REASONS = {
+  // The simulator could not verify a safe scroll path.
+  scroll: { reason: 'simulator_scroll_unproven' },
+} as const satisfies ReasonTable<'simulator input'>;
 
 function refuse(reason: string): never {
   throw discloseDispatch(
     new AppError('COMMAND_FAILED', 'Simulator scroll was not sent: ' + reason, {
-      reason: 'simulator_scroll_unproven',
+      reason: INPUT_REASONS.scroll.reason,
     }),
     'no',
   );

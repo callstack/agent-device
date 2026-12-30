@@ -69,6 +69,7 @@ const CAPTURE_SCOPED_REFUSALS: ReadonlyMap<string, CaptureScopedConsequence> = n
   // A continuation re-read found fewer children than the first read reported: the tree changed
   // between the two reads, as a list does while it scrolls and recycles its cells.
   ['snapshot-tree-changed', 'tree-changed'],
+  ['web-content-pending', 'tree-changed'],
   // Focus can move before the next capture, so each capture tries the bridge first. While the focus
   // stays outside the tree, each one goes to the runner, which can find a hidden input.
   ['keyboard-focus-outside-tree', 'keyboard-focus-outside-tree'],

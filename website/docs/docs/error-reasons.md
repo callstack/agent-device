@@ -1490,6 +1490,21 @@ These reasons can come from more than one command.
 | `SESSION_IDLE_EXPIRED` | The session expired after its idle window (`details.idleExpiryMs`); run `open` to start a new one. |
 | `session_cleanup_incomplete` | Session cleanup was incomplete; `details.failedSteps` lists the steps that failed, and the hint says whether the session was kept (retry `close`) or retired, and what to do next. |
 
+### Simulator input
+
+| Reason | Meaning |
+| --- | --- |
+| `simulator_press_unproven` | The simulator could not verify the press target. |
+| `share_sheet_navigation_unconfirmed` | The share sheet did not show the expected destination after the press. |
+| `keyboard_dismiss_unconfirmed` | The keyboard was still visible or could not be measured after dismissal. |
+| `simulator_focus_unconfirmed` | The simulator could not confirm focus after the press. |
+| `simulator_input_owner_unproven` | The simulator could not verify the foreground portrait app for input. |
+| `simulator-contact-not-local` | The contact requires a local simulator. |
+| `no-report` | The input helper did not return a valid delivery report. |
+| `invalid-plan` | The contact plan failed validation before dispatch. |
+| `simulator_gesture_unproven` | The simulator could not verify the requested gesture before dispatch. |
+| `simulator_scroll_unproven` | The simulator could not verify a safe scroll path. |
+
 ### Snapshot capture
 
 | Reason | Meaning |

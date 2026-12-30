@@ -1,3 +1,4 @@
+import { RUNNER_ERROR_REASONS } from '@agent-device/apple-runner';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
@@ -50,7 +51,7 @@ export async function nativeBack(
       new AppError(
         'COMMAND_FAILED',
         'Back requires one named system back button in the app navigation bar.',
-        { reason: 'back_swipe_not_dispatched' },
+        { reason: RUNNER_ERROR_REASONS.backSwipeNotDispatched.reason },
       ),
       'no',
     );
@@ -85,7 +86,7 @@ export async function nativeBack(
     new AppError(
       'COMMAND_FAILED',
       'Back was sent but navigation could not be verified. Inspect the current screen before retrying.',
-      { reason: 'back_swipe_unverified' },
+      { reason: RUNNER_ERROR_REASONS.backSwipeUnverified.reason },
     ),
     'unknown',
   );

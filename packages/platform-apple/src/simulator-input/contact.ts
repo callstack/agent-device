@@ -3,6 +3,7 @@ import { GESTURE_MAX_CONTACTS } from '@agent-device/contracts/gesture-plan-types
 import type { Point } from '@agent-device/kernel/snapshot';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import {
+  type ReasonTable,
   AppError,
   createRequestCanceledError,
   discloseDispatch,
@@ -12,6 +13,15 @@ import { buildSimctlArgsForAddress, type SimulatorAddress } from '../core/simctl
 import { hasScopedAppleToolProvider } from '../core/tool-provider.ts';
 import { selectedDisplayToolchain, type DisplayToolchain } from '../simulator-display/build.ts';
 import { buildSimulatorInput } from './build.ts';
+
+const INPUT_REASONS = {
+  // The contact requires a local simulator.
+  notLocal: { reason: 'simulator-contact-not-local' },
+  // The input helper did not return a valid delivery report.
+  noReport: { reason: 'no-report' },
+  // The contact plan failed validation before dispatch.
+  invalidPlan: { reason: 'invalid-plan' },
+} as const satisfies ReasonTable<'simulator input'>;
 
 type InputTarget = Readonly<{
   address: SimulatorAddress;
@@ -193,7 +203,7 @@ async function sendPlan(
   if (hasScopedAppleToolProvider()) {
     throw notSent(
       new AppError('UNSUPPORTED_OPERATION', 'a native contact needs a simulator on this Mac', {
-        reason: 'simulator-contact-not-local',
+        reason: INPUT_REASONS.notLocal.reason,
       }),
     );
   }
@@ -214,7 +224,7 @@ async function sendPlan(
   throw failureOf(
     report,
     new AppError('COMMAND_FAILED', report.message ?? 'the simulator input failed', {
-      reason: report.reason ?? 'no-report',
+      reason: report.reason ?? INPUT_REASONS.noReport.reason,
       delivery: report.delivery,
       retriable: false,
     }),
@@ -275,7 +285,7 @@ function contactPlan(contact: SimulatorContact): string {
       new AppError(
         'INVALID_ARGS',
         'A simulator contact needs a UDID, an app process id, and 2 or more points with rising times from 0 to 10000 ms',
-        { reason: 'invalid-plan' },
+        { reason: INPUT_REASONS.invalidPlan.reason },
       ),
     );
   }
@@ -303,12 +313,13 @@ function helperFor(toolchain: DisplayToolchain): Promise<string> {
 
 async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return await work;
-  const aborted = Promise.withResolvers<never>();
-  const onAbort = () => aborted.reject(canceled());
+  const result = Promise.withResolvers<T>();
+  void work.then(result.resolve, result.reject);
+  const onAbort = () => result.reject(canceled());
   signal.addEventListener('abort', onAbort, { once: true });
   if (signal.aborted) onAbort();
   try {
-    return await Promise.race([work, aborted.promise]);
+    return await result.promise;
   } finally {
     signal.removeEventListener('abort', onAbort);
   }
@@ -375,10 +386,12 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
   let killTimer: NodeJS.Timeout | undefined;
   let idleTimer: NodeJS.Timeout | undefined;
   let exited = false;
+  let notifyExit: (() => void) | undefined;
   const done = wait
     .catch(() => undefined)
     .then(() => {
       exited = true;
+      notifyExit?.();
       clearTimeout(killTimer);
       detach();
     });
@@ -403,6 +416,15 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
     address: contact.address,
     expectedPid: contact.expectedPid,
     binary: helper.binary,
+    async waitForReply(line: PromiseWithResolvers<void>) {
+      if (exited) return;
+      notifyExit = line.resolve;
+      try {
+        await line.promise;
+      } finally {
+        notifyExit = undefined;
+      }
+    },
     park() {
       if (!scope || scope.aborted || exited || killTimer || idle.has(scope)) return stop();
       idle.set(scope, supervisor);
@@ -444,7 +466,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
   try {
     if (contact.beforeDispatch) {
       child.stdin?.write(`${PREPARE}\n`);
-      await Promise.race([done, line.promise]);
+      await supervisor.waitForReply(line);
       const ack = readReport(output);
       if (!ack.ok || ack.delivery !== 'none') {
         stop();
@@ -459,7 +481,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
       }
     }
     child.stdin?.write(`${helper.plan}\n`);
-    await Promise.race([done, line.promise]);
+    await supervisor.waitForReply(line);
     if (child.pid === undefined)
       return { ok: false, delivery: 'none', reason: 'helper-not-started' };
     const report = readReport(output);
@@ -498,7 +520,7 @@ function readReport(output: string): Report {
   const unknown: Report = {
     ok: false,
     delivery: 'unconfirmed',
-    reason: 'no-report',
+    reason: INPUT_REASONS.noReport.reason,
     message: 'the simulator contact ended without a report; it may have acted',
   };
   if (output.length > MAX_REPORT_CHARS || !output.endsWith('\n')) return unknown;

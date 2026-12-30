@@ -11,7 +11,6 @@ export type {
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
-import { isNativeOnlyDaemon } from './simulator-native-only.ts';
 import type { SnapshotSourceRequest } from './snapshot-source/types.ts';
 
 export type SimulatorSnapshotSource = Readonly<{
@@ -36,8 +35,12 @@ export function createSimulatorSnapshotSource(host: HostEnvironment): SimulatorS
   let closed = false;
   const load = async () => {
     implementation ??= import('./snapshot-source/host.ts').then(({ createSnapshotSourceHost }) =>
-      import('./snapshot-source/adapter.ts').then(({ createSimulatorSnapshotSource: create }) =>
-        create({ host: createSnapshotSourceHost(host), nativeAx: isNativeOnlyDaemon() }),
+      import('./snapshot-source/adapter.ts').then(
+        async ({ createSimulatorSnapshotSource: create }) =>
+          create({
+            host: createSnapshotSourceHost(host),
+            nativeAx: (await import('./simulator-native-only.ts')).isNativeOnlyDaemon(),
+          }),
       ),
     );
     return await implementation;
