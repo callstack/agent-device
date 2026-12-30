@@ -116,7 +116,7 @@ function parseAndroidStatusCode(line: string): number | null {
     if (NON_ENTRY_FIELD_PREFIX.test(prefix)) {
       return null;
     }
-    const jsonStatus = readNetworkJsonNumber(maybeJson, ['status', 'statusCode']);
+    const jsonStatus = readNetworkJsonNumber(maybeJson, ['status', 'statusCode', 'responseCode']);
     if (jsonStatus !== null && jsonStatus >= 100 && jsonStatus <= 599) {
       return jsonStatus;
     }

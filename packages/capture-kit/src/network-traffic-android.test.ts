@@ -273,3 +273,27 @@ test('stops forward Android scan at same-URL request with only nested payload st
   assert.ok(second);
   assert.equal(second.durationMs, 42);
 });
+
+test('keeps forward Android scan through same-URL JSON response with root responseCode', () => {
+  const { dump } = readRecentNetworkTrafficFromText(
+    [
+      'GET https://api.example.com/profile',
+      '{"url":"https://api.example.com/profile","responseCode":500}',
+      'duration=90',
+    ].join('\n'),
+    {
+      path: '/sessions/one/app.log',
+      exists: true,
+      backend: 'android',
+      maxEntries: 5,
+      include: 'summary',
+      maxPayloadChars: 2048,
+      maxScanLines: 100,
+    },
+  );
+
+  const first = dump.entries.find((entry) => entry.line === 1);
+  assert.ok(first);
+  assert.equal(first.status, 500);
+  assert.equal(first.durationMs, 90);
+});
