@@ -47,7 +47,7 @@ export function describeRefusedOperation(
 /** An initial capture that failed or does not show the app can need a live state read and recovery guidance. */
 export const openSnapshotFailureUse = defineUse({
   required: [],
-  conditional: ['appState', 'pullDebugCrashes', 'appLogStart'],
+  conditional: ['appState', 'pullDebugCrashes', 'appLogStart', 'lockScreenStatus'],
 });
 
 export const openApplicationRuntimePlanUses = Object.freeze([
