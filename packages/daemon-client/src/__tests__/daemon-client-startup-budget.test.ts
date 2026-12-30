@@ -788,6 +788,7 @@ test('early registered messages wake one poll and keep the first receipt without
   );
   pause.mockImplementationOnce(async (ms, signal) => {
     assert.equal(ms, 100);
+    await waitForFixtureFile(path.join(paths.baseDir, 'registration-held'));
     assert.ok(signal && !signal.aborted);
     now.value = started + 1_000;
     const wake = once(signal, 'abort', { signal: AbortSignal.timeout(4_000) });
