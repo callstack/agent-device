@@ -737,6 +737,7 @@ test('bridge disconnect retires local HTTP work and leaves the next bridge usabl
   const response = JSON.parse(await waitFor(reply.promise, 2_000, 'replacement response'));
   assert.equal(response.type, 'http-response');
   assert.equal(response.bodyBase64, Buffer.from('fresh').toString('base64'));
+  assert.equal(connections, 2);
 });
 
 test('metro companion worker proxies bridge http requests to the local server', async () => {
