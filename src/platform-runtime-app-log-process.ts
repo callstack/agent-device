@@ -123,7 +123,13 @@ function listUnownedAppLogMarkerPaths(root: string): string[] {
   const markerPaths: string[] = [];
   for (const sessionDir of listChildDirectories(root)) {
     if (fs.existsSync(appLogResourceStore.resolvePath(sessionDir))) continue;
-    markerPaths.push(path.join(sessionDir, APP_LOG_PID_FILENAME));
+    const markerPath = path.join(sessionDir, APP_LOG_PID_FILENAME);
+    try {
+      if (fs.lstatSync(markerPath, { throwIfNoEntry: false }) === undefined) continue;
+    } catch {
+      // Only absence is conclusive. Let readMarker handle inaccessible evidence.
+    }
+    markerPaths.push(markerPath);
   }
   const owned = lifetimesOwnedByDurableRecords(root);
   if (owned === undefined) return markerPaths;

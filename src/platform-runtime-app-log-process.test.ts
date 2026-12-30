@@ -336,6 +336,47 @@ describe('managed app-log process host', () => {
     expect(fs.lstatSync(fixture.markerPath).isSymbolicLink()).toBe(true);
   });
 
+  test('skips path validation only for absent legacy markers', async () => {
+    const sessionsDir = mkdtempForTestSync('agent-device-app-log-discovery-');
+    roots.push(sessionsDir);
+    const absent = path.join(sessionsDir, 'absent');
+    fs.mkdirSync(absent);
+    fs.writeFileSync(path.join(absent, 'app.log'), 'log');
+    const dangling = path.join(sessionsDir, 'dangling');
+    fs.mkdirSync(dangling);
+    const markerPath = path.join(dangling, 'app-log.pid');
+    fs.symlinkSync('missing-target', markerPath);
+
+    const realpath = vi.spyOn(fs.realpathSync, 'native');
+    try {
+      const result = await recoverLegacyAppLogMarkersAfterDaemonLock(sessionsDir);
+      expect(realpath).not.toHaveBeenCalledWith(absent);
+      expect(realpath).toHaveBeenCalledWith(dangling);
+      expect(result.retained).toEqual([expect.objectContaining({ markerPath, reason: 'invalid' })]);
+    } finally {
+      realpath.mockRestore();
+    }
+  });
+
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'retains a legacy marker when discovery cannot inspect its directory',
+    async () => {
+      const sessionsDir = mkdtempForTestSync('agent-device-app-log-denied-');
+      roots.push(sessionsDir);
+      const markerPath = legacyMarker(sessionsDir, 'denied', 99);
+      const directory = path.dirname(markerPath);
+      fs.chmodSync(directory, 0o000);
+      try {
+        const result = await recoverLegacyAppLogMarkersAfterDaemonLock(sessionsDir);
+        expect(result.retained).toEqual([
+          expect.objectContaining({ markerPath, reason: 'invalid' }),
+        ]);
+      } finally {
+        fs.chmodSync(directory, 0o700);
+      }
+    },
+  );
+
   test('recovers only complete owned legacy markers and retains untrusted evidence', async () => {
     const root = mkdtempForTestSync('agent-device-app-log-legacy-');
     roots.push(root);
