@@ -553,6 +553,8 @@ const UNCONFIRMED_READ_BACK_FIELDS = ['requested', 'before', 'after'] as const;
 /** The text fields of an Android fill failure's `details`, and of its two observed input nodes. */
 const FAILURE_READ_BACK_FIELDS = ['expected', 'actual'] as const;
 const FAILURE_INPUT_NODE_FIELDS = ['targetInput', 'actualInput'] as const;
+/** The text fields of an iOS replacement `TEXT_ENTRY_MISMATCH` failure's `details`. */
+const RUNNER_MISMATCH_READ_BACK_FIELDS = ['expected', 'actual', 'before'] as const;
 
 /**
  * Replaces the text a sensitive fill's response read back from the field: the unconfirmed
@@ -600,22 +602,47 @@ function redactTextField(entry: unknown, field: string, placeholder: string): un
   return isRecord(entry) ? { ...entry, ...placeholderFields(entry, [field], placeholder) } : entry;
 }
 
-/** A backend fill failure is typed by `failureReason`; only that shape carries read-back text. */
+/**
+ * A backend fill failure carries read-back text when typed by Android `failureReason` or by iOS
+ * `runnerErrorCode: 'TEXT_ENTRY_MISMATCH'`.
+ */
 export function redactFillFailureReadBack(details: unknown, placeholder: string): unknown {
-  if (!isRecord(details) || typeof details.failureReason !== 'string') return details;
-  const nodes = Object.fromEntries(
-    FAILURE_INPUT_NODE_FIELDS.flatMap((field) => {
-      const node = details[field];
-      return isRecord(node)
-        ? [[field, { ...node, ...placeholderFields(node, ['text'], placeholder) }]]
-        : [];
-    }),
-  );
-  return {
-    ...details,
-    ...placeholderFields(details, FAILURE_READ_BACK_FIELDS, placeholder),
-    ...nodes,
-  };
+  if (!isRecord(details)) return details;
+  if (typeof details.failureReason === 'string') {
+    const nodes = Object.fromEntries(
+      FAILURE_INPUT_NODE_FIELDS.flatMap((field) => {
+        const node = details[field];
+        return isRecord(node)
+          ? [[field, { ...node, ...placeholderFields(node, ['text'], placeholder) }]]
+          : [];
+      }),
+    );
+    return {
+      ...details,
+      ...placeholderFields(details, FAILURE_READ_BACK_FIELDS, placeholder),
+      ...nodes,
+    };
+  }
+  if (details.runnerErrorCode === 'TEXT_ENTRY_MISMATCH') {
+    const runner = isRecord(details.runner) ? details.runner : undefined;
+    const runnerError = runner && isRecord(runner.error) ? runner.error : undefined;
+    return {
+      ...details,
+      ...placeholderFields(details, RUNNER_MISMATCH_READ_BACK_FIELDS, placeholder),
+      ...(runner && runnerError
+        ? {
+            runner: {
+              ...runner,
+              error: {
+                ...runnerError,
+                ...placeholderFields(runnerError, RUNNER_MISMATCH_READ_BACK_FIELDS, placeholder),
+              },
+            },
+          }
+        : {}),
+    };
+  }
+  return details;
 }
 
 function placeholderFields(

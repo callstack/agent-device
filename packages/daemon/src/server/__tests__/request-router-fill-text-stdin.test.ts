@@ -486,6 +486,59 @@ test('an empty --record-as fill that fails to clear returns no part of the resid
   expect(JSON.stringify(result)).not.toContain('residual-4471');
 });
 
+const IOS_MISMATCH_FAILURE = (text: string) =>
+  new AppError('TEXT_ENTRY_MISMATCH', 'text entry read-back did not match the requested text', {
+    runnerErrorCode: 'TEXT_ENTRY_MISMATCH',
+    dispatched: 'unknown',
+    expected: text,
+    actual: '00062',
+    before: 'prev-99',
+    runner: {
+      ok: false,
+      error: {
+        code: 'TEXT_ENTRY_MISMATCH',
+        message: 'text entry read-back did not match the requested text',
+        expected: text,
+        actual: '00062',
+        before: 'prev-99',
+      },
+    },
+  });
+
+test.each([
+  ['an unrecorded', {}, '[REDACTED]', makeSession],
+  ['a --record-as', { recordAs: 'CODE' }, '${CODE}', makeAuthoringSession],
+])(
+  '%s --text-stdin iOS TEXT_ENTRY_MISMATCH failure redacts expected, actual, and before',
+  async (_name, flags, placeholder, sessionFor) => {
+    const { response } = fillWithStdinText(
+      sessionFor('web', { device: WEB_DESKTOP_DEVICE }),
+      flags,
+      IOS_MISMATCH_FAILURE,
+      '000629177',
+    );
+
+    const result = await response;
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.details).toMatchObject({
+      runnerErrorCode: 'TEXT_ENTRY_MISMATCH',
+      expected: placeholder,
+      actual: placeholder,
+      before: placeholder,
+      runner: {
+        error: {
+          expected: placeholder,
+          actual: placeholder,
+          before: placeholder,
+        },
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain('00062');
+    expect(JSON.stringify(result)).not.toContain('prev-99');
+  },
+);
+
 test.each([
   ['a one-letter value', 'a'],
   ['a value that is the verification discriminator', 'unconfirmed'],

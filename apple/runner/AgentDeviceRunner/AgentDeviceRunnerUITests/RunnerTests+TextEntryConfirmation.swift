@@ -92,7 +92,13 @@ extension RunnerTests {
     observed: TextEntryObservation?
   ) -> TextEntryResult {
     func result(_ verified: Bool?) -> TextEntryResult {
-      TextEntryResult(verified: verified, repaired: false, expectedText: requested, observedText: observed?.value)
+      TextEntryResult(
+        verified: verified,
+        repaired: false,
+        expectedText: requested,
+        observedText: observed?.value,
+        beforeText: baseline?.value
+      )
     }
     guard let observed else { return result(nil) }
     let request = observed.identity.elementType == elementTypeNamesByRawValue[XCUIElement.ElementType.textView.rawValue]

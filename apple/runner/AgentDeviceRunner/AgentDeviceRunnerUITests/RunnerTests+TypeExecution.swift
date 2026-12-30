@@ -168,16 +168,7 @@ extension RunnerTests {
       return textEntryFailureResponse(failure)
     }
     if textResult.verified == false {
-      return Response(
-        ok: false,
-        error: ErrorPayload(
-          code: RunnerPassThroughErrorCode.textEntryMismatch,
-          message: "text entry read-back did not match the requested text",
-          hint: textEntryMode == .replacement
-            ? Self.replacementMismatchHint(observedText: textResult.observedText)
-            : nil
-        )
-      )
+      return Self.textEntryMismatchResponse(textResult: textResult, textEntryMode: textEntryMode)
     }
 #if os(iOS)
     if observeKeyboard {
@@ -223,6 +214,30 @@ extension RunnerTests {
       )
     }
     return Response(ok: true, data: data)
+  }
+
+  static func textEntryMismatchResponse(
+    textResult: TextEntryResult,
+    textEntryMode: TextTypingRepairMode
+  ) -> Response {
+    let hasReplacementDetails =
+      textEntryMode == .replacement
+      && textResult.expectedText != nil
+      && textResult.observedText != nil
+      && textResult.beforeText != nil
+    return Response(
+      ok: false,
+      error: ErrorPayload(
+        code: RunnerPassThroughErrorCode.textEntryMismatch,
+        message: "text entry read-back did not match the requested text",
+        hint: textEntryMode == .replacement
+          ? Self.replacementMismatchHint(observedText: textResult.observedText)
+          : nil,
+        expected: hasReplacementDetails ? textResult.expectedText : nil,
+        actual: hasReplacementDetails ? textResult.observedText : nil,
+        before: hasReplacementDetails ? textResult.beforeText : nil
+      )
+    )
   }
 
   /// A field that reads back empty after the text was typed never received it. The usual cause is

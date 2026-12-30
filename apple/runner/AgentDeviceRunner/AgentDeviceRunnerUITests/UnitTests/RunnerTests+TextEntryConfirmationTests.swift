@@ -48,6 +48,47 @@ extension RunnerTests {
     XCTAssertTrue(Self.replacementMismatchHint(observedText: "").contains("--delay-ms"))
   }
 
+  func testReplacementPrefixMismatchPublishesExpectedActualAndBefore() throws {
+    let startedAt = Date(timeIntervalSinceReferenceDate: 100)
+    var confirmation = ReplacementTextEntryConfirmation(
+      requested: "1234567",
+      baseline: Self.otpObservation(""),
+      startedAt: startedAt
+    )
+    XCTAssertNil(confirmation.observe(Self.otpObservation("12345"), at: startedAt.addingTimeInterval(0.05)))
+    let result = try XCTUnwrap(
+      confirmation.observe(
+        Self.otpObservation("12345"),
+        at: startedAt.addingTimeInterval(TextEntryTiming.replacementSettleCeiling + 0.05)
+      )
+    )
+    XCTAssertEqual(result.verified, false)
+    let response = Self.textEntryMismatchResponse(textResult: result, textEntryMode: .replacement)
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, "TEXT_ENTRY_MISMATCH")
+    XCTAssertEqual(response.error?.expected, "1234567")
+    XCTAssertEqual(response.error?.actual, "12345")
+    XCTAssertEqual(response.error?.before, "")
+
+    let appendResponse = Self.textEntryMismatchResponse(textResult: result, textEntryMode: .append)
+    XCTAssertNil(appendResponse.error?.expected)
+    XCTAssertNil(appendResponse.error?.actual)
+    XCTAssertNil(appendResponse.error?.before)
+
+    let unreadableBefore = Self.replacementTextEntryResult(
+      requested: "1234567",
+      baseline: nil,
+      observed: Self.otpObservation("12345")
+    )
+    let unreadableResponse = Self.textEntryMismatchResponse(
+      textResult: unreadableBefore,
+      textEntryMode: .replacement
+    )
+    XCTAssertNil(unreadableResponse.error?.expected)
+    XCTAssertNil(unreadableResponse.error?.actual)
+    XCTAssertNil(unreadableResponse.error?.before)
+  }
+
   func testReplacementDisclosesNonLiteralValuesWithoutInferringCorrectness() {
     let cases: [(String, String, String)] = [
       ("", "000629177", "00 062 91 77"),
@@ -310,6 +351,9 @@ extension RunnerTests {
     XCTAssertFalse(response.ok)
     XCTAssertEqual(response.error?.code, "TEXT_ENTRY_MISMATCH")
     XCTAssertEqual(response.error?.message, "text entry read-back did not match the requested text")
+    XCTAssertEqual(response.error?.expected, text)
+    XCTAssertEqual(response.error?.actual, "a")
+    XCTAssertEqual(response.error?.before, "")
     XCTAssertEqual(field.value as? String, "a")
     let counters = app.staticTexts["agent-device-text-entry-write-backs"].label.split(separator: " ")
     XCTAssertTrue(counters.contains("total-edits=11"))

@@ -199,3 +199,51 @@ describe('back bar titles', () => {
     }
   });
 });
+
+describe('text entry mismatch details', () => {
+  const mismatch = { expected: '1234567', actual: '12345', before: '' };
+  const refusal = (
+    code: string,
+    error: object,
+    diagnostics?: Parameters<typeof buildRunnerResponseError>[2],
+  ) =>
+    buildRunnerResponseError(
+      { ok: false, error: { code, message: 'text entry read-back did not match', ...error } },
+      undefined,
+      diagnostics,
+    ).details;
+
+  test('TEXT_ENTRY_MISMATCH publishes expected, actual, and before', () => {
+    const details = refusal('TEXT_ENTRY_MISMATCH', mismatch);
+    assert.equal(details?.runnerErrorCode, 'TEXT_ENTRY_MISMATCH');
+    assert.equal(details?.expected, '1234567');
+    assert.equal(details?.actual, '12345');
+    assert.equal(details?.before, '');
+  });
+
+  test('TEXT_ENTRY_MISMATCH scrubs expected, actual, and before through diagnostics.scrubText', () => {
+    const details = refusal(
+      'TEXT_ENTRY_MISMATCH',
+      { expected: 'tok-1234567', actual: 'tok-12345', before: 'tok-old' },
+      {
+        scrubText: (value) => value.replaceAll('tok-', '[SCRUBBED]-'),
+        scrubPayload: (payload) => payload,
+      },
+    );
+    assert.equal(details?.expected, '[SCRUBBED]-1234567');
+    assert.equal(details?.actual, '[SCRUBBED]-12345');
+    assert.equal(details?.before, '[SCRUBBED]-old');
+  });
+
+  test('another code, or an incomplete triple, publishes none of the three fields', () => {
+    for (const details of [
+      refusal('TEXT_INPUT_COMMIT_NOT_OBSERVED', mismatch),
+      refusal('TEXT_ENTRY_MISMATCH', { expected: '1234567', actual: '12345' }),
+      refusal('TEXT_ENTRY_MISMATCH', { expected: '1234567', actual: '12345', before: 0 }),
+    ]) {
+      assert.equal(details !== undefined && 'expected' in details, false);
+      assert.equal(details !== undefined && 'actual' in details, false);
+      assert.equal(details !== undefined && 'before' in details, false);
+    }
+  });
+});

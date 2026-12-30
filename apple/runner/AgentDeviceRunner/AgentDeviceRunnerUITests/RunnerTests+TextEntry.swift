@@ -151,6 +151,7 @@ extension RunnerTests {
     let repaired: Bool
     let expectedText: String?
     let observedText: String?
+    var beforeText: String? = nil
     var textEntryRoute: String? = nil
     var failure: TextEntryFailure? = nil
     var unconfirmed: TextEntryUnconfirmedEvidence? = nil

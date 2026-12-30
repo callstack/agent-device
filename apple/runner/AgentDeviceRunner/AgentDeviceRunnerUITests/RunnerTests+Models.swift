@@ -864,6 +864,11 @@ struct ErrorPayload: Codable {
   /// new navigation bar title: that title before the tap and after it.
   var barTitleBefore: String? = nil
   var barTitleAfter: String? = nil
+  /// Only on an iOS replacement `TEXT_ENTRY_MISMATCH` on a readable field: the requested text, the
+  /// settled read-back value, and the field value before typing.
+  var expected: String? = nil
+  var actual: String? = nil
+  var before: String? = nil
   private enum CodingKeys: String, CodingKey {
     case code
     case message
@@ -873,6 +878,9 @@ struct ErrorPayload: Codable {
     case alertButtons
     case barTitleBefore
     case barTitleAfter
+    case expected
+    case actual
+    case before
   }
 
   static func targetAppUnavailable(bundleId: String?) -> ErrorPayload {

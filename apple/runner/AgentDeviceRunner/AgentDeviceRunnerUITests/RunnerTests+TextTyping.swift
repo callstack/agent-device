@@ -40,6 +40,7 @@ extension RunnerTests {
             failure: .notFocused
           )
         }
+        let before = editableTextValue(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
         if let failure = try clearTextInput(app: app, reader: &reader, endsEntry: true) {
           logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
           return TextEntryResult(verified: nil, repaired: false, expectedText: "", observedText: nil, failure: failure)
@@ -52,7 +53,8 @@ extension RunnerTests {
           verified: observed.map { $0.isEmpty },
           repaired: false,
           expectedText: "",
-          observedText: observed
+          observedText: observed,
+          beforeText: before
         )
       }
       logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
