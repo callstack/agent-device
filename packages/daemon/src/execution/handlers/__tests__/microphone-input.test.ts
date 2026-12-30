@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { parseMicrophoneInput } from './microphone-input.ts';
+import { parseMicrophoneInput } from '../microphone-input.ts';
 test('preserves a phrase and rejects empty or excessive speech', () => {
   expect(parseMicrophoneInput('speak', ['hello world'])).toEqual({ text: 'hello world' });
   for (const args of [[], ['  '], ['a', 'b'], ['a'.repeat(501)], ['\0']])

@@ -2,7 +2,7 @@ import type { PlatformRequestScope } from '@agent-device/contracts/platform-runt
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
-import { parseMicrophoneInput } from '../../sessions/microphone-input.ts';
+import { parseMicrophoneInput } from './microphone-input.ts';
 import { admitRuntimeUse } from '../../core/runtime-admission.ts';
 import { microphoneRuntimeUse } from '@agent-device/contracts/platform-runtime-operations';
 import { successText } from '@agent-device/kernel/success-text';
