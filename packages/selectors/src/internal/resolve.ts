@@ -3,7 +3,9 @@ import type { DisambiguationTiebreak } from '@agent-device/contracts/interaction
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { createSnapshotVisibility, sharedReadableText } from '@agent-device/contracts/snapshot';
+import { normalizeText } from './find.ts';
 import { matchesSelector } from './match.ts';
+import { roleSpellingsOfNode } from './node.ts';
 import type { Selector, SelectorChain } from './parse.ts';
 import type {
   SelectorDiagnostics,
@@ -183,16 +185,102 @@ type DisambiguationState = {
   tie: boolean;
 };
 
+const MAX_DESCENDANT_LABEL_DEPTH = 4;
+const DESCENDANT_LABEL_TARGET_ROLES = new Set(['cell', 'button']);
+const DESCENDANT_TITLE_TEXT_ROLES = new Set(['statictext', 'text', 'textview']);
+const TEXT_ENTRY_BOUNDARY_ROLES = new Set([
+  'textfield',
+  'securetextfield',
+  'searchfield',
+  'textview',
+]);
+
 function collectMatches(
   nodes: SnapshotState['nodes'],
   selector: Selector,
   platform: Platform | PublicPlatform,
   requireRect: boolean,
 ): SnapshotNode[] {
+  const descendantLabels =
+    platform === 'ios' ? resolveDescendantLabelContext(nodes, selector) : null;
   return nodes.filter((node) => {
     if (requireRect && !node.rect) return false;
-    return matchesSelector(node, selector, platform);
+    if (matchesSelector(node, selector, platform)) return true;
+    if (!descendantLabels) return false;
+    if (node.label?.trim()) return false;
+    if (!matchesSelector(node, descendantLabels.selectorWithoutLabel, platform)) return false;
+    const derived =
+      descendantLabels.titleLabels.get(node.index) ?? descendantLabels.buttonLabels.get(node.index);
+    return derived !== undefined && normalizeText(derived) === descendantLabels.normalizedLabel;
   });
+}
+
+function resolveDescendantLabelContext(
+  nodes: SnapshotState['nodes'],
+  selector: Selector,
+): {
+  selectorWithoutLabel: Selector;
+  normalizedLabel: string;
+  titleLabels: Map<number, string>;
+  buttonLabels: Map<number, string>;
+} | null {
+  const roleTerm = selector.terms.find((term) => term.key === 'role');
+  const labelTerms = selector.terms.filter((term) => term.key === 'label');
+  if (!roleTerm || labelTerms.length !== 1) return null;
+  const targetRole = normalizeText(String(roleTerm.value));
+  if (!DESCENDANT_LABEL_TARGET_ROLES.has(targetRole)) return null;
+  const normalizedLabel = normalizeText(String(labelTerms[0]!.value));
+  if (!normalizedLabel) return null;
+
+  const byIndex = new Map<number, SnapshotNode>();
+  for (const node of nodes) {
+    byIndex.set(node.index, node);
+  }
+  const titleLabels = new Map<number, string>();
+  const buttonLabels = new Map<number, string>();
+  for (const node of nodes) {
+    const label = node.label?.trim();
+    if (!label) continue;
+    const roleKind = classifyDescendantLabelSource(node);
+    if (!roleKind) continue;
+    let ancestorIndex = node.parentIndex;
+    for (let distance = 1; distance <= MAX_DESCENDANT_LABEL_DEPTH; distance += 1) {
+      if (ancestorIndex === undefined) break;
+      const ancestor = byIndex.get(ancestorIndex);
+      if (!ancestor) break;
+      if (hasAnyRole(ancestor, TEXT_ENTRY_BOUNDARY_ROLES)) break;
+      if (hasAnyRole(ancestor, DESCENDANT_LABEL_TARGET_ROLES) && !ancestor.label?.trim()) {
+        const targetMap = roleKind === 'title' ? titleLabels : buttonLabels;
+        if (!targetMap.has(ancestor.index)) {
+          targetMap.set(ancestor.index, label);
+        }
+      }
+      ancestorIndex = ancestor.parentIndex;
+    }
+  }
+  return {
+    selectorWithoutLabel: {
+      ...selector,
+      terms: selector.terms.filter((term) => term.key !== 'label'),
+    },
+    normalizedLabel,
+    titleLabels,
+    buttonLabels,
+  };
+}
+
+function classifyDescendantLabelSource(node: SnapshotNode): 'title' | 'button' | null {
+  if (hasAnyRole(node, DESCENDANT_TITLE_TEXT_ROLES)) return 'title';
+  if (hasRole(node, 'button')) return 'button';
+  return null;
+}
+
+function hasAnyRole(node: SnapshotNode, roles: ReadonlySet<string>): boolean {
+  return roleSpellingsOfNode(node).some((spelling) => roles.has(normalizeText(spelling)));
+}
+
+function hasRole(node: SnapshotNode, role: string): boolean {
+  return roleSpellingsOfNode(node).some((spelling) => normalizeText(spelling) === role);
 }
 
 function disambiguateMatches(
