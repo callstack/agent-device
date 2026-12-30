@@ -338,7 +338,7 @@ an edit that clears the field. Both cases passed on the same simulator.
 
 ## iOS 26.2 comparison with experimental touch delivery
 
-On INV-0292, use a disposable iPhone 17 with the flow fixture.
+Use a disposable iPhone 17 with the flow fixture.
 The unmodified helper at `cbb0897055` refused with `sender-not-ready`.
 The measurements below used a separate patch for display discovery and
 lift-only delivery observation. The patched helper initially found no
@@ -377,7 +377,7 @@ a UUID, the touchscreen must name it. The legacy observer can verify
 only the process that received a lift. It cannot detect a lost touch-down
 during the gesture or correlate the two events by identifier.
 
-On INV-0292, the first disposable iPhone 17 failed before the fix,
+On a second Mac, the first disposable iPhone 17 failed before the fix,
 passed with it, failed after a revert and passed after reapplication.
 On a second new iPhone 17 the fixed helper was the first input client.
 Both selected rows 4, 7, 3, 6, 2, 5, 8 and 4 in order. Six negative
@@ -392,7 +392,7 @@ for the CLI, 199 / 208 for the SDK and 128.5 / 226 for e2e.
 
 ### Fixed helper against e2e
 
-On INV-0292, use the helper from `876a503349` and e2e `7c5e40ba`.
+Use the helper from `876a503349` and e2e `7c5e40ba`.
 Use a fresh disposable iPhone 17 on iOS 26.2. Run the SDK first,
 then e2e twice, then the SDK. Keep both engines in process.
 Time each operation to its return. Check the selected row in the
@@ -431,7 +431,7 @@ If the tree is unavailable or 100 ms have elapsed since the capture
 returned, read the owner again. Check the live receiver at the point.
 After the sender reports readiness, repeat the hit test before dispatch.
 
-On INV-0292, the second revision of the change against `f1fd4edd0b`
+On a second Mac, the second revision of the change against `f1fd4edd0b`
 used one snapshot response batch in all 17 profiled presses. The
 baseline used two. Median traffic fell from 324,132 to 162,800 bytes.
 The final revision `e8042aa7ca` combined the pending capture and
@@ -478,7 +478,7 @@ earlier comparison succeeded.
 
 ### Short tap and named press ownership
 
-The iPhone 17 comparison used iOS 26.2 on INV-0292. The SDK used
+The iPhone 17 comparison used iOS 26.2 on a second Mac. The SDK used
 `e8042aa7ca` with the 20 ms ordinary tap and the named press ownership
 change. The local commits are `1f63e6ba90` and `59367658ce`. The latter
 also checks a caller-supplied PID pin. The simulator run preceded that
@@ -528,7 +528,7 @@ no tree. The first dispatch still needs a fresh receiver and a matching PID.
 An open without later input can start an unused sender. The idle timeout
 is 2.5 seconds.
 
-The private export on INV-0292 used the previous benchmark candidate with
+The private export on a second Mac used the previous benchmark candidate with
 both preparation patches. The separate caller-supplied PID pin guard in
 `59367658ce` was outside the measured path. The two focused test files
 passed 65 tests. The scoped TypeScript check and build passed.
@@ -569,7 +569,7 @@ Treat the search results as directional, especially the two far searches.
 
 ### Warm process identity and cold launch controls
 
-On INV-0292, use the same iPhone 17 simulator with iOS 26.2 for each pair.
+Use the same iPhone 17 simulator with iOS 26.2 for each pair.
 Compare the combined launch preparation export with the change in
 `beeb3b64e5`. The bridge compares its process start time with the value
 learned for a host-verified generation. The host still discovers an
@@ -607,7 +607,7 @@ Check that the host can read both simulator preference files. Report the
 first launch separately. Terminate the app and start a fresh daemon for
 each repeat. Use the fixture selection event as the end of both intervals.
 
-On INV-0292, six balanced repeats per setup used the same SDK with the
+On a second Mac, six balanced repeats per setup used the same SDK with the
 identity change and cached binaries on iPhone 17, iOS 26.2. All 12 runs
 selected row 4. Values are medians in milliseconds.
 
@@ -636,7 +636,7 @@ benchmark export. They did not repeat the performance measurements.
 
 ### Same-boot recheck with visible preferences
 
-INV-0292, disposable iPhone 17, iOS 26.2. The identity SDK export and
+A second Mac, disposable iPhone 17, iOS 26.2. The identity SDK export and
 e2e `7c5e40ba` used the same boot. The input guard passed on the first
 try. Peak measured load was 23.82. All 96 selections matched. No XCTest
 runner launched. Times are medians in milliseconds.
@@ -665,7 +665,7 @@ to rest. No row was selected during these checks.
 
 ### Daemon registration and first presses after idle
 
-On INV-0292, use the same disposable iPhone 17 on iOS 26.2 for both
+Use the same disposable iPhone 17 on iOS 26.2 for both
 arms. The registration change (`526c06756f`) woke the client after
 publication. Both daemons registered around 124 ms. From registration
 to SDK return, the median fell from 95.7 to 1.8 ms. Initialization fell
@@ -708,7 +708,7 @@ with the 200 ms interval intact. Moving the row after launch caused
 another read and selected the new location. The measured export precedes
 the final restriction of the baseline flag to the stabilization loop.
 
-Medians in milliseconds on INV-0292, 12 balanced rounds per engine.
+Medians in milliseconds on a second Mac, 12 balanced rounds per engine.
 
 | Stage | Prior SDK | Launch baseline | e2e |
 | --- | ---: | ---: | ---: |
@@ -742,7 +742,7 @@ this separate check. The cause of the activation is unresolved.
 
 ### Swipe activation and multi-touch on iOS 26.2
 
-The follow-up on INV-0292 reproduced the same-row selection with the
+The follow-up on a second Mac reproduced the same-row selection with the
 stock XCTest runner. In the vertical table, neither backend started the
 pan recognizer during horizontal motion within row 6. Both selected it.
 Crossing a row boundary started a pan and prevented selection. On the
@@ -1029,7 +1029,7 @@ launch prompts. Do not sign in or save a contact.
   Each run produced exactly one matching Save or Cancel callback.
   Before the change the sheet returned `none`. The UIKit alert and sheet
   shared a title and buttons. Only the alert exposed trait bit 56.
-  A separate AX probe on INV-0292 reproduced that distinction on iOS 26.2.
+  A separate AX probe on a second Mac reproduced that distinction on iOS 26.2.
 - In Calendar, press Continue on the first launch. The location prompt
   previously returned `undecided`. Read it with `alert get`, then run
   `alert dismiss`. The notification prompt appeared next. Dismiss it
@@ -1083,7 +1083,7 @@ A further relaunch followed by a press on General reached About in the
 settled tree. The first read during navigation still included the old
 screen. Launch ownership does not imply a settled navigation animation.
 
-The INV-0292 iOS 26.2 probe confirmed the downward path from
+The iOS 26.2 probe on a second Mac confirmed the downward path from
 ShareSheet.RemoteContainerView through the hosting and presentation
 views to the remote service. An upward parent walk reported a different
 owner. Only the downward reference is used. The iOS 26.2 probe did not
@@ -1109,7 +1109,7 @@ A second slim simulator ran the final build. A 500 ms hold on the hittable
 Copy cell refused before dispatch. Copy and dismissal then each produced
 one matching callback on separate presentations.
 
-On INV-0292, the iOS 26.2 probe found the same host dimming view and remote
+On a second Mac, the iOS 26.2 probe found the same host dimming view and remote
 Copy cell for text and URLs. The service frame offset mapped the local cell
 to its screen hit. This was an AX probe only. No action was sent there.
 
@@ -1128,7 +1128,7 @@ The final snapshot exposed dismissal, More and Copy. Only dismissal
 produced a completion callback, with no activity and completed=false.
 The final app and job lists showed no runner.
 
-On INV-0292, an iPhone 17 running iOS 26.2 returned a SharingUIService
+On a second Mac, an iPhone 17 running iOS 26.2 returned a SharingUIService
 hit at (157, 665). The More cell had role UIShareGroupActivityCell,
 identifier shareCell and local frame (106.667, 104.333, 82, 122.333).
 This probe did not press More or verify the Apps panel.
@@ -1150,7 +1150,7 @@ returning. Both final dismissals reported completed=false and no activity.
 The final app and job lists showed no runner. The fixture reported Apple's
 XCTTargetBootstrap. The extension had already launched during probing.
 
-On INV-0292, the slim iOS 26.2 simulator returned a Save to Files hit in the
+On a second Mac, the slim iOS 26.2 simulator returned a Save to Files hit in the
 sharing service at (157, 795), with identifier actionGroupCell and local
 frame (106.67, 228.33, 82, 138.33). The probe did not open the picker.
 
@@ -1170,7 +1170,7 @@ Recents, Shared, Browse and Cancel settled in both runs. The fixture logged
 one cancellation per run and no selection. The final app and job lists
 showed no runner. The app reported Apple's XCTTargetBootstrap.
 
-On INV-0292, a full iPhone 17 on iOS 26.2 exposed Cancel in the same service
+On a second Mac, a full iPhone 17 on iOS 26.2 exposed Cancel in the same service
 and navigation bar. The probe only inspected the hit and its ancestors.
 It did not press any controls.
 
