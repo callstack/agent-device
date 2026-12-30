@@ -105,25 +105,23 @@ function hasExplicitRequestMethod(line: string, method: string | undefined): boo
 }
 
 function hasExplicitRequestStatus(line: string, status: number | undefined): boolean {
-  if (status === undefined) return false;
+  return status !== undefined && parseAndroidStatusCode(line) !== null;
+}
+
+function parseAndroidStatusCode(line: string): number | null {
   const maybeJson = parseEmbeddedNetworkJson(line);
   if (maybeJson) {
     const prefix = line.slice(0, line.indexOf('{'));
     if (NON_ENTRY_FIELD_PREFIX.test(prefix)) {
-      return false;
+      return null;
     }
-    return (
-      readNetworkJsonNumber(maybeJson, ['status', 'statusCode']) !== null ||
-      parseNetworkStatusCode(prefix) !== null
-    );
+    const jsonStatus = readNetworkJsonNumber(maybeJson, ['status', 'statusCode']);
+    if (jsonStatus !== null && jsonStatus >= 100 && jsonStatus <= 599) {
+      return jsonStatus;
+    }
+    return parseNetworkStatusCode(prefix);
   }
-  return true;
-}
-
-function parseAndroidStatusCode(line: string): number | null {
-  const status = parseNetworkStatusCode(line);
-  if (status === null) return null;
-  return hasExplicitRequestStatus(line, status) ? status : null;
+  return parseNetworkStatusCode(line);
 }
 
 function hasExplicitRequestUrl(line: string): boolean {
