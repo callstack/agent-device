@@ -564,7 +564,10 @@ static id _Nullable RunnerLiveSoleInteractiveScreen(
     id result = ((id (*)(id, SEL))objc_msgSend)(displayClass, displaysSelector);
     if ([result isKindOfClass:NSArray.class]) displays = result;
   }];
-  if (displayException != nil) return nil;
+  if (displayException != nil) {
+    if (exceptionOut != NULL) *exceptionOut = displayException;
+    return nil;
+  }
   return RunnerSelectSoleInteractiveScreen(screens, displays);
 }
 
