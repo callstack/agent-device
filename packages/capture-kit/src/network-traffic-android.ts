@@ -3,6 +3,7 @@ import {
   parseEmbeddedNetworkJson,
   parseNetworkStatusCode,
   parseNetworkTimestamp,
+  readNetworkJsonNumber,
   readNetworkJsonString,
 } from './network-traffic-value.ts';
 
@@ -44,7 +45,7 @@ export function enrichNetworkEntryFromAndroidLines(
     .find((value): value is string => typeof value === 'string' && value.length > 0);
   result.status ??=
     related
-      .map(parseNetworkStatusCode)
+      .map(parseAndroidStatusCode)
       .find((value): value is number => typeof value === 'number') ?? undefined;
   result.durationMs ??=
     related
@@ -71,7 +72,7 @@ function isDifferentAndroidRequest(
   if (!other) return false;
   if (
     !hasExplicitRequestMethod(line, other.method) &&
-    other.status === undefined &&
+    !hasExplicitRequestStatus(line, other.status) &&
     !hasExplicitRequestUrl(line) &&
     NON_ENTRY_FIELD_PREFIX.test(line)
   ) {
@@ -101,6 +102,28 @@ function hasExplicitRequestMethod(line: string, method: string | undefined): boo
     );
   }
   return true;
+}
+
+function hasExplicitRequestStatus(line: string, status: number | undefined): boolean {
+  if (status === undefined) return false;
+  const maybeJson = parseEmbeddedNetworkJson(line);
+  if (maybeJson) {
+    const prefix = line.slice(0, line.indexOf('{'));
+    if (NON_ENTRY_FIELD_PREFIX.test(prefix)) {
+      return false;
+    }
+    return (
+      readNetworkJsonNumber(maybeJson, ['status', 'statusCode']) !== null ||
+      parseNetworkStatusCode(prefix) !== null
+    );
+  }
+  return true;
+}
+
+function parseAndroidStatusCode(line: string): number | null {
+  const status = parseNetworkStatusCode(line);
+  if (status === null) return null;
+  return hasExplicitRequestStatus(line, status) ? status : null;
 }
 
 function hasExplicitRequestUrl(line: string): boolean {

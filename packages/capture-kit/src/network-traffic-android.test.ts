@@ -205,6 +205,8 @@ test.each([
   'payload: {"url": "https://app.example.com/page"}',
   '{"payload":{"method":"POST","url":"https://app.example.com/page"}}',
   'payload: {"method":"POST","url":"https://app.example.com/page"}',
+  '{"payload":{"method":"POST","url":"https://app.example.com/page","status":500}}',
+  'payload: {"method":"POST","url":"https://app.example.com/page","status":500}',
   '03-31 17:43:32.200 D/GIBSDK (17434): method: onResponse',
 ])('does not stop Android scan at non-entry line: %s', (middleLine) => {
   const { dump } = readRecentNetworkTrafficFromText(
