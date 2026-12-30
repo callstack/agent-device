@@ -45,6 +45,7 @@ test('label-only selectors do not match unlabelled Cell or Button containers (#6
       parentIndex: 3,
       type: 'XCUIElementTypeTextField',
       label: 'Email',
+      editable: true,
       depth: 2,
     }),
   ];
@@ -103,7 +104,73 @@ test('title text wins over icon and button descendants inside a row (#6052)', ()
   assert.equal(resolve(nodes, 'role=cell label="unread badge"'), null);
 });
 
-test('respects own label, depth cap of 4, and text-entry boundary (#5641, #6052)', () => {
+test('derived label stops at nearest matching-role container for nested buttons and cells (#6052)', () => {
+  const nodes: SnapshotNode[] = [
+    node({ index: 0, type: 'XCUIElementTypeApplication', depth: 0 }),
+    // Unlabelled card button containing a Follow button (with its own StaticText child)
+    node({ index: 1, parentIndex: 0, type: 'XCUIElementTypeButton', depth: 1 }),
+    node({ index: 2, parentIndex: 1, type: 'XCUIElementTypeButton', label: 'Follow', depth: 2 }),
+    node({
+      index: 3,
+      parentIndex: 2,
+      type: 'XCUIElementTypeStaticText',
+      label: 'Follow',
+      depth: 3,
+    }),
+    // Unlabelled outer cell holding a horizontal list of inner cells
+    node({ index: 4, parentIndex: 0, type: 'XCUIElementTypeCell', depth: 1 }),
+    node({ index: 5, parentIndex: 4, type: 'XCUIElementTypeCell', depth: 2 }),
+    node({
+      index: 6,
+      parentIndex: 5,
+      type: 'XCUIElementTypeStaticText',
+      label: 'Item A',
+      depth: 3,
+    }),
+    node({ index: 7, parentIndex: 4, type: 'XCUIElementTypeCell', depth: 2 }),
+    node({
+      index: 8,
+      parentIndex: 7,
+      type: 'XCUIElementTypeStaticText',
+      label: 'Item B',
+      depth: 3,
+    }),
+    // Unlabelled card button containing an unlabelled nested inner button with title text
+    node({ index: 9, parentIndex: 0, type: 'XCUIElementTypeButton', depth: 1 }),
+    node({ index: 10, parentIndex: 9, type: 'XCUIElementTypeButton', depth: 2 }),
+    node({
+      index: 11,
+      parentIndex: 10,
+      type: 'XCUIElementTypeStaticText',
+      label: 'Share',
+      depth: 3,
+    }),
+  ];
+
+  assert.deepEqual(
+    listMatches(nodes, 'role=button label=Follow').map((n) => n.index),
+    [2],
+  );
+  assert.equal(resolve(nodes, 'role=button label=Follow')?.node.index, 2);
+
+  assert.deepEqual(
+    listMatches(nodes, 'role=cell label="Item A"').map((n) => n.index),
+    [5],
+  );
+  assert.equal(resolve(nodes, 'role=cell label="Item A"')?.node.index, 5);
+  assert.deepEqual(
+    listMatches(nodes, 'role=cell label="Item B"').map((n) => n.index),
+    [7],
+  );
+
+  assert.deepEqual(
+    listMatches(nodes, 'role=button label=Share').map((n) => n.index),
+    [10],
+  );
+  assert.equal(resolve(nodes, 'role=button label=Share')?.node.index, 10);
+});
+
+test('respects own label, depth cap of 4, and editable text-entry boundary (#5641, #6052)', () => {
   const nodes: SnapshotNode[] = [
     node({ index: 0, type: 'XCUIElementTypeApplication', depth: 0 }),
     node({ index: 1, parentIndex: 0, type: 'XCUIElementTypeCell', label: 'Settings', depth: 1 }),
@@ -138,7 +205,13 @@ test('respects own label, depth cap of 4, and text-entry boundary (#5641, #6052)
       depth: 6,
     }),
     node({ index: 14, parentIndex: 0, type: 'XCUIElementTypeCell', depth: 1 }),
-    node({ index: 15, parentIndex: 14, type: 'XCUIElementTypeTextView', depth: 2 }),
+    node({
+      index: 15,
+      parentIndex: 14,
+      type: 'XCUIElementTypeTextView',
+      editable: true,
+      depth: 2,
+    }),
     node({
       index: 16,
       parentIndex: 15,

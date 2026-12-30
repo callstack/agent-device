@@ -2,6 +2,7 @@ import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { DisambiguationTiebreak } from '@agent-device/contracts/interaction';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
+import { isIosRowTitleCandidate } from '@agent-device/capture-kit/ios-snapshot-engine';
 import { createSnapshotVisibility, sharedReadableText } from '@agent-device/contracts/snapshot';
 import { normalizeText } from './find.ts';
 import { matchesSelector } from './match.ts';
@@ -187,13 +188,6 @@ type DisambiguationState = {
 
 const MAX_DESCENDANT_LABEL_DEPTH = 4;
 const DESCENDANT_LABEL_TARGET_ROLES = new Set(['cell', 'button']);
-const DESCENDANT_TITLE_TEXT_ROLES = new Set(['statictext', 'text', 'textview']);
-const TEXT_ENTRY_BOUNDARY_ROLES = new Set([
-  'textfield',
-  'securetextfield',
-  'searchfield',
-  'textview',
-]);
 
 function collectMatches(
   nodes: SnapshotState['nodes'],
@@ -241,19 +235,22 @@ function resolveDescendantLabelContext(
   for (const node of nodes) {
     const label = node.label?.trim();
     if (!label) continue;
-    const roleKind = classifyDescendantLabelSource(node);
+    const roleKind = classifyDescendantLabelSource(node, targetRole);
     if (!roleKind) continue;
     let ancestorIndex = node.parentIndex;
     for (let distance = 1; distance <= MAX_DESCENDANT_LABEL_DEPTH; distance += 1) {
       if (ancestorIndex === undefined) break;
       const ancestor = byIndex.get(ancestorIndex);
       if (!ancestor) break;
-      if (hasAnyRole(ancestor, TEXT_ENTRY_BOUNDARY_ROLES)) break;
-      if (hasAnyRole(ancestor, DESCENDANT_LABEL_TARGET_ROLES) && !ancestor.label?.trim()) {
-        const targetMap = roleKind === 'title' ? titleLabels : buttonLabels;
-        if (!targetMap.has(ancestor.index)) {
-          targetMap.set(ancestor.index, label);
+      if (ancestor.editable === true) break;
+      if (hasRole(ancestor, targetRole)) {
+        if (!ancestor.label?.trim()) {
+          const targetMap = roleKind === 'title' ? titleLabels : buttonLabels;
+          if (!targetMap.has(ancestor.index)) {
+            targetMap.set(ancestor.index, label);
+          }
         }
+        break;
       }
       ancestorIndex = ancestor.parentIndex;
     }
@@ -269,14 +266,13 @@ function resolveDescendantLabelContext(
   };
 }
 
-function classifyDescendantLabelSource(node: SnapshotNode): 'title' | 'button' | null {
-  if (hasAnyRole(node, DESCENDANT_TITLE_TEXT_ROLES)) return 'title';
-  if (hasRole(node, 'button')) return 'button';
+function classifyDescendantLabelSource(
+  node: SnapshotNode,
+  targetRole: string,
+): 'title' | 'button' | null {
+  if (isIosRowTitleCandidate(node)) return 'title';
+  if (targetRole === 'cell' && hasRole(node, 'button')) return 'button';
   return null;
-}
-
-function hasAnyRole(node: SnapshotNode, roles: ReadonlySet<string>): boolean {
-  return roleSpellingsOfNode(node).some((spelling) => roles.has(normalizeText(spelling)));
 }
 
 function hasRole(node: SnapshotNode, role: string): boolean {

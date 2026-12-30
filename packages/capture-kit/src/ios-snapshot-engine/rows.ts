@@ -54,7 +54,7 @@ function isImplementationCellLabel(label: string, identifier: string | undefined
   return identifier?.trim() === label && /^[A-Z_$][A-Za-z0-9_$]*Cell$/.test(label);
 }
 
-function isIosRowTitleCandidate(node: RawSnapshotNode): boolean {
+export function isIosRowTitleCandidate(node: Pick<RawSnapshotNode, 'label' | 'type'>): boolean {
   const label = node.label?.trim();
   if (!label) {
     return false;
