@@ -34,14 +34,15 @@ export function createSimulatorSnapshotSource(host: HostEnvironment): SimulatorS
     | undefined;
   let closed = false;
   const load = async () => {
-    implementation ??= import('./snapshot-source/host.ts').then(({ createSnapshotSourceHost }) =>
-      import('./snapshot-source/adapter.ts').then(
-        async ({ createSimulatorSnapshotSource: create }) =>
-          create({
-            host: createSnapshotSourceHost(host),
-            nativeAx: (await import('./simulator-native-only.ts')).isNativeOnlyDaemon(),
-          }),
-      ),
+    implementation ??= Promise.all([
+      import('./snapshot-source/host.ts'),
+      import('./snapshot-source/adapter.ts'),
+      import('./simulator-native-only.ts'),
+    ]).then(([{ createSnapshotSourceHost }, adapter, { isNativeOnlyDaemon }]) =>
+      adapter.createSimulatorSnapshotSource({
+        host: createSnapshotSourceHost(host),
+        nativeAx: isNativeOnlyDaemon(),
+      }),
     );
     return await implementation;
   };
