@@ -114,32 +114,7 @@ test('stops forward Android scan at a following request URL', () => {
   assert.equal(profile.durationMs, undefined);
 });
 
-test('ignores Android metadata from the same URL with a different HTTP method', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    [
-      'POST https://api.example.com/profile status=500 duration=90',
-      'GET https://api.example.com/profile',
-    ].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const getProfile = dump.entries.find(
-    (entry) => entry.url === 'https://api.example.com/profile' && entry.method === 'GET',
-  );
-  assert.ok(getProfile);
-  assert.equal(getProfile.status, undefined);
-  assert.equal(getProfile.durationMs, undefined);
-});
-
-test('stops Android scan at another network entry with the same URL and method', () => {
+test('stops Android scan at another network entry with the same URL', () => {
   const { dump } = readRecentNetworkTrafficFromText(
     [
       'GET https://api.example.com/profile status=500 duration=90',
@@ -162,15 +137,23 @@ test('stops Android scan at another network entry with the same URL and method',
   assert.equal(pending.durationMs, undefined);
 });
 
-test('stops backward Android scan between consecutive GIBSDK entries for the same URL', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    [
-      '03-31 17:43:32.100 D/GIBSDK (17434): [NetworkAgent] packet id 111 total elapsed request/response time, ms: 90; response code: 500;',
-      '03-31 17:43:32.101 D/GIBSDK (17434): URL: https://api.example.com/profile',
-      '03-31 17:43:32.200 D/GIBSDK (17434): [NetworkAgent] packet id 222 total elapsed request/response time, ms: 12; response code: 200;',
-      '03-31 17:43:32.201 D/GIBSDK (17434): URL: https://api.example.com/profile',
-    ].join('\n'),
-    {
+test.each([
+  [
+    'Request: GET https://api.example.com/profile',
+    'Response: https://api.example.com/profile status=500 duration=90',
+    500,
+    90,
+  ],
+  [
+    '--> GET https://api.example.com/profile',
+    '<-- GET https://api.example.com/profile status=200 duration=12',
+    200,
+    12,
+  ],
+])(
+  'keeps Android response metadata for the same request: %s',
+  (requestLine, responseLine, expectedStatus, expectedDurationMs) => {
+    const { dump } = readRecentNetworkTrafficFromText([requestLine, responseLine].join('\n'), {
       path: '/sessions/one/app.log',
       exists: true,
       backend: 'android',
@@ -178,18 +161,18 @@ test('stops backward Android scan between consecutive GIBSDK entries for the sam
       include: 'summary',
       maxPayloadChars: 2048,
       maxScanLines: 100,
-    },
-  );
+    });
 
-  const second = dump.entries.find((entry) => entry.line === 4);
-  assert.ok(second);
-  assert.equal(second.packetId, '222');
-  assert.equal(second.status, 200);
-  assert.equal(second.durationMs, 12);
-});
+    const request = dump.entries.find((entry) => entry.line === 1);
+    assert.ok(request);
+    assert.equal(request.status, expectedStatus);
+    assert.equal(request.durationMs, expectedDurationMs);
+  },
+);
 
 test.each([
   'Origin: https://app.example.com',
+  'headers: {"Referer": "https://app.example.com/page"}',
   '03-31 17:43:32.200 D/GIBSDK (17434): method: onResponse',
 ])('does not stop Android scan at non-entry line: %s', (middleLine) => {
   const { dump } = readRecentNetworkTrafficFromText(

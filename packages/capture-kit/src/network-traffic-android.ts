@@ -1,19 +1,25 @@
 import type { NetworkEntry } from '@agent-device/contracts/observability';
-import {
-  parseNetworkIdentity,
-  parseNetworkStatusCode,
-  parseNetworkTimestamp,
-} from './network-traffic-value.ts';
+import { parseNetworkStatusCode, parseNetworkTimestamp } from './network-traffic-value.ts';
 
 const NEARBY_LINE_RADIUS = 5;
 const PACKET_SCAN_RADIUS = 12;
+
+type AndroidRequestIdentity = Pick<NetworkEntry, 'url' | 'method' | 'status'>;
 
 export function enrichNetworkEntryFromAndroidLines(
   result: NetworkEntry,
   lines: readonly string[],
   lineIndex: number,
+  parseIdentity?: (line: string) => AndroidRequestIdentity | null,
 ): void {
-  const nearby = collectNearbyAndroidRequestLines(lines, lineIndex, NEARBY_LINE_RADIUS);
+  const nearby = collectNearbyAndroidLines(
+    lines,
+    lineIndex,
+    NEARBY_LINE_RADIUS,
+    parseIdentity
+      ? (candidate, forward) => isDifferentAndroidRequest(result, candidate, forward, parseIdentity)
+      : undefined,
+  );
   const packetId =
     result.packetId ??
     nearby
@@ -48,32 +54,58 @@ export function parseAndroidDurationMs(line: string): number | null {
   return match ? Number.parseInt(match[1] ?? '', 10) : null;
 }
 
-function collectNearbyAndroidRequestLines(
+function isDifferentAndroidRequest(
+  result: NetworkEntry,
+  line: string,
+  forward: boolean,
+  parseIdentity: (line: string) => AndroidRequestIdentity | null,
+): boolean {
+  const other = parseIdentity(line);
+  if (!other) return false;
+  if (
+    other.method === undefined &&
+    other.status === undefined &&
+    /\b(?:headers?|requestBody|responseBody|payload)["'=: ]+/i.test(line)
+  ) {
+    return false;
+  }
+  return !(
+    forward &&
+    result.status === undefined &&
+    other.status !== undefined &&
+    other.url === result.url &&
+    (other.method === undefined || result.method === undefined || other.method === result.method)
+  );
+}
+
+function collectNearbyAndroidLines(
   lines: readonly string[],
   index: number,
   radius: number,
+  isDifferentRequest?: (line: string, forward: boolean) => boolean,
 ): string[] {
-  const before: string[] = [];
-  const start = Math.max(0, index - radius);
-  for (let i = index - 1; i >= start; i -= 1) {
-    const line = lines[i]?.trim();
-    if (!line) continue;
-    if (parseNetworkIdentity(line) !== null) break;
-    before.push(line);
+  let start = Math.max(0, index - radius);
+  let end = Math.min(lines.length, index + radius + 1);
+  if (isDifferentRequest) {
+    for (let i = index - 1; i >= start; i -= 1) {
+      const line = lines[i]?.trim();
+      if (line && isDifferentRequest(line, false)) {
+        start = i + 1;
+        break;
+      }
+    }
+    for (let i = index + 1; i < end; i += 1) {
+      const line = lines[i]?.trim();
+      if (line && isDifferentRequest(line, true)) {
+        end = i;
+        break;
+      }
+    }
   }
-  before.reverse();
-
-  const after: string[] = [];
-  const end = Math.min(lines.length - 1, index + radius);
-  for (let i = index + 1; i <= end; i += 1) {
-    const line = lines[i]?.trim();
-    if (!line) continue;
-    if (parseNetworkIdentity(line) !== null) break;
-    after.push(line);
-  }
-
-  const current = lines[index]?.trim();
-  return current ? [...before, current, ...after] : [...before, ...after];
+  return lines
+    .slice(start, end)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 function collectNearbyLines(lines: readonly string[], index: number, radius: number): string[] {

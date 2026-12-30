@@ -14,13 +14,18 @@ import {
 import type { BoundedRedactionResult } from './bounded-redaction.ts';
 import {
   parseEmbeddedNetworkJson,
-  parseNetworkIdentity,
+  parseNetworkStatusCode,
   parseNetworkTimestamp,
   readNetworkBody,
   readNetworkHeaders,
+  readNetworkJsonNumber,
+  readNetworkJsonString,
   type NetworkFieldRead,
 } from './network-traffic-value.ts';
 
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
+const METHOD_WITH_URL_REGEX = new RegExp(`\\b(${HTTP_METHODS.join('|')})\\b\\s+https?:\\/\\/`, 'i');
+const URL_REGEX = /https?:\/\/[^\s"'<>\])]+/i;
 const CFNETWORK_CONNECTION_URL = /\[C(\d+)\b[^\]]*?\burl:\s*([^\s,\]]+)/;
 const CFNETWORK_TASK_SUMMARY = /\bsummary for task (?:success|failure)\s*\{([^}]*)\}/;
 // `Task <UUID>.<seq>` identifies one request across every line it appears on,
@@ -30,6 +35,11 @@ const CFNETWORK_TASK_ID = /\bTask\s+<([0-9A-Fa-f-]+)>\.<(\d+)>/;
 // per process, so a number alone would let a relaunched app inherit the origin
 // its predecessor opened; the pid is what keeps those apart.
 const LOG_PROCESS_IDENTITY = /(?:^|\s)(\S+)\[(\d+):[0-9a-f]+\]/;
+// `url: <value>,` is a delimited field, so the separator belongs to the format
+// rather than to the URL. A bare URL elsewhere keeps whatever it matched, since
+// nothing there establishes that trailing punctuation is not part of the path.
+const URL_FIELD = /\burl:\s*(https?:\/\/[^\s,\]]+)/i;
+
 /** Connection openings in scan order, so a recycled number resolves to its most recent opening. */
 type CfNetworkConnectionIndex = ReadonlyMap<
   string,
@@ -433,7 +443,7 @@ function parseNetworkLine(
   const maybeJson = parseEmbeddedNetworkJson(line);
   const opened = parseNetworkIdentity(line, maybeJson);
   const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
-  const identity: NetworkIdentity | null =
+  const identity =
     (opened && outcome ? { ...opened, ...outcome } : opened) ??
     (cfNetworkConnections
       ? parseCfNetworkReusedTaskIdentity(line, cfNetworkConnections, lineIndex)
@@ -448,7 +458,11 @@ function parseNetworkLine(
     raw: line,
     line: lineNumber,
   };
-  if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
+  if (backend === 'android') {
+    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, (candidate) =>
+      parseNetworkIdentity(candidate, parseEmbeddedNetworkJson(candidate)),
+    );
+  }
   applyNetworkProjection(result, line, maybeJson, include, shown);
   if (shown) {
     collectShownValues(result, shown);
@@ -467,6 +481,65 @@ type NetworkIdentity = Readonly<{
   /** The opening line this identity's URL came from; it never reaches the entry. */
   originLine?: number;
 }>;
+
+function parseNetworkIdentity(
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+): NetworkIdentity | null {
+  const method = parseNetworkMethod(line, maybeJson);
+  const url = parseNetworkUrl(line, maybeJson);
+  if (!url) return null;
+  const status = parseNetworkStatus(line, maybeJson);
+  if (!hasExplicitNetworkSignal(line, method.explicit, status)) {
+    return null;
+  }
+  return { method: method.value, url, status };
+}
+
+function parseNetworkMethod(
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+): Readonly<{ value?: string; explicit: boolean }> {
+  const jsonMethod = readNetworkJsonString(maybeJson, ['method', 'httpMethod']);
+  const fieldMethod = /\bmethod["'=: ]+([A-Z]+)\b/i.exec(line)?.[1];
+  const inlineMethod = METHOD_WITH_URL_REGEX.exec(line)?.[1];
+  const value = jsonMethod ?? fieldMethod ?? inlineMethod;
+  return { value: value?.toUpperCase(), explicit: Boolean(value) };
+}
+
+function parseNetworkUrl(
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+): string | undefined {
+  const json = readNetworkJsonString(maybeJson, ['url', 'requestUrl']);
+  if (json) return json;
+  return URL_FIELD.exec(line)?.[1] ?? URL_REGEX.exec(line)?.[0];
+}
+
+function parseNetworkStatus(
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+): number | undefined {
+  return (
+    readNetworkJsonNumber(maybeJson, ['status', 'statusCode', 'responseCode']) ??
+    parseNetworkStatusCode(line) ??
+    undefined
+  );
+}
+
+function hasExplicitNetworkSignal(
+  line: string,
+  method: boolean,
+  status: number | undefined,
+): boolean {
+  return (
+    method ||
+    status !== undefined ||
+    /\bURL["'=: ]+https?:\/\//i.test(line) ||
+    /\bheaders?["'=: ]+/i.test(line) ||
+    /\b(?:requestBody|responseBody|payload|request|response)["'=: ]+/i.test(line)
+  );
+}
 
 function applyNetworkProjection(
   result: NetworkEntry,
