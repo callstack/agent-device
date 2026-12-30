@@ -268,6 +268,23 @@ function receiversToConfirm(
   ];
 }
 
+function namedToggle(toggleOwner: SnapshotNode) {
+  return !!(
+    toggleOwner.identifier?.trim() ||
+    (toggleOwner.role === 'SwiftUI.AccessibilityNode' &&
+      toggleOwner.label?.trim() &&
+      toggleOwner.label !== toggleOwner.value)
+  );
+}
+function receiverParent(resolved: ReceiverCheck, node: SnapshotNode) {
+  if (resolved.kind === 'point') return;
+  const parent =
+    (node.type === 'Button' || node.type === 'Link') && node.parentIndex !== undefined
+      ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
+      : undefined;
+  return parent?.type === 'StaticText' || parent?.type === 'PopUpButton' ? parent : undefined;
+}
+
 /**
  * Refuses before any dispatch unless the touch at the admitted point reaches the target. A nested
  * control, the shape of a swipe action beside its row, refuses as not hittable, since revealing
@@ -289,15 +306,12 @@ async function refuseUnreachedTarget(
   const { node, point } = resolved;
   const rect = node?.rect;
   if (!node || !rect || !point) return;
-  const parent =
-    (node.type === 'Button' || node.type === 'Link') && node.parentIndex !== undefined
-      ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
-      : undefined;
+  const parent = receiverParent(resolved, node);
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
-        ...(parent?.type === 'StaticText' || parent?.type === 'PopUpButton' ? { parent } : {}),
+        ...(parent ? { parent } : {}),
         point,
       }),
     'deadline',
@@ -310,10 +324,7 @@ async function refuseUnreachedTarget(
     const { receiver } = verdict;
     if (
       toggleOwner &&
-      (toggleOwner.identifier?.trim() ||
-        (toggleOwner.role === 'SwiftUI.AccessibilityNode' &&
-          toggleOwner.label?.trim() &&
-          toggleOwner.label !== toggleOwner.value)) &&
+      namedToggle(toggleOwner) &&
       receiver.type === 'Switch' &&
       receiver.identifier === toggleOwner.identifier &&
       receiver.label === toggleOwner.label &&

@@ -35,13 +35,7 @@ function navigation(snapshot: SnapshotResult, app: string) {
   return { pid: owner.pid, title: bar.identifier, bar: bar.rect, button };
 }
 
-export async function nativeBack(
-  app: string,
-  signal: AbortSignal,
-  capture: () => Promise<SnapshotResult>,
-  tap: (snapshot: SnapshotResult, button: RawSnapshotNode, point: Point) => Promise<void>,
-) {
-  const snapshot = await capture();
+function backTarget(snapshot: SnapshotResult, app: string) {
   const before = navigation(snapshot, app);
   const button = before?.button;
   const frame = button?.rect;
@@ -56,6 +50,16 @@ export async function nativeBack(
       'no',
     );
   }
+  return { before, button, point };
+}
+export async function nativeBack(
+  app: string,
+  signal: AbortSignal,
+  capture: () => Promise<SnapshotResult>,
+  tap: (snapshot: SnapshotResult, button: RawSnapshotNode, point: Point) => Promise<void>,
+) {
+  const snapshot = await capture();
+  const { before, button, point } = backTarget(snapshot, app);
   await tap(snapshot, button, point);
   // A title change alone is not a pop. Require the previous destination to be
   // current and the old back button to stay gone across the transition.

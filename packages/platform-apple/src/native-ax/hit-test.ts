@@ -78,6 +78,15 @@ function isSameRect(left: Rect | undefined, right: Rect | undefined): boolean {
   );
 }
 
+function visibleReceiver(n: RawSnapshotNode) {
+  return n.hittable === true && n.enabled !== false && n.visibleToUser !== false;
+}
+function cellProxy(node: RawSnapshotNode) {
+  // UIKit can expose the same cell through a proxy in the tree and a concrete cell at the point.
+  return node.role === 'UITableViewCell' && node.identifier?.trim() && node.label?.trim()
+    ? { ...node, role: 'UITableViewCellAccessibilityElement', type: 'Cell' }
+    : undefined;
+}
 export function matchingReceiver(
   tree: readonly RawSnapshotNode[],
   hit: NativeAxHit,
@@ -86,16 +95,11 @@ export function matchingReceiver(
   const web = hit.pid !== ownerPid;
   const { node } = hit;
   if (web && !isWebPressTarget(node)) return;
-  // UIKit can expose the same cell through a proxy in the tree and a concrete cell at the point.
-  const proxy =
-    node.role === 'UITableViewCell' && node.identifier?.trim() && node.label?.trim()
-      ? { ...node, role: 'UITableViewCellAccessibilityElement', type: 'Cell' }
-      : undefined;
+  const proxy = cellProxy(node);
   const matches = tree.filter((n) => isSameElement(n, node) || (proxy && isSameElement(n, proxy)));
   const [first, second] = matches;
   if (!first || (first.pid ?? ownerPid) !== hit.pid) return;
-  if (web && (first.hittable !== true || first.enabled === false || first.visibleToUser === false))
-    return;
+  if (web && !visibleReceiver(first)) return;
   if (!second) return first;
   // WebKit can repeat a plain link on its sole child. Never collapse siblings or mixed links.
   if (
@@ -104,9 +108,7 @@ export function matchingReceiver(
     matches.length !== 2 ||
     second.parentIndex !== first.index ||
     second.pid !== hit.pid ||
-    second.hittable !== true ||
-    second.enabled === false ||
-    second.visibleToUser === false
+    !visibleReceiver(second)
   )
     return;
   if (
@@ -118,13 +120,8 @@ export function matchingReceiver(
   return first;
 }
 
-export function isSpringBoardTarget(
-  tree: readonly RawSnapshotNode[],
-  target: RawSnapshotNode,
-  pid: number,
-): boolean {
-  if (target.pid !== pid || target.hittable !== true || !target.identifier) return false;
-  const card = target.role === 'SBAppSwitcherAppAccessibilityElement';
+function matchesSpringBoardItem(target: RawSnapshotNode, card: boolean) {
+  if (!target.identifier) return false;
   if (card) {
     if (
       target.type !== 'Other' ||
@@ -138,32 +135,38 @@ export function isSpringBoardTarget(
     target.label !== target.identifier
   )
     return false;
-  // The unpruned bridge tree is in preorder. Only follow parents in this SpringBoard process.
-  let child = target;
+  return true;
+}
+// Only follow earlier parents in the original SpringBoard process.
+function springBoardParent(tree: readonly RawSnapshotNode[], child: RawSnapshotNode, pid: number) {
+  const index = child.parentIndex;
+  if (index === undefined || index >= child.index) return;
+  const parent = tree[index];
+  return parent?.index === index && parent.pid === pid ? parent : undefined;
+}
+function isItemContainer(parent: RawSnapshotNode, card: boolean) {
+  return card
+    ? parent.role === 'SBFluidSwitcherContentView' && parent.identifier === 'AppSwitcherContentView'
+    : parent.role === 'SBIconListModel' || parent.role === 'SBDockIconListView';
+}
+
+export function isSpringBoardTarget(
+  tree: readonly RawSnapshotNode[],
+  target: RawSnapshotNode,
+  pid: number,
+): boolean {
+  if (target.pid !== pid || target.hittable !== true || !target.identifier) return false;
+  const card = target.role === 'SBAppSwitcherAppAccessibilityElement';
+  if (!matchesSpringBoardItem(target, card)) return false;
+  let parent = springBoardParent(tree, target, pid);
+  if (!parent || !isItemContainer(parent, card)) return false;
   let rootFolder = false;
-  while (child.parentIndex !== undefined && child.parentIndex < child.index) {
-    const parent = tree[child.parentIndex];
-    if (!parent || parent.index !== child.parentIndex || parent.pid !== pid) return false;
-    if (card) {
-      if (
-        child === target &&
-        (parent.role !== 'SBFluidSwitcherContentView' ||
-          parent.identifier !== 'AppSwitcherContentView')
-      )
-        return false;
-      if (parent.role === 'SBMainSwitcherWindow')
-        return parent.identifier === 'SBSwitcherWindow:Main';
-    } else {
-      if (
-        child === target &&
-        parent.role !== 'SBIconListModel' &&
-        parent.role !== 'SBDockIconListView'
-      )
-        return false;
-      if (parent.role === 'SBRootFolderView') rootFolder = true;
-      if (parent.role === 'SBHomeScreenWindow') return rootFolder;
-    }
-    child = parent;
+  while (parent) {
+    if (card && parent.role === 'SBMainSwitcherWindow')
+      return parent.identifier === 'SBSwitcherWindow:Main';
+    if (!card && parent.role === 'SBHomeScreenWindow') return rootFolder;
+    if (parent.role === 'SBRootFolderView') rootFolder = true;
+    parent = springBoardParent(tree, parent, pid);
   }
   return false;
 }

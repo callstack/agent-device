@@ -36,6 +36,23 @@ const IOS_SNAPSHOT_FACT_WARNINGS: Partial<Record<IosSnapshotFact, string>> = {
     'iOS snapshot acquisition does not expose truncation metadata; tree completeness is not independently verified.',
 };
 
+function retainCompleteTree(
+  nodes: RawSnapshotNode[],
+  acquired: SnapshotRuntimeAcquiredResult,
+  request: ReturnType<typeof createIosSnapshotRequest>,
+  options?: Readonly<Omit<SnapshotOptions, 'signal'>>,
+) {
+  if (
+    request.projection === 'regular' &&
+    (request.depth !== null || options?.foregroundOwnerProof !== undefined) &&
+    hasCompleteAcquisition(acquired.acquisition)
+  ) {
+    if (request.depth !== null) attachSnapshotCompleteTree(nodes, acquired.acquisition.nodes);
+    // The receiver needs the original tree only until dispatch. Keep it off session nodes.
+    if (options?.foregroundOwnerProof)
+      attachSnapshotCompleteTree(options.foregroundOwnerProof, acquired.acquisition.nodes);
+  }
+}
 export function presentIosSnapshotAcquisition(
   acquired: SnapshotRuntimeAcquiredResult,
   options?: Readonly<Omit<SnapshotOptions, 'signal'>>,
@@ -61,16 +78,7 @@ export function presentIosSnapshotAcquisition(
     const nodes = [...presentation.payload.nodes];
     attachSnapshotViewportEvidence(nodes, acquired.acquisition.viewport);
     if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);
-    if (
-      request.projection === 'regular' &&
-      (request.depth !== null || options?.foregroundOwnerProof !== undefined) &&
-      hasCompleteAcquisition(acquired.acquisition)
-    ) {
-      if (request.depth !== null) attachSnapshotCompleteTree(nodes, acquired.acquisition.nodes);
-      // The receiver needs the original tree only until dispatch. Keep it off session nodes.
-      if (options?.foregroundOwnerProof)
-        attachSnapshotCompleteTree(options.foregroundOwnerProof, acquired.acquisition.nodes);
-    }
+    retainCompleteTree(nodes, acquired, request, options);
     return stampSnapshotIdentity(
       {
         ...(presentation.qualityNotes ? { qualityNotes: presentation.qualityNotes } : {}),

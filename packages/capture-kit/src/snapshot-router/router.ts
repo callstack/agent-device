@@ -228,6 +228,11 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
     return currentCircuit;
   };
 
+  function generationsForCapture(device: DeviceInfo, circuit: typeof currentCircuit) {
+    return channel.hasFallbackSource?.(device) === false
+      ? new Set<string>()
+      : circuit.disabledGenerations;
+  }
   return Object.freeze({
     isBridgeDisabled: (target: SnapshotRouteTarget): boolean =>
       isDisabledIn(currentCircuit, target),
@@ -266,10 +271,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       const probeResult = await readSurfaceForeground(device, input, signal, surfaceForeground);
       const circuit = circuitForProbe(startingCircuit, probeResult, device);
       const { foreground } = probeResult;
-      const disabledGenerations =
-        channel.hasFallbackSource?.(device) === false
-          ? new Set<string>()
-          : circuit.disabledGenerations;
+      const disabledGenerations = generationsForCapture(device, circuit);
       const captureBridgeDisabled = (target: SnapshotRouteTarget) => isDisabledIn(circuit, target);
       if (foreground !== 'background' && foreground !== 'unknown') {
         return await settleFallback(device, input, fallback, {

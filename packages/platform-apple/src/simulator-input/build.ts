@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
+
 import { findProjectRoot } from '@agent-device/host-kit/version';
-import { runAppleToolCommand } from '../core/tool-provider.ts';
 import {
   ensureNativeBuildCacheEntry,
   execNativeBuildClang,
@@ -9,13 +9,17 @@ import {
 } from '../native-build/cache.ts';
 import { createNativeBuildDeadline } from '../native-build/deadline.ts';
 import { nativeBuildError } from '../native-build/errors.ts';
-import { createNativeBuildHost } from '../native-build/host.ts';
+
 import {
   COLD_TOOLCHAIN_PROBE_TIMEOUT_MS,
   readHostToolchainIdentity,
   type HostToolchainIdentity,
 } from '../native-build/toolchain-identity.ts';
-import { verifyDisplayToolchain, type DisplayToolchain } from '../simulator-display/build.ts';
+import {
+  simulatorBuildHost,
+  verifyDisplayToolchain,
+  type DisplayToolchain,
+} from '../simulator-display/build.ts';
 
 export const SIMULATOR_INPUT_BUILD_MS = 60_000;
 
@@ -63,10 +67,7 @@ export function simulatorInputCompileArgs(
 
 /** Compiles the helper that runs inside the simulator, or returns the cached one. */
 export async function buildSimulatorInput(selection: DisplayToolchain): Promise<string> {
-  const { developerDir } = selection;
-  const host = createNativeBuildHost((cmd, args, options) =>
-    runAppleToolCommand(cmd, args, { ...options, envOverrides: { DEVELOPER_DIR: developerDir } }),
-  );
+  const host = simulatorBuildHost(selection);
   const deadline = createNativeBuildDeadline(
     COLD_TOOLCHAIN_PROBE_TIMEOUT_MS + SIMULATOR_INPUT_BUILD_MS,
     undefined,

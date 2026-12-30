@@ -212,24 +212,23 @@ export async function captureSimulatorScreenshotWithFallback(
     return await observesSimulatorShutdown(device, error, options.runnerOptions?.signal);
   };
 
+  const captureBootedDisplay = async (display: AppleDeviceDisplay | undefined) => {
+    try {
+      await captureAndNormalize(display);
+    } catch (error) {
+      if (!(await mayRecoverSkippedBootCheck(error))) throw error;
+      await deps.ensureBooted(device);
+      await captureAndNormalize(display);
+    }
+  };
   const captureWithFallback = async (
     display: AppleDeviceDisplay | undefined,
   ): Promise<'simctl' | 'xctest'> => {
     if (resolveAppleToolProvider().simulatorScreenshotBackend !== 'runner') {
       try {
-        await captureAndNormalize(display);
+        await captureBootedDisplay(display);
         return 'simctl';
-      } catch (error) {
-        let screenshotError = error;
-        if (await mayRecoverSkippedBootCheck(error)) {
-          await deps.ensureBooted(device);
-          try {
-            await captureAndNormalize(display);
-            return 'simctl';
-          } catch (retryError) {
-            screenshotError = retryError;
-          }
-        }
+      } catch (screenshotError) {
         if (options.screenMask !== undefined || !deps.shouldFallbackToRunner(screenshotError)) {
           throw screenshotError;
         }
@@ -511,6 +510,14 @@ async function captureRunnerScreenshot(
   throw new AppError('COMMAND_FAILED', 'Unsupported Apple screenshot target');
 }
 
+function isTerminalScreenshotError(error: unknown) {
+  return !!(
+    error instanceof AppError &&
+    error.details?.reason &&
+    typeof error.details.hint === 'string' &&
+    error.details.statusCode !== 404
+  );
+}
 async function copyRunnerScreenshotFromSimulator(
   device: DeviceInfo,
   remoteFileName: string,
@@ -543,12 +550,7 @@ async function copyRunnerScreenshotFromSimulator(
         return;
       } catch (error) {
         signal?.throwIfAborted();
-        if (
-          error instanceof AppError &&
-          error.details?.reason &&
-          typeof error.details.hint === 'string' &&
-          error.details.statusCode !== 404
-        ) {
+        if (isTerminalScreenshotError(error)) {
           throw error;
         }
         lastError = error instanceof Error ? error.message : String(error);

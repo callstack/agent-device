@@ -435,9 +435,8 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
   return supervisor;
 }
 
-async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Report> {
-  const { signal, runtimeLifetime: scope } = contact;
-  if (signal?.aborted || scope?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
+function takeSupervisor(contact: SupervisorTarget, helper: Helper) {
+  const scope = contact.runtimeLifetime;
   const previous = scope && idle.get(scope);
   previous?.detach();
   let supervisor = previous;
@@ -451,6 +450,21 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
     supervisor = launchSupervisor(contact, helper);
   }
   supervisor.expectedPid ??= contact.expectedPid;
+  return supervisor;
+}
+function reusableReply(report: Report, scope?: AbortSignal, signal?: AbortSignal) {
+  return !!(
+    scope &&
+    report.ok &&
+    (report.delivery === 'complete' || report.delivery === 'sent' || report.delivery === 'none') &&
+    !scope.aborted &&
+    !signal?.aborted
+  );
+}
+async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Report> {
+  const { signal, runtimeLifetime: scope } = contact;
+  if (signal?.aborted || scope?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
+  const supervisor = takeSupervisor(contact, helper);
   const { child, done, stop } = supervisor;
   let line = Promise.withResolvers<void>();
   let output = '';
@@ -485,15 +499,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
     if (child.pid === undefined)
       return { ok: false, delivery: 'none', reason: 'helper-not-started' };
     const report = readReport(output);
-    if (
-      scope &&
-      report.ok &&
-      (report.delivery === 'complete' ||
-        report.delivery === 'sent' ||
-        report.delivery === 'none') &&
-      !scope.aborted &&
-      !signal?.aborted
-    ) {
+    if (reusableReply(report, scope, signal)) {
       supervisor.park();
     } else {
       stop();

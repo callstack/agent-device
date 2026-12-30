@@ -129,6 +129,62 @@ export function bindNativeSimulatorInput(
       readSignal,
     );
   }
+  function sheetReceiver(
+    proof: ReceiverProof,
+    tree: readonly RawSnapshotNode[],
+    sheet: RawSnapshotNode,
+  ) {
+    const {
+      hit,
+      ownerPid: pid,
+      sheetPid,
+      point: { x, y },
+    } = proof;
+    if (
+      proof.app === SPRINGBOARD_BUNDLE_ID ||
+      !sheetPid ||
+      !sheet.rect ||
+      !sheet.pid ||
+      !hit.node.rect
+    )
+      refuse('no share sheet proof');
+    const remote =
+      hit.pid === sheet.pid &&
+      (sheet.pid === sheetPid
+        ? isShareControl(hit.node) || isPickerControl(hit.node)
+        : isFilesControl(hit.node));
+    const dismiss = hit.pid === pid && isShareDismiss(hit.node);
+    if ((!remote && !dismiss) || inside(sheet.rect, x, y) !== remote)
+      refuse('unverified share sheet action');
+    // The service reports scene-local frames. Keep the original hit for the second probe.
+    const local = hit.node.rect;
+    const rect = remote
+      ? { ...local, x: local.x + sheet.rect.x, y: local.y + sheet.rect.y }
+      : local;
+    const mapped = { ...hit.node, rect };
+    const matches = tree.filter((n) => n.pid === hit.pid && isSameElement(n, mapped));
+    const matched = matches[0];
+    if (!matched || matches.length !== 1 || matched.hittable !== true || !inside(rect, x, y))
+      refuse('share sheet receiver changed');
+    return { rect, matched };
+  }
+  function namedReceiver(node: RawSnapshotNode) {
+    return (
+      (node.label?.trim() || node.identifier?.trim()) &&
+      node.enabled !== false &&
+      node.visibleToUser !== false
+    );
+  }
+  function verifySystemHit(
+    tree: readonly RawSnapshotNode[],
+    matched: RawSnapshotNode,
+    hit: NativeAxHit,
+    pid: number,
+    prior?: SnapshotResult,
+  ) {
+    if (!prior || hit.pid !== pid || !isSpringBoardTarget(tree, matched, pid))
+      refuse('a visible Home icon or app switcher card is required');
+  }
   async function receiver(
     app: string,
     { x, y }: Point,
@@ -140,17 +196,9 @@ export function bindNativeSimulatorInput(
     if (!owner || !route.nativeHitTest) refuse('foreground portrait owner is unknown');
     const { snapshot, pid, viewport } = owner;
 
-    if (!(point.x >= 0 && point.x < viewport.width && point.y >= 0 && point.y < viewport.height))
-      refuse('foreground portrait owner is unknown');
+    if (!inside({ x: 0, y: 0, ...viewport }, x, y)) refuse('foreground portrait owner is unknown');
     const hit = await route.nativeHitTest(device, pid, point, readSignal);
-    if (
-      !hit ||
-      (hit.pid !== pid && !prior) ||
-      !hit.node.rect ||
-      !(hit.node.label?.trim() || hit.node.identifier?.trim()) ||
-      hit.node.enabled === false ||
-      hit.node.visibleToUser === false
-    )
+    if (!hit || (hit.pid !== pid && !prior) || !hit.node.rect || !namedReceiver(hit.node))
       refuse('no named app receiver');
 
     // Interactive presentation can hide duplicate receivers. Compare the complete acquisition.
@@ -160,50 +208,17 @@ export function bindNativeSimulatorInput(
     const sheet = scenes.at(-1);
     const sheetPid = scenes[0]?.pid;
     if (sheet) {
-      if (!prior || !sheetPid || !sheet.rect || !sheet.pid || app === SPRINGBOARD_BUNDLE_ID)
-        refuse('no share sheet proof');
-      const remote =
-        hit.pid === sheet.pid &&
-        (sheet.pid === sheetPid
-          ? isShareControl(hit.node) || isPickerControl(hit.node)
-          : isFilesControl(hit.node));
-      const dismiss = hit.pid === pid && isShareDismiss(hit.node);
-      if ((!remote && !dismiss) || inside(sheet.rect, x, y) !== remote)
-        refuse('unverified share sheet action');
-      // The service reports scene-local frames. Keep the original hit for the second probe.
-      const local = hit.node.rect;
-      const rect = remote
-        ? { ...local, x: local.x + sheet.rect.x, y: local.y + sheet.rect.y }
-        : local;
-      const mapped = { ...hit.node, rect };
-      const matches = tree.filter((n) => n.pid === hit.pid && isSameElement(n, mapped));
-      const matched = matches[0];
-      if (!matched || matches.length !== 1 || matched.hittable !== true || !inside(rect, x, y))
-        refuse('share sheet receiver changed');
+      if (!prior) refuse('no share sheet proof');
+      const proof: ReceiverProof = { app, point, hit, ownerPid: pid, sheetPid };
+      const match = sheetReceiver(proof, tree, sheet);
       readSignal.throwIfAborted();
-      const proof: ReceiverProof = {
-        app,
-        point,
-        hit,
-        ownerPid: pid,
-        sheetPid,
-      };
-      return {
-        proof,
-        rect,
-        nodes: snapshot.nodes,
-        matched,
-      };
+      return { proof, ...match, nodes: snapshot.nodes };
     }
     const { rect } = hit.node;
     if (!inside(rect, point.x, point.y)) refuse('point outside hit');
     const matched = matchingReceiver(tree, hit, pid);
     if (!matched) refuse('receiver is absent or ambiguous');
-    if (
-      app === SPRINGBOARD_BUNDLE_ID &&
-      (!prior || hit.pid !== pid || !isSpringBoardTarget(tree, matched, pid))
-    )
-      refuse('a visible Home icon or app switcher card is required');
+    if (app === SPRINGBOARD_BUNDLE_ID) verifySystemHit(tree, matched, hit, pid, prior);
     readSignal.throwIfAborted();
 
     return { proof: { app, point, hit, ownerPid: pid }, rect, nodes: snapshot.nodes, matched };
@@ -249,62 +264,95 @@ export function bindNativeSimulatorInput(
       settledScroll: false,
     });
   }
+  type SheetTransition = 'tab' | 'open-files' | 'browse' | 'close-picker' | 'return-to-share';
+  function sheetTransition({
+    hit: { node, pid },
+    sheetPid,
+  }: ReceiverProof): SheetTransition | undefined {
+    if (isPickerControl(node) && node.role === '_UITabButton') return 'tab';
+    if (node.label === 'Save to Files') return 'open-files';
+    if (isFilesControl(node)) {
+      if (node.identifier === 'BackButton') return 'browse';
+      if (pid === sheetPid) return 'close-picker';
+      return 'return-to-share';
+    }
+    if (isShareDone(node)) return 'return-to-share';
+  }
+  function destinationProgress(
+    proof: ReceiverProof,
+    tree: readonly RawSnapshotNode[],
+    top: number | undefined,
+    transition: 'tab' | 'open-files' | 'browse',
+  ) {
+    const { node, pid } = proof.hit;
+    if (transition === 'tab') {
+      if (top !== pid) return 'changed';
+      return tree.some(
+        (n) =>
+          n.pid === pid &&
+          n.role === node.role &&
+          n.label === node.label &&
+          n.hittable &&
+          n.selected,
+      )
+        ? 'confirmed'
+        : 'pending';
+    }
+
+    const browsing = transition === 'browse';
+    if (browsing && top !== pid) return 'changed';
+    return top !== proof.sheetPid &&
+      tree.some(
+        (n) =>
+          n.pid === top && n.hittable && isFilesControl(n) && (!browsing || n.label === 'Cancel'),
+      )
+      ? 'confirmed'
+      : 'pending';
+  }
+  function sheetProgress(
+    proof: ReceiverProof,
+    tree: readonly RawSnapshotNode[],
+    transition: SheetTransition,
+  ) {
+    const scenes = shareScenes(tree, proof.ownerPid);
+    if (transition === 'close-picker' && !scenes.length) return 'confirmed';
+    if (scenes[0]?.pid !== proof.sheetPid) return 'changed';
+    const top = scenes.at(-1)?.pid;
+    if (transition !== 'close-picker' && transition !== 'return-to-share')
+      return destinationProgress(proof, tree, top, transition);
+    if (transition === 'return-to-share' && scenes.length === 1) return 'confirmed';
+    return 'pending';
+  }
+  async function readSheet(proof: ReceiverProof) {
+    try {
+      const snapshot = await capture(proof.app, signal, true);
+      const tree = readSnapshotCompleteTree(snapshot);
+      if (!tree || portraitOwner(snapshot, proof.app)?.pid !== proof.ownerPid) return null;
+      return tree;
+    } catch (error) {
+      if (
+        !(error instanceof AppError) ||
+        error.details?.snapshotRefusal !== 'remote-content-boundary'
+      )
+        throw error;
+      return undefined;
+    }
+  }
+
   // UIKit keeps the old scene visible while an extension starts or tears down.
   // Retry only observations. The tap already reached the verified process.
   async function observeShareNavigation(proof: ReceiverProof) {
-    const { node, pid } = proof.hit;
-    const tab = isPickerControl(node) && node.role === '_UITabButton';
-    const closingPicker =
-      pid === proof.sheetPid && isPickerControl(node) && node.label === 'Cancel';
-    const opening = node.label === 'Save to Files';
-    const browsing = isFilesControl(node) && node.identifier === 'BackButton';
-    if (!tab && !opening && !isFilesControl(node) && !isShareDone(node)) return;
-    const deadline = performance.now() + (opening ? 6000 : 1500);
+    const transition = sheetTransition(proof);
+    if (!transition) return;
+    const deadline = performance.now() + (transition === 'open-files' ? 6000 : 1500);
     try {
       do {
         signal.throwIfAborted();
-        try {
-          const snapshot = await capture(proof.app, signal, true);
-          const tree = readSnapshotCompleteTree(snapshot);
-          if (!tree || portraitOwner(snapshot, proof.app)?.pid !== proof.ownerPid) break;
-          const scenes = shareScenes(tree, proof.ownerPid);
-          if (closingPicker && !scenes.length) return;
-          if (scenes[0]?.pid !== proof.sheetPid) break;
-          const top = scenes.at(-1)?.pid;
-          if (tab) {
-            if (top !== pid) break;
-            if (
-              tree.some(
-                (n) =>
-                  n.pid === pid &&
-                  n.role === node.role &&
-                  n.label === node.label &&
-                  n.hittable &&
-                  n.selected,
-              )
-            )
-              return;
-          } else if (opening || browsing) {
-            if (browsing && top !== pid) break;
-            if (
-              top !== proof.sheetPid &&
-              tree.some(
-                (n) =>
-                  n.pid === top &&
-                  n.hittable &&
-                  isFilesControl(n) &&
-                  (!browsing || n.label === 'Cancel'),
-              )
-            )
-              return;
-          } else if (!closingPicker && scenes.length === 1) return;
-        } catch (error) {
-          if (
-            !(error instanceof AppError) ||
-            error.details?.snapshotRefusal !== 'remote-content-boundary'
-          )
-            throw error;
-        }
+        const tree = await readSheet(proof);
+        if (tree === null) break;
+        const state = tree && sheetProgress(proof, tree, transition);
+        if (state === 'confirmed') return;
+        if (state === 'changed') break;
         await new Promise((resolve) => setTimeout(resolve, 75));
       } while (performance.now() < deadline);
       throw new AppError(
@@ -424,41 +472,7 @@ export function bindNativeSimulatorInput(
       ...(type === 'TextView' ? { multiline: true as const } : {}),
     };
   }
-  async function resolveFill(app: string, point: Point, field: ElementTextTarget, text: string) {
-    if (field.role !== 'WebAccessibilityObjectWrapper') {
-      if (!field.identifier) refuse('no field identifier');
-      const fill = appField(field.identifier, field.type);
-      validateSimulatorText(text, fill);
-      const snapshot = fill.multiline ? await capture(app, signal, true) : undefined;
-      if (snapshot) {
-        const owner = portraitOwner(snapshot, app);
-        const tree = readSnapshotCompleteTree(snapshot);
-        if (!owner || !tree || field.pid !== owner.pid) refuse('text view owner changed');
-        const view = tree.find((n) => n.identifier === fill.identifier);
-        if (view?.focused) {
-          // UIKit can return no hit inside a focused text view after Return.
-          // No tap is needed. The sender checks the first responder before every edit.
-          const focus = focusedField(snapshot, owner.pid);
-          if (
-            !focus ||
-            !('identifier' in focus) ||
-            focus.identifier !== fill.identifier ||
-            !focus.multiline ||
-            view.pid !== owner.pid ||
-            view.role !== 'UITextView' ||
-            view.visibleToUser === false ||
-            !view.rect ||
-            !inside(view.rect, point.x, point.y) ||
-            !isSameElement(view, field)
-          )
-            refuse('focused text view changed');
-          return { ownerPid: owner.pid, fill };
-        }
-      }
-      const { proof, matched } = await identifiedReceiver(app, point, fill.identifier, snapshot);
-      if (matched.type !== field.type) refuse('field type changed');
-      return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
-    }
+  async function resolveWebFill(app: string, point: Point, field: ElementTextTarget, text: string) {
     const snapshot = await capture(app, signal, true);
     const tree = readSnapshotCompleteTree(snapshot);
     if (!tree) refuse('no complete web field tree');
@@ -476,6 +490,73 @@ export function bindNativeSimulatorInput(
     const fill = webField(matched, proof.ownerPid, tree);
     validateSimulatorText(text, fill);
     return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
+  }
+
+  function verifyFocusedView(
+    snapshot: SnapshotResult,
+    pid: number,
+    identifier: string,
+    view: RawSnapshotNode,
+    point: Point,
+    field: ElementTextTarget,
+  ) {
+    // UIKit can return no hit inside a focused text view after Return.
+    // No tap is needed. The sender checks the first responder before every edit.
+    const focus = focusedField(snapshot, pid);
+    if (
+      !focus ||
+      !('identifier' in focus) ||
+      focus.identifier !== identifier ||
+      !focus.multiline ||
+      view.pid !== pid ||
+      view.role !== 'UITextView' ||
+      view.visibleToUser === false ||
+      !view.rect ||
+      !inside(view.rect, point.x, point.y) ||
+      !isSameElement(view, field)
+    )
+      refuse('focused text view changed');
+  }
+  async function resolveFill(app: string, point: Point, field: ElementTextTarget, text: string) {
+    if (field.role === 'WebAccessibilityObjectWrapper')
+      return await resolveWebFill(app, point, field, text);
+    if (!field.identifier) refuse('no field identifier');
+    const fill = appField(field.identifier, field.type);
+    validateSimulatorText(text, fill);
+    const snapshot = fill.multiline ? await capture(app, signal, true) : undefined;
+    if (snapshot) {
+      const owner = portraitOwner(snapshot, app);
+      const tree = readSnapshotCompleteTree(snapshot);
+      if (!owner || !tree || field.pid !== owner.pid) refuse('text view owner changed');
+      const view = tree.find((n) => n.identifier === fill.identifier);
+      if (view?.focused) {
+        verifyFocusedView(snapshot, owner.pid, fill.identifier, view, point, field);
+        return { ownerPid: owner.pid, fill };
+      }
+    }
+    const { proof, matched } = await identifiedReceiver(app, point, fill.identifier, snapshot);
+    if (matched.type !== field.type) refuse('field type changed');
+    return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
+  }
+  function verifyTapOptions(
+    options: Parameters<NonNullable<PlatformRuntimeOperations['tapPoint']>>[0]['options'],
+    surface: string | undefined,
+  ) {
+    if (
+      options.button !== 'primary' ||
+      options.count !== 1 ||
+      !Number.isInteger(options.holdMs) ||
+      options.holdMs < 0 ||
+      options.holdMs > MAX_CONTACT_DURATION_MS ||
+      options.doubleTap ||
+      options.jitterPx ||
+      options.intervalMs ||
+      (options.surface !== undefined && options.surface !== surface)
+    )
+      refuse('only single primary taps are supported');
+  }
+  function appTextType(type: string | undefined) {
+    return type === 'TextField' || type === 'SecureTextField' || type === 'TextView';
   }
   function focusedField(snapshot: SnapshotResult, pid: number) {
     const nodes = readSnapshotCompleteTree(snapshot) ?? snapshot.nodes;
@@ -635,7 +716,7 @@ export function bindNativeSimulatorInput(
           'sheetPid' in proof ||
           proof.hit.pid !== proof.ownerPid ||
           !identifier?.trim() ||
-          (type !== 'TextField' && type !== 'SecureTextField' && type !== 'TextView') ||
+          !appTextType(type) ||
           tree?.filter((n) => n.identifier === identifier).length !== 1
         )
           refuse('focus requires one identified app field');
@@ -769,18 +850,7 @@ export function bindNativeSimulatorInput(
           proof.point.y !== point.y
         )
           refuse('no matching live receiver probe');
-        if (
-          options.button !== 'primary' ||
-          options.count !== 1 ||
-          !Number.isInteger(options.holdMs) ||
-          options.holdMs < 0 ||
-          options.holdMs > MAX_CONTACT_DURATION_MS ||
-          options.doubleTap ||
-          options.jitterPx ||
-          options.intervalMs ||
-          (options.surface !== undefined && options.surface !== execution?.surface)
-        )
-          refuse('only single primary taps are supported');
+        verifyTapOptions(options, execution?.surface);
         if (
           (proof.ownerPid !== proof.hit.pid ||
             proof.sheetPid ||

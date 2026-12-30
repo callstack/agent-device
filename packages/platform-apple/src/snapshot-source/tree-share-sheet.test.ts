@@ -90,8 +90,7 @@ test('share sheets require a verified scene, local coordinates and a selector pr
         [children]: [wrap('_UISceneHostingView', wrap('_UIScenePresentationView', remote))],
       });
     }
-    if (options.files) {
-      const f = options.files;
+    function addFiles(f: NonNullable<typeof options.files>) {
       const button = {
         ...action,
         [application]: f.back ? 'UIAccessibilityBackButtonElement' : '_UIButtonBarButton',
@@ -123,6 +122,7 @@ test('share sheets require a verified scene, local coordinates and a selector pr
         wrap('UIView', wrap('_UISceneHostingView', wrap('_UIScenePresentationView', remote))),
       );
     }
+    if (options.files) addFiles(options.files);
     return decodeSnapshotBridgeTree(
       app,
       { truncated: options.truncated ?? false, refuseShareSheet: options.proof ?? false },

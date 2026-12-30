@@ -115,6 +115,15 @@ export function releaseSpeculativeRunner(
     .catch(() => {});
 }
 
+function recordOpenObservation(timing: MutableOpenTiming, observed: LaunchObservation | undefined) {
+  if (observed) {
+    timing.postOpenObservation = observed.observation;
+    if (observed.observation === 'probe-failed') {
+      timing.postOpenObservationFailure = observed.failure;
+    }
+  }
+}
+
 /**
  * Lets the opened app become observable before the open returns. A local Simulator asks its AX
  * bridge once the app's discovery settles, bounded by the discovery's own deadline and the
@@ -189,12 +198,7 @@ export async function settleAppleOpen(
   if (localIosSimulator && observed?.observation !== 'observable') {
     await host.clock.sleep(POST_OPEN_SETTLE_MS, binding.signal);
   }
-  if (observed) {
-    timing.postOpenObservation = observed.observation;
-    if (observed.observation === 'probe-failed') {
-      timing.postOpenObservationFailure = observed.failure;
-    }
-  }
+  recordOpenObservation(timing, observed);
   timing.postOpenSettleDurationMs = Math.max(0, Date.now() - startedAtMs);
   // `applyAttemptReport` keeps the two arms exclusive, so this picks the final state directly.
   if (report) return report;

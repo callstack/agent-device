@@ -91,6 +91,17 @@ export function createLaunchObservationProbe(
     waitForFullScreen?: (device: DeviceInfo) => boolean;
   }>,
 ): LaunchObservationPort {
+  function transitionWindow(code: string, device: DeviceInfo) {
+    // SpringBoard animates a restored iPhone app from its card to full screen.
+    // A windowed iPad can legitimately stay smaller than the display.
+    let windowMs = LAUNCH_TRANSITION_WINDOW_MS.get(code);
+    if (deps.waitForFullScreen?.(device)) {
+      if (code === 'app-window-not-full-screen') windowMs = 1_000;
+      // Cold Settings launches can take over two seconds to replace SpringBoard.
+      if (code === 'foreground-owner-unverified') windowMs = 3_000;
+    }
+    return windowMs;
+  }
   const hint = deriveIosCaptureHint(createIosSnapshotRequest({ depth: 1, interactiveOnly: true }));
   return Object.freeze({
     awaitObservable: async (device, appBundleId, signal) => {
@@ -127,14 +138,7 @@ export function createLaunchObservationProbe(
         }
         signal.throwIfAborted();
         const { kind, code } = outcome.failure;
-        // SpringBoard animates a restored iPhone app from its card to full screen.
-        // A windowed iPad can legitimately stay smaller than the display.
-        let windowMs = LAUNCH_TRANSITION_WINDOW_MS.get(code);
-        if (deps.waitForFullScreen?.(device)) {
-          if (code === 'app-window-not-full-screen') windowMs = 1_000;
-          // Cold Settings launches can take over two seconds to replace SpringBoard.
-          if (code === 'foreground-owner-unverified') windowMs = 3_000;
-        }
+        const windowMs = transitionWindow(code, device);
         if (windowMs === undefined) return probeFailed({ source: 'bridge', kind, code });
         const now = deps.clock.now();
         deadline = Math.min(deadline ?? Number.POSITIVE_INFINITY, now + windowMs);

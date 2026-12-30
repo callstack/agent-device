@@ -357,15 +357,7 @@ export function acquireProviderKeyboard(params: ProviderKeyboardInput): {
   };
 }
 
-/**
- * The keyboard fact of a producer that reads the target app's whole in-process tree in one capture,
- * as the Simulator AX bridge does: the keyboard window is one of the app's own windows there, so a
- * complete tree with no keyboard window and no keyboard node proves absence the way a full XCTest scan
- * does. A truncated tree, or a keyboard window that exposes no keys, proves only presence.
- */
-export function observeCompleteTreeKeyboard(
-  params: Readonly<{ nodes: readonly RawSnapshotNode[]; viewport: Rect | null; complete: boolean }>,
-): SnapshotKeyboardBandFact {
+function observeCurrentKeyboard(params: ProviderKeyboardInput & { complete: boolean }) {
   let fact = observeProviderKeyboard(params);
   // UIKit may retain a dismissed keyboard below its replacement. Keep the original
   // rejection unless the remaining anchors independently prove a docked plane.
@@ -378,6 +370,19 @@ export function observeCompleteTreeKeyboard(
       fact = observeProviderKeyboard({ nodes, viewport: params.viewport });
     }
   }
+  return fact;
+}
+
+/**
+ * The keyboard fact of a producer that reads the target app's whole in-process tree in one capture,
+ * as the Simulator AX bridge does: the keyboard window is one of the app's own windows there, so a
+ * complete tree with no keyboard window and no keyboard node proves absence the way a full XCTest scan
+ * does. A truncated tree, or a keyboard window that exposes no keys, proves only presence.
+ */
+export function observeCompleteTreeKeyboard(
+  params: Readonly<{ nodes: readonly RawSnapshotNode[]; viewport: Rect | null; complete: boolean }>,
+): SnapshotKeyboardBandFact {
+  const fact = observeCurrentKeyboard(params);
   // On iOS 27 the prediction strip is a sibling of the key plane. Measure it
   // before projection, while the complete capture still has both frames.
   if (fact.kind === 'derived') {

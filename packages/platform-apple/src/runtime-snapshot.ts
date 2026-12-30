@@ -77,49 +77,28 @@ export function bindAppleSnapshotRuntime(
     const signal = captureSnapshotSignal(request.signal, input);
     return await route.captureForegroundOwner(request.device, input, signal);
   };
-  const captureSnapshot = async (input: CaptureSnapshotInput) => {
-    if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
-    if (input.options?.observeOnly === true) {
-      if (nativeOnly) throw nativeOnlySnapshotRefusal({ code: 'observe-only' });
-      return await appSnapshot.captureSnapshot(input);
+  const captureSpringBoard = async (input: CaptureSnapshotInput) => {
+    if (!nativeOnly) return await appSnapshot.captureSnapshot(input);
+    if (!route) throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
+    const systemInput = {
+      ...input,
+      options: {
+        ...input.options,
+        surface: 'springboard' as const,
+        appBundleId: SPRINGBOARD_BUNDLE_ID,
+      },
+    };
+    const signal = captureSnapshotSignal(request.signal, input);
+    if (input.forPress) {
+      if (!pressCapture || !isPressCapture(systemInput))
+        throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
+      return pressCapture(systemInput, SPRINGBOARD_BUNDLE_ID, signal);
     }
-    if (
-      isIosFamily(request.device) &&
-      (input.options?.surface ?? input.execution?.surface) === 'springboard'
-    ) {
-      if (nativeOnly) {
-        if (!route) throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
-        const systemInput = {
-          ...input,
-          options: {
-            ...input.options,
-            surface: 'springboard' as const,
-            appBundleId: SPRINGBOARD_BUNDLE_ID,
-          },
-        };
-        const signal = captureSnapshotSignal(request.signal, input);
-        if (input.forPress) {
-          if (!pressCapture || !isPressCapture(systemInput))
-            throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
-          return pressCapture(systemInput, SPRINGBOARD_BUNDLE_ID, signal);
-        }
-        return route.capture(request.device, systemInput, signal, async (_input, cause) => {
-          throw nativeOnlySnapshotRefusal(cause);
-        });
-      }
-      return await appSnapshot.captureSnapshot(input);
-    }
-    const helperSurface = isMacOs(request.device)
-      ? macOsHelperSurface(input.options?.surface, request.appBackend)
-      : undefined;
-    if (helperSurface) {
-      // The routed surface travels explicitly: an app session reaches the helper only here.
-      return await host.snapshot.captureSurface(
-        request.device,
-        { ...input.options, surface: helperSurface },
-        captureSnapshotSignal(request.signal, input),
-      );
-    }
+    return route.capture(request.device, systemInput, signal, async (_input, cause) => {
+      throw nativeOnlySnapshotRefusal(cause);
+    });
+  };
+  const captureRoutedApp = async (input: CaptureSnapshotInput) => {
     if (!route) return await appSnapshot.captureSnapshot(input);
     const signal = captureSnapshotSignal(request.signal, input);
     if (nativeOnly && pressCapture && input.options?.appBundleId && isPressCapture(input)) {
@@ -137,6 +116,32 @@ export function bindAppleSnapshotRuntime(
       if (nativeOnly) throw nativeOnlySnapshotRefusal(cause);
       return await appSnapshot.captureSnapshot(fallbackInput);
     });
+  };
+
+  const captureSnapshot = async (input: CaptureSnapshotInput) => {
+    if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
+    if (input.options?.observeOnly === true) {
+      if (nativeOnly) throw nativeOnlySnapshotRefusal({ code: 'observe-only' });
+      return await appSnapshot.captureSnapshot(input);
+    }
+    if (
+      isIosFamily(request.device) &&
+      (input.options?.surface ?? input.execution?.surface) === 'springboard'
+    ) {
+      return await captureSpringBoard(input);
+    }
+    const helperSurface = isMacOs(request.device)
+      ? macOsHelperSurface(input.options?.surface, request.appBackend)
+      : undefined;
+    if (helperSurface) {
+      // The routed surface travels explicitly: an app session reaches the helper only here.
+      return await host.snapshot.captureSurface(
+        request.device,
+        { ...input.options, surface: helperSurface },
+        captureSnapshotSignal(request.signal, input),
+      );
+    }
+    return await captureRoutedApp(input);
   };
   return Object.freeze({
     captureSnapshot,

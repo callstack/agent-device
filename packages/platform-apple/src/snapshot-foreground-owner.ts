@@ -79,6 +79,19 @@ export async function captureForegroundOwner(
   return tree ? attachSnapshotCompleteTree(snapshot, tree) : snapshot;
 }
 
+function targetsSpringBoard(input: CaptureSnapshotInput, device: DeviceInfo) {
+  return !!(
+    input.forPress &&
+    input.options?.surface === 'springboard' &&
+    input.options.appBundleId === SPRINGBOARD_BUNDLE_ID &&
+    isNativeOnlyIosSimulator(device)
+  );
+}
+function uniqueApp(apps: readonly string[]) {
+  if (apps.length === 0) throw foregroundOwnerUnprovenError('foreground-owner-not-an-app');
+  if (apps.length > 1) throw foregroundOwnerUnprovenError('foreground-owner-ambiguous');
+  return apps[0]!;
+}
 async function resolveForegroundOwnerApp(
   deps: ForegroundOwnerCaptureDeps,
   device: DeviceInfo,
@@ -92,11 +105,7 @@ async function resolveForegroundOwnerApp(
   const { isSimulatorAppOwner, listRunningIosSimulatorAppsForPid } =
     await import('./core/app-resolution.ts');
   if (expectedApp !== undefined) {
-    const systemPress =
-      input.forPress &&
-      input.options?.surface === 'springboard' &&
-      expectedApp === SPRINGBOARD_BUNDLE_ID &&
-      isNativeOnlyIosSimulator(device);
+    const systemPress = targetsSpringBoard(input, device);
     if (!systemPress && !isSimulatorAppOwner(expectedApp))
       throw foregroundOwnerUnprovenError('foreground-owner-not-an-app');
     // A named press can prove ownership in the tree read itself. Attach still needs discovery.
@@ -120,9 +129,7 @@ async function resolveForegroundOwnerApp(
     throw foregroundOwnerUnprovenError('foreground-owner-app-probe-failed');
   }
   signal.throwIfAborted();
-  if (apps.length === 0) throw foregroundOwnerUnprovenError('foreground-owner-not-an-app');
-  if (apps.length > 1) throw foregroundOwnerUnprovenError('foreground-owner-ambiguous');
-  return { appBundleId: apps[0]!, foregroundOwnerProof };
+  return { appBundleId: uniqueApp(apps), foregroundOwnerProof };
 }
 
 async function readForegroundOwner(
