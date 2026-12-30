@@ -1,6 +1,7 @@
 export type AppleImage = {
   index?: number;
   name: string;
+  bundleId?: string;
   uuid: string;
   arch?: string;
   base: bigint;
