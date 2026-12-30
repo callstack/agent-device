@@ -10,6 +10,7 @@ import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
   parseAndroidPacketId,
+  splitAndroidEntryPrefix,
 } from './network-traffic-android.ts';
 import type { BoundedRedactionResult } from './bounded-redaction.ts';
 import {
@@ -458,11 +459,8 @@ function parseNetworkLine(
     raw: line,
     line: lineNumber,
   };
-  if (backend === 'android') {
-    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, (candidate, forward) =>
-      isDifferentAndroidRequest(result, candidate, forward),
-    );
-  }
+  if (backend === 'android')
+    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, parseAndroidCandidate);
   applyNetworkProjection(result, line, maybeJson, include, shown);
   if (shown) {
     collectShownValues(result, shown);
@@ -482,35 +480,12 @@ type NetworkIdentity = Readonly<{
   originLine?: number;
 }>;
 
-const NON_ENTRY_PREFIX = /\b(?:headers?|body|payload|requestBody|responseBody)["'=: ]+/i;
-
-function isDifferentAndroidRequest(
-  current: NetworkEntry,
-  line: string,
-  forward: boolean,
-): boolean {
-  const maybeJson = parseEmbeddedNetworkJson(line);
-  const text = maybeJson ? line.slice(0, line.indexOf('{')) : line;
-  if (maybeJson && NON_ENTRY_PREFIX.test(text)) return false;
-  const url = parseNetworkUrl(text, maybeJson);
-  if (!url) return false;
-  const method = parseNetworkMethod(text, maybeJson);
-  const status = parseNetworkStatus(text, maybeJson);
-  if (!maybeJson && !method.explicit && status === undefined) {
-    if (
-      !/\b(?:url|requestUrl|request|response)["'=: ]+https?:\/\//i.test(text) ||
-      NON_ENTRY_PREFIX.test(text)
-    ) {
-      return false;
-    }
-  }
-  return !(
-    forward &&
-    current.status === undefined &&
-    status !== undefined &&
-    url === current.url &&
-    (method.value === undefined || current.method === undefined || method.value === current.method)
-  );
+function parseAndroidCandidate(line: string) {
+  const { text, json } = splitAndroidEntryPrefix(line, parseEmbeddedNetworkJson(line));
+  const url = parseNetworkUrl(text, json);
+  if (!url) return null;
+  const method = parseNetworkMethod(text, json);
+  return { text, hasJson: Boolean(json), url, method, status: parseNetworkStatus(text, json) };
 }
 
 function parseNetworkIdentity(

@@ -3,13 +3,38 @@ import { parseNetworkStatusCode, parseNetworkTimestamp } from './network-traffic
 
 const NEARBY_LINE_RADIUS = 5;
 const PACKET_SCAN_RADIUS = 12;
+const NON_ENTRY_PREFIX = /\b(?:headers?|body|payload|requestBody|responseBody)["'=: ]+/i;
+const EXPLICIT_URL_PREFIX = /\b(?:url|requestUrl|request|response)["'=: ]+https?:\/\//i;
+
+export type AndroidRequestCandidate = Readonly<{
+  text: string;
+  hasJson: boolean;
+  url: string;
+  method: Readonly<{ value?: string; explicit: boolean }>;
+  status?: number;
+}>;
+
+export function splitAndroidEntryPrefix(
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+): Readonly<{ text: string; json: Record<string, unknown> | null }> {
+  const raw = maybeJson ? line.slice(0, line.indexOf('{')) : line;
+  const cut = raw.search(NON_ENTRY_PREFIX);
+  return cut >= 0 ? { text: raw.slice(0, cut), json: null } : { text: raw, json: maybeJson };
+}
 
 export function enrichNetworkEntryFromAndroidLines(
   result: NetworkEntry,
   lines: readonly string[],
   lineIndex: number,
-  isDifferentRequest?: (line: string, forward: boolean) => boolean,
+  parseCandidate?: (line: string) => AndroidRequestCandidate | null,
 ): void {
+  const isDifferentRequest = parseCandidate
+    ? (line: string, forward: boolean): boolean => {
+        const candidate = parseCandidate(line);
+        return candidate !== null && isDifferentAndroidCandidate(result, candidate, forward);
+      }
+    : undefined;
   const nearby = collectNearbyLines(lines, lineIndex, NEARBY_LINE_RADIUS, isDifferentRequest);
   const packetId =
     result.packetId ??
@@ -43,6 +68,25 @@ export function parseAndroidPacketId(line: string): string | null {
 export function parseAndroidDurationMs(line: string): number | null {
   const match = /\b(?:duration|elapsed request\/response time, ms)[:= ]+(\d+)\b/i.exec(line);
   return match ? Number.parseInt(match[1] ?? '', 10) : null;
+}
+
+function isDifferentAndroidCandidate(
+  current: NetworkEntry,
+  candidate: AndroidRequestCandidate,
+  forward: boolean,
+): boolean {
+  if (!candidate.hasJson && !candidate.method.explicit && candidate.status === undefined) {
+    if (!EXPLICIT_URL_PREFIX.test(candidate.text)) return false;
+  }
+  return !(
+    forward &&
+    current.status === undefined &&
+    candidate.status !== undefined &&
+    candidate.url === current.url &&
+    (candidate.method.value === undefined ||
+      current.method === undefined ||
+      candidate.method.value === current.method)
+  );
 }
 
 function collectNearbyLines(

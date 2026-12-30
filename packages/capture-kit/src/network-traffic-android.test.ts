@@ -93,6 +93,8 @@ test('stops backward Android scan at a preceding request URL', () => {
 test.each([
   'POST https://api.example.com/login',
   'Request: https://api.example.com/login',
+  'POST https://api.example.com/login headers: {"Authorization":"x"}',
+  'URL: https://api.example.com/login headers: Foo=bar',
 ])('stops forward Android scan at a following request URL: %s', (nextRequest) => {
   const { dump } = readRecentNetworkTrafficFromText(
     ['GET https://api.example.com/profile', nextRequest, 'status=500 duration=90'].join('\n'),
