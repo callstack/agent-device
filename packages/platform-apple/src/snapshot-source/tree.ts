@@ -191,6 +191,9 @@ const REMOTE_ELEMENT_CLASS = 'AXRemoteElement';
 const EMPTY_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
 const WEB_VIEW_TYPE = 'WebView';
 const SCENE_HOSTING_VIEW_CLASS = '_UISceneHostingView';
+const MAX_DESCENDANT_LABEL_DEPTH = 4;
+const DESCENDANT_LABEL_TYPES = new Set(['Cell', 'Button']);
+const TEXT_ENTRY_TYPES = new Set(['TextField', 'SecureTextField', 'SearchField', 'TextView']);
 
 export function decodeSnapshotBridgeTree(
   tree: unknown,
@@ -232,6 +235,7 @@ export function decodeSnapshotBridgeTree(
   if (viewport.kind === 'reported') {
     publishDerivedHittability(nodes, viewport.rect);
   }
+  publishDerivedDescendantLabels(nodes);
   return {
     nodes,
     maxTraversalDepth,
@@ -420,6 +424,33 @@ function publishDerivedHittability(nodes: RawSnapshotNode[], viewport: Rect): vo
     node.hittable =
       node.parentIndex !== undefined &&
       isGeometricallyActionable(node.enabled !== false, node.rect, viewport);
+  }
+}
+
+/**
+ * Stamp a descendant's label onto an unlabelled `Cell` or `Button`, matching the XCTest runner's
+ * bounded depth-4 label aggregation (`aggregatedLabel` in `RunnerTests+SnapshotAcquisition.swift`)
+ * without naming unlabelled wrapper nodes or crossing text-entry boundaries (#5641, #6052).
+ */
+function publishDerivedDescendantLabels(nodes: RawSnapshotNode[]): void {
+  for (const node of nodes) {
+    const label = node.label?.trim();
+    if (!label) continue;
+    let ancestorIndex = node.parentIndex;
+    for (let distance = 1; distance <= MAX_DESCENDANT_LABEL_DEPTH; distance += 1) {
+      if (ancestorIndex === undefined) break;
+      const ancestor = nodes[ancestorIndex];
+      if (!ancestor) break;
+      if (ancestor.type !== undefined && TEXT_ENTRY_TYPES.has(ancestor.type)) break;
+      if (
+        ancestor.type !== undefined &&
+        DESCENDANT_LABEL_TYPES.has(ancestor.type) &&
+        !ancestor.label?.trim()
+      ) {
+        ancestor.label = label;
+      }
+      ancestorIndex = ancestor.parentIndex;
+    }
   }
 }
 
