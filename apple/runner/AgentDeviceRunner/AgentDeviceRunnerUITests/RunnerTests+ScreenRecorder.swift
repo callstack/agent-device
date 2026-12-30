@@ -356,7 +356,7 @@ extension RunnerTests {
       NSLog("AGENT_DEVICE_RUNNER_RECORDING_FRAME_EXCEPTION=%@", exception)
       return nil
     }
-    guard issues.isEmpty, case .success(let captured) = outcome else {
+    guard case .success(let captured) = outcome else {
       return nil
     }
     return captured.image
