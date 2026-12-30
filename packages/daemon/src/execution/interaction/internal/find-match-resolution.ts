@@ -1,5 +1,5 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
+import type { PublicPlatform } from '@agent-device/kernel/device';
 import {
   narrowFindMatches,
   type FindAction,
@@ -35,7 +35,7 @@ export function resolveFindMatch(params: {
   action: FindAction['kind'];
   selectorExpression: string | null;
   flags: DaemonRequest['flags'];
-  platform: Platform | PublicPlatform;
+  platform: PublicPlatform;
 }): FindMatchResult {
   const { nodes, locator, query, action, selectorExpression, flags, platform } = params;
   // #1625: selector-shaped and text-shaped queries share ONE ambiguity

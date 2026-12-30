@@ -227,3 +227,30 @@ test('respects own label, depth cap of 4, and editable text-entry boundary (#564
   assert.equal(resolve(nodes, 'role=button label=Depth5'), null);
   assert.equal(resolve(nodes, 'role=cell label="Vertical scroll bar, 1 page"'), null);
 });
+
+test('normal match wins without falling back to unlabelled containers (#6052)', () => {
+  const nodes: SnapshotNode[] = [
+    node({ index: 0, type: 'XCUIElementTypeApplication', depth: 0 }),
+    node({
+      index: 1,
+      parentIndex: 0,
+      type: 'XCUIElementTypeCell',
+      label: 'John Appleseed',
+      depth: 1,
+    }),
+    node({ index: 2, parentIndex: 0, type: 'XCUIElementTypeCell', depth: 1 }),
+    node({
+      index: 3,
+      parentIndex: 2,
+      type: 'XCUIElementTypeStaticText',
+      label: 'John Appleseed',
+      depth: 2,
+    }),
+  ];
+
+  assert.deepEqual(
+    listMatches(nodes, 'role=cell label="John Appleseed"').map((n) => n.index),
+    [1],
+  );
+  assert.equal(resolve(nodes, 'role=cell label="John Appleseed"')?.node.index, 1);
+});

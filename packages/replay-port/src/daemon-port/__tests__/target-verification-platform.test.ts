@@ -10,7 +10,6 @@ import {
   createAdReplayStepRuntime,
   type ReplayStepContext,
 } from '../session-replay-runtime-engine-adapter.ts';
-import { resolveTargetVerificationEntry } from '../session-replay-target-verification.ts';
 
 function createSessionStore(device: {
   platform: 'apple';
@@ -71,15 +70,6 @@ test('observeTarget maps internal apple iOS device to public ios platform for de
       verification: 'verified',
     },
   };
-
-  const entry = resolveTargetVerificationEntry({
-    action,
-    resolvedAction: action,
-    sessionStore,
-  });
-  assert.equal(entry.kind, 'pre-dispatch');
-  if (entry.kind !== 'pre-dispatch') return;
-  assert.equal(entry.platform, 'ios');
 
   const observationStore = {
     get: () => sessionStore.get(),

@@ -195,12 +195,15 @@ function collectMatches(
   platform: Platform | PublicPlatform,
   requireRect: boolean,
 ): SnapshotNode[] {
-  const descendantLabels =
-    platform === 'ios' ? resolveDescendantLabelContext(nodes, selector) : null;
+  const normalMatches = nodes.filter((node) => {
+    if (requireRect && !node.rect) return false;
+    return matchesSelector(node, selector, platform);
+  });
+  if (normalMatches.length > 0 || platform !== 'ios') return normalMatches;
+  const descendantLabels = resolveDescendantLabelContext(nodes, selector);
+  if (!descendantLabels) return normalMatches;
   return nodes.filter((node) => {
     if (requireRect && !node.rect) return false;
-    if (matchesSelector(node, selector, platform)) return true;
-    if (!descendantLabels) return false;
     if (node.label?.trim()) return false;
     if (!matchesSelector(node, descendantLabels.selectorWithoutLabel, platform)) return false;
     const derived =
