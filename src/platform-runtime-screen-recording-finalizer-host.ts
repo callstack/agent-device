@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, errorMessage } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { SCREEN_RECORDING_OUTPUT_REASONS } from '@agent-device/contracts/screen-recording-runtime';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
@@ -34,7 +34,9 @@ async function finalizeScreenRecording(
   input: Parameters<ScreenRecordingRuntimeHost['finalize']['complete']>[0],
 ) {
   const finalizeDeadline = startRecordingOverlayBudget();
-  await waitForStableFile(input.outputPath);
+  if (input.outputWritten !== true) {
+    await waitForStableFile(input.outputPath);
+  }
   if (!(await waitForPlayableVideo(input.outputPath, { host, deadline: finalizeDeadline }))) {
     throw unplayableRecording(input.outputPath);
   }
@@ -74,7 +76,7 @@ async function overlayTouches(
   } catch (error) {
     return {
       telemetryPath,
-      overlayWarning: `failed to overlay recording touches: ${error instanceof Error ? error.message : String(error)}`,
+      overlayWarning: `failed to overlay recording touches: ${errorMessage(error)}`,
     };
   }
 }

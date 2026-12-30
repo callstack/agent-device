@@ -68,7 +68,9 @@ test('serves the export from a copy of the collected chunk and retires the copy'
   const host = recordingHost({
     files,
     finalize: {
-      complete: async ({ outputPath, startedAt }: { outputPath: string; startedAt?: number }) => {
+      complete: async (input: { outputPath: string; startedAt?: number }) => {
+        expect(input).toHaveProperty('outputWritten', true);
+        const { outputPath, startedAt } = input;
         expect(files.exists(outputPath)).toBe(true);
         finalizedStartedAt = startedAt;
         return {};
