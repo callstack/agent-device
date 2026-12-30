@@ -1,5 +1,21 @@
 import { appBundleId, setup, refused, delivered, node } from './bind.fixtures.ts';
-import { test, expect } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
+const delay = vi.hoisted(() =>
+  vi.fn(async (ms: number) => {
+    vi.advanceTimersByTime(ms);
+  }),
+);
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: delay,
+}));
+beforeEach(() => {
+  delay.mockReset();
+  vi.useFakeTimers({ toFake: ['performance'] });
+  return () => {
+    vi.useRealTimers();
+  };
+});
 const bar = { ...node, type: 'NavigationBar', identifier: 'Details' };
 const button = {
   ...node,
@@ -16,22 +32,31 @@ function binding() {
   b.nativeHitTest.mockResolvedValue({ pid: 13, node: button });
   return b;
 }
-test('Back sends one verified contact and requires two observations of the destination', async () => {
-  const b = binding();
-  const destination = [{ ...bar, identifier: 'Inbox' }];
-  const initial = await b.captureForegroundOwner();
-  const after = await setup(destination, destination).captureForegroundOwner();
-  const transition = [...tree, ...destination];
-  const moving = await setup(transition, transition).captureForegroundOwner();
-  b.captureForegroundOwner
-    .mockResolvedValueOnce(initial)
-    .mockResolvedValueOnce(moving)
-    .mockResolvedValue(after);
-  await b.back(input);
-  expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
-  expect(delivered).toHaveBeenCalledOnce();
-  expect(b.captureForegroundOwner).toHaveBeenCalledTimes(5);
-});
+test.each([150, 149])(
+  'Back sends one contact and confirms the destination when the 150 ms wait lasts %i ms',
+  async (elapsed) => {
+    const b = binding();
+    const destination = [{ ...bar, identifier: 'Inbox' }];
+    const initial = await b.captureForegroundOwner();
+    const after = await setup(destination, destination).captureForegroundOwner();
+    const transition = [...tree, ...destination];
+    const moving = await setup(transition, transition).captureForegroundOwner();
+    b.captureForegroundOwner
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(moving)
+      .mockResolvedValue(after);
+    b.captureForegroundOwner.mockClear();
+    delay.mockImplementation(async (ms) => {
+      vi.advanceTimersByTime(ms === 150 && delay.mock.calls.length === 3 ? elapsed : ms);
+    });
+    await b.back(input);
+    const waits = elapsed === 150 ? [50, 50, 150] : [50, 50, 150, 150];
+    expect(delay.mock.calls.map(([ms]) => ms)).toEqual(waits);
+    expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
+    expect(delivered).toHaveBeenCalledOnce();
+    expect(b.captureForegroundOwner).toHaveBeenCalledTimes(1 + waits.length);
+  },
+);
 test('Back refuses an absent, covered, foreign or ambiguous system button', async () => {
   for (const nodes of [
     [bar],
