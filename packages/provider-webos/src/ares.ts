@@ -1,7 +1,7 @@
 import path from 'node:path';
 
 import { runCmd, runCmdBackground } from '@agent-device/host-kit/command';
-import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
+import { Deadline, pollUntilSettled, sleep } from '@agent-device/host-kit/retry';
 import { AppError, asAppError, errorMessage } from '@agent-device/kernel/errors';
 import { listTargets, withTunnelRemoval, type PageTunnel } from '@agent-device/tv-cdp';
 
@@ -69,14 +69,30 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
       let collecting = true;
       let spawnError: unknown;
       let inspectorError: unknown;
-      const collect = (chunk: Buffer) => {
-        if (collecting) output += chunk;
+      const startup = new AbortController();
+      let port: number | undefined;
+      const collectStream = () => {
+        let pending = '';
+        return (chunk: Buffer) => {
+          if (!collecting) return;
+          output += chunk;
+          if (port) return;
+          pending += chunk;
+          const match = pending.match(/localhost:(\d+)\D/);
+          pending = pending.slice(pending.lastIndexOf('\n') + 1);
+          if (match) {
+            port = Number(match[1]);
+            startup.abort();
+          }
+        };
       };
-      wait.catch((error: unknown) => {
-        if (child.pid === undefined) spawnError = error;
-      });
-      child.stdout?.on('data', collect);
-      child.stderr?.on('data', collect);
+      wait
+        .catch((error: unknown) => {
+          if (child.pid === undefined) spawnError = error;
+        })
+        .finally(() => startup.abort());
+      child.stdout?.on('data', collectStream());
+      child.stderr?.on('data', collectStream());
       const close = async () => {
         if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
         const { promise, resolve, reject } = Promise.withResolvers<void>();
@@ -114,8 +130,13 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
         }
       };
 
+      const deadline = Deadline.fromTimeoutMs(timeoutMs);
+      await sleep(
+        deadline.remainingMs(),
+        signal ? AbortSignal.any([signal, startup.signal]) : startup.signal,
+      );
       const { value: target } = await pollUntilSettled({
-        deadline: Deadline.fromTimeoutMs(timeoutMs),
+        deadline,
         intervalMs: 500,
         signal,
         settled: (found) => found !== undefined,
@@ -126,7 +147,6 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
               hint: `Check that ${device} is reachable with ares-setup-device and in Developer Mode.`,
             });
           }
-          const port = Number(output.match(/localhost:(\d+)/)?.[1]);
           return port ? await appTarget(port) : undefined;
         },
       }).catch(failAfterClose);
