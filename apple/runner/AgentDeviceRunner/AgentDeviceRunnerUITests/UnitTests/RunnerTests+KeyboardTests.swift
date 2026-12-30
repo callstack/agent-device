@@ -118,10 +118,9 @@ extension RunnerTests {
     let root = ElementAttributesFixture(.application, viewport, children: [keyboardWindow, assistantWindow])
 
     XCTAssertEqual(
-      captureKeyboardBandFact(
-        snapshot: root,
-        viewport: .reported(box: viewport, interfaceOrientation: RunnerInterfaceOrientation.landscapeRight),
-        deadline: .distantFuture
+      captureKeyboardBandOnDisplay(
+        snapshot: root, window: viewport, displaySize: native.size,
+        orientation: RunnerInterfaceOrientation.landscapeRight
       ),
       .visible(CGRect(x: 75, y: 154, width: 724, height: 246))
     )
@@ -136,9 +135,11 @@ extension RunnerTests {
     let host = ElementAttributesFixture(.other, native, children: [badKeyboard])
     let window = ElementAttributesFixture(.window, native, children: [host])
     let root = ElementAttributesFixture(.application, viewport, children: [window])
-    let reported = SnapshotViewport.reported(box: viewport, interfaceOrientation: RunnerInterfaceOrientation.landscapeRight)
     XCTAssertEqual(
-      captureKeyboardBandFact(snapshot: root, viewport: reported, deadline: .distantFuture),
+      captureKeyboardBandOnDisplay(
+        snapshot: root, window: viewport, displaySize: native.size,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      ),
       .unmeasurable(RunnerKeyboardBandReason.unusableFrame)
     )
 
@@ -148,7 +149,10 @@ extension RunnerTests {
     let validWindow = ElementAttributesFixture(.window, native, children: [validHost])
     let validRoot = ElementAttributesFixture(.application, viewport, children: [validWindow])
     XCTAssertEqual(
-      captureKeyboardBandFact(snapshot: validRoot, viewport: reported, deadline: .distantFuture),
+      captureKeyboardBandOnDisplay(
+        snapshot: validRoot, window: viewport, displaySize: native.size,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      ),
       .visible(CGRect(x: 75, y: 198, width: 724, height: 202))
     )
   }
@@ -181,15 +185,19 @@ extension RunnerTests {
   }
 
   @MainActor
-  func testCapturedKeyboardBandExcludesAKeyboardBelowTheViewport() {
+  func testCapturedKeyboardBandExcludesAKeyboardBelowTheDisplay() {
     let viewport = CGRect(x: 0, y: 0, width: 393, height: 852)
     let keyboard = ElementAttributesFixture(.keyboard, CGRect(x: 0, y: 852, width: 393, height: 270))
     let root = ElementAttributesFixture(.application, viewport, children: [keyboard])
 
-    let fact = captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture)
+    let fact = captureKeyboardBandOnDisplay(snapshot: root, window: viewport)
     XCTAssertEqual(fact, .offscreen)
     XCTAssertEqual(fact?.payload.kind, "absent")
     XCTAssertEqual(fact?.allowsFocusedInputRecovery, true)
+    XCTAssertEqual(
+      captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
+      .visible(keyboard.frame)
+    )
     XCTAssertEqual(
       captureKeyboardBandFact(snapshot: root, viewport: .missing(reason: .notProvided), deadline: .distantFuture),
       .visible(keyboard.frame)
@@ -206,7 +214,7 @@ extension RunnerTests {
     for children in [[keyboard, assistant], [assistant, keyboard]] {
       let root = ElementAttributesFixture(.application, viewport, children: children)
       XCTAssertEqual(
-        captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
+        captureKeyboardBandOnDisplay(snapshot: root, window: viewport),
         .visible(assistant.frame)
       )
     }
@@ -221,7 +229,7 @@ extension RunnerTests {
     )
     let root = ElementAttributesFixture(.application, viewport, children: [keyboard, assistant])
     XCTAssertEqual(
-      captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
+      captureKeyboardBandOnDisplay(snapshot: root, window: viewport),
       .visible(keyboard.frame)
     )
   }
@@ -236,11 +244,39 @@ extension RunnerTests {
       for windows in [[usable, stale], [stale, usable]] {
         let root = ElementAttributesFixture(.application, viewport, children: windows)
         XCTAssertEqual(
-          captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
+          captureKeyboardBandOnDisplay(snapshot: root, window: viewport),
           .visible(frame)
         )
       }
     }
+  }
+
+  @MainActor
+  func testCapturedKeyboardBandKeepsAKeyboardBelowAPlacedWindow() {
+    let window = CGRect(x: 224, y: 207, width: 386, height: 682)
+    let keyboard = ElementAttributesFixture(.keyboard, CGRect(x: 0, y: 925, width: 834, height: 282))
+    let root = ElementAttributesFixture(.application, window, children: [keyboard])
+    XCTAssertEqual(
+      captureKeyboardBandOnDisplay(snapshot: root, window: window, displaySize: CGSize(width: 834, height: 1210)),
+      .visible(keyboard.frame)
+    )
+  }
+
+  @MainActor
+  private func captureKeyboardBandOnDisplay(
+    snapshot: XCUIElementSnapshot,
+    window: CGRect,
+    displaySize: CGSize? = nil,
+    orientation: Int = RunnerInterfaceOrientation.portrait
+  ) -> RunnerKeyboardBandFact? {
+    let cached = mainOwned.soleDisplayPortraitSize
+    defer { mainOwned.soleDisplayPortraitSize = cached }
+    mainOwned.soleDisplayPortraitSize = displaySize ?? window.size
+    return captureKeyboardBandFact(
+      snapshot: snapshot,
+      viewport: .reported(box: window, interfaceOrientation: orientation),
+      deadline: .distantFuture
+    )
   }
 
   @MainActor

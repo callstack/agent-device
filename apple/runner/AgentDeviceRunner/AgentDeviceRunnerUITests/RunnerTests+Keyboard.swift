@@ -161,6 +161,14 @@ extension RunnerTests {
 #endif
   }
 
+  @MainActor
+  private func keyboardDisplayFrame(viewport: SnapshotViewport) -> CGRect? {
+    guard case .reported(_, let interfaceOrientation) = viewport else { return nil }
+    let size = requestLitPanel.map { CGSize(width: $0.widthPt, height: $0.heightPt) } ?? commandSoleScreenSize()
+    return SurfaceGeometry.panelFrame(nativeSize: size, orientation: interfaceOrientation)
+  }
+
+  @MainActor
   private func keyboardBandFact(snapshot: XCUIElementSnapshot, viewport: SnapshotViewport) -> RunnerKeyboardBandFact {
     // A live exists/frame pair can race keyboard dismissal after the tree was captured.
     var pending: [(XCUIElementSnapshot, SnapshotGeometrySpace, String?)] = [(snapshot, .appOrientation, nil)]
@@ -168,6 +176,7 @@ extension RunnerTests {
     var assistantFrame = CGRect.null
     var sawUnusableKeyboard = false
     var sawOffscreenKeyboard = false
+    let displayFrame = keyboardDisplayFrame(viewport: viewport)
     while let (node, inheritedSpace, parentType) = pending.popLast() {
       let type = elementTypeName(node.elementType)
       let space = SnapshotGeometrySpace.space(
@@ -185,8 +194,8 @@ extension RunnerTests {
         if isKeyboard { sawUnusableKeyboard = true }
         continue
       }
-      // A minimized keyboard can still have a full-sized frame just below the viewport.
-      if let bounds = viewport.rect, !SnapshotGeometry.isPositiveFinite(frame.intersection(bounds)) {
+      // A minimized keyboard can still have a full-sized frame just below the display.
+      if let bounds = displayFrame, !SnapshotGeometry.isPositiveFinite(frame.intersection(bounds)) {
         if isKeyboard { sawOffscreenKeyboard = true }
         continue
       }
