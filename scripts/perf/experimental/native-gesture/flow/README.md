@@ -1199,3 +1199,23 @@ A truncated input left the previous value intact. The writer's loader trace
 and the running bridge's image map contained no XCT or XCUI images. No runner
 was installed or running. The app itself loaded Apple's XCTTargetBootstrap,
 so this evidence is limited to the inspected automation processes.
+
+## Back and action names, 2026-12-30
+
+Set the fixture's Documents/scenario to `navigation` before launch. The
+Details screen has a UIKit system back button and a Message label with two
+custom actions. The Inbox root has neither.
+
+On a disposable SimLock slim iPhone 17 with iOS 27.0, the native-only checkout
+CLI returned Reply and Archive with `snapshot -i --actions`. A plain snapshot
+omitted them. After `back --in-app`, `snapshot --actions` showed Inbox with
+no actions. Another `back` returned `back_swipe_not_dispatched`. The app
+recorded one down and one lift at (38, 84) and no action invocation.
+No XCTest runner appeared in the installed apps or job list. The fixture
+itself loaded Apple's XCTTargetBootstrap.
+
+The first implementation reported an unverified outcome after a successful
+pop. The revised check allows transient ambiguous bars between observations,
+but only two stable reads of the destination confirm a pop. Six pops passed
+across the initial and reusable fixtures, including four with `--system`.
+This does not test custom navigation bars, edge swipes or iPad interaction.

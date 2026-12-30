@@ -52,7 +52,9 @@ export const surfaceHostExecutables = IOS_SYSTEM_SURFACE_HOSTS.map(
   (host) => host.processExecutable,
 );
 
-export function bridgeAcquisition(): Extract<SnapshotSourceOutcome, { stage: 'acquired' }> {
+export function bridgeAcquisition(
+  customActions = false,
+): Extract<SnapshotSourceOutcome, { stage: 'acquired' }> {
   return {
     stage: 'acquired',
     acquisition: {
@@ -63,7 +65,7 @@ export function bridgeAcquisition(): Extract<SnapshotSourceOutcome, { stage: 'ac
         rawTraversalDepth: null,
         regularPresentedDepth: null,
         interactiveOnly: false,
-        customActions: false,
+        customActions,
         acquisitionIntent: 'full',
       },
       nodes: [{ index: 0, type: 'Application' }],

@@ -166,6 +166,7 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
   SnapshotBridgeRead read = {
     .maxDepth = maxDepth,
     .maxNodes = maxNodes,
+    .customActions = [request[@"customActions"] isEqual:@YES],
     .nativeLevelsHint = nativeLevelsHint,
     .maxDurationMs = maxDurationMs,
     .requireFullScreenWindow = requireFullScreenWindow,

@@ -91,12 +91,7 @@ const bindRuntime = async (device: DeviceInfo) =>
 
 test('operations that need the runner are refused at admission and left unbound', async () => {
   const { facts, operations } = await bindRuntime(ios);
-  for (const refused of [
-    'readTextAtPoint',
-    'accessibilityAudit',
-    'prepareAppleRunner',
-    'captureSnapshotWithCustomActions',
-  ] as const) {
+  for (const refused of ['readTextAtPoint', 'accessibilityAudit', 'prepareAppleRunner'] as const) {
     expect(facts.operations[refused], refused).toMatchObject({
       available: false,
       reason: 'unsupported-device-backend',
@@ -131,6 +126,7 @@ test('operations that need the runner are refused at admission and left unbound'
     'openApplication',
     'closeApplication',
     'captureSnapshot',
+    'captureSnapshotWithCustomActions',
     'captureScreenshot',
     'findText',
     'readClipboard',
@@ -582,3 +578,19 @@ test.for([ios, ipad])(
     }
   },
 );
+
+test('only native-only sessions route --actions to the bridge', async () => {
+  const request = { options: { ...input.options, customActions: true } };
+  const source = sourceReturning(bridgeAcquisition(true));
+  const native = snapshots(source);
+  await native.captureSnapshot(request);
+  expect(source.acquire).toHaveBeenCalledWith(
+    expect.objectContaining({ hint: expect.objectContaining({ customActions: true }) }),
+  );
+  expect(native.runner).not.toHaveBeenCalled();
+  setMode(undefined);
+  const stock = snapshots(source);
+  await stock.captureSnapshot(request);
+  expect(stock.runner).toHaveBeenCalledOnce();
+  expect(source.acquire).toHaveBeenCalledOnce();
+});

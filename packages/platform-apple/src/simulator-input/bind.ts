@@ -5,6 +5,7 @@ import {
 import { createFoldHelper } from '../foldable/fold-helper.ts';
 
 import { SPRINGBOARD_BUNDLE_ID, type NATIVE_PHONE_INPUT } from '../simulator-native-only.ts';
+import { nativeBack } from './back.ts';
 import { nativeGestures } from './gestures.ts';
 import { readSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import type {
@@ -515,6 +516,21 @@ export function bindNativeSimulatorInput(
       return result;
     },
     operations: {
+      back: async ({ options, execution }) => {
+        const app = options?.appBundleId;
+        if (!app || execution?.surface === 'springboard' || app === SPRINGBOARD_BUNDLE_ID)
+          refuse('back requires an app session');
+        await nativeBack(
+          app,
+          signal,
+          () => capture(app, signal, true),
+          async (snapshot, button, point) => {
+            const { proof, matched } = await receiver(app, point, signal, snapshot);
+            if (matched !== button || proof.sheetPid) refuse('back button is covered');
+            await press(proof, 20);
+          },
+        );
+      },
       home: () => createFoldHelper(device).pressHome(1, signal),
       appSwitcher: () => createFoldHelper(device).pressHome(2, signal),
       readAlert: (input) => alert('get', input),

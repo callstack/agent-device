@@ -34,6 +34,7 @@ export type SnapshotBridgeExchange = (
   input: Readonly<{
     limits: SnapshotSourceLimits;
     maxDepth: number;
+    customActions?: true;
     nativeLevelsHint?: number;
     /** The system surface host executables whose running process refuses the read (#2751). */
     surfaceHostExecutables?: readonly string[];
@@ -100,6 +101,7 @@ export function createSnapshotBridgeSource<Target extends SnapshotBridgeTarget>(
           const envelope = await exchange({
             limits,
             maxDepth,
+            ...(request.hint.customActions ? { customActions: true as const } : {}),
             ...(decision.nativeLevels !== undefined
               ? { nativeLevelsHint: decision.nativeLevels }
               : {}),

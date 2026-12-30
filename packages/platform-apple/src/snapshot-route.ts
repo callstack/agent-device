@@ -116,6 +116,7 @@ export function createAppleSnapshotRoute(
         !(await host.appleApplications.hasLiveRunnerSession(device, execution)),
       hasFallbackSource: (device) => !isNativeOnlyIosSimulator(device),
       observeOnlySupported: true,
+      supportsCustomActions: isNativeOnlyIosSimulator,
       circuit: { scope: 'route' },
     },
     options.systemSurfaceForeground ?? createSystemSurfaceForegroundProbe(),

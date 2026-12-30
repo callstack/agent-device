@@ -80,6 +80,8 @@ Provider Simulators, physical devices, and the other Apple platforms do not chan
 - `keyboard status` reads keyboard visibility from the foreground snapshot. `keyboard enter` requires one focused plain or secure field with a unique accessibility identifier or a verified WebKit focus. The sender checks focus again before sending Return once. A successful command does not prove that the app submitted a form.
 - Zero-delay `type` sends one Unicode event to a focused plain field. It checks the foreground process, field, value and selection before dispatch. It waits for the expected value and insertion point afterward. An `edit-unconfirmed` result may have changed the field. The helper never repeats the edit.
 - For native app fields, zero-delay `fill` requires a unique accessibility identifier on a `TextField`, `TextView` or `SecureTextField`. It checks the receiver before a focus tap. For an already focused UIKit text view, it checks the unique identifier, process and frame because the center can return no hit after Return. The sender checks the first responder and secure trait before replacement. An empty argument clears the selection. Secure fields accept printable ASCII one character at a time. The helper confirms the masked length and caret after each event. It cannot detect a same-length substitution. If confirmation fails, a partial edit can remain. Secure `type` stays unavailable because the first insertion can erase the old password.
+- With `snapshot --actions`, the native client requests custom actions in the tree read. Only the names leave the simulator. The default route keeps the runner’s bounded per-element pass.
+- On a full-screen portrait iPhone, `back` requires one UIKit system back button in one navigation bar. Both hit tests must match. Two reads at least 150 ms apart must show the destination title and the old back button must be gone. An unconfirmed tap is never repeated. This route does not swipe from the edge.
 - Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
 - `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.
 - A bridge refusal is the snapshot's answer: `native_only_simulator_snapshot_refused`, with the bridge code in `details.snapshotRefusal`.
@@ -130,7 +132,7 @@ These captures have no source in this mode:
 - An app under a system alert or another foreground owner (`foreground-owner-unverified`).
 - An app in an iPadOS window (`app-window-not-full-screen`).
 - An app whose orientation differs from its window geometry (`window-coordinate-space-unresolved`).
-- Observe-only and custom-action captures.
+- Observe-only captures.
 
 An `open` of a custom-scheme URL cannot read or answer the simulator's `Open in` prompt.
 If the app is not observable afterwards, `open` reports `launchConfirmationProbeFailure: runner`.

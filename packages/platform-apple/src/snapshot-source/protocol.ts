@@ -17,6 +17,7 @@ export const SNAPSHOT_SOURCE_WIRE_KEYS = Object.freeze([
   'maxNodes',
   'maxDurationMs',
   'maxResponseBytes',
+  'customActions',
   'nativeLevelsHint',
   'surfaceHostExecutables',
   'simulatorUdid',
@@ -55,6 +56,7 @@ export const SNAPSHOT_SOURCE_ATTRIBUTE_KEYS = Object.freeze([
   'XC_kAXXCAttributeTraits',
   'XC_kAXXCAttributeIsUserInteractionEnabled',
   'XC_kAXXCAttributeVisiblePoint',
+  'XC_kAXXCAttributeCustomActions',
   'XC_kAXXCAttributeChildren',
 ] as const);
 
@@ -220,6 +222,7 @@ export function createSnapshotBridgeDescribeRequest(
     maxNodes: number;
     maxDurationMs: number;
     maxResponseBytes: number;
+    customActions?: true;
     nativeLevelsHint?: number;
     surfaceHosts?: SnapshotBridgeSurfaceHostCheck;
     /** The guest refuses the read when the pid no longer names the process with this start time. */
@@ -239,6 +242,7 @@ export function createSnapshotBridgeDescribeRequest(
     maxNodes: input.maxNodes,
     maxDurationMs: input.maxDurationMs,
     maxResponseBytes: input.maxResponseBytes,
+    ...(input.customActions ? { customActions: true as const } : {}),
     ...(input.nativeLevelsHint !== undefined ? { nativeLevelsHint: input.nativeLevelsHint } : {}),
     ...(input.surfaceHosts
       ? {

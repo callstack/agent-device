@@ -34,6 +34,7 @@ static NSString *const kAttributePlaceholderValue = @"XC_kAXXCAttributePlacehold
 static NSString *const kAttributeIdentifier = @"XC_kAXXCAttributeIdentifier";
 static NSString *const kAttributeFrame = @"XC_kAXXCAttributeFrame";
 static NSString *const kAttributeAutomationType = @"XC_kAXXCAttributeAutomationType";
+static NSString *const kAttributeCustomActions = @"XC_kAXXCAttributeCustomActions";
 static NSString *const kAttributeTraits = @"XC_kAXXCAttributeTraits";
 static NSString *const kAttributeChildren = @"XC_kAXXCAttributeChildren";
 static NSString *const kAttributeIsUserInteractionEnabled = @"XC_kAXXCAttributeIsUserInteractionEnabled";
@@ -711,6 +712,20 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   for (NSNumber *number in attributes) {
     NSString *name = namesByNumber[number];
     if (!name) continue;
+    if ([name isEqual:kAttributeCustomActions]) {
+      // The AX dictionaries also contain activation points and opaque identifiers.
+      // Only names belong on the wire. The tree and response byte limits still apply.
+      NSMutableArray *names = [NSMutableArray array];
+      if ([attributes[number] isKindOfClass:NSArray.class]) {
+        for (id action in attributes[number]) {
+          if (![action isKindOfClass:NSDictionary.class]) continue;
+          id title = action[@"CustomActionName"];
+          if ([title isKindOfClass:NSString.class] && [title length]) [names addObject:title];
+        }
+      }
+      if (names.count) node[name] = names;
+      continue;
+    }
     id safe = [self jsonValue:attributes[number] name:name];
     if (safe) node[name] = safe;
   }
@@ -830,6 +845,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     kAttributeAutomationType,
     kAttributeTraits,
   ];
+  if (read.customActions) names = [names arrayByAddingObject:kAttributeCustomActions];
   NSArray<NSNumber *> *numbers = _attributeNumbersForNames(names);
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != names.count) {
     // The placeholder attribute is optional: a runtime whose vocabulary lacks it serves the capture

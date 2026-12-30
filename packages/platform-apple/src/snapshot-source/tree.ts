@@ -29,6 +29,7 @@ const ATTRIBUTE = Object.freeze({
   pickerPid: 'pickerPid',
   webContentPid: 'webContentPid',
   webScreenCoordinates: 'webScreenCoordinates',
+  customActions: 'XC_kAXXCAttributeCustomActions',
   children: 'XC_kAXXCAttributeChildren',
 });
 
@@ -615,6 +616,13 @@ function nodeFacts(
   parentIndex: number | undefined,
   depth: number,
 ): RawSnapshotNode {
+  const actions = value[ATTRIBUTE.customActions];
+  if (
+    actions !== undefined &&
+    (!Array.isArray(actions) || !actions.every((item) => typeof item === 'string' && item.length))
+  ) {
+    throw snapshotSourceError('malformed-tree', 'custom-actions-invalid');
+  }
   const elementClass = optionalString(value[ATTRIBUTE.elementType]);
   const baseClass = optionalString(value[ATTRIBUTE.elementBaseType]);
   const automationType = optionalInteger(value[ATTRIBUTE.automationType]);
@@ -631,6 +639,7 @@ function nodeFacts(
   const placeholder = optionalString(value[ATTRIBUTE.placeholder])?.trim();
   return {
     index,
+    ...(actions?.length ? { actions } : {}),
     ...(parentIndex === undefined ? {} : { parentIndex }),
     ...(elementTypeName(elementClass, automationType, traits)
       ? { type: elementTypeName(elementClass, automationType, traits) }

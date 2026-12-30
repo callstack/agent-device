@@ -31,6 +31,7 @@ export const NATIVE_ONLY_SIMULATOR_REASONS = {
 const NATIVE_ONLY_HINT = `The daemon runs with ${NATIVE_ONLY_ENV}, which never starts the XCTest runner. Use a daemon with another --state-dir that starts without it.`;
 
 export const NATIVE_PHONE_INPUT = [
+  'back',
   'home',
   'appSwitcher',
   'keyboardStatus',
@@ -64,6 +65,7 @@ const PHONE_INPUT: ReadonlySet<RuntimeOperationName> = new Set(NATIVE_PHONE_INPU
  */
 const NATIVELY_SERVED_RUNNER_OPERATIONS: ReadonlySet<RuntimeOperationName> = new Set([
   'writeClipboard',
+  'captureSnapshotWithCustomActions',
   'findText',
   'triggerAppEvent',
   'perfFrames',

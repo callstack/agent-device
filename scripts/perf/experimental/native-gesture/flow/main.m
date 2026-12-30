@@ -302,9 +302,33 @@ static WKWebView *webView(CGRect frame) {
 @property(nonatomic,strong) UIWindow *window;
 @end
 @implementation SceneDelegate
+- (BOOL)activate:(UIAccessibilityCustomAction *)action {
+    logEvent(@"customAction", @{@"name":action.name});
+    return YES;
+}
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)opts {
     self.window=[[FlowWindow alloc]initWithWindowScene:(UIWindowScene *)scene];
-    self.window.rootViewController=[ViewController new];
+    if ([scenario isEqual:@"navigation"]) {
+        UIViewController *inbox = [UIViewController new];
+        inbox.title = @"Inbox";
+        inbox.view.backgroundColor = UIColor.whiteColor;
+        UIViewController *details = [UIViewController new];
+        details.title = @"Details";
+        details.view.backgroundColor = UIColor.whiteColor;
+        UILabel *row = [[UILabel alloc] initWithFrame:CGRectMake(20,250,300,65)];
+        row.text = @"Message";
+        row.isAccessibilityElement = YES;
+        row.accessibilityCustomActions = @[
+            [[UIAccessibilityCustomAction alloc] initWithName:@"Reply" target:self selector:@selector(activate:)],
+            [[UIAccessibilityCustomAction alloc] initWithName:@"Archive" target:self selector:@selector(activate:)]
+        ];
+        [details.view addSubview:row];
+        UINavigationController *stack = [[UINavigationController alloc] initWithRootViewController:inbox];
+        [stack pushViewController:details animated:NO];
+        self.window.rootViewController = stack;
+    } else {
+        self.window.rootViewController=[ViewController new];
+    }
     [self.window makeKeyAndVisible];
 }
 @end

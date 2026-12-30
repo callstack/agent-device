@@ -165,6 +165,7 @@ export type SnapshotSourceChannel<Target extends SnapshotRouteTarget> = Readonly
   hasFallbackSource?(device: DeviceInfo): boolean;
   /** Whether an observe-only capture may use this source; when not, it goes to the direct fallback. */
   observeOnlySupported: boolean;
+  supportsCustomActions?: (device: DeviceInfo) => boolean;
   /**
    * How long a circuit lives. `runner-session`: the surface proof names the runner session the
    * channel reads through, a new session id swaps the circuit, and `sessionChanged` lets the channel
@@ -543,7 +544,7 @@ function routeEligibility<Target extends SnapshotRouteTarget>(
   if (input.options?.observeOnly && !channel.observeOnlySupported) return 'direct';
   return channel.servesDevice(device) &&
     Boolean(input.options?.appBundleId) &&
-    input.options?.customActions !== true &&
+    (input.options?.customActions !== true || channel.supportsCustomActions?.(device)) &&
     input.options?.preferredBackend === undefined
     ? 'bridge'
     : 'off-route';

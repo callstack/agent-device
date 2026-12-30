@@ -36,6 +36,7 @@ test('the bridge tree becomes one depth-first raw snapshot with viewport evidenc
             {
               [automationType]: 9,
               [label]: 'Continue',
+              XC_kAXXCAttributeCustomActions: ['Reply', 'Archive'],
               [frame]: { X: 20, Y: 700, Width: 120, Height: 48 },
               [children]: [],
             },
@@ -71,6 +72,7 @@ test('the bridge tree becomes one depth-first raw snapshot with viewport evidenc
       parentIndex: 1,
       type: 'Button',
       label: 'Continue',
+      actions: ['Reply', 'Archive'],
       rect: { x: 20, y: 700, width: 120, height: 48 },
       depth: 2,
       hittable: true,
@@ -506,6 +508,11 @@ test('the bridge tree rejects unknown fields, invalid frames, and bounded overfl
   assert.throws(
     () => decodeSnapshotBridgeTree({ [children]: [], unknown: true }, { truncated: false }, limits),
     /node-contains-unknown-field/,
+  );
+  const invalid = { [children]: [], XC_kAXXCAttributeCustomActions: [{}] };
+  assert.throws(
+    () => decodeSnapshotBridgeTree(invalid, { truncated: false }, limits),
+    /custom-actions-invalid/,
   );
   assert.throws(
     () =>

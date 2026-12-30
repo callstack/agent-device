@@ -36,7 +36,9 @@ agent-device diff snapshot               # Structural diff vs previous session b
 - You can read the names but not trigger them. To use an affordance, go through the element's detail
   screen, find the same control exposed as a labeled element elsewhere, or tap by coordinates from
   its rect.
-- Each merged element costs one accessibility round trip, so the pass is opt-in and capped. When it
+- In native-only simulator mode, the bridge requests action names with the tree. It does not report
+  separate per-element read counts.
+- With the XCTest runner, each merged element costs one accessibility round trip, so the pass is opt-in and capped. When it
   cannot read every candidate, the response says how many it read. A missing list on an unread
   element does not mean the element has no actions.
 - You can't combine it with `--raw`. The CLI, the Node client, and MCP all reject the pair with

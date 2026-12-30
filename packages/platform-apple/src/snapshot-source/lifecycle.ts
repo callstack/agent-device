@@ -90,6 +90,7 @@ type SnapshotBridgeRequest = Readonly<{
   bridge: SnapshotSourceBridgeBinary;
   limits: SnapshotSourceLimits;
   maxDepth: number;
+  customActions?: true;
   nativeLevelsHint?: number;
   surfaceHostExecutables?: readonly string[];
   requireFullScreenWindow?: true;
@@ -650,6 +651,7 @@ export class SnapshotBridgeManager {
       maxNodes: input.limits.maxNodes,
       maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
       maxResponseBytes: input.limits.maxResponseBytes,
+      ...(input.customActions ? { customActions: true as const } : {}),
       ...(input.nativeLevelsHint !== undefined ? { nativeLevelsHint: input.nativeLevelsHint } : {}),
       ...(input.surfaceHostExecutables
         ? {
