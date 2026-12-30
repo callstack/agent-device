@@ -459,8 +459,8 @@ function parseNetworkLine(
     line: lineNumber,
   };
   if (backend === 'android') {
-    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, (candidate) =>
-      parseNetworkIdentity(candidate, parseEmbeddedNetworkJson(candidate)),
+    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, (candidate, forward) =>
+      isDifferentAndroidRequest(result, candidate, forward),
     );
   }
   applyNetworkProjection(result, line, maybeJson, include, shown);
@@ -481,6 +481,34 @@ type NetworkIdentity = Readonly<{
   /** The opening line this identity's URL came from; it never reaches the entry. */
   originLine?: number;
 }>;
+
+const NON_ENTRY_PREFIX = /\b(?:headers?|body|payload|requestBody|responseBody)["'=: ]+/i;
+
+function isDifferentAndroidRequest(
+  current: NetworkEntry,
+  line: string,
+  forward: boolean,
+): boolean {
+  const maybeJson = parseEmbeddedNetworkJson(line);
+  const text = maybeJson ? line.slice(0, line.indexOf('{')) : line;
+  if (maybeJson && NON_ENTRY_PREFIX.test(text)) return false;
+  const url = parseNetworkUrl(text, maybeJson);
+  if (!url) return false;
+  const method = parseNetworkMethod(text, maybeJson);
+  const status = parseNetworkStatus(text, maybeJson);
+  if (!maybeJson && !method.explicit && status === undefined) {
+    if (!/\b(?:url|requestUrl)["'=: ]+https?:\/\//i.test(text) || NON_ENTRY_PREFIX.test(text)) {
+      return false;
+    }
+  }
+  return !(
+    forward &&
+    current.status === undefined &&
+    status !== undefined &&
+    url === current.url &&
+    (method.value === undefined || current.method === undefined || method.value === current.method)
+  );
+}
 
 function parseNetworkIdentity(
   line: string,

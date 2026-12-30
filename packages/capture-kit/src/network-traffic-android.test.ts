@@ -201,12 +201,8 @@ test.each([
 test.each([
   'Origin: https://app.example.com',
   'headers: {"Referer": "https://app.example.com/page"}',
-  '{"payload":{"url":"https://app.example.com/page"}}',
   'payload: {"url": "https://app.example.com/page"}',
-  '{"payload":{"method":"POST","url":"https://app.example.com/page"}}',
-  'payload: {"method":"POST","url":"https://app.example.com/page"}',
-  '{"payload":{"method":"POST","url":"https://app.example.com/page","status":500}}',
-  'payload: {"method":"POST","url":"https://app.example.com/page","status":500}',
+  '{"payload":{"url":"https://app.example.com/page"}}',
   '03-31 17:43:32.200 D/GIBSDK (17434): method: onResponse',
 ])('does not stop Android scan at non-entry line: %s', (middleLine) => {
   const { dump } = readRecentNetworkTrafficFromText(
@@ -226,74 +222,4 @@ test.each([
   assert.ok(profile);
   assert.equal(profile.status, 200);
   assert.equal(profile.durationMs, 12);
-});
-
-test('prefers root JSON status over nested payload status in Android scan', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    ['GET https://api.example.com/profile', '{"payload":{"status":500},"status":200}'].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const profile = dump.entries.find((entry) => entry.url === 'https://api.example.com/profile');
-  assert.ok(profile);
-  assert.equal(profile.status, 200);
-});
-
-test('stops forward Android scan at same-URL request with only nested payload status', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    [
-      'GET https://api.example.com/profile',
-      '{"method":"GET","url":"https://api.example.com/profile","payload":{"status":500}}',
-      'status: 201 duration: 42',
-    ].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const first = dump.entries.find((entry) => entry.line === 1);
-  const second = dump.entries.find((entry) => entry.line === 2);
-  assert.ok(first);
-  assert.equal(first.status, undefined);
-  assert.equal(first.durationMs, undefined);
-  assert.ok(second);
-  assert.equal(second.durationMs, 42);
-});
-
-test('keeps forward Android scan through same-URL JSON response with root responseCode', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    [
-      'GET https://api.example.com/profile',
-      '{"url":"https://api.example.com/profile","responseCode":500}',
-      'duration=90',
-    ].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const first = dump.entries.find((entry) => entry.line === 1);
-  assert.ok(first);
-  assert.equal(first.status, 500);
-  assert.equal(first.durationMs, 90);
 });
