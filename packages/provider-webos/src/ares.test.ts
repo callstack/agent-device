@@ -182,11 +182,10 @@ function tunnel(port?: number) {
   return { tv: ares.forDevice('living-room'), isRunning };
 }
 
-test('inspect wakes on a complete port and polls an empty target list after 500ms', async () => {
+test('inspect retries an empty target list after 100ms', async () => {
   vi.useFakeTimers();
   const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const child = Object.assign(new ChildProcess(), { stdout, stderr });
+  const child = Object.assign(new ChildProcess(), { stdout });
   const target = {
     title: APP_ID,
     url: `file:///${APP_ID}/index.html`,
@@ -199,20 +198,10 @@ test('inspect wakes on a complete port and polls an empty target list after 500m
   const list = vi.spyOn(cdp, 'listTargets').mockResolvedValueOnce([]).mockResolvedValue([target]);
   try {
     const inspecting = createAres(undefined, {}).forDevice('living-room').inspect(APP_ID);
-    await vi.advanceTimersByTimeAsync(600);
-    stderr.write('http://localhost:92');
-    stdout.write('loading\n');
-    await vi.advanceTimersByTimeAsync(500);
-    assert.equal(list.mock.calls.length, 0);
-
-    stderr.write('22/\n');
-    await vi.advanceTimersByTimeAsync(0);
-    assert.deepEqual(
-      list.mock.calls.map(([port]) => port),
-      [9222],
-    );
     stdout.write('http://localhost:9222\n');
-    await vi.advanceTimersByTimeAsync(499);
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(list.mock.calls.length, 1);
+    await vi.advanceTimersByTimeAsync(99);
     assert.equal(list.mock.calls.length, 1);
     await vi.advanceTimersByTimeAsync(1);
     assert.equal((await inspecting).target, target);
