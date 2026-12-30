@@ -10,7 +10,6 @@ import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
   parseAndroidPacketId,
-  splitAndroidEntryPrefix,
 } from './network-traffic-android.ts';
 import type { BoundedRedactionResult } from './bounded-redaction.ts';
 import {
@@ -459,8 +458,11 @@ function parseNetworkLine(
     raw: line,
     line: lineNumber,
   };
-  if (backend === 'android')
-    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, parseAndroidCandidate);
+  if (backend === 'android') {
+    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, (text) =>
+      parseNetworkUrl(text, parseEmbeddedNetworkJson(text)),
+    );
+  }
   applyNetworkProjection(result, line, maybeJson, include, shown);
   if (shown) {
     collectShownValues(result, shown);
@@ -479,14 +481,6 @@ type NetworkIdentity = Readonly<{
   /** The opening line this identity's URL came from; it never reaches the entry. */
   originLine?: number;
 }>;
-
-function parseAndroidCandidate(line: string) {
-  const { text, json } = splitAndroidEntryPrefix(line, parseEmbeddedNetworkJson(line));
-  const url = parseNetworkUrl(text, json);
-  if (!url) return null;
-  const method = parseNetworkMethod(text, json);
-  return { text, hasJson: Boolean(json), url, method, status: parseNetworkStatus(text, json) };
-}
 
 function parseNetworkIdentity(
   line: string,

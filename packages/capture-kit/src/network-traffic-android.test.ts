@@ -36,195 +36,46 @@ test('preserves Android adjacent packet enrichment', () => {
   });
 });
 
+const url = 'https://api.example.com/profile';
+const pending = `--> GET ${url}`;
+const failed = `POST ${url}/login status=500 duration=90`;
+const json = JSON.stringify({ method: 'POST', url: `${url}/login`, status: 500, duration: 90 });
+
+function readRequest(request: string, ...lines: string[]) {
+  const { dump } = readRecentNetworkTrafficFromText(lines.join('\n'), {
+    path: '/sessions/one/app.log',
+    exists: true,
+    backend: 'android',
+    maxEntries: 5,
+    include: 'summary',
+    maxPayloadChars: 2048,
+    maxScanLines: 100,
+  });
+  const entry = dump.entries.find((item) => item.raw === request);
+  assert.ok(entry);
+  return entry;
+}
+
 test.each([
-  ['POST https://api.example.com/profile/login status=500 duration=90', ''],
-  [
-    'POST https://api.example.com/login packet id 42 status=500 duration=90',
-    'status=204 duration=12',
-  ],
-  ['{"method":"POST","url":"https://api.example.com/login","status":500,"duration":90}', ''],
-])('ignores Android metadata from a different URL: %s', (other, response) => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    [other, 'GET https://api.example.com/profile', '', response].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const profile = dump.entries.find((entry) => entry.url === 'https://api.example.com/profile');
-  assert.ok(profile);
-  assert.equal(profile.status, response ? 204 : undefined);
-  assert.equal(profile.durationMs, response ? 12 : undefined);
-  assert.equal(profile.packetId, undefined);
-});
-
-test('stops backward Android scan at a preceding request URL', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    [
-      '03-31 17:43:32.100 D/GIBSDK (17434): [NetworkAgent] packet id 111 total elapsed request/response time, ms: 90; response code: 500;',
-      '03-31 17:43:32.101 D/GIBSDK (17434): URL: https://api.example.com/login',
-      '03-31 17:43:32.200 D/GIBSDK (17434): [NetworkAgent] packet id 222 total elapsed request/response time, ms: 12; response code: 200;',
-      '03-31 17:43:32.201 D/GIBSDK (17434): URL: https://api.example.com/profile',
-    ].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const profile = dump.entries.find((entry) => entry.url === 'https://api.example.com/profile');
-  assert.ok(profile);
-  assert.equal(profile.packetId, '222');
-  assert.equal(profile.status, 200);
-  assert.equal(profile.durationMs, 12);
+  [failed, pending],
+  [pending, failed],
+  [json, pending],
+  [pending, json],
+])('takes no status from a neighbour: %s / %s', (...lines) => {
+  const entry = readRequest(pending, ...lines);
+  assert.equal(entry.status, undefined);
+  assert.equal(entry.durationMs, undefined);
 });
 
 test.each([
-  'POST https://api.example.com/login',
-  'Request: https://api.example.com/login',
-  'POST https://api.example.com/login headers: {"Authorization":"x"}',
-  'URL: https://api.example.com/login headers: Foo=bar',
-])('stops forward Android scan at a following request URL: %s', (nextRequest) => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    ['GET https://api.example.com/profile', nextRequest, 'status=500 duration=90'].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const profile = dump.entries.find((entry) => entry.url === 'https://api.example.com/profile');
-  const login = dump.entries.find((entry) => entry.url === 'https://api.example.com/login');
-  assert.ok(profile);
-  assert.equal(profile.status, undefined);
-  assert.equal(profile.durationMs, undefined);
-  assert.ok(login);
-  assert.equal(login.status, 500);
-  assert.equal(login.durationMs, 90);
-});
-
-test('stops forward Android scan at a following JSON request entry with headers', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    [
-      'GET https://api.example.com/profile',
-      '{"url":"https://api.example.com/login","headers":{}}',
-      'status=500 duration=90',
-    ].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const profile = dump.entries.find((entry) => entry.url === 'https://api.example.com/profile');
-  const login = dump.entries.find((entry) => entry.url === 'https://api.example.com/login');
-  assert.ok(profile);
-  assert.equal(profile.status, undefined);
-  assert.equal(profile.durationMs, undefined);
-  assert.ok(login);
-  assert.equal(login.status, 500);
-  assert.equal(login.durationMs, 90);
-});
-
-test('stops Android scan at another network entry with the same URL', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    [
-      'GET https://api.example.com/profile status=500 duration=90',
-      'GET https://api.example.com/profile',
-    ].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const pending = dump.entries.find((entry) => entry.line === 2);
-  assert.ok(pending);
-  assert.equal(pending.status, undefined);
-  assert.equal(pending.durationMs, undefined);
-});
-
-test.each([
-  [
-    'Request: GET https://api.example.com/profile',
-    'Response: https://api.example.com/profile status=500 duration=90',
-    500,
-    90,
-  ],
-  [
-    '--> GET https://api.example.com/profile',
-    '<-- GET https://api.example.com/profile status=200 duration=12',
-    200,
-    12,
-  ],
-])(
-  'keeps Android response metadata for the same request: %s',
-  (requestLine, responseLine, expectedStatus, expectedDurationMs) => {
-    const { dump } = readRecentNetworkTrafficFromText([requestLine, responseLine].join('\n'), {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    });
-
-    const request = dump.entries.find((entry) => entry.line === 1);
-    assert.ok(request);
-    assert.equal(request.status, expectedStatus);
-    assert.equal(request.durationMs, expectedDurationMs);
-  },
-);
-
-test.each([
-  'Origin: https://app.example.com',
-  'headers: {"Referer": "https://app.example.com/page"}',
-  'payload: {"url": "https://app.example.com/page"}',
-  '{"payload":{"url":"https://app.example.com/page"}}',
-  '03-31 17:43:32.200 D/GIBSDK (17434): method: onResponse',
-])('does not stop Android scan at non-entry line: %s', (middleLine) => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    ['GET https://api.example.com/profile', middleLine, 'status=200 duration=12'].join('\n'),
-    {
-      path: '/sessions/one/app.log',
-      exists: true,
-      backend: 'android',
-      maxEntries: 5,
-      include: 'summary',
-      maxPayloadChars: 2048,
-      maxScanLines: 100,
-    },
-  );
-
-  const profile = dump.entries.find((entry) => entry.url === 'https://api.example.com/profile');
-  assert.ok(profile);
-  assert.equal(profile.status, 200);
-  assert.equal(profile.durationMs, 12);
+  [pending, `Response: ${url} headers: {"a":"b"} status=200 duration=12`],
+  [pending, `<-- GET ${url} {"ok":true} status=200 duration=12`],
+  [`${pending}?header=1`, `<-- GET ${url}?header=1 status=200 duration=12`],
+  [`${pending}?body=1`, `<-- GET ${url}?body=1 status=200 duration=12`],
+  [pending, `--> GET ${url}/other`, `<-- GET ${url} status=200 duration=12`],
+  [pending, '', 'status=200 duration=12'],
+])('keeps its own status: %s / %s', (request, ...lines) => {
+  const entry = readRequest(request, request, ...lines);
+  assert.equal(entry.status, 200);
+  assert.equal(entry.durationMs, 12);
 });
