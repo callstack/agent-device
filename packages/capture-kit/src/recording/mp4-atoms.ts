@@ -18,16 +18,22 @@ export type Mp4Atom = Readonly<{
 
 /** Locates a box by its ancestor-to-leaf type path, for example `['moov', 'mvhd']`. */
 export function findMp4Atom(filePath: string, names: readonly string[]): Mp4Atom | undefined {
-  if (names.length === 0) return undefined;
-  let fd: number | undefined;
   try {
-    fd = fs.openSync(filePath, 'r');
-    const root: Mp4Atom = { type: '', offset: 0, headerSize: 0, size: fs.fstatSync(fd).size };
-    return findDescendant(fd, root, names, 0);
+    return readMp4Atom(filePath, names);
   } catch {
     return undefined;
+  }
+}
+
+/** Like findMp4Atom, but an incomplete read cannot establish that a box is absent. */
+export function readMp4Atom(filePath: string, names: readonly string[]): Mp4Atom | undefined {
+  if (names.length === 0) return undefined;
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const root: Mp4Atom = { type: '', offset: 0, headerSize: 0, size: fs.fstatSync(fd).size };
+    return findDescendant(fd, root, names, 0);
   } finally {
-    if (fd !== undefined) fs.closeSync(fd);
+    fs.closeSync(fd);
   }
 }
 
@@ -67,16 +73,16 @@ function* childAtoms(fd: number, container: Mp4Atom): Generator<Mp4Atom> {
       return;
     offset += atom.size;
   }
+  if (offset + ATOM_HEADER_BYTES <= end) throw new Error('MP4 box scan limit reached');
 }
 
 function readAtomHeader(fd: number, offset: number, end: number): Mp4Atom | undefined {
   const header = readBytes(fd, offset, ATOM_HEADER_BYTES);
-  if (!header) return undefined;
   let size = header.readUInt32BE(0);
   let headerSize = ATOM_HEADER_BYTES;
   if (size === 1) {
+    if (offset + ATOM_HEADER_BYTES + EXTENDED_SIZE_BYTES > end) return undefined;
     const extended = readBytes(fd, offset + ATOM_HEADER_BYTES, EXTENDED_SIZE_BYTES);
-    if (!extended) return undefined;
     size = Number(extended.readBigUInt64BE(0));
     headerSize += EXTENDED_SIZE_BYTES;
   }
@@ -89,11 +95,8 @@ function readAtomHeader(fd: number, offset: number, end: number): Mp4Atom | unde
   };
 }
 
-function readBytes(fd: number, offset: number, length: number): Buffer | undefined {
+function readBytes(fd: number, offset: number, length: number): Buffer {
   const buffer = Buffer.alloc(length);
-  try {
-    return fs.readSync(fd, buffer, 0, length, offset) === length ? buffer : undefined;
-  } catch {
-    return undefined;
-  }
+  if (fs.readSync(fd, buffer, 0, length, offset) !== length) throw new Error('Short MP4 box read');
+  return buffer;
 }

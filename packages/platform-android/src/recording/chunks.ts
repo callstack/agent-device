@@ -1,6 +1,6 @@
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { provesAndroidScreenRecordTermination } from '@agent-device/contracts/screen-recording-runtime-host';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError } from '@agent-device/kernel/errors';
 import type { NativePathDisposition } from '@agent-device/contracts/recording-native-path';
 import {
   SCREEN_RECORDING_OUTPUT_REASONS,
@@ -133,13 +133,19 @@ export async function stopOwnedChunks(
 export async function waitForStableArtifacts(
   transport: Transport,
   chunks: readonly NativeChunk[],
-): Promise<void> {
+): Promise<ReadonlySet<number>> {
+  const empty = new Set<number>();
   for (const chunk of chunks) {
     const observed = await observeArtifactSize(transport, chunk);
-    if (observed === 'empty') throw new AndroidRecordingArtifactLost(chunk.remotePath);
+    if (observed === 'empty') empty.add(chunk.index);
     if (observed === 'unsettled')
-      throw new Error(`Android recording artifact is not stable: ${chunk.remotePath}`);
+      throw new AppError(
+        'COMMAND_FAILED',
+        `Android recording artifact is not stable: ${chunk.remotePath}`,
+        { retriable: true },
+      );
   }
+  return empty;
 }
 
 /**
@@ -199,15 +205,47 @@ export async function pullChunks(
   chunks: readonly NativeChunk[],
   outputPath: string,
   sniff: (hostPath: string) => Promise<void>,
-): Promise<void> {
-  for (const [offset, chunk] of chunks.entries()) {
-    await pullPlayableChunk(
-      transport,
-      chunk.remotePath,
-      chunkPathAt(outputPath, offset + 1),
-      sniff,
-    );
+  empty: ReadonlySet<number> = new Set(),
+): Promise<Readonly<{ count: number; warning: string; rejectedCopy?: string }> | undefined> {
+  const lost: { index: number; error: AndroidRecordingArtifactLost }[] = [];
+  let count = 0;
+  let failure: AppError | undefined;
+  let rejectedCopy: string | undefined;
+  for (const { index, remotePath } of chunks) {
+    // Reserve a slot only for a playable copy, even when a failed pull will require a retry.
+    const hostPath = chunkPathAt(outputPath, count + 1);
+    try {
+      if (empty.has(index)) throw new AndroidRecordingArtifactLost(remotePath);
+      await pullPlayableChunk(transport, remotePath, hostPath, sniff);
+      count += 1;
+      rejectedCopy = undefined;
+    } catch (error) {
+      if (error instanceof AndroidRecordingArtifactLost) {
+        lost.push({ index, error });
+        rejectedCopy = error.hostPath ?? rejectedCopy;
+      } else {
+        const cause = asAppError(error, 'COMMAND_FAILED');
+        failure ??= new AppError(
+          cause.code,
+          `Android recording ${remotePath}: ${cause.message}`,
+          { ...cause.details, remotePath },
+          cause,
+        );
+      }
+    }
   }
+  if (failure) throw failure;
+  const [firstLoss] = lost;
+  if (!firstLoss) return undefined;
+  if (chunks.length === 1) throw firstLoss.error;
+  const missing = lost.map(({ index, error }) => `chunk ${index} (${error.remotePath})`);
+  const warning = `No playable video in Android recording ${missing.join(', ')}.`;
+  if (count === 0)
+    throw new AppError('COMMAND_FAILED', warning, {
+      reason: SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason,
+      retriable: true,
+    });
+  return { count, warning, rejectedCopy };
 }
 
 /**
@@ -217,15 +255,17 @@ export async function pullChunks(
  * run, and a copy a validator could not confirm in time, are not this loss. `hostPath` is the copy
  * the pulls wrote, the only host file this collection owns.
  */
-export class AndroidRecordingArtifactLost extends Error {
+export class AndroidRecordingArtifactLost extends AppError {
   readonly remotePath: string;
   readonly hostPath: string | undefined;
 
   constructor(remotePath: string, hostPath?: string) {
     super(
+      'COMMAND_FAILED',
       hostPath === undefined
         ? `Android recording artifact holds no video: ${remotePath}`
-        : 'failed to retrieve playable Android recording',
+        : `failed to retrieve playable Android recording: ${remotePath}`,
+      { reason: SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason, remotePath, retriable: true },
     );
     this.name = 'AndroidRecordingArtifactLost';
     this.remotePath = remotePath;
@@ -345,7 +385,9 @@ async function pullPlayableChunk(
     if (attempt + 1 < PLAYABLE_PULL_ATTEMPTS) await delay(PLAYABLE_PULL_INTERVAL_MS);
   }
   if (everyCopyHadNoContainer) throw new AndroidRecordingArtifactLost(remotePath, outputPath);
-  throw new Error('failed to retrieve playable Android recording');
+  throw new AppError('COMMAND_FAILED', 'failed to retrieve playable Android recording', {
+    retriable: true,
+  });
 }
 
 /** Whether the host's container check refused the copy as no video, by its typed reason. */

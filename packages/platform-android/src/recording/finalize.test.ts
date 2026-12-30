@@ -1,14 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import { normalizeError } from '@agent-device/kernel/errors';
 import type { DurableCaptureProgress } from '@agent-device/contracts/durable-resource';
 import type { JsonObject } from '@agent-device/contracts/client';
 import { mp4Atom, mp4MovieHeader } from '@agent-device/capture-kit/recording-mp4-fixtures';
 import { mkdtempForTestSync } from '../__tests__/test-utils/tmp-dir.ts';
-import { finalizeAndroidRecording } from './finalize.ts';
+import { finalizeAndroidRecording, finishFromJournal, journaledChunkCount } from './finalize.ts';
+import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
+import { bindAndroidScreenRecordingRuntime } from './runtime.ts';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
-import { androidRecordingDevice, recordingHost, recordingInput } from './fixtures.ts';
-import { createNativeManifest, type NativeManifest } from './manifest.ts';
+import {
+  androidRecordingDevice,
+  noVideoContainerRefusal,
+  recordingHost,
+  recordingInput,
+} from './fixtures.ts';
+import { createNativeManifest, decodeNativeManifest, type NativeManifest } from './manifest.ts';
 import { snapshot } from './live-snapshot.ts';
 
 const REMOTE_CHUNK = '/sdcard/agent-device-recording-1.mp4';
@@ -94,6 +102,238 @@ test('serves the export from a copy of the collected chunk and retires the copy'
   expect(finalizedStartedAt).toBe(1_700_000_000_789);
   expect(files.exists('/tmp/capture.mp4')).toBe(true);
   expect(files.exists('/tmp/capture.collected.mp4')).toBe(false);
+});
+
+type ChunkState = 'playable' | 'empty' | 'absent' | 'no index' | 'pull failed' | 'unverified';
+
+async function recordingWithChunks(states: ChunkState[]) {
+  const files = recordingFileStore();
+  const paths = states.map((_, index) => `/sdcard/agent-device-recording-${index + 1}.mp4`);
+  const removed: string[] = [];
+  const pulls: string[] = [];
+  let marker = '';
+  const complete = vi.fn(async () => ({}));
+  const host = recordingHost({
+    files,
+    size: async (remotePath: string) => {
+      const state = states[paths.indexOf(remotePath)];
+      if (state === 'absent') return undefined;
+      return state === 'empty' ? 0 : 4096;
+    },
+    pullPlayable: async ({ remotePath }: { remotePath: string }) => {
+      pulls.push(remotePath);
+      const state = states[paths.indexOf(remotePath)];
+      return {
+        stdout: '',
+        stderr: '',
+        exitCode: state === 'pull failed' ? 1 : 0,
+        playable: state === 'playable',
+      };
+    },
+    finalize: {
+      complete,
+      sniff: async ({ outputPath }: { outputPath: string }) => {
+        if (states[paths.indexOf(pulls.at(-1)!)] === 'no index')
+          throw noVideoContainerRefusal(outputPath);
+      },
+    },
+    writeManifest: async ({ contents }: { contents: string }) => {
+      marker = contents;
+    },
+    remove: async (remotePath: string) => {
+      removed.push(remotePath);
+      return true;
+    },
+  });
+  const transport = await host.screenRecording.android.resolve(androidRecordingDevice);
+  const manifest = journal();
+  const input = { ...recordingInput(), clientOutputPath: '/client/capture.mp4' };
+  const recording = snapshot(input, 1);
+  const evidence = { ...evidenceFor(paths), clientOutputPath: input.clientOutputPath };
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const stop = async () => {
+    const result = finalizeAndroidRecording({
+      host,
+      transport,
+      evidence,
+      manifestPath: '/sdcard/agent-device-recording-active.json',
+      recording,
+      startedAtMs: 1,
+      progress: manifest.progress(),
+    }).catch((error: unknown) => normalizeError(error));
+    await vi.runAllTimersAsync();
+    return await result;
+  };
+  return {
+    files,
+    paths,
+    removed,
+    pulls,
+    complete,
+    stop,
+    marker: () => decodeNativeManifest(marker),
+    host,
+    recording,
+    manifest,
+  };
+}
+
+test.each(['empty', 'absent', 'no index'] as const)(
+  'exports chunk 2 when chunk 1 is %s',
+  async (loss) => {
+    const subject = await recordingWithChunks([loss, 'playable']);
+    const { paths, files, removed, complete } = subject;
+    const result = await subject.stop();
+    expect(result).toMatchObject({
+      status: 'completed',
+      result: {
+        outPath: '/tmp/capture.mp4',
+        clientOutPath: '/client/capture.mp4',
+        warning: expect.stringContaining(paths[0]!),
+      },
+    });
+    expect(subject.pulls).toEqual(
+      loss === 'no index' ? [paths[0], paths[0], paths[0], paths[1]] : [paths[1]],
+    );
+    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ showTouches: false }));
+    expect([...files.files.keys()]).toEqual(['/tmp/capture.mp4']);
+    expect(removed).toEqual(paths);
+    expect(subject.marker()?.completion?.outPath).toBe('/tmp/capture.mp4');
+    expect(subject.marker()?.completion?.chunks).toBeUndefined();
+  },
+);
+
+test('a journal-only retry exports the playable chunks in order and keeps the loss warning', async () => {
+  const subject = await recordingWithChunks(['playable', 'no index', 'playable', 'absent']);
+  subject.complete.mockRejectedValueOnce(new Error('finalizer unavailable'));
+  expect(await subject.stop()).toMatchObject({ message: 'finalizer unavailable' });
+  expect(subject.removed).toEqual([]);
+  const progress = subject.manifest.progress();
+  const chunkCount = journaledChunkCount(progress.learned);
+  expect(chunkCount).toBe(2);
+  const result = await finishFromJournal({
+    host: subject.host,
+    recording: subject.recording,
+    startedAtMs: 1,
+    chunkCount: chunkCount!,
+    progress,
+  });
+  expect(result).toMatchObject({
+    status: 'completed',
+    result: {
+      chunks: [
+        { index: 1, clientOutPath: '/client/capture.mp4' },
+        { index: 2, clientOutPath: '/client/capture.part-002.mp4' },
+      ],
+      warning: expect.stringContaining(subject.paths[1]!),
+    },
+  });
+  if (result.status === 'completed') expect(result.result.warning).toContain(subject.paths[3]);
+  expect([...subject.files.files.keys()]).toEqual([
+    '/tmp/capture.mp4',
+    '/tmp/capture.part-002.mp4',
+  ]);
+});
+
+test.each(['pull failed', 'unverified'] as const)(
+  'keeps the recording retryable on %s',
+  async (failure) => {
+    const states: ChunkState[] = ['playable', failure, 'playable'];
+    const subject = await recordingWithChunks(states);
+    const result = await subject.stop();
+    expect(result).toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: expect.stringContaining(subject.paths[1]!),
+    });
+    expect(subject.pulls).toContain(subject.paths[2]);
+    expect(subject.removed).toEqual([]);
+    expect(subject.marker()).toBeUndefined();
+    expect(subject.files.exists('/tmp/capture.mp4')).toBe(false);
+    states[1] = failure === 'pull failed' ? 'empty' : 'playable';
+    expect(await subject.stop()).toMatchObject({ status: 'completed' });
+    expect(subject.removed).toEqual(subject.paths);
+    expect([...subject.files.files.keys()].filter((file) => file.includes('.collected'))).toEqual(
+      [],
+    );
+  },
+);
+
+test('a retry with the device marker keeps the reduced set and discards only owned copies', async () => {
+  const subject = await recordingWithChunks(['playable', 'playable', 'no index', 'empty']);
+  const unrelated = '/tmp/capture.collected.part-004.mp4';
+  subject.files.files.set(unrelated, 'unrelated');
+  subject.complete.mockRejectedValueOnce(new Error('finalizer unavailable'));
+  expect(await subject.stop()).toMatchObject({ message: 'finalizer unavailable' });
+  const pulls = subject.pulls.length;
+  const retry = await subject.stop();
+  expect(retry).toMatchObject({
+    status: 'completed',
+    result: { warning: expect.stringContaining(subject.paths[2]!) },
+  });
+  expect(subject.pulls).toHaveLength(pulls);
+  expect(subject.files.files.get(unrelated)).toBe('unrelated');
+  expect(subject.files.exists('/tmp/capture.collected.part-003.mp4')).toBe(false);
+  const marker = subject.marker()!;
+  expect(marker.completion?.chunks).toHaveLength(2);
+  const invalid = (chunks: unknown) =>
+    decodeNativeManifest(
+      JSON.stringify({ ...marker, completion: { ...marker.completion, chunks } }),
+    );
+  const [first, second] = marker.completion!.chunks!;
+  const silent = { ...marker.completion, warning: undefined };
+  expect(decodeNativeManifest(JSON.stringify({ ...marker, completion: silent }))).toBeUndefined();
+  expect(invalid([])).toBeUndefined();
+  expect(invalid([first])).toBeUndefined();
+  expect(invalid([first, { ...second, clientOutPath: '/client/other.mp4' }])).toBeUndefined();
+});
+
+test('a chunked recording with no playable video remains retryable', async () => {
+  const subject = await recordingWithChunks(['empty', 'no index']);
+  const error = await subject.stop();
+  expect(error).toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: 'recording-output-unplayable' },
+  });
+  expect(subject.removed).toEqual([]);
+  expect(subject.complete).not.toHaveBeenCalled();
+});
+
+test('reattachment can recover the first chunk after the last one disappeared and replay the result', async () => {
+  let marker = '';
+  let interrupted = false;
+  const missing = '/sdcard/agent-device-recording-2.mp4';
+  const host = recordingHost({
+    writeManifest: async ({ contents }: { contents: string }) => {
+      marker = contents;
+    },
+    readManifest: async () =>
+      marker ? { status: 'read', contents: marker } : { status: 'missing' },
+    size: async (remotePath: string) => (remotePath === missing ? undefined : 4096),
+    inspect: async () => (interrupted ? 'missing' : 'owned-alive'),
+  });
+  const runtime = await bindAndroidScreenRecordingRuntime({
+    host,
+    device: androidRecordingDevice,
+    owner: localRuntimeOwner('android'),
+    signal: new AbortController().signal,
+  });
+  const { envelope } = await runtime.screenRecordingStart(recordingInput());
+  const active = decodeNativeManifest(marker)!;
+  const last = { index: 2, remotePath: missing, remotePid: '43', remoteStartTime: '7' };
+  marker = JSON.stringify({ ...active, chunks: [...active.chunks, last] });
+  interrupted = true;
+  const recovered = await runtime.screenRecordingReattach({ envelope });
+  expect(recovered.status).toBe('active');
+  if (recovered.status !== 'active') return;
+  const first = await recovered.handle.finish();
+  expect(first).toMatchObject({
+    status: 'completed',
+    result: { warning: expect.stringContaining(missing) },
+  });
+  await expect(runtime.screenRecordingReattach({ envelope })).resolves.toEqual(first);
 });
 
 test('a stop that already collected serves the export without signalling again', async () => {
