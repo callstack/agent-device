@@ -497,7 +497,10 @@ function isDifferentAndroidRequest(
   const method = parseNetworkMethod(text, maybeJson);
   const status = parseNetworkStatus(text, maybeJson);
   if (!maybeJson && !method.explicit && status === undefined) {
-    if (!/\b(?:url|requestUrl)["'=: ]+https?:\/\//i.test(text) || NON_ENTRY_PREFIX.test(text)) {
+    if (
+      !/\b(?:url|requestUrl|request|response)["'=: ]+https?:\/\//i.test(text) ||
+      NON_ENTRY_PREFIX.test(text)
+    ) {
       return false;
     }
   }

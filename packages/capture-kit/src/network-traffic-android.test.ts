@@ -90,13 +90,12 @@ test('stops backward Android scan at a preceding request URL', () => {
   assert.equal(profile.durationMs, 12);
 });
 
-test('stops forward Android scan at a following request URL', () => {
+test.each([
+  'POST https://api.example.com/login',
+  'Request: https://api.example.com/login',
+])('stops forward Android scan at a following request URL: %s', (nextRequest) => {
   const { dump } = readRecentNetworkTrafficFromText(
-    [
-      'GET https://api.example.com/profile',
-      'POST https://api.example.com/login',
-      'status=500 duration=90',
-    ].join('\n'),
+    ['GET https://api.example.com/profile', nextRequest, 'status=500 duration=90'].join('\n'),
     {
       path: '/sessions/one/app.log',
       exists: true,
@@ -109,9 +108,13 @@ test('stops forward Android scan at a following request URL', () => {
   );
 
   const profile = dump.entries.find((entry) => entry.url === 'https://api.example.com/profile');
+  const login = dump.entries.find((entry) => entry.url === 'https://api.example.com/login');
   assert.ok(profile);
   assert.equal(profile.status, undefined);
   assert.equal(profile.durationMs, undefined);
+  assert.ok(login);
+  assert.equal(login.status, 500);
+  assert.equal(login.durationMs, 90);
 });
 
 test('stops forward Android scan at a following JSON request entry with headers', () => {
