@@ -8,6 +8,8 @@ import {
 
 const NEARBY_LINE_RADIUS = 5;
 const PACKET_SCAN_RADIUS = 12;
+const NON_ENTRY_FIELD_PREFIX = /\b(?:headers?|requestBody|responseBody|payload)["'=: ]+/i;
+const INLINE_METHOD_WITH_URL_REGEX = /\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b\s+https?:\/\//i;
 
 type AndroidRequestIdentity = Pick<NetworkEntry, 'url' | 'method' | 'status'>;
 
@@ -68,10 +70,10 @@ function isDifferentAndroidRequest(
   const other = parseIdentity(line);
   if (!other) return false;
   if (
-    other.method === undefined &&
+    !hasExplicitRequestMethod(line, other.method) &&
     other.status === undefined &&
     !hasExplicitRequestUrl(line) &&
-    /\b(?:headers?|requestBody|responseBody|payload)["'=: ]+/i.test(line)
+    NON_ENTRY_FIELD_PREFIX.test(line)
   ) {
     return false;
   }
@@ -84,11 +86,28 @@ function isDifferentAndroidRequest(
   );
 }
 
+function hasExplicitRequestMethod(line: string, method: string | undefined): boolean {
+  if (method === undefined) return false;
+  const maybeJson = parseEmbeddedNetworkJson(line);
+  if (maybeJson) {
+    const prefix = line.slice(0, line.indexOf('{'));
+    if (NON_ENTRY_FIELD_PREFIX.test(prefix)) {
+      return false;
+    }
+    return (
+      readNetworkJsonString(maybeJson, ['method', 'httpMethod']) !== undefined ||
+      INLINE_METHOD_WITH_URL_REGEX.test(prefix) ||
+      /\bmethod["'=: ]+[A-Z]+\b/i.test(prefix)
+    );
+  }
+  return true;
+}
+
 function hasExplicitRequestUrl(line: string): boolean {
   const maybeJson = parseEmbeddedNetworkJson(line);
   if (maybeJson) {
     const prefix = line.slice(0, line.indexOf('{'));
-    if (/\b(?:headers?|requestBody|responseBody|payload)["'=: ]+/i.test(prefix)) {
+    if (NON_ENTRY_FIELD_PREFIX.test(prefix)) {
       return false;
     }
     const url = readNetworkJsonString(maybeJson, ['url', 'requestUrl']);
