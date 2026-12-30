@@ -370,6 +370,9 @@ function convertFindAction(action: SessionAction): ConvertedAction {
 function convertScreenshotAction(action: SessionAction): ConvertedAction {
   const [name] = action.positionals;
   if (!name) return { kind: 'unsupported', message: 'screenshot requires an output path' };
+  if (action.flags.screenshotCropOn !== undefined) {
+    return { kind: 'unsupported', message: 'screenshot --crop-on has no Maestro equivalent' };
+  }
   return { kind: 'commands', commands: [{ takeScreenshot: name }] };
 }
 

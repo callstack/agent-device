@@ -301,6 +301,16 @@ press text="Hold" --hold-ms 1000 --count 3 --interval-ms 150
     ]);
   });
 
+  test('rejects cropped screenshots with the source line and action', () => {
+    expect(() =>
+      exportReplayScriptToMaestro(`open com.example.app
+screenshot checkout.png --crop-on id="amount"
+`),
+    ).toThrowError(
+      'line 2 (screenshot checkout.png): screenshot --crop-on has no Maestro equivalent',
+    );
+  });
+
   test('rejects native-only replay actions', () => {
     expect(() =>
       exportReplayScriptToMaestro(`open com.example.app
