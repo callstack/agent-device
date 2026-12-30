@@ -207,7 +207,10 @@ test('inspect wakes on a complete port and polls an empty target list after 500m
 
     stderr.write('22/\n');
     await vi.advanceTimersByTimeAsync(0);
-    assert.deepEqual(list.mock.calls.map(([port]) => port), [9222]);
+    assert.deepEqual(
+      list.mock.calls.map(([port]) => port),
+      [9222],
+    );
     stdout.write('http://localhost:9222\n');
     await vi.advanceTimersByTimeAsync(499);
     assert.equal(list.mock.calls.length, 1);
