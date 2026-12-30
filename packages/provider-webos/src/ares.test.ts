@@ -291,3 +291,32 @@ test('a cancelled inspect ends the tunnel and keeps its request-canceled reason'
   await assert.rejects(inspecting, isRequestCanceledError);
   await vi.waitFor(() => assert.equal(isRunning(), false), { timeout: 3000 });
 });
+
+test('cancelling inspect drops a stalled target request and stops the tunnel', async () => {
+  const cancel = new AbortController();
+  const closed = Promise.withResolvers<void>();
+  let abortedAt = 0;
+  const server = createServer((request, response) => {
+    if (request.url !== '/json') {
+      response.writeHead(404).end();
+      return;
+    }
+    response.once('close', () => closed.resolve());
+    abortedAt = performance.now();
+    cancel.abort();
+  });
+  server.listen(0, 'localhost');
+  await once(server, 'listening');
+  cleanups.push(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const { tv, isRunning } = tunnel(address.port);
+
+  await assert.rejects(tv.inspect(APP_ID, cancel.signal), isRequestCanceledError);
+  await closed.promise;
+  assert.ok(performance.now() - abortedAt < 2000, 'inspect waited for the HTTP timeout');
+  assert.equal(isRunning(), false);
+});
