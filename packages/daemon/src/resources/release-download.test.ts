@@ -2,7 +2,15 @@ import fs from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { DeviceLease, ProviderLeaseRelease } from '@agent-device/contracts/device';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
-import { listDownloadableArtifacts, openDownloadableArtifact } from './artifact-tracking.ts';
+import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
+import * as gzipTar from '@agent-device/host-kit/gzip-tar';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { trackTestArtifact } from '../__tests__/support/track-test-artifact.ts';
+import {
+  cleanupDownloadableArtifact,
+  listDownloadableArtifacts,
+  openDownloadableArtifact,
+} from './artifact-tracking.ts';
 import { attachReleaseDownload, registerReleaseDownload } from './release-download.ts';
 
 const LEASE: DeviceLease = {
@@ -134,4 +142,45 @@ test('a write that never answers does not hold the release', async () => {
 test('a release without a file is answered as it came', async () => {
   const outcome: ProviderLeaseRelease = { release: 'confirmed', provider: { id: 'x' } };
   expect(await registerReleaseDownload(LEASE, outcome)).toBe(outcome);
+});
+
+test('cloud lookup leaves an unleased trace for full inventory and attaches the first live HAR', async () => {
+  await createRuntimeStateHandle().run(async () => {
+    const trace = trackTestArtifact({
+      tenantId: OWNER.tenantId,
+      artifactPath: mkdtempForTestSync('release-trace-'),
+      artifactType: 'performance',
+    });
+    const pack = vi.spyOn(gzipTar, 'packGzipTar');
+    const ids = [trace];
+    try {
+      expect(await attachReleaseDownload(networkResult(), OWNER, process.env)).toEqual(
+        networkResult(),
+      );
+      let missing = '';
+      await registerReleaseDownload(
+        LEASE,
+        release(async (destination) => {
+          missing = destination;
+          await fs.promises.writeFile(destination, HAR);
+        }),
+      );
+      fs.unlinkSync(missing);
+      for (let i = 0; i < 2; i++) {
+        const outcome = await registerReleaseDownload(LEASE, release(writeHar));
+        const id = outcome.provider?.cloudArtifacts?.cloudArtifacts[0]?.artifactId;
+        ids.push(id ?? '');
+      }
+      const listed = await attachReleaseDownload(networkResult(), OWNER, process.env);
+      expect(listed.cloudArtifacts[0]?.artifactId).toBe(ids[1]);
+      expect(pack.mock.calls.length).toBe(0);
+
+      const inventory = await listDownloadableArtifacts(OWNER, process.env);
+      expect(inventory.map(({ id }) => id)).toEqual(ids);
+      expect(pack.mock.calls.length).toBe(1);
+    } finally {
+      pack.mockRestore();
+      ids.forEach(cleanupDownloadableArtifact);
+    }
+  });
 });
