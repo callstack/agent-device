@@ -6,7 +6,12 @@ import type {
   SnapshotNode,
 } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
-import { findNodeByRef, hasSnapshotRef, normalizeRef } from '@agent-device/kernel/snapshot';
+import {
+  findNodeByRef,
+  hasSnapshotRef,
+  normalizeRef,
+  splitRefGenerationSuffix,
+} from '@agent-device/kernel/snapshot';
 import { resolveRectCenter } from '@agent-device/kernel/rect-center';
 import { readSnapshotCompleteTree } from '@agent-device/contracts/capture';
 import type {
@@ -54,6 +59,8 @@ type RefResolution = {
    * Absent for a caller-carried node (#1654), which no reconciliation of this module chose.
    */
   adoptedFrom?: RefObservationSource;
+  /** True only when `tree` is the caller's still-active complete ref frame (ADR 0014). */
+  competitorRefsActionable?: boolean;
 };
 
 /**
@@ -103,6 +110,8 @@ async function readRefResolution(
     ...(capture.adoptedFrom ? { adoptedFrom: capture.adoptedFrom } : {}),
     resolved: capture.resolved,
     completeTree: capture.completeTree,
+    competitorRefsActionable:
+      capture.sameFrameTree && splitRefGenerationSuffix(target.ref)?.generation === undefined,
   };
 }
 
@@ -112,9 +121,10 @@ export async function resolveRefInteractionTarget(
   target: Extract<InteractionRequestTarget, { kind: 'ref' }>,
   params: ResolveInteractionTargetParams,
 ): Promise<ResolvedInteractionTarget> {
-  const { tree, keyboard, resolved, adoptedFrom, completeTree } = params.preresolvedTarget
-    ? adoptPreresolvedRefTarget(target, params.preresolvedTarget)
-    : await readRefResolution(runtime, options, target);
+  const { tree, keyboard, resolved, adoptedFrom, completeTree, competitorRefsActionable } =
+    params.preresolvedTarget
+      ? adoptPreresolvedRefTarget(target, params.preresolvedTarget)
+      : await readRefResolution(runtime, options, target);
   const nodes = tree.nodes;
   // #1542: point/response read from the returned (possibly rescue-patched) node.
   const { node: visibleNode, tapPoint: point } = await runInteractionPipelineStages({
@@ -142,6 +152,7 @@ export async function resolveRefInteractionTarget(
         invalidMessage: `Ref ${target.ref} has no usable bounds`,
         blockedTargetLabel: `Ref ${target.ref}`,
         blockedTargetDetails: { ref: `@${normalizeRef(target.ref) ?? node.ref}` },
+        competitorRefsActionable: competitorRefsActionable === true,
       }),
   });
   const targetResolution: ResolvedInteractionTarget = {
@@ -168,6 +179,7 @@ type RefObservationReconciliation = InteractionSnapshot & {
   resolved: ResolvedRefNode;
   /** Which of the candidate trees `resolved.node` was read from: what the rule chose. */
   adoptedFrom: RefObservationSource;
+  sameFrameTree: boolean;
   completeTree?: readonly RawSnapshotNode[];
 };
 
@@ -198,7 +210,11 @@ async function resolveSnapshotForRef(
     fallbackLabel,
     authorized: outcome.resolved,
   });
-  return { ...capture, completeTree: readSnapshotCompleteTree(frameTree.nodes) };
+  return {
+    ...capture,
+    sameFrameTree: capture.snapshot === frameTree,
+    completeTree: readSnapshotCompleteTree(frameTree.nodes),
+  };
 }
 
 /**
@@ -218,7 +234,7 @@ function reconcileFreshObservation(params: {
   target: Extract<InteractionRequestTarget, { kind: 'ref' }>;
   fallbackLabel: string;
   authorized: ResolvedRefNode;
-}): RefObservationReconciliation {
+}): Omit<RefObservationReconciliation, 'sameFrameTree'> {
   const { session, frameTree, target, fallbackLabel, authorized } = params;
   const observation = session.snapshot;
   if (!observation) {
@@ -247,7 +263,7 @@ function reconcileAndroidIdentifiedObservation(params: {
   frameTree: SnapshotState;
   observation: SnapshotState;
   authorized: ResolvedRefNode;
-}): RefObservationReconciliation | undefined {
+}): Omit<RefObservationReconciliation, 'sameFrameTree'> | undefined {
   const { platform, frameTree, observation, authorized } = params;
   if (platform !== 'android' || !authorized.node.identifier || !authorized.node.bundleId)
     return undefined;

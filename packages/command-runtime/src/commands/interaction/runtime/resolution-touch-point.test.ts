@@ -368,3 +368,99 @@ test('runtime press names the scroll view, not a scroll bar listed after it, as 
     },
   );
 });
+
+function swiftUiCellWithInsetButtonSnapshot() {
+  return makeSnapshotState([
+    {
+      index: 0,
+      depth: 0,
+      type: 'Application',
+      rect: { x: 0, y: 0, width: 402, height: 874 },
+      hittable: true,
+    },
+    {
+      index: 1,
+      depth: 1,
+      parentIndex: 0,
+      type: 'Cell',
+      label: 'Shared limit, 1 app · 1 website, Limit 30m shared',
+      rect: { x: 16, y: 200, width: 370, height: 64 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      depth: 2,
+      parentIndex: 1,
+      type: 'Button',
+      label: 'Shared limit, 1 app · 1 website, Limit 30m shared',
+      rect: { x: 24, y: 204, width: 354, height: 56 },
+      hittable: true,
+    },
+  ]);
+}
+
+test('runtime press on a ref covered by one child button names that child ref in the hint and pressing it succeeds', async () => {
+  const taps: Point[] = [];
+  const device = createInteractionDevice(swiftUiCellWithInsetButtonSnapshot(), {
+    tap: async (_context, point) => {
+      taps.push(point);
+      return { ok: true };
+    },
+  });
+
+  await assert.rejects(
+    () => device.interactions.press(ref('@e2'), { session: 'default' }),
+    (error: unknown) => {
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.deepEqual(details?.competitorRefs, ['@e3']);
+      assert.match(
+        String(details?.hint),
+        /Tap its interactive child @e3 \[button\] "Shared limit, 1 app · 1 website, Limit 30m shared"/,
+      );
+      return true;
+    },
+  );
+  assert.deepEqual(taps, []);
+
+  await device.interactions.press(ref('@e3'), { session: 'default' });
+  assert.deepEqual(taps, [{ x: 201, y: 232 }]);
+});
+
+test('runtime press on a pinned ref or selector covered by a child omits unissued @refs from the hint', async () => {
+  const device = createInteractionDevice(swiftUiCellWithInsetButtonSnapshot(), {
+    tap: async () => ({ ok: true }),
+  });
+
+  await assert.rejects(
+    () => device.interactions.press(ref('@e2-s7'), { session: 'default' }),
+    (error: unknown) => {
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.doesNotMatch(String(details?.hint), /@e\d+/);
+      assert.match(
+        String(details?.hint),
+        /button "Shared limit, 1 app · 1 website, Limit 30m shared"/,
+      );
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    () =>
+      device.interactions.press(
+        selector('role=cell label="Shared limit, 1 app · 1 website, Limit 30m shared"'),
+        { session: 'default' },
+      ),
+    (error: unknown) => {
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.doesNotMatch(String(details?.hint), /@e\d+/);
+      assert.match(
+        String(details?.hint),
+        /button "Shared limit, 1 app · 1 website, Limit 30m shared"/,
+      );
+      return true;
+    },
+  );
+});

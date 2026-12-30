@@ -2,7 +2,7 @@ import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Point, SnapshotAddressableNode, SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { normalizeRect } from '@agent-device/kernel/rect-center';
-import { normalizeRef } from '@agent-device/kernel/snapshot';
+import { normalizeRef, snapshotNodeKind } from '@agent-device/kernel/snapshot';
 import {
   createSnapshotVisibility,
   isFillableType,
@@ -175,10 +175,25 @@ export function resolveVisibleTouchPoint(
   });
 }
 
+const MAX_COMPETITOR_REFS = 5;
+const MAX_COMPETITOR_LABEL_LENGTH = 80;
+const COMPETITOR_HINT_REASON =
+  'Every safely tappable region of the parent belongs to one of its child controls.';
+const GENERIC_COMPETITOR_HINT = `Tap the specific interactive child you intend, or use a more specific selector. ${COMPETITOR_HINT_REASON}`;
+
 export function resolveNodeTouchPoint(
   node: SnapshotNode,
   nodes: SnapshotState['nodes'],
-  request: { tap?: boolean; invalidMessage: string; blockedTargetLabel: string } & (
+  request: {
+    tap?: boolean;
+    invalidMessage: string;
+    blockedTargetLabel: string;
+    /**
+     * True only when `nodes` is the caller's still-active complete ref frame (ADR 0014), so
+     * competitor `@eN` refs named in the hint are immediately actionable without a fresh snapshot.
+     */
+    competitorRefsActionable?: boolean;
+  } & (
     | { blockedTargetDetails: { ref: string }; shellQuotedSelector?: never }
     /**
      * The recovery names a command that takes the selector, so the caller hands it over as one
@@ -199,6 +214,7 @@ export function resolveNodeTouchPoint(
       'no',
     );
   }
+  const competitorRefBodies = resolution.competitorRefs.slice(0, MAX_COMPETITOR_REFS);
   throw discloseDispatch(
     new AppError(
       'COMMAND_FAILED',
@@ -206,13 +222,101 @@ export function resolveNodeTouchPoint(
       {
         reason: INTERACTION_ERROR_REASONS.coveredByInteractiveDescendants.reason,
         ...request.blockedTargetDetails,
-        competitorRefs: resolution.competitorRefs.slice(0, 5).map((ref) => `@${ref}`),
+        competitorRefs: competitorRefBodies.map((ref) => `@${ref}`),
         competitorCount: resolution.competitorCount,
-        hint: 'Tap the specific interactive child you intend, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+        hint: coveredByInteractiveDescendantsHint(
+          nodes,
+          competitorRefBodies,
+          resolution.competitorCount,
+          request.competitorRefsActionable === true,
+        ),
       },
     ),
     'no',
   );
+}
+
+function coveredByInteractiveDescendantsHint(
+  nodes: readonly SnapshotNode[],
+  competitorRefBodies: readonly string[],
+  competitorCount: number,
+  refsActionable: boolean,
+): string {
+  const competitors = resolveCompetitorNodes(nodes, competitorRefBodies);
+  if (competitors.length === 0) return GENERIC_COMPETITOR_HINT;
+  return refsActionable
+    ? formatActionableCompetitorsHint(competitors, competitorCount)
+    : formatDescriptiveCompetitorsHint(competitors, competitorCount);
+}
+
+function resolveCompetitorNodes(
+  nodes: readonly SnapshotNode[],
+  competitorRefBodies: readonly string[],
+): SnapshotAddressableNode[] {
+  const byRef = new Map<string, SnapshotAddressableNode>();
+  for (const candidate of nodes) {
+    if (isAddressable(candidate)) byRef.set(candidate.ref, candidate);
+  }
+  return competitorRefBodies
+    .map((ref) => byRef.get(ref))
+    .filter((candidate): candidate is SnapshotAddressableNode => candidate !== undefined);
+}
+
+function formatActionableCompetitorsHint(
+  competitors: readonly SnapshotAddressableNode[],
+  competitorCount: number,
+): string {
+  const items = competitors.map((candidate) => {
+    const kind = snapshotNodeKind(candidate);
+    const label = sanitizeCompetitorLabel(candidate.label);
+    return label ? `@${candidate.ref} [${kind}] "${label}"` : `@${candidate.ref} [${kind}]`;
+  });
+  const target = formatCompetitorTargetList(items, competitorCount, false);
+  return `Tap ${target}, or use a more specific selector. ${COMPETITOR_HINT_REASON}`;
+}
+
+function formatDescriptiveCompetitorsHint(
+  competitors: readonly SnapshotAddressableNode[],
+  competitorCount: number,
+): string {
+  if (!competitors.some((candidate) => sanitizeCompetitorLabel(candidate.label).length > 0)) {
+    return GENERIC_COMPETITOR_HINT;
+  }
+  const items = competitors.map((candidate) => {
+    const kind = snapshotNodeKind(candidate);
+    const label = sanitizeCompetitorLabel(candidate.label);
+    return label ? `${kind} "${label}"` : kind;
+  });
+  const target = formatCompetitorTargetList(items, competitorCount, true);
+  const inspectRef = competitorCount === 1 && items.length === 1 ? 'its ref' : 'their refs';
+  return (
+    `Tap ${target} using a more specific selector, or run snapshot -i to inspect ${inspectRef}. ` +
+    COMPETITOR_HINT_REASON
+  );
+}
+
+function formatCompetitorTargetList(
+  items: readonly string[],
+  competitorCount: number,
+  wrapSingle: boolean,
+): string {
+  if (competitorCount === 1 && items.length === 1) {
+    return wrapSingle ? `its interactive child (${items[0]})` : `its interactive child ${items[0]}`;
+  }
+  const remaining = Math.max(0, competitorCount - items.length);
+  const suffix = remaining > 0 ? `; +${remaining} more` : '';
+  return `one of its interactive children (${items.join(', ')}${suffix})`;
+}
+
+function sanitizeCompetitorLabel(label: string | undefined): string {
+  if (!label) return '';
+  const collapsed = label
+    .replaceAll(/[\r\n]+/g, ' ')
+    .replaceAll(/\s+/g, ' ')
+    .replaceAll('"', '')
+    .trim();
+  if (collapsed.length <= MAX_COMPETITOR_LABEL_LENGTH) return collapsed;
+  return `${collapsed.slice(0, MAX_COMPETITOR_LABEL_LENGTH - 1).trimEnd()}…`;
 }
 
 /** The disclosure of a tap that no point of its target could keep clear of a floating bar. */
