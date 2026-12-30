@@ -34,8 +34,8 @@ test.each(['speech', 'wav', 'abort'])(
             bundle,
             '--test',
           ]);
-          route = options!.env!.SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR!;
-          expect(options!.env!.SIMCTL_CHILD_DYLD_INSERT_LIBRARIES).toBe(
+          route = options!.envOverrides!.SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR!;
+          expect(options!.envOverrides!.SIMCTL_CHILD_DYLD_INSERT_LIBRARIES).toBe(
             join(route, 'Microphone.dylib'),
           );
           writeFileSync(join(route, 'ready'), '');

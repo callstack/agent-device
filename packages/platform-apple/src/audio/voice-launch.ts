@@ -84,8 +84,7 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
       device,
       ['launch', '--terminate-running-process', device.id, bundle, ...args],
       {
-        env: {
-          ...process.env,
+        envOverrides: {
           SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR: dir,
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: library,
         },
