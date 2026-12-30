@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { provesAndroidScreenRecordTermination } from '@agent-device/contracts/screen-recording-runtime-host';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
@@ -208,47 +207,45 @@ export async function pullChunks(
   sniff: (hostPath: string) => Promise<void>,
   empty: ReadonlySet<number> = new Set(),
 ): Promise<Readonly<{ count: number; warning: string; rejectedCopy?: string }> | undefined> {
-  const lost: string[] = [];
-  const playableChunks: { index: number; fileName: string }[] = [];
+  const lost: { index: number; error: AndroidRecordingArtifactLost }[] = [];
+  let count = 0;
   let failure: AppError | undefined;
   let rejectedCopy: string | undefined;
   for (const { index, remotePath } of chunks) {
     // Reserve a slot only for a playable copy, even when a failed pull will require a retry.
-    const hostPath = chunkPathAt(outputPath, playableChunks.length + 1);
+    const hostPath = chunkPathAt(outputPath, count + 1);
     try {
       if (empty.has(index)) throw new AndroidRecordingArtifactLost(remotePath);
       await pullPlayableChunk(transport, remotePath, hostPath, sniff);
-      playableChunks.push({ index, fileName: path.basename(hostPath) });
+      count += 1;
       rejectedCopy = undefined;
     } catch (error) {
       if (error instanceof AndroidRecordingArtifactLost) {
-        if (chunks.length === 1) throw error;
-        lost.push(`chunk ${index} (${remotePath})`);
+        lost.push({ index, error });
         rejectedCopy = error.hostPath ?? rejectedCopy;
       } else {
         const cause = asAppError(error, 'COMMAND_FAILED');
         failure ??= new AppError(
           cause.code,
           `Android recording ${remotePath}: ${cause.message}`,
-          {
-            ...cause.details,
-            remotePath,
-            playableChunks,
-          },
+          { ...cause.details, remotePath },
           cause,
         );
       }
     }
   }
   if (failure) throw failure;
-  if (lost.length === 0) return undefined;
-  const warning = `No playable video in Android recording ${lost.join(', ')}.`;
-  if (playableChunks.length === 0)
+  const [firstLoss] = lost;
+  if (!firstLoss) return undefined;
+  if (chunks.length === 1) throw firstLoss.error;
+  const missing = lost.map(({ index, error }) => `chunk ${index} (${error.remotePath})`);
+  const warning = `No playable video in Android recording ${missing.join(', ')}.`;
+  if (count === 0)
     throw new AppError('COMMAND_FAILED', warning, {
       reason: SCREEN_RECORDING_OUTPUT_REASONS.unplayable.reason,
       retriable: true,
     });
-  return { count: playableChunks.length, warning, rejectedCopy };
+  return { count, warning, rejectedCopy };
 }
 
 /**
