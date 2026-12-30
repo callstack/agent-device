@@ -9,7 +9,39 @@ import {
 import { decodeSnapshotBridgeTree, isWebPressTarget } from '../snapshot-source/tree.ts';
 import type { SnapshotSourceLimits } from '../snapshot-source/types.ts';
 
-export type NativeAxHit = Readonly<{ pid: number; node: RawSnapshotNode }>;
+type LandscapeHit = Readonly<{
+  rotation: 'rot90' | 'rot270';
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+}>;
+export type NativeAxHit = Readonly<{
+  pid: number;
+  node: RawSnapshotNode;
+  landscape?: LandscapeHit;
+}>;
+
+function readLandscapeHit(value: unknown): LandscapeHit {
+  if (isRecord(value)) {
+    const { rotation, width, height, x, y } = value;
+    if (
+      (rotation === 'rot90' || rotation === 'rot270') &&
+      typeof width === 'number' &&
+      typeof height === 'number' &&
+      typeof x === 'number' &&
+      typeof y === 'number' &&
+      Number.isFinite(width) &&
+      width > height &&
+      x >= 0 &&
+      x < height &&
+      y >= 0 &&
+      y < width
+    )
+      return { rotation, width, height, x, y };
+  }
+  throw snapshotSourceError('malformed-tree', 'hit-invalid');
+}
 
 export function createNativeAxHitTestRequest(
   input: Readonly<{
@@ -54,7 +86,9 @@ export function acceptNativeAxHit(
   }
   const [node] = decodeSnapshotBridgeTree(hit.node, { truncated: false }, limits).nodes;
   if (!node) throw snapshotSourceError('malformed-tree', 'hit-invalid');
-  return { pid: hit.pid, node };
+  return hit.landscape === undefined
+    ? { pid: hit.pid, node }
+    : { pid: hit.pid, node, landscape: readLandscapeHit(hit.landscape) };
 }
 
 /** A value can change between the two reads, so it is not part of the identity. */

@@ -44,6 +44,7 @@ export type SimulatorContact = InputTarget &
     /** Ends a scroll so that its content rests where the finger left it. Only the two end points count. */
     settledScroll: boolean;
     sharingPid?: number;
+    rotation?: 'rot90' | 'rot270';
   }>;
 
 /** What the helper proved. Anything but `none` may have acted on the app. */
@@ -292,6 +293,7 @@ function contactPlan(contact: SimulatorContact): string {
   return JSON.stringify({
     expectedPid,
     sharingPid: contact.sharingPid,
+    rotation: contact.rotation,
     points: points.map(({ x, y, ms, additional }) => {
       const row = [ms, x, y];
       if (additional) for (const p of additional) row.push(p.x, p.y);

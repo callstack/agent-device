@@ -95,12 +95,12 @@ static id ask(id target, const char *selector) {
 }
 
 // The sender survives between gestures. CADisplay caches its orientation until updated.
-static BOOL portraitDisplay(id display) {
+static BOOL matchesDisplay(id display, NSString *rotation) {
   SEL update = sel_registerName("update");
   if (![display respondsToSelector:update]) return NO;
   @try {
     ((void (*)(id, SEL))objc_msgSend)(display, update);
-    return [@"rot0" isEqual:ask(display, "currentOrientation")];
+    return [rotation isEqual:ask(display, "currentOrientation")];
   } @catch (NSException *exception) {
     (void)exception;
     return NO;
@@ -331,7 +331,7 @@ static Failure stopReason(double began) {
   return (Failure){0};
 }
 
-static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, BOOL settled, CGSize screen, double dialogReadAt) {
+static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, BOOL settled, CGSize screen, double dialogReadAt, NSString *rotation) {
   Outcome outcome = {.delivery = @"none"};
   const ContactFrame from = points[0], to = points[count - 1];
   const double distance = hypot(to.positions[0].x - from.positions[0].x, to.positions[0].y - from.positions[0].y);
@@ -351,8 +351,8 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     }
     promptMs = contactPromptLimit(answered - asked);
   }
-  if (!portraitDisplay(ask(NSClassFromString(@"CADisplay"), "mainDisplay"))) {
-    outcome.failure = fail(@"orientation-unverified", @"the display is not confirmed upright in portrait; nothing was sent");
+  if (!matchesDisplay(ask(NSClassFromString(@"CADisplay"), "mainDisplay"), rotation)) {
+    outcome.failure = fail(@"orientation-unverified", @"the display orientation does not match the contact; nothing was sent");
     return outcome;
   }
   CFTypeRef cancel = createFrame(&from, screen, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel, false);
@@ -495,6 +495,9 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
   if (![first isKindOfClass:NSArray.class] || first.count < 3 || first.count > 1 + 2 * kMaxContacts || first.count % 2 == 0) return NULL;
   const size_t fingers = (first.count - 1) / 2;
   if (settled.boolValue && fingers != 1) return NULL;
+  id rotation = plan[@"rotation"];
+  if (rotation && ((![@"rot90" isEqual:rotation] && ![@"rot270" isEqual:rotation]) ||
+      settled.boolValue || fingers != 1 || rows.count != 2 || plan[@"alert"] || plan[@"sharingPid"])) return NULL;
   NSNumber *sharing = plan[@"sharingPid"];
   if (sharing && (![sharing isKindOfClass:NSNumber.class] || sharing.intValue <= 0 ||
       sharing.doubleValue != sharing.intValue || [sharing isEqual:expected] || settled.boolValue ||
@@ -516,7 +519,7 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
       points[index].positions[i] = (Position){x, y};
     }
   }
-  if (sharing && (moved(points, &points[1]) || points[1].ms != 20)) goto invalid;
+  if ((sharing || rotation) && (moved(points, &points[1]) || points[1].ms != 20)) goto invalid;
   *count = rows.count;
   if (points[*count - 1].ms <= 0 || (settled.boolValue && !moved(points, &points[*count - 1]))) goto invalid;
   return points;
@@ -587,7 +590,7 @@ static Outcome sendContact(void) {
     outcome.failure = fail(@"alert-changed", @"the alert or its button changed before dispatch");
   } else {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-    outcome = perform(client, points, count, settled, screen, dialogReadAt);
+    outcome = perform(client, points, count, settled, screen, dialogReadAt, plan[@"rotation"] ?: @"rot0");
   }
   @synchronized (observer) {
     atomic_store(&shared.observing, false);

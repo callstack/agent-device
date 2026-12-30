@@ -40,10 +40,13 @@ function setup(
   complete?: RawSnapshotNode[],
   keyboard: SnapshotResult['keyboard'] = { kind: 'absent', treeBound: true },
   owner = appBundleId,
+  size = { width: 390, height: 844 },
 ) {
   delivered.mockClear();
   vi.mocked(sendSimulatorContact).mockClear();
-  const nativeHitTest = vi.fn(async (): Promise<{ pid: number; node: RawSnapshotNode }> => hit);
+  const nativeHitTest = vi.fn(
+    async (): Promise<import('../native-ax/hit-test.ts').NativeAxHit> => hit,
+  );
   const captureForegroundOwner = vi.fn(async () => {
     const snapshot = {
       backend: 'xctest',
@@ -51,7 +54,7 @@ function setup(
       keyboard,
       nodes,
       foregroundOwnerApp: { bundleId: owner },
-      viewport: readSnapshotViewportSize({ width: 390, height: 844 }),
+      viewport: readSnapshotViewportSize(size),
     } as const;
     return complete ? attachSnapshotCompleteTree(snapshot, complete) : snapshot;
   });

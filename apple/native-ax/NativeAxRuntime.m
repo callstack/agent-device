@@ -13,6 +13,12 @@
 - (nullable void *)elementRef;
 @end
 
+// AXElement uses panel coordinates even when the app publishes a landscape tree.
+static NSString *hitRotation(id<AgentDeviceDisplay> display) {
+  [display update];
+  return [display currentOrientation];
+}
+
 @implementation BridgeRuntime (NativeAxHitTest)
 
 // A scrolled WebKit root can move above its host. Check one visible label against
@@ -73,6 +79,18 @@
   if (ownerFailure) {
     return captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
   }
+  id<AgentDeviceDisplay> display = [(Class<AgentDeviceDisplay>)NSClassFromString(@"CADisplay") mainDisplay];
+  NSString *rotation = hitRotation(display);
+  NSDictionary *landscape = nil;
+  if ([rotation isEqual:@"rot90"] || [rotation isEqual:@"rot270"]) {
+    CGSize size = [display nativeSize];
+    CGFloat scale = [display pointScale];
+    if (!scale) return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"unknown panel scale");
+    CGFloat width = size.width / scale, height = size.height / scale;
+    point = [rotation isEqual:@"rot90"] ? CGPointMake(point.y, height - point.x)
+                                       : CGPointMake(width - point.y, point.x);
+    landscape = @{@"rotation":rotation, @"width":@(height), @"height":@(width), @"x":@(point.x), @"y":@(point.y)};
+  }
   id<NativeAxHitElement> element = [elementClass elementAtCoordinate:point withVisualPadding:NO];
   if (element && element.pid != pid) element = webEditorHit((id)element, element.pid);
   id reference = [element respondsToSelector:@selector(elementRef)] ? (__bridge id)[element elementRef] : nil;
@@ -84,11 +102,16 @@
       return failureResponse(requestId, @"reader_unavailable", @"hit-element-unreadable",
           readFailure.localizedDescription ?: @"the hit element reported no facts");
     }
-    hit = @{@"pid" : @([element pid]), @"node" : node};
+    if (landscape) {
+      hit = @{@"pid":@([element pid]), @"node":node, @"landscape":landscape};
+    } else hit = @{@"pid":@([element pid]), @"node":node};
   }
   ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES secondaryPanel:nil];
   if (ownerFailure) {
     return captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
+  }
+  if (rotation && ![rotation isEqual:hitRotation(display)]) {
+    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"display rotated during hit test");
   }
   return @{
     kProtocolVersionKey : @(kProtocolVersion),

@@ -60,6 +60,24 @@ test('accepts a hit and a null hit', () => {
 
 test.each([
   [{ generation: 'g2' }, 'hit-test-target-mismatch'],
+  [
+    {
+      hit: {
+        ...envelope.hit,
+        landscape: { rotation: 'rot90', width: 844, height: 390, x: 390, y: 20 },
+      },
+    },
+    'hit-invalid',
+  ],
+  [
+    {
+      hit: {
+        ...envelope.hit,
+        landscape: { rotation: 'rot180', width: 844, height: 390, x: 20, y: 20 },
+      },
+    },
+    'hit-invalid',
+  ],
   [{ hit: undefined }, 'hit-invalid'],
   [{ hit: { ...envelope.hit, pid: 0 } }, 'hit-invalid'],
   [

@@ -885,3 +885,52 @@ test('focus refuses buttons, duplicate field identifiers and a changed receiver 
   await expect(b.focusPoint(input)).rejects.toMatchObject(refused);
   expect(delivered).not.toHaveBeenCalled();
 });
+
+const landscape = { width: 844, height: 390, rotation: 'rot90', x: 120, y: 824 } as const;
+
+test('a landscape tap uses the panel point from both live receiver checks', async () => {
+  const { querySelector, tapPoint, nativeHitTest } = setup(
+    [node],
+    [node],
+    undefined,
+    appBundleId,
+    landscape,
+  );
+  nativeHitTest.mockResolvedValue({ ...hit, landscape });
+  await querySelector(probe);
+  await tapPoint(tap);
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      rotation: 'rot90',
+      points: [
+        { x: 120, y: 824, ms: 0 },
+        { x: 120, y: 824, ms: 20 },
+      ],
+    }),
+  );
+});
+
+test('landscape requires a stable panel, matching viewport and single tap', async () => {
+  const { querySelector, tapPoint, nativeHitTest } = setup(
+    [node],
+    [node],
+    undefined,
+    appBundleId,
+    landscape,
+  );
+  await expect(querySelector(probe)).rejects.toMatchObject(refused);
+  nativeHitTest.mockResolvedValueOnce({ ...hit, landscape: { ...landscape, width: 845 } });
+  await expect(querySelector(probe)).rejects.toMatchObject(refused);
+  nativeHitTest.mockResolvedValue({ ...hit, landscape });
+  await querySelector(probe);
+  await expect(
+    tapPoint({ ...tap, options: { ...tap.options, holdMs: 200 } }),
+  ).rejects.toMatchObject(refused);
+  await querySelector(probe);
+  nativeHitTest.mockResolvedValueOnce({
+    ...hit,
+    landscape: { ...landscape, rotation: 'rot270', x: 270, y: 20 },
+  });
+  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+});

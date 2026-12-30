@@ -12,7 +12,7 @@ import type {
   CaptureSnapshotInput,
   SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
-import { portraitOwner, inside } from './owner.ts';
+import { displayOwner, portraitOwner, inside } from './owner.ts';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -185,22 +185,42 @@ export function bindNativeSimulatorInput(
     if (!prior || hit.pid !== pid || !isSpringBoardTarget(tree, matched, pid))
       refuse('a visible Home icon or app switcher card is required');
   }
+  function verifyHitSpace(
+    hit: NativeAxHit,
+    owner: NonNullable<ReturnType<typeof displayOwner>>,
+    allowLandscape: boolean,
+    app: string,
+    prior?: SnapshotResult,
+  ) {
+    const { width, height } = owner.viewport;
+    if (hit.pid !== owner.pid && !prior) refuse('no named app receiver');
+    if (!hit.landscape && width < height) return;
+    if (
+      !allowLandscape ||
+      app === SPRINGBOARD_BUNDLE_ID ||
+      hit.pid !== owner.pid ||
+      hit.landscape?.width !== width ||
+      hit.landscape.height !== height
+    )
+      refuse('display orientation or owner changed');
+  }
   async function receiver(
     app: string,
     { x, y }: Point,
     readSignal: AbortSignal,
     prior?: SnapshotResult,
+    allowLandscape = false,
   ) {
     const point = { x, y };
-    const owner = portraitOwner(prior ?? (await capture(app, readSignal)), app);
-    if (!owner || !route.nativeHitTest) refuse('foreground portrait owner is unknown');
+    const owner = displayOwner(prior ?? (await capture(app, readSignal)), app);
+    if (!owner || !route.nativeHitTest) refuse('foreground owner is unknown');
     const { snapshot, pid, viewport } = owner;
 
-    if (!inside({ x: 0, y: 0, ...viewport }, x, y)) refuse('foreground portrait owner is unknown');
+    if (!inside({ x: 0, y: 0, ...viewport }, x, y)) refuse('point outside viewport');
     const hit = await route.nativeHitTest(device, pid, point, readSignal);
-    if (!hit || (hit.pid !== pid && !prior) || !hit.node.rect || !namedReceiver(hit.node))
-      refuse('no named app receiver');
+    if (!hit?.node.rect || !namedReceiver(hit.node)) refuse('no named app receiver');
 
+    verifyHitSpace(hit, owner, allowLandscape, app, prior);
     // Interactive presentation can hide duplicate receivers. Compare the complete acquisition.
     const tree = prior ? readSnapshotCompleteTree(snapshot) : snapshot.nodes;
     if (!tree) refuse('no receiver tree');
@@ -208,7 +228,7 @@ export function bindNativeSimulatorInput(
     const sheet = scenes.at(-1);
     const sheetPid = scenes[0]?.pid;
     if (sheet) {
-      if (!prior) refuse('no share sheet proof');
+      if (!prior || hit.landscape) refuse('no share sheet proof');
       const proof: ReceiverProof = { app, point, hit, ownerPid: pid, sheetPid };
       const match = sheetReceiver(proof, tree, sheet);
       readSignal.throwIfAborted();
@@ -240,16 +260,19 @@ export function bindNativeSimulatorInput(
   }
   async function press({ point, hit, ownerPid, sheetPid }: ReceiverProof, durationMs: number) {
     if (!route.nativeHitTest) refuse('receiver probe is unavailable');
-    const { pid, node } = hit;
+    const { pid, node, landscape } = hit;
+    const panel = landscape ? { x: landscape.x, y: landscape.y } : point;
     await sendSimulatorContact({
       // SharingUIService receives its own touches. WebKit delivers through the host app.
       ...(sheetPid && pid !== ownerPid ? { sharingPid: pid } : {}),
       ...target(ownerPid),
+      rotation: landscape?.rotation,
       beforeDispatch: async () => {
         const current = await route.nativeHitTest?.(device, ownerPid, point, signal);
         if (
           !current ||
           current.pid !== pid ||
+          !samePanelPoint(landscape, current.landscape) ||
           !isSameElement(node, current.node) ||
           current.node.enabled === false ||
           current.node.visibleToUser === false
@@ -258,8 +281,8 @@ export function bindNativeSimulatorInput(
         signal.throwIfAborted();
       },
       points: [
-        { ...point, ms: 0 },
-        { ...point, ms: durationMs },
+        { ...panel, ms: 0 },
+        { ...panel, ms: durationMs },
       ],
       settledScroll: false,
     });
@@ -605,7 +628,7 @@ export function bindNativeSimulatorInput(
           .then((snapshot) => ({ snapshot, at: performance.now() })),
         prepareSimulatorContact(readSignal),
       ]);
-      if (readSnapshotCompleteTree(snapshot) && portraitOwner(snapshot, app))
+      if (readSnapshotCompleteTree(snapshot) && displayOwner(snapshot, app))
         pending = { app, snapshot, at };
       const { foregroundOwnerApp: _owner, ...result } = snapshot;
       return result;
@@ -831,7 +854,7 @@ export function bindNativeSimulatorInput(
           performance.now() - candidate.at < 100
             ? candidate.snapshot
             : undefined;
-        const { proof, rect } = await receiver(app, point, readSignal, prior);
+        const { proof, rect } = await receiver(app, point, readSignal, prior, true);
         const { identifier, label, type } = proof.hit.node;
         pending = proof;
         return {
@@ -858,6 +881,7 @@ export function bindNativeSimulatorInput(
           options.holdMs !== 0
         )
           refuse('web, share sheet and SpringBoard targets support a single tap only');
+        if (proof.hit.landscape && options.holdMs) refuse('landscape supports single taps only');
         await press(proof, options.holdMs || 20);
         if (proof.sheetPid && proof.hit.pid !== proof.ownerPid) await observeShareNavigation(proof);
       },
@@ -883,4 +907,15 @@ export function bindNativeSimulatorInput(
       },
     },
   };
+}
+
+function samePanelPoint(a: NativeAxHit['landscape'], b: NativeAxHit['landscape']) {
+  if (!a || !b) return a === b;
+  return (
+    a.rotation === b.rotation &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.x === b.x &&
+    a.y === b.y
+  );
 }

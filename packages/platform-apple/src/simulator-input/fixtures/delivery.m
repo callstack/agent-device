@@ -31,11 +31,13 @@ static CFTypeRef property(CFTypeRef service, CFStringRef key) {
 int main(void) {
   @autoreleasepool {
     TestDisplay *display = [TestDisplay new];
-    assert(!portraitDisplay([NSObject new]));
-    assert(!portraitDisplay(display));
+    assert(!matchesDisplay([NSObject new], @"rot0"));
+    assert(!matchesDisplay(display, @"rot0"));
     for (NSString *rotation in @[@"rot0", @"rot90", @"rot180", @"rot270", @"unknown", @"rot0"]) {
       display.nextOrientation = rotation;
-      assert(portraitDisplay(display) == [rotation isEqual:@"rot0"]);
+      assert(matchesDisplay(display, @"rot0") == [rotation isEqual:@"rot0"]);
+      assert(matchesDisplay(display, @"rot90") == [rotation isEqual:@"rot90"]);
+      assert(matchesDisplay(display, @"rot270") == [rotation isEqual:@"rot270"]);
     }
     assert([permissionSubject(@"Allow “Calendar” to use your location?") isEqual:@"Calendar"]);
     assert([permissionSubject(@"“FlowFixture” Would Like to Send You Notifications") isEqual:@"FlowFixture"]);
@@ -129,6 +131,18 @@ int main(void) {
     ContactFrame *copyTap = parsePlan(copyPlan, screen, &count);
     assert(copyTap && count == 2);
     free(copyTap);
+    NSMutableDictionary *rotated = [copyPlan mutableCopy];
+    rotated[@"rotation"] = @"rot90";
+    assert(!parsePlan(rotated, screen, &count));
+    [rotated removeObjectForKey:@"sharingPid"];
+    ContactFrame *tap = parsePlan(rotated, screen, &count);
+    assert(tap && count == 2);
+    free(tap);
+    rotated[@"rotation"] = @"rot180";
+    assert(!parsePlan(rotated, screen, &count));
+    rotated[@"rotation"] = @"rot270";
+    rotated[@"points"] = @[@[@0,@10,@20],@[@20,@11,@20]];
+    assert(!parsePlan(rotated, screen, &count));
     for (NSNumber *badPid in @[@13, @0, @1.5]) {
       copyPlan[@"sharingPid"] = badPid;
       assert(!parsePlan(copyPlan, screen, &count));

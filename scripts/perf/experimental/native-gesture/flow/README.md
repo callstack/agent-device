@@ -1222,15 +1222,17 @@ This does not test custom navigation bars, edge swipes or iPad interaction.
 
 ### Display orientation before contact
 
-The sender maps touches in upright portrait only. It refreshes CADisplay before each
-contact, including when a parked process handles the next gesture. A missing or
-rotated orientation returns `orientation-unverified` with `delivery: none`.
+For a single selector tap in a full-screen landscape app, the bridge converts the
+app point to panel coordinates for the hit test. Both live hits must agree on the
+receiver, orientation, viewport and panel point. The sender refreshes CADisplay
+before contact, including when a parked process handles the next tap. Other
+contacts still require upright portrait.
 
-On a disposable iPhone 17 with iOS 27.0, a rotation-enabled build of the fixture
-requested each landscape direction through UIWindowScene. The native CLI returned
-874 × 402 snapshots for both. Direct contact plans for the same app returned no
-delivery at rot90 and rot270. After the app restored rot0, the snapshot was 402 × 874
-and the same plan selected row 4 once. The app logged one down and one lift in total.
+On a disposable SimLock slim iPhone 17 with iOS 27.0, the fixture requested
+rotation through UIWindowScene. The native CLI selected rows 4 and 2 at rot90,
+4 and 3 at rot270 and 4 and 1 in portrait. Each tap produced one down, one lift
+and one selection. A rot270 plan at rot90 returned `orientation-unverified` with
+`delivery: none`. Raw point presses in both landscape directions sent no touch.
 
 This checks app-driven rotation. The foldable orientation picker did not rotate
 this single-panel phone on either a slim or a full simulator. CoreMotion reported
