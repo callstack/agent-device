@@ -313,6 +313,22 @@ test('only a complete tree with the whole non-hittable keyboard below the viewpo
   assert.notEqual(read([keyboard, { ...key, hittable: true }]), 'absent');
   assert.notEqual(read([keyboard, { ...key, rect: { ...rect, y: 810 } }]), 'absent');
   assert.notEqual(read([keyboard]), 'absent');
+  const assistant = {
+    index: 2,
+    type: 'Other',
+    role: 'TUISystemInputAssistantView',
+    rect: { ...rect, y: 830, height: 44 },
+  };
+  assert.notEqual(read([keyboard, key, assistant]), 'absent');
+  assert.equal(read([keyboard, key, { ...assistant, rect }]), 'absent');
+  const current = { ...keyboard, index: 3, hittable: true, rect: { ...rect, y: 648 } };
+  const mixed = observeCompleteTreeKeyboard({
+    nodes: [keyboard, key, current],
+    viewport,
+    complete: true,
+  });
+  assert.equal(mixed.kind, 'derived');
+  assert.deepEqual(mixed.frame, current.rect);
 });
 
 test('the acquired docked keyboard includes only an aligned, adjacent prediction strip', () => {

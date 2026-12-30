@@ -7,6 +7,14 @@
 #undef typeText
 #include <assert.h>
 
+@interface TestDisplay : NSObject
+@property(copy) NSString *currentOrientation;
+@property(copy) NSString *nextOrientation;
+@end
+@implementation TestDisplay
+- (void)update { self.currentOrientation = self.nextOrientation; }
+@end
+
 @interface Occurrence : NSObject
 @property int pid;
 @property NSInteger kind;
@@ -22,6 +30,13 @@ static CFTypeRef property(CFTypeRef service, CFStringRef key) {
 
 int main(void) {
   @autoreleasepool {
+    TestDisplay *display = [TestDisplay new];
+    assert(!portraitDisplay([NSObject new]));
+    assert(!portraitDisplay(display));
+    for (NSString *rotation in @[@"rot0", @"rot90", @"rot180", @"rot270", @"unknown", @"rot0"]) {
+      display.nextOrientation = rotation;
+      assert(portraitDisplay(display) == [rotation isEqual:@"rot0"]);
+    }
     assert([permissionSubject(@"Allow “Calendar” to use your location?") isEqual:@"Calendar"]);
     assert([permissionSubject(@"“FlowFixture” Would Like to Send You Notifications") isEqual:@"FlowFixture"]);
     assert(!permissionSubject(@"Open “Calendar” in another app?"));

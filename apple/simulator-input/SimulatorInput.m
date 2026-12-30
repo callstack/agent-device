@@ -94,6 +94,19 @@ static id ask(id target, const char *selector) {
   return [target respondsToSelector:name] ? ((id (*)(id, SEL))objc_msgSend)(target, name) : nil;
 }
 
+// The sender survives between gestures. CADisplay caches its orientation until updated.
+static BOOL portraitDisplay(id display) {
+  SEL update = sel_registerName("update");
+  if (![display respondsToSelector:update]) return NO;
+  @try {
+    ((void (*)(id, SEL))objc_msgSend)(display, update);
+    return [@"rot0" isEqual:ask(display, "currentOrientation")];
+  } @catch (NSException *exception) {
+    (void)exception;
+    return NO;
+  }
+}
+
 static int elementPid(id element) {
   const SEL name = sel_registerName("pid");
   return [element respondsToSelector:name] ? ((int (*)(id, SEL))objc_msgSend)(element, name) : 0;
@@ -337,6 +350,10 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
       return outcome;
     }
     promptMs = contactPromptLimit(answered - asked);
+  }
+  if (!portraitDisplay(ask(NSClassFromString(@"CADisplay"), "mainDisplay"))) {
+    outcome.failure = fail(@"orientation-unverified", @"the display is not confirmed upright in portrait; nothing was sent");
+    return outcome;
   }
   CFTypeRef cancel = createFrame(&from, screen, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel, false);
 

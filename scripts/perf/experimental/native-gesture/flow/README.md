@@ -1219,3 +1219,20 @@ pop. The revised check allows transient ambiguous bars between observations,
 but only two stable reads of the destination confirm a pop. Six pops passed
 across the initial and reusable fixtures, including four with `--system`.
 This does not test custom navigation bars, edge swipes or iPad interaction.
+
+### Display orientation before contact
+
+The sender maps touches in upright portrait only. It refreshes CADisplay before each
+contact, including when a parked process handles the next gesture. A missing or
+rotated orientation returns `orientation-unverified` with `delivery: none`.
+
+On a disposable iPhone 17 with iOS 27.0, a rotation-enabled build of the fixture
+requested each landscape direction through UIWindowScene. The native CLI returned
+874 × 402 snapshots for both. Direct contact plans for the same app returned no
+delivery at rot90 and rot270. After the app restored rot0, the snapshot was 402 × 874
+and the same plan selected row 4 once. The app logged one down and one lift in total.
+
+This checks app-driven rotation. The foldable orientation picker did not rotate
+this single-panel phone on either a slim or a full simulator. CoreMotion reported
+the requested device orientation while the display stayed in portrait. The native
+backend still refuses the orientation command on this phone.

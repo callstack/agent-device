@@ -366,7 +366,18 @@ export function acquireProviderKeyboard(params: ProviderKeyboardInput): {
 export function observeCompleteTreeKeyboard(
   params: Readonly<{ nodes: readonly RawSnapshotNode[]; viewport: Rect | null; complete: boolean }>,
 ): SnapshotKeyboardBandFact {
-  const fact = observeProviderKeyboard(params);
+  let fact = observeProviderKeyboard(params);
+  // UIKit may retain a dismissed keyboard below its replacement. Keep the original
+  // rejection unless the remaining anchors independently prove a docked plane.
+  if (params.complete && params.viewport && fact.kind === 'tree-rejected') {
+    const bottom = params.viewport.y + params.viewport.height;
+    const nodes = params.nodes.filter(
+      (n) => !(isKeyboardSurfaceNode(n) && n.hittable === false && n.rect && n.rect.y >= bottom),
+    );
+    if (nodes.length !== params.nodes.length && nodes.some(isKeyboardAnchorNode)) {
+      fact = observeProviderKeyboard({ nodes, viewport: params.viewport });
+    }
+  }
   // On iOS 27 the prediction strip is a sibling of the key plane. Measure it
   // before projection, while the complete capture still has both frames.
   if (fact.kind === 'derived') {
@@ -389,6 +400,9 @@ export function observeCompleteTreeKeyboard(
     const bottom = params.viewport.y + params.viewport.height;
     const keys = params.nodes.filter((n) => n.type === 'Keyboard' || n.type === 'Key');
     if (
+      !params.nodes.some(
+        (n) => n.role === 'TUISystemInputAssistantView' && (!n.rect || n.rect.y < bottom),
+      ) &&
       keys.some((n) => n.type === 'Keyboard' && n.role === 'UIKeyboardAutomatic') &&
       keys.some((n) => n.type === 'Key') &&
       keys.every(
