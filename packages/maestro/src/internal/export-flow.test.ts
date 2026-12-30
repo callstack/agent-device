@@ -302,12 +302,27 @@ press text="Hold" --hold-ms 1000 --count 3 --interval-ms 150
   });
 
   test('rejects cropped screenshots with the source line and action', () => {
-    expect(() =>
+    const run = () =>
       exportReplayScriptToMaestro(`open com.example.app
 screenshot checkout.png --crop-on id="amount"
-`),
-    ).toThrowError(
-      'line 2 (screenshot checkout.png): screenshot --crop-on has no Maestro equivalent',
+`);
+    expect(run).toThrowError(AppError);
+    expect(run).toThrowError(
+      expect.objectContaining({
+        code: 'INVALID_ARGS',
+        message: expect.stringContaining(
+          'line 2 (screenshot checkout.png): screenshot --crop-on has no Maestro equivalent',
+        ),
+        details: {
+          unsupported: [
+            {
+              line: 2,
+              action: 'screenshot checkout.png',
+              message: 'screenshot --crop-on has no Maestro equivalent',
+            },
+          ],
+        },
+      }),
     );
   });
 
