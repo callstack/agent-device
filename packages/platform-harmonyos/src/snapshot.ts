@@ -88,8 +88,7 @@ function isArkUiRowOf(container: ArkUiLayoutNode, control: ArkUiLayoutNode): boo
 function arkUiOwnCaption(node: ArkUiLayoutNode, valueField: boolean): string | undefined {
   const attributes = node.attributes ?? {};
   if (
-    attributes.visible === false ||
-    attributes.visible === 'false' ||
+    booleanAttribute(attributes, 'visible') === false ||
     valueField ||
     node.children?.length ||
     (attributes.type !== 'Button' && attributes.type !== 'Text')
@@ -173,7 +172,7 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
 }
 
 function isClickableArkUiNode(node: ArkUiLayoutNode): boolean {
-  return node.attributes?.clickable === 'true';
+  return booleanAttribute(node.attributes ?? {}, 'clickable') === true;
 }
 
 /** Whether ArkUI already names this node, through its own text or its accessibility description. */
@@ -194,7 +193,7 @@ function arkUiRenderedText(attributes: Record<string, unknown>): string | undefi
  */
 function arkUiLabelSource(node: ArkUiLayoutNode): ArkUiLabelSource | undefined {
   const attributes = node.attributes ?? {};
-  if (attributes.visible === false || attributes.visible === 'false') return undefined;
+  if (booleanAttribute(attributes, 'visible') === false) return undefined;
   const text = arkUiRenderedText(attributes);
   return text === undefined || !/\p{L}/u.test(text) ? undefined : { node, text };
 }
@@ -374,6 +373,10 @@ function arkUiNodeFromAttributes(
   const label = arkUiDescription(attributes) ?? fallbackLabel;
   const identifier = stringAttribute(attributes, 'id') ?? stringAttribute(attributes, 'key');
   const rect = parseArkUiBounds(stringAttribute(attributes, 'bounds'));
+  const checked =
+    booleanAttribute(attributes, 'checkable') === true
+      ? booleanAttribute(attributes, 'checked')
+      : undefined;
   const editable = arkUiEditableState(attributes);
   return {
     index,
@@ -388,15 +391,13 @@ function arkUiNodeFromAttributes(
     ...(text ? { value: text } : {}),
     ...(identifier ? { identifier } : {}),
     ...(rect ? { rect } : {}),
-    enabled: stringAttribute(attributes, 'enabled') !== 'false',
+    enabled: booleanAttribute(attributes, 'enabled') !== false,
     // ArkUI reports `checked` on every node; it is meaningful only on checkable controls.
-    ...(stringAttribute(attributes, 'checkable') === 'true'
-      ? { checked: stringAttribute(attributes, 'checked') === 'true' }
-      : {}),
-    focused: stringAttribute(attributes, 'focused') === 'true',
+    ...(checked === undefined ? {} : { checked }),
+    focused: booleanAttribute(attributes, 'focused') === true,
     ...(editable === undefined ? {} : { editable }),
-    visibleToUser: stringAttribute(attributes, 'visible') !== 'false',
-    hittable: stringAttribute(attributes, 'clickable') === 'true',
+    visibleToUser: booleanAttribute(attributes, 'visible') !== false,
+    hittable: booleanAttribute(attributes, 'clickable') === true,
     depth,
     ...(parentIndex === undefined ? {} : { parentIndex }),
   };
@@ -407,21 +408,30 @@ function arkUiIsTextEntryType(type: unknown): boolean {
 }
 
 function arkUiEditableState(attributes: Record<string, unknown>): boolean | undefined {
-  if (attributes.editable === false || attributes.editable === 'false') return false;
-  if (attributes.editable === true || attributes.editable === 'true') return true;
+  const explicit = booleanAttribute(attributes, 'editable');
+  if (explicit !== undefined) return explicit;
   return arkUiIsTextEntryType(attributes.type) ? true : undefined;
 }
 
 /** Text entry widgets can expose their value through a descendant Text node. */
 function arkUiIsValueField(attributes: Record<string, unknown>): boolean {
   if (arkUiIsTextEntryType(attributes.type)) return true;
-  return [attributes.editable, attributes.password, attributes.secure].some(
-    (flag) => flag === true || flag === 'true',
+  return (
+    booleanAttribute(attributes, 'editable') === true ||
+    booleanAttribute(attributes, 'password') === true ||
+    booleanAttribute(attributes, 'secure') === true
   );
 }
 
 function arkUiNodeValue(attributes: Record<string, unknown>): string | undefined {
   return stringAttribute(attributes, 'text') ?? stringAttribute(attributes, 'originalText');
+}
+
+function booleanAttribute(attributes: Record<string, unknown>, key: string): boolean | undefined {
+  const value = attributes[key];
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  return undefined;
 }
 
 function stringAttribute(attributes: Record<string, unknown>, key: string): string | undefined {

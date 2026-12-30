@@ -502,12 +502,16 @@ test('collectArkUiNodes reports checked state only for checkable controls', () =
     (node) => node.type === 'Text' && node.value === 'Developer options',
   );
 
-  assert.equal(usbDebugToggle?.checked, true);
-  assert.equal(unlabelledToggle?.checked, false);
-  assert.equal(titleText?.checked, undefined);
+  assert.ok(usbDebugToggle);
+  assert.ok(unlabelledToggle);
+  assert.ok(titleText);
+  assert.equal(usbDebugToggle.checked, true);
+  assert.equal(unlabelledToggle.checked, undefined);
+  assert.equal(titleText.checked, undefined);
 
-  // ArkUI emits `checked` on non-checkable nodes too; ignore it when `checkable` is not true.
-  const nonCheckable = parseHarmonyLayout(
+  // ArkUI emits `checked` on non-checkable nodes too; ignore it when `checkable` is not true,
+  // omit `checked` when a checkable node does not report a boolean value, and accept JSON booleans.
+  const synthetic = parseHarmonyLayout(
     JSON.stringify({
       attributes: { type: 'root', bounds: '[0,0][1080,2340]' },
       children: [
@@ -522,19 +526,53 @@ test('collectArkUiNodes reports checked state only for checkable controls', () =
         {
           attributes: {
             type: 'Checkbox',
+            id: 'string-unchecked',
             checkable: 'true',
             checked: 'false',
+          },
+        },
+        {
+          attributes: {
+            type: 'Checkbox',
+            id: 'missing-checked',
+            checkable: 'true',
+          },
+        },
+        {
+          attributes: {
+            type: 'Toggle',
+            id: 'json-bool-toggle',
+            checkable: true,
+            checked: true,
+            enabled: false,
+            focused: true,
+            visible: false,
+            clickable: true,
           },
         },
       ],
     }),
   );
-  const nonCheckableNodes = collectArkUiNodes(nonCheckable, {
+  const syntheticNodes = collectArkUiNodes(synthetic, {
     ...UNBOUNDED,
     maxNodes: 5_000,
   }).nodes;
-  assert.equal(nonCheckableNodes.find((node) => node.type === 'Button')?.checked, undefined);
-  assert.equal(nonCheckableNodes.find((node) => node.type === 'Checkbox')?.checked, false);
+  const saveButton = syntheticNodes.find((node) => node.type === 'Button');
+  const stringUnchecked = syntheticNodes.find((node) => node.identifier === 'string-unchecked');
+  const missingChecked = syntheticNodes.find((node) => node.identifier === 'missing-checked');
+  const jsonBoolToggle = syntheticNodes.find((node) => node.identifier === 'json-bool-toggle');
+  assert.ok(saveButton);
+  assert.ok(stringUnchecked);
+  assert.ok(missingChecked);
+  assert.ok(jsonBoolToggle);
+  assert.equal(saveButton.checked, undefined);
+  assert.equal(stringUnchecked.checked, false);
+  assert.equal(missingChecked.checked, undefined);
+  assert.equal(jsonBoolToggle.checked, true);
+  assert.equal(jsonBoolToggle.enabled, false);
+  assert.equal(jsonBoolToggle.focused, true);
+  assert.equal(jsonBoolToggle.visibleToUser, false);
+  assert.equal(jsonBoolToggle.hittable, true);
 });
 
 test('collectArkUiNodes marks ArkUI editable fields as editable without flagging secure-only nodes', () => {
@@ -557,14 +595,22 @@ test('collectArkUiNodes marks ArkUI editable fields as editable without flagging
   );
 
   const { nodes } = collectArkUiNodes(root, { ...UNBOUNDED, maxNodes: 5_000 });
-  assert.equal(nodes.find((node) => node.value === 'hello')?.editable, true);
-  assert.equal(nodes.find((node) => node.value === 'readonly')?.editable, false);
-  assert.equal(nodes.find((node) => node.value === 'locked')?.editable, false);
-  assert.equal(nodes.find((node) => node.value === 'disabled-search')?.editable, false);
-  assert.equal(nodes.find((node) => node.type === 'RichEditor')?.editable, true);
-  assert.equal(nodes.find((node) => node.value === 'custom')?.editable, true);
-  assert.equal(nodes.find((node) => node.value === 'plain')?.editable, undefined);
-  assert.equal(nodes.find((node) => node.value === 'masked-text')?.editable, undefined);
-  assert.equal(nodes.find((node) => node.value === 'masked-button')?.editable, undefined);
-  assert.equal(nodes.find((node) => node.value === 'Submit')?.editable, undefined);
+  const requireByValue = (value: string) => {
+    const node = nodes.find((candidate) => candidate.value === value);
+    assert.ok(node, `expected node with value ${value}`);
+    return node;
+  };
+  const richEditor = nodes.find((node) => node.type === 'RichEditor');
+  assert.ok(richEditor);
+
+  assert.equal(requireByValue('hello').editable, true);
+  assert.equal(requireByValue('readonly').editable, false);
+  assert.equal(requireByValue('locked').editable, false);
+  assert.equal(requireByValue('disabled-search').editable, false);
+  assert.equal(richEditor.editable, true);
+  assert.equal(requireByValue('custom').editable, true);
+  assert.equal(requireByValue('plain').editable, undefined);
+  assert.equal(requireByValue('masked-text').editable, undefined);
+  assert.equal(requireByValue('masked-button').editable, undefined);
+  assert.equal(requireByValue('Submit').editable, undefined);
 });
