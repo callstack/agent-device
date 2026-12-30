@@ -17,7 +17,8 @@ initialization. Publish a file named `input` by atomic rename. Its first 32 byte
 are a unique lowercase hexadecimal request ID, followed by at most 30 seconds of
 48 kHz mono signed 16-bit little-endian samples. After a successful input callback
 consumes the last frame, the helper creates a file named after the ID. Remove
-both files on completion or cancellation. Reusing an ID will not replay a clip.
+both files on completion or cancellation. Use a new ID for every request. The
+helper suppresses only the most recently processed ID.
 
 Callback completion alone does not prove the app received the intended signal.
 Use the probe to check silence, tone frequency, and duration on a real simulator.

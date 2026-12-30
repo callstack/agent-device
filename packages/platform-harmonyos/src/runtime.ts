@@ -32,7 +32,10 @@ import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboar
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
 import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
-import { audioProbeRuntimeOperationFacts } from '@agent-device/contracts/audio-probe-runtime';
+import {
+  audioProbeRuntimeOperationFacts,
+  microphoneUnsupportedOnPlatform,
+} from '@agent-device/contracts/audio-probe-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
 import {
   screenshotRuntimeOperationFacts,
@@ -343,6 +346,7 @@ export function createHarmonyPlatformRuntime(
         // HarmonyOS exposes no clipboard automation operation.
         ...clipboardRuntimeOperationFacts({ unsupported: harmonyPlatformLeafUnavailable }),
         ...audioProbeRuntimeOperationFacts({
+          microphone: microphoneUnsupportedOnPlatform,
           capture: audioProbeUnavailable,
           query: audioProbeUnavailable,
         }),

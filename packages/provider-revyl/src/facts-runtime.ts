@@ -100,6 +100,10 @@ const portReverseUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not expose port reverse; publish the app server at a public URL instead.',
 );
+const microphoneUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Revyl does not support microphone injection. Select a local iOS Simulator on macOS.',
+);
 const audioProbeUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not expose the audio probe.',
@@ -229,7 +233,7 @@ function revylOperationFacts(
     ...revylUnsupportedOperationFacts(),
     ...revylSettingsOperationFacts(device),
     ...audioProbeRuntimeOperationFacts({
-      microphone: audioProbeUnavailable,
+      microphone: microphoneUnavailable,
       capture: audioProbeUnavailable,
       query: audioProbeUnavailable,
     }),

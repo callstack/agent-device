@@ -25,6 +25,7 @@ const CONFIG_EXCLUDED_FLAG_KEYS = new Set<FlagKey>([
   'batchSteps',
   // A default must never switch a fill to waiting on stdin.
   'textStdin',
+  'voice',
 ]);
 
 const ENV_EXCLUDED_FLAG_KEYS = new Set<FlagKey>([
@@ -33,6 +34,7 @@ const ENV_EXCLUDED_FLAG_KEYS = new Set<FlagKey>([
   'appsFilter',
   'iosSimulatorDeviceSet',
   'textStdin',
+  'voice',
   // The proxy lease device spec comes from a flag or `connect proxy`, never ambient environment.
   'osVersion',
   'imageTag',

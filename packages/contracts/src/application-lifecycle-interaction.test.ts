@@ -472,14 +472,18 @@ test('voice launches only a direct simulator app and passes the opt-in to the in
   };
   await invokeApplicationOpen(params);
   expect(calls).toEqual([expect.objectContaining({ voice: true })]);
+  await expect(invokeApplicationOpen({ ...params, device: LINUX_DEVICE })).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+  });
   for (const changes of [
-    { device: LINUX_DEVICE },
     { positionals: [] },
     { positionals: ['https://example.org'] },
     { positionals: ['org.example.test', 'demo://start'] },
     { execution: { voice: true, launchConsole: '/log' } },
   ]) {
-    await expect(invokeApplicationOpen({ ...params, ...changes })).rejects.toThrow('--voice');
+    await expect(invokeApplicationOpen({ ...params, ...changes })).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+    });
   }
   expect(calls).toHaveLength(1);
 });

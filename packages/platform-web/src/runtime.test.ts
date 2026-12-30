@@ -711,6 +711,10 @@ test('web sessions refuse simulator microphone input', async () => {
     intent: { kind: 'ordinary' },
     scope: scope(),
   });
-  expect(binding.facts.operations.injectMicrophone.available).toBe(false);
+  expect(binding.facts.operations.injectMicrophone).toMatchObject({
+    available: false,
+    reason: 'unsupported-platform-leaf',
+    hint: expect.stringContaining('Microphone injection'),
+  });
   expect(binding.operations.injectMicrophone).toBeUndefined();
 });

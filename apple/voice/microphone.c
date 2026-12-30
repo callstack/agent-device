@@ -23,6 +23,12 @@ static _Atomic bool active;
 static _Atomic unsigned readers;
 static _Atomic uint64_t completed;
 
+// A client callback can return after a newer clip has already finished.
+static void complete_clip(uint64_t generation) {
+    uint64_t previous = atomic_load(&completed);
+    while (previous < generation && !atomic_compare_exchange_weak(&completed, &previous, generation)) {}
+}
+
 static float sample(const struct clip *s, uint64_t frame, double rate) {
     double pos = frame * 48000.0 / rate;
     if (pos >= s->count) return 0;
@@ -167,7 +173,7 @@ static OSStatus simee_mic_io(simee_device_id device, const AudioTimeStamp *now, 
     uint64_t done = s && p->frame * 48000.0 >= s->count * rate ? s->generation : 0;
     release_clip();
     OSStatus result = p->proc(device, now, (const AudioBufferList *)&p->input, in_time, out, out_time, p->client);
-    if (done && result == noErr) atomic_store(&completed, done);
+    if (done && result == noErr) complete_clip(done);
     return result;
 }
 

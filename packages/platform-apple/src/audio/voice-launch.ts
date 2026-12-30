@@ -83,6 +83,7 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
     await runAppleToolCommand('/usr/bin/codesign', ['--sign', '-', '--force', library], {
       timeoutMs: 10000,
     });
+    await forgetVoiceApp(device, bundle);
     await runSimctlForDevice(
       device,
       ['launch', '--terminate-running-process', device.id, bundle, ...args],
@@ -94,7 +95,6 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
         timeoutMs: 15000,
       },
     );
-    await forgetVoiceApp(device, bundle);
     for (let i = 0; i < 100; i++) {
       if (hostFileExistsSync(join(dir, 'ready'))) {
         routes.set(key(device, bundle), dir);

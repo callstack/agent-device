@@ -62,3 +62,21 @@ test('a request no transport admitted has no deadline', () => {
   expect(openExecution(undefined).requestDeadlineAtMs).toBeUndefined();
   expect(openExecution('never-admitted').requestDeadlineAtMs).toBeUndefined();
 });
+
+test.each([true, false, 'false', 'true', 1, {}])(
+  'open execution requires boolean true for voice input (%j)',
+  (voice) => {
+    const execution = applicationLifecycleExecutionFromRequest(
+      {
+        token: 'token',
+        session: 'default',
+        command: 'open',
+        positionals: ['com.example.app'],
+        // @ts-expect-error A daemon request can carry untyped JSON.
+        flags: { voice },
+      },
+      '/tmp/request.log',
+    );
+    expect(execution.voice).toBe(voice === true ? true : undefined);
+  },
+);

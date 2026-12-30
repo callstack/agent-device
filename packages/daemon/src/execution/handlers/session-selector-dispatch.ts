@@ -194,6 +194,7 @@ async function runBoundSessionRoute(
        * lexically. A bare reference would dedupe the wiring and delete the proof with it.
        */
       resolveRuntime: SessionRouteRuntimeResolver;
+      guardSession?: Parameters<typeof runSessionOrSelectorDispatch>[0]['guardSession'];
       updateSession?: Parameters<typeof runSessionOrSelectorDispatch>[0]['updateSession'];
     }>,
 ): Promise<DaemonResponse> {
@@ -207,6 +208,7 @@ async function runBoundSessionRoute(
     command: params.command,
     positionals,
     platformServices,
+    ...(params.guardSession ? { guardSession: params.guardSession } : {}),
     ...(params.updateSession ? { updateSession: params.updateSession } : {}),
     prepare: async (device, ref, admittedSession) => {
       const bound = await params.resolveRuntime({
@@ -305,6 +307,17 @@ export async function handleVoiceCommand(
   return await runBoundSessionRoute({
     ...params,
     command,
+    guardSession: (session) => {
+      if (!session)
+        return errorResponse('SESSION_NOT_FOUND', 'Run open <app> --voice in this session first.');
+      if (!session.appBundleId)
+        return errorResponse(
+          'INVALID_ARGS',
+          'Microphone input requires an app opened with --voice.',
+          sessionAppRequiredDetails(),
+        );
+      return undefined;
+    },
     resolveRuntime: async ({ positionals, ...bindings }) => {
       const input = parseMicrophoneInput(command, positionals);
       const admission = await admitRuntimeUse({ ...bindings, command, use: microphoneRuntimeUse });

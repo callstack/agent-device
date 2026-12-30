@@ -29,3 +29,22 @@ test('unprepared sessions fail before synthesis or audio output', async () => {
     },
   );
 });
+
+test.each([{}, { text: 'hello', audioBase64: 'YWJj' }])(
+  'rejects malformed microphone input %j before route lookup or tools',
+  async (input: unknown) => {
+    await withFakeAppleTool(
+      () => '',
+      async ({ calls }) => {
+        await expect(
+          injectMicrophone(
+            IOS_TEST_SIMULATOR,
+            input as Parameters<typeof injectMicrophone>[1],
+            signal,
+          ),
+        ).rejects.toThrow('exactly one');
+        expect(calls).toHaveLength(0);
+      },
+    );
+  },
+);

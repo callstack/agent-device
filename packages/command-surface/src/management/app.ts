@@ -161,7 +161,7 @@ const openCliReader: CliReader = (positionals, flags) => ({
   url: positionals[1],
   surface: flags.surface,
   activity: flags.activity,
-  ...(flags.voice ? { voice: true } : {}),
+  ...(flags.voice === true ? { voice: true } : {}),
   launchConsole: flags.launchConsole,
   launchArgs: flags.launchArgs,
   relaunch: flags.relaunch,

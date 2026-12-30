@@ -8,7 +8,7 @@ export function parseMicrophoneInput(
   if (args.length !== 1 || !value?.trim())
     throw new AppError('INVALID_ARGS', command + ' requires one nonempty argument.');
   if (command === 'speak') {
-    if (value.length > 500 || value.includes('\0'))
+    if (value.length > 1000 || Array.from(value).length > 500 || value.includes('\0'))
       throw new AppError('INVALID_ARGS', 'Use a phrase up to 500 characters without NUL.');
     return { text: value };
   }

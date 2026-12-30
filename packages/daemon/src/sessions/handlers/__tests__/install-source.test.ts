@@ -583,7 +583,11 @@ function sourceRuntimeFacts(
       screenRecordingStart: unavailable,
       screenRecordingReattach: unavailable,
       screenRecordingCleanup: unavailable,
-      ...audioProbeRuntimeOperationFacts({ capture: unavailable, query: unavailable }),
+      ...audioProbeRuntimeOperationFacts({
+        microphone: unavailable,
+        capture: unavailable,
+        query: unavailable,
+      }),
       ...perfRuntimeOperationFacts({
         frames: unavailable,
         memorySample: unavailable,

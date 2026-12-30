@@ -28,3 +28,20 @@ test('AGENT_DEVICE_HOME relocates user defaults; project and explicit config can
     code: 'INVALID_ARGS',
   });
 });
+
+test('open requires a per-invocation voice opt-in', () => {
+  const { home, env } = pluginHome();
+  const options = {
+    command: 'open',
+    cwd: home,
+    cliFlags: { help: false, version: false, json: false },
+    env: { ...env, AGENT_DEVICE_VOICE: 'true' },
+  };
+  assert.equal(resolveConfigDefaults(options).flags.voice, undefined);
+
+  const config = path.join(home, 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ voice: true }));
+  assert.throws(() => resolveConfigDefaults(options), { code: 'INVALID_ARGS' });
+  const explicit = { ...options, env: { ...env, AGENT_DEVICE_CONFIG: config } };
+  assert.throws(() => resolveConfigDefaults(explicit), { code: 'INVALID_ARGS' });
+});

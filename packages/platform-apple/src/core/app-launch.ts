@@ -168,13 +168,8 @@ export async function openIosApp(
 
   const bundleId = options?.appBundleId ?? (await resolveIosApp(device, app));
   if (device.kind === 'simulator') {
-    if (options?.voice) {
-      await ensureBootedSimulator(device);
-      await launchVoiceApp(device, bundleId, launchArgs ?? []);
-      return;
-    }
-    if (options?.terminateRunningApp) await forgetVoiceApp(device, bundleId);
     return await launchIosSimulatorApp(device, bundleId, {
+      ...(options?.voice ? { voice: true } : {}),
       ...(launchConsole ? { launchConsole } : {}),
       ...(launchArgs ? { launchArgs } : {}),
       ...(options?.terminateRunningApp ? { terminateRunningApp: true } : {}),
@@ -369,11 +364,22 @@ async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): P
 async function launchIosSimulatorApp(
   device: DeviceInfo,
   bundleId: string,
-  options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
+  options?: {
+    voice?: boolean;
+    launchConsole?: string;
+    launchArgs?: string[];
+    terminateRunningApp?: boolean;
+  },
 ): Promise<ApplicationLaunchReport> {
   await assertNotSystemSurfaceHost(bundleId);
   await ensureBootedSimulator(device);
   await prepareIosSimulatorForLaunch(device, { keyboard: true });
+
+  if (options?.voice) {
+    await launchVoiceApp(device, bundleId, options.launchArgs ?? []);
+    return {};
+  }
+  if (restartsSimulatorApp(options)) await forgetVoiceApp(device, bundleId);
 
   let consecutiveFBSFailures = 0;
   const MAX_CONSECUTIVE_FBS_FAILURES = 3;
@@ -433,6 +439,10 @@ async function launchIosSimulatorApp(
   }
 }
 
+function restartsSimulatorApp(options?: { launchArgs?: string[]; terminateRunningApp?: boolean }) {
+  return options?.terminateRunningApp || Boolean(options?.launchArgs?.length);
+}
+
 function buildIosSimulatorLaunchArgs(
   deviceId: string,
   bundleId: string,
@@ -440,7 +450,6 @@ function buildIosSimulatorLaunchArgs(
 ): string[] {
   const args = ['launch'];
   const launchArgs = options?.launchArgs;
-  const hasLaunchArgs = Boolean(launchArgs && launchArgs.length > 0);
   // `--console-pty` is the console mode this path needs: simctl writes the app's bytes to its own
   // stdout through a PTY, which is what the caller redirects. `--stdout=<path>`/`--stderr=<path>`
   // cannot substitute, because they resolve the given path inside the device's data container
@@ -448,7 +457,7 @@ function buildIosSimulatorLaunchArgs(
   if (options?.launchConsole) args.push('--console-pty');
   // `simctl launch` on an already-running app brings the existing process forward and ignores
   // launch arguments unless `--terminate-running-process` restarts it with the new argv.
-  if (options?.terminateRunningApp || hasLaunchArgs) args.push('--terminate-running-process');
+  if (restartsSimulatorApp(options)) args.push('--terminate-running-process');
   args.push(deviceId, bundleId);
   if (launchArgs && launchArgs.length > 0) {
     args.push(...launchArgs);

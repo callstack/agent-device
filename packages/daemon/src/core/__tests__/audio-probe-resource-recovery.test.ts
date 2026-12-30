@@ -112,6 +112,7 @@ test('recovery never finalizes a running checkpoint from a dead helper as comple
         listApps: unavailable,
         ...unavailableDeploymentSnapshotAndShutdownOperationFacts,
         ...audioProbeRuntimeOperationFacts({
+          microphone: unavailable,
           capture: { available: true as const },
           query: unavailable,
         }),

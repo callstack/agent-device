@@ -1,3 +1,4 @@
+import { microphoneUnsupportedOnPlatform } from '@agent-device/contracts/audio-probe-runtime';
 import {
   type DeviceBinding,
   type RuntimeFacts,
@@ -243,7 +244,7 @@ function linuxFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations>
     dismissAlert: linuxPlatformLeafUnavailable,
     keyboard: linuxPlatformLeafUnavailable,
     voiceOver: linuxPlatformLeafUnavailable,
-    microphone: linuxAudioProbeUnavailable,
+    microphone: microphoneUnsupportedOnPlatform,
     audioProbeCapture: linuxAudioProbeUnavailable,
     audioProbeQuery: linuxAudioProbeUnavailable,
     perf: linuxPlatformLeafUnavailable,

@@ -419,10 +419,20 @@ test('Provider-backed integration iOS physical reinstall uses scripted devicectl
         ['UklGRiYAAABXQVZFZm10IBAAAAABAAEAgLsAAAB3AQACABAAZGF0YQIAAAAAAA=='],
         flags,
       );
-      for (const response of [open, speech, clip])
+      assert.equal(
+        open.json?.error?.data?.code,
+        'UNSUPPORTED_OPERATION',
+        JSON.stringify(open.json),
+      );
+      assert.equal(
+        open.json?.error?.data?.details?.reason,
+        'unsupported-device-kind',
+        JSON.stringify(open.json),
+      );
+      for (const response of [speech, clip])
         assert.equal(
           response.json?.error?.data?.code,
-          'UNSUPPORTED_OPERATION',
+          'SESSION_NOT_FOUND',
           JSON.stringify(response.json),
         );
 

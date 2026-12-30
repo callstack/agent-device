@@ -59,6 +59,7 @@ import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-
 import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import {
   audioProbeRuntimeOperationFacts,
+  microphoneUnsupportedOnPlatform,
   type AudioProbeQueryInput,
 } from '@agent-device/contracts/audio-probe-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
@@ -419,7 +420,11 @@ function webRuntimeFacts(
       ...clipboardRuntimeOperationFacts({ unsupported: navigationUnavailable }),
       // Parity with the retired `WEB_QUERY_COMMANDS` graft, which admitted `audio` on every web
       // device; the provider that carries no probe transport still refuses at execution.
-      ...audioProbeRuntimeOperationFacts({ capture: audioCaptureUnavailable, query: available }),
+      ...audioProbeRuntimeOperationFacts({
+        microphone: microphoneUnsupportedOnPlatform,
+        capture: audioCaptureUnavailable,
+        query: available,
+      }),
       ...perfRuntimeOperationFacts({
         frames: navigationUnavailable,
         memorySample: navigationUnavailable,

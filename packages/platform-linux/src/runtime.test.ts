@@ -144,7 +144,11 @@ test.each([
       reason: 'unsupported-platform-leaf',
     });
     expect(binding.operations.audioProbeStart).toBeUndefined();
-    expect(binding.facts.operations.injectMicrophone.available).toBe(false);
+    expect(binding.facts.operations.injectMicrophone).toMatchObject({
+      available: false,
+      reason: 'unsupported-platform-leaf',
+      hint: expect.stringContaining('Microphone injection'),
+    });
     expect(binding.operations.injectMicrophone).toBeUndefined();
     expect(binding.facts.operations.captureScreenshot.available).toBe(device.kind === 'device');
     expect(binding.operations.captureScreenshot).toBeTypeOf(

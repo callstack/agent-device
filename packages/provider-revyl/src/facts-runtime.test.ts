@@ -167,6 +167,12 @@ test('every operation cell reports the verdict its matrix row promises', () => {
   }
 });
 
+test('the microphone refusal directs callers to a local simulator', () => {
+  const microphone = revylFacts(IOS_DEVICE).operations.injectMicrophone;
+  assert.ok(!microphone.available);
+  assert.match(microphone.hint ?? '', /microphone injection.*local iOS Simulator/);
+});
+
 test('the refused text-entry and system-button cells name the substitute a caller can run', () => {
   const operations = revylFacts(IOS_DEVICE).operations;
   const typeText = operations.typeText;

@@ -37,6 +37,9 @@ export async function injectMicrophone(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
+  if ((input.text === undefined) === (input.audioBase64 === undefined)) {
+    throw new AppError('INVALID_ARGS', 'Provide exactly one of text or audioBase64.');
+  }
   const route = input.appBundleId ? voiceDirectory(device, input.appBundleId) : undefined;
   if (!route)
     throw new AppError(
@@ -48,8 +51,8 @@ export async function injectMicrophone(
   try {
     const dir = await makeHostTemporaryDirectory('agent-device-voice-');
     try {
-      const audio = join(dir, 'text' in input ? 'speech.aiff' : 'fixture.wav');
-      if ('text' in input) {
+      const audio = join(dir, input.text !== undefined ? 'speech.aiff' : 'fixture.wav');
+      if (input.text !== undefined) {
         const phrase = join(dir, 'phrase.txt');
         await writeHostTextFile(phrase, input.text);
         await runAppleToolCommand('/usr/bin/say', ['-f', phrase, '-o', audio], {
