@@ -169,7 +169,7 @@ async function inspectOpenSnapshotCause(
       const appBundleId = session.appBundleId!;
       const requestDeadlineAtMs = getRequestDeadlineMs(req.meta?.requestId);
       const input = { appBundleId, launchedAtMs, launchedPid, requestDeadlineAtMs };
-      const state = endedBy ? undefined : await operations.appState?.(input);
+      const state = endedBy ? undefined : await operations.appState?.(input).catch(() => undefined);
       if (endedBy || state?.applicationState === 'notRunning') {
         return {
           kind: 'exited',
@@ -183,7 +183,10 @@ async function inspectOpenSnapshotCause(
         };
       }
     }
-    if (canCheckLockScreen && (await operations.lockScreenStatus?.({})) === 'locked') {
+    if (
+      canCheckLockScreen &&
+      (await operations.lockScreenStatus?.({}).catch(() => undefined)) === 'locked'
+    ) {
       return {
         kind: 'device-locked',
         hint: `Run agent-device lock-screen unlock --session ${shellQuoteIfNeeded(ref.address)}`,

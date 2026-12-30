@@ -702,3 +702,34 @@ test('a confirmed exit takes precedence over lockScreenStatus on a system-surfac
   });
   expect(lockScreenStatus).not.toHaveBeenCalled();
 });
+
+test('an appState rejection still runs lockScreenStatus and reports device_locked', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
+  const { appState, lockScreenStatus } = bindAndroidStateAndLockScreen({
+    appState: async () => {
+      throw new Error('appState unavailable');
+    },
+    lockScreenStatus: async () => 'locked',
+  });
+  const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+  expect(appState).toHaveBeenCalledOnce();
+  expect(lockScreenStatus).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({
+    ok: true,
+    data: {
+      warnings: [
+        'earlier',
+        'The session is open, but the device screen is locked. Run agent-device lock-screen unlock --session demo',
+      ],
+      initialSnapshotError: {
+        ...captureError,
+        hint: 'Run agent-device lock-screen unlock --session demo',
+        details: {
+          phase: 'capture',
+          reason: 'device_locked',
+          snapshotReason: 'runner_unavailable',
+        },
+      },
+    },
+  });
+});
