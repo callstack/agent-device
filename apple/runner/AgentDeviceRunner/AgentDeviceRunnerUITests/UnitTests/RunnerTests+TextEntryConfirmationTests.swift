@@ -48,6 +48,20 @@ extension RunnerTests {
     XCTAssertTrue(Self.replacementMismatchHint(observedText: "").contains("--delay-ms"))
   }
 
+  func testReplacementReadsThePlaceholderStringAsTextOnlyAfterAnEmptyBaselineWithoutIt() {
+    let shown = "(555) 123-4567"
+    func placeholder() -> TextEntryObservation {
+      var observation = Self.otpObservation("")
+      observation.placeholderText = shown
+      return observation
+    }
+    XCTAssertEqual(placeholder().resolvingPlaceholder(after: Self.otpObservation("")).value, shown)
+    // A field that reports its placeholder while empty proves nothing by showing it again.
+    XCTAssertEqual(placeholder().resolvingPlaceholder(after: placeholder()).value, "")
+    XCTAssertEqual(placeholder().resolvingPlaceholder(after: Self.otpObservation("old")).value, "")
+    XCTAssertEqual(placeholder().resolvingPlaceholder(after: nil).value, "")
+  }
+
   func testReplacementDisclosesNonLiteralValuesWithoutInferringCorrectness() {
     let cases: [(String, String, String)] = [
       ("", "000629177", "00 062 91 77"),

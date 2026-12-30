@@ -25,6 +25,17 @@ extension RunnerTests {
     let value: String
     let identity: TextEntryElementIdentity
     let isFocused: Bool
+    /// The reported text when it is the placeholder string, which `value` reads as empty.
+    var placeholderText: String? = nil
+
+    /// Takes the placeholder string for text when `baseline`, the same field before typing, was empty
+    /// and did not report it.
+    func resolvingPlaceholder(after baseline: TextEntryObservation?) -> TextEntryObservation {
+      guard let placeholderText, let baseline, baseline.value.isEmpty, baseline.placeholderText == nil,
+            identity.isSameElement(as: baseline.identity) || isMovedWhileFocused(since: baseline)
+      else { return self }
+      return TextEntryObservation(value: placeholderText, identity: identity, isFocused: isFocused)
+    }
 
     /// Same value on the same element; a frame change alone on an identified field is not a change.
     func isSettled(with other: TextEntryObservation) -> Bool {
@@ -64,6 +75,7 @@ extension RunnerTests {
     }
 
     mutating func observe(_ observed: TextEntryObservation, at sampledAt: Date) -> TextEntryResult? {
+      let observed = observed.resolvingPlaceholder(after: baseline)
       // A late first read still needs one stability window.
       if latest == nil {
         deadline = max(deadline, sampledAt.addingTimeInterval(TextEntryTiming.verificationStabilityWindow))
@@ -137,7 +149,8 @@ extension RunnerTests {
         elementType: elementTypeName(snapshot.elementType),
         frame: snapshot.frame
       ),
-      isFocused: snapshotHasFocus(snapshot)
+      isFocused: snapshotHasFocus(snapshot),
+      placeholderText: textThatReadsLikeThePlaceholder(snapshot)
     )
   }
 

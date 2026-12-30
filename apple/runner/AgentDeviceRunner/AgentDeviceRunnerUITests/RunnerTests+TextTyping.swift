@@ -27,7 +27,7 @@ extension RunnerTests {
       // place while the response reported "typed". Append (`type`) and unrepaired entry stay
       // no-ops, which is what an empty payload means for them.
       if repairMode == .replacement {
-        guard try reader.input() != nil else {
+        guard let initial = try reader.input() else {
           // No resolvable input means no clear happened — including the synthesized
           // first-responder route, whose target carries no element. Success here would claim a
           // clear the runner never performed.
@@ -40,14 +40,28 @@ extension RunnerTests {
             failure: .notFocused
           )
         }
+        let before = textEntryObservation(for: initial)
         if let failure = try clearTextInput(app: app, reader: &reader, endsEntry: true) {
           logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
           return TextEntryResult(verified: nil, repaired: false, expectedText: "", observedText: nil, failure: failure)
         }
         // nil means the value is unreadable (secure fields), not "not empty": leave `verified`
         // nil there rather than reporting a mismatch the runner cannot actually observe.
-        let observed = editableTextValue(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
+        let cleared = try reader.input()
+        // Without a snapshot the placeholder string proves nothing about a field that held it.
+        let observed = before?.placeholderText != nil && cleared?.snapshot == nil
+          ? nil : editableTextValue(for: cleared?.attributes, treatingPlaceholderAsEmpty: true)
         logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: 0, mode: repairMode)
+        // The field refused the deletes, or it reports its placeholder while empty.
+        if let before = before?.placeholderText, let after = textEntryObservation(for: cleared),
+           let shown = after.placeholderText {
+          return TextEntryResult(
+            verified: nil, repaired: false, expectedText: "", observedText: shown,
+            unconfirmed: TextEntryUnconfirmedEvidence(
+              requested: "", before: before, after: shown, target: after.identity
+            )
+          )
+        }
         return TextEntryResult(
           verified: observed.map { $0.isEmpty },
           repaired: false,
@@ -603,7 +617,7 @@ extension RunnerTests {
   private func appendTextEntryValue(for input: ResolvedTextEntryInput?) -> String? {
 #if os(iOS)
     switch textValueForClear(input?.attributes) {
-    case .empty: return ""
+    case .empty, .placeholder: return ""
     case .text(let value): return value
     case .unreadable: return nil
     }
