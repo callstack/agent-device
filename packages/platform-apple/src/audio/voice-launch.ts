@@ -71,6 +71,9 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
         '-fblocks',
         '-framework',
         'CoreAudio',
+        // The simulator exports HAL entry points absent from the iOS SDK stubs.
+        '-Wl,-U,_AudioDeviceCreateIOProcID,-U,_AudioDeviceDestroyIOProcID',
+        '-Wl,-U,_AudioDeviceStart,-U,_AudioObjectGetPropertyData',
         sourcePath(),
         '-o',
         library,

@@ -68,8 +68,7 @@ static bool simee_mic_fits(uint32_t n, const uint32_t *sizes) {
 
 // ---- the injected half (Apple only) ----
 
-#include <CoreAudio/AudioHardwareBase.h>
-#include <CoreAudio/CoreAudioTypes.h>
+#include <CoreAudioTypes/CoreAudioTypes.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #include <fcntl.h>
@@ -86,13 +85,15 @@ static bool simee_mic_fits(uint32_t n, const uint32_t *sizes) {
 // The HAL's client API is in the simulator's CoreAudio but not in the iOS SDK's headers: declared
 // here as macOS's AudioHardware.h has it, and weak, so a runtime without one leaves its interpose
 // unbound (that hook is off) instead of failing to load.
-typedef OSStatus (*simee_io_proc)(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *, const AudioTimeStamp *,
+typedef UInt32 simee_device_id;
+typedef struct { UInt32 selector, scope, element; } simee_property_address;
+typedef OSStatus (*simee_io_proc)(simee_device_id, const AudioTimeStamp *, const AudioBufferList *, const AudioTimeStamp *,
                                   AudioBufferList *, const AudioTimeStamp *, void *);
 typedef simee_io_proc simee_io_proc_id;
-extern OSStatus AudioDeviceCreateIOProcID(AudioObjectID, simee_io_proc, void *, simee_io_proc_id *) __attribute__((weak_import));
-extern OSStatus AudioDeviceDestroyIOProcID(AudioObjectID, simee_io_proc_id) __attribute__((weak_import));
-extern OSStatus AudioDeviceStart(AudioObjectID, simee_io_proc_id) __attribute__((weak_import));
-extern OSStatus AudioObjectGetPropertyData(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *, void *)
+extern OSStatus AudioDeviceCreateIOProcID(simee_device_id, simee_io_proc, void *, simee_io_proc_id *) __attribute__((weak_import));
+extern OSStatus AudioDeviceDestroyIOProcID(simee_device_id, simee_io_proc_id) __attribute__((weak_import));
+extern OSStatus AudioDeviceStart(simee_device_id, simee_io_proc_id) __attribute__((weak_import));
+extern OSStatus AudioObjectGetPropertyData(simee_device_id, const simee_property_address *, UInt32, const void *, UInt32 *, void *)
     __attribute__((weak_import));
 
 // One wrapped IOProc: the app's (its audio stack's) proc, and the input the wrapper hands it in
@@ -102,7 +103,7 @@ struct simee_mic_proc {
     bool used;
     simee_io_proc proc;
     void *client;
-    AudioObjectID device;
+    simee_device_id device;
     simee_io_proc_id id;
     _Atomic double rate;
     uint64_t frame, generation;
@@ -118,11 +119,12 @@ static pthread_mutex_t registry_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static char g_dir[1024];
 // The device's sample rate (a property read: at create and start, never in an I/O cycle).
-static double simee_mic_rate(AudioObjectID device) {
+static double simee_mic_rate(simee_device_id device) {
     Float64 rate = 0;
     UInt32 size = sizeof(rate);
-    AudioObjectPropertyAddress addr = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal,
-                                       kAudioObjectPropertyElementMain};
+    // AudioHardwareBase.h is macOS-only. Use the HAL ABI for nominal sample rate,
+    // global scope and the main element without importing the host SDK.
+    simee_property_address addr = {'nsrt', 'glob', 0};
     if (AudioObjectGetPropertyData == NULL || AudioObjectGetPropertyData(device, &addr, 0, NULL, &size, &rate) != noErr || !(rate > 0)) {
         return 48000.0;
     }
@@ -132,7 +134,7 @@ static double simee_mic_rate(AudioObjectID device) {
 // The I/O cycle: with a source set, the proc gets a copy of the input's layout whose samples come
 // from the source; the device's own input buffers are never written. No allocation, lock or
 // syscall.
-static OSStatus simee_mic_io(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *in_time,
+static OSStatus simee_mic_io(simee_device_id device, const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *in_time,
                              AudioBufferList *out, const AudioTimeStamp *out_time, void *client) {
     struct simee_mic_proc *p = client;
     uint32_t sizes[SIMEE_MIC_BUFFERS];
@@ -169,7 +171,7 @@ static OSStatus simee_mic_io(AudioObjectID device, const AudioTimeStamp *now, co
     return result;
 }
 
-static OSStatus simee_AudioDeviceCreateIOProcID(AudioObjectID device, simee_io_proc proc, void *client, simee_io_proc_id *id) {
+static OSStatus simee_AudioDeviceCreateIOProcID(simee_device_id device, simee_io_proc proc, void *client, simee_io_proc_id *id) {
     struct simee_mic_proc *slot = NULL;
     pthread_mutex_lock(&registry_lock);
     for (int i = 0; proc != NULL && g_dir[0] != '\0' && i < SIMEE_MIC_PROCS && slot == NULL; i++) {
@@ -197,7 +199,7 @@ static OSStatus simee_AudioDeviceCreateIOProcID(AudioObjectID device, simee_io_p
 }
 DYLD_INTERPOSE(simee_AudioDeviceCreateIOProcID, AudioDeviceCreateIOProcID)
 
-static OSStatus simee_AudioDeviceStart(AudioObjectID device, simee_io_proc_id id) {
+static OSStatus simee_AudioDeviceStart(simee_device_id device, simee_io_proc_id id) {
     double rate = simee_mic_rate(device);
     pthread_mutex_lock(&registry_lock);
     for (int i = 0; id != NULL && i < SIMEE_MIC_PROCS; i++) {
@@ -210,7 +212,7 @@ static OSStatus simee_AudioDeviceStart(AudioObjectID device, simee_io_proc_id id
 }
 DYLD_INTERPOSE(simee_AudioDeviceStart, AudioDeviceStart)
 
-static OSStatus simee_AudioDeviceDestroyIOProcID(AudioObjectID device, simee_io_proc_id id) {
+static OSStatus simee_AudioDeviceDestroyIOProcID(simee_device_id device, simee_io_proc_id id) {
     OSStatus status = AudioDeviceDestroyIOProcID(device, id);
     if (status != noErr || id == NULL) return status;
     pthread_mutex_lock(&registry_lock);
