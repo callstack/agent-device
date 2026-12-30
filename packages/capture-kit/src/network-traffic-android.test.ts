@@ -201,6 +201,8 @@ test.each([
 test.each([
   'Origin: https://app.example.com',
   'headers: {"Referer": "https://app.example.com/page"}',
+  '{"payload":{"url":"https://app.example.com/page"}}',
+  'payload: {"url": "https://app.example.com/page"}',
   '03-31 17:43:32.200 D/GIBSDK (17434): method: onResponse',
 ])('does not stop Android scan at non-entry line: %s', (middleLine) => {
   const { dump } = readRecentNetworkTrafficFromText(

@@ -1,5 +1,10 @@
 import type { NetworkEntry } from '@agent-device/contracts/observability';
-import { parseNetworkStatusCode, parseNetworkTimestamp } from './network-traffic-value.ts';
+import {
+  parseEmbeddedNetworkJson,
+  parseNetworkStatusCode,
+  parseNetworkTimestamp,
+  readNetworkJsonString,
+} from './network-traffic-value.ts';
 
 const NEARBY_LINE_RADIUS = 5;
 const PACKET_SCAN_RADIUS = 12;
@@ -65,7 +70,7 @@ function isDifferentAndroidRequest(
   if (
     other.method === undefined &&
     other.status === undefined &&
-    !/\b(?:url|requestUrl)["'=: ]+https?:\/\//i.test(line) &&
+    !hasExplicitRequestUrl(line) &&
     /\b(?:headers?|requestBody|responseBody|payload)["'=: ]+/i.test(line)
   ) {
     return false;
@@ -77,6 +82,19 @@ function isDifferentAndroidRequest(
     other.url === result.url &&
     (other.method === undefined || result.method === undefined || other.method === result.method)
   );
+}
+
+function hasExplicitRequestUrl(line: string): boolean {
+  const maybeJson = parseEmbeddedNetworkJson(line);
+  if (maybeJson) {
+    const prefix = line.slice(0, line.indexOf('{'));
+    if (/\b(?:headers?|requestBody|responseBody|payload)["'=: ]+/i.test(prefix)) {
+      return false;
+    }
+    const url = readNetworkJsonString(maybeJson, ['url', 'requestUrl']);
+    return url !== undefined && /^https?:\/\//i.test(url);
+  }
+  return /\b(?:url|requestUrl)["'=: ]+https?:\/\//i.test(line);
 }
 
 function collectNearbyAndroidLines(
