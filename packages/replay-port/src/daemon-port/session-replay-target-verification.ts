@@ -1,7 +1,11 @@
 import type { SessionAction } from '@agent-device/contracts/session';
 import { type DaemonResponse, type ResponseLevel } from '@agent-device/kernel/contracts';
 import type { DaemonError } from '@agent-device/kernel/errors';
-import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
+import {
+  publicPlatformString,
+  type Platform,
+  type PublicPlatform,
+} from '@agent-device/kernel/device';
 import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import {
@@ -408,7 +412,7 @@ export function resolveTargetVerificationEntry(params: {
     // would; `extractReplayTargetToken` returning a token here is not proof
     // it parses (the engine's pre-dispatch plan runs that check itself).
     token: extractReplayTargetToken(resolvedAction, targetRole),
-    platform: session.device.platform,
+    platform: publicPlatformString(session.device),
   };
 }
 

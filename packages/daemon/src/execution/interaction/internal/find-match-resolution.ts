@@ -1,4 +1,5 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import {
   narrowFindMatches,
   type FindAction,
@@ -10,7 +11,6 @@ import { findOneNodeCandidates } from '@agent-device/selectors/selector-pipeline
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
-import type { SessionState } from '../../../core/session-state.ts';
 import { buildAmbiguousMatchError } from '../../selector-match-errors.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 
@@ -35,7 +35,7 @@ export function resolveFindMatch(params: {
   action: FindAction['kind'];
   selectorExpression: string | null;
   flags: DaemonRequest['flags'];
-  platform: SessionState['device']['platform'];
+  platform: Platform | PublicPlatform;
 }): FindMatchResult {
   const { nodes, locator, query, action, selectorExpression, flags, platform } = params;
   // #1625: selector-shaped and text-shaped queries share ONE ambiguity

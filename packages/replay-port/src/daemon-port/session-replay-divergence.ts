@@ -5,6 +5,7 @@ import { isUnreadableCaptureContentError } from '@agent-device/contracts/android
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
 import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import type { ResponseLevel } from '@agent-device/kernel/contracts';
+import { publicPlatformString } from '@agent-device/kernel/device';
 import { BOUNDED_COMPOSITE_REASONS, type DaemonError } from '@agent-device/kernel/errors';
 import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { collectReplaySelectorCandidates } from '@agent-device/replay-port/session-replay-heal';
@@ -634,7 +635,7 @@ function resolveSuggestionCandidate(params: {
 }): RankedSuggestion | undefined {
   const { candidate, nodes, session, action, matching, sanitize } = params;
   const match = resolveReplaySuggestionCandidate(candidate, nodes, {
-    platform: session.device.platform,
+    platform: publicPlatformString(session.device),
     ...matching,
   });
   if (!match) return undefined;
