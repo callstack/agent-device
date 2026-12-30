@@ -253,6 +253,24 @@ const projectBody = (requestBody: string) =>
   ).requestBody;
 const cutBody = (shown: string) => `${shown.slice(0, MAX_PAYLOAD_CHARS)}...<truncated>`;
 
+test('repeated JSON keys keep distinct values and hide each secret through the cut', () => {
+  const body = JSON.stringify([
+    { name: 'one', token: 'first' },
+    { name: 'two', token: 'second' },
+  ]);
+  const shown = '[{"name":"one","token":"[REDACTED]"},{"name":"two","token":"[REDACTED]"}]';
+  expect(projectBody(body)).toBe(cutBody(shown));
+});
+
+test('repeated metadata keys use the cap of the current projection', () => {
+  const rows = [{ 'password=hidden': 'first' }, { 'password=hidden': 'second' }];
+  const project = (maxPayloadChars: number) =>
+    projectNetworkProviderEntry({ metadata: { rows } }, { include: 'body', maxPayloadChars })
+      .metadata;
+  expect(project(8)).toEqual({ rows: Array(2).fill({ 'password...<truncated>': '[REDACTED]' }) });
+  expect(project(64)).toEqual({ rows: Array(2).fill({ 'password=[REDACTED]': '[REDACTED]' }) });
+});
+
 test('a payload cut by the cap still redacts a secret that straddles the cut', () => {
   const pad = 'x'.repeat(MAX_PAYLOAD_CHARS - ' password='.length);
   expect(projectBody(`${pad} password=hunter2-long-secret`)).toBe(`${pad} password=...<truncated>`);
