@@ -181,17 +181,49 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testCapturedKeyboardBandExcludesAKeyboardBelowTheViewport() {
+    let viewport = CGRect(x: 0, y: 0, width: 393, height: 852)
+    let keyboard = ElementAttributesFixture(.keyboard, CGRect(x: 0, y: 852, width: 393, height: 270))
+    let root = ElementAttributesFixture(.application, viewport, children: [keyboard])
+
+    XCTAssertEqual(
+      captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
+      .absent
+    )
+    XCTAssertEqual(
+      captureKeyboardBandFact(snapshot: root, viewport: .missing(reason: .notProvided), deadline: .distantFuture),
+      .visible(keyboard.frame)
+    )
+  }
+
+  @MainActor
+  func testCapturedKeyboardBandKeepsTheFullPartlyVisibleFrameAndIgnoresAnOffscreenAssistant() {
+    let viewport = CGRect(x: 0, y: 0, width: 393, height: 852)
+    let keyboard = ElementAttributesFixture(.keyboard, CGRect(x: 0, y: 800, width: 393, height: 270))
+    let assistant = ElementAttributesFixture(
+      .other, CGRect(x: 0, y: -44, width: 393, height: 44), identifier: "SystemInputAssistantView"
+    )
+    let root = ElementAttributesFixture(.application, viewport, children: [keyboard, assistant])
+    XCTAssertEqual(
+      captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
+      .visible(keyboard.frame)
+    )
+  }
+
+  @MainActor
   func testCapturedKeyboardBandIgnoresStaleKeyboardFramesWhenAnotherWindowIsUsable() {
     let viewport = CGRect(x: 0, y: 0, width: 390, height: 844)
     let frame = CGRect(x: 0, y: 600, width: 390, height: 244)
     let usable = ElementAttributesFixture(.window, viewport, children: [ElementAttributesFixture(.keyboard, frame)])
-    let stale = ElementAttributesFixture(.window, viewport, children: [ElementAttributesFixture(.keyboard, .zero)])
-    for windows in [[usable, stale], [stale, usable]] {
-      let root = ElementAttributesFixture(.application, viewport, children: windows)
-      XCTAssertEqual(
-        captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
-        .visible(frame)
-      )
+    for staleFrame in [CGRect.zero, frame.offsetBy(dx: 0, dy: frame.height)] {
+      let stale = ElementAttributesFixture(.window, viewport, children: [ElementAttributesFixture(.keyboard, staleFrame)])
+      for windows in [[usable, stale], [stale, usable]] {
+        let root = ElementAttributesFixture(.application, viewport, children: windows)
+        XCTAssertEqual(
+          captureKeyboardBandFact(snapshot: root, viewport: .reported(box: viewport), deadline: .distantFuture),
+          .visible(frame)
+        )
+      }
     }
   }
 

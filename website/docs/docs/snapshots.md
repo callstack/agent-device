@@ -458,8 +458,9 @@ or the capture before `fill`, adds one sequential probe with a 500 ms timeout. A
 probe unknown; it does not discard the tree. Appium iOS can also report a derived docked band during capture. Limrun iOS reports
 the same keyboard observations as local iOS XCTest. Android Appium can derive the band when a tap resolves the tree's viewport.
 
-On iOS XCTest, a successful scan of the complete pre-projection root snapshot with no keyboard
-is the explicit observation that establishes `absent`. A failed or timed-out capture does not
+On iOS XCTest, a complete scan of the root snapshot reports `absent` if it finds no keyboard
+or all keyboard frames lie outside the viewport. The scan ignores off-screen input assistant
+bars and keeps the full frame of a partially visible keyboard. A failed or timed-out capture does not
 establish absence. Missing keyboard nodes in a projected or partial tree never mean the keyboard is hidden. A positive probe establishes presence but
 cannot locate the covered area. A negative probe establishes absence only when the tree also resolves
 no docked band. Neither probe result overrides a resolvable docked tree. Element taps use measured or
