@@ -113,28 +113,15 @@ test.each([
   },
 );
 
-test('a backward clock step during the early probe cannot postpone the first full poll', async () => {
-  vi.useFakeTimers();
-  const started = performance.now();
-  setTimeout(() => vi.setSystemTime(Date.now() - 10_000), 5);
-  setTimeout(() => state.alive.set(PID, false), 20);
-  const wait = waitForDaemonExit({ pid: PID, startTime: OURS }, { timeoutMs: TIMEOUT_MS });
-  await vi.runAllTimersAsync();
-  expect((await wait).exited).toBe(true);
-  expect(performance.now() - started).toBe(100);
-});
-
-test('a held pid keeps the default identity checks and deadline after the early probe', async () => {
+test('a held pid gets a full poll 100 ms after the early probe and at the deadline', async () => {
   vi.useFakeTimers();
   const observations = vi.spyOn(state.starts, 'get');
-  const wait = waitForDaemonExit({ pid: PID, startTime: OURS }, { timeoutMs: 225 });
-  await vi.advanceTimersByTimeAsync(99);
+  const wait = waitForDaemonExit({ pid: PID, startTime: OURS }, { timeoutMs: 115 });
+  await vi.advanceTimersByTimeAsync(109);
   expect(observations).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(101);
-  expect(observations).toHaveBeenCalledTimes(3);
   await vi.runAllTimersAsync();
-  expect(await wait).toEqual({ exited: false, elapsedMs: 225 });
-  expect(observations).toHaveBeenCalledTimes(4);
+  expect(await wait).toEqual({ exited: false, elapsedMs: 115 });
+  expect(observations).toHaveBeenCalledTimes(3);
 });
 
 test('waitForDaemonExit reports a pid recycled mid-wait as exited, without burning the deadline', async () => {

@@ -96,19 +96,16 @@ export async function waitForDaemonExit(
     );
   };
   let exited = hasExited();
-  let earlyProbe = options.pollMs === undefined;
+  if (
+    !exited &&
+    options.pollMs === undefined &&
+    deadline - Date.now() > DAEMON_EXIT_EARLY_PROBE_MS
+  ) {
+    await sleep(DAEMON_EXIT_EARLY_PROBE_MS);
+    exited = !isProcessAlive(identity.pid);
+  }
   while (!exited && Date.now() < deadline) {
-    const now = Date.now();
-    const delay = Math.min(pollMs, Math.max(0, deadline - now));
-    if (earlyProbe && delay > DAEMON_EXIT_EARLY_PROBE_MS) {
-      earlyProbe = false;
-      await sleep(DAEMON_EXIT_EARLY_PROBE_MS);
-      if (!isProcessAlive(identity.pid)) return { exited: true, elapsedMs: Date.now() - startedAt };
-      const remaining = Math.min(delay - DAEMON_EXIT_EARLY_PROBE_MS, now + delay - Date.now());
-      if (remaining > 0) await sleep(remaining);
-    } else {
-      await sleep(delay);
-    }
+    await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
     exited = hasExited();
   }
   return { exited, elapsedMs: Date.now() - startedAt };
