@@ -102,6 +102,54 @@ extension RunnerTests {
     let payload = RunnerTests.recordingStartErrorPayload(for: try XCTUnwrap(thrown))
     XCTAssertEqual(payload.code, "APP_SCREEN_WINDOW_UNRESOLVED")
   }
+
+  @MainActor
+  func testRecordingSurvivesTargetAppExitMidRecording() throws {
+    app.launch()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    XCTAssertTrue(app.windows.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let outputPath = recordingTestOutputPath()
+    defer { try? FileManager.default.removeItem(atPath: outputPath) }
+    let recorder = ScreenRecorder(outputPath: outputPath, fps: 10)
+    let failuresBefore = currentXCTestFailureCount()
+    try startRecording(recorder) { [weak self] in
+      guard let self else { return .failure(.unresolvedScreen) }
+      return self.captureRunnerFrameResult(app: self.app, litPanel: nil)
+    }
+    defer { try? recorder.stop() }
+    XCTAssertTrue(
+      pumpMainThread(until: { recorder.appendedFrameSnapshotForTesting().count >= 2 }),
+      "recording must capture initial frames while the app is running"
+    )
+
+    app.terminate()
+    let framesAtTerminate = recorder.appendedFrameSnapshotForTesting().count
+    let capturedAfterTerminate = pumpMainThread(until: {
+      recorder.appendedFrameSnapshotForTesting().count >= framesAtTerminate + 3
+    })
+    let recordedFailureDuringExit = didRecordXCTestFailure(since: failuresBefore)
+    let abandonedAfterExit = hasAbandonedMainThreadWork()
+
+    try recorder.stop()
+    XCTAssertFalse(
+      recordedFailureDuringExit,
+      "target app exit during recording must not record an XCTest failure"
+    )
+    XCTAssertFalse(
+      abandonedAfterExit,
+      "not-running target app must not retry windows.firstMatch.exists past the recording frame slice"
+    )
+    XCTAssertTrue(
+      capturedAfterTerminate,
+      "recording must keep capturing frames via the system surface after the target app exits"
+    )
+    let attributes = try FileManager.default.attributesOfItem(atPath: outputPath)
+    let fileSize = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+    XCTAssertGreaterThan(fileSize, 0, "finalized recording file must be non-empty")
+  }
 }
 #endif
 
@@ -501,6 +549,94 @@ extension RunnerTests {
       commandName: "shutdown",
       expectedMessage: "shutdown"
     )
+  }
+
+  func testRecordingFrameContainsRecordedIssuesAndContinuesCapturingFrames() throws {
+    final class IssueInjectionState {
+      private let lock = NSLock()
+      private var pendingIssue: String?
+      private var issuedImages: [RunnerImage] = []
+
+      func arm(_ description: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        pendingIssue = description
+        return issuedImages.count
+      }
+
+      func consumePendingIssue(for captured: Result<CapturedAppScreen, RunnerAppScreenCaptureFailure>) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let description = pendingIssue else { return nil }
+        pendingIssue = nil
+        if case .success(let screen) = captured {
+          issuedImages.append(screen.image)
+        }
+        return description
+      }
+
+      func issuedImageSnapshot() -> [RunnerImage] {
+        lock.lock()
+        defer { lock.unlock() }
+        return issuedImages
+      }
+    }
+
+    let source = RecordingFrameSource()
+    let outputPath = recordingTestOutputPath()
+    defer { try? FileManager.default.removeItem(atPath: outputPath) }
+    let recorder = ScreenRecorder(outputPath: outputPath, fps: 20)
+    let failuresBefore = currentXCTestFailureCount()
+    let state = IssueInjectionState()
+
+    try MainActor.assumeIsolated {
+      try startRecording(recorder) { [weak self] in
+        let captured = source.capture()
+        if let description = state.consumePendingIssue(for: captured) {
+          self?.record(XCTIssue(type: .assertionFailure, compactDescription: description))
+        }
+        return captured
+      }
+    }
+    defer { try? recorder.stop() }
+    XCTAssertTrue(pumpMainThread(until: { recorder.appendedFrameSnapshotForTesting().count >= 2 }))
+
+    for description in [
+      "Failed to get matching snapshot: Lost connection to the application (pid 3688).",
+      "Failed to get matching snapshot: Timed out while evaluating UI query.",
+    ] {
+      let seenBefore = state.arm(description)
+      XCTAssertTrue(
+        pumpMainThread(until: { state.issuedImageSnapshot().count > seenBefore }),
+        "the recording pump must execute the tick that records '\(description)'"
+      )
+    }
+
+    let framesAfterIssues = recorder.appendedFrameSnapshotForTesting().count
+    XCTAssertTrue(
+      pumpMainThread(until: {
+        recorder.appendedFrameSnapshotForTesting().count >= framesAfterIssues + 2
+      }),
+      "clean ticks must continue appending frames after contained recording issues"
+    )
+
+    try recorder.stop()
+    XCTAssertFalse(
+      didRecordXCTestFailure(since: failuresBefore),
+      "a recording_frame XCTIssue must not escape to XCTest and tear down the runner"
+    )
+    let appended = recorder.appendedFrameSnapshotForTesting()
+    let droppedImages = state.issuedImageSnapshot()
+    XCTAssertEqual(droppedImages.count, 2)
+    for dropped in droppedImages {
+      XCTAssertFalse(
+        appended.contains { $0 === dropped },
+        "a frame whose capture recorded an XCTIssue must be dropped"
+      )
+    }
+    let attributes = try FileManager.default.attributesOfItem(atPath: outputPath)
+    let fileSize = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+    XCTAssertGreaterThan(fileSize, 0, "finalized recording file must be non-empty")
   }
 
   private func assertOffMainCommandStopsRecordingWhileMainThreadIsWedged(

@@ -326,6 +326,7 @@ final class RunnerTests: XCTestCase {
   }
 
   override func tearDown() {
+    stopRecordingIfNeeded()
     transportQueue.sync { closeTransport() }
     super.tearDown()
   }

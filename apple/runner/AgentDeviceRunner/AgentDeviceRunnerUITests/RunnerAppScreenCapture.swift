@@ -126,7 +126,7 @@ extension RunnerTests {
       .unresolvedScreen
     )
     let capture = {
-      outcome = Self.resolveCapturedAppScreen(app: app, litPanel: litPanel)
+      outcome = self.resolveCapturedAppScreen(app: app, litPanel: litPanel)
     }
     if Thread.isMainThread {
       capture()
@@ -155,29 +155,57 @@ extension RunnerTests {
     )
   }
 
-  private static func resolveCapturedAppScreen(
+  /// Resolves the display hosting `app` with its XCTest issues held. Checking `exists` before
+  /// `frame` cannot close the race when `app` exits or crashes between those two IPCs: XCTest
+  /// reports `Lost connection to the application` through `record(_:)` rather than an exception,
+  /// which would end `testCommand` when the main-thread block returned. Transient window and
+  /// process-exit issues fail closed to the bridge's refusal so `captureObservedScreen` can fall
+  /// back to the system surface without killing the runner; hung-query issues are re-recorded so
+  /// command callers keep seeing them unless an outer scope (such as `recording_frame`) contains
+  /// them.
+  private func resolveCapturedAppScreen(
     app: XCUIApplication,
     litPanel: RunnerLitPanel?
   ) -> Result<CapturedAppScreen, RunnerAppScreenCaptureFailure> {
     var screen: AnyObject?
     var displayID: UInt = 0
     var resolution: RunnerApplicationScreenFailure = .unresolvedScreen
-    var resolved: Bool
-    if let litPanel {
-      var window: AnyObject?
-      var frame = CGRect.null
-      resolution = RunnerResolveLitPanelWindow(app, litPanel, &window, &frame, &screen)
-      resolved = resolution == .none
-      displayID = litPanel.displayID
-    } else {
-      resolved = RunnerResolveApplicationScreen(app, &screen, &displayID, &resolution)
+    var resolved = false
+    let held = holdingRecordedIssues {
+      // A non-running target app has no window, and querying `windows.firstMatch.exists` on it
+      // makes XCTest retry for ~2s — outliving the 1s `recording_frame` slice on every tick after
+      // the app exits, dropping every frame and holding the main thread busy.
+      if app !== springboard {
+        let state = app.state
+        if state == .notRunning || state == .unknown {
+          resolution = .unresolvedWindow
+          return
+        }
+      }
+      if let litPanel {
+        var window: AnyObject?
+        var frame = CGRect.null
+        resolution = RunnerResolveLitPanelWindow(app, litPanel, &window, &frame, &screen)
+        resolved = resolution == .none
+        displayID = litPanel.displayID
+      } else {
+        resolved = RunnerResolveApplicationScreen(app, &screen, &displayID, &resolution)
+      }
+    }
+    for issue in held.issues {
+      NSLog("AGENT_DEVICE_RUNNER_APP_SCREEN_ISSUE=%@", issue.compactDescription)
+    }
+    let hung = held.issues.filter { Self.isHungQueryIssueDescription($0.compactDescription) }
+    hung.forEach { record($0) }
+    guard hung.isEmpty, held.exceptionMessage == nil else {
+      return .failure(.unresolvedScreen)
     }
     guard resolved,
       let captureScreen = screen as? XCUIScreen
     else {
       return .failure(RunnerAppScreenCaptureFailure(resolution))
     }
-    return capturedScreen(captureScreen, displayID: displayID)
+    return Self.capturedScreen(captureScreen, displayID: displayID)
   }
 
   /// Samples the same sole-screen route that synthesized gestures use when the app tree refuses
