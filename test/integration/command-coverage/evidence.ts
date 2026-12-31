@@ -51,7 +51,7 @@ export const ANDROID_APPLICATION_LIFECYCLE_CONTRACT_EVIDENCE: AndroidContractEvi
 export const ANDROID_INPUT_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
   defineAndroidContractEvidence(
     'packages/platform-android/src/runtime.test.ts',
-    [C.hover, C.speak, C.injectAudio],
+    [C.hover, C.mic],
     'classifies the Android %s runtime denominator',
   );
 export const ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
