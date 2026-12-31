@@ -410,7 +410,7 @@ async function waitForStopped(
   transport: Transport,
   processIdentity: Awaited<ReturnType<Transport['start']>>['process'],
 ): Promise<boolean> {
-  const deadline = Date.now() + GRACEFUL_STOP_TIMEOUT_MS;
+  const deadline = performance.now() + GRACEFUL_STOP_TIMEOUT_MS;
   while (true) {
     const state = await transport.inspect(processIdentity);
     if (state === 'missing') return true;
@@ -419,7 +419,7 @@ async function waitForStopped(
         `Android screenrecord ownership could not be confirmed for pid ${processIdentity.pid}`,
       );
     }
-    const remaining = deadline - Date.now();
+    const remaining = deadline - performance.now();
     if (remaining <= 0) return false;
     await delay(Math.min(STOP_POLL_INTERVAL_MS, remaining));
   }
