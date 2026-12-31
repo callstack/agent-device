@@ -888,6 +888,17 @@ test('focus refuses buttons, duplicate field identifiers and a changed receiver 
 
 const landscape = { width: 844, height: 390, rotation: 'rot90', x: 120, y: 824 } as const;
 
+function panelHold(ms: number) {
+  const { x, y, rotation } = landscape;
+  return expect.objectContaining({
+    rotation,
+    points: [
+      { x, y, ms: 0 },
+      { x, y, ms },
+    ],
+  });
+}
+
 test('a landscape tap uses the panel point from both live receiver checks', async () => {
   const { querySelector, tapPoint, nativeHitTest } = setup(
     [node],
@@ -899,18 +910,36 @@ test('a landscape tap uses the panel point from both live receiver checks', asyn
   nativeHitTest.mockResolvedValue({ ...hit, landscape });
   await querySelector(probe);
   await tapPoint(tap);
-  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      rotation: 'rot90',
-      points: [
-        { x: 120, y: 824, ms: 0 },
-        { x: 120, y: 824, ms: 20 },
-      ],
-    }),
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(panelHold(20));
+});
+
+test('landscape holds keep the verified panel point for the requested duration', async () => {
+  const b = setup([node], [node], undefined, appBundleId, landscape);
+  b.nativeHitTest.mockResolvedValue({ ...hit, landscape });
+  await b.querySelector(probe);
+  await b.tapPoint({ ...tap, options: { ...tap.options, holdMs: 200 } });
+  await b.longPressPoint({ point, appBundleId, targetIdentifier: 'row', durationMs: 800 });
+  expect(b.nativeHitTest).toHaveBeenCalledTimes(4);
+  for (const ms of [200, 800]) expect(sendSimulatorContact).toHaveBeenCalledWith(panelHold(ms));
+});
+
+test('landscape fill maps the focus tap and Return verifies the secure field', async () => {
+  const secure = { ...field, type: 'SecureTextField' };
+  const b = setup([secure], [secure], undefined, appBundleId, landscape);
+  b.nativeHitTest.mockResolvedValue({ ...hit, node: secure, landscape });
+  await b.fillPoint({ ...fill, target: { ...fill.target, type: secure.type } });
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(panelHold(50));
+  const focused = { ...secure, focused: true };
+  const keys = setup([focused], [focused], undefined, appBundleId, landscape);
+  await keys.keyboardEnter({ options: { appBundleId } });
+  expect(sendSimulatorFieldKey).toHaveBeenCalledWith(
+    expect.objectContaining({ expectedPid: 13 }),
+    { identifier: 'field', secure: true },
+    'return',
   );
 });
 
-test('landscape requires a stable panel, matching viewport and single tap', async () => {
+test('landscape requires a stable panel and matching viewport', async () => {
   const { querySelector, tapPoint, nativeHitTest } = setup(
     [node],
     [node],
@@ -922,10 +951,6 @@ test('landscape requires a stable panel, matching viewport and single tap', asyn
   nativeHitTest.mockResolvedValueOnce({ ...hit, landscape: { ...landscape, width: 845 } });
   await expect(querySelector(probe)).rejects.toMatchObject(refused);
   nativeHitTest.mockResolvedValue({ ...hit, landscape });
-  await querySelector(probe);
-  await expect(
-    tapPoint({ ...tap, options: { ...tap.options, holdMs: 200 } }),
-  ).rejects.toMatchObject(refused);
   await querySelector(probe);
   nativeHitTest.mockResolvedValueOnce({
     ...hit,

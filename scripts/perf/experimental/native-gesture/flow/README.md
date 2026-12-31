@@ -1256,3 +1256,22 @@ fill the display.
 A standalone guest probe on iOS 26.2 confirmed both landscape directions and
 portrait on a slim iPhone 17 with a rotating UIKit app and Safari. It did not
 exercise the integrated CLI there.
+
+### Landscape holds and native fields
+
+On a disposable SimLock slim iPhone 17 with iOS 27.0, landscape-left
+`longpress id=row-4 800` and `press id=row-3 --hold-ms 800` each fired
+the requested row's hold recognizer once. Each contact lasted about 801 ms
+and produced one down and one lift without a selection.
+
+In landscape-left, `fill` followed by `type` changed the fixture's plain
+field from Hello to HelloABC. In landscape-right, the secure field accepted
+`fill`, refused an additional `type` with no dispatch, and confirmed the
+expected value on Return. The fixture logged redacted edits for the password.
+The focus tap uses the same two live panel checks as a press. Text and key
+events still require the sender to verify the focused field. WebKit input
+and automatic dismissal of a visible keyboard still require portrait.
+
+On a second slim iPhone 17 in landscape-right, `focus 58 85` followed by
+`type Focused` produced one contact and one edit. Keyboard status reported
+visible. Dismissal returned `keyboard_dismiss_unavailable` without dispatch.

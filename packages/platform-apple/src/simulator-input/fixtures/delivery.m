@@ -138,6 +138,10 @@ int main(void) {
     ContactFrame *tap = parsePlan(rotated, screen, &count);
     assert(tap && count == 2);
     free(tap);
+    rotated[@"points"] = @[@[@0,@10,@20],@[@800,@10,@20]];
+    ContactFrame *hold = parsePlan(rotated, screen, &count);
+    assert(hold && count == 2 && hold[1].ms == 800);
+    free(hold);
     rotated[@"rotation"] = @"rot180";
     assert(!parsePlan(rotated, screen, &count));
     rotated[@"rotation"] = @"rot270";

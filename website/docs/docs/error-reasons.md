@@ -1498,7 +1498,7 @@ These reasons can come from more than one command.
 | `share_sheet_navigation_unconfirmed` | The share sheet did not show the expected destination after the press. |
 | `keyboard_dismiss_unconfirmed` | The keyboard was still visible or could not be measured after dismissal. |
 | `simulator_focus_unconfirmed` | The simulator could not confirm focus after the press. |
-| `simulator_input_owner_unproven` | The simulator could not verify the foreground portrait app for input. |
+| `simulator_input_owner_unproven` | The simulator could not verify the foreground app for input. |
 | `simulator-contact-not-local` | The contact requires a local simulator. |
 | `no-report` | The input helper did not return a valid delivery report. |
 | `invalid-plan` | The contact plan failed validation before dispatch. |

@@ -534,8 +534,8 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
       points[index].positions[i] = point;
     }
   }
-  if (rotation && !viewport && (settled.boolValue || fingers != 1 || rows.count != 2)) goto invalid;
-  if ((sharing || (rotation && !viewport)) && (moved(points, &points[1]) || points[1].ms != 20)) goto invalid;
+  if (rotation && !viewport && (settled.boolValue || fingers != 1 || rows.count != 2 || moved(points, &points[1]))) goto invalid;
+  if (sharing && (moved(points, &points[1]) || points[1].ms != 20)) goto invalid;
   *count = rows.count;
   if (points[*count - 1].ms <= 0 || (settled.boolValue && !moved(points, &points[*count - 1]))) goto invalid;
   return points;

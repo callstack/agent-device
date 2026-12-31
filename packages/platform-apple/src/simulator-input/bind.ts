@@ -61,7 +61,7 @@ const INPUT_REASONS = {
   dismiss: { reason: 'keyboard_dismiss_unconfirmed' },
   // The simulator could not confirm focus after the press.
   focus: { reason: 'simulator_focus_unconfirmed' },
-  // The simulator could not verify the foreground portrait app for input.
+  // The simulator could not verify the foreground app for input.
   owner: { reason: 'simulator_input_owner_unproven' },
 } as const satisfies ReasonTable<'simulator input'>;
 
@@ -249,7 +249,7 @@ export function bindNativeSimulatorInput(
     identifier: string,
     snapshot?: SnapshotResult,
   ) {
-    const { proof, nodes, matched } = await receiver(app, point, signal, snapshot);
+    const { proof, nodes, matched } = await receiver(app, point, signal, snapshot, true);
     if (
       'sheetPid' in proof ||
       matched.identifier !== identifier ||
@@ -403,8 +403,8 @@ export function bindNativeSimulatorInput(
       { options: { appBundleId: app } },
       signal,
     );
-    const owner = portraitOwner(snapshot, app);
-    if (!owner) refuse('foreground portrait owner is unknown');
+    const owner = displayOwner(snapshot, app);
+    if (!owner) refuse('foreground display owner is unknown');
     return owner;
   }
   async function pressFieldKey(
@@ -548,7 +548,7 @@ export function bindNativeSimulatorInput(
     validateSimulatorText(text, fill);
     const snapshot = fill.multiline ? await capture(app, signal, true) : undefined;
     if (snapshot) {
-      const owner = portraitOwner(snapshot, app);
+      const owner = displayOwner(snapshot, app);
       const tree = readSnapshotCompleteTree(snapshot);
       if (!owner || !tree || field.pid !== owner.pid) refuse('text view owner changed');
       const view = tree.find((n) => n.identifier === fill.identifier);
@@ -590,7 +590,9 @@ export function bindNativeSimulatorInput(
     );
     const field = fields?.[0];
     if (fields?.length === 1 && field?.role === 'WebAccessibilityObjectWrapper')
-      return webField(field, pid, nodes ?? []);
+      return snapshot.viewport && snapshot.viewport.width < snapshot.viewport.height
+        ? webField(field, pid, nodes ?? [])
+        : undefined;
     if (
       !field?.identifier?.trim() ||
       fields?.length !== 1 ||
@@ -673,14 +675,14 @@ export function bindNativeSimulatorInput(
         visible: keyboardVisible((await keyboardOwner(input, false)).snapshot),
       }),
       keyboardDismiss: async (input) => {
-        const { pid, snapshot } = await keyboardOwner(input, false);
+        const { pid, snapshot, viewport } = await keyboardOwner(input, false);
         if (!keyboardVisible(snapshot))
           return { kind: 'mechanism', wasVisible: false, visible: false, dismissed: false };
         const field = focusedField(snapshot, pid);
         const key = (readSnapshotCompleteTree(snapshot) ?? snapshot.nodes)?.find(
           (n) => n.type === 'Key' && n.hittable && n.rect,
         )?.rect;
-        if (!field || !key)
+        if (!field || !key || viewport.width > viewport.height)
           throw discloseDispatch(
             new AppError(
               'UNSUPPORTED_OPERATION',
@@ -739,7 +741,7 @@ export function bindNativeSimulatorInput(
         if (!app || app === SPRINGBOARD_BUNDLE_ID || execution?.surface === 'springboard')
           refuse('focus requires an app session');
         const prior = await capture(app, signal, true);
-        const { proof, matched } = await receiver(app, point, signal, prior);
+        const { proof, matched } = await receiver(app, point, signal, prior, true);
         const tree = readSnapshotCompleteTree(prior);
         const { identifier, type } = matched;
         if (
@@ -754,8 +756,7 @@ export function bindNativeSimulatorInput(
         try {
           const after = await capture(app, signal, true);
           const field =
-            portraitOwner(after, app)?.pid === proof.ownerPid &&
-            focusedField(after, proof.ownerPid);
+            displayOwner(after, app)?.pid === proof.ownerPid && focusedField(after, proof.ownerPid);
           if (
             !field ||
             !('identifier' in field) ||
@@ -821,10 +822,10 @@ export function bindNativeSimulatorInput(
             'no',
           );
         }
-        const owner = portraitOwner(await capture(app, signal), app);
+        const owner = displayOwner(await capture(app, signal), app);
         if (!owner)
           throw discloseDispatch(
-            new AppError('COMMAND_FAILED', 'Native input requires a confirmed portrait app.', {
+            new AppError('COMMAND_FAILED', 'Native input requires a confirmed foreground app.', {
               reason: INPUT_REASONS.owner.reason,
             }),
             'no',
@@ -888,7 +889,6 @@ export function bindNativeSimulatorInput(
           options.holdMs !== 0
         )
           refuse('web, share sheet and SpringBoard targets support a single tap only');
-        if (proof.hit.landscape && options.holdMs) refuse('landscape supports single taps only');
         await press(proof, options.holdMs || 20);
         if (proof.sheetPid && proof.hit.pid !== proof.ownerPid) await observeShareNavigation(proof);
       },
