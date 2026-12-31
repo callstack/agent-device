@@ -108,15 +108,6 @@ func run() throws {
   let asset = AVURLAsset(url: inputURL)
   let sourceVideoTrack = try sourceVideoTrack(of: asset)
   let fullRange = CMTimeRange(start: .zero, duration: asset.duration)
-  let composition = try makeRecordingComposition(
-    asset: asset,
-    videoTrack: sourceVideoTrack,
-    timeRange: fullRange
-  )
-  guard let compositionVideoTrack = composition.tracks(withMediaType: .video).first else {
-    throw RecordingScriptError.exportFailed("Failed to create composition video track.")
-  }
-
   let sourceBounds = resolvedRenderBounds(for: sourceVideoTrack)
   let renderSize = sourceBounds.size
   let videoComposition = AVMutableVideoComposition()
@@ -125,16 +116,6 @@ func run() throws {
     for: sourceVideoTrack,
     maximumFrameRate: parsedArgs.maximumFrameRate
   )
-
-  let instruction = AVMutableVideoCompositionInstruction()
-  instruction.timeRange = fullRange
-  let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: compositionVideoTrack)
-  let renderTransform = sourceVideoTrack.preferredTransform.concatenating(
-    CGAffineTransform(translationX: -sourceBounds.minX, y: -sourceBounds.minY)
-  )
-  layerInstruction.setTransform(renderTransform, at: .zero)
-  instruction.layerInstructions = [layerInstruction]
-  videoComposition.instructions = [instruction]
 
   let parentLayer = CALayer()
   parentLayer.frame = CGRect(origin: .zero, size: renderSize)
@@ -167,6 +148,35 @@ func run() throws {
     }
   }
 
+  let idleCut = try IdleCut(
+    asset: asset,
+    videoTrack: sourceVideoTrack,
+    markers: markerWindows(in: overlayLayer),
+    frameDuration: videoComposition.frameDuration
+  )
+  if let idleCut {
+    moveMarkers(in: overlayLayer, onto: idleCut)
+  }
+
+  let composition = try makeRecordingComposition(
+    asset: asset,
+    videoTrack: sourceVideoTrack,
+    timeRanges: idleCut?.keptRanges ?? [fullRange]
+  )
+  guard let compositionVideoTrack = composition.tracks(withMediaType: .video).first else {
+    throw RecordingScriptError.exportFailed("Failed to create composition video track.")
+  }
+
+  let instruction = AVMutableVideoCompositionInstruction()
+  instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
+  let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: compositionVideoTrack)
+  let renderTransform = sourceVideoTrack.preferredTransform.concatenating(
+    CGAffineTransform(translationX: -sourceBounds.minX, y: -sourceBounds.minY)
+  )
+  layerInstruction.setTransform(renderTransform, at: .zero)
+  instruction.layerInstructions = [layerInstruction]
+  videoComposition.instructions = [instruction]
+
   videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(
     postProcessingAsVideoLayer: videoLayer,
     in: parentLayer
@@ -176,10 +186,14 @@ func run() throws {
   // dimensions, so it uses the one preset that preserves arbitrary capture geometry; the hardware
   // encoder makes the full-resolution re-encode cheap (measured ~1-2s for a 90s 1206x2622 clip).
   let presetName = try exportPresetName(compatibleWith: composition)
+  let deadline = Date(timeIntervalSinceNow: parsedArgs.timeoutSeconds)
+  let cutURL = FileManager.default.temporaryDirectory
+    .appendingPathComponent("recording-overlay-\(UUID().uuidString).mp4")
+  defer { try? FileManager.default.removeItem(at: cutURL) }
   let exporter = try makeRecordingExporter(
     composition,
     presetName: presetName,
-    outputURL: outputURL,
+    outputURL: idleCut == nil ? outputURL : cutURL,
     videoComposition: videoComposition
   )
   try runRecordingExport(
@@ -188,6 +202,10 @@ func run() throws {
     timeoutMessage: "Touch overlay export timed out.",
     failureMessage: "Touch overlay export failed."
   )
+  if let idleCut {
+    try restoreIdleTime(
+      from: cutURL, to: outputURL, idleCut: idleCut, end: asset.duration, deadline: deadline)
+  }
   try verifyCompositedOverlay(
     input: inputURL,
     output: outputURL,
@@ -411,6 +429,196 @@ func resolvedFrameDuration(for track: AVAssetTrack, maximumFrameRate: Int32) -> 
   }
 
   return shortest
+}
+
+/// The export renders every frame of a fixed grid, but a still screen without a marker only repeats
+/// its last frame. This is the recording with those repeats cut out: the grid frames that can differ
+/// from the one before them, kept in order. The export runs on the cut timeline, and
+/// `restoreIdleTime` then puts every encoded frame back at its original time.
+struct IdleCut {
+  /// Kept source time, in order, on the frame grid.
+  let keptRanges: [CMTimeRange]
+  /// Where each kept range starts on the cut timeline.
+  private let cutStarts: [CMTime]
+  private let frameDuration: CMTime
+
+  /// Below this saving, writing the file a second time is not worth it.
+  private static let maximumKeptShare = 0.8
+
+  /// Returns nil when the whole recording has to be exported: little of it is idle, it has an audio
+  /// track, which has no idle time to cut, or its edit list does more than shift the track.
+  init?(
+    asset: AVAsset,
+    videoTrack: AVAssetTrack,
+    markers: [ClosedRange<Double>],
+    frameDuration: CMTime
+  ) throws {
+    guard asset.tracks(withMediaType: .audio).isEmpty,
+      let shownTimes = try shownFrameTimes(of: videoTrack)
+    else { return nil }
+    let end = CMTimeMinimum(asset.duration, videoTrack.timeRange.end)
+    let frame = frameDuration.seconds
+    guard end.isNumeric, end.seconds > frame else { return nil }
+    let gridCount = Int((end.seconds / frame).rounded(.up))
+
+    var kept = [Bool](repeating: false, count: gridCount)
+    kept[0] = true
+    func keep(_ first: Double, _ last: Double) {
+      let lower = max(0, min(first, Double(gridCount)))
+      let upper = max(-1, min(last, Double(gridCount - 1)))
+      guard lower <= upper else { return }
+      for index in Int(lower)...Int(upper) { kept[index] = true }
+    }
+    // A source frame shows from the first grid frame at or after it. One that is within rounding of
+    // a grid frame keeps the next one too.
+    let rounding = 0.01
+    for time in [videoTrack.timeRange.start] + shownTimes {
+      let position = time.seconds / frame
+      keep((position - rounding).rounded(.up), (position + rounding).rounded(.up))
+    }
+    // The frame after a marker ends is the one that clears it.
+    for marker in markers {
+      keep((marker.lowerBound / frame).rounded(.down), (marker.upperBound / frame).rounded(.down) + 1)
+    }
+    let keptCount = kept.filter { $0 }.count
+    guard Double(keptCount) <= Double(gridCount) * Self.maximumKeptShare else { return nil }
+
+    var ranges: [CMTimeRange] = []
+    var starts: [CMTime] = []
+    var cutEnd = CMTime.zero
+    var index = 0
+    while index < gridCount {
+      guard kept[index] else {
+        index += 1
+        continue
+      }
+      let first = index
+      while index < gridCount, kept[index] { index += 1 }
+      let range = CMTimeRange(
+        start: CMTimeMultiply(frameDuration, multiplier: Int32(first)),
+        end: CMTimeMinimum(end, CMTimeMultiply(frameDuration, multiplier: Int32(index)))
+      )
+      ranges.append(range)
+      starts.append(cutEnd)
+      cutEnd = cutEnd + range.duration
+    }
+    keptRanges = ranges
+    cutStarts = starts
+    self.frameDuration = frameDuration
+  }
+
+  func cutTime(ofOriginal time: Double) -> Double {
+    guard let index = keptRanges.firstIndex(where: { time < $0.end.seconds }) else { return time }
+    return time - keptRanges[index].start.seconds + cutStarts[index].seconds
+  }
+
+  /// Strictly increasing, so it keeps both decode order and presentation order. Half a frame of
+  /// slack absorbs a file timescale that cannot hold the grid exactly, such as 1/600 at 7 fps.
+  func originalTime(ofCut time: CMTime) -> CMTime {
+    let index = cutStarts.lastIndex { $0.seconds <= time.seconds + frameDuration.seconds / 2 } ?? 0
+    return keptRanges[index].start + (time - cutStarts[index])
+  }
+}
+
+/// When each marker is on screen, read from the animations that draw it.
+func markerWindows(in overlayLayer: CALayer) -> [ClosedRange<Double>] {
+  (overlayLayer.sublayers ?? []).flatMap { layer in
+    (layer.animationKeys() ?? []).compactMap { key in
+      layer.animation(forKey: key).map { $0.beginTime...($0.beginTime + $0.duration) }
+    }
+  }
+}
+
+func moveMarkers(in overlayLayer: CALayer, onto idleCut: IdleCut) {
+  for layer in overlayLayer.sublayers ?? [] {
+    for key in layer.animationKeys() ?? [] {
+      guard let animation = layer.animation(forKey: key)?.copy() as? CAAnimation else { continue }
+      animation.beginTime =
+        AVCoreAnimationBeginTimeAtZero + idleCut.cutTime(ofOriginal: animation.beginTime)
+      layer.add(animation, forKey: key)
+    }
+  }
+}
+
+/// Rewrites the cut export with every encoded frame at its original time, without re-encoding. The
+/// last frame is held to `end`.
+func restoreIdleTime(
+  from cutURL: URL, to outputURL: URL, idleCut: IdleCut, end: CMTime, deadline: Date
+) throws {
+  let cut = AVURLAsset(url: cutURL)
+  let track = try sourceVideoTrack(of: cut)
+  guard let mediaOffset = mediaTimeOffset(of: track) else {
+    throw RecordingScriptError.exportFailed("Touch overlay export wrote an unexpected edit list.")
+  }
+  let reader = try AVAssetReader(asset: cut)
+  let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+  output.alwaysCopiesSampleData = false
+  reader.add(output)
+
+  let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+  writer.shouldOptimizeForNetworkUse = true
+  let input = AVAssetWriterInput(
+    mediaType: .video,
+    outputSettings: nil,
+    sourceFormatHint: (track.formatDescriptions as? [CMFormatDescription])?.first
+  )
+  input.expectsMediaDataInRealTime = false
+  input.transform = track.preferredTransform
+  input.mediaTimeScale = track.naturalTimeScale
+  writer.add(input)
+
+  func check(_ condition: Bool) throws {
+    guard condition else {
+      throw RecordingScriptError.exportFailed(
+        (writer.error ?? reader.error)?.localizedDescription
+          ?? "Failed to restore the recording's idle time.")
+    }
+    guard Date() < deadline else {
+      throw RecordingScriptError.exportFailed("Touch overlay export timed out.")
+    }
+  }
+
+  do {
+    try check(reader.startReading())
+    try check(writer.startWriting())
+    writer.startSession(atSourceTime: .zero)
+    while let sample = output.copyNextSampleBuffer() {
+      guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+      while !input.isReadyForMoreMediaData {
+        try check(writer.status == .writing)
+        usleep(1000)
+      }
+      try check(input.append(try retimed(sample, by: idleCut, mediaOffset: mediaOffset)))
+    }
+    try check(reader.status == .completed)
+    input.markAsFinished()
+    writer.endSession(atSourceTime: end)
+    let finished = DispatchSemaphore(value: 0)
+    writer.finishWriting { finished.signal() }
+    _ = finished.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow))
+    try check(writer.status == .completed)
+  } catch {
+    reader.cancelReading()
+    if writer.status == .writing { writer.cancelWriting() }
+    throw error
+  }
+}
+
+func retimed(
+  _ sample: CMSampleBuffer, by idleCut: IdleCut, mediaOffset: CMTime
+) throws -> CMSampleBuffer {
+  let original = { (time: CMTime) in idleCut.originalTime(ofCut: time - mediaOffset) }
+  var timing = try sample.sampleTimingInfos()
+  for index in timing.indices {
+    let shown = timing[index].presentationTimeStamp
+    let next = shown + timing[index].duration
+    timing[index].presentationTimeStamp = original(shown)
+    if timing[index].decodeTimeStamp.isNumeric {
+      timing[index].decodeTimeStamp = original(timing[index].decodeTimeStamp)
+    }
+    if next.isNumeric { timing[index].duration = original(next) - original(shown) }
+  }
+  return try CMSampleBuffer(copying: sample, withNewTiming: timing)
 }
 
 func overlayPoint(reference: ReferenceSize, x: Double, y: Double, renderSize: CGSize) -> CGPoint {

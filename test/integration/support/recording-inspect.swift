@@ -35,6 +35,8 @@ struct InspectionManifest: Encodable {
   let inputPath: String
   let renderWidth: Int
   let renderHeight: Int
+  let durationMs: Double
+  let frameCount: Int
   let items: [Item]
 }
 
@@ -135,6 +137,8 @@ func run() throws {
     inputPath: inputURL.path,
     renderWidth: Int(renderSize.width.rounded()),
     renderHeight: Int(renderSize.height.rounded()),
+    durationMs: durationMs,
+    frameCount: try countFrames(of: sourceVideoTrack, in: asset),
     items: manifestItems
   )
   let manifestURL = outputDirURL.appendingPathComponent("manifest.json")
@@ -142,6 +146,16 @@ func run() throws {
   encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
   try encoder.encode(manifest).write(to: manifestURL)
   print(manifestURL.path)
+}
+
+func countFrames(of track: AVAssetTrack, in asset: AVAsset) throws -> Int {
+  let reader = try AVAssetReader(asset: asset)
+  let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+  reader.add(output)
+  reader.startReading()
+  var count = 0
+  while let sample = output.copyNextSampleBuffer() { count += CMSampleBufferGetNumSamples(sample) }
+  return count
 }
 
 func clampedSampleTimeMs(_ sampleTimeMs: Double, durationMs: Double) -> Double {

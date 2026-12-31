@@ -25,6 +25,7 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
   let extraction: Awaited<ReturnType<typeof exerciseFrameExtraction>>;
   let exports: OverlayExportOutcome[] = [];
   let omissions: OmissionOutcome[] = [];
+  let idle: Awaited<ReturnType<typeof exerciseIdleOverlay>>;
 
   beforeAll(
     async () => {
@@ -63,6 +64,7 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
       exports = await exerciseOverlayExports(tools, dir);
       extraction = await exerciseFrameExtraction(tools, dir);
       omissions = await exerciseOverlayReferenceOmission(tools, dir);
+      idle = await exerciseIdleOverlay(tools, dir);
     },
     SWIFT_TYPECHECK_TIMEOUT_MS * 3 + 120_000,
   );
@@ -118,6 +120,23 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
       assert.equal(outcome.sourceBluePixels, 0, 'the fixture must not contain overlay colors');
       assert.ok(outcome.outputBluePixels! > 180, 'the touch overlay must actually draw');
       assert.ok(outcome.markerDistance! < 3, 'the asymmetric source marker must stay upright');
+    });
+  }
+
+  test('overlay encodes an idle recording without its repeated frames and keeps its length', () => {
+    assert.ok(Math.abs(idle.durationMs - 8000) < 40, `duration ${idle.durationMs}`);
+    // 240 frames on the 30 fps grid. The markers cover about 45 of them, the source changes 4.
+    assert.ok(idle.frameCount > 35 && idle.frameCount < 70, `${idle.frameCount} frames`);
+  });
+
+  for (const sample of IDLE_SAMPLES) {
+    test(`overlay of an idle recording shows ${sample.shows} at ${sample.timeMs}ms`, () => {
+      const frame = idle.frames.find((candidate) => candidate.requestedTimeMs === sample.timeMs);
+      assert.ok(frame, 'the frame must be seekable');
+      const pixels = inspectExportPixels(frame.path);
+      assert.equal(Math.round((pixels.markerX - 7) / 100), sample.sourceFrame);
+      if (sample.touches === 0) assert.equal(pixels.bluePixels, 0);
+      else assert.ok(pixels.bluePixels > 180 * sample.touches, `${pixels.bluePixels} blue pixels`);
     });
   }
 
@@ -285,6 +304,62 @@ async function exerciseOverlayExports(tools: RecordingToolBinaries, dir: string)
     results.push(outcome);
   }
   return results;
+}
+
+// Source frames at 0, 2000, 2020 and 6000 ms, held to 8000 ms. The close pair is what gives a real
+// capture its short minimum frame duration, and with it the 30 fps grid.
+const IDLE_FRAME_TIMES = '0,2000,2020,6000,8000';
+const IDLE_TAPS = [
+  { tMs: 0, y: 200 },
+  { tMs: 3000, y: 200 },
+  { tMs: 3200, y: 450 },
+  { tMs: 7700, y: 200 },
+];
+const IDLE_SAMPLES = [
+  { timeMs: 200, sourceFrame: 0, touches: 1, shows: 'a marker from the first frame' },
+  { timeMs: 1950, sourceFrame: 0, touches: 0, shows: 'the still screen before a change' },
+  { timeMs: 2100, sourceFrame: 2, touches: 0, shows: 'the change' },
+  { timeMs: 3300, sourceFrame: 2, touches: 2, shows: 'two overlapping markers' },
+  { timeMs: 3750, sourceFrame: 2, touches: 0, shows: 'no marker after the last one ends' },
+  { timeMs: 5950, sourceFrame: 2, touches: 0, shows: 'the still screen after a marker' },
+  { timeMs: 6050, sourceFrame: 3, touches: 0, shows: 'the last change' },
+  { timeMs: 7900, sourceFrame: 3, touches: 1, shows: 'a marker after the last source frame' },
+];
+
+async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
+  const source = path.join(dir, 'idle.mp4');
+  const output = path.join(dir, 'idle-overlay.mp4');
+  const eventsPath = path.join(dir, 'idle.json');
+  const reference = { referenceWidth: 480, referenceHeight: 640 };
+  fs.writeFileSync(
+    eventsPath,
+    JSON.stringify({
+      events: IDLE_TAPS.map((tap) => ({ kind: 'tap', x: 240, ...tap, ...reference })),
+    }),
+  );
+  const run = (tool: string, args: string[]) => runCmd(tool, args, { timeoutMs: 15_000 });
+  await run(tools.fixture, [source, 'identity', IDLE_FRAME_TIMES]);
+  await run(tools.overlay, ['--input', source, '--output', output, '--events', eventsPath]);
+  const inspectDir = path.join(dir, 'idle-inspect');
+  await run(tools.inspect, ['--input', output, '--events', eventsPath, '--output-dir', inspectDir]);
+  const { durationMs, frameCount }: { durationMs: number; frameCount: number } = JSON.parse(
+    fs.readFileSync(path.join(inspectDir, 'manifest.json'), 'utf8'),
+  );
+  const times = IDLE_SAMPLES.map((sample) => sample.timeMs).join(',');
+  const extracted = await run(tools.frames, [
+    '--input',
+    output,
+    '--output-dir',
+    path.join(dir, 'idle-frames'),
+    '--times',
+    times,
+    '--max-width',
+    '640',
+  ]);
+  const { frames }: { frames: Array<{ requestedTimeMs: number; path: string }> } = JSON.parse(
+    extracted.stdout,
+  );
+  return { durationMs, frameCount, frames };
 }
 
 type OmissionOutcome = {
