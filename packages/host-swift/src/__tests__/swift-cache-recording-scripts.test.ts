@@ -136,7 +136,8 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
       const frame = idle.frames.find((candidate) => candidate.requestedTimeMs === sample.timeMs);
       assert.ok(frame, 'the frame must be seekable');
       const pixels = inspectExportPixels(frame.path);
-      assert.ok(pixels.bottomLuma < 4, `black became ${pixels.bottomLuma}`);
+      // The wrong composition colour curve turns this dark grey of 20 into 30.
+      assert.ok(Math.abs(pixels.bottomLuma - 20) < 6, `20 became ${pixels.bottomLuma}`);
       assert.equal(Math.round((pixels.markerX - 7) / 100), sample.sourceFrame);
       if (sample.touches === 0) assert.equal(pixels.bluePixels, 0);
       else assert.ok(pixels.bluePixels > 180 * sample.touches, `${pixels.bluePixels} blue pixels`);
