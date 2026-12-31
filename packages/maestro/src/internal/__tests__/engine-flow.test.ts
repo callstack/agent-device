@@ -63,7 +63,7 @@ test('resolveNumeric resolves constraints from the shared field map when omitted
 });
 
 test('conditionTruthMatches reads escaped interpolation as text without JavaScript', async () => {
-  const context = createMaestroExecutionContext({ USER: 'Ada' });
+  const context = createMaestroExecutionContext();
 
   await expect(
     conditionTruthMatches('\\${USER}', 'when.true', context, { trustedScripts: false }),
