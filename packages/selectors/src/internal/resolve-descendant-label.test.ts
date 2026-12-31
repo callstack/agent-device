@@ -254,3 +254,17 @@ test('normal match wins without falling back to unlabelled containers (#6052)', 
   );
   assert.equal(resolve(nodes, 'role=cell label="John Appleseed"')?.node.index, 1);
 });
+
+test('direct match in a later || branch wins over descendant-label fallback (#6052)', () => {
+  const nodes: SnapshotNode[] = [
+    node({ index: 0, type: 'XCUIElementTypeApplication', depth: 0 }),
+    node({ index: 1, parentIndex: 0, type: 'XCUIElementTypeCell', depth: 1 }),
+    node({ index: 2, parentIndex: 1, type: 'XCUIElementTypeButton', label: 'About', depth: 2 }),
+  ];
+
+  assert.deepEqual(
+    listMatches(nodes, 'role=cell label="About" || label="About"').map((n) => n.index),
+    [2],
+  );
+  assert.equal(resolve(nodes, 'role=cell label="About" || label="About"')?.node.index, 2);
+});

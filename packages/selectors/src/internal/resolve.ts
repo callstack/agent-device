@@ -60,12 +60,23 @@ export function resolveSelectorChainDomain(
   chain: SelectorChain,
   options: SelectorResolutionOptions,
 ): AstSelectorChainResolutionDomain {
+  const normal = resolveSelectorChainPass(nodes, chain, options, collectMatches);
+  if (normal.firstMatch !== null || options.platform !== 'ios') return normal;
+  return resolveSelectorChainPass(nodes, chain, options, collectDescendantLabelMatches);
+}
+
+function resolveSelectorChainPass(
+  nodes: SnapshotState['nodes'],
+  chain: SelectorChain,
+  options: SelectorResolutionOptions,
+  matcher: typeof collectMatches,
+): AstSelectorChainResolutionDomain {
   const requireRect = options.requireRect ?? false;
   const requireUnique = options.requireUnique ?? true;
   const diagnostics: SelectorDiagnostics[] = [];
   let firstMatch: AstSelectorChainMatchList | null = null;
   for (const [i, selector] of chain.selectors.entries()) {
-    const candidates = collectMatches(nodes, selector, options.platform, requireRect);
+    const candidates = matcher(nodes, selector, options.platform, requireRect);
     const count = candidates.length;
     diagnostics.push({ selector: selector.raw, matches: count });
     const firstNode = candidates[0];
@@ -148,6 +159,16 @@ export function listSelectorChainMatches(
     const matchedNodes = collectMatches(nodes, selector, options.platform, requireRect);
     if (matchedNodes.length > 0) return { selector, selectorIndex: i, matchedNodes };
   }
+  if (options.platform !== 'ios') return null;
+  for (const [i, selector] of chain.selectors.entries()) {
+    const matchedNodes = collectDescendantLabelMatches(
+      nodes,
+      selector,
+      options.platform,
+      requireRect,
+    );
+    if (matchedNodes.length > 0) return { selector, selectorIndex: i, matchedNodes };
+  }
   return null;
 }
 
@@ -195,13 +216,20 @@ function collectMatches(
   platform: Platform | PublicPlatform,
   requireRect: boolean,
 ): SnapshotNode[] {
-  const normalMatches = nodes.filter((node) => {
+  return nodes.filter((node) => {
     if (requireRect && !node.rect) return false;
     return matchesSelector(node, selector, platform);
   });
-  if (normalMatches.length > 0 || platform !== 'ios') return normalMatches;
+}
+
+function collectDescendantLabelMatches(
+  nodes: SnapshotState['nodes'],
+  selector: Selector,
+  platform: Platform | PublicPlatform,
+  requireRect: boolean,
+): SnapshotNode[] {
   const descendantLabels = resolveDescendantLabelContext(nodes, selector);
-  if (!descendantLabels) return normalMatches;
+  if (!descendantLabels) return [];
   return nodes.filter((node) => {
     if (requireRect && !node.rect) return false;
     if (node.label?.trim()) return false;
