@@ -108,6 +108,7 @@ import {
 } from './host.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isCoreDeviceRunnerTarget } from './apple-runner-platform.ts';
 import {
   ensureRunnerSession,
   readRunnerSessionLiveness,
@@ -207,6 +208,7 @@ const NON_SURFACE_RUNNER_COMMANDS: ReadonlySet<RunnerCommand['command']> = new S
   'status',
   'uptime',
   'targetReset',
+  'idleStop',
   'shutdown',
   'snapshotBridge',
   'pasteboardWrite',
@@ -285,13 +287,23 @@ function withBusyResendAttempts(refusal: AppError, attempts: number): AppError {
   return refusal;
 }
 
+/** How long reads on a CoreDevice iPhone or iPad may wait for XCTest to see the relaunched app. */
+const RELAUNCHED_APP_STATE_TIMEOUT_MS = 2_000;
+
 export async function notifyIosRunnerAppRelaunched(
   device: DeviceInfo,
   options: AppleRunnerCommandOptions = {},
 ): Promise<void> {
   if (!isIosFamily(device)) return;
   try {
-    await runAppleRunnerCommand(device, { command: 'targetReset' }, options);
+    await runAppleRunnerCommand(
+      device,
+      {
+        command: 'targetReset',
+        ...(isCoreDeviceRunnerTarget(device) ? { timeoutMs: RELAUNCHED_APP_STATE_TIMEOUT_MS } : {}),
+      },
+      options,
+    );
   } catch (error) {
     emitDiagnostic({
       level: 'warn',

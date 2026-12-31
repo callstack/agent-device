@@ -10,6 +10,10 @@ import {
   parseUiHierarchyTree,
 } from '@agent-device/platform-android/mechanics';
 import { createInteractionDevice } from './__tests__/test-utils/index.ts';
+import { createAgentDevice } from '../../../runtime.ts';
+import { createMemorySessionStore } from '../../../command-runtime/runtime-factory.ts';
+import { localCommandPolicy } from '@agent-device/contracts/command-policy';
+import { createLocalArtifactAdapter } from '@agent-device/host-kit/local-artifact-adapter';
 import { ref, selector } from './selector-read-utils.ts';
 
 function postSnapshot() {
@@ -367,4 +371,103 @@ test('runtime press names the scroll view, not a scroll bar listed after it, as 
       return true;
     },
   );
+});
+
+function swiftUiCellWithInsetButtonSnapshot() {
+  return makeSnapshotState([
+    {
+      index: 0,
+      depth: 0,
+      type: 'Application',
+      rect: { x: 0, y: 0, width: 402, height: 874 },
+      hittable: true,
+    },
+    {
+      index: 1,
+      depth: 1,
+      parentIndex: 0,
+      type: 'Cell',
+      label: 'Shared limit, 1 app · 1 website, Limit 30m shared',
+      rect: { x: 16, y: 200, width: 370, height: 64 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      depth: 2,
+      parentIndex: 1,
+      type: 'Button',
+      label: 'Shared limit, 1 app · 1 website, Limit 30m shared',
+      rect: { x: 24, y: 204, width: 354, height: 56 },
+      hittable: true,
+    },
+  ]);
+}
+
+test('runtime press on a ref in a complete snapshot names the child ref in the hint', async () => {
+  const taps: Point[] = [];
+  const device = createInteractionDevice(swiftUiCellWithInsetButtonSnapshot(), {
+    tap: async (_context, point) => {
+      taps.push(point);
+      return { ok: true };
+    },
+  });
+
+  await assert.rejects(
+    () => device.interactions.press(ref('@e2'), { session: 'default' }),
+    (error: unknown) => {
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.equal(details?.dispatched, 'no');
+      assert.deepEqual(details?.competitorRefs, ['@e3']);
+      assert.equal(
+        details?.hint,
+        'Act on its interactive child @e3, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+      );
+      return true;
+    },
+  );
+  assert.deepEqual(taps, []);
+
+  await device.interactions.press(ref('@e3'), { session: 'default' });
+  assert.deepEqual(taps, [{ x: 201, y: 232 }]);
+});
+
+test('runtime press on a ref in a partial snapshot keeps the generic hint', async () => {
+  const taps: Point[] = [];
+  const snapshot = swiftUiCellWithInsetButtonSnapshot();
+  const device = createAgentDevice({
+    backend: {
+      platform: 'ios',
+      captureSnapshot: async () => ({ snapshot }),
+      tap: async (_context, point) => {
+        taps.push(point);
+        return { ok: true };
+      },
+    },
+    sessions: createMemorySessionStore([
+      {
+        name: 'default',
+        snapshot,
+        refFrameSnapshot: snapshot,
+        refFrameComplete: false,
+      },
+    ]),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
+    policy: localCommandPolicy(),
+  });
+
+  await assert.rejects(
+    () => device.interactions.press(ref('@e2'), { session: 'default' }),
+    (error: unknown) => {
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.equal(details?.dispatched, 'no');
+      assert.equal(
+        details?.hint,
+        'Tap the specific interactive child you intend, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+      );
+      return true;
+    },
+  );
+  assert.deepEqual(taps, []);
 });

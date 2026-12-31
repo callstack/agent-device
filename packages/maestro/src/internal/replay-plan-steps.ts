@@ -141,7 +141,7 @@ async function compileCommand(
       );
       if (decision === 'flatten') {
         state.staticallyExecutedControls += 1;
-        return body;
+        return markFlattenedFlowEnd(body);
       }
       return [opaqueStep(plannedCommand, scopes, appId, body)];
     }
@@ -234,6 +234,14 @@ function staticBooleanConditionDecision(
   const decision = tryEvaluateMaestroBooleanExpression(resolved, platform);
   if (decision === undefined) return 'opaque';
   return decision ? undefined : 'omit';
+}
+
+/** Keeps the end of a flattened flow, because a flow with an interaction is one itself. */
+function markFlattenedFlowEnd(body: readonly MaestroReplayPlanStep[]): MaestroReplayPlanStep[] {
+  const last = body.at(-1);
+  if (!last) return [];
+  const endsFlowsOfLength = [...(last.endsFlowsOfLength ?? []), body.length];
+  return [...body.slice(0, -1), { ...last, endsFlowsOfLength }];
 }
 
 function resolveRunFlowInclude(

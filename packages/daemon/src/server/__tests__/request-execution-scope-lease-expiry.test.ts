@@ -98,6 +98,7 @@ test.each(['rebuild', 'retire'] as const)(
             stopSnapshotHelper,
             closeManagedBrowser: async () => {},
             cleanupSessionlessExecutionHost: async () => {},
+            stopKeptExecutionHost: async () => {},
             retainExecutionHostAfterClose: () => false,
           },
         }),

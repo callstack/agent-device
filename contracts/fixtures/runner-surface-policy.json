@@ -42,6 +42,7 @@
   "activate": "none",
   "terminate": "none",
   "targetReset": "none",
+  "idleStop": "none",
   "shutdown": "none",
   "accessibilityAudit": "app-windows"
 }

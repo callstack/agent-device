@@ -48,6 +48,7 @@ const handleSessionOpenCommandGroup: SessionCommandHandler = (params) =>
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,
     reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
+    platformResourceCleanup: params.platformResourceCleanup,
     deviceShutdownDenied: params.deviceShutdownDenied,
   } satisfies SessionOpenCommandInput);
 

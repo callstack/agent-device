@@ -9,6 +9,8 @@ type MaestroReplayPlanStepBase = {
   readonly source: MaestroSourceLocation;
   readonly scopes: readonly MaestroReplayPlanScope[];
   readonly appId?: string;
+  /** The step count of each flattened `runFlow` that ends with this step, innermost first. Not in the digest. */
+  readonly endsFlowsOfLength?: readonly number[];
 };
 
 export type MaestroReplayPlanCommandStep = MaestroReplayPlanStepBase & {

@@ -89,6 +89,7 @@ describe.each([
           appId: 'com.example.app',
           generation: 0,
           env: {},
+          targetTimeoutMs: 17_000,
           invalidateObservation() {},
         }),
       ).rejects.toMatchObject({
@@ -130,6 +131,7 @@ test('an accepted capability keeps the full sequence: clear, permissions, launch
     appId: 'com.example.app',
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -155,6 +157,7 @@ test('a launch without arguments never reads the capability', async () => {
     appId: 'com.example.app',
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -171,6 +174,7 @@ test('arguments without a capability read keep the historical single open', asyn
     appId: 'com.example.app',
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -200,6 +204,7 @@ test('a refused permission map launches nothing even with launch arguments', asy
       appId: 'com.example.app',
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toMatchObject({

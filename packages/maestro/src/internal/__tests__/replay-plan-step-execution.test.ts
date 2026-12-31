@@ -84,7 +84,7 @@ describe('repeat and condition execution', () => {
       ].join('\n'),
     );
 
-    await executeMaestroProgram(program, port, { platform: 'android' });
+    await executeMaestroProgram(program, port, { platform: 'android', now: () => 0 });
 
     expect(port.execute).toHaveBeenCalledTimes(2);
     expect(observe).toHaveBeenCalledTimes(3);
