@@ -377,7 +377,7 @@ extension RunnerTests {
     let target = XCUIApplication(bundleIdentifier: bundleId)
     guard command.traits.launchPolicy == .existingApp,
       target.state == .notRunning,
-      !awaitAnnouncedRelaunch(isRunning: { target.state != .notRunning })
+      !awaitAnnouncedRelaunch(state: { target.state })
     else { return nil }
     NSLog(
       "AGENT_DEVICE_RUNNER_READ_TARGET_NOT_RUNNING bundle=%@ command=%@",
@@ -401,15 +401,17 @@ extension RunnerTests {
   /// to about 0.4 s on an iPad (6th generation). While a relaunch is announced, wait for the state to
   /// catch up. The announcement names the app the runner last held, not the one that was opened, so
   /// any bundle waits. The deadline is fixed when the relaunch is announced, so an app that really
-  /// exited delays its refusals only until then.
-  func awaitAnnouncedRelaunch(isRunning: () -> Bool) -> Bool {
+  /// exited delays its refusals only until then. `.unknown` does not prove that the app runs, and a
+  /// read admitted on it could launch the app.
+  func awaitAnnouncedRelaunch(state: () -> XCUIApplication.State) -> Bool {
     guard let window = firstInteractionWindow, case .announcedRelaunch = window.origin else {
       return false
     }
     let deadline = window.readyUptime + announcedRelaunchStateTimeout
     while ProcessInfo.processInfo.systemUptime < deadline {
       sleepFor(0.05)
-      if isRunning() { return true }
+      let current = state()
+      if current != .notRunning && current != .unknown { return true }
     }
     return false
   }

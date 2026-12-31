@@ -128,14 +128,10 @@ extension RunnerTests {
   func testAnnouncedRelaunchWaitsForTheAppStateToCatchUp() {
     beginFirstInteractionStabilization(origin: .announcedRelaunch(bundleId: "com.example.app"))
     defer { firstInteractionWindow = nil }
-    var reads = 0
+    var states: [XCUIApplication.State] = [.notRunning, .unknown, .runningForeground]
 
-    XCTAssertTrue(
-      awaitAnnouncedRelaunch {
-        reads += 1
-        return reads == 3
-      })
-    XCTAssertEqual(reads, 3)
+    XCTAssertTrue(awaitAnnouncedRelaunch { states.removeFirst() })
+    XCTAssertTrue(states.isEmpty)
   }
 
   @MainActor
@@ -153,7 +149,7 @@ extension RunnerTests {
       XCTAssertFalse(
         awaitAnnouncedRelaunch {
           XCTFail("must not poll for \(String(describing: window))")
-          return true
+          return .runningForeground
         })
     }
   }

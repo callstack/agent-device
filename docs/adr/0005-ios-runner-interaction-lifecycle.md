@@ -232,6 +232,6 @@ A changed accessibility digest is reported as success with an explicit warning.
 Thus, agents do not blindly repeat a tap that may already have navigated.
 Unchanged, sparse, mismatched, or unavailable evidence remains the original failure.
 
-iOS-family Simulator relaunch, physical iOS relaunch, and CoreDevice-backed iPadOS relaunch or iOS and iPadOS `close` then `open` keep the healthy XCTest process warm without carrying an app target across process identity.
+iOS-family Simulator relaunch, physical iOS relaunch, CoreDevice-backed iPadOS relaunch, and CoreDevice-backed iOS and iPadOS `close` then `open` keep the healthy XCTest process warm without carrying an app target across process identity.
 The reset adds one local runner request instead of the cost of a runner restart.
 Before the replacement target is reacquired, the reset clears the old process's hostile-screen capture penalty.
