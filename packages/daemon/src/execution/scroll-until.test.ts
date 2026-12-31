@@ -433,79 +433,12 @@ test('only a default pass over an uncovered measured list is offered for sizing'
   }
 });
 
-test('a row entering under a scroll-revealable bar does not end the search until uncovered', async () => {
-  const covered = {
-    ...row(2, 0),
-    hittable: false,
-    interactionBlocked: 'covered' as const,
-    coveredBy: {
-      kind: 'navigationBar',
-      rect: { x: 0, y: 0, width: 400, height: 60 },
-      persistentBar: true as const,
-      scrollCanReveal: true as const,
-    },
-  };
-  let reads = 0;
-  const { passes } = await runScrollUntilVisible({
-    selector: 'label=Email',
-    direction: 'up',
-    platform: 'ios',
-    avoidOverlays: true,
-    capture: async () => capture({ nodes: reads++ === 0 ? scrollable(covered) : tree(480) }),
-    scroll: async () => ({ pixels: 480 }),
-  });
-  assert.equal(passes, 1);
-  assert.equal(reads, 2);
-});
-test('an uncovered twin still ends the search on the first read', async () => {
-  const covered = {
-    ...row(2, 0),
-    hittable: false,
-    interactionBlocked: 'covered' as const,
-    coveredBy: {
-      kind: 'navigationBar',
-      rect: { x: 0, y: 0, width: 400, height: 60 },
-      persistentBar: true as const,
-      scrollCanReveal: true as const,
-    },
-  };
-  const result = await runScrollUntilVisible({
-    selector: 'label=Email',
-    direction: 'up',
-    platform: 'ios',
-    avoidOverlays: true,
-    capture: async () => capture({ nodes: scrollable(covered, row(3, 260)) }),
-    scroll: async () => assert.fail('unnecessary swipe'),
-  });
-  assert.equal(result.passes, 0);
-});
-
-test('a fixed overlay does not trigger a speculative swipe', async () => {
-  const covered = {
-    ...row(2, 200),
-    hittable: false,
-    interactionBlocked: 'covered' as const,
-    coveredBy: { kind: 'button' },
-  };
-  const result = await run({ captures: [capture({ nodes: scrollable(covered) })] });
-  assert.equal(result.passes, 0);
-});
-
-test('scrolling away from the bar does not help a target already leaving the viewport', async () => {
-  const covered: SnapshotNode = {
-    ...row(2, 0),
-    hittable: false,
-    interactionBlocked: 'covered',
-    coveredBy: {
-      kind: 'navigationBar',
-      rect: { x: 0, y: 0, width: 400, height: 60 },
-      persistentBar: true,
-      scrollCanReveal: true,
-    },
-  };
-  const result = await run({ captures: [capture({ nodes: scrollable(covered) })] });
-  assert.equal(result.passes, 0);
-});
+/** The list scaffold of `tree`, reporting the hidden content that proves it scrolls vertically. */
+function verticalList(nodes: SnapshotNode[]): SnapshotNode[] {
+  return nodes.map((node) =>
+    node.type === 'ScrollView' ? { ...node, hiddenContentBelow: true } : node,
+  );
+}
 
 function keyboardCapture(nodes: SnapshotNode[]) {
   return capture({
@@ -519,21 +452,33 @@ function keyboardCapture(nodes: SnapshotNode[]) {
     },
   });
 }
+
 test('a match behind the captured keyboard band keeps the search going', async () => {
-  const result = await run({ captures: [keyboardCapture(tree(550)), keyboardCapture(tree(250))] });
+  const result = await run({
+    captures: [keyboardCapture(verticalList(tree(550))), keyboardCapture(verticalList(tree(250)))],
+  });
   assert.equal(result.passes, 1);
-  assert.equal((await run({ captures: [keyboardCapture(twinTree(630, 250))] })).passes, 0);
+  assert.equal(
+    (await run({ captures: [keyboardCapture(verticalList(twinTree(630, 250)))] })).passes,
+    0,
+  );
 });
+
 test('a stalled search reports the keyboard only if it still covers the target', async () => {
   await assert.rejects(
-    run({ captures: [keyboardCapture(tree(550))] }),
+    run({ captures: [keyboardCapture(verticalList(tree(550)))] }),
     (error: unknown) =>
       error instanceof AppError &&
       error.details?.reason === 'tap_keyboard_occludes_target' &&
       error.details.passes === 3,
   );
   await assert.rejects(
-    run({ captures: [keyboardCapture(tree(550)), keyboardCapture(tree(550, 'Other'))] }),
+    run({
+      captures: [
+        keyboardCapture(verticalList(tree(550))),
+        keyboardCapture(verticalList(tree(550, 'Other'))),
+      ],
+    }),
     (error: unknown) =>
       error instanceof AppError && error.details?.reason === 'scroll_until_edge_reached',
   );
@@ -542,24 +487,64 @@ test('a stalled search reports the keyboard only if it still covers the target',
 test('a keyboard band measured by any iOS producer keeps the search going', async () => {
   const measured = (y: number) =>
     capture({
-      nodes: tree(y),
+      nodes: verticalList(tree(y)),
       keyboard: { kind: 'visible', frame: { x: 0, y: 546, width: 400, height: 254 } },
     });
   assert.equal((await run({ captures: [measured(600), measured(250)] })).passes, 1);
 });
+
 test('a match without a frame is measured through its visibility anchor', async () => {
   const anchored = (y: number, hittable: boolean) =>
     keyboardCapture(
-      scrollable(row(2, y, 'Row'), {
-        index: 3,
-        parentIndex: 2,
-        type: 'StaticText',
-        label: 'Email',
-        hittable,
-      }),
+      verticalList(
+        scrollable(row(2, y, 'Row'), {
+          index: 3,
+          parentIndex: 2,
+          type: 'StaticText',
+          label: 'Email',
+          hittable,
+        } as SnapshotNode),
+      ),
     );
   for (const hittable of [false, true]) {
     const captures = [anchored(600, hittable), anchored(250, hittable)];
     assert.equal((await run({ captures })).passes, 1);
   }
+});
+
+test('a pass limit with the match still covered reports the keyboard and allows more passes', async () => {
+  const captures = [550, 548].map((y) => keyboardCapture(verticalList(tree(y))));
+  await assert.rejects(run({ captures, passLimit: 1 }), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'tap_keyboard_occludes_target');
+    assert.equal(error.details?.passes, 1);
+    assert.match(String(error.details?.hint), /--max-passes/);
+    return true;
+  });
+});
+
+test('a fixed control behind the keyboard beside a list ends the search without a swipe', async () => {
+  const fixed = { ...row(3, 740, 'Settings'), type: 'Button', parentIndex: 0 };
+  const result = await run({
+    selector: 'label=Settings',
+    captures: [keyboardCapture(verticalList(scrollable(row(2, 200), fixed)))],
+    onScroll: () => assert.fail('the list must stay in place'),
+  });
+  assert.equal(result.passes, 0);
+});
+
+test('a scroll container needs vertical evidence before a covered match keeps the search going', async () => {
+  const carousel = { ...row(3, 560, 'Carousel'), type: 'ScrollView', parentIndex: 1 };
+  const item = { ...row(4, 560), parentIndex: 3 };
+  const uncovered = keyboardCapture(verticalList(tree(250)));
+  const alone = scrollable(
+    { ...carousel, index: 2, parentIndex: 0 },
+    { ...item, index: 3, parentIndex: 2 },
+  );
+  assert.equal((await run({ captures: [keyboardCapture(alone), uncovered] })).passes, 0);
+
+  const nested = scrollable(row(2, 200, 'Row'), carousel, item).map((node) =>
+    node.index === 1 ? { ...node, hiddenContentBelow: true } : node,
+  );
+  assert.equal((await run({ captures: [keyboardCapture(nested), uncovered] })).passes, 1);
 });

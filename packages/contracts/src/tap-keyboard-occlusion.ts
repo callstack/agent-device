@@ -43,7 +43,7 @@ import { normalizeType } from './snapshot-text.ts';
 
 /** The one reason a tap refuses because the visible keyboard owns its tap point. */
 const KEYBOARD_TARGET_REASONS = {
-  // The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls with the match still covered. End editing and retry.
+  // The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls or its passes run out with the match still covered. End editing and retry.
   occluded: { reason: 'tap_keyboard_occludes_target', commands: ['scroll'] },
 } as const satisfies ReasonTable<'press'>;
 
