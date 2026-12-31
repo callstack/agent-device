@@ -85,6 +85,38 @@ function wifiNodes(state: { wifi: boolean; unreadable?: boolean }) {
   ];
 }
 
+function scriptedSettings(handlers: {
+  snapshot: (call: number) => Record<string, unknown>[];
+  onTap?: (point: { x: number; y: number }) => void;
+  onBack?: () => void;
+}) {
+  let snapshots = 0;
+  const actions: string[] = [];
+  vi.mocked(launchCoreDeviceApp).mockImplementation(async (_device, bundle) => {
+    actions.push(`activate ${bundle}`);
+  });
+  vi.mocked(runAppleRunnerCommand).mockImplementation(async (_device, command: RunnerCommand) => {
+    if (command.command === 'appState') return { applicationState: 'runningForeground' };
+    if (command.command === 'snapshot') {
+      snapshots += 1;
+      return { nodes: handlers.snapshot(snapshots) };
+    }
+    if (command.command === 'tap') {
+      const point = { x: command.x ?? -1, y: command.y ?? -1 };
+      actions.push(`tap ${point.x},${point.y}`);
+      handlers.onTap?.(point);
+      return {};
+    }
+    if (command.command === 'backInApp') {
+      actions.push('backInApp');
+      handlers.onBack?.();
+      return {};
+    }
+    throw Error('Unexpected command ' + command.command);
+  });
+  return { actions };
+}
+
 function settingsScreen(initial: {
   wifi: boolean;
   airplane: boolean;
@@ -126,6 +158,11 @@ function settingsScreen(initial: {
     if (command.command === 'tap') {
       if (command.x === undefined || command.y === undefined) throw Error('tap needs a point');
       applyTap({ x: command.x, y: command.y });
+      return {};
+    }
+    if (command.command === 'backInApp') {
+      actions.push('backInApp');
+      page = 'root';
       return {};
     }
     if (command.command === 'snapshot') {
@@ -243,38 +280,6 @@ test('a tap that leaves the radio unchanged cannot report success', async () => 
   }
 });
 
-function scriptedSettings(handlers: {
-  snapshot: (call: number) => Record<string, unknown>[];
-  onTap?: (point: { x: number; y: number }) => void;
-  onScroll?: (direction: string | undefined) => void;
-}) {
-  let snapshots = 0;
-  const actions: string[] = [];
-  vi.mocked(launchCoreDeviceApp).mockImplementation(async (_device, bundle) => {
-    actions.push(`activate ${bundle}`);
-  });
-  vi.mocked(runAppleRunnerCommand).mockImplementation(async (_device, command: RunnerCommand) => {
-    if (command.command === 'appState') return { applicationState: 'runningForeground' };
-    if (command.command === 'snapshot') {
-      snapshots += 1;
-      return { nodes: handlers.snapshot(snapshots) };
-    }
-    if (command.command === 'tap') {
-      const point = { x: command.x ?? -1, y: command.y ?? -1 };
-      actions.push(`tap ${point.x},${point.y}`);
-      handlers.onTap?.(point);
-      return {};
-    }
-    if (command.command === 'scroll') {
-      actions.push(`scroll ${command.direction}`);
-      handlers.onScroll?.(command.direction);
-      return {};
-    }
-    throw Error('Unexpected command ' + command.command);
-  });
-  return { actions };
-}
-
 test('waits for dynamic top banners to settle before tapping Airplane Mode', async () => {
   const shiftedRect = { x: 16, y: 679, width: 343, height: 44 };
   const shiftedCenter = { x: 337, y: 701 };
@@ -317,81 +322,7 @@ test('does not tap a stale Wi-Fi root row while the prefs:root=WIFI push is mid-
   ]);
 });
 
-test('scrolls a non-hittable Settings switch into view when banners push it below the viewport', async () => {
-  const offscreenRect = { x: 16, y: 830, width: 343, height: 44 };
-  const onscreenRect = { x: 16, y: 679, width: 343, height: 44 };
-  const onscreenCenter = { x: 337, y: 701 };
-  let scrolled = false;
-  let airplane = false;
-  const { actions } = scriptedSettings({
-    snapshot: () => [
-      { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 375, height: 812 } },
-      { index: 1, type: 'NavigationBar', rect: { x: 0, y: 44, width: 375, height: 44 } },
-      {
-        ...switchNode(
-          'com.apple.settings.airplaneMode',
-          scrolled ? onscreenRect : offscreenRect,
-          String(Number(airplane)),
-        ),
-        index: 2,
-        hittable: scrolled,
-      },
-    ],
-    onScroll: (direction) => {
-      if (direction === 'down') scrolled = true;
-    },
-    onTap: (point) => {
-      if (point.x === onscreenCenter.x && point.y === onscreenCenter.y) airplane = true;
-    },
-  });
-
-  expect(await setIphoneRadio(phone, 'airplane', true, app, {})).toEqual({
-    airplaneMode: 'enabled',
-    previousState: 'disabled',
-  });
-  expect(actions).toContain('scroll down');
-  expect(actions.filter((action) => action.startsWith('tap '))).toEqual([
-    `tap ${onscreenCenter.x},${onscreenCenter.y}`,
-  ]);
-});
-
-test('scrolls up when a non-hittable Settings switch sits above the navigation bar', async () => {
-  const aboveRect = { x: 16, y: 20, width: 343, height: 44 };
-  const onscreenRect = { x: 16, y: 310, width: 343, height: 44 };
-  const onscreenCenter = { x: 337, y: 332 };
-  let scrolledUp = false;
-  let airplane = false;
-  const { actions } = scriptedSettings({
-    snapshot: () => [
-      { index: 0, type: 'NavigationBar', rect: { x: 0, y: 44, width: 375, height: 44 } },
-      {
-        ...switchNode(
-          'com.apple.settings.airplaneMode',
-          scrolledUp ? onscreenRect : aboveRect,
-          String(Number(airplane)),
-        ),
-        index: 1,
-        hittable: scrolledUp,
-      },
-    ],
-    onScroll: (direction) => {
-      if (direction === 'up') scrolledUp = true;
-    },
-    onTap: (point) => {
-      if (point.x === onscreenCenter.x && point.y === onscreenCenter.y) airplane = true;
-    },
-  });
-
-  expect(await setIphoneRadio(phone, 'airplane', true, app, {})).toEqual({
-    airplaneMode: 'enabled',
-    previousState: 'disabled',
-  });
-  expect(actions).toContain('scroll up');
-});
-
-test('walks back from an iOS 18 sub-page via its navigation-bar back button without tapping trailing buttons', async () => {
-  const backRect = { x: 0, y: 44, width: 93, height: 44 };
-  const editRect = { x: 330, y: 44, width: 37, height: 44 };
+test('walks back from an iOS 18 sub-page via backInApp', async () => {
   let onRoot = false;
   let airplane = false;
   const { actions } = scriptedSettings({
@@ -413,20 +344,14 @@ test('walks back from an iOS 18 sub-page via its navigation-bar back button with
               type: 'Button',
               label: '設定',
               hittable: true,
-              rect: backRect,
-            },
-            {
-              index: 12,
-              parentIndex: 9,
-              type: 'Button',
-              label: '編集',
-              hittable: true,
-              rect: editRect,
+              rect: { x: 0, y: 44, width: 93, height: 44 },
             },
           ],
+    onBack: () => {
+      onRoot = true;
+    },
     onTap: (point) => {
-      if (point.x === 47 && point.y === 66) onRoot = true;
-      else if (point.x === centers.airplaneSwitch.x && point.y === centers.airplaneSwitch.y) {
+      if (point.x === centers.airplaneSwitch.x && point.y === centers.airplaneSwitch.y) {
         airplane = true;
       }
     },
@@ -436,14 +361,13 @@ test('walks back from an iOS 18 sub-page via its navigation-bar back button with
     airplaneMode: 'enabled',
     previousState: 'disabled',
   });
+  expect(actions).toContain('backInApp');
   expect(actions.filter((action) => action.startsWith('tap '))).toEqual([
-    'tap 47,66',
     `tap ${centers.airplaneSwitch.x},${centers.airplaneSwitch.y}`,
   ]);
 });
 
-test('toggles an iOS 18 unidentified Wi-Fi switch only after entering through the identified Wi-Fi row', async () => {
-  const backRect = { x: 0, y: 44, width: 93, height: 44 };
+test('toggles an iOS 18 unidentified Wi-Fi switch when its label prefixes the tapped Wi-Fi row', async () => {
   const ios18WifiSwitchRect = { x: 292, y: 344, width: 51, height: 31 };
   const ios18WifiSwitchCenter = { x: 328, y: 360 };
   let page: 'wifi' | 'root' = 'wifi';
@@ -451,7 +375,17 @@ test('toggles an iOS 18 unidentified Wi-Fi switch only after entering through th
   const { actions } = scriptedSettings({
     snapshot: () =>
       page === 'root'
-        ? rootNodes({ airplane: false })
+        ? [
+            switchNode('com.apple.settings.airplaneMode', rects.airplaneSwitch, '0'),
+            {
+              index: 1,
+              type: 'Button',
+              identifier: 'com.apple.settings.wifi',
+              label: 'Wi‑Fi, HomeNet',
+              rect: rects.wifiRow,
+              hittable: true,
+            },
+          ]
         : [
             {
               index: 9,
@@ -466,7 +400,7 @@ test('toggles an iOS 18 unidentified Wi-Fi switch only after entering through th
               type: 'Button',
               label: 'Settings',
               hittable: true,
-              rect: backRect,
+              rect: { x: 0, y: 44, width: 93, height: 44 },
             },
             {
               index: 33,
@@ -477,9 +411,11 @@ test('toggles an iOS 18 unidentified Wi-Fi switch only after entering through th
               rect: ios18WifiSwitchRect,
             },
           ],
+    onBack: () => {
+      page = 'root';
+    },
     onTap: (point) => {
-      if (point.x === 47 && point.y === 66) page = 'root';
-      else if (point.x === centers.wifiRow.x && point.y === centers.wifiRow.y) page = 'wifi';
+      if (point.x === centers.wifiRow.x && point.y === centers.wifiRow.y) page = 'wifi';
       else if (point.x === ios18WifiSwitchCenter.x && point.y === ios18WifiSwitchCenter.y) {
         wifi = false;
       }
@@ -490,11 +426,57 @@ test('toggles an iOS 18 unidentified Wi-Fi switch only after entering through th
     wifi: 'disabled',
     previousState: 'enabled',
   });
+  expect(actions).toContain('backInApp');
   expect(actions.filter((action) => action.startsWith('tap '))).toEqual([
-    'tap 47,66',
     `tap ${centers.wifiRow.x},${centers.wifiRow.y}`,
     `tap ${ios18WifiSwitchCenter.x},${ios18WifiSwitchCenter.y}`,
   ]);
+});
+
+test('refuses an unidentified switch after tapping the Wi-Fi row if its label does not match', async () => {
+  vi.useFakeTimers();
+  try {
+    let page: 'root' | 'bluetooth' = 'root';
+    const { actions } = scriptedSettings({
+      snapshot: () =>
+        page === 'root'
+          ? [
+              switchNode('com.apple.settings.airplaneMode', rects.airplaneSwitch, '0'),
+              {
+                index: 1,
+                type: 'Button',
+                identifier: 'com.apple.settings.wifi',
+                label: 'Wi‑Fi, Off',
+                rect: rects.wifiRow,
+                hittable: true,
+              },
+            ]
+          : [
+              {
+                index: 33,
+                type: 'Switch',
+                label: 'Bluetooth',
+                value: '1',
+                hittable: true,
+                rect: { x: 292, y: 344, width: 51, height: 31 },
+              },
+            ],
+      onTap: (point) => {
+        if (point.x === centers.wifiRow.x && point.y === centers.wifiRow.y) page = 'bluetooth';
+      },
+    });
+
+    const check = expect(setIphoneRadio(phone, 'wifi', false, app, {})).rejects.toMatchObject({
+      details: { reason: 'ios-radio-switch-unreadable' },
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    await check;
+    expect(actions.filter((action) => action.startsWith('tap '))).toEqual([
+      `tap ${centers.wifiRow.x},${centers.wifiRow.y}`,
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('refuses an unidentified switch when Settings never navigated through the identified Wi-Fi row', async () => {
@@ -548,31 +530,6 @@ test('refuses to tap when the target switch keeps shifting across every settle s
   }
 });
 
-test('does not scroll an on-screen disabled switch and refuses with control-bounds-unavailable', async () => {
-  const { actions } = scriptedSettings({
-    snapshot: () => [
-      { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 375, height: 812 } },
-      { index: 1, type: 'NavigationBar', rect: { x: 0, y: 44, width: 375, height: 44 } },
-      {
-        ...switchNode(
-          'com.apple.settings.airplaneMode',
-          { x: 16, y: 310, width: 343, height: 44 },
-          '0',
-        ),
-        index: 2,
-        enabled: false,
-        hittable: false,
-      },
-    ],
-  });
-
-  await expect(setIphoneRadio(phone, 'airplane', true, app, {})).rejects.toMatchObject({
-    details: { reason: 'ios-radio-control-bounds-unavailable' },
-  });
-  expect(actions.filter((action) => action.startsWith('scroll '))).toEqual([]);
-  expect(actions.filter((action) => action.startsWith('tap '))).toEqual([]);
-});
-
 test('does not repeat a Wi-Fi row tap while Settings still reports the pre-transition root screen', async () => {
   let lastSnapshotCall = 0;
   let tappedWifiRowAt = 0;
@@ -602,38 +559,4 @@ test('does not repeat a Wi-Fi row tap while Settings still reports the pre-trans
     `tap ${centers.wifiRow.x},${centers.wifiRow.y}`,
     `tap ${centers.wifiSwitch.x},${centers.wifiSwitch.y}`,
   ]);
-});
-
-test('does not settle when an identifier-less back button changes label at the same rect', async () => {
-  vi.useFakeTimers();
-  try {
-    const { actions } = scriptedSettings({
-      snapshot: (call) => [
-        {
-          index: 9,
-          type: 'NavigationBar',
-          label: `Page ${call}`,
-          hittable: true,
-          rect: { x: 0, y: 44, width: 375, height: 44 },
-        },
-        {
-          index: 10,
-          parentIndex: 9,
-          type: 'Button',
-          label: `Page ${call}`,
-          hittable: true,
-          rect: { x: 0, y: 44, width: 93, height: 44 },
-        },
-      ],
-    });
-
-    const check = expect(setIphoneRadio(phone, 'airplane', true, app, {})).rejects.toMatchObject({
-      details: { reason: 'ios-radio-switch-unreadable' },
-    });
-    await vi.advanceTimersByTimeAsync(5000);
-    await check;
-    expect(actions.filter((action) => action.startsWith('tap '))).toEqual([]);
-  } finally {
-    vi.useRealTimers();
-  }
 });

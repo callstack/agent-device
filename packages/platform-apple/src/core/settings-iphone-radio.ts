@@ -11,25 +11,21 @@ import { runAppleRunnerCommand } from './runner-client.ts';
 
 type Radio = 'wifi' | 'airplane';
 type Send = (command: RunnerCommand) => Promise<Record<string, unknown>>;
-type ScrollDirection = 'up' | 'down';
 type RadioTarget = {
   control: RawSnapshotNode;
   previous: boolean;
-  allowUnidentifiedWifi: boolean;
+  wifiRowLabel: string | undefined;
 };
-type SettingsStep =
-  | { kind: 'switch'; control: RawSnapshotNode; previous: boolean }
-  | { kind: 'scroll'; direction: ScrollDirection; target: RawSnapshotNode }
-  | { kind: 'navigate'; target: RawSnapshotNode; entersWifi: boolean }
-  | { kind: 'unreadable' };
+type SettingsTarget =
+  | { role: 'switch'; node: RawSnapshotNode; previous: boolean }
+  | { role: 'wifiRow'; node: RawSnapshotNode }
+  | { role: 'back' };
 
 const preferences = 'com.apple.Preferences';
 const WIFI_PAGE_URL = 'prefs:root=WIFI';
 const MAX_NAVIGATION_STEPS = 6;
-const MAX_SETTLE_POLLS = 8;
 const SETTLE_TIMEOUT_MS = 4500;
 const SETTLE_INTERVAL_MS = 200;
-const SCROLL_AMOUNT = 0.6;
 const radioLocks = new Map<string, Promise<unknown>>();
 
 /** Settings exposes these accessibility identifiers in every language. */
@@ -80,7 +76,7 @@ function uniqueNode(
 function switchNode(
   nodes: RawSnapshotNode[],
   radio: Radio,
-  allowUnidentifiedWifi = false,
+  wifiRowLabel: string | undefined,
 ): RawSnapshotNode | undefined {
   const identified = uniqueNode(nodes, (node) => radioSwitch(node, radio));
   if (identified) return identified;
@@ -88,40 +84,32 @@ function switchNode(
     (node) =>
       node.identifier === identifiers.wifiRow || node.identifier === identifiers.airplaneSwitch,
   );
-  if (radio === 'wifi' && allowUnidentifiedWifi && !onRoot) {
-    return uniqueNode(nodes, (node) => node.type === 'Switch');
+  if (radio === 'wifi' && wifiRowLabel && !onRoot) {
+    const sole = uniqueNode(nodes, (node) => node.type === 'Switch');
+    if (sole?.label && wifiRowLabel.startsWith(sole.label)) return sole;
   }
   return undefined;
 }
 
-function backButtonNode(nodes: RawSnapshotNode[]): RawSnapshotNode | undefined {
-  const identified = uniqueNode(
-    nodes,
-    (node) => node.type === 'Button' && node.identifier === identifiers.backButton,
-  );
-  if (identified) return identified;
+function hasBackButton(nodes: RawSnapshotNode[]): boolean {
+  if (nodes.some((node) => node.type === 'Button' && node.identifier === identifiers.backButton)) {
+    return true;
+  }
   const navBar = uniqueNode(
     nodes,
     (node) => node.type === 'NavigationBar' && node.hittable !== false && Boolean(node.label),
   );
-  if (!navBar) return undefined;
-  return uniqueNode(
-    nodes,
-    (node) =>
-      node.type === 'Button' &&
-      node.parentIndex === navBar.index &&
-      node.hittable !== false &&
-      node.label === navBar.label,
+  if (!navBar) return false;
+  return Boolean(
+    uniqueNode(
+      nodes,
+      (node) =>
+        node.type === 'Button' &&
+        node.parentIndex === navBar.index &&
+        node.hittable !== false &&
+        (node.label === navBar.label || node.label === 'Cancel'),
+    ),
   );
-}
-
-type SettledScreen = {
-  step: SettingsStep;
-  navBarId: string | undefined;
-};
-
-function sameControlIdentity(a: RawSnapshotNode, b: RawSnapshotNode): boolean {
-  return a.type === b.type && a.identifier === b.identifier && a.label === b.label;
 }
 
 function sameRect(a: Rect | undefined, b: Rect | undefined): boolean {
@@ -134,135 +122,70 @@ function sameRect(a: Rect | undefined, b: Rect | undefined): boolean {
   );
 }
 
-function scrollStepFor(
+function readSettingsTarget(
   nodes: RawSnapshotNode[],
-  target: RawSnapshotNode,
-): SettingsStep | undefined {
-  if (
-    target.hittable !== false ||
-    target.enabled === false ||
-    !target.rect ||
-    !isPositiveFiniteRect(target.rect)
-  ) {
-    return undefined;
+  radio: Radio,
+  wifiRowLabel: string | undefined,
+): SettingsTarget | undefined {
+  const control = switchNode(nodes, radio, wifiRowLabel);
+  if (control) {
+    const previous = switchState(control);
+    return previous === undefined ? undefined : { role: 'switch', node: control, previous };
   }
-  const navBar = nodes.find((node) => node.type === 'NavigationBar')?.rect;
-  const topEdge = navBar && isPositiveFiniteRect(navBar) ? navBar.y + navBar.height : 0;
-  if (target.rect.y < topEdge) return { kind: 'scroll', direction: 'up', target };
-  const appRect = nodes.find((node) => node.type === 'Application')?.rect;
-  if (appRect && isPositiveFiniteRect(appRect)) {
-    const bottomEdge = appRect.y + appRect.height;
-    if (target.rect.y + target.rect.height > bottomEdge) {
-      return { kind: 'scroll', direction: 'down', target };
-    }
+  if (radio === 'wifi' && !wifiRowLabel) {
+    const wifiRow = uniqueNode(nodes, (node) => node.identifier === identifiers.wifiRow);
+    if (wifiRow) return { role: 'wifiRow', node: wifiRow };
+  }
+  if ((radio === 'airplane' || !wifiRowLabel) && hasBackButton(nodes)) {
+    return { role: 'back' };
   }
   return undefined;
 }
 
-function navigationStep(
-  nodes: RawSnapshotNode[],
-  radio: Radio,
-  allowUnidentifiedWifi: boolean,
-): SettingsStep {
-  if (radio === 'wifi') {
-    const wifiRow = uniqueNode(nodes, (node) => node.identifier === identifiers.wifiRow);
-    if (wifiRow) {
-      return (
-        scrollStepFor(nodes, wifiRow) ??
-        (wifiRow.hittable === false
-          ? { kind: 'unreadable' }
-          : { kind: 'navigate', target: wifiRow, entersWifi: true })
-      );
-    }
-  }
-  if (radio === 'airplane' || !allowUnidentifiedWifi) {
-    const back = backButtonNode(nodes);
-    if (back) return { kind: 'navigate', target: back, entersWifi: false };
-  }
-  return { kind: 'unreadable' };
+function sameTarget(a: SettingsTarget | undefined, b: SettingsTarget | undefined): boolean {
+  if (!a || !b || a.role !== b.role) return false;
+  if (a.role === 'back') return true;
+  if (b.role === 'back') return false;
+  if (a.role === 'switch' && b.role === 'switch' && a.previous !== b.previous) return false;
+  return (
+    a.node.type === b.node.type &&
+    a.node.identifier === b.node.identifier &&
+    a.node.label === b.node.label &&
+    sameRect(a.node.rect, b.node.rect)
+  );
 }
 
-function inspectSettingsScreen(
-  nodes: RawSnapshotNode[],
-  radio: Radio,
-  allowUnidentifiedWifi: boolean,
-): SettingsStep {
-  const control = switchNode(nodes, radio, allowUnidentifiedWifi);
-  if (!control) return navigationStep(nodes, radio, allowUnidentifiedWifi);
-  const scroll = scrollStepFor(nodes, control);
-  if (scroll) return scroll;
-  const previous = switchState(control);
-  return previous === undefined ? { kind: 'unreadable' } : { kind: 'switch', control, previous };
-}
-
-function sameStep(current: SettingsStep, previous: SettingsStep): boolean {
-  if (current.kind === 'unreadable' || current.kind !== previous.kind) return false;
-  if (current.kind === 'switch' && previous.kind === 'switch') {
-    return (
-      current.previous === previous.previous &&
-      sameControlIdentity(current.control, previous.control) &&
-      sameRect(current.control.rect, previous.control.rect)
-    );
-  }
-  if (current.kind === 'navigate' && previous.kind === 'navigate') {
-    return (
-      current.entersWifi === previous.entersWifi &&
-      sameControlIdentity(current.target, previous.target) &&
-      sameRect(current.target.rect, previous.target.rect)
-    );
-  }
-  if (current.kind === 'scroll' && previous.kind === 'scroll') {
-    return (
-      current.direction === previous.direction &&
-      sameControlIdentity(current.target, previous.target) &&
-      sameRect(current.target.rect, previous.target.rect)
-    );
-  }
-  return false;
-}
-
-function sameDispatchedScreen(
-  current: SettledScreen,
-  dispatched: SettledScreen | undefined,
-): boolean {
-  if (!dispatched || !sameStep(current.step, dispatched.step)) return false;
-  if (current.step.kind === 'navigate' && !current.step.entersWifi) {
-    return current.navBarId === dispatched.navBarId;
-  }
-  return true;
-}
-
-async function settleSettingsStep(
+async function settleSettingsTarget(
   device: DeviceInfo,
   radio: Radio,
   send: Send,
-  allowUnidentifiedWifi: boolean,
-  lastDispatched: SettledScreen | undefined,
+  wifiRowLabel: string | undefined,
+  previousNavBarId: string | undefined,
+  waitForNavChange: boolean,
   signal: AbortSignal | undefined,
-): Promise<{ confirmed: boolean; screen: SettledScreen }> {
-  let polls = 0;
-  let confirmed = false;
-  const { value } = await pollUntilSettled({
+): Promise<{ settled: boolean; target: SettingsTarget | undefined; navBarId: string | undefined }> {
+  const { settled, value } = await pollUntilSettled({
     probe: async () => {
-      polls += 1;
       const nodes = await settingsNodes(device, send);
       return {
-        step: inspectSettingsScreen(nodes, radio, allowUnidentifiedWifi),
+        target: readSettingsTarget(nodes, radio, wifiRowLabel),
         navBarId: nodes.find((node) => node.type === 'NavigationBar')?.identifier,
       };
     },
     settled: (current, previous) => {
-      confirmed =
-        previous !== undefined &&
-        sameStep(current.step, previous.step) &&
-        !sameDispatchedScreen(current, lastDispatched);
-      return confirmed || polls >= MAX_SETTLE_POLLS;
+      if (!previous || !current.target || !sameTarget(current.target, previous.target)) {
+        return false;
+      }
+      if (waitForNavChange && current.target.role === 'back') {
+        return current.navBarId !== previousNavBarId;
+      }
+      return true;
     },
     deadline: Deadline.fromTimeoutMs(SETTLE_TIMEOUT_MS),
     intervalMs: SETTLE_INTERVAL_MS,
     signal,
   });
-  return { confirmed, screen: value };
+  return { settled, target: value.target, navBarId: value.navBarId };
 }
 
 async function settingsNodes(device: DeviceInfo, send: Send): Promise<RawSnapshotNode[]> {
@@ -305,7 +228,7 @@ async function tapControl(send: Send, node: RawSnapshotNode) {
  * Reads the requested switch after waiting for Settings transitions and top banners to settle.
  * Wi-Fi prefers its explicit identifier (`wifiSettings.powerToggle`); on iOS versions without it,
  * navigation walks back to the root screen, enters through `com.apple.settings.wifi`, and then
- * reads the sole switch on that pushed page.
+ * reads the sole switch whose label prefixes the tapped row's label.
  */
 async function findRadioSwitch(
   device: DeviceInfo,
@@ -313,37 +236,36 @@ async function findRadioSwitch(
   send: Send,
   signal: AbortSignal | undefined,
 ): Promise<RadioTarget> {
-  let allowUnidentifiedWifi = false;
-  let lastDispatched: SettledScreen | undefined;
+  let wifiRowLabel: string | undefined;
+  let previousNavBarId: string | undefined;
+  let waitForNavChange = false;
   for (let depth = 0; depth < MAX_NAVIGATION_STEPS; depth += 1) {
-    const { confirmed, screen } = await settleSettingsStep(
+    const { settled, target, navBarId } = await settleSettingsTarget(
       device,
       radio,
       send,
-      allowUnidentifiedWifi,
-      lastDispatched,
+      wifiRowLabel,
+      previousNavBarId,
+      waitForNavChange,
       signal,
     );
-    const { step } = screen;
-    if (step.kind === 'switch') {
-      if (confirmed || !step.control.rect || !isPositiveFiniteRect(step.control.rect)) {
-        return { control: step.control, previous: step.previous, allowUnidentifiedWifi };
+    if (!target) break;
+    if (target.role === 'switch') {
+      if (settled || !target.node.rect || !isPositiveFiniteRect(target.node.rect)) {
+        return { control: target.node, previous: target.previous, wifiRowLabel };
       }
       break;
     }
-    if (!confirmed || step.kind === 'unreadable') break;
-    lastDispatched = screen;
-    if (step.kind === 'scroll') {
-      await send({
-        command: 'scroll',
-        appBundleId: preferences,
-        direction: step.direction,
-        amount: SCROLL_AMOUNT,
-      });
+    if (!settled) break;
+    previousNavBarId = navBarId;
+    if (target.role === 'wifiRow') {
+      await tapControl(send, target.node);
+      wifiRowLabel = target.node.label || undefined;
+      waitForNavChange = false;
       continue;
     }
-    await tapControl(send, step.target);
-    allowUnidentifiedWifi = step.entersWifi;
+    await send({ command: 'backInApp', appBundleId: preferences });
+    waitForNavChange = true;
   }
   throw new AppError(
     'COMMAND_FAILED',
@@ -365,11 +287,7 @@ async function changeRadio(
     await tapControl(send, target.control);
     const { settled, value } = await pollUntilSettled({
       probe: async () => {
-        const observed = switchNode(
-          await settingsNodes(device, send),
-          radio,
-          target.allowUnidentifiedWifi,
-        );
+        const observed = switchNode(await settingsNodes(device, send), radio, target.wifiRowLabel);
         return observed && switchState(observed);
       },
       settled: (observed) => observed === enabled,
