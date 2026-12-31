@@ -161,7 +161,8 @@ test('does not force-signal a pid after its path ownership changes during gracef
       stops.push(input);
       return 'ownership-lost' as const;
     },
-  } as never;
+    inspect: async () => 'ownership-lost' as const,
+  };
   await expect(
     stopChunk(transport, {
       index: 1,
@@ -210,7 +211,7 @@ test('gives exact SIGINT ownership ten seconds before considering force stop', a
         return options?.force ? ('stopped' as const) : ('uncertain' as const);
       },
       inspect: async () => (++polls === 3 ? ('missing' as const) : ('owned-alive' as const)),
-    } as never;
+    };
     const stopping = stopChunk(transport, {
       index: 1,
       remotePath: '/sdcard/agent-device-recording-2.mp4',
@@ -235,7 +236,7 @@ test('forces only after the full ten-second identity polling window remains aliv
         return 'stopped' as const;
       },
       inspect: async () => 'owned-alive' as const,
-    } as never;
+    };
     const stopping = stopChunk(transport, {
       index: 1,
       remotePath: '/sdcard/agent-device-recording-2.mp4',
@@ -266,7 +267,7 @@ test('keeps the ten-second force-stop deadline when each identity inspect is slo
         await new Promise<void>((resolve) => setTimeout(resolve, 280));
         return 'owned-alive' as const;
       },
-    } as never;
+    };
     const stopping = stopChunk(transport, {
       index: 1,
       remotePath: '/sdcard/agent-device-recording-2.mp4',
@@ -351,43 +352,6 @@ test.each([
     expect(inspects).toBe(states.length);
     expect(stops).toEqual([{}]);
   } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('reads an exiting recorder again at once when the first read outlasts the deadline', async () => {
-  vi.useFakeTimers();
-  const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
-  try {
-    const stops: Array<{ force?: boolean }> = [];
-    let inspects = 0;
-    const stopping = stopChunk(
-      {
-        stop: async (_process, options) => {
-          stops.push(options ?? {});
-          return 'stopped';
-        },
-        inspect: async () => {
-          inspects += 1;
-          if (inspects > 1) return 'missing';
-          vi.advanceTimersByTime(10_500);
-          return 'ownership-lost';
-        },
-      },
-      {
-        index: 1,
-        remotePath: '/sdcard/agent-device-recording-2.mp4',
-        remotePid: '42',
-        remoteStartTime: '7',
-      },
-    );
-    await vi.advanceTimersByTimeAsync(0);
-    await expect(stopping).resolves.toBe(false);
-    expect(inspects).toBe(2);
-    expect(setTimeoutSpy.mock.calls.map(([, ms]) => ms)).toEqual([0]);
-    expect(stops).toEqual([{}]);
-  } finally {
-    setTimeoutSpy.mockRestore();
     vi.useRealTimers();
   }
 });

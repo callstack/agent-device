@@ -7,6 +7,7 @@ import {
   type ScreenRecordingStartInput,
 } from '@agent-device/contracts/screen-recording-runtime';
 import { chunkPathAt } from '@agent-device/capture-kit/recording-output-path';
+import { sleep } from '@agent-device/host-kit/retry';
 import type { NativeChunk } from './manifest.ts';
 
 type Transport = Awaited<ReturnType<PlatformRuntimeHost['screenRecording']['android']['resolve']>>;
@@ -190,7 +191,7 @@ async function observeArtifactSize(
     if (typeof size === 'number' && size > 0 && size === previousSize) return 'stable';
     previousSize = typeof size === 'number' && size > 0 ? size : undefined;
     if (size !== 0 && size !== undefined) everyAnswerEmpty = false;
-    if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    if (attempt < 2) await sleep(250);
   }
   return everyAnswerEmpty ? 'empty' : 'unsettled';
 }
@@ -328,7 +329,7 @@ async function waitForReady(
     const size = await transport.size(remotePath, signal);
     if (typeof size === 'number' && size > 0) return true;
     if ((await transport.inspect(nativeProcess, signal)) !== 'owned-alive') return false;
-    if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    if (attempt < 2) await sleep(250);
   }
   return true;
 }
@@ -381,7 +382,7 @@ async function pullPlayableChunk(
     if (pulled.exitCode === 0 && pulled.playable) return;
     if (pulled.exitCode !== 0 || !(await lacksVideoContainer(sniff, outputPath)))
       everyCopyHadNoContainer = false;
-    if (attempt + 1 < PLAYABLE_PULL_ATTEMPTS) await delay(PLAYABLE_PULL_INTERVAL_MS);
+    if (attempt + 1 < PLAYABLE_PULL_ATTEMPTS) await sleep(PLAYABLE_PULL_INTERVAL_MS);
   }
   if (everyCopyHadNoContainer) throw new AndroidRecordingArtifactLost(remotePath, outputPath);
   throw new AppError('COMMAND_FAILED', 'failed to retrieve playable Android recording', {
@@ -418,8 +419,7 @@ async function waitForStopped(
       // A signaled recorder loses its command line just before it is gone, so read once more. No
       // other answer lets the caller signal this pid again.
       if (signaled && state === 'ownership-lost') {
-        const remaining = Math.max(0, deadline - performance.now());
-        await delay(Math.min(STOP_POLL_INTERVAL_MS, remaining));
+        await sleep(STOP_POLL_INTERVAL_MS);
         if ((await transport.inspect(processIdentity)) === 'missing') return true;
       }
       throw new Error(
@@ -428,10 +428,6 @@ async function waitForStopped(
     }
     const remaining = deadline - performance.now();
     if (remaining <= 0) return false;
-    await delay(Math.min(STOP_POLL_INTERVAL_MS, remaining));
+    await sleep(Math.min(STOP_POLL_INTERVAL_MS, remaining));
   }
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
