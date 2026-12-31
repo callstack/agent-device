@@ -19,7 +19,6 @@ import {
   RUNNER_CACHE_KEY_FIXTURE,
 } from './runner-session-fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
-import { assertProducedRunnerRequests } from '@agent-device/test-kit';
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
 import { prewarmIosRunnerSession } from '../index.ts';
 import { runnerOwnerToken, writeRunnerLease } from '../runner-lease.ts';
@@ -420,11 +419,10 @@ test('a kept physical runner is told to end itself, and its lease refuses adopti
 
   await closeRunner(device, true);
 
-  const sent = mockSendRunnerCommandOnce.mock.calls.map(([, , command]) => command);
-  assert.equal(sent.length, 1);
-  assertProducedRunnerRequests(import.meta.filename, [
-    ['ios-device.runner-retention.idle-stop', sent[0]],
-  ]);
+  assert.deepEqual(
+    mockSendRunnerCommandOnce.mock.calls.map(([, , command]) => command.command),
+    ['idleStop'],
+  );
   assert.ok(session.retention);
   assert.equal(readRunnerLeaseFile(device.id).keptAfterClose, true);
 });

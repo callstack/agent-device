@@ -107,7 +107,7 @@ import {
 } from './host.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
-import { isCoreDeviceHandheld } from '@agent-device/kernel/device-physical';
+import { isCoreDeviceRunnerTarget } from './apple-runner-platform.ts';
 import {
   ensureRunnerSession,
   readRunnerSessionLiveness,
@@ -299,7 +299,7 @@ export async function notifyIosRunnerAppRelaunched(
       device,
       {
         command: 'targetReset',
-        ...(isCoreDeviceHandheld(device) ? { timeoutMs: RELAUNCHED_APP_STATE_TIMEOUT_MS } : {}),
+        ...(isCoreDeviceRunnerTarget(device) ? { timeoutMs: RELAUNCHED_APP_STATE_TIMEOUT_MS } : {}),
       },
       options,
     );

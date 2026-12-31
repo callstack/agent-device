@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { isIosFamily } from '@agent-device/kernel/device';
-import { isCoreDeviceHandheld } from '@agent-device/kernel/device-physical';
+import { isCoreDeviceRunnerTarget } from './apple-runner-platform.ts';
 import { hostEnvironment, emitDiagnostic } from './host.ts';
 import {
   decodeRunnerResponseBody,
@@ -105,7 +105,10 @@ export async function retainRunnerSession(
     if (!watch || !(await watch.ready) || watch.lost) return false;
   }
   const idleMs = resolveRunnerIdleStopMs(env);
-  if (isCoreDeviceHandheld(session.device) && !(await prepareDeviceRunnerToIdle(session, idleMs)))
+  if (
+    isCoreDeviceRunnerTarget(session.device) &&
+    !(await prepareDeviceRunnerToIdle(session, idleMs))
+  )
     return false;
   if (
     session.state !== 'ready' ||
