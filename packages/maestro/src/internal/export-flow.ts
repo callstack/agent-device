@@ -220,11 +220,13 @@ function convertFillAction(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
 ): ConvertedAction {
-  const [target, text] = action.positionals;
+  const [target, second] = action.positionals;
+  const isPoint = [target, second].every((value) => isNumber(value) && value.trim() !== '');
+  const text = isPoint ? action.positionals[2] : second;
   if (!target || text === undefined) {
     return { kind: 'unsupported', message: 'fill requires a target and text' };
   }
-  const tapTarget = readTapTarget(target, undefined, resolveSelector);
+  const tapTarget = readTapTarget(target, isPoint ? second : undefined, resolveSelector);
   if (!tapTarget) return { kind: 'unsupported', message: 'fill target is not Maestro-compatible' };
   if (text.length === 0) {
     // The clear request (#2063): `inputText: ""` types nothing in Maestro, so the recorded

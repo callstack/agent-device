@@ -111,6 +111,17 @@ fill id="email" ""
     ]);
   });
 
+  test('exports coordinate fill as a point tap and the complete text', () => {
+    const result = exportReplayScriptToMaestro(`fill 100 200 "hello"
+fill 100 200 ""
+`);
+
+    const tapOn = { point: '100,200' };
+    expect(parseYamlDocs(result.yaml)).toEqual([
+      [{ tapOn }, { inputText: 'hello' }, { tapOn }, 'eraseText'],
+    ]);
+  });
+
   test('exports coordinate gestures and sleep waits with warnings', () => {
     const result = exportReplayScriptToMaestro(`open com.example.app
 click 120 240
