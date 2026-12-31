@@ -143,6 +143,8 @@ An `is` step also keeps `--raw`, `--depth` and `--scope`. For example, `is visib
 
 In `find`, `wait` and `is` steps, quote text that looks like a flag and leave the flags themselves unquoted. For example, `find text "--first" exists` checks for the text `--first` without clicking. `wait text "--raw" 2500` waits up to 2500 ms for the text `--raw`. In `is text id="status" "--raw" --raw`, the quoted value is the expected text and the final flag requests a raw capture.
 
+The same rule applies to text and ref labels in `type`, `fill`, `press` and `click` steps. For example, `type "--delay-ms" 50 --delay-ms 5` types the text `--delay-ms 50` with a 5 ms delay. In `press @e1 "--double-tap"`, the quoted label leaves the press count at one.
+
 In a `.ad` script, `wait text "@e12-s3"` searches for the literal substring `@e12-s3`. A reference target such as `wait @e12-s3` replays as `wait @e12` because the generation belongs to the session that issued the ref.
 
 ## Run replay

@@ -350,7 +350,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (isClickLikeCommand(command)) {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     const target = parsed.positionals[0];
     if (target === undefined) return action;
@@ -374,7 +374,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (command === 'fill') {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     if (!hasFillTargetAndText(parsed.positionals)) {
       action.positionals = parsed.positionals;
@@ -425,7 +425,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
     command === 'fold' ||
     command === 'keyboard'
   ) {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     action.positionals = parsed.positionals;
     return action;
