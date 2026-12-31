@@ -206,7 +206,7 @@ Documented intentional deviations are encoded as expected-divergence entries rat
 - The horizontal-swipe in-page presets.
 - Condition-poll-as-stabilization.
 - Ambiguity strictness under `optional`.
-- Required and explicit waits keep their whole timeout. Upstream subtracts the time since the last interaction from them. The runtime subtracts it only from the default waits of `runFlow.when`, `repeat.while`, and optional targets.
+- `extendedWaitUntil`, assertions, and the target lookups of required steps keep their whole timeout. Upstream subtracts the time since the last interaction from them. The runtime subtracts it only from the default waits of `runFlow.when`, `repeat.while`, and optional targets.
 - The omitted iOS 3s pre-tap static gate (`IOSDriver.SCREEN_SETTLE_TIMEOUT_MS`, a layer-2 reference-only vector).
 
 ## Performance Contract

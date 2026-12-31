@@ -2,7 +2,6 @@ import { AppError } from '@agent-device/kernel/errors';
 import { createMaestroExecutionContext } from './engine-context.ts';
 import { checkpointMaestroCancellation } from './engine-flow.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
-import { createMaestroInteractionClock } from './interaction-clock.ts';
 import type {
   MaestroEngineOptions,
   MaestroEngineResult,
@@ -35,7 +34,8 @@ export async function executeMaestroReplayPlan(
     plan,
     port,
     options,
-    clock: createMaestroInteractionClock(options.now ?? Date.now),
+    lastInteractionAt: (options.now ?? Date.now)(),
+    interactions: 0,
     context: createMaestroExecutionContext(options.defaults, options.env ? { ...options.env } : {}),
     timing: DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY,
     artifacts: new Set(),

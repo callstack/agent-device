@@ -18,6 +18,7 @@ import {
 } from './maestro-screenshot-comparison.ts';
 import {
   MAESTRO_OBSERVATION_POLL_MS,
+  MAESTRO_READ_RECOVERY_MS,
   captureRetriableMaestroSnapshot,
   maestroSnapshotSignature,
   resolveTypedMaestroTarget,
@@ -42,7 +43,7 @@ export async function resolveDaemonMaestroTarget(params: {
   const { input, context, snapshots, options } = params;
   const startedAt = options.dependencies.now();
   const deadline = startedAt + input.timeoutMs;
-  const recoveryDeadline = startedAt + (input.recoveryTimeoutMs ?? input.timeoutMs);
+  const recoveryDeadline = startedAt + Math.max(input.timeoutMs, MAESTRO_READ_RECOVERY_MS);
   let currentSnapshot =
     params.allowObservationReuse === false ? undefined : snapshots.reuseObservation(context);
   while (true) {
@@ -203,7 +204,7 @@ async function dispatchTapTarget(
       const refreshed = await resolveDaemonMaestroTarget({
         input: {
           ...resolution.query,
-          timeoutMs: resolution.query.recoveryTimeoutMs ?? resolution.query.timeoutMs,
+          timeoutMs: Math.max(resolution.query.timeoutMs, MAESTRO_READ_RECOVERY_MS),
         },
         context,
         snapshots,

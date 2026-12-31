@@ -6,7 +6,6 @@ import type {
   MaestroObservationRequest,
   MaestroRuntimeRequest,
 } from './engine-types.ts';
-import { MAESTRO_COMPATIBILITY_PRESETS } from './compatibility-policy.ts';
 import type { MaestroSelector } from './program-ir.ts';
 import { observationContext, operationContext } from './runtime-port-context.ts';
 import type {
@@ -23,13 +22,7 @@ export async function observeMaestroCondition(
 ): Promise<MaestroObservation> {
   const match = validateTargetMatch(
     await operations.observe(
-      {
-        condition: request.condition,
-        timeoutMs: request.timeoutMs,
-        ...(request.recoveryTimeoutMs === undefined
-          ? {}
-          : { recoveryTimeoutMs: request.recoveryTimeoutMs }),
-      },
+      { condition: request.condition, timeoutMs: request.timeoutMs },
       observationContext(request),
     ),
     request.generation,
@@ -60,24 +53,9 @@ export function maestroObservationMatches(
   return condition.kind === 'visible' ? holds : !holds;
 }
 
-/** How long the request's command waits for its target. */
-export function maestroTargetLookupBudget(
-  request: MaestroRuntimeRequest,
-): Pick<MaestroTargetQuery, 'timeoutMs' | 'recoveryTimeoutMs'> {
-  const { targetLookupTimeoutMs, optionalTargetLookupTimeoutMs } =
-    MAESTRO_COMPATIBILITY_PRESETS.command;
-  if (!('optional' in request.command) || request.command.optional !== true) {
-    return { timeoutMs: targetLookupTimeoutMs };
-  }
-  return {
-    timeoutMs: request.optionalTargetTimeoutMs ?? optionalTargetLookupTimeoutMs,
-    recoveryTimeoutMs: optionalTargetLookupTimeoutMs,
-  };
-}
-
 export async function resolveMaestroTarget(
   selector: MaestroSelector,
-  query: Pick<MaestroTargetQuery, 'purpose' | 'timeoutMs' | 'recoveryTimeoutMs'>,
+  query: Pick<MaestroTargetQuery, 'purpose' | 'timeoutMs'>,
   request: MaestroRuntimeRequest,
   operations: MaestroRuntimeOperations,
 ): Promise<MaestroInputTargetResolution> {

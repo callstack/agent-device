@@ -20,10 +20,11 @@ export function createDaemonMaestroSnapshotSource(
     | {
         generation: number;
         snapshot: SnapshotState;
+        capturedAt: number;
         observationIdentity?: MaestroObservationIdentity;
       }
     | undefined;
-  let primed: { generation: number; snapshot: SnapshotState; primedAt: number } | undefined;
+  let primed: { generation: number; snapshot: SnapshotState; capturedAt: number } | undefined;
   let invalidatedBaseline: { generation: number; snapshot: SnapshotState } | undefined;
   let stabilityBaseline: { generation: number; snapshot: SnapshotState } | undefined;
   let stabilityRequiredGeneration: number | undefined;
@@ -31,11 +32,11 @@ export function createDaemonMaestroSnapshotSource(
   let hierarchyCaptures = 0;
 
   const prime = (generation: number, snapshot: SnapshotState): void => {
-    primed = { generation, snapshot, primedAt: options.dependencies.now() };
+    primed = { generation, snapshot, capturedAt: options.dependencies.now() };
   };
-  // A lookup with no budget left captures once, so that capture must show the current screen.
-  const primedIsCurrent = (primedAt: number): boolean =>
-    options.dependencies.now() - primedAt < MAESTRO_RUNTIME_ADAPTER_POLICY.settleTimeoutMs;
+  // A lookup with no wait left looks once, so a retained snapshot must show the current screen.
+  const isCurrent = (capturedAt: number): boolean =>
+    options.dependencies.now() - capturedAt < MAESTRO_RUNTIME_ADAPTER_POLICY.settleTimeoutMs;
 
   const captureFresh: MaestroSnapshotReader = async (context) => {
     hierarchyCaptures += 1;
@@ -46,16 +47,15 @@ export function createDaemonMaestroSnapshotSource(
     const snapshot = data as SnapshotState;
     const clickability = options.readSnapshotClickabilityEvidence(data);
     if (clickability) attachSnapshotClickabilityEvidence(snapshot, clickability);
-    cached = { generation: context.generation, snapshot };
+    cached = { generation: context.generation, snapshot, capturedAt: options.dependencies.now() };
     return snapshot;
   };
 
   const capture: MaestroSnapshotReader = async (context) => {
-    if (primed?.generation === context.generation && primedIsCurrent(primed.primedAt)) {
-      const snapshot = primed.snapshot;
+    if (primed?.generation === context.generation && isCurrent(primed.capturedAt)) {
+      cached = primed;
       primed = undefined;
-      cached = { generation: context.generation, snapshot };
-      return snapshot;
+      return cached.snapshot;
     }
     primed = undefined;
     return await captureFresh(context);
@@ -75,6 +75,7 @@ export function createDaemonMaestroSnapshotSource(
       if (context.cachedObservation.identity === undefined) return undefined;
       if (cached?.generation !== context.generation) return undefined;
       if (context.cachedObservation.identity !== cached.observationIdentity) return undefined;
+      if (!isCurrent(cached.capturedAt)) return undefined;
       return cached.snapshot;
     },
     readMetrics: () => ({ hierarchyCaptures }),

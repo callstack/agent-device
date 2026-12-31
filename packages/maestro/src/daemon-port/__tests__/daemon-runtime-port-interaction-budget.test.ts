@@ -30,11 +30,14 @@ async function runFlow(
   lines: readonly string[],
   options: {
     popupAtMs?: number;
+    popupGoneAtMs?: number;
+    platform?: 'android' | 'ios';
     screenshotMs?: number;
     snapshotFailsAt?: (now: number) => boolean;
   } = {},
 ) {
   const clock = { value: 0 };
+  const platform = options.platform ?? 'android';
   const calls: { command: string; at: number }[] = [];
   const node = (index: number, label: string) => ({
     index,
@@ -43,7 +46,7 @@ async function runFlow(
     rect: { x: 20, y: 40 + index * 60, width: 120, height: 44 },
   });
   const port = createDaemonMaestroRuntimePort({
-    ...makeRuntimeEnvelope({ flags: { platform: 'android', replayBackend: 'maestro' } }),
+    ...makeRuntimeEnvelope({ flags: { platform, replayBackend: 'maestro' } }),
     invoke: async (request) => {
       calls.push({ command: request.command, at: clock.value });
       if (request.command === 'screenshot') clock.value += options.screenshotMs ?? 0;
@@ -54,7 +57,9 @@ async function runFlow(
           error: { code: 'COMMAND_FAILED', message: 'Window is transitioning.', retriable: true },
         };
       }
-      const popup = clock.value >= (options.popupAtMs ?? Number.POSITIVE_INFINITY);
+      const popup =
+        clock.value >= (options.popupAtMs ?? Number.POSITIVE_INFINITY) &&
+        clock.value < (options.popupGoneAtMs ?? Number.POSITIVE_INFINITY);
       return {
         ok: true,
         data: {
@@ -64,17 +69,18 @@ async function runFlow(
       };
     },
     dependencies: makeDependencies(clock),
-    platform: 'android',
+    platform,
   });
   const outcome = await executeMaestroFlow(
     inspectMaestroFlow(['appId: com.example.app', '---', ...lines].join('\n'), '/flows/main.yaml'),
     port,
-    { platform: 'android', readSource: noMaestroIncludeSources, now: () => clock.value },
+    { platform, readSource: noMaestroIncludeSources, now: () => clock.value },
   );
   return {
     outcome,
     elapsedMs: clock.value,
     snapshots: calls.filter((call) => call.command === 'snapshot'),
+    taps: calls.filter((call) => call.command === 'click').length,
     popupHandledAt: calls.find((call) => call.command === 'keyboard')?.at,
   };
 }
@@ -125,6 +131,22 @@ describe('the 7 s default wait counts from the last interaction', () => {
     });
 
     expect(run.popupHandledAt).toBeDefined();
+  });
+
+  test('an old observation does not stand in for the last look', async () => {
+    const run = await runFlow(
+      [
+        '- assertVisible: Popup',
+        '- takeScreenshot: slow',
+        '- tapOn:',
+        '    text: Popup',
+        '    optional: true',
+      ],
+      { platform: 'ios', popupAtMs: 0, popupGoneAtMs: 5_000, screenshotMs: BUDGET_MS },
+    );
+
+    expect(run.outcome).toMatchObject({ ok: true, warnings: [expect.any(String)] });
+    expect(run.taps).toBe(0);
   });
 
   test('a transient read error with no budget left is still retried', async () => {

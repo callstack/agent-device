@@ -14,11 +14,7 @@ import type {
   MaestroRuntimeResult,
 } from './engine-types.ts';
 import { operationContext } from './runtime-port-context.ts';
-import {
-  maestroTargetLookupBudget,
-  observationForTarget,
-  resolveMaestroTarget,
-} from './runtime-port-observation.ts';
+import { observationForTarget, resolveMaestroTarget } from './runtime-port-observation.ts';
 import { resolveMaestroCoordinate, resolveMaestroSwipeOperation } from './runtime-port-geometry.ts';
 import type {
   MaestroInputTarget,
@@ -222,7 +218,7 @@ async function executeTargetCommand(
         command.target,
         {
           purpose: 'doubleTap',
-          ...maestroTargetLookupBudget(request),
+          timeoutMs: request.targetTimeoutMs,
         },
         request,
         operations,
@@ -243,7 +239,7 @@ async function executeTargetCommand(
         command.target,
         {
           purpose: 'longPress',
-          ...maestroTargetLookupBudget(request),
+          timeoutMs: request.targetTimeoutMs,
         },
         request,
         operations,
@@ -282,7 +278,7 @@ async function resolveTapOnTarget(
 ): Promise<MaestroInputTarget> {
   const query = {
     purpose: 'tap' as const,
-    ...maestroTargetLookupBudget(request),
+    timeoutMs: request.targetTimeoutMs,
     allowAtomicSelectorDispatch: command.repeat === undefined && command.delay === undefined,
     ...(command.retryTapIfNoChange === true ? { includeSurfaceSignature: true } : {}),
   };
@@ -530,7 +526,7 @@ function optionalData(
 
 async function resolveInputTarget(
   authored: MaestroGestureTarget,
-  query: Pick<MaestroTargetQuery, 'purpose' | 'timeoutMs' | 'recoveryTimeoutMs'>,
+  query: Pick<MaestroTargetQuery, 'purpose' | 'timeoutMs'>,
   request: MaestroRuntimeRequest,
   operations: MaestroRuntimeOperations,
 ): Promise<MaestroInputTarget> {

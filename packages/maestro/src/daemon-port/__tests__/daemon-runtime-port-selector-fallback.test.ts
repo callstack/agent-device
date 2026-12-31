@@ -54,6 +54,7 @@ async function tapProfileButton(port: ReturnType<typeof makeSelectorDispatchPort
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 }

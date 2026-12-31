@@ -143,6 +143,30 @@ describe('typed Maestro replay plan', () => {
     });
   });
 
+  test('the end of a flattened runFlow does not change the digest', async () => {
+    const plan = await compileMaestroReplayPlan(
+      parseMaestroProgram(
+        [
+          '---',
+          '- repeat:',
+          '    times: 1',
+          '    commands:',
+          '      - runFlow:',
+          '          commands:',
+          '            - back',
+          '- runFlow:',
+          '    commands:',
+          '      - back',
+        ].join('\n'),
+      ),
+      { baseDir: '/flows', platform: 'android' },
+    );
+
+    expect(plan.steps.at(-1)?.endsFlowsOfLength).toEqual([1]);
+    // Computed before plans recorded where a flattened flow ends (a11fa3eb07).
+    expect(plan.digest).toBe('1510c07fadf8f54dc4a99774effc9447b96c161689010210341b32f626e7e097');
+  });
+
   test('executes from a stable plan index and reports plan ordinals', async () => {
     const program = parseMaestroProgram('---\n- inputText: first\n- inputText: second\n');
     const execute = vi.fn(async (request) => {

@@ -68,8 +68,6 @@ export type MaestroTargetQuery = {
   readonly selector: MaestroSelector;
   readonly purpose: 'tap' | 'doubleTap' | 'longPress' | 'swipe';
   readonly timeoutMs: number;
-  /** Bounds the recovery from a failed read or dispatch when `timeoutMs` was reduced below it. */
-  readonly recoveryTimeoutMs?: number;
   readonly allowAtomicSelectorDispatch?: boolean;
   readonly includeSurfaceSignature?: boolean;
 };
@@ -120,7 +118,6 @@ export type MaestroRuntimeOperations = {
     input: {
       readonly condition: MaestroObservationCondition;
       readonly timeoutMs: number;
-      readonly recoveryTimeoutMs?: number;
     },
     context: MaestroRuntimeReadContext,
   ) => Promise<MaestroTargetMatch>;
