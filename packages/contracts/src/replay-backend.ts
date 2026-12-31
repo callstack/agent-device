@@ -18,7 +18,6 @@ import type {
   ReplayObservationAuthorityBinder,
   ReplayScriptSourceBundle,
 } from './replay.ts';
-import type { ScreenRecordingLiveHandle } from './screen-recording-runtime.ts';
 import type { RuntimeOperationUnavailability } from './platform-runtime.ts';
 import type { SessionAction } from './session-action.ts';
 import type {
@@ -34,11 +33,13 @@ import type {
 export type ReplaySessionState = Readonly<{
   name: string;
   device: DeviceInfo;
+  /** Read for presence only: a leased device can be remote even when it reports a local kind. */
+  lease?: object;
   appBundleId?: string;
   actions: SessionAction[];
   trace?: Readonly<{ outPath?: string }>;
-  /** An active recording means replay video must not start another; its backend sets the padding. */
-  screenRecording?: Readonly<{ handle: Pick<ScreenRecordingLiveHandle, 'inspect'> }>;
+  /** Read for presence only: an active recording means replay video must not start another. */
+  screenRecording?: object;
   snapshotDiagnostics?: Pick<SnapshotDiagnosticsState, 'samples'>;
 }>;
 

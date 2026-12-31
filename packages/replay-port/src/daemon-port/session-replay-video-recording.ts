@@ -18,13 +18,10 @@ import {
   recordingExtensionForPlatform,
 } from '@agent-device/capture-kit/recording-output-path';
 import { type DaemonResponse } from '@agent-device/kernel/contracts';
+import { isHandheldAppleSimulator } from '@agent-device/kernel/device';
 
 const DEFAULT_VIDEO_PADDING = { prerollMs: 1_000, tailMs: 3_000 };
-const MEASURED_VIDEO_PADDING = { prerollMs: 0, tailMs: 2_000 };
-const MEASURED_RECORDER_BACKENDS: ReadonlySet<string> = new Set([
-  'adb screenrecord',
-  'simctl recordVideo',
-]);
+const LOCAL_VIRTUAL_DEVICE_VIDEO_PADDING = { prerollMs: 0, tailMs: 2_000 };
 
 export function buildReplayTestVideoOpenLifecycle(
   params: ReplayTestVideoRecordingParams,
@@ -79,7 +76,7 @@ export async function startReplayTestVideoRecordingIfReady(
     return startResponse;
   }
 
-  const { prerollMs } = videoPaddingFor(sessionStore.get()?.screenRecording);
+  const { prerollMs } = videoPaddingFor(activeSession);
   const prerollStartedAt = Date.now();
   await sleep(prerollMs);
   appendVideoTimingEvent(appendTimingEvent, {
@@ -103,9 +100,9 @@ export async function finalizeReplayTestVideoRecording(
 ): Promise<DaemonResponse | undefined> {
   const { req, sessionName, sessionStore, artifactPaths, appendTimingEvent } = params;
   if (req.flags?.recordVideo !== true) return undefined;
-  const recording = sessionStore.get()?.screenRecording;
-  if (!recording) return undefined;
-  const { tailMs } = videoPaddingFor(recording);
+  const activeSession = sessionStore.get();
+  if (!activeSession?.screenRecording) return undefined;
+  const { tailMs } = videoPaddingFor(activeSession);
 
   appendVideoTimingEvent(appendTimingEvent, {
     type: 'video_tail_start',
@@ -139,10 +136,11 @@ export async function finalizeReplayTestVideoRecording(
   return stopResponse;
 }
 
-function videoPaddingFor(recording: ReplaySessionState['screenRecording']) {
-  return recording && MEASURED_RECORDER_BACKENDS.has(recording.handle.inspect().backend)
-    ? MEASURED_VIDEO_PADDING
-    : DEFAULT_VIDEO_PADDING;
+function videoPaddingFor({ device, lease }: ReplaySessionState) {
+  const isVirtualDevice =
+    (device.platform === 'android' && device.kind === 'emulator') ||
+    isHandheldAppleSimulator(device);
+  return isVirtualDevice && !lease ? LOCAL_VIRTUAL_DEVICE_VIDEO_PADDING : DEFAULT_VIDEO_PADDING;
 }
 
 function appendVideoTimingEvent(
