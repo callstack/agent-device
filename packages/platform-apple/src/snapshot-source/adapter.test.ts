@@ -717,6 +717,10 @@ test('the Simulator AX source publishes absence only from a complete tree with n
         assert.equal(outcome.stage, 'acquired', `${entry.name} (${acquisitionIntent})`);
         if (outcome.stage !== 'acquired') continue;
         assert.equal(outcome.acquisition.truncated, entry.truncated);
+        if (entry.name === 'a docked keyboard') {
+          const action = outcome.acquisition.nodes.find((node) => node.role === 'UIButton');
+          assert.equal(action?.keyboardOwned, true);
+        }
         assert.deepEqual(
           outcome.acquisition.keyboard,
           entry.keyboard,
@@ -771,6 +775,7 @@ test('preparing the bridge connects once without reading an app or reusing its t
     expect(fixture.requestedDepths).toHaveLength(1);
   } finally {
     await source.close();
+    await rm(root, { recursive: true, force: true });
   }
   await expect(source.prepare(target)).rejects.toMatchObject({ failureCode: 'source-closed' });
 });

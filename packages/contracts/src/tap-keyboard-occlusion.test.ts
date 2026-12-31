@@ -321,6 +321,15 @@ test('only a complete tree with the whole non-hittable keyboard below the viewpo
   };
   assert.notEqual(read([keyboard, key, assistant]), 'absent');
   assert.equal(read([keyboard, key, { ...assistant, rect }]), 'absent');
+  for (const invalid of [
+    { ...rect, y: Infinity },
+    { ...rect, x: Number.NaN },
+    { ...rect, height: Infinity },
+  ]) {
+    assert.notEqual(read([{ ...keyboard, rect: invalid }, key]), 'absent');
+    assert.notEqual(read([keyboard, { ...key, rect: invalid }]), 'absent');
+    assert.notEqual(read([keyboard, key, { ...assistant, rect: invalid }]), 'absent');
+  }
   const current = { ...keyboard, index: 3, hittable: true, rect: { ...rect, y: 648 } };
   const mixed = observeCompleteTreeKeyboard({
     nodes: [keyboard, key, current],
@@ -356,4 +365,28 @@ test('the acquired docked keyboard includes only an aligned, adjacent prediction
     assert.equal(fact.frame.y, expected);
     assert.equal(fact.frame.y + fact.frame.height, 844);
   }
+});
+
+test('an app-filled assistant bar covers content behind it but not the controls it hosts', () => {
+  const viewport = { x: 0, y: 0, width: 390, height: 844 };
+  const rect = { x: 200, y: 560, width: 100, height: 36 };
+  const hosted: RawSnapshotNode = { index: 2, parentIndex: 1, type: 'Button', rect };
+  const behind: RawSnapshotNode = { index: 3, type: 'Button', rect };
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, type: 'Keyboard', rect: { x: 0, y: 600, width: 390, height: 244 } },
+    {
+      index: 1,
+      type: 'Other',
+      role: 'TUISystemInputAssistantView',
+      rect: { x: 0, y: 556, width: 390, height: 44 },
+    },
+    hosted,
+    behind,
+  ];
+  const keyboard = observeCompleteTreeKeyboard({ nodes, viewport, complete: true });
+  const verdict = (node: RawSnapshotNode) =>
+    resolveKeyboardTapOcclusion({ nodes, viewport, node, keyboard, point: { x: 250, y: 578 } })
+      .kind;
+  assert.equal(verdict(behind), 'occluded');
+  assert.equal(verdict(hosted), 'clear');
 });

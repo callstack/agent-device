@@ -11,9 +11,14 @@ import {
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { sparseCaptureQuality } from '@agent-device/selectors/absence-observation';
-import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
+import {
+  createSnapshotVisibility,
+  isUsefulVisibilityAnchor,
+  type SnapshotVisibility,
+} from '@agent-device/contracts/snapshot';
 import { evaluateIsPredicate } from '@agent-device/selectors';
 import { resolveSelectorPipeline } from '@agent-device/selectors/selector-pipeline';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
@@ -97,10 +102,7 @@ export async function runScrollUntilVisible<TResult>(params: {
         }
         const read = readScrollCapture(captured);
         if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
-        return {
-          nodes: read.nodes,
-          keyboard: captured.producer === 'simulator-ax-bridge' ? captured.keyboard : undefined,
-        };
+        return { nodes: read.nodes, keyboard: captured.keyboard };
       },
       decide: async ({ nodes, keyboard }) => {
         const visibility = await selectorVisibility(nodes, selector, platform, direction, keyboard);
@@ -208,23 +210,23 @@ async function selectorVisibility(
     matched.length &&
     platform === 'ios' &&
     direction === 'down' &&
-    keyboard?.kind === 'derived' &&
-    keyboard.treeBound
+    (keyboard?.kind === 'visible' || keyboard?.kind === 'derived')
       ? await import('@agent-device/contracts/tap-keyboard-occlusion')
       : undefined;
   let covered = false;
   const visible = matched.some((node) => {
     if (!evaluateIsPredicate({ predicate: 'visible', node, visibility, platform }).pass)
       return false;
+    const rect = occlusion && (node.rect ?? resolveAnchorRect(node, visibility, platform));
     if (
       occlusion &&
-      node.rect &&
+      rect &&
       occlusion.resolveKeyboardTapOcclusion({
         nodes,
         node,
         viewport: null,
         keyboard,
-        point: { x: node.rect.x + node.rect.width / 2, y: node.rect.y + node.rect.height / 2 },
+        point: centerOfRect(rect),
       }).kind === 'occluded'
     ) {
       covered = true;
@@ -240,6 +242,19 @@ async function selectorVisibility(
   });
   if (visible) return 'visible' as const;
   return covered ? occlusion?.TAP_KEYBOARD_OCCLUDES_TARGET_DETAILS : undefined;
+}
+
+/** The frame of the nearest ancestor that can stand in for a match without its own frame. */
+function resolveAnchorRect(
+  node: SnapshotNode,
+  visibility: SnapshotVisibility,
+  platform: Platform | PublicPlatform,
+): Rect | null {
+  return visibility.findAncestor(node, (ancestor) =>
+    isUsefulVisibilityAnchor(ancestor, platform) && isPositiveFiniteRect(ancestor.rect)
+      ? ancestor.rect
+      : null,
+  );
 }
 
 /**

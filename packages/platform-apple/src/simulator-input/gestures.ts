@@ -1,5 +1,6 @@
 import {
   GESTURE_DURATION_MIN_MS,
+  GESTURE_DURATION_MAX_MS,
   GESTURE_MAX_CONTACTS,
 } from '@agent-device/contracts/gesture-plan-types';
 import type {
@@ -10,16 +11,12 @@ import type {
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { type ReasonTable, AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { inside, displayOwner } from './owner.ts';
-import type { SimulatorContact } from './contact.ts';
+import { SWIPE_TRAVEL_MS, type SimulatorContact } from './contact.ts';
 
 const INPUT_REASONS = {
   // The simulator could not verify the requested gesture before dispatch.
   gesture: { reason: 'simulator_gesture_unproven' },
 } as const satisfies ReasonTable<'simulator input'>;
-
-// RunnerSwipePointerPath adds 100 ms to the lift offset. UIKit interpolates the
-// two endpoints across that whole interval, including the nominal hold.
-const SWIPE_TRAVEL_MS = 100;
 
 function refuse(message: string): never {
   throw discloseDispatch(
@@ -56,6 +53,7 @@ export function nativeGestures(
     const { samples } = first;
     if (
       plan.durationMs < GESTURE_DURATION_MIN_MS ||
+      plan.durationMs > GESTURE_DURATION_MAX_MS ||
       samples.at(-1)?.offsetMs !== plan.durationMs ||
       plan.pointers.length > GESTURE_MAX_CONTACTS ||
       plan.pointers.some(

@@ -76,5 +76,13 @@ int main(void) {
   assert(!settleMayLift(&gate, -1, 1122));
   settleAnswer(&gate, 1140, 1141);
   assert(settleMayLift(&gate, -1, 1141));
+
+  // A failed question leaves none open, and still does not permit the lift.
+  settleRestart(&gate);
+  assert(!settleMayLift(&gate, -1, 1150));
+  settleAnswer(&gate, 1151, 1152);
+  assert(!settleMayLift(&gate, -1, 1152));
+  settleAnswer(&gate, 1170, 1171);
+  assert(settleMayLift(&gate, -1, 1171));
   return 0;
 }

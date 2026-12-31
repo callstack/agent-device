@@ -107,8 +107,8 @@ export const ALERT_REFUSAL_REASONS = {
    */
   // A press went out but the confirm window never settled whether the alert is gone.
   windowExpired: { reason: 'alert-window-expired' },
-  // `alert accept|dismiss --label` reached a backend that cannot choose a button by label; only the
-  // iOS XCTest runner can. Nothing was pressed.
+  // `alert accept|dismiss --label` reached a backend that cannot choose a button by label.
+  // The Apple XCTest runner and native-only iPhone simulators support labels. Nothing was pressed.
   labelUnsupported: { reason: 'alert-label-unsupported' },
 } as const satisfies ReasonTable<'alert'>;
 

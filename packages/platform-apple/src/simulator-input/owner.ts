@@ -1,4 +1,5 @@
 import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import type { Rect } from '@agent-device/kernel/snapshot';
 
@@ -28,7 +29,7 @@ export function displayOwner(snapshot: SnapshotResult, app: string) {
 
 // CGRect excludes the right and bottom edges. Kernel containsPoint includes them.
 export function inside(r: Rect, x: number, y: number) {
-  return x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+  return isPositiveFiniteRect(r) && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
 }
 
 export function portraitOwner(snapshot: SnapshotResult, app: string) {

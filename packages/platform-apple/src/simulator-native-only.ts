@@ -8,7 +8,11 @@ import {
 import type { RuntimeOperationName } from '@agent-device/contracts/runtime-operation-names';
 import type { ScreenshotCaptureCapabilities } from '@agent-device/contracts/screenshot-runtime';
 import { isEnvTruthy } from '@agent-device/host-kit/retry';
-import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/device';
+import {
+  resolveDeviceAppleOs,
+  isHandheldAppleSimulator,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { getAppleRunnerHostEnvironment } from './core/runner-owner-state.ts';
 import { hasScopedAppleToolProvider } from './core/tool-provider.ts';
@@ -103,12 +107,11 @@ export function isNativeOnlyDaemon(): boolean {
  * runner.
  */
 export function isNativeOnlyIosSimulator(device: DeviceInfo): boolean {
-  return (
-    isHandheldAppleSimulator(device) &&
-    isNativeOnlyDaemon() &&
-    !hasScopedAppleRunnerProvider() &&
-    !hasScopedAppleToolProvider()
-  );
+  return isHandheldAppleSimulator(device) && usesLocalNativeSimulatorBackend();
+}
+
+export function usesLocalNativeSimulatorBackend(): boolean {
+  return isNativeOnlyDaemon() && !hasScopedAppleRunnerProvider() && !hasScopedAppleToolProvider();
 }
 
 /**
@@ -156,7 +159,7 @@ export function bindNativeOnlyOperations<T extends object>(device: DeviceInfo, o
 
 function needsRunner(device: DeviceInfo, operation: RuntimeOperationName): boolean {
   // Portrait dimensions do not distinguish upside-down iPad coordinates.
-  if (PHONE_INPUT.has(operation)) return device.appleOs !== 'ios';
+  if (PHONE_INPUT.has(operation)) return resolveDeviceAppleOs(device) !== 'ios';
   return (
     appleSimulatorOperationHost(operation) === 'runner' &&
     !NATIVELY_SERVED_RUNNER_OPERATIONS.has(operation)

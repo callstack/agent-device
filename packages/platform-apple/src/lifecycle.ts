@@ -199,11 +199,8 @@ async function openAppleApplication(
   if (policy.runnerDemand) timing.runnerDemand = policy.runnerDemand;
   releaseSpeculativeRunner(host, binding, input, policy);
   const { shouldPrewarmRunner } = policy;
-  const retainRunnerForRelaunch = shouldRetainRunnerForRelaunch(
-    binding.device,
-    input,
-    localIosSimulator,
-  );
+  const retainRunnerForRelaunch =
+    !host.nativeOnly && shouldRetainRunnerForRelaunch(binding.device, input, localIosSimulator);
   if (localIosSimulator && shouldPrewarmRunner && !input.prewarmRunnerBeforeOpen) runner.schedule();
   try {
     await closeAppleApplicationForRelaunch(
@@ -446,6 +443,7 @@ async function notifyAppleRunnerRelaunch(
   runnerTargetPredatesOpen: boolean,
   retainRunnerForRelaunch: boolean,
 ): Promise<void> {
+  if (host.nativeOnly) return;
   const reopensAfterClose = reopensAfterRunnerRetainingClose(binding.device, input);
   if (
     !isIosFamily(binding.device) ||

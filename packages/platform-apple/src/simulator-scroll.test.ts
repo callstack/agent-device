@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import type { ScrollDirectionInput } from '@agent-device/contracts/scroll-runtime';
+import { DEFAULT_IOS_SCROLL_DURATION_MS } from '@agent-device/contracts/scroll-command';
+import { AppError } from '@agent-device/kernel/errors';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { scrollOnSimulator } from './simulator-scroll.ts';
 
@@ -26,6 +28,7 @@ function setup(
 ) {
   const controller = new AbortController();
   const calls: string[] = [];
+  const contacts: { x: number; y: number; ms: number }[][] = [];
   const run = () =>
     scrollOnSimulator(
       command,
@@ -34,11 +37,21 @@ function setup(
         calls.push('capture');
         return { ...baseline, ...change };
       },
-      async () => {
+      async (points) => {
         calls.push('send');
+        contacts.push(points);
       },
     );
-  return { run, calls, controller };
+  return { run, calls, contacts, controller };
+}
+function refusedBeforeContact(reason = 'simulator_scroll_unproven') {
+  return (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, 'COMMAND_FAILED');
+    assert.equal(error.details?.reason, reason);
+    assert.equal(error.details?.dispatched, 'no');
+    return true;
+  };
 }
 for (const direction of ['down', 'up'] as const) {
   test('native ' + direction + ' uses one owner capture and a single contact', async () => {
@@ -50,7 +63,7 @@ for (const direction of ['down', 'up'] as const) {
   });
 }
 test('docked keyboard keeps both endpoints above the keys', async () => {
-  const { run, calls } = setup({
+  const { run, calls, contacts } = setup({
     keyboard: {
       kind: 'derived',
       derivation: 'docked-tree',
@@ -62,6 +75,9 @@ test('docked keyboard keeps both endpoints above the keys', async () => {
   assert.deepEqual(calls, ['capture', 'send']);
   assert.equal(report.keyboardAvoided, true);
   assert.equal(report.referenceHeight, 541);
+  assert.equal(contacts[0]?.length, 2);
+  // The key plane starts at 553 and the accessory allowance is 12.
+  for (const { y } of contacts[0]!) assert.ok(y > 0 && y < 541);
 });
 const failures: Record<
   string,
@@ -81,6 +97,9 @@ const failures: Record<
       frame: { x: 0, y: 852, width: 390, height: 245 },
     },
   },
+  'keyboard frame from a separate probe': {
+    keyboard: { kind: 'visible', frame: { x: 0, y: 553, width: 390, height: 291 } },
+  },
   'landscape with keyboard': {
     keyboard: {
       kind: 'visible',
@@ -94,10 +113,27 @@ const failures: Record<
 for (const [name, change] of Object.entries(failures)) {
   test(name + ' refuses before contact', async () => {
     const { run, calls } = setup(change);
-    await assert.rejects(run(), { code: 'COMMAND_FAILED' });
+    await assert.rejects(run(), refusedBeforeContact());
     assert.deepEqual(calls, ['capture']);
   });
 }
+test('a keyboard that leaves no swipe room refuses with its own reason', async () => {
+  const { run, calls } = setup({
+    keyboard: {
+      kind: 'visible',
+      treeBound: true,
+      frame: { x: 0, y: 100, width: 390, height: 744 },
+    },
+  });
+  await assert.rejects(run(), refusedBeforeContact('scroll_keyboard_occludes_surface'));
+  assert.deepEqual(calls, ['capture']);
+});
+test('a list inside the edge padding refuses instead of swiping another surface', async () => {
+  const containerRect = { x: 0, y: 0, width: 390, height: 60 };
+  const { run, calls } = setup({}, { ...input, options: { ...input.options, containerRect } });
+  await assert.rejects(run(), refusedBeforeContact());
+  assert.deepEqual(calls, ['capture']);
+});
 test('abort during capture prevents contact', async () => {
   const { run, calls, controller } = setup();
   const p = run();
@@ -113,7 +149,7 @@ test('refuse a covered start', async () => {
       options: { ...input.options, startOccluders: [{ x: 0, y: 640, width: 390, height: 150 }] },
     },
   );
-  await assert.rejects(run(), { code: 'COMMAND_FAILED' });
+  await assert.rejects(run(), refusedBeforeContact());
   assert.deepEqual(calls, ['capture']);
 });
 
@@ -147,7 +183,7 @@ test('a nested list constrains the contact to its own column and extent', async 
         assert.ok(x > 5 && x < 155);
         assert.ok(y > 202 && y < 503);
       }
-      assert.equal(points[1]!.ms, 250);
+      assert.equal(points[1]!.ms, DEFAULT_IOS_SCROLL_DURATION_MS);
     },
   );
   assert.ok(result.pixels! < 301);
@@ -166,7 +202,7 @@ test('a list below the keyboard cannot redirect the swipe elsewhere', async () =
       options: { ...input.options, containerRect: { x: 0, y: 550, width: 390, height: 200 } },
     },
   );
-  await assert.rejects(run(), { code: 'COMMAND_FAILED' });
+  await assert.rejects(run(), refusedBeforeContact());
   assert.deepEqual(calls, ['capture']);
 });
 for (const [durationMs, travelMs] of [
@@ -203,7 +239,7 @@ test('explicit timing cannot convert an inertial request to a controlled scroll'
     {},
     { ...input, options: { releaseBehavior: 'inertial', durationMs: 400 } },
   );
-  await assert.rejects(run(), { code: 'COMMAND_FAILED' });
+  await assert.rejects(run(), refusedBeforeContact());
   assert.deepEqual(calls, []);
 });
 

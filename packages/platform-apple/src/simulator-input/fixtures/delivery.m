@@ -28,6 +28,13 @@ static CFTypeRef property(CFTypeRef service, CFStringRef key) {
   return CFBridgingRetain(properties[(__bridge NSString *)key]);
 }
 
+static int failOnce(CFTypeRef element, long attribute, CFTypeRef *value) {
+  (void)element, (void)attribute, (void)value;
+  assert(atomic_load(&shared.askedAt) > 0);
+  atomic_store(&finished, true);
+  return -25204;
+}
+
 int main(void) {
   @autoreleasepool {
     TestDisplay *display = [TestDisplay new];
@@ -46,6 +53,16 @@ int main(void) {
     assert(!permissionSubject(@"Allow “Calendar” access?"));
     assert(!permissionSubject(@"Allow “” to use your location?"));
     assert(!permissionSubject(@"Allow “Calendar"));
+    assert(showsPlaceholder(@"Name", @"Name") && showsPlaceholder(@" Name\n", @"Name "));
+    assert(showsPlaceholder(@"Text input field", nil));
+    assert(!showsPlaceholder(@"Ada", @"Name") && !showsPlaceholder(@"Ada", nil));
+    assert(!showsPlaceholder(@" ", @" ") && !showsPlaceholder(@"Text input field 2", nil));
+
+    copyAttribute = failOnce;
+    watchApp((void *)CFBridgingRetain([NSObject new]));
+    assert(atomic_load(&shared.failedReads) == 1 && atomic_load(&shared.answers) == 0);
+    assert(atomic_load(&shared.askedAt) == -1);
+
     hid.copyServiceProperty = property;
     NSDictionary *boot = @{@"Transport": @"CoreDevice", @"Built-In": @1};
     assert(servesDisplay((__bridge CFTypeRef)boot, nil));

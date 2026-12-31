@@ -134,4 +134,9 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
     const result = await supervise('stranger');
     assert.deepEqual([result.strangerLives, result.fenced, result.cancels], [1, 0, 0]);
   });
+
+  test('no cancel is sent while the end of an armed sender is unproven', async () => {
+    const result = await supervise('stranger-with-finger');
+    assert.deepEqual([result.armed, result.ended, result.fenced, result.cancels], [1, 0, 0, 0]);
+  });
 });

@@ -22,6 +22,8 @@ import { createFoldHelper, type FoldHelper, type FoldableRotation } from './fold
 import { appleFoldableFacts } from './runtime.ts';
 
 const ORIENTATION_REASONS = {
+  // Native iPhone input does not support portrait-upside-down.
+  unsupportedIphoneOrientation: { reason: 'unsupported-iphone-orientation' },
   // A foldable iOS simulator cannot rotate to portrait-upside-down.
   unsupportedFoldableOrientation: { reason: 'unsupported-foldable-orientation' },
   // The orientation was sent, but the panel table does not report it afterwards.
@@ -136,6 +138,13 @@ export async function setAppleSimulatorOrientation(
       throw new AppError(
         'UNSUPPORTED_OPERATION',
         'Native iPhone rotation supports portrait and both landscape directions.',
+        {
+          deviceId: device.id,
+          requestedOrientation: rotation,
+          dispatched: 'no',
+          reason: ORIENTATION_REASONS.unsupportedIphoneOrientation.reason,
+          hint: 'Use portrait, landscape-left or landscape-right.',
+        },
       );
     throw new AppError('UNSUPPORTED_OPERATION', `${device.name} cannot rotate to ${rotation}`, {
       deviceId: device.id,

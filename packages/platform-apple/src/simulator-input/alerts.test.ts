@@ -44,17 +44,30 @@ test.each([
     ]);
   },
 );
-test('refuses ambiguous, missing and contradictory choices before sending', async () => {
-  for (const label of ['Cancel', 'Allow', 'Don’t Allow']) {
+test('refuses ambiguous and missing choices before sending', async () => {
+  for (const label of ['Cancel', 'Don’t Allow']) {
     const request = vi.fn(async () => ({
       ...prompt,
       buttons: [...prompt.buttons, prompt.buttons[0]],
     }));
     await expect(
       nativeAlert('dismiss', { ...input, label }, signal, request),
-    ).rejects.toMatchObject({ details: { dispatched: 'no' } });
+    ).rejects.toMatchObject({ details: { reason: 'alert_button_undecided', dispatched: 'no' } });
     expect(request).toHaveBeenCalledTimes(1);
   }
+});
+test('an exact label overrides the default dismissal ranking', async () => {
+  const request = vi.fn().mockResolvedValueOnce(prompt).mockResolvedValue(null);
+  expect(await nativeAlert('dismiss', { ...input, label: 'Allow' }, signal, request)).toMatchObject(
+    {
+      handled: true,
+      button: 'Allow',
+    },
+  );
+  expect(request.mock.calls[1]).toEqual([
+    input.appBundleId,
+    expect.objectContaining({ observation: prompt, label: 'Allow' }),
+  ]);
 });
 test('never retries uncertain delivery', async () => {
   const request = vi.fn().mockResolvedValueOnce(prompt).mockRejectedValue(new Error('lost'));
@@ -63,7 +76,12 @@ test('never retries uncertain delivery', async () => {
 });
 test('unreadable alert evidence is not absence', async () => {
   const result = await nativeAlert('get', input, signal, async () => ({ ...prompt, buttons: [] }));
-  expect(result).not.toEqual(await nativeAlert('get', input, signal, async () => null));
+  expect(result).toMatchObject({ kind: 'alertStatus', status: 'undecided', alert: null });
+  expect(await nativeAlert('get', input, signal, async () => null)).toMatchObject({
+    kind: 'alertStatus',
+    status: 'none',
+    alert: null,
+  });
 });
 
 test.each(['accept', 'dismiss'] as const)(

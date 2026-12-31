@@ -31,7 +31,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `alert_capture_undecided` | The capture is alert-shaped but resolves to no single alert. |
 | `alert-button-moving` | No two reads agreed on where the chosen alert button is, so nothing was pressed. |
 | `alert-window-expired` | A press went out but the confirm window never settled whether the alert is gone. |
-| `alert-label-unsupported` | `alert accept\|dismiss --label` reached a backend that cannot choose a button by label; only the iOS XCTest runner can. Nothing was pressed. |
+| `alert-label-unsupported` | `alert accept\|dismiss --label` reached a backend that cannot choose a button by label. The Apple XCTest runner and native-only iPhone simulators support labels. Nothing was pressed. |
 | `alert-wait-window-too-long` | `alert wait` was given a longer window than it can honour; the command refuses it before running and never shortens it. `details.maxWaitWindowMs` names the limit. |
 
 ### `audit`
@@ -398,6 +398,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `fold-helper-build-failed` | The iOS simulator fold helper could not be built with the selected Xcode. |
 | `orientation-hid-dispatch-failed` | The fold helper could not send the orientation to the iOS simulator. |
 | `orientation-hid-dispatch-timed-out` | The fold helper did not finish sending the orientation in time, so the rotation may have applied. |
+| `unsupported-iphone-orientation` | Native iPhone input does not support portrait-upside-down. |
 | `unsupported-foldable-orientation` | A foldable iOS simulator cannot rotate to portrait-upside-down. |
 | `orientation-unverified` | The orientation was sent, but the panel table does not report it afterwards. |
 | `orientation-panel-table-unavailable` | The foldable's guest panel table could not be read. |

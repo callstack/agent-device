@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
   moves = mmap(NULL, sizeof *moves, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
   int link[2], host[2];
   if (moves == MAP_FAILED || socketpair(AF_UNIX, SOCK_STREAM, 0, link) || pipe(host)) return 3;
-  const bool isStranger = !strcmp(kind, "stranger");
+  const bool isStranger = !strncmp(kind, "stranger", 8);
   const pid_t child = isStranger ? startStranger() : fork();
   if (child == 0) {
     // The supervisor must be the only one that holds these: a copy here would hide their end.
@@ -104,6 +104,7 @@ int main(int argc, char **argv) {
     close(host[1]);
     sender(kind, link[1]);
   }
+  if (!strcmp(kind, "stranger-with-finger")) sayTo(link[1], "D");
   close(link[1]);
   if (!strcmp(kind, "stops")) close(host[1]);
   if (!strcmp(kind, "stops-by-signal")) atomic_store(&stop, true);

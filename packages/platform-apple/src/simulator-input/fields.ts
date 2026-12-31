@@ -112,7 +112,8 @@ export function focusedField(snapshot: SnapshotResult, pid: number) {
   if (field?.role === 'WebAccessibilityObjectWrapper')
     return webField(field, pid, nodes, snapshot.viewport);
   const identifier = field?.identifier;
-  if (!field || !identifier?.trim() || field.enabled === false) return;
+  if (!field || (field.pid ?? pid) !== pid || !identifier?.trim() || field.enabled === false)
+    return;
   if (nodes.some((node) => node !== field && node.identifier === identifier)) return;
   return appField(identifier, field.type);
 }

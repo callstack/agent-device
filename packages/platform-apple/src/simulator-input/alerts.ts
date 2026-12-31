@@ -90,7 +90,7 @@ export async function nativeAlert(
           ? exact[0]
           : null
         : selectRankedAlertButtonByRole(buttons, role);
-      if (!button || (role === 'dismiss' && button.role === 'accept')) return null;
+      if (!button || (!exact && role === 'dismiss' && button.role === 'accept')) return null;
       return { kind: 'press', button };
     },
     async press(choice) {

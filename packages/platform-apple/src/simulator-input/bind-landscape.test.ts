@@ -7,7 +7,7 @@ import {
   panelHold,
   point,
   probe,
-  refused,
+  refusal,
   setup,
   tap,
 } from './bind.fixtures.ts';
@@ -92,16 +92,20 @@ test('landscape requires a stable panel and matching viewport', async () => {
     appBundleId,
     landscape,
   );
-  await expect(querySelector(probe)).rejects.toMatchObject(refused);
+  await expect(querySelector(probe)).rejects.toMatchObject(
+    refusal('display orientation or owner changed'),
+  );
   nativeHitTest.mockResolvedValueOnce({ ...hit, landscape: { ...landscape, width: 845 } });
-  await expect(querySelector(probe)).rejects.toMatchObject(refused);
+  await expect(querySelector(probe)).rejects.toMatchObject(
+    refusal('display orientation or owner changed'),
+  );
   nativeHitTest.mockResolvedValue({ ...hit, landscape });
   await querySelector(probe);
   nativeHitTest.mockResolvedValueOnce({
     ...hit,
     landscape: { ...landscape, rotation: 'rot270', x: 270, y: 20 },
   });
-  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(tapPoint(tap)).rejects.toMatchObject(refusal('receiver changed'));
   expect(delivered).not.toHaveBeenCalled();
 });
 
@@ -121,7 +125,7 @@ test.each(['Button', 'Link'])(
     const tree = [node, web];
     const b = setup(tree, tree, undefined, appBundleId, landscape);
     b.nativeHitTest.mockResolvedValue({ pid: 42, node: web, landscape });
-    await expect(b.querySelector(probe)).rejects.toMatchObject(refused);
+    await expect(b.querySelector(probe)).rejects.toMatchObject(refusal('no named app receiver'));
     await b.pressCapture({ options: { appBundleId } }, appBundleId, new AbortController().signal);
     await b.querySelector(probe);
     await b.tapPoint(tap);

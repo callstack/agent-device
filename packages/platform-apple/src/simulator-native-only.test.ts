@@ -168,7 +168,10 @@ test.for([
   ['an open whose plan holds a tap', { execution: { plannedOperations: ['tapPoint'] } }],
 ] as const)('%s dispatches without a runner prewarm', async ([_name, overrides]) => {
   const events: string[] = [];
-  const { host, prewarmRunnerSession, notifyRunnerAppRelaunched } = simulatorHost({ events });
+  const { host, prewarmRunnerSession, notifyRunnerAppRelaunched } = simulatorHost({
+    events,
+    hasLiveRunnerSession: async () => true,
+  });
   const lifecycle = bindAppleApplicationLifecycle({
     host,
     device: simulator,
@@ -410,6 +413,12 @@ test('a failed simctl screenshot reports its own error instead of a runner captu
   expect(captureWithRunner).toHaveBeenCalledOnce();
 });
 
+test('legacy iPhone simulator records retain native input', async () => {
+  const { facts, operations } = await bindRuntime({ ...ios, appleOs: undefined });
+  expect(facts.operations.tapPoint.available).toBe(true);
+  expect(operations.tapPoint).toBeTypeOf('function');
+});
+
 test('iPad keeps native reads but cannot dispatch input without a proven panel transform', async () => {
   const { facts, operations } = await bindRuntime(ipad);
   expect(operations.captureSnapshot).toBeTypeOf('function');
@@ -544,8 +553,9 @@ test('only full SpringBoard press captures reach the native probe and pin the sy
   const execution = { surface: 'springboard' } as const;
   for (const options of [{ raw: true }, { depth: 1 }, { customActions: true }]) {
     await expect(captureSnapshot({ forPress: true, execution, options })).rejects.toMatchObject({
-      details: { dispatched: 'no' },
+      details: { snapshotRefusal: 'springboard-surface', dispatched: 'no' },
     });
+    expect(pressCapture).not.toHaveBeenCalled();
   }
   await captureSnapshot({ forPress: true, execution });
   expect(pressCapture).toHaveBeenCalledExactlyOnceWith(

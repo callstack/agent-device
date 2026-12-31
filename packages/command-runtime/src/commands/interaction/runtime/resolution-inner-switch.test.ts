@@ -296,7 +296,23 @@ test.each([
 
 test.each([
   { name: 'the enclosing Toggle', change: {}, accepted: true },
-  { name: 'a renamed Toggle', change: { label: 'New' }, accepted: false },
+  { name: 'a renamed Toggle', change: { label: 'New' }, accepted: true },
+  { name: 'a Toggle read without its label', change: { label: undefined }, accepted: true },
+  {
+    name: 'a Toggle read without its identifier',
+    change: { identifier: undefined, label: ' Wi-Fi ' },
+    accepted: true,
+  },
+  {
+    name: 'a renamed Toggle without an identifier',
+    change: { identifier: undefined, label: 'New' },
+    accepted: false,
+  },
+  {
+    name: 'a Toggle without a name',
+    change: { identifier: undefined, label: undefined },
+    accepted: false,
+  },
   { name: 'another identifier', change: { identifier: 'other' }, accepted: false },
   { name: 'a shifted row', change: { rect: { ...ROW, y: ROW.y + 20 } }, accepted: false },
   { name: 'a covering button', change: { type: 'Button' }, accepted: false },

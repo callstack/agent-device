@@ -1,5 +1,9 @@
 import { isMacOs, isTvOsDevice, type DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
+import {
+  asAppError,
+  createRequestCanceledError,
+  discloseUnclassifiedDispatch,
+} from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
 import { ensureBootedSimulator, requireSimulatorDevice } from './simulator.ts';
 import { macOsDesktop } from './macos-desktop.ts';
@@ -51,11 +55,14 @@ export async function writeIosClipboardText(
   }
   const { isNativeOnlyIosSimulator } = await import('../simulator-native-only.ts');
   if (isNativeOnlyIosSimulator(device)) {
-    const { resolveSimulatorInput } = await import('../simulator-input/contact.ts');
-    const signal = runnerOptions?.signal;
-    await ensureBootedSimulator(device, { signal });
-    const { binary, toolchain } = await resolveSimulatorInput(signal);
+    let attempted = false;
     try {
+      const { resolveSimulatorInput } = await import('../simulator-input/contact.ts');
+      const signal = runnerOptions?.signal;
+      await ensureBootedSimulator(device, { signal });
+      const { binary, toolchain } = await resolveSimulatorInput(signal);
+      if (signal?.aborted) throw createRequestCanceledError({ dispatched: 'no' }, signal.reason);
+      attempted = true;
       requireExecSuccess(
         await runSimctlForDevice(
           device,
@@ -71,8 +78,11 @@ export async function writeIosClipboardText(
         'Failed to write the iOS simulator clipboard',
       );
     } catch (error) {
-      if (error instanceof AppError) throw discloseDispatch(error, 'unknown');
-      throw error;
+      const failure = asAppError(error);
+      throw discloseUnclassifiedDispatch(
+        failure,
+        attempted && failure.code !== 'TOOL_MISSING' ? 'unknown' : 'no',
+      );
     }
     return;
   }

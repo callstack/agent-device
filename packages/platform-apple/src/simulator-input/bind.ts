@@ -35,6 +35,7 @@ import {
   discloseDispatch,
   discloseDispatchAfterSteps,
 } from '@agent-device/kernel/errors';
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import type { Point, RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { simulatorAddressFor } from '../core/simctl.ts';
 import {
@@ -144,7 +145,7 @@ export function bindNativeSimulatorInput(
     if (
       proof.app === SPRINGBOARD_BUNDLE_ID ||
       !sheetPid ||
-      !sheet.rect ||
+      !isPositiveFiniteRect(sheet.rect) ||
       !sheet.pid ||
       !hit.node.rect
     )

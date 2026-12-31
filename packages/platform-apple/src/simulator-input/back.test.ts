@@ -1,4 +1,4 @@
-import { landscape, appBundleId, setup, refused, delivered, node } from './bind.fixtures.ts';
+import { landscape, appBundleId, setup, delivered, node, refusal } from './bind.fixtures.ts';
 import { beforeEach, expect, test, vi } from 'vitest';
 const delay = vi.hoisted(() =>
   vi.fn(async (ms: number) => {
@@ -58,15 +58,19 @@ test.each([150, 149])(
   },
 );
 test('Back refuses an absent, covered, foreign or ambiguous system button', async () => {
-  for (const nodes of [
-    [bar],
-    [...tree, button],
-    [bar, { ...button, pid: 42 }],
-    [bar, { ...button, role: 'UIButton' }],
-    tree,
-  ]) {
-    const b = setup(nodes, nodes);
-    await expect(b.back(input)).rejects.toMatchObject(refused);
+  const ineligible = {
+    code: 'COMMAND_FAILED',
+    details: { reason: 'back_swipe_not_dispatched', dispatched: 'no' },
+  };
+  for (const [nodes, expected] of [
+    [[bar], ineligible],
+    [[...tree, button], ineligible],
+    [[bar, { ...button, pid: 42 }], ineligible],
+    [[bar, { ...button, role: 'UIButton' }], ineligible],
+    [tree, refusal('receiver is absent or ambiguous')],
+  ] as const) {
+    const b = setup([...nodes], [...nodes]);
+    await expect(b.back(input)).rejects.toMatchObject(expected);
     expect(delivered).not.toHaveBeenCalled();
   }
 });

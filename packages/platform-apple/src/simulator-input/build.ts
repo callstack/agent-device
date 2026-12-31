@@ -107,5 +107,6 @@ export async function buildSimulatorInput(selection: DisplayToolchain): Promise<
       verifyDisplayToolchain(selection);
     },
   });
+  verifyDisplayToolchain(selection);
   return entry.path;
 }

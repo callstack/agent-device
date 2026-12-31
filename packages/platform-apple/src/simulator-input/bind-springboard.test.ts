@@ -1,4 +1,4 @@
-import { node, probe, tap, setup, refused, delivered } from './bind.fixtures.ts';
+import { node, probe, tap, setup, refusal, delivered } from './bind.fixtures.ts';
 import { expect, test } from 'vitest';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { sendSimulatorContact } from './contact.ts';
@@ -41,28 +41,31 @@ test('an explicit Home selector presses one measured icon using SpringBoard for 
   expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13 }),
   );
-  await expect(b.tapPoint(systemTap)).rejects.toMatchObject(refused);
+  await expect(b.tapPoint(systemTap)).rejects.toMatchObject(
+    refusal('no verified receiver for this tap'),
+  );
 });
 test('non-Home hits, foreign processes, folders and unmeasured icons do not authorize a contact', async () => {
-  for (const b of [
-    await iconProbe(icon, { ...home, role: 'SBMainSwitcherWindow' }),
-    await iconProbe({ ...icon, pid: 42 }),
-    await iconProbe({ ...icon, label: 'Files folder' }),
-    await iconProbe({ ...icon, role: 'SBWidgetIcon' }),
-    await iconProbe({ ...icon, hittable: false }),
-  ])
-    await expect(b.querySelector(systemProbe)).rejects.toMatchObject(refused);
+  const notHome = 'a visible Home icon or app switcher card is required';
+  for (const [b, guard] of [
+    [await iconProbe(icon, { ...home, role: 'SBMainSwitcherWindow' }), notHome],
+    [await iconProbe({ ...icon, pid: 42 }), 'receiver is absent or ambiguous'],
+    [await iconProbe({ ...icon, label: 'Files folder' }), notHome],
+    [await iconProbe({ ...icon, role: 'SBWidgetIcon' }), notHome],
+    [await iconProbe({ ...icon, hittable: false }), notHome],
+  ] as const)
+    await expect(b.querySelector(systemProbe)).rejects.toMatchObject(refusal(guard));
   expect(sendSimulatorContact).not.toHaveBeenCalled();
 });
 test('Home proofs cannot cross surfaces or authorize holds', async () => {
-  for (const next of [
-    tap,
-    { ...tap, appBundleId: 'com.apple.springboard' },
-    { ...systemTap, options: { ...tap.options, holdMs: 500 } },
-  ]) {
+  for (const [next, guard] of [
+    [tap, 'no verified receiver for this tap'],
+    [{ ...tap, appBundleId: 'com.apple.springboard' }, 'no verified receiver for this tap'],
+    [{ ...systemTap, options: { ...tap.options, holdMs: 500 } }, 'support a single tap only'],
+  ] as const) {
     const b = await iconProbe();
     await b.querySelector(systemProbe);
-    await expect(b.tapPoint(next)).rejects.toMatchObject(refused);
+    await expect(b.tapPoint(next)).rejects.toMatchObject(refusal(guard));
     expect(sendSimulatorContact).not.toHaveBeenCalled();
   }
 });
@@ -103,7 +106,9 @@ test('only scene cards inside the active SpringBoard switcher accept a single pr
     [window, content, { ...card, role: 'UILabel' }],
   ]) {
     const b = await prepare(tree);
-    await expect(b.querySelector(systemProbe)).rejects.toMatchObject(refused);
+    await expect(b.querySelector(systemProbe)).rejects.toMatchObject(
+      refusal('a visible Home icon or app switcher card is required'),
+    );
     expect(delivered).not.toHaveBeenCalled();
   }
   const b = await prepare([window, content, card]);
@@ -112,7 +117,7 @@ test('only scene cards inside the active SpringBoard switcher accept a single pr
     pid: 13,
     node: { ...card, identifier: card.identifier + '2' },
   });
-  await expect(b.tapPoint(systemTap)).rejects.toMatchObject(refused);
+  await expect(b.tapPoint(systemTap)).rejects.toMatchObject(refusal('receiver changed'));
   expect(delivered).not.toHaveBeenCalled();
   const stable = await prepare([window, content, card]);
   await stable.querySelector(systemProbe);

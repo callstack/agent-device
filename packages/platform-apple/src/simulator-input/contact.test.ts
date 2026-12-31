@@ -159,6 +159,7 @@ test.each([
 ] as const)('refuses %s before it starts anything', async (_, change) => {
   const error = await failureOf(sendSimulatorContact({ ...TAP, ...change }), 0);
   assert.equal(error.code, 'INVALID_ARGS');
+  assert.equal(error.details?.reason, 'invalid-plan');
   assert.equal(error.details?.dispatched, 'no');
   assert.equal(vi.mocked(buildSimulatorInput).mock.calls.length, 0);
 });
@@ -268,6 +269,23 @@ test('a helper that ignores the end of its input is killed, and its touch may ha
   assert.equal(run.wasKilled(), true);
   const { details } = await contact;
   assert.deepEqual([details?.reason, details?.dispatched], ['no-report', 'unknown']);
+});
+
+test.each([
+  ['secure', { fill: { identifier: 'pass', secure: true } }, 29_000],
+  ['paced', { timing: simulatorTextTiming('abcd', 500) }, 31_000],
+  ['whole', {}, 25_000],
+] as const)('%s text gets time for every confirmation of the helper', async (_, edit, limitMs) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const run = helper();
+  const error = failureOf(sendSimulatorText(TAP, 'abcd', edit));
+  await run.started;
+  await vi.advanceTimersByTimeAsync(limitMs - 1);
+  assert.equal(run.inputEnded(), false);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.equal(run.inputEnded(), true);
+  await run.answer('');
+  assert.equal((await error).details?.dispatched, 'unknown');
 });
 
 function scroll(signal: AbortSignal, endY = 20): Promise<void> {
@@ -495,8 +513,15 @@ test('secure replacement travels only on stdin and never retries on unconfirmed 
   await run.started;
   assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text, fill });
   assert.equal(JSON.stringify(vi.mocked(runCmdBackground).mock.calls).includes(text), false);
-  await run.answer({ ok: false, delivery: 'unconfirmed', reason: 'edit-unconfirmed' });
+  await run.answer({
+    ok: false,
+    delivery: 'unconfirmed',
+    reason: 'edit-unconfirmed',
+    message: `could not enter ${text}`,
+  });
   const failure = await error;
+  assert.equal(failure.message, 'the secure text input failed');
+  assert.equal(failure.details?.reason, 'edit-unconfirmed');
   assert.equal(failure.details?.dispatched, 'unknown');
   assert.equal(JSON.stringify(failure).includes(text), false);
   assert.equal(run.sent().trim().split('\n').length, 1);

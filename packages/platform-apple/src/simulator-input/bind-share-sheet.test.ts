@@ -49,11 +49,14 @@ async function setup(
   node: typeof copy | typeof dismiss = copy,
   at = point,
   stacked: boolean | 'picker' = false,
+  frame = sheet.rect,
 ) {
   delivered.mockClear();
   const nodes = [
     { index: 0, pid: 13, type: 'Other', role: '_UIScenePresentationView' },
-    stacked === 'picker' ? { ...sheet, pid: node.pid, rect: dismiss.rect } : sheet,
+    stacked === 'picker'
+      ? { ...sheet, pid: node.pid, rect: dismiss.rect }
+      : { ...sheet, rect: frame },
     stacked === 'picker'
       ? node
       : { ...(node.role === copy.role ? node : copy), rect: { ...copy.rect, x: 29, y: 700 } },
@@ -109,7 +112,13 @@ async function setup(
       }),
   };
 }
-const refused = { details: { dispatched: 'no' } };
+function refusal(guard: string) {
+  return {
+    code: 'COMMAND_FAILED',
+    message: expect.stringContaining(guard),
+    details: { reason: 'simulator_press_unproven', dispatched: 'no' },
+  };
+}
 test('Copy checks a local hit twice and separates host and service delivery', async () => {
   const b = await setup();
   await b.probe();
@@ -118,22 +127,32 @@ test('Copy checks a local hit twice and separates host and service delivery', as
   expect(delivered).toHaveBeenCalledExactlyOnceWith(13, 42);
 });
 test('dismissal requires a host hit outside the service frame', async () => {
-  await expect((await setup(dismiss)).probe()).rejects.toMatchObject(refused);
+  await expect((await setup(dismiss)).probe()).rejects.toMatchObject(
+    refusal('unverified share sheet action'),
+  );
   const b = await setup(dismiss, { x: 190, y: 400 });
   await b.probe();
   await b.tap();
   expect(delivered).toHaveBeenCalledExactlyOnceWith(13, undefined);
 });
+test('dismissal refuses a service whose frame has no bounds', async () => {
+  const at = { x: 190, y: 400 };
+  const b = await setup(dismiss, at, false, { ...sheet.rect, height: Infinity });
+  await expect(b.probe()).rejects.toMatchObject(refusal('no share sheet proof'));
+  expect(delivered).not.toHaveBeenCalled();
+});
 test('changed service, other actions and holds cannot dispatch', async () => {
   const b = await setup();
   await b.probe();
   b.nativeHitTest.mockResolvedValue({ pid: 43, node: copy });
-  await expect(b.tap()).rejects.toMatchObject(refused);
+  await expect(b.tap()).rejects.toMatchObject(refusal('receiver changed'));
   expect(delivered).not.toHaveBeenCalled();
-  await expect((await setup({ ...copy, label: 'Send' })).probe()).rejects.toMatchObject(refused);
+  await expect((await setup({ ...copy, label: 'Send' })).probe()).rejects.toMatchObject(
+    refusal('unverified share sheet action'),
+  );
   const held = await setup();
   await held.probe();
-  await expect(held.tap(20)).rejects.toMatchObject(refused);
+  await expect(held.tap(20)).rejects.toMatchObject(refusal('support a single tap only'));
   expect(delivered).not.toHaveBeenCalled();
 });
 
@@ -208,7 +227,7 @@ test('the picker cannot save or switch services while browsing', async () => {
     at,
     true,
   );
-  await expect(save.probe()).rejects.toMatchObject(refused);
+  await expect(save.probe()).rejects.toMatchObject(refusal('unverified share sheet action'));
   const other = await setup({ ...picker, pid: 92, label: 'Cancel' }, at, true);
   const b = await setup(
     {

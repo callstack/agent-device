@@ -63,7 +63,7 @@ static WKWebView *webView(CGRect frame) {
 }
 
 @interface ViewController : UIViewController <UIDocumentPickerDelegate, UITableViewDelegate, UITableViewDataSource, UITextFieldDelegate, UIGestureRecognizerDelegate>
-@property(nonatomic) BOOL presentedPicker;
+@property(nonatomic) BOOL presentedModal;
 @property(nonatomic,strong) UIScrollView *rail;
 @property(nonatomic,strong) UILabel *header;
 @property(nonatomic,strong) UITableView *table;
@@ -230,8 +230,9 @@ static WKWebView *webView(CGRect frame) {
             });
         }];
     }
-    if ([scenario isEqual:@"picker"] && !self.presentedPicker) {
-        self.presentedPicker = YES;
+    if (self.presentedModal) return;
+    self.presentedModal = YES;
+    if ([scenario isEqual:@"picker"]) {
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypePlainText]];
         picker.delegate = self;
         [self presentViewController:picker animated:YES completion:nil];

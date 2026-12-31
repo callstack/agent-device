@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AppError } from '@agent-device/kernel/errors';
 import { expect, test, vi } from 'vitest';
 import { withAppleRunnerProvider } from '@agent-device/apple-runner';
 import { IOS_SIMULATOR, TVOS_SIMULATOR } from '@agent-device/test-kit';
@@ -85,6 +86,16 @@ test('native-only clipboard writes use stdin, preserve byte length and never ret
         },
       ]);
     }
+    writer.mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'build failed'));
+    await expect(writeIosClipboardText(IOS_SIMULATOR, 'build', { signal })).rejects.toMatchObject({
+      details: { dispatched: 'no' },
+    });
+    assert.equal(run.mock.calls.length, 2);
+    run.mockRejectedValueOnce(new AppError('TOOL_MISSING', 'xcrun missing'));
+    await expect(writeIosClipboardText(IOS_SIMULATOR, 'spawn', { signal })).rejects.toMatchObject({
+      details: { dispatched: 'no' },
+    });
+    run.mockClear();
     run.mockResolvedValueOnce({ exitCode: 2, stdout: '', stderr: '' });
     await expect(
       writeIosClipboardText(IOS_SIMULATOR, 'uncertain', { signal }),
@@ -92,7 +103,7 @@ test('native-only clipboard writes use stdin, preserve byte length and never ret
       code: 'COMMAND_FAILED',
       details: { dispatched: 'unknown' },
     });
-    assert.equal(run.mock.calls.length, 3);
+    assert.equal(run.mock.calls.length, 1);
   } finally {
     run.mockRestore();
     writer.mockRestore();

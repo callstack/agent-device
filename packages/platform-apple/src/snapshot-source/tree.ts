@@ -370,9 +370,11 @@ export function decodeSnapshotBridgeTree(
       node.pid = page.pid;
     }
     if (page) {
-      node.hittable =
-        page.accepts(node) &&
-        isGeometricallyActionable(node.enabled !== false, node.rect, page.host);
+      if (
+        !page.accepts(node) ||
+        !isGeometricallyActionable(node.enabled !== false, node.rect, page.host)
+      )
+        node.hittable = false;
     }
     nodes.push(interpretIosNode(node));
     maxTraversalDepth = Math.max(maxTraversalDepth, depth);

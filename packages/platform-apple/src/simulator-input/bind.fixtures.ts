@@ -65,9 +65,30 @@ function setup(
   });
   return { ...binding, ...binding.operations, nativeHitTest, captureForegroundOwner, controller };
 }
-const refused = { details: { dispatched: 'no' } };
+// Every guard shares one reason, so the guard's own words tell the refusals apart.
+function refusedBy(reason: string, guard: string) {
+  return {
+    code: 'COMMAND_FAILED',
+    message: expect.stringContaining(guard),
+    details: { reason, dispatched: 'no' },
+  };
+}
+const refusal = (guard: string) => refusedBy('simulator_press_unproven', guard);
+const gestureRefusal = (guard: string) => refusedBy('simulator_gesture_unproven', guard);
 
-export { delivered, appBundleId, point, rect, node, hit, probe, tap, setup, refused };
+export {
+  delivered,
+  appBundleId,
+  point,
+  rect,
+  node,
+  hit,
+  probe,
+  tap,
+  setup,
+  refusal,
+  gestureRefusal,
+};
 
 const landscape = { width: 844, height: 390, rotation: 'rot90', x: 120, y: 824 } as const;
 

@@ -19,14 +19,17 @@ import {
   type SimulatorSnapshotTarget,
   type SimulatorSnapshotTargetResolver,
 } from './snapshot-target.ts';
-import { isNativeOnlyDaemon, isNativeOnlyIosSimulator } from './simulator-native-only.ts';
+import {
+  usesLocalNativeSimulatorBackend,
+  isNativeOnlyIosSimulator,
+} from './simulator-native-only.ts';
 import { createSystemSurfaceForegroundProbe } from './system-surface-foreground.ts';
 import type {
   CaptureSnapshotInput,
   SnapshotResult,
   SnapshotRuntimeAcquiredResult,
 } from '@agent-device/contracts/snapshot-runtime';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { resolveDeviceAppleOs, type DeviceInfo } from '@agent-device/kernel/device';
 
 export type AppleSnapshotRoute = LaunchObservationPort &
   Omit<SnapshotRouter, 'isBridgeDisabled'> &
@@ -70,7 +73,7 @@ async function acquirePreparedBridge(
   for (;;) {
     const outcome = await bridge.acquire(request);
     const preparing = outcome.stage === 'failed' && outcome.failure.kind === 'preparing';
-    if (!preparing || !isNativeOnlyDaemon()) return outcome;
+    if (!preparing || !usesLocalNativeSimulatorBackend()) return outcome;
     await clock.sleep(BRIDGE_PREPARATION_POLL_MS, signal);
     signal.throwIfAborted();
   }
@@ -149,7 +152,8 @@ export function createAppleSnapshotRoute(
     resolveTarget: targets.resolveTarget,
     clock: host.clock,
     isBridgeDisabled: router.isBridgeDisabled,
-    waitForFullScreen: (device) => device.appleOs === 'ios' && isNativeOnlyIosSimulator(device),
+    waitForFullScreen: (device) =>
+      resolveDeviceAppleOs(device) === 'ios' && isNativeOnlyIosSimulator(device),
   });
   return Object.freeze({
     awaitObservable: async (device, app, signal) => {

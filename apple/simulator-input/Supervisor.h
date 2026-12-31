@@ -133,7 +133,7 @@ static inline Supervised supervise(const Supervision *plan) {
   // It may have written 'D' between the deadline and its death.
   for (int read = 0; read < 16 && !result.reported && superviseReceive(plan->link, MSG_DONTWAIT, &result); read++) {}
   result.reusable = false;  // A late R from a reaped sender cannot authorize another order.
-  if (result.armed && !result.ended) {
+  if (result.fenced && result.armed && !result.ended) {
     usleep(kDrainUs);
     plan->cancel(plan->context);
     result.cancelled = true;

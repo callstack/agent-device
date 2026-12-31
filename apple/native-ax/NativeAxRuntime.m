@@ -19,9 +19,10 @@ static NSString *hitRotation(id<AgentDeviceDisplay> display) {
   return [display currentOrientation];
 }
 
+// Without a known orientation the panel point is unknown, so there is no transform.
 static BOOL panelTransform(id<AgentDeviceDisplay> display, NSString *turn, CGAffineTransform *transform) {
   *transform = CGAffineTransformIdentity;
-  if (!turn || [turn isEqual:@"rot0"]) return YES;
+  if ([turn isEqual:@"rot0"]) return YES;
   CGFloat scale = [display pointScale];
   if (!(scale > 0)) return NO;
   CGSize size = [display nativeSize];
@@ -69,7 +70,7 @@ static BOOL samePanelFrame(CGRect expected, CGRect actual) {
     // Skip covered labels, but a conflicting frame on the same element invalidates the page.
     if ([hit pid] != pid || ![SnapshotNodeElement(node) isEqual:(__bridge id)[hit elementRef]]) continue;
     return samePanelFrame(CGRectApplyAffineTransform(box, transform), [hit frame]) &&
-        (!turn || [turn isEqual:hitRotation(display)]);
+        [turn isEqual:hitRotation(display)];
   }
   return NO;
 }
@@ -111,7 +112,7 @@ static BOOL samePanelFrame(CGRect expected, CGRect actual) {
   NSDictionary *landscape = nil;
   CGAffineTransform transform;
   if (!panelTransform(display, rotation, &transform))
-    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"unknown panel scale");
+    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"unknown panel orientation or scale");
   if (!CGAffineTransformIsIdentity(transform)) {
     point = CGPointApplyAffineTransform(point, transform);
     CGSize size = [display nativeSize];
@@ -138,7 +139,7 @@ static BOOL samePanelFrame(CGRect expected, CGRect actual) {
   if (ownerFailure) {
     return captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
   }
-  if (rotation && ![rotation isEqual:hitRotation(display)]) {
+  if (![rotation isEqual:hitRotation(display)]) {
     return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"display rotated during hit test");
   }
   return @{

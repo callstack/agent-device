@@ -89,6 +89,7 @@ describe.skipIf(process.platform !== 'darwin')('native AX reader', () => {
     assert.deepEqual(response.tree, {
       XC_kAXXCAttributeElementType: 'UIButton',
       XC_kAXXCAttributeLabel: 'Plain',
+      XC_kAXXCAttributeFrame: { X: 60, Y: 127, Width: 40, Height: 40 },
       XC_kAXXCAttributeTraits: '1',
       XC_kAXXCAttributeChildren: [],
     });
@@ -126,12 +127,24 @@ describe.skipIf(process.platform !== 'darwin')('native AX reader', () => {
     assert.equal(response.pid, 7);
     assert.equal(response.hit.pid, pid);
     assert.equal(response.hit.node.XC_kAXXCAttributeLabel, 'Plain');
+    assert.deepEqual(response.hit.node.XC_kAXXCAttributeFrame, {
+      X: 60,
+      Y: 127,
+      Width: 40,
+      Height: 40,
+    });
   });
 
   test('answers a null hit where accessibility has no element', async () => {
     const { response } = await ask('no-element', hitRequest);
     assert.equal(response.ok, true);
     assert.equal(response.hit, null);
+  });
+
+  test('refuses a hit when the display orientation is unknown', async () => {
+    const { response } = await ask('no-orientation', hitRequest);
+    assert.equal(response.ok, false);
+    assert.equal(response.error_code, 'hit-test-unavailable');
   });
 
   test.each(['covered', 'covered-during-hit'])('refuses a hit when %s', async (scenario) => {

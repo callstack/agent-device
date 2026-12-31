@@ -69,8 +69,20 @@ afterEach(() => {
 });
 
 async function withCountedTools<T>(task: () => Promise<T>): Promise<T> {
-  return await withCommandExecutorOverride(async (command) => {
-    if (command === 'xcodebuild') launches.push(command);
+  return await withCommandExecutorOverride(async (command, args) => {
+    // Surface routing can query the lit panel before the runner boundary.
+    if (command === 'xcrun') {
+      expect(args.slice(0, 7)).toEqual([
+        'devicectl',
+        'device',
+        'info',
+        'displays',
+        '--device',
+        simulator.id,
+        '--json-output',
+      ]);
+    }
+    launches.push(command);
     return { exitCode: 0, stdout: '', stderr: '' };
   }, task);
 }
@@ -86,11 +98,11 @@ test.for([
   ],
   ['a cache prewarm', () => prewarmAppleRunnerCache(simulator, { propagateError: true })],
   ['a build with no device', () => buildAppleRunnerCacheWithoutDevice({ timeoutMs: 1_000 })],
-] as const)('%s is refused before any process starts', async ([_name, run]) => {
+] as const)('%s is refused before runner startup', async ([name, run]) => {
   await withCountedTools(async () => {
     await expect(run()).rejects.toMatchObject(REFUSAL);
   });
-  expect(launches).toEqual([]);
+  expect(launches).toEqual(name === 'a tap' ? ['xcrun'] : []);
   expect(readRunnerSessionLiveness(simulator.id)).toBeNull();
 });
 

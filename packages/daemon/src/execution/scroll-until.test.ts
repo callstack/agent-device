@@ -538,3 +538,28 @@ test('a stalled search reports the keyboard only if it still covers the target',
       error instanceof AppError && error.details?.reason === 'scroll_until_edge_reached',
   );
 });
+
+test('a keyboard band measured by any iOS producer keeps the search going', async () => {
+  const measured = (y: number) =>
+    capture({
+      nodes: tree(y),
+      keyboard: { kind: 'visible', frame: { x: 0, y: 546, width: 400, height: 254 } },
+    });
+  assert.equal((await run({ captures: [measured(600), measured(250)] })).passes, 1);
+});
+test('a match without a frame is measured through its visibility anchor', async () => {
+  const anchored = (y: number, hittable: boolean) =>
+    keyboardCapture(
+      scrollable(row(2, y, 'Row'), {
+        index: 3,
+        parentIndex: 2,
+        type: 'StaticText',
+        label: 'Email',
+        hittable,
+      }),
+    );
+  for (const hittable of [false, true]) {
+    const captures = [anchored(600, hittable), anchored(250, hittable)];
+    assert.equal((await run({ captures })).passes, 1);
+  }
+});

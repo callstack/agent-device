@@ -805,6 +805,8 @@ function captureScopedFallbackWarning(code: string, consequence: CaptureScopedCo
       return `${thisCapture} while an earlier bridge read was still running.`;
     case 'foreground-ownership':
       return `${thisCapture}, while another surface owned the foreground.`;
+    case 'web-content-pending':
+      return `${thisCapture}, while web content was still loading.`;
     case 'tree-changed':
       return `${thisCapture}, while the screen changed during the bridge read.`;
     case 'keyboard-focus-outside-tree':

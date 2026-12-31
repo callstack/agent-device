@@ -16,7 +16,7 @@ const limits = {
   maxDurationMs: 1_000,
 };
 
-test('receiver identity tolerates half-point rounding and value changes only', () => {
+test('receiver identity tolerates one-point capture rounding and value changes only', () => {
   const node: RawSnapshotNode = {
     index: 0,
     type: 'Button',
@@ -27,7 +27,7 @@ test('receiver identity tolerates half-point rounding and value changes only', (
     rect: { x: 1, y: 2, width: 50, height: 44 },
   };
   const rect = { x: 1, y: 2, width: 50, height: 44 };
-  const updated: RawSnapshotNode = { ...node, value: '2', rect: { ...rect, x: 1.5 } };
+  const updated: RawSnapshotNode = { ...node, value: '2', rect: { ...rect, x: 2 } };
   assert.ok(isSameElement(node, updated));
   for (const change of [
     { identifier: 'other' },
@@ -35,7 +35,7 @@ test('receiver identity tolerates half-point rounding and value changes only', (
     { type: 'Other' },
     { label: 'New' },
     { rect: undefined },
-    { rect: { ...rect, y: 2.51 } },
+    { rect: { ...rect, y: 3.01 } },
   ]) {
     assert.equal(isSameElement(node, { ...node, ...change }), false);
   }

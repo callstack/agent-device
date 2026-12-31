@@ -128,7 +128,7 @@ function isKeyboardSubtreeHost(node: RawSnapshotNode): boolean {
 }
 
 /** Tap-surface membership includes app controls hosted by the keyboard; settle ownership is separate. */
-function isKeyboardSurfaceControl(
+export function isKeyboardSurfaceControl(
   node: RawSnapshotNode,
   byIndex: ReadonlyMap<number, RawSnapshotNode>,
 ): boolean {
@@ -357,6 +357,15 @@ export function acquireProviderKeyboard(params: ProviderKeyboardInput): {
   };
 }
 
+/** Zero-area keys count, so this checks finiteness rather than area. */
+function isBelowViewport(rect: Rect | undefined, bottom: number): rect is Rect {
+  return (
+    rect !== undefined &&
+    [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) &&
+    rect.y >= bottom
+  );
+}
+
 function observeCurrentKeyboard(params: ProviderKeyboardInput & { complete: boolean }) {
   let fact = observeProviderKeyboard(params);
   // UIKit may retain a dismissed keyboard below its replacement. Keep the original
@@ -364,7 +373,7 @@ function observeCurrentKeyboard(params: ProviderKeyboardInput & { complete: bool
   if (params.complete && params.viewport && fact.kind === 'tree-rejected') {
     const bottom = params.viewport.y + params.viewport.height;
     const nodes = params.nodes.filter(
-      (n) => !(isKeyboardSurfaceNode(n) && n.hittable === false && n.rect && n.rect.y >= bottom),
+      (n) => !(isKeyboardSurfaceNode(n) && n.hittable === false && isBelowViewport(n.rect, bottom)),
     );
     if (nodes.length !== params.nodes.length && nodes.some(isKeyboardAnchorNode)) {
       fact = observeProviderKeyboard({ nodes, viewport: params.viewport });
@@ -406,15 +415,14 @@ export function observeCompleteTreeKeyboard(
     const keys = params.nodes.filter((n) => n.type === 'Keyboard' || n.type === 'Key');
     if (
       !params.nodes.some(
-        (n) => n.role === 'TUISystemInputAssistantView' && (!n.rect || n.rect.y < bottom),
+        (n) => n.role === 'TUISystemInputAssistantView' && !isBelowViewport(n.rect, bottom),
       ) &&
       keys.some((n) => n.type === 'Keyboard' && n.role === 'UIKeyboardAutomatic') &&
       keys.some((n) => n.type === 'Key') &&
       keys.every(
         (n) =>
           n.hittable === false &&
-          n.rect &&
-          n.rect.y >= bottom &&
+          isBelowViewport(n.rect, bottom) &&
           (n.type === 'Key' || n.rect.height > 0),
       )
     )

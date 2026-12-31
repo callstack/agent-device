@@ -1,4 +1,5 @@
-import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
+import { areCapturedRectsAtSamePosition } from '@agent-device/kernel/rect-center';
+import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { snapshotSourceError } from '../snapshot-source/errors.ts';
 import {
   assertSnapshotBridgeEnvelope,
@@ -101,14 +102,7 @@ export function isSameElement(
     left.role === right.role &&
     left.identifier === right.identifier &&
     left.label === right.label &&
-    isSameRect(left.rect, right.rect)
-  );
-}
-
-function isSameRect(left: Rect | undefined, right: Rect | undefined): boolean {
-  if (!left || !right) return left === right;
-  return (['x', 'y', 'width', 'height'] as const).every(
-    (side) => Math.abs(left[side] - right[side]) <= 0.5,
+    areCapturedRectsAtSamePosition(left.rect, right.rect)
   );
 }
 

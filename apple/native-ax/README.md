@@ -35,4 +35,4 @@ The daemon checks the receiver before dispatch. The input helper checks delivery
 - A WKContentView can expose a verified WebContent page. Other visible remote boundaries can still cause the snapshot to refuse.
 - While a system alert is in front, SpringBoard owns the screen. The reader refuses the app and can read SpringBoard.
 - The reader turns on automation mode, as the bridge does.
-- It uses private AXRuntime symbols. If one is absent, the reader refuses with `runtime-unavailable`.
+- It uses private AXRuntime symbols. Missing symbols can prevent startup or cause a read to fail.

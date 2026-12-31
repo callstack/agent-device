@@ -104,10 +104,14 @@ typedef struct {
 static inline SettleGate settleGate(double promptMs, double travelEndedAt) {
   return (SettleGate){.promptMs = promptMs, .travelEndedAt = travelEndedAt, .firstPromptAt = -1};
 }
+// A question without an answer proves nothing, so the proof starts anew.
+static inline void settleRestart(SettleGate *gate) {
+  gate->firstPromptAt = -1;
+  gate->ready = false;
+}
 static inline void settleAnswer(SettleGate *gate, double askedAt, double answeredAt) {
   if (answeredAt - askedAt > gate->promptMs) {
-    gate->firstPromptAt = -1;
-    gate->ready = false;
+    settleRestart(gate);
   } else if (askedAt < gate->travelEndedAt + kQuietMs) {
     return;
   } else if (gate->firstPromptAt < 0) {

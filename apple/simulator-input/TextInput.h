@@ -82,6 +82,15 @@ static BOOL inputStoppedWithin(int timeoutMs) {
 
 static BOOL inputStopped(void) { return inputStoppedWithin(0); }
 
+// The rule of the runner's isPlaceholderValue: an empty field can also report a generic label.
+static BOOL showsPlaceholder(NSString *value, id placeholder) {
+  NSCharacterSet *blank = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+  NSString *shown = [value stringByTrimmingCharactersInSet:blank];
+  if (!shown.length) return NO;
+  return [shown isEqual:@"Text input field"] ||
+    ([placeholder isKindOfClass:NSString.class] && [shown isEqual:[placeholder stringByTrimmingCharactersInSet:blank]]);
+}
+
 static NSString *fieldValue(id field, NSDictionary *identity) {
   NSString *value = ask(field, "value");
   if (value && ![value isKindOfClass:NSString.class]) return nil;
@@ -103,8 +112,8 @@ static NSString *fieldValue(id field, NSDictionary *identity) {
     return empty ? @"" : nil;
   }
   CFTypeRef placeholder = NULL;
-  if (ref && copyAttribute(ref, 5043, &placeholder) == 0 && placeholder &&
-      [value isEqual:(__bridge id)placeholder] && NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) value = @"";
+  if (ref) copyAttribute(ref, 5043, &placeholder);
+  if (showsPlaceholder(value, (__bridge id)placeholder) && NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) value = @"";
   if (placeholder) CFRelease(placeholder);
   return value;
 }

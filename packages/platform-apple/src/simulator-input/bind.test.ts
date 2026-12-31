@@ -10,7 +10,7 @@ import {
   probe,
   tap,
   setup,
-  refused,
+  refusal,
 } from './bind.fixtures.ts';
 import { attachSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
 import { expect, test, vi } from 'vitest';
@@ -36,7 +36,7 @@ test('a live probe authorizes only one matching tap', async () => {
   expect(sendSimulatorContact).not.toHaveBeenCalled();
   await querySelector(probe);
   await tapPoint(tap);
-  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(tapPoint(tap)).rejects.toMatchObject(refusal('no verified receiver for this tap'));
   expect(nativeHitTest).toHaveBeenCalledTimes(2);
   expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
@@ -53,13 +53,15 @@ test('a receiver in another process at dispatch prevents contact', async () => {
   const { querySelector, tapPoint, nativeHitTest } = setup();
   await querySelector(probe);
   nativeHitTest.mockResolvedValueOnce({ ...hit, pid: 20 });
-  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(tapPoint(tap)).rejects.toMatchObject(refusal('receiver changed'));
   expect(delivered).not.toHaveBeenCalled();
 });
 test('ambiguous hits cannot authorize taps', async () => {
   const { querySelector, tapPoint } = setup([node, { ...node, index: 1 }]);
-  await expect(querySelector(probe)).rejects.toMatchObject(refused);
-  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(querySelector(probe)).rejects.toMatchObject(
+    refusal('receiver is absent or ambiguous'),
+  );
+  await expect(tapPoint(tap)).rejects.toMatchObject(refusal('no verified receiver for this tap'));
   expect(delivered).not.toHaveBeenCalled();
 });
 
@@ -75,11 +77,13 @@ test('a UIKit cell proxy needs the same identifier, label and frame as its concr
   for (const change of [
     { identifier: 'other' },
     { label: 'Other' },
-    { rect: { ...rect, y: 101 } },
+    { rect: { ...rect, y: 101.01 } },
     { role: 'UIView' },
   ]) {
     nativeHitTest.mockResolvedValueOnce({ pid: 13, node: { ...receiver, ...change } });
-    await expect(querySelector(probe)).rejects.toMatchObject(refused);
+    await expect(querySelector(probe)).rejects.toMatchObject(
+      refusal('receiver is absent or ambiguous'),
+    );
   }
   nativeHitTest.mockResolvedValue({ pid: 13, node: receiver });
   await querySelector(probe);
@@ -90,15 +94,26 @@ test('a UIKit cell proxy needs the same identifier, label and frame as its concr
 test('typing requires a named foreground app and invalidates outstanding tap proof', async () => {
   const { querySelector, tapPoint, typeText } = setup();
   const input = { text: 'Café', delayMs: 0, options: { appBundleId } };
-  await expect(typeText({ ...input, options: {} })).rejects.toMatchObject(refused);
-  await expect(typeText({ ...input, delayMs: -1 })).rejects.toMatchObject(refused);
+  await expect(typeText({ ...input, options: {} })).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    message: expect.stringContaining('requires an app session'),
+    details: { dispatched: 'no' },
+  });
+  await expect(typeText({ ...input, delayMs: -1 })).rejects.toMatchObject({
+    code: 'INVALID_ARGS',
+    message: expect.stringContaining('ms between characters'),
+    details: { dispatched: 'no' },
+  });
   await expect(typeText({ ...input, options: { appBundleId: 'dev.other' } })).rejects.toMatchObject(
-    refused,
+    {
+      code: 'COMMAND_FAILED',
+      details: { reason: 'simulator_input_owner_unproven', dispatched: 'no' },
+    },
   );
   expect(sendSimulatorText).not.toHaveBeenCalled();
   await querySelector(probe);
   await typeText(input);
-  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(tapPoint(tap)).rejects.toMatchObject(refusal('no verified receiver for this tap'));
   expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13 }),
     input.text,
@@ -114,7 +129,7 @@ test('scrolling discards any outstanding receiver proof', async () => {
     target: { appBundleId },
     options: { releaseBehavior: 'controlled' },
   });
-  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(tapPoint(tap)).rejects.toMatchObject(refusal('no verified receiver for this tap'));
   expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13, settledScroll: true }),
   );
@@ -148,8 +163,12 @@ test('a mismatched, anonymous or ambiguous field cannot receive input', async ()
     const { fillPoint, nativeHitTest } = setup(nodes);
     nativeHitTest.mockResolvedValue({ ...hit, node: nodes[0]! });
     vi.mocked(sendSimulatorText).mockClear();
-    await expect(fillPoint(fill)).rejects.toMatchObject(refused);
-    await expect(fillPoint({ ...fill, target: undefined })).rejects.toMatchObject(refused);
+    await expect(fillPoint(fill)).rejects.toMatchObject(refusal('target changed or is ambiguous'));
+    await expect(fillPoint({ ...fill, target: undefined })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      message: expect.stringContaining('needs an identified app field'),
+      details: { dispatched: 'no' },
+    });
     expect(sendSimulatorText).not.toHaveBeenCalled();
     expect(delivered).not.toHaveBeenCalled();
   }
@@ -160,7 +179,11 @@ test('secure fill refuses unsupported characters before focus and carries the se
   nativeHitTest.mockResolvedValue({ ...hit, node: secure });
   const command = { ...fill, target: { ...fill.target, type: secure.type } };
   vi.mocked(sendSimulatorText).mockClear();
-  await expect(fillPoint({ ...command, text: '👋' })).rejects.toMatchObject(refused);
+  await expect(fillPoint({ ...command, text: '👋' })).rejects.toMatchObject({
+    code: 'INVALID_ARGS',
+    message: expect.stringContaining('Secure fill requires printable ASCII'),
+    details: { dispatched: 'no' },
+  });
   expect(nativeHitTest).not.toHaveBeenCalled();
   await fillPoint({ ...command, text: '' });
   expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(expect.anything(), '', {
@@ -184,10 +207,12 @@ test('a refusal after focus cannot claim that no input was dispatched', async ()
 test('a long press checks the resolved identifier and holds the same point', async () => {
   for (const durationMs of [undefined, 650]) {
     const { longPressPoint, tapPoint } = setup();
-    await expect(longPressPoint({ point, appBundleId })).rejects.toMatchObject(refused);
+    await expect(longPressPoint({ point, appBundleId })).rejects.toMatchObject(
+      refusal('a uniquely identified app target'),
+    );
     await expect(
       longPressPoint({ point, appBundleId, targetIdentifier: 'other' }),
-    ).rejects.toMatchObject(refused);
+    ).rejects.toMatchObject(refusal('target changed or is ambiguous'));
     await longPressPoint({ point, appBundleId, targetIdentifier: 'row', durationMs });
     expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -198,7 +223,7 @@ test('a long press checks the resolved identifier and holds the same point', asy
         settledScroll: false,
       }),
     );
-    await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+    await expect(tapPoint(tap)).rejects.toMatchObject(refusal('no verified receiver for this tap'));
   }
 });
 test('a changed receiver prevents holding a different app control', async () => {
@@ -208,7 +233,7 @@ test('a changed receiver prevents holding a different app control', async () => 
     .mockResolvedValueOnce({ ...hit, node: { ...node, identifier: 'other' } });
   await expect(
     longPressPoint({ point, appBundleId, targetIdentifier: 'row' }),
-  ).rejects.toMatchObject(refused);
+  ).rejects.toMatchObject(refusal('receiver changed'));
   expect(delivered).not.toHaveBeenCalled();
 });
 
@@ -224,8 +249,27 @@ test('Return needs a single identified, focused app field and makes no visibilit
     'return',
   );
   for (const nodes of [[node], [field, { ...node, index: 1 }]])
-    await expect(setup(nodes).keyboardEnter(input)).rejects.toMatchObject(refused);
+    await expect(setup(nodes).keyboardEnter(input)).rejects.toMatchObject(
+      refusal('requires a unique focused field'),
+    );
   expect(sendSimulatorFieldKey).toHaveBeenCalledTimes(1);
+});
+
+test('a focused field of another process never receives a key from the app', async () => {
+  vi.mocked(sendSimulatorFieldKey).mockClear();
+  const foreign = { ...field, pid: 99, focused: true };
+  await expect(
+    setup([node, foreign]).keyboardEnter({ options: { appBundleId } }),
+  ).rejects.toMatchObject(refusal('requires a unique focused field'));
+  expect(sendSimulatorFieldKey).not.toHaveBeenCalled();
+});
+
+test('a receiver with an unbounded frame cannot authorize a tap', async () => {
+  const unbounded = { ...node, rect: { ...rect, width: Infinity } };
+  const { querySelector, nativeHitTest } = setup([unbounded]);
+  nativeHitTest.mockResolvedValue({ ...hit, node: unbounded });
+  await expect(querySelector(probe)).rejects.toMatchObject(refusal('point outside hit'));
+  expect(delivered).not.toHaveBeenCalled();
 });
 
 test('one proven capture serves one probe and still requires two live hits', async () => {
@@ -251,7 +295,9 @@ test('a duplicate hidden by projection prevents dispatch', async () => {
     appBundleId,
     new AbortController().signal,
   );
-  await expect(binding.querySelector(probe)).rejects.toMatchObject(refused);
+  await expect(binding.querySelector(probe)).rejects.toMatchObject(
+    refusal('receiver is absent or ambiguous'),
+  );
   expect(delivered).not.toHaveBeenCalled();
 });
 test('an incomplete selector capture cannot replace the owner capture', async () => {
@@ -287,11 +333,13 @@ test('a selector capture cannot authorize a tap or cross app boundaries', async 
   const capture = () =>
     binding.pressCapture({ options: { appBundleId } }, appBundleId, new AbortController().signal);
   await capture();
-  await expect(binding.tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(binding.tapPoint(tap)).rejects.toMatchObject(
+    refusal('no verified receiver for this tap'),
+  );
   await capture();
   await expect(
     binding.querySelector({ ...probe, options: { appBundleId: 'dev.other' } }),
-  ).rejects.toMatchObject(refused);
+  ).rejects.toMatchObject(refusal('foreground owner is unknown'));
   expect(binding.captureForegroundOwner).toHaveBeenCalledTimes(3);
   expect(delivered).not.toHaveBeenCalled();
 });
@@ -362,7 +410,9 @@ test('one verified press honors explicit holds without replaying the probe', asy
     await querySelector(probe);
     const held = { ...tap, options: { ...tap.options, holdMs } };
     await tapPoint(held);
-    await expect(tapPoint(held)).rejects.toMatchObject(refused);
+    await expect(tapPoint(held)).rejects.toMatchObject(
+      refusal('no verified receiver for this tap'),
+    );
     expect(nativeHitTest).toHaveBeenCalledTimes(2);
     expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -389,7 +439,7 @@ test('a hold refuses changed receivers, invalid timing and invalid counts', asyn
     await querySelector(probe);
     await expect(
       tapPoint({ ...tap, options: { ...tap.options, holdMs: 800, ...change } }),
-    ).rejects.toMatchObject(refused);
+    ).rejects.toMatchObject(refusal('use primary taps without jitter or double-tap'));
     expect(sendSimulatorContact).not.toHaveBeenCalled();
   }
   const { querySelector, tapPoint, nativeHitTest } = setup();
@@ -397,172 +447,8 @@ test('a hold refuses changed receivers, invalid timing and invalid counts', asyn
   nativeHitTest.mockResolvedValueOnce({ ...hit, node: { ...node, identifier: 'other' } });
   await expect(
     tapPoint({ ...tap, options: { ...tap.options, holdMs: 800 } }),
-  ).rejects.toMatchObject(refused);
+  ).rejects.toMatchObject(refusal('receiver changed'));
   expect(delivered).not.toHaveBeenCalled();
-});
-
-const viewport = { x: 0, y: 0, width: 390, height: 844 };
-const path = {
-  options: { appBundleId },
-  plan: {
-    topology: 'single',
-    intent: 'pan',
-    executionProfile: 'timed-pan',
-    durationMs: 500,
-    viewport,
-    pointers: [
-      {
-        pointerId: 0,
-        samples: [
-          { offsetMs: 0, point },
-          { offsetMs: 100, point },
-          { offsetMs: 200, point: { x: 200, y: 120 } },
-          { offsetMs: 500, point: { x: 200, y: 500 } },
-        ],
-      },
-    ],
-  },
-} as const;
-
-test('a native path retains each timed waypoint and lifts without scroll settling', async () => {
-  const { gestureViewport, performTargetAuthoredDrag, captureForegroundOwner } = setup();
-  expect(await gestureViewport({ options: path.options, scope: 'including-keyboard' })).toEqual(
-    viewport,
-  );
-  await performTargetAuthoredDrag(path);
-  expect(captureForegroundOwner).toHaveBeenCalledTimes(2);
-  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      expectedPid: 13,
-      settledScroll: false,
-      points: [
-        { ...point, ms: 0 },
-        { ...point, ms: 100 },
-        { x: 200, y: 120, ms: 200 },
-        { x: 200, y: 500, ms: 500 },
-      ],
-    }),
-  );
-});
-test('a fling requires an unchanged app viewport with no system origin', async () => {
-  const { performDirectionalFlingPlan: send, gestureViewport } = setup();
-  const plan = {
-    ...path.plan,
-    intent: 'fling',
-    executionProfile: 'endpoint-hold',
-    pointers: [
-      {
-        pointerId: 0,
-        samples: [
-          { point, offsetMs: 0 },
-          { point: { x: 200, y: 120 }, offsetMs: 500 },
-        ],
-      },
-    ],
-  } as const;
-  await expect(gestureViewport({ ...path, scope: 'display' })).rejects.toMatchObject(refused);
-  await expect(send({ plan })).rejects.toMatchObject(refused);
-  await expect(send({ ...path, options: { appBundleId: 'dev.other' } })).rejects.toMatchObject(
-    refused,
-  );
-  for (const change of [
-    { contactOrigin: 'screen-edge' },
-    { contactOrigin: 'split-view-divider' },
-    { durationMs: 501 },
-    { viewport: { ...viewport, width: 380 } },
-  ] as const)
-    await expect(send({ ...path, plan: { ...plan, ...change } })).rejects.toMatchObject(refused);
-  expect(sendSimulatorContact).not.toHaveBeenCalled();
-  await send({ ...path, plan });
-  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      points: [
-        { ...point, ms: 0 },
-        { x: 200, y: 120, ms: 600 },
-      ],
-    }),
-  );
-  expect(delivered).toHaveBeenCalledTimes(1);
-});
-test('an unproven keyboard state prevents contact even with a supplied viewport', async () => {
-  const { performGesturePlan } = setup([node], undefined, { kind: 'absent' });
-  await expect(performGesturePlan(path)).rejects.toMatchObject(refused);
-  expect(sendSimulatorContact).not.toHaveBeenCalled();
-});
-
-test('drag preserves the hold at both ends of a move', async () => {
-  const { performTargetAuthoredDrag } = setup();
-  const destination = { x: 90, y: 440 };
-  await performTargetAuthoredDrag({
-    ...path,
-    plan: {
-      ...path.plan,
-      durationMs: 1400,
-      pointers: [
-        {
-          pointerId: 0,
-          samples: [
-            { offsetMs: 0, point },
-            { offsetMs: 800, point },
-            { offsetMs: 1300, point: destination },
-            { offsetMs: 1400, point: destination },
-          ],
-        },
-      ],
-    },
-  });
-  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      points: [
-        { ...point, ms: 0 },
-        { ...point, ms: 800 },
-        { ...destination, ms: 1300 },
-        { ...destination, ms: 1400 },
-      ],
-      settledScroll: false,
-    }),
-  );
-});
-
-test('multi-touch preserves simultaneous samples and refuses a missing or displaced finger', async () => {
-  const { performMultiTouchGesturePlan: send } = setup();
-  const finger = (x: number) => [
-    { point: { x, y: 200 }, offsetMs: 0 },
-    { point: { x: x + 10, y: 180 }, offsetMs: 300 },
-  ];
-  const left = { pointerId: 0, samples: finger(100) } as const;
-  const right = { pointerId: 1, samples: finger(240) } as const;
-  const plan = {
-    topology: 'multi',
-    intent: 'pan',
-    durationMs: 300,
-    viewport,
-    pointers: [left, right],
-  } as const;
-  for (const samples of [
-    right.samples.slice(1),
-    finger(389),
-    [
-      { point, offsetMs: 0 },
-      { point, offsetMs: 301 },
-    ],
-  ]) {
-    await expect(
-      send({ options: path.options, plan: { ...plan, pointers: [left, { ...right, samples }] } }),
-    ).rejects.toMatchObject(refused);
-  }
-  expect(sendSimulatorContact).not.toHaveBeenCalled();
-  await send({ options: path.options, plan });
-  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      expectedPid: 13,
-      settledScroll: false,
-      points: [
-        { ms: 0, x: 100, y: 200, additional: [{ x: 240, y: 200 }] },
-        { ms: 300, x: 110, y: 180, additional: [{ x: 250, y: 180 }] },
-      ],
-    }),
-  );
 });
 
 const webButton = {
@@ -603,7 +489,9 @@ test('a foreign hit cannot stand in for a different page or an ambiguous button'
     [node, webButton, { ...webButton, index: 2, pid: 91 }],
   ]) {
     const b = await webProbe(nodes);
-    await expect(b.querySelector(probe)).rejects.toMatchObject(refused);
+    await expect(b.querySelector(probe)).rejects.toMatchObject(
+      refusal('receiver is absent or ambiguous'),
+    );
     expect(delivered).not.toHaveBeenCalled();
   }
 });
@@ -614,14 +502,14 @@ test('a web receiver proof cannot survive a page restart, an app cover or an exp
     b.nativeHitTest.mockResolvedValue({ pid, node: webButton });
     await expect(
       b.tapPoint({ ...tap, options: { ...tap.options, holdMs: pid === 42 ? 300 : 0 } }),
-    ).rejects.toMatchObject(refused);
+    ).rejects.toMatchObject(refusal(pid === 42 ? 'support a single tap only' : 'receiver changed'));
     expect(delivered).not.toHaveBeenCalled();
   }
 });
 test('a web button cannot be tapped from a probe without the selector capture', async () => {
   const b = setup([node, webButton]);
   b.nativeHitTest.mockResolvedValue({ pid: 42, node: webButton });
-  await expect(b.querySelector(probe)).rejects.toMatchObject(refused);
+  await expect(b.querySelector(probe)).rejects.toMatchObject(refusal('no named app receiver'));
   expect(delivered).not.toHaveBeenCalled();
 });
 
@@ -630,7 +518,9 @@ test('mutating a shared coordinate object cannot move a verified press', async (
   const shared = { ...point };
   await b.querySelector({ ...probe, point: shared });
   shared.x += 10;
-  await expect(b.tapPoint({ ...tap, point: shared })).rejects.toMatchObject(refused);
+  await expect(b.tapPoint({ ...tap, point: shared })).rejects.toMatchObject(
+    refusal('no verified receiver for this tap'),
+  );
   expect(sendSimulatorContact).not.toHaveBeenCalled();
 });
 
@@ -648,7 +538,7 @@ test('web links require a direct link hit, including at dispatch', async () => {
       );
       expect(delivered).toHaveBeenCalledOnce();
     } else {
-      await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+      await expect(b.tapPoint(tap)).rejects.toMatchObject(refusal('receiver changed'));
       expect(delivered).not.toHaveBeenCalled();
     }
   }
@@ -672,7 +562,9 @@ test('only a sole identical WebKit link child can repeat its parent', async () =
       await b.tapPoint(tap);
       expect(delivered).toHaveBeenCalledOnce();
     } else {
-      await expect(b.querySelector(probe)).rejects.toMatchObject(refused);
+      await expect(b.querySelector(probe)).rejects.toMatchObject(
+        refusal('receiver is absent or ambiguous'),
+      );
       expect(delivered).not.toHaveBeenCalled();
     }
   }
@@ -714,7 +606,9 @@ test('web fill refuses changed page, label, frame, cover or password before cont
     const b = setup(nodes, nodes);
     b.nativeHitTest.mockResolvedValue({ pid: input.pid, node: input });
     vi.mocked(sendSimulatorText).mockClear();
-    await expect(b.fillPoint({ ...fill, target: webInput })).rejects.toMatchObject(refused);
+    await expect(b.fillPoint({ ...fill, target: webInput })).rejects.toMatchObject(
+      refusal('hittable' in changed ? 'receiver is absent or ambiguous' : 'web field changed'),
+    );
     expect(sendSimulatorText).not.toHaveBeenCalled();
     expect(delivered).not.toHaveBeenCalled();
   }
@@ -729,12 +623,12 @@ test('web typing pins the unique focused plain field and never replaces its valu
     command.text,
     { focus: webIdentity },
   );
-  for (const nodes of [
-    [node, focused, { ...focused, index: 2 }],
-    [node, { ...focused, type: 'SecureTextField' }],
-    [node, { ...focused, pid: 13 }],
-  ]) {
-    await expect(setup(nodes).typeText(command)).rejects.toMatchObject(refused);
+  for (const [nodes, guard] of [
+    [[node, focused, { ...focused, index: 2 }], 'one focused, non-secure editor'],
+    [[node, { ...focused, type: 'SecureTextField' }], 'one focused, non-secure editor'],
+    [[node, { ...focused, pid: 13 }], 'no visible web field'],
+  ] as const) {
+    await expect(setup([...nodes]).typeText(command)).rejects.toMatchObject(refusal(guard));
   }
   expect(sendSimulatorText).toHaveBeenCalledTimes(1);
 });
@@ -744,7 +638,11 @@ test('web password replacement preserves secure mode and rejects non-ASCII befor
   const b = setup(nodes, nodes);
   b.nativeHitTest.mockResolvedValue({ pid: 42, node: secure });
   vi.mocked(sendSimulatorText).mockClear();
-  await expect(b.fillPoint({ ...fill, text: 'é', target: secure })).rejects.toMatchObject(refused);
+  await expect(b.fillPoint({ ...fill, text: 'é', target: secure })).rejects.toMatchObject({
+    code: 'INVALID_ARGS',
+    message: expect.stringContaining('Secure fill requires printable ASCII'),
+    details: { dispatched: 'no' },
+  });
   expect(delivered).not.toHaveBeenCalled();
   await b.fillPoint({ ...fill, target: secure });
   expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
@@ -770,7 +668,8 @@ test('a populated WebKit text view uses its own text hit and rechecks multiline 
   const text = 'First\nSecond';
   await expect(b.fillPoint({ ...fill, target: editor, text, delayMs: 10 })).rejects.toMatchObject({
     code: 'UNSUPPORTED_OPERATION',
-    ...refused,
+    message: expect.stringContaining('require zero delay'),
+    details: { dispatched: 'no' },
   });
   expect(delivered).not.toHaveBeenCalled();
   expect(sendSimulatorText).not.toHaveBeenCalled();
@@ -805,15 +704,15 @@ test('identified native text views carry multiline proof on both fill and type',
 
 test('focused text views reject ambiguous identity, changed geometry and wrong processes', async () => {
   const notes = { ...field, type: 'TextView', role: 'UITextView', focused: true };
-  for (const tree of [
-    [notes, { ...notes, index: 2 }],
-    [node, { ...notes, pid: 99 }],
-    [{ ...notes, rect: { ...rect, x: 120 } }],
-    [{ ...notes, focused: false }],
-  ]) {
-    const b = setup(tree, tree);
+  for (const [tree, guard] of [
+    [[notes, { ...notes, index: 2 }], 'focused text view changed'],
+    [[node, { ...notes, pid: 99 }], 'focused text view changed'],
+    [[{ ...notes, rect: { ...rect, x: 120 } }], 'focused text view changed'],
+    [[{ ...notes, focused: false }], 'receiver is absent or ambiguous'],
+  ] as const) {
+    const b = setup([...tree], [...tree]);
     vi.mocked(sendSimulatorText).mockClear();
-    await expect(b.fillPoint({ ...fill, target: notes })).rejects.toMatchObject(refused);
+    await expect(b.fillPoint({ ...fill, target: notes })).rejects.toMatchObject(refusal(guard));
     expect(sendSimulatorText).not.toHaveBeenCalled();
     expect(delivered).not.toHaveBeenCalled();
   }
@@ -833,7 +732,9 @@ test('named keys require a verified field and cannot fall back to Return', async
       details: { dispatched: 'no' },
     });
   }
-  await expect(setup([node]).keyboardPress(input)).rejects.toMatchObject(refused);
+  await expect(setup([node]).keyboardPress(input)).rejects.toMatchObject(
+    refusal('requires a unique focused field'),
+  );
   await binding.keyboardPress(input);
   expect(sendSimulatorFieldKey).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13 }),
@@ -864,14 +765,18 @@ test('focus checks the same app field after one tap and never writes text', asyn
 
 test('focus refuses buttons, duplicate field identifiers and a changed receiver before dispatch', async () => {
   const input = { point, options: { appBundleId } };
-  await expect(setup([node], [node]).focusPoint(input)).rejects.toMatchObject(refused);
+  await expect(setup([node], [node]).focusPoint(input)).rejects.toMatchObject(
+    refusal('focus requires one identified app field'),
+  );
   const duplicate = setup([field], [field, { ...field, index: 1, rect: { ...rect, y: 200 } }]);
   duplicate.nativeHitTest.mockResolvedValue({ pid: 13, node: field });
-  await expect(duplicate.focusPoint(input)).rejects.toMatchObject(refused);
+  await expect(duplicate.focusPoint(input)).rejects.toMatchObject(
+    refusal('focus requires one identified app field'),
+  );
   expect(delivered).not.toHaveBeenCalled();
   const b = setup([field], [field]);
   b.nativeHitTest.mockResolvedValueOnce({ pid: 13, node: field });
-  await expect(b.focusPoint(input)).rejects.toMatchObject(refused);
+  await expect(b.focusPoint(input)).rejects.toMatchObject(refusal('receiver changed'));
   expect(delivered).not.toHaveBeenCalled();
 });
 
@@ -891,46 +796,15 @@ test('landscape fill maps the focus tap and Return verifies the secure field', a
   );
 });
 
-test('landscape scroll and pan send app coordinates with the verified viewport', async () => {
-  const size = { width: 844, height: 390 };
-  const b = setup([node], [node], undefined, appBundleId, size);
-  await b.scrollDirection({
-    direction: 'down',
-    target: { appBundleId },
-    options: { releaseBehavior: 'controlled' },
-  });
-  expect(sendSimulatorContact).toHaveBeenLastCalledWith(
-    expect.objectContaining({ viewport: size, settledScroll: true }),
-  );
-  const samples = [
-    { point: { x: 700, y: 100 }, offsetMs: 0 },
-    { point: { x: 600, y: 200 }, offsetMs: 500 },
-  ] as const;
-  await b.performGesturePlan({
-    ...path,
-    plan: {
-      ...path.plan,
-      viewport: { x: 0, y: 0, ...size },
-      pointers: [{ pointerId: 0, samples }],
-    },
-  });
-  expect(sendSimulatorContact).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      viewport: expect.objectContaining(size),
-      points: [
-        { x: 700, y: 100, ms: 0 },
-        { x: 600, y: 200, ms: 500 },
-      ],
-    }),
-  );
-  expect(b.nativeHitTest).not.toHaveBeenCalled();
-});
-
 test('a delayed fill checks the full budget before a focus tap', async () => {
   const b = setup([field]);
   b.nativeHitTest.mockResolvedValue({ ...hit, node: field });
   vi.mocked(sendSimulatorText).mockClear();
-  await expect(b.fillPoint({ ...fill, delayMs: 10000 })).rejects.toMatchObject(refused);
+  await expect(b.fillPoint({ ...fill, delayMs: 10000 })).rejects.toMatchObject({
+    code: 'INVALID_ARGS',
+    message: expect.stringContaining('Delayed entry exceeds 16 seconds'),
+    details: { dispatched: 'no' },
+  });
   expect(delivered).not.toHaveBeenCalled();
   expect(sendSimulatorText).not.toHaveBeenCalled();
   await b.fillPoint({ ...fill, delayMs: 75 });

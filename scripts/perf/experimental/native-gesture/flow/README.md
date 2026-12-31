@@ -48,7 +48,7 @@ alone does not prove that the control fired.
 
 Run `flow scroll down --duration-ms 400`. Check the touch timestamps.
 The duration sets the travel interval. The helper also waits for the app
-before travel and before lift. The default travel interval is 250 ms.
+before travel and before lift. The default travel interval is 400 ms. Earlier measurements below used 250 ms.
 The refresh command requests 1200 ms by default.
 
 ## Limits

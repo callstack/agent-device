@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { SnapshotBridgeManager } from './lifecycle.ts';
-import { limits, target, bridge, deadline, createLifecycleFixture } from './lifecycle.fixtures.ts';
+import {
+  limits,
+  target,
+  bridge,
+  deadline,
+  installTimerOrderedTime,
+  createLifecycleFixture,
+} from './lifecycle.fixtures.ts';
+
+installTimerOrderedTime();
 
 test('a guest identity probe requires the learned generation and exact process start', async () => {
   const fixture = createLifecycleFixture({ guestStartTimes: ['a', 'a', 'b', undefined] });

@@ -61,11 +61,16 @@ type Report = Readonly<{
 const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete', 'sent'];
 const MAX_POINTS = 2_000;
 export const MAX_CONTACT_DURATION_MS = 10_000;
+// RunnerSwipePointerPath adds travel to the requested hold before interpolating the endpoints.
+export const SWIPE_TRAVEL_MS = 100;
+const MAX_TIMELINE_MS = MAX_CONTACT_DURATION_MS + SWIPE_TRAVEL_MS;
 const MAX_REPORT_CHARS = 16_384;
 /** Above every limit of the helper itself: its start, its preparation, a settled scroll and its last report. */
 const HELPER_MARGIN_MS = 25_000;
 /** The helper ends its contact within 1.5 seconds of the end of its input, then reaps the sender. */
 const STOP_MS = 5_000;
+/** One separately confirmed edit: its focus and value reads, then up to 750 ms for the confirmation. */
+const EDIT_STEP_MS = 1_000;
 const KILL_GRACE_MS = 3_000;
 
 const builds = new Map<string, Promise<string>>();
@@ -195,6 +200,9 @@ export async function sendSimulatorText(
   if (focus && (focus.secure || !validField(focus) || (!('webPid' in focus) && !focus.multiline)))
     throw notSent(new AppError('INVALID_ARGS', 'Invalid text focus.'));
   validateSimulatorText(text, fill, focus);
+  const delayMs = edit?.timing?.delayMs;
+  // The helper confirms secure and paced text piece by piece. There are never more pieces than UTF-16 units.
+  const steps = fill?.secure || delayMs ? text.length : 0;
   await sendPlan(
     target,
     JSON.stringify({
@@ -202,9 +210,11 @@ export async function sendSimulatorText(
       text,
       fill,
       focus,
-      delayMs: edit?.timing?.delayMs,
+      delayMs,
     }),
-    edit?.timing?.durationMs ?? 0,
+    steps * (EDIT_STEP_MS + (delayMs ?? 0)),
+    'complete',
+    fill?.secure,
   );
 }
 
@@ -243,6 +253,7 @@ async function sendPlan(
   plan: string,
   durationMs: number,
   expected: Delivery = 'complete',
+  secure = false,
 ): Promise<Report> {
   const { signal } = contact;
   if (hasScopedAppleToolProvider()) {
@@ -266,9 +277,11 @@ async function sendPlan(
   const report = await runHelper(contact, { binary, toolchain, plan, durationMs });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
   if (report.ok && report.delivery === expected) return report;
+  // A caller must never see secure text, whatever the helper wrote.
+  const message = secure ? 'the secure text input failed' : report.message;
   throw failureOf(
     report,
-    new AppError('COMMAND_FAILED', report.message ?? 'the simulator input failed', {
+    new AppError('COMMAND_FAILED', message ?? 'the simulator input failed', {
       reason: report.reason ?? INPUT_REASONS.noReport.reason,
       delivery: report.delivery,
       retriable: false,
@@ -310,7 +323,7 @@ function contactPlan(contact: SimulatorContact): string {
     first?.ms === 0 &&
     last !== undefined &&
     last.ms > 0 &&
-    last.ms <= MAX_CONTACT_DURATION_MS &&
+    last.ms <= MAX_TIMELINE_MS &&
     points.every(
       ({ x, y, ms, additional }, index) =>
         (additional?.length ?? 0) === extra &&
@@ -329,7 +342,7 @@ function contactPlan(contact: SimulatorContact): string {
     throw notSent(
       new AppError(
         'INVALID_ARGS',
-        'A simulator contact needs a UDID, an app process id, and 2 or more points with rising times from 0 to 10000 ms',
+        `A simulator contact needs a UDID, an app process id, and 2 or more points with rising times from 0 to ${MAX_TIMELINE_MS} ms`,
         { reason: INPUT_REASONS.invalidPlan.reason },
       ),
     );

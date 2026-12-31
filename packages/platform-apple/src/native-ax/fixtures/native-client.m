@@ -8,6 +8,7 @@
 #import "SnapshotBridgeRuntime.h"
 
 #import <CoreGraphics/CoreGraphics.h>
+#import <objc/runtime.h>
 
 static NSString *scenario;
 static BOOL openedXCTestImage;
@@ -48,6 +49,23 @@ static const int kSnapshotAttribute = 95006;
 - (void *)elementRef { return (__bridge void *)self.reference; }
 @end
 
+@interface FixtureDisplay : NSObject
+@end
+@implementation FixtureDisplay
+- (void)update {}
+- (unsigned long)pointScale { return 3; }
+- (CGSize)nativeSize { return CGSizeMake(1320, 2868); }
+- (NSString *)currentOrientation { return [scenario isEqual:@"no-orientation"] ? nil : @"rot0"; }
+@end
+// CoreGraphics loads the CADisplay of this Mac, whose orientation must not decide a test.
+static BOOL replaceMainDisplay(void)
+{
+  Method method = class_getClassMethod(NSClassFromString(@"CADisplay"), sel_registerName("mainDisplay"));
+  FixtureDisplay *display = [FixtureDisplay new];
+  if (method) method_setImplementation(method, imp_implementationWithBlock(^id(id cls) { (void)cls; return display; }));
+  return method != NULL;
+}
+
 static const void *createAppElement(pid_t pid) { return CFBridgingRetain([NSString stringWithFormat:@"app-%d", pid]); }
 static void setRequestingClient(int client) { requestingClient = client; }
 static NSNumber *attributeForName(NSString *name)
@@ -73,15 +91,21 @@ static int copyParameterizedValue(const void *element, int attribute, CFTypeRef 
   if ([scenario isEqual:@"cannot-complete"]) return -25204;
   if ([scenario isEqual:@"empty"]) return 0;
   *value = CFBridgingRetain(@{
-    @"UIAccessibilitySnapshotKeyAttributes" : @{@5003 : @"UIButton", @2001 : @"Plain", @2004 : @1},
+    @"UIAccessibilitySnapshotKeyAttributes" : @{@5003 : @"UIButton", @2001 : @"Plain", @2004 : @1, @2003 : [NSValue valueWithRect:NSMakeRect(60, 127, 40, 40)]},
     @"UIAccessibilitySnapshotKeyChildren" : @[],
     @"UIAccessibilitySnapshotKeyChildrenCount" : @0,
   });
   return 0;
 }
-static uint32_t valueType(const void *value) { (void)value; return 0; }
-static Boolean valueGet(const void *value, uint32_t type, void *out) { (void)value; (void)type; (void)out; return false; }
-static bool automationEnabled(void) { return true; }
+static uint32_t valueType(const void *value) { return [(__bridge id)value isKindOfClass:NSValue.class] ? 3 : 0; }
+static Boolean valueGet(const void *value, uint32_t type, void *out)
+{
+  if (type != 3 || valueType(value) != 3) return false;
+  *(CGRect *)out = [(__bridge NSValue *)value rectValue];
+  return true;
+}
+static bool automationEnabled(void) { return true;
+}
 
 void *fixtureDlopen(const char *path, int mode)
 {
@@ -107,7 +131,7 @@ void *fixtureDlsym(void *handle, const char *symbol)
 int main(int argc, const char *argv[])
 {
   @autoreleasepool {
-    if (argc != 3) return 2;
+    if (argc != 3 || !replaceMainDisplay()) return 2;
     scenario = @(argv[1]);
     NSData *body = [@(argv[2]) dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *request = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];

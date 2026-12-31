@@ -37,7 +37,7 @@ static const double kFrontIntervalMs = 40, kFrontStaleMs = 1000, kFrontReadLimit
 static const double kPrepareLimitMs = 10000, kStopLimitMs = 1500, kSupervisorMarginMs = 1000;
 static const int kLink = 3;
 static const size_t kMaxPoints = 2000;
-static const double kMaxDurationMs = 10000;
+static const double kMaxDurationMs = 10100; // 10 s hold plus the runner's 100 ms swipe travel.
 
 static RunnerHIDFunctions hid;
 static int (*copyAttribute)(CFTypeRef, long, CFTypeRef *);
@@ -56,6 +56,7 @@ typedef struct {
   _Atomic double askedAt;         // the open question to the app, or -1
   _Atomic double answer[2];       // the newest answer: asked, answered
   _Atomic unsigned answers;       // odd while `answer` changes
+  _Atomic unsigned failedReads;   // questions that ended without an answer
   _Atomic int front;              // the app in front, or 0
   _Atomic double frontAt;         // when that reading began
 } Shared;
@@ -257,13 +258,15 @@ static void *watchApp(void *element) {
     const int error = copyAttribute(element, 5004, &value);
     const double answered = nowMs();
     if (value) CFRelease(value);
-    atomic_store(&shared.askedAt, -1);
-    if (error == 0) {
+    if (error) atomic_fetch_add(&shared.failedReads, 1);
+    else {
       atomic_fetch_add(&shared.answers, 1);
       atomic_store(&shared.answer[0], asked);
       atomic_store(&shared.answer[1], answered);
       atomic_fetch_add(&shared.answers, 1);
     }
+    // The question closes last, so that the lift check cannot miss how it ended.
+    atomic_store(&shared.askedAt, -1);
     usleep(3000);
   }
   CFRelease(element);
@@ -398,6 +401,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
   SettleGate gate = {0};
   ContactFrame at = from;
   size_t segment = 1;
+  unsigned failedReads = atomic_load(&shared.failedReads);
   while (true) {
     planned = !settled && planned < to.ms ? fmin(planned + kFrameMs, to.ms) : planned + kFrameMs;
     waitUntil(began + planned);
@@ -444,6 +448,8 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
       at = next;
     }
 
+    // Read the open question first: the result of a closed one is then already published.
+    const double openSince = atomic_load(&shared.askedAt);
     if (settled && takeAnswer(&seen, &asked, &answered)) {
       if (travelAt < 0) {
         if (asked >= began + kShownMs) travelAt = nowMs();
@@ -451,7 +457,10 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
         settleAnswer(&gate, asked, answered);
       }
     }
-    const BOOL done = settled ? travelEnded >= 0 && settleMayLift(&gate, atomic_load(&shared.askedAt), nowMs()) : now - began >= to.ms;
+    const unsigned failures = atomic_load(&shared.failedReads);
+    if (failures != failedReads) settleRestart(&gate);
+    failedReads = failures;
+    const BOOL done = settled ? travelEnded >= 0 && settleMayLift(&gate, openSince, nowMs()) : now - began >= to.ms;
     if (!done || (reportsTouchDown && !atomic_load(&shared.allDown))) continue;
     outcome.failure = stopReason(began);
     break;
@@ -765,12 +774,13 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
     [report appendBytes:"\n" length:1];
     return report;
   }
-  outcome.delivery = result.armed ? @"unconfirmed" : @"none";
+  // A sender that is not known to be gone may still act.
+  const BOOL mayHaveActed = result.armed || !result.fenced;
+  outcome.delivery = mayHaveActed ? @"unconfirmed" : @"none";
   outcome.failure = fail(result.stopped ? @"stopped" : result.timedOut ? @"sender-hung" : @"sender-died",
                          [NSString stringWithFormat:@"the process that sends the contact %@; %@", result.timedOut ? @"hung" : @"ended early",
-                          !result.armed ? @"nothing was sent" : result.cancelled ? @"the contact was cancelled, and it may have acted"
-                                                                                 : @"the contact ended, and it may have acted"]);
-  if (!result.fenced) outcome.failure.message = [outcome.failure.message stringByAppendingString:@". Its end was not confirmed"];
+                          !mayHaveActed ? @"nothing was sent" : !result.fenced ? @"its end was not confirmed, and it may have acted"
+                          : result.cancelled ? @"the contact was cancelled, and it may have acted" : @"the contact ended, and it may have acted"]);
   return reportLine(outcome);
 }
 

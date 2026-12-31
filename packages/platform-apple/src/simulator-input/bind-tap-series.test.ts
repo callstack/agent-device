@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { delivered, tap, node, hit, probe, setup, refused } from './bind.fixtures.ts';
+import { delivered, tap, node, hit, probe, setup, refusal } from './bind.fixtures.ts';
 import { sendSimulatorContact } from './contact.ts';
 
 const coordinateTap = { ...tap, options: { ...tap.options, tapOrigin: 'coordinate' as const } };
@@ -14,26 +14,30 @@ test('an explicit coordinate tap checks the app receiver twice and consumes any 
   expect(b.captureForegroundOwner).toHaveBeenCalledTimes(1);
   expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
   expect(delivered).toHaveBeenCalledTimes(1);
-  await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(b.tapPoint(tap)).rejects.toMatchObject(refusal('no verified receiver for this tap'));
 });
 
 test('coordinates refuse ambiguous, unavailable, foreign or changed receivers before contact', async () => {
-  for (const nodes of [
-    [tappable, { ...tappable, index: 1 }],
-    [node],
-    [{ ...tappable, enabled: false }],
-    [{ ...tappable, hittable: false }],
-  ]) {
-    await expect(setup(nodes, nodes).tapPoint(coordinateTap)).rejects.toMatchObject(refused);
+  for (const [nodes, guard] of [
+    [[tappable, { ...tappable, index: 1 }], 'receiver is absent or ambiguous'],
+    [[node], 'tap target is not interactive'],
+    [[{ ...tappable, enabled: false }], 'tap target is not interactive'],
+    [[{ ...tappable, hittable: false }], 'tap target is not interactive'],
+  ] as const) {
+    await expect(setup([...nodes], [...nodes]).tapPoint(coordinateTap)).rejects.toMatchObject(
+      refusal(guard),
+    );
     expect(delivered).not.toHaveBeenCalled();
   }
   const b = setup([tappable], [tappable]);
   b.nativeHitTest.mockResolvedValueOnce({ ...hit, pid: 99 });
-  await expect(b.tapPoint(coordinateTap)).rejects.toMatchObject(refused);
+  await expect(b.tapPoint(coordinateTap)).rejects.toMatchObject(
+    refusal('receiver is absent or ambiguous'),
+  );
   b.nativeHitTest
     .mockResolvedValueOnce(hit)
     .mockResolvedValueOnce({ ...hit, node: { ...node, label: 'Cover' } });
-  await expect(b.tapPoint(coordinateTap)).rejects.toMatchObject(refused);
+  await expect(b.tapPoint(coordinateTap)).rejects.toMatchObject(refusal('receiver changed'));
   expect(delivered).not.toHaveBeenCalled();
 });
 
@@ -41,13 +45,13 @@ test('coordinates never dispatch on SpringBoard, outside the app or with an inva
   const b = setup([tappable], [tappable]);
   await expect(
     b.tapPoint({ ...coordinateTap, execution: { surface: 'springboard' } }),
-  ).rejects.toMatchObject(refused);
+  ).rejects.toMatchObject(refusal('an app session is required'));
   await expect(b.tapPoint({ ...coordinateTap, point: { x: 390, y: 120 } })).rejects.toMatchObject(
-    refused,
+    refusal('point outside viewport'),
   );
   await expect(
     b.tapPoint({ ...coordinateTap, options: { ...coordinateTap.options, holdMs: 10001 } }),
-  ).rejects.toMatchObject(refused);
+  ).rejects.toMatchObject(refusal('use primary taps without jitter or double-tap'));
   expect(b.nativeHitTest).not.toHaveBeenCalled();
   expect(delivered).not.toHaveBeenCalled();
 });
@@ -103,11 +107,13 @@ test('ref plans refuse before the first key even when the last probe matches it'
   await b.querySelector(probe);
   await expect(
     b.tapPoint({ ...tap, options: { ...tap.options, tapOrigin: 'ref-plan' } }),
-  ).rejects.toMatchObject(refused);
+  ).rejects.toMatchObject(refusal('press one ref at a time'));
   expect(delivered).not.toHaveBeenCalled();
 });
 test('a coordinate cannot use a presented tree that hides a duplicate', async () => {
   const b = setup([tappable], [tappable, { ...tappable, index: 1 }]);
-  await expect(b.tapPoint(coordinateTap)).rejects.toMatchObject(refused);
+  await expect(b.tapPoint(coordinateTap)).rejects.toMatchObject(
+    refusal('receiver is absent or ambiguous'),
+  );
   expect(delivered).not.toHaveBeenCalled();
 });

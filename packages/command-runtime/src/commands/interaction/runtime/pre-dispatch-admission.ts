@@ -276,6 +276,14 @@ function namedToggle(toggleOwner: SnapshotNode) {
       toggleOwner.label !== toggleOwner.value)
   );
 }
+// An identifier decides alone. A receiver that reports none is matched by label.
+function hasReceiverIdentity(receiver: TouchReceiverElement, node: SnapshotNode): boolean {
+  const identifier = normalizeReceiverText(receiver.identifier);
+  if (identifier) return identifier === normalizeReceiverText(node.identifier);
+  const label = normalizeReceiverText(receiver.label);
+  return label !== '' && label === normalizeReceiverText(node.label);
+}
+
 function receiverParent(resolved: ReceiverCheck, node: SnapshotNode) {
   if (resolved.kind === 'point') return;
   const parent =
@@ -326,8 +334,7 @@ async function refuseUnreachedTarget(
       toggleOwner &&
       namedToggle(toggleOwner) &&
       receiver.type === 'Switch' &&
-      receiver.identifier === toggleOwner.identifier &&
-      receiver.label === toggleOwner.label &&
+      hasReceiverIdentity(receiver, toggleOwner) &&
       areCapturedRectsAtSamePosition(receiver.rect, toggleOwner.rect)
     )
       return;
@@ -423,7 +430,7 @@ function unconfirmedReceiverRefusal(
     node,
     INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
     'could not be confirmed as the element a tap would reach.',
-    `${recovery} If it refuses again, inspect with screenshot. Use coordinates only at an uncovered point. Native-only simulators also check the coordinate receiver.`,
+    `${recovery} If it refuses again, inspect with screenshot. On native-only simulators, coordinate presses also require a verified receiver.`,
   );
 }
 

@@ -30,7 +30,7 @@ final class FixtureController: UIViewController {
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     let arguments = UserDefaults.standard
-    show(arguments.string(forKey: "scene") ?? "controls", rows: arguments.object(forKey: "rows") == nil ? 20 : arguments.integer(forKey: "rows"))
+    show(arguments.string(forKey: "scene") ?? "controls", rows: arguments.object(forKey: "rows") == nil ? 20 : max(0, arguments.integer(forKey: "rows")))
   }
 
   private func show(_ scene: String, rows: Int) {
