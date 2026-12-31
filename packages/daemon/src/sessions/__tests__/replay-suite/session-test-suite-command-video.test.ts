@@ -59,6 +59,7 @@ type RecordVideoFixture = {
 
 type MockRecordingState = {
   recordingPath: string;
+  backend: string;
   events: string[];
   finish: ScreenRecordingLiveHandle['finish'];
   liveSlotCleared: boolean;
@@ -113,7 +114,7 @@ function startMockRecording(params: {
     const outPath = state.recordingPath;
     const handle: ScreenRecordingLiveHandle = {
       inspect: () => ({
-        backend: 'test',
+        backend: state.backend,
         outPath,
         startedAt: Date.now(),
         scope: 'app',
@@ -239,6 +240,8 @@ function expectRecordRuntimeCall(
 async function runRecordVideoSuite(params: {
   flags: DaemonRequest['flags'];
   throwIfCanceled: RecordRuntimeHandlerParams['throwIfCanceled'];
+  backend?: string;
+  paddingMs?: number;
 }) {
   await getReplayExecution();
   vi.useFakeTimers({ now: 1_000 });
@@ -257,6 +260,7 @@ async function runRecordVideoSuite(params: {
   }));
   const recordingState: MockRecordingState = {
     recordingPath: '',
+    backend: params.backend ?? 'test',
     events,
     finish,
     liveSlotCleared: false,
@@ -316,7 +320,7 @@ async function runRecordVideoSuite(params: {
       return { ok: true, data: { session: nestedReq.session } };
     }, request),
   });
-  await vi.advanceTimersByTimeAsync(4_000);
+  await vi.advanceTimersByTimeAsync(params.paddingMs ?? 4_000);
   const response = await responsePromise;
   vi.useRealTimers();
 
@@ -389,6 +393,20 @@ test('test --record-video --hide-touches starts the attempt recording without th
     false,
   );
 });
+
+test.each(['adb screenrecord', 'simctl recordVideo'])(
+  'test --record-video pads a %s recording by two seconds in total',
+  async (backend) => {
+    const run = await runRecordVideoSuite({
+      flags: { recordVideo: true },
+      throwIfCanceled: vi.fn<() => void>(),
+      backend,
+      paddingMs: 2_000,
+    });
+
+    assert.deepEqual(run.events, ['record:start', 'open:dispatch', 'record:stop']);
+  },
+);
 
 test('test --hide-touches without --record-video records nothing and keeps the flag off attempts', async () => {
   const run = await runRecordVideoSuite({

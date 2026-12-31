@@ -18,6 +18,7 @@ import type {
   ReplayObservationAuthorityBinder,
   ReplayScriptSourceBundle,
 } from './replay.ts';
+import type { ScreenRecordingLiveHandle } from './screen-recording-runtime.ts';
 import type { RuntimeOperationUnavailability } from './platform-runtime.ts';
 import type { SessionAction } from './session-action.ts';
 import type {
@@ -36,8 +37,8 @@ export type ReplaySessionState = Readonly<{
   appBundleId?: string;
   actions: SessionAction[];
   trace?: Readonly<{ outPath?: string }>;
-  /** Read for presence only: an active recording means replay video must not start another. */
-  screenRecording?: object;
+  /** An active recording means replay video must not start another; its backend sets the padding. */
+  screenRecording?: Readonly<{ handle: Pick<ScreenRecordingLiveHandle, 'inspect'> }>;
   snapshotDiagnostics?: Pick<SnapshotDiagnosticsState, 'samples'>;
 }>;
 
