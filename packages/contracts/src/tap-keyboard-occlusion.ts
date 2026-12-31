@@ -1,3 +1,4 @@
+import type { ReasonTable } from '@agent-device/kernel/errors';
 import type {
   Point,
   RawSnapshotNode,
@@ -41,7 +42,12 @@ import { normalizeType } from './snapshot-text.ts';
  */
 
 /** The one reason a tap refuses because the visible keyboard owns its tap point. */
-export const TAP_KEYBOARD_OCCLUDES_TARGET_REASON = 'tap_keyboard_occludes_target';
+const KEYBOARD_TARGET_REASONS = {
+  // The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls with the match still covered. End editing and retry.
+  occluded: { reason: 'tap_keyboard_occludes_target', commands: ['scroll'] },
+} as const satisfies ReasonTable<'press'>;
+
+export const TAP_KEYBOARD_OCCLUDES_TARGET_REASON = KEYBOARD_TARGET_REASONS.occluded.reason;
 
 /**
  * The hint every owner publishes beside the reason, naming the recovery that actually works.

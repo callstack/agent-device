@@ -444,6 +444,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `tap_keyboard_occludes_target` | The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls with the match still covered. End editing and retry. |
 | `sequence-recording-unsupported` | A multi-ref press sequence cannot be recorded; record one press per key, or pass `--no-record`. |
 | `sequence-replay-guard-unsupported` | A multi-ref press sequence cannot carry a replay target guard; re-record one press per key. |
 | `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
@@ -563,13 +564,13 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `scroll_max_passes_invalid` | `--max-passes` is not an integer inside its range. |
 | `scroll_until_pass_limit` | `--until` used all its passes before the selector was visible. |
 | `scroll_until_edge_reached` | `--until` reached the end of the content before the selector was visible. |
-| `tap_keyboard_occludes_target` | On iOS, `scroll down --until` stopped making progress while the measured or tree-derived keyboard frame still covered the match. End editing and retry. |
 | `scroll_until_no_progress` | The `--until` gestures did not move the content. |
 | `scroll_until_capture_unreadable` | `--until` could not read the screen between passes. |
 | `scroll_until_app_not_foreground` | On Android, `--until` saw the launcher, or the foreground app changed between passes. |
 | `scroll_edge_pass_limit` | `scroll top` or `scroll bottom` reached its pass limit before the edge. |
 | `scroll_edge_no_progress` | The `scroll top` or `scroll bottom` gestures did not move the content. |
 | `scroll_edge_capture_unreadable` | `scroll top` or `scroll bottom` could not read the screen between passes. |
+| `tap_keyboard_occludes_target` | The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls with the match still covered. End editing and retry. |
 | `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
 ### `session`
