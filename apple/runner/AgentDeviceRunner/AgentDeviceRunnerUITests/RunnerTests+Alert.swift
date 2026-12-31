@@ -799,7 +799,7 @@ extension RunnerTests {
   // hittable, and a starved host delays the app's layout and hit-testing further. This
   // activation is not repeated, so a tap issued into that window is dropped, the
   // presentation never changes, and the whole budget rides an unchanged alert to
-  // `ALERT_DEADLINE_EXCEEDED` with no button ever activated. Spend the deadline waiting
+  // `ALERT_NOT_ACTIVATED` with no button ever activated. Spend the deadline waiting
   // for a fresh hittable read instead of spending it on a dropped tap. The hittable read
   // is itself a synchronous query a starved host can complete past the deadline, so a read
   // that lands late forfeits rather than buys back the one activation.

@@ -131,7 +131,7 @@ extension RunnerTests {
     let alert = try launchReplacementAlert()
     let response = try handleAlert(alert, action: "accept", deadline: .distantPast)
     XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, "ALERT_DEADLINE_EXCEEDED")
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotActivated)
     XCTAssertTrue(app.alerts.firstMatch.exists)
     XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
   }
@@ -155,9 +155,23 @@ extension RunnerTests {
     }
     let response = try handleAlert(alert, action: "accept", deadline: Date().addingTimeInterval(1))
     XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, "ALERT_DEADLINE_EXCEEDED")
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotActivated)
     XCTAssertTrue(app.alerts.firstMatch.exists)
     XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
+  }
+
+  @MainActor
+  func testAlertVerificationResponseKeepsActivatedAndUnactivatedOutcomesApart() {
+    let unactivatedTimeout = alertVerificationResponse(.timedOut, action: "accept", activated: false)
+    XCTAssertEqual(unactivatedTimeout.error?.code, RunnerWireErrorCode.alertNotActivated)
+    XCTAssertEqual(unactivatedTimeout.error?.hint, RunnerTests.alertNoButtonActivatedHint)
+    let unactivatedPresentation = alertVerificationResponse(.unconfirmed, action: "dismiss", activated: false)
+    XCTAssertEqual(unactivatedPresentation.error?.code, RunnerWireErrorCode.alertNotActivated)
+    XCTAssertEqual(unactivatedPresentation.error?.hint, RunnerTests.alertNoButtonActivatedHint)
+    let activatedTimeout = alertVerificationResponse(.timedOut, action: "accept", activated: true)
+    XCTAssertEqual(activatedTimeout.error?.code, RunnerWireErrorCode.alertDeadlineExceeded)
+    let activatedPresentation = alertVerificationResponse(.unconfirmed, action: "dismiss", activated: true)
+    XCTAssertEqual(activatedPresentation.error?.code, RunnerWireErrorCode.alertConfirmationUnavailable)
   }
 
   @MainActor

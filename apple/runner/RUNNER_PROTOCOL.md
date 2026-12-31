@@ -391,6 +391,11 @@ button, it returns `ALERT_BUTTON_NOT_FOUND` and sends no event. After a tap with
 alert is a success; changed content returns `ALERT_CONFIRMATION_UNAVAILABLE`. The host retries a
 labeled `accept` or `dismiss` only while no alert is found, never after `ALERT_UNRESOLVED`.
 
+An `accept` or `dismiss` that ends before its one activation reports `ALERT_NOT_ACTIVATED` and no
+button was pressed. After that activation, an exhausted deadline reports `ALERT_DEADLINE_EXCEEDED`
+and an unreadable presentation reports `ALERT_CONFIRMATION_UNAVAILABLE`. The host publishes both
+post-activation codes with `dispatched: unknown` and `details.reason: alert-window-expired`.
+
 An `alert` `get` marks the system-modal host's `Open in “<App>”?` launch confirmation with
 `launchConfirmationPrompt: true`, and marks it only when the alert's title and both buttons are
 exactly one language's open and cancel wording — an app alert that only resembles it is never
