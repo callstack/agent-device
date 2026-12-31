@@ -1197,6 +1197,8 @@ Exact behavior: `agent-device help press`.
 
 <!-- /generated -->
 
+With `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY=1` on an iPhone simulator, use a selector or a fresh ref from `snapshot -i`. A coordinate-only `press` or `tap` cannot verify the intended receiver. It returns `simulator_press_unproven` with `dispatched: no` before sending a touch.
+
 <!-- generated:command focus -->
 
 Focus input at screen coordinates.

@@ -764,7 +764,9 @@ export function bindNativeSimulatorInput(
           proof.point.x !== point.x ||
           proof.point.y !== point.y
         )
-          refuse('no matching live receiver probe');
+          refuse(
+            'no verified receiver for this tap. Native-only iPhone simulators do not support coordinate taps. Use a selector or a fresh ref from snapshot -i.',
+          );
         verifyTapOptions(options, execution?.surface);
         if (
           (proof.ownerPid !== proof.hit.pid ||

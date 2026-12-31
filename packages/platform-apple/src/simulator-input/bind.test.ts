@@ -27,7 +27,13 @@ import {
 
 test('a live probe authorizes only one matching tap', async () => {
   const { querySelector, tapPoint, nativeHitTest } = setup();
-  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(tapPoint(tap)).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: 'simulator_press_unproven', dispatched: 'no' },
+    message: expect.stringContaining('Use a selector or a fresh ref from snapshot -i'),
+  });
+  expect(nativeHitTest).not.toHaveBeenCalled();
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
   await querySelector(probe);
   await tapPoint(tap);
   await expect(tapPoint(tap)).rejects.toMatchObject(refused);
