@@ -7,6 +7,7 @@ import {
   type ScreenRecordingStartInput,
 } from '@agent-device/contracts/screen-recording-runtime';
 import { chunkPathAt } from '@agent-device/capture-kit/recording-output-path';
+import { sleep } from '@agent-device/host-kit/retry';
 import type { NativeChunk } from './manifest.ts';
 
 type Transport = Awaited<ReturnType<PlatformRuntimeHost['screenRecording']['android']['resolve']>>;
@@ -190,7 +191,7 @@ async function observeArtifactSize(
     if (typeof size === 'number' && size > 0 && size === previousSize) return 'stable';
     previousSize = typeof size === 'number' && size > 0 ? size : undefined;
     if (size !== 0 && size !== undefined) everyAnswerEmpty = false;
-    if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    if (attempt < 2) await sleep(250);
   }
   return everyAnswerEmpty ? 'empty' : 'unsettled';
 }
@@ -328,7 +329,7 @@ async function waitForReady(
     const size = await transport.size(remotePath, signal);
     if (typeof size === 'number' && size > 0) return true;
     if ((await transport.inspect(nativeProcess, signal)) !== 'owned-alive') return false;
-    if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    if (attempt < 2) await sleep(250);
   }
   return true;
 }
@@ -349,10 +350,9 @@ async function rollbackStartedProcess(
 }
 
 export async function stopChunk(
-  transport: Transport,
-  chunk: NativeChunk | undefined,
+  transport: Pick<Transport, 'stop' | 'inspect'>,
+  chunk: NativeChunk,
 ): Promise<boolean> {
-  if (!chunk) return false;
   const processIdentity = {
     pid: chunk.remotePid,
     remotePath: chunk.remotePath,
@@ -364,7 +364,7 @@ export async function stopChunk(
     throw new Error(
       `Android screenrecord ownership could not be confirmed for pid ${chunk.remotePid}`,
     );
-  if (await waitForStopped(transport, processIdentity)) return false;
+  if (await waitForStopped(transport, processIdentity, graceful === 'stopped')) return false;
   const forced = await transport.stop(processIdentity, { force: true });
   if (forced === 'stopped' || forced === 'already-missing') return false;
   throw new Error(`failed to stop Android screenrecord pid ${chunk.remotePid}`);
@@ -382,7 +382,7 @@ async function pullPlayableChunk(
     if (pulled.exitCode === 0 && pulled.playable) return;
     if (pulled.exitCode !== 0 || !(await lacksVideoContainer(sniff, outputPath)))
       everyCopyHadNoContainer = false;
-    if (attempt + 1 < PLAYABLE_PULL_ATTEMPTS) await delay(PLAYABLE_PULL_INTERVAL_MS);
+    if (attempt + 1 < PLAYABLE_PULL_ATTEMPTS) await sleep(PLAYABLE_PULL_INTERVAL_MS);
   }
   if (everyCopyHadNoContainer) throw new AndroidRecordingArtifactLost(remotePath, outputPath);
   throw new AppError('COMMAND_FAILED', 'failed to retrieve playable Android recording', {
@@ -407,24 +407,27 @@ async function lacksVideoContainer(
 }
 
 async function waitForStopped(
-  transport: Transport,
+  transport: Pick<Transport, 'inspect'>,
   processIdentity: Awaited<ReturnType<Transport['start']>>['process'],
+  signaled: boolean,
 ): Promise<boolean> {
   const deadline = performance.now() + GRACEFUL_STOP_TIMEOUT_MS;
   while (true) {
     const state = await transport.inspect(processIdentity);
     if (state === 'missing') return true;
     if (provesAndroidScreenRecordTermination(state)) {
+      // A signaled recorder loses its command line just before it is gone, so read once more. No
+      // other answer lets the caller signal this pid again.
+      if (signaled && state === 'ownership-lost') {
+        await sleep(STOP_POLL_INTERVAL_MS);
+        if ((await transport.inspect(processIdentity)) === 'missing') return true;
+      }
       throw new Error(
         `Android screenrecord ownership could not be confirmed for pid ${processIdentity.pid}`,
       );
     }
     const remaining = deadline - performance.now();
     if (remaining <= 0) return false;
-    await delay(Math.min(STOP_POLL_INTERVAL_MS, remaining));
+    await sleep(Math.min(STOP_POLL_INTERVAL_MS, remaining));
   }
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
