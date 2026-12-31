@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
 #import <mach/mach_time.h>
+#import <mach/mach.h>
 #import <math.h>
 #import <objc/message.h>
 
@@ -286,10 +287,43 @@ static int readPanels(void) {
   return printJSON(@{@"version": @1, @"displays": panels}) ? 0 : 1;
 }
 
+extern mach_port_t bootstrap_port;
+extern kern_return_t bootstrap_look_up(mach_port_t, const char *, mach_port_t *);
+
+typedef struct {
+  mach_msg_header_t header;
+  uint32_t type;            // 0x18: 50 (device orientation changed) | 0x20000 (host flag)
+  uint32_t reserved[11];
+  uint32_t recordInfoSize;  // 0x48: 4
+  uint32_t orientation;     // 0x4c: UIDeviceOrientation 1=portrait 2=upside-down 3=landscape-left 4=landscape-right
+  uint32_t tail[7];
+} OrientationMessage;       // 0x6c bytes
+
+// Single-panel phones need the workspace device-orientation event. The foldable
+// picker can change CoreMotion without rotating the foreground scene.
+static int rotatePhone(NSString *value) {
+  NSNumber *orientation = @{@"portrait": @1, @"landscape-left": @3, @"landscape-right": @4}[value];
+  if (!orientation) return 2;
+  _Static_assert(sizeof(OrientationMessage) == 0x6c, "unexpected GSEvent size");
+  mach_port_t port = 0;
+  kern_return_t k = bootstrap_look_up(bootstrap_port, "PurpleWorkspacePort", &port);
+  if (k != KERN_SUCCESS) return 1;
+  OrientationMessage m = {0};
+  m.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+  m.header.msgh_size = sizeof m;
+  m.header.msgh_remote_port = port;
+  m.header.msgh_id = 0x7b;
+  m.type = 50 | 0x20000; m.recordInfoSize = 4; m.orientation = orientation.unsignedIntValue;
+  k = mach_msg(&m.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, 0, 2000, 0);
+  mach_port_deallocate(mach_task_self(), port);
+  return k == MACH_MSG_SUCCESS ? 0 : 1;
+}
+
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
     NSString *mode = argc >= 2 ? @(argv[1]) : nil;
     if ([mode isEqualToString:@"set"] && argc == 3) return runSet(@(argv[2]));
+    if ([mode isEqualToString:@"rotate-phone"] && argc == 3) return rotatePhone(@(argv[2]));
     if ([mode isEqualToString:@"rotate"] && argc == 3) return runRotate(@(argv[2]));
     if ([mode isEqualToString:@"home"] && argc == 3) return runHome(@(argv[2]));
     if ([mode isEqualToString:@"hinge"] && (argc == 2 || argc == 3)) {
@@ -297,7 +331,7 @@ int main(int argc, const char *argv[]) {
     }
     if ([mode isEqualToString:@"panels"] && argc == 2) return readPanels();
     fprintf(stderr,
-        "Usage: fold-helper set <pose|keyframes-json> | rotate <orientation> | home <1|2> | hinge [window-ms] | panels\n");
+        "Usage: fold-helper set <pose|keyframes-json> | rotate <orientation> | rotate-phone <orientation> | home <1|2> | hinge [window-ms] | panels\n");
     return 2;
   }
 }

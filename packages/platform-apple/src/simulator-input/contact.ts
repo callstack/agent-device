@@ -34,7 +34,7 @@ type InputTarget = Readonly<{
 
 export type SimulatorContact = InputTarget &
   Readonly<{
-    /** Portrait points of the screen. `ms` counts from the touch-down, which is the first point, at 0. */
+    /** App points when viewport is provided, otherwise panel points. `ms` counts from the touch-down, which is the first point, at 0. */
     points: readonly Readonly<{
       x: number;
       y: number;
@@ -44,6 +44,7 @@ export type SimulatorContact = InputTarget &
     /** Ends a scroll so that its content rests where the finger left it. Only the two end points count. */
     settledScroll: boolean;
     sharingPid?: number;
+    viewport?: Readonly<{ width: number; height: number }>;
     rotation?: 'rot90' | 'rot270';
   }>;
 
@@ -294,6 +295,7 @@ function contactPlan(contact: SimulatorContact): string {
     expectedPid,
     sharingPid: contact.sharingPid,
     rotation: contact.rotation,
+    viewport: contact.viewport && [contact.viewport.width, contact.viewport.height],
     points: points.map(({ x, y, ms, additional }) => {
       const row = [ms, x, y];
       if (additional) for (const p of additional) row.push(p.x, p.y);

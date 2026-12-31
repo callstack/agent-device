@@ -649,6 +649,11 @@ export function bindNativeSimulatorInput(
           },
         );
       },
+      setOrientation: async ({ rotation }) => {
+        pending = undefined;
+        const { setAppleSimulatorOrientation } = await import('../foldable/orientation.ts');
+        return setAppleSimulatorOrientation(device, rotation, { signal, allowSinglePanel: true });
+      },
       home: () => createFoldHelper(device).pressHome(1, signal),
       appSwitcher: () => createFoldHelper(device).pressHome(2, signal),
       readAlert: (input) => alert('get', input),
@@ -660,7 +665,8 @@ export function bindNativeSimulatorInput(
           pending = undefined;
           return capture(app, signal);
         },
-        (pid, points) => sendSimulatorContact({ ...target(pid), points, settledScroll: false }),
+        (pid, points, viewport) =>
+          sendSimulatorContact({ ...target(pid), points, viewport, settledScroll: false }),
       ),
       keyboardStatus: async (input) => ({
         kind: 'keyboard',
@@ -723,7 +729,8 @@ export function bindNativeSimulatorInput(
           input,
           signal,
           () => capture(input.target?.appBundleId, signal),
-          (points, pid) => sendSimulatorContact({ ...target(pid), points, settledScroll: true }),
+          (points, pid, viewport) =>
+            sendSimulatorContact({ ...target(pid), points, viewport, settledScroll: true }),
         );
       },
       focusPoint: async ({ point, options, execution }) => {

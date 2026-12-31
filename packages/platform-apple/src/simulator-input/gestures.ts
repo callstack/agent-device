@@ -9,7 +9,7 @@ import type {
 } from '@agent-device/contracts/gesture-runtime';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { type ReasonTable, AppError, discloseDispatch } from '@agent-device/kernel/errors';
-import { inside, portraitOwner } from './owner.ts';
+import { inside, displayOwner } from './owner.ts';
 import type { SimulatorContact } from './contact.ts';
 
 const INPUT_REASONS = {
@@ -30,19 +30,23 @@ function refuse(message: string): never {
 
 export function nativeGestures(
   capture: (app: string) => Promise<SnapshotResult>,
-  send: (pid: number, points: SimulatorContact['points']) => Promise<void>,
+  send: (
+    pid: number,
+    points: SimulatorContact['points'],
+    viewport: { width: number; height: number },
+  ) => Promise<void>,
 ): Omit<GestureRuntimeOperations, 'readDisplayDensity'> {
   async function owner({ options, execution, scope }: GestureViewportInput) {
     const app = options?.appBundleId;
     if (!app || execution?.surface === 'springboard' || scope === 'display')
       refuse('A gesture requires a foreground app session.');
-    const current = portraitOwner(await capture(app), app);
+    const current = displayOwner(await capture(app), app);
     if (
       !current ||
       current.snapshot.keyboard?.kind !== 'absent' ||
       !current.snapshot.keyboard.treeBound
     )
-      refuse('A gesture requires a portrait app with the keyboard hidden.');
+      refuse('A gesture requires an app with the keyboard hidden.');
     return { pid: current.pid, frame: { x: 0, y: 0, ...current.viewport } };
   }
   async function perform({ plan, options, execution }: GesturePlanInput) {
@@ -87,7 +91,7 @@ export function nativeGestures(
       });
       return { ...primary, additional };
     });
-    await send(pid, points);
+    await send(pid, points, frame);
   }
   return {
     gestureViewport: async (input) => (await owner(input)).frame,

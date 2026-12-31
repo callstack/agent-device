@@ -95,15 +95,15 @@ static id ask(id target, const char *selector) {
 }
 
 // The sender survives between gestures. CADisplay caches its orientation until updated.
-static BOOL matchesDisplay(id display, NSString *rotation) {
+static NSString *displayRotation(id display) {
   SEL update = sel_registerName("update");
-  if (![display respondsToSelector:update]) return NO;
+  if (![display respondsToSelector:update]) return nil;
   @try {
     ((void (*)(id, SEL))objc_msgSend)(display, update);
-    return [rotation isEqual:ask(display, "currentOrientation")];
+    return ask(display, "currentOrientation");
   } @catch (NSException *exception) {
     (void)exception;
-    return NO;
+    return nil;
   }
 }
 
@@ -351,19 +351,18 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     }
     promptMs = contactPromptLimit(answered - asked);
   }
-  if (!matchesDisplay(ask(NSClassFromString(@"CADisplay"), "mainDisplay"), rotation)) {
-    outcome.failure = fail(@"orientation-unverified", @"the display orientation does not match the contact; nothing was sent");
-    return outcome;
-  }
+  id display = ask(NSClassFromString(@"CADisplay"), "mainDisplay");
   CFTypeRef cancel = createFrame(&from, screen, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel, false);
 
   // The last steps before the touch-down. The app in front is read here, not taken from an earlier reading.
   readFront();
+  const BOOL oriented = [rotation isEqual:displayRotation(display)];
   // A fresh foreground PID cannot renew an older dialog and button check.
   const double proofAt = dialogReadAt > 0 ? dialogReadAt : atomic_load(&shared.frontAt);
   const double readMs = nowMs() - proofAt;
   CFTypeRef down = createFrame(&from, screen, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerPosition, true);
   if (!cancel || !down) outcome.failure = fail(@"unavailable", @"the touch events could not be created; nothing was sent");
+  else if (!oriented) outcome.failure = fail(@"orientation-unverified", @"the display orientation does not match the contact; nothing was sent");
   else if (atomic_load(&shared.front) != atomic_load(&shared.expected)) {
     outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
   } else if (dialogReadAt > 0 && readMs > kFrontReadLimitMs) {
@@ -404,6 +403,9 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     waitUntil(began + planned);
     const double now = nowMs(), late = now - began - planned;
     outcome.failure = late > kStallLimitMs ? fail(@"host-stalled", @"the host held the contact up; it was cancelled") : stopReason(began);
+    if (!outcome.failure.reason && ![rotation isEqual:displayRotation(display)]) {
+      outcome.failure = fail(@"orientation-unverified", @"the display rotated during contact; the contact was cancelled");
+    }
     if (!outcome.failure.reason && settled && travelAt < 0 && now - began > kStartLimitMs) {
       outcome.failure = fail(@"app-unresponsive", @"the app did not answer after the touch-down; the contact was cancelled");
     }
@@ -497,7 +499,14 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
   if (settled.boolValue && fingers != 1) return NULL;
   id rotation = plan[@"rotation"];
   if (rotation && ((![@"rot90" isEqual:rotation] && ![@"rot270" isEqual:rotation]) ||
-      settled.boolValue || fingers != 1 || rows.count != 2 || plan[@"alert"] || plan[@"sharingPid"])) return NULL;
+      plan[@"alert"] || plan[@"sharingPid"])) return NULL;
+  NSArray *viewport = plan[@"viewport"];
+  CGSize bounds = screen;
+  if (viewport) {
+    if (plan[@"alert"] || plan[@"sharingPid"]) return NULL;
+    if (rotation) bounds = CGSizeMake(screen.height, screen.width);
+    if (![@[@(bounds.width), @(bounds.height)] isEqual:viewport]) return NULL;
+  }
   NSNumber *sharing = plan[@"sharingPid"];
   if (sharing && (![sharing isKindOfClass:NSNumber.class] || sharing.intValue <= 0 ||
       sharing.doubleValue != sharing.intValue || [sharing isEqual:expected] || settled.boolValue ||
@@ -515,11 +524,18 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
     for (size_t i = 0; i < fingers; i++) {
       const size_t offset = 2 * i + 1;
       const double x = [row[offset] doubleValue], y = [row[offset + 1] doubleValue];
-      if (!(x >= 0 && y >= 0 && x < screen.width && y < screen.height)) goto invalid;
-      points[index].positions[i] = (Position){x, y};
+      if (!(x >= 0 && y >= 0 && x < bounds.width && y < bounds.height)) goto invalid;
+      Position point = {x, y};
+      if (viewport && rotation) {
+        point = [rotation isEqual:@"rot90"]
+          ? (Position){y, fmin(screen.height - x, nextafter(screen.height, 0))}
+          : (Position){fmin(screen.width - y, nextafter(screen.width, 0)), x};
+      }
+      points[index].positions[i] = point;
     }
   }
-  if ((sharing || rotation) && (moved(points, &points[1]) || points[1].ms != 20)) goto invalid;
+  if (rotation && !viewport && (settled.boolValue || fingers != 1 || rows.count != 2)) goto invalid;
+  if ((sharing || (rotation && !viewport)) && (moved(points, &points[1]) || points[1].ms != 20)) goto invalid;
   *count = rows.count;
   if (points[*count - 1].ms <= 0 || (settled.boolValue && !moved(points, &points[*count - 1]))) goto invalid;
   return points;
@@ -685,6 +701,21 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
     outcome = plan[@"field"] ? sendFieldKey(plan) : typeText(plan);
     *ready = !outcome.failure.reason;
     return reportLine(outcome);
+  }
+  // Pin the turn before both processes build their cancellation frames.
+  if ([plan isKindOfClass:NSDictionary.class] && plan[@"viewport"]) {
+    NSString *turn = displayRotation(ask(NSClassFromString(@"CADisplay"), "mainDisplay"));
+    if (plan[@"rotation"] || ![@[@"rot0", @"rot90", @"rot270"] containsObject:turn ?: @""]) {
+      outcome.failure = fail(@"orientation-unverified", @"unknown gesture orientation; nothing was sent");
+      return reportLine(outcome);
+    }
+    if (![turn isEqual:@"rot0"]) {
+      NSMutableDictionary *oriented = [plan mutableCopy];
+      oriented[@"rotation"] = turn;
+      plan = oriented;
+      line = [NSJSONSerialization dataWithJSONObject:plan options:0 error:NULL];
+      if (!line) return reportLine(outcome);
+    }
   }
   ContactFrame *points = parsePlan(plan, screen, &count);
   if (!points) {

@@ -1225,8 +1225,7 @@ This does not test custom navigation bars, edge swipes or iPad interaction.
 For a single selector tap in a full-screen landscape app, the bridge converts the
 app point to panel coordinates for the hit test. Both live hits must agree on the
 receiver, orientation, viewport and panel point. The sender refreshes CADisplay
-before contact, including when a parked process handles the next tap. Other
-contacts still require upright portrait.
+before contact, including when a parked process handles the next tap. A stale orientation prevents dispatch.
 
 On a disposable SimLock slim iPhone 17 with iOS 27.0, the fixture requested
 rotation through UIWindowScene. The native CLI selected rows 4 and 2 at rot90,
@@ -1234,7 +1233,26 @@ rotation through UIWindowScene. The native CLI selected rows 4 and 2 at rot90,
 and one selection. A rot270 plan at rot90 returned `orientation-unverified` with
 `delivery: none`. Raw point presses in both landscape directions sent no touch.
 
-This checks app-driven rotation. The foldable orientation picker did not rotate
-this single-panel phone on either a slim or a full simulator. CoreMotion reported
-the requested device orientation while the display stayed in portrait. The native
-backend still refuses the orientation command on this phone.
+### Native orientation and motion
+
+On an iPhone 17 the foldable picker changed CoreMotion while the display stayed
+in portrait. The single-panel helper sends a device orientation event to the
+simulator workspace instead. A separate display read verifies the result.
+
+On a disposable slim iPhone 17 with iOS 27.0, the checkout CLI ran
+`orientation portrait`, `orientation landscape-left`, `orientation landscape-right`
+and `orientation portrait` in order. The lit display reported rot0, rot270,
+rot90 and rot0. Both landscape snapshots measured 874 × 402. Both portrait
+snapshots measured 402 × 874. A down scroll and an up scroll succeeded at each
+step. Settings stayed in portrait and returned `orientation-unverified`.
+
+In each orientation the app recorded two fingers for
+`gesture pan 230 260 -100 -120 500 --pointer-count 2`. Each finger moved by
+the requested delta. Changing orientation during a separate three-second pan
+produced a cancellation in the app and `dispatched: unknown` in the CLI.
+During earlier transitions, captures refused while the app window did not
+fill the display.
+
+A standalone guest probe on iOS 26.2 confirmed both landscape directions and
+portrait on a slim iPhone 17 with a rotating UIKit app and Safari. It did not
+exercise the integrated CLI there.

@@ -34,6 +34,7 @@ export const NATIVE_PHONE_INPUT = [
   'back',
   'home',
   'appSwitcher',
+  'setOrientation',
   'keyboardStatus',
   'keyboardDismiss',
   'keyboardEnter',

@@ -15,7 +15,11 @@ import { AppError } from '@agent-device/kernel/errors';
 import { runAppleRunnerCommand } from '../core/runner-client.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../core/tool-provider.ts';
 import { createAppleInteractor } from '../interactor.ts';
-import { isAppleFoldableSimulator, readFoldablePanelTable } from './orientation.ts';
+import {
+  isAppleFoldableSimulator,
+  readFoldablePanelTable,
+  setAppleSimulatorOrientation,
+} from './orientation.ts';
 import { ensureFoldHelperBinary } from './fold-helper-cache.ts';
 import { IOS_FOLDABLE_ORIENTATION_SETTLE_ATTEMPTS } from '../core/config.ts';
 import { IOS_DEVICE, IOS_SIMULATOR } from '../__tests__/device-fixtures.ts';
@@ -714,3 +718,38 @@ test('a rotation is not routed by a pending panel-table retry', async () => {
   expect(sim.rotations()).toEqual(['landscape-left']);
   expect(mockRunner).not.toHaveBeenCalled();
 });
+
+test.each([true, false])(
+  'native phone rotation uses the lit panel to confirm a landscape flip (rotates: %s)',
+  async (rotates) => {
+    const device = simulator();
+    const sent: string[][] = [];
+    const provider = createLocalAppleToolProvider({
+      runCommand: async (_command, args) => {
+        const mode = args.slice(args.indexOf('spawn') + 3);
+        if (mode[0] !== 'panels') sent.push(mode);
+        const currentOrientation = rotates && sent.length ? 'rot90' : 'rot270';
+        const displays = [{ ...SINGLE_PANEL_DISPLAYS[0], currentOrientation }];
+        return { stdout: JSON.stringify({ version: 1, displays }), stderr: '', exitCode: 0 };
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      const result = withAppleToolProvider(provider, () =>
+        setAppleSimulatorOrientation(device, 'landscape-right', { allowSinglePanel: true }),
+      ).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(await result).toMatchObject(
+        rotates
+          ? { orientation: 'landscape-right' }
+          : {
+              details: { reason: 'orientation-unverified', observedOrientation: 'landscape-left' },
+            },
+      );
+      expect(sent).toEqual([['rotate-phone', 'landscape-right']]);
+      expect(mockRunner).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

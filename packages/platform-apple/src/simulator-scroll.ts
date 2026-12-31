@@ -15,7 +15,7 @@ import {
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { type ReasonTable, AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
-import { inside, portraitOwner } from './simulator-input/owner.ts';
+import { inside, displayOwner } from './simulator-input/owner.ts';
 
 const INPUT_REASONS = {
   // The simulator could not verify a safe scroll path.
@@ -32,7 +32,7 @@ function refuse(reason: string): never {
 }
 
 function scrollFrame(
-  { snapshot: { keyboard }, viewport }: NonNullable<ReturnType<typeof portraitOwner>>,
+  { snapshot: { keyboard }, viewport }: NonNullable<ReturnType<typeof displayOwner>>,
   direction: ScrollDirectionInput['direction'],
 ) {
   const screen = { x: 0, y: 0, ...viewport };
@@ -60,7 +60,11 @@ export async function scrollOnSimulator(
   input: ScrollDirectionInput,
   signal: AbortSignal,
   captureForegroundOwner: () => Promise<SnapshotResult>,
-  send: (points: { x: number; y: number; ms: number }[], expectedPid: number) => Promise<void>,
+  send: (
+    points: { x: number; y: number; ms: number }[],
+    expectedPid: number,
+    viewport: { width: number; height: number },
+  ) => Promise<void>,
 ) {
   signal.throwIfAborted();
   const { direction, options, target } = input;
@@ -72,8 +76,10 @@ export async function scrollOnSimulator(
   assertScrollGestureInput(options);
   const snapshot = await captureForegroundOwner();
   signal.throwIfAborted();
-  const owner = portraitOwner(snapshot, app);
-  if (!owner) refuse('a complete portrait capture of the foreground app is required');
+  const owner = displayOwner(snapshot, app);
+  if (!owner) refuse('a complete capture of the foreground app is required');
+  if (owner.viewport.width > owner.viewport.height && snapshot.keyboard?.kind !== 'absent')
+    refuse('landscape scrolling requires a hidden keyboard');
   const { pid } = owner;
   const { frame, keyboardMinY } = scrollFrame(owner, direction);
   const container = options.containerRect;
@@ -101,6 +107,7 @@ export async function scrollOnSimulator(
       { x: x2, y: y2, ms: travelMs },
     ],
     pid,
+    owner.viewport,
   );
   return decodeScrollDirectionResult({
     ...plan,

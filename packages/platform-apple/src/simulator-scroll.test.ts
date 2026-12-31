@@ -81,7 +81,14 @@ const failures: Record<
       frame: { x: 0, y: 852, width: 390, height: 245 },
     },
   },
-  landscape: { viewport: readSnapshotViewportSize({ width: 844, height: 390 }) },
+  'landscape with keyboard': {
+    keyboard: {
+      kind: 'visible',
+      treeBound: true,
+      frame: { x: 0, y: 210, width: 844, height: 180 },
+    },
+    viewport: readSnapshotViewportSize({ width: 844, height: 390 }),
+  },
   'partial keyboard fact': { keyboard: { kind: 'visibility-only', visible: false } },
 };
 for (const [name, change] of Object.entries(failures)) {

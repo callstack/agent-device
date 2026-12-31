@@ -31,13 +31,13 @@ static CFTypeRef property(CFTypeRef service, CFStringRef key) {
 int main(void) {
   @autoreleasepool {
     TestDisplay *display = [TestDisplay new];
-    assert(!matchesDisplay([NSObject new], @"rot0"));
-    assert(!matchesDisplay(display, @"rot0"));
+    assert(!displayRotation([NSObject new]));
+    assert(![@"rot0" isEqual:displayRotation(display)]);
     for (NSString *rotation in @[@"rot0", @"rot90", @"rot180", @"rot270", @"unknown", @"rot0"]) {
       display.nextOrientation = rotation;
-      assert(matchesDisplay(display, @"rot0") == [rotation isEqual:@"rot0"]);
-      assert(matchesDisplay(display, @"rot90") == [rotation isEqual:@"rot90"]);
-      assert(matchesDisplay(display, @"rot270") == [rotation isEqual:@"rot270"]);
+      assert([@"rot0" isEqual:displayRotation(display)] == [rotation isEqual:@"rot0"]);
+      assert([@"rot90" isEqual:displayRotation(display)] == [rotation isEqual:@"rot90"]);
+      assert([@"rot270" isEqual:displayRotation(display)] == [rotation isEqual:@"rot270"]);
     }
     assert([permissionSubject(@"Allow “Calendar” to use your location?") isEqual:@"Calendar"]);
     assert([permissionSubject(@"“FlowFixture” Would Like to Send You Notifications") isEqual:@"FlowFixture"]);
@@ -142,6 +142,21 @@ int main(void) {
     assert(!parsePlan(rotated, screen, &count));
     rotated[@"rotation"] = @"rot270";
     rotated[@"points"] = @[@[@0,@10,@20],@[@20,@11,@20]];
+    assert(!parsePlan(rotated, screen, &count));
+    rotated[@"viewport"] = @[@844,@390];
+    rotated[@"settled"] = @YES;
+    ContactFrame *swipe = parsePlan(rotated, screen, &count);
+    assert(swipe && count == 2);
+    assert(swipe[0].positions[0].x == 370 && swipe[1].positions[0].y == 11);
+    free(swipe);
+    rotated[@"rotation"] = @"rot90";
+    rotated[@"settled"] = @NO;
+    rotated[@"points"] = @[@[@0,@0,@20,@500,@200],@[@100,@30,@40,@510,@205]];
+    ContactFrame *turnedPair = parsePlan(rotated, screen, &count);
+    assert(turnedPair && turnedPair[0].positions[0].y < 844 && turnedPair[0].positions[0].y > 843);
+    assert(turnedPair[1].positions[1].x == 205 && turnedPair[1].positions[1].y == 334);
+    free(turnedPair);
+    rotated[@"viewport"] = @[@390,@844];
     assert(!parsePlan(rotated, screen, &count));
     for (NSNumber *badPid in @[@13, @0, @1.5]) {
       copyPlan[@"sharingPid"] = badPid;

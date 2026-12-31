@@ -67,13 +67,17 @@ export type SimulatorPanelPayload = { result: { displays: unknown[] } };
 /**
  * The fold helper bound to one simulator. Every mode is a separate `simctl spawn` of the cached
  * binary, so it reaches a simulator in any device set. `setPose`, `rotate`, and `pressHome` only
- * dispatch HID; the reads only observe, so a pose is verified by a process that never sent it.
+ * dispatch events; the reads only observe, so a pose is verified by a process that never sent it.
  */
 export type FoldHelper = Readonly<{
   /** Dispatches a preset pose or a keyframe trajectory through simulator HID. */
   setPose(pose: FoldPose | readonly FoldKeyframe[], signal?: AbortSignal): Promise<void>;
-  /** Dispatches one picker value through the same simulator HID control channel. */
-  rotate(orientation: FoldPickerValue, signal?: AbortSignal): Promise<void>;
+  /** Phone events carry a device orientation. Foldable picker values include a panel offset. */
+  rotate(
+    orientation: FoldPickerValue,
+    signal?: AbortSignal,
+    mode?: 'picker' | 'phone',
+  ): Promise<void>;
   /** Presses the Home button through simulator HID: once for home, twice for the app switcher. */
   pressHome(presses: 1 | 2, signal?: AbortSignal): Promise<void>;
   /**
@@ -151,9 +155,9 @@ export function createFoldHelper(device: DeviceInfo): FoldHelper {
         () => true,
       );
     },
-    async rotate(orientation, signal) {
+    async rotate(orientation, signal, mode) {
       await run(
-        ['rotate', orientation],
+        [mode === 'phone' ? 'rotate-phone' : 'rotate', orientation],
         { signal, timeoutMs: 5_000, failure: ROTATE_FAILURE },
         () => true,
       );

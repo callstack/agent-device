@@ -934,3 +934,38 @@ test('landscape requires a stable panel, matching viewport and single tap', asyn
   await expect(tapPoint(tap)).rejects.toMatchObject(refused);
   expect(delivered).not.toHaveBeenCalled();
 });
+
+test('landscape scroll and pan send app coordinates with the verified viewport', async () => {
+  const size = { width: 844, height: 390 };
+  const b = setup([node], [node], undefined, appBundleId, size);
+  await b.scrollDirection({
+    direction: 'down',
+    target: { appBundleId },
+    options: { releaseBehavior: 'controlled' },
+  });
+  expect(sendSimulatorContact).toHaveBeenLastCalledWith(
+    expect.objectContaining({ viewport: size, settledScroll: true }),
+  );
+  const samples = [
+    { point: { x: 700, y: 100 }, offsetMs: 0 },
+    { point: { x: 600, y: 200 }, offsetMs: 500 },
+  ] as const;
+  await b.performGesturePlan({
+    ...path,
+    plan: {
+      ...path.plan,
+      viewport: { x: 0, y: 0, ...size },
+      pointers: [{ pointerId: 0, samples }],
+    },
+  });
+  expect(sendSimulatorContact).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      viewport: expect.objectContaining(size),
+      points: [
+        { x: 700, y: 100, ms: 0 },
+        { x: 600, y: 200, ms: 500 },
+      ],
+    }),
+  );
+  expect(b.nativeHitTest).not.toHaveBeenCalled();
+});
