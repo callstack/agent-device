@@ -104,6 +104,22 @@ test('overlay burns touches through a cached helper and same-directory temp outp
   );
 });
 
+test('overlay reports a work folder it cannot create as an overlay failure', async () => {
+  const videoPath = path.join(tmpDir, 'missing', 'recording.mp4');
+
+  await expect(
+    overlayRecordingTouches({
+      host: createTestHost(),
+      videoPath,
+      telemetryPath: path.join(tmpDir, 'recording.gesture-telemetry.json'),
+      deadline: startRecordingOverlayBudget(),
+    }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'Failed to add touch overlays to the recording',
+  });
+});
+
 test('overlay removes what a killed helper left and keeps the raw video', async () => {
   const videoPath = path.join(tmpDir, 'recording.mp4');
   const telemetryPath = path.join(tmpDir, 'recording.gesture-telemetry.json');

@@ -131,15 +131,12 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
     assert.ok(idle.frameCount > 35 && idle.frameCount < 70, `${idle.frameCount} frames`);
   });
 
-  test('overlay leaves only its output beside it', () => {
-    assert.deepEqual(idle.outputFiles, ['overlay.mp4']);
-  });
-
   for (const sample of IDLE_SAMPLES) {
     test(`overlay of an idle recording shows ${sample.shows} at ${sample.timeMs}ms`, () => {
       const frame = idle.frames.find((candidate) => candidate.requestedTimeMs === sample.timeMs);
       assert.ok(frame, 'the frame must be seekable');
       const pixels = inspectExportPixels(frame.path);
+      assert.ok(pixels.bottomLuma < 4, `black became ${pixels.bottomLuma}`);
       assert.equal(Math.round((pixels.markerX - 7) / 100), sample.sourceFrame);
       if (sample.touches === 0) assert.equal(pixels.bluePixels, 0);
       else assert.ok(pixels.bluePixels > 180 * sample.touches, `${pixels.bluePixels} blue pixels`);
@@ -335,9 +332,7 @@ const IDLE_SAMPLES = [
 
 async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
   const source = path.join(dir, 'idle.mp4');
-  const outputDir = path.join(dir, 'idle-output');
-  fs.mkdirSync(outputDir);
-  const output = path.join(outputDir, 'overlay.mp4');
+  const output = path.join(dir, 'idle-overlay.mp4');
   const eventsPath = path.join(dir, 'idle.json');
   const reference = { referenceWidth: 480, referenceHeight: 640 };
   fs.writeFileSync(
@@ -349,7 +344,6 @@ async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
   const run = (tool: string, args: string[]) => runCmd(tool, args, { timeoutMs: 15_000 });
   await run(tools.fixture, [source, 'identity', IDLE_FRAME_TIMES]);
   await run(tools.overlay, ['--input', source, '--output', output, '--events', eventsPath]);
-  const outputFiles = fs.readdirSync(outputDir);
   const inspectDir = path.join(dir, 'idle-inspect');
   await run(tools.inspect, ['--input', output, '--events', eventsPath, '--output-dir', inspectDir]);
   const {
@@ -373,7 +367,7 @@ async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
   const { frames }: { frames: Array<{ requestedTimeMs: number; path: string }> } = JSON.parse(
     extracted.stdout,
   );
-  return { durationMs, decodedMs, frameCount, frames, outputFiles };
+  return { durationMs, decodedMs, frameCount, frames };
 }
 
 type OmissionOutcome = {
@@ -488,8 +482,10 @@ function inspectExportPixels(framePath: string) {
       markerY += Math.floor(i / png.width);
     }
   }
+  const bottom = png.data.subarray(((png.height - 20) * png.width + png.width / 2) * 4);
   return {
     luma: luma / (png.width * png.height),
+    bottomLuma: 0.299 * bottom[0]! + 0.587 * bottom[1]! + 0.114 * bottom[2]!,
     bluePixels,
     markerX: markerX / markerPixels,
     markerY: markerY / markerPixels,

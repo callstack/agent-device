@@ -6,10 +6,9 @@ import UniformTypeIdentifiers
 /// Extracts the frames at the requested presentation times from a recording and writes each one as
 /// a PNG, then prints a JSON manifest naming the time each returned image actually carries.
 ///
-/// The caller owns the sampling grid: it passes an explicit, bounded list of times, so this script
-/// never walks a whole clip. `--times` is the whole job description, which keeps the amount of
-/// decoding, the bytes on disk, and the wall clock all bounded by the request rather than by the
-/// recording's length.
+/// The caller owns the sampling grid: it passes an explicit, bounded list of times. That bounds the
+/// decoding and the bytes on disk by the request rather than by the recording's length. Only the
+/// sample times are read for the whole clip, without its picture data.
 ///
 /// Reported times are the generator's *actual* return times, not the ones that were asked for. A
 /// decoder answers a request with the frame it holds at that moment; the manifest says which frame
@@ -78,7 +77,7 @@ func run() throws {
   let indices = Dictionary(grouping: requestedTimesMs.indices) { index in
     let time = CMTime(seconds: requestedTimesMs[index] / 1000, preferredTimescale: 600)
     guard time < asset.duration else { return time }
-    return shownTimes.last { $0 <= time } ?? time
+    return CMTimeMaximum(.zero, shownTimes.last { $0 <= time } ?? time)
   }
   let batch = FrameBatch()
   generator.generateCGImagesAsynchronously(forTimes: indices.keys.sorted().map(NSValue.init(time:))) {

@@ -5,7 +5,7 @@ import Foundation
 let outputURL = URL(fileURLWithPath: CommandLine.arguments[1])
 let transformName = CommandLine.arguments[2]
 // Optional frame times in ms, the last one being the end of the recording. Each frame then moves the
-// red marker right, so a frame names itself.
+// red marker right, so a frame names itself, and the bottom rows are black.
 let customTimes = CommandLine.arguments.count > 3
   ? CommandLine.arguments[3].split(separator: ",").map { Int64($0)! } : nil
 let frameTimes = customTimes.map { $0.dropLast().map { CMTime(value: $0, timescale: 1000) } }
@@ -54,9 +54,10 @@ for (frame, time) in frameTimes.enumerated() {
       let offset = y * stride + x * 4
       let redMarker = x >= markerLeft && x < markerLeft + 15 && y < 25
       base[offset] = 255
-      base[offset + 1] = 245
-      base[offset + 2] = redMarker ? 30 : 245
-      base[offset + 3] = redMarker ? 30 : 245
+      let black = customTimes != nil && y >= height - 40
+      base[offset + 1] = black ? 0 : 245
+      base[offset + 2] = redMarker ? 30 : black ? 0 : 245
+      base[offset + 3] = redMarker ? 30 : black ? 0 : 245
     }
   }
   CVPixelBufferUnlockBaseAddress(buffer, [])

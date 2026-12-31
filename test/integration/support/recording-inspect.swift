@@ -45,6 +45,7 @@ enum InspectError: Error, CustomStringConvertible {
   case invalidArgs(String)
   case missingVideoTrack
   case frameExtractionFailed(String)
+  case sampleReadFailed(String)
 
   var description: String {
     switch self {
@@ -52,7 +53,7 @@ enum InspectError: Error, CustomStringConvertible {
       return message
     case .missingVideoTrack:
       return "Input video does not contain a video track."
-    case .frameExtractionFailed(let message):
+    case .frameExtractionFailed(let message), .sampleReadFailed(let message):
       return message
     }
   }
@@ -157,13 +158,15 @@ func readSamples(of track: AVAssetTrack, in asset: AVAsset) throws -> (count: In
   let reader = try AVAssetReader(asset: asset)
   let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
   reader.add(output)
-  reader.startReading()
+  let readFailure = { InspectError.sampleReadFailed("Failed to read samples: \(String(describing: reader.error))") }
+  guard reader.startReading() else { throw readFailure() }
   var times: [Double] = []
   while let sample = output.copyNextSampleBuffer() {
     guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
     let decode = CMSampleBufferGetDecodeTimeStamp(sample)
     times.append((decode.isNumeric ? decode : CMSampleBufferGetPresentationTimeStamp(sample)).seconds)
   }
+  guard reader.status == .completed else { throw readFailure() }
   return (times.count, ((times.last ?? 0) - (times.first ?? 0)) * 1000)
 }
 

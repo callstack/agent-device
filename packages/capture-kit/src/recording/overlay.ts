@@ -51,10 +51,11 @@ async function exportProcessedVideo(params: {
   // The helper's files, and what a killed export leaves unfinished, stay in a directory of their own.
   // It is a sibling, so adopting the output is a rename.
   const { dir, name, ext } = path.parse(videoPath);
-  const workDir = fs.mkdtempSync(path.join(dir, `.${name}.agent-device-`));
-  const outputPath = path.join(workDir, `overlay${ext || '.mp4'}`);
+  let workDir: string | undefined;
   let exportOverran = false;
   try {
+    workDir = fs.mkdtempSync(path.join(dir, `.${name}.agent-device-`));
+    const outputPath = path.join(workDir, `overlay${ext || '.mp4'}`);
     // The shipped sources, loaded only when a recording is composited.
     const { RECORDING_OVERLAY_SOURCES } =
       await import('@agent-device/host-swift/recording-swift-sources');
@@ -121,7 +122,7 @@ async function exportProcessedVideo(params: {
       cause,
     );
   } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
+    if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
 
