@@ -152,12 +152,12 @@ test('an explicit point carries coordinate intent without a snapshot observation
   const calls: unknown[] = [];
   const device = createInteractionDevice(frozenTreeStaleTargetSnapshot(), {
     tap: async (_context, _point, options) => {
-      calls.push(options?.coordinateTarget);
+      calls.push(options?.tapOrigin);
       assert.equal(options?.pointObservation, undefined);
     },
   });
   await device.interactions.press({ kind: 'point', x: 100, y: 120 }, { session: 'default' });
-  assert.deepEqual(calls, [true]);
+  assert.deepEqual(calls, ['coordinate']);
 });
 
 test('a rescued tap carries no point observation, because the live read measured its point', async () => {
@@ -175,7 +175,7 @@ test('a rescued tap carries no point observation, because the live read measured
     assert.deepEqual(result.point, LIVE_CENTER);
     assert.equal(tapOptions.length, 1);
     assert.equal((tapOptions[0] as { pointObservation?: unknown }).pointObservation, undefined);
-    assert.equal((tapOptions[0] as { coordinateTarget?: true }).coordinateTarget, undefined);
+    assert.equal((tapOptions[0] as { tapOrigin?: string }).tapOrigin, undefined);
   }
 });
 

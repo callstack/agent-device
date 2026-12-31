@@ -423,7 +423,7 @@ function unconfirmedReceiverRefusal(
     node,
     INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
     'could not be confirmed as the element a tap would reach.',
-    `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
+    `${recovery} If it refuses again, inspect with screenshot. Use coordinates only at an uncovered point. Native-only simulators also check the coordinate receiver.`,
   );
 }
 

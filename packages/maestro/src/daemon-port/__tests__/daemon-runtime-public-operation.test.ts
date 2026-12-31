@@ -127,7 +127,11 @@ describe('Maestro public operation projection', () => {
     },
     {
       operation: { kind: 'clickPoint', point: { x: 10, y: 20 }, options: { holdMs: 3000 } },
-      expected: { command: 'click', positionals: ['10', '20'], flags: { holdMs: 3000 } },
+      expected: {
+        command: 'click',
+        positionals: ['10', '20'],
+        flags: { holdMs: 3000, maestro: { projectedTapPoint: true } },
+      },
     },
     {
       operation: {

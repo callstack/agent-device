@@ -334,6 +334,7 @@ function projectPointClick(
     command: 'click',
     positionals: [String(operation.point.x), String(operation.point.y)],
     flags: {
+      maestro: { projectedTapPoint: true },
       ...operation.options,
     },
   };

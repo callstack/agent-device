@@ -105,8 +105,8 @@ export type CoordinateTapTextInputEvidence = Readonly<{
 }>;
 
 export type PressPointOptions = Readonly<{
-  /** Only for explicit coordinates. Element targets can also lack an observation. */
-  coordinateTarget?: true;
+  /** An element can lack an observation. Never infer coordinate intent from its absence. */
+  tapOrigin?: 'coordinate' | 'ref-plan';
   button: 'primary' | 'secondary' | 'middle';
   count: number;
   intervalMs: number;

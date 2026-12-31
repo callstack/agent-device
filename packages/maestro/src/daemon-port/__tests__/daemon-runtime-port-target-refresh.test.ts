@@ -82,6 +82,9 @@ test('falls back to fresh Maestro geometry when atomic iOS dispatch resolves off
     'snapshot',
     'click',
   ]);
+  expect(requests.filter(({ command }) => command === 'click').at(-1)?.flags?.maestro).toEqual({
+    projectedTapPoint: true,
+  });
   expect(requests.filter(({ command }) => command === 'click').at(-1)?.positionals).toEqual([
     '220',
     '122',
@@ -165,7 +168,9 @@ test.each(['ios', 'android'] as const)(
     expect(
       requests.filter(({ command }) => command === 'click').map(({ positionals }) => positionals),
     ).toEqual([['220', '122']]);
-    expect(requests.find(({ command }) => command === 'click')?.flags?.maestro).toBeUndefined();
+    expect(requests.find(({ command }) => command === 'click')?.flags?.maestro).toEqual({
+      projectedTapPoint: true,
+    });
   },
 );
 

@@ -58,11 +58,12 @@ function setup(
     } as const;
     return complete ? attachSnapshotCompleteTree(snapshot, complete) : snapshot;
   });
-  const binding = bindNativeSimulatorInput(ios, new AbortController().signal, {
+  const controller = new AbortController();
+  const binding = bindNativeSimulatorInput(ios, controller.signal, {
     captureForegroundOwner,
     nativeHitTest,
   });
-  return { ...binding, ...binding.operations, nativeHitTest, captureForegroundOwner };
+  return { ...binding, ...binding.operations, nativeHitTest, captureForegroundOwner, controller };
 }
 const refused = { details: { dispatched: 'no' } };
 

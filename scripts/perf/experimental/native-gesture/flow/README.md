@@ -1301,7 +1301,7 @@ simulators on iOS 27.0 with WebKit services enabled.
 2. Verify system ownership separately for permission prompts, remote sheets,
    the Action button, screen lock and unlock. Check the resulting state for
    each operation. Verify VoiceOver state restoration and audit result parity.
-3. Cover keyboard modifiers, repeated taps and coordinate holds.
+3. Cover keyboard modifiers, jitter and double-tap.
    Preserve focus and receiver checks for every event.
 4. Verify iPad window ownership and upside-down mapping. Verify the active
    panel and touchscreen on multi-panel devices before enabling their input.
@@ -1339,7 +1339,19 @@ selected row 4 with `tap 201 338` in portrait. The selector control
 At portrait width 402, x=402 was refused. A 150 ms hold and a count of
 two were also refused. None of the three refusals produced a touch.
 
-Only explicit coordinates get a fresh receiver check at dispatch. A selector
+Explicit coordinates start with a fresh receiver check at dispatch. A selector
 or ref with missing evidence cannot take this path. The app must own the
 named receiver. A second hit must match before contact. These checks do
 not establish which control the user intended or prove activation.
+
+### Repeated taps and coordinate holds, 2026-12-31
+
+On a disposable slim iPhone 17 with iOS 27.0, an 800 ms coordinate hold
+activated the recognizer on row 4 once. Three coordinate taps selected row 4
+three times. Three selector taps selected row 5 three times. Two landscape
+coordinate taps selected row 2 twice. The interval precedes the fresh capture
+and receiver checks, so it is a minimum delay.
+
+In Settings, repeating the General tap stopped after the first navigation.
+The next receiver differed. The error reported one dispatched step and
+unknown delivery. Do not retry the whole sequence.

@@ -200,7 +200,7 @@ async function tapCommand(
       holdMs: options.holdMs,
       jitterPx: options.jitterPx,
       doubleTap: options.doubleTap,
-      ...(options.target.kind === 'point' ? { coordinateTarget: true as const } : {}),
+      ...(options.target.kind === 'point' ? { tapOrigin: 'coordinate' as const } : {}),
       ...(pointObservation ? { pointObservation } : {}),
     });
   } catch (error) {
@@ -317,6 +317,7 @@ async function tapRefPlanCommand(
         toBackendContext(runtime, options),
         member.point,
         {
+          tapOrigin: 'ref-plan',
           button: options.button,
           count: options.count,
           intervalMs: options.intervalMs,

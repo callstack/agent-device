@@ -1,3 +1,4 @@
+import { setTimeout as pause } from 'node:timers/promises';
 import {
   KEYBOARD_PRESS_NAMED_KEYS,
   type KeyboardPress,
@@ -28,6 +29,8 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   type ReasonTable,
   AppError,
+  asAppError,
+  createRequestCanceledError,
   KEYBOARD_DISMISS_REASONS,
   discloseDispatch,
   discloseDispatchAfterSteps,
@@ -479,32 +482,77 @@ export function bindNativeSimulatorInput(
     if (matched.type !== field.type) refuse('field type changed');
     return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
   }
-  async function tapCoordinate(app: string | undefined, point: Point, holdMs: number) {
-    if (!app || app === SPRINGBOARD_BUNDLE_ID || holdMs !== 0)
-      refuse('coordinate taps require an app session and no hold');
-    const { proof, matched } = await receiver(app, point, signal);
+  async function appReceiver(app: string | undefined, point: Point) {
+    if (!app || app === SPRINGBOARD_BUNDLE_ID) refuse('an app session is required');
+    const snapshot = await capture(app, signal, true);
+    const { proof, matched } = await receiver(app, point, signal, snapshot);
+    if (proof.hit.pid !== proof.ownerPid || 'sheetPid' in proof)
+      refuse('coordinates require an app-owned target');
     if (matched.hittable !== true || !namedReceiver(matched))
-      refuse('coordinate target is not interactive');
-    await press(proof, 20);
+      refuse('tap target is not interactive');
+    return proof;
   }
 
-  function verifyTapOptions(
-    options: Parameters<NonNullable<PlatformRuntimeOperations['tapPoint']>>[0]['options'],
-    surface: string | undefined,
-  ) {
+  type TapOptions = Parameters<NonNullable<PlatformRuntimeOperations['tapPoint']>>[0]['options'];
+  function verifyTapOptions(options: TapOptions, surface: string | undefined) {
+    const { count, holdMs, intervalMs } = options;
     if (
       options.button !== 'primary' ||
-      options.count !== 1 ||
-      !Number.isInteger(options.holdMs) ||
-      options.holdMs < 0 ||
-      options.holdMs > MAX_CONTACT_DURATION_MS ||
+      !Number.isInteger(count) ||
+      count < 1 ||
+      count > 200 ||
+      !Number.isInteger(intervalMs) ||
+      intervalMs < 0 ||
+      intervalMs > 10_000 ||
+      !Number.isInteger(holdMs) ||
+      holdMs < 0 ||
+      holdMs > MAX_CONTACT_DURATION_MS ||
       options.doubleTap ||
       options.jitterPx ||
-      options.intervalMs ||
       (options.surface !== undefined && options.surface !== surface)
     )
-      refuse('only single primary taps are supported');
+      refuse('use primary taps without jitter or double-tap');
   }
+
+  async function pressSeries(first: ReceiverProof, { count, intervalMs, holdMs }: TapOptions) {
+    let completed = 0;
+    try {
+      await press(first, holdMs || 20);
+      completed++;
+      while (completed < count) {
+        if (intervalMs) await pause(intervalMs, undefined, { signal });
+        signal.throwIfAborted();
+        const next = await appReceiver(first.app, first.point);
+        if (
+          next.ownerPid !== first.ownerPid ||
+          !samePanelPoint(next.hit.landscape, first.hit.landscape) ||
+          !isSameElement(next.hit.node, first.hit.node)
+        )
+          refuse('receiver changed between taps');
+        await press(next, holdMs || 20);
+        completed++;
+      }
+    } catch (error) {
+      if (!completed) throw error;
+      const cause = signal.aborted
+        ? createRequestCanceledError({ phase: 'simulator-contact' })
+        : asAppError(error);
+      throw discloseDispatchAfterSteps(
+        new AppError(
+          cause.code,
+          `Stopped after ${completed} confirmed contact(s). Next tap: ${cause.message}`,
+          {
+            ...cause.details,
+            retriable: false,
+            hint: 'Check the screen before sending more input.',
+          },
+          cause,
+        ),
+        completed,
+      );
+    }
+  }
+
   async function alert(
     action: import('@agent-device/contracts/alert-contract').AlertAction,
     input: import('@agent-device/contracts/alert-runtime').AlertRuntimeInput,
@@ -768,7 +816,10 @@ export function bindNativeSimulatorInput(
         pending = undefined;
         verifyTapOptions(options, execution?.surface);
         const app = pressOwner(appBundleId, execution?.surface === 'springboard');
-        if (options.coordinateTarget) return tapCoordinate(app, point, options.holdMs);
+        if (options.tapOrigin === 'ref-plan')
+          refuse('press one ref at a time on native-only simulators');
+        if (options.tapOrigin === 'coordinate')
+          return pressSeries(await appReceiver(app, point), options);
         if (
           !proof ||
           !('hit' in proof) ||
@@ -783,10 +834,10 @@ export function bindNativeSimulatorInput(
           (proof.ownerPid !== proof.hit.pid ||
             proof.sheetPid ||
             proof.app === SPRINGBOARD_BUNDLE_ID) &&
-          options.holdMs !== 0
+          (options.holdMs !== 0 || options.count !== 1)
         )
           refuse('web, share sheet and SpringBoard targets support a single tap only');
-        await press(proof, options.holdMs || 20);
+        await pressSeries(proof, options);
         if (proof.sheetPid && proof.hit.pid !== proof.ownerPid) await observeShareNavigation(proof);
       },
       longPressPoint: async ({
