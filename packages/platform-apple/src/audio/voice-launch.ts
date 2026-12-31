@@ -18,7 +18,7 @@ import {
   makeHostTemporaryDirectory,
   removeHostDirectory,
 } from '@agent-device/host-kit/host-file';
-import { type DeviceInfo, resolveDeviceAppleOs } from '@agent-device/kernel/device';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { runAppleToolCommand } from '../core/tool-provider.ts';
 import { runSimctlForDevice } from '../core/simctl-execution.ts';
@@ -40,9 +40,9 @@ export async function forgetVoiceApp(device: DeviceInfo, bundle: string) {
   }
 }
 
-async function microphoneLibrary() {
+async function microphoneLibrary(signal?: AbortSignal) {
   const host = createNativeBuildHost(runAppleToolCommand);
-  const deadline = createNativeBuildDeadline(COLD_TOOLCHAIN_PROBE_TIMEOUT_MS + 40000, undefined);
+  const deadline = createNativeBuildDeadline(COLD_TOOLCHAIN_PROBE_TIMEOUT_MS + 40000, signal);
   const root = join(findProjectRoot(), 'apple', 'voice');
   const [sourceHash, toolchain] = await Promise.all([
     fingerprintNativeBuildSource(host, root, ['microphone.c'], deadline),
@@ -78,22 +78,24 @@ async function microphoneLibrary() {
         budgetMs: 30000,
         label: 'microphone helper',
       });
+      signal?.throwIfAborted();
       if (result.exitCode !== 0)
         throw new AppError('COMMAND_FAILED', 'Could not compile the simulator microphone helper.');
       await runAppleToolCommand('/usr/bin/codesign', ['--sign', '-', '--force', output], {
+        signal,
         timeoutMs: 10000,
       });
     },
   });
 }
 
-export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: string[]) {
-  if (
-    device.kind !== 'simulator' ||
-    resolveDeviceAppleOs(device) !== 'ios' ||
-    !/^([a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]+$/.test(bundle) ||
-    /^com\.apple\./i.test(bundle)
-  ) {
+export async function launchVoiceApp(
+  device: DeviceInfo,
+  bundle: string,
+  args: string[],
+  signal?: AbortSignal,
+) {
+  if (!/^([a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]+$/.test(bundle) || /^com\.apple\./i.test(bundle)) {
     throw new AppError(
       'UNSUPPORTED_OPERATION',
       'Use --voice with your own installed iOS Simulator test app.',
@@ -101,8 +103,10 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
   }
   const dir = await makeHostTemporaryDirectory('agent-device-mic-');
   try {
-    const library = await microphoneLibrary();
+    const library = await microphoneLibrary(signal);
+    signal?.throwIfAborted();
     await forgetVoiceApp(device, bundle);
+    signal?.throwIfAborted();
     await runSimctlForDevice(
       device,
       ['launch', '--terminate-running-process', device.id, bundle, ...args],
@@ -111,12 +115,15 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
           SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR: dir,
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: library.path,
         },
+        signal,
         timeoutMs: 15000,
       },
     );
     await waitForVoiceMarker(
       join(dir, 'ready'),
       'The test app launched without confirming its microphone helper. Check the simulator architecture and app launch logs.',
+      0,
+      signal,
     );
     routes.set(key(device, bundle), dir);
   } catch (error) {
@@ -133,6 +140,7 @@ export async function waitForVoiceMarker(
 ) {
   const deadline = Date.now() + durationMs + 5000;
   while (Date.now() < deadline) {
+    signal?.throwIfAborted();
     if (hostFileExistsSync(path)) return;
     await wait(50, undefined, { signal });
   }

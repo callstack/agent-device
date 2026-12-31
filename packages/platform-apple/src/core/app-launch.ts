@@ -172,7 +172,7 @@ export async function openIosApp(
   const bundleId = options?.appBundleId ?? (await resolveIosApp(device, app));
   if (device.kind === 'simulator') {
     return await launchIosSimulatorApp(device, bundleId, {
-      ...(options?.voice ? { voice: true } : {}),
+      ...(options?.voice ? { voice: true, signal: options.runnerOptions?.signal } : {}),
       ...(launchConsole ? { launchConsole } : {}),
       ...(launchArgs ? { launchArgs } : {}),
       ...(options?.terminateRunningApp ? { terminateRunningApp: true } : {}),
@@ -367,14 +367,14 @@ async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): P
 async function launchIosSimulatorApp(
   device: DeviceInfo,
   bundleId: string,
-  options?: SimulatorLaunchOptions,
+  options?: SimulatorLaunchOptions & { signal?: AbortSignal },
 ): Promise<ApplicationLaunchReport> {
   await assertNotSystemSurfaceHost(bundleId);
   await ensureBootedSimulator(device);
   await prepareIosSimulatorForLaunch(device, { keyboard: true });
 
   if (options?.voice) {
-    await launchVoiceApp(device, bundleId, options.launchArgs ?? []);
+    await launchVoiceApp(device, bundleId, options.launchArgs ?? [], options.signal);
     return {};
   }
   if (restartsSimulatorApp(options)) await forgetVoiceApp(device, bundleId);

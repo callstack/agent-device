@@ -15,21 +15,17 @@ test('only local iOS simulators qualify', () => {
     expect(microphoneFact(target).available).toBe(false);
 });
 
-test.each([
-  [{}, 'mic play'],
-  [{ path: ' ' }, 'mic play'],
-  [{ path: 'hello.aiff', appBundleId: 'org.example.unprepared' }, 'open --voice'],
-] as const)('rejects %j before audio conversion', async (input, message) => {
+test('unprepared sessions fail before audio conversion', async () => {
   await withFakeAppleTool(
     () => '',
     async ({ calls }) => {
       await expect(
         injectMicrophone(
           IOS_TEST_SIMULATOR,
-          input as Parameters<typeof injectMicrophone>[1],
+          { path: 'hello.aiff', appBundleId: 'org.example.unprepared' },
           signal,
         ),
-      ).rejects.toThrow(message);
+      ).rejects.toThrow('open --voice');
       expect(calls).toHaveLength(0);
     },
   );

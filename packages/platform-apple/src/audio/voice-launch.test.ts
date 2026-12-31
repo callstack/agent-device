@@ -4,7 +4,7 @@ import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../core/tool-provider.ts';
-import { IOS_TEST_SIMULATOR, IOS_TEST_DEVICE } from '../core/__tests__/apple-core-stub-helpers.ts';
+import { IOS_TEST_SIMULATOR } from '../core/__tests__/apple-core-stub-helpers.ts';
 import { launchVoiceApp, forgetVoiceApp, voiceDirectory } from './voice-launch.ts';
 import { openIosApp } from '../core/app-launch.ts';
 import { prepareIosSimulatorKeyboardIntros } from '../core/ios-simulator-keyboard.ts';
@@ -28,14 +28,11 @@ vi.mock('../core/ios-simulator-keyboard.ts', () => ({
   prepareIosSimulatorKeyboardIntros: vi.fn(),
 }));
 
-test('refuses system apps and physical devices before running any tools', async () => {
+test('refuses system apps before running any tools', async () => {
   await withFakeAppleTool(
     () => '',
     async ({ calls }) => {
       await expect(launchVoiceApp(IOS_TEST_SIMULATOR, 'com.apple.Preferences', [])).rejects.toThrow(
-        'test app',
-      );
-      await expect(launchVoiceApp(IOS_TEST_DEVICE, 'org.example.test', [])).rejects.toThrow(
         'test app',
       );
       expect(calls).toHaveLength(0);
@@ -220,4 +217,31 @@ test('extracts mono PCM after odd RIFF chunks', () => {
   wrongRate.writeUInt32LE(44100, 24);
   expect(() => singlePlayWav(wrongRate)).toThrow();
   expect(() => singlePlayWav(sampleWav().subarray(0, 55))).toThrow();
+});
+
+test('canceling open --voice during compilation never restarts the app', async () => {
+  const controller = new AbortController();
+  const bundle = 'org.example.cancel';
+  let buildSignal: AbortSignal | undefined;
+  const provider = createLocalAppleToolProvider({
+    runCommand: async (_cmd, args, options) => {
+      if (args.includes('clang')) {
+        buildSignal = options?.signal;
+        controller.abort();
+        writeFileSync(args.at(-1)!, 'test helper');
+      }
+      if (args.includes('launch')) throw new Error('App restarted after cancellation');
+      return { stdout: '', stderr: '', exitCode: 0 };
+    },
+  });
+  await withAppleToolProvider(provider, async () => {
+    const open = openIosApp(IOS_TEST_SIMULATOR, bundle, {
+      appBundleId: bundle,
+      voice: true,
+      runnerOptions: { signal: controller.signal },
+    });
+    await expect(open).rejects.toMatchObject({ name: 'AbortError' });
+    expect(buildSignal?.aborted).toBe(true);
+    expect(voiceDirectory(IOS_TEST_SIMULATOR, bundle)).toBeUndefined();
+  });
 });

@@ -460,7 +460,7 @@ test('provider interactor resolution refuses launch-console before a relaunch cl
   expect(calls).toEqual([]);
 });
 
-test('voice launches only a direct simulator app and passes the opt-in to the interactor', async () => {
+test('voice requires a direct app launch and passes the opt-in to the interactor', async () => {
   const calls: unknown[] = [];
   const params = {
     device: IOS_SIMULATOR,
@@ -472,9 +472,6 @@ test('voice launches only a direct simulator app and passes the opt-in to the in
   };
   await invokeApplicationOpen(params);
   expect(calls).toEqual([expect.objectContaining({ voice: true })]);
-  await expect(invokeApplicationOpen({ ...params, device: LINUX_DEVICE })).rejects.toMatchObject({
-    code: 'UNSUPPORTED_OPERATION',
-  });
   for (const changes of [
     { positionals: [] },
     { positionals: ['https://example.org'] },

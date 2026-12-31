@@ -389,6 +389,12 @@ test(
           taps.map((call) => call.request),
           [IOS_SETTLED_CLICK_TAP],
         );
+        const emptyClip = await daemon.callCommand('mic', ['play', ' '], flags);
+        assert.equal(
+          emptyClip.json?.error?.data?.code,
+          'INVALID_ARGS',
+          JSON.stringify(emptyClip.json),
+        );
         runnerTranscript.assertComplete();
       },
     );

@@ -35,7 +35,6 @@ export async function injectMicrophone(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
-  if (!input.path?.trim()) throw new AppError('INVALID_ARGS', 'Use mic play <file>.');
   const route = input.appBundleId ? voiceDirectory(device, input.appBundleId) : undefined;
   if (!route)
     throw new AppError(
