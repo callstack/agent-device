@@ -46,14 +46,34 @@ export async function longPressHarmony(
   await hdc.runShell(device, ['uitest', 'uiInput', 'longClick', x, y]);
 }
 
+async function sendPacedHarmonyText(
+  hdc: HarmonyHdcRunner,
+  device: DeviceInfo,
+  text: string,
+  delayMs: number,
+  sendFirst: (chunk: string) => Promise<unknown>,
+): Promise<void> {
+  if (delayMs <= 0) {
+    await sendFirst(text);
+    return;
+  }
+  const [first = '', ...rest] = Array.from(text);
+  await sendFirst(first);
+  for (const char of rest) {
+    await sleep(delayMs);
+    await hdc.runShell(device, ['uitest', 'uiInput', 'text', char]);
+  }
+}
+
 export async function typeHarmony(
   hdc: HarmonyHdcRunner,
   device: DeviceInfo,
   text: string,
   delayMs = 0,
 ): Promise<void> {
-  await hdc.runShell(device, ['uitest', 'uiInput', 'text', text]);
-  if (delayMs > 0) await sleep(delayMs);
+  await sendPacedHarmonyText(hdc, device, text, delayMs, (chunk) =>
+    hdc.runShell(device, ['uitest', 'uiInput', 'text', chunk]),
+  );
 }
 
 export async function fillHarmony(
@@ -66,8 +86,9 @@ export async function fillHarmony(
 ): Promise<void> {
   // `inputText` focuses the exact point before writing. It is the supported API 24
   // path and avoids relying on desktop-only Ctrl+A key aliases.
-  await hdc.runShell(device, ['uitest', 'uiInput', 'inputText', x, y, text]);
-  if (delayMs > 0) await sleep(delayMs);
+  await sendPacedHarmonyText(hdc, device, text, delayMs, (chunk) =>
+    hdc.runShell(device, ['uitest', 'uiInput', 'inputText', x, y, chunk]),
+  );
 }
 
 export async function scrollHarmony(
