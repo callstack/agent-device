@@ -1301,9 +1301,31 @@ simulators on iOS 27.0 with WebKit services enabled.
 2. Verify system ownership separately for permission prompts, remote sheets,
    the Action button, screen lock and unlock. Check the resulting state for
    each operation. Verify VoiceOver state restoration and audit result parity.
-3. Cover keyboard modifiers, text delays, repeated taps and coordinate targets.
+3. Cover keyboard modifiers, repeated taps and coordinate targets.
    Preserve focus and receiver checks for every event.
 4. Verify iPad window ownership and upside-down mapping. Verify the active
    panel and touchscreen on multi-panel devices before enabling their input.
 5. Compare end-to-end cold and warm runs with the stock runner on real apps.
    Keep the mode opt-in while the operation matrix has gaps.
+
+### Delayed text input, 2026-12-31
+
+The native-only checkout CLI used a disposable SimLock slim iPhone 17
+on iOS 27.0 with WebKit services enabled.
+
+- A 90 ms fill produced three edits for `A👋🏽龍`. The app measured 117 and
+  129 ms between edits. A 75 ms append produced three edits 100 and 99 ms
+  apart. The delay starts after confirmation. Clearing left the field empty.
+- A secure fill produced eight redacted edits. Return confirmed the fixture
+  value. Replacing selected plain text produced the expected four prefixes.
+- The fixture moved focus 150 ms after the first character during a 600 ms
+  delay. Only the first character arrived. Focus loss and an uppercase filter
+  also stopped delivery after one edit. All three returned `edit-unconfirmed`.
+- A native text view preserved a line break. A single-line web field accepted
+  text with a space. The textarea and contenteditable probes stopped after
+  partial edits. The final implementation rejected both delayed fills before
+  a touch. Both zero-delay replacements succeeded.
+- A three-character fill at 10,000 ms was refused before focus. Admission
+  estimates 50 ms per character plus requested pauses against 16 seconds.
+  This estimate is not a completion deadline. A selected value identical
+  to the first character can prevent proof of the first edit.

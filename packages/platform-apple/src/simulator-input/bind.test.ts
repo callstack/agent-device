@@ -85,7 +85,7 @@ test('typing requires a named foreground app and invalidates outstanding tap pro
   const { querySelector, tapPoint, typeText } = setup();
   const input = { text: 'Café', delayMs: 0, options: { appBundleId } };
   await expect(typeText({ ...input, options: {} })).rejects.toMatchObject(refused);
-  await expect(typeText({ ...input, delayMs: 1 })).rejects.toMatchObject(refused);
+  await expect(typeText({ ...input, delayMs: -1 })).rejects.toMatchObject(refused);
   await expect(typeText({ ...input, options: { appBundleId: 'dev.other' } })).rejects.toMatchObject(
     refused,
   );
@@ -96,6 +96,7 @@ test('typing requires a named foreground app and invalidates outstanding tap pro
   expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13 }),
     input.text,
+    { timing: undefined },
   );
 });
 
@@ -759,6 +760,13 @@ test('a populated WebKit text view uses its own text hit and rechecks multiline 
   b.nativeHitTest.mockResolvedValue({ pid: 42, node: editor });
   vi.mocked(sendSimulatorText).mockClear();
   const text = 'First\nSecond';
+  await expect(b.fillPoint({ ...fill, target: editor, text, delayMs: 10 })).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    ...refused,
+  });
+  expect(delivered).not.toHaveBeenCalled();
+  expect(sendSimulatorText).not.toHaveBeenCalled();
+  b.nativeHitTest.mockClear();
   await b.fillPoint({ ...fill, target: editor, text });
   const at = { x: 35, y: 120 };
   expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
@@ -908,4 +916,20 @@ test('landscape scroll and pan send app coordinates with the verified viewport',
     }),
   );
   expect(b.nativeHitTest).not.toHaveBeenCalled();
+});
+
+test('a delayed fill checks the full budget before a focus tap', async () => {
+  const b = setup([field]);
+  b.nativeHitTest.mockResolvedValue({ ...hit, node: field });
+  vi.mocked(sendSimulatorText).mockClear();
+  await expect(b.fillPoint({ ...fill, delayMs: 10000 })).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+  expect(sendSimulatorText).not.toHaveBeenCalled();
+  await b.fillPoint({ ...fill, delayMs: 75 });
+  expect(delivered).toHaveBeenCalledOnce();
+  expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    fill.text,
+    expect.objectContaining({ timing: expect.objectContaining({ delayMs: 75 }) }),
+  );
 });

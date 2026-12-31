@@ -75,10 +75,12 @@ static NSRange selectionOf(id field) {
   return ((NSRange (*)(id, SEL))objc_msgSend)(field, sel_registerName("selectedTextRange"));
 }
 
-static BOOL inputStopped(void) {
+static BOOL inputStoppedWithin(int timeoutMs) {
   struct pollfd host = {.fd = STDIN_FILENO, .events = POLLIN};
-  return atomic_load(&shared.stop) || poll(&host, 1, 0) != 0;
+  return atomic_load(&shared.stop) || poll(&host, 1, timeoutMs) != 0;
 }
+
+static BOOL inputStopped(void) { return inputStoppedWithin(0); }
 
 static NSString *fieldValue(id field, NSDictionary *identity) {
   NSString *value = ask(field, "value");
@@ -177,6 +179,9 @@ static Outcome typeText(NSDictionary *plan) {
   NSDictionary *fill = plan[@"fill"];
   if (![text isKindOfClass:NSString.class] || (!fill && !text.length) || text.length > 1024 ||
       ![plan[@"expectedPid"] isKindOfClass:NSNumber.class]) return refused;
+  NSNumber *delay = plan[@"delayMs"];
+  if (delay && (![delay isKindOfClass:NSNumber.class] || delay.doubleValue != delay.intValue ||
+                delay.intValue < 0 || delay.intValue > 10000)) return refused;
   NSDictionary *identity = fill ?: plan[@"focus"];
   if ((fill && plan[@"focus"]) || (identity && !validField(identity)) ||
       (!fill && identity && ((!identity[@"webPid"] && !identity[@"multiline"]) || [identity[@"secure"] boolValue]))) return refused;
@@ -240,9 +245,14 @@ static Outcome typeText(NSDictionary *plan) {
   CFTypeRef client = hid.createClient(kCFAllocatorDefault);
   if (!client) return selected ? uncertain : refused;
   Outcome result = selected ? uncertain : refused;
-  const NSUInteger count = secure && text.length ? text.length : 1;
-  for (NSUInteger i = 0; i < count; i++) {
-    NSString *part = secure && text.length ? [text substringWithRange:NSMakeRange(i, 1)] : text;
+  const int delayMs = delay.intValue;
+  const BOOL split = (secure || delayMs) && text.length;
+  NSUInteger offset = 0;
+  do {
+    if (offset && delayMs && inputStoppedWithin(delayMs)) break;
+    NSString *part = text;
+    if (split)
+      part = [text substringWithRange:[text rangeOfComposedCharacterSequenceAtIndex:offset]];
     NSString *expected = emptyWebLine ? part : [value stringByReplacingCharactersInRange:range withString:secure && part.length ? @"•" : part];
     if (!fill && [expected isEqual:value]) break;
     // AX wrappers can cache the old value after a successful edit.
@@ -263,8 +273,10 @@ static Outcome typeText(NSDictionary *plan) {
     } while (!confirmed && nowMs() < deadline && !inputStopped());
     if (!confirmed) break;
     value = expected;
-    if (i + 1 == count) result = complete;
-  }
+    emptyWebLine = NO;
+    offset += part.length;
+    if (offset == text.length) result = complete;
+  } while (offset < text.length);
   CFRelease(client);
   return result;
 }

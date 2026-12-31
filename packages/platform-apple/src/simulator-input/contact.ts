@@ -152,10 +152,42 @@ export async function sendSimulatorFieldKey(
   );
 }
 
+// Estimate paced delivery against the stock replacement window. Reserve time for
+// the focus, selection and value reads around each event, including the last.
+export function simulatorTextTiming(text: string, delayMs: number, field?: FillField) {
+  if (delayMs === 0) return undefined;
+  if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 10_000 || text.length > 1024)
+    throw notSent(
+      new AppError(
+        'INVALID_ARGS',
+        'Use 0–10000 ms between characters and up to 1024 UTF-16 units.',
+      ),
+    );
+  if (field?.multiline && 'webPid' in field)
+    throw notSent(
+      new AppError(
+        'UNSUPPORTED_OPERATION',
+        'Multiline WebKit editors require zero delay. Omit --delay-ms.',
+      ),
+    );
+  const count = Array.from(new Intl.Segmenter().segment(text)).length;
+  const durationMs = Math.max(0, count - 1) * delayMs + count * 50;
+  if (durationMs > 16_000)
+    throw notSent(
+      new AppError(
+        'INVALID_ARGS',
+        'Delayed entry exceeds 16 seconds. Shorten the text or reduce --delay-ms.',
+      ),
+    );
+  return { delayMs, durationMs };
+}
+
 export async function sendSimulatorText(
   target: InputTarget,
   text: string,
-  edit?: { fill: FillField; focus?: never } | { focus: FillField; fill?: never },
+  edit?: ({ fill: FillField; focus?: never } | { focus?: FillField; fill?: never }) & {
+    timing?: ReturnType<typeof simulatorTextTiming>;
+  },
 ): Promise<void> {
   if (!validTarget(target))
     throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
@@ -163,7 +195,17 @@ export async function sendSimulatorText(
   if (focus && (focus.secure || !validField(focus) || (!('webPid' in focus) && !focus.multiline)))
     throw notSent(new AppError('INVALID_ARGS', 'Invalid text focus.'));
   validateSimulatorText(text, fill, focus);
-  await sendPlan(target, JSON.stringify({ expectedPid: target.expectedPid, text, fill, focus }), 0);
+  await sendPlan(
+    target,
+    JSON.stringify({
+      expectedPid: target.expectedPid,
+      text,
+      fill,
+      focus,
+      delayMs: edit?.timing?.delayMs,
+    }),
+    edit?.timing?.durationMs ?? 0,
+  );
 }
 
 export type AlertChoice = {

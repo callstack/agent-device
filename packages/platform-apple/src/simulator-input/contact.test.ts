@@ -12,6 +12,7 @@ import {
   sendSimulatorContact,
   sendSimulatorFieldKey,
   sendSimulatorText,
+  simulatorTextTiming,
   type SimulatorContact,
 } from './contact.ts';
 
@@ -737,3 +738,24 @@ test('prewarm and text use the same leased simulator set', async () => {
   runtime.abort();
   await run.answer('');
 });
+
+test('paced input counts graphemes and sends a single private plan', async () => {
+  const run = helper();
+  const text = '👋🏽é';
+  const timing = simulatorTextTiming(text, 10000);
+  assert.equal(timing?.delayMs, 10000);
+  const typing = sendSimulatorText(TAP, text, { timing });
+  await run.started;
+  assert.deepEqual(JSON.parse(run.sent()), { expectedPid: 42, text, delayMs: 10000 });
+  await run.answer(COMPLETE);
+  await typing;
+});
+test.each([-1, 1.5, Number.NaN, 10001, 10000])(
+  'invalid or excessive delay %s refuses before dispatch',
+  (delay) => {
+    assert.throws(() => simulatorTextTiming('abc', delay), {
+      code: 'INVALID_ARGS',
+      details: { dispatched: 'no' },
+    });
+  },
+);

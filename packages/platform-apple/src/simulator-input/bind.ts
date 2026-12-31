@@ -31,6 +31,7 @@ import {
   prewarmSimulatorInput,
   sendSimulatorContact,
   sendSimulatorText,
+  simulatorTextTiming,
   sendSimulatorFieldKey,
   requestSimulatorAlert,
   validateSimulatorText,
@@ -788,7 +789,6 @@ export function bindNativeSimulatorInput(
         if (
           !app ||
           !field ||
-          delayMs !== 0 ||
           execution?.surface === 'springboard' ||
           allowNonHittableCoordinateFallback ||
           (field.bundleId && field.bundleId !== app) ||
@@ -799,15 +799,16 @@ export function bindNativeSimulatorInput(
           throw discloseDispatch(
             new AppError(
               'UNSUPPORTED_OPERATION',
-              'Native fill needs an identified app field or a labelled WebKit field in the session app and zero delay.',
+              'Native fill needs an identified app field or a labelled WebKit field in the session app.',
             ),
             'no',
           );
         }
         const { ownerPid, tap, fill } = await resolveFill(app, point, field, text);
+        const timing = simulatorTextTiming(text, delayMs, fill);
         if (tap) await press(tap, 50);
         try {
-          await sendSimulatorText(target(ownerPid), text, { fill });
+          await sendSimulatorText(target(ownerPid), text, { fill, timing });
         } catch (error) {
           throw discloseDispatchAfterSteps(error, tap ? 1 : 0);
         }
@@ -815,12 +816,9 @@ export function bindNativeSimulatorInput(
       typeText: async ({ text, delayMs, options, execution }) => {
         pending = undefined;
         const app = options?.appBundleId;
-        if (!app || delayMs !== 0 || execution?.surface === 'springboard') {
+        if (!app || execution?.surface === 'springboard') {
           throw discloseDispatch(
-            new AppError(
-              'UNSUPPORTED_OPERATION',
-              'Native typing requires an app session and zero delay.',
-            ),
+            new AppError('UNSUPPORTED_OPERATION', 'Native typing requires an app session.'),
             'no',
           );
         }
@@ -843,8 +841,14 @@ export function bindNativeSimulatorInput(
           const field = focusedField(owner.snapshot, pid);
           if (!field || field.secure || (!('webPid' in field) && !field.multiline))
             refuse('typing requires one focused, non-secure editor');
-          await sendSimulatorText(target(pid), text, { focus: field });
-        } else await sendSimulatorText(target(pid), text);
+          await sendSimulatorText(target(pid), text, {
+            focus: field,
+            timing: simulatorTextTiming(text, delayMs, field),
+          });
+        } else
+          await sendSimulatorText(target(pid), text, {
+            timing: simulatorTextTiming(text, delayMs),
+          });
       },
       querySelector: async (input) => {
         const candidate = pending;
