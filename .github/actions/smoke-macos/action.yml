@@ -104,7 +104,7 @@ runs:
           packages/platform-apple/src/simulator-input/build-native.test.ts
           packages/platform-apple/src/native-ax/hit-test-native-client.test.ts
           packages/platform-apple/src/foldable/fold-helper-cache.test.ts
-          packages/platform-apple/src/foldable/simulator-hid-native.test.ts
+          packages/platform-apple/src/foldable/fold-helper-native.test.ts
           packages/host-swift/src/__tests__/swift-cache-recording-scripts.test.ts
         )
         for proof in "${proofs[@]}"; do
