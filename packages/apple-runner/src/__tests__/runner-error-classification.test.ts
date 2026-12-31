@@ -586,7 +586,8 @@ test('runner_endpoint_probe_exhausted is decided by the typed reason, not the me
 
 // An `accept` or `dismiss` that activated no button is a no-dispatch refusal; the two codes that
 // follow the one activation keep their wire spellings and disclose an unconfirmed window so no
-// caller reads a post-press timeout as a refusal that pressed nothing (#6131).
+// caller reads a post-press timeout as a refusal that pressed nothing (#6131). A legacy runner
+// used those two codes before activation too, so the reason needs the activation mark.
 test('an alert accept or dismiss discloses whether the button was activated', () => {
   const unactivated = classifyRunnerReportedError('ALERT_NOT_ACTIVATED');
   assert.equal(unactivated.code, 'ALERT_NOT_ACTIVATED');
@@ -594,11 +595,21 @@ test('an alert accept or dismiss discloses whether the button was activated', ()
   assert.equal(unactivated.details.dispatched, 'no');
   assert.equal(unactivated.details.reason, undefined);
   for (const code of ['ALERT_DEADLINE_EXCEEDED', 'ALERT_CONFIRMATION_UNAVAILABLE'] as const) {
-    const activated = classifyRunnerReportedError(code);
+    const activated = classifyRunnerReportedError(code, undefined, {
+      alertButtonActivated: true,
+    });
     assert.equal(activated.code, code);
     assert.equal(activated.details.runnerErrorCode, code);
     assert.equal(activated.details.dispatched, 'unknown');
     assert.equal(activated.details.reason, 'alert-window-expired');
+    const legacy = classifyRunnerReportedError(code);
+    assert.equal(legacy.code, code);
+    assert.equal(legacy.details.dispatched, 'unknown');
+    assert.equal(legacy.details.reason, undefined);
+    const unconfirmedLegacy = classifyRunnerReportedError(code, undefined, {
+      alertButtonActivated: false,
+    });
+    assert.equal(unconfirmedLegacy.details.reason, undefined);
   }
 });
 

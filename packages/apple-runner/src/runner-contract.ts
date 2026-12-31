@@ -7,6 +7,7 @@ import {
   type DispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import type { ALERT_REFUSAL_REASONS } from '@agent-device/contracts/alert-contract';
 import crypto from 'node:crypto';
 import type {
   RunnerCommand,
@@ -151,6 +152,8 @@ const BACK_SWIPE_NO_CHANGE_RUNNER_CODE: RunnerTableErrorCode = 'BACK_SWIPE_NO_CH
 export type RunnerErrorCodeRow = Readonly<{
   dispatched: DispatchDisclosure;
   reason?: string;
+  /** The reason requires the runner's alert failure to confirm the one button activation. */
+  requiresAlertButtonActivated?: true;
   diagnosticOnly?: Readonly<{
     retriable?: boolean;
     wireCode?: AppErrorCode;
@@ -268,9 +271,18 @@ export const RUNNER_ERROR_CODES = {
   // The one alert activation went out and the confirmation window ended without proving the
   // alert gone or replacing it: the deadline ran out, or the presentation could not be read.
   // The press may have landed, so the alert state stays unknown (#6131). Both codes keep their
-  // prior wire spellings and share the prompt-confirm refusal reason the Android tree driver uses.
-  ALERT_DEADLINE_EXCEEDED: { dispatched: 'unknown', reason: 'alert-window-expired' },
-  ALERT_CONFIRMATION_UNAVAILABLE: { dispatched: 'unknown', reason: 'alert-window-expired' },
+  // prior wire spellings. A legacy runner used them before activation too, so the shared reason
+  // publishes only when the failure confirms the activation; without that mark it stays unknown.
+  ALERT_DEADLINE_EXCEEDED: {
+    dispatched: 'unknown',
+    reason: 'alert-window-expired' satisfies typeof ALERT_REFUSAL_REASONS.windowExpired.reason,
+    requiresAlertButtonActivated: true,
+  },
+  ALERT_CONFIRMATION_UNAVAILABLE: {
+    dispatched: 'unknown',
+    reason: 'alert-window-expired' satisfies typeof ALERT_REFUSAL_REASONS.windowExpired.reason,
+    requiresAlertButtonActivated: true,
+  },
   // A coordinate `fill` whose point identified no text input (#1721). The synthesized first-responder
   // replacement this route would otherwise take has no element, so its clear and its typed text reach
   // whichever field already holds focus. The refusal answers before the focus tap.
@@ -461,6 +473,7 @@ export type RunnerReportedErrorReason = {
 export type RunnerErrorCodeRowView = Readonly<{
   dispatched: DispatchDisclosure;
   reason?: RunnerReportedErrorReason;
+  requiresAlertButtonActivated?: true;
   diagnosticOnly?: Readonly<{ retriable?: boolean; wireCode?: AppErrorCode }>;
 }>;
 
@@ -489,10 +502,16 @@ export type RunnerReportedErrorClass = Readonly<{
 export function classifyRunnerReportedError(
   runnerErrorCode: string | undefined,
   scrubText?: (text: string) => string,
+  evidence?: Readonly<{ alertButtonActivated?: boolean }>,
 ): RunnerReportedErrorClass {
   const row = runnerErrorCodeRow(runnerErrorCode);
   // A code the table does not declare carries no dispatch evidence, so it publishes `unknown`.
   const dispatched = row?.dispatched ?? 'unknown';
+  const reason =
+    row?.reason !== undefined &&
+    (row.requiresAlertButtonActivated !== true || evidence?.alertButtonActivated === true)
+      ? row.reason
+      : undefined;
   return Object.freeze({
     code:
       row?.diagnosticOnly !== undefined
@@ -504,7 +523,7 @@ export function classifyRunnerReportedError(
           ? runnerErrorCode
           : (scrubText?.(runnerErrorCode) ?? runnerErrorCode),
       ...(row?.diagnosticOnly?.retriable === true ? { retriable: true as const } : {}),
-      ...(row?.reason === undefined ? {} : { reason: row.reason }),
+      ...(reason === undefined ? {} : { reason }),
       dispatched,
     }),
   });
@@ -519,6 +538,7 @@ export type RunnerResponsePayload = {
     dismissControls?: unknown;
     alertTitle?: unknown;
     alertButtons?: unknown;
+    alertButtonActivated?: unknown;
     barTitleBefore?: unknown;
     barTitleAfter?: unknown;
   };
@@ -661,7 +681,9 @@ export function buildRunnerResponseError(
   const errorMessage =
     typeof payload.error?.message === 'string' ? text(payload.error.message) : undefined;
   const hint = typeof payload.error?.hint === 'string' ? text(payload.error.hint) : undefined;
-  const classification = classifyRunnerReportedError(runnerErrorCode, text);
+  const classification = classifyRunnerReportedError(runnerErrorCode, text, {
+    alertButtonActivated: payload.error?.alertButtonActivated === true,
+  });
   const dismissControls = readBackDismissControls(runnerErrorCode, payload.error).filter(
     (control) => !diagnostics || diagnostics.scrubPayload(control) === control,
   );

@@ -62,53 +62,41 @@ extension RunnerTests {
     )
   }
 
-  private struct AlertFailure {
-    let code: String
-    let message: String
-  }
-
-  /// The failure an unfinished verification names, or nil when the verification completed. Only an
-  /// activated attempt publishes the two post-press codes; every exit before the one activation
-  /// publishes `ALERT_NOT_ACTIVATED`, so callers branch on the dispatch disclosure instead of prose.
-  private func alertFailure(
-    _ verification: RunnerAlertVerification,
+  /// The one refusal for an alert `accept` or `dismiss` that stopped before any button was pressed.
+  /// `cause` completes `alert <action> ...`; a refusal that already carries its own message and
+  /// hint passes them through `refusal`.
+  func alertNotActivatedResponse(
+    cause: String,
     action: String,
-    activated: Bool
-  ) -> AlertFailure? {
-    switch verification {
-    case .disappeared, .presentationChanged:
-      return nil
-    case .timedOut:
-      return AlertFailure(
-        code: activated
-          ? RunnerWireErrorCode.alertDeadlineExceeded
-          : RunnerWireErrorCode.alertNotActivated,
-        message: "alert \(action) exhausted its deadline"
-      )
-    case .unconfirmed:
-      return AlertFailure(
-        code: activated
-          ? RunnerWireErrorCode.alertConfirmationUnavailable
-          : RunnerWireErrorCode.alertNotActivated,
-        message: "alert \(action) could not read the alert presentation"
-      )
-    }
+    refusal: ErrorPayload? = nil
+  ) -> Response {
+    Response(ok: false, error: ErrorPayload(
+      code: RunnerWireErrorCode.alertNotActivated,
+      message: refusal?.message ?? "alert \(action) \(cause)",
+      hint: refusal?.hint ?? RunnerTests.alertNoButtonActivatedHint
+    ))
   }
 
   func alertVerificationResponse(
     _ verification: RunnerAlertVerification,
-    action: String,
-    activated: Bool
+    action: String
   ) -> Response {
-    guard let failure = alertFailure(verification, action: action, activated: activated) else {
+    switch verification {
+    case .disappeared, .presentationChanged:
       return Response(ok: true, data: DataPayload(message: action == "accept" ? "accepted" : "dismissed"))
+    case .timedOut, .unconfirmed:
+      let code = verification == .timedOut
+        ? RunnerWireErrorCode.alertDeadlineExceeded
+        : RunnerWireErrorCode.alertConfirmationUnavailable
+      let message = verification == .timedOut
+        ? "alert \(action) exhausted its deadline"
+        : "alert \(action) could not read the alert presentation"
+      return Response(ok: false, error: ErrorPayload(
+        code: code,
+        message: message,
+        hint: "The button was activated once. Inspect the current alert before deciding on another action.",
+        alertButtonActivated: true
+      ))
     }
-    return Response(ok: false, error: ErrorPayload(
-      code: failure.code,
-      message: failure.message,
-      hint: activated
-        ? "The button was activated once. Inspect the current alert before deciding on another action."
-        : RunnerTests.alertNoButtonActivatedHint
-    ))
   }
 }

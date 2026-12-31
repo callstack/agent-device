@@ -161,17 +161,30 @@ extension RunnerTests {
   }
 
   @MainActor
-  func testAlertVerificationResponseKeepsActivatedAndUnactivatedOutcomesApart() {
-    let unactivatedTimeout = alertVerificationResponse(.timedOut, action: "accept", activated: false)
-    XCTAssertEqual(unactivatedTimeout.error?.code, RunnerWireErrorCode.alertNotActivated)
-    XCTAssertEqual(unactivatedTimeout.error?.hint, RunnerTests.alertNoButtonActivatedHint)
-    let unactivatedPresentation = alertVerificationResponse(.unconfirmed, action: "dismiss", activated: false)
-    XCTAssertEqual(unactivatedPresentation.error?.code, RunnerWireErrorCode.alertNotActivated)
-    XCTAssertEqual(unactivatedPresentation.error?.hint, RunnerTests.alertNoButtonActivatedHint)
-    let activatedTimeout = alertVerificationResponse(.timedOut, action: "accept", activated: true)
+  func testAlertResponsesSeparateNotActivatedAndActivatedOutcomes() {
+    let deadline = alertNotActivatedResponse(cause: "exhausted its deadline", action: "accept")
+    XCTAssertEqual(deadline.error?.code, RunnerWireErrorCode.alertNotActivated)
+    XCTAssertEqual(deadline.error?.message, "alert accept exhausted its deadline")
+    XCTAssertEqual(deadline.error?.hint, RunnerTests.alertNoButtonActivatedHint)
+    let presentation = alertNotActivatedResponse(
+      cause: "could not read the alert presentation", action: "dismiss"
+    )
+    XCTAssertEqual(presentation.error?.code, RunnerWireErrorCode.alertNotActivated)
+    XCTAssertEqual(presentation.error?.message, "alert dismiss could not read the alert presentation")
+    let refusal = ErrorPayload(
+      message: "alert accept is supported on tvOS only when the requested element is focused",
+      hint: "Move focus to the target element first, then retry."
+    )
+    let unsupported = alertNotActivatedResponse(cause: "unused", action: "accept", refusal: refusal)
+    XCTAssertEqual(unsupported.error?.code, RunnerWireErrorCode.alertNotActivated)
+    XCTAssertEqual(unsupported.error?.message, refusal.message)
+    XCTAssertEqual(unsupported.error?.hint, refusal.hint)
+    let activatedTimeout = alertVerificationResponse(.timedOut, action: "accept")
     XCTAssertEqual(activatedTimeout.error?.code, RunnerWireErrorCode.alertDeadlineExceeded)
-    let activatedPresentation = alertVerificationResponse(.unconfirmed, action: "dismiss", activated: true)
+    XCTAssertEqual(activatedTimeout.error?.alertButtonActivated, true)
+    let activatedPresentation = alertVerificationResponse(.unconfirmed, action: "dismiss")
     XCTAssertEqual(activatedPresentation.error?.code, RunnerWireErrorCode.alertConfirmationUnavailable)
+    XCTAssertEqual(activatedPresentation.error?.alertButtonActivated, true)
   }
 
   @MainActor
@@ -274,6 +287,27 @@ extension RunnerTests {
     }
     XCTAssertEqual(message, refusal.message)
     XCTAssertEqual(hint, refusal.hint)
+    XCTAssertTrue(app.alerts.firstMatch.exists)
+    XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
+  }
+
+  /// An activation refused before its tap reports ALERT_NOT_ACTIVATED with the refusal's message and hint.
+  @MainActor
+  func testAlertActivationUnsupportedReportsNotActivated() throws {
+    defer { tearDownReplacementAlert() }
+    let alert = try launchReplacementAlert()
+    let restore = try makeSimulatorHIDTapUnavailable()
+    defer { restore() }
+
+    let response = try handleAlert(
+      alert, action: "accept", deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
+    )
+
+    let refusal = Self.simulatorHIDTapRefusal(reason: Self.stubbedSimulatorHIDTapFailure)
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotActivated)
+    XCTAssertEqual(response.error?.message, refusal.message)
+    XCTAssertEqual(response.error?.hint, refusal.hint)
     XCTAssertTrue(app.alerts.firstMatch.exists)
     XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
   }
