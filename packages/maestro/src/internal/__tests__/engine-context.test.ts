@@ -58,6 +58,8 @@ test('keeps a value ending in a backslash apart from a later variable', () => {
   expect(() => context.resolve('${P}')).toThrow('Maestro variable "NAME" is not defined.');
   context.enter({ NAME: 'a.txt' });
   expect(context.resolve('${P}')).toBe(String.raw`C:\tmp\a.txt`);
+  context.enter({ FILE: '${DIR}${NAME}' });
+  expect(context.values.FILE).toBe(String.raw`C:\tmp\a.txt`);
 });
 
 test.each([

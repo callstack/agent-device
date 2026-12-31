@@ -135,8 +135,11 @@ function resolveValue(
       failOnUnresolved,
     );
     // A trailing backslash would escape a `${` that stays unresolved after it.
-    const escapesNext = resolved.endsWith('\\') && value.startsWith('${', offset + match.length);
-    return !failOnUnresolved && escapesNext ? match : resolved;
+    const escapesNext =
+      !failOnUnresolved &&
+      resolved.endsWith('\\') &&
+      resolveValue(value.slice(offset + match.length), values, resolving, false).startsWith('${');
+    return escapesNext ? match : resolved;
   });
   if (failOnUnresolved) assertNoUnsupportedInterpolation(value.replaceAll(variable, '$1'));
   return resolved;
