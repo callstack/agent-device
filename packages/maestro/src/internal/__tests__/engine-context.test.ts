@@ -52,6 +52,29 @@ test('rejects cyclic references instead of recursing indefinitely', () => {
 });
 
 test.each([
+  ['\\${USER}', '${USER}'],
+  ['\\${MISSING} for ${USER}', '${MISSING} for Ada'],
+  ['\\${1 + 1}', '${1 + 1}'],
+  ['\\\\${USER}', '\\${USER}'],
+  ['\\$${USER}', String.raw`\$Ada`],
+  ['${LITERAL}', '${USER}'],
+])('resolves escaped interpolation %s', (value, expected) => {
+  const context = createMaestroExecutionContext();
+  context.enter({ USER: 'Ada', LITERAL: '\\${USER}' });
+
+  expect(context.resolve(value)).toBe(expected);
+});
+
+test.each(['${FOLDER}${1 + 1}', '${${FOLDER}}'])(
+  'rejects unsupported interpolation %s next to a value ending in a backslash',
+  (value) => {
+    const context = createMaestroExecutionContext({ FOLDER: 'reports\\' });
+
+    expect(() => context.resolve(value)).toThrow(/unresolved or unsupported/);
+  },
+);
+
+test.each([
   '${MISSING}',
   '${1 + 1}',
   '${true}',
