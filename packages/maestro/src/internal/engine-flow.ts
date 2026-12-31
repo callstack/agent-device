@@ -12,7 +12,7 @@ import type {
   MaestroRunFlowCommand,
   MaestroRunFlowCondition,
 } from './program-ir.ts';
-import type { MaestroExecutionContext } from './engine-context.ts';
+import { hasLiveInterpolation, type MaestroExecutionContext } from './engine-context.ts';
 import { tryEvaluateMaestroBooleanExpression } from './engine-expression.ts';
 import { isMaestroConditionTruthy, isMaestroScriptResultTruthy } from './engine-truthiness.ts';
 import { type MaestroEngineOptions, type MaestroObservationCondition } from './engine-types.ts';
@@ -153,7 +153,7 @@ export async function conditionTruthMatches(
   const restricted = tryEvaluateMaestroBooleanExpression(deferred, options.platform);
   if (restricted !== undefined) return restricted;
   const resolved = resolveWithoutScript(truth, context);
-  if (resolved !== undefined && !/(?<!\\)\$\{/.test(deferred)) {
+  if (resolved !== undefined && !hasLiveInterpolation(deferred)) {
     return isMaestroConditionTruthy(resolved);
   }
   assertMaestroScriptsTrusted(options, field);

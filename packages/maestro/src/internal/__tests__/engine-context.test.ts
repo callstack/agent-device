@@ -51,6 +51,15 @@ test('rejects cyclic references instead of recursing indefinitely', () => {
   expect(() => context.resolve('${FIRST}')).toThrow(/cyclic reference/i);
 });
 
+test('keeps a value ending in a backslash apart from a later variable', () => {
+  const context = createMaestroExecutionContext();
+  context.enter({ DIR: 'C:\\tmp\\', P: '${DIR}${NAME}' });
+
+  expect(() => context.resolve('${P}')).toThrow('Maestro variable "NAME" is not defined.');
+  context.enter({ NAME: 'a.txt' });
+  expect(context.resolve('${P}')).toBe(String.raw`C:\tmp\a.txt`);
+});
+
 test.each([
   ['\\${USER}', '${USER}'],
   ['\\${MISSING} for ${USER}', '${MISSING} for Ada'],

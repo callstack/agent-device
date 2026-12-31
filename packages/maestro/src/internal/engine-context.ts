@@ -119,7 +119,7 @@ function resolveValue(
   failOnUnresolved = true,
 ): string {
   const variable = /(?<!\\)\$\{([A-Za-z_][A-Za-z0-9_.]*)\}/g;
-  const resolved = value.replaceAll(variable, (match, key: string) => {
+  const resolved = value.replaceAll(variable, (match, key: string, offset: number) => {
     if (!Object.hasOwn(values, key)) {
       if (!failOnUnresolved) return match;
       throw new AppError('INVALID_ARGS', `Maestro variable "${key}" is not defined.`);
@@ -134,10 +134,17 @@ function resolveValue(
       new Set([...resolving, key]),
       failOnUnresolved,
     );
-    return resolved;
+    // A trailing backslash would escape a `${` that stays unresolved after it.
+    const escapesNext = resolved.endsWith('\\') && value.startsWith('${', offset + match.length);
+    return !failOnUnresolved && escapesNext ? match : resolved;
   });
   if (failOnUnresolved) assertNoUnsupportedInterpolation(value.replaceAll(variable, '$1'));
   return resolved;
+}
+
+/** Whether `value` holds a `${` that no backslash escapes. */
+export function hasLiveInterpolation(value: string): boolean {
+  return /(?<!\\)\$\{/.test(value);
 }
 
 // Scoped values are resolved again when used, so only the final result drops the backslash.
