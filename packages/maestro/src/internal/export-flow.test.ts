@@ -45,6 +45,16 @@ screenshot "./artifacts/checkout"
     ]);
   });
 
+  test('joins all type arguments and preserves spaces inside quoted text', () => {
+    const result = exportReplayScriptToMaestro(`type Buy oat milk
+type "New York" "City  Hall"
+`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([
+      [{ inputText: 'Buy oat milk' }, { inputText: 'New York City  Hall' }],
+    ]);
+  });
+
   test('preserves trailing blank lines in both the config and the last command', () => {
     const result = exportReplayScriptToMaestro(String.raw`env NOTE="First\n\n"
 type "Draft\n\n"
