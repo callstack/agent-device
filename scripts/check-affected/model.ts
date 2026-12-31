@@ -486,7 +486,6 @@ const ownsAppleRunnerBuildSource = (file: string): boolean =>
   file.startsWith('apple/runner/') ||
   file.startsWith('apple/snapshot-presentation/') ||
   file.startsWith('apple/snapshot-bridge/') ||
-  file === 'apple/simulator-input/SimulatorHID.h' ||
   (file.startsWith('packages/apple-runner/src/') && !file.includes('/__tests__/')) ||
   file.endsWith('.swift');
 
@@ -526,7 +525,8 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     check: 'swift-runner-ios',
     rule: 'own:swift',
     detail: 'Swift runner sources require the iOS XCUITest build',
-    owns: ownsAppleRunnerBuildSource,
+    owns: (file) =>
+      file === 'apple/simulator-input/SimulatorHID.h' || ownsAppleRunnerBuildSource(file),
   },
   {
     check: 'swift-runner-macos',
