@@ -383,6 +383,7 @@ test('reads an exiting recorder again at once when the first read outlasts the d
     );
     await vi.advanceTimersByTimeAsync(0);
     await expect(stopping).resolves.toBe(false);
+    expect(inspects).toBe(2);
     expect(setTimeoutSpy.mock.calls.map(([, ms]) => ms)).toEqual([0]);
     expect(stops).toEqual([{}]);
   } finally {
