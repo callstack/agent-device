@@ -252,6 +252,67 @@ test('forces only after the full ten-second identity polling window remains aliv
   }
 });
 
+test('keeps the ten-second force-stop deadline when each identity inspect is slow', async () => {
+  vi.useFakeTimers();
+  try {
+    const startedAt = Date.now();
+    const forcedAt: number[] = [];
+    const transport = {
+      stop: async (_process: unknown, options?: { force?: boolean }) => {
+        if (options?.force) forcedAt.push(Date.now() - startedAt);
+        return 'stopped' as const;
+      },
+      inspect: async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 280));
+        return 'owned-alive' as const;
+      },
+    } as never;
+    const stopping = stopChunk(transport, {
+      index: 1,
+      remotePath: '/sdcard/agent-device-recording-2.mp4',
+      remotePid: '42',
+      remoteStartTime: '7',
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(stopping).resolves.toBe(false);
+    expect(forcedAt).toHaveLength(1);
+    expect(forcedAt[0]).toBeGreaterThanOrEqual(10_000);
+    expect(forcedAt[0]).toBeLessThanOrEqual(10_560);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('refuses to force-signal when ownership is lost while waiting for exit', async () => {
+  vi.useFakeTimers();
+  try {
+    const stops: Array<{ force?: boolean }> = [];
+    const states = ['owned-alive', 'foreign-writer'] as const;
+    let inspects = 0;
+    const transport = {
+      stop: async (_process: unknown, options?: { force?: boolean }) => {
+        stops.push(options ?? {});
+        return 'stopped' as const;
+      },
+      inspect: async () => states[inspects++],
+    } as never;
+    const refused = expect(
+      stopChunk(transport, {
+        index: 1,
+        remotePath: '/sdcard/agent-device-recording-2.mp4',
+        remotePid: '42',
+        remoteStartTime: '7',
+      }),
+    ).rejects.toThrow('ownership could not be confirmed');
+    await vi.advanceTimersByTimeAsync(100);
+    await refused;
+    expect(inspects).toBe(2);
+    expect(stops).toEqual([{}]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('retries a pulled MP4 until its moov is playable and retains remote evidence on exhaustion', async () => {
   vi.useFakeTimers();
   try {
