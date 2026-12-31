@@ -28,18 +28,27 @@ function summarize(findings: AuditFinding[]): string[] {
   return findings.map((finding) => `${finding.kind} ${finding.ref}`);
 }
 
-test('audit checks an app assistant button but skips keys and system predictions', () => {
+test('audit checks an app assistant button but skips keys and system predictions', async () => {
   const tiny = { x: 10, y: 450, width: 20, height: 20 };
-  const findings = audit(
-    [
-      node(1, { type: 'Other', role: 'TUISystemInputAssistantView' }),
-      node(2, { parentIndex: 1, role: 'UIButton', keyboardOwned: true, rect: tiny }),
-      node(3, { type: 'Keyboard' }),
-      node(4, { parentIndex: 3, type: 'Key', keyboardOwned: true, rect: tiny }),
-      node(5, { role: 'TUIPredictionViewCell', keyboardOwned: true, rect: tiny }),
-    ],
+  const { findings } = await auditSnapshotState(
+    {
+      createdAt: 0,
+      nodes: [
+        node(0, { type: 'Window', rect: { x: 0, y: 400, width: 400, height: 400 } }),
+        node(1, { type: 'Other', role: 'TUISystemInputAssistantView' }),
+        node(2, { parentIndex: 1, role: 'UIButton', keyboardOwned: true, rect: tiny }),
+        node(3, {
+          type: 'Keyboard',
+          parentIndex: 0,
+          rect: { x: 0, y: 500, width: 400, height: 300 },
+        }),
+        node(4, { parentIndex: 3, type: 'Key', keyboardOwned: true, rect: tiny }),
+        node(5, { role: 'TUIPredictionViewCell', keyboardOwned: true, rect: tiny }),
+        node(6, { parentIndex: 0, label: 'Dictate', rect: { ...tiny, y: 700 } }),
+      ],
+    },
     { ...IOS, producer: 'simulator-ax-bridge' },
-  ).findings;
+  );
   expect(summarize(findings).sort()).toEqual(['missing-name @e2', 'small-target @e2']);
   expect(audit([node(1, { keyboardOwned: true, rect: tiny })]).findings).toEqual([]);
 });
