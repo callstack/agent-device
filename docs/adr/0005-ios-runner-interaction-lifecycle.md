@@ -161,12 +161,18 @@ They do not issue more flat fallback queries against the same broken tree.
 The runner clears the cached `XCUIApplication` handle.
 Thus, the next command reacquires the target through the normal activation path.
 
-An external iOS-family Simulator relaunch or physical iOS relaunch also invalidates process-bound target state.
+An external iOS-family Simulator relaunch, physical iOS relaunch, or CoreDevice-backed iPadOS relaunch also invalidates process-bound target state.
+On CoreDevice-backed physical iOS and iPadOS, `close` ends the app but can keep the runner, so a new session's `open` invalidates that state too.
 After it replaces the app process, the daemon sends a lifecycle reset to the retained runner.
 Thus, the next command reacquires `XCUIApplication`.
 The reset also clears process-bound snapshot penalty and private-AX depth state.
-If that reset cannot be confirmed, or if relaunch fails before reset, the daemon discards the runner session.
-Other physical Apple OS leaves retain their existing runner-restart behavior until separate evidence exists.
+XCTest can still report the relaunched app as not running for a short time.
+Thus, for up to 2 s after the reset window, a read of an app waits for the state to catch up before it refuses with `APP_NOT_RUNNING`.
+If that reset cannot be confirmed, or if the relaunch or new-session `open` fails before reset, the daemon discards the runner session.
+On CoreDevice-backed physical iOS and iPadOS, a `close` that ends the session leaves the runner to the same retain-or-stop decision as a Simulator.
+A `close` without a session, or one that stops only the app, still stops the runner first.
+The usbmux-only XCTest backend restarts its runner on `close`, and on iPadOS also on relaunch.
+Physical tvOS and visionOS retain their existing runner-restart behavior until separate evidence exists.
 
 The snapshot surface intentionally has two AX-failure shapes.
 Interactive fast snapshots return a truncated success payload with `runnerFatal`.
@@ -226,6 +232,6 @@ A changed accessibility digest is reported as success with an explicit warning.
 Thus, agents do not blindly repeat a tap that may already have navigated.
 Unchanged, sparse, mismatched, or unavailable evidence remains the original failure.
 
-iOS-family Simulator and physical iOS relaunch keep the healthy XCTest process warm without carrying an app target across process identity.
+iOS-family Simulator relaunch, physical iOS relaunch, and CoreDevice-backed iPadOS relaunch or iOS and iPadOS `close` then `open` keep the healthy XCTest process warm without carrying an app target across process identity.
 The reset adds one local runner request instead of the cost of a runner restart.
 Before the replacement target is reacquired, the reset clears the old process's hostile-screen capture penalty.

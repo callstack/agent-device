@@ -125,6 +125,40 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testAnnouncedRelaunchWaitsForTheAppStateToCatchUp() {
+    beginFirstInteractionStabilization(origin: .announcedRelaunch(bundleId: "com.example.app"))
+    defer { firstInteractionWindow = nil }
+    var reads = 0
+
+    XCTAssertTrue(
+      awaitAnnouncedRelaunch {
+        reads += 1
+        return reads == 3
+      })
+    XCTAssertEqual(reads, 3)
+  }
+
+  @MainActor
+  func testOnlyACurrentAnnouncedRelaunchWaits() {
+    defer { firstInteractionWindow = nil }
+    let windows: [FirstInteractionWindow?] = [
+      nil,
+      FirstInteractionWindow(readyUptime: .infinity, origin: .activation),
+      FirstInteractionWindow(
+        readyUptime: ProcessInfo.processInfo.systemUptime - announcedRelaunchStateTimeout,
+        origin: .announcedRelaunch(bundleId: "com.example.app"))
+    ]
+    for window in windows {
+      firstInteractionWindow = window
+      XCTAssertFalse(
+        awaitAnnouncedRelaunch {
+          XCTFail("must not poll for \(String(describing: window))")
+          return true
+        })
+    }
+  }
+
+  @MainActor
   func testAnnouncedRelaunchWithNoBoundTargetCoversWhicheverBundleActivatesNext() {
     withStubbedTargetActivation {
       mainOwned.postSnapshotInteractionReadyUptime = nil

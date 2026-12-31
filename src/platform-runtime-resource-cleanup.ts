@@ -1,5 +1,6 @@
 import type { WebPlatformSelection } from '@agent-device/contracts/platform-plugin';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isCoreDeviceHandheld } from '@agent-device/kernel/device-physical';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { isIosFamily, webBackendKeyOf } from '@agent-device/kernel/device';
 import type { PlatformResourceCleanup } from '@agent-device/daemon';
@@ -65,8 +66,8 @@ export function createPlatformResourceCleanup(
     },
     retainExecutionHostAfterClose(params) {
       return (
-        isIosFamily(params.device) &&
-        params.device.kind === 'simulator' &&
+        ((isIosFamily(params.device) && params.device.kind === 'simulator') ||
+          isCoreDeviceHandheld(params.device)) &&
         !params.shutdownRequested &&
         !params.hasScreenRecording &&
         !params.leaseWillEnd

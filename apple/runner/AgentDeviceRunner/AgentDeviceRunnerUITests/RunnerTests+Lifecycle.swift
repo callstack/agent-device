@@ -374,8 +374,10 @@ extension RunnerTests {
   /// `APP_NOT_RUNNING_RUNNER_CODE` (#2852).
   func notRunningRefusal(command: Command, bundleId: String) -> Response? {
 #if os(iOS)
+    let target = XCUIApplication(bundleIdentifier: bundleId)
     guard command.traits.launchPolicy == .existingApp,
-      XCUIApplication(bundleIdentifier: bundleId).state == .notRunning
+      target.state == .notRunning,
+      !awaitAnnouncedRelaunch(isRunning: { target.state != .notRunning })
     else { return nil }
     NSLog(
       "AGENT_DEVICE_RUNNER_READ_TARGET_NOT_RUNNING bundle=%@ command=%@",
@@ -393,6 +395,23 @@ extension RunnerTests {
 #else
     return nil
 #endif
+  }
+
+  /// XCTest can still report `.notRunning` for a short time after the daemon relaunched the app: up
+  /// to about 0.4 s on an iPad (6th generation). While a relaunch is announced, wait for the state to
+  /// catch up. The announcement names the app the runner last held, not the one that was opened, so
+  /// any bundle waits. The deadline is fixed when the relaunch is announced, so an app that really
+  /// exited delays its refusals only until then.
+  func awaitAnnouncedRelaunch(isRunning: () -> Bool) -> Bool {
+    guard let window = firstInteractionWindow, case .announcedRelaunch = window.origin else {
+      return false
+    }
+    let deadline = window.readyUptime + announcedRelaunchStateTimeout
+    while ProcessInfo.processInfo.systemUptime < deadline {
+      sleepFor(0.05)
+      if isRunning() { return true }
+    }
+    return false
   }
 
   @MainActor

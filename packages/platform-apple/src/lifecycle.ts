@@ -34,6 +34,7 @@ import {
   isTvOsDevice,
   type DeviceInfo,
 } from '@agent-device/kernel/device';
+import { isCoreDeviceHandheld } from '@agent-device/kernel/device-physical';
 import { AppError } from '@agent-device/kernel/errors';
 
 const POST_CLOSE_SETTLE_MS = 300;
@@ -246,7 +247,7 @@ async function openAppleApplication(
       ...(launchConfirmationReport ?? {}),
     };
   } catch (error) {
-    if (retainRunnerForRelaunch) {
+    if (retainRunnerForRelaunch || reopensAfterRunnerRetainingClose(binding.device, input)) {
       await host.appleApplications.stopRunnerSession(binding.device.id).catch(() => {});
     }
     throw error;
@@ -415,6 +416,14 @@ async function finishAppleRunnerPrewarm(
   else runner.recordUnawaited();
 }
 
+/** A CoreDevice runner kept warm by the last `close` still holds the app process that close ended. */
+function reopensAfterRunnerRetainingClose(
+  device: DeviceInfo,
+  input: OpenApplicationInput,
+): boolean {
+  return isCoreDeviceHandheld(device) && !input.hasExistingSession;
+}
+
 async function notifyAppleRunnerRelaunch(
   host: AppleLifecycleServices,
   binding: BoundAppleInteractor,
@@ -423,10 +432,11 @@ async function notifyAppleRunnerRelaunch(
   runnerTargetPredatesOpen: boolean,
   retainRunnerForRelaunch: boolean,
 ): Promise<void> {
+  const reopensAfterClose = reopensAfterRunnerRetainingClose(binding.device, input);
   if (
     !isIosFamily(binding.device) ||
-    (!localIosSimulator && !retainRunnerForRelaunch) ||
-    (!input.relaunch && !runnerTargetPredatesOpen)
+    (!localIosSimulator && !retainRunnerForRelaunch && !reopensAfterClose) ||
+    (!input.relaunch && !runnerTargetPredatesOpen && !reopensAfterClose)
   ) {
     return;
   }
@@ -463,7 +473,7 @@ function shouldRetainRunnerForRelaunch(
 ): boolean {
   return (
     device.kind === 'device' &&
-    device.appleOs === 'ios' &&
+    (device.appleOs === 'ios' || isCoreDeviceHandheld(device)) &&
     shouldCloseForAppleRelaunch(input, localIosSimulator)
   );
 }
@@ -473,7 +483,13 @@ async function closeAppleApplication(
   binding: BoundAppleInteractor,
   input: CloseApplicationInput,
 ): Promise<void> {
-  if (isApplePlatform(binding.device.platform) && !isIosSimulator(binding.device)) {
+  // A close that ends the session finalizes next, where a CoreDevice runner is retained or stopped.
+  const finalizationOwnsRunner = input.endingSession && isCoreDeviceHandheld(binding.device);
+  if (
+    isApplePlatform(binding.device.platform) &&
+    !isIosSimulator(binding.device) &&
+    !finalizationOwnsRunner
+  ) {
     await host.appleApplications.stopRunnerSession(binding.device.id);
   }
   await invokeApplicationClose({
