@@ -55,6 +55,15 @@ type "New York" "City  Hall"
     ]);
   });
 
+  test('rejects a type step without text', () => {
+    expect(() => exportReplayScriptToMaestro('type\n')).toThrowError(
+      expect.objectContaining({
+        code: 'INVALID_ARGS',
+        message: expect.stringContaining('type requires text'),
+      }),
+    );
+  });
+
   test('preserves trailing blank lines in both the config and the last command', () => {
     const result = exportReplayScriptToMaestro(String.raw`env NOTE="First\n\n"
 type "Draft\n\n"
