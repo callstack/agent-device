@@ -43,9 +43,17 @@ static BOOL samePanelFrame(CGRect expected, CGRect actual) {
 
 // A scrolled WebKit root can move above its host. Check one visible label against
 // the exact AX reference and screen frame before publishing those coordinates.
-- (BOOL)verifyScrolledPage:(NSDictionary *)page host:(CGRect)host pid:(pid_t)pid
+- (BOOL)verifyScrolledPage:(NSDictionary *)remote host:(CGRect)host pid:(pid_t)pid
 {
-  NSMutableArray *stack = [NSMutableArray arrayWithObject:page];
+  // Only the single wrapper whose origin we used can supply the screen-coordinate proof.
+  NSArray *pages = remote[kSnapshotChildren];
+  if (pages.count != 1) return NO;
+  NSDictionary *page = pages.firstObject;
+  NSArray *wrappers = page[kSnapshotChildren];
+  if (wrappers.count != 1 || ![page[kSnapshotAttributes][@5003] isEqual:@"WKAccessibilityWebPageObject"]) return NO;
+  NSDictionary *wrapper = wrappers.firstObject;
+  if (![wrapper[kSnapshotAttributes][@5003] isEqual:@"WebAccessibilityObjectWrapper"]) return NO;
+  NSMutableArray *stack = [NSMutableArray arrayWithObject:wrapper];
   Class<NativeAxHitElement> cls = (Class<NativeAxHitElement>)objc_lookUpClass("AXElement");
   if (![cls respondsToSelector:@selector(elementAtCoordinate:withVisualPadding:)]) return NO;
   id<AgentDeviceDisplay> display = [(Class<AgentDeviceDisplay>)NSClassFromString(@"CADisplay") mainDisplay];

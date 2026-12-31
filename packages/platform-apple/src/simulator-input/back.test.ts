@@ -1,17 +1,15 @@
 import { landscape, appBundleId, setup, delivered, node, refusal } from './bind.fixtures.ts';
 import { beforeEach, expect, test, vi } from 'vitest';
-const delay = vi.hoisted(() =>
-  vi.fn(async (ms: number) => {
-    vi.advanceTimersByTime(ms);
-  }),
-);
+const delay = vi.hoisted(() => vi.fn<(ms: number) => Promise<void>>());
 vi.mock('node:timers/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:timers/promises')>()),
   setTimeout: delay,
 }));
 beforeEach(() => {
-  delay.mockReset();
   vi.useFakeTimers({ toFake: ['performance'] });
+  delay.mockReset().mockImplementation(async (ms) => {
+    vi.advanceTimersByTime(ms);
+  });
   return () => {
     vi.useRealTimers();
   };

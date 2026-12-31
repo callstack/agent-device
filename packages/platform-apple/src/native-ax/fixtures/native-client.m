@@ -4,6 +4,7 @@
  */
 
 #import "NativeAxClient.h"
+#import "NativeAxRuntime.h"
 #import "SnapshotBridgeRequest.h"
 #import "SnapshotBridgeRuntime.h"
 
@@ -15,6 +16,7 @@ static BOOL openedXCTestImage;
 static int requestingClient;
 static NSUInteger ownerReads;
 static NSUInteger snapshotReads;
+static id webHit;
 static const int kSnapshotAttribute = 95006;
 
 @interface AXElement : NSObject
@@ -43,6 +45,7 @@ static const int kSnapshotAttribute = 95006;
 + (id)elementAtCoordinate:(CGPoint)point withVisualPadding:(BOOL)padding
 {
   if (padding || point.x != 80 || point.y != 147) return nil;
+  if (webHit) return webHit;
   if ([scenario isEqual:@"no-element"]) return nil;
   return [self elementWithPid:[scenario isEqual:@"other-process"] ? 99 : 7];
 }
@@ -104,8 +107,7 @@ static Boolean valueGet(const void *value, uint32_t type, void *out)
   *(CGRect *)out = [(__bridge NSValue *)value rectValue];
   return true;
 }
-static bool automationEnabled(void) { return true;
-}
+static bool automationEnabled(void) { return true; }
 
 void *fixtureDlopen(const char *path, int mode)
 {
@@ -127,6 +129,25 @@ void *fixtureDlsym(void *handle, const char *symbol)
   return NULL;
 }
 
+static NSDictionary *verifyWebFrame(void)
+{
+  AXElement *hit = [AXElement elementWithPid:73];
+  hit.frame = CGRectMake(60, 127, 40, 40);
+  webHit = hit;
+  NSString *children = @"UIAccessibilitySnapshotKeyChildren";
+  NSString *attributes = @"UIAccessibilitySnapshotKeyAttributes";
+  NSDictionary *button = @{
+    attributes : @{@2001 : @"Click", @2003 : [NSValue valueWithRect:hit.frame]},
+    @"UIAccessibilitySnapshotKeyElement" : hit.reference, children : @[],
+  };
+  NSDictionary *wrapper = @{attributes : @{@5003 : @"WebAccessibilityObjectWrapper"}, children : @[button]};
+  NSArray *roots = [scenario isEqual:@"web-siblings"] ? @[@{children : @[]}, wrapper] : @[wrapper];
+  NSDictionary *page = @{attributes : @{@5003 : @"WKAccessibilityWebPageObject"}, children : roots};
+  BridgeRuntime *runtime = [[BridgeRuntime alloc] initWithError:NULL];
+  BOOL verified = [runtime verifyScrolledPage:@{children : @[page]} host:CGRectMake(0, 100, 440, 700) pid:73];
+  return @{@"verified" : @(verified)};
+}
+
 /// Prints the response of one request, plus what the reader did to get it.
 int main(int argc, const char *argv[])
 {
@@ -136,7 +157,7 @@ int main(int argc, const char *argv[])
     NSData *body = [@(argv[2]) dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *request = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
     NSDictionary *output = @{
-      @"response" : SnapshotBridgeHandleRequest(request),
+      @"response" : [scenario hasPrefix:@"web-"] ? verifyWebFrame() : SnapshotBridgeHandleRequest(request),
       @"openedXCTestImage" : @(openedXCTestImage),
       @"snapshotReads" : @(snapshotReads),
     };

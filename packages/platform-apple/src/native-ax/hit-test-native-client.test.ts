@@ -135,6 +135,11 @@ describe.skipIf(process.platform !== 'darwin')('native AX reader', () => {
     });
   });
 
+  test('a hit proves the scrolled wrapper only when it is the sole page child', async () => {
+    assert.equal((await ask('web-single', describeRequest)).response.verified, true);
+    assert.equal((await ask('web-siblings', describeRequest)).response.verified, false);
+  });
+
   test('answers a null hit where accessibility has no element', async () => {
     const { response } = await ask('no-element', hitRequest);
     assert.equal(response.ok, true);
