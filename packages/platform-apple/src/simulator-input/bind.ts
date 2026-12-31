@@ -5,6 +5,15 @@ import {
 import { createFoldHelper } from '../foldable/fold-helper.ts';
 
 import { SPRINGBOARD_BUNDLE_ID, type NATIVE_PHONE_INPUT } from '../simulator-native-only.ts';
+import {
+  editorPoint,
+  webField,
+  appField,
+  verifyFocusedView,
+  focusedField,
+  typingFocus,
+  isTextFieldType,
+} from './fields.ts';
 import { nativeBack } from './back.ts';
 import { nativeGestures } from './gestures.ts';
 import { readSnapshotCompleteTree } from '@agent-device/contracts/snapshot-private-evidence';
@@ -12,7 +21,7 @@ import type {
   CaptureSnapshotInput,
   SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
-import { displayOwner, portraitOwner, inside } from './owner.ts';
+import { displayOwner, portraitOwner, inside, refuse } from './owner.ts';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -35,7 +44,6 @@ import {
   sendSimulatorFieldKey,
   requestSimulatorAlert,
   validateSimulatorText,
-  type WebField,
 } from './contact.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
 import {
@@ -54,8 +62,6 @@ import {
 } from '../snapshot-source/tree.ts';
 
 const INPUT_REASONS = {
-  // The simulator could not verify the press target.
-  press: { reason: 'simulator_press_unproven' },
   // The share sheet did not show the expected destination after the press.
   share: { reason: 'share_sheet_navigation_unconfirmed' },
   // The keyboard was still visible or could not be measured after dismissal.
@@ -81,15 +87,6 @@ function shareScenes(tree: readonly RawSnapshotNode[], ownerPid: number) {
       n.pid !== ownerPid &&
       n.parentIndex !== undefined &&
       tree[n.parentIndex]?.role === '_UIScenePresentationView',
-  );
-}
-
-function refuse(reason: string): never {
-  throw discloseDispatch(
-    new AppError('COMMAND_FAILED', 'Simulator input was not sent: ' + reason, {
-      reason: INPUT_REASONS.press.reason,
-    }),
-    'no',
   );
 }
 
@@ -441,63 +438,6 @@ export function bindNativeSimulatorInput(
       );
     return keyboard.kind !== 'absent';
   }
-  function editorPoint(node: RawSnapshotNode, tree: readonly RawSnapshotNode[]) {
-    if (node.type !== 'TextView' || !node.rect) return;
-    const glyph = tree.find(
-      (n) =>
-        n.parentIndex === node.index &&
-        n.pid === node.pid &&
-        n.role === node.role &&
-        n.type === 'StaticText' &&
-        n.rect &&
-        n.rect.width > 0 &&
-        n.rect.height > 0,
-    )?.rect;
-    if (!glyph) return;
-    // A blank editor center can miss WebKit. Aim inside the first rendered line.
-    const x = glyph.x + glyph.width / 2;
-    const y = glyph.y + Math.min(10, glyph.height / 2);
-    if (inside(node.rect, x, y)) return { x, y };
-  }
-  function webField(
-    node: RawSnapshotNode,
-    ownerPid: number,
-    tree: readonly RawSnapshotNode[],
-    viewport: SnapshotResult['viewport'],
-  ): WebField {
-    const { pid, label, rect } = node;
-    if (
-      !viewport ||
-      !pid ||
-      pid === ownerPid ||
-      node.role !== 'WebAccessibilityObjectWrapper' ||
-      (node.type !== 'TextField' && node.type !== 'SecureTextField' && node.type !== 'TextView') ||
-      !label?.trim() ||
-      !rect ||
-      node.hittable !== true ||
-      node.enabled === false ||
-      node.visibleToUser === false
-    )
-      refuse('no visible web field');
-    return {
-      webPid: pid,
-      label,
-      secure: node.type === 'SecureTextField',
-      ...(node.type === 'TextView' ? { multiline: true as const } : {}),
-      point: {
-        width: viewport.width,
-        height: viewport.height,
-        ...(editorPoint(node, tree) ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }),
-      },
-    };
-  }
-  function appField(identifier: string, type: string | undefined) {
-    return {
-      identifier,
-      secure: type === 'SecureTextField',
-      ...(type === 'TextView' ? { multiline: true as const } : {}),
-    };
-  }
   async function resolveWebFill(app: string, point: Point, field: ElementTextTarget, text: string) {
     const snapshot = await capture(app, signal, true);
     const tree = readSnapshotCompleteTree(snapshot);
@@ -518,31 +458,6 @@ export function bindNativeSimulatorInput(
     return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
   }
 
-  function verifyFocusedView(
-    snapshot: SnapshotResult,
-    pid: number,
-    identifier: string,
-    view: RawSnapshotNode,
-    point: Point,
-    field: ElementTextTarget,
-  ) {
-    // UIKit can return no hit inside a focused text view after Return.
-    // No tap is needed. The sender checks the first responder before every edit.
-    const focus = focusedField(snapshot, pid);
-    if (
-      !focus ||
-      !('identifier' in focus) ||
-      focus.identifier !== identifier ||
-      !focus.multiline ||
-      view.pid !== pid ||
-      view.role !== 'UITextView' ||
-      view.visibleToUser === false ||
-      !view.rect ||
-      !inside(view.rect, point.x, point.y) ||
-      !isSameElement(view, field)
-    )
-      refuse('focused text view changed');
-  }
   async function resolveFill(app: string, point: Point, field: ElementTextTarget, text: string) {
     if (field.role === 'WebAccessibilityObjectWrapper')
       return await resolveWebFill(app, point, field, text);
@@ -580,28 +495,6 @@ export function bindNativeSimulatorInput(
       (options.surface !== undefined && options.surface !== surface)
     )
       refuse('only single primary taps are supported');
-  }
-  function appTextType(type: string | undefined) {
-    return type === 'TextField' || type === 'SecureTextField' || type === 'TextView';
-  }
-  function focusedField(snapshot: SnapshotResult, pid: number) {
-    const nodes = readSnapshotCompleteTree(snapshot) ?? snapshot.nodes;
-    const fields = nodes?.filter(
-      (n) =>
-        n.focused &&
-        (n.type === 'TextField' || n.type === 'SecureTextField' || n.type === 'TextView'),
-    );
-    const field = fields?.[0];
-    if (fields?.length === 1 && field?.role === 'WebAccessibilityObjectWrapper')
-      return webField(field, pid, nodes ?? [], snapshot.viewport);
-    if (
-      !field?.identifier?.trim() ||
-      fields?.length !== 1 ||
-      field.enabled === false ||
-      nodes?.filter((n) => n.identifier === field.identifier).length !== 1
-    )
-      return;
-    return appField(field.identifier, field.type);
   }
   async function alert(
     action: import('@agent-device/contracts/alert-contract').AlertAction,
@@ -751,7 +644,7 @@ export function bindNativeSimulatorInput(
           'sheetPid' in proof ||
           proof.hit.pid !== proof.ownerPid ||
           !identifier?.trim() ||
-          !appTextType(type) ||
+          !isTextFieldType(type) ||
           tree?.filter((n) => n.identifier === identifier).length !== 1
         )
           refuse('focus requires one identified app field');
@@ -792,9 +685,7 @@ export function bindNativeSimulatorInput(
           execution?.surface === 'springboard' ||
           allowNonHittableCoordinateFallback ||
           (field.bundleId && field.bundleId !== app) ||
-          (field.type !== 'TextField' &&
-            field.type !== 'SecureTextField' &&
-            field.type !== 'TextView')
+          !isTextFieldType(field.type)
         ) {
           throw discloseDispatch(
             new AppError(
@@ -831,24 +722,11 @@ export function bindNativeSimulatorInput(
             'no',
           );
         const { pid } = owner;
-        const nodes = readSnapshotCompleteTree(owner.snapshot) ?? owner.snapshot.nodes;
-        if (
-          nodes?.some(
-            (n) =>
-              n.focused && (n.role === 'WebAccessibilityObjectWrapper' || n.type === 'TextView'),
-          )
-        ) {
-          const field = focusedField(owner.snapshot, pid);
-          if (!field || field.secure || (!('webPid' in field) && !field.multiline))
-            refuse('typing requires one focused, non-secure editor');
-          await sendSimulatorText(target(pid), text, {
-            focus: field,
-            timing: simulatorTextTiming(text, delayMs, field),
-          });
-        } else
-          await sendSimulatorText(target(pid), text, {
-            timing: simulatorTextTiming(text, delayMs),
-          });
+        const focus = typingFocus(owner.snapshot, pid);
+        await sendSimulatorText(target(pid), text, {
+          focus,
+          timing: simulatorTextTiming(text, delayMs, focus),
+        });
       },
       querySelector: async (input) => {
         const candidate = pending;

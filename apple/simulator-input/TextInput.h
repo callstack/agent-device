@@ -172,6 +172,46 @@ static BOOL sendEdit(CFTypeRef client, NSString *text) {
   return ready;
 }
 
+static id fieldForEdit(int pid, NSDictionary *identity, BOOL fill) {
+  id field = focusedField(pid, identity);
+  // A delivered tap can precede UIKit's change of first responder. Wait only
+  // for the named field in this app, before any text has been sent.
+  if (!field && fill) {
+    const double limit = nowMs() + 350;
+    while (!field && nowMs() < limit && !inputStopped()) {
+      int front = 0;
+      frontApp(&front);
+      if (front != pid) return nil;
+      usleep(10000);
+      field = focusedField(pid, identity);
+    }
+  }
+  return field;
+}
+
+static BOOL selectForReplacement(id field, int pid, NSDictionary *identity, NSRange range) {
+  SEL select = sel_registerName("setSelectedTextRange:");
+  if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, identity)) return NO;
+  ((void (*)(id, SEL, NSRange))objc_msgSend)(field, select, range);
+  const double limit = nowMs() + 350;
+  while (!NSEqualRanges(selectionOf(field), range) && nowMs() < limit && !inputStopped()) usleep(10000);
+  // Even an unconfirmed selection can change the field. The caller must report possible dispatch.
+  return YES;
+}
+
+static BOOL confirmEdit(id field, int pid, NSDictionary *identity, NSString *expected, NSRange range) {
+  const double deadline = nowMs() + 750;
+  do {
+    usleep(10000);
+    // Editing can reflow the text under the old point. Confirm on the same
+    // first responder. Each subsequent dispatch still requires a fresh hit.
+    id current = readFocusedField(pid, identity, ![identity[@"multiline"] boolValue]);
+    if (![field isEqual:current]) return NO;
+    if ([expected isEqual:fieldValue(current, identity)] && NSEqualRanges(selectionOf(current), range)) return YES;
+  } while (nowMs() < deadline && !inputStopped());
+  return NO;
+}
+
 static Outcome typeText(NSDictionary *plan) {
   Outcome refused = {.delivery = @"none", .failure = fail(@"typing-unproven", @"could not prove the focused field and selection")};
   Outcome uncertain = {.delivery = @"unconfirmed", .failure = fail(@"edit-unconfirmed", @"the field did not confirm the requested edit; it may have acted")};
@@ -187,19 +227,7 @@ static Outcome typeText(NSDictionary *plan) {
       (!fill && identity && ((!identity[@"webPid"] && !identity[@"multiline"]) || [identity[@"secure"] boolValue]))) return refused;
   const int pid = [plan[@"expectedPid"] intValue];
   if ([text containsString:@"\n"] && ![identity[@"multiline"] boolValue]) return refused;
-  id field = focusedField(pid, identity);
-  // A delivered tap can precede UIKit's change of first responder. Wait only
-  // for the named field in this app, before any text has been sent.
-  if (!field && fill) {
-    const double limit = nowMs() + 350;
-    while (!field && nowMs() < limit && !inputStopped()) {
-      int front = 0;
-      frontApp(&front);
-      if (front != pid) return refused;
-      usleep(10000);
-      field = focusedField(pid, identity);
-    }
-  }
+  id field = fieldForEdit(pid, identity, fill != nil);
   if (!field) return refused;
   NSString *value = fieldValue(field, identity);
   NSRange range = selectionOf(field);
@@ -219,14 +247,10 @@ static Outcome typeText(NSDictionary *plan) {
   BOOL selected = NO;
   BOOL emptyWebLine = NO;
   if (fill && !NSEqualRanges(range, NSMakeRange(0, value.length))) {
-    SEL select = sel_registerName("setSelectedTextRange:");
-    if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, identity)) return refused;
     BOOL startedAtZero = NSEqualRanges(range, NSMakeRange(0, 0));
     range = NSMakeRange(0, value.length);
-    ((void (*)(id, SEL, NSRange))objc_msgSend)(field, select, range);
+    if (!selectForReplacement(field, pid, identity, range)) return refused;
     selected = YES;
-    const double limit = nowMs() + 350;
-    while (!NSEqualRanges(selectionOf(field), range) && nowMs() < limit && !inputStopped()) usleep(10000);
     // After Delete, an empty contenteditable can expose a non-selectable LF.
     // A real newline selects normally. Never infer clear success from this.
     if (startedAtZero && identity[@"webPid"] && identity[@"multiline"] && text.length && [value isEqual:@"\n"] &&
@@ -261,17 +285,7 @@ static Outcome typeText(NSDictionary *plan) {
         !stillFocused(field, pid, identity) || !sendEdit(client, part)) break;
     result = uncertain;
     range = NSMakeRange(range.location + part.length, 0);
-    const double deadline = nowMs() + 750;
-    BOOL confirmed = NO;
-    do {
-      usleep(10000);
-      // Editing can reflow the text under the old point. Confirm on the same
-      // first responder. Each subsequent dispatch still requires a fresh hit.
-      current = readFocusedField(pid, identity, ![identity[@"multiline"] boolValue]);
-      if (![field isEqual:current]) break;
-      confirmed = [expected isEqual:fieldValue(current, identity)] && NSEqualRanges(selectionOf(current), range);
-    } while (!confirmed && nowMs() < deadline && !inputStopped());
-    if (!confirmed) break;
+    if (!confirmEdit(field, pid, identity, expected, range)) break;
     value = expected;
     emptyWebLine = NO;
     offset += part.length;

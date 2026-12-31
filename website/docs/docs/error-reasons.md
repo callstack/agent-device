@@ -1494,7 +1494,6 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `simulator_press_unproven` | The simulator could not verify the press target. |
 | `share_sheet_navigation_unconfirmed` | The share sheet did not show the expected destination after the press. |
 | `keyboard_dismiss_unconfirmed` | The keyboard was still visible or could not be measured after dismissal. |
 | `simulator_focus_unconfirmed` | The simulator could not confirm focus after the press. |
@@ -1503,6 +1502,7 @@ These reasons can come from more than one command.
 | `no-report` | The input helper did not return a valid delivery report. |
 | `invalid-plan` | The contact plan failed validation before dispatch. |
 | `simulator_gesture_unproven` | The simulator could not verify the requested gesture before dispatch. |
+| `simulator_press_unproven` | The simulator could not verify the press target. |
 | `simulator_scroll_unproven` | The simulator could not verify a safe scroll path. |
 
 ### Snapshot capture
