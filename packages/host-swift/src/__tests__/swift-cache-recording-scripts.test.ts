@@ -125,6 +125,8 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
 
   test('overlay encodes an idle recording without its repeated frames and keeps its length', () => {
     assert.ok(Math.abs(idle.durationMs - 8000) < 40, `duration ${idle.durationMs}`);
+    // Players that ignore the edit list end at the last decode time.
+    assert.ok(Math.abs(idle.decodedMs - 8000) < 110, `decoded length ${idle.decodedMs}`);
     // 240 frames on the 30 fps grid. The markers cover about 45 of them, the source changes 4.
     assert.ok(idle.frameCount > 35 && idle.frameCount < 70, `${idle.frameCount} frames`);
   });
@@ -317,7 +319,7 @@ const IDLE_TAPS = [
   { tMs: 0, y: 200 },
   { tMs: 3000, y: 200 },
   { tMs: 3200, y: 450 },
-  { tMs: 7700, y: 200 },
+  { tMs: 7000, y: 200 },
 ];
 const IDLE_SAMPLES = [
   { timeMs: 200, sourceFrame: 0, touches: 1, shows: 'a marker from the first frame' },
@@ -327,7 +329,8 @@ const IDLE_SAMPLES = [
   { timeMs: 3750, sourceFrame: 2, touches: 0, shows: 'no marker after the last one ends' },
   { timeMs: 5950, sourceFrame: 2, touches: 0, shows: 'the still screen after a marker' },
   { timeMs: 6050, sourceFrame: 3, touches: 0, shows: 'the last change' },
-  { timeMs: 7900, sourceFrame: 3, touches: 1, shows: 'a marker after the last source frame' },
+  { timeMs: 7200, sourceFrame: 3, touches: 1, shows: 'a marker after the last source frame' },
+  { timeMs: 7980, sourceFrame: 3, touches: 0, shows: 'the still ending' },
 ];
 
 async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
@@ -349,7 +352,11 @@ async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
   const outputFiles = fs.readdirSync(outputDir);
   const inspectDir = path.join(dir, 'idle-inspect');
   await run(tools.inspect, ['--input', output, '--events', eventsPath, '--output-dir', inspectDir]);
-  const { durationMs, frameCount }: { durationMs: number; frameCount: number } = JSON.parse(
+  const {
+    durationMs,
+    decodedMs,
+    frameCount,
+  }: Record<'durationMs' | 'decodedMs' | 'frameCount', number> = JSON.parse(
     fs.readFileSync(path.join(inspectDir, 'manifest.json'), 'utf8'),
   );
   const times = IDLE_SAMPLES.map((sample) => sample.timeMs).join(',');
@@ -366,7 +373,7 @@ async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
   const { frames }: { frames: Array<{ requestedTimeMs: number; path: string }> } = JSON.parse(
     extracted.stdout,
   );
-  return { durationMs, frameCount, frames, outputFiles };
+  return { durationMs, decodedMs, frameCount, frames, outputFiles };
 }
 
 type OmissionOutcome = {

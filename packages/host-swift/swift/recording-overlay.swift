@@ -466,6 +466,9 @@ struct IdleCut {
 
     var kept = [Bool](repeating: false, count: gridCount)
     kept[0] = true
+    // Players that ignore the edit list end at the last decode time, so a still ending needs frames
+    // of its own: more than the two by which the encoder's reordering makes decoding run ahead.
+    for index in max(0, gridCount - 4)..<gridCount { kept[index] = true }
     func keep(_ first: Double, _ last: Double) {
       let lower = max(0, min(first, Double(gridCount)))
       let upper = max(-1, min(last, Double(gridCount - 1)))
