@@ -363,7 +363,7 @@ export async function stopChunk(
     throw new Error(
       `Android screenrecord ownership could not be confirmed for pid ${chunk.remotePid}`,
     );
-  if (await waitForStopped(transport, processIdentity)) return false;
+  if (await waitForStopped(transport, processIdentity, graceful === 'stopped')) return false;
   const forced = await transport.stop(processIdentity, { force: true });
   if (forced === 'stopped' || forced === 'already-missing') return false;
   throw new Error(`failed to stop Android screenrecord pid ${chunk.remotePid}`);
@@ -408,16 +408,18 @@ async function lacksVideoContainer(
 async function waitForStopped(
   transport: Pick<Transport, 'inspect'>,
   processIdentity: Awaited<ReturnType<Transport['start']>>['process'],
+  signaled: boolean,
 ): Promise<boolean> {
   const deadline = performance.now() + GRACEFUL_STOP_TIMEOUT_MS;
   while (true) {
     const state = await transport.inspect(processIdentity);
     if (state === 'missing') return true;
     if (provesAndroidScreenRecordTermination(state)) {
-      // An exiting recorder loses its command line just before it is gone, so read once more. No
+      // A signaled recorder loses its command line just before it is gone, so read once more. No
       // other answer lets the caller signal this pid again.
-      if (state === 'ownership-lost') {
-        await delay(Math.min(STOP_POLL_INTERVAL_MS, deadline - performance.now()));
+      if (signaled && state === 'ownership-lost') {
+        const remaining = Math.max(0, deadline - performance.now());
+        await delay(Math.min(STOP_POLL_INTERVAL_MS, remaining));
         if ((await transport.inspect(processIdentity)) === 'missing') return true;
       }
       throw new Error(

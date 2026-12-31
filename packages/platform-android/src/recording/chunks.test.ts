@@ -318,12 +318,13 @@ test('finishes a rotated recording whose recorder was read mid-exit', async () =
 });
 
 test.each([
-  { states: ['ownership-lost', 'ownership-lost'] },
-  { states: ['ownership-lost', 'uncertain'] },
-  { states: ['ownership-lost', 'owned-alive'] },
-  { states: ['ownership-lost', 'foreign-writer'] },
-  { states: ['owned-alive', 'foreign-writer'] },
-] as const)('refuses without another signal after $states', async ({ states }) => {
+  { signal: 'stopped', states: ['ownership-lost', 'ownership-lost'] },
+  { signal: 'stopped', states: ['ownership-lost', 'uncertain'] },
+  { signal: 'stopped', states: ['ownership-lost', 'owned-alive'] },
+  { signal: 'stopped', states: ['ownership-lost', 'foreign-writer'] },
+  { signal: 'stopped', states: ['owned-alive', 'foreign-writer'] },
+  { signal: 'uncertain', states: ['ownership-lost'] },
+] as const)('refuses without another signal after $signal, $states', async ({ signal, states }) => {
   vi.useFakeTimers();
   try {
     const stops: Array<{ force?: boolean }> = [];
@@ -333,7 +334,7 @@ test.each([
         {
           stop: async (_process, options) => {
             stops.push(options ?? {});
-            return 'stopped';
+            return signal;
           },
           inspect: async () => states[inspects++] ?? 'missing',
         },
@@ -350,6 +351,42 @@ test.each([
     expect(inspects).toBe(states.length);
     expect(stops).toEqual([{}]);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('reads an exiting recorder again at once when the first read outlasts the deadline', async () => {
+  vi.useFakeTimers();
+  const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+  try {
+    const stops: Array<{ force?: boolean }> = [];
+    let inspects = 0;
+    const stopping = stopChunk(
+      {
+        stop: async (_process, options) => {
+          stops.push(options ?? {});
+          return 'stopped';
+        },
+        inspect: async () => {
+          inspects += 1;
+          if (inspects > 1) return 'missing';
+          vi.advanceTimersByTime(10_500);
+          return 'ownership-lost';
+        },
+      },
+      {
+        index: 1,
+        remotePath: '/sdcard/agent-device-recording-2.mp4',
+        remotePid: '42',
+        remoteStartTime: '7',
+      },
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(stopping).resolves.toBe(false);
+    expect(setTimeoutSpy.mock.calls.map(([, ms]) => ms)).toEqual([0]);
+    expect(stops).toEqual([{}]);
+  } finally {
+    setTimeoutSpy.mockRestore();
     vi.useRealTimers();
   }
 });
