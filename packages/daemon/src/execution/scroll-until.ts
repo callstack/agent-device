@@ -112,8 +112,11 @@ export async function runScrollUntilVisible<TResult>(params: {
         if (visibility === 'visible') return { stop: true };
         keyboardRefusal =
           visibility === 'behind-keyboard'
-            ? (await import('@agent-device/contracts/tap-keyboard-occlusion'))
-                .TAP_KEYBOARD_OCCLUDES_TARGET_DETAILS
+            ? {
+                reason: (await import('@agent-device/contracts/tap-keyboard-occlusion'))
+                  .TAP_KEYBOARD_OCCLUDES_TARGET_REASON,
+                hint: 'End editing to hide the keyboard, then retry scroll --until.',
+              }
             : undefined;
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };

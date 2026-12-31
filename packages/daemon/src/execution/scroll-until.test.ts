@@ -470,6 +470,7 @@ test('a stalled search reports the keyboard only if it still covers the target',
     (error: unknown) =>
       error instanceof AppError &&
       error.details?.reason === 'tap_keyboard_occludes_target' &&
+      error.details.hint === 'End editing to hide the keyboard, then retry scroll --until.' &&
       error.details.passes === 3,
   );
   await assert.rejects(
@@ -518,6 +519,7 @@ test('a pass limit with the match still covered reports the keyboard and allows 
     assert.ok(error instanceof AppError);
     assert.equal(error.details?.reason, 'tap_keyboard_occludes_target');
     assert.equal(error.details?.passes, 1);
+    assert.match(String(error.details?.hint), /retry scroll --until/);
     assert.match(String(error.details?.hint), /--max-passes/);
     return true;
   });
