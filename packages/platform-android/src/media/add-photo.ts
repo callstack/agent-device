@@ -142,5 +142,5 @@ function uniqueFileName({ name, extension }: AddMediaInput): string {
     .replaceAll(/[^A-Za-z0-9._-]+/g, '_')
     .replace(/^[._-]+/, '')
     .slice(0, MAX_NAME_LENGTH);
-  return `${plainName || 'photo'}-${randomUUID().slice(0, 8)}.${extension}`;
+  return `${plainName || 'photo'}-${randomUUID()}.${extension}`;
 }

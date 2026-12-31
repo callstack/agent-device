@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { resolveAppleToolProvider } from '../core/tool-provider.ts';
 import type {
   AddMediaInput,
@@ -42,6 +43,8 @@ import { ensureAppleReady } from '../readiness/runtime.ts';
 import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
 
 const IOS_SIMULATOR_ADD_MEDIA_TIMEOUT_MS = 60_000;
+/** A file name has at most 255 bytes, and the extension needs four of them. */
+const MAX_PHOTO_NAME_BYTES = 251;
 
 const available = Object.freeze({ available: true } as const);
 const coreDeviceRequired = Object.freeze({
@@ -363,7 +366,8 @@ async function addSimulatorPhoto(
   photo: AddMediaInput,
   signal: AbortSignal,
 ): Promise<AddMediaResult> {
-  const fileName = `${photo.name}.${photo.extension}`;
+  const name = new StringDecoder().write(Buffer.from(photo.name).subarray(0, MAX_PHOTO_NAME_BYTES));
+  const fileName = `${name}.${photo.extension}`;
   const directory = await makeHostTemporaryDirectory('agent-device-ios-media-');
   try {
     const copy = path.join(directory, fileName);

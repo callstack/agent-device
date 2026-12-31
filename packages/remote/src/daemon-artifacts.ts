@@ -201,7 +201,7 @@ function prepareRemoteScriptOutput(
 
 async function prepareRemoteInstallPackage(
   req: Omit<DaemonWireRequest, 'token'>,
-  info: UploadEndpoint,
+  info: UploadEndpoint & RemoteDaemonArtifactEndpoint,
   positionals: string[],
   onProgress: UploadProgressSink | undefined,
   signal: AbortSignal,
@@ -290,7 +290,7 @@ function createPreparedRemoteRequest(
 
 async function prepareRemoteInstallSource(
   req: Omit<DaemonWireRequest, 'token'>,
-  info: UploadEndpoint,
+  info: UploadEndpoint & RemoteDaemonArtifactEndpoint,
   onProgress: UploadProgressSink | undefined,
   signal: AbortSignal,
   host: HostEnvironment,
@@ -994,6 +994,6 @@ function buildDaemonArtifactUrl(baseUrl: string, artifactId: string): string {
   return new URL(`artifacts/${encodeURIComponent(artifactId)}`, normalizedBase).toString();
 }
 
-function isRemoteDaemon(info: DaemonArtifactEndpoint): boolean {
+function isRemoteDaemon(info: DaemonArtifactEndpoint): info is RemoteDaemonArtifactEndpoint {
   return typeof info.baseUrl === 'string' && info.baseUrl.length > 0;
 }

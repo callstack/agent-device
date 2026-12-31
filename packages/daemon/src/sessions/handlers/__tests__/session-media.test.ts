@@ -67,7 +67,12 @@ async function dispatchMedia(
   const response = await handleSessionCommands({
     host: createTestHostEnvironment(),
     createCommandSurface: fakeCreateCommandSurface,
-    platformServices: daemonPlatformServicesFixture(),
+    platformServices: daemonPlatformServicesFixture({
+      appleSessionObservation: {
+        observeRunnerSession: async (deviceId) => ({ alive: true, sessionId: `${deviceId}:1` }),
+        resolveSoleForegroundApp: async () => undefined,
+      },
+    }),
     req: {
       token: 't',
       session: 'default',
@@ -153,9 +158,16 @@ test('media add requires a session or a device selector', async () => {
   });
 });
 
-test('media add refuses a device without the operation before it binds', async () => {
+test.each([
+  ['a physical iPhone', { platform: 'apple', appleOs: 'ios', kind: 'device' }],
+  [
+    'an Apple TV simulator',
+    { platform: 'apple', appleOs: 'tvos', kind: 'simulator', target: 'tv' },
+  ],
+  ['an Android TV', { target: 'tv' }],
+] as const)('media add refuses %s before it binds', async (_label, device) => {
   const cwd = photoDirectory({ 'receipt.jpg': JPEG });
-  const session = activeSession({ platform: 'apple', appleOs: 'ios', kind: 'device' });
+  const session = activeSession(device);
 
   const { response } = await dispatchMedia(['add', 'receipt.jpg'], { session, meta: { cwd } });
 

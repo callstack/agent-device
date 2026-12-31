@@ -66,10 +66,11 @@ test('media add finds a photo in the home directory for a remote daemon', async 
   expect(uploads).toEqual([PHOTO]);
 });
 
-test.each([
+test.for([
   ['a missing file', undefined, 'Photo not found'],
   ['a file that is not a photo', Buffer.from('hello'), 'Not a JPEG or PNG photo'],
-])('media add uploads nothing for %s', async (_label, content, message) => {
+] as const)('media add uploads nothing for %s', async ([_label, content, message], context) => {
+  if (await skipWhenLoopbackUnavailable(context)) return;
   const { prepared, uploads } = await prepareMediaAdd('receipt.png', content);
 
   expect(prepared).toMatchObject({

@@ -59,7 +59,7 @@ test('pushes, scans and confirms the photo in the gallery', async () => {
 
   const result = await addAndroidPhoto(adb.host, device, photo, signal());
 
-  expect(result.fileName).toMatch(/^receipt-[0-9a-f]{8}\.jpg$/);
+  expect(result.fileName).toMatch(/^receipt-[0-9a-f-]{36}\.jpg$/);
   const devicePath = `/storage/emulated/0/Pictures/${result.fileName}`;
   expect(adb.steps()).toEqual(['sdk', 'user', 'push', 'scan', 'query']);
   expect(adb.calls[2]?.args).toEqual(['push', '/client/receipt.jpg', devicePath]);
@@ -84,7 +84,7 @@ test.each([
 ])('stores %j under a name of plain characters', async (name, stem) => {
   const adb = adbHost();
   const { fileName } = await addAndroidPhoto(adb.host, device, { ...photo, name }, signal());
-  expect(fileName.replace(/-[0-9a-f]{8}\.jpg$/, '')).toBe(stem);
+  expect(fileName.replace(/-[0-9a-f-]{36}\.jpg$/, '')).toBe(stem);
 });
 
 test.each([

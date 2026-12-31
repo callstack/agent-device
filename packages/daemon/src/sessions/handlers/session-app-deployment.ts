@@ -137,7 +137,7 @@ export async function handleAppDeploymentCommand(params: {
     }
     // ADR 0014: deployment can replace the visible surface. Do this immediately before the
     // bound operation so an admission failure never discards a still-valid reference frame.
-    if (ref) expireRefFrame(sessionStore.requireCurrent(ref));
+    expireRefsBeforeDispatch(sessionStore, ref);
     const identify = prepareInstallIdentity(device, appPath, target.app, params);
     const deployment = await runtime.operations.deployApp({
       app: target.app,
@@ -155,6 +155,10 @@ export async function handleAppDeploymentCommand(params: {
   } finally {
     if (uploadedArtifactId) cleanupUploadedArtifact(uploadedArtifactId);
   }
+}
+
+function expireRefsBeforeDispatch(sessionStore: SessionStore, ref: SessionRef | undefined): void {
+  if (ref) expireRefFrame(sessionStore.requireCurrent(ref));
 }
 
 export async function readyDeviceForDispatch(
@@ -176,7 +180,7 @@ export async function readyDeviceForDispatch(
   // ADR 0014: a dispatch may change the visible surface. Keep an admission failure
   // non-destructive, but expire immediately before dispatch so an attempted provider operation
   // that fails after crossing the side-effect seam cannot leave stale refs authorized.
-  if (ref) expireRefFrame(sessionStore.requireCurrent(ref));
+  expireRefsBeforeDispatch(sessionStore, ref);
 }
 
 export async function handlePushNotificationCommand(
@@ -412,7 +416,7 @@ export async function handleUninstallCommand(
   if (unsupported) return unsupported;
 
   const runtime = await requireRuntimeBinding(params.bindDevice)(device, uninstallAppUse);
-  if (ref) expireRefFrame(sessionStore.requireCurrent(ref));
+  expireRefsBeforeDispatch(sessionStore, ref);
   const result = await runtime.operations.uninstallApp({ app });
   const platform = isIosFamily(device) ? 'ios' : publicPlatformString(device);
   const appId = !result.wasInstalled

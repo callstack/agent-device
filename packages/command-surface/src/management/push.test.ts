@@ -21,6 +21,7 @@ test('media add reads and sends the path as typed', () => {
   expect(mediaDaemonWriter(input as Record<string, unknown>)).toMatchObject({
     command: 'media',
     positionals: ['add', './my receipt.jpg'],
+    options: { platform: 'ios' },
   });
 });
 

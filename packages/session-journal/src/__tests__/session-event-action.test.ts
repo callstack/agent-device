@@ -397,7 +397,10 @@ test('a media action event carries neither the path nor the file name', () => {
     { positionals: ['add', '/Users/me/private.jpg'] },
   );
   assert.equal(buildActionSummary(media), 'Added a photo to the gallery');
-  assert.equal(JSON.stringify(buildActionDetails(media)).includes('private'), false);
+  assert.deepEqual(buildActionDetails(media), {
+    command: 'media',
+    positionals: ['<arg>', '<arg>'],
+  });
 });
 
 test('a cancelled multi-finger tap series records its kind and how many repetitions completed', () => {

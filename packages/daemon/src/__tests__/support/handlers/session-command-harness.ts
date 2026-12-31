@@ -25,7 +25,7 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
-import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isHandheldAppleDevice, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { beforeEach, vi } from 'vitest';
 import {
   applicationLifecycleRuntimeFixture,
@@ -178,7 +178,7 @@ function readinessFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperati
       materializeAppSource: operationAvailability(deployment.source),
       deployMaterializedApp: operationAvailability(deployment.source),
       sendPushNotification: operationAvailability(deployment.push),
-      addMedia: operationAvailability(deployment.push),
+      addMedia: operationAvailability(deployment.media),
       uninstallApp: operationAvailability(deployment.uninstall),
       appState: operationAvailability(device.platform === 'android'),
       ensureReady: operationAvailability(device.appleOs !== 'watchos'),
@@ -301,6 +301,10 @@ function deploymentAvailability(device: DeviceInfo) {
     source: deploy && (device.platform === 'apple' || device.platform === 'android'),
     push:
       device.platform === 'android' || (device.platform === 'apple' && device.kind === 'simulator'),
+    media:
+      device.platform === 'android'
+        ? uninstallKinds && device.target !== 'tv'
+        : isHandheldAppleDevice(device) && device.kind === 'simulator',
     uninstall:
       deploy &&
       ((device.platform === 'apple' && (device.kind === 'simulator' || device.kind === 'device')) ||

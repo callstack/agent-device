@@ -9,6 +9,7 @@ import {
   buildDaemonHttpLeaseHeaders,
   buildDaemonHttpTenantHeaders,
 } from '@agent-device/contracts/daemon-http';
+import type { RemoteDaemonArtifactEndpoint } from './daemon-artifacts.ts';
 import { prepareUploadArtifact, type PreparedUploadArtifact } from './upload-client-artifact.ts';
 import {
   isRetryableUploadStreamError,
@@ -562,7 +563,7 @@ async function finalizeDirectUpload(options: {
 
 type RequestUpload = Readonly<{
   req: Omit<DaemonWireRequest, 'token'>;
-  endpoint: Readonly<{ baseUrl?: string; token: string; uploadHandoff?: UploadHandoff }>;
+  endpoint: RemoteDaemonArtifactEndpoint & { uploadHandoff?: UploadHandoff };
   onProgress: UploadProgressSink | undefined;
   signal: AbortSignal;
   host: HostEnvironment;
@@ -576,7 +577,7 @@ export async function uploadRequestFile(
   return await uploadArtifact({
     env: host.env,
     localPath,
-    baseUrl: endpoint.baseUrl!,
+    baseUrl: endpoint.baseUrl,
     token: endpoint.token,
     handoff: endpoint.uploadHandoff,
     platform: req.flags?.platform,

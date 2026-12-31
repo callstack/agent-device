@@ -44,15 +44,6 @@ test.each([
 function mediaRuntime(addMedia: (sentPath: string) => { exitCode: number; stderr: string }) {
   const sent: string[][] = [];
   const run = vi.fn(async (request: AppleToolRequest) => {
-    if (request.args.includes('list')) {
-      return {
-        stdout: JSON.stringify({
-          devices: { runtime: [{ udid: simulator.id, state: 'Booted' }] },
-        }),
-        stderr: '',
-        exitCode: 0,
-      };
-    }
     sent.push([...request.args]);
     return { stdout: '', ...addMedia(request.args.at(-1)!) };
   });
@@ -87,6 +78,23 @@ test('sends simctl a copy named after the content and removes the copy', async (
   expect(path.basename(sentPath)).toBe('my receipt.png');
   expect(fs.existsSync(path.dirname(sentPath))).toBe(false);
   expect(fs.existsSync(source)).toBe(true);
+});
+
+test.each([
+  ['plain letters', 'a'.repeat(255)],
+  ['letters of three bytes', '写'.repeat(255)],
+])('shortens a name of %s to one that a file can have', async (_label, name) => {
+  const runtime = mediaRuntime(() => ({ exitCode: 0, stderr: '' }));
+
+  const { fileName } = await runtime.addMedia({
+    path: photoWithoutExtension(),
+    name,
+    extension: 'jpg',
+  });
+
+  expect(Buffer.byteLength(fileName)).toBeLessThanOrEqual(255);
+  expect(fileName.endsWith('.jpg')).toBe(true);
+  expect(name.startsWith(fileName.slice(0, -4))).toBe(true);
 });
 
 test('reports a simctl failure and still removes the copy', async () => {

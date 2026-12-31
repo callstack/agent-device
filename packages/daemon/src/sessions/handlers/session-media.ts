@@ -25,9 +25,9 @@ import { readyDeviceForDispatch } from './session-app-deployment.ts';
 
 export async function handleMediaCommand(
   params: RuntimeCommandHandlerParams,
-  ref: SessionRef | undefined,
 ): Promise<DaemonResponse> {
-  const { req } = params;
+  const { req, sessionName, sessionStore } = params;
+  const ref = sessionStore.lookup(sessionName);
   const guard = requireSessionOrExplicitSelector('media', ref?.session, req.flags);
   if (guard) return guard;
   const [action, photoPath, ...extra] = req.positionals ?? [];
