@@ -4,7 +4,12 @@ import path from 'node:path';
 import { test } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { stripRunnerUnitTestBlocks } from '../package-apple-runner-source.mjs';
-import { parityFailures, runnerSourceFailures } from '../lib/packaged-runner-source.ts';
+import { RUNNER_SHARED_SOURCES } from '@agent-device/apple-runner';
+import {
+  runnerSourceFilesUnder,
+  parityFailures,
+  runnerSourceFailures,
+} from '../lib/packaged-runner-source.ts';
 
 function swift(...lines: string[]): string {
   return `${lines.join('\n')}\n`;
@@ -146,4 +151,28 @@ test('runner test blocks cannot hide a production branch', () => {
   }
   const tests = swift(start, '#if os(iOS)', 'a()', '#else', 'b()', '#endif', '#endif');
   assert.equal(stripRunnerUnitTestBlocks(tests).contents, '\n'.repeat(7));
+});
+
+test('simulator headers imported by the runner are in the local fingerprint', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '../..');
+  const runner = path.join(repoRoot, 'apple/runner');
+  const input = path.join(repoRoot, 'apple/simulator-input');
+  const headers = new Set(fs.readdirSync(input).filter((name) => name.endsWith('.h')));
+  const shared = RUNNER_SHARED_SOURCES['simulator-input'];
+  const sources = [
+    ...runnerSourceFilesUnder(runner, true)
+      .filter((file) => /\.[hm]$/.test(file))
+      .map((file) => path.join(runner, file)),
+    ...shared.map((file) => path.join(input, file)),
+  ];
+  const imported = new Set<string>();
+  for (const filePath of sources) {
+    const imports = fs
+      .readFileSync(filePath, 'utf8')
+      .matchAll(/^\s*#\s*(?:import|include)\s*["<]([^">]+)[">]/gm);
+    for (const [, file] of imports) {
+      if (file && headers.has(file)) imported.add(file);
+    }
+  }
+  assert.deepEqual(imported, new Set(shared));
 });

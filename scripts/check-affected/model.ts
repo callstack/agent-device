@@ -481,7 +481,7 @@ const daemonWireCompatOwnership: OwnershipRule = ({ file }) => {
 
 // The runner compiles the snapshot bridge reader from apple/snapshot-bridge. The directory prefix
 // selects the build for a reader file added there without a second file list in this module; the
-// runner cache key itself hashes only the shared files in RUNNER_SHARED_SOURCES.
+// local runner fingerprint hashes only the shared files in RUNNER_SHARED_SOURCES.
 const ownsAppleRunnerBuildSource = (file: string): boolean =>
   file.startsWith('apple/runner/') ||
   file.startsWith('apple/snapshot-presentation/') ||

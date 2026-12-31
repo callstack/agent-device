@@ -613,21 +613,21 @@ test('Apple runner build cache uses only declared source and schema hashes', () 
     'scripts/build-xcuitest-apple.sh',
   ]);
   expect(steps[restoreIndex]?.with?.key).toContain('steps.cache-schema.outputs.value');
-  // Restoring under a prefix would hand a job products whose content manifest belongs to
-  // another identity, so the cache is exact-match only and the source hash must be in the key.
+  // A prefix restore could return products with another build's manifest.
   expect(steps[restoreIndex]?.with?.key).toContain('steps.source-hash.outputs.value');
   expect(steps[restoreIndex]?.with?.['restore-keys']).toBeUndefined();
+  expect(text).toContain(
+    "inputs.xcuitest-platform == 'ios' && hashFiles('apple/simulator-input/*.h') || ''",
+  );
   const inputs = cacheInputs(text);
   for (const [directory, files] of Object.entries(RUNNER_SHARED_SOURCES)) {
     for (const file of files) {
       const source = `apple/${directory}/${file}`;
-      expect(
-        inputs.some((pattern) => path.posix.matchesGlob(source, pattern)),
-        source,
-      ).toBe(true);
+      const covered = inputs.some((pattern) => path.posix.matchesGlob(source, pattern));
+      expect(covered, source).toBe(true);
     }
   }
-  expect(cacheInputs(text)).not.toContain('scripts/patch-xcuitest-runner-icon.ts');
+  expect(inputs).not.toContain('scripts/patch-xcuitest-runner-icon.ts');
 });
 
 test('restored native products are rebuilt before caching and icon patching', () => {
