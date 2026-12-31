@@ -489,6 +489,10 @@ const ownsAppleRunnerBuildSource = (file: string): boolean =>
   (file.startsWith('packages/apple-runner/src/') && !file.includes('/__tests__/')) ||
   file.endsWith('.swift');
 
+// RunnerSimulatorContact imports these headers only under TARGET_OS_IOS && TARGET_OS_SIMULATOR.
+const isSimulatorInputHeader = (file: string): boolean =>
+  file.startsWith('apple/simulator-input/') && file.endsWith('.h');
+
 const nativeDupesOwnership: OwnershipRule = ({ file }) =>
   nativeDupesConfig.path.some((root) => file.startsWith(`${root}/`))
     ? [
@@ -525,8 +529,7 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     check: 'swift-runner-ios',
     rule: 'own:swift',
     detail: 'Swift runner sources require the iOS XCUITest build',
-    owns: (file) =>
-      file === 'apple/simulator-input/SimulatorHID.h' || ownsAppleRunnerBuildSource(file),
+    owns: (file) => isSimulatorInputHeader(file) || ownsAppleRunnerBuildSource(file),
   },
   {
     check: 'swift-runner-macos',
@@ -580,7 +583,7 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     owns: (file) =>
       file.startsWith('apple/runner/') ||
       file === 'apple/snapshot-bridge/ForegroundApplicationGeometry.h' ||
-      file === 'apple/simulator-input/SimulatorHID.h' ||
+      isSimulatorInputHeader(file) ||
       file === 'scripts/package-apple-runner-source.mjs' ||
       file === 'scripts/strip-swift-comments.mjs',
   },
