@@ -3,32 +3,20 @@ import type { RuntimeOperationName } from './runtime-operation-names.ts';
 
 const openOperations = ['resolveOpenTarget', 'prepareApplicationOpen', 'openApplication'] as const;
 
-export const openApplicationRuntimeUse = defineUse({ required: openOperations });
-const openApplicationWithRuntimeHintApplyUse = defineUse({
-  required: [...openOperations, 'applyRuntimeHints'],
-});
-const openApplicationWithRuntimeHintClearUse = defineUse({
-  required: [...openOperations, 'clearRuntimeHints'],
-});
-const openApplicationWithRuntimeHintApplyAndClearUse = defineUse({
-  required: [...openOperations, 'applyRuntimeHints', 'clearRuntimeHints'],
-});
-
-const openUses = {
-  basic: openApplicationRuntimeUse,
-  apply: openApplicationWithRuntimeHintApplyUse,
-  clear: openApplicationWithRuntimeHintClearUse,
-  both: openApplicationWithRuntimeHintApplyAndClearUse,
-};
-function withMicrophone(use: (typeof openUses)[keyof typeof openUses]) {
-  return defineUse({ required: [...use.required, 'injectMicrophone'] as const });
+function openPlans<const T extends [] | ['injectMicrophone']>(...extra: T) {
+  return {
+    basic: defineUse({ required: [...openOperations, ...extra] }),
+    apply: defineUse({ required: [...openOperations, 'applyRuntimeHints', ...extra] }),
+    clear: defineUse({ required: [...openOperations, 'clearRuntimeHints', ...extra] }),
+    both: defineUse({
+      required: [...openOperations, 'applyRuntimeHints', 'clearRuntimeHints', ...extra],
+    }),
+  };
 }
-const voiceOpenUses = {
-  basic: withMicrophone(openUses.basic),
-  apply: withMicrophone(openUses.apply),
-  clear: withMicrophone(openUses.clear),
-  both: withMicrophone(openUses.both),
-};
+
+const openUses = openPlans();
+const voiceOpenUses = openPlans('injectMicrophone');
+export const openApplicationRuntimeUse = openUses.basic;
 
 /** The exact native operations that open can dispatch for the selected hint policy. */
 export function resolveOpenApplicationRuntimeUse(input: {
@@ -64,10 +52,7 @@ export const openSnapshotFailureUse = defineUse({
 });
 
 export const openApplicationRuntimePlanUses = Object.freeze([
-  openApplicationRuntimeUse,
-  openApplicationWithRuntimeHintApplyUse,
-  openApplicationWithRuntimeHintClearUse,
-  openApplicationWithRuntimeHintApplyAndClearUse,
+  ...Object.values(openUses),
   ...Object.values(voiceOpenUses),
   openSnapshotFailureUse,
 ] as const);

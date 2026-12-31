@@ -34,10 +34,7 @@ import {
 } from '@agent-device/contracts/gesture-admission';
 import { gestureRuntimeOperationFacts } from '@agent-device/contracts/gesture-runtime';
 import { scrollRuntimeOperationFacts } from '@agent-device/contracts/scroll-runtime';
-import {
-  audioProbeRuntimeOperationFacts,
-  microphoneUnsupportedOnPlatform,
-} from '@agent-device/contracts/audio-probe-runtime';
+import { audioProbeRuntimeOperationFacts } from '@agent-device/contracts/audio-probe-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
 import {
   screenshotRuntimeOperationFacts,
@@ -483,7 +480,6 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           write: clipboardWriteCell,
         }),
         ...audioProbeRuntimeOperationFacts({
-          microphone: microphoneUnsupportedOnPlatform,
           capture: androidAudioProbeCaptureFact(device),
           query: audioQueryUnavailable,
         }),

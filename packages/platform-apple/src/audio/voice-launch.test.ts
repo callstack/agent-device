@@ -9,7 +9,7 @@ import { launchVoiceApp, forgetVoiceApp, voiceDirectory } from './voice-launch.t
 import { openIosApp } from '../core/app-launch.ts';
 import { prepareIosSimulatorKeyboardIntros } from '../core/ios-simulator-keyboard.ts';
 import { withFakeAppleTool } from '../__tests__/fake-apple-tool.ts';
-import { injectMicrophone } from './microphone.ts';
+import { injectMicrophone, singlePlayWav } from './microphone.ts';
 
 let home: string;
 beforeEach(() => {
@@ -117,18 +117,7 @@ test.each(['wav', 'abort'])(
           writeFileSync(join(route, 'ready'), '');
         } else if (cmd === '/usr/bin/afconvert') {
           expect(args.at(-2)).toBe(clip);
-          const wav = Buffer.alloc(46);
-          wav.write('RIFF');
-          wav.write('WAVEfmt ', 8);
-          wav.writeUInt32LE(16, 16);
-          wav.writeUInt16LE(1, 20);
-          wav.writeUInt16LE(1, 22);
-          wav.writeUInt32LE(48000, 24);
-          wav.writeUInt16LE(16, 34);
-          wav.write('data', 36);
-          wav.writeUInt32LE(2, 40);
-          wav.writeInt16LE(123, 44);
-          writeFileSync(args.at(-1)!, wav);
+          writeFileSync(args.at(-1)!, sampleWav());
         } else if (cmd === 'xcrun') {
           writeFileSync(args.at(-1)!, 'test helper');
           expect(args).toContain('clang');
@@ -152,7 +141,7 @@ test.each(['wav', 'abort'])(
         );
         for (let i = 0; i < 100 && !existsSync(input); i++) await wait(10);
         const request = readFileSync(input);
-        expect(request.readInt16LE(32)).toBe(123);
+        expect(request.readInt16LE(32)).toBe(1234);
         const ack = join(route, request.toString('ascii', 0, 32));
         if (mode === 'abort') {
           controller.abort();
@@ -201,4 +190,34 @@ test('two launches share a signed helper but use separate audio directories', as
       await forgetVoiceApp(device, bundle);
     }
   });
+});
+
+function sampleWav() {
+  const b = Buffer.alloc(56);
+  b.write('RIFF');
+  b.writeUInt32LE(48, 4);
+  b.write('WAVEfmt ', 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(48000, 24);
+  b.writeUInt32LE(96000, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write('JUNK', 36);
+  b.writeUInt32LE(1, 40);
+  b.write('data', 46);
+  b.writeUInt32LE(2, 50);
+  b.writeInt16LE(1234, 54);
+  return b;
+}
+test('extracts mono PCM after odd RIFF chunks', () => {
+  const { pcm, ms } = singlePlayWav(sampleWav());
+  expect(ms).toBe(1);
+  expect(pcm.length).toBe(2);
+  expect(pcm.readInt16LE(0)).toBe(1234);
+  const wrongRate = sampleWav();
+  wrongRate.writeUInt32LE(44100, 24);
+  expect(() => singlePlayWav(wrongRate)).toThrow();
+  expect(() => singlePlayWav(sampleWav().subarray(0, 55))).toThrow();
 });

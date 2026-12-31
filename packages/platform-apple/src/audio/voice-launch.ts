@@ -114,19 +114,27 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
         timeoutMs: 15000,
       },
     );
-    for (let i = 0; i < 100; i++) {
-      if (hostFileExistsSync(join(dir, 'ready'))) {
-        routes.set(key(device, bundle), dir);
-        return;
-      }
-      await wait(50);
-    }
-    throw new AppError(
-      'COMMAND_FAILED',
+    await waitForVoiceMarker(
+      join(dir, 'ready'),
       'The test app launched without confirming its microphone helper. Check the simulator architecture and app launch logs.',
     );
+    routes.set(key(device, bundle), dir);
   } catch (error) {
     await removeHostDirectory(dir);
     throw error;
   }
+}
+
+export async function waitForVoiceMarker(
+  path: string,
+  message: string,
+  durationMs = 0,
+  signal?: AbortSignal,
+) {
+  const deadline = Date.now() + durationMs + 5000;
+  while (Date.now() < deadline) {
+    if (hostFileExistsSync(path)) return;
+    await wait(50, undefined, { signal });
+  }
+  throw new AppError('COMMAND_FAILED', message);
 }

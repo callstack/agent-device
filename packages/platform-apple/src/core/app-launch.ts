@@ -62,16 +62,19 @@ export const APP_LAUNCH_REASONS = {
 export const IOS_SIMULATOR_OPENURL_TIMEOUT_HINT =
   'The Simulator may still have received the URL; CoreSimulator is slow to answer. Retry the open, or read any "Open in" prompt with alert get and answer it with alert accept --label "<open button>" or alert dismiss --label "<cancel button>".';
 
+type SimulatorLaunchOptions = {
+  voice?: boolean;
+  launchConsole?: string;
+  launchArgs?: string[];
+  terminateRunningApp?: boolean;
+};
+
 // fallow-ignore-next-line complexity
 export async function openIosApp(
   device: DeviceInfo,
   app: string,
-  options?: {
+  options?: SimulatorLaunchOptions & {
     appBundleId?: string;
-    voice?: boolean;
-    launchConsole?: string;
-    launchArgs?: string[];
-    terminateRunningApp?: boolean;
     url?: string;
     runnerOptions?: AppleRunnerCommandOptions;
   },
@@ -364,12 +367,7 @@ async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): P
 async function launchIosSimulatorApp(
   device: DeviceInfo,
   bundleId: string,
-  options?: {
-    voice?: boolean;
-    launchConsole?: string;
-    launchArgs?: string[];
-    terminateRunningApp?: boolean;
-  },
+  options?: SimulatorLaunchOptions,
 ): Promise<ApplicationLaunchReport> {
   await assertNotSystemSurfaceHost(bundleId);
   await ensureBootedSimulator(device);
@@ -439,14 +437,14 @@ async function launchIosSimulatorApp(
   }
 }
 
-function restartsSimulatorApp(options?: { launchArgs?: string[]; terminateRunningApp?: boolean }) {
+function restartsSimulatorApp(options?: SimulatorLaunchOptions) {
   return options?.terminateRunningApp || Boolean(options?.launchArgs?.length);
 }
 
 function buildIosSimulatorLaunchArgs(
   deviceId: string,
   bundleId: string,
-  options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
+  options?: SimulatorLaunchOptions,
 ): string[] {
   const args = ['launch'];
   const launchArgs = options?.launchArgs;

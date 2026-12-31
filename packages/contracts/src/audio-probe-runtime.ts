@@ -89,7 +89,7 @@ export type AudioProbeRuntimeOperations = Readonly<{
  */
 export function audioProbeRuntimeOperationFacts(
   cells: Readonly<{
-    microphone: RuntimeOperationFact;
+    microphone?: RuntimeOperationFact;
     capture: RuntimeOperationFact;
     query: RuntimeOperationFact;
   }>,
@@ -101,7 +101,7 @@ export function audioProbeRuntimeOperationFacts(
   audioProbeQuery: RuntimeOperationFact;
 }> {
   return Object.freeze({
-    injectMicrophone: cells.microphone,
+    injectMicrophone: cells.microphone ?? microphoneUnsupportedOnPlatform,
     audioProbeStart: cells.capture,
     audioProbeReattach: cells.capture,
     audioProbeCleanup: cells.capture,
