@@ -367,13 +367,23 @@ function convertFindAction(action: SessionAction): ConvertedAction {
   return { kind: 'unsupported', message: `find text assertion "${assertion}" is unsupported` };
 }
 
-function convertScreenshotAction(action: SessionAction): ConvertedAction {
+function convertScreenshotAction(
+  action: SessionAction,
+  resolveSelector: MaestroExportOptions['resolveSelector'],
+): ConvertedAction {
   const [name] = action.positionals;
   if (!name) return { kind: 'unsupported', message: 'screenshot requires an output path' };
-  if (action.flags.screenshotCropOn !== undefined) {
-    return { kind: 'unsupported', message: 'screenshot --crop-on has no Maestro equivalent' };
+  const cropOn = action.flags.screenshotCropOn;
+  if (cropOn === undefined) return { kind: 'commands', commands: [{ takeScreenshot: name }] };
+  const target = readTapTarget(cropOn, undefined, resolveSelector);
+  if (!target) {
+    return { kind: 'unsupported', message: 'screenshot --crop-on target is not Maestro-compatible' };
   }
-  return { kind: 'commands', commands: [{ takeScreenshot: name }] };
+  return {
+    kind: 'commands',
+    commands: [{ takeScreenshot: { path: name, cropOn: target } }],
+    warnings: readLabelSelectorWarnings(cropOn),
+  };
 }
 
 function convertScrollAction(action: SessionAction): ConvertedAction {
