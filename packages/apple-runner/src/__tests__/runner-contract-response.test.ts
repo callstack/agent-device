@@ -165,30 +165,6 @@ test('an alert choice refusal publishes its typed reason, the alert title and it
   assert.equal(other.details?.alertButtons, undefined);
 });
 
-test('a post-activation alert failure keeps its reason only with the runner activation mark', () => {
-  for (const code of ['ALERT_DEADLINE_EXCEEDED', 'ALERT_CONFIRMATION_UNAVAILABLE'] as const) {
-    const activated = buildRunnerResponseError({
-      ok: false,
-      error: {
-        code,
-        message: 'alert accept exhausted its deadline',
-        hint: 'The button was activated once.',
-        alertButtonActivated: true,
-      },
-    });
-    assert.equal(activated.code, code);
-    assert.equal(activated.details?.dispatched, 'unknown');
-    assert.equal(activated.details?.reason, 'alert-window-expired');
-    const legacy = buildRunnerResponseError({
-      ok: false,
-      error: { code, message: 'alert accept exhausted its deadline' },
-    });
-    assert.equal(legacy.code, code);
-    assert.equal(legacy.details?.dispatched, 'unknown');
-    assert.equal(legacy.details?.reason, undefined);
-  }
-});
-
 test('VoiceOver refuses to read while it cannot verify the session app owns the screen', () => {
   const code = 'VOICEOVER_APP_NOT_FOREGROUND';
   const error = buildRunnerResponseError({

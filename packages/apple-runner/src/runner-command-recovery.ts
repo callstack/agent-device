@@ -312,7 +312,6 @@ function handleRunnerCommandStatusRecovery(
     const classification = classifyRunnerReportedError(
       typeof status.lifecycleErrorCode === 'string' ? status.lifecycleErrorCode : undefined,
       scrubText,
-      { alertButtonActivated: status.lifecycleErrorAlertButtonActivated === true },
     );
     return {
       type: 'skipInvalidation',

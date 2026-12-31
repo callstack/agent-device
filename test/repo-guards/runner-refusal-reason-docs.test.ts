@@ -110,12 +110,9 @@ test('the extractors read every member and reject unsupported ones instead of dr
     /RUNNER_ERROR_CODES row RUNNER_BUSY must write its reason as a literal or read it from a reason table row/,
   );
   expectRead(codes("'runner_busy'"), 'RUNNER_ERROR_CODES', 'runnerCodes', ['runner_busy']);
-  expectRead(
-    codes("'runner_busy' satisfies string"),
-    'RUNNER_ERROR_CODES',
-    'runnerCodes',
-    ['runner_busy'],
-  );
+  expectRead(codes("'runner_busy' satisfies string"), 'RUNNER_ERROR_CODES', 'runnerCodes', [
+    'runner_busy',
+  ]);
   for (const row of [
     'RUNNER_BUSY: BUSY_ROW',
     'RUNNER_BUSY: { ...BUSY_ROW }',

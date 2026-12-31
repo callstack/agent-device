@@ -296,51 +296,6 @@ test('a journaled alert choice refusal keeps the alert it saw, like a live one',
   });
 });
 
-test('a journaled post-activation alert failure keeps its reason with the runner mark', async () => {
-  const activated = await runRecovery({
-    script: [
-      {
-        kind: 'ok',
-        data: {
-          lifecycleState: 'failed',
-          lifecycleErrorCode: 'ALERT_DEADLINE_EXCEEDED',
-          lifecycleErrorMessage: 'alert accept exhausted its deadline',
-          lifecycleErrorAlertButtonActivated: true,
-        },
-      },
-    ],
-  });
-  await assert.rejects(activated.result, (error: unknown) => {
-    assert.ok(error instanceof AppError);
-    assert.equal(error.code, 'ALERT_DEADLINE_EXCEEDED');
-    assert.equal(error.details?.dispatched, 'unknown');
-    assert.equal(error.details?.reason, 'alert-window-expired');
-    return true;
-  });
-});
-
-test('a journaled alert failure without the activation mark stays legacy', async () => {
-  const legacy = await runRecovery({
-    script: [
-      {
-        kind: 'ok',
-        data: {
-          lifecycleState: 'failed',
-          lifecycleErrorCode: 'ALERT_DEADLINE_EXCEEDED',
-          lifecycleErrorMessage: 'alert accept exhausted its deadline',
-        },
-      },
-    ],
-  });
-  await assert.rejects(legacy.result, (error: unknown) => {
-    assert.ok(error instanceof AppError);
-    assert.equal(error.code, 'ALERT_DEADLINE_EXCEEDED');
-    assert.equal(error.details?.dispatched, 'unknown');
-    assert.equal(error.details?.reason, undefined);
-    return true;
-  });
-});
-
 test('a journaled RUNNER_WEDGED keeps its fatal code and stays unretriable', async () => {
   const { result } = await runRecovery({
     script: [

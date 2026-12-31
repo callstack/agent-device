@@ -395,11 +395,8 @@ A pre-activation failure such as an exhausted deadline, an unreadable presentati
 unsupported activation reports `ALERT_NOT_ACTIVATED`; no button was pressed.
 `ALERT_BUTTON_NOT_FOUND` and `ALERT_BUTTON_AMBIGUOUS` also end before the press and keep their own
 codes. After the one activation, an exhausted deadline reports `ALERT_DEADLINE_EXCEEDED` and an
-unreadable presentation reports `ALERT_CONFIRMATION_UNAVAILABLE`. These post-activation errors
-carry `alertButtonActivated: true`. The host publishes their `details.reason: alert-window-expired`
-only with that marker, so a legacy runner's pre-activation failure stays `dispatched: unknown`
-without reading as a press that may have happened. The journal copies the marker into
-`lifecycleErrorAlertButtonActivated` for status recovery.
+unreadable presentation reports `ALERT_CONFIRMATION_UNAVAILABLE`; both codes come with
+`dispatched: unknown` and `details.reason: alert-window-expired`.
 
 An `alert` `get` marks the system-modal host's `Open in “<App>”?` launch confirmation with
 `launchConfirmationPrompt: true`, and marks it only when the alert's title and both buttons are

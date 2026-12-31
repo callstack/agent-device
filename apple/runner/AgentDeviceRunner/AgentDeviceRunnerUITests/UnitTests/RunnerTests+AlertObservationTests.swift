@@ -181,10 +181,8 @@ extension RunnerTests {
     XCTAssertEqual(unsupported.error?.hint, refusal.hint)
     let activatedTimeout = alertVerificationResponse(.timedOut, action: "accept")
     XCTAssertEqual(activatedTimeout.error?.code, RunnerWireErrorCode.alertDeadlineExceeded)
-    XCTAssertEqual(activatedTimeout.error?.alertButtonActivated, true)
     let activatedPresentation = alertVerificationResponse(.unconfirmed, action: "dismiss")
     XCTAssertEqual(activatedPresentation.error?.code, RunnerWireErrorCode.alertConfirmationUnavailable)
-    XCTAssertEqual(activatedPresentation.error?.alertButtonActivated, true)
   }
 
   @MainActor

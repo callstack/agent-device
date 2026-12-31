@@ -45,7 +45,7 @@ extension RunnerTests {
   static let defaultAlertCommandTimeout: TimeInterval = 10
 
   /// One recovery sentence for every alert failure that activated nothing, so the refusal in
-  /// `handleAlert` and the unactivated `alertVerificationResponse` branches cannot drift apart.
+  /// `handleAlert` and `alertNotActivatedResponse` cannot drift apart.
   static let alertNoButtonActivatedHint =
     "No alert button was activated. Inspect the current alert before deciding on an action."
 

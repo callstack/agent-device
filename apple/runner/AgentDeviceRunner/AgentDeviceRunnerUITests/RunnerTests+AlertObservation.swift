@@ -94,8 +94,7 @@ extension RunnerTests {
       return Response(ok: false, error: ErrorPayload(
         code: code,
         message: message,
-        hint: "The button was activated once. Inspect the current alert before deciding on another action.",
-        alertButtonActivated: true
+        hint: "The button was activated once. Inspect the current alert before deciding on another action."
       ))
     }
   }

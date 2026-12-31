@@ -599,8 +599,6 @@ struct DataPayload: Codable {
   /// The alert a recorded `accept` or `dismiss` choice refusal saw, as its live reply carried it.
   var lifecycleErrorAlertTitle: String?
   var lifecycleErrorAlertButtons: [String]?
-  /// Whether a recorded alert failure followed its one button activation.
-  var lifecycleErrorAlertButtonActivated: Bool?
   var visible: Bool?
   var wasVisible: Bool?
   var dismissed: Bool?
@@ -862,10 +860,6 @@ struct ErrorPayload: Codable {
   /// buttons' labels, so the caller can name one with `--label`.
   var alertTitle: String? = nil
   var alertButtons: [String]? = nil
-  /// Only on an alert failure after its one activation: true says the press went out and the
-  /// dismissal stayed unconfirmed. Its absence keeps a legacy runner's pre-activation failure from
-  /// reading as a press that may have landed.
-  var alertButtonActivated: Bool? = nil
   /// Only on an iOS `BACK_SWIPE_UNVERIFIED` after a back button tap whose only visible effect was a
   /// new navigation bar title: that title before the tap and after it.
   var barTitleBefore: String? = nil
@@ -877,7 +871,6 @@ struct ErrorPayload: Codable {
     case dismissControls
     case alertTitle
     case alertButtons
-    case alertButtonActivated
     case barTitleBefore
     case barTitleAfter
   }
