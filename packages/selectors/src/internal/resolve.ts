@@ -60,62 +60,58 @@ export function resolveSelectorChainDomain(
   chain: SelectorChain,
   options: SelectorResolutionOptions,
 ): AstSelectorChainResolutionDomain {
-  const normal = resolveSelectorChainPass(nodes, chain, options, collectMatches);
-  if (normal.firstMatch !== null || options.platform !== 'ios') return normal;
-  return resolveSelectorChainPass(nodes, chain, options, collectDescendantLabelMatches);
-}
-
-function resolveSelectorChainPass(
-  nodes: SnapshotState['nodes'],
-  chain: SelectorChain,
-  options: SelectorResolutionOptions,
-  matcher: typeof collectMatches,
-): AstSelectorChainResolutionDomain {
   const requireRect = options.requireRect ?? false;
   const requireUnique = options.requireUnique ?? true;
-  const diagnostics: SelectorDiagnostics[] = [];
-  let firstMatch: AstSelectorChainMatchList | null = null;
-  for (const [i, selector] of chain.selectors.entries()) {
-    const candidates = matcher(nodes, selector, options.platform, requireRect);
-    const count = candidates.length;
-    diagnostics.push({ selector: selector.raw, matches: count });
-    const firstNode = candidates[0];
-    if (!firstNode) continue;
-    firstMatch ??= { selector, selectorIndex: i, matchedNodes: candidates };
-    const answersOneText = options.acceptSharedText && sharedReadableText(candidates) !== undefined;
-    if (requireUnique && count !== 1 && !answersOneText) {
-      const winner = options.disambiguateAmbiguous && disambiguateMatches(nodes, candidates);
-      if (!winner) continue;
+  const runPass = (match: typeof collectMatches): AstSelectorChainResolutionDomain => {
+    const diagnostics: SelectorDiagnostics[] = [];
+    let firstMatch: AstSelectorChainMatchList | null = null;
+    for (const [i, selector] of chain.selectors.entries()) {
+      const candidates = match(nodes, selector, options.platform, requireRect);
+      const count = candidates.length;
+      diagnostics.push({ selector: selector.raw, matches: count });
+      const firstNode = candidates[0];
+      if (!firstNode) continue;
+      firstMatch ??= { selector, selectorIndex: i, matchedNodes: candidates };
+      const answersOneText =
+        options.acceptSharedText && sharedReadableText(candidates) !== undefined;
+      if (requireUnique && count !== 1 && !answersOneText) {
+        const winner = options.disambiguateAmbiguous && disambiguateMatches(nodes, candidates);
+        if (!winner) continue;
+        return {
+          matchedNodes: candidates,
+          firstMatch,
+          resolution: {
+            node: winner.node,
+            selector,
+            selectorIndex: i,
+            matches: count,
+            diagnostics,
+            disambiguation: {
+              matchCount: count,
+              tiebreak: winner.tiebreak,
+              alternatives: candidates.filter((candidate) => candidate !== winner.node),
+            },
+          },
+        };
+      }
       return {
         matchedNodes: candidates,
         firstMatch,
         resolution: {
-          node: winner.node,
+          node: firstNode,
           selector,
           selectorIndex: i,
           matches: count,
           diagnostics,
-          disambiguation: {
-            matchCount: count,
-            tiebreak: winner.tiebreak,
-            alternatives: candidates.filter((candidate) => candidate !== winner.node),
-          },
         },
       };
     }
-    return {
-      matchedNodes: candidates,
-      firstMatch,
-      resolution: {
-        node: firstNode,
-        selector,
-        selectorIndex: i,
-        matches: count,
-        diagnostics,
-      },
-    };
-  }
-  return { resolution: null, matchedNodes: firstMatch?.matchedNodes ?? [], firstMatch };
+    return { resolution: null, matchedNodes: firstMatch?.matchedNodes ?? [], firstMatch };
+  };
+
+  const normalResult = runPass(collectMatches);
+  if (normalResult.firstMatch || options.platform !== 'ios') return normalResult;
+  return runPass(collectDescendantLabelMatches);
 }
 
 export function resolveSelectorChain(
