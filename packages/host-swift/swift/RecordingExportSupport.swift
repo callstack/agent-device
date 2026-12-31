@@ -47,7 +47,7 @@ func sourceVideoTrack(of asset: AVURLAsset) throws -> AVAssetTrack {
 
 /// When each frame of `track` starts to show, in decode order. A sample's own time, which is all a
 /// passthrough reader reports, runs late when an encoder made room for reordered frames, and an edit
-/// list hides that. Returns nil when the edit list is not one plain shift.
+/// list hides that. Returns nil when the edit list is not one plain shift, or a sample cannot be read.
 func shownFrameTimes(of track: AVAssetTrack) throws -> [CMTime]? {
   let edits = track.segments.filter { !$0.isEmpty }.map(\.timeMapping)
   guard edits.count == 1, let edit = edits.first,
@@ -65,10 +65,7 @@ func shownFrameTimes(of track: AVAssetTrack) throws -> [CMTime]? {
     let time = CMSampleBufferGetPresentationTimeStamp(sample)
     if time.isNumeric { times.append(time - mediaOffset) }
   }
-  guard reader.status == .completed else {
-    throw RecordingScriptError.exportFailed(
-      reader.error?.localizedDescription ?? "Failed to read the recording's frame times.")
-  }
+  guard reader.status == .completed else { return nil }
   return times
 }
 

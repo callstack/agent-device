@@ -183,7 +183,7 @@ func run() throws {
     // With a second track, the animation tool converts the picture between the BT.709 and sRGB
     // curves, which lifts dark greys. Composing on the sRGB curve leaves it alone.
     videoComposition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-    videoComposition.colorTransferFunction = AVVideoTransferFunction_IEC_sRGB
+    videoComposition.colorTransferFunction = kCVImageBufferTransferFunction_sRGB as String
     videoComposition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
   }
 
