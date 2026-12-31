@@ -54,6 +54,7 @@ export const MAESTRO_RUNTIME_ADAPTER_POLICY = {
   animationWaitTimeoutMs: MAESTRO_COMPATIBILITY_PRESETS.command.waitForAnimationToEndTimeoutMs,
   animationDifferencePercent:
     MAESTRO_COMPATIBILITY_PRESETS.command.waitForAnimationToEndDifferencePercent,
+  readRecoveryMs: MAESTRO_COMPATIBILITY_PRESETS.command.optionalTargetLookupTimeoutMs,
   observationPollMs: MAESTRO_COMPATIBILITY_PRESETS.observation.pollIntervalMs,
 } as const;
 

@@ -164,6 +164,12 @@ export const DOCUMENTED_DEVIATIONS: DocumentedDeviation[] = [
       'Upstream target resolution selects the first match and never raises ambiguity. agent-device keeps first-match parity for Maestro selectors, but AMBIGUOUS_MATCH surfacing from nested shared public commands is non-suppressible under optional (policy-layer strictness, not an upstream-parity vector).',
   },
   {
+    id: 'required-waits-keep-whole-timeout',
+    area: 'timing',
+    description:
+      'Upstream subtracts the time since the last interaction from every default lookup and from condition timeouts, including extendedWaitUntil. agent-device subtracts it only from the 7000ms waits where a miss is a normal outcome: runFlow.when, repeat.while, and optional targets. The time matters for the other waits only when a step fails, so they keep their whole timeout.',
+  },
+  {
     id: 'ios-pre-tap-static-gate-omitted',
     area: 'tap',
     description:
