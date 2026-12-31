@@ -40,6 +40,10 @@ export type SnapshotRuntimeExecution = Readonly<Omit<RunnerContext, 'appBundleId
 
 /** Neutral snapshot intent. The request binding supplies exact-owner authority. */
 export type CaptureSnapshotInput = Readonly<{
+  /** A bound tap executor will check the receiver against this selector capture. */
+  forPress?: true;
+  /** Comparison only. The first-screen loop always takes a live reading after this sample. */
+  firstScreenBaseline?: true;
   options?: Readonly<Omit<SnapshotOptions, 'signal'>>;
   execution?: SnapshotRuntimeExecution;
   /**

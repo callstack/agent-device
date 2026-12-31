@@ -20,12 +20,14 @@ import { isDeepLinkTarget, isWebUrl } from '@agent-device/contracts/command';
 import { hasSimulatorBridge } from './snapshot-observability.ts';
 import { ensureAppleReady, type AppleReadinessOptions } from './readiness/runtime.ts';
 import {
+  NATIVE_ONLY_PREWARM_POLICY,
   resolveRunnerPrewarmPolicy,
   settleAppleOpen,
   type MutableOpenTiming,
   releaseSpeculativeRunner,
 } from './open-policy.ts';
 import type { LaunchObservationPort } from './snapshot-observability.ts';
+import { isNativeOnlyIosSimulator } from './simulator-native-only.ts';
 import type { LaunchConfirmationAttempt, LaunchConfirmationTarget } from './launch-confirmation.ts';
 import {
   isApplePlatform,
@@ -64,6 +66,7 @@ type AppleLifecycleParams = Readonly<{
   signal: AbortSignal;
   /** The Simulator bridge's launch observation, when the runtime binds one (local Simulators). */
   observation?: LaunchObservationPort;
+  prewarmInput?: (device: DeviceInfo) => void;
   prewarmDisplay?: (device: DeviceInfo) => void;
 }>;
 
@@ -82,6 +85,8 @@ type AppleLifecycleServices = Pick<
     input: OpenApplicationInput,
   ): Promise<string | undefined>;
   runnerFreeObservation: boolean;
+  /** This daemon drives the device without XCTest, so nothing here may start or ask a runner. */
+  nativeOnly: boolean;
 };
 
 /** Local host tools supply the same lifecycle sequencing used by forwarded Apple runners. */
@@ -98,6 +103,7 @@ export function bindAppleApplicationLifecycle(
       resolveDevClientLaunchUrl: async (device, input) =>
         await (await loadExpoDevClientLaunch()).resolveExpoDevClientLaunchUrl(device, input),
       runnerFreeObservation: hasSimulatorBridge(params.device),
+      nativeOnly: isNativeOnlyIosSimulator(params.device),
     },
   });
 }
@@ -124,13 +130,14 @@ export function bindAppleApplicationLifecycleWithServices(
     prepareApplicationOpen: async (input) => {
       const readied = await params.host.ensureReady(device, params.signal, {
         deadlineAtMs: input.execution.startupDeadlineAtMs,
-        onColdBootStart: input.prewarmRunnerOnColdBoot
-          ? () => {
-              void params.host.appleApplications
-                .prewarmRunnerCache(device, input.execution, params.signal)
-                .catch(() => {});
-            }
-          : undefined,
+        onColdBootStart:
+          input.prewarmRunnerOnColdBoot && !params.host.nativeOnly
+            ? () => {
+                void params.host.appleApplications
+                  .prewarmRunnerCache(device, input.execution, params.signal)
+                  .catch(() => {});
+              }
+            : undefined,
         // #4791: this is the boot step `open` owns, so its answer is what the session records as boot
         // ownership. Readiness always answers it, whether or not the caller asked.
         onSimulatorBoot: input.onBootPerformance,
@@ -138,6 +145,7 @@ export function bindAppleApplicationLifecycleWithServices(
       adoptReadiedDevice(readied);
     },
     openApplication: async (input) => {
+      if (input.surface !== 'springboard' && !params.signal.aborted) params.prewarmInput?.(device);
       const result = await openAppleApplication(params.host, binding, input, params.observation);
       params.prewarmDisplay?.(device);
       return result;
@@ -185,15 +193,14 @@ async function openAppleApplication(
   }
   const localIosSimulator = isIosSimulator(binding.device);
   const runner = createRunnerPrewarm(host, binding, input, timing);
-  const policy = resolveRunnerPrewarmPolicy(binding.device, input, host.runnerFreeObservation);
+  const policy = host.nativeOnly
+    ? NATIVE_ONLY_PREWARM_POLICY
+    : resolveRunnerPrewarmPolicy(binding.device, input, host.runnerFreeObservation);
   if (policy.runnerDemand) timing.runnerDemand = policy.runnerDemand;
   releaseSpeculativeRunner(host, binding, input, policy);
   const { shouldPrewarmRunner } = policy;
-  const retainRunnerForRelaunch = shouldRetainRunnerForRelaunch(
-    binding.device,
-    input,
-    localIosSimulator,
-  );
+  const retainRunnerForRelaunch =
+    !host.nativeOnly && shouldRetainRunnerForRelaunch(binding.device, input, localIosSimulator);
   if (localIosSimulator && shouldPrewarmRunner && !input.prewarmRunnerBeforeOpen) runner.schedule();
   try {
     await closeAppleApplicationForRelaunch(
@@ -235,8 +242,12 @@ async function openAppleApplication(
       localIosSimulator,
       {
         observation,
-        answerConfirmation: confirmationAnswer(binding, input, launch),
-        redispatchLaunchUrl: confirmationRedispatch(binding, input, launch),
+        ...(host.nativeOnly
+          ? { confirmationUnreadable: launch.confirmation !== undefined }
+          : {
+              answerConfirmation: confirmationAnswer(binding, input, launch),
+              redispatchLaunchUrl: confirmationRedispatch(binding, input, launch),
+            }),
       },
       timing,
     );
@@ -432,6 +443,7 @@ async function notifyAppleRunnerRelaunch(
   runnerTargetPredatesOpen: boolean,
   retainRunnerForRelaunch: boolean,
 ): Promise<void> {
+  if (host.nativeOnly) return;
   const reopensAfterClose = reopensAfterRunnerRetainingClose(binding.device, input);
   if (
     !isIosFamily(binding.device) ||

@@ -34,6 +34,7 @@ static NSString *const kAttributePlaceholderValue = @"XC_kAXXCAttributePlacehold
 static NSString *const kAttributeIdentifier = @"XC_kAXXCAttributeIdentifier";
 static NSString *const kAttributeFrame = @"XC_kAXXCAttributeFrame";
 static NSString *const kAttributeAutomationType = @"XC_kAXXCAttributeAutomationType";
+static NSString *const kAttributeCustomActions = @"XC_kAXXCAttributeCustomActions";
 static NSString *const kAttributeTraits = @"XC_kAXXCAttributeTraits";
 static NSString *const kAttributeChildren = @"XC_kAXXCAttributeChildren";
 static NSString *const kAttributeIsUserInteractionEnabled = @"XC_kAXXCAttributeIsUserInteractionEnabled";
@@ -71,8 +72,10 @@ static NSDictionary *captureFailureResponse(NSString *requestId, SnapshotCapture
   }
   return failureResponse(requestId, @"malformed_tree", @"snapshot-tree-malformed", message);
 }
+#if !AGENT_DEVICE_NATIVE_AX
 static NSString *const kXctAutomationSupportPath =
     @"/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework/XCTAutomationSupport";
+#endif
 static NSString *const kAxRuntimePath =
     @"/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime";
 static NSString *const kQuartzCorePath = @"/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
@@ -86,6 +89,10 @@ typedef uint32_t (*AXValueGetTypeFn)(const void *value);
 typedef Boolean (*AXValueGetValueFn)(const void *value, uint32_t type, void *out);
 typedef bool (*AutomationEnabledFn)(void);
 
+#if AGENT_DEVICE_NATIVE_AX
+typedef NativeAxClient SnapshotFramework;
+typedef NativeAxElement SnapshotElement;
+#else
 @interface XCTAccessibilityFramework : NSObject
 - (instancetype)initForRemoteAccess;
 - (nullable id)userTestingSnapshotForElement:(id)element
@@ -97,8 +104,12 @@ typedef bool (*AutomationEnabledFn)(void);
 - (nullable void *)AXUIElement;
 @end
 
-@protocol XCAccessibilityElementFactory <NSObject>
-+ (nullable XCAccessibilityElement *)elementWithProcessIdentifier:(pid_t)pid;
+typedef XCTAccessibilityFramework SnapshotFramework;
+typedef XCAccessibilityElement SnapshotElement;
+#endif
+
+@protocol SnapshotElementFactory <NSObject>
++ (nullable SnapshotElement *)elementWithProcessIdentifier:(pid_t)pid;
 @end
 
 #import "ForegroundApplicationGeometry.h"
@@ -271,8 +282,8 @@ static BOOL treeHasKeyboardWithoutFocus(NSDictionary *tree)
 }
 
 @implementation BridgeRuntime {
-  XCTAccessibilityFramework *_framework;
-  Class<XCAccessibilityElementFactory> _elementClass;
+  SnapshotFramework *_framework;
+  Class<SnapshotElementFactory> _elementClass;
   DefaultSnapshotParametersFn _defaultSnapshotParameters;
   AttributeNumbersForNamesFn _attributeNumbersForNames;
   AXValueGetTypeFn _valueGetType;
@@ -286,24 +297,31 @@ static BOOL treeHasKeyboardWithoutFocus(NSDictionary *tree)
   if (!self) return nil;
 
   dlopen(kAxRuntimePath.UTF8String, RTLD_NOW);
+#if AGENT_DEVICE_NATIVE_AX
+  _elementClass = (Class<SnapshotElementFactory>)NativeAxElement.class;
+  _framework = [[NativeAxClient alloc] initForRemoteAccess];
+  _defaultSnapshotParameters = NativeAxDefaultSnapshotParameters;
+  _attributeNumbersForNames = NativeAxAttributeNumbers;
+#else
   dlopen(kXctAutomationSupportPath.UTF8String, RTLD_NOW);
 
   Class frameworkClass = objc_lookUpClass("XCTAccessibilityFramework");
-  _elementClass = (Class<XCAccessibilityElementFactory>)objc_lookUpClass("XCAccessibilityElement");
+  _elementClass = (Class<SnapshotElementFactory>)objc_lookUpClass("XCAccessibilityElement");
   if (!frameworkClass || !_elementClass) {
     if (error) *error = @"XCTAutomationSupport accessibility classes are unavailable";
     return nil;
   }
 
   _framework = [(XCTAccessibilityFramework *)[frameworkClass alloc] initForRemoteAccess];
-  if (!_framework || ![_framework respondsToSelector:@selector(userTestingSnapshotForElement:options:error:)]) {
-    if (error) *error = @"XCTAccessibilityFramework snapshot API is unavailable";
-    return nil;
-  }
-
   _defaultSnapshotParameters = (DefaultSnapshotParametersFn)dlsym(RTLD_DEFAULT, "XCTDefaultSnapshotParameters");
   _attributeNumbersForNames = (AttributeNumbersForNamesFn)dlsym(
       RTLD_DEFAULT, "XCAXAccessibilityAttributesForStringAttributes");
+#endif
+  if (!_framework || ![_framework respondsToSelector:@selector(userTestingSnapshotForElement:options:error:)]) {
+    if (error) *error = @"Accessibility snapshot API is unavailable";
+    return nil;
+  }
+
   _valueGetType = (AXValueGetTypeFn)dlsym(RTLD_DEFAULT, "AXValueGetType");
   _valueGetValue = (AXValueGetValueFn)dlsym(RTLD_DEFAULT, "AXValueGetValue");
   _automationEnabled = (AutomationEnabledFn)dlsym(RTLD_DEFAULT, "_AXSAutomationEnabled");
@@ -687,13 +705,27 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 - (NSMutableDictionary *)nodeFromSnapshot:(NSDictionary *)snapshot
                             namesByNumber:(NSDictionary<NSNumber *, NSString *> *)namesByNumber
                        interactionOptions:(nullable NSDictionary *)interactionOptions
-                                 elements:(NSMapTable<NSMutableDictionary *, id> *)elementsByNode
+                                 elements:(nullable NSMapTable<NSMutableDictionary *, id> *)elementsByNode
 {
   NSDictionary *attributes = snapshot[kSnapshotAttributes];
   NSMutableDictionary *node = [NSMutableDictionary dictionary];
   for (NSNumber *number in attributes) {
     NSString *name = namesByNumber[number];
     if (!name) continue;
+    if ([name isEqual:kAttributeCustomActions]) {
+      // The AX dictionaries also contain activation points and opaque identifiers.
+      // Only names belong on the wire. The tree and response byte limits still apply.
+      NSMutableArray *names = [NSMutableArray array];
+      if ([attributes[number] isKindOfClass:NSArray.class]) {
+        for (id action in attributes[number]) {
+          if (![action isKindOfClass:NSDictionary.class]) continue;
+          id title = action[@"CustomActionName"];
+          if ([title isKindOfClass:NSString.class] && [title length]) [names addObject:title];
+        }
+      }
+      if (names.count) node[name] = names;
+      continue;
+    }
     id safe = [self jsonValue:attributes[number] name:name];
     if (safe) node[name] = safe;
   }
@@ -721,6 +753,23 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     }
     [builtChildren addObject:built];
   }
+#if AGENT_DEVICE_NATIVE_AX
+  if (snapshot[@"pickerPid"]) node[@"pickerPid"] = snapshot[@"pickerPid"];
+  if (snapshot[@"filesPid"]) node[@"filesPid"] = snapshot[@"filesPid"];
+  if (snapshot[@"sharingPid"]) node[@"sharingPid"] = snapshot[@"sharingPid"];
+  NSNumber *pid = snapshot[@"webContentPid"];
+  if (pid) {
+    node[@"webContentPid"] = pid;
+    NSDictionary *wrapper = [builtChildren.firstObject[kAttributeChildren] firstObject];
+    NSDictionary *frame = wrapper[kAttributeFrame];
+    NSDictionary *hostFrame = node[kAttributeFrame];
+    CGRect box, host;
+    if (frame && hostFrame && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)frame, &box) &&
+        CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)hostFrame, &host) &&
+        !CGPointEqualToPoint(box.origin, host.origin) && !CGPointEqualToPoint(box.origin, CGPointZero) &&
+        [self verifyScrolledPage:snapshot host:host pid:pid.intValue]) node[@"webScreenCoordinates"] = @YES;
+  }
+#endif
   node[kAttributeChildren] = builtChildren;
   return node;
 }
@@ -772,7 +821,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   NSUInteger maxNodes = read.maxNodes;
   NSUInteger nativeLevelsHint = read.nativeLevelsHint;
   BOOL requireFullScreenWindow = read.requireFullScreenWindow;
-  XCAccessibilityElement *root = [_elementClass elementWithProcessIdentifier:pid];
+  SnapshotElement *root = [_elementClass elementWithProcessIdentifier:pid];
   if (!root) {
     *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
@@ -796,6 +845,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     kAttributeAutomationType,
     kAttributeTraits,
   ];
+  if (read.customActions) names = [names arrayByAddingObject:kAttributeCustomActions];
   NSArray<NSNumber *> *numbers = _attributeNumbersForNames(names);
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != names.count) {
     // The placeholder attribute is optional: a runtime whose vocabulary lacks it serves the capture
@@ -894,6 +944,12 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     return nil;
   }
+#if AGENT_DEVICE_NATIVE_AX
+  if (!snapshot && [runtimeError.domain isEqualToString:@"agent-device.web-content"]) {
+    *error = failureResponse(requestId, @"unsupported", @"web-content-pending", @"WebContent accessibility is not ready");
+    return nil;
+  }
+#endif
   if (!snapshot && [runtimeError.domain isEqualToString:SnapshotCaptureErrorDomain]) {
     *error = captureFailureResponse(requestId, (SnapshotCaptureError)runtimeError.code, runtimeError.localizedDescription);
     return nil;

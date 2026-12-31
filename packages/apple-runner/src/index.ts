@@ -46,7 +46,7 @@ export {
 } from './runner-contract.ts';
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
 export { isRunnerMainThreadTimeoutError } from './runner-error-classification.ts';
-export { isRunnerNativeAuditUnavailableError } from './runner-contract.ts';
+export { isRunnerNativeAuditUnavailableError, RUNNER_ERROR_REASONS } from './runner-contract.ts';
 export { resolveSelectedDeveloperDir } from './runner-toolchain-identity.ts';
 export {
   hasScopedAppleRunnerProvider,
@@ -67,6 +67,7 @@ export {
 } from './runner-cache-metadata.ts';
 export {
   SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES,
+  RUNNER_SHARED_SOURCES,
   resolveRunnerDerivedOverride,
 } from './apple-runner-platform.ts';
 export {

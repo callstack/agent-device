@@ -61,6 +61,13 @@ export type RunnerPrewarmPolicy = Readonly<{
   awaitPrewarmAfterOpen: boolean;
 }>;
 
+/** A daemon that drives the device without XCTest starts no runner, whatever the plan holds. */
+export const NATIVE_ONLY_PREWARM_POLICY: RunnerPrewarmPolicy = Object.freeze({
+  runnerDemand: 'none',
+  shouldPrewarmRunner: false,
+  awaitPrewarmAfterOpen: false,
+});
+
 /**
  * Only a local Simulator has a runner-free observation path (the host AX bridge), so only it
  * consults the plan and never waits for runner readiness after the open: bridge observation does
@@ -108,6 +115,15 @@ export function releaseSpeculativeRunner(
     .catch(() => {});
 }
 
+function recordOpenObservation(timing: MutableOpenTiming, observed: LaunchObservation | undefined) {
+  if (observed) {
+    timing.postOpenObservation = observed.observation;
+    if (observed.observation === 'probe-failed') {
+      timing.postOpenObservationFailure = observed.failure;
+    }
+  }
+}
+
 /**
  * Lets the opened app become observable before the open returns. A local Simulator asks its AX
  * bridge once the app's discovery settles, bounded by the discovery's own deadline and the
@@ -143,6 +159,8 @@ export async function settleAppleOpen(
     observation?: LaunchObservationPort;
     answerConfirmation?: () => Promise<LaunchConfirmationAttempt>;
     redispatchLaunchUrl?: () => Promise<void>;
+    /** The device may hold this launch behind a confirmation that nothing here can read. */
+    confirmationUnreadable?: boolean;
   }>,
   timing: MutableOpenTiming,
 ): Promise<LaunchConfirmationOutcome | LaunchConfirmationAbsent | undefined> {
@@ -174,15 +192,13 @@ export async function settleAppleOpen(
       );
     }
   }
+  if (launch.confirmationUnreadable && observed?.observation !== 'observable') {
+    probeFailure = 'runner';
+  }
   if (localIosSimulator && observed?.observation !== 'observable') {
     await host.clock.sleep(POST_OPEN_SETTLE_MS, binding.signal);
   }
-  if (observed) {
-    timing.postOpenObservation = observed.observation;
-    if (observed.observation === 'probe-failed') {
-      timing.postOpenObservationFailure = observed.failure;
-    }
-  }
+  recordOpenObservation(timing, observed);
   timing.postOpenSettleDurationMs = Math.max(0, Date.now() - startedAtMs);
   // `applyAttemptReport` keeps the two arms exclusive, so this picks the final state directly.
   if (report) return report;

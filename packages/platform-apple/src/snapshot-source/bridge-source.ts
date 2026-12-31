@@ -1,5 +1,8 @@
 import { AppError } from '@agent-device/kernel/errors';
-import { observeCompleteTreeKeyboard } from '@agent-device/contracts/tap-keyboard-occlusion';
+import {
+  isKeyboardSurfaceControl,
+  observeCompleteTreeKeyboard,
+} from '@agent-device/contracts/tap-keyboard-occlusion';
 import type {
   CaptureHint,
   IosSnapshotAcquisition,
@@ -34,6 +37,7 @@ export type SnapshotBridgeExchange = (
   input: Readonly<{
     limits: SnapshotSourceLimits;
     maxDepth: number;
+    customActions?: true;
     nativeLevelsHint?: number;
     /** The system surface host executables whose running process refuses the read (#2751). */
     surfaceHostExecutables?: readonly string[];
@@ -100,6 +104,7 @@ export function createSnapshotBridgeSource<Target extends SnapshotBridgeTarget>(
           const envelope = await exchange({
             limits,
             maxDepth,
+            ...(request.hint.customActions ? { customActions: true as const } : {}),
             ...(decision.nativeLevels !== undefined
               ? { nativeLevelsHint: decision.nativeLevels }
               : {}),
@@ -110,7 +115,13 @@ export function createSnapshotBridgeSource<Target extends SnapshotBridgeTarget>(
             deadline,
           });
           remainingSnapshotSourceMs(deadline, 'snapshot-decode-deadline');
-          const acquisition = createAcquisition(request.hint, request.target, envelope, limits);
+          const acquisition = createAcquisition(
+            request.hint,
+            request.target,
+            envelope,
+            limits,
+            request.requireFullScreenWindow && !request.forPress,
+          );
           recordRecovery(
             diagnostics,
             depthHints,
@@ -216,6 +227,7 @@ function createAcquisition(
   target: SnapshotBridgeTarget,
   envelope: SnapshotBridgeEnvelope,
   limits: SnapshotSourceLimits,
+  refuseShareSheet = false,
 ): IosSnapshotAcquisition {
   if (envelope.automationEnabled !== true) {
     throw snapshotSourceError('unsupported', 'automation-mode-unavailable');
@@ -225,7 +237,7 @@ function createAcquisition(
   if (typeof truncated !== 'boolean') {
     throw snapshotSourceError('malformed-tree', 'truncated-invalid');
   }
-  const decoded = decodeSnapshotBridgeTree(tree, { truncated }, limits);
+  const decoded = decodeSnapshotBridgeTree(tree, { truncated, refuseShareSheet }, limits);
   const generation = envelope.generation;
   if (typeof generation !== 'string' || !generation) {
     throw snapshotSourceError('malformed-tree', 'generation-invalid');
@@ -250,8 +262,20 @@ function createAcquisition(
       windows: decoded.unresolvedCoordinateSpaceWindows,
     });
   }
+  // Projection can remove the assistant host while keeping its app-provided controls.
+  const keyboardTree = decoded.nodes.some((node) => node.role === 'TUISystemInputAssistantView')
+    ? new Map(decoded.nodes.map((node) => [node.index, node] as const))
+    : undefined;
   const nodes = Object.freeze(
-    decoded.nodes.map((node) => Object.freeze({ ...node, pid: target.pid })),
+    decoded.nodes.map((node) =>
+      Object.freeze({
+        ...node,
+        pid: node.pid ?? target.pid,
+        ...(keyboardTree && isKeyboardSurfaceControl(node, keyboardTree)
+          ? { keyboardOwned: true }
+          : {}),
+      }),
+    ),
   );
   const residue = createAcquisitionResidue(hint, truncated, decoded.viewport);
   const lineage = Object.freeze({

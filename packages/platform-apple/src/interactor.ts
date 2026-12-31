@@ -10,7 +10,7 @@ import { appleRemotePressCommand } from './os/tvos/remote.ts';
 import { macOsDesktop } from './core/macos-desktop.ts';
 import { actOnAppleAlert, awaitAppleAlert, readAppleAlertStatus } from './alert.ts';
 import { runAppleRunnerCommand } from './core/runner-client.ts';
-import { isAppleFoldableSimulator, setAppleFoldableOrientation } from './foldable/orientation.ts';
+import { isAppleFoldableSimulator, setAppleSimulatorOrientation } from './foldable/orientation.ts';
 import { createFoldHelper } from './foldable/fold-helper.ts';
 import { shakeIosSimulator } from './navigation/shake.ts';
 import { readIosSimulatorLockScreenState } from './navigation/lock-screen-status.ts';
@@ -181,7 +181,7 @@ export function createAppleInteractor(
     },
     setOrientation: async (orientation) => {
       if (await isAppleFoldableSimulator(device, runnerOpts.signal)) {
-        return await setAppleFoldableOrientation(device, orientation, {
+        return await setAppleSimulatorOrientation(device, orientation, {
           signal: runnerOpts.signal,
         });
       }

@@ -15,6 +15,9 @@ import type { SnapshotSourceRequest } from './snapshot-source/types.ts';
 
 export type SimulatorSnapshotSource = Readonly<{
   acquire(request: SnapshotSourceRequest): Promise<SnapshotSourceOutcome>;
+  matchesProcess?: import('./snapshot-source/adapter.ts').SimulatorBridgeSnapshotSource['matchesProcess'];
+  prepare?: import('./snapshot-source/adapter.ts').SimulatorBridgeSnapshotSource['prepare'];
+  hitTest?: import('./snapshot-source/adapter.ts').SimulatorBridgeSnapshotSource['hitTest'];
   /**
    * Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. Only the
    * snapshot-first owner capture reads it, so a source without it makes that capture refuse.
@@ -31,10 +34,15 @@ export function createSimulatorSnapshotSource(host: HostEnvironment): SimulatorS
     | undefined;
   let closed = false;
   const load = async () => {
-    implementation ??= import('./snapshot-source/host.ts').then(({ createSnapshotSourceHost }) =>
-      import('./snapshot-source/adapter.ts').then(({ createSimulatorSnapshotSource: create }) =>
-        create({ host: createSnapshotSourceHost(host) }),
-      ),
+    implementation ??= Promise.all([
+      import('./snapshot-source/host.ts'),
+      import('./snapshot-source/adapter.ts'),
+      import('./simulator-native-only.ts'),
+    ]).then(([{ createSnapshotSourceHost }, adapter, { isNativeOnlyDaemon }]) =>
+      adapter.createSimulatorSnapshotSource({
+        host: createSnapshotSourceHost(host),
+        nativeAx: isNativeOnlyDaemon(),
+      }),
     );
     return await implementation;
   };
@@ -47,6 +55,18 @@ export function createSimulatorSnapshotSource(host: HostEnvironment): SimulatorS
         };
       }
       return await (await load()).acquire(request);
+    },
+    matchesProcess: async (target, signal) =>
+      closed ? undefined : (await implementation)?.matchesProcess(target, signal),
+    prepare: async (request) => {
+      if (!closed) await (await load()).prepare(request);
+    },
+    hitTest: async (request) => {
+      if (closed) {
+        const { snapshotSourceError } = await import('./snapshot-source/errors.ts');
+        throw snapshotSourceError('unsupported', 'source-closed');
+      }
+      return await (await load()).hitTest(request);
     },
     readForegroundOwner: async (request) => {
       if (closed) {

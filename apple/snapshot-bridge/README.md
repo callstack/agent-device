@@ -41,6 +41,106 @@ Objective-C shim for those operations, adding another native boundary. Keeping
 the guest in Objective-C also allows direct lazy compilation with `clang`
 without an Xcode project or Swift module for private headers.
 
+## XCTest frameworks that the bridge loads
+
+The guest process starts no XCTest session, no test bundle, and no `xcodebuild`.
+The default guest loads two private frameworks that ship with Xcode's test tooling:
+
+| Framework | Loaded by | Use |
+| --- | --- | --- |
+| `XCTAutomationSupport` | `dlopen` in `SnapshotBridgeRuntime.m` | `XCTAccessibilityFramework`, `XCAccessibilityElement`, `XCTDefaultSnapshotParameters`, and the attribute name table |
+| `XCTestSupport` | hard link dependency of `XCTAutomationSupport` | not called by the bridge |
+
+`XCTAutomationSupport` also has weak links to the system frameworks `AutomationMode`, `DTXConnectionServices`, and `AccessibilityAudit`.
+Neither framework links `XCTest`, `XCTestCore`, `XCUIAutomation`, or `Testing`.
+This list comes from the `otool -L` load commands of Xcode 27.1 (27A9275), not from the image list of a running bridge.
+The bridge also sets `AXSettings.automationEnabled` in the simulator, because the primary app reads empty without it.
+`apple/simulator-framebuffer` (`CoreSimulator`) and `apple/fold-helper` (`CoreMotion`, `QuartzCore`, `BacklightServices`) load no XCTest framework.
+
+## Native-only daemon
+
+`AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY=1` in the daemon's environment is experimental.
+The daemon then never builds, adopts, prewarms, or starts the XCTest runner for a local iPhone or iPad Simulator.
+The local guest uses the AXRuntime client in `apple/native-ax`. Its source fingerprint and compiler arguments separate its cache entry from the default guest. A missing native source fails preparation.
+Provider Simulators, physical devices, and the other Apple platforms do not change.
+
+- `open`, `close`, ordinary snapshots, and screenshots use `simctl`, this bridge, and the framebuffer reader.
+- On iPhone, `home` and `app-switcher` use the existing guest Home key helper. Success confirms dispatch only. A single Home press from the switcher can restore the app.
+- Input is limited to iPhone. The viewport alone cannot distinguish upright and upside-down iPad coordinates.
+- Horizontal and vertical controlled scrolls require a foreground capture and measured keyboard state. Landscape gestures require a hidden keyboard. A selector press or long press requires a unique, named accessibility receiver at the point, checked again after the sender registers its delivery observer and before the host sends coordinates. Long presses require a unique accessibility identifier. The helper checks the receiver PID. It matches nonzero touch identifiers and counts anonymous downs and lifts separately on iOS 27. On iOS 26.2 alone, the legacy observer can verify only a lift in that app. It cannot verify delivery of the touch-down.
+- Native-only iPhone launch observation allows up to three seconds after the first unverified owner read. A successful read ends the wait immediately. An expired wait does not prove ownership.
+- A verified SharingUIService scene supports snapshots and single taps on a portrait iPhone. The bridge follows the host’s own AX reference, checks the executable, simulator and process generation, and maps the local view into the host frame. For Copy, More and Save to Files, both hits must identify the same English cell inside the scene. More must be unique and last in the app row. The Apps panel must be a full-screen second scene in the same service. Only Done in its navigation bar is hittable. The app must remain in front and SharingUIService must receive the contact. For dismissal, the app must own the dimming view and the point must be outside the scene. Other controls and the background stay non-hittable. Gesture captures still refuse with `remote-content-boundary`.
+- Save to Files opens a separate extension. The reader requires the original share scene, a SaveToFiles executable on this simulator, a stable process generation, a filename field and one navigation control. Browse goes to the location list. Cancel returns to the share sheet. The Save button cannot receive a press. If a delivered tap has no verified destination, inspect the screen before taking another action. A slim simulator can display the picker without exposing its accessibility tree.
+- A standalone Files picker uses DocumentManager.Service. On a full portrait iPhone simulator, the bridge verifies the app’s remote scene, the service generation, the navigation bar and the browsing tab bar. Only the English Recents, Shared, Browse and Cancel controls accept taps. A tab press checks the selected tab. Cancel checks that the picker left the app. A transition can leave the remote tree incomplete. A budgeted `wait` can observe again, but a snapshot still refuses the incomplete tree.
+- `alert` reads titled UIKit alerts and app-owned action sheets. It does not treat arbitrary sheets or remote share extensions as alerts. SpringBoard prompts must start with `“App” ` or `Allow “App” to ` and identify exactly one installed app. Before sending a press, the sender compares the complete dialog and hit-tests the chosen button. The host then verifies disappearance.
+- `clipboard write` sends UTF-8 data over stdin to a separate input helper. The helper loads Pasteboard directly. It requires the complete payload and a successful local-only save. Loading UIKit in the writer would also load XCTTargetBootstrap.
+- `focus x y` requires one identified app field on a full-screen iPhone. The bridge checks the receiver twice. After one tap, it checks the foreground process and the focused field again. If confirmation fails, inspect the app before retrying.
+- `keyboard press` supports named keys without modifiers in the same focused fields as Return. The helper dispatches one down/up pair. It does not confirm the effect of the key.
+- In landscape, AXElement hit tests use panel coordinates. WebKit snapshots use app coordinates. For a scrolled page the bridge checks up to four visible labels. A match needs the same process, element reference and transformed frame within half a point on each edge. A frame mismatch on the same element stops the check. Alert button frames already use panel coordinates. The sender checks the observed rotation again before contact.
+- `keyboard dismiss` checks the focused field and a live keyboard key, sends Consumer Eject once, and verifies that the keyboard hides. The field can keep focus.
+- `keyboard status` reads keyboard visibility from the foreground snapshot. `keyboard enter` requires one focused plain or secure field with a unique accessibility identifier or a verified WebKit focus. The sender checks focus again before sending Return once. A successful command does not prove that the app submitted a form.
+- With a positive `--delay-ms`, `type` and `fill` wait between confirmed graphemes. The next edit requires the same field, value and selection. Multiline WebKit editors can change intermediate values, so they require zero delay.
+- Zero-delay `type` sends one Unicode event to a focused plain field. It checks the foreground process, field, value and selection before dispatch. It waits for the expected value and insertion point afterward. An `edit-unconfirmed` result may have changed the field. The helper never repeats the edit.
+- For native app fields, `fill` requires a unique accessibility identifier on a `TextField`, `TextView` or `SecureTextField`. It checks the receiver before a focus tap. For an already focused UIKit text view, it checks the unique identifier, process and frame because the center can return no hit after Return. The sender checks the first responder and secure trait before replacement. An empty argument clears the selection. Secure fields accept printable ASCII one character at a time. The helper confirms the masked length and caret after each event. It cannot detect a same-length substitution. If confirmation fails, a partial edit can remain. Secure `type` stays unavailable because the first insertion can erase the old password.
+- With `snapshot --actions`, the native client requests custom actions in the tree read. Only the names leave the simulator. The default route keeps the runner’s bounded per-element pass.
+- On a full-screen iPhone, `back` requires one UIKit system back button in one navigation bar. Both hit tests must match. Two reads at least 150 ms apart must show the destination title and the old back button must be gone. An unconfirmed tap is never repeated. This route does not swipe from the edge.
+- Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
+- `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.
+- A bridge refusal is the snapshot's answer: `native_only_simulator_snapshot_refused`, with the bridge code in `details.snapshotRefusal`.
+  It opens no circuit, so the next capture reads the bridge again.
+- A capture joins a bridge build that is still running. The build's deadline or the request's cancellation ends the wait.
+
+Use `open --surface springboard` and `snapshot -i` when SpringBoard owns the foreground.
+The native route reads Home and the app switcher. In an explicit SpringBoard session,
+a single selector press can reach a measured Home or Dock icon on a portrait iPhone.
+The icon must have a matching label and identifier, Home ancestry and two matching live hits.
+In the app switcher, use the full card identifier from `snapshot --raw`.
+The engine checks the card under the main switcher window and verifies its scene ID twice.
+A title label, a suggestion or a held press does not qualify.
+The session stays on SpringBoard. If the tap opens an app, use `open <app>` before inspecting it.
+Switching owners can make `--settle` unavailable after a successful tap.
+The alert command still uses its separate dialog checks.
+
+On iOS 27, a WKContentView can expose a page through its own AXRemoteElement.
+The reader checks the referenced WebContent executable, simulator UDID and process start time.
+It reacquires the app tree if WebContent returns AX error -25215 during startup.
+Page nodes keep the WebContent PID. Only a button, link or labelled text field whose center is inside the page and the screen can report `hittable: true`.
+A single selector press requires a unique control in the complete selector capture and two matching live hits in the same WebContent process.
+WebKit can repeat a link on its only child. The reader accepts this pair only when both
+elements have matching identities, frames and page PIDs and the child has no descendants.
+The foreground app must receive the contact. A receipt cannot prove the URL, DOM event
+target or navigation result. Check the resulting screen. Holds and ambiguous matches still refuse.
+
+For WebKit `fill`, the resolved label, page PID, field type and frame must match a fresh hit in the complete tree.
+The field must be the foreground app's first responder in the measured WebContent process.
+For a populated multiline editor, the engine targets a text child because blank space can return no hit.
+The hit must be the editor itself or static text inside it, with at most one intervening plain group.
+Before each edit, the sender verifies the hit and the multiline trait.
+After text reflows, the same first responder must confirm the new value and caret.
+Identified UIKit text views and labelled multiline WebKit editors accept LF line breaks. A rich editor can retain a newline after Delete.
+If the value is not empty, clearing reports `edit-unconfirmed`. A later fill can replace a non-selectable newline. It must confirm the new value and caret.
+The helper checks the editing and secure traits, selection and value before each edit.
+If the keyboard moves the field or the page redirects focus, the edit can stop after the focus tap.
+Plain fields support `type`. For passwords, use printable ASCII with `fill`.
+The helper verifies the mask length and caret position only. It never appends to a password.
+Return and keyboard dismissal use the same focused element check.
+For a shifted viewport, a live hit must match a visible label by reference, PID and frame.
+An unverified page can still cause the entire snapshot to refuse.
+
+These captures have no source in this mode:
+
+- An app with unresolved visible remote content, such as a nested remote frame (`remote-content-boundary`).
+- A registered system surface, or its host process that outlives its sheet (`system-surface-presented`).
+- An app under a system alert or another foreground owner (`foreground-owner-unverified`).
+- An app in an iPadOS window (`app-window-not-full-screen`).
+- An app whose orientation differs from its window geometry (`window-coordinate-space-unresolved`).
+- Observe-only captures.
+
+An `open` of a custom-scheme URL cannot read or answer the simulator's `Open in` prompt.
+If the app is not observable afterwards, `open` reports `launchConfirmationProbeFailure: runner`.
+
+`isNativeOnlyIosSimulator` in `packages/platform-apple/src/simulator-native-only.ts` owns the mode.
+
 ## Startup
 
 The helper initializes its framework runtime before it binds its listener, so a

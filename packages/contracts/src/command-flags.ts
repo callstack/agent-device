@@ -20,6 +20,7 @@ import {
 
 /** Shared replay-compatibility hints; these remain core runtime behavior without the flow engine. */
 export type MaestroRuntimeFlags = {
+  projectedTapPoint?: true;
   allowNonHittableCoordinateFallback?: boolean;
   expectedTapPoint?: Point;
   prewarmRunnerBeforeOpen?: boolean;

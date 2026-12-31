@@ -176,7 +176,11 @@ export type BoundTouchExecutor = Readonly<{
     options?: Partial<PressPointOptions>,
   ) => Promise<Record<string, unknown>>;
   tapRef?: (ref: string) => Promise<Record<string, unknown> | void>;
-  longPressPoint?: (point: Point, durationMs?: number) => Promise<Record<string, unknown>>;
+  longPressPoint?: (
+    point: Point,
+    durationMs?: number,
+    targetIdentifier?: string,
+  ) => Promise<Record<string, unknown>>;
   hoverPoint?: (point: Point) => Promise<Record<string, unknown>>;
   hoverRef?: (ref: string) => Promise<Record<string, unknown> | void>;
   fillPoint?: (
@@ -249,7 +253,9 @@ function createTapTouchExecutor(
     ? bound.runtime.operations.tapElementSelector
     : undefined;
   return Object.freeze({
-    captureSnapshot,
+    captureSnapshot:
+      captureSnapshot &&
+      ((input: CaptureSnapshotInput) => captureSnapshot({ ...input, forPress: true })),
     tapPoint: async (point: Point, options: Partial<PressPointOptions> = {}) => {
       const normalized = normalizePressOptions(options, context);
       const result = await bound.runtime.operations.tapPoint({
@@ -300,10 +306,11 @@ function createLongPressTouchExecutor(
 ): BoundTouchExecutor {
   return Object.freeze({
     captureSnapshot,
-    longPressPoint: async (point, durationMs) => {
+    longPressPoint: async (point, durationMs, targetIdentifier) => {
       const result = await bound.runtime.operations.longPressPoint({
         point,
         durationMs,
+        ...(targetIdentifier ? { targetIdentifier } : {}),
         ...shared,
       });
       return {
@@ -401,6 +408,7 @@ function normalizePressOptions(
     button: options.button ?? resolveClickButton(context),
     ...series,
     surface: options.surface ?? context.surface,
+    ...(options.tapOrigin ? { tapOrigin: options.tapOrigin } : {}),
     ...(options.coordinateTapTextInputEvidence
       ? { coordinateTapTextInputEvidence: options.coordinateTapTextInputEvidence }
       : {}),

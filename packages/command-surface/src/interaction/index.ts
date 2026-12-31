@@ -556,7 +556,7 @@ const pressCommandFacet = defineCommandFacet({
   text: {
     summary: 'Short-press a UI target',
     searchHint: 'click touch button',
-    cliDetail: `Use one argument for visible text, for example press "Sign in". ${tapTextSelectorHelp} The hold duration is positional on longpress, not press --hold-ms. A comma-separated ref plan (press @e13,@e14,@e15,@e16; 2 to 16 refs, repeats allowed) resolves and admits every key against the current frame, then dispatches the admitted points: key 1 expires the frame, later keys dispatch where the snapshot showed them; a later refusal carries details.dispatchedSteps, details.refPlanKey, and details.refPlanPending, and sequence.points holds the dispatched points. --interval-ms sleeps between keys; --count, --hold-ms, --jitter-px, and --double-tap apply to every key; the response ref is the first key. Recording refuses the plan.`,
+    cliDetail: `Use one argument for visible text, for example press "Sign in". ${tapTextSelectorHelp} The hold duration is positional on longpress, not press --hold-ms. A comma-separated ref plan (press @e13,@e14,@e15,@e16; 2 to 16 refs, repeats allowed) resolves and admits every key against the current frame, then dispatches the admitted points: key 1 expires the frame, later keys dispatch where the snapshot showed them; a later refusal carries details.dispatchedSteps, details.refPlanKey, and details.refPlanPending, and sequence.points holds the dispatched points. --interval-ms sleeps between keys; --count, --hold-ms, --jitter-px, and --double-tap apply to every key; the response ref is the first key. Recording refuses the plan. On native-only iPhone simulators, coordinate taps require a named receiver in the foreground app. Repeats stop if the receiver changes. Use a single selector or ref tap for web and system targets. Native-only simulators require one ref per command.`,
   },
   metadata: metadata('press'),
   run: (client, input) => client.interactions.press(toPressOptions(input)),
@@ -572,7 +572,7 @@ const fillCommandFacet = defineCommandFacet({
     summary: 'Replace text in a UI input',
     searchHint: 'enter form textbox',
     cliDetail:
-      'Every positional after an @ref is the replacement text, so fill @e57 good morning enters "good morning"; quote the text when the shell must preserve exact whitespace. Clear a field with an empty text argument: fill @e57 "" (the argument must be present — fill @e57 alone is a missing argument, not a clear). When visible label text also matches a non-input element, constrain the target with editable=true, for example fill \'label="Email" editable=true\' "qa@example.com". To keep a secret out of argv, omit the text and pipe it in: printf %s "$PASSWORD" | fill @e57 --text-stdin (max 64 KiB, one trailing newline removed). On web, a coordinate fill selects the clicked field in the page and refuses with COMMAND_FAILED and details.reason text_entry_focus_not_observed, before it sends any text or key, when the click did not reach an editable text field it can reach: a read-only, disabled, date, checkbox, or select control, a field in a cross-origin frame, a sandboxed frame without allow-same-origin, or a closed shadow root, or a click that missed. The click has already landed, so run snapshot -i again and fill the field it reports by ref (fill @e2 text); a selector fill reaches the same coordinate path and hits the same limits.',
+      'Every positional after an @ref is the replacement text, so fill @e57 good morning enters "good morning"; quote the text when the shell must preserve exact whitespace. Clear a field with an empty text argument: fill @e57 "" (the argument must be present — fill @e57 alone is a missing argument, not a clear). When visible label text also matches a non-input element, constrain the target with editable=true, for example fill \'label="Email" editable=true\' "qa@example.com". To keep a secret out of argv, omit the text and pipe it in: printf %s "$PASSWORD" | fill @e57 --text-stdin (max 64 KiB, one trailing newline removed). In experimental native-only iOS Simulator sessions, use a unique field ID or a labelled WebKit text field. For multiline WebKit editors, omit --delay-ms. Keep the field visible. Identified native text views and labelled multiline WebKit editors accept LF line breaks. Secure fill accepts printable ASCII and checks only the mask length and caret. On web, a coordinate fill selects the clicked field in the page and refuses with COMMAND_FAILED and details.reason text_entry_focus_not_observed, before it sends any text or key, when the click did not reach an editable text field it can reach: a read-only, disabled, date, checkbox, or select control, a field in a cross-origin frame, a sandboxed frame without allow-same-origin, or a closed shadow root, or a click that missed. The click has already landed, so run snapshot -i again and fill the field it reports by ref (fill @e2 text); a selector fill reaches the same coordinate path and hits the same limits.',
   },
   metadata: metadata('fill'),
   run: (client, input) => client.interactions.fill(toFillOptions(input)),
@@ -587,7 +587,7 @@ const longPressCommandFacet = defineCommandFacet({
   text: {
     summary: 'Hold a UI target to open a context menu',
     searchHint: 'long press',
-    cliDetail: `Use one argument for visible text, for example longpress "Sign in" 800. ${tapTextSelectorHelp} Duration is positional, for example longpress @e12 800 or longpress 300 500 800.`,
+    cliDetail: `Use one argument for visible text, for example longpress "Sign in" 800. ${tapTextSelectorHelp} Duration is positional, for example longpress @e12 800 or longpress 300 500 800. In experimental native-only iOS Simulator sessions, target a unique accessibility ID by selector or ref and use 1 to 10000 ms (default 800).`,
   },
   metadata: metadata('longpress'),
   run: (client, input) => client.interactions.longPress(toLongPressOptions(input)),
@@ -619,7 +619,7 @@ const swipeCommandFacet = defineCommandFacet({
     summary: 'Fling between coordinates',
     searchHint: 'flick slide carousel page',
     cliDetail:
-      'Use gesture pan <x> <y> <dx> <dy> [durationMs] for a controlled scroll, scroll <direction> --until <selector> for a target, or gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
+      'In experimental native-only iPhone sessions, hide the keyboard and stay inside the app. A horizontal swipe within one row of a vertical iOS list can select that row. Use gesture pan <x> <y> <dx> <dy> [durationMs] for a controlled scroll, scroll <direction> --until <selector> for a target, or gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
   },
   metadata: metadata('swipe'),
   run: (client, input) => client.interactions.swipe(input as SwipeOptions),
@@ -633,6 +633,8 @@ const focusCommandFacet = defineCommandFacet({
   effect: 'write',
   text: {
     summary: 'Focus input at screen coordinates',
+    cliDetail:
+      'On native-only iPhone simulators, use a point inside a uniquely identified app text field.',
     searchHint: 'field cursor',
   },
   metadata: metadata('focus'),
@@ -743,7 +745,7 @@ const gestureCommandFacet = defineCommandFacet({
     summary: 'Run pan, fling, swipe, pinch, rotate, transform, tap, drag, or path',
     searchHint: 'reorder zoom multi-touch',
     cliDetail:
-      'Argument shapes: pan <x> <y> <dx> <dy> [durationMs], fling <up|down|left|right> <x> <y> [distance], swipe <left|right|left-edge|right-edge|split-view-left|split-view-right|split-view-exit>, pinch <scale> [x y | @ref|selector] (centered on the screen when neither is given), rotate <degrees> [x] [y], transform <x> <y> <dx> <dy> <scale> <degrees> [durationMs], tap <x1> <y1> <x2> <y2> [... <x5> <y5>] [--hold-ms <ms>] [--count <n>] [--pause-ms <ms>], drag <source-selector|pinned-ref> <destination-selector|pinned-ref> [sourceHoldMs] [moveMs] [destinationHoldMs], or path \'<json>\' with durationMs and 2 to 256 samples of {offsetMs, point}; drag holds the source down first (800 ms by default) before moving, which is what engages a reorder handle. For command plans, output only command lines. Android transform verification should use all app-observable effects, for example wait text "pan changed yes", wait text "pinch changed yes", and wait text "rotate changed yes", not exact transform values. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. gesture swipe accepts --no-post-gesture-stabilization to skip the stabilization wait before the next read, for a caller whose own polling verifies the screen.',
+      'In experimental native-only iPhone sessions, hide the keyboard and stay inside the app. Use one or two fingers for pan and two to five for tap. Pinch, rotate and transform use two fingers. Edge gestures are unavailable. Argument shapes: pan <x> <y> <dx> <dy> [durationMs], fling <up|down|left|right> <x> <y> [distance], swipe <left|right|left-edge|right-edge|split-view-left|split-view-right|split-view-exit>, pinch <scale> [x y | @ref|selector] (centered on the screen when neither is given), rotate <degrees> [x] [y], transform <x> <y> <dx> <dy> <scale> <degrees> [durationMs], tap <x1> <y1> <x2> <y2> [... <x5> <y5>] [--hold-ms <ms>] [--count <n>] [--pause-ms <ms>], drag <source-selector|pinned-ref> <destination-selector|pinned-ref> [sourceHoldMs] [moveMs] [destinationHoldMs], or path \'<json>\' with durationMs and 2 to 256 samples of {offsetMs, point}; drag holds the source down first (800 ms by default) before moving, which is what engages a reorder handle. For command plans, output only command lines. Android transform verification should use all app-observable effects, for example wait text "pan changed yes", wait text "pinch changed yes", and wait text "rotate changed yes", not exact transform values. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. gesture swipe accepts --no-post-gesture-stabilization to skip the stabilization wait before the next read, for a caller whose own polling verifies the screen.',
   },
   metadata: metadata('gesture'),
   run: (client, input) =>

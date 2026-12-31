@@ -796,7 +796,7 @@ test('early registered messages wake one poll and keep the first receipt without
     await wake;
     assert.equal(received, 1);
   });
-  pause.mockImplementation(async (ms, signal) => {
+  pause.mockImplementationOnce(async (ms, signal) => {
     assert.equal(ms, 100);
     assert.equal(signal, undefined);
     now.value = started + 10_000;
@@ -805,10 +805,15 @@ test('early registered messages wake one poll and keep the first receipt without
     assert.equal(received, 2);
     now.value = started + 30_000;
   });
+  // Retirement can also poll sleep while the child exits after the startup deadline.
+  pause.mockImplementation(async (ms) => {
+    now.value += ms;
+    await realPause(ms);
+  });
   const failure = await expectStartupFailure(sendToDaemon(request(paths)));
   assert.equal(failure.details?.reason, 'startup-ceiling');
   assert.equal(startupPhases(failure).registered, 1_000);
-  assert.equal(pause.mock.calls.length, 2);
+  assert.equal(received, 2);
 });
 
 test('a planted symlink named like an old marker file is never followed or modified by a full start', async (t) => {

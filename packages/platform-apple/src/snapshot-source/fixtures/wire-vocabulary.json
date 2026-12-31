@@ -12,6 +12,7 @@
     "maxNodes",
     "maxDurationMs",
     "maxResponseBytes",
+    "customActions",
     "nativeLevelsHint",
     "surfaceHostExecutables",
     "simulatorUdid",
@@ -48,6 +49,7 @@
     "XC_kAXXCAttributeTraits",
     "XC_kAXXCAttributeIsUserInteractionEnabled",
     "XC_kAXXCAttributeVisiblePoint",
+    "XC_kAXXCAttributeCustomActions",
     "XC_kAXXCAttributeChildren"
   ]
 }

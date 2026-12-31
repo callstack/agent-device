@@ -129,8 +129,10 @@ export const longPressCommand: RuntimeCommand<
       ? undefined
       : requireIntInRange(options.durationMs, 'durationMs', 0, LONG_PRESS_DURATION_MAX_MS);
   const point = requireResolvedPoint(resolved);
+  const targetIdentifier = resolved.kind === 'point' ? undefined : resolved.node?.identifier;
   const backendResult = await runtime.backend.longPress(toBackendContext(runtime, options), point, {
     durationMs,
+    ...(targetIdentifier ? { targetIdentifier } : {}),
   });
   const formattedBackendResult = toBackendResult(backendResult);
   return await applyPostActionObservation(

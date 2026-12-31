@@ -110,6 +110,34 @@ static SurfaceHostScan scanProcess(pid_t pid, const char *executable, const char
   return sawOtherScope && walkedToEnd ? SurfaceHostAbsent : SurfaceHostUnverified;
 }
 
+static BOOL simulatorProcessMatches(pid_t pid, const char *executable)
+{
+  NSString *udid = NSProcessInfo.processInfo.environment[@"SIMULATOR_UDID"];
+  if (!udid.length || pid <= 0) return NO;
+  NSString *scope = [@"SIMULATOR_UDID=" stringByAppendingString:udid];
+  return scanProcess(pid, executable, scope.UTF8String) == SurfaceHostPresent;
+}
+
+BOOL isSimulatorWebContent(pid_t pid)
+{
+  return simulatorProcessMatches(pid, "WebContentExtension.appex/com.apple.WebKit.WebContent");
+}
+
+BOOL isSimulatorDocumentPicker(pid_t pid)
+{
+  return simulatorProcessMatches(pid, "RuntimeRoot/System/Library/PrivateFrameworks/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager.Service.appex/com.apple.DocumentManager.Service");
+}
+
+BOOL isSimulatorSaveToFiles(pid_t pid)
+{
+  return simulatorProcessMatches(pid, "RuntimeRoot/System/Library/PrivateFrameworks/DocumentManagerUICore.framework/PlugIns/SaveToFiles.appex/SaveToFiles");
+}
+
+BOOL isSimulatorSharingService(pid_t pid)
+{
+  return simulatorProcessMatches(pid, "RuntimeRoot/Applications/SharingUIService.app/SharingUIService");
+}
+
 /*
  * The first registered host running for this Simulator, or nil. The kernel keeps the executable's
  * basename cut to MAXCOMLEN as the process name, so the name selects the few candidates whose

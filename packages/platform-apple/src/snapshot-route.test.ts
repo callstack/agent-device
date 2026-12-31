@@ -442,9 +442,7 @@ test('a bridge still being prepared sends only that capture to the runner', asyn
   expect(second.warnings).toEqual(pending);
 });
 
-// Each refusal below is evidence about the screen, not the app generation: a rotated system surface
-// (#2612), a permission alert over the app, or a window that does not fill the screen (#3844). It is
-// gone after the next keystroke, tap, or resize, so it must cost only the captures it covers.
+// Screen conditions can change between captures within one app generation (#2612, #3844).
 test.for([
   [
     'window-coordinate-space-unresolved',
@@ -453,6 +451,7 @@ test.for([
   ['foreground-owner-unverified', 'while another surface owned the foreground'],
   ['foreground-owner-changed', 'while another surface owned the foreground'],
   ['snapshot-tree-changed', 'while the screen changed during the bridge read'],
+  ['web-content-pending', 'while web content was still loading'],
   ['keyboard-focus-outside-tree', 'while nothing in the bridge tree held keyboard focus'],
   [
     'app-window-not-full-screen',

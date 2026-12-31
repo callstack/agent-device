@@ -38,6 +38,14 @@ export async function appleRunnerWarmupCheck(
   if (!isIosFamily(device) || device.kind !== 'simulator') return undefined;
   if (hostPlatform() !== 'darwin' || context.isProviderDevice(device)) return undefined;
   context.signal?.throwIfAborted();
+  const { isNativeOnlyIosSimulator } = await import('./simulator-native-only.ts');
+  if (isNativeOnlyIosSimulator(device)) {
+    return {
+      id: 'ios-runner-cache',
+      status: 'info',
+      summary: 'iOS simulators run without the XCTest runner in this daemon; nothing was built',
+    };
+  }
   context.emitProgress(`Checking iOS runner build cache (${device.name})...`);
   if (await hasCachedAppleRunnerArtifact(device)) {
     return {

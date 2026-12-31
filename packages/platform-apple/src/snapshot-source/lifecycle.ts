@@ -13,6 +13,7 @@ import { snapshotSourceSocketPath } from './host.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { bridgeProcessExited } from './process.ts';
 import {
+  assertSnapshotBridgeEnvelope,
   acceptSnapshotBridgeEnvelope,
   acceptSnapshotBridgeForegroundOwner,
   createSnapshotBridgeDescribeRequest,
@@ -89,6 +90,7 @@ type SnapshotBridgeRequest = Readonly<{
   bridge: SnapshotSourceBridgeBinary;
   limits: SnapshotSourceLimits;
   maxDepth: number;
+  customActions?: true;
   nativeLevelsHint?: number;
   surfaceHostExecutables?: readonly string[];
   requireFullScreenWindow?: true;
@@ -127,6 +129,34 @@ export class SnapshotBridgeManager {
     this.host = host;
   }
 
+  async matchesProcess(input: SnapshotForegroundOwnerRequest, target: SnapshotSourceTarget) {
+    const learned = this.targetStartTimes.get(target.simulator.udid);
+    if (!learned || learned.generation !== target.generation) return undefined;
+    const { pid, generation } = target;
+    return this.readObservation(
+      input,
+      (requestId) => ({ verb: 'processIdentity', requestId, pid, generation }),
+      (reply, requestId) => {
+        assertSnapshotBridgeEnvelope(reply, requestId);
+        return (
+          reply.ok === true &&
+          reply.pid === pid &&
+          reply.generation === generation &&
+          reply.processStartTime === learned.startTime
+        );
+      },
+    );
+  }
+
+  async prepare(input: SnapshotForegroundOwnerRequest): Promise<void> {
+    if (this.closed) throw closedSourceRefusal();
+    const udid = input.simulator.udid;
+    await this.withSimulatorLock(udid, input.deadline, async (turn) => {
+      if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+      await this.ensureSession(udid, input, input.deadline, turn);
+    });
+  }
+
   async request(input: SnapshotBridgeRequest): Promise<SnapshotBridgeEnvelope> {
     if (this.closed) throw closedSourceRefusal();
     return await this.withSimulatorLock(input.target.simulator.udid, input.deadline, (turn) =>
@@ -141,6 +171,41 @@ export class SnapshotBridgeManager {
   async readForegroundOwner(
     input: SnapshotForegroundOwnerRequest,
   ): Promise<SnapshotBridgeForegroundOwner> {
+    return await this.readObservation(
+      input,
+      createSnapshotBridgeForegroundOwnerRequest,
+      acceptSnapshotBridgeForegroundOwner,
+    );
+  }
+
+  async hitTest(
+    input: SnapshotForegroundOwnerRequest,
+    pid: number,
+    point: Readonly<{ x: number; y: number }>,
+  ) {
+    const { createNativeAxHitTestRequest, acceptNativeAxHit } =
+      await import('../native-ax/hit-test.ts');
+    const generation = randomUUID();
+    return await this.readObservation(
+      input,
+      (requestId) =>
+        createNativeAxHitTestRequest({
+          requestId,
+          pid,
+          generation,
+          point,
+          maxDurationMs: remainingSnapshotSourceMs(input.deadline, 'bridge-request-deadline'),
+        }),
+      (envelope, requestId) =>
+        acceptNativeAxHit(envelope, { requestId, pid, generation }, input.limits),
+    );
+  }
+
+  private async readObservation<T>(
+    input: SnapshotForegroundOwnerRequest,
+    make: (requestId: string) => Readonly<Record<string, unknown>>,
+    accept: (envelope: SnapshotBridgeEnvelope, requestId: string) => T,
+  ): Promise<T> {
     if (this.closed) throw closedSourceRefusal();
     return await this.withSimulatorLock(input.simulator.udid, input.deadline, async (turn) => {
       if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
@@ -157,14 +222,11 @@ export class SnapshotBridgeManager {
         return await roundTripSnapshotBridge({
           process: session.process,
           socket,
-          frame: encodeSnapshotBridgeFrame(
-            createSnapshotBridgeForegroundOwnerRequest(requestId),
-            input.limits,
-          ),
+          frame: encodeSnapshotBridgeFrame(make(requestId), input.limits),
           deadline: input.deadline,
           limits: input.limits,
           host: this.host,
-          accept: (envelope) => acceptSnapshotBridgeForegroundOwner(envelope, requestId),
+          accept: (envelope) => accept(envelope, requestId),
         });
       } catch (error) {
         throw await this.handleRequestFailure(error, session, previousSession);
@@ -589,6 +651,7 @@ export class SnapshotBridgeManager {
       maxNodes: input.limits.maxNodes,
       maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
       maxResponseBytes: input.limits.maxResponseBytes,
+      ...(input.customActions ? { customActions: true as const } : {}),
       ...(input.nativeLevelsHint !== undefined ? { nativeLevelsHint: input.nativeLevelsHint } : {}),
       ...(input.surfaceHostExecutables
         ? {

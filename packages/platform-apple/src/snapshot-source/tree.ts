@@ -24,6 +24,12 @@ const ATTRIBUTE = Object.freeze({
   traits: 'XC_kAXXCAttributeTraits',
   userInteractionEnabled: 'XC_kAXXCAttributeIsUserInteractionEnabled',
   visiblePoint: 'XC_kAXXCAttributeVisiblePoint',
+  sharingPid: 'sharingPid',
+  filesPid: 'filesPid',
+  pickerPid: 'pickerPid',
+  webContentPid: 'webContentPid',
+  webScreenCoordinates: 'webScreenCoordinates',
+  customActions: 'XC_kAXXCAttributeCustomActions',
   children: 'XC_kAXXCAttributeChildren',
 });
 
@@ -194,7 +200,7 @@ const SCENE_HOSTING_VIEW_CLASS = '_UISceneHostingView';
 
 export function decodeSnapshotBridgeTree(
   tree: unknown,
-  envelope: Readonly<{ truncated: unknown }>,
+  envelope: Readonly<{ truncated: unknown; refuseShareSheet?: boolean }>,
   limits: SnapshotSourceLimits,
 ): SnapshotSourceDecodedTree {
   const roots = Array.isArray(tree) ? tree : [tree];
@@ -203,6 +209,7 @@ export function decodeSnapshotBridgeTree(
   }
   const nodes: RawSnapshotNode[] = [];
   const hostedRemoteLeaves: (Rect | undefined)[] = [];
+  let activeScene: HostedScene | undefined;
   let maxTraversalDepth = 0;
   for (const root of roots) {
     visitNode(root, undefined, 0, false);
@@ -221,6 +228,13 @@ export function decodeSnapshotBridgeTree(
   }
   if (typeof envelope.truncated !== 'boolean') {
     throw snapshotSourceError('malformed-tree', 'truncated-invalid');
+  }
+  if (activeScene) {
+    if (envelope.truncated || envelope.refuseShareSheet)
+      throw snapshotSourceError('unsupported', 'remote-content-boundary');
+    const { pid } = activeScene;
+    if (activeScene.kind === 'share') constrainShareControls(nodes, pid, activeScene.overlay);
+    else constrainFilesControls(nodes, pid, activeScene.kind);
   }
   const windowRoots = nodes.filter(isWindowRoot);
   const viewport = viewportFromRoot(windowRoots[0]);
@@ -241,17 +255,56 @@ export function decodeSnapshotBridgeTree(
     unresolvedCoordinateSpaceWindows: countUnresolvedCoordinateSpaceWindows(nodes, viewport),
   };
 
-  function visitNode(
-    value: Record<string, unknown>,
-    parentIndex: number | undefined,
-    depth: number,
-    underRemoteHost: boolean,
-  ): void {
-    if (nodes.length >= limits.maxNodes) {
-      throw snapshotSourceError('malformed-tree', 'node-limit-exceeded', {
-        maxNodes: limits.maxNodes,
-      });
+  function sceneHost(node: RawSnapshotNode, next: HostedScene) {
+    const { parentIndex } = node;
+    const presentation = parentIndex === undefined ? undefined : nodes[parentIndex];
+    const scene =
+      presentation?.parentIndex === undefined ? undefined : nodes[presentation.parentIndex];
+    const container = scene?.parentIndex === undefined ? undefined : nodes[scene.parentIndex];
+    if (
+      (next.kind === 'share'
+        ? container?.identifier !== 'ShareSheet.RemoteContainerView'
+        : container?.role !== 'UIView' || container.identifier) ||
+      node.role !== REMOTE_ELEMENT_CLASS ||
+      presentation?.role !== '_UIScenePresentationView' ||
+      scene?.role !== SCENE_HOSTING_VIEW_CLASS
+    )
+      throw snapshotSourceError('unsupported', 'remote-content-boundary');
+    return scene;
+  }
+  function attachScene(
+    next: HostedScene,
+    node: RawSnapshotNode,
+    children: unknown[],
+  ): RemoteSurface {
+    const scene = sceneHost(node, next);
+    const root = onlyChild(children);
+    const frame = frameFromGuest(root?.[ATTRIBUTE.frame]);
+    if (next.kind === 'picker')
+      node.rect = pickerFrame(nodes.find(isWindowRoot)?.rect, scene?.rect, node.rect);
+    const host = node.rect;
+    if (
+      !host ||
+      !isPositiveFiniteRect(host) ||
+      !matchesSceneFrame(frame, host) ||
+      root?.[ATTRIBUTE.elementType] !== 'UITransitionView'
+    ) {
+      throw snapshotSourceError('unsupported', 'remote-content-boundary');
     }
+    return {
+      pid: next.pid,
+      host,
+      dx: host.x,
+      dy: host.y,
+      accepts:
+        next.kind === 'picker'
+          ? isPickerControl
+          : next.kind === 'export'
+            ? isFilesControl
+            : isShareControl,
+    };
+  }
+  function checkedChildren(value: Record<string, unknown>) {
     for (const key of Object.keys(value)) {
       if (!NODE_KEYS.has(key)) {
         throw snapshotSourceError('malformed-tree', 'node-contains-unknown-field', { key });
@@ -261,8 +314,62 @@ export function decodeSnapshotBridgeTree(
     if (!Array.isArray(children)) {
       throw snapshotSourceError('malformed-tree', 'children-invalid');
     }
+    return children;
+  }
+  function mapRemoteNode(node: RawSnapshotNode, page: RemoteSurface) {
+    if (node.role === REMOTE_ELEMENT_CLASS)
+      throw snapshotSourceError('unsupported', 'remote-content-boundary');
+    node.pid = page.pid;
+    if (node.role === 'WKAccessibilityWebPageObject') node.rect = page.host;
+    else if (node.rect)
+      node.rect = { ...node.rect, x: node.rect.x + page.dx, y: node.rect.y + page.dy };
+  }
+  function verifyWebHost(node: RawSnapshotNode, page: RemoteSurface | undefined) {
+    const { parentIndex } = node;
+    const parent = parentIndex === undefined ? undefined : nodes[parentIndex];
+    if (
+      page ||
+      parent?.role !== 'WKContentView' ||
+      parent.type !== WEB_VIEW_TYPE ||
+      node.role !== REMOTE_ELEMENT_CLASS
+    ) {
+      throw snapshotSourceError('malformed-tree', 'web-content-invalid');
+    }
+  }
+  function visitNode(
+    value: Record<string, unknown>,
+    parentIndex: number | undefined,
+    depth: number,
+    underRemoteHost: boolean,
+    page?: RemoteSurface,
+  ): void {
+    if (nodes.length >= limits.maxNodes) {
+      throw snapshotSourceError('malformed-tree', 'node-limit-exceeded', {
+        maxNodes: limits.maxNodes,
+      });
+    }
+    const children = checkedChildren(value);
     const index = nodes.length;
     const node = nodeFacts(value, index, parentIndex, depth);
+    if (page) mapRemoteNode(node, page);
+    if (
+      value[ATTRIBUTE.pickerPid] !== undefined ||
+      value[ATTRIBUTE.filesPid] !== undefined ||
+      value[ATTRIBUTE.sharingPid] !== undefined
+    ) {
+      const next = hostedScene(value, activeScene, index);
+      if (page) throw snapshotSourceError('unsupported', 'remote-content-boundary');
+      page = attachScene(next, node, children);
+      activeScene = next;
+      node.pid = next.pid;
+    }
+    const pid = value[ATTRIBUTE.webContentPid];
+    if (pid !== undefined) {
+      verifyWebHost(node, page);
+      page = webPage(pid, node.rect, children, value[ATTRIBUTE.webScreenCoordinates] === true);
+      node.pid = page.pid;
+    }
+    if (page && !isActionableInHost(node, page)) node.hittable = false;
     nodes.push(interpretIosNode(node));
     maxTraversalDepth = Math.max(maxTraversalDepth, depth);
     if (isHostedRemoteLeaf(node, children.length, underRemoteHost)) {
@@ -271,9 +378,286 @@ export function decodeSnapshotBridgeTree(
     const hostsRemote = underRemoteHost || isRemoteContentHost(node);
     for (const child of children) {
       if (!isRecord(child)) throw snapshotSourceError('malformed-tree', 'child-invalid');
-      visitNode(child, index, depth + 1, hostsRemote);
+      visitNode(child, index, depth + 1, hostsRemote, page);
     }
   }
+}
+
+type HostedScene =
+  | { kind: 'share'; pid: number; overlay?: number }
+  | { kind: 'picker' | 'export'; pid: number };
+
+function matchesSceneFrame(frame: Rect | undefined | null, host: Rect) {
+  return (
+    frame &&
+    frame.x === 0 &&
+    frame.y === 0 &&
+    frame.width === host.width &&
+    frame.height === host.height
+  );
+}
+function validRemotePid(pid: unknown): pid is number {
+  return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && pid <= 2147483647;
+}
+function onlyChild(children: unknown) {
+  return Array.isArray(children) && children.length === 1 && isRecord(children[0])
+    ? children[0]
+    : undefined;
+}
+function hostedScene(
+  value: Record<string, unknown>,
+  prior: HostedScene | undefined,
+  index: number,
+): HostedScene {
+  const keys = [ATTRIBUTE.pickerPid, ATTRIBUTE.filesPid, ATTRIBUTE.sharingPid].filter(
+    (key) => value[key] !== undefined,
+  );
+  const key = keys[0];
+  const pid = key && value[key];
+  if (keys.length !== 1 || !validRemotePid(pid))
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  if (!prior && key === ATTRIBUTE.pickerPid) return { kind: 'picker', pid };
+  if (!prior && key === ATTRIBUTE.sharingPid) return { kind: 'share', pid };
+  if (prior?.kind === 'share' && prior.overlay === undefined) {
+    if (key === ATTRIBUTE.filesPid && prior.pid !== pid) return { kind: 'export', pid };
+    if (key === ATTRIBUTE.sharingPid && prior.pid === pid)
+      return { kind: 'share', pid, overlay: index };
+  }
+  throw snapshotSourceError('unsupported', 'remote-content-boundary');
+}
+
+// UIKit can report a double-sized leaf. The hosting view, app and remote root
+// must still agree in screen points before any child frame is used.
+function pickerFrame(
+  screen: Rect | undefined,
+  host: Rect | undefined,
+  leaf: Rect | undefined,
+): Rect {
+  if (
+    !screen ||
+    !host ||
+    !leaf ||
+    screen.x !== 0 ||
+    screen.y !== 0 ||
+    host.x !== 0 ||
+    host.y !== 0 ||
+    host.width !== screen.width ||
+    host.height !== screen.height ||
+    leaf.x !== 0 ||
+    leaf.y !== 0 ||
+    !(
+      (leaf.width === host.width && leaf.height === host.height) ||
+      (leaf.width === 2 * host.width && leaf.height === 2 * host.height)
+    )
+  )
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  return host;
+}
+
+export function isShareDone(node: RawSnapshotNode): boolean {
+  return node.role === '_UIButtonBarButton' && node.label === 'Done' && !node.identifier;
+}
+
+export function isFilesControl(node: RawSnapshotNode): boolean {
+  return (
+    (node.role === 'UIAccessibilityBackButtonElement' &&
+      node.identifier === 'BackButton' &&
+      node.label === 'Browse') ||
+    (node.role === '_UIButtonBarButton' && !node.identifier && node.label === 'Cancel')
+  );
+}
+
+export function isPickerControl(node: RawSnapshotNode) {
+  return (
+    (node.role === '_UITabButton' &&
+      !node.identifier &&
+      (node.label === 'Browse' || node.label === 'Recents' || node.label === 'Shared')) ||
+    (isFilesControl(node) && node.label === 'Cancel')
+  );
+}
+
+function inPickerTabs(nodes: RawSnapshotNode[], node: RawSnapshotNode, pid: number) {
+  let current: RawSnapshotNode | undefined = node;
+  while (current?.pid === pid) {
+    if (current.role === 'UITabBar' && current.identifier === 'DOC.browsingModeTabBar') return true;
+    current = current.parentIndex === undefined ? undefined : nodes[current.parentIndex];
+  }
+  return false;
+}
+
+function constrainFilesControls(nodes: RawSnapshotNode[], pid: number, kind: 'picker' | 'export') {
+  const standalone = kind === 'picker';
+  const targets = nodes.filter((n) => n.pid === pid && isFilesControl(n));
+  const target = targets.length === 1 ? targets[0] : undefined;
+  const bar = target?.parentIndex === undefined ? undefined : nodes[target.parentIndex];
+  if (
+    !target ||
+    bar?.pid !== pid ||
+    bar.role !== 'DocumentManagerExecutables.DOCNavigationBar' ||
+    bar.identifier !== 'FullDocumentManagerViewControllerNavigationBar' ||
+    (standalone
+      ? target.label !== 'Cancel' ||
+        !nodes.some(
+          (n) =>
+            n.pid === pid && n.identifier === 'DOC.browsingModeTabBar' && n.role === 'UITabBar',
+        )
+      : !nodes.some((n) => n.pid === pid && n.identifier === 'DOCPicker.filenameTextField'))
+  )
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  for (const node of nodes) {
+    if (
+      node !== target &&
+      !(
+        standalone &&
+        node.role === '_UITabButton' &&
+        isPickerControl(node) &&
+        inPickerTabs(nodes, node, pid)
+      )
+    )
+      node.hittable = false;
+  }
+}
+
+function coversScreen(host: Rect | undefined, screen: Rect | undefined) {
+  return (
+    host &&
+    screen &&
+    host.x === screen.x &&
+    host.y === screen.y &&
+    host.width === screen.width &&
+    host.height === screen.height
+  );
+}
+function shareDoneButton(
+  nodes: RawSnapshotNode[],
+  pid: number,
+  overlay: number | undefined,
+  done: RawSnapshotNode[],
+) {
+  // More presents a second scene while the original actions remain in the tree.
+  const host = overlay === undefined ? undefined : nodes[overlay]?.rect;
+  const screen = nodes.find(isWindowRoot)?.rect;
+  const button = done.length === 1 ? done[0] : undefined;
+  const bar = button?.parentIndex === undefined ? undefined : nodes[button.parentIndex];
+  const panel = bar?.parentIndex === undefined ? undefined : nodes[bar.parentIndex];
+  if (
+    overlay === undefined ||
+    !coversScreen(host, screen) ||
+    !button ||
+    bar?.role !== 'UINavigationBar' ||
+    bar.identifier !== 'Apps' ||
+    panel?.role !== 'UILayoutContainerView' ||
+    panel.identifier !== 'ShareSheet.EditAppsView' ||
+    panel.pid !== pid ||
+    panel.index <= overlay
+  )
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  return button;
+}
+function constrainShareControls(
+  nodes: RawSnapshotNode[],
+  pid: number,
+  overlay: number | undefined,
+) {
+  const done = nodes.filter((n) => n.pid === pid && isShareDone(n));
+  if (overlay !== undefined || done.length) {
+    const button = shareDoneButton(nodes, pid, overlay, done);
+    for (const node of nodes) if (node !== button) node.hittable = false;
+    return;
+  }
+  constrainShareDestinations(nodes, pid);
+}
+function constrainShareDestinations(nodes: RawSnapshotNode[], pid: number) {
+  // App destinations use the same cell class. Only the unique trailing More cell navigates.
+  const apps = nodes.filter((n) => n.pid === pid && isShareApp(n));
+  const more = apps.filter((n) => n.label === 'More');
+  const navigation = more.length === 1 && more[0] === apps.at(-1) ? more[0] : undefined;
+  for (const node of nodes) {
+    if (node.pid !== pid) {
+      if (node.pid || !isShareDismiss(node)) node.hittable = false;
+      continue;
+    }
+    if (node !== navigation && isShareApp(node)) node.hittable = false;
+  }
+}
+
+function isShareApp(node: RawSnapshotNode): boolean {
+  return node.role === 'UIShareGroupActivityCell' && node.identifier === 'shareCell';
+}
+
+export function isShareControl(node: RawSnapshotNode): boolean {
+  if (isShareDone(node)) return true;
+  if (isShareApp(node)) return node.label === 'More';
+  return (
+    node.role === 'UIActivityActionHorizontalCell' &&
+    node.identifier === 'actionGroupCell' &&
+    (node.label === 'Copy' || node.label === 'Save to Files')
+  );
+}
+
+export function isShareDismiss(node: RawSnapshotNode): boolean {
+  return node.role === '_UIPopoverDimmingView' && node.identifier === 'PopoverDismissRegion';
+}
+
+export function isWebPressTarget(node: Pick<RawSnapshotNode, 'type' | 'role' | 'label'>): boolean {
+  return (
+    node.role === 'WebAccessibilityObjectWrapper' &&
+    (node.type === 'Button' ||
+      node.type === 'Link' ||
+      ((node.type === 'TextField' || node.type === 'SecureTextField' || node.type === 'TextView') &&
+        !!node.label?.trim()))
+  );
+}
+
+type RemoteSurface = Readonly<{
+  pid: number;
+  host: Rect;
+  dx: number;
+  dy: number;
+  accepts: (node: RawSnapshotNode) => boolean;
+}>;
+
+// Host geometry can rule a control out. Only the app viewport can establish hittability.
+function isActionableInHost(node: RawSnapshotNode, page: RemoteSurface): boolean {
+  return (
+    page.accepts(node) && isGeometricallyActionable(node.enabled !== false, node.rect, page.host)
+  );
+}
+
+// The WebKit page object stays local. Its first wrapper and descendants can switch
+// to screen coordinates after a hit test. Accept only a measured viewport in either space.
+function matchesWebOrigin(screen: boolean, frame: Rect, host: Rect) {
+  return screen || (frame.x === 0 && frame.y === 0) || (frame.x === host.x && frame.y === host.y);
+}
+function webPage(
+  pid: unknown,
+  host: Rect | undefined,
+  children: unknown[],
+  screen: boolean,
+): RemoteSurface {
+  const page = onlyChild(children);
+  const wrapper = onlyChild(page?.[ATTRIBUTE.children]);
+  const frame = frameFromGuest(wrapper?.[ATTRIBUTE.frame]);
+  if (
+    !validRemotePid(pid) ||
+    page?.[ATTRIBUTE.elementType] !== 'WKAccessibilityWebPageObject' ||
+    wrapper?.[ATTRIBUTE.elementType] !== 'WebAccessibilityObjectWrapper' ||
+    !host ||
+    !isPositiveFiniteRect(host) ||
+    !frame ||
+    frame.width !== host.width ||
+    frame.height !== host.height ||
+    !matchesWebOrigin(screen, frame, host)
+  ) {
+    throw snapshotSourceError('unsupported', 'remote-content-boundary');
+  }
+  return {
+    pid,
+    host,
+    accepts: isWebPressTarget,
+    dx: screen ? 0 : host.x - frame.x,
+    dy: screen ? 0 : host.y - frame.y,
+  };
 }
 
 // fallow-ignore-next-line complexity
@@ -283,6 +667,13 @@ function nodeFacts(
   parentIndex: number | undefined,
   depth: number,
 ): RawSnapshotNode {
+  const actions = value[ATTRIBUTE.customActions];
+  if (
+    actions !== undefined &&
+    (!Array.isArray(actions) || !actions.every((item) => typeof item === 'string' && item.length))
+  ) {
+    throw snapshotSourceError('malformed-tree', 'custom-actions-invalid');
+  }
   const elementClass = optionalString(value[ATTRIBUTE.elementType]);
   const baseClass = optionalString(value[ATTRIBUTE.elementBaseType]);
   const automationType = optionalInteger(value[ATTRIBUTE.automationType]);
@@ -299,6 +690,7 @@ function nodeFacts(
   const placeholder = optionalString(value[ATTRIBUTE.placeholder])?.trim();
   return {
     index,
+    ...(actions?.length ? { actions } : {}),
     ...(parentIndex === undefined ? {} : { parentIndex }),
     ...(elementTypeName(elementClass, automationType, traits)
       ? { type: elementTypeName(elementClass, automationType, traits) }
@@ -418,6 +810,7 @@ function isWindowRoot(node: RawSnapshotNode): boolean {
 function publishDerivedHittability(nodes: RawSnapshotNode[], viewport: Rect): void {
   for (const node of nodes) {
     node.hittable =
+      node.hittable !== false &&
       node.parentIndex !== undefined &&
       isGeometricallyActionable(node.enabled !== false, node.rect, viewport);
   }

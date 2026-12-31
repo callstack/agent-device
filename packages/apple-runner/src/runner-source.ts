@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES } from './apple-runner-platform.ts';
+import { RUNNER_SHARED_SOURCES } from './apple-runner-platform.ts';
 
 const APPLE_RUNNER_SOURCE_ROOT = path.join('apple', 'runner', 'AgentDeviceRunner');
 const PACKAGED_APPLE_RUNNER_SOURCE_ROOT = path.join('dist', 'apple', 'runner', 'AgentDeviceRunner');
@@ -11,12 +11,8 @@ const PACKAGED_APPLE_SNAPSHOT_PRESENTATION_SOURCE_ROOT = path.join(
   'apple',
   'snapshot-presentation',
 );
-// The UITests target compiles the snapshot bridge reader and its shared header from
-// apple/snapshot-bridge through HEADER_SEARCH_PATHS. Their bytes change the compiled runner, and the
-// package ships them at the same root-relative path the checkout keeps them at, so the fingerprint
-// reads them from `projectRoot` in whichever layout produced it.
-const RUNNER_SHARED_BRIDGE_PATHS = SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES.map((filename) =>
-  path.join('apple', 'snapshot-bridge', filename),
+const RUNNER_SHARED_PATHS = Object.entries(RUNNER_SHARED_SOURCES).flatMap(([directory, files]) =>
+  files.map((file) => path.join('apple', directory, file)),
 );
 
 export function resolveAppleRunnerSourceRoot(projectRoot: string): string {
@@ -83,7 +79,7 @@ export function computeRunnerSourceFingerprint(
     },
   ];
   const files = collectRunnerSourceFiles(sourceRoots);
-  for (const sharedPath of RUNNER_SHARED_BRIDGE_PATHS) {
+  for (const sharedPath of RUNNER_SHARED_PATHS) {
     const sharedFile = path.join(projectRoot, sharedPath);
     if (fs.existsSync(sharedFile)) files.push(sharedFile);
   }

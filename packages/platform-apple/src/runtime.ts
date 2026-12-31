@@ -37,7 +37,6 @@ import {
   bindLocalScreenshotInteractor,
   screenshotRuntimeOperationFacts,
 } from '@agent-device/contracts/screenshot-runtime';
-import { type SelectorObservationRuntimeOperations } from '@agent-device/contracts/selector-observation-runtime';
 import { bindLocalTypeTextInteractor } from '@agent-device/contracts/type-text-runtime';
 import { bindLocalTouchInteractor } from '@agent-device/contracts/touch-runtime';
 import { viewportRuntimeOperationFacts } from '@agent-device/contracts/viewport-runtime';
@@ -74,6 +73,12 @@ import { macOsDesktop } from './core/macos-desktop.ts';
 import { isMacOsLeafInstalled } from './macos-leaf.ts';
 import { applyWatchOsOperationFacts, bindWatchOsOperations } from './os/watchos/facts.ts';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
+import {
+  applyNativeOnlyOperationFacts,
+  bindNativeOnlyOperations,
+  isNativeOnlyIosSimulator,
+  NATIVE_ONLY_SCREENSHOT_BACKENDS,
+} from './simulator-native-only.ts';
 
 const owner = localRuntimeOwner('apple');
 const available = Object.freeze({ available: true } as const);
@@ -183,6 +188,7 @@ function appInventoryFacts(device: DeviceInfo) {
 export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
   const appLogs = createAppleAppLogRuntime(host);
   const snapshotRoute = createAppleSnapshotRoute(host);
+  const simulatorInput = new AbortController();
   const display = createSimulatorDisplayRuntime();
   // A daemon setting, read on the first macOS device and kept for the owner's lifetime so facts and
   // bindings agree on it. Other Apple devices never read it, so a bad value cannot fail them.
@@ -191,7 +197,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
     isMacOs(device)
       ? (resolvedMacOsAppBackend ??= readMacOsAppBackend((name) => host.hostEnvironment.env[name]))
       : 'xctest';
-  const inspectFacts = async (device: DeviceInfo) => {
+  const inspectLeafFacts = async (device: DeviceInfo) => {
     const logs = await appLogs.inspectFacts(device);
     const deployment = appleAppDeploymentFacts(device);
     const leafRecordingFacts = appleScreenRecordingFacts(device);
@@ -248,6 +254,13 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
       }),
     });
   };
+  const inspectFacts = async (device: DeviceInfo) => {
+    const facts = await inspectLeafFacts(device);
+    return Object.freeze({
+      ...facts,
+      operations: applyNativeOnlyOperationFacts(device, facts.operations),
+    });
+  };
   return Object.freeze({
     owner,
     ownsDevice: (device) => device.platform === 'apple',
@@ -255,6 +268,14 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
     bind: async (request) => {
       const logs = await appLogs.bind(request);
       const facts = await inspectFacts(request.device);
+      const nativeInput = isNativeOnlyIosSimulator(request.device)
+        ? (await import('./simulator-input/bind.ts')).bindNativeSimulatorInput(
+            request.device,
+            request.scope.signal,
+            snapshotRoute,
+            simulatorInput.signal,
+          )
+        : undefined;
       const recordingFacts = facts.operations.screenRecordingStart;
       // Typed on its own so the operations literal below stays within what tsc can represent.
       const appStateOperations: Partial<AppStateRuntimeOperations> = whenAdmitted(
@@ -268,15 +289,6 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               const { readSimulatorExitReason } = await import('./launch-exit-reason.ts');
               return await readSimulatorExitReason(host, request, ...launch);
             },
-          }),
-      );
-      // Typed on its own for the same union-budget reason as `appStateOperations`.
-      const selectorQueryOperations: Partial<SelectorObservationRuntimeOperations> = whenAdmitted(
-        facts.operations.querySelector,
-        () =>
-          bindAppleQuerySelectorRuntime({
-            device: request.device,
-            signal: request.scope.signal,
           }),
       );
       const nativeAuditOperations: Partial<AccessibilityAuditRuntimeOperations> = whenAdmitted(
@@ -298,11 +310,29 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             });
           },
         }));
+      const local = {
+        device: request.device,
+        signal: request.scope.signal,
+        resolveInteractor: host.localInteractors.resolve,
+      };
+      const inputOperations = nativeInput?.operations ?? {
+        ...whenAdmitted(facts.operations.querySelector, () => bindAppleQuerySelectorRuntime(local)),
+        ...bindLocalGestureInteractor({ ...local, facts: facts.operations }),
+        ...whenAdmitted(facts.operations.scrollDirection, () => bindLocalScrollInteractor(local)),
+        ...whenAdmitted(facts.operations.typeText, () => bindLocalTypeTextInteractor(local)),
+        ...whenAdmitted(facts.operations.tapPoint, () =>
+          bindLocalTouchInteractor({
+            ...local,
+            facts: facts.operations,
+            pause: async (milliseconds) =>
+              await host.clock.sleep(milliseconds, request.scope.signal),
+          }),
+        ),
+      };
       const operations: DeviceBinding<PlatformRuntimeOperations>['operations'] = {
         ...nativeAuditOperations,
         ...debugCrashesOperations,
         ...appStateOperations,
-        ...selectorQueryOperations,
         ...logs.operations,
         ...createAppleAppDeploymentOperations({
           host,
@@ -342,6 +372,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               appBackend: macOsAppBackend(request.device),
             },
             snapshotRoute,
+            nativeInput?.pressCapture,
           ),
         ),
         ...whenAdmitted(facts.operations.captureScreenshot, () =>
@@ -350,14 +381,16 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               device: request.device,
               signal: request.scope.signal,
               resolveInteractor: host.localInteractors.resolve,
-              captureCapabilities: (options) =>
-                appleScreenshotCaptureCapabilities(
+              captureCapabilities: (options) => ({
+                ...appleScreenshotCaptureCapabilities(
                   request.device,
                   options,
                   isMacOs(request.device)
                     ? macOsHelperSurface(options.surface, macOsAppBackend(request.device))
                     : undefined,
                 ),
+                ...(nativeInput ? NATIVE_ONLY_SCREENSHOT_BACKENDS : {}),
+              }),
             }),
           ),
         ),
@@ -366,36 +399,6 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             device: request.device,
             signal: request.scope.signal,
             resolveInteractor: host.localInteractors.resolve,
-          }),
-        ),
-        ...bindLocalGestureInteractor({
-          device: request.device,
-          signal: request.scope.signal,
-          facts: facts.operations,
-          resolveInteractor: host.localInteractors.resolve,
-        }),
-        ...whenAdmitted(facts.operations.scrollDirection, () =>
-          bindLocalScrollInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-          }),
-        ),
-        ...whenAdmitted(facts.operations.typeText, () =>
-          bindLocalTypeTextInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-          }),
-        ),
-        ...whenAdmitted(facts.operations.tapPoint, () =>
-          bindLocalTouchInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-            facts: facts.operations,
-            pause: async (milliseconds) =>
-              await host.clock.sleep(milliseconds, request.scope.signal),
           }),
         ),
         ...whenAdmitted(facts.operations.readTextAtPoint, () =>
@@ -423,6 +426,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           device: request.device,
           signal: request.scope.signal,
         }),
+        ...inputOperations,
         ...createAppleFoldableOperations({
           device: request.device,
           signal: request.scope.signal,
@@ -458,6 +462,9 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             device: request.device,
             signal: request.scope.signal,
             observation: snapshotRoute,
+            prewarmInput: facts.operations.tapPoint.available
+              ? nativeInput?.prewarmInput
+              : undefined,
             prewarmDisplay: display.prewarm,
           }),
           facts.operations,
@@ -472,12 +479,16 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
         owner,
         facts,
         operations: Object.freeze(
-          bindWatchOsOperations(request.device, facts.operations, operations),
+          bindNativeOnlyOperations(
+            request.device,
+            bindWatchOsOperations(request.device, facts.operations, operations),
+          ),
         ),
         [Symbol.asyncDispose]: async () => await logs[Symbol.asyncDispose](),
       }) satisfies DeviceBinding<PlatformRuntimeOperations>;
     },
     shutdown: async () => {
+      simulatorInput.abort();
       await Promise.all([appLogs.shutdown(), snapshotRoute.shutdown(), display.close()]);
     },
   });

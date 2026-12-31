@@ -98,11 +98,18 @@ runs:
     - name: Verify the darwin-only native source proofs (snapshot bridge, fold-helper -Werror, recording scripts)
       if: github.event_name == 'pull_request' && steps.bridge-impact.outputs.run != 'false'
       run: |
-        pnpm exec vitest run \
-          packages/platform-apple/src/snapshot-source/cache-native-runtime.test.ts \
-          packages/platform-apple/src/simulator-display/reader-native.test.ts \
-          packages/platform-apple/src/foldable/fold-helper-cache.test.ts \
-          packages/platform-apple/src/foldable/simulator-hid-native.test.ts \
+        proofs=(
+          packages/platform-apple/src/snapshot-source/cache-native-runtime.test.ts
+          packages/platform-apple/src/simulator-display/reader-native.test.ts
+          packages/platform-apple/src/simulator-input/build-native.test.ts
+          packages/platform-apple/src/native-ax/hit-test-native-client.test.ts
+          packages/platform-apple/src/foldable/fold-helper-cache.test.ts
+          packages/platform-apple/src/foldable/fold-helper-native.test.ts
           packages/host-swift/src/__tests__/swift-cache-recording-scripts.test.ts
+        )
+        for proof in "${proofs[@]}"; do
+          test -f "$proof" || { echo "Missing native proof: $proof"; exit 1; }
+        done
+        pnpm exec vitest run "${proofs[@]}"
         pnpm check:package -- --verify-snapshot-bridge-preparation
       shell: bash

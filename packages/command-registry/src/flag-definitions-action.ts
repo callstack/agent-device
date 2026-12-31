@@ -195,9 +195,9 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'string',
     usageLabel: '--label <text>',
     usageDescription:
-      'Alert accept/dismiss: activate the one enabled button whose label is exactly this text (iOS XCTest runner)',
+      'Alert accept/dismiss: activate the one enabled button whose label is exactly this text (Apple XCTest runner or native-only iPhone simulator)',
     inputDescription:
-      'Exact label of the alert button to activate, in any language, instead of the ranked English labels. Accept and dismiss only; the iOS XCTest runner taps the one enabled button with this label and refuses when none or several match.',
+      'For accept and dismiss, override the ranking with an exact label in any language. The Apple XCTest runner and native-only iPhone simulators require exactly one enabled match.',
     projectConfig: false,
     recorded: true,
   },

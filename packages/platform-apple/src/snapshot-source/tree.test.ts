@@ -36,6 +36,7 @@ test('the bridge tree becomes one depth-first raw snapshot with viewport evidenc
             {
               [automationType]: 9,
               [label]: 'Continue',
+              XC_kAXXCAttributeCustomActions: ['Reply', 'Archive'],
               [frame]: { X: 20, Y: 700, Width: 120, Height: 48 },
               [children]: [],
             },
@@ -71,6 +72,7 @@ test('the bridge tree becomes one depth-first raw snapshot with viewport evidenc
       parentIndex: 1,
       type: 'Button',
       label: 'Continue',
+      actions: ['Reply', 'Archive'],
       rect: { x: 20, y: 700, width: 120, height: 48 },
       depth: 2,
       hittable: true,
@@ -507,6 +509,11 @@ test('the bridge tree rejects unknown fields, invalid frames, and bounded overfl
     () => decodeSnapshotBridgeTree({ [children]: [], unknown: true }, { truncated: false }, limits),
     /node-contains-unknown-field/,
   );
+  const invalid = { [children]: [], XC_kAXXCAttributeCustomActions: [{}] };
+  assert.throws(
+    () => decodeSnapshotBridgeTree(invalid, { truncated: false }, limits),
+    /custom-actions-invalid/,
+  );
   assert.throws(
     () =>
       decodeSnapshotBridgeTree(
@@ -900,4 +907,93 @@ test('visiblePoint is decoded and published on the probed control', () => {
   );
   assert.deepEqual(result.nodes[2]?.visiblePoint, { x: 130, y: 200 });
   assert.equal(result.nodes[3]?.visiblePoint, undefined);
+});
+
+test('WebContent keeps its process and maps either measured WebKit coordinate space once', () => {
+  const viewport = { X: 0, Y: 0, Width: 402, Height: 874 };
+  const host = { X: 0, Y: 130, Width: 402, Height: 614 };
+  const decode = (
+    y: number,
+    pid: unknown = 73,
+    parent = 'WKContentView',
+    nested = false,
+    screen = false,
+    buttonType = 1,
+    fieldLabel?: string,
+  ) => {
+    const button = {
+      [application]: nested ? 'AXRemoteElement' : 'WebAccessibilityObjectWrapper',
+      [automationType]: buttonType,
+      ...(fieldLabel ? { [label]: fieldLabel } : {}),
+      [frame]: { X: 8, Y: y + 68, Width: 86, Height: 21 },
+      [children]: [],
+    };
+    const wrapper = {
+      [application]: 'WebAccessibilityObjectWrapper',
+      [frame]: { ...host, Y: y },
+      [children]: [button],
+    };
+    const page = { [application]: 'WKAccessibilityWebPageObject', [children]: [wrapper] };
+    const leaf = {
+      [application]: 'AXRemoteElement',
+      [frame]: host,
+      webContentPid: pid,
+      ...(screen ? { webScreenCoordinates: true } : {}),
+      [children]: [page],
+    };
+    const content = {
+      [application]: parent,
+      [automationType]: 58,
+      [frame]: host,
+      [children]: [leaf],
+    };
+    const window = {
+      [application]: 'Window',
+      [baseType]: 'UIWindow',
+      [frame]: viewport,
+      [children]: [content],
+    };
+    return decodeSnapshotBridgeTree(
+      { [application]: 'Application', [frame]: viewport, [children]: [window] },
+      { truncated: false },
+      limits,
+    );
+  };
+  for (const y of [0, 130]) {
+    const result = decode(y);
+    assert.equal(result.opaqueRemoteElements, 0);
+    assert.equal(result.nodes[2]?.pid, undefined);
+    assert.equal(result.nodes.at(-1)?.pid, 73);
+    assert.equal(result.nodes.at(-1)?.rect?.y, 198);
+    assert.equal(result.nodes.at(-1)?.hittable, false);
+  }
+  for (const [type, name, hittable] of [
+    [49, 'Name', true],
+    [49, undefined, false],
+    [50, 'Password', true],
+    [52, 'Notes', true],
+    [52, undefined, false],
+  ] as const) {
+    const field = decode(130, 73, 'WKContentView', false, false, type, name).nodes.at(-1);
+    assert.equal(field?.hittable, hittable);
+  }
+  for (const type of [9, 42]) {
+    const control = decode(130, 73, 'WKContentView', false, false, type).nodes.at(-1);
+    assert.equal(control?.type, type === 9 ? 'Button' : 'Link');
+    assert.equal(control?.hittable, true);
+    assert.equal(
+      decode(-400, 73, 'WKContentView', false, true, type).nodes.at(-1)?.hittable,
+      false,
+    );
+  }
+  for (const pid of [0, -5, 2.1, '73', null])
+    assert.throws(() => decode(0, pid), SnapshotSourceError);
+  assert.throws(() => decode(50), SnapshotSourceError);
+  assert.equal(decode(50, 73, 'WKContentView', false, true).nodes.at(-1)?.rect?.y, 118);
+  assert.throws(() => decode(0, 73, '_UISceneHostingView'), SnapshotSourceError);
+  assert.throws(() => decode(0, 73, 'WKContentView', true), SnapshotSourceError);
+  viewport.Height = 0;
+  const invalidViewport = decode(130, 73, 'WKContentView', false, false, 9);
+  assert.equal(invalidViewport.viewport.kind, 'missing');
+  assert.equal(invalidViewport.nodes.at(-1)?.hittable, undefined);
 });

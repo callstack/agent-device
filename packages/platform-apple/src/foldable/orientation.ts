@@ -22,6 +22,8 @@ import { createFoldHelper, type FoldHelper, type FoldableRotation } from './fold
 import { appleFoldableFacts } from './runtime.ts';
 
 const ORIENTATION_REASONS = {
+  // Native iPhone input does not support portrait-upside-down.
+  unsupportedIphoneOrientation: { reason: 'unsupported-iphone-orientation' },
   // A foldable iOS simulator cannot rotate to portrait-upside-down.
   unsupportedFoldableOrientation: { reason: 'unsupported-foldable-orientation' },
   // The orientation was sent, but the panel table does not report it afterwards.
@@ -122,16 +124,28 @@ const PANEL_PICKERS = {
   },
 } as const;
 
-type LitPanel = { panel: AppleDeviceDisplay; rotation: DeviceRotation };
+type LitPanel = { single: boolean; panel: AppleDeviceDisplay; rotation: DeviceRotation };
 
-/** Dispatches through guest HID and confirms from the lit panel in either simulator set. */
-export async function setAppleFoldableOrientation(
+/** Dispatches through the guest and confirms from the lit panel in either simulator set. */
+export async function setAppleSimulatorOrientation(
   device: DeviceInfo,
   rotation: DeviceRotation,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; allowSinglePanel?: boolean } = {},
 ): Promise<{ orientation: DeviceRotation }> {
   const { signal } = options;
   if (rotation === 'portrait-upside-down') {
+    if (options.allowSinglePanel)
+      throw new AppError(
+        'UNSUPPORTED_OPERATION',
+        'Native iPhone rotation supports portrait and both landscape directions.',
+        {
+          deviceId: device.id,
+          requestedOrientation: rotation,
+          dispatched: 'no',
+          reason: ORIENTATION_REASONS.unsupportedIphoneOrientation.reason,
+          hint: 'Use portrait, landscape-left or landscape-right.',
+        },
+      );
     throw new AppError('UNSUPPORTED_OPERATION', `${device.name} cannot rotate to ${rotation}`, {
       deviceId: device.id,
       requestedOrientation: rotation,
@@ -144,32 +158,45 @@ export async function setAppleFoldableOrientation(
   let reading: LitPanel | undefined;
   for (let attempt = 1; attempt <= IOS_FOLDABLE_ORIENTATION_SETTLE_ATTEMPTS; attempt += 1) {
     signal?.throwIfAborted();
-    reading = await readLitPanel(device, helper, { signal });
+    reading = await readLitPanel(device, helper, options);
     if (reading?.rotation === rotation) return { orientation: rotation };
     if (reading && reading.panel.displayId !== dispatchedDisplayId) {
-      const mapping = reading.panel.primary ? PANEL_PICKERS.outer : PANEL_PICKERS.inner;
-      const value = mapping[rotation];
-      await helper.rotate(value, signal);
+      await dispatchRotation(device, helper, reading, rotation, attempt, signal);
       dispatchedDisplayId = reading.panel.displayId;
-      emitDiagnostic({
-        level: 'info',
-        phase: 'apple_foldable_orientation_dispatched',
-        data: {
-          deviceId: device.id,
-          orientation: value,
-          requestedOrientation: rotation,
-          scopedSet: Boolean(simulatorAddressFor(device).simulatorSetPath),
-          attempt,
-          observedOrientation: reading.rotation,
-          litDisplay: reading.panel.name,
-        },
-      });
     }
     await settleRotation();
   }
-  reading = await readLitPanel(device, helper, { signal, requireTable: true });
+  reading = await readLitPanel(device, helper, { ...options, requireTable: true });
   if (reading?.rotation === rotation) return { orientation: rotation };
   throw unverifiedError(device, rotation, reading);
+}
+
+async function dispatchRotation(
+  device: DeviceInfo,
+  helper: FoldHelper,
+  reading: LitPanel,
+  rotation: FoldableRotation,
+  attempt: number,
+  signal?: AbortSignal,
+) {
+  const mapping = reading.panel.primary ? PANEL_PICKERS.outer : PANEL_PICKERS.inner;
+  const value = reading.single ? rotation : mapping[rotation];
+  await helper.rotate(value, signal, reading.single ? 'phone' : 'picker');
+  emitDiagnostic({
+    level: 'info',
+    phase: reading.single
+      ? 'apple_phone_orientation_dispatched'
+      : 'apple_foldable_orientation_dispatched',
+    data: {
+      deviceId: device.id,
+      orientation: value,
+      requestedOrientation: rotation,
+      scopedSet: Boolean(simulatorAddressFor(device).simulatorSetPath),
+      attempt,
+      observedOrientation: reading.rotation,
+      litDisplay: reading.panel.name,
+    },
+  });
 }
 
 /** An undecided final read reports no rotation, even if an earlier read named one. */
@@ -212,7 +239,7 @@ function unverifiedError(
 async function readLitPanel(
   device: DeviceInfo,
   helper: FoldHelper,
-  options: { signal?: AbortSignal; requireTable?: boolean },
+  options: { signal?: AbortSignal; requireTable?: boolean; allowSinglePanel?: boolean },
 ): Promise<LitPanel | undefined> {
   const inventory = await queryAppleDisplayInventory(device, {
     signal: options.signal,
@@ -226,10 +253,19 @@ async function readLitPanel(
       hint: 'The fold helper could not provide a usable display table. Check the apple_display_inventory_unresolved diagnostic for the helper or display-table failure, then retry.',
     });
   }
-  const panel = establishedLitPanel(inventory);
+  const single = !!options.allowSinglePanel && !inventory.multiScreen;
+  const panel = single ? inventory.displays[0] : establishedLitPanel(inventory);
+  if (
+    single &&
+    (inventory.unresolved ||
+      inventory.displays.length !== 1 ||
+      !panel?.integrated ||
+      panel.power !== 'lit')
+  )
+    return undefined;
   if (!panel) return undefined;
   const rotation = panelContentRotation(panel.currentOrientation);
-  return rotation === undefined ? undefined : { panel, rotation };
+  return rotation === undefined ? undefined : { single, panel, rotation };
 }
 
 /** The gap a dispatched picker event needs before the panel table shows its effect. */

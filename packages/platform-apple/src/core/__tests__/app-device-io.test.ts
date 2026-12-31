@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
+import { expect, test, vi } from 'vitest';
 import { withAppleRunnerProvider } from '@agent-device/apple-runner';
 import { IOS_SIMULATOR, TVOS_SIMULATOR } from '@agent-device/test-kit';
 import {
@@ -55,4 +56,57 @@ test('a tvOS simulator, whose runner has no pasteboard, writes through simctl pb
   assert.deepEqual(toolCalls[0]?.args.slice(-2), ['pbcopy', TVOS_SIMULATOR.id]);
   assert.equal(toolCalls[0]?.stdin, 'code 246810');
   assert.equal(toolCalls[0]?.signal, signal);
+});
+
+test('native-only clipboard writes use stdin, preserve byte length and never retry an uncertain write', async () => {
+  const policy = await import('../../simulator-native-only.ts');
+  const input = await import('../../simulator-input/contact.ts');
+  const simctl = await import('../simctl-execution.ts');
+  const signal = new AbortController().signal;
+  const native = vi.spyOn(policy, 'isNativeOnlyIosSimulator').mockReturnValue(true);
+  const writer = vi.spyOn(input, 'resolveSimulatorInput').mockResolvedValue({
+    binary: '/tmp/input',
+    toolchain: { key: 'test', developerDir: '/xcode' },
+  });
+  const run = vi
+    .spyOn(simctl, 'runSimctlForDevice')
+    .mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' });
+  try {
+    for (const text of ['Café 🎉\n', '']) {
+      await writeIosClipboardText(IOS_SIMULATOR, text, { signal });
+      assert.deepEqual(run.mock.lastCall, [
+        IOS_SIMULATOR,
+        ['spawn', IOS_SIMULATOR.id, '/tmp/input', 'pasteboard', String(Buffer.byteLength(text))],
+        {
+          stdin: text,
+          envOverrides: { DEVELOPER_DIR: '/xcode' },
+          timeoutMs: 5000,
+          allowFailure: true,
+          signal,
+        },
+      ]);
+    }
+    writer.mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'build failed'));
+    await expect(writeIosClipboardText(IOS_SIMULATOR, 'build', { signal })).rejects.toMatchObject({
+      details: { dispatched: 'no' },
+    });
+    assert.equal(run.mock.calls.length, 2);
+    run.mockRejectedValueOnce(new AppError('TOOL_MISSING', 'xcrun missing'));
+    await expect(writeIosClipboardText(IOS_SIMULATOR, 'spawn', { signal })).rejects.toMatchObject({
+      details: { dispatched: 'no' },
+    });
+    run.mockClear();
+    run.mockResolvedValueOnce({ exitCode: 2, stdout: '', stderr: '' });
+    await expect(
+      writeIosClipboardText(IOS_SIMULATOR, 'uncertain', { signal }),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { dispatched: 'unknown' },
+    });
+    assert.equal(run.mock.calls.length, 1);
+  } finally {
+    run.mockRestore();
+    writer.mockRestore();
+    native.mockRestore();
+  }
 });

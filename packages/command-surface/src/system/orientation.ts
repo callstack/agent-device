@@ -9,7 +9,7 @@ import { defineFieldCommandMetadata } from '../field-command-contract.ts';
 const ORIENTATION_COMMAND_NAME = 'orientation';
 
 const orientationCommandDescription =
-  'Set device orientation on iOS and Android. auto hands rotation back to the sensor on ADB-backed Android (local and Limrun); other backends refuse it. In both default and scoped simulator sets, an iPhone Duo classified with more than one integrated panel refuses portrait-upside-down and rotates through the fold helper; it succeeds only when the lit panel shows the requested orientation, otherwise it fails with orientation-unverified, or orientation-panel-table-unavailable when the final guest panel table cannot be read. A simulator classified with one panel, or whose first classification read is unresolved, uses the standard runner rotation.';
+  'Set device orientation on iOS and Android. auto hands rotation back to the sensor on ADB-backed Android (local and Limrun); other backends refuse it. In default and scoped sets, a confirmed multi-panel iPhone Duo uses the fold helper. Other simulators use the runner by default. Native-only iPhones and the Duo support portrait and both landscape directions. The lit panel must confirm the rotation or the command fails with orientation-unverified. An unreadable final panel table gives orientation-panel-table-unavailable.';
 
 const orientationCommandMetadata = defineFieldCommandMetadata(
   ORIENTATION_COMMAND_NAME,
@@ -38,7 +38,7 @@ export const orientationCommandFacet = defineCommandFacet({
   effect: 'write',
   text: {
     summary: 'Set device orientation',
-    searchHint: 'rotate landscape',
+    searchHint: 'rotate',
   },
   metadata: orientationCommandMetadata,
   run: (client, input) => client.command.orientation(input),

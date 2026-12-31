@@ -173,3 +173,64 @@ test('a route source without an owner reader refuses the owner capture', async (
   );
   expect(source.acquire).not.toHaveBeenCalled();
 });
+
+test('named contacts verify the owner PID without listing all installed apps', async () => {
+  appsForPid.mockClear();
+  const { route, source } = routeWith(fullScreenOwner);
+  const options = { appBundleId: 'com.example.app' };
+  const result = await route.captureForegroundOwner(ios, { options }, signal());
+  expect(result.foregroundOwnerApp?.bundleId).toBe(options.appBundleId);
+  expect(appsForPid).not.toHaveBeenCalled();
+  expect(source.acquire).toHaveBeenCalledWith(
+    expect.objectContaining({
+      target,
+      requireFullScreenWindow: true,
+      surfaceHostExecutables: IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable),
+    }),
+  );
+});
+
+test('named contacts reject a different app before reading its tree', async () => {
+  const { route, source } = routeWith(fullScreenOwner, bridgeAcquisition(), { ...target, pid: 84 });
+  await expect(
+    route.captureForegroundOwner(ios, { options: { appBundleId: 'com.example.app' } }, signal()),
+  ).rejects.toMatchObject(refusedFor('bridge-fallback'));
+  expect(source.acquire).not.toHaveBeenCalled();
+});
+
+const namedPress = {
+  forPress: true,
+  options: { appBundleId: 'com.example.app', interactiveOnly: true },
+} as const;
+test('a named press proves ownership during acquisition without a discovery read', async () => {
+  const { source, route } = routeWith(fullScreenOwner);
+  await route.captureForegroundOwner(ios, namedPress, signal());
+  expect(source.readForegroundOwner).not.toHaveBeenCalled();
+  expect(source.acquire).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      target,
+      requireFullScreenWindow: true,
+      surfaceHostExecutables: IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable),
+    }),
+  );
+  await route.captureForegroundOwner(ios, attachInput, signal());
+  expect(source.readForegroundOwner).toHaveBeenCalledTimes(1);
+});
+test('a named press refuses if acquisition cannot prove full-screen ownership', async () => {
+  const { route } = routeWith(fullScreenOwner, {
+    stage: 'failed',
+    failure: { kind: 'unsupported', code: 'app-window-geometry-unproven' },
+  });
+  await expect(route.captureForegroundOwner(ios, namedPress, signal())).rejects.toMatchObject(
+    refusedFor('bridge-fallback'),
+  );
+});
+
+test('a named press cannot replace a pinned process with a relaunched app', async () => {
+  const { route, source } = routeWith(fullScreenOwner);
+  const options = { ...namedPress.options, foregroundOwnerProof: { pid: 84 } };
+  await expect(
+    route.captureForegroundOwner(ios, { ...namedPress, options }, signal()),
+  ).rejects.toMatchObject(refusedFor('foreground-owner-changed'));
+  expect(source.acquire).not.toHaveBeenCalled();
+});

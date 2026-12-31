@@ -200,6 +200,7 @@ async function tapCommand(
       holdMs: options.holdMs,
       jitterPx: options.jitterPx,
       doubleTap: options.doubleTap,
+      ...(options.target.kind === 'point' ? { tapOrigin: 'coordinate' as const } : {}),
       ...(pointObservation ? { pointObservation } : {}),
     });
   } catch (error) {
@@ -316,6 +317,7 @@ async function tapRefPlanCommand(
         toBackendContext(runtime, options),
         member.point,
         {
+          tapOrigin: 'ref-plan',
           button: options.button,
           count: options.count,
           intervalMs: options.intervalMs,
@@ -449,14 +451,22 @@ function formatTargetForWarning(result: {
   return 'point';
 }
 
-/**
- * The identity a backend can match against the node at the fill point just before input. A point
- * fill has no resolved node, and a node without an identifier has nothing the match could prove.
- */
+/** Carry the resolved identity, without the field value, into the backend's live check. */
 function resolvedFillTarget(
   resolved: ResolvedInteractionTarget,
 ): { target: ElementTextTarget } | Record<string, never> {
   const node = resolved.kind === 'point' ? undefined : resolved.node;
+  if (
+    node?.pid &&
+    node.rect &&
+    ((node.role === 'WebAccessibilityObjectWrapper' &&
+      node.label &&
+      (node.type === 'TextField' || node.type === 'SecureTextField' || node.type === 'TextView')) ||
+      (node.role === 'UITextView' && node.type === 'TextView' && node.identifier))
+  ) {
+    const { role, type, pid, label, rect, bundleId, identifier } = node;
+    return { target: { role, type, pid, label, rect, bundleId, identifier } };
+  }
   if (!node?.identifier) return {};
   return { target: { identifier: node.identifier, bundleId: node.bundleId, type: node.type } };
 }

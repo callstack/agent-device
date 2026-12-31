@@ -8,6 +8,8 @@ import { fromNativeBuildError, snapshotSourceError } from './errors.ts';
 import type { SnapshotSourceDeadline } from './deadline.ts';
 import {
   readSnapshotSourceToolchain,
+  NATIVE_BRIDGE_SOURCE_FILENAMES,
+  NATIVE_BRIDGE_COMPILE_FILENAMES,
   SNAPSHOT_BRIDGE_COMPILE_FILENAMES,
   SNAPSHOT_BRIDGE_SOURCE_FILENAMES,
   type SnapshotSourceToolchainIdentity,
@@ -36,20 +38,31 @@ export async function ensureSnapshotBridgeBinary(
     runtime: string;
     limits: SnapshotSourceLimits;
     deadline: SnapshotSourceDeadline;
+    nativeAx?: boolean;
     sourceRoot?: string;
     cacheRoot?: string;
   }>,
 ): Promise<SnapshotSourceBridgeBinary> {
   const deadline = input.deadline;
   const sourceRoot = input.sourceRoot ?? resolveSnapshotBridgeSourceRoot(input.host);
+  const sources = input.nativeAx
+    ? NATIVE_BRIDGE_SOURCE_FILENAMES
+    : SNAPSHOT_BRIDGE_SOURCE_FILENAMES;
   try {
     const sourceHash = await fingerprintNativeBuildSource(
       input.host,
       sourceRoot,
-      SNAPSHOT_BRIDGE_SOURCE_FILENAMES,
+      sources,
       deadline,
     );
     const toolchain = await readSnapshotSourceToolchain(input.host, input.runtime, deadline);
+    const compile = (sourceRoot: string, outputPath: string) =>
+      buildSnapshotBridgeCompileArgv({
+        architecture: toolchain.architecture,
+        nativeAx: input.nativeAx,
+        sourceRoot,
+        outputPath,
+      });
     const cacheRoot =
       input.cacheRoot ?? path.join(input.host.homeDirectory(), '.agent-device', 'snapshot-source');
     const entry = await ensureNativeBuildCacheEntry({
@@ -65,21 +78,13 @@ export async function ensureSnapshotBridgeBinary(
         sourceHash,
         toolchain,
         // Placeholder paths keep the key independent of the install location and build directory.
-        compileArgv: buildSnapshotBridgeCompileArgv({
-          architecture: toolchain.architecture,
-          sourceRoot: '',
-          outputPath: '',
-        }),
+        compileArgv: compile('', ''),
       },
       build: async (outputPath) => {
         const result = await execNativeBuildClang({
           host: input.host,
           deadline,
-          argv: buildSnapshotBridgeCompileArgv({
-            architecture: toolchain.architecture,
-            sourceRoot,
-            outputPath,
-          }),
+          argv: compile(sourceRoot, outputPath),
           budgetMs: BUILD_TIMEOUT_MS,
           label: 'bridge',
         });
@@ -111,10 +116,14 @@ export async function ensureSnapshotBridgeBinary(
 export function buildSnapshotBridgeCompileArgv(
   input: Readonly<{
     architecture: SnapshotSourceToolchainIdentity['architecture'];
+    nativeAx?: boolean;
     sourceRoot: string;
     outputPath: string;
   }>,
 ): readonly string[] {
+  const units = input.nativeAx
+    ? NATIVE_BRIDGE_COMPILE_FILENAMES
+    : SNAPSHOT_BRIDGE_COMPILE_FILENAMES;
   return [
     '--sdk',
     'iphonesimulator',
@@ -129,9 +138,8 @@ export function buildSnapshotBridgeCompileArgv(
     'Foundation',
     '-framework',
     'CoreGraphics',
-    ...SNAPSHOT_BRIDGE_COMPILE_FILENAMES.map((sourceFile) =>
-      path.join(input.sourceRoot, sourceFile),
-    ),
+    ...(input.nativeAx ? ['-DAGENT_DEVICE_NATIVE_AX=1', '-I', input.sourceRoot || '.'] : []),
+    ...units.map((sourceFile) => path.join(input.sourceRoot, sourceFile)),
     '-o',
     input.outputPath,
   ];

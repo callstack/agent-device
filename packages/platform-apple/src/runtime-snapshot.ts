@@ -1,5 +1,6 @@
 import {
   type CaptureSnapshotInput,
+  type SnapshotResult,
   bindLocalSnapshotInteractor,
   captureSnapshotSignal,
   foregroundOwnerUnprovenError,
@@ -19,6 +20,11 @@ import {
   type SessionSurface,
 } from '@agent-device/contracts/session';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import {
+  SPRINGBOARD_BUNDLE_ID,
+  isNativeOnlyIosSimulator,
+  nativeOnlySnapshotRefusal,
+} from './simulator-native-only.ts';
 import { hasSimulatorBridge } from './snapshot-observability.ts';
 import type { AppleSnapshotRoute } from './snapshot-route.ts';
 
@@ -29,17 +35,38 @@ type AppleSnapshotRequest = Readonly<{
   appBackend: MacOsAppBackend;
 }>;
 
+function isPressCapture(input: CaptureSnapshotInput) {
+  const { options } = input;
+  return (
+    input.forPress &&
+    options &&
+    !options.raw &&
+    !options.scope &&
+    options.depth === undefined &&
+    !options.customActions &&
+    !options.preferredBackend &&
+    !options.transient &&
+    options.acquisitionIntent !== 'surface-observation'
+  );
+}
+
 /** Apple-owned selection between app snapshots and explicit macOS surface snapshots. */
 export function bindAppleSnapshotRuntime(
   host: PlatformRuntimeHost,
   request: AppleSnapshotRequest,
   route?: AppleSnapshotRoute,
+  pressCapture?: (
+    input: CaptureSnapshotInput,
+    app: string,
+    signal: AbortSignal,
+  ) => Promise<SnapshotResult>,
 ): SnapshotRuntimeOperation {
   const appSnapshot = bindLocalSnapshotInteractor({
     device: request.device,
     signal: request.signal,
     resolveInteractor: host.localInteractors.resolve,
   });
+  const nativeOnly = isNativeOnlyIosSimulator(request.device);
   // Only the routed bridge proves the foreground owner; the runner, observe-only and macOS readers
   // do not, so an owner capture never reaches them. It picks the app itself, so it names none.
   const captureForegroundOwner = async (input: CaptureSnapshotInput) => {
@@ -50,14 +77,58 @@ export function bindAppleSnapshotRuntime(
     const signal = captureSnapshotSignal(request.signal, input);
     return await route.captureForegroundOwner(request.device, input, signal);
   };
+  const captureSpringBoard = async (input: CaptureSnapshotInput) => {
+    if (!nativeOnly) return await appSnapshot.captureSnapshot(input);
+    if (!route) throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
+    const systemInput = {
+      ...input,
+      options: {
+        ...input.options,
+        surface: 'springboard' as const,
+        appBundleId: SPRINGBOARD_BUNDLE_ID,
+      },
+    };
+    const signal = captureSnapshotSignal(request.signal, input);
+    if (input.forPress) {
+      if (!pressCapture || !isPressCapture(systemInput))
+        throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
+      return pressCapture(systemInput, SPRINGBOARD_BUNDLE_ID, signal);
+    }
+    return route.capture(request.device, systemInput, signal, async (_input, cause) => {
+      throw nativeOnlySnapshotRefusal(cause);
+    });
+  };
+  const captureRoutedApp = async (input: CaptureSnapshotInput) => {
+    if (!route) return await appSnapshot.captureSnapshot(input);
+    const signal = captureSnapshotSignal(request.signal, input);
+    if (nativeOnly && pressCapture && input.options?.appBundleId && isPressCapture(input)) {
+      if (input.firstScreenBaseline && !input.options.foregroundOwnerProof) {
+        const sample = await route.takeLaunchBaseline?.(
+          request.device,
+          input.options.appBundleId,
+          signal,
+        );
+        if (sample) return host.snapshot.presentIosAcquisition(sample, input.options);
+      }
+      return pressCapture(input, input.options.appBundleId, signal);
+    }
+    return await route.capture(request.device, input, signal, async (fallbackInput, cause) => {
+      if (nativeOnly) throw nativeOnlySnapshotRefusal(cause);
+      return await appSnapshot.captureSnapshot(fallbackInput);
+    });
+  };
+
   const captureSnapshot = async (input: CaptureSnapshotInput) => {
     if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
-    if (input.options?.observeOnly === true) return await appSnapshot.captureSnapshot(input);
+    if (input.options?.observeOnly === true) {
+      if (nativeOnly) throw nativeOnlySnapshotRefusal({ code: 'observe-only' });
+      return await appSnapshot.captureSnapshot(input);
+    }
     if (
       isIosFamily(request.device) &&
       (input.options?.surface ?? input.execution?.surface) === 'springboard'
     ) {
-      return await appSnapshot.captureSnapshot(input);
+      return await captureSpringBoard(input);
     }
     const helperSurface = isMacOs(request.device)
       ? macOsHelperSurface(input.options?.surface, request.appBackend)
@@ -70,14 +141,7 @@ export function bindAppleSnapshotRuntime(
         captureSnapshotSignal(request.signal, input),
       );
     }
-    if (!route) return await appSnapshot.captureSnapshot(input);
-    const signal = captureSnapshotSignal(request.signal, input);
-    return await route.capture(
-      request.device,
-      input,
-      signal,
-      async (fallbackInput) => await appSnapshot.captureSnapshot(fallbackInput),
-    );
+    return await captureRoutedApp(input);
   };
   return Object.freeze({
     captureSnapshot,

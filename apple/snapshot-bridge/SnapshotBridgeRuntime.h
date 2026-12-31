@@ -25,6 +25,7 @@ NSDictionary *failureResponse(NSString *requestId,
 typedef struct {
   NSUInteger maxDepth;
   NSUInteger maxNodes;
+  BOOL customActions;
   NSUInteger nativeLevelsHint;
   NSUInteger maxDurationMs;
   BOOL requireFullScreenWindow;

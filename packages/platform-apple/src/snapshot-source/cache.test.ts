@@ -6,7 +6,7 @@ import { test } from 'vitest';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { createSnapshotSourceHost } from './host.ts';
 import { buildSnapshotBridgeCompileArgv, ensureSnapshotBridgeBinary } from './cache.ts';
-import { SNAPSHOT_BRIDGE_SOURCE_FILENAMES } from './cache-identity.ts';
+import { NATIVE_AX_SOURCE_FILENAMES, SNAPSHOT_BRIDGE_SOURCE_FILENAMES } from './cache-identity.ts';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
 import { createSnapshotSourceDeadline } from './deadline.ts';
 import { DEFAULT_SNAPSHOT_SOURCE_LIMITS } from './limits.ts';
@@ -179,6 +179,29 @@ test('the bridge source root resolves at the project root and otherwise reports 
       host: { ...host, projectRoot: () => root },
     });
     assert.ok(prepared.path);
+
+    const nativeRoot = path.join(root, 'apple', 'native-ax');
+    const native = () =>
+      ensureSnapshotBridgeBinary({
+        ...options,
+        nativeAx: true,
+        host: { ...host, projectRoot: () => root },
+      });
+    await assert.rejects(native(), { failureCode: 'native-source-missing' });
+    await mkdir(nativeRoot);
+    for (const file of NATIVE_AX_SOURCE_FILENAMES) {
+      await writeFile(path.join(nativeRoot, file), 'client v1');
+    }
+    const direct = await native();
+    assert.notEqual(direct.cacheKey, prepared.cacheKey);
+    assert.equal((await native()).cacheKey, direct.cacheKey);
+    for (const file of ['SnapshotBridgeRuntime.m', 'SnapshotBridgeRequest.m']) {
+      await writeFile(path.join(bridgeRoot, file), 'changed included source');
+      assert.notEqual((await native()).cacheKey, direct.cacheKey);
+      await writeFile(path.join(bridgeRoot, file), 'native source');
+    }
+    await writeFile(path.join(nativeRoot, 'NativeAxClient.h'), 'client v2');
+    assert.notEqual((await native()).cacheKey, direct.cacheKey);
 
     await assert.rejects(
       ensureSnapshotBridgeBinary({

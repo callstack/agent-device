@@ -21,6 +21,7 @@ import type { SnapshotSourceHost, SnapshotSourceLimits, SnapshotSourceTarget } f
 export type SimulatorSnapshotSourceOptions = Readonly<{
   host: SnapshotSourceHost;
   limits?: Partial<SnapshotSourceLimits>;
+  nativeAx?: boolean;
   sourceRoot?: string;
   cacheRoot?: string;
 }>;
@@ -32,8 +33,14 @@ export type SimulatorForegroundOwnerRequest = Readonly<{
   signal?: AbortSignal;
 }>;
 
+type HitRequest = SimulatorForegroundOwnerRequest &
+  Readonly<{ pid: number; point: Readonly<{ x: number; y: number }> }>;
+
 export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget> &
   Readonly<{
+    matchesProcess(target: SnapshotSourceTarget, signal: AbortSignal): Promise<boolean | undefined>;
+    prepare(request: SimulatorForegroundOwnerRequest): Promise<void>;
+    hitTest(request: HitRequest): Promise<import('../native-ax/hit-test.ts').NativeAxHit | null>;
     /** Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. */
     readForegroundOwner(
       request: SimulatorForegroundOwnerRequest,
@@ -56,6 +63,7 @@ export function createSimulatorSnapshotSource(
     host,
     limits: resolveSnapshotSourceLimits(options.limits),
     producer: SNAPSHOT_BRIDGE_PRODUCER,
+    nativeAx: options.nativeAx,
     sourceRoot: options.sourceRoot,
     cacheRoot: options.cacheRoot,
   });
@@ -78,8 +86,24 @@ export function createSimulatorSnapshotSource(
           'bridge-preparation-deadline',
           readinessDeadline,
         );
-        return async (read) =>
-          await manager.request({ ...read, target, bridge, readinessDeadline });
+        return async (read) => {
+          // A new WebContent process can reject AX reads until it is ready. Reacquire
+          // from the owner under the original deadline, never reuse the old page reference.
+          for (let attempt = 0; ; attempt++) {
+            try {
+              return await manager.request({ ...read, target, bridge, readinessDeadline });
+            } catch (error) {
+              if (
+                !options.nativeAx ||
+                !(error instanceof SnapshotSourceError) ||
+                error.failureCode !== 'web-content-pending' ||
+                attempt >= 6
+              )
+                throw error;
+              await waitForSnapshotSourceDelay(deadline, 250, 'web-content-deadline');
+            }
+          }
+        };
       },
       close: async () => {
         closed = true;
@@ -91,6 +115,33 @@ export function createSimulatorSnapshotSource(
   });
   return Object.freeze({
     ...source,
+    matchesProcess: async (target, signal) => {
+      if (!options.nativeAx || closed) return undefined;
+      const deadline = createSnapshotSourceDeadline(3000, signal);
+      const bridge = await readyBridgeWithin(target.runtime, deadline);
+      return manager.matchesProcess(
+        { simulator: target.simulator, bridge, limits, deadline },
+        target,
+      );
+    },
+    prepare: async (request) => {
+      const deadline = createSnapshotSourceDeadline(
+        FOREGROUND_OWNER_READ_BUDGET_MS,
+        request.signal,
+      );
+      const bridge = await readyBridgeWithin(request.runtime, deadline);
+      await manager.prepare({ simulator: request.simulator, bridge, limits, deadline });
+    },
+    hitTest: async (request: HitRequest) => {
+      if (!options.nativeAx) throw snapshotSourceError('unsupported', 'native-ax-required');
+      const deadline = createSnapshotSourceDeadline(limits.maxDurationMs, request.signal);
+      const bridge = await readyBridgeWithin(request.runtime, deadline);
+      return await manager.hitTest(
+        { simulator: request.simulator, bridge, limits, deadline, readinessDeadline: deadline },
+        request.pid,
+        request.point,
+      );
+    },
     readForegroundOwner: async (request: SimulatorForegroundOwnerRequest) => {
       try {
         // No other reader can stand in for this one, so it waits for a cold bridge to be built and

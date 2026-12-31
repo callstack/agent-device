@@ -31,7 +31,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `alert_capture_undecided` | The capture is alert-shaped but resolves to no single alert. |
 | `alert-button-moving` | No two reads agreed on where the chosen alert button is, so nothing was pressed. |
 | `alert-window-expired` | A press went out but the confirm window never settled whether the alert is gone. |
-| `alert-label-unsupported` | `alert accept\|dismiss --label` reached a backend that cannot choose a button by label; only the iOS XCTest runner can. Nothing was pressed. |
+| `alert-label-unsupported` | `alert accept\|dismiss --label` reached a backend that cannot choose a button by label. The Apple XCTest runner and native-only iPhone simulators support labels. Nothing was pressed. |
 | `alert-wait-window-too-long` | `alert wait` was given a longer window than it can honour; the command refuses it before running and never shortens it. `details.maxWaitWindowMs` names the limit. |
 
 ### `audit`
@@ -398,6 +398,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `fold-helper-build-failed` | The iOS simulator fold helper could not be built with the selected Xcode. |
 | `orientation-hid-dispatch-failed` | The fold helper could not send the orientation to the iOS simulator. |
 | `orientation-hid-dispatch-timed-out` | The fold helper did not finish sending the orientation in time, so the rotation may have applied. |
+| `unsupported-iphone-orientation` | Native iPhone input does not support portrait-upside-down. |
 | `unsupported-foldable-orientation` | A foldable iOS simulator cannot rotate to portrait-upside-down. |
 | `orientation-unverified` | The orientation was sent, but the panel table does not report it afterwards. |
 | `orientation-panel-table-unavailable` | The foldable's guest panel table could not be read. |
@@ -870,6 +871,8 @@ These reasons can come from more than one command.
 | `runner_start_budget_exhausted` | Starting the Apple runner took longer than its start budget; the next request starts over. |
 | `apple_toolchain_unreadable` | The Xcode toolchain version files the runner cache is keyed on could not be read. |
 | `apple_runner_host_unbound` | The Apple runner was asked for its host before the daemon bound one. |
+| `native_only_simulator_runner_refused` | The daemon runs with `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY`, so it refused to build or start the XCTest runner for an iPhone or iPad simulator. Nothing reached the device. |
+| `native_only_simulator_snapshot_refused` | The daemon runs with `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY` and the simulator accessibility bridge could not serve this snapshot; `details.snapshotRefusal` says why. |
 
 ### Artifact downloads
 
@@ -1487,6 +1490,21 @@ These reasons can come from more than one command.
 | `session_lifetime_ended` | The session the command ran in ended first; open a new session before retrying. |
 | `SESSION_IDLE_EXPIRED` | The session expired after its idle window (`details.idleExpiryMs`); run `open` to start a new one. |
 | `session_cleanup_incomplete` | Session cleanup was incomplete; `details.failedSteps` lists the steps that failed, and the hint says whether the session was kept (retry `close`) or retired, and what to do next. |
+
+### Simulator input
+
+| Reason | Meaning |
+| --- | --- |
+| `share_sheet_navigation_unconfirmed` | The share sheet did not show the expected destination after the press. |
+| `keyboard_dismiss_unconfirmed` | The keyboard was still visible or could not be measured after dismissal. |
+| `simulator_focus_unconfirmed` | The simulator could not confirm focus after the press. |
+| `simulator_input_owner_unproven` | The simulator could not verify the foreground app for input. |
+| `simulator-contact-not-local` | The contact requires a local simulator. |
+| `no-report` | The input helper did not return a valid delivery report. |
+| `invalid-plan` | The contact plan failed validation before dispatch. |
+| `simulator_gesture_unproven` | The simulator could not verify the requested gesture before dispatch. |
+| `simulator_press_unproven` | The simulator could not verify the press target. |
+| `simulator_scroll_unproven` | The simulator could not verify a safe scroll path. |
 
 ### Snapshot capture
 
