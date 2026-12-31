@@ -349,10 +349,9 @@ async function rollbackStartedProcess(
 }
 
 export async function stopChunk(
-  transport: Transport,
-  chunk: NativeChunk | undefined,
+  transport: Pick<Transport, 'stop' | 'inspect'>,
+  chunk: NativeChunk,
 ): Promise<boolean> {
-  if (!chunk) return false;
   const processIdentity = {
     pid: chunk.remotePid,
     remotePath: chunk.remotePath,
@@ -407,7 +406,7 @@ async function lacksVideoContainer(
 }
 
 async function waitForStopped(
-  transport: Transport,
+  transport: Pick<Transport, 'inspect'>,
   processIdentity: Awaited<ReturnType<Transport['start']>>['process'],
 ): Promise<boolean> {
   const deadline = performance.now() + GRACEFUL_STOP_TIMEOUT_MS;
@@ -415,6 +414,12 @@ async function waitForStopped(
     const state = await transport.inspect(processIdentity);
     if (state === 'missing') return true;
     if (provesAndroidScreenRecordTermination(state)) {
+      // An exiting recorder loses its command line just before it is gone, so read once more. No
+      // other answer lets the caller signal this pid again.
+      if (state === 'ownership-lost') {
+        await delay(Math.min(STOP_POLL_INTERVAL_MS, deadline - performance.now()));
+        if ((await transport.inspect(processIdentity)) === 'missing') return true;
+      }
       throw new Error(
         `Android screenrecord ownership could not be confirmed for pid ${processIdentity.pid}`,
       );
