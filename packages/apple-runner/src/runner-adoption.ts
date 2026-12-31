@@ -174,6 +174,8 @@ type RunnerAdoptionRefusal =
   /** The leased runner serves a simulator with this udid in another simulator set. */
   | 'simulator_set_mismatch'
   | 'session_identity_mismatch'
+  /** A closed session's runner on a physical device: it is stopped and replaced. */
+  | 'kept_after_close'
   | 'runner_pid_missing'
   | 'runner_process_dead'
   | 'runner_pid_recycled'
@@ -225,6 +227,7 @@ export async function tryAdoptRunnerSessionFromLease(
   if (leaseVerdict.type === 'absent') return skip('lease_absent');
   if (leaseVerdict.type === 'refused') return skip(leaseVerdict.reason, leaseVerdict.lease);
   const lease = leaseVerdict.lease;
+  if (lease.keptAfterClose) return skip('kept_after_close', lease);
   const endpoint = leasedRunnerEndpoint(lease);
   if (!endpoint) return skip('runner_token_missing', lease);
   if (lease.simulatorSetPath !== runnerSimulatorSetPath(device)) {

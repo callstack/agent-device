@@ -51,6 +51,8 @@ final class RunnerTests: XCTestCase {
   var doneExpectation: XCTestExpectation?
   var transportConnections: [ObjectIdentifier: NWConnection] = [:]
   let shutdownResponseWrites = DispatchGroup()
+  /// Pending self-stop of a runner that `close` kept. Read and written on `transportQueue` only.
+  var idleStop: DispatchWorkItem?
   let transportQueue = DispatchQueue(label: "agent-device.runner.transport")
   let commandExecutionQueue = DispatchQueue(label: "agent-device.runner.commands")
   let app = XCUIApplication()
