@@ -107,6 +107,15 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerResolveWindowScreen(
 FOUNDATION_EXPORT CGSize RunnerScreenPortraitSize(id _Nullable screen);
 #endif
 
+// Returns `CADisplay.displays` when the runtime exposes it, or nil.
+FOUNDATION_EXPORT NSArray * _Nullable RunnerCADisplays(void);
+
+// Returns the unique `CADisplay` matching `displayID` in `displays`, or nil when absent or duplicated.
+FOUNDATION_EXPORT id _Nullable RunnerFindCADisplayByID(
+  NSArray *_Nullable displays,
+  NSUInteger displayID
+);
+
 // Selects the sole independent screen from `screens`, ignoring non-integrated displays
 // (`displayType != 0`) actively cloning another display (`isCloning == YES`). A single-entry
 // `screens` returns directly; foldables, non-cloning external displays, or unreadable `CADisplay`

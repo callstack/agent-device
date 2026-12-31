@@ -401,13 +401,6 @@ CGRect RunnerFullScreenProofFrame(
 
 static const long RunnerBuiltInDisplayType = 0;
 
-typedef NS_ENUM(NSUInteger, RunnerDisplayLookup) {
-  RunnerDisplayLookupUnresolved,
-  RunnerDisplayLookupIntegrated,
-  RunnerDisplayLookupMirror,
-  RunnerDisplayLookupIndependentExternal,
-};
-
 static BOOL RunnerReadScreenDisplayID(
   id screen,
   NSUInteger *displayID,
@@ -426,40 +419,30 @@ static BOOL RunnerReadScreenDisplayID(
   return YES;
 }
 
-static RunnerDisplayLookup RunnerClassifyDisplayInList(
-  NSArray *displays,
-  NSUInteger targetDisplayID
+NSArray * _Nullable RunnerCADisplays(void) {
+  Class displayClass = NSClassFromString(@"CADisplay");
+  SEL displaysSelector = NSSelectorFromString(@"displays");
+  if (displayClass == Nil || ![displayClass respondsToSelector:displaysSelector]) {
+    return nil;
+  }
+  id result = ((id (*)(id, SEL))objc_msgSend)(displayClass, displaysSelector);
+  return [result isKindOfClass:NSArray.class] ? result : nil;
+}
+
+id _Nullable RunnerFindCADisplayByID(
+  NSArray *_Nullable displays,
+  NSUInteger displayID
 ) {
+  if (displays.count == 0) return nil;
   SEL displayIdSelector = NSSelectorFromString(@"displayId");
-  SEL displayTypeSelector = NSSelectorFromString(@"displayType");
-  SEL cloningSelector = NSSelectorFromString(@"isCloning");
-  __block BOOL matched = NO;
-  __block BOOL invalid = NO;
-  __block long matchedType = -1;
-  __block BOOL matchedCloning = NO;
-  NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
-    for (id display in displays) {
-      if (![display respondsToSelector:displayIdSelector]) continue;
-      NSUInteger displayID = ((unsigned int (*)(id, SEL))objc_msgSend)(display, displayIdSelector);
-      if (displayID != targetDisplayID) continue;
-      if (matched ||
-          ![display respondsToSelector:displayTypeSelector] ||
-          ![display respondsToSelector:cloningSelector]) {
-        invalid = YES;
-        return;
-      }
-      matched = YES;
-      matchedType = ((long (*)(id, SEL))objc_msgSend)(display, displayTypeSelector);
-      matchedCloning = ((BOOL (*)(id, SEL))objc_msgSend)(display, cloningSelector);
-    }
-  }];
-  if (exception != nil || !matched || invalid) {
-    return RunnerDisplayLookupUnresolved;
+  id matched = nil;
+  for (id display in displays) {
+    if (![display respondsToSelector:displayIdSelector]) continue;
+    if (((unsigned int (*)(id, SEL))objc_msgSend)(display, displayIdSelector) != displayID) continue;
+    if (matched != nil) return nil;
+    matched = display;
   }
-  if (matchedType == RunnerBuiltInDisplayType) {
-    return RunnerDisplayLookupIntegrated;
-  }
-  return matchedCloning ? RunnerDisplayLookupMirror : RunnerDisplayLookupIndependentExternal;
+  return matched;
 }
 
 id _Nullable RunnerSelectSoleInteractiveScreen(
@@ -469,14 +452,25 @@ id _Nullable RunnerSelectSoleInteractiveScreen(
   if (screens.count == 0) return nil;
   if (screens.count == 1) return screens.firstObject;
   if (displays.count == 0) return nil;
+  SEL displayTypeSelector = NSSelectorFromString(@"displayType");
+  SEL cloningSelector = NSSelectorFromString(@"isCloning");
   id soleScreen = nil;
   for (id screen in screens) {
-    NSUInteger displayID = 0;
-    if (!RunnerReadScreenDisplayID(screen, &displayID, NULL)) return nil;
-    RunnerDisplayLookup kind = RunnerClassifyDisplayInList(displays, displayID);
-    if (kind == RunnerDisplayLookupMirror) continue;
-    if (kind != RunnerDisplayLookupIntegrated || soleScreen != nil) return nil;
-    soleScreen = screen;
+    NSNumber *identifier = [screen valueForKey:@"displayID"];
+    if (![identifier isKindOfClass:NSNumber.class] || identifier.unsignedIntegerValue == 0) return nil;
+    id display = RunnerFindCADisplayByID(displays, identifier.unsignedIntegerValue);
+    if (display == nil ||
+        ![display respondsToSelector:displayTypeSelector] ||
+        ![display respondsToSelector:cloningSelector]) {
+      return nil;
+    }
+    long displayType = ((long (*)(id, SEL))objc_msgSend)(display, displayTypeSelector);
+    if (displayType == RunnerBuiltInDisplayType) {
+      if (soleScreen != nil) return nil;
+      soleScreen = screen;
+      continue;
+    }
+    if (!((BOOL (*)(id, SEL))objc_msgSend)(display, cloningSelector)) return nil;
   }
   return soleScreen;
 }
@@ -545,30 +539,20 @@ static id _Nullable RunnerLiveSoleInteractiveScreen(
   NSString *_Nullable *_Nullable exceptionOut
 ) {
   __block NSUInteger screenCount = 0;
-  __block NSArray<XCUIScreen *> *screens = nil;
+  __block id soleScreen = nil;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
-    screens = XCUIScreen.screens;
+    NSArray<XCUIScreen *> *screens = XCUIScreen.screens;
     screenCount = screens.count;
+    if (screenCount == 0) return;
+    if (screenCount == 1) {
+      soleScreen = screens.firstObject;
+      return;
+    }
+    soleScreen = RunnerSelectSoleInteractiveScreen(screens, RunnerCADisplays());
   }];
   if (observedScreenCount != NULL) *observedScreenCount = screenCount;
   if (exceptionOut != NULL) *exceptionOut = exception;
-  if (exception != nil || screenCount == 0) return nil;
-  if (screenCount == 1) return screens.firstObject;
-  Class displayClass = NSClassFromString(@"CADisplay");
-  SEL displaysSelector = NSSelectorFromString(@"displays");
-  if (displayClass == Nil || ![displayClass respondsToSelector:displaysSelector]) {
-    return nil;
-  }
-  __block NSArray *displays = nil;
-  NSString *displayException = [RunnerObjCExceptionCatcher catchException:^{
-    id result = ((id (*)(id, SEL))objc_msgSend)(displayClass, displaysSelector);
-    if ([result isKindOfClass:NSArray.class]) displays = result;
-  }];
-  if (displayException != nil) {
-    if (exceptionOut != NULL) *exceptionOut = displayException;
-    return nil;
-  }
-  return RunnerSelectSoleInteractiveScreen(screens, displays);
+  return exception == nil ? soleScreen : nil;
 }
 
 BOOL RunnerHasSoleInteractiveScreen(void) {
@@ -583,7 +567,7 @@ RunnerScreenMeasurement RunnerSoleScreenMeasurement(void) {
     NSLog(
       @"AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=sole-screen-size screens=%lu raised=%@",
       (unsigned long)screenCount,
-      exception != nil ? @"yes" : @"no"
+      exception != nil ? exception : @"no"
     );
     return (RunnerScreenMeasurement){ .bounds = CGRectNull, .scale = 0, .points = CGSizeZero };
   }

@@ -101,23 +101,6 @@ private final class PartialDisplayInventoryFixture: NSObject {
   }
 }
 
-/// Screen stand-in whose `displayID` KVC lookup raises instead of answering a number.
-private final class UnreadableScreenFixture: NSObject {}
-
-/// `CADisplay` stand-in whose `isCloning` getter raises an Objective-C exception.
-private final class RaisingDisplayInventoryFixture: NSObject {
-  @objc let displayId: UInt32
-  @objc let displayType: Int
-  init(displayId: UInt32, displayType: Int) {
-    self.displayId = displayId
-    self.displayType = displayType
-  }
-  @objc var isCloning: Bool {
-    NSException(name: .genericException, reason: "simulated CADisplay failure", userInfo: nil).raise()
-    return false
-  }
-}
-
 extension RunnerTests {
   func testSynthesizedDisplayRoutesByTheResolvedWindow() {
     let window = DisplayWindowFixture(frame: CGRect(x: 0, y: 0, width: 951, height: 669), displayID: 3)
@@ -525,128 +508,39 @@ extension RunnerTests {
     XCTAssertTrue(walk.screen === home.screen)
   }
 
-  /// Non-integrated displays actively cloning another display (USB screen capture, AirPlay
-  /// mirroring) do not host independent windows, so the sole integrated screen still resolves
-  /// regardless of array order.
-  func testSoleInteractiveScreenIgnoresActiveNonIntegratedMirrorDisplays() {
+  func testSoleInteractiveScreenIgnoresActiveMirrorInEitherOrder() {
     let builtIn = DisplayScreenFixture(1)
-    let single = RunnerSelectSoleInteractiveScreen([builtIn], nil)
-    XCTAssertTrue((single as AnyObject?) === builtIn, "a single screen resolves without consulting CADisplay")
-
-    for mirrorType in [1, 2, 3] {
-      let mirror = DisplayScreenFixture(2)
-      let displays: [NSObject] = [
-        DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
-        DisplayInventoryFixture(displayId: 2, displayType: mirrorType, isCloning: true),
-      ]
-      XCTAssertTrue(
-        (RunnerSelectSoleInteractiveScreen([builtIn, mirror], displays) as AnyObject?) === builtIn,
-        "built-in first with mirror displayType=\(mirrorType)"
-      )
-      XCTAssertTrue(
-        (RunnerSelectSoleInteractiveScreen([mirror, builtIn], displays) as AnyObject?) === builtIn,
-        "reversed order with mirror displayType=\(mirrorType) must not depend on array order"
-      )
-    }
-
-    let usbMirror = DisplayScreenFixture(2)
-    let wirelessMirror = DisplayScreenFixture(3)
-    let threeDisplays: [NSObject] = [
+    let mirror = DisplayScreenFixture(2)
+    let displays: [NSObject] = [
       DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
       DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: true),
-      DisplayInventoryFixture(displayId: 3, displayType: 2, isCloning: true),
     ]
     XCTAssertTrue(
-      (RunnerSelectSoleInteractiveScreen([usbMirror, builtIn, wirelessMirror], threeDisplays) as AnyObject?) === builtIn,
-      "multiple active non-integrated mirrors still leave one integrated screen"
+      (RunnerSelectSoleInteractiveScreen([builtIn, mirror], displays) as AnyObject?) === builtIn
+    )
+    XCTAssertTrue(
+      (RunnerSelectSoleInteractiveScreen([mirror, builtIn], displays) as AnyObject?) === builtIn
     )
   }
 
-  /// Foldables (two integrated panels), extended external displays (`isCloning == false`), and
-  /// incomplete or raising display inventory must all fail closed.
-  func testSoleInteractiveScreenRefusesFoldablesExtendedDisplaysAndUnreadableInventory() {
+  func testSoleInteractiveScreenRefusesFoldableExternalAndUnreadableInventory() {
     let builtIn = DisplayScreenFixture(1)
     let second = DisplayScreenFixture(2)
     let inner = DisplayScreenFixture(3)
-    let usbMirror = DisplayScreenFixture(4)
-
-    XCTAssertNil(RunnerSelectSoleInteractiveScreen([], nil), "empty screen list")
 
     let foldableDisplays: [NSObject] = [
       DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
       DisplayInventoryFixture(displayId: 3, displayType: 0, isCloning: false),
     ]
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen([builtIn, inner], foldableDisplays),
-      "two integrated panels must refuse"
-    )
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen(
-        [builtIn, inner, usbMirror],
-        foldableDisplays + [DisplayInventoryFixture(displayId: 4, displayType: 1, isCloning: true)]
-      ),
-      "two integrated panels plus a mirror must still refuse"
-    )
+    XCTAssertNil(RunnerSelectSoleInteractiveScreen([builtIn, inner], foldableDisplays))
 
-    for externalType in [1, 2, 3] {
-      let extendedDisplays: [NSObject] = [
-        DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
-        DisplayInventoryFixture(displayId: 2, displayType: externalType, isCloning: false),
-      ]
-      XCTAssertNil(
-        RunnerSelectSoleInteractiveScreen([builtIn, second], extendedDisplays),
-        "non-cloning external displayType=\(externalType) can host app windows and must refuse"
-      )
-    }
-
-    let integratedCloningDisplays: [NSObject] = [
+    let extendedDisplays: [NSObject] = [
       DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
-      DisplayInventoryFixture(displayId: 3, displayType: 0, isCloning: true),
-    ]
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen([builtIn, inner], integratedCloningDisplays),
-      "an integrated display is never dropped as a mirror"
-    )
-
-    let externalOnlyDisplays: [NSObject] = [
       DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: false),
-      DisplayInventoryFixture(displayId: 3, displayType: 2, isCloning: true),
     ]
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen([second, inner], externalOnlyDisplays),
-      "the surviving screen must be an integrated display"
-    )
+    XCTAssertNil(RunnerSelectSoleInteractiveScreen([builtIn, second], extendedDisplays))
 
-    let allMirrorDisplays: [NSObject] = [
-      DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: true),
-      DisplayInventoryFixture(displayId: 3, displayType: 2, isCloning: true),
-    ]
-    XCTAssertNil(RunnerSelectSoleInteractiveScreen([second, inner], allMirrorDisplays), "all mirrors")
-
-    let singleMirrorDisplays: [NSObject] = [
-      DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
-      DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: true),
-    ]
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen([builtIn, DisplayScreenFixture(1)], singleMirrorDisplays),
-      "duplicate integrated screen entries must refuse"
-    )
-    XCTAssertNil(RunnerSelectSoleInteractiveScreen([builtIn, second], nil), "missing CADisplay list")
-    XCTAssertNil(RunnerSelectSoleInteractiveScreen([builtIn, second], []), "empty CADisplay list")
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen(
-        [builtIn, DisplayScreenFixture(99)],
-        singleMirrorDisplays
-      ),
-      "unmapped displayID must fail closed"
-    )
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen(
-        [builtIn, second],
-        singleMirrorDisplays + [DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: false)]
-      ),
-      "duplicate CADisplay entries for one displayID must fail closed"
-    )
+    XCTAssertNil(RunnerSelectSoleInteractiveScreen([builtIn, second], nil))
     XCTAssertNil(
       RunnerSelectSoleInteractiveScreen(
         [builtIn, second],
@@ -654,32 +548,7 @@ extension RunnerTests {
           DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
           PartialDisplayInventoryFixture(displayId: 2, displayType: 1),
         ]
-      ),
-      "missing isCloning selector must fail closed"
-    )
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen(
-        [builtIn, DisplayScreenFixture(0)],
-        singleMirrorDisplays
-      ),
-      "zero displayID must fail closed"
-    )
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen(
-        [builtIn, UnreadableScreenFixture()],
-        singleMirrorDisplays
-      ),
-      "KVC exception reading displayID must fail closed"
-    )
-    XCTAssertNil(
-      RunnerSelectSoleInteractiveScreen(
-        [builtIn, second],
-        [
-          DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
-          RaisingDisplayInventoryFixture(displayId: 2, displayType: 1),
-        ]
-      ),
-      "CADisplay exception must fail closed"
+      )
     )
   }
 

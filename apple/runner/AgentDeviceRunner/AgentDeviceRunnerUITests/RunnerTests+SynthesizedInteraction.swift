@@ -604,7 +604,6 @@ extension RunnerTests {
   @MainActor
   func fallbackDisplayPortraitSize(for geometry: SurfaceGeometry) -> CGSize? {
     guard geometry.panelNativeSize == nil,
-      RunnerHasSoleInteractiveScreen(),
       mainOwned.soleDisplayPortraitSize != nil
     else { return nil }
     let size = geometry.windowOnScreen.rect.size
