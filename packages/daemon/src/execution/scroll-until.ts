@@ -11,9 +11,14 @@ import {
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { sparseCaptureQuality } from '@agent-device/selectors/absence-observation';
-import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
+import {
+  createSnapshotVisibility,
+  isUsefulVisibilityAnchor,
+  type SnapshotVisibility,
+} from '@agent-device/contracts/snapshot';
 import { evaluateIsPredicate } from '@agent-device/selectors';
 import { resolveSelectorPipeline } from '@agent-device/selectors/selector-pipeline';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
@@ -76,6 +81,7 @@ export async function runScrollUntilVisible<TResult>(params: {
   let previousFingerprint: string | undefined;
   let previousContainer: string | undefined;
   let observedMovement = false;
+  let keyboardCover: Readonly<{ reason: string; hint: string }> | undefined;
   try {
     const { passes, result } = await runScrollPasses({
       signal: params.signal,
@@ -96,10 +102,12 @@ export async function runScrollUntilVisible<TResult>(params: {
         }
         const read = readScrollCapture(captured);
         if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
-        return read.nodes;
+        return { nodes: read.nodes, keyboard: captured.keyboard };
       },
-      decide: async (nodes) => {
-        if (await isSelectorVisible(nodes, selector, platform)) return { stop: true };
+      decide: async ({ nodes, keyboard }) => {
+        const visibility = await selectorVisibility(nodes, selector, platform, direction, keyboard);
+        if (visibility === 'visible') return { stop: true };
+        keyboardCover = visibility;
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
         const state = await readScrollEdgeState(nodes, edge, {
@@ -123,9 +131,15 @@ export async function runScrollUntilVisible<TResult>(params: {
       passLimit: params.passLimit ?? DEFAULT_SCROLL_UNTIL_PASSES,
       passLimitError: (passes) => scrollUntilNotFoundError(direction, selector, passes),
       noProgressError: (passes) =>
-        observedMovement
-          ? scrollUntilEdgeError(direction, selector, passes)
-          : scrollUntilNoProgressError(direction, selector, passes),
+        keyboardCover
+          ? new AppError(
+              'COMMAND_FAILED',
+              `The keyboard covers ${selector} and scrolling did not reveal it.`,
+              { ...keyboardCover, selector, direction, passes },
+            )
+          : observedMovement
+            ? scrollUntilEdgeError(direction, selector, passes)
+            : scrollUntilNoProgressError(direction, selector, passes),
       scroll: async (target) => {
         gestures += 1;
         return await scroll(target);
@@ -164,18 +178,22 @@ export function formatScrollUntilMessage(
 /**
  * Does this selector match a node that is visible right now?
  *
- * Two questions, not one: the `wait` pipeline row answers presence and ignores off-screen, then
+ * A known cover can leave a row inside the viewport while preventing a press.
+ * Continue only when the capture proves scrolling can reveal the row.
+ * The `wait` pipeline row answers presence and ignores off-screen, then
  * `is visible`'s own predicate answers the rest. Borrowing that predicate rather than a narrower
  * geometry check is what keeps `scroll --until X` from stopping on a node that `is visible X` would
  * then reject — it carries the Android `visibleToUser` rule, non-positive rects, the hittable
  * fallback and anchor resolution too. SOME match, not the first: a list whose rows share a selector
  * can hold an off-screen twin above the fold.
  */
-async function isSelectorVisible(
+async function selectorVisibility(
   nodes: SnapshotNode[],
   selector: string,
   platform: Platform | PublicPlatform,
-): Promise<boolean> {
+  direction: ScrollDirection,
+  keyboard: SnapshotResult['keyboard'],
+) {
   const outcome = await resolveSelectorPipeline(SELECTOR_PIPELINE_POLICIES.wait, nodes, selector, {
     platform,
   });
@@ -188,8 +206,54 @@ async function isSelectorVisible(
   // One index for every candidate from this capture, so the rows a shared selector matched do not
   // each rebuild the node map and viewport rects of the same tree (#1970).
   const visibility = createSnapshotVisibility(nodes);
-  return matched.some(
-    (node) => evaluateIsPredicate({ predicate: 'visible', node, visibility, platform }).pass,
+  const occlusion =
+    matched.length &&
+    platform === 'ios' &&
+    direction === 'down' &&
+    (keyboard?.kind === 'visible' || keyboard?.kind === 'derived')
+      ? await import('@agent-device/contracts/tap-keyboard-occlusion')
+      : undefined;
+  let covered = false;
+  const visible = matched.some((node) => {
+    if (!evaluateIsPredicate({ predicate: 'visible', node, visibility, platform }).pass)
+      return false;
+    const rect = occlusion && (node.rect ?? resolveAnchorRect(node, visibility, platform));
+    if (
+      occlusion &&
+      rect &&
+      occlusion.resolveKeyboardTapOcclusion({
+        nodes,
+        node,
+        viewport: null,
+        keyboard,
+        point: centerOfRect(rect),
+      }).kind === 'occluded'
+    ) {
+      covered = true;
+      return false;
+    }
+    const bar = node.coveredBy;
+    if (platform !== 'ios' || !bar?.scrollCanReveal || !bar.rect) return true;
+    const viewport = visibility.resolveEffectiveViewport(node);
+    if (!viewport) return true;
+    if (direction === 'up') return bar.rect.y > viewport.y;
+    if (direction === 'down') return bar.rect.y + bar.rect.height < viewport.y + viewport.height;
+    return true;
+  });
+  if (visible) return 'visible' as const;
+  return covered ? occlusion?.TAP_KEYBOARD_OCCLUDES_TARGET_DETAILS : undefined;
+}
+
+/** The frame of the nearest ancestor that can stand in for a match without its own frame. */
+function resolveAnchorRect(
+  node: SnapshotNode,
+  visibility: SnapshotVisibility,
+  platform: Platform | PublicPlatform,
+): Rect | null {
+  return visibility.findAncestor(node, (ancestor) =>
+    isUsefulVisibilityAnchor(ancestor, platform) && isPositiveFiniteRect(ancestor.rect)
+      ? ancestor.rect
+      : null,
   );
 }
 
