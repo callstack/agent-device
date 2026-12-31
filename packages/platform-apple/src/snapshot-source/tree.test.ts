@@ -947,19 +947,14 @@ test('WebContent keeps its process and maps either measured WebKit coordinate sp
       [frame]: host,
       [children]: [leaf],
     };
+    const window = {
+      [application]: 'Window',
+      [baseType]: 'UIWindow',
+      [frame]: viewport,
+      [children]: [content],
+    };
     return decodeSnapshotBridgeTree(
-      {
-        [application]: 'Application',
-        [frame]: viewport,
-        [children]: [
-          {
-            [application]: 'Window',
-            [baseType]: 'UIWindow',
-            [frame]: viewport,
-            [children]: [content],
-          },
-        ],
-      },
+      { [application]: 'Application', [frame]: viewport, [children]: [window] },
       { truncated: false },
       limits,
     );
@@ -997,4 +992,8 @@ test('WebContent keeps its process and maps either measured WebKit coordinate sp
   assert.equal(decode(50, 73, 'WKContentView', false, true).nodes.at(-1)?.rect?.y, 118);
   assert.throws(() => decode(0, 73, '_UISceneHostingView'), SnapshotSourceError);
   assert.throws(() => decode(0, 73, 'WKContentView', true), SnapshotSourceError);
+  viewport.Height = 0;
+  const invalidViewport = decode(130, 73, 'WKContentView', false, false, 9);
+  assert.equal(invalidViewport.viewport.kind, 'missing');
+  assert.equal(invalidViewport.nodes.at(-1)?.hittable, undefined);
 });

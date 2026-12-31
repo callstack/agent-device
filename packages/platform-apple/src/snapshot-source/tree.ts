@@ -369,13 +369,7 @@ export function decodeSnapshotBridgeTree(
       page = webPage(pid, node.rect, children, value[ATTRIBUTE.webScreenCoordinates] === true);
       node.pid = page.pid;
     }
-    if (page) {
-      if (
-        !page.accepts(node) ||
-        !isGeometricallyActionable(node.enabled !== false, node.rect, page.host)
-      )
-        node.hittable = false;
-    }
+    if (page && !isActionableInHost(node, page)) node.hittable = false;
     nodes.push(interpretIosNode(node));
     maxTraversalDepth = Math.max(maxTraversalDepth, depth);
     if (isHostedRemoteLeaf(node, children.length, underRemoteHost)) {
@@ -622,6 +616,13 @@ type RemoteSurface = Readonly<{
   dy: number;
   accepts: (node: RawSnapshotNode) => boolean;
 }>;
+
+// Host geometry can rule a control out. Only the app viewport can establish hittability.
+function isActionableInHost(node: RawSnapshotNode, page: RemoteSurface): boolean {
+  return (
+    page.accepts(node) && isGeometricallyActionable(node.enabled !== false, node.rect, page.host)
+  );
+}
 
 // The WebKit page object stays local. Its first wrapper and descendants can switch
 // to screen coordinates after a hit test. Accept only a measured viewport in either space.
