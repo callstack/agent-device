@@ -127,6 +127,10 @@ int main(void) {
 
     size_t count = 0;
     CGSize screen = CGSizeMake(390, 844);
+    Position left = panelPosition(230.25, 115.75, screen, @"rot90");
+    Position right = panelPosition(230.25, 115.75, screen, @"rot270");
+    assert(left.x == 115.75 && left.y == 613.75);
+    assert(right.x == 274.25 && right.y == 230.25);
     NSMutableDictionary *copyPlan = [@{@"points":@[@[@0,@10,@20],@[@20,@10,@20]], @"expectedPid":@13, @"sharingPid":@42, @"settled":@NO} mutableCopy];
     ContactFrame *copyTap = parsePlan(copyPlan, screen, &count);
     assert(copyTap && count == 2);

@@ -5,6 +5,7 @@ import { nativeAlert } from './alerts.ts';
 const signal = new AbortController().signal;
 const input = { appBundleId: 'dev.example', timeoutMs: 100 };
 const prompt = {
+  rotation: 'rot270',
   pid: 123,
   system: true,
   title: 'Notifications',

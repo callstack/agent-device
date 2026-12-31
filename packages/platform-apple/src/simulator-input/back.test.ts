@@ -1,4 +1,4 @@
-import { appBundleId, setup, refused, delivered, node } from './bind.fixtures.ts';
+import { landscape, appBundleId, setup, refused, delivered, node } from './bind.fixtures.ts';
 import { beforeEach, expect, test, vi } from 'vitest';
 const delay = vi.hoisted(() =>
   vi.fn(async (ms: number) => {
@@ -77,5 +77,23 @@ test('Back never retries after a changed owner or unreadable confirmation', asyn
   await expect(b.back(input)).rejects.toMatchObject({
     details: { dispatched: 'unknown', reason: 'back_swipe_unverified' },
   });
+  expect(delivered).toHaveBeenCalledOnce();
+});
+
+test('landscape Back requires a fresh panel hit and a confirmed destination', async () => {
+  const b = setup(tree, tree, undefined, appBundleId, landscape);
+  b.nativeHitTest.mockResolvedValue({ pid: 13, node: button, landscape });
+  const destination = [{ ...bar, identifier: 'Inbox' }];
+  const initial = await b.captureForegroundOwner();
+  const after = await setup(
+    destination,
+    destination,
+    undefined,
+    appBundleId,
+    landscape,
+  ).captureForegroundOwner();
+  b.captureForegroundOwner.mockResolvedValueOnce(initial).mockResolvedValue(after);
+  await b.back(input);
+  expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
   expect(delivered).toHaveBeenCalledOnce();
 });

@@ -1,4 +1,6 @@
 import {
+  landscape,
+  panelHold,
   delivered,
   appBundleId,
   point,
@@ -554,40 +556,6 @@ test('multi-touch preserves simultaneous samples and refuses a missing or displa
   );
 });
 
-test.each([false, true])(
-  'dismiss sends one toggle to a verified field (secure %s), then checks the same app',
-  async (secure) => {
-    const field = { ...node, type: secure ? 'SecureTextField' : 'TextField', focused: true };
-    const key = {
-      ...node,
-      index: 1,
-      identifier: 'key',
-      type: 'Key',
-      hittable: true,
-      rect: { x: 10, y: 610, width: 30, height: 40 },
-    };
-    const shown = setup([field, key], undefined, {
-      kind: 'derived',
-      treeBound: true,
-      derivation: 'docked-tree',
-      frame: { x: 0, y: 500, width: 390, height: 344 },
-    });
-    const hidden = await setup([field]).captureForegroundOwner();
-    const visible = await shown.captureForegroundOwner();
-    shown.captureForegroundOwner.mockResolvedValueOnce(visible).mockResolvedValueOnce(hidden);
-    vi.mocked(sendSimulatorFieldKey).mockClear();
-    await expect(shown.keyboardDismiss({ options: { appBundleId } })).resolves.toMatchObject({
-      dismissed: true,
-      visible: false,
-    });
-    expect(sendSimulatorFieldKey).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ expectedPid: 13 }),
-      { identifier: 'row', secure },
-      { x: 25, y: 630 },
-    );
-  },
-);
-
 const webButton = {
   hittable: true,
   ...node,
@@ -702,7 +670,12 @@ test('only a sole identical WebKit link child can repeat its parent', async () =
 });
 
 const webInput = { ...webButton, type: 'TextField', label: 'Name' };
-const webIdentity = { webPid: 42, label: 'Name', point: { x: 195, y: 125 }, secure: false };
+const webIdentity = {
+  webPid: 42,
+  label: 'Name',
+  point: { x: 195, y: 125, width: 390, height: 844 },
+  secure: false,
+};
 test('web fill binds the selector, both hits and editing focus to one page under the app', async () => {
   const nodes = [node, webInput];
   const b = setup(nodes, nodes);
@@ -793,7 +766,7 @@ test('a populated WebKit text view uses its own text hit and rechecks multiline 
   expect(sendSimulatorText).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ expectedPid: 13 }),
     text,
-    { fill: { ...webIdentity, point: at, multiline: true } },
+    { fill: { ...webIdentity, point: { ...at, width: 390, height: 844 }, multiline: true } },
   );
 });
 
@@ -886,43 +859,6 @@ test('focus refuses buttons, duplicate field identifiers and a changed receiver 
   expect(delivered).not.toHaveBeenCalled();
 });
 
-const landscape = { width: 844, height: 390, rotation: 'rot90', x: 120, y: 824 } as const;
-
-function panelHold(ms: number) {
-  const { x, y, rotation } = landscape;
-  return expect.objectContaining({
-    rotation,
-    points: [
-      { x, y, ms: 0 },
-      { x, y, ms },
-    ],
-  });
-}
-
-test('a landscape tap uses the panel point from both live receiver checks', async () => {
-  const { querySelector, tapPoint, nativeHitTest } = setup(
-    [node],
-    [node],
-    undefined,
-    appBundleId,
-    landscape,
-  );
-  nativeHitTest.mockResolvedValue({ ...hit, landscape });
-  await querySelector(probe);
-  await tapPoint(tap);
-  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(panelHold(20));
-});
-
-test('landscape holds keep the verified panel point for the requested duration', async () => {
-  const b = setup([node], [node], undefined, appBundleId, landscape);
-  b.nativeHitTest.mockResolvedValue({ ...hit, landscape });
-  await b.querySelector(probe);
-  await b.tapPoint({ ...tap, options: { ...tap.options, holdMs: 200 } });
-  await b.longPressPoint({ point, appBundleId, targetIdentifier: 'row', durationMs: 800 });
-  expect(b.nativeHitTest).toHaveBeenCalledTimes(4);
-  for (const ms of [200, 800]) expect(sendSimulatorContact).toHaveBeenCalledWith(panelHold(ms));
-});
-
 test('landscape fill maps the focus tap and Return verifies the secure field', async () => {
   const secure = { ...field, type: 'SecureTextField' };
   const b = setup([secure], [secure], undefined, appBundleId, landscape);
@@ -937,27 +873,6 @@ test('landscape fill maps the focus tap and Return verifies the secure field', a
     { identifier: 'field', secure: true },
     'return',
   );
-});
-
-test('landscape requires a stable panel and matching viewport', async () => {
-  const { querySelector, tapPoint, nativeHitTest } = setup(
-    [node],
-    [node],
-    undefined,
-    appBundleId,
-    landscape,
-  );
-  await expect(querySelector(probe)).rejects.toMatchObject(refused);
-  nativeHitTest.mockResolvedValueOnce({ ...hit, landscape: { ...landscape, width: 845 } });
-  await expect(querySelector(probe)).rejects.toMatchObject(refused);
-  nativeHitTest.mockResolvedValue({ ...hit, landscape });
-  await querySelector(probe);
-  nativeHitTest.mockResolvedValueOnce({
-    ...hit,
-    landscape: { ...landscape, rotation: 'rot270', x: 270, y: 20 },
-  });
-  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
-  expect(delivered).not.toHaveBeenCalled();
 });
 
 test('landscape scroll and pan send app coordinates with the verified viewport', async () => {

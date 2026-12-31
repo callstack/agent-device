@@ -45,6 +45,9 @@ static NSString *dialogViewClass(id item, int pid) {
 }
 
 static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
+  id display = ask(NSClassFromString(@"CADisplay"), "mainDisplay");
+  NSString *turn = displayRotation(display);
+  if (![@[@"rot0", @"rot90", @"rot270"] containsObject:turn ?: @""]) return nil;
   int pid = 0;
   id app = frontApp(&pid);
   NSString *owner = ask(app, "bundleId");
@@ -97,8 +100,9 @@ static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
       for (id child in [ask(item, "children") reverseObjectEnumerator]) [stack addObject:child];
     }
   }
-  if (!buttons.count) return nil;
-  return @{@"pid":@(pid),@"system":@(system),@"title":title,@"message":[texts componentsJoinedByString:@"\n"],@"buttons":buttons};
+  if (!buttons.count || ![turn isEqual:displayRotation(display)]) return nil;
+  // AXElement frames and the live button hit are both in panel coordinates.
+  return @{@"rotation":turn,@"pid":@(pid),@"system":@(system),@"title":title,@"message":[texts componentsJoinedByString:@"\n"],@"buttons":buttons};
 }
 
 static BOOL matchesDialog(NSDictionary *plan, CGSize screen, Position point) {

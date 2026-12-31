@@ -19,6 +19,25 @@ static NSString *hitRotation(id<AgentDeviceDisplay> display) {
   return [display currentOrientation];
 }
 
+static BOOL panelTransform(id<AgentDeviceDisplay> display, NSString *turn, CGAffineTransform *transform) {
+  *transform = CGAffineTransformIdentity;
+  if (!turn || [turn isEqual:@"rot0"]) return YES;
+  CGFloat scale = [display pointScale];
+  if (!(scale > 0)) return NO;
+  CGSize size = [display nativeSize];
+  if ([turn isEqual:@"rot90"]) *transform = CGAffineTransformMake(0, -1, 1, 0, 0, size.height / scale);
+  else if ([turn isEqual:@"rot270"]) *transform = CGAffineTransformMake(0, 1, -1, 0, size.width / scale, 0);
+  else return NO;
+  return YES;
+}
+
+static BOOL samePanelFrame(CGRect expected, CGRect actual) {
+  return fabs(CGRectGetMinX(expected) - CGRectGetMinX(actual)) <= 0.5 &&
+         fabs(CGRectGetMinY(expected) - CGRectGetMinY(actual)) <= 0.5 &&
+         fabs(CGRectGetMaxX(expected) - CGRectGetMaxX(actual)) <= 0.5 &&
+         fabs(CGRectGetMaxY(expected) - CGRectGetMaxY(actual)) <= 0.5;
+}
+
 @implementation BridgeRuntime (NativeAxHitTest)
 
 // A scrolled WebKit root can move above its host. Check one visible label against
@@ -26,6 +45,13 @@ static NSString *hitRotation(id<AgentDeviceDisplay> display) {
 - (BOOL)verifyScrolledPage:(NSDictionary *)page host:(CGRect)host pid:(pid_t)pid
 {
   NSMutableArray *stack = [NSMutableArray arrayWithObject:page];
+  Class<NativeAxHitElement> cls = (Class<NativeAxHitElement>)objc_lookUpClass("AXElement");
+  if (![cls respondsToSelector:@selector(elementAtCoordinate:withVisualPadding:)]) return NO;
+  id<AgentDeviceDisplay> display = [(Class<AgentDeviceDisplay>)NSClassFromString(@"CADisplay") mainDisplay];
+  NSString *turn = hitRotation(display);
+  CGAffineTransform transform;
+  if (!panelTransform(display, turn, &transform)) return NO;
+  unsigned probes = 0;
   while (stack.count) {
     NSDictionary *node = stack.lastObject;
     [stack removeLastObject];
@@ -38,11 +64,12 @@ static NSString *hitRotation(id<AgentDeviceDisplay> display) {
         !_valueGetValue((__bridge const void *)raw, 3, &box) || CGRectIsEmpty(box)) continue;
     CGPoint point = CGPointMake(CGRectGetMidX(box), CGRectGetMidY(box));
     if (!CGRectContainsPoint(host, point)) continue;
-    Class<NativeAxHitElement> cls = (Class<NativeAxHitElement>)objc_lookUpClass("AXElement");
-    if (![cls respondsToSelector:@selector(elementAtCoordinate:withVisualPadding:)]) return NO;
-    id<NativeAxHitElement> hit = [cls elementAtCoordinate:point withVisualPadding:NO];
-    return [hit pid] == pid && [SnapshotNodeElement(node) isEqual:(__bridge id)[hit elementRef]] &&
-        CGRectEqualToRect(box, [hit frame]);
+    if (++probes > 4) return NO;
+    id<NativeAxHitElement> hit = [cls elementAtCoordinate:CGPointApplyAffineTransform(point, transform) withVisualPadding:NO];
+    // Skip covered labels, but a conflicting frame on the same element invalidates the page.
+    if ([hit pid] != pid || ![SnapshotNodeElement(node) isEqual:(__bridge id)[hit elementRef]]) continue;
+    return samePanelFrame(CGRectApplyAffineTransform(box, transform), [hit frame]) &&
+        (!turn || [turn isEqual:hitRotation(display)]);
   }
   return NO;
 }
@@ -82,14 +109,15 @@ static NSString *hitRotation(id<AgentDeviceDisplay> display) {
   id<AgentDeviceDisplay> display = [(Class<AgentDeviceDisplay>)NSClassFromString(@"CADisplay") mainDisplay];
   NSString *rotation = hitRotation(display);
   NSDictionary *landscape = nil;
-  if ([rotation isEqual:@"rot90"] || [rotation isEqual:@"rot270"]) {
+  CGAffineTransform transform;
+  if (!panelTransform(display, rotation, &transform))
+    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"unknown panel scale");
+  if (!CGAffineTransformIsIdentity(transform)) {
+    point = CGPointApplyAffineTransform(point, transform);
     CGSize size = [display nativeSize];
     CGFloat scale = [display pointScale];
-    if (!scale) return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"unknown panel scale");
-    CGFloat width = size.width / scale, height = size.height / scale;
-    point = [rotation isEqual:@"rot90"] ? CGPointMake(point.y, height - point.x)
-                                       : CGPointMake(width - point.y, point.x);
-    landscape = @{@"rotation":rotation, @"width":@(height), @"height":@(width), @"x":@(point.x), @"y":@(point.y)};
+    landscape = @{@"rotation":rotation, @"width":@(size.height / scale), @"height":@(size.width / scale),
+                  @"x":@(point.x), @"y":@(point.y)};
   }
   id<NativeAxHitElement> element = [elementClass elementAtCoordinate:point withVisualPadding:NO];
   if (element && element.pid != pid) element = webEditorHit((id)element, element.pid);

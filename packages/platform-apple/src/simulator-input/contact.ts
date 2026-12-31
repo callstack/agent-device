@@ -92,10 +92,11 @@ export async function sendSimulatorContact(contact: SimulatorContact): Promise<v
   await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms);
 }
 
+type ViewportPoint = Point & { width: number; height: number };
 export type WebField = Readonly<{
   webPid: number;
   label: string;
-  point: Point;
+  point: ViewportPoint;
   secure: boolean;
   multiline?: true;
 }>;
@@ -133,7 +134,7 @@ export function validateSimulatorText(text: string, fill?: FillField, focus?: Fi
 export async function sendSimulatorFieldKey(
   target: InputTarget,
   field: FillField,
-  action: Point | (typeof KEYBOARD_PRESS_NAMED_KEYS)[number],
+  action: ViewportPoint | (typeof KEYBOARD_PRESS_NAMED_KEYS)[number],
 ): Promise<void> {
   if (!validTarget(target) || !validField(field))
     throw notSent(

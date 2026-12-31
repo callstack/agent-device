@@ -486,6 +486,12 @@ static NSData *readLine(int input) {
   return nil;
 }
 
+static Position panelPosition(double x, double y, CGSize screen, NSString *rotation) {
+  if ([rotation isEqual:@"rot90"]) return (Position){y, fmin(screen.height - x, nextafter(screen.height, 0))};
+  if ([rotation isEqual:@"rot270"]) return (Position){fmin(screen.width - y, nextafter(screen.width, 0)), x};
+  return (Position){x, y};
+}
+
 static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count) {
   if (![plan isKindOfClass:NSDictionary.class]) return NULL;
   NSArray *rows = plan[@"points"];
@@ -525,13 +531,7 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
       const size_t offset = 2 * i + 1;
       const double x = [row[offset] doubleValue], y = [row[offset + 1] doubleValue];
       if (!(x >= 0 && y >= 0 && x < bounds.width && y < bounds.height)) goto invalid;
-      Position point = {x, y};
-      if (viewport && rotation) {
-        point = [rotation isEqual:@"rot90"]
-          ? (Position){y, fmin(screen.height - x, nextafter(screen.height, 0))}
-          : (Position){fmin(screen.width - y, nextafter(screen.width, 0)), x};
-      }
-      points[index].positions[i] = point;
+      points[index].positions[i] = panelPosition(x, y, screen, viewport ? rotation : nil);
     }
   }
   if (rotation && !viewport && (settled.boolValue || fingers != 1 || rows.count != 2 || moved(points, &points[1]))) goto invalid;
@@ -606,7 +606,8 @@ static Outcome sendContact(void) {
     outcome.failure = fail(@"alert-changed", @"the alert or its button changed before dispatch");
   } else {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-    outcome = perform(client, points, count, settled, screen, dialogReadAt, plan[@"rotation"] ?: @"rot0");
+    NSString *turn = plan[@"alert"] ? plan[@"choice"][@"observation"][@"rotation"] : plan[@"rotation"];
+    outcome = perform(client, points, count, settled, screen, dialogReadAt, turn ?: @"rot0");
   }
   @synchronized (observer) {
     atomic_store(&shared.observing, false);

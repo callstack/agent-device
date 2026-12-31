@@ -6,6 +6,22 @@ static id receiverAtPoint(CGPoint point) {
   return [cls respondsToSelector:hit] ? ((id (*)(id, SEL, CGPoint, BOOL))objc_msgSend)(cls, hit, point, NO) : nil;
 }
 
+static id receiverInViewport(NSDictionary *point) {
+  if (![point isKindOfClass:NSDictionary.class] || ![point[@"x"] isKindOfClass:NSNumber.class] ||
+      ![point[@"y"] isKindOfClass:NSNumber.class]) return nil;
+  id display = ask(NSClassFromString(@"CADisplay"), "mainDisplay");
+  NSString *turn = displayRotation(display);
+  CGSize screen;
+  if (!screenSize(&screen) || ![@[@"rot0", @"rot90", @"rot270"] containsObject:turn ?: @""]) return nil;
+  CGSize bounds = [turn isEqual:@"rot0"] ? screen : CGSizeMake(screen.height, screen.width);
+  double x = [point[@"x"] doubleValue], y = [point[@"y"] doubleValue];
+  if (![point[@"width"] isEqual:@(bounds.width)] || ![point[@"height"] isEqual:@(bounds.height)] ||
+      !(x >= 0 && y >= 0 && x < bounds.width && y < bounds.height)) return nil;
+  Position panel = panelPosition(x, y, screen, turn);
+  id element = receiverAtPoint(CGPointMake(panel.x, panel.y));
+  return [turn isEqual:displayRotation(display)] ? element : nil;
+}
+
 static BOOL validField(NSDictionary *field) {
   if (![field isKindOfClass:NSDictionary.class] || ![field[@"secure"] isKindOfClass:NSNumber.class]) return NO;
   if (field[@"multiline"] && (![field[@"multiline"] isEqual:@YES] || [field[@"secure"] boolValue])) return NO;
@@ -39,7 +55,7 @@ static id readFocusedField(int expectedPid, NSDictionary *identity, BOOL verifyH
     if (webPid == pid || !(word & (1ULL << 18)) || !(word & (1ULL << 21)) ||
         ![identity[@"label"] isEqual:ask(field, "label")]) return nil;
     if (verifyHit) {
-      id hit = receiverAtPoint(CGPointMake([point[@"x"] doubleValue], [point[@"y"] doubleValue]));
+      id hit = receiverInViewport(point);
       if (![field isEqual:webEditorHit(hit, webPid)]) return nil;
     }
   } else if (identity && ![identity[@"identifier"] isEqual:ask(field, "axIdentifier")]) return nil;
@@ -107,9 +123,7 @@ static BOOL sendKey(CFTypeRef client, uint32_t page, uint32_t usage) {
 }
 
 static BOOL liveKeyboardKey(NSDictionary *point, int pid) {
-  if (![point isKindOfClass:NSDictionary.class] || ![point[@"x"] isKindOfClass:NSNumber.class] ||
-      ![point[@"y"] isKindOfClass:NSNumber.class]) return NO;
-  id element = receiverAtPoint(CGPointMake([point[@"x"] doubleValue], [point[@"y"] doubleValue]));
+  id element = receiverInViewport(point);
   SEL key = sel_registerName("isKeyboardKey");
   return elementPid(element) == pid && [element respondsToSelector:key] && ((BOOL (*)(id, SEL))objc_msgSend)(element, key);
 }

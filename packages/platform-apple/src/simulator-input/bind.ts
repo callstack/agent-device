@@ -188,7 +188,6 @@ export function bindNativeSimulatorInput(
   function verifyHitSpace(
     hit: NativeAxHit,
     owner: NonNullable<ReturnType<typeof displayOwner>>,
-    allowLandscape: boolean,
     app: string,
     prior?: SnapshotResult,
   ) {
@@ -196,9 +195,7 @@ export function bindNativeSimulatorInput(
     if (hit.pid !== owner.pid && !prior) refuse('no named app receiver');
     if (!hit.landscape && width < height) return;
     if (
-      !allowLandscape ||
       app === SPRINGBOARD_BUNDLE_ID ||
-      hit.pid !== owner.pid ||
       hit.landscape?.width !== width ||
       hit.landscape.height !== height
     )
@@ -209,7 +206,6 @@ export function bindNativeSimulatorInput(
     { x, y }: Point,
     readSignal: AbortSignal,
     prior?: SnapshotResult,
-    allowLandscape = false,
   ) {
     const point = { x, y };
     const owner = displayOwner(prior ?? (await capture(app, readSignal)), app);
@@ -220,7 +216,7 @@ export function bindNativeSimulatorInput(
     const hit = await route.nativeHitTest(device, pid, point, readSignal);
     if (!hit?.node.rect || !namedReceiver(hit.node)) refuse('no named app receiver');
 
-    verifyHitSpace(hit, owner, allowLandscape, app, prior);
+    verifyHitSpace(hit, owner, app, prior);
     // Interactive presentation can hide duplicate receivers. Compare the complete acquisition.
     const tree = prior ? readSnapshotCompleteTree(snapshot) : snapshot.nodes;
     if (!tree) refuse('no receiver tree');
@@ -249,7 +245,7 @@ export function bindNativeSimulatorInput(
     identifier: string,
     snapshot?: SnapshotResult,
   ) {
-    const { proof, nodes, matched } = await receiver(app, point, signal, snapshot, true);
+    const { proof, nodes, matched } = await receiver(app, point, signal, snapshot);
     if (
       'sheetPid' in proof ||
       matched.identifier !== identifier ||
@@ -466,9 +462,11 @@ export function bindNativeSimulatorInput(
     node: RawSnapshotNode,
     ownerPid: number,
     tree: readonly RawSnapshotNode[],
+    viewport: SnapshotResult['viewport'],
   ): WebField {
     const { pid, label, rect } = node;
     if (
+      !viewport ||
       !pid ||
       pid === ownerPid ||
       node.role !== 'WebAccessibilityObjectWrapper' ||
@@ -485,7 +483,11 @@ export function bindNativeSimulatorInput(
       label,
       secure: node.type === 'SecureTextField',
       ...(node.type === 'TextView' ? { multiline: true as const } : {}),
-      point: editorPoint(node, tree) ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+      point: {
+        width: viewport.width,
+        height: viewport.height,
+        ...(editorPoint(node, tree) ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }),
+      },
     };
   }
   function appField(identifier: string, type: string | undefined) {
@@ -510,7 +512,7 @@ export function bindNativeSimulatorInput(
       snapshot,
     );
     if (field.pid !== proof.hit.pid || !isSameElement(matched, field)) refuse('web field changed');
-    const fill = webField(matched, proof.ownerPid, tree);
+    const fill = webField(matched, proof.ownerPid, tree, snapshot.viewport);
     validateSimulatorText(text, fill);
     return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
   }
@@ -590,9 +592,7 @@ export function bindNativeSimulatorInput(
     );
     const field = fields?.[0];
     if (fields?.length === 1 && field?.role === 'WebAccessibilityObjectWrapper')
-      return snapshot.viewport && snapshot.viewport.width < snapshot.viewport.height
-        ? webField(field, pid, nodes ?? [])
-        : undefined;
+      return webField(field, pid, nodes ?? [], snapshot.viewport);
     if (
       !field?.identifier?.trim() ||
       fields?.length !== 1 ||
@@ -682,7 +682,7 @@ export function bindNativeSimulatorInput(
         const key = (readSnapshotCompleteTree(snapshot) ?? snapshot.nodes)?.find(
           (n) => n.type === 'Key' && n.hittable && n.rect,
         )?.rect;
-        if (!field || !key || viewport.width > viewport.height)
+        if (!field || !key)
           throw discloseDispatch(
             new AppError(
               'UNSUPPORTED_OPERATION',
@@ -695,6 +695,8 @@ export function bindNativeSimulatorInput(
             'no',
           );
         await sendSimulatorFieldKey(target(pid), field, {
+          width: viewport.width,
+          height: viewport.height,
           x: key.x + key.width / 2,
           y: key.y + key.height / 2,
         });
@@ -741,7 +743,7 @@ export function bindNativeSimulatorInput(
         if (!app || app === SPRINGBOARD_BUNDLE_ID || execution?.surface === 'springboard')
           refuse('focus requires an app session');
         const prior = await capture(app, signal, true);
-        const { proof, matched } = await receiver(app, point, signal, prior, true);
+        const { proof, matched } = await receiver(app, point, signal, prior);
         const tree = readSnapshotCompleteTree(prior);
         const { identifier, type } = matched;
         if (
@@ -862,7 +864,7 @@ export function bindNativeSimulatorInput(
           performance.now() - candidate.at < 100
             ? candidate.snapshot
             : undefined;
-        const { proof, rect } = await receiver(app, point, readSignal, prior, true);
+        const { proof, rect } = await receiver(app, point, readSignal, prior);
         const { identifier, label, type } = proof.hit.node;
         pending = proof;
         return {

@@ -4,7 +4,7 @@ import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { ios } from '../snapshot-route.fixtures.ts';
 import { bindNativeSimulatorInput } from './bind.ts';
-import { vi } from 'vitest';
+import { vi, expect } from 'vitest';
 import { sendSimulatorContact } from './contact.ts';
 vi.mock('./contact.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./contact.ts')>()),
@@ -67,3 +67,18 @@ function setup(
 const refused = { details: { dispatched: 'no' } };
 
 export { delivered, appBundleId, point, rect, node, hit, probe, tap, setup, refused };
+
+const landscape = { width: 844, height: 390, rotation: 'rot90', x: 120, y: 824 } as const;
+
+function panelHold(ms: number) {
+  const { x, y, rotation } = landscape;
+  return expect.objectContaining({
+    rotation,
+    points: [
+      { x, y, ms: 0 },
+      { x, y, ms },
+    ],
+  });
+}
+
+export { landscape, panelHold };

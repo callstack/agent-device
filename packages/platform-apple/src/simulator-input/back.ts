@@ -4,10 +4,10 @@ import { readSnapshotCompleteTree } from '@agent-device/contracts/snapshot-priva
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Point, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { portraitOwner, inside } from './owner.ts';
+import { displayOwner, inside } from './owner.ts';
 
 function navigation(snapshot: SnapshotResult, app: string) {
-  const owner = portraitOwner(snapshot, app);
+  const owner = displayOwner(snapshot, app);
   const tree = readSnapshotCompleteTree(snapshot);
   if (
     !owner ||
@@ -69,7 +69,7 @@ export async function nativeBack(
     do {
       await delay(firstChange === undefined ? 50 : 150, undefined, { signal });
       const current = await capture();
-      if (portraitOwner(current, app)?.pid !== before.pid) break;
+      if (displayOwner(current, app)?.pid !== before.pid) break;
       // UIKit can expose both bars during a pop. An ambiguous frame breaks
       // the confirmation pair, but does not authorize another contact.
       const after = navigation(current, app);

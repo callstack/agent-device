@@ -667,7 +667,12 @@ test('a request signal alone cannot park a scroll sender', async () => {
 });
 
 test('web typing sends focus separately from replacement and rejects secure append', async () => {
-  const focus = { webPid: 17, label: 'Name', point: { x: 50, y: 80 }, secure: false };
+  const focus = {
+    webPid: 17,
+    label: 'Name',
+    point: { x: 50, y: 80, width: 390, height: 844 },
+    secure: false,
+  };
   const refusal = await failureOf(
     sendSimulatorText(TAP, 'a', { focus: { ...focus, secure: true } }),
     0,
@@ -683,7 +688,7 @@ test('web typing sends focus separately from replacement and rejects secure appe
 
 for (const field of [
   { identifier: 'notes', secure: false },
-  { webPid: 17, label: 'Notes', point: { x: 50, y: 80 }, secure: false },
+  { webPid: 17, label: 'Notes', point: { x: 50, y: 80, width: 390, height: 844 }, secure: false },
 ]) {
   test(`only plain multiline ${'webPid' in field ? 'WebKit' : 'native'} edit plans permit LF, never CR or tabs`, async () => {
     const multiline = { ...field, multiline: true as const };

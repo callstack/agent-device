@@ -1181,8 +1181,9 @@ The iOS 27.0 runtime fixture admitted 70 of 81 stock iPhone operations and
 bindings. They do not measure feature parity. For example, keyboard presses
 require a focused field and do not support modifier chords.
 
-The missing iPhone features are accessibility audits, custom-action snapshots,
-Back, Action button, lock, unlock, orientation changes and VoiceOver.
+Later revisions added custom-action snapshots, Back and orientation changes.
+The remaining iPhone operations include accessibility audits, the Action button,
+lock, unlock and VoiceOver.
 The direct selector tap and point-text shortcuts are also absent. Ordinary
 selectors can use the snapshot route. Preparing an XCTest runner is excluded
 by design. Keep native-only mode opt-in.
@@ -1269,9 +1270,40 @@ field from Hello to HelloABC. In landscape-right, the secure field accepted
 `fill`, refused an additional `type` with no dispatch, and confirmed the
 expected value on Return. The fixture logged redacted edits for the password.
 The focus tap uses the same two live panel checks as a press. Text and key
-events still require the sender to verify the focused field. WebKit input
-and automatic dismissal of a visible keyboard still require portrait.
+events still require the sender to verify the focused field. At this revision, WebKit input
+and automatic dismissal of a visible keyboard still required portrait.
 
 On a second slim iPhone 17 in landscape-right, `focus 58 85` followed by
 `type Focused` produced one contact and one edit. Keyboard status reported
 visible. Dismissal returned `keyboard_dismiss_unavailable` without dispatch.
+
+### Landscape verification, 2026-12-31
+
+The native-only checkout CLI used two disposable SimLock slim iPhone 17
+simulators on iOS 27.0 with WebKit services enabled.
+
+- In each landscape direction the page logged one click each on Web choice,
+  Confirmed, Details and Bottom. Details navigated to the fragment at the
+  bottom of the page. Back in the separate UIKit navigation fixture returned
+  from Details to Inbox. The app alert recorded Cancel.
+- In both directions a labelled WebKit field recorded lengths 3 and 6 after
+  fill and type. The password input recorded lengths 1 through 8. This checks
+  the event sequence and length only.
+- Landscape-left dismissal hid the visible keyboard for a plain native field.
+  Landscape-right dismissal hid it for a secure native field on a fresh phone.
+  The next request reported that the keyboard was already hidden.
+
+### Remaining parity work
+
+1. Test the same cases across supported iOS runtimes, including the 26.2
+   lift-only observer. Check rotation during contact, keyboard transitions
+   and view replacement. Never repeat an action after uncertain delivery.
+2. Verify system ownership separately for permission prompts, remote sheets,
+   the Action button, screen lock and unlock. Check the resulting state for
+   each operation. Verify VoiceOver state restoration and audit result parity.
+3. Cover keyboard modifiers, text delays, repeated taps and coordinate targets.
+   Preserve focus and receiver checks for every event.
+4. Verify iPad window ownership and upside-down mapping. Verify the active
+   panel and touchscreen on multi-panel devices before enabling their input.
+5. Compare end-to-end cold and warm runs with the stock runner on real apps.
+   Keep the mode opt-in while the operation matrix has gaps.
