@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { ANDROID_TEST_IME_OPEN_HINT, fillAndroid, typeAndroid } from '../text-input.ts';
 import { assertRejectsAppError } from './test-utils/app-error.ts';
@@ -98,6 +98,35 @@ test('typeAndroid leaves safe text unquoted', async () => {
     async ({ calls, device }) => {
       await typeAndroid(device, 'hello');
       assert.deepEqual(shellInputTextCalls(calls), [['shell', 'input', 'text', 'hello']]);
+    },
+  );
+});
+
+test('typeAndroid delays between characters and ENTER, including empty lines', async () => {
+  const events: [string, number][] = [];
+  await withFakeAdb(
+    (args) => {
+      if (isShellInput(args, 'text') || isShellKeyevent(args, 'ENTER')) {
+        events.push([args.slice(2).join(' '), Date.now()]);
+      }
+      return undefined;
+    },
+    async ({ device }) => {
+      vi.useFakeTimers({ now: 0 });
+      try {
+        await Promise.all([typeAndroid(device, '\na\n\nb\n', 50), vi.runAllTimersAsync()]);
+        assert.deepEqual(events, [
+          ['keyevent ENTER', 0],
+          ['text a', 50],
+          ['keyevent ENTER', 100],
+          ['keyevent ENTER', 150],
+          ['text b', 200],
+          ['keyevent ENTER', 250],
+        ]);
+        assert.equal(Date.now(), 250);
+      } finally {
+        vi.useRealTimers();
+      }
     },
   );
 });
