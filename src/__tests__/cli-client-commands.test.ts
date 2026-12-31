@@ -974,6 +974,7 @@ function createStubClient(params: {
   events?: AgentDeviceClient['observability']['events'];
   prepareMetro?: AgentDeviceClient['metro']['prepare'];
   reloadMetro?: AgentDeviceClient['metro']['reload'];
+  mic?: AgentDeviceClient['apps']['mic'];
   open?: AgentDeviceClient['apps']['open'];
   screenshot?: AgentDeviceClient['capture']['screenshot'];
   updateSettings?: AgentDeviceClient['settings']['update'];
@@ -1021,8 +1022,7 @@ function createStubClient(params: {
       }),
       push: unexpectedCommandCall,
       pull: unexpectedCommandCall,
-      speak: unexpectedCommandCall,
-      injectAudio: unexpectedCommandCall,
+      mic: params.mic ?? unexpectedCommandCall,
       triggerEvent: unexpectedCommandCall,
     },
     materializations: {
@@ -1120,3 +1120,25 @@ function solidPngBuffer(
   }
   return PNG.sync.write(png);
 }
+
+test('mic play forwards the file path unchanged to the client', async () => {
+  const path = 'fixtures/test tone.aiff';
+  const calls: unknown[] = [];
+  const client = createStubClient({
+    installFromSource: async () => {
+      throw new Error('unexpected install');
+    },
+    mic: async (options) => {
+      calls.push([options.action, options.path]);
+      return { message: 'Finished microphone playback.' };
+    },
+  });
+  const handled = await tryRunClientBackedCommand({
+    command: 'mic',
+    positionals: ['play', path],
+    flags: { json: false, help: false, version: false },
+    client,
+  });
+  assert.equal(handled, true);
+  assert.deepEqual(calls, [['play', path]]);
+});

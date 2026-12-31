@@ -4,13 +4,22 @@ import UIKit
 // Writes only measurements. Samples stay in the app's audio callback.
 @main
 final class Probe: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = ProbeScene.self
+        return config
+    }
+}
+
+final class ProbeScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     let engine = AVAudioEngine()
 
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
         let view = UIViewController()
         view.view.backgroundColor = .systemBackground
-        let window = UIWindow(frame: UIScreen.main.bounds)
+        let window = UIWindow(windowScene: scene)
         window.rootViewController = view
         window.makeKeyAndVisible()
         self.window = window
@@ -42,6 +51,5 @@ final class Probe: UIResponder, UIApplicationDelegate {
         } catch {
             try? String(describing: error).write(to: result, atomically: true, encoding: .utf8)
         }
-        return true
     }
 }

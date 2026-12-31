@@ -87,7 +87,7 @@ Refs are valid only in the latest output: after a `--settle` command, use the re
 ### Test voice input on a local iOS Simulator
 
 On a Mac with Xcode and a working audio input, use `open --voice` to restart your test app.
-Start listening in the app, then use `speak` or `inject-audio`. No Simee installation or virtual driver is required.
+Start listening in the app, then use `mic play <file>`. No Simee installation or virtual driver is required.
 See [voice input](website/docs/docs/commands.md#voice-input-on-ios-simulator) and the [simulator test](test/voice/README.md).
 
 The [bundled helper](apple/voice/microphone.c) adapts

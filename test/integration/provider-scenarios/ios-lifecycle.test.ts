@@ -413,12 +413,7 @@ test('Provider-backed integration iOS physical reinstall uses scripted devicectl
         ...flags,
         voice: true,
       });
-      const speech = await daemon.callCommand('speak', ['hello'], flags);
-      const clip = await daemon.callCommand(
-        'inject-audio',
-        ['UklGRiYAAABXQVZFZm10IBAAAAABAAEAgLsAAAB3AQACABAAZGF0YQIAAAAAAA=='],
-        flags,
-      );
+      const clip = await daemon.callCommand('mic', ['play', 'tone.wav'], flags);
       assert.equal(
         open.json?.error?.data?.code,
         'UNSUPPORTED_OPERATION',
@@ -429,12 +424,7 @@ test('Provider-backed integration iOS physical reinstall uses scripted devicectl
         'unsupported-device-kind',
         JSON.stringify(open.json),
       );
-      for (const response of [speech, clip])
-        assert.equal(
-          response.json?.error?.data?.code,
-          'SESSION_NOT_FOUND',
-          JSON.stringify(response.json),
-        );
+      assert.equal(clip.json?.error?.data?.code, 'SESSION_NOT_FOUND', JSON.stringify(clip.json));
 
       const reinstall = await daemon.callCommand('reinstall', ['com.example.demo', appPath], {
         platform: 'ios',

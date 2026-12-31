@@ -994,3 +994,25 @@ test.each([
     );
   },
 );
+
+test('recording an open and mic play keeps the opt-in and original file path', () => {
+  const writer = new SessionScriptWriter(mkdtempForTestSync('voice-script-'), hostCwd);
+  const session = makeAuthoringSession('default');
+  recordActionEntry(
+    session,
+    { command: 'open', positionals: ['Demo'], flags: { voice: true } },
+    hostCwd,
+  );
+  recordActionEntry(
+    session,
+    { command: 'mic', positionals: ['play', 'fixtures/my clip.aiff'], flags: {} },
+    hostCwd,
+  );
+  const { script, parsed } = writeAndParse(writer, session);
+  expect(script).toContain('--voice');
+  expect(parsed.actions[0]?.flags.voice).toBe(true);
+  expect(parsed.actions[1]).toMatchObject({
+    command: 'mic',
+    positionals: ['play', 'fixtures/my clip.aiff'],
+  });
+});

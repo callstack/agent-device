@@ -70,7 +70,6 @@ export type CommandInput = Omit<InternalRequestOptions, 'batchSteps'> &
     source?: InternalRequestOptions['installSource'];
     stable?: boolean;
     state?: string;
-    audioBase64?: string;
     text?: string;
     to?: PointInput;
     update?: boolean;

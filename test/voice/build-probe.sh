@@ -14,6 +14,7 @@ cat >"$app/Info.plist" <<'PLIST'
 <key>MinimumOSVersion</key><string>15.0</string>
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>NSMicrophoneUsageDescription</key><string>Measure simulator test tones.</string>
+<key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict/></dict>
 <key>UILaunchScreen</key><dict/></dict></plist>
 PLIST
 xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios15.0-simulator" \

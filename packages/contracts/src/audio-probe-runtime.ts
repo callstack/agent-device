@@ -61,10 +61,7 @@ export type AudioProbeQueryInput = Readonly<{
   bucketMs: number;
 }>;
 
-export type MicrophoneInput = (
-  | { text: string; audioBase64?: never }
-  | { audioBase64: string; text?: never }
-) & { appBundleId?: string };
+export type MicrophoneInput = { path: string; appBundleId?: string };
 
 export const microphoneUnsupportedOnPlatform = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,

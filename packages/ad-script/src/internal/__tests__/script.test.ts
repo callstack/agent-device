@@ -996,3 +996,17 @@ test('formatDivergenceActionLabel categorically drops fill/type text but keeps t
 // which this package cannot import without an R11 package→root-src escape
 // (#1478 P5 scoping dossier §5d). It exercises this package's exports via
 // the `@agent-device/ad-script` specifier instead of duplicating the codec.
+
+test('scripts preserve microphone opt-in and a clip path with spaces', () => {
+  const actions: SessionAction[] = [
+    { ts: 1, command: 'open', positionals: ['Demo'], flags: { voice: true } },
+    { ts: 2, command: 'mic', positionals: ['play', 'test tone.aiff'], flags: {} },
+    { ts: 3, command: 'open', positionals: ['Other'], flags: {} },
+  ];
+  const script = formatReplayScriptForTest(actions);
+  assert.match(script, /open "Demo" --voice/);
+  const parsed = parseReplayScriptDetailed(script).actions;
+  assert.equal(parsed[0]?.flags.voice, true);
+  assert.deepEqual(parsed[1]?.positionals, actions[1]?.positionals);
+  assert.equal(parsed[2]?.flags.voice, undefined);
+});

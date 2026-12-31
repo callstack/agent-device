@@ -568,27 +568,15 @@ Remote daemons and tenants:
 
 ## Voice input on iOS Simulator
 
-<!-- generated:command speak -->
+<!-- generated:command mic -->
 
-Send speech to an iOS Simulator app.
-
-```bash
-agent-device speak <text>
-```
-
-Exact behavior: `agent-device help speak`.
-
-<!-- /generated -->
-
-<!-- generated:command inject-audio -->
-
-Send a WAV file to an iOS Simulator app.
+Play an audio file through the iOS Simulator microphone.
 
 ```bash
-agent-device inject-audio <file.wav>
+agent-device mic play <file>
 ```
 
-Exact behavior: `agent-device help inject-audio`.
+Exact behavior: `agent-device help mic`.
 
 <!-- /generated -->
 
@@ -598,17 +586,17 @@ in the app before each clip. Use the same session for all commands.
 
 ```bash
 agent-device open com.example.test --platform ios --voice
-agent-device speak "I would like a burger"
-agent-device inject-audio ./fixtures/order.wav
+say -o hello.aiff "hello"
+agent-device mic play hello.aiff
 agent-device close
 ```
 
-`speak` uses macOS speech synthesis for up to 500 characters. `inject-audio` reads
-a local mono or stereo WAV up to 512 KiB. Both accept up to 30 seconds of audio.
+Use a local audio file supported by macOS `afconvert` (up to 30 seconds).
+MCP tool `mic` and Node `client.apps.mic` take `{ action: "play", path: "hello.aiff" }`.
+Pass `voice: true` on open. Saved scripts keep the flag and file path.
+Keep the file available when replaying from the same working directory.
 A successful command confirms an audio callback finished. Verify the resulting
-transcript or app state separately. Use synthetic data because the session
-history can include speech and audio. MCP and Node use `voice: true` on open,
-`text` for speech and `audioBase64` for WAV data.
+transcript or app state separately.
 
 The helper supplies silence between clips. Reopen with `--voice` after a daemon
 or app restart. Close and launch normally to restore regular microphone input.

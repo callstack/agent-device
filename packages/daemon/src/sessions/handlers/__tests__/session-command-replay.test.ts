@@ -10,11 +10,11 @@ import { replayScriptSourceBundleFor } from '../../../__tests__/support/replay-s
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
 import { fakeCreateCommandSurface } from '../../../__tests__/support/command-surface-fake.ts';
 
-test('replay parses open --relaunch flag and replays open with relaunch semantics', async () => {
+test.each(['relaunch', 'voice'] as const)('replay open --%s', async (flag) => {
   const sessionStore = makeSessionStore();
   const replayRoot = mkdtempForTestSync('agent-device-replay-relaunch-');
   const replayPath = path.join(replayRoot, 'relaunch.ad');
-  fs.writeFileSync(replayPath, 'open "Settings" --relaunch\n');
+  fs.writeFileSync(replayPath, `open "Demo" --${flag}\n`);
 
   const invoked: DaemonRequest[] = [];
   const response = await handleSessionCommands({
@@ -44,8 +44,8 @@ test('replay parses open --relaunch flag and replays open with relaunch semantic
   }
   expect(invoked.length).toBe(1);
   expect(invoked[0]?.command).toBe('open');
-  expect(invoked[0]?.positionals).toEqual(['Settings']);
-  expect(invoked[0]?.flags?.relaunch).toBe(true);
+  expect(invoked[0]?.positionals).toEqual(['Demo']);
+  expect(invoked[0]?.flags?.[flag]).toBe(true);
 });
 
 test('replay parses runtime set flags and replays runtime command', async () => {

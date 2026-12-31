@@ -25,10 +25,9 @@ Use the probe to check silence, tone frequency, and duration on a real simulator
 
 ## Live command integration
 
-From the repository root, run `pnpm rebuild:cli` and then
-`bash test/voice/run-simulator.sh <booted-iOS-simulator-UDID>` on a Mac with Xcode,
-Python 3 and a working audio input. The script installs the probe, grants it
-microphone permission and opens a dedicated voice session. It checks initial
-silence, one second of 660 Hz audio, synthesized speech activity and trailing
-silence. It closes the session and uninstalls its own fixture on exit. It does
-not evaluate speech recognition.
+Use a Mac with Xcode and a working audio input. From the repository root, run
+`pnpm rebuild:cli` and then `node test/voice/run-simulator.mjs <booted-iOS-simulator-UDID>`.
+Allow Simulator microphone access on the Mac. The script installs the unlinked probe,
+grants iOS microphone permission and launches it with `open --voice`. It calls
+`mic play` once and checks initial silence, one second of 660 Hz audio and trailing
+silence. It closes its session and uninstalls the probe on exit.

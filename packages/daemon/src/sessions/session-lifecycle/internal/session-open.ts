@@ -29,6 +29,7 @@ import { requestWebSession } from '../../../core/session-tenant-scope.ts';
 import { isWebSession } from '../../web-session-names.ts';
 import { resolveOpenTargetDeviceOptions } from '../../../core/open-target-device-resolution.ts';
 import { bootStoppedLocalAndroidDevice } from '../../../core/stopped-local-android-device.ts';
+import { allowsHostDevice } from '../../../core/daemon-policy.ts';
 import { requestCwd } from '../../../core/context.ts';
 import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import { startupDeadlineAtMs } from '../../startup-deadline.ts';
@@ -51,7 +52,7 @@ import type {
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
 import {
-  admitRuntimeUse,
+  admitRuntimeOperations,
   unsupportedOperationResponse,
   type UnavailableRuntimeResponse,
 } from '../../../core/runtime-admission.ts';
@@ -116,11 +117,11 @@ async function admitOpenRuntime(
     applyRuntimeHints: hints.plan.applyRuntimeHints,
     clearRemovedRuntimeHints: hints.plan.clearInput !== undefined,
   });
-  const admitted = await admitRuntimeUse<typeof use.required, readonly [], readonly []>({
+  const admitted = await admitRuntimeOperations({
     device,
     command: 'open',
     subject: req.flags?.launchArgs?.length ? OPEN_LAUNCH_ARGUMENTS_SUBJECT : undefined,
-    use,
+    required: use.required,
     bindDevice: params.bindDevice,
     inspectFacts: params.inspectFacts,
     platformServices: params.platformServices,
@@ -128,7 +129,19 @@ async function admitOpenRuntime(
   });
   if (admitted.type === 'response')
     return { ...admitted, response: refusedBeforeDispatch(admitted.response) };
-  const lifecycle: OpenApplicationRuntime = admitted.runtime;
+  if (req.flags?.voice && !allowsHostDevice(req)) {
+    return {
+      type: 'response' as const,
+      response: refusedBeforeDispatch(
+        errorResponse('UNSUPPORTED_OPERATION', 'Use open --voice with a local, unleased session.'),
+      ),
+    };
+  }
+  const lifecycle: OpenApplicationRuntime = await admitted.bind<
+    typeof use.required,
+    readonly [],
+    readonly []
+  >(device, use);
   return { type: 'runtime' as const, lifecycle, runtimeHintPlan: hints.plan };
 }
 

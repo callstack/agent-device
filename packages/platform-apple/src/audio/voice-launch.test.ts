@@ -1,5 +1,6 @@
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../core/tool-provider.ts';
@@ -10,6 +11,18 @@ import { prepareIosSimulatorKeyboardIntros } from '../core/ios-simulator-keyboar
 import { withFakeAppleTool } from '../__tests__/fake-apple-tool.ts';
 import { injectMicrophone } from './microphone.ts';
 
+let home: string;
+beforeEach(() => {
+  home = mkdtempForTestSync('mic-test-');
+});
+vi.mock('@agent-device/host-kit/host-file', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/host-file')>()),
+  hostHomeDirectory: () => home,
+}));
+vi.mock('../native-build/toolchain-identity.ts', () => ({
+  COLD_TOOLCHAIN_PROBE_TIMEOUT_MS: 30000,
+  readHostToolchainIdentity: async () => ({ architecture: 'arm64', xcode: 'test' }),
+}));
 vi.mock('../core/simulator.ts', () => ({ ensureBootedSimulator: vi.fn() }));
 vi.mock('../core/ios-simulator-keyboard.ts', () => ({
   prepareIosSimulatorKeyboardIntros: vi.fn(),
@@ -42,7 +55,8 @@ test.each([
   let accessibilityPrepared = false;
   vi.mocked(prepareIosSimulatorKeyboardIntros).mockClear();
   const provider = createLocalAppleToolProvider({
-    runCommand: async (cmd, args, options) => {
+    runCommand: async (_cmd, args, options) => {
+      if (args.includes('clang')) writeFileSync(args.at(-1)!, 'test helper');
       if (args.includes('ApplicationAccessibilityEnabled')) accessibilityPrepared = true;
       if (args.includes('launch')) {
         if (route) {
@@ -56,7 +70,7 @@ test.each([
           writeFileSync(join(route, 'ready'), '');
         }
       }
-      return { stdout: cmd === '/usr/bin/uname' ? 'arm64' : '', stderr: '', exitCode: 0 };
+      return { stdout: '', stderr: '', exitCode: 0 };
     },
   });
   await withAppleToolProvider(provider, async () => {
@@ -74,12 +88,14 @@ test.each([
   });
 });
 
-test.each(['speech', 'wav', 'abort'])(
+test.each(['wav', 'abort'])(
   'local voice %s waits for the selected app and cleans up',
   async (mode) => {
     const device = { ...IOS_TEST_SIMULATOR, simulatorSetPath: '/custom' };
     const bundle = 'org.example.test';
     let route = '';
+    const clip = join(home, 'test tone.wav');
+    writeFileSync(clip, 'abc');
     const controller = new AbortController();
     const provider = createLocalAppleToolProvider({
       runCommand: async (cmd, args, options) => {
@@ -95,12 +111,12 @@ test.each(['speech', 'wav', 'abort'])(
             '--test',
           ]);
           route = options!.envOverrides!.SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR!;
-          expect(options!.envOverrides!.SIMCTL_CHILD_DYLD_INSERT_LIBRARIES).toBe(
-            join(route, 'Microphone.dylib'),
+          expect(options!.envOverrides!.SIMCTL_CHILD_DYLD_INSERT_LIBRARIES).toEqual(
+            expect.stringContaining(join(home, '.agent-device', 'microphone')),
           );
           writeFileSync(join(route, 'ready'), '');
         } else if (cmd === '/usr/bin/afconvert') {
-          if (mode === 'wav') expect(readFileSync(args.at(-2)!, 'utf8')).toBe('abc');
+          expect(args.at(-2)).toBe(clip);
           const wav = Buffer.alloc(46);
           wav.write('RIFF');
           wav.write('WAVEfmt ', 8);
@@ -114,14 +130,12 @@ test.each(['speech', 'wav', 'abort'])(
           wav.writeInt16LE(123, 44);
           writeFileSync(args.at(-1)!, wav);
         } else if (cmd === 'xcrun') {
+          writeFileSync(args.at(-1)!, 'test helper');
           expect(args).toContain('clang');
           expect(
             args.some((arg) => arg.endsWith('apple/voice/microphone.c') && existsSync(arg)),
           ).toBe(true);
-        } else if (cmd === '/usr/bin/say') {
-          expect(mode).not.toBe('wav');
-          expect(readFileSync(args[1]!, 'utf8')).toBe('hello');
-        } else expect(['/usr/bin/uname', '/usr/bin/codesign']).toContain(cmd);
+        } else expect(cmd).toBe('/usr/bin/codesign');
         return { stdout: 'arm64', stderr: '', exitCode: 0 };
       },
     });
@@ -133,9 +147,7 @@ test.each(['speech', 'wav', 'abort'])(
         const input = join(route, 'input');
         const action = injectMicrophone(
           device,
-          mode === 'wav'
-            ? { audioBase64: 'YWJj', appBundleId: bundle }
-            : { text: 'hello', appBundleId: bundle },
+          { path: clip, appBundleId: bundle },
           controller.signal,
         );
         for (let i = 0; i < 100 && !existsSync(input); i++) await wait(10);
@@ -157,3 +169,36 @@ test.each(['speech', 'wav', 'abort'])(
     });
   },
 );
+
+test('two launches share a signed helper but use separate audio directories', async () => {
+  const device = IOS_TEST_SIMULATOR;
+  const bundle = 'org.example.cache';
+  const routes = new Set<string>();
+  const builds: string[] = [];
+  const provider = createLocalAppleToolProvider({
+    runCommand: async (cmd, args, options) => {
+      if (args.includes('clang')) {
+        builds.push('compile');
+        writeFileSync(args.at(-1)!, 'binary');
+      } else if (cmd === '/usr/bin/codesign') builds.push('sign');
+      else {
+        const env = options!.envOverrides!;
+        expect(readFileSync(env.SIMCTL_CHILD_DYLD_INSERT_LIBRARIES!, 'utf8')).toBe('binary');
+        const dir = env.SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR!;
+        routes.add(dir);
+        writeFileSync(join(dir, 'ready'), '');
+      }
+      return { stdout: '', stderr: '', exitCode: 0 };
+    },
+  });
+  await withAppleToolProvider(provider, async () => {
+    try {
+      await launchVoiceApp(device, bundle, []);
+      await launchVoiceApp(device, bundle, []);
+      expect(builds).toEqual(['compile', 'sign']);
+      expect(routes.size).toBe(2);
+    } finally {
+      await forgetVoiceApp(device, bundle);
+    }
+  });
+});

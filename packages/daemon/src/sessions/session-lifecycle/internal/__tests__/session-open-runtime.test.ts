@@ -942,3 +942,40 @@ test('an open with new hints clears nothing for replaced hints that no open appl
   expect(mockClearRuntimeHints).not.toHaveBeenCalled();
   expect(applies).toEqual([{ appId: 'com.example.metro', host: '10.0.2.2', port: '8082' }]);
 });
+
+test('a network client cannot restart an app with a local microphone helper', async () => {
+  mockResolveTargetDevice.mockResolvedValue(makeAppleSimulator());
+  mockInspectDeviceRuntimeFacts.mockImplementationOnce(async (device) => {
+    const facts = lifecycleRuntimeFacts(device);
+    return {
+      ...facts,
+      operations: { ...facts.operations, injectMicrophone: { available: true as const } },
+    };
+  });
+  const response = await handleSessionCommands({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    sessionStore: makeSessionStore(),
+    sessionName: 'remote-voice',
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    invoke: noopInvoke,
+    req: {
+      command: 'open',
+      session: 'remote-voice',
+      token: 't',
+      positionals: ['Demo'],
+      flags: { platform: 'ios', voice: true },
+      internal: { publicNetworkOnly: true },
+    },
+  });
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      message: 'Use open --voice with a local, unleased session.',
+    },
+  });
+  expect(mockBindDeviceRuntime).not.toHaveBeenCalled();
+  expect(mockDispatch).not.toHaveBeenCalled();
+});

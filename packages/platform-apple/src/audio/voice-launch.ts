@@ -1,8 +1,20 @@
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { findProjectRoot } from '@agent-device/host-kit/version';
+import {
+  ensureNativeBuildCacheEntry,
+  fingerprintNativeBuildSource,
+  execNativeBuildClang,
+} from '../native-build/cache.ts';
+import { createNativeBuildHost } from '../native-build/host.ts';
+import { createNativeBuildDeadline } from '../native-build/deadline.ts';
+import {
+  readHostToolchainIdentity,
+  COLD_TOOLCHAIN_PROBE_TIMEOUT_MS,
+} from '../native-build/toolchain-identity.ts';
 import { setTimeout as wait } from 'node:timers/promises';
 import {
   hostFileExistsSync,
+  hostHomeDirectory,
   makeHostTemporaryDirectory,
   removeHostDirectory,
 } from '@agent-device/host-kit/host-file';
@@ -28,14 +40,51 @@ export async function forgetVoiceApp(device: DeviceInfo, bundle: string) {
   }
 }
 
-function sourcePath() {
-  let dir = dirname(fileURLToPath(import.meta.url));
-  while (dirname(dir) !== dir) {
-    const candidate = join(dir, 'apple', 'voice', 'microphone.c');
-    if (hostFileExistsSync(candidate)) return candidate;
-    dir = dirname(dir);
-  }
-  throw new AppError('COMMAND_FAILED', 'The bundled iOS microphone helper is missing.');
+async function microphoneLibrary() {
+  const host = createNativeBuildHost(runAppleToolCommand);
+  const deadline = createNativeBuildDeadline(COLD_TOOLCHAIN_PROBE_TIMEOUT_MS + 40000, undefined);
+  const root = join(findProjectRoot(), 'apple', 'voice');
+  const [sourceHash, toolchain] = await Promise.all([
+    fingerprintNativeBuildSource(host, root, ['microphone.c'], deadline),
+    readHostToolchainIdentity(host, deadline),
+  ]);
+  // The simulator exports HAL entry points absent from the iOS SDK stubs.
+  const flags = [
+    '--sdk',
+    'iphonesimulator',
+    'clang',
+    '-target',
+    toolchain.architecture + '-apple-ios15.0-simulator',
+    '-O2',
+    '-dynamiclib',
+    '-fblocks',
+    '-framework',
+    'CoreAudio',
+    '-Wl,-U,_AudioDeviceCreateIOProcID,-U,_AudioDeviceDestroyIOProcID',
+    '-Wl,-U,_AudioDeviceStart,-U,_AudioObjectGetPropertyData',
+  ];
+  return ensureNativeBuildCacheEntry({
+    host,
+    deadline,
+    cacheRoot: join(hostHomeDirectory(), '.agent-device', 'microphone'),
+    binaryFilename: 'Microphone.dylib',
+    lockDescription: 'iOS Simulator microphone helper cache',
+    keyInputs: { sourceHash, toolchain, flags },
+    build: async (output) => {
+      const result = await execNativeBuildClang({
+        host,
+        deadline,
+        argv: [...flags, join(root, 'microphone.c'), '-o', output],
+        budgetMs: 30000,
+        label: 'microphone helper',
+      });
+      if (result.exitCode !== 0)
+        throw new AppError('COMMAND_FAILED', 'Could not compile the simulator microphone helper.');
+      await runAppleToolCommand('/usr/bin/codesign', ['--sign', '-', '--force', output], {
+        timeoutMs: 10000,
+      });
+    },
+  });
 }
 
 export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: string[]) {
@@ -52,37 +101,7 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
   }
   const dir = await makeHostTemporaryDirectory('agent-device-mic-');
   try {
-    const library = join(dir, 'Microphone.dylib');
-    const arch = (
-      await runAppleToolCommand('/usr/bin/uname', ['-m'], { timeoutMs: 3000 })
-    ).stdout.trim();
-    if (arch !== 'arm64' && arch !== 'x86_64')
-      throw new AppError('UNSUPPORTED_OPERATION', 'Unsupported simulator architecture.');
-    await runAppleToolCommand(
-      'xcrun',
-      [
-        '--sdk',
-        'iphonesimulator',
-        'clang',
-        '-target',
-        arch + '-apple-ios15.0-simulator',
-        '-O2',
-        '-dynamiclib',
-        '-fblocks',
-        '-framework',
-        'CoreAudio',
-        // The simulator exports HAL entry points absent from the iOS SDK stubs.
-        '-Wl,-U,_AudioDeviceCreateIOProcID,-U,_AudioDeviceDestroyIOProcID',
-        '-Wl,-U,_AudioDeviceStart,-U,_AudioObjectGetPropertyData',
-        sourcePath(),
-        '-o',
-        library,
-      ],
-      { timeoutMs: 30000 },
-    );
-    await runAppleToolCommand('/usr/bin/codesign', ['--sign', '-', '--force', library], {
-      timeoutMs: 10000,
-    });
+    const library = await microphoneLibrary();
     await forgetVoiceApp(device, bundle);
     await runSimctlForDevice(
       device,
@@ -90,7 +109,7 @@ export async function launchVoiceApp(device: DeviceInfo, bundle: string, args: s
       {
         envOverrides: {
           SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR: dir,
-          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: library,
+          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: library.path,
         },
         timeoutMs: 15000,
       },
