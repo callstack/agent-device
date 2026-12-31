@@ -28,6 +28,22 @@ function summarize(findings: AuditFinding[]): string[] {
   return findings.map((finding) => `${finding.kind} ${finding.ref}`);
 }
 
+test('audit checks an app assistant button but skips keys and system predictions', () => {
+  const tiny = { x: 10, y: 450, width: 20, height: 20 };
+  const findings = audit(
+    [
+      node(1, { type: 'Other', role: 'TUISystemInputAssistantView' }),
+      node(2, { parentIndex: 1, role: 'UIButton', keyboardOwned: true, rect: tiny }),
+      node(3, { type: 'Keyboard' }),
+      node(4, { parentIndex: 3, type: 'Key', keyboardOwned: true, rect: tiny }),
+      node(5, { role: 'TUIPredictionViewCell', keyboardOwned: true, rect: tiny }),
+    ],
+    { ...IOS, producer: 'simulator-ax-bridge' },
+  ).findings;
+  expect(summarize(findings).sort()).toEqual(['missing-name @e2', 'small-target @e2']);
+  expect(audit([node(1, { keyboardOwned: true, rect: tiny })]).findings).toEqual([]);
+});
+
 describe('small-target', () => {
   test('reports a control below 44pt on iOS with its size and the recommendation', () => {
     const { findings } = audit([

@@ -1,3 +1,4 @@
+import { collectKeyboardChromeRefs } from '../snapshot-chrome.ts';
 import type {
   NativeAuditFinding,
   AuditChecks,
@@ -63,6 +64,7 @@ type SizeRule =
 
 /** The captured-screen facts every audit pass reads. */
 type AuditFacts = {
+  keyboardChrome?: ReadonlySet<string>;
   platform: AuditContext['platform'];
   producer: AuditContext['producer'];
   byIndex: ReadonlyMap<number, SnapshotNode>;
@@ -92,6 +94,8 @@ export function auditSnapshot(nodes: readonly SnapshotNode[], context: AuditCont
   const facts: AuditFacts = {
     platform: context.platform,
     producer: context.producer,
+    keyboardChrome:
+      context.producer === 'simulator-ax-bridge' ? collectKeyboardChromeRefs(nodes) : undefined,
     byIndex: new Map(nodes.map((node) => [node.index, node])),
     children: buildChildrenByParent(nodes),
   };
@@ -347,7 +351,13 @@ function androidTouchableRole(node: SnapshotNode, facts: AuditFacts): string | u
 type ControlOwnership = 'app' | 'platform-sized' | 'system';
 
 function controlOwnership(node: SnapshotNode, scan: AuditFacts): ControlOwnership {
-  if (node.systemBar !== undefined || node.keyboardOwned === true) return 'system';
+  if (node.systemBar !== undefined) return 'system';
+  if (
+    scan.keyboardChrome
+      ? node.ref && scan.keyboardChrome.has(node.ref)
+      : node.keyboardOwned === true
+  )
+    return 'system';
   if (scan.platform !== 'ios') return 'app';
   if (node.role === '_UIGrabber' || node.subrole === '_UIGrabber') return 'system';
   const parent = parentOf(node, scan);

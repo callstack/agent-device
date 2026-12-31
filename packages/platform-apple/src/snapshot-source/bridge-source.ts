@@ -1,7 +1,6 @@
 import { AppError } from '@agent-device/kernel/errors';
 import {
-  isKeyboardSurfaceControl,
-  isKeyboardSubtreeHost,
+  keyboardControlOwnership,
   observeCompleteTreeKeyboard,
 } from '@agent-device/contracts/tap-keyboard-occlusion';
 import type {
@@ -254,18 +253,13 @@ function createAcquisition(
       windows: decoded.unresolvedCoordinateSpaceWindows,
     });
   }
-  // Projection can remove a keyboard host while keeping its app-provided controls.
-  const keyboardTree = decoded.nodes.some(isKeyboardSubtreeHost)
-    ? new Map(decoded.nodes.map((node) => [node.index, node] as const))
-    : undefined;
+  const owns = keyboardControlOwnership(decoded.nodes);
   const nodes = Object.freeze(
     decoded.nodes.map((node) =>
       Object.freeze({
         ...node,
         pid: target.pid,
-        ...(keyboardTree && isKeyboardSurfaceControl(node, keyboardTree)
-          ? { keyboardOwned: true }
-          : {}),
+        ...(owns(node) ? { keyboardOwned: true } : {}),
       }),
     ),
   );

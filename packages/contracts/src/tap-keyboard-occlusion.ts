@@ -6,6 +6,7 @@ import type {
 } from '@agent-device/kernel/snapshot';
 import { containsPoint, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
+  IOS_INPUT_ASSISTANT_ROLE,
   IOS_KEYBOARD_SURFACE_ROLES,
   IOS_KEYBOARD_SETTLE_CHROME_ROLES,
   IOS_KEYBOARD_SUBTREE_CHROME_ROLES,
@@ -123,7 +124,7 @@ function isKeyboardSurfaceNode(node: RawSnapshotNode): boolean {
 }
 
 /** Keyboard hosts whose descendants are part of the tap surface. */
-export function isKeyboardSubtreeHost(node: RawSnapshotNode): boolean {
+function isKeyboardSubtreeHost(node: RawSnapshotNode): boolean {
   return (
     isKeyboardAnchorNode(node) ||
     hasIosKeyboardRole(node, IOS_KEYBOARD_SUBTREE_CHROME_ROLES) ||
@@ -132,9 +133,9 @@ export function isKeyboardSubtreeHost(node: RawSnapshotNode): boolean {
 }
 
 /** Tap-surface membership includes app controls hosted by the keyboard; settle ownership is separate. */
-export function isKeyboardSurfaceControl(
+function isKeyboardSurfaceControl(
   node: RawSnapshotNode,
-  byIndex: ReadonlyMap<number, RawSnapshotNode>,
+  byIndex: ReadonlyMap<number, RawSnapshotNode> | undefined,
 ): boolean {
   if (
     isKeyboardSurfaceNode(node) ||
@@ -142,6 +143,7 @@ export function isKeyboardSurfaceControl(
     isKeyboardSubtreeHost(node)
   )
     return true;
+  if (!byIndex) return false;
   const visited = new Set<number>();
   let parentIndex = node.parentIndex;
   while (typeof parentIndex === 'number' && !visited.has(parentIndex)) {
@@ -347,16 +349,24 @@ type ProviderKeyboardInput = {
   visibility?: boolean | 'unsupported' | 'failed';
 };
 
+// Capture ownership before projection can drop the host of an app-provided button.
+export function keyboardControlOwnership(nodes: readonly RawSnapshotNode[]) {
+  const byIndex = nodes.some(isKeyboardSubtreeHost)
+    ? new Map(nodes.map((node) => [node.index, node] as const))
+    : undefined;
+  return (node: RawSnapshotNode) => isKeyboardSurfaceControl(node, byIndex);
+}
+
 /** Preserves keyboard geometry and evaluated node ownership before snapshot projection. */
 export function acquireProviderKeyboard(params: ProviderKeyboardInput): {
   nodes: RawSnapshotNode[];
   keyboard: SnapshotKeyboardBandFact;
 } {
-  const byIndex = new Map(params.nodes.map((node) => [node.index, node] as const));
+  const owns = keyboardControlOwnership(params.nodes);
   return {
     nodes: params.nodes.map((node) => ({
       ...node,
-      keyboardOwned: isKeyboardSurfaceControl(node, byIndex),
+      keyboardOwned: owns(node),
     })),
     keyboard: observeProviderKeyboard(params),
   };
@@ -372,18 +382,34 @@ function isBelowViewport(rect: Rect | undefined, bottom: number): rect is Rect {
 }
 
 function observeCurrentKeyboard(params: ProviderKeyboardInput & { complete: boolean }) {
-  let fact = observeProviderKeyboard(params);
-  // UIKit may retain a dismissed keyboard below its replacement. Keep the original
-  // rejection unless the remaining anchors independently prove a docked plane.
-  if (params.complete && params.viewport && fact.kind === 'tree-rejected') {
-    const bottom = params.viewport.y + params.viewport.height;
-    const nodes = params.nodes.filter(
-      (n) => !(isKeyboardSurfaceNode(n) && n.hittable === false && isBelowViewport(n.rect, bottom)),
-    );
-    if (nodes.length !== params.nodes.length && nodes.some(isKeyboardAnchorNode)) {
-      fact = observeProviderKeyboard({ nodes, viewport: params.viewport });
+  const fact = observeProviderKeyboard(params);
+  if (!params.complete || !params.viewport || fact.kind !== 'tree-rejected') return fact;
+  const bottom = params.viewport.y + params.viewport.height;
+  let plane = false;
+  let key = false;
+  const nodes = params.nodes.filter((node) => {
+    if (
+      !isKeyboardSurfaceNode(node) ||
+      node.hittable !== false ||
+      !isBelowViewport(node.rect, bottom)
+    )
+      return true;
+    if (node.type === 'Keyboard') {
+      if (node.rect.height <= 0) return true;
+      if (node.role === 'UIKeyboardAutomatic') plane = true;
     }
-  }
+    if (node.type === 'Key') key = true;
+    return false;
+  });
+  if (nodes.length === params.nodes.length) return fact;
+  if (nodes.some(isKeyboardAnchorNode))
+    return observeProviderKeyboard({ nodes, viewport: params.viewport });
+  if (
+    plane &&
+    key &&
+    !nodes.some((n) => n.role === IOS_INPUT_ASSISTANT_ROLE && !isBelowViewport(n.rect, bottom))
+  )
+    return { kind: 'absent', treeBound: true } as const;
   return fact;
 }
 
@@ -403,7 +429,7 @@ export function observeCompleteTreeKeyboard(
     const keys = fact.frame;
     const strip = params.nodes.find(
       ({ role, rect }) =>
-        role === 'TUISystemInputAssistantView' &&
+        role === IOS_INPUT_ASSISTANT_ROLE &&
         isPositiveFiniteRect(rect) &&
         rect.x === keys.x &&
         rect.width === keys.width &&
@@ -413,25 +439,6 @@ export function observeCompleteTreeKeyboard(
     )?.rect;
     if (strip)
       return { ...fact, frame: { ...keys, y: strip.y, height: keys.y + keys.height - strip.y } };
-  }
-  // After hardware dismissal UIKit can retain the entire keyboard below the screen.
-  if (params.complete && params.viewport && fact.kind === 'tree-rejected') {
-    const bottom = params.viewport.y + params.viewport.height;
-    const keys = params.nodes.filter((n) => n.type === 'Keyboard' || n.type === 'Key');
-    if (
-      !params.nodes.some(
-        (n) => n.role === 'TUISystemInputAssistantView' && !isBelowViewport(n.rect, bottom),
-      ) &&
-      keys.some((n) => n.type === 'Keyboard' && n.role === 'UIKeyboardAutomatic') &&
-      keys.some((n) => n.type === 'Key') &&
-      keys.every(
-        (n) =>
-          n.hittable === false &&
-          isBelowViewport(n.rect, bottom) &&
-          (n.type === 'Key' || n.rect.height > 0),
-      )
-    )
-      return { kind: 'absent', treeBound: true };
   }
   if (fact.kind !== 'unmeasurable' || !params.complete) return fact;
   return params.nodes.some(isKeyboardTraceNode) ? fact : { kind: 'absent', treeBound: true };
