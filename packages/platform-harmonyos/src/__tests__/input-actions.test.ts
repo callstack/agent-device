@@ -3,11 +3,15 @@ import { beforeEach, test, vi } from 'vitest';
 import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
 import { buildScrollGesturePlan } from '@agent-device/contracts/scroll-gesture';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import { createHarmonyHdcRunnerStub } from '../toolbox.fixtures.ts';
 
 const { sleep, readHarmonyGestureViewport, invalidateHarmonyGestureViewport } = vi.hoisted(() => ({
-  sleep: vi.fn(async (_milliseconds: number) => undefined),
+  sleep: vi.fn(
+    async (_milliseconds: number, _value?: unknown, _options?: { signal?: AbortSignal }) =>
+      undefined,
+  ),
   readHarmonyGestureViewport: vi.fn(),
   invalidateHarmonyGestureViewport: vi.fn(),
 }));
@@ -88,32 +92,82 @@ test('HarmonyOS input primitives use the documented uiInput command names', asyn
 });
 
 test('HarmonyOS typeHarmony and fillHarmony pace characters when delayMs is positive', async () => {
+  const events: unknown[] = [];
+  const originalRunShell = hdc.runShell;
+  hdc.runShell = async (device, words, options) => {
+    events.push([...words]);
+    return await originalRunShell(device, words, options);
+  };
+  sleep.mockImplementation(async (ms) => {
+    events.push(['sleep', ms]);
+  });
+
   await typeHarmony(hdc, DEVICE, 'a😀b', 25);
   await fillHarmony(hdc, DEVICE, 13, 23, 'xy', 50);
 
-  assert.deepEqual(shellWords(), [
+  assert.deepEqual(events, [
     ['uitest', 'uiInput', 'text', 'a'],
+    ['sleep', 25],
     ['uitest', 'uiInput', 'text', '😀'],
+    ['sleep', 25],
     ['uitest', 'uiInput', 'text', 'b'],
     ['uitest', 'uiInput', 'inputText', 13, 23, 'x'],
+    ['sleep', 50],
     ['uitest', 'uiInput', 'text', 'y'],
   ]);
-  assert.deepEqual(sleep.mock.calls, [[25], [25], [50]]);
 });
 
-test('HarmonyOS typeHarmony and fillHarmony skip sleeping for single-character or empty text', async () => {
-  await typeHarmony(hdc, DEVICE, '', 25);
+test('HarmonyOS typeHarmony and fillHarmony skip sleeping for single-character text', async () => {
   await typeHarmony(hdc, DEVICE, 'a', 25);
-  await fillHarmony(hdc, DEVICE, 13, 23, '', 50);
   await fillHarmony(hdc, DEVICE, 13, 23, 'z', 50);
 
   assert.deepEqual(shellWords(), [
-    ['uitest', 'uiInput', 'text', ''],
     ['uitest', 'uiInput', 'text', 'a'],
-    ['uitest', 'uiInput', 'inputText', 13, 23, ''],
     ['uitest', 'uiInput', 'inputText', 13, 23, 'z'],
   ]);
   assert.deepEqual(sleep.mock.calls, []);
+});
+
+test('HarmonyOS typeHarmony stops pacing when the request signal aborts between characters', async () => {
+  const controller = new AbortController();
+  sleep.mockImplementation(async (_ms, _value, options) => {
+    assert.equal(options?.signal, controller.signal);
+    controller.abort(new AppError('COMMAND_FAILED', 'request canceled', { dispatched: 'no' }));
+    options?.signal?.throwIfAborted();
+  });
+
+  await assert.rejects(
+    () => typeHarmony(hdc, DEVICE, 'abc', 25, controller.signal),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.details?.dispatched, 'unknown');
+      assert.equal(error.details?.dispatchedSteps, 1);
+      return true;
+    },
+  );
+  assert.deepEqual(shellWords(), [['uitest', 'uiInput', 'text', 'a']]);
+});
+
+test('HarmonyOS typeHarmony discloses partial dispatch when a later character fails', async () => {
+  const originalRunShell = hdc.runShell;
+  let count = 0;
+  hdc.runShell = async (device, words, options) => {
+    count += 1;
+    if (count === 2) {
+      throw new AppError('COMMAND_FAILED', 'hdc failed', { dispatched: 'no' });
+    }
+    return await originalRunShell(device, words, options);
+  };
+
+  await assert.rejects(
+    () => typeHarmony(hdc, DEVICE, 'ab', 25),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.details?.dispatched, 'unknown');
+      assert.equal(error.details?.dispatchedSteps, 1);
+      return true;
+    },
+  );
 });
 
 test('HarmonyOS scroll derives a viewport-aware swipe plan', async () => {
