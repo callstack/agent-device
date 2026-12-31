@@ -403,7 +403,7 @@ function swiftUiCellWithInsetButtonSnapshot() {
   ]);
 }
 
-test('runtime press on a ref in a complete snapshot names the child ref and kind in the hint', async () => {
+test('runtime press on a ref in a complete snapshot names the child ref in the hint', async () => {
   const taps: Point[] = [];
   const device = createInteractionDevice(swiftUiCellWithInsetButtonSnapshot(), {
     tap: async (_context, point) => {
@@ -421,7 +421,7 @@ test('runtime press on a ref in a complete snapshot names the child ref and kind
       assert.deepEqual(details?.competitorRefs, ['@e3']);
       assert.equal(
         details?.hint,
-        'Act on its interactive child @e3 button, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+        'Act on its interactive child @e3, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       return true;
     },

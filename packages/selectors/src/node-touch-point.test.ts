@@ -142,7 +142,7 @@ test('android reads its own field types', () => {
   assert.deepEqual(target, { kind: 'target', node: field });
 });
 
-test('covered_by_interactive_descendants hint lists up to 5 actionable child refs and kinds with overflow', () => {
+test('covered_by_interactive_descendants hint lists up to 5 actionable child refs with overflow', () => {
   const cell = child(1, {
     type: 'Cell',
     label: 'Account settings',
@@ -172,7 +172,7 @@ test('covered_by_interactive_descendants hint lists up to 5 actionable child ref
       assert.equal(details?.competitorCount, 7);
       assert.equal(
         details?.hint,
-        'Act on one of its interactive children: @e3 button, @e4 switch, @e5 button, @e6 button, @e7 button, +2 more, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+        'Act on one of its interactive children: @e3, @e4, @e5, @e6, @e7, +2 more, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
       );
       return true;
     },

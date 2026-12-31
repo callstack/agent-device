@@ -2,7 +2,7 @@ import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Point, SnapshotAddressableNode, SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { normalizeRect } from '@agent-device/kernel/rect-center';
-import { findNodeByRef, normalizeRef, snapshotNodeKind } from '@agent-device/kernel/snapshot';
+import { normalizeRef } from '@agent-device/kernel/snapshot';
 import {
   createSnapshotVisibility,
   isFillableType,
@@ -221,7 +221,6 @@ export function resolveNodeTouchPoint(
         competitorRefs: competitorRefBodies.map((ref) => `@${ref}`),
         competitorCount: resolution.competitorCount,
         hint: coveredByInteractiveDescendantsHint(
-          nodes,
           competitorRefBodies,
           resolution.competitorCount,
           request.competitorRefsActionable === true,
@@ -233,17 +232,12 @@ export function resolveNodeTouchPoint(
 }
 
 function coveredByInteractiveDescendantsHint(
-  nodes: SnapshotState['nodes'],
   competitorRefBodies: readonly string[],
   competitorCount: number,
   refsActionable: boolean,
 ): string {
-  if (!refsActionable) return GENERIC_COMPETITOR_HINT;
-  const items = competitorRefBodies.flatMap((ref) => {
-    const candidate = findNodeByRef(nodes, ref);
-    return candidate ? [`@${ref} ${snapshotNodeKind(candidate)}`] : [];
-  });
-  if (items.length === 0) return GENERIC_COMPETITOR_HINT;
+  if (!refsActionable || competitorRefBodies.length === 0) return GENERIC_COMPETITOR_HINT;
+  const items = competitorRefBodies.map((ref) => `@${ref}`);
   const remaining = Math.max(0, competitorCount - items.length);
   if (remaining > 0) items.push(`+${remaining} more`);
   const target =
