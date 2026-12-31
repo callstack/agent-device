@@ -164,6 +164,12 @@ startup is always stopped. If you shut that simulator down yourself while the ru
 losing its listener connection stops the retained runner. Idle retained runners also stop when their
 daemon shuts down gracefully.
 
+`close` keeps the runner of a CoreDevice iPhone or iPad in the same way, except a runner started with
+`--ios-xctestrun-file`. A retained runner stops after 5 idle minutes. Set
+`AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS` to change that time, or to `0` to disable the idle stop. On a
+CoreDevice iPhone or iPad, the runner also ends itself soon after that time when its daemon is gone or
+the device is unplugged, unless the idle stop is disabled. A new daemon stops a runner that an earlier daemon kept on the device.
+
 ## Wait for a slow or busy device
 
 A never-booted iOS Simulator can take several minutes to finish its first boot. Give `open` (or
