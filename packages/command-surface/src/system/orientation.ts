@@ -38,7 +38,7 @@ export const orientationCommandFacet = defineCommandFacet({
   effect: 'write',
   text: {
     summary: 'Set device orientation',
-    searchHint: 'rotate landscape',
+    searchHint: 'rotate',
   },
   metadata: orientationCommandMetadata,
   run: (client, input) => client.command.orientation(input),
