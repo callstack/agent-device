@@ -106,6 +106,8 @@ function findRemoteHostArgument(request: DaemonRequest): string | undefined {
     case 'install':
     case 'reinstall':
       return hasUpload ? undefined : 'appPath';
+    case 'media':
+      return hasUpload ? undefined : 'path';
     case 'push':
       return positionals[1] === undefined || isInlineJsonPayload(positionals[1])
         ? undefined

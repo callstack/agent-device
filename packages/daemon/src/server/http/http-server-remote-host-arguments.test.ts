@@ -116,6 +116,7 @@ const hostArgumentCases = [
       meta: { installSource: { kind: 'path', path: '/host/App.apk' } },
     },
   },
+  { field: 'path', request: { command: 'media', positionals: ['add', '/host/photo.jpg'] } },
   { field: 'payload', request: { command: 'push', positionals: ['com.example', '/host/p.json'] } },
   { field: 'payload', request: { command: 'push', positionals: ['com.example', '{p}.json'] } },
   {
@@ -186,6 +187,11 @@ test.each([
   {
     command: 'install',
     positionals: ['/client/App.app'],
+    meta: { uploadedArtifactId: 'upload-1' },
+  },
+  {
+    command: 'media',
+    positionals: ['add', '/client/photo.jpg'],
     meta: { uploadedArtifactId: 'upload-1' },
   },
   { command: 'push', positionals: ['com.example', '{"aps":{"alert":"hi"}}'] },

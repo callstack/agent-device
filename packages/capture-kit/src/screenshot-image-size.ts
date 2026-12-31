@@ -47,7 +47,8 @@ function validateJpegPixels(bytes: Buffer, label: string, maxPixels: number): vo
   }
 }
 
-function* jpegSegments(
+/** The segments between the start of a JPEG and its first scan. A segment that is cut off ends the walk. */
+export function* jpegSegments(
   bytes: Buffer,
 ): Generator<{ marker: number; offset: number; length: number }> {
   let offset = 2;

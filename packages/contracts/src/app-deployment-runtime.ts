@@ -70,6 +70,12 @@ export type PullAppGroupFileInput = Readonly<{
   appBundleId?: string;
 }>;
 
+/** One photo on the daemon host, checked by the daemon: `extension` states what the bytes hold. */
+export type AddMediaInput = Readonly<{ path: string; name: string; extension: 'jpg' | 'png' }>;
+
+/** The name the gallery holds the photo under. */
+export type AddMediaResult = Readonly<{ fileName: string }>;
+
 export type AppUninstallInput = Readonly<{ app: string }>;
 
 /** `wasInstalled: false` means the target names no installed app, so nothing was removed. */
@@ -85,6 +91,7 @@ export type AppDeploymentRuntimeOperations = Readonly<{
   deployMaterializedApp(input: DeployMaterializedAppInput): Promise<AppDeploymentResult>;
   sendPushNotification(input: PushNotificationInput): Promise<PushNotificationResult>;
   pullAppGroupFile(input: PullAppGroupFileInput): Promise<void>;
+  addMedia(input: AddMediaInput): Promise<AddMediaResult>;
   uninstallApp(input: AppUninstallInput): Promise<AppUninstallResult>;
 }>;
 

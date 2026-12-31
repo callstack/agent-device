@@ -390,6 +390,16 @@ test('telephony action events name the simulated event and carry neither number 
   assert.equal(serialized.includes('private msg'), false);
 });
 
+test('a media action event carries neither the path nor the file name', () => {
+  const media = action(
+    'media',
+    { action: 'add', platform: 'ios', fileName: 'private.jpg' },
+    { positionals: ['add', '/Users/me/private.jpg'] },
+  );
+  assert.equal(buildActionSummary(media), 'Added a photo to the gallery');
+  assert.equal(JSON.stringify(buildActionDetails(media)).includes('private'), false);
+});
+
 test('a cancelled multi-finger tap series records its kind and how many repetitions completed', () => {
   const tap = action('gesture', {
     kind: 'tap',

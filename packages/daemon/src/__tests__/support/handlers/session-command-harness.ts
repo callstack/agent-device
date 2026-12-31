@@ -2,6 +2,8 @@ import { createPlatformRequestScope } from '../../../core/platform-request-scope
 import { handleSessionCommands as handleProductionSessionCommands } from '../../../sessions/handlers/session.ts';
 import type { SessionCommandInput } from '../../../sessions/handlers/session-command-input.ts';
 import type {
+  AddMediaInput,
+  AddMediaResult,
   AppDeploymentInput,
   AppDeploymentResult,
   DeployMaterializedAppInput,
@@ -69,6 +71,9 @@ export const mockDeployMaterializedAppRuntime = vi.fn(
 export const mockPushNotificationRuntime = vi.fn(
   async (_input: PushNotificationInput): Promise<PushNotificationResult> => ({}),
 );
+export const mockAddMediaRuntime = vi.fn(
+  async (_input: AddMediaInput): Promise<AddMediaResult> => ({ fileName: 'photo.jpg' }),
+);
 export const mockUninstallAppRuntime = vi.fn(
   async (_input: AppUninstallInput): Promise<AppUninstallResult> => ({ wasInstalled: false }),
 );
@@ -103,6 +108,8 @@ beforeEach(() => {
   mockDeployMaterializedAppRuntime.mockResolvedValue({});
   mockPushNotificationRuntime.mockReset();
   mockPushNotificationRuntime.mockResolvedValue({});
+  mockAddMediaRuntime.mockReset();
+  mockAddMediaRuntime.mockResolvedValue({ fileName: 'photo.jpg' });
   mockUninstallAppRuntime.mockReset();
   mockUninstallAppRuntime.mockResolvedValue({ wasInstalled: false });
   mockBindDeviceRuntime.mockClear();
@@ -171,6 +178,7 @@ function readinessFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperati
       materializeAppSource: operationAvailability(deployment.source),
       deployMaterializedApp: operationAvailability(deployment.source),
       sendPushNotification: operationAvailability(deployment.push),
+      addMedia: operationAvailability(deployment.push),
       uninstallApp: operationAvailability(deployment.uninstall),
       appState: operationAvailability(device.platform === 'android'),
       ensureReady: operationAvailability(device.appleOs !== 'watchos'),
@@ -260,6 +268,11 @@ async function readinessBinding(
       ...(facts.operations.sendPushNotification.available
         ? {
             sendPushNotification: async (input) => await mockPushNotificationRuntime(input),
+          }
+        : {}),
+      ...(facts.operations.addMedia.available
+        ? {
+            addMedia: async (input) => await mockAddMediaRuntime(input),
           }
         : {}),
       ...(facts.operations.uninstallApp.available

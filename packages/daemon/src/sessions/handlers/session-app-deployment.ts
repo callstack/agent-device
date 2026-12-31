@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AppDeploymentResult } from '@agent-device/contracts/app-deployment-runtime';
 import type { AppUninstallResponse } from '@agent-device/contracts/client';
+import type { DeviceReadinessRuntimeOperations } from '@agent-device/contracts/device-readiness-runtime';
 import {
   deployAppUse,
   pullAppGroupFileUse,
@@ -156,11 +157,33 @@ export async function handleAppDeploymentCommand(params: {
   }
 }
 
+export async function readyDeviceForDispatch(
+  params: RuntimeCommandHandlerParams,
+  ref: SessionRef | undefined,
+  ensureReady: DeviceReadinessRuntimeOperations['ensureReady'],
+): Promise<void> {
+  const { req, sessionName, sessionStore } = params;
+  await ensureReady({
+    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+      sessionStore,
+      sessionName,
+      workspace: requestCwd(req, params.host),
+      command: req.command,
+      callerCwd: req.meta?.cwd,
+      deviceShutdownDenied: params.deviceShutdownDenied === true,
+    }),
+  });
+  // ADR 0014: a dispatch may change the visible surface. Keep an admission failure
+  // non-destructive, but expire immediately before dispatch so an attempted provider operation
+  // that fails after crossing the side-effect seam cannot leave stale refs authorized.
+  if (ref) expireRefFrame(sessionStore.requireCurrent(ref));
+}
+
 export async function handlePushNotificationCommand(
   params: RuntimeCommandHandlerParams,
   ref?: SessionRef,
 ): Promise<DaemonResponse> {
-  const { req, sessionName, sessionStore } = params;
+  const { req, sessionStore } = params;
   const session = ref?.session;
   const flags = req.flags ?? {};
   const guard = requireSessionOrExplicitSelector('push', session, flags);
@@ -195,20 +218,7 @@ export async function handlePushNotificationCommand(
     device,
     readySendPushNotificationUse,
   );
-  await runtime.operations.ensureReady({
-    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
-      sessionStore,
-      sessionName,
-      workspace: requestCwd(req, params.host),
-      command: req.command,
-      callerCwd: req.meta?.cwd,
-      deviceShutdownDenied: params.deviceShutdownDenied === true,
-    }),
-  });
-  // ADR 0014: a notification dispatch may change the visible surface. Keep an admission failure
-  // non-destructive, but expire immediately before dispatch so an attempted provider operation
-  // that fails after crossing the side-effect seam cannot leave stale refs authorized.
-  if (ref) expireRefFrame(sessionStore.requireCurrent(ref));
+  await readyDeviceForDispatch(params, ref, runtime.operations.ensureReady);
   const result = await runtime.operations.sendPushNotification({ appId, payload });
   const data = isIosFamily(device)
     ? withSuccessText({ platform: 'ios', bundleId: appId }, `Pushed notification to ${appId}`)

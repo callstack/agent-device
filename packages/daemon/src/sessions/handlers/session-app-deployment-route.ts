@@ -14,6 +14,7 @@ import {
   handleUninstallCommand,
 } from './session-app-deployment.ts';
 import { handleInstallFromSourceDeploymentCommand } from './session-app-source-deployment.ts';
+import { handleMediaCommand } from './session-media.ts';
 
 /** The canonical install-family descriptors share one daemon route boundary. */
 export async function handleSessionAppDeploymentCommand(params: {
@@ -71,8 +72,9 @@ export async function handleSessionAppDeploymentCommand(params: {
       platformServices,
     });
   }
-  if (req.command === 'push' || req.command === 'pull') {
+  if (req.command === 'push' || req.command === 'pull' || req.command === 'media') {
     const sessionRef = sessionStore.lookup(sessionName);
+    if (req.command === 'media') return await handleMediaCommand(params, sessionRef);
     if (req.command === 'push') {
       return await handlePushNotificationCommand(
         {

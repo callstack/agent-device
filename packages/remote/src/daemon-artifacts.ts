@@ -20,7 +20,6 @@ import {
 } from '@agent-device/kernel/errors';
 import { assertScriptTargetVacant, resolveScriptDestination } from '@agent-device/host-kit/file';
 import { portableArtifactFileName } from '@agent-device/host-kit/path-resolution';
-import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import {
   appendRecordingExtensionWhenMissing,
   recordingExtensionForPlatform,
@@ -28,7 +27,7 @@ import {
 import { parsePerfRuntimeRequest } from '@agent-device/capture-kit/perf-runtime-plan';
 import type { RemoteArtifactRequest } from './artifact-download.ts';
 import type { SessionScriptDelivery } from './session-script-destination.ts';
-import { uploadArtifact } from './upload-client.ts';
+import { uploadRequestFile, uploadRequestPhoto } from './upload-client.ts';
 import { withUploadPreparationDeadline, type UploadHandoff } from './upload-stream.ts';
 import { createStderrUploadProgressReporter, type UploadProgressSink } from './upload-progress.ts';
 
@@ -61,6 +60,7 @@ const ARTIFACT_UPLOAD_COMMANDS: ReadonlySet<string> = new Set([
   'install',
   'reinstall',
   'install_source',
+  'media',
 ]);
 
 /** Whether preparing this request for a remote daemon can upload an artifact before its RPC. */
@@ -141,6 +141,16 @@ async function prepareRemoteRequestArtifactsWithinBudget(
       clientArtifactPaths,
     });
 
+  if (req.command === 'media') {
+    uploadedArtifactId = await uploadRequestPhoto({
+      req,
+      endpoint: info,
+      onProgress: uploadProgress,
+      signal,
+      host,
+    });
+    return baseResult();
+  }
   if (req.command !== 'install' && req.command !== 'reinstall') return baseResult();
   const installPackageResult = await prepareRemoteInstallPackage(
     req,
@@ -208,17 +218,12 @@ async function prepareRemoteInstallPackage(
   const localPath = resolveLocalInstallPath(rawPath, req.meta?.cwd, host);
   if (!localPath) return undefined;
 
-  return await uploadArtifact({
-    env: host.env,
-    localPath,
-    baseUrl: info.baseUrl!,
-    token: info.token,
-    handoff: info.uploadHandoff,
-    platform: req.flags?.platform,
-    leaseId: leaseScopeFromRequest(req).leaseId,
-    tenantId: leaseScopeFromRequest(req).tenantId,
+  return await uploadRequestFile(localPath, {
+    req,
+    endpoint: info,
     onProgress,
     signal,
+    host,
   });
 }
 
@@ -323,17 +328,12 @@ async function prepareRemoteInstallSource(
     };
   }
 
-  const uploadedArtifactId = await uploadArtifact({
-    env: host.env,
-    localPath,
-    baseUrl: info.baseUrl!,
-    token: info.token,
-    handoff: info.uploadHandoff,
-    platform: req.flags?.platform,
-    leaseId: leaseScopeFromRequest(req).leaseId,
-    tenantId: leaseScopeFromRequest(req).tenantId,
+  const uploadedArtifactId = await uploadRequestFile(localPath, {
+    req,
+    endpoint: info,
     onProgress,
     signal,
+    host,
   });
   return {
     installSource: {

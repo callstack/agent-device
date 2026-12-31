@@ -1,6 +1,9 @@
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import { randomUUID } from 'node:crypto';
+import type { DaemonWireRequest } from '@agent-device/contracts/command';
+import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import { AppError, toAppErrorCode } from '@agent-device/kernel/errors';
+import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import {
   buildDaemonHttpAuthHeaders,
   buildDaemonHttpLeaseHeaders,
@@ -555,4 +558,41 @@ async function finalizeDirectUpload(options: {
     throw new AppError('COMMAND_FAILED', 'Invalid upload finalize response');
   }
   return parsed.uploadId;
+}
+
+type RequestUpload = Readonly<{
+  req: Omit<DaemonWireRequest, 'token'>;
+  endpoint: Readonly<{ baseUrl?: string; token: string; uploadHandoff?: UploadHandoff }>;
+  onProgress: UploadProgressSink | undefined;
+  signal: AbortSignal;
+  host: HostEnvironment;
+}>;
+
+export async function uploadRequestFile(
+  localPath: string,
+  { req, endpoint, onProgress, signal, host }: RequestUpload,
+): Promise<string> {
+  const { leaseId, tenantId } = leaseScopeFromRequest(req);
+  return await uploadArtifact({
+    env: host.env,
+    localPath,
+    baseUrl: endpoint.baseUrl!,
+    token: endpoint.token,
+    handoff: endpoint.uploadHandoff,
+    platform: req.flags?.platform,
+    leaseId,
+    tenantId,
+    onProgress,
+    signal,
+  });
+}
+
+export async function uploadRequestPhoto(upload: RequestUpload): Promise<string | undefined> {
+  const { req, host } = upload;
+  const photoPath = req.positionals?.[1];
+  if (!photoPath) return undefined;
+  const localPath = resolveUserPath(photoPath, { cwd: req.meta?.cwd ?? host.cwd, env: host.env });
+  const { requirePhotoFile } = await import('@agent-device/capture-kit/photo-file');
+  await requirePhotoFile(localPath);
+  return await uploadRequestFile(localPath, upload);
 }
