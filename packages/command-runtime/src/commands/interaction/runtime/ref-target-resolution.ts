@@ -54,6 +54,8 @@ type RefResolution = {
    * Absent for a caller-carried node (#1654), which no reconciliation of this module chose.
    */
   adoptedFrom?: RefObservationSource;
+  /** True only when `tree` is the caller's still-active complete ref frame (ADR 0014). */
+  competitorRefsActionable?: boolean;
 };
 
 /**
@@ -103,6 +105,7 @@ async function readRefResolution(
     ...(capture.adoptedFrom ? { adoptedFrom: capture.adoptedFrom } : {}),
     resolved: capture.resolved,
     completeTree: capture.completeTree,
+    competitorRefsActionable: capture.competitorRefsActionable,
   };
 }
 
@@ -112,9 +115,10 @@ export async function resolveRefInteractionTarget(
   target: Extract<InteractionRequestTarget, { kind: 'ref' }>,
   params: ResolveInteractionTargetParams,
 ): Promise<ResolvedInteractionTarget> {
-  const { tree, keyboard, resolved, adoptedFrom, completeTree } = params.preresolvedTarget
-    ? adoptPreresolvedRefTarget(target, params.preresolvedTarget)
-    : await readRefResolution(runtime, options, target);
+  const { tree, keyboard, resolved, adoptedFrom, completeTree, competitorRefsActionable } =
+    params.preresolvedTarget
+      ? adoptPreresolvedRefTarget(target, params.preresolvedTarget)
+      : await readRefResolution(runtime, options, target);
   const nodes = tree.nodes;
   // #1542: point/response read from the returned (possibly rescue-patched) node.
   const { node: visibleNode, tapPoint: point } = await runInteractionPipelineStages({
@@ -142,6 +146,7 @@ export async function resolveRefInteractionTarget(
         invalidMessage: `Ref ${target.ref} has no usable bounds`,
         blockedTargetLabel: `Ref ${target.ref}`,
         blockedTargetDetails: { ref: `@${normalizeRef(target.ref) ?? node.ref}` },
+        competitorRefsActionable: competitorRefsActionable === true,
       }),
   });
   const targetResolution: ResolvedInteractionTarget = {
@@ -168,6 +173,7 @@ type RefObservationReconciliation = InteractionSnapshot & {
   resolved: ResolvedRefNode;
   /** Which of the candidate trees `resolved.node` was read from: what the rule chose. */
   adoptedFrom: RefObservationSource;
+  competitorRefsActionable?: boolean;
   completeTree?: readonly RawSnapshotNode[];
 };
 
@@ -198,7 +204,11 @@ async function resolveSnapshotForRef(
     fallbackLabel,
     authorized: outcome.resolved,
   });
-  return { ...capture, completeTree: readSnapshotCompleteTree(frameTree.nodes) };
+  return {
+    ...capture,
+    competitorRefsActionable: capture.snapshot === frameTree && session.refFrameComplete !== false,
+    completeTree: readSnapshotCompleteTree(frameTree.nodes),
+  };
 }
 
 /**
