@@ -251,8 +251,10 @@ function convertFillAction(
 }
 
 function convertTypeAction(action: SessionAction): ConvertedAction {
-  const [text] = action.positionals;
-  if (text === undefined) return { kind: 'unsupported', message: 'type requires text' };
+  if (action.positionals.length === 0) {
+    return { kind: 'unsupported', message: 'type requires text' };
+  }
+  const text = action.positionals.join(' ');
   const eraseCount = readBackspaceCount(text);
   if (eraseCount !== null) return { kind: 'commands', commands: [{ eraseText: eraseCount }] };
   return { kind: 'commands', commands: [{ inputText: text }] };
