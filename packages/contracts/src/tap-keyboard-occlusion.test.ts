@@ -295,6 +295,21 @@ test('a captured assistant action remains tappable when projection removes its h
   );
 });
 
+test('a coordinate on a projected UIKit button is clear only with keyboard ownership', () => {
+  const viewport = { x: 0, y: 0, width: 390, height: 844 };
+  const rect = { x: 200, y: 560, width: 100, height: 36 };
+  const verdict = (keyboardOwned: boolean, x: number) =>
+    resolveKeyboardTapOcclusion({
+      nodes: [{ index: 0, type: 'Other', role: 'UIButton', keyboardOwned, rect }],
+      viewport,
+      point: { x, y: 578 },
+      keyboard: { kind: 'visible', frame: { x: 0, y: 556, width: 390, height: 288 } },
+    }).kind;
+  assert.equal(verdict(true, 250), 'clear');
+  assert.equal(verdict(false, 250), 'occluded');
+  assert.equal(verdict(true, 150), 'occluded');
+});
+
 test('only a complete tree with the whole non-hittable keyboard below the viewport proves dismissal', () => {
   const viewport = { x: 0, y: 0, width: 402, height: 874 };
   const rect = { x: 0, y: 918, width: 402, height: 226 };

@@ -307,7 +307,10 @@ function collectKeyboardControlRects(nodes: readonly RawSnapshotNode[]): Rect[] 
     (node) =>
       isKeyboardSurfaceNode(node) ||
       (node.keyboardOwned === true &&
-        [node.type, node.role].some((value) => normalizeType(value ?? '') === 'button')),
+        [node.type, node.role].some((value) => {
+          const type = normalizeType(value ?? '');
+          return type === 'button' || type === 'uibutton';
+        })),
   );
   const planeIndices = collectKeyboardPlaneIndices(nodes, surfaceNodes);
   return usableRects(surfaceNodes.filter((node) => !planeIndices.has(node.index)));
