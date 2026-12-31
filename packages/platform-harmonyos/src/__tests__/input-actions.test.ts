@@ -149,6 +149,7 @@ test('HarmonyOS typeHarmony stops pacing when the request signal aborts between 
     },
   );
   assert.deepEqual(shellWords(), [['uitest', 'uiInput', 'text', 'a']]);
+  assert.equal(hdc.calls[0]?.options.signal, controller.signal);
 });
 
 test('HarmonyOS typeHarmony discloses partial dispatch when a later character fails', async () => {

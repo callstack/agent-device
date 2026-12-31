@@ -6,6 +6,7 @@ import {
   buildScrollGesturePlan,
 } from '@agent-device/contracts/scroll-gesture';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { ShellWord } from '@agent-device/kernel/device-shell';
 import {
   AppError,
   createRequestCanceledError,
@@ -53,22 +54,19 @@ export async function longPressHarmony(
 async function sendPacedHarmonyText(
   hdc: HarmonyHdcRunner,
   device: DeviceInfo,
+  firstCommand: readonly ShellWord[],
   text: string,
   delayMs: number,
-  sendFirst: (chunk: string) => Promise<unknown>,
   signal?: AbortSignal,
 ): Promise<void> {
   const [first = '', ...rest] = delayMs > 0 ? Array.from(text) : [text];
-  const runOptions = signal ? { signal } : undefined;
   let dispatchedSteps = 0;
   try {
-    signal?.throwIfAborted();
-    await sendFirst(first);
+    await hdc.runShell(device, [...firstCommand, first], { signal });
     dispatchedSteps += 1;
     for (const char of rest) {
       await sleep(delayMs, undefined, { signal });
-      signal?.throwIfAborted();
-      await hdc.runShell(device, ['uitest', 'uiInput', 'text', char], runOptions);
+      await hdc.runShell(device, ['uitest', 'uiInput', 'text', char], { signal });
       dispatchedSteps += 1;
     }
   } catch (error) {
@@ -89,15 +87,7 @@ export async function typeHarmony(
   delayMs = 0,
   signal?: AbortSignal,
 ): Promise<void> {
-  const runOptions = signal ? { signal } : undefined;
-  await sendPacedHarmonyText(
-    hdc,
-    device,
-    text,
-    delayMs,
-    (chunk) => hdc.runShell(device, ['uitest', 'uiInput', 'text', chunk], runOptions),
-    signal,
-  );
+  await sendPacedHarmonyText(hdc, device, ['uitest', 'uiInput', 'text'], text, delayMs, signal);
 }
 
 export async function fillHarmony(
@@ -111,13 +101,12 @@ export async function fillHarmony(
 ): Promise<void> {
   // `inputText` focuses the exact point before writing. It is the supported API 24
   // path and avoids relying on desktop-only Ctrl+A key aliases.
-  const runOptions = signal ? { signal } : undefined;
   await sendPacedHarmonyText(
     hdc,
     device,
+    ['uitest', 'uiInput', 'inputText', x, y],
     text,
     delayMs,
-    (chunk) => hdc.runShell(device, ['uitest', 'uiInput', 'inputText', x, y, chunk], runOptions),
     signal,
   );
 }
