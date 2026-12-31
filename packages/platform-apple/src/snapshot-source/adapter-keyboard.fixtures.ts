@@ -49,10 +49,12 @@ export const ADAPTER_KEYBOARD_CASES: readonly Readonly<{
   name: string;
   windows: readonly Record<string, unknown>[];
   truncated: boolean;
+  hasKeyboardButton?: true;
   keyboard: Record<string, unknown>;
 }>[] = [
   {
     name: 'a docked keyboard',
+    hasKeyboardButton: true,
     windows: [DOCKED_KEYBOARD_WINDOW],
     truncated: false,
     keyboard: {
@@ -98,9 +100,21 @@ export const ADAPTER_KEYBOARD_CASES: readonly Readonly<{
     truncated: false,
     keyboard: notObserved,
   },
+  {
+    name: 'a prediction view without an assistant bar',
+    hasKeyboardButton: true,
+    windows: [
+      guestNode('UIRemoteKeyboardWindow', APP_FRAME, [
+        guestNode('TUIPredictionView', ASSISTANT_FRAME, [guestNode('UIButton', ASSISTANT_FRAME)]),
+      ]),
+    ],
+    truncated: false,
+    keyboard: notObserved,
+  },
   // A minimized or hardware keyboard leaves only its assistant bar.
   {
     name: 'an assistant bar without keys',
+    hasKeyboardButton: true,
     windows: [
       guestNode('UIRemoteKeyboardWindow', APP_FRAME, [
         guestNode('TUISystemInputAssistantView', ASSISTANT_FRAME, [

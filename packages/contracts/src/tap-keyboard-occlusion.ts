@@ -123,8 +123,12 @@ function isKeyboardSurfaceNode(node: RawSnapshotNode): boolean {
 }
 
 /** Keyboard hosts whose descendants are part of the tap surface. */
-function isKeyboardSubtreeHost(node: RawSnapshotNode): boolean {
-  return isKeyboardAnchorNode(node) || hasIosKeyboardRole(node, IOS_KEYBOARD_SUBTREE_CHROME_ROLES);
+export function isKeyboardSubtreeHost(node: RawSnapshotNode): boolean {
+  return (
+    isKeyboardAnchorNode(node) ||
+    hasIosKeyboardRole(node, IOS_KEYBOARD_SUBTREE_CHROME_ROLES) ||
+    hasIosKeyboardRole(node, IOS_KEYBOARD_CHROME_MARKER_ROLES)
+  );
 }
 
 /** Tap-surface membership includes app controls hosted by the keyboard; settle ownership is separate. */
@@ -135,7 +139,6 @@ export function isKeyboardSurfaceControl(
   if (
     isKeyboardSurfaceNode(node) ||
     hasIosKeyboardRole(node, IOS_KEYBOARD_SETTLE_CHROME_ROLES) ||
-    hasIosKeyboardRole(node, IOS_KEYBOARD_CHROME_MARKER_ROLES) ||
     isKeyboardSubtreeHost(node)
   )
     return true;
@@ -145,7 +148,6 @@ export function isKeyboardSurfaceControl(
     visited.add(parentIndex);
     const parent = byIndex.get(parentIndex);
     if (!parent) return false;
-    if (hasIosKeyboardRole(parent, IOS_KEYBOARD_CHROME_MARKER_ROLES)) return true;
     if (isKeyboardSubtreeHost(parent)) return true;
     parentIndex = parent.parentIndex;
   }

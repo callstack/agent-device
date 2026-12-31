@@ -1,6 +1,7 @@
 import { AppError } from '@agent-device/kernel/errors';
 import {
   isKeyboardSurfaceControl,
+  isKeyboardSubtreeHost,
   observeCompleteTreeKeyboard,
 } from '@agent-device/contracts/tap-keyboard-occlusion';
 import type {
@@ -253,8 +254,8 @@ function createAcquisition(
       windows: decoded.unresolvedCoordinateSpaceWindows,
     });
   }
-  // Projection can remove the assistant host while keeping its app-provided controls.
-  const keyboardTree = decoded.nodes.some((node) => node.role === 'TUISystemInputAssistantView')
+  // Projection can remove a keyboard host while keeping its app-provided controls.
+  const keyboardTree = decoded.nodes.some(isKeyboardSubtreeHost)
     ? new Map(decoded.nodes.map((node) => [node.index, node] as const))
     : undefined;
   const nodes = Object.freeze(
