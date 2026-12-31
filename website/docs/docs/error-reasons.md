@@ -563,6 +563,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `scroll_max_passes_invalid` | `--max-passes` is not an integer inside its range. |
 | `scroll_until_pass_limit` | `--until` used all its passes before the selector was visible. |
 | `scroll_until_edge_reached` | `--until` reached the end of the content before the selector was visible. |
+| `tap_keyboard_occludes_target` | On iOS, `scroll down --until` stopped making progress while the measured or tree-derived keyboard frame still covered the match. End editing and retry. |
 | `scroll_until_no_progress` | The `--until` gestures did not move the content. |
 | `scroll_until_capture_unreadable` | `--until` could not read the screen between passes. |
 | `scroll_until_app_not_foreground` | On Android, `--until` saw the launcher, or the foreground app changed between passes. |
