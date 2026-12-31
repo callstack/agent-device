@@ -2,7 +2,6 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <TargetConditionals.h>
 #import <mach/mach_time.h>
-#import <dlfcn.h>
 #import "RunnerSimulatorHIDSender.h"
 
 // Simulator HID dispatch from inside the simulator: a tap, controlled scroll or edge swipe,

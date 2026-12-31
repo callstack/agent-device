@@ -582,7 +582,7 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     detail: 'packaged runner sources must drop eligible comments and keep checkout line numbers',
     owns: (file) =>
       file.startsWith('apple/runner/') ||
-      file === 'apple/snapshot-bridge/ForegroundApplicationGeometry.h' ||
+      file.startsWith('apple/snapshot-bridge/') ||
       isSimulatorInputHeader(file) ||
       file === 'scripts/package-apple-runner-source.mjs' ||
       file === 'scripts/strip-swift-comments.mjs',

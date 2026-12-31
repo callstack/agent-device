@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { parse } from 'yaml';
+import { RUNNER_SHARED_SOURCES } from '@agent-device/apple-runner';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import {
   selectAppleBridgeProof,
@@ -522,12 +523,7 @@ function cacheInputs(action: string, stepId = 'source-hash'): string[] {
 
 type WorkflowStep = { run?: string; with?: { gate?: string } };
 
-/**
- * Index of the first workflow step matching a predicate, counted across every job in file order,
- * or -1. Steps are located by the command they run or the gate they invoke rather than by their
- * title, and through the same YAML parser the assertions below already use, so a step renamed for
- * scope reasons — or a `run:` block reindented — is not mistaken for a sequencing regression.
- */
+// Match commands across jobs in file order so step renames do not affect sequencing checks.
 function workflowStepIndex(workflow: string, matches: (step: WorkflowStep) => boolean): number {
   const doc = parse(workflow) as {
     jobs?: Record<string, { steps?: WorkflowStep[] }>;
@@ -592,10 +588,7 @@ function appleRunnerBuildAction(): {
   return { text: action, steps: doc.runs.steps, inputs: doc.inputs ?? {} };
 }
 
-/**
- * The metadata writer resolves the build identity from these two values, so a job that omitted
- * them must be refused when it starts rather than at re-publish time, after a full build.
- */
+// Reject missing build identity before paying for the build.
 test('the Apple runner build action requires the identity its metadata writer reads', () => {
   const { inputs } = appleRunnerBuildAction();
   expect(inputs['xcuitest-platform']).toEqual({
@@ -624,6 +617,16 @@ test('Apple runner build cache uses only declared source and schema hashes', () 
   // another identity, so the cache is exact-match only and the source hash must be in the key.
   expect(steps[restoreIndex]?.with?.key).toContain('steps.source-hash.outputs.value');
   expect(steps[restoreIndex]?.with?.['restore-keys']).toBeUndefined();
+  const inputs = cacheInputs(text);
+  for (const [directory, files] of Object.entries(RUNNER_SHARED_SOURCES)) {
+    for (const file of files) {
+      const source = `apple/${directory}/${file}`;
+      expect(
+        inputs.some((pattern) => path.posix.matchesGlob(source, pattern)),
+        source,
+      ).toBe(true);
+    }
+  }
   expect(cacheInputs(text)).not.toContain('scripts/patch-xcuitest-runner-icon.ts');
 });
 
