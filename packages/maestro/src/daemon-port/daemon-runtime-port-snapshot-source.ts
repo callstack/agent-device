@@ -23,12 +23,19 @@ export function createDaemonMaestroSnapshotSource(
         observationIdentity?: MaestroObservationIdentity;
       }
     | undefined;
-  let primed: { generation: number; snapshot: SnapshotState } | undefined;
+  let primed: { generation: number; snapshot: SnapshotState; primedAt: number } | undefined;
   let invalidatedBaseline: { generation: number; snapshot: SnapshotState } | undefined;
   let stabilityBaseline: { generation: number; snapshot: SnapshotState } | undefined;
   let stabilityRequiredGeneration: number | undefined;
   let nextObservationIdentity = 0;
   let hierarchyCaptures = 0;
+
+  const prime = (generation: number, snapshot: SnapshotState): void => {
+    primed = { generation, snapshot, primedAt: options.dependencies.now() };
+  };
+  // A lookup with no budget left captures once, so that capture must show the current screen.
+  const primedIsCurrent = (primedAt: number): boolean =>
+    options.dependencies.now() - primedAt < MAESTRO_RUNTIME_ADAPTER_POLICY.settleTimeoutMs;
 
   const captureFresh: MaestroSnapshotReader = async (context) => {
     hierarchyCaptures += 1;
@@ -44,7 +51,7 @@ export function createDaemonMaestroSnapshotSource(
   };
 
   const capture: MaestroSnapshotReader = async (context) => {
-    if (primed?.generation === context.generation) {
+    if (primed?.generation === context.generation && primedIsCurrent(primed.primedAt)) {
       const snapshot = primed.snapshot;
       primed = undefined;
       cached = { generation: context.generation, snapshot };
@@ -99,9 +106,7 @@ export function createDaemonMaestroSnapshotSource(
       invalidatedBaseline = undefined;
       primed = undefined;
     },
-    prime: (generation, snapshot) => {
-      primed = { generation, snapshot };
-    },
+    prime,
     settlePending: async (context) => {
       if (stabilityRequiredGeneration === undefined) return undefined;
       if (stabilityRequiredGeneration !== context.generation) {
@@ -121,7 +126,7 @@ export function createDaemonMaestroSnapshotSource(
       });
       stabilityRequiredGeneration = undefined;
       stabilityBaseline = undefined;
-      primed = { generation: context.generation, snapshot: stable.snapshot };
+      prime(context.generation, stable.snapshot);
       return stable;
     },
   };

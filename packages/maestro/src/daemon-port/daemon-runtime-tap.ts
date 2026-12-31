@@ -40,7 +40,9 @@ export async function resolveDaemonMaestroTarget(params: {
   allowObservationReuse?: boolean;
 }): Promise<MaestroTargetMatch> {
   const { input, context, snapshots, options } = params;
-  const deadline = options.dependencies.now() + input.timeoutMs;
+  const startedAt = options.dependencies.now();
+  const deadline = startedAt + input.timeoutMs;
+  const recoveryDeadline = startedAt + (input.recoveryTimeoutMs ?? input.timeoutMs);
   let currentSnapshot =
     params.allowObservationReuse === false ? undefined : snapshots.reuseObservation(context);
   while (true) {
@@ -48,7 +50,7 @@ export async function resolveDaemonMaestroTarget(params: {
     const reusedObservation = currentSnapshot !== undefined;
     currentSnapshot ??= await captureRetriableMaestroSnapshot(
       { context, snapshot: snapshots.capture, dependencies: options.dependencies },
-      deadline,
+      recoveryDeadline,
     );
     await options.assertSnapshotScreenOrigin(currentSnapshot.nodes, 'Maestro selector target');
     const match = resolveTypedMaestroTarget({
@@ -199,7 +201,10 @@ async function dispatchTapTarget(
     } catch (error) {
       if (!isAtomicSelectorFallbackError(error)) throw error;
       const refreshed = await resolveDaemonMaestroTarget({
-        input: resolution.query,
+        input: {
+          ...resolution.query,
+          timeoutMs: resolution.query.recoveryTimeoutMs ?? resolution.query.timeoutMs,
+        },
         context,
         snapshots,
         options,

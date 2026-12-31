@@ -77,6 +77,8 @@ export type MaestroRuntimeRequest = {
   appId?: string;
   generation: number;
   cachedObservation?: MaestroObservation;
+  /** What the last interaction left of the optional target lookup. Absent: all of it. */
+  optionalTargetTimeoutMs?: number;
   invalidateObservation(): void;
   signal?: AbortSignal;
 };
@@ -84,6 +86,8 @@ export type MaestroRuntimeRequest = {
 export type MaestroObservationRequest = {
   condition: MaestroObservationCondition;
   timeoutMs: number;
+  /** Bounds the retries of a failed screen read when `timeoutMs` was reduced below it. */
+  recoveryTimeoutMs?: number;
   generation: number;
   env: Readonly<Record<string, string>>;
   cachedObservation?: MaestroObservation;

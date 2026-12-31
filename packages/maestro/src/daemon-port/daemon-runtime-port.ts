@@ -169,6 +169,7 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
       await observeTypedMaestroCondition({
         condition: input.condition,
         timeoutMs: input.timeoutMs,
+        recoveryTimeoutMs: input.recoveryTimeoutMs,
         context,
         snapshot: snapshots.capture,
         dependencies: options.dependencies,

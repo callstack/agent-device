@@ -535,6 +535,7 @@ describe('executeMaestroProgram', () => {
     await executeMaestroProgram(program, port, {
       platform: 'ios',
       signal: controller.signal,
+      now: () => 0,
     });
 
     expect(observe.mock.calls.map(([request]) => request.timeoutMs)).toEqual([

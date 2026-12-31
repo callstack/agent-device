@@ -17,6 +17,7 @@ import {
   resolveCommand,
   resolveNumeric,
 } from './engine-flow.ts';
+import type { MaestroInteractionClock } from './interaction-clock.ts';
 import type { MaestroRunFlowCondition } from './program-ir.ts';
 import type {
   MaestroEngineOptions,
@@ -39,6 +40,7 @@ export type MaestroReplayPlanExecutionState = {
   readonly options: MaestroEngineOptions;
   readonly context: MaestroExecutionContext;
   readonly timing: MaestroCompatibilityTimingPolicy;
+  readonly clock: MaestroInteractionClock;
   readonly artifacts: Set<string>;
   readonly warnings: string[];
   executed: number;
@@ -73,7 +75,9 @@ async function executeStep(
   if (step.kind === 'command') {
     return await executeOptionalCommand(step.command, step.appId, state);
   }
+  const interactionsAtStart = state.clock.interactions;
   await executeOpaqueStep(step, state);
+  state.clock.bodyCompleted(interactionsAtStart);
   return undefined;
 }
 
@@ -90,7 +94,9 @@ async function executeOptionalCommand(
   }
   const command = resolveCommand(rawCommand, state.context);
   try {
-    return await executeResolvedCommand(command, appId, state);
+    const result = await executeResolvedCommand(command, appId, state);
+    state.clock.commandCompleted(command.kind);
+    return result;
   } catch (error) {
     checkpointMaestroCancellation(state.options.signal);
     if (isOptionalCommand(command) && isMaestroTestFailure(error)) {
@@ -123,6 +129,7 @@ async function executeEvalScript(
   assertMaestroScriptsTrusted(state.options, 'evalScript');
   const outputEnv = await evaluateMaestroEvalScript(command.script, state.context.values);
   state.context.replaceOutput(outputEnv);
+  state.clock.commandCompleted(command.kind);
   state.executed += 1;
   return undefined;
 }
@@ -183,6 +190,9 @@ async function executeRuntimeCommand(
     generation: state.context.generation,
     invalidateObservation: state.context.invalidateObservation,
     cachedObservation: state.context.observation,
+    optionalTargetTimeoutMs: isOptionalCommand(command)
+      ? state.clock.remaining(MAESTRO_COMPATIBILITY_PRESETS.command.optionalTargetLookupTimeoutMs)
+      : undefined,
     signal: state.options.signal,
   });
   const result = await state.port.execute(request);
@@ -228,8 +238,27 @@ async function executeNestedSteps(
   steps: readonly MaestroReplayPlanStep[],
   state: MaestroReplayPlanExecutionState,
 ): Promise<void> {
-  for (const step of steps) {
+  await executeMaestroReplayPlanSteps(steps, state, 0, async (step) => {
     await executeMaestroReplayPlanStep(step, state);
+  });
+}
+
+export async function executeMaestroReplayPlanSteps(
+  steps: readonly MaestroReplayPlanStep[],
+  state: MaestroReplayPlanExecutionState,
+  startIndex: number,
+  execute: (step: MaestroReplayPlanStep, index: number) => Promise<void>,
+): Promise<void> {
+  const interactionsBefore: number[] = [];
+  for (let index = startIndex; index < steps.length; index += 1) {
+    const step = steps[index]!;
+    interactionsBefore[index] = state.clock.interactions;
+    await execute(step, index);
+    for (const length of step.endsFlowsOfLength ?? []) {
+      // A resumed run can start inside the flow.
+      const flowStart = Math.max(startIndex, index + 1 - length);
+      state.clock.bodyCompleted(interactionsBefore[flowStart]!);
+    }
   }
 }
 
@@ -284,9 +313,11 @@ async function conditionMatches(
   ) {
     return false;
   }
+  const { runFlowConditionTimeoutMs } = state.timing;
   for (const observation of observationConditions(condition, state.context)) {
     checkpointMaestroCancellation(state.options.signal);
-    if (!(await observe(observation, state.timing.runFlowConditionTimeoutMs, state)).matched) {
+    const timeoutMs = state.clock.remaining(runFlowConditionTimeoutMs);
+    if (!(await observe(observation, timeoutMs, state, runFlowConditionTimeoutMs)).matched) {
       return false;
     }
   }
@@ -307,10 +338,12 @@ async function observe(
   condition: MaestroObservationCondition,
   timeoutMs: number,
   state: MaestroReplayPlanExecutionState,
+  recoveryTimeoutMs?: number,
 ): Promise<MaestroObservation> {
   const request = {
     condition,
     timeoutMs,
+    ...(recoveryTimeoutMs === undefined ? {} : { recoveryTimeoutMs }),
     generation: state.context.generation,
     env: state.context.values,
     ...(state.context.observation ? { cachedObservation: state.context.observation } : {}),

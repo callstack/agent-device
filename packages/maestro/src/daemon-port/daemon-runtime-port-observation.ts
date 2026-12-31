@@ -162,6 +162,7 @@ function resolveTargetFromSnapshot(params: {
 export async function observeTypedMaestroCondition(params: {
   readonly condition: MaestroObservationCondition;
   readonly timeoutMs: number;
+  readonly recoveryTimeoutMs?: number;
   readonly context: MaestroRuntimeReadContext;
   readonly snapshot: MaestroSnapshotReader;
   readonly dependencies: DaemonMaestroRuntimeDependencies;
@@ -169,11 +170,13 @@ export async function observeTypedMaestroCondition(params: {
 }): Promise<MaestroTargetMatch> {
   validateTimeout(params.timeoutMs, 'observation');
   let lastMatch: MaestroTargetMatch | undefined;
-  const conditionDeadline = params.dependencies.now() + params.timeoutMs;
+  const startedAt = params.dependencies.now();
+  const conditionDeadline = startedAt + params.timeoutMs;
+  const recoveryDeadline = startedAt + (params.recoveryTimeoutMs ?? params.timeoutMs);
 
   while (true) {
     throwIfAborted(params.context.signal);
-    const snapshot = await captureRetriableMaestroSnapshot(params, conditionDeadline);
+    const snapshot = await captureRetriableMaestroSnapshot(params, recoveryDeadline);
     const match = resolveTargetFromSnapshot({
       query: { selector: params.condition.selector },
       context: params.context,

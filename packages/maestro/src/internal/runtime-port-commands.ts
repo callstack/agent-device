@@ -14,7 +14,11 @@ import type {
   MaestroRuntimeResult,
 } from './engine-types.ts';
 import { operationContext } from './runtime-port-context.ts';
-import { observationForTarget, resolveMaestroTarget } from './runtime-port-observation.ts';
+import {
+  maestroTargetLookupBudget,
+  observationForTarget,
+  resolveMaestroTarget,
+} from './runtime-port-observation.ts';
 import { resolveMaestroCoordinate, resolveMaestroSwipeOperation } from './runtime-port-geometry.ts';
 import type {
   MaestroInputTarget,
@@ -218,7 +222,7 @@ async function executeTargetCommand(
         command.target,
         {
           purpose: 'doubleTap',
-          timeoutMs: targetLookupTimeout(command),
+          ...maestroTargetLookupBudget(request),
         },
         request,
         operations,
@@ -239,7 +243,7 @@ async function executeTargetCommand(
         command.target,
         {
           purpose: 'longPress',
-          timeoutMs: targetLookupTimeout(command),
+          ...maestroTargetLookupBudget(request),
         },
         request,
         operations,
@@ -278,17 +282,11 @@ async function resolveTapOnTarget(
 ): Promise<MaestroInputTarget> {
   const query = {
     purpose: 'tap' as const,
-    timeoutMs: targetLookupTimeout(command),
+    ...maestroTargetLookupBudget(request),
     allowAtomicSelectorDispatch: command.repeat === undefined && command.delay === undefined,
     ...(command.retryTapIfNoChange === true ? { includeSurfaceSignature: true } : {}),
   };
   return await resolveInputTarget(command.target, query, request, operations);
-}
-
-function targetLookupTimeout(command: { readonly optional?: boolean }): number {
-  return command.optional === true
-    ? MAESTRO_COMPATIBILITY_PRESETS.command.optionalTargetLookupTimeoutMs
-    : MAESTRO_COMPATIBILITY_PRESETS.command.targetLookupTimeoutMs;
 }
 
 function tapOnInput(command: MaestroCommandOf<'tapOn'>, target: MaestroInputTarget) {
@@ -532,7 +530,7 @@ function optionalData(
 
 async function resolveInputTarget(
   authored: MaestroGestureTarget,
-  query: Pick<MaestroTargetQuery, 'purpose' | 'timeoutMs'>,
+  query: Pick<MaestroTargetQuery, 'purpose' | 'timeoutMs' | 'recoveryTimeoutMs'>,
   request: MaestroRuntimeRequest,
   operations: MaestroRuntimeOperations,
 ): Promise<MaestroInputTarget> {

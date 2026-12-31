@@ -2,6 +2,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { createMaestroExecutionContext } from './engine-context.ts';
 import { checkpointMaestroCancellation } from './engine-flow.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
+import { createMaestroInteractionClock } from './interaction-clock.ts';
 import type {
   MaestroEngineOptions,
   MaestroEngineResult,
@@ -12,6 +13,7 @@ import type { MaestroReplayPlan } from './replay-plan-types.ts';
 import {
   asMaestroReplayPlanStepFailure,
   executeMaestroReplayPlanStep,
+  executeMaestroReplayPlanSteps,
   unwrapMaestroReplayPlanStepFailure,
   type MaestroReplayPlanExecutionState,
 } from './replay-plan-step-execution.ts';
@@ -33,6 +35,7 @@ export async function executeMaestroReplayPlan(
     plan,
     port,
     options,
+    clock: createMaestroInteractionClock(options.now ?? Date.now),
     context: createMaestroExecutionContext(options.defaults, options.env ? { ...options.env } : {}),
     timing: DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY,
     artifacts: new Set(),
@@ -40,12 +43,12 @@ export async function executeMaestroReplayPlan(
     executed: plan.compatibility.staticallyExecutedControls,
     skipped: plan.compatibility.staticallySkippedControls,
   };
-  for (let index = startIndex; index < plan.steps.length; index += 1) {
-    try {
-      await executeObservedStep(plan.steps[index]!, index, state);
-    } catch (error) {
-      throw unwrapMaestroReplayPlanStepFailure(error);
-    }
+  try {
+    await executeMaestroReplayPlanSteps(plan.steps, state, startIndex, async (step, index) => {
+      await executeObservedStep(step, index, state);
+    });
+  } catch (error) {
+    throw unwrapMaestroReplayPlanStepFailure(error);
   }
   return {
     executed: state.executed,

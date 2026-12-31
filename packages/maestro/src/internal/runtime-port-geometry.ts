@@ -18,7 +18,7 @@ import type {
   MaestroSwipeGesture,
 } from './program-ir.ts';
 import { operationContext } from './runtime-port-context.ts';
-import { resolveMaestroTarget } from './runtime-port-observation.ts';
+import { maestroTargetLookupBudget, resolveMaestroTarget } from './runtime-port-observation.ts';
 import {
   filterVisibleMaestroMatches,
   type MaestroRuntimePlatform,
@@ -199,13 +199,7 @@ export async function resolveMaestroSwipeOperation(
 
   const target = await resolveMaestroTarget(
     authored.from,
-    {
-      purpose: 'swipe',
-      timeoutMs:
-        'optional' in request.command && request.command.optional === true
-          ? MAESTRO_COMPATIBILITY_PRESETS.command.optionalTargetLookupTimeoutMs
-          : MAESTRO_COMPATIBILITY_PRESETS.command.targetLookupTimeoutMs,
-    },
+    { purpose: 'swipe', ...maestroTargetLookupBudget(request) },
     request,
     operations,
   );
