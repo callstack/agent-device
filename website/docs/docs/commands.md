@@ -1252,6 +1252,8 @@ A successful `click` or `press` means the action was sent to where the command f
 
 `--settle` reads the tree in the same view as the refs you last read: the full tree after `snapshot`, the interactive view after `snapshot -i`.
 
+On iOS Simulator, the AX bridge includes the prediction strip in the measured keyboard area when it sits directly above the keys. A press on a row behind the strip fails with `tap_keyboard_occludes_target`.
+
 After an action that animated the screen, a `click` or `press` on a ref or selector waits for the target to come to rest. If it does not, the command refuses with `target_still_moving` and nothing is pressed. Run `wait <selector>` on the target and retry, or add `--settle`. A refused `@ref` press needs a new `snapshot -i`, because the wait retires the ref. Presses at raw coordinates, and `click @ref` on the web, skip this check.
 
 A raw-coordinate press has no ref to wait on and skips that check. To confirm that a coordinate press changed the screen, capture before and after, then diff:

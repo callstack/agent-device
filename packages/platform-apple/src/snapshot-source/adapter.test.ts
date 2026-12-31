@@ -717,6 +717,10 @@ test('the Simulator AX source publishes absence only from a complete tree with n
         assert.equal(outcome.stage, 'acquired', `${entry.name} (${acquisitionIntent})`);
         if (outcome.stage !== 'acquired') continue;
         assert.equal(outcome.acquisition.truncated, entry.truncated);
+        if (entry.name === 'a docked keyboard') {
+          const action = outcome.acquisition.nodes.find((node) => node.role === 'UIButton');
+          assert.equal(action?.keyboardOwned, true);
+        }
         assert.deepEqual(
           outcome.acquisition.keyboard,
           entry.keyboard,

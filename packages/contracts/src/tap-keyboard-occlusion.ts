@@ -128,7 +128,7 @@ function isKeyboardSubtreeHost(node: RawSnapshotNode): boolean {
 }
 
 /** Tap-surface membership includes app controls hosted by the keyboard; settle ownership is separate. */
-function isKeyboardSurfaceControl(
+export function isKeyboardSurfaceControl(
   node: RawSnapshotNode,
   byIndex: ReadonlyMap<number, RawSnapshotNode>,
 ): boolean {
@@ -357,6 +357,31 @@ export function acquireProviderKeyboard(params: ProviderKeyboardInput): {
   };
 }
 
+/** Zero-area keys count, so this checks finiteness rather than area. */
+function isBelowViewport(rect: Rect | undefined, bottom: number): rect is Rect {
+  return (
+    rect !== undefined &&
+    [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) &&
+    rect.y >= bottom
+  );
+}
+
+function observeCurrentKeyboard(params: ProviderKeyboardInput & { complete: boolean }) {
+  let fact = observeProviderKeyboard(params);
+  // UIKit may retain a dismissed keyboard below its replacement. Keep the original
+  // rejection unless the remaining anchors independently prove a docked plane.
+  if (params.complete && params.viewport && fact.kind === 'tree-rejected') {
+    const bottom = params.viewport.y + params.viewport.height;
+    const nodes = params.nodes.filter(
+      (n) => !(isKeyboardSurfaceNode(n) && n.hittable === false && isBelowViewport(n.rect, bottom)),
+    );
+    if (nodes.length !== params.nodes.length && nodes.some(isKeyboardAnchorNode)) {
+      fact = observeProviderKeyboard({ nodes, viewport: params.viewport });
+    }
+  }
+  return fact;
+}
+
 /**
  * The keyboard fact of a producer that reads the target app's whole in-process tree in one capture,
  * as the Simulator AX bridge does: the keyboard window is one of the app's own windows there, so a
@@ -366,7 +391,43 @@ export function acquireProviderKeyboard(params: ProviderKeyboardInput): {
 export function observeCompleteTreeKeyboard(
   params: Readonly<{ nodes: readonly RawSnapshotNode[]; viewport: Rect | null; complete: boolean }>,
 ): SnapshotKeyboardBandFact {
-  const fact = observeProviderKeyboard(params);
+  const fact = observeCurrentKeyboard(params);
+  // On iOS 27 the prediction strip is a sibling of the key plane. Measure it
+  // before projection, while the complete capture still has both frames.
+  if (fact.kind === 'derived') {
+    const keys = fact.frame;
+    const strip = params.nodes.find(
+      ({ role, rect }) =>
+        role === 'TUISystemInputAssistantView' &&
+        isPositiveFiniteRect(rect) &&
+        rect.x === keys.x &&
+        rect.width === keys.width &&
+        Math.abs(rect.y + rect.height - keys.y) <= 0.5 &&
+        rect.y < keys.y &&
+        rect.y >= (params.viewport?.y ?? 0),
+    )?.rect;
+    if (strip)
+      return { ...fact, frame: { ...keys, y: strip.y, height: keys.y + keys.height - strip.y } };
+  }
+  // After hardware dismissal UIKit can retain the entire keyboard below the screen.
+  if (params.complete && params.viewport && fact.kind === 'tree-rejected') {
+    const bottom = params.viewport.y + params.viewport.height;
+    const keys = params.nodes.filter((n) => n.type === 'Keyboard' || n.type === 'Key');
+    if (
+      !params.nodes.some(
+        (n) => n.role === 'TUISystemInputAssistantView' && !isBelowViewport(n.rect, bottom),
+      ) &&
+      keys.some((n) => n.type === 'Keyboard' && n.role === 'UIKeyboardAutomatic') &&
+      keys.some((n) => n.type === 'Key') &&
+      keys.every(
+        (n) =>
+          n.hittable === false &&
+          isBelowViewport(n.rect, bottom) &&
+          (n.type === 'Key' || n.rect.height > 0),
+      )
+    )
+      return { kind: 'absent', treeBound: true };
+  }
   if (fact.kind !== 'unmeasurable' || !params.complete) return fact;
   return params.nodes.some(isKeyboardTraceNode) ? fact : { kind: 'absent', treeBound: true };
 }
