@@ -167,6 +167,28 @@ test('typeAndroid delays between characters and ENTER, including empty lines', a
   );
 });
 
+test('typeAndroid counts the send time towards the delay and never catches up after a slow send', async () => {
+  const sendMs = [30, 200, 30, 30];
+  const starts: number[] = [];
+  await withFakeAdb(
+    (args) => {
+      if (!isShellInput(args, 'text')) return undefined;
+      starts.push(Date.now());
+      vi.advanceTimersByTime(sendMs[starts.length - 1]!);
+      return undefined;
+    },
+    async ({ device }) => {
+      vi.useFakeTimers({ now: 0 });
+      try {
+        await Promise.all([typeAndroid(device, 'abcd', 75), vi.runAllTimersAsync()]);
+        assert.deepEqual(starts, [0, 75, 275, 350]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+});
+
 test('typeAndroid sends KEYCODE_DEL keyevents for backspace sequences', async () => {
   await withFakeAdb(
     (args) => {

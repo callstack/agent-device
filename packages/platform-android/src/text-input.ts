@@ -401,7 +401,8 @@ async function typeAndroidImeHelper(
 ): Promise<void> {
   const adb = resolveAndroidAdbExecutor(device);
   const chunkLine = (line: string) => chunkAndroidImeText(line, delayMs);
-  await sendAndroidTextSteps(device, planAndroidTextSteps(text, chunkLine, delayMs), (chunk) =>
+  const plan = planAndroidTextSteps(text, chunkLine, delayMs);
+  await sendAndroidTextSteps(device, 'type', plan, (chunk) =>
     sendAndroidImeHelperTextCommitted(adb, packageName, chunk),
   );
   emitAndroidTextDiagnostic('type', 'test-ime', text);
@@ -510,6 +511,7 @@ async function typeAndroidShell(
 ): Promise<void> {
   await sendAndroidTextSteps(
     device,
+    options.action,
     planAndroidTextSteps(
       options.text,
       (line) => chunkAndroidShellText(line, options.chunkSize),
@@ -546,13 +548,20 @@ function planAndroidTextSteps(
 
 async function sendAndroidTextSteps(
   device: DeviceInfo,
+  action: AndroidTextInputAction,
   plan: AndroidTextPlan,
   sendChunk: (chunk: string) => Promise<void>,
 ): Promise<void> {
   let dispatchedSteps = 0;
+  let stepStartedAtMs = 0;
   try {
     for (const step of plan.steps) {
-      if (dispatchedSteps > 0 && plan.delayMs > 0) await sleep(plan.delayMs);
+      if (dispatchedSteps > 0 && plan.delayMs > 0) {
+        // The shell fill retry relies on a full pause after each send, so only `type` counts it.
+        const sendMs = action === 'type' ? performance.now() - stepStartedAtMs : 0;
+        await sleep(Math.max(0, plan.delayMs - sendMs));
+      }
+      stepStartedAtMs = performance.now();
       if (step.kind === 'enter') {
         await pressAndroidEnterKey(device);
       } else {
