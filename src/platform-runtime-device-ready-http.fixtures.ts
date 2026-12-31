@@ -110,6 +110,7 @@ export async function route() {
         stopSnapshotHelper: async () => {},
         closeManagedBrowser: async () => {},
         cleanupSessionlessExecutionHost: async () => {},
+        stopKeptExecutionHost: async () => {},
         retainExecutionHostAfterClose: () => false,
       },
       claimRecoveryGateway: () => gateway,

@@ -247,7 +247,7 @@ async function openAppleApplication(
       ...(launchConfirmationReport ?? {}),
     };
   } catch (error) {
-    if (retainRunnerForRelaunch || reopensAfterRunnerRetainingClose(binding.device, input)) {
+    if (retainRunnerForRelaunch) {
       await host.appleApplications.stopRunnerSession(binding.device.id).catch(() => {});
     }
     throw error;

@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   ANDROID_EMULATOR,
@@ -6,6 +6,10 @@ import {
   IOS_SIMULATOR,
   createLiveTestHostEnvironment,
 } from '@agent-device/test-kit';
+
+const stopIosRunnerSession = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('@agent-device/platform-apple/runner/operations', () => ({ stopIosRunnerSession }));
+
 import { createPlatformResourceCleanup } from './platform-runtime-resource-cleanup.ts';
 
 const platformResourceCleanup = createPlatformResourceCleanup(createLiveTestHostEnvironment());
@@ -44,4 +48,16 @@ test('other physical Apple devices and a non-Apple device keep no runner host', 
   expect(retains({ ...IOS_DEVICE, appleOs: 'tvos', target: 'tv' })).toBe(false);
   expect(retains({ ...IOS_DEVICE, appleOs: 'visionos' })).toBe(false);
   expect(retains(ANDROID_EMULATOR)).toBe(false);
+});
+
+test('a failed open stops the kept runner of a CoreDevice iPhone only', async () => {
+  await platformResourceCleanup.stopKeptExecutionHost(IOS_SIMULATOR);
+  await platformResourceCleanup.stopKeptExecutionHost({
+    ...IOS_DEVICE,
+    iosPhysicalDeviceBackend: 'xctest',
+  });
+  expect(stopIosRunnerSession).not.toHaveBeenCalled();
+
+  await platformResourceCleanup.stopKeptExecutionHost(IOS_DEVICE);
+  expect(stopIosRunnerSession.mock.calls).toEqual([[IOS_DEVICE.id]]);
 });

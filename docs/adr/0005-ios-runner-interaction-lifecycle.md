@@ -48,7 +48,7 @@ Before command send, ready runner sessions receive a short `uptime` preflight.
 Except for the foreground probe, read-only startup commands skip that preflight.
 For a newly launched runner, the first successful command proves readiness.
 Readiness probe commands skip preflight to avoid recursion.
-A ready session also skips the preflight for the preflight-exempt commands `activate`, `terminate`, and `targetReset` (`readinessPreflightExempt` in `RUNNER_COMMAND_TRAITS`).
+A ready session also skips the preflight for the preflight-exempt commands `activate`, `terminate`, `targetReset`, and `idleStop` (`readinessPreflightExempt` in `RUNNER_COMMAND_TRAITS`).
 
 The daemon may also skip the ready-session `uptime` preflight for an explicit allowlist of mutating interactions:
 
@@ -167,8 +167,11 @@ After it replaces the app process, the daemon sends a lifecycle reset to the ret
 Thus, the next command reacquires `XCUIApplication`.
 The reset also clears process-bound snapshot penalty and private-AX depth state.
 XCTest can still report the relaunched app as not running for a short time.
-Thus, for up to 2 s after the reset window, a read of an app waits for the state to catch up before it refuses with `APP_NOT_RUNNING`.
-If that reset cannot be confirmed, or if the relaunch or new-session `open` fails before reset, the daemon discards the runner session.
+On CoreDevice-backed physical iOS and iPadOS, the reset carries a 2 s limit.
+Until that limit, a read of an app waits for the app to reach the foreground before it refuses with `APP_NOT_RUNNING`.
+A read that waited never activates the app, so an app that starts and then exits stays exited.
+If that reset cannot be confirmed, or if the relaunch fails before reset, the daemon discards the runner session.
+On CoreDevice-backed physical iOS and iPadOS, the daemon also discards it when a new-session `open` fails or is canceled after it claimed the device.
 On CoreDevice-backed physical iOS and iPadOS, a `close` that ends the session leaves the runner to the same retain-or-stop decision as a Simulator.
 A `close` without a session, or one that stops only the app, still stops the runner first.
 The usbmux-only XCTest backend restarts its runner on `close`, and on iPadOS also on relaunch.
@@ -211,6 +214,13 @@ Close retires unfinished startup and its recovery authority.
 The retained generation owns its idle timer and listener observation.
 Successful reuse ends retention.
 Listener loss or idle expiry disposes that generation.
+A CoreDevice-backed physical runner can outlive its daemon or its connection.
+Thus, before the daemon keeps such a runner, it sends `idleStop` with the idle limit and a short grace.
+The runner then ends itself at that time, unless a later command arrives first.
+When idle stopping is disabled, the daemon sends no `idleStop`.
+If the runner does not confirm `idleStop`, the daemon stops it at once.
+The daemon also marks the lease, and a new daemon stops a marked runner instead of adopting it.
+A runner from `--ios-xctestrun-file` is not kept, and a session that names such a file does not reuse a kept runner.
 Graceful daemon shutdown stops idle retained generations before it exits.
 Active ready generations retain the existing handoff policy.
 

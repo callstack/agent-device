@@ -51,6 +51,8 @@ final class RunnerTests: XCTestCase {
   var doneExpectation: XCTestExpectation?
   var transportConnections: [ObjectIdentifier: NWConnection] = [:]
   let shutdownResponseWrites = DispatchGroup()
+  /// Pending self-stop of a runner that `close` kept. Read and written on `transportQueue` only.
+  var idleStop: DispatchWorkItem?
   let transportQueue = DispatchQueue(label: "agent-device.runner.transport")
   let commandExecutionQueue = DispatchQueue(label: "agent-device.runner.commands")
   let app = XCUIApplication()
@@ -84,7 +86,6 @@ final class RunnerTests: XCTestCase {
   let retryCooldown: TimeInterval = 0.2
   let postSnapshotInteractionDelay: TimeInterval = 0.2
   let firstInteractionAfterActivateDelay: TimeInterval = 0.25
-  let announcedRelaunchStateTimeout: TimeInterval = 2
   let interactionIdleTimeoutDefault: TimeInterval = 1.0
   let tvRemoteDoublePressDelayDefault: TimeInterval = 0.0
   // Keep a periodic XCTest liveness marker in runner.log without flooding long-lived sessions.

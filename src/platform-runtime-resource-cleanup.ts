@@ -64,6 +64,12 @@ export function createPlatformResourceCleanup(
         });
       });
     },
+    async stopKeptExecutionHost(device) {
+      if (!isCoreDeviceHandheld(device)) return;
+      const { stopIosRunnerSession } =
+        await import('@agent-device/platform-apple/runner/operations');
+      await stopIosRunnerSession(device.id);
+    },
     retainExecutionHostAfterClose(params) {
       return (
         ((isIosFamily(params.device) && params.device.kind === 'simulator') ||

@@ -285,26 +285,6 @@ test('a new session on a physical iPhone without a live runner sends no target r
   expect(events).toEqual(['open:com.example.app', 'prewarm']);
 });
 
-test.each([
-  { name: 'a new session', hasExistingSession: false, stopsRunner: true },
-  { name: 'an existing session', hasExistingSession: true, stopsRunner: false },
-])(
-  'a failed open for $name on a physical iPhone stops the runner: $stopsRunner',
-  async ({ hasExistingSession, stopsRunner }) => {
-    const events: string[] = [];
-    const { host, appleApplications } = lifecycleHost({ events, hasLiveRunnerSession: true });
-    const interactor = await host.localInteractors.resolve(device, {});
-    vi.mocked(interactor.open).mockRejectedValueOnce(new Error('launch failed'));
-
-    await expect(
-      bind(host, device).openApplication({ ...openInput(), relaunch: false, hasExistingSession }),
-    ).rejects.toThrow('launch failed');
-
-    expect(appleApplications.stopRunnerSession).toHaveBeenCalledTimes(stopsRunner ? 1 : 0);
-    expect(events).not.toContain('reset-runner-target');
-  },
-);
-
 test('close finalization releases the runner before it dismisses close alerts', async () => {
   const events: string[] = [];
   const { host } = lifecycleHost({ events });
