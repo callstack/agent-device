@@ -25,6 +25,56 @@ import {
   sendSimulatorText,
 } from './contact.ts';
 
+const coordinateTap = { ...tap, options: { ...tap.options, coordinateTarget: true as const } };
+const tappable = { ...node, hittable: true };
+
+test('an explicit coordinate tap checks the app receiver twice and consumes any previous proof', async () => {
+  const b = setup([tappable]);
+  await b.querySelector(probe);
+  b.nativeHitTest.mockClear();
+  b.captureForegroundOwner.mockClear();
+  await b.tapPoint(coordinateTap);
+  expect(b.captureForegroundOwner).toHaveBeenCalledTimes(1);
+  expect(b.nativeHitTest).toHaveBeenCalledTimes(2);
+  expect(delivered).toHaveBeenCalledTimes(1);
+  await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+});
+
+test('coordinates refuse ambiguous, unavailable, foreign or changed receivers before contact', async () => {
+  for (const nodes of [
+    [tappable, { ...tappable, index: 1 }],
+    [node],
+    [{ ...tappable, enabled: false }],
+    [{ ...tappable, hittable: false }],
+  ]) {
+    await expect(setup(nodes).tapPoint(coordinateTap)).rejects.toMatchObject(refused);
+    expect(delivered).not.toHaveBeenCalled();
+  }
+  const b = setup([tappable]);
+  b.nativeHitTest.mockResolvedValueOnce({ ...hit, pid: 99 });
+  await expect(b.tapPoint(coordinateTap)).rejects.toMatchObject(refused);
+  b.nativeHitTest
+    .mockResolvedValueOnce(hit)
+    .mockResolvedValueOnce({ ...hit, node: { ...node, label: 'Cover' } });
+  await expect(b.tapPoint(coordinateTap)).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+});
+
+test('coordinates never dispatch on SpringBoard, outside the app or with a hold', async () => {
+  const b = setup([tappable]);
+  await expect(
+    b.tapPoint({ ...coordinateTap, execution: { surface: 'springboard' } }),
+  ).rejects.toMatchObject(refused);
+  await expect(b.tapPoint({ ...coordinateTap, point: { x: 390, y: 120 } })).rejects.toMatchObject(
+    refused,
+  );
+  await expect(
+    b.tapPoint({ ...coordinateTap, options: { ...coordinateTap.options, holdMs: 200 } }),
+  ).rejects.toMatchObject(refused);
+  expect(b.nativeHitTest).not.toHaveBeenCalled();
+  expect(delivered).not.toHaveBeenCalled();
+});
+
 test('a live probe authorizes only one matching tap', async () => {
   const { querySelector, tapPoint, nativeHitTest } = setup();
   await expect(tapPoint(tap)).rejects.toMatchObject({

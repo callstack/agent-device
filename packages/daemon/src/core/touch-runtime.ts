@@ -408,6 +408,7 @@ function normalizePressOptions(
     button: options.button ?? resolveClickButton(context),
     ...series,
     surface: options.surface ?? context.surface,
+    ...(options.coordinateTarget ? { coordinateTarget: true as const } : {}),
     ...(options.coordinateTapTextInputEvidence
       ? { coordinateTapTextInputEvidence: options.coordinateTapTextInputEvidence }
       : {}),

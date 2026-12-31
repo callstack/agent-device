@@ -105,6 +105,8 @@ export type CoordinateTapTextInputEvidence = Readonly<{
 }>;
 
 export type PressPointOptions = Readonly<{
+  /** Only for explicit coordinates. Element targets can also lack an observation. */
+  coordinateTarget?: true;
   button: 'primary' | 'secondary' | 'middle';
   count: number;
   intervalMs: number;

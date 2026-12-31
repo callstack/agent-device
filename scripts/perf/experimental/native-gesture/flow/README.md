@@ -89,7 +89,7 @@ establish the failure rate.
 After row 5, scroll down 240 pixels and up by 0.35. Each produced one drag.
 At the top, allow a bounce only if the list returns to offset zero.
 Check for refusal and no fixture contact on a 400 ms explicit scroll,
-a coordinate press at 200 300, a press on row 999,
+an out-of-bounds coordinate press at 9999 300, a press on row 999,
 type without focus and alert get. Terminate the fixture and check that a scroll fails.
 
 For each of the following runs, write the scenario name without a newline
@@ -1301,7 +1301,7 @@ simulators on iOS 27.0 with WebKit services enabled.
 2. Verify system ownership separately for permission prompts, remote sheets,
    the Action button, screen lock and unlock. Check the resulting state for
    each operation. Verify VoiceOver state restoration and audit result parity.
-3. Cover keyboard modifiers, repeated taps and coordinate targets.
+3. Cover keyboard modifiers, repeated taps and coordinate holds.
    Preserve focus and receiver checks for every event.
 4. Verify iPad window ownership and upside-down mapping. Verify the active
    panel and touchscreen on multi-panel devices before enabling their input.
@@ -1329,3 +1329,17 @@ on iOS 27.0 with WebKit services enabled.
   estimates 50 ms per character plus requested pauses against 16 seconds.
   This estimate is not a completion deadline. A selected value identical
   to the first character can prevent proof of the first edit.
+
+### Coordinate taps, 2026-12-31
+
+On a disposable SimLock slim iPhone 17 with iOS 27.0, the native-only CLI
+selected row 4 with `tap 201 338` in portrait. The selector control
+`press id=row-5` selected row 5. In both landscape orientations,
+`tap 400 148` selected row 2. Each selection produced one down and one lift.
+At portrait width 402, x=402 was refused. A 150 ms hold and a count of
+two were also refused. None of the three refusals produced a touch.
+
+Only explicit coordinates get a fresh receiver check at dispatch. A selector
+or ref with missing evidence cannot take this path. The app must own the
+named receiver. A second hit must match before contact. These checks do
+not establish which control the user intended or prove activation.

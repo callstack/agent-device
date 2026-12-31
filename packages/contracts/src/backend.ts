@@ -150,6 +150,8 @@ export type BackendAlertResult =
     };
 
 export type BackendTapOptions = RepeatedInput & {
+  /** Only for explicit coordinates. Element targets can also lack an observation. */
+  coordinateTarget?: true;
   button?: ClickButton;
   /**
    * The observation whose geometry produced the tap point. Absent for a raw coordinate and for a

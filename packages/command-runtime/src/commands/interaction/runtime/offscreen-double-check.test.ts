@@ -148,6 +148,18 @@ test('no rescue hook wired (e.g. non-iOS backend) -> refuses exactly as before',
   assert.equal(calls.length, 0);
 });
 
+test('an explicit point carries coordinate intent without a snapshot observation', async () => {
+  const calls: unknown[] = [];
+  const device = createInteractionDevice(frozenTreeStaleTargetSnapshot(), {
+    tap: async (_context, _point, options) => {
+      calls.push(options?.coordinateTarget);
+      assert.equal(options?.pointObservation, undefined);
+    },
+  });
+  await device.interactions.press({ kind: 'point', x: 100, y: 120 }, { session: 'default' });
+  assert.deepEqual(calls, [true]);
+});
+
 test('a rescued tap carries no point observation, because the live read measured its point', async () => {
   for (const target of [selector('id="shipping-pickup"'), ref(STALE_TARGET_REF)]) {
     const tapOptions: unknown[] = [];
@@ -163,6 +175,7 @@ test('a rescued tap carries no point observation, because the live read measured
     assert.deepEqual(result.point, LIVE_CENTER);
     assert.equal(tapOptions.length, 1);
     assert.equal((tapOptions[0] as { pointObservation?: unknown }).pointObservation, undefined);
+    assert.equal((tapOptions[0] as { coordinateTarget?: true }).coordinateTarget, undefined);
   }
 });
 

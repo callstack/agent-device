@@ -479,6 +479,15 @@ export function bindNativeSimulatorInput(
     if (matched.type !== field.type) refuse('field type changed');
     return { ownerPid: proof.ownerPid, tap: matched.focused ? undefined : proof, fill };
   }
+  async function tapCoordinate(app: string | undefined, point: Point, holdMs: number) {
+    if (!app || app === SPRINGBOARD_BUNDLE_ID || holdMs !== 0)
+      refuse('coordinate taps require an app session and no hold');
+    const { proof, matched } = await receiver(app, point, signal);
+    if (matched.hittable !== true || !namedReceiver(matched))
+      refuse('coordinate target is not interactive');
+    await press(proof, 20);
+  }
+
   function verifyTapOptions(
     options: Parameters<NonNullable<PlatformRuntimeOperations['tapPoint']>>[0]['options'],
     surface: string | undefined,
@@ -757,17 +766,19 @@ export function bindNativeSimulatorInput(
       tapPoint: async ({ point, options, appBundleId, execution }) => {
         const proof = pending;
         pending = undefined;
+        verifyTapOptions(options, execution?.surface);
+        const app = pressOwner(appBundleId, execution?.surface === 'springboard');
+        if (options.coordinateTarget) return tapCoordinate(app, point, options.holdMs);
         if (
           !proof ||
           !('hit' in proof) ||
-          proof.app !== pressOwner(appBundleId, execution?.surface === 'springboard') ||
+          proof.app !== app ||
           proof.point.x !== point.x ||
           proof.point.y !== point.y
         )
           refuse(
-            'no verified receiver for this tap. Native-only iPhone simulators do not support coordinate taps. Use a selector or a fresh ref from snapshot -i.',
+            'no verified receiver for this tap. Use a selector or a fresh ref from snapshot -i.',
           );
-        verifyTapOptions(options, execution?.surface);
         if (
           (proof.ownerPid !== proof.hit.pid ||
             proof.sheetPid ||

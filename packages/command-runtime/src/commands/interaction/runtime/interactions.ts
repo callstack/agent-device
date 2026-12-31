@@ -200,6 +200,7 @@ async function tapCommand(
       holdMs: options.holdMs,
       jitterPx: options.jitterPx,
       doubleTap: options.doubleTap,
+      ...(options.target.kind === 'point' ? { coordinateTarget: true as const } : {}),
       ...(pointObservation ? { pointObservation } : {}),
     });
   } catch (error) {

@@ -1197,7 +1197,7 @@ Exact behavior: `agent-device help press`.
 
 <!-- /generated -->
 
-With `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY=1` on an iPhone simulator, use a selector or a fresh ref from `snapshot -i`. A coordinate-only `press` or `tap` cannot verify the intended receiver. It returns `simulator_press_unproven` with `dispatched: no` before sending a touch.
+With `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY=1` on an iPhone simulator, a single coordinate `press` or `tap` needs a visible, enabled receiver with a label or identifier in the foreground app. The receiver must match the app tree and a second hit test. Holds, repeated taps and remote or system targets are unavailable by coordinate. For a web or system target, use a selector or fresh ref from `snapshot -i`.
 
 <!-- generated:command focus -->
 

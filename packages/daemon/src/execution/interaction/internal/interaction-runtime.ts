@@ -324,6 +324,7 @@ function touchBackendMembers(
           return run(() =>
             tapPoint(point, {
               ...flags,
+              coordinateTarget: options?.coordinateTarget,
               ...(evidence ? { coordinateTapTextInputEvidence: evidence } : {}),
             }),
           );
