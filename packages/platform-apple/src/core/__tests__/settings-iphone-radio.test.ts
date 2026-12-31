@@ -88,7 +88,6 @@ function wifiNodes(state: { wifi: boolean; unreadable?: boolean }) {
 function scriptedSettings(handlers: {
   snapshot: (call: number) => Record<string, unknown>[];
   onTap?: (point: { x: number; y: number }) => void;
-  onBack?: () => void;
 }) {
   let snapshots = 0;
   const actions: string[] = [];
@@ -105,11 +104,6 @@ function scriptedSettings(handlers: {
       const point = { x: command.x ?? -1, y: command.y ?? -1 };
       actions.push(`tap ${point.x},${point.y}`);
       handlers.onTap?.(point);
-      return {};
-    }
-    if (command.command === 'backInApp') {
-      actions.push('backInApp');
-      handlers.onBack?.();
       return {};
     }
     throw Error('Unexpected command ' + command.command);
@@ -322,7 +316,7 @@ test('does not tap a stale Wi-Fi root row while the prefs:root=WIFI push is mid-
   ]);
 });
 
-test('walks back from an iOS 18 sub-page via backInApp', async () => {
+test('walks back from an iOS 18 sub-page via its navigation-bar back button', async () => {
   let onRoot = false;
   let airplane = false;
   const { actions } = scriptedSettings({
@@ -347,11 +341,9 @@ test('walks back from an iOS 18 sub-page via backInApp', async () => {
               rect: { x: 0, y: 44, width: 93, height: 44 },
             },
           ],
-    onBack: () => {
-      onRoot = true;
-    },
     onTap: (point) => {
-      if (point.x === centers.airplaneSwitch.x && point.y === centers.airplaneSwitch.y) {
+      if (point.x === 47 && point.y === 66) onRoot = true;
+      else if (point.x === centers.airplaneSwitch.x && point.y === centers.airplaneSwitch.y) {
         airplane = true;
       }
     },
@@ -361,8 +353,8 @@ test('walks back from an iOS 18 sub-page via backInApp', async () => {
     airplaneMode: 'enabled',
     previousState: 'disabled',
   });
-  expect(actions).toContain('backInApp');
   expect(actions.filter((action) => action.startsWith('tap '))).toEqual([
+    'tap 47,66',
     `tap ${centers.airplaneSwitch.x},${centers.airplaneSwitch.y}`,
   ]);
 });
@@ -381,7 +373,7 @@ test('toggles an iOS 18 unidentified Wi-Fi switch when its label prefixes the ta
               index: 1,
               type: 'Button',
               identifier: 'com.apple.settings.wifi',
-              label: 'Wi‑Fi, HomeNet',
+              label: 'Wi-Fi, HomeNet',
               rect: rects.wifiRow,
               hittable: true,
             },
@@ -411,11 +403,9 @@ test('toggles an iOS 18 unidentified Wi-Fi switch when its label prefixes the ta
               rect: ios18WifiSwitchRect,
             },
           ],
-    onBack: () => {
-      page = 'root';
-    },
     onTap: (point) => {
-      if (point.x === centers.wifiRow.x && point.y === centers.wifiRow.y) page = 'wifi';
+      if (point.x === 47 && point.y === 66) page = 'root';
+      else if (point.x === centers.wifiRow.x && point.y === centers.wifiRow.y) page = 'wifi';
       else if (point.x === ios18WifiSwitchCenter.x && point.y === ios18WifiSwitchCenter.y) {
         wifi = false;
       }
@@ -426,8 +416,8 @@ test('toggles an iOS 18 unidentified Wi-Fi switch when its label prefixes the ta
     wifi: 'disabled',
     previousState: 'enabled',
   });
-  expect(actions).toContain('backInApp');
   expect(actions.filter((action) => action.startsWith('tap '))).toEqual([
+    'tap 47,66',
     `tap ${centers.wifiRow.x},${centers.wifiRow.y}`,
     `tap ${ios18WifiSwitchCenter.x},${ios18WifiSwitchCenter.y}`,
   ]);

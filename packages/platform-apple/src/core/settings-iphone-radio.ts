@@ -19,7 +19,7 @@ type RadioTarget = {
 type SettingsTarget =
   | { role: 'switch'; node: RawSnapshotNode; previous: boolean }
   | { role: 'wifiRow'; node: RawSnapshotNode }
-  | { role: 'back' };
+  | { role: 'back'; node: RawSnapshotNode };
 
 const preferences = 'com.apple.Preferences';
 const WIFI_PAGE_URL = 'prefs:root=WIFI';
@@ -73,6 +73,10 @@ function uniqueNode(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+function normalizeDashes(value: string): string {
+  return value.replaceAll(/[\u2010-\u2015\u2212]/g, '-');
+}
+
 function switchNode(
   nodes: RawSnapshotNode[],
   radio: Radio,
@@ -86,29 +90,31 @@ function switchNode(
   );
   if (radio === 'wifi' && wifiRowLabel && !onRoot) {
     const sole = uniqueNode(nodes, (node) => node.type === 'Switch');
-    if (sole?.label && wifiRowLabel.startsWith(sole.label)) return sole;
+    if (sole?.label && normalizeDashes(wifiRowLabel).startsWith(normalizeDashes(sole.label))) {
+      return sole;
+    }
   }
   return undefined;
 }
 
-function hasBackButton(nodes: RawSnapshotNode[]): boolean {
-  if (nodes.some((node) => node.type === 'Button' && node.identifier === identifiers.backButton)) {
-    return true;
-  }
+function backButtonNode(nodes: RawSnapshotNode[]): RawSnapshotNode | undefined {
+  const identified = uniqueNode(
+    nodes,
+    (node) => node.type === 'Button' && node.identifier === identifiers.backButton,
+  );
+  if (identified) return identified;
   const navBar = uniqueNode(
     nodes,
     (node) => node.type === 'NavigationBar' && node.hittable !== false && Boolean(node.label),
   );
-  if (!navBar) return false;
-  return Boolean(
-    uniqueNode(
-      nodes,
-      (node) =>
-        node.type === 'Button' &&
-        node.parentIndex === navBar.index &&
-        node.hittable !== false &&
-        (node.label === navBar.label || node.label === 'Cancel'),
-    ),
+  if (!navBar) return undefined;
+  return uniqueNode(
+    nodes,
+    (node) =>
+      node.type === 'Button' &&
+      node.parentIndex === navBar.index &&
+      node.hittable !== false &&
+      (node.label === navBar.label || node.label === 'Cancel'),
   );
 }
 
@@ -136,16 +142,15 @@ function readSettingsTarget(
     const wifiRow = uniqueNode(nodes, (node) => node.identifier === identifiers.wifiRow);
     if (wifiRow) return { role: 'wifiRow', node: wifiRow };
   }
-  if ((radio === 'airplane' || !wifiRowLabel) && hasBackButton(nodes)) {
-    return { role: 'back' };
+  if (radio === 'airplane' || !wifiRowLabel) {
+    const back = backButtonNode(nodes);
+    if (back) return { role: 'back', node: back };
   }
   return undefined;
 }
 
 function sameTarget(a: SettingsTarget | undefined, b: SettingsTarget | undefined): boolean {
   if (!a || !b || a.role !== b.role) return false;
-  if (a.role === 'back') return true;
-  if (b.role === 'back') return false;
   if (a.role === 'switch' && b.role === 'switch' && a.previous !== b.previous) return false;
   return (
     a.node.type === b.node.type &&
@@ -160,16 +165,21 @@ async function settleSettingsTarget(
   radio: Radio,
   send: Send,
   wifiRowLabel: string | undefined,
-  previousNavBarId: string | undefined,
+  previousNavBarKey: string | undefined,
   waitForNavChange: boolean,
   signal: AbortSignal | undefined,
-): Promise<{ settled: boolean; target: SettingsTarget | undefined; navBarId: string | undefined }> {
+): Promise<{
+  settled: boolean;
+  target: SettingsTarget | undefined;
+  navBarKey: string | undefined;
+}> {
   const { settled, value } = await pollUntilSettled({
     probe: async () => {
       const nodes = await settingsNodes(device, send);
+      const navBar = nodes.find((node) => node.type === 'NavigationBar');
       return {
         target: readSettingsTarget(nodes, radio, wifiRowLabel),
-        navBarId: nodes.find((node) => node.type === 'NavigationBar')?.identifier,
+        navBarKey: navBar?.identifier ?? navBar?.label,
       };
     },
     settled: (current, previous) => {
@@ -177,7 +187,7 @@ async function settleSettingsTarget(
         return false;
       }
       if (waitForNavChange && current.target.role === 'back') {
-        return current.navBarId !== previousNavBarId;
+        return current.navBarKey !== previousNavBarKey;
       }
       return true;
     },
@@ -185,7 +195,7 @@ async function settleSettingsTarget(
     intervalMs: SETTLE_INTERVAL_MS,
     signal,
   });
-  return { settled, target: value.target, navBarId: value.navBarId };
+  return { settled, target: value.target, navBarKey: value.navBarKey };
 }
 
 async function settingsNodes(device: DeviceInfo, send: Send): Promise<RawSnapshotNode[]> {
@@ -237,15 +247,15 @@ async function findRadioSwitch(
   signal: AbortSignal | undefined,
 ): Promise<RadioTarget> {
   let wifiRowLabel: string | undefined;
-  let previousNavBarId: string | undefined;
+  let previousNavBarKey: string | undefined;
   let waitForNavChange = false;
   for (let depth = 0; depth < MAX_NAVIGATION_STEPS; depth += 1) {
-    const { settled, target, navBarId } = await settleSettingsTarget(
+    const { settled, target, navBarKey } = await settleSettingsTarget(
       device,
       radio,
       send,
       wifiRowLabel,
-      previousNavBarId,
+      previousNavBarKey,
       waitForNavChange,
       signal,
     );
@@ -257,14 +267,13 @@ async function findRadioSwitch(
       break;
     }
     if (!settled) break;
-    previousNavBarId = navBarId;
+    previousNavBarKey = navBarKey;
+    await tapControl(send, target.node);
     if (target.role === 'wifiRow') {
-      await tapControl(send, target.node);
       wifiRowLabel = target.node.label || undefined;
       waitForNavChange = false;
       continue;
     }
-    await send({ command: 'backInApp', appBundleId: preferences });
     waitForNavChange = true;
   }
   throw new AppError(
