@@ -129,6 +129,10 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
     assert.ok(idle.frameCount > 35 && idle.frameCount < 70, `${idle.frameCount} frames`);
   });
 
+  test('overlay leaves only its output beside it', () => {
+    assert.deepEqual(idle.outputFiles, ['overlay.mp4']);
+  });
+
   for (const sample of IDLE_SAMPLES) {
     test(`overlay of an idle recording shows ${sample.shows} at ${sample.timeMs}ms`, () => {
       const frame = idle.frames.find((candidate) => candidate.requestedTimeMs === sample.timeMs);
@@ -328,7 +332,9 @@ const IDLE_SAMPLES = [
 
 async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
   const source = path.join(dir, 'idle.mp4');
-  const output = path.join(dir, 'idle-overlay.mp4');
+  const outputDir = path.join(dir, 'idle-output');
+  fs.mkdirSync(outputDir);
+  const output = path.join(outputDir, 'overlay.mp4');
   const eventsPath = path.join(dir, 'idle.json');
   const reference = { referenceWidth: 480, referenceHeight: 640 };
   fs.writeFileSync(
@@ -340,6 +346,7 @@ async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
   const run = (tool: string, args: string[]) => runCmd(tool, args, { timeoutMs: 15_000 });
   await run(tools.fixture, [source, 'identity', IDLE_FRAME_TIMES]);
   await run(tools.overlay, ['--input', source, '--output', output, '--events', eventsPath]);
+  const outputFiles = fs.readdirSync(outputDir);
   const inspectDir = path.join(dir, 'idle-inspect');
   await run(tools.inspect, ['--input', output, '--events', eventsPath, '--output-dir', inspectDir]);
   const { durationMs, frameCount }: { durationMs: number; frameCount: number } = JSON.parse(
@@ -359,7 +366,7 @@ async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
   const { frames }: { frames: Array<{ requestedTimeMs: number; path: string }> } = JSON.parse(
     extracted.stdout,
   );
-  return { durationMs, frameCount, frames };
+  return { durationMs, frameCount, frames, outputFiles };
 }
 
 type OmissionOutcome = {

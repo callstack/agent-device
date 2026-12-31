@@ -91,9 +91,10 @@ test('overlay burns touches through a cached helper and same-directory temp outp
   const outputPath = helperArgs[helperArgs.indexOf('--output') + 1]!;
   expect(inputPath).toBe(videoPath);
   expect(outputPath).not.toBe(videoPath);
-  expect(path.dirname(outputPath)).toBe(tmpDir);
-  expect(path.basename(outputPath)).toMatch(/^\.recording\.agent-device-/);
-  expect(fs.existsSync(outputPath)).toBe(false);
+  const workDir = path.dirname(outputPath);
+  expect(path.dirname(workDir)).toBe(tmpDir);
+  expect(path.basename(workDir)).toMatch(/^\.recording\.agent-device-/);
+  expect(fs.existsSync(workDir)).toBe(false);
   expect(fs.readFileSync(videoPath, 'utf8')).toBe(`processed ${path.basename(helperCmd)}`);
   // Launched through runSwiftHelper: the constructed helper environment, with its fixed PATH.
   expect(helperOptions?.env?.PATH).toBe('/usr/bin:/bin:/usr/sbin:/sbin');
@@ -101,6 +102,31 @@ test('overlay burns touches through a cached helper and same-directory temp outp
   expect(helperOptions?.env?.CLANG_MODULE_CACHE_PATH).toBe(
     path.join(tmpDir, 'swift-cache', 'v3', 'module-cache'),
   );
+});
+
+test('overlay removes what a killed helper left and keeps the raw video', async () => {
+  const videoPath = path.join(tmpDir, 'recording.mp4');
+  const telemetryPath = path.join(tmpDir, 'recording.gesture-telemetry.json');
+  fs.writeFileSync(videoPath, 'original');
+  fs.writeFileSync(telemetryPath, '{"events":[]}');
+  const compile = mockRunCmd.getMockImplementation()!;
+  mockRunCmd.mockImplementationOnce(compile).mockImplementationOnce(async (_cmd, args) => {
+    const outputPath = args[args.indexOf('--output') + 1]!;
+    fs.writeFileSync(`${outputPath}.sb-scratch`, 'partial');
+    throw new AppError('COMMAND_FAILED', 'killed');
+  });
+
+  await expect(
+    overlayRecordingTouches({
+      host: createTestHost(),
+      videoPath,
+      telemetryPath,
+      deadline: startRecordingOverlayBudget(),
+    }),
+  ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+
+  expect(fs.readFileSync(videoPath, 'utf8')).toBe('original');
+  expect(fs.readdirSync(tmpDir).filter((name) => name.startsWith('.'))).toEqual([]);
 });
 
 test('overlay preserves Swift helper compile hints', async () => {

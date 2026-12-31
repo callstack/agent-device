@@ -48,7 +48,11 @@ async function exportProcessedVideo(params: {
   deadline: Deadline;
 }): Promise<void> {
   const { host, videoPath, scriptArgs, commandDescription, deadline } = params;
-  const outputPath = temporarySiblingVideoPath(videoPath);
+  // The helper's files, and what a killed export leaves unfinished, stay in a directory of their own.
+  // It is a sibling, so adopting the output is a rename.
+  const { dir, name, ext } = path.parse(videoPath);
+  const workDir = fs.mkdtempSync(path.join(dir, `.${name}.agent-device-`));
+  const outputPath = path.join(workDir, `overlay${ext || '.mp4'}`);
   let exportOverran = false;
   try {
     // The shipped sources, loaded only when a recording is composited.
@@ -117,14 +121,8 @@ async function exportProcessedVideo(params: {
       cause,
     );
   } finally {
-    fs.rmSync(outputPath, { force: true });
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
-}
-
-function temporarySiblingVideoPath(videoPath: string): string {
-  const parsed = path.parse(videoPath);
-  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  return path.join(parsed.dir, `.${parsed.name}.agent-device-${suffix}${parsed.ext || '.mp4'}`);
 }
 
 export async function overlayRecordingTouches(params: {

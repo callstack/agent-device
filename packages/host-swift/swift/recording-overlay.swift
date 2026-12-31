@@ -187,8 +187,8 @@ func run() throws {
   // encoder makes the full-resolution re-encode cheap (measured ~1-2s for a 90s 1206x2622 clip).
   let presetName = try exportPresetName(compatibleWith: composition)
   let deadline = Date(timeIntervalSinceNow: parsedArgs.timeoutSeconds)
-  let cutURL = FileManager.default.temporaryDirectory
-    .appendingPathComponent("recording-overlay-\(UUID().uuidString).mp4")
+  let cutURL = outputURL.deletingPathExtension().appendingPathExtension("cut.mp4")
+  try removeStaleOutput(cutURL)
   defer { try? FileManager.default.removeItem(at: cutURL) }
   let exporter = try makeRecordingExporter(
     composition,
@@ -203,8 +203,11 @@ func run() throws {
     failureMessage: "Touch overlay export failed."
   )
   if let idleCut {
-    try restoreIdleTime(
-      from: cutURL, to: outputURL, idleCut: idleCut, end: asset.duration, deadline: deadline)
+    // The writer deletes its scratch file, which sits beside the output, only when it is released.
+    try autoreleasepool {
+      try restoreIdleTime(
+        from: cutURL, to: outputURL, idleCut: idleCut, end: asset.duration, deadline: deadline)
+    }
   }
   try verifyCompositedOverlay(
     input: inputURL,
