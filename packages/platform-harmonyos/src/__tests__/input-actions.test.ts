@@ -133,7 +133,10 @@ test('HarmonyOS typeHarmony stops pacing when the request signal aborts between 
   sleep.mockImplementation(async (_ms, _value, options) => {
     assert.equal(options?.signal, controller.signal);
     controller.abort(new AppError('COMMAND_FAILED', 'request canceled', { dispatched: 'no' }));
-    options?.signal?.throwIfAborted();
+    throw Object.assign(
+      new Error('The operation was aborted', { cause: options?.signal?.reason }),
+      { name: 'AbortError', code: 'ABORT_ERR' },
+    );
   });
 
   await assert.rejects(

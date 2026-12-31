@@ -6,7 +6,11 @@ import {
   buildScrollGesturePlan,
 } from '@agent-device/contracts/scroll-gesture';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  discloseDispatchAfterSteps,
+} from '@agent-device/kernel/errors';
 import type { Point } from '@agent-device/kernel/snapshot';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { HarmonyHdcRunner } from './hdc.ts';
@@ -68,7 +72,13 @@ async function sendPacedHarmonyText(
       dispatchedSteps += 1;
     }
   } catch (error) {
-    throw discloseDispatchAfterSteps(error, dispatchedSteps);
+    const failure =
+      !(error instanceof AppError) && signal?.aborted
+        ? signal.reason instanceof AppError
+          ? signal.reason
+          : createRequestCanceledError(undefined, error)
+        : error;
+    throw discloseDispatchAfterSteps(failure, dispatchedSteps);
   }
 }
 
