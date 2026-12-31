@@ -31,13 +31,16 @@ export function voiceDirectory(device: DeviceInfo, bundle: string) {
   return routes.get(key(device, bundle));
 }
 
-export async function forgetVoiceApp(device: DeviceInfo, bundle: string) {
+function detachVoiceApp(device: DeviceInfo, bundle: string) {
   const id = key(device, bundle);
   const old = routes.get(id);
-  if (old) {
-    routes.delete(id);
-    await removeHostDirectory(old);
-  }
+  routes.delete(id);
+  return old;
+}
+
+export async function forgetVoiceApp(device: DeviceInfo, bundle: string) {
+  const old = detachVoiceApp(device, bundle);
+  if (old) await removeHostDirectory(old);
 }
 
 async function microphoneLibrary(signal?: AbortSignal) {
@@ -105,20 +108,23 @@ export async function launchVoiceApp(
   try {
     const library = await microphoneLibrary(signal);
     signal?.throwIfAborted();
-    await forgetVoiceApp(device, bundle);
-    signal?.throwIfAborted();
-    await runSimctlForDevice(
-      device,
-      ['launch', '--terminate-running-process', device.id, bundle, ...args],
-      {
-        envOverrides: {
-          SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR: dir,
-          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: library.path,
+    const old = detachVoiceApp(device, bundle);
+    try {
+      await runSimctlForDevice(
+        device,
+        ['launch', '--terminate-running-process', device.id, bundle, ...args],
+        {
+          envOverrides: {
+            SIMCTL_CHILD_AGENT_DEVICE_VOICE_DIR: dir,
+            SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: library.path,
+          },
+          signal,
+          timeoutMs: 15000,
         },
-        signal,
-        timeoutMs: 15000,
-      },
-    );
+      );
+    } finally {
+      if (old) await removeHostDirectory(old);
+    }
     await waitForVoiceMarker(
       join(dir, 'ready'),
       'The test app launched without confirming its microphone helper. Check the simulator architecture and app launch logs.',
