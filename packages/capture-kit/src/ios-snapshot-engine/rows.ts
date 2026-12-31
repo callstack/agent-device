@@ -131,6 +131,9 @@ function collectButtonRowPresentation(
   if (!row.identifier && rowButton.identifier) {
     mergeReplacement(context.replacements, row, { identifier: rowButton.identifier });
   }
+  if (areRectsApproximatelyEqual(rowButton.rect, row.rect)) {
+    mergeReplacement(context.replacements, row, readRowButtonState(rowButton, row));
+  }
 
   context.suppressNode(rowButton, [row]);
   suppressRepeatedRowDescendants(
@@ -139,6 +142,17 @@ function collectButtonRowPresentation(
     context,
     row,
   );
+}
+
+function readRowButtonState(
+  rowButton: RawSnapshotNode,
+  row: RawSnapshotNode,
+): Partial<RawSnapshotNode> {
+  return {
+    ...(rowButton.enabled === false ? { enabled: false, hittable: false } : {}),
+    ...(rowButton.selected === true ? { selected: true } : {}),
+    ...(rowButton.value?.trim() && !row.value?.trim() ? { value: rowButton.value } : {}),
+  };
 }
 
 function suppressSwitchRowDescendants(
