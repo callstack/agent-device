@@ -271,23 +271,22 @@ export function createPageInteractor(
   const canceledInputError = (cause?: unknown) =>
     session.retirementAbort.signal.aborted
       ? tvLeaseEnded(session)
-      : signal?.reason instanceof AppError
-        ? signal.reason
-        : createRequestCanceledError(undefined, cause);
+      : createRequestCanceledError(
+          signal?.reason instanceof AppError ? signal.reason.details : undefined,
+          cause,
+        );
 
   const insertText = async (text: string, delayMs = 0, priorSteps = 0) => {
-    const [first = '', ...rest] = delayMs > 0 ? Array.from(text) : [text];
+    const chunks = delayMs > 0 && text ? Array.from(text) : [text];
     const inputSignal = signal
       ? AbortSignal.any([session.retirementAbort.signal, signal])
       : session.retirementAbort.signal;
     let dispatchedSteps = priorSteps;
     try {
-      if (signal?.aborted) throw canceledInputError(signal.reason);
-      await page().send('Input.insertText', { text: first });
-      dispatchedSteps += 1;
-      for (const char of rest) {
-        await sleep(delayMs, undefined, { signal: inputSignal });
-        await page().send('Input.insertText', { text: char });
+      for (const [index, chunk] of chunks.entries()) {
+        if (index > 0) await sleep(delayMs, undefined, { signal: inputSignal });
+        else if (signal?.aborted) throw canceledInputError(signal.reason);
+        await page().send('Input.insertText', { text: chunk });
         dispatchedSteps += 1;
       }
     } catch (error) {
