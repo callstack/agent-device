@@ -927,7 +927,7 @@ agent-device open --platform macos --surface desktop
 - On `frontmost-app` and `menubar`, Finder and similar apps read two quick `--count` clicks as a double-click. Pass an `--interval-ms` longer than the system double-click time to keep them apart.
 - macOS desktop automation runs through the optional `@agent-device/macos` plugin (`agent-device plugins add @agent-device/macos`; see [Installation](/docs/installation#macos-desktop-notes)). Without the plugin, a command such as `devices` or `open` that names `--platform macos` answers `UNSUPPORTED_PLATFORM` with `error.details.reason: plugin-not-installed`, the package name, and the install command. A `devices` call that names no platform leaves the Mac out. iOS and tvOS targets do not need the plugin.
 - macOS also supports `clipboard`, `trigger-app-event`, `logs`, `network dump`, `audio probe` (needs Screen Recording permission), `alert`, and part of `settings` (see [Settings helpers](#settings-helpers)).
-- Mobile-only commands are unsupported on macOS: `boot`, `shutdown`, `home`, `orientation`, `app-switcher`, `action-button`, `shake`, `fold`, `install`, `reinstall`, `uninstall`, `install-from-source`, and `push`.
+- Mobile-only commands are unsupported on macOS: `boot`, `shutdown`, `home`, `orientation`, `app-switcher`, `action-button`, `shake`, `media`, `fold`, `install`, `reinstall`, `uninstall`, `install-from-source`, and `push`.
 
 Set `AGENT_DEVICE_MACOS_APP_BACKEND=native` to run macOS app sessions without XCTest. The app can stay behind other windows, and your pointer stays yours. With the native backend:
 
@@ -2059,6 +2059,36 @@ agent-device push com.example.app '{"action":"com.example.app.PUSH","extras":{"t
 - iOS: simulator only, with an APNs-style JSON object payload.
 - A daemon that serves the public remote surface accepts only an inline JSON object payload. It refuses payload file paths with reason `REMOTE_HOST_INPUT_DENIED`.
 - Android: sends a broadcast with the payload `{"action":"<intent-action>","receiver":"<optional component>","extras":{...}}`. Extras may be strings, booleans, or numbers.
+
+## Photo gallery
+
+<!-- generated:command media -->
+
+Add a photo to the device gallery.
+
+```bash
+agent-device media add <path>
+```
+
+Supported targets: [Add a photo to the gallery](/docs/capabilities#system-and-hardware).
+
+Exact behavior: `agent-device help media`.
+
+<!-- /generated -->
+
+```bash
+agent-device media add ./receipt.jpg
+agent-device media add ./avatar.png --platform ios
+```
+
+- `media add` puts one local JPEG or PNG in the gallery of an iPhone or iPad simulator, or of a phone, tablet, or emulator with Android 11 or newer. Then choose it in the photo picker of the app.
+- The content of the file decides whether it is a photo, not its name. A missing file or a file that is not a JPEG or PNG fails with `INVALID_ARGS` before anything is sent. The command does not check that the photo is complete.
+- It never replaces a photo, so each run adds one more. On Android the name gets a random id, for example `receipt-3f0c5d1e-8b7a-4c2d-9e6f-1a2b3c4d5e6f.jpg`, and characters other than letters from A to Z, digits, `.`, `_`, and `-` are replaced. The extension follows the content of the file. `fileName` in the result gives the name.
+- On Android, the command succeeds only after the gallery reports a width and a height for the photo. When the gallery reports none, the command removes the file again and fails with `media-photo-not-readable`. When it cannot remove the file, `details.leftOnDevice` gives the path. On iOS, the command succeeds when `simctl addmedia` does.
+- The gallery sorts the photo by the date stored in it. Without one, it uses the date of the file, so an old file can be far down in the picker. A photo sent to a remote daemon gets the date of the upload instead.
+- An `.ad` recording keeps the path as you typed it. A relative path is resolved from the directory where you run `replay`, not from the script.
+- With a remote daemon, the client uploads the photo, as `install` does with an app. A step of a remote `batch` or `replay` cannot upload, so it refuses `media`.
+- Android 10 and older fail with `media-android-version-unsupported`. When a second Android user is in the foreground, the command fails with `media-android-secondary-user`, because adb reaches only the gallery of the main user. Physical iPhones and iPads, Android TV, hosted provider devices, and every other platform refuse the command.
 
 ## App event triggers (app hook)
 
