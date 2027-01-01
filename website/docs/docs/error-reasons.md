@@ -1177,7 +1177,7 @@ These reasons can come from more than one command.
 | `target_covered` | Another visible element covers the target; `details.coveredBy` names it when known. |
 | `target_not_hittable` | A touch at the nested target's point reaches another element, so nothing was pressed. |
 | `target_receiver_unconfirmed` | The touch receiver at the tap point could not be confirmed, so nothing was pressed. |
-| `target_disabled` | `find focus` or `find type` resolved to a disabled text field. |
+| `target_disabled` | `find focus` or `find type` resolved to a disabled text field, so nothing was sent. As a `warningReason` of a press, the same value means that the touch was sent. |
 | `target_still_moving` | The target did not come to rest before the press; wait for the screen, then retry. |
 | `covered_by_interactive_descendants` | Every tappable region of the target belongs to one of its interactive children. |
 | `text_clipped` | The snapshot holds only a prefix of the element text, so `is text`, `get text`, and `find ... get_text` cannot use it. |

@@ -42,7 +42,7 @@ export const INTERACTION_ERROR_REASONS = {
   // The touch receiver at the tap point could not be confirmed, so nothing was pressed.
   targetReceiverUnconfirmed: { reason: 'target_receiver_unconfirmed' },
   /** `find focus` or `find type` resolved to a disabled text field, which `details.ref` names. */
-  // `find focus` or `find type` resolved to a disabled text field.
+  // `find focus` or `find type` resolved to a disabled text field, so nothing was sent. As a `warningReason` of a press, the same value means that the touch was sent.
   targetDisabled: { reason: 'target_disabled' },
   /**
    * A press or click refused because it could not confirm a resting position for its target: the

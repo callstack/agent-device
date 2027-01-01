@@ -247,11 +247,15 @@ function coveredByInteractiveDescendantsHint(
   return `Act on ${target}, or use a more specific selector. ${COMPETITOR_HINT_REASON}`;
 }
 
-/** The disclosure of a tap that no point of its target could keep clear of a floating bar. */
+/**
+ * The disclosure of a tap that no point of its target could keep clear of a floating bar. A target
+ * that already carries a reason keeps it, so one press gives one advice.
+ */
 export function describeTapBesideFloatingBar(
-  targets: readonly { node?: SnapshotNode; point?: Point }[],
+  targets: readonly { node?: SnapshotNode; point?: Point; warningReason?: TouchWarningReason }[],
   jitterPx = 0,
 ): { warningReason?: TouchWarningReason; warning?: string } {
+  if (targets.some(({ warningReason }) => warningReason !== undefined)) return {};
   const beside = targets.some(
     ({ node, point }) => node && point && isPointBesideFloatingBar(node, point, jitterPx),
   );
@@ -261,27 +265,6 @@ export function describeTapBesideFloatingBar(
     warning:
       'A floating toolbar takes touches just outside its frame and may have taken this one. ' +
       'If nothing changed, scroll the target clear of the toolbar, take a fresh snapshot -i, and retry.',
-  };
-}
-
-/**
- * Why a delivered tap may have had no effect. A disabled target is pressed anyway, because some apps
- * draw a control as disabled and still handle its touch.
- */
-export function describeTouchRisk(
-  targets: readonly { node?: SnapshotNode; point?: Point }[],
-  jitterPx = 0,
-): { warningReason?: TouchWarningReason; warning?: string } {
-  if (!targets.some(({ node }) => node?.enabled === false)) {
-    return describeTapBesideFloatingBar(targets, jitterPx);
-  }
-  return {
-    warningReason: 'target_disabled',
-    warning:
-      (targets.length > 1
-        ? 'At least one target is disabled, so the app may have ignored its touch. '
-        : 'The target is disabled, so the app may have ignored this touch. ') +
-      'If nothing changed, enable it first, take a fresh snapshot -i, and retry.',
   };
 }
 

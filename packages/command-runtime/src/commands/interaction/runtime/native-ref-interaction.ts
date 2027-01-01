@@ -1,5 +1,5 @@
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import { normalizeRef } from '@agent-device/kernel/snapshot';
+import { findNodeByRef, normalizeRef } from '@agent-device/kernel/snapshot';
 import { resolveRectCenter } from '@agent-device/kernel/rect-center';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
@@ -9,6 +9,7 @@ import type {
   ResolutionDisclosure,
   ResolvedInteractionTarget,
   SurfaceScopedNodes,
+  TouchWarningReason,
 } from '@agent-device/contracts/interaction';
 import type {
   BackendActionResult,
@@ -60,6 +61,7 @@ export async function preflightNativeRefInteraction(
 ): Promise<{
   targetHittable?: boolean;
   hint?: string;
+  warningReason?: TouchWarningReason;
   node?: SnapshotNode;
   preAction?: SurfaceScopedNodes;
   resolution?: ResolutionDisclosure;
@@ -67,11 +69,16 @@ export async function preflightNativeRefInteraction(
   const session = await runtime.sessions.get(options.session ?? 'default');
   const storedSnapshot = session?.snapshot;
   const nodes = storedSnapshot?.nodes;
-  if (!storedSnapshot || !nodes || normalizeRef(target.ref) === null) return {};
+  const ref = normalizeRef(target.ref);
+  if (!storedSnapshot || !nodes || ref === null) return {};
   const outcome = tryResolveRefNode(nodes, target.ref, {
     fallbackLabel: target.fallbackLabel ?? '',
   });
-  if (outcome.kind !== 'resolved') return {};
+  // The backend acts on the ref's own node, so that node is the one to describe. A web snapshot
+  // measures no boxes, which leaves nothing else to check.
+  const refNode = findNodeByRef(nodes, ref);
+  const annotation = refNode ? describeNonHittableTarget(refNode, action) : {};
+  if (outcome.kind !== 'resolved') return annotation;
   const { resolved } = outcome;
   // `resolvedTarget` whatever the command: its `none` promotion is what holds
   // ADR 0011's "the preflight never changes which element the backend acts on".
@@ -97,7 +104,7 @@ export async function preflightNativeRefInteraction(
     resolveTapPoint: (node) => resolveRectCenter(node.rect),
   });
   return {
-    ...describeNonHittableTarget(visibleNode, action),
+    ...annotation,
     // ADR 0012 decision 3: the guard lookup above doubles as the record-time
     // evidence source for the fast path, at zero extra capture cost.
     node: visibleNode,

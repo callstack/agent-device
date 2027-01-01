@@ -13,6 +13,7 @@ import type {
   SwipeOptions,
   TypeTextOptions,
 } from '@agent-device/contracts/client';
+import { TOUCH_WARNING_REASONS } from '@agent-device/contracts/interaction';
 import { SWIPE_PATTERNS } from '@agent-device/contracts/scroll-gesture';
 import type { CommandSchemaOverride } from '@agent-device/command-registry/command-schema';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
@@ -174,7 +175,7 @@ type InteractionExtra = {
 };
 
 const touchWarningReasonSchema = enumSchema(
-  ['floating_bar_may_take_touch', 'target_disabled'],
+  TOUCH_WARNING_REASONS,
   'Why a delivered touch may have had no effect.',
 );
 

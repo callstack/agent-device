@@ -112,10 +112,13 @@ test('a disabled row beside the floating bar is pressed with the disabled warnin
   const tree = listTree({ ...ROW, y: 776, height: 20 }, FLOATING_SEARCH).map((node) =>
     node.label === 'General' ? { ...node, enabled: false, hittable: false } : node,
   );
-  assert.deepEqual(await press(runnerSnapshot(tree)), {
-    point: { x: 201, y: 786 },
-    warningReason: 'target_disabled',
+  const { device, taps } = pressDevice(runnerSnapshot(tree));
+  const result = await device.interactions.press(selector('label="General"'), {
+    session: 'default',
   });
+  assert.deepEqual(taps, [{ x: 201, y: 786 }]);
+  assert.equal(result.warningReason, 'target_disabled');
+  assert.equal(result.warning, undefined);
 });
 
 test.each([

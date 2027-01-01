@@ -256,6 +256,20 @@ describe('the two stdout contracts in one run', () => {
     expect(output.stderr).toBe(`Warning: ${hint}\n`);
   });
 
+  test.each([{ targetHittable: false }, {}])(
+    'press prints one warning for a disabled target, with %o',
+    async (hittable) => {
+      const hint = 'The target is disabled, so the app may have ignored this touch.';
+      const output = await render('press', {
+        message: 'Tapped (10, 20)',
+        ...hittable,
+        warningReason: 'target_disabled',
+        hint,
+      });
+      expect(output.text).toBe(`Tapped (10, 20)\nWarning: ${hint}`);
+    },
+  );
+
   test('is prints the disclosure after its verdict on stdout', async () => {
     const output = await render(
       'is',

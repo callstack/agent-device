@@ -1,5 +1,10 @@
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  centerOfRect,
+  type Point,
+  type Rect,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import {
   findNearestAncestor,
   findSnapshotAncestor,
@@ -16,6 +21,7 @@ import {
 } from '@agent-device/kernel/rect-center';
 import { intersectArea } from '@agent-device/kernel/screenshot-geometry';
 import { isSemanticTouchTarget } from './touch-semantics.ts';
+import type { TouchWarningReason } from '@agent-device/contracts/interaction';
 import type { InteractionAction } from './interaction-action.ts';
 
 type ActionableTouchResolutionReason =
@@ -476,17 +482,49 @@ export function isNestedTouchControl(nodes: readonly SnapshotNode[], node: Snaps
  * platform marks non-hittable. Instead, surface it so the caller can notice a
  * likely no-op tap and re-target with a ref or a more specific selector/longer text.
  *
+ * A disabled target of a press is the second cause. Its hint replaces the general one, because another
+ * selector does not help there. It does not need `hittable: false`: Android reports a disabled control
+ * as hittable. The press is sent anyway, because some apps act on a control that they draw as disabled.
+ *
  * The annotation half of the `nonHittable` guarantee, shared by the acting runtime paths and
  * `find <locator> focus|type`, which dispatches focus directly.
  */
 export function describeNonHittableTarget(
   node: SnapshotNode,
   action: InteractionAction,
-): { targetHittable?: boolean; hint?: string } {
+): { targetHittable?: boolean; hint?: string; warningReason?: TouchWarningReason } {
+  if (node.enabled === false && PRESS_ACTIONS.has(action)) {
+    return {
+      ...(node.hittable === false ? { targetHittable: false } : {}),
+      ...disabledTargetHint('The target is disabled, so the app may have ignored this touch.'),
+    };
+  }
   if (node.hittable !== false) return {};
   return {
     targetHittable: false,
     hint: `The resolved element reports hittable: false, so this ${action} may have had no visible effect. Verify with a snapshot, or prefer a @ref or a longer/more specific selector to target the intended element.`,
+  };
+}
+
+/** The disabled cause for a ref plan, where the response otherwise describes only the first key. */
+export function describeDisabledPlanTarget(
+  targets: readonly { node?: SnapshotNode; point?: Point }[],
+): {
+  hint?: string;
+  warningReason?: TouchWarningReason;
+} {
+  if (!targets.some(({ node }) => node?.enabled === false)) return {};
+  return disabledTargetHint(
+    'At least one target is disabled, so the app may have ignored its touch.',
+  );
+}
+
+const PRESS_ACTIONS: ReadonlySet<InteractionAction> = new Set(['click', 'press', 'longPress']);
+
+function disabledTargetHint(cause: string): { hint: string; warningReason: TouchWarningReason } {
+  return {
+    warningReason: 'target_disabled',
+    hint: `${cause} If nothing changed, enable it first, take a fresh snapshot -i, and retry.`,
   };
 }
 

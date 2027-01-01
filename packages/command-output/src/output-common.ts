@@ -79,7 +79,7 @@ function collectResponseWarnings(result: Record<string, unknown>): string[] {
   const raw = [
     ...(typeof result.warning === 'string' && result.warning.trim() !== '' ? [result.warning] : []),
     ...readResponseWarnings(result),
-    ...(result.targetHittable === false &&
+    ...((result.targetHittable === false || result.warningReason === 'target_disabled') &&
     typeof result.hint === 'string' &&
     result.hint.trim() !== ''
       ? [result.hint]

@@ -4,6 +4,7 @@ import type {
   ResolvedInteractionTarget,
   SettleObservation,
   SettleParams,
+  TouchWarningReason,
 } from '@agent-device/contracts/interaction';
 import { isSameSnapshotPresentation } from '@agent-device/kernel/snapshot';
 import {
@@ -134,25 +135,27 @@ async function captureVerifyEvidence(
 // visible effect". When --verify evidence proves the interactive tree changed,
 // or --settle returns a material diff, that warning is contradicted by data
 // sitting next to it in the same response; drop it and let targetHittable plus
-// the observation speak for themselves.
+// the observation speak for themselves. The disabled hint goes the same way, with its reason.
 function reconcileNonHittableHintWithEvidence<T extends object>(result: ObservedResult<T>): T {
   // Widened view: point-target results carry none of these fields, which is
   // exactly the no-op path.
   const view = result as {
     targetHittable?: boolean;
     hint?: string;
+    warningReason?: TouchWarningReason;
     evidence?: InteractionEvidence;
     settle?: SettleObservation;
   };
+  const disabled = view.warningReason === 'target_disabled';
   if (
-    view.targetHittable !== false ||
+    (view.targetHittable !== false && !disabled) ||
     !hasMaterialPostActionChange(view) ||
     view.hint === undefined
   ) {
     return result;
   }
-  const { hint: _hint, ...rest } = view;
-  return rest as T;
+  const { hint: _hint, warningReason, ...rest } = view;
+  return { ...rest, ...(warningReason && !disabled ? { warningReason } : {}) } as T;
 }
 
 function hasMaterialPostActionChange(view: {

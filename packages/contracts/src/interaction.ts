@@ -185,6 +185,7 @@ export type ResolvedInteractionTarget =
       refLabel?: string;
       targetHittable?: boolean;
       hint?: string;
+      warningReason?: TouchWarningReason;
       resolution?: ResolutionDisclosure;
       recordingTarget?: RecordingTargetOverride;
       preAction?: SurfaceScopedNodes;
@@ -210,6 +211,7 @@ export type ResolvedInteractionTarget =
       refLabel?: string;
       targetHittable?: boolean;
       hint?: string;
+      warningReason?: TouchWarningReason;
       resolution?: ResolutionDisclosure;
       recordingTarget?: RecordingTargetOverride;
       preAction?: SurfaceScopedNodes;
@@ -353,8 +355,10 @@ export type SettleObservation = {
   hint?: string;
 };
 
-/** Why a delivered touch may have had no effect. `warning` says what to do about it. */
-export type TouchWarningReason = 'floating_bar_may_take_touch' | 'target_disabled';
+/** Why a delivered touch may have had no effect. `warning` or `hint` says what to do about it. */
+export const TOUCH_WARNING_REASONS = ['floating_bar_may_take_touch', 'target_disabled'] as const;
+
+export type TouchWarningReason = (typeof TOUCH_WARNING_REASONS)[number];
 
 /**
  * Press, click, fill, and long press identify the target with `targetKind` and the corresponding
