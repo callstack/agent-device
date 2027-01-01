@@ -4,7 +4,6 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { startDaemonRuntime } from '@agent-device/daemon';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { DeviceLease } from '@agent-device/contracts/device';
-import { REMOTE_LEASE_IDLE_TTL_MS } from '@agent-device/contracts/lease-scope';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
 import {
   createTestHostEnvironment,
@@ -57,11 +56,7 @@ afterEach(() => {
  * The fictitious provider: `bind` records its input and `setup` records that it ran. The attached
  * runtime reads nothing from the environment.
  */
-function installFixturePlugin(
-  home: string,
-  records: string,
-  keepsIdleBookedDevice?: boolean,
-): void {
+function installFixturePlugin(home: string, records: string, keepsIdleDevice?: boolean): void {
   selectPlugin(
     home,
     PACKAGE,
@@ -81,17 +76,8 @@ function installFixturePlugin(
         kind: 'provider',
         provider: ${JSON.stringify(PROVIDER)},
         credentials: { variables: ['FIXTURE_ACCOUNT_KEY'] },
-        connection: {
-          capabilities: {
-            leaseKind: 'direct-device-provider', requiresAppAttachment: false,
-            requiresRemoteDaemon: false, supportsArtifacts: false,
-            supportsDeferredAppSelection: false, supportsDirectPortReverse: false,
-            usesCloudWebDriverLease: false, holdsCloudDevice: true,
-            keepsIdleBookedDevice: ${keepsIdleBookedDevice},
-          },
-          resolve() {}, verify() {},
-        },
         hostedAttachment: {
+          keepsIdleDevice: ${keepsIdleDevice},
           inspect: (input) => {
             if (input.data.form !== 'mobile' && input.data.form !== 'tv') throw new Error('invalid');
             return { target: input.data.form, assignment: input.data.device ?? 'fixture-device' };
@@ -111,10 +97,10 @@ function installFixturePlugin(
   );
 }
 
-function fixtureEnv(keepsIdleBookedDevice?: boolean) {
+function fixtureEnv(keepsIdleDevice?: boolean) {
   const home = mkdtempForTestSync('hosted-plugin-home-');
   const records = mkdtempForTestSync('hosted-plugin-records-');
-  installFixturePlugin(home, records, keepsIdleBookedDevice);
+  installFixturePlugin(home, records, keepsIdleDevice);
   return {
     env: { ...cloudEnv(), AGENT_DEVICE_HOME: home, FIXTURE_ACCOUNT_KEY: accountKey },
     home,
@@ -288,7 +274,7 @@ test.each([
   { keeps: true, credential: 'an earlier time', endsInMs: 30 * 60_000 },
   { keeps: false, credential: 'the booking deadline', endsInMs: undefined },
 ])(
-  'with keepsIdleBookedDevice $keeps and a credential until $credential, a booked lease ends on time',
+  'with keepsIdleDevice $keeps and a credential until $credential, a booked lease ends on time',
   async ({ keeps, endsInMs }) => {
     const { env } = fixtureEnv(keeps);
     const location = locationOf(env);
@@ -329,7 +315,8 @@ test.each([
       if (!response.ok) throw new Error(response.error.message);
       const lease = response.data?.lease as DeviceLease;
       expect(lease.expiresAt).toBe(
-        keeps ? Date.parse(expiresAt) : lease.heartbeatAt + REMOTE_LEASE_IDLE_TTL_MS,
+        // Without the declaration, this provider's lease gets the daemon's default idle window.
+        keeps ? Date.parse(expiresAt) : lease.heartbeatAt + 60_000,
       );
     } finally {
       await runtime.close();

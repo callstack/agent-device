@@ -48,13 +48,12 @@ function providerWithCapabilities(capabilities: unknown) {
   };
 }
 
-test('loads a local provider that declares the optional lease capabilities', () => {
+test('loads a local provider that declares holdsCloudDevice and forgetsEndedConnectionLease', () => {
   expect(
     validateAgentDevicePlugin(
       providerWithCapabilities({
         ...localConnection,
         holdsCloudDevice: true,
-        keepsIdleBookedDevice: true,
         forgetsEndedConnectionLease: true,
       }),
     ),
@@ -108,11 +107,13 @@ function providerWithHostedAttachment(hostedAttachment: unknown) {
   return { ...plugin, contributes: [{ ...plugin.contributes[0], hostedAttachment }] };
 }
 
-test('loads a provider whose hostedAttachment provides inspect and bind', () => {
-  expect(
-    validateAgentDevicePlugin(providerWithHostedAttachment({ inspect() {}, bind() {} })),
-  ).toHaveLength(1);
-});
+test.each([{}, { keepsIdleDevice: true }])(
+  'loads a provider whose hostedAttachment provides inspect and bind with %j',
+  (options) => {
+    const hosted = { inspect() {}, bind() {}, ...options };
+    expect(validateAgentDevicePlugin(providerWithHostedAttachment(hosted))).toHaveLength(1);
+  },
+);
 
 test('loads a hostedAttachment that names a platform this core does not know', () => {
   const hosted = { inspect() {}, bind() {}, platforms: ['harmonyos', 'later'] };
@@ -127,6 +128,7 @@ test.each([
   { inspect: 1, bind() {} },
   { inspect() {}, bind() {}, platforms: 'harmonyos' },
   { inspect() {}, bind() {}, platforms: [1] },
+  { inspect() {}, bind() {}, keepsIdleDevice: 'true' },
 ])('refuses an invalid hostedAttachment %j', (hostedAttachment) => {
   expect(
     appError(() => validateAgentDevicePlugin(providerWithHostedAttachment(hostedAttachment)))
@@ -141,7 +143,6 @@ test.each([
   { ...localConnection, requiresRemoteDaemon: true },
   { ...localConnection, supportsDirectPortReverse: 'true' },
   { ...localConnection, holdsCloudDevice: 'true' },
-  { ...localConnection, keepsIdleBookedDevice: 'true' },
   { ...localConnection, forgetsEndedConnectionLease: 'true' },
 ])('refuses invalid local provider capabilities %j', (capabilities) => {
   expect(

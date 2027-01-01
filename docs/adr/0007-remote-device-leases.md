@@ -68,7 +68,7 @@ Wanted work renews the existing inactivity window when it finishes. Canceled wor
 Before admission, a client phase such as an artifact upload sends lease heartbeats for as long as it runs.
 A heartbeat or request uses the caller's named window, or the lease's existing window when none is named.
 The daemon default is one minute. Eligible proxy and cloud provider connections request a shared five-minute window.
-A booked session whose provider declares `keepsIdleBookedDevice` keeps its lease until its credential ends, at the latest at the booking deadline.
+A booked session whose provider declares `keepsIdleDevice` keeps its lease until its credential ends, at the latest at the booking deadline.
 
 Generated connection profiles strip daemon and Metro bearer tokens.
 A lease owner may request `retainOnClose` to manage its lifetime across sessions.

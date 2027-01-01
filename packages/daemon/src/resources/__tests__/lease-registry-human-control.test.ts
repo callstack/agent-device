@@ -53,9 +53,11 @@ test('a fixed lease end outlasts idle time, and neither renewal nor a released h
   assert.deepEqual(registry.consumeExpiredLeases(), []);
   assert.equal(registry.heartbeatLease({ ...scope, ttlMs: 300_000 }).expiresAt, leaseEndsAt);
   assert.equal(registry.heartbeatLease(scope).expiresAt, leaseEndsAt);
-  await registry.putHumanControlHold({ kind: 'lease', leaseId: lease.leaseId }, 'console', {
-    ttlMs: 700_000,
-  });
+  const authority = { kind: 'lease', leaseId: lease.leaseId } as const;
+  await registry.putHumanControlHold(authority, 'removed', {});
+  registry.removeHumanControlHold(authority, 'removed');
+  assert.equal(registry.inspectActiveLease(lease.leaseId)?.expiresAt, leaseEndsAt);
+  await registry.putHumanControlHold(authority, 'console', { ttlMs: 700_000 });
 
   now = leaseEndsAt;
   assert.deepEqual(registry.consumeExpiredLeases(), []);

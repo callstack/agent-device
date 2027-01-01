@@ -771,11 +771,9 @@ export class LeaseRegistry {
       if (hold.expiresAt === undefined || hold.expiresAt > now) return false;
       releasedAt = Math.max(releasedAt, hold.expiresAt);
     }
-    if (releasedAt === 0 || this.leaseEndsAt !== undefined) return true;
-    const hostTtlMs = this.hostTtlMsByLeaseId.get(lease.leaseId);
-    const ttlMs = leaseOwnTtlMs(lease);
+    if (releasedAt === 0) return true;
     const renewedAt = Math.max(releasedAt, lease.heartbeatAt);
-    return renewedAt + (hostTtlMs === undefined ? ttlMs : Math.min(ttlMs, hostTtlMs)) <= now;
+    return this.leaseExpiry(renewedAt, leaseOwnTtlMs(lease), lease.leaseId) <= now;
   }
 
   private expireHumanControlHolds(now = this.now()): void {
@@ -868,19 +866,21 @@ export class LeaseRegistry {
     return requireActiveLease(this.leases.get(leaseId));
   }
 
-  private leaseExpiry(now: number, ttlMs: number): number {
-    return this.leaseEndsAt ?? now + ttlMs;
+  /**
+   * The one owner of when a lease ends. A fixed end replaces every window. Otherwise a lease the host
+   * pinned never outlives the host's window. The two never meet: an attachment daemon, the only one
+   * with a fixed end, serves no host administration.
+   */
+  private leaseExpiry(from: number, ttlMs: number, leaseId?: string): number {
+    if (this.leaseEndsAt !== undefined) return this.leaseEndsAt;
+    const hostTtlMs = leaseId === undefined ? undefined : this.hostTtlMsByLeaseId.get(leaseId);
+    return from + Math.min(ttlMs, hostTtlMs ?? ttlMs);
   }
 
-  /** Every renewal route ends here, so a host-pinned lease never outlives the host's window. */
   private refreshLease(lease: DeviceLease, ttlMs: number, now = this.now()): DeviceLease {
     assertLeaseDeviceKey(lease.deviceKey);
-    const hostTtlMs = this.hostTtlMsByLeaseId.get(lease.leaseId);
     lease.heartbeatAt = now;
-    lease.expiresAt = this.leaseExpiry(
-      now,
-      hostTtlMs === undefined ? ttlMs : Math.min(ttlMs, hostTtlMs),
-    );
+    lease.expiresAt = this.leaseExpiry(now, ttlMs, lease.leaseId);
     this.bindLease(lease);
     return { ...lease };
   }

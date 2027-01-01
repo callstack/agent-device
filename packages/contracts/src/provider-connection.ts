@@ -32,12 +32,6 @@ export type ConnectionProviderCapabilities = {
    * default.
    */
   holdsCloudDevice?: boolean;
-  /**
-   * The provider never stops an idle device that was booked for a fixed time. The daemon of a booked
-   * session then keeps its lease until the session's credential ends, at the latest at the booking
-   * deadline. It changes nothing for a lease outside a booking.
-   */
-  keepsIdleBookedDevice?: boolean;
   /** Clear a released connection lease so the next device command can allocate a replacement. */
   forgetsEndedConnectionLease?: boolean;
 };

@@ -30,7 +30,6 @@ import {
 } from './cloud-attachment-schema.ts';
 import { asCloudRecord } from '../cloud-response.ts';
 import { requireConnectionTarget } from './generated-config.ts';
-import { connectionProviderCapabilities } from './provider-policy.ts';
 import {
   admitCloudCredentialDirectory,
   CLOUD_CONNECTION_REASONS,
@@ -196,6 +195,9 @@ async function requireSessionPlugin({
   return await requireHostedPlugin(session.plugin, host.env);
 }
 
+/** What the CLI hands the attachment daemon it launches, in `AGENT_DEVICE_HOSTED_ATTACHMENT`. */
+type HostedDaemonLaunch = ConnectionLocation & { generation: string; keepsIdleDevice: boolean };
+
 export type BoundCloudAttachment = ReturnType<typeof bindAttachmentFlags>;
 
 function readOwnedGeneration(location: ConnectionLocation, generation: string, owner: boolean) {
@@ -250,10 +252,8 @@ function bindAttachmentFlags(
           AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({
             ...location,
             generation: session.generation,
-            keepsIdleDevice:
-              connectionProviderCapabilities(plugin.provider, options.host.env)
-                .keepsIdleBookedDevice === true,
-          }),
+            keepsIdleDevice: plugin.support.keepsIdleDevice === true,
+          } satisfies HostedDaemonLaunch),
         },
       },
       flags: {
@@ -358,7 +358,7 @@ function replaceHostedLeaseIdLocked(
 
 export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) {
   const refuse = () => cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  let launch: Partial<ConnectionLocation & { generation: string; keepsIdleDevice: boolean }> | null;
+  let launch: Partial<HostedDaemonLaunch> | null;
   try {
     launch = JSON.parse(host.env.AGENT_DEVICE_HOSTED_ATTACHMENT ?? 'null');
   } catch {

@@ -24,7 +24,6 @@ function adc(): ProviderAgentDevicePlugin {
             supportsDirectPortReverse: false,
             usesCloudWebDriverLease: false,
             holdsCloudDevice: true,
-            keepsIdleBookedDevice: true,
           },
           resolve({ flags, env }) {
             credentials(env);
@@ -57,6 +56,7 @@ function adc(): ProviderAgentDevicePlugin {
           },
         },
         hostedAttachment: {
+          keepsIdleDevice: true,
           // The private HDC server needs a Mac or Linux host.
           platforms: process.platform === 'win32' ? ['android'] : ['android', 'harmonyos'],
           inspect: (input) => {

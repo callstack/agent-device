@@ -606,6 +606,7 @@ function assertHostedAttachment(attachment: unknown): void {
     typeof attachment.inspect !== 'function' ||
     typeof attachment.bind !== 'function' ||
     (attachment.attachMode !== undefined && attachment.attachMode !== 'direct') ||
+    (attachment.keepsIdleDevice !== undefined && typeof attachment.keepsIdleDevice !== 'boolean') ||
     // A later contract can name platforms that this core does not know.
     (attachment.platforms !== undefined &&
       !(
@@ -614,7 +615,7 @@ function assertHostedAttachment(attachment: unknown): void {
       ))
   ) {
     throw invalidPlugin(
-      'Plugin hostedAttachment must provide inspect and bind, attachMode may only be "direct", and platforms must be an array of names',
+      'Plugin hostedAttachment must provide inspect and bind, attachMode may only be "direct", keepsIdleDevice must be a boolean, and platforms must be an array of names',
     );
   }
 }
@@ -672,8 +673,6 @@ function assertLocalConnectionCapabilities(policy: ConnectionProviderCapabilitie
       'usesCloudWebDriverLease',
     ].some((key) => typeof policy[key as keyof ConnectionProviderCapabilities] !== 'boolean') ||
     (policy.holdsCloudDevice !== undefined && typeof policy.holdsCloudDevice !== 'boolean') ||
-    (policy.keepsIdleBookedDevice !== undefined &&
-      typeof policy.keepsIdleBookedDevice !== 'boolean') ||
     (policy.forgetsEndedConnectionLease !== undefined &&
       typeof policy.forgetsEndedConnectionLease !== 'boolean') ||
     policy.requiresRemoteDaemon
