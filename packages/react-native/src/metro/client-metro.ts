@@ -55,8 +55,6 @@ import { buildBundleUrl } from './bundle-url.ts';
 import {
   EXPO_VIRTUAL_ENTRY_BUNDLE_PATH,
   buildMetroReloadEndpoints,
-  isMetroTargetBound,
-  namesDevServer,
   parsePort,
   resolveMetroReloadEndpoints,
   type MetroReloadEndpoints,
@@ -1074,7 +1072,17 @@ export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<Reloa
   const timeoutMs = parseTimeout(input.timeoutMs, 10_000, 1_000);
   const endpoints = await resolveReloadEndpoints(input);
   const { reloadUrl, messageSocketUrl } = endpoints;
-  if (await hasNoConnectedApp(endpoints)) throw noAppConnectedError(endpoints, input);
+  if (await hasNoConnectedApp(endpoints)) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'No app is connected to this Metro server, so nothing was reloaded.',
+      {
+        reason: METRO_RELOAD_REASONS.noAppConnected.reason,
+        reloadUrl,
+        hint: 'Open the app again with --relaunch and the same options you opened it with, such as --session and --metro-port.',
+      },
+    );
+  }
   // Expo Router with static/server web output renders /reload as a web page whose first compile
   // can exceed the timeout; fall back to /message so reload still reaches the app (an
   // unresponsive server now takes up to 2x timeoutMs to fail).
@@ -1089,28 +1097,4 @@ export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<Reloa
     };
   }
   return await reloadViaMessageSocketFallback(reloadUrl, messageSocketUrl, timeoutMs, response);
-}
-
-function noAppConnectedError(endpoints: MetroReloadEndpoints, input: ReloadMetroOptions): AppError {
-  return new AppError(
-    'COMMAND_FAILED',
-    'No app is connected to this Metro server, so nothing was reloaded.',
-    {
-      reason: METRO_RELOAD_REASONS.noAppConnected.reason,
-      reloadUrl: endpoints.reloadUrl,
-      hint: reconnectHint(endpoints.serverUrl, input),
-    },
-  );
-}
-
-function reconnectHint(serverUrl: URL, input: ReloadMetroOptions): string {
-  const reopen = 'Run agent-device open <app> --relaunch';
-  // `open` applies the address of the session or connection again by itself.
-  if (isMetroTargetBound(input) && !namesDevServer(input)) return reopen;
-  const { protocol, hostname, port, pathname } = serverUrl;
-  const local = protocol === 'http:' && ['localhost', '127.0.0.1'].includes(hostname);
-  // A port alone leads back only to a plain local address, and only through a local daemon.
-  return input.host && local && port && pathname === '/'
-    ? `${reopen} --metro-port ${port}`
-    : 'Open the app again with --relaunch and the same Metro address you opened it with.';
 }

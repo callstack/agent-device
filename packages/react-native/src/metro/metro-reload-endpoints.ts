@@ -48,7 +48,7 @@ export function isMetroTargetBound(input: MetroReloadTargetInput): boolean {
   );
 }
 
-export function namesDevServer(input: MetroReloadTargetInput): boolean {
+function namesDevServer(input: MetroReloadTargetInput): boolean {
   // `parsePort` treats an empty or blank port as absent, and so does this: a caller that sent
   // nothing must reach discovery rather than resolve to the default address.
   return (
