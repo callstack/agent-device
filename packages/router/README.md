@@ -19,15 +19,15 @@ agent-device auth login
 ```
 
 This example books an iOS simulator for up to five minutes with a $0.50 total spending cap.
-It opens Settings, saves `settings.png` in the current directory and disconnects even if
-opening Settings or taking the screenshot fails.
+It opens Settings and saves `settings.png` in the current directory. The shell attempts
+to disconnect even if a command fails.
 
 ```sh
 (
   set -e
   session="settings-$(node -p 'crypto.randomUUID()')"
-  agent-device connect cloud --platform ios --max-minutes 5 --max-usd 0.50 --session "$session"
   trap 'agent-device disconnect --session "$session"' EXIT
+  agent-device connect cloud --platform ios --max-minutes 5 --max-usd 0.50 --session "$session"
   agent-device open Settings --session "$session"
   agent-device screenshot ./settings.png --session "$session"
 )
