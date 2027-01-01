@@ -40,6 +40,7 @@ import type {
   ResolvedMetroPrepareSettings,
 } from './client-metro-types.ts';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
 import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
@@ -54,7 +55,8 @@ import { buildBundleUrl } from './bundle-url.ts';
 import {
   EXPO_VIRTUAL_ENTRY_BUNDLE_PATH,
   buildMetroReloadEndpoints,
-  metroOpenFlags,
+  isMetroTargetBound,
+  namesDevServer,
   parsePort,
   resolveMetroReloadEndpoints,
   type MetroReloadEndpoints,
@@ -971,7 +973,8 @@ function looksLikeAppFallbackBody(body: string): boolean {
   const head = body.trimStart().slice(0, 15).toLowerCase();
   if (head.startsWith('<!doctype') || head.startsWith('<html')) return true;
   try {
-    return 'launchAsset' in JSON.parse(body);
+    const parsed: unknown = JSON.parse(body);
+    return isRecord(parsed) && 'launchAsset' in parsed;
   } catch {
     return false;
   }
@@ -1089,17 +1092,25 @@ export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<Reloa
 }
 
 function noAppConnectedError(endpoints: MetroReloadEndpoints, input: ReloadMetroOptions): AppError {
-  const openFlags = metroOpenFlags(
-    endpoints.serverUrl,
-    input.bundleUrl ?? input.runtime?.bundleUrl,
-  );
   return new AppError(
     'COMMAND_FAILED',
     'No app is connected to this Metro server, so nothing was reloaded.',
     {
       reason: METRO_RELOAD_REASONS.noAppConnected.reason,
       reloadUrl: endpoints.reloadUrl,
-      hint: `Connect the app to this server: agent-device open <app> --relaunch ${openFlags}`,
+      hint: reconnectHint(endpoints.serverUrl, input),
     },
   );
+}
+
+function reconnectHint(serverUrl: URL, input: ReloadMetroOptions): string {
+  const reopen = 'Run agent-device open <app> --relaunch';
+  // `open` applies the address of the session or connection again by itself.
+  if (isMetroTargetBound(input) && !namesDevServer(input)) return reopen;
+  const { protocol, hostname, port, pathname } = serverUrl;
+  const local = protocol === 'http:' && ['localhost', '127.0.0.1'].includes(hostname);
+  // A port alone leads back only to a plain local address, and only through a local daemon.
+  return input.host && local && port && pathname === '/'
+    ? `${reopen} --metro-port ${port}`
+    : 'Open the app again with --relaunch and the same Metro address you opened it with.';
 }

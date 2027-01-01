@@ -48,7 +48,7 @@ export function isMetroTargetBound(input: MetroReloadTargetInput): boolean {
   );
 }
 
-function namesDevServer(input: MetroReloadTargetInput): boolean {
+export function namesDevServer(input: MetroReloadTargetInput): boolean {
   // `parsePort` treats an empty or blank port as absent, and so does this: a caller that sent
   // nothing must reach discovery rather than resolve to the default address.
   return (
@@ -98,14 +98,4 @@ export function buildMetroReloadEndpoints(serverUrl: URL): MetroReloadEndpoints 
     reloadUrl: reloadUrl.toString(),
     messageSocketUrl: messageSocketUrl.toString(),
   };
-}
-
-/** The `open` flags that point an app at this dev server; only a bundle URL carries https or a mount. */
-export function metroOpenFlags(serverUrl: URL, bundleUrl: string | undefined): string {
-  if (bundleUrl && (serverUrl.protocol === 'https:' || serverUrl.pathname !== '/')) {
-    return `--bundle-url "${Object.assign(new URL(bundleUrl), { host: serverUrl.host })}"`;
-  }
-  const port = `--metro-port ${serverUrl.port || 80}`;
-  if (['localhost', '127.0.0.1', '[::1]'].includes(serverUrl.hostname)) return port;
-  return `--metro-host ${serverUrl.hostname} ${port}`;
 }

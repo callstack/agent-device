@@ -1,7 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
-  metroOpenFlags,
   isMetroTargetBound,
   parsePort,
   resolveMetroReloadEndpoints,
@@ -121,16 +120,4 @@ test('resolveMetroReloadEndpoints keeps the bundle URL mount prefix instead of c
       messageSocketUrl: 'ws://127.0.0.1:8081/message',
     },
   );
-});
-
-test.each([
-  ['http://localhost:8081', undefined, '--metro-port 8081'],
-  ['http://10.0.0.5:8082', undefined, '--metro-host 10.0.0.5 --metro-port 8082'],
-  [
-    'https://metro.example/runtime-1',
-    'https://metro.example/runtime-1/index.bundle?platform=ios',
-    '--bundle-url "https://metro.example/runtime-1/index.bundle?platform=ios"',
-  ],
-])('metroOpenFlags names the dev server %s', (serverUrl, bundleUrl, flags) => {
-  assert.equal(metroOpenFlags(new URL(serverUrl), bundleUrl), flags);
 });

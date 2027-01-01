@@ -21,7 +21,7 @@ React Native dev loop:
   JS-only change with Metro or Re.Pack connected:
     agent-device metro reload
     agent-device wait text "Home"
-  Do not use agent-device reload. Use open --relaunch for native startup reset. If reload fails with metro_no_app_connected, run the open --relaunch command from its hint.
+  Do not use agent-device reload. Use open --relaunch for native startup reset. If reload fails with metro_no_app_connected, run open <app> --relaunch, which applies the session's Metro address again. If you named a local Metro, add --metro-port <port>. For any other address, open the app again with --relaunch and the same Metro address you opened it with.
   Android RN/Expo/Re.Pack dev server: direct Android localhost URL opens with a port auto-configure host reachability. For app/package launches, use open <app> --metro-port 8085 from the project directory for verified local forwarding on Android ADB and Limrun iOS. Use metro prepare for a public or proxy endpoint.
   Verify Metro/Re.Pack from the same host context that owns the dev server. If a sandboxed shell cannot curl localhost:8081/status but an unrestricted host shell can, the dev server is running and the sandbox probe is not authoritative.
   adb reverse only affects Android device-to-host traffic. It does not prove host-to-dev-server reachability, and it does not fix a redbox caused by a stale or wrong bundle/app state.
