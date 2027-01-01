@@ -19,7 +19,7 @@ import {
   type SimulatorSnapshotTarget,
   type SimulatorSnapshotTargetResolver,
 } from './snapshot-target.ts';
-import { isNativeOnlyDaemon, isNativeOnlyIosSimulator } from './simulator-native-only.ts';
+import { isNativeOnlyBridgeRequest, isNativeOnlyIosSimulator } from './simulator-native-only.ts';
 import { createSystemSurfaceForegroundProbe } from './system-surface-foreground.ts';
 import type {
   CaptureSnapshotInput,
@@ -57,7 +57,7 @@ async function acquirePreparedBridge(
   for (;;) {
     const outcome = await bridge.acquire(request);
     const preparing = outcome.stage === 'failed' && outcome.failure.kind === 'preparing';
-    if (!preparing || !isNativeOnlyDaemon()) return outcome;
+    if (!preparing || !isNativeOnlyBridgeRequest()) return outcome;
     await clock.sleep(BRIDGE_PREPARATION_POLL_MS, signal);
     signal.throwIfAborted();
   }

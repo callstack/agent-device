@@ -61,7 +61,7 @@ const RUNNER_OPERATION_REFUSED = unavailableFact(
 );
 
 /** The daemon's own setting, read from the host environment that its composition bound. */
-export function isNativeOnlyDaemon(): boolean {
+function isNativeOnlyDaemon(): boolean {
   return isEnvTruthy(getAppleRunnerHostEnvironment()?.env[NATIVE_ONLY_ENV]);
 }
 
@@ -71,12 +71,12 @@ export function isNativeOnlyDaemon(): boolean {
  * runner.
  */
 export function isNativeOnlyIosSimulator(device: DeviceInfo): boolean {
-  return (
-    isHandheldAppleSimulator(device) &&
-    isNativeOnlyDaemon() &&
-    !hasScopedAppleRunnerProvider() &&
-    !hasScopedAppleToolProvider()
-  );
+  return isHandheldAppleSimulator(device) && isNativeOnlyBridgeRequest();
+}
+
+/** The handheld simulator bridge can also run under a scoped provider on the same daemon. */
+export function isNativeOnlyBridgeRequest(): boolean {
+  return isNativeOnlyDaemon() && !hasScopedAppleRunnerProvider() && !hasScopedAppleToolProvider();
 }
 
 /**
@@ -129,10 +129,18 @@ function needsRunner(operation: RuntimeOperationName): boolean {
   );
 }
 
+// This route leaves the bridge available after a timeout or target replacement.
+const TRANSIENT_READ_FAILURES = new Set([
+  'target-process-changed',
+  'bridge-request-deadline',
+  'automation-mode-unavailable',
+]);
+
 /** The answer for a snapshot the bridge cannot serve, in place of the XCTest fallback. */
 export function nativeOnlySnapshotRefusal(cause: SnapshotFallbackCause): AppError {
   const notRunning = isSimulatorTargetNotRunning(cause.error);
-  const retriable = notRunning || cause.retriable === true;
+  const retriable =
+    notRunning || cause.retriable === true || TRANSIENT_READ_FAILURES.has(cause.code);
   return new AppError(
     'COMMAND_FAILED',
     notRunning
@@ -145,7 +153,7 @@ export function nativeOnlySnapshotRefusal(cause: SnapshotFallbackCause): AppErro
       hint: notRunning
         ? 'Run open for the app, then retry the snapshot.'
         : retriable
-          ? 'The screen was changing or covered. Retry the snapshot.'
+          ? 'Retry the snapshot after the app is visible and responsive.'
           : NATIVE_ONLY_HINT,
     },
     cause.error,

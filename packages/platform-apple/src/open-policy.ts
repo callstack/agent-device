@@ -191,7 +191,7 @@ export async function settleAppleOpen(
     }
   }
   if (observed?.observation !== 'observable') {
-    if (launch.confirmationUnreadable) probeFailure = 'runner';
+    if (launch.confirmationUnreadable) probeFailure = 'unsupported';
     if (localIosSimulator) await host.clock.sleep(POST_OPEN_SETTLE_MS, binding.signal);
   }
   recordLaunchObservation(timing, observed, startedAtMs);

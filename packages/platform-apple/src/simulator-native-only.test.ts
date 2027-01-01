@@ -213,7 +213,7 @@ test('a launch URL that may be held reports the unread prompt without asking the
   const { lifecycle, events } = launchUrlSimulator(async () => ({}), [COMING_UP]);
   const outcome = await lifecycle.openApplication(launchUrlInput());
   expect(outcome).toMatchObject({
-    launchConfirmationProbeFailure: 'runner',
+    launchConfirmationProbeFailure: 'unsupported',
     timing: { runnerDemand: 'none' },
   });
   // `release` only stops a speculative runner; no alert leg and no second launch follows the open.
@@ -272,7 +272,10 @@ function snapshots(
   return { captureSnapshot, runner, sleep };
 }
 
-const failing = (kind: 'timeout' | 'unsupported', code: string): SnapshotSourceOutcome => ({
+const failing = (
+  kind: 'timeout' | 'unsupported' | 'stale-target',
+  code: string,
+): SnapshotSourceOutcome => ({
   stage: 'failed',
   failure: { kind, code },
 });
@@ -302,7 +305,9 @@ test('an ordinary snapshot comes from the bridge', async () => {
 });
 
 test.for([
-  ['bridge-request-deadline', failing('timeout', 'bridge-request-deadline'), undefined],
+  ['bridge-request-deadline', failing('timeout', 'bridge-request-deadline'), true],
+  ['automation-mode-unavailable', failing('unsupported', 'automation-mode-unavailable'), true],
+  ['target-process-changed', failing('stale-target', 'target-process-changed'), true],
   ['remote-content-boundary', failing('unsupported', 'remote-content-boundary'), undefined],
   ['foreground-owner-changed', failing('unsupported', 'foreground-owner-changed'), true],
   ['system-surface-presented', surfaceHostPresent, undefined],
@@ -369,6 +374,25 @@ test.for([
   });
   expect(source.acquire).not.toHaveBeenCalled();
   expect(runner).not.toHaveBeenCalled();
+});
+
+test('a scoped provider can serve a snapshot while the local bridge is preparing', async () => {
+  const provider = { hasLiveSession: () => true, runCommand: async () => ({}) };
+  const acquire = vi
+    .fn<SimulatorSnapshotSource['acquire']>()
+    .mockResolvedValueOnce({
+      stage: 'failed',
+      failure: { kind: 'preparing', code: 'bridge-preparation-pending' },
+    })
+    .mockResolvedValue(bridgeAcquisition());
+  const source = { acquire, close: async () => {} };
+  await withAppleRunnerProvider(provider, { deviceId: ios.id }, async () => {
+    const { captureSnapshot, runner, sleep } = snapshots(source);
+    await captureSnapshot(input);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
 });
 
 test('a snapshot joins a bridge build that is still running', async () => {

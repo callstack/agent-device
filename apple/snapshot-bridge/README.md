@@ -71,7 +71,13 @@ These captures have no source in this mode:
 - SpringBoard, observe-only, and custom-action captures.
 
 An `open` of a custom-scheme URL cannot read or answer the simulator's `Open in` prompt.
-If the app is not observable afterwards, `open` reports `launchConfirmationProbeFailure: runner`.
+If the app is not observable afterwards, `open` reports `launchConfirmationProbeFailure: unsupported`.
+Check the Simulator for a prompt before you retry the URL.
+
+Both modes allow up to three seconds for a cold automation client or an empty primary owner to register.
+A different owner normally has one second to give way.
+Only a direct native-only launch with the expected process ID can use the registration window for that transition.
+A change during acquisition always uses the shorter deadline.
 
 `isNativeOnlyIosSimulator` in `packages/platform-apple/src/simulator-native-only.ts` owns the mode.
 
