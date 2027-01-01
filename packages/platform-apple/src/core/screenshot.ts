@@ -212,6 +212,12 @@ export async function captureSimulatorScreenshotWithFallback(
     return await observesSimulatorShutdown(device, error, options.runnerOptions?.signal);
   };
 
+  const canUseRunner = async (error: unknown) => {
+    if (options.screenMask !== undefined || !deps.shouldFallbackToRunner(error)) return false;
+    const { isNativeOnlyIosSimulator } = await import('../simulator-native-only.ts');
+    return !isNativeOnlyIosSimulator(device);
+  };
+
   const captureWithFallback = async (
     display: AppleDeviceDisplay | undefined,
   ): Promise<'simctl' | 'xctest'> => {
@@ -230,11 +236,7 @@ export async function captureSimulatorScreenshotWithFallback(
             screenshotError = retryError;
           }
         }
-        if (options.screenMask !== undefined || !deps.shouldFallbackToRunner(screenshotError)) {
-          throw screenshotError;
-        }
-        const { isNativeOnlyIosSimulator } = await import('../simulator-native-only.ts');
-        if (isNativeOnlyIosSimulator(device)) throw screenshotError;
+        if (!(await canUseRunner(screenshotError))) throw screenshotError;
         emitScreenshotFallbackDiagnostic(device, 'simctl_screenshot', screenshotError);
       }
     }

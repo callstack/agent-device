@@ -86,6 +86,29 @@ export function hasSimulatorBridge(device: DeviceInfo): boolean {
   return device.platform === 'apple' && isHandheldAppleSimulator(device);
 }
 
+// During a direct launch SpringBoard can stay primary while the app registers. After
+// acquisition starts, a change of owner must use the shorter transition deadline.
+function launchDeadline(nativeLaunchPid: number | undefined) {
+  let deadline = Number.POSITIVE_INFINITY;
+  return (pid: number, code: string, now: number) => {
+    if (
+      pid !== nativeLaunchPid ||
+      (code !== 'foreground-owner-unverified' &&
+        code !== 'foreground-owner-unavailable' &&
+        code !== 'automation-mode-unavailable')
+    ) {
+      nativeLaunchPid = undefined;
+    }
+    const windowMs =
+      nativeLaunchPid === undefined
+        ? LAUNCH_TRANSITION_WINDOW_MS.get(code)
+        : FOREGROUND_OWNER_REGISTRATION_WINDOW_MS;
+    if (windowMs === undefined) return undefined;
+    deadline = Math.min(deadline, now + windowMs);
+    return deadline;
+  };
+}
+
 export function createLaunchObservationProbe(
   deps: Readonly<{
     source: SimulatorSnapshotSource;
@@ -98,7 +121,7 @@ export function createLaunchObservationProbe(
   return Object.freeze({
     awaitObservable: async (device, appBundleId, signal, nativeLaunchPid) => {
       if (!hasSimulatorBridge(device)) return { observation: 'not-eligible' };
-      let deadline: number | undefined;
+      const deadlineFor = launchDeadline(nativeLaunchPid);
       for (;;) {
         const resolved = await resolveLaunchedTarget(
           deps.resolveTarget,
@@ -127,24 +150,9 @@ export function createLaunchObservationProbe(
         if (outcome.stage !== 'failed') return { observation: 'observable' };
         signal.throwIfAborted();
         const { kind, code } = outcome.failure;
-        // On cold launch SpringBoard can remain primary while the app registers. Only the
-        // process just launched without a runner gets that window, and only before its first read.
-        const waitingForOwner = code === 'foreground-owner-unverified';
-        if (
-          target.pid !== nativeLaunchPid ||
-          (!waitingForOwner &&
-            code !== 'foreground-owner-unavailable' &&
-            code !== 'automation-mode-unavailable')
-        ) {
-          nativeLaunchPid = undefined;
-        }
-        const windowMs =
-          nativeLaunchPid !== undefined && waitingForOwner
-            ? FOREGROUND_OWNER_REGISTRATION_WINDOW_MS
-            : LAUNCH_TRANSITION_WINDOW_MS.get(code);
-        if (windowMs === undefined) return probeFailed({ source: 'bridge', kind, code });
         const now = deps.clock.now();
-        deadline = Math.min(deadline ?? Number.POSITIVE_INFINITY, now + windowMs);
+        const deadline = deadlineFor(target.pid, code, now);
+        if (deadline === undefined) return probeFailed({ source: 'bridge', kind, code });
         if (now >= deadline) return { observation: 'unobservable', proof: 'launch-transition' };
         await deps.clock.sleep(Math.min(OBSERVATION_POLL_MS, deadline - now), signal);
       }

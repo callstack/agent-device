@@ -187,33 +187,38 @@ test('a new native app must actually take the foreground before the probe succee
   expect(now).toBe(1800);
 });
 
-test('an ownership miss after an AX-server miss shrinks the deadline to the ownership window', async () => {
-  // AX-server window (5 s) opens at t=0; the ownership miss at t=2 s must end the wait by t=3 s,
-  // not at t=5 s, so a launch-time system dialog reaches the typed fallback quickly.
-  let now = 0;
-  let sleeps = 0;
-  const { observe, acquire } = probe(
-    [
-      failed('application-server-unavailable', 'transport-failure'),
-      failed('foreground-owner-unverified'),
-    ],
-    {
-      now: () => now,
-      sleep: async (ms) => {
-        // The first poll lands 2 s later (a slow host); every later poll takes what it asked for.
-        sleeps += 1;
-        now += sleeps === 1 ? 2_000 : ms;
+test.for([undefined, target.pid])(
+  'an ownership miss after an AX-server miss shrinks the deadline for launch PID %s',
+  async (pid) => {
+    // AX-server window (5 s) opens at t=0; the ownership miss at t=2 s must end the wait by t=3 s,
+    // not at t=5 s, so a launch-time system dialog reaches the typed fallback quickly.
+    let now = 0;
+    let sleeps = 0;
+    const { observe, acquire } = probe(
+      [
+        failed('application-server-unavailable', 'transport-failure'),
+        failed('foreground-owner-unverified'),
+      ],
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          // The first poll lands 2 s later (a slow host); every later poll takes what it asked for.
+          sleeps += 1;
+          now += sleeps === 1 ? 2_000 : ms;
+        },
       },
-    },
-  );
-  await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
-    observation: 'unobservable',
-    proof: 'launch-transition',
-  });
-  expect(now).toBeGreaterThanOrEqual(3_000);
-  expect(now).toBeLessThanOrEqual(3_150);
-  expect(acquire.mock.calls.length).toBeGreaterThan(2);
-});
+    );
+    await expect(
+      observe.awaitObservable(simulator, 'com.example.app', signal(), pid),
+    ).resolves.toEqual({
+      observation: 'unobservable',
+      proof: 'launch-transition',
+    });
+    expect(now).toBeGreaterThanOrEqual(3_000);
+    expect(now).toBeLessThanOrEqual(3_150);
+    expect(acquire.mock.calls.length).toBeGreaterThan(2);
+  },
+);
 
 test('the last poll is capped to the remaining window', async () => {
   let now = 0;

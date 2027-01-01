@@ -190,12 +190,22 @@ export async function settleAppleOpen(
       );
     }
   }
-  if (launch.confirmationUnreadable && observed?.observation !== 'observable') {
-    probeFailure = 'runner';
+  if (observed?.observation !== 'observable') {
+    if (launch.confirmationUnreadable) probeFailure = 'runner';
+    if (localIosSimulator) await host.clock.sleep(POST_OPEN_SETTLE_MS, binding.signal);
   }
-  if (localIosSimulator && observed?.observation !== 'observable') {
-    await host.clock.sleep(POST_OPEN_SETTLE_MS, binding.signal);
-  }
+  recordLaunchObservation(timing, observed, startedAtMs);
+  // `applyAttemptReport` keeps the two arms exclusive, so this picks the final state directly.
+  if (report) return report;
+  if (probeFailure) return { launchConfirmationProbeFailure: probeFailure };
+  return undefined;
+}
+
+function recordLaunchObservation(
+  timing: MutableOpenTiming,
+  observed: LaunchObservation | undefined,
+  startedAtMs: number,
+): void {
   if (observed) {
     timing.postOpenObservation = observed.observation;
     if (observed.observation === 'probe-failed') {
@@ -203,10 +213,6 @@ export async function settleAppleOpen(
     }
   }
   timing.postOpenSettleDurationMs = Math.max(0, Date.now() - startedAtMs);
-  // `applyAttemptReport` keeps the two arms exclusive, so this picks the final state directly.
-  if (report) return report;
-  if (probeFailure) return { launchConfirmationProbeFailure: probeFailure };
-  return undefined;
 }
 
 /**

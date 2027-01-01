@@ -244,15 +244,7 @@ async function openAppleApplication(
       {
         observation,
         ...(host.nativeOnly
-          ? {
-              confirmationUnreadable: launch.confirmation !== undefined,
-              nativeLaunchPid:
-                !launch.followUpUrl &&
-                launch.positionals.length === 1 &&
-                launch.positionals[0] === input.appBundleId
-                  ? launched?.launchedPid
-                  : undefined,
-            }
+          ? nativeLaunchObservation(launch, input.appBundleId, launched?.launchedPid)
           : {
               answerConfirmation: confirmationAnswer(binding, input, launch),
               redispatchLaunchUrl: confirmationRedispatch(binding, input, launch),
@@ -272,6 +264,19 @@ async function openAppleApplication(
     }
     throw error;
   }
+}
+
+function nativeLaunchObservation(
+  launch: AppleLaunchPlan,
+  appBundleId: string | undefined,
+  launchedPid: number | undefined,
+) {
+  const direct =
+    !launch.followUpUrl && launch.positionals.length === 1 && launch.positionals[0] === appBundleId;
+  return {
+    confirmationUnreadable: launch.confirmation !== undefined,
+    nativeLaunchPid: direct ? launchedPid : undefined,
+  };
 }
 
 async function closeAppleApplicationForRelaunch(

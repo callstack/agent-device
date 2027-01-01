@@ -17,7 +17,7 @@ import { isSimulatorTargetNotRunning } from './snapshot-target.ts';
 
 const NATIVE_ONLY_ENV = 'AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY';
 
-export const NATIVE_ONLY_SIMULATOR_REASONS = {
+const NATIVE_ONLY_SIMULATOR_REASONS = {
   // The daemon runs with `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY`, so it refused to build or start the
   // XCTest runner for an iPhone or iPad simulator. Nothing reached the device.
   runnerRefused: { reason: 'native_only_simulator_runner_refused' },
