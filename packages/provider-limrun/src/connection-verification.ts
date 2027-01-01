@@ -109,7 +109,9 @@ function connectAttachedInstance(
     return (
       android &&
       import('@limrun/api/instance-client').then(({ createInstanceClient }) =>
-        createInstanceClient({ ...clientOptions, ...android }),
+        awaitLimrunAttach(createInstanceClient({ ...clientOptions, ...android }), {
+          holdsProcess: true,
+        }),
       )
     );
   }
@@ -130,9 +132,7 @@ async function verifyAttachedInstance(
   const platformName = android ? 'Android' : 'iOS';
   let model: string | undefined;
   try {
-    const client = await (android
-      ? awaitLimrunAttach(connecting, { holdsProcess: true })
-      : connecting);
+    const client = await connecting;
     model = client.deviceInfo?.model;
     client.disconnect();
   } catch {

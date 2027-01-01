@@ -23,10 +23,10 @@ export async function awaitLimrunAttach<Client extends { disconnect(): void }>(
   void connecting.then((client) => client.disconnect()).catch(() => undefined);
   throw new AppError(
     'COMMAND_FAILED',
-    'The Limrun device did not answer. It was most likely stopped, for example after being idle.',
+    'The Limrun device did not answer. It was most likely stopped, for example after being idle. A wrong token or a network problem looks the same.',
     {
       reason: LIMRUN_ATTACH_REASONS.unanswered.reason,
-      hint: 'Run disconnect and connect again with the same options, such as --session. To check first, run agent-device connection status with the same --session.',
+      hint: 'Run disconnect and connect again with the same options, such as --session. If LIM_ANDROID_INSTANCE_* variables name the device, set them to a running one first.',
     },
   );
 }

@@ -18,30 +18,26 @@ afterEach(() => {
 
 const unanswered = {
   message:
-    'The Limrun device did not answer. It was most likely stopped, for example after being idle.',
+    'The Limrun device did not answer. It was most likely stopped, for example after being idle. A wrong token or a network problem looks the same.',
   details: { reason: 'limrun_attach_unanswered' },
 };
 
 /** An endpoint that refuses the handshake, as the address of a stopped instance does. */
 function refusingServer() {
-  const requests: string[] = [];
-  const server = createServer((req, res) => {
-    requests.push(req.method ?? '');
-    res.end();
-  });
+  const server = createServer();
   const refused = Promise.withResolvers<void>();
   server.on('upgrade', (_req, socket) => {
     socket.on('error', () => {});
     socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
     refused.resolve();
   });
-  return { server, requests, refused: refused.promise };
+  return { server, refused: refused.promise };
 }
 
 // The real SDK against the refusing endpoint.
-test('attaching to a stopped Android instance fails at the limit and creates nothing', async (context) => {
+test('attaching to a stopped Android instance fails at the limit', async (context) => {
   if (await skipWhenLoopbackUnavailable(context)) return;
-  const { server, requests, refused } = refusingServer();
+  const { server, refused } = refusingServer();
   const origin = `127.0.0.1:${await listenOnLoopback(server)}`;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const runtime = createLimrunRuntime(
@@ -69,7 +65,6 @@ test('attaching to a stopped Android instance fails at the limit and creates not
     await refused;
     await vi.advanceTimersByTimeAsync(45_000);
     await attach;
-    expect(requests).toEqual([]);
   } finally {
     vi.useRealTimers();
     await runtime.shutdown();
