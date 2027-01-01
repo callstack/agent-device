@@ -52,7 +52,7 @@ const mediaUnavailable = unavailableFact(
 );
 const locationCoordinatesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
-  'ADC devices are physical. Use an Android emulator to set location coordinates.',
+  'ADC devices do not support setting location coordinates. Use an Android emulator.',
 );
 const permissionOtherAppUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
