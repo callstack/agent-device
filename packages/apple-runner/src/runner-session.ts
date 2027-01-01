@@ -114,19 +114,14 @@ export async function ensureRunnerSession(
   const start = withRunnerSessionLock(device.id, async () => {
     const { openRunnerStartBudget, reserveRunnerStartOwnerInterest } =
       await import('./runner-start-budget.ts');
+    if (!launcher) await assertLocalRunnerPermitted(device);
     // A start woken after the close that closed its admission has settled did no work under the
     // fence and runs on as the fresh start it always was; one woken WHILE that close still runs
     // is refused here, before it adopts, boots, or builds (#3220).
     readmitRunnerStartAdmission(startAdmission);
     assertRunnerStartAdmitsPreparation(device.id, startAdmission);
-    if (!launcher) await assertLocalRunnerPermitted(device);
-    // One budget for the whole start, opened once the lock is held so a start queued behind
-    // another does not spend its clock waiting: the reuse check, adoption and the startup itself
-    // all read it. The request's cancellation rides with it, so a client
-    // disconnect kills the blocking xctestrun build and runner launch (killProcessTree via exec)
-    // instead of orphaning them; a caller's own deadline does not, so the start it interrupts is
-    // still there for the retry (#2894). A start that outlives its caller is still bounded: once
-    // the budget is spent the same signal ends it, the lock is released and the device is usable.
+    // Start the shared budget after queueing. A disconnect or exhausted budget stops the
+    // build and launch. An individual caller's deadline leaves the start for its retry (#2894).
     const budget = openRunnerStartBudget(options);
     // The starting request counts as interested even on the surface that passes no `signal`, so
     // a joiner's cancellation can never outvote the live owner and stop its build (#3220).
