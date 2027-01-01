@@ -4,6 +4,7 @@ import { Deadline, emitDiagnostic, withDiagnosticTimer } from './host.ts';
 import {
   RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
   RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS,
+  isPhysicalAppleRunnerDevice,
   waitForRunner,
   resolveDefaultRunnerStartupTimeoutMs,
   type RunnerConnectionSession,
@@ -465,7 +466,7 @@ async function runRunnerReadinessPreflight(params: {
       ? Math.min(RUNNER_READY_PREFLIGHT_TIMEOUT_MS, deadline.remainingMs())
       : Math.min(readRunnerStartupTimeoutMs(session), deadline.remainingMs());
   const tunnelPreflightDeadline =
-    session.state === 'ready' && device.kind === 'device' && !session.endpoint.http
+    session.state === 'ready' && isPhysicalAppleRunnerDevice(device) && !session.endpoint.http
       ? Deadline.fromTimeoutMs(Math.min(RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS, deadline.remainingMs()))
       : undefined;
   try {

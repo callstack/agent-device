@@ -146,3 +146,30 @@ test('a stale cached tunnel can refresh after the retry window within the first 
   assert.deepEqual(timeout.mock.calls, [[2_000], [600], [3_600]]);
   assert.deepEqual(commands, ['uptime', 'uptime', 'tap']);
 });
+
+test('a silent wireless listener gets one two-second probe and no tap', async () => {
+  appleRunnerTestHost.update({
+    resolveIosPhysicalDeviceControl: (device) => ({
+      ...appleRunnerTestHost.defaults().resolveIosPhysicalDeviceControl(device),
+      resolveTunnel: async () => ({ tunnelIp: '::1' }),
+    }),
+  });
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), ms);
+    return controller.signal;
+  });
+  const commands: string[] = [];
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+    commands.push(JSON.parse(String(init.body)).command);
+    return new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    });
+  });
+  const start = Date.now();
+  const rejected = assert.rejects(tap(5_000));
+  await vi.runAllTimersAsync();
+  await rejected;
+  assert.deepEqual(commands, ['uptime']);
+  assert.equal(Date.now() - start, 2_000);
+});
