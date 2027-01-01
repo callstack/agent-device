@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { containsPoint } from '@agent-device/kernel/rect';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { createSnapshotSourceHost } from './host.ts';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
@@ -310,6 +311,26 @@ class FakeProcess implements SnapshotSourceProcess {
   }
 }
 
+type FixtureRequest = { requestId: string } & (
+  | { verb: 'foregroundOwner' }
+  | { verb: 'describe'; pid: number; generation: string }
+  | { verb: 'hitTest'; pid: number; generation: string; x: number; y: number }
+);
+
+function fixtureHit({ pid, x, y }: { pid: number; x: number; y: number }) {
+  const frame = { x: 1, y: 1, width: 100, height: 100 };
+  if (!containsPoint(frame, x, y)) return null;
+  return {
+    pid,
+    node: {
+      XC_kAXXCAttributeElementType: 'UIButton',
+      XC_kAXXCAttributeLabel: 'Buy',
+      XC_kAXXCAttributeFrame: { X: frame.x, Y: frame.y, Width: frame.width, Height: frame.height },
+      XC_kAXXCAttributeChildren: [],
+    },
+  };
+}
+
 class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
   destroyed = false;
   writes = 0;
@@ -339,12 +360,9 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
   write(frame: Buffer): boolean {
     this.writes += 1;
     const bodyLength = frame.readUInt32BE(0);
-    const request = JSON.parse(frame.subarray(4, bodyLength + 4).toString('utf8')) as {
-      verb: string;
-      requestId: string;
-      pid: number;
-      generation: string;
-    };
+    const request = JSON.parse(
+      frame.subarray(4, bodyLength + 4).toString('utf8'),
+    ) as FixtureRequest;
     this.requests.push(request);
     if (request.verb === 'foregroundOwner') {
       this.answerForegroundOwner(request.requestId);
@@ -374,19 +392,7 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
                 ok: true,
                 pid: this.responsePid ?? request.pid,
                 generation: this.responseGeneration ?? request.generation,
-                ...(request.verb === 'hitTest'
-                  ? {
-                      hit: {
-                        pid: request.pid,
-                        node: {
-                          XC_kAXXCAttributeElementType: 'UIButton',
-                          XC_kAXXCAttributeLabel: 'Buy',
-                          XC_kAXXCAttributeFrame: { X: 1, Y: 1, Width: 100, Height: 100 },
-                          XC_kAXXCAttributeChildren: [],
-                        },
-                      },
-                    }
-                  : {}),
+                ...(request.verb === 'hitTest' ? { hit: fixtureHit(request) } : {}),
                 truncated: false,
                 automationEnabled: true,
                 ...(guestStartTime ? { processStartTime: guestStartTime } : {}),

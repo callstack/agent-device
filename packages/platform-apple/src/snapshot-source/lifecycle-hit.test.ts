@@ -49,6 +49,21 @@ test('hits use only the last verified tree generation and its live guest', async
   }
   await assert.rejects(manager.hitTest(hit, limits), { failureCode: 'source-closed' });
 });
+
+test('an empty point returns null and leaves the verified guest ready for the next hit', async () => {
+  const fixture = createLifecycleFixture({ guestStartTimes: ['first', 'first', 'first'] });
+  const manager = new SnapshotBridgeManager(fixture.host);
+  try {
+    await manager.request({ target, bridge, limits, maxDepth: 10, deadline: deadline() });
+    assert.equal(await manager.hitTest({ ...hit, point: { x: 150, y: 40 } }, limits), null);
+    assert.equal((await manager.hitTest(hit, limits))?.node.label, 'Buy');
+    assert.equal(fixture.sockets.length, 1);
+    assert.equal(fixture.sockets[0]!.writes, 3);
+  } finally {
+    await manager.close();
+  }
+});
+
 test('a tree with no guest process start time cannot authorize a point read', async () => {
   const fixture = createLifecycleFixture();
   const manager = new SnapshotBridgeManager(fixture.host);

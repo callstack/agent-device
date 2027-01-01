@@ -452,6 +452,10 @@ test.for([
   ['foreground-owner-unavailable', 'while accessibility had no registered foreground owner'],
   ['foreground-owner-unverified', 'while another surface owned the foreground'],
   ['foreground-owner-changed', 'while another surface owned the foreground'],
+  [
+    'hit-element-unreadable',
+    'because the bridge could not read the element at the requested point',
+  ],
   ['snapshot-tree-changed', 'while the screen changed during the bridge read'],
   ['keyboard-focus-outside-tree', 'while nothing in the bridge tree held keyboard focus'],
   [

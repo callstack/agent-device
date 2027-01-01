@@ -107,7 +107,8 @@ The host sends `hitTest` only to a live local guest that has verified the proces
 The host checks the simulator set, PID and generation against that bridge.
 The guest checks the process start time, registered system surface hosts, full-screen foreground owner and display before and after the read.
 It refuses a foreign receiver, multiple built-in panels or an unknown orientation.
-It returns one element or a null hit. For landscape it also returns the rotation and panel point.
+It returns one element or a null hit.
+Only a non-null landscape hit includes the rotation and panel point.
 The generation identifies a process, not a screen. Callers must check that the tree was accepted and is still current.
 A plain overlay can intercept touches while AXRuntime still names the element below it.
 This read sends no input. The hosted reader does not accept this request.

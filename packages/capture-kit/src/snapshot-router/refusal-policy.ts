@@ -5,12 +5,8 @@ import {
 import type { SnapshotSourceFailure } from './source-channel.ts';
 
 /**
- * What the screen showed when a capture-scoped bridge refusal fired: a preparation still running
- * (#2491), a runner-served read still running, a tree that changed between two reads, an unresolved coordinate space (#2612), a foreground
- * another surface owns (#3874), a window that does not fill the screen (#3844), or a keyboard
- * while no captured element holds focus (#6053). The route consumes one disposition for both
- * decisions that must agree: whether the generation's bridge circuit opens, and which sentence the
- * fallback warning carries (#3874, #3895).
+ * The route uses the same disposition to keep the bridge available for the next capture
+ * and to explain why this capture needed a fallback (#3874, #3895).
  */
 export type CaptureScopedConsequence =
   | 'bridge-preparation'
@@ -18,6 +14,7 @@ export type CaptureScopedConsequence =
   | 'coordinate-space-unresolved'
   | 'foreground-registration'
   | 'foreground-ownership'
+  | 'hit-element-unreadable'
   | 'keyboard-focus-outside-tree'
   | 'tree-changed'
   | 'window-not-full-screen';
@@ -68,7 +65,7 @@ const CAPTURE_SCOPED_REFUSALS: ReadonlyMap<string, CaptureScopedConsequence> = n
   ['hit-display-ambiguous', 'coordinate-space-unresolved'],
   ['hit-display-changed', 'coordinate-space-unresolved'],
   ['hit-foreign-process', 'foreground-ownership'],
-  ['hit-element-unreadable', 'tree-changed'],
+  ['hit-element-unreadable', 'hit-element-unreadable'],
   // The runner-served reader runs one read at a time: the refusal says only that another read, such
   // as one a cancelled capture left running, has not returned yet.
   ['bridge-read-in-flight', 'bridge-read-busy'],

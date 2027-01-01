@@ -39,7 +39,7 @@
     },
     {
       "code": "hit-element-unreadable",
-      "consequence": "tree-changed"
+      "consequence": "hit-element-unreadable"
     },
     {
       "code": "bridge-read-in-flight",
