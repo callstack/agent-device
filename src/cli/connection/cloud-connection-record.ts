@@ -686,7 +686,7 @@ export type ExpiredBookingAdmission = { mayUseSavedCredentials: boolean };
 export async function cleanExpiredCloudAttachments(
   stateDir: string,
   admits: (record: CloudConnectionRecord) => ExpiredBookingAdmission | null,
-  /** Answers whether the daemon is gone. One that still leaves keeps its attachment for a later sweep. */
+  /** Answers whether the daemon left nothing. Otherwise a later sweep removes the attachment. */
   retireExpiredDaemon: (location: ConnectionLocation, generation: string) => Promise<boolean>,
   releaseExpiredProxyFront: (
     location: ConnectionLocation,

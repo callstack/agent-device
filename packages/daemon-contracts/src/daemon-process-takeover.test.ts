@@ -11,11 +11,7 @@ import {
   readProcessStartTime,
 } from '@agent-device/host-kit/process';
 import { staleBirthTokenLike } from '@agent-device/test-kit';
-import {
-  isAgentDeviceDaemonProcess,
-  requestDaemonExit,
-  stopDaemonProcess,
-} from './daemon-process.ts';
+import { isAgentDeviceDaemonProcess, stopDaemonProcess } from './daemon-process.ts';
 
 const TAKEOVER_TIMEOUTS = { termTimeoutMs: 5_000, killTimeoutMs: 2_000 };
 const spawnedChildren: { child: ChildProcess; exited: Promise<void> }[] = [];
@@ -183,19 +179,3 @@ test.skipIf(process.platform === 'win32')(
     assert.equal(isProcessAlive(pid), false);
   },
 );
-
-test('requestDaemonExit signals only the daemon lifetime it was given', async () => {
-  const { pid } = spawnFakeDaemon('request-exit-');
-  const startTime = readProcessStartTime(pid);
-  assert.ok(startTime, 'expected the spawned daemon to report a start time');
-
-  // A proven other lifetime is gone; an unreadable one proves nothing. Neither is signaled.
-  const reused = staleBirthTokenLike(startTime);
-  assert.equal(await requestDaemonExit({ pid, startTime: reused }), 'not-running');
-  assert.equal(await requestDaemonExit({ pid, startTime: 'unreadable' }), 'unverified');
-  assert.equal(isProcessAlive(pid), true);
-
-  assert.equal(await requestDaemonExit({ pid, startTime }), 'requested');
-  await spawnedChildren.at(-1)!.exited;
-  assert.equal(await requestDaemonExit({ pid, startTime }), 'not-running');
-});
