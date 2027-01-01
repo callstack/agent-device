@@ -294,7 +294,10 @@ describe('capture command interface', () => {
       absent: 'label="Removed"',
       timeoutMs: 5000,
     });
-    const absentTextInput = waitCliReader(['absent', 'text', 'Loading'], flags({ timeoutMs: 5000 }));
+    const absentTextInput = waitCliReader(
+      ['absent', 'text', 'Loading'],
+      flags({ timeoutMs: 5000 }),
+    );
     expect(absentTextInput).toMatchObject({
       absentText: 'Loading',
       timeoutMs: 5000,
