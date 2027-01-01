@@ -59,7 +59,7 @@ test('attaching to a stopped Android instance fails at the limit and creates not
       unanswered,
     );
     await refused.promise;
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(45_000);
     await attach;
     expect(requests).toEqual([]);
   } finally {
@@ -73,7 +73,7 @@ test('a connection that opens after the limit is closed again', async () => {
   vi.useFakeTimers();
   const connecting = Promise.withResolvers<{ disconnect(): void }>();
   const attach = expect(awaitLimrunAttach(connecting.promise)).rejects.toMatchObject(unanswered);
-  await vi.advanceTimersByTimeAsync(20_000);
+  await vi.advanceTimersByTimeAsync(45_000);
   await attach;
   const disconnect = vi.fn();
   connecting.resolve({ disconnect });

@@ -6,7 +6,7 @@ const LIMRUN_ATTACH_REASONS = {
   unanswered: { reason: 'limrun_attach_unanswered' },
 } as const satisfies ReasonTable<'limrun provider'>;
 
-const ATTACH_BUDGET_MS = 20_000;
+const ATTACH_BUDGET_MS = 45_000;
 
 /**
  * Bounds the first connection to an existing Android instance. The SDK's Android connect never settles
