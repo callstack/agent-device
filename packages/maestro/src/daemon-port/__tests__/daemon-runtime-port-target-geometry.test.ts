@@ -54,6 +54,7 @@ test('uses canonical iOS presentation only for atomic selector uniqueness', asyn
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -128,6 +129,7 @@ test('uses exact iOS representative geometry when presentation suppresses the se
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -214,6 +216,7 @@ test('uses the selected iOS node interactive bounds without changing raw target 
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -279,6 +282,7 @@ test('atomically dispatches canonical iOS geometry with the same tap point', asy
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -332,6 +336,7 @@ test('does not collapse distinct nested iOS controls with identical frames', asy
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -375,6 +380,7 @@ test('does not atomically dispatch distinct iOS matches with identical frames', 
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 

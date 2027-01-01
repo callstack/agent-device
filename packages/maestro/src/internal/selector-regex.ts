@@ -79,6 +79,17 @@ export function isUnsafeMaestroRegexError(error: unknown): boolean {
   );
 }
 
+export function maestroPatternForLiteralId(id: string): string | null {
+  let literalLength = 0;
+  const pattern = id.replaceAll(/\$\{[^{}]*\}|./gs, (part) => {
+    if (part.startsWith('${')) return part;
+    const escaped = REGEX_SYNTAX.has(part) ? `\\${part}` : part;
+    literalLength += escaped.length;
+    return escaped;
+  });
+  return pattern !== id && literalLength > MAX_PATTERN_LENGTH ? null : pattern;
+}
+
 export function literalFromMaestroRegex(pattern: string): string | undefined {
   try {
     new RegExp(pattern);

@@ -141,6 +141,7 @@ const DRIVEN_COMMANDS: Record<string, DriveSpec> = {
   [PUBLIC_COMMANDS.lockScreen]: () => one(['lock']),
   [PUBLIC_COMMANDS.fold]: () => one(['open']),
   [PUBLIC_COMMANDS.telephony]: () => one(['call', '5551234']),
+  [PUBLIC_COMMANDS.media]: ({ tmpDir }) => one(['add', path.join(tmpDir, 'photo.jpg')]),
 
   // -- orchestration (drive to an error response; still scanned) --
   [PUBLIC_COMMANDS.artifacts]: () => one(),
@@ -424,6 +425,10 @@ async function runWorldGuard(world: World): Promise<void> {
     'utf8',
   );
   fs.writeFileSync(path.join(tmpDir, 'push-src.txt'), 'payload', 'utf8');
+  fs.writeFileSync(
+    path.join(tmpDir, 'photo.jpg'),
+    Buffer.from([0xff, 0xd8, 0xff, 0xda, 0xff, 0xd9]),
+  );
 
   const ctx: DriveContext = { world, leaf: WORLDS[world].leaf, tmpDir, appPath };
   const daemon = await createWorldDaemon(world);

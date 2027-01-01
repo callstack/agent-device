@@ -339,6 +339,14 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
+### `media`
+
+| Reason | Meaning |
+| --- | --- |
+| `media-android-version-unsupported` | The gallery scan that `media add` uses needs Android 11 or newer, so nothing was sent. |
+| `media-android-secondary-user` | A second Android user is in the foreground. adb reaches only the gallery of the main user, so nothing was sent. |
+| `media-photo-not-readable` | Android read no width and height from the photo. The pushed file is removed again, or named in `leftOnDevice`. |
+
 ### `metro`
 
 | Reason | Meaning |
@@ -444,6 +452,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `tap_keyboard_occludes_target` | The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls or its passes run out with the match still covered. End editing and retry. |
 | `sequence-recording-unsupported` | A multi-ref press sequence cannot be recorded; record one press per key, or pass `--no-record`. |
 | `sequence-replay-guard-unsupported` | A multi-ref press sequence cannot carry a replay target guard; re-record one press per key. |
 | `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
@@ -569,6 +578,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `scroll_edge_pass_limit` | `scroll top` or `scroll bottom` reached its pass limit before the edge. |
 | `scroll_edge_no_progress` | The `scroll top` or `scroll bottom` gestures did not move the content. |
 | `scroll_edge_capture_unreadable` | `scroll top` or `scroll bottom` could not read the screen between passes. |
+| `tap_keyboard_occludes_target` | The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls or its passes run out with the match still covered. End editing and retry. |
 | `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
 ### `session`

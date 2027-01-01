@@ -17,6 +17,7 @@ import {
   resolveCommand,
   resolveNumeric,
 } from './engine-flow.ts';
+import { maestroCommandRequiresSettledPredecessor } from './runtime-port-commands.ts';
 import type { MaestroRunFlowCondition } from './program-ir.ts';
 import type {
   MaestroEngineOptions,
@@ -43,6 +44,8 @@ export type MaestroReplayPlanExecutionState = {
   readonly warnings: string[];
   executed: number;
   skipped: number;
+  lastInteractionAt: number;
+  interactions: number;
 };
 
 type PlanStepFailure = {
@@ -73,7 +76,9 @@ async function executeStep(
   if (step.kind === 'command') {
     return await executeOptionalCommand(step.command, step.appId, state);
   }
+  const interactionsAtStart = state.interactions;
   await executeOpaqueStep(step, state);
+  if (state.interactions !== interactionsAtStart) recordInteraction(state);
   return undefined;
 }
 
@@ -90,7 +95,9 @@ async function executeOptionalCommand(
   }
   const command = resolveCommand(rawCommand, state.context);
   try {
-    return await executeResolvedCommand(command, appId, state);
+    const result = await executeResolvedCommand(command, appId, state);
+    if (isMaestroInteraction(command)) recordInteraction(state);
+    return result;
   } catch (error) {
     checkpointMaestroCancellation(state.options.signal);
     if (isOptionalCommand(command) && isMaestroTestFailure(error)) {
@@ -100,6 +107,25 @@ async function executeOptionalCommand(
     }
     throw commandFailure(error, command);
   }
+}
+
+/** Whether Maestro's `Orchestra.executeCommand` returns `mutating`. It counts every script. */
+function isMaestroInteraction(command: MaestroRuntimeCommand): boolean {
+  return maestroCommandRequiresSettledPredecessor(command) || command.kind === 'runScript';
+}
+
+function recordInteraction(state: MaestroReplayPlanExecutionState): void {
+  state.lastInteractionAt = (state.options.now ?? Date.now)();
+  state.interactions += 1;
+}
+
+/** What is left of a wait that counts from the last interaction. */
+function remainingSinceInteraction(
+  timeoutMs: number,
+  state: MaestroReplayPlanExecutionState,
+): number {
+  const elapsedMs = (state.options.now ?? Date.now)() - state.lastInteractionAt;
+  return Math.max(0, timeoutMs - elapsedMs);
 }
 
 function formatOptionalWarning(command: MaestroRuntimeCommand, error: unknown): string {
@@ -123,6 +149,7 @@ async function executeEvalScript(
   assertMaestroScriptsTrusted(state.options, 'evalScript');
   const outputEnv = await evaluateMaestroEvalScript(command.script, state.context.values);
   state.context.replaceOutput(outputEnv);
+  recordInteraction(state);
   state.executed += 1;
   return undefined;
 }
@@ -183,6 +210,12 @@ async function executeRuntimeCommand(
     generation: state.context.generation,
     invalidateObservation: state.context.invalidateObservation,
     cachedObservation: state.context.observation,
+    targetTimeoutMs: isOptionalCommand(command)
+      ? remainingSinceInteraction(
+          MAESTRO_COMPATIBILITY_PRESETS.command.optionalTargetLookupTimeoutMs,
+          state,
+        )
+      : MAESTRO_COMPATIBILITY_PRESETS.command.targetLookupTimeoutMs,
     signal: state.options.signal,
   });
   const result = await state.port.execute(request);
@@ -228,8 +261,27 @@ async function executeNestedSteps(
   steps: readonly MaestroReplayPlanStep[],
   state: MaestroReplayPlanExecutionState,
 ): Promise<void> {
-  for (const step of steps) {
+  await executeMaestroReplayPlanSteps(steps, state, 0, async (step) => {
     await executeMaestroReplayPlanStep(step, state);
+  });
+}
+
+export async function executeMaestroReplayPlanSteps(
+  steps: readonly MaestroReplayPlanStep[],
+  state: MaestroReplayPlanExecutionState,
+  startIndex: number,
+  execute: (step: MaestroReplayPlanStep, index: number) => Promise<void>,
+): Promise<void> {
+  const interactionsBefore: number[] = [];
+  for (let index = startIndex; index < steps.length; index += 1) {
+    const step = steps[index]!;
+    interactionsBefore[index] = state.interactions;
+    await execute(step, index);
+    for (const length of step.endsFlowsOfLength ?? []) {
+      // A resumed run can start inside the flow.
+      const flowStart = Math.max(startIndex, index + 1 - length);
+      if (state.interactions !== interactionsBefore[flowStart]) recordInteraction(state);
+    }
   }
 }
 
@@ -286,7 +338,8 @@ async function conditionMatches(
   }
   for (const observation of observationConditions(condition, state.context)) {
     checkpointMaestroCancellation(state.options.signal);
-    if (!(await observe(observation, state.timing.runFlowConditionTimeoutMs, state)).matched) {
+    const timeoutMs = remainingSinceInteraction(state.timing.runFlowConditionTimeoutMs, state);
+    if (!(await observe(observation, timeoutMs, state)).matched) {
       return false;
     }
   }

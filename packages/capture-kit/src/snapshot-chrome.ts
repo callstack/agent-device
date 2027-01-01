@@ -81,7 +81,7 @@ type SettleChrome = {
 
 const EMPTY_SETTLE_CHROME: SettleChrome = { strippedIndexes: new Set(), refs: new Set() };
 
-function collectKeyboardChrome(nodes: SnapshotNode[]): SettleChrome {
+function collectKeyboardChrome(nodes: readonly SnapshotNode[]): SettleChrome {
   const byIndex = new Map(nodes.map((node) => [node.index, node]));
   const containerIndexes = new Set(
     nodes.filter((node) => normalizeType(node.type ?? '') === 'keyboard').map((node) => node.index),
@@ -160,7 +160,7 @@ function collectKeyboardChrome(nodes: SnapshotNode[]): SettleChrome {
  * frames span the keys, and exempting them would leak the keyboard itself.
  */
 function collectKeyboardAccessoryIndexes(
-  nodes: SnapshotNode[],
+  nodes: readonly SnapshotNode[],
   byIndex: Map<number, SnapshotNode>,
   windowIndexes: ReadonlySet<number>,
   containerIndexes: ReadonlySet<number>,
@@ -235,7 +235,7 @@ function collectContainerAncestorIndexes(
 
 /** The root indexes plus every node whose parent chain passes through one. */
 function collectSubtreeIndexes(
-  nodes: SnapshotNode[],
+  nodes: readonly SnapshotNode[],
   byIndex: Map<number, SnapshotNode>,
   rootIndexes: ReadonlySet<number>,
 ): Set<number> {
@@ -382,7 +382,7 @@ export function collectSettleChromeRefs(
  * ref-selection budget of its own, so it needs the ref set directly rather
  * than a node-filtering helper like `withoutSettleChrome`.
  */
-export function collectKeyboardChromeRefs(nodes: SnapshotNode[]): ReadonlySet<string> {
+export function collectKeyboardChromeRefs(nodes: readonly SnapshotNode[]): ReadonlySet<string> {
   return collectKeyboardChrome(nodes).refs;
 }
 
@@ -450,7 +450,7 @@ function reparentNode(
  * text outside the container subtree (the inputAccessoryView guard above).
  */
 function resolveKeyboardWindowIndexes(
-  nodes: SnapshotNode[],
+  nodes: readonly SnapshotNode[],
   byIndex: Map<number, SnapshotNode>,
   containerChromeIndexes: ReadonlySet<number>,
 ): Set<number> {

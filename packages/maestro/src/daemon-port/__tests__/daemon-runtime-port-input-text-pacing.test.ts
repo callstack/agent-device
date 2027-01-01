@@ -35,6 +35,7 @@ async function typeRequestFor(
     command,
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   const request = requests.find((candidate) => candidate.command === 'type');

@@ -36,6 +36,7 @@ test('runner command trait table pins lifecycle-sensitive command groups', () =>
     readOnlyReadinessProbe: commandsWithTraits(readOnlyReadinessProbe()),
     offQueueRead: commandsWithTraits(offQueueRead()),
     readinessPreflightExemptMutation: commandsWithTraits(preflightExemptMutation()),
+    offQueueLifecycle: commandsWithTraits({ ...preflightExemptMutation(), queued: false }),
     default: commandsWithTraits(defaults()),
   };
   assert.deepEqual(groups, {
@@ -66,6 +67,7 @@ test('runner command trait table pins lifecycle-sensitive command groups', () =>
     readOnlyReadinessProbe: ['status', 'uptime'],
     offQueueRead: ['snapshotBridge'],
     readinessPreflightExemptMutation: ['activate', 'targetReset', 'terminate'],
+    offQueueLifecycle: ['idleStop'],
     default: [
       'actionButton',
       'appSwitcher',

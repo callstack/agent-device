@@ -108,6 +108,12 @@ export const ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidenc
     [C.telephony],
     'Android admits the telephony fact on emulators and refuses every other kind',
   );
+export const ANDROID_MEDIA_CONTRACT_EVIDENCE: AndroidContractEvidence =
+  defineAndroidContractEvidence(
+    'test/integration/provider-scenarios/android-media.test.ts',
+    [C.media],
+    'Provider-backed integration Android media add pushes, scans and confirms the photo and records the command',
+  );
 export const ANDROID_VIEWPORT_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
   defineAndroidContractEvidence(
     'packages/daemon/src/execution/__tests__/viewport-runtime.test.ts',
@@ -143,6 +149,10 @@ export const APPLE_ACTION_BUTTON_FACT_EVIDENCE: RepositoryEvidence = {
 export const APPLE_SHAKE_FACT_EVIDENCE: RepositoryEvidence = {
   path: 'packages/platform-apple/src/navigation/shake.test.ts',
   test: 'classifies the shake fact for the %s leaf',
+};
+export const APPLE_MEDIA_FACT_EVIDENCE: RepositoryEvidence = {
+  path: 'packages/platform-apple/src/deployment/runtime-add-media.test.ts',
+  test: 'classifies the media fact for the %s leaf',
 };
 export const APPLE_LOCK_SCREEN_FACT_EVIDENCE: RepositoryEvidence = {
   path: 'packages/platform-apple/src/runtime.test.ts',

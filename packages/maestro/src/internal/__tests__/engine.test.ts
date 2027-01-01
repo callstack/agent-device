@@ -33,6 +33,7 @@ describe('executeMaestroProgram', () => {
       },
       env: {},
       generation: 0,
+      targetTimeoutMs: 17_000,
       invalidateObservation: expect.any(Function),
     });
     expect(port.observe).not.toHaveBeenCalled();
@@ -535,6 +536,7 @@ describe('executeMaestroProgram', () => {
     await executeMaestroProgram(program, port, {
       platform: 'ios',
       signal: controller.signal,
+      now: () => 0,
     });
 
     expect(observe.mock.calls.map(([request]) => request.timeoutMs)).toEqual([

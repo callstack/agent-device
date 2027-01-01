@@ -3,7 +3,11 @@ import type {
   DiffSnapshotCommandResult,
   ViewportCommandResult,
 } from '@agent-device/contracts/capture';
-import type { PrepareCommandResult, PushCommandResult } from '@agent-device/contracts/command';
+import type {
+  MediaCommandResult,
+  PrepareCommandResult,
+  PushCommandResult,
+} from '@agent-device/contracts/command';
 import type {
   AppStateCommandResult,
   BootCommandResult,
@@ -65,6 +69,7 @@ export interface CommandResultMap {
   keyboard: KeyboardCommandResult;
   'lock-screen': LockScreenCommandResult;
   longpress: LongPressCommandResponseData;
+  media: MediaCommandResult;
   orientation: OrientationCommandResult;
   prepare: PrepareCommandResult;
   press: PressCommandResponseData;

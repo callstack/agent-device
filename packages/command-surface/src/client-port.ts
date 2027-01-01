@@ -96,6 +96,7 @@ import type {
   SwipeGestureOptions,
   SwipeOptions,
   TelephonyCommandOptions,
+  MediaCommandOptions,
   TraceOptions,
   TapGestureOptions,
   TransformGestureOptions,
@@ -140,6 +141,7 @@ export type AgentDeviceCommandClient = {
   ) => Promise<CommandResult<'hardware-button'>>;
   lockScreen: (options: LockScreenCommandOptions) => Promise<CommandResult<'lock-screen'>>;
   telephony: (options: TelephonyCommandOptions) => Promise<CommandResult<'telephony'>>;
+  media: (options: MediaCommandOptions) => Promise<CommandResult<'media'>>;
   wait: (options: WaitCommandOptions) => Promise<CommandResult<'wait'>>;
   alert: (options?: AlertCommandOptions) => Promise<CommandRequestResult>;
   appState: (options?: AppStateCommandOptions) => Promise<CommandResult<'appstate'>>;

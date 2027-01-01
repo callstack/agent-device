@@ -118,6 +118,10 @@ const pushUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Push notifications are unavailable for WebDriver provider-owned devices.',
 );
+const mediaUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Adding a photo to the gallery is unavailable for WebDriver provider-owned devices.',
+);
 const inactiveSession = webDriverInactiveSession;
 const snapshotUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
@@ -574,6 +578,7 @@ function webDriverFacts(
       materializeAppSource: deployment,
       deployMaterializedApp: deployment,
       sendPushNotification: pushUnavailable,
+      addMedia: mediaUnavailable,
       appState: appStateUnavailable,
       ...snapshotRuntimeOperationFacts({
         capture: snapshotCell,

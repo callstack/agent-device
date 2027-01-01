@@ -276,6 +276,7 @@ export function createAgentDeviceClient(
         await executeCommand<CommandResult<'lock-screen'>>('lock-screen', options),
       telephony: async (options) =>
         await executeCommand<CommandResult<'telephony'>>('telephony', options),
+      media: async (options) => await executeCommand<CommandResult<'media'>>('media', options),
       reactNative: async (options) => await executeCommand('react-native', options),
       doctor: async (options = {}) =>
         await executeCommand<CommandResult<'doctor'>>('doctor', options),

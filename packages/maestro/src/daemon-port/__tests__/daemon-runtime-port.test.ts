@@ -51,6 +51,7 @@ test('registers Maestro inputText as sensitive before nested platform work', asy
       command: { kind: 'inputText', source: { line: 2 }, text },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
     flushDiagnosticsToSessionFile({ force: true });
@@ -82,6 +83,7 @@ test('iOS map-form launch arguments pass non-boolean keys with a leading dash, l
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -132,6 +134,7 @@ test('delegates lifecycle and coordinate gestures through public daemon commands
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
@@ -147,6 +150,7 @@ test('delegates lifecycle and coordinate gestures through public daemon commands
     },
     generation: 1,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -191,6 +195,7 @@ test('projects standalone clearState to settings without opening the app', async
     command: { kind: 'clearState', source: { line: 2 }, appId: 'com.example.app' },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
@@ -198,6 +203,7 @@ test('projects standalone clearState to settings without opening the app', async
     generation: 1,
     env: {},
     appId: 'com.example.session',
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -230,6 +236,7 @@ test('projects standalone killApp to an app-only close carrying the kill mode', 
     command: { kind: 'killApp', source: { line: 2 }, appId: 'com.example.app' },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
@@ -237,6 +244,7 @@ test('projects standalone killApp to an app-only close carrying the kill mode', 
     generation: 1,
     env: {},
     appId: 'com.example.session',
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -282,6 +290,7 @@ test('uses the direct viewport without snapshot and pairs it with the nested ges
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -339,6 +348,7 @@ test('uses an observation as the baseline for a later mutation barrier', async (
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   const observation = await port.observe({
@@ -360,6 +370,7 @@ test('uses an observation as the baseline for a later mutation barrier', async (
     },
     generation: 1,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -419,6 +430,7 @@ test('settles a gesture before dispatching another gesture', async () => {
       },
       generation,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
 
@@ -470,12 +482,14 @@ test('carries the runtime envelope flags into every projected operation', async 
     command: { kind: 'launchApp', source: { line: 2 }, appId: 'com.example.app' },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
     command: { kind: 'back', source: { line: 3 } },
     generation: 1,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -521,6 +535,7 @@ test('preserves native Enter dispatch failures', async () => {
       command: { kind: 'pressKey', source: { line: 2 }, key: 'enter' },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
@@ -548,6 +563,7 @@ test('does not repeat Enter after an ambiguous keyboard failure', async () => {
       command: { kind: 'pressKey', source: { line: 2 }, key: 'enter' },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
@@ -602,6 +618,7 @@ test('keeps absent negative observations, script output, and artifacts typed', a
       command: { kind: 'runScript', source: { path: sourcePath, line: 2 }, file: 'setup.js' },
       generation: 0,
       env: { PREFIX: 'typed' },
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).resolves.toMatchObject({ outputEnv: { 'output.token': 'typed-ready' } });
@@ -610,6 +627,7 @@ test('keeps absent negative observations, script output, and artifacts typed', a
       command: { kind: 'takeScreenshot', source: { line: 3 }, path: 'shot.png' },
       generation: 0,
       env: { PREFIX: 'typed' },
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).resolves.toMatchObject({ artifactPaths: [path.join(root, 'shot.png')] });
@@ -690,6 +708,7 @@ test('waitForAnimationToEnd uses two unstabilized screenshot captures', async ()
     command: { kind: 'waitForAnimationToEnd', source: { line: 2 }, timeout: 0 },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -721,6 +740,7 @@ test('waitForAnimationToEnd uses the persistent runner capture backend on iOS', 
     command: { kind: 'waitForAnimationToEnd', source: { line: 2 }, timeout: 0 },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -935,6 +955,7 @@ test.each(['atomic-selector', 'coordinate'] as const)(
       },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
 

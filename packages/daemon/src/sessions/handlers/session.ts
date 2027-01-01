@@ -8,6 +8,7 @@ import {
   handleAppEventCommand,
 } from '../../execution/handlers/session-selector-dispatch.ts';
 import { handleSessionAppDeploymentCommand } from './session-app-deployment-route.ts';
+import { handleMediaCommand } from './session-media.ts';
 import { runBatchCommands } from './session-batch.ts';
 import { handleSessionCloseCommands } from '../session-lifecycle/internal/session-close.ts';
 import { handleSessionInventoryCommands } from '../session-lifecycle/internal/inventory.ts';
@@ -49,6 +50,7 @@ const handleSessionOpenCommandGroup: SessionCommandHandler = (params) =>
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,
     reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
+    platformResourceCleanup: params.platformResourceCleanup,
     deviceShutdownDenied: params.deviceShutdownDenied,
   } satisfies SessionOpenCommandInput);
 
@@ -219,6 +221,7 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
   push: handleSessionAppDeploymentCommand,
   pull: handleSessionAppDeploymentCommand,
   mic: handleVoiceCommand,
+  media: handleMediaCommand,
   'trigger-app-event': handleAppEventCommand,
   open: handleSessionOpenCommandGroup,
   replay: handleReplayCommand,

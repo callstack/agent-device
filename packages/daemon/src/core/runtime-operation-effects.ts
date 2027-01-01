@@ -17,6 +17,7 @@ export const RUNTIME_OPERATION_EFFECTS: Readonly<
   injectMicrophone: 'mutates',
   accessibilityAudit: 'repeatable',
   actionButton: 'mutates',
+  addMedia: 'mutates',
   appLogCleanup: 'repeatable',
   appLogDoctor: 'repeatable',
   appLogInspect: 'repeatable',

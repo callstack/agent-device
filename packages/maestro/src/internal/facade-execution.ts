@@ -94,6 +94,7 @@ export type MaestroExecutionOptions = {
   readonly planDigest?: string;
   readonly signal?: AbortSignal;
   readonly observer?: MaestroExecutionObserver;
+  readonly now?: () => number;
   /** Forwarded to `MaestroEngineOptions.trustedScripts` — see its doc there. */
   readonly trustedScripts?: boolean;
   /**
@@ -168,6 +169,7 @@ export async function executeMaestroFlow(
       loadProgram: loader,
       signal: options.signal,
       startIndex,
+      now: options.now,
       trustedScripts: options.trustedScripts,
       observer: createObserver(plan, options.observer, (event) => {
         failed = event;
