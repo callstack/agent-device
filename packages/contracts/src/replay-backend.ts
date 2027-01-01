@@ -33,6 +33,8 @@ import type {
 export type ReplaySessionState = Readonly<{
   name: string;
   device: DeviceInfo;
+  /** Read for presence only: a leased device can be remote even when it reports a local kind. */
+  lease?: object;
   appBundleId?: string;
   actions: SessionAction[];
   trace?: Readonly<{ outPath?: string }>;

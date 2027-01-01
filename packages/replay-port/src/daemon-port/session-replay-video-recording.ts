@@ -9,15 +9,18 @@ import type {
   ReplayRecordVideoRequest,
   ReplayTestVideoOwner,
 } from '@agent-device/replay-port/command-types';
-import type { ReplaySessionStore } from '@agent-device/contracts/replay-backend';
+import type {
+  ReplaySessionState,
+  ReplaySessionStore,
+} from '@agent-device/contracts/replay-backend';
 import {
   defaultRecordingPath,
   recordingExtensionForPlatform,
 } from '@agent-device/capture-kit/recording-output-path';
 import { type DaemonResponse } from '@agent-device/kernel/contracts';
 
-const REPLAY_TEST_VIDEO_RECORDING_PREROLL_MS = 1_000;
-const REPLAY_TEST_VIDEO_RECORDING_TAIL_MS = 3_000;
+const DEFAULT_VIDEO_PADDING = { prerollMs: 1_000, tailMs: 3_000 };
+const LOCAL_VIRTUAL_DEVICE_VIDEO_PADDING = { prerollMs: 0, tailMs: 2_000 };
 
 export function buildReplayTestVideoOpenLifecycle(
   params: ReplayTestVideoRecordingParams,
@@ -72,18 +75,19 @@ export async function startReplayTestVideoRecordingIfReady(
     return startResponse;
   }
 
+  const { prerollMs } = await videoPaddingFor(activeSession);
   const prerollStartedAt = Date.now();
-  await sleep(REPLAY_TEST_VIDEO_RECORDING_PREROLL_MS);
+  await sleep(prerollMs);
   appendVideoTimingEvent(appendTimingEvent, {
     type: 'video_preroll_done',
     session: sessionName,
     durationMs: Date.now() - prerollStartedAt,
-    requestedDurationMs: REPLAY_TEST_VIDEO_RECORDING_PREROLL_MS,
+    requestedDurationMs: prerollMs,
   });
   emitDiagnostic({
     phase: 'replay_test_video_recording_preroll_done',
     durationMs: Date.now() - prerollStartedAt,
-    data: { session: sessionName, requestedDurationMs: REPLAY_TEST_VIDEO_RECORDING_PREROLL_MS },
+    data: { session: sessionName, requestedDurationMs: prerollMs },
   });
   return startResponse;
 }
@@ -95,15 +99,17 @@ export async function finalizeReplayTestVideoRecording(
 ): Promise<DaemonResponse | undefined> {
   const { req, sessionName, sessionStore, artifactPaths, appendTimingEvent } = params;
   if (req.flags?.recordVideo !== true) return undefined;
-  if (!sessionStore.get()?.screenRecording) return undefined;
+  const activeSession = sessionStore.get();
+  if (!activeSession?.screenRecording) return undefined;
+  const { tailMs } = await videoPaddingFor(activeSession);
 
   appendVideoTimingEvent(appendTimingEvent, {
     type: 'video_tail_start',
     session: sessionName,
-    requestedDurationMs: REPLAY_TEST_VIDEO_RECORDING_TAIL_MS,
+    requestedDurationMs: tailMs,
   });
   const tailStartedAt = Date.now();
-  await sleep(REPLAY_TEST_VIDEO_RECORDING_TAIL_MS);
+  await sleep(tailMs);
   const stopStartedAt = Date.now();
   const stopResponse = await params.video.record(
     replayVideoRecordRequest({ req, sessionName, phase: 'stop' }),
@@ -127,6 +133,14 @@ export async function finalizeReplayTestVideoRecording(
     },
   });
   return stopResponse;
+}
+
+async function videoPaddingFor({ device, lease }: ReplaySessionState) {
+  const { isHandheldAppleSimulator } = await import('@agent-device/kernel/device');
+  const isVirtualDevice =
+    (device.platform === 'android' && device.kind === 'emulator') ||
+    isHandheldAppleSimulator(device);
+  return isVirtualDevice && !lease ? LOCAL_VIRTUAL_DEVICE_VIDEO_PADDING : DEFAULT_VIDEO_PADDING;
 }
 
 function appendVideoTimingEvent(
