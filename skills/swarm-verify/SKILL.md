@@ -24,27 +24,32 @@ description: Test Android or iOS apps with parallel agents when the user asks fo
 
 ### Local Android · APKSim
 
-Get permission to run trusted APK code on the host. Choose one workflow.
+Get permission to run trusted APK code on the host. App data survives close in both simulators. Choose one workflow.
 
-**Google Android CLI** — Use a local Unix socket and a fresh instance name. Data survives close.
+**Google Android CLI** — Use a local Unix socket and a fresh instance name.
 
 ```bash
 agent-device devices --platform android
 agent-device open "$build" --platform android --serial "apksim:$name" --session "$name"
 ```
 
-**aglose/apksim** — Start one process per worker. Give each worker a fresh `slot` like `qa7f31` (1–16 lowercase letters or digits, starting with a letter, excluding `instance`).
+**[aglose/apksim](https://github.com/aglose/apksim)** — Start one process per worker. Give each worker a fresh `slot` like `qa7f31` (1–16 lowercase letters or digits, starting with a letter, excluding `instance`).
 
 ```bash
 apksim --headless --adb auto --data-slots "$slot" "$build"
 ```
 
-In another terminal, set `serial` to the `localhost:PORT` printed by that worker. Check the state before opening the app.
+In another terminal, set `serial` to the `localhost:PORT` printed by that worker.
 
 ```bash
 adb connect "${serial:?}"
-[[ $(adb -s "$serial" get-state) == device ]] &&
-  agent-device open "$appId" --platform android --serial "$serial" --session "$name"
+adb -s "$serial" get-state
+```
+
+Continue only if the command prints `device`.
+
+```bash
+agent-device open "$appId" --platform android --serial "$serial" --session "$name"
 ```
 
 ### Local iOS · Mac

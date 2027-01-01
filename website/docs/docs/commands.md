@@ -223,22 +223,31 @@ Agent Device does not name a crash report for that app.
 #### Use aglose/apksim over ADB
 
 [aglose/apksim](https://github.com/aglose/apksim) runs the APK on your computer. Only run trusted APKs.
+For this local setup, install it on an Apple Silicon Mac with `brew install aglose/apksim/apksim`.
 Start it in one terminal with a fresh data slot group. Keep that process running.
 
 ```bash
 apksim --headless --adb auto --data-slots demo01 ./app.apk
 ```
 
+`agent-device devices` lists the instance as kind `device`, like a physical phone.
+Always pass the serial when you open the app so you select the correct worker.
+
 In another terminal, replace `localhost:62331` with the address printed by that launch and
-`com.example.myapp` with the APK's package name. Check that the selected serial reports `device` before opening the app.
+`com.example.myapp` with the APK's package name.
 
 ```bash
 serial=localhost:62331
 adb connect "$serial"
-[[ $(adb -s "$serial" get-state) == device ]] &&
-  agent-device open com.example.myapp --platform android --serial "$serial" --session demo01 &&
-  agent-device snapshot -i --session demo01 &&
-  agent-device screenshot demo01.png --session demo01
+adb -s "$serial" get-state
+```
+
+Continue only if the command prints `device`.
+
+```bash
+agent-device open com.example.myapp --platform android --serial "$serial" --session demo01
+agent-device snapshot -i --session demo01
+agent-device screenshot demo01.png --session demo01
 ```
 
 Close the session and disconnect only that serial. Stop the simulator in the first terminal with Ctrl+C.
@@ -248,7 +257,7 @@ agent-device close --session demo01
 adb disconnect "${serial:?}"
 ```
 
-Device claims and the daemon:
+### Device claims and the daemon
 
 <!-- generated:command device -->
 
