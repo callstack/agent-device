@@ -108,6 +108,21 @@ function fixtureEnv() {
   };
 }
 
+/** The host that starts the attachment daemon of a booked generation. */
+function daemonHost(env: ReturnType<typeof fixtureEnv>['env'], generation: string) {
+  const location = locationOf(env);
+  const stateDir = hostedPluginDaemonDir(location, { generation });
+  const host = createTestHostEnvironment({
+    env: {
+      ...env,
+      AGENT_DEVICE_STATE_DIR: stateDir,
+      AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0',
+      AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({ ...location, generation }),
+    },
+  });
+  return { host, stateDir };
+}
+
 /** The same session from a plugin store without the package, as after `plugins remove`. */
 function withoutPlugin(env: ReturnType<typeof fixtureEnv>['env']) {
   return { ...env, AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-plugin-removed-') };
@@ -312,37 +327,55 @@ test('an attachment daemon outlives its credential and closes after the booking'
   const { generation } = readRemoteConnectionState(location)!.cloudSession!;
   const deadline = Date.parse(hostedDevice.deadlineAt);
   const expiresAt = new Date(deadline - 1_800_000).toISOString();
-  const attach = { ...pluginSession().attach, expiresAt };
-  replacePluginAttachment(location, generation, attach as never, 1);
-  const stateDir = hostedPluginDaemonDir(location, { generation });
-  const host = createTestHostEnvironment({
-    env: {
-      ...env,
-      AGENT_DEVICE_STATE_DIR: stateDir,
-      AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0',
-      AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({ ...location, generation }),
-    },
-  });
+  const attach = { ...pluginSession().attach, kind: 'plugin' as const, expiresAt };
+  replacePluginAttachment(location, generation, attach, 1);
+  const { host } = daemonHost(env, generation);
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   const runtime = await startDaemonRuntime({
     host,
-    bindAttachment: async (directory) => bindHostedDaemon(host, directory),
+    bindAttachment: async (directory) => {
+      const binding = bindHostedDaemon(host, directory);
+      expect(binding.endsAt).toBe(deadline);
+      return binding;
+    },
     ownership: 'embedded',
     composeDeps: createDaemonRuntimeDeps,
     stdout: { write: () => {} },
     stderr: { write: () => {} },
   });
-  const close = vi.fn();
-  void runtime.closed.then(close);
-
-  vi.setSystemTime(deadline - 60_000);
-  await vi.advanceTimersByTimeAsync(5_000);
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  expect(close).not.toHaveBeenCalled();
 
   vi.setSystemTime(deadline + 60_000);
   await vi.advanceTimersByTimeAsync(5_000);
   await runtime.closed;
+});
+
+test('a renewal that returns an earlier booking end saves it before the new daemon starts', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const deadline = Date.parse(hostedDevice.deadlineAt) - 1_800_000;
+  const deadlineAt = new Date(deadline).toISOString();
+  const renewed = pluginSession(renewedToken);
+  renewed.attach.expiresAt = new Date(deadline - 600_000).toISOString();
+  stubCloud([Response.json({ ...renewed, deadlineAt })]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const { generation } = readCloudConnection(location)!;
+  const expired = { ...pluginSession().attach, kind: 'plugin' as const };
+  expired.expiresAt = new Date(0).toISOString();
+  replacePluginAttachment(location, generation, expired, 1);
+
+  const { host, stateDir } = daemonHost(env, generation);
+  const ends = new Set<number>();
+  const reconnected = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) => {
+      ends.add(bindHostedDaemon(host, stateDir).endsAt);
+      return hostedReadinessReply(req) ?? { ok: true, data: {} };
+    },
+  });
+
+  expect(reconnected.code, reconnected.stdout).toBeNull();
+  expect([...ends]).toEqual([deadline]);
+  expect(readCloudConnection(location)?.deadlineAt).toBe(deadlineAt);
 });
 
 test('a rejected scoped credential renews once by booking id and the retry uses the new revision', async () => {

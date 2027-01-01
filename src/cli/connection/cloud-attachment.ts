@@ -397,7 +397,7 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
   return {
     host: { ...host, env: { ...host.env, AGENT_DEVICE_HOSTED_ATTACHMENT: undefined } },
     hostedAttachment,
-    endsAt: Date.parse(binding.deadlineAt),
+    endsAt: Date.parse(record.deadlineAt ?? binding.deadlineAt),
     assertCurrent,
     session,
     generation,

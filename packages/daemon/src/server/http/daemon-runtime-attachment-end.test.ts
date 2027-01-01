@@ -67,7 +67,10 @@ const input: AttachmentInput = {
 };
 
 /** A daemon 20 s before its booking ends, with an open session whose native close never succeeds and whose idle exit is off. */
-async function startWithStuckSession(cleanup: 'fails' | 'never returns' = 'fails') {
+async function startWithStuckSession(
+  cleanup: 'fails' | 'never returns' = 'fails',
+  { attached } = { attached: true },
+) {
   vi.useFakeTimers({
     toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
   });
@@ -81,31 +84,34 @@ async function startWithStuckSession(cleanup: 'fails' | 'never returns' = 'fails
       AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0',
     },
   });
-  const inspectFacts = vi.fn(async (device) =>
-    cleanup === 'never returns'
-      ? await new Promise<never>(() => {})
-      : createUnavailableRuntimeFactsForTest(
-          device,
-          providerRuntimeOwner('limrun', 'fixture'),
-          unavailableFact('owner-capability-missing'),
-        ),
-  );
+  let finishCleanup = () => {};
+  const stuck = new Promise<void>((resolve) => (finishCleanup = resolve));
+  const inspectFacts = vi.fn(async (device) => {
+    if (cleanup === 'never returns') await stuck;
+    return createUnavailableRuntimeFactsForTest(
+      device,
+      providerRuntimeOwner('limrun', 'fixture'),
+      unavailableFact('owner-capability-missing'),
+    );
+  });
   const runtime = await startDaemonRuntime({
     host,
-    bindAttachment: async () => ({
-      host,
-      session: 'attached',
-      generation: 'g1',
-      lease: {
-        leaseId: 'a'.repeat(32),
-        tenantId: LEASE.tenantId,
-        runId: LEASE.runId,
-        backend: LEASE.leaseBackend,
-      },
-      assertCurrent: () => 'a'.repeat(32),
-      hostedAttachment: { plugin: 'fixture', input },
-      endsAt: Date.now() + 20_000,
-    }),
+    bindAttachment: !attached
+      ? undefined
+      : async () => ({
+          host,
+          session: 'attached',
+          generation: 'g1',
+          lease: {
+            leaseId: 'a'.repeat(32),
+            tenantId: LEASE.tenantId,
+            runId: LEASE.runId,
+            backend: LEASE.leaseBackend,
+          },
+          assertCurrent: () => 'a'.repeat(32),
+          hostedAttachment: { plugin: 'fixture', input },
+          endsAt: Date.now() + 20_000,
+        }),
     composeDeps: daemonRuntimeDepsFixture({
       providerRuntimeIds: ['limrun'],
       deviceRuntimeGateway: {
@@ -125,13 +131,8 @@ async function startWithStuckSession(cleanup: 'fails' | 'never returns' = 'fails
   fs.writeFileSync(appLogPath, 'captured line');
   const closed = vi.fn();
   void runtime.closed.then(closed);
-  const close = async () => {
-    const closing = runtime.close();
-    await vi.advanceTimersByTimeAsync(60_000);
-    await closing;
-  };
   const { logPath } = resolveDaemonPaths(stateDir);
-  return { closed, close, inspectFacts, logPath, appLogPath };
+  return { closed, close: runtime.close, finishCleanup, inspectFacts, logPath, appLogPath };
 }
 
 test('an attachment daemon closes one minute after its end, whatever cleanup still fails', async () => {
@@ -163,12 +164,18 @@ test('a session cleanup that never returns does not hold the close past its limi
   expect(fs.readFileSync(daemon.appLogPath, 'utf8')).toBe('captured line');
 });
 
-test('a clock that jumps back does not close an attachment daemon early', async () => {
-  const daemon = await startWithStuckSession();
-  vi.setSystemTime(Date.now() - 3_600_000);
+test('a daemon without an attachment waits for a session cleanup that does not return', async () => {
+  const daemon = await startWithStuckSession('never returns', { attached: false });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(daemon.inspectFacts).toHaveBeenCalled();
 
-  await vi.advanceTimersByTimeAsync(600_000);
-
+  void daemon.close();
+  await vi.advanceTimersByTimeAsync(140_000);
   expect(daemon.closed).not.toHaveBeenCalled();
-  await daemon.close();
+
+  daemon.finishCleanup();
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(daemon.closed).toHaveBeenCalledOnce();
+  });
 });

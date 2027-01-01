@@ -383,6 +383,7 @@ async function startDaemonRuntimeOnHost(
     onProviderReleaseConfirmed: expiredProviderLeaseReleaser.confirmRelease,
     onProviderLeasesChanged: (leases) => expiredProviderLeaseReleaser.recordLiveLeases(leases),
   });
+  let startingUp = true;
   const leaseExpirySweep = setInterval(() => {
     void withDaemonDiagnosticsScope({ logPath }, () => {
       try {
@@ -591,7 +592,6 @@ async function startDaemonRuntimeOnHost(
   });
 
   // Quiesce runs before dispatch. It may drain once startup installs the close path.
-  let startingUp = true;
   const lifecycleAdmission = createDaemonLifecycleAdmission({
     token,
     identity: { pid: daemonIdentity.pid, processStartTime: daemonIdentity.startTime },

@@ -167,7 +167,7 @@ export async function renewPluginAttachment(renewal: PluginRenewal): Promise<voi
   const revision = (saved.revision ?? 1) + 1;
   writeCloudConnection(location, { ...record, attachmentRefresh: { revision } });
   await stopHostedPluginDaemon(location, record.generation, params.host);
-  const attachment = await reattachCloudSession(
+  const { attachment, deadlineAt } = await reattachCloudSession(
     access,
     {
       id: binding.id,
@@ -195,8 +195,11 @@ export async function renewPluginAttachment(renewal: PluginRenewal): Promise<voi
     });
   }
   budget.assertOpen('renewal');
+  // Saved first, so a renewal interrupted after the replacement still has the new booking end.
+  const renewed = { ...record, deadlineAt };
+  writeCloudConnection(location, { ...renewed, attachmentRefresh: { revision } });
   replacePluginAttachment(location, record.generation, attachment, revision);
-  writeCloudConnection(location, { ...record, attachmentRefresh: { revision, issued: true } });
+  writeCloudConnection(location, { ...renewed, attachmentRefresh: { revision, issued: true } });
 }
 
 export async function inspectPluginAttachment(

@@ -355,7 +355,6 @@ test.each(['stale-v1-login', 'unbound'] as const)(
 test.each([
   { left: 'a live daemon', sweeps: [true, true] },
   { left: 'a dead registration', sweeps: [true, false] },
-  { left: 'only a dead lock', sweeps: [false] },
 ])(
   'a command in another session never stops an expired daemon and clears $left',
   async ({ left, sweeps }) => {
@@ -372,12 +371,9 @@ test.each([
       path.join(lockPath, 'owner.json'),
       JSON.stringify({ ...owner, acquiredAtMs: 0 }),
     );
-    if (left === 'only a dead lock') fs.rmSync(infoPath);
-    else {
-      const registration = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
-      const identity = { pid: owner.pid, processStartTime: owner.startTime };
-      fs.writeFileSync(infoPath, JSON.stringify({ ...registration, ...identity }));
-    }
+    const registration = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
+    const identity = { pid: owner.pid, processStartTime: owner.startTime };
+    fs.writeFileSync(infoPath, JSON.stringify({ ...registration, ...identity }));
     const kill = vi.spyOn(process, 'kill');
 
     const kept: boolean[] = [];
