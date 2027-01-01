@@ -2,7 +2,6 @@ package com.callstack.agentdevice.snapshothelper;
 
 import android.app.Instrumentation;
 import android.app.UiAutomation;
-import android.content.ContentResolver;
 import android.content.res.Resources;
 import android.net.Credentials;
 import android.net.LocalServerSocket;
@@ -10,7 +9,6 @@ import android.net.LocalSocket;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -218,18 +216,11 @@ public final class SnapshotInstrumentation extends Instrumentation {
       StructPollfd listener = new StructPollfd();
       listener.fd = server.getFileDescriptor();
       listener.events = (short) OsConstants.POLLIN;
-      // Android puts back the rotation from before UiAutomation connected when this process ends, so
-      // an idle end would undo an `orientation` command in a session that is still open.
-      int launchRotation = lockedRotation();
       long idleDeadlineAtMs = SystemClock.elapsedRealtime() + idleTimeoutMs;
       while (!Thread.currentThread().isInterrupted()) {
         long idleLeftMs = Math.max(0, idleDeadlineAtMs - SystemClock.elapsedRealtime());
         try {
-          if (Os.poll(new StructPollfd[] {listener}, (int) idleLeftMs) == 0) {
-            if (lockedRotation() == launchRotation) return true;
-            idleDeadlineAtMs = SystemClock.elapsedRealtime() + idleTimeoutMs;
-            continue;
-          }
+          if (Os.poll(new StructPollfd[] {listener}, (int) idleLeftMs) == 0) return true;
         } catch (ErrnoException error) {
           if (error.errno == OsConstants.EINTR) continue;
           throw new IOException("session socket poll failed", error);
@@ -334,14 +325,6 @@ public final class SnapshotInstrumentation extends Instrumentation {
       }
       return false;
     }
-  }
-
-  /** The rotation the device is locked to, or -1 while auto-rotate is on. */
-  private int lockedRotation() {
-    ContentResolver settings = getContext().getContentResolver();
-    return Settings.System.getInt(settings, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
-        ? -1
-        : Settings.System.getInt(settings, Settings.System.USER_ROTATION, 0);
   }
 
   /**

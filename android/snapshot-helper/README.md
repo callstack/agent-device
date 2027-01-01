@@ -132,10 +132,6 @@ can stay longer than that. After an idle end, the final instrumentation result h
 `sessionEndReason=idle`. The host treats that as a normal end and starts a new session when the next
 command needs one.
 
-When the helper ends, Android puts back the rotation from before `UiAutomation` connected. While the
-rotation lock differs from the one at launch, the helper starts a new window instead of ending, so a
-session left open keeps the rotation that `orientation` set.
-
 The host owns the socket name and declares it in the launch; the helper binds it unchanged and
 refuses a name outside the `agentdevice-snapshot-helper-` namespace. The ready record repeats that
 name in `sessionSocket`, and the host refuses a record that names any other socket. The versioned
