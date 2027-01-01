@@ -27,7 +27,7 @@ If your Linux runner has no local device, use a [hosted iOS simulator or Android
 ## Global install
 
 ```bash
-npm install -g agent-device@nightly-0.22
+npm install -g agent-device
 agent-device doctor
 agent-device --version
 agent-device help
@@ -49,7 +49,7 @@ For Cursor, Codex, Claude Code, Windsurf, Cline, Goose, skills, and project rule
 Interactive CLI runs periodically check npm for a newer `agent-device` release in the background. When one is available, the CLI suggests reinstalling globally:
 
 ```bash
-npm install -g agent-device@nightly-0.22
+npm install -g agent-device
 agent-device doctor
 agent-device --version
 ```
@@ -59,9 +59,9 @@ Set `AGENT_DEVICE_NO_UPDATE_NOTIFIER=1` to disable the notice.
 ## Without installing
 
 ```bash
-npx agent-device@nightly-0.22 --version
-npx agent-device@nightly-0.22 help workflow
-npx agent-device@nightly-0.22 open Settings --platform ios
+npx agent-device --version
+npx agent-device help workflow
+npx agent-device open Settings --platform ios
 ```
 
 One-off `npx` use is fine for you and for scripts that intentionally fetch from npm. For agents, use a global install, a project-local install, or a version pinned by you or your project config, so repeated commands resolve to a known CLI.

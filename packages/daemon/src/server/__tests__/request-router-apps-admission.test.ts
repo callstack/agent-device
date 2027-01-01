@@ -132,7 +132,7 @@ test('tenant apps names the plugin when a managed provider is absent', async () 
       details: {
         reason: 'provider-not-registered',
         package: '@agent-device/aws-device-farm',
-        installCommand: 'agent-device plugins add @agent-device/aws-device-farm@nightly-0.22',
+        installCommand: 'agent-device plugins add @agent-device/aws-device-farm@nightly',
       },
     },
   });

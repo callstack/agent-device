@@ -165,7 +165,7 @@ test('packed core CLI and SDK run an installed replay plugin through the detache
       assert.equal(
         details.installCommand,
         sourceBuild
-          ? 'agent-device plugins add @agent-device/replay@nightly-0.22'
+          ? 'agent-device plugins add @agent-device/replay@nightly'
           : 'agent-device plugins add @agent-device/replay',
       );
       assert.equal(details.requiredVersion, sourceBuild ? undefined : coreVersion);

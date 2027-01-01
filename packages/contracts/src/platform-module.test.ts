@@ -113,7 +113,7 @@ test('an optional family install command names the same release as the provider 
   }
   assert.equal(
     pluginInstallCommand(declaration, '0.22.0-dev'),
-    'agent-device plugins add @agent-device/vega@nightly-0.22',
+    'agent-device plugins add @agent-device/vega@nightly',
   );
   assert.equal(pluginPackageSelector(declaration, '0.22.0'), '@agent-device/vega');
 });

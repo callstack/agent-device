@@ -51,7 +51,7 @@ test('a vetted external plugin installs its pinned release on every core', () =>
 test('a 0.22 source checkout names the nightly tag', () => {
   assert.equal(
     providerPluginInstallCommand(declaration('browserstack'), '0.22.0-dev'),
-    'agent-device plugins add @agent-device/browserstack@nightly-0.22',
+    'agent-device plugins add @agent-device/browserstack@nightly',
   );
 });
 
