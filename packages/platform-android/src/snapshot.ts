@@ -475,8 +475,10 @@ async function captureAndroidUiHierarchyFromHelper(params: {
   } catch (error) {
     signal?.throwIfAborted();
     if (isAndroidHelperBorrowed(params.ownsHelperSession) || installCheck.failed()) throw error;
-    // A reset or a one-shot run would force-stop the generation that replaced this one.
+    // A reset or a one-shot run would force-stop the generation that replaced this one, and neither
+    // helps while another tool holds UiAutomation.
     if (
+      readAndroidCaptureFailureReason(error) === 'ui-automation-held' ||
       isAndroidSnapshotHelperRuntimeOccupiedError(error) ||
       isAndroidHelperAdmissionRevoked(error) ||
       isAndroidSnapshotHelperSessionGenerationChanged(error)

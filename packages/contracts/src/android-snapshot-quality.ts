@@ -38,12 +38,13 @@ export function isUnreadableCaptureContentError(error: unknown): boolean {
  * Why an Android capture failed at the mechanism level, as a typed reason rather than a message
  * shape. `accessibility-timeout` means the hierarchy never arrived — the helper reported a
  * structured timeout, or its instrumentation was killed before it could answer.
+ * `ui-automation-held` means Android refused the helper because another tool is connected.
  *
  * The producer decides this once, at the platform boundary, and publishes the decision. Readers
  * consume the reason instead of re-deriving it from hint text: the hint is human-facing prose
  * that may be reworded, and two readers sniffing it will drift apart (#1983).
  */
-const ANDROID_CAPTURE_FAILURE_REASONS = ['accessibility-timeout'] as const;
+const ANDROID_CAPTURE_FAILURE_REASONS = ['accessibility-timeout', 'ui-automation-held'] as const;
 
 export type AndroidCaptureFailureReason = (typeof ANDROID_CAPTURE_FAILURE_REASONS)[number];
 

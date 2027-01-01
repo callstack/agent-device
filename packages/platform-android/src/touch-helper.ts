@@ -29,6 +29,7 @@ import {
   androidTouchInjectionRefusedError,
   discloseHelperTouchDispatch,
   readAndroidTouchInjectionRefusal,
+  rejectWhileUiAutomationHeld,
   runAndroidSnapshotHelperSessionTouchCommand,
   type AndroidTouchHelperAction,
 } from './snapshot-helper-session.ts';
@@ -254,6 +255,7 @@ async function readViewport(
   } catch (error) {
     // Idempotent, so a one-shot run may answer in place of this session, not of a replacement.
     if (isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
+    if (session) await rejectWhileUiAutomationHeld(session, error, { adb: prepared.adb });
     emitDiagnostic({
       level: 'warn',
       phase: 'android_touch_helper_viewport_session_fallback',

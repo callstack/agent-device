@@ -472,7 +472,11 @@ public final class SnapshotInstrumentation extends Instrumentation {
 
   private UiAutomation getConnectedUiAutomation(long timeoutMs)
       throws InterruptedException, TimeoutException {
-    return BoundedUiAutomationConnection.await(this::tryGetConnectedUiAutomation, timeoutMs);
+    try {
+      return BoundedUiAutomationConnection.await(this::tryGetConnectedUiAutomation, timeoutMs);
+    } catch (IllegalStateException error) {
+      throw UiAutomationHeldException.typed(error);
+    }
   }
 
   private UiAutomation tryGetConnectedUiAutomation() {

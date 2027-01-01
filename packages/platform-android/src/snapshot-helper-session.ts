@@ -5,6 +5,10 @@
 import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
 import { isAdbHostRefusal } from './adb-failure.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import {
+  androidCaptureFailureReasonDetail,
+  androidCaptureFailureReasonFromHelperResult,
+} from './snapshot-capture-failure-reason.ts';
 import { readAndroidCaptureFailureReason } from '@agent-device/contracts/android-snapshot-quality';
 import type {
   AndroidSnapshotHelperCaptureOptions,
@@ -27,6 +31,7 @@ import {
 } from './snapshot-helper-session-protocol.ts';
 import {
   acquireAndroidSnapshotHelperSession,
+  forgetAndroidSnapshotHelperSessionBackoff,
   isCurrentAndroidSnapshotHelperSession,
   isAndroidHelperBorrowed,
   markAndroidSnapshotHelperSessionDead,
@@ -58,6 +63,27 @@ export async function captureFromAndroidSnapshotHelperSession(
     acquired.deviceKey,
     async () => await captureFromHeldSession(acquired, options),
   );
+}
+
+/**
+ * After a refused connection, stops the session and fails if another tool still holds UiAutomation: a
+ * one-shot run would be refused as well. An earlier helper that was still ending is gone by then, and
+ * that run answers.
+ */
+export async function rejectWhileUiAutomationHeld(
+  session: AndroidSnapshotHelperSession,
+  cause: unknown,
+  { adb, signal }: Pick<AndroidSnapshotHelperCaptureOptions, 'adb' | 'signal'>,
+): Promise<void> {
+  if (readAndroidCaptureFailureReason(cause) !== 'ui-automation-held') return;
+  // A refused helper takes about 10 s to quit, because it waits for a connection it cannot get.
+  await stopAndroidSnapshotHelperSession(session, { force: true, signal, cause });
+  const { readAndroidUiAutomationHeldError } = await import('./ui-automation-holder.ts');
+  const held = await readAndroidUiAutomationHeldError(adb, { signal, cause });
+  signal?.throwIfAborted();
+  if (!held) return;
+  forgetAndroidSnapshotHelperSessionBackoff(session.identity);
+  throw held;
 }
 
 async function captureFromHeldSession(
@@ -109,6 +135,7 @@ async function captureFromHeldSession(
       });
     }
     options.signal?.throwIfAborted();
+    await rejectWhileUiAutomationHeld(session, error, options);
     emitDiagnostic({
       level: 'warn',
       phase: 'android_snapshot_helper_session_fallback',
@@ -431,10 +458,15 @@ function sessionTouchFailure(
 ): unknown {
   const refusal = readAndroidTouchInjectionRefusal(headers);
   if (refusal) return androidTouchInjectionRefusedError(refusal, headers);
+  const reason = androidCaptureFailureReasonFromHelperResult(headers);
   const failure = new AppError(
     'COMMAND_FAILED',
     headers.message || headers.errorType || `Android automation helper ${action} failed`,
-    { errorType: headers.errorType, helper: headers },
+    {
+      errorType: headers.errorType,
+      helper: headers,
+      ...(reason === 'ui-automation-held' ? androidCaptureFailureReasonDetail(reason) : {}),
+    },
   );
   return action === 'input' && headers.injected === 'false'
     ? discloseDispatch(failure, 'no')

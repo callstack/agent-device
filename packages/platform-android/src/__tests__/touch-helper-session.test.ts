@@ -183,6 +183,43 @@ test('a daemon-session viewport read starts the session so the gesture reuses it
   assert.deepEqual(oneShotArgs, [], 'viewport and gesture share the session instrumentation');
 });
 
+test('a daemon-session viewport read fails at once while another tool holds UiAutomation', async () => {
+  const device = makeIsolatedDevice();
+  const provider = createFakeTouchHelperSessionProvider((_command, requestId) =>
+    sessionHeaderResponse({
+      agentDeviceProtocol: 'android-snapshot-helper-v1',
+      requestId,
+      ok: 'false',
+      errorType: 'com.callstack.agentdevice.snapshothelper.UiAutomationHeldException',
+      message: 'Another client is connected to Android UiAutomation',
+    }),
+  );
+  let oneShotCalled = false;
+  let forceStopped = false;
+  const held: AndroidAdbProvider = {
+    ...provider,
+    exec: currentVersionAdb(async (args, options) => {
+      if (args.join(' ').includes('dumpsys accessibility')) {
+        return { exitCode: 0, stdout: 'Ui Automation[eventTypes=TYPES_ALL_MASK]\n', stderr: '' };
+      }
+      if (args.includes('instrument')) oneShotCalled = true;
+      if (args.includes('force-stop')) forceStopped = true;
+      return await provider.exec(args, options);
+    }),
+  };
+
+  await withAndroidAdbProvider(held, { serial: device.id }, async () => {
+    await assert.rejects(
+      readAndroidTouchHelperViewportReading(device, { helperSessionScope: 'daemon-session' }),
+      /Another tool is using Android UiAutomation$/,
+    );
+    const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+    assert.equal(await getLiveAndroidSnapshotHelperSession(deviceKey), undefined);
+  });
+  assert.equal(oneShotCalled, false);
+  assert.equal(forceStopped, true, 'a refused helper takes about 10 s to quit');
+});
+
 test('a command-scoped viewport read stays one-shot and starts no session', async () => {
   const device = makeIsolatedDevice();
   let sessionCommands = 0;
