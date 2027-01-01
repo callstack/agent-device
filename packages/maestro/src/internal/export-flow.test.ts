@@ -276,6 +276,86 @@ press text="Retry" --hold-ms 1500
     ]);
   });
 
+  test('exports multi-token longpress selectors, coordinates, bare text, and trailing durations', () => {
+    const result = exportReplayScriptToMaestro(`open com.example.app
+longpress id="save" enabled=true
+longpress id="save" enabled=true 800
+longpress enabled=true label="Last message" 1200
+longpress Save Changes 900
+longpress 120 240
+longpress 120 240 600
+longpress id="save" ""
+`);
+
+    expect(() => inspectMaestroFlow(result.yaml, 'longpress.yaml')).not.toThrow();
+    expect(parseYamlDocs(result.yaml)).toEqual([
+      { appId: 'com.example.app' },
+      [
+        { launchApp: { appId: 'com.example.app' } },
+        { longPressOn: { id: 'save', enabled: true } },
+        { longPressOn: { id: 'save', enabled: true } },
+        { longPressOn: { enabled: true, text: 'Last message' } },
+        { longPressOn: 'Save Changes' },
+        { longPressOn: { point: '120,240' } },
+        { longPressOn: { point: '120,240' } },
+        { longPressOn: { id: 'save' } },
+      ],
+    ]);
+    expect(result.warnings).toEqual([
+      {
+        line: 3,
+        action: 'longpress id="save" enabled=true 800',
+        message:
+          'long-press duration exports as Maestro longPressOn; Maestro uses its default long-press duration instead of 800ms',
+      },
+      {
+        line: 4,
+        action: 'longpress enabled=true label="Last message" 1200',
+        message:
+          'label= selectors export as Maestro text; Maestro text matching is broader than agent-device label-only matching',
+      },
+      {
+        line: 4,
+        action: 'longpress enabled=true label="Last message" 1200',
+        message:
+          'long-press duration exports as Maestro longPressOn; Maestro uses its default long-press duration instead of 1200ms',
+      },
+      {
+        line: 5,
+        action: 'longpress Save Changes 900',
+        message:
+          'long-press duration exports as Maestro longPressOn; Maestro uses its default long-press duration instead of 900ms',
+      },
+      {
+        line: 7,
+        action: 'longpress 120 240 600',
+        message:
+          'long-press duration exports as Maestro longPressOn; Maestro uses its default long-press duration instead of 600ms',
+      },
+    ]);
+  });
+
+  test('rejects unsupported multi-token longpress selectors and blank numeric tokens', () => {
+    const run = () =>
+      exportReplayScriptToMaestro(`open com.example.app
+longpress id="save" visible 800
+longpress "   " 800
+wait "   "
+wait stable ""
+swipe "" "" "" ""
+`);
+    expect(run).toThrowError(AppError);
+    expect(run).toThrowError(
+      'line 2 (longpress id="save" visible 800): longpress target is not Maestro-compatible',
+    );
+    expect(run).toThrowError('line 3 (longpress     800): longpress requires a target');
+    expect(run).toThrowError('line 4 (wait): wait selector is not Maestro-compatible');
+    expect(run).toThrowError(
+      'line 5 (wait stable): wait stable takes at most a numeric quietMs and timeoutMs',
+    );
+    expect(run).toThrowError('line 6 (swipe): only coordinate swipe exports to Maestro');
+  });
+
   test('warns when double-tap and hold exports ignore repeated tap options', () => {
     const result = exportReplayScriptToMaestro(`open com.example.app
 click id="retry" --double-tap --count 2 --interval-ms 200
