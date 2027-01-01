@@ -350,7 +350,7 @@ export async function captureAndroidUiHierarchy(
       helperDeviceKey,
       ownsHelperSession,
     });
-    // Only a helper that read the app is kept; after a failed read the next capture starts anew.
+    // A helper that answered is kept, even if it saw only system UI; after a failure the next is new.
     if (options.transient?.keepHost && options.helperSessionScope === 'daemon-session')
       operation.releaseOnExit = false;
     return capture;
