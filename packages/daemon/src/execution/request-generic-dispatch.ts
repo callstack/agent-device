@@ -176,15 +176,16 @@ async function finalizeGenericCommand(params: {
     clientArtifactPaths: req.meta?.clientArtifactPaths,
   });
 
+  const session = sessionStore.requireCurrent(ref);
   markDeferredInteractionOutcome({
-    session: sessionStore.requireCurrent(ref),
+    session,
     command,
     positionals: params.resolvedPositionals,
-    flags: req.flags,
+    flags: deferredMarkFlags(session.device, req.flags),
     noGesture: dispatchedGesture(command, data) ? undefined : params.heldSurface,
   });
 
-  // Strictly after the deferred-outcome markers so settle's first capture folds
+  // Strictly after the deferred-outcome markers so settle's first capture on Apple folds
   // in the #1542 post-gesture stabilization, and after the recorded action so
   // the session history keeps the ACTION's own timing rather than the
   // observation wait that followed it.
@@ -194,6 +195,21 @@ async function finalizeGenericCommand(params: {
   }
 
   return { ok: true, data: data ?? {} };
+}
+
+/**
+ * On Android every capture reads the current screen, so the quiet window `--settle` holds is the
+ * proof of rest, and its first capture must not run the post-gesture loop before that window starts.
+ * Apple keeps the mark: its tree can repeat the pre-gesture screen, and only the post-gesture loop
+ * compares against it (#1542, #1600).
+ */
+function deferredMarkFlags(
+  device: SessionState['device'],
+  flags: CommandFlags | undefined,
+): CommandFlags | undefined {
+  return device.platform === 'android' && flags?.settle === true
+    ? { ...flags, postGestureStabilization: false }
+    : flags;
 }
 
 /** A readiness warning is disclosed on the result it made possible without clobbering its data. */

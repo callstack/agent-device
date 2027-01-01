@@ -6,7 +6,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { PresentedSurface, RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import type { IosSystemSurfaceProvenance } from '@agent-device/contracts/ios-system-surface';
-import { makeIosSession } from '../__tests__/support/session-factories.ts';
+import { makeAndroidSession, makeIosSession } from '../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../__tests__/support/store-factory.ts';
 import {
   activateCompleteRefFrame,
@@ -18,6 +18,7 @@ import type { SessionStore } from '../core/session-store.ts';
 import type { DaemonRequest } from '../index.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
 import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
+import { clearAndroidObservationFixture } from '../__tests__/support/android-observation-fixture.ts';
 import { selectorCaptureFixture } from '../__tests__/support/selector-capture-fixture.ts';
 import {
   captureAndStoreSnapshot,
@@ -260,6 +261,7 @@ async function dispatchGeneric(params: {
     sessionStore: params.sessionStore,
     contextFromFlags,
     executePlatformCommand: platformExecution,
+    androidObservation: clearAndroidObservationFixture,
     ...legacyCaptureRuntimeBindings(),
     ...params.runtimeBindings,
   });
@@ -441,6 +443,25 @@ test('the settle observation runs after the post-gesture stabilization marker', 
   // instead of racing it.
   expect(captureObservations.length).toBeGreaterThan(0);
   expect(captureObservations[0]?.postGestureStabilizationPending).toBe(true);
+});
+
+test('on Android the settle quiet window is the only wait after a scroll', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'generic-settle-android';
+  sessionStore.publish(sessionName, makeAndroidSession(sessionName));
+  mockCommandDispatch([AFTER_NODES]);
+  const scroll = { sessionName, sessionStore, command: 'scroll', positionals: ['down'] };
+
+  await dispatchGeneric({ ...scroll, flags: { ...SETTLE_FLAGS } });
+
+  expect(captureObservations).toEqual([{ postGestureStabilizationPending: false }]);
+  const settled = sessionStore.get(sessionName) as SessionState;
+  expect(pendingSurfaceStabilization(settled)).toBeUndefined();
+  expect(settled.actions.at(-1)?.flags).not.toHaveProperty('postGestureStabilization');
+
+  // Without settle nothing watched the screen, so the next capture owes the wait.
+  await dispatchGeneric(scroll);
+  expect(pendingSurfaceStabilization(settled)).toBeDefined();
 });
 
 test('a stabilization opt-out leaves the settle observation, and drops the wait its first capture folds in', async () => {

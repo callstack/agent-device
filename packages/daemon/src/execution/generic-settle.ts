@@ -57,9 +57,10 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
  *    reading it afterwards would compare the settled tree against itself.
  * 2. The returned observer runs AFTER the command AND after
  *    `markDeferredInteractionOutcome`. Marking first is what lets settle's very
- *    first capture fold in the #1542 post-gesture stabilization instead of
- *    racing it — every capture on this path goes through the same deferred
- *    outcome resolution a plain snapshot would.
+ *    first capture on Apple fold in the #1542 post-gesture stabilization
+ *    instead of racing it: every capture on this path goes through the same
+ *    deferred outcome resolution a plain snapshot would. On Android settle's
+ *    own quiet window is the only wait.
  */
 
 /** Runs the settle loop and returns the observation to attach as `data.settle`. */
