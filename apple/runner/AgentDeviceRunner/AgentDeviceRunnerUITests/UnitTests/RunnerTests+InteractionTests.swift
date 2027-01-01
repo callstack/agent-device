@@ -84,8 +84,10 @@ extension RunnerTests {
     defer { app.terminate() }
     let selector = #selector(XCUICoordinate.press(forDuration:thenDragTo:withVelocity:thenHoldForDuration:))
     let method = try XCTUnwrap(class_getInstanceMethod(XCUICoordinate.self, selector))
+    var anchors: [XCUIElement] = []
     var gestures: [(start: CGPoint, press: Double, end: CGPoint, hold: Double)] = []
     let stub = imp_implementationWithBlock({ start, press, end, _, hold in
+      anchors += [start.referencedElement, end.referencedElement]
       gestures.append((start.screenPoint, press, end.screenPoint, hold))
     } as @convention(block) (XCUICoordinate, Double, XCUICoordinate, CGFloat, Double) -> Void)
     let original = method_setImplementation(method, stub)
@@ -97,6 +99,7 @@ extension RunnerTests {
     try performAppSwitcherGesture(app: app)
 
     XCTAssertEqual(gestures.count, 1)
+    XCTAssertEqual(anchors, [app, app], "an app window's own edge can be a resize handle")
     let gesture = try XCTUnwrap(gestures.first)
     XCTAssertEqual(gesture.start.y, app.frame.maxY, accuracy: 2)
     XCTAssertLessThan(gesture.press, 0.1)
