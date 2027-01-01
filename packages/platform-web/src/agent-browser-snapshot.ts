@@ -179,6 +179,10 @@ type SnapshotLine = {
   ref: string | null;
   /** Parsed here so the reported-string survey and the tree walk read a line the same way. */
   addressableNode?: RawSnapshotNode;
+  /** The element has no accessible name, so the backend printed the text it shows as one. */
+  namedByText?: boolean;
+  /** The text of a line that `yieldNamesToControls` added. */
+  text?: string;
 };
 
 function parseSnapshotDraftNodes(
@@ -186,7 +190,8 @@ function parseSnapshotDraftNodes(
   refs: SnapshotRefRecord[],
 ): SnapshotDraftNode[] {
   const lines = parseSnapshotLines(snapshotText, refs);
-  return indexDraftNodes(buildDraftTree(lines, collectAddressableNames(lines, refs), refs));
+  const names = collectAddressableNames(lines, refs);
+  return indexDraftNodes(buildDraftTree(yieldNamesToControls(lines, names), names, refs));
 }
 
 function parseSnapshotLines(
@@ -197,14 +202,35 @@ function parseSnapshotLines(
   return snapshotText.split(/\r?\n/).map((line) => {
     const depth = inferSnapshotDepth(line);
     const ref = extractBrowserRef(line);
-    return ref === null
-      ? { line, depth, ref }
-      : {
-          line,
-          depth,
-          ref,
-          addressableNode: snapshotNodeFromLine(line, byRef.get(ref)?.data, depth),
-        };
+    if (ref === null) return { line, depth, ref };
+    const metadata = byRef.get(ref)?.data;
+    return {
+      line,
+      depth,
+      ref,
+      addressableNode: snapshotNodeFromLine(line, metadata, depth),
+      namedByText: hasRefReason(line) && !snapshotNodeFromMetadata(metadata).label,
+    };
+  });
+}
+
+/**
+ * A clickable wrapper or `<label>` shows the same text as the control next to it. Both claiming it
+ * as `label` would make `label="Email"` ambiguous, so the control keeps the name. The text moves to a line under the element, where a full snapshot has it.
+ * Two such elements alike keep theirs: that is an ambiguity to report.
+ */
+function yieldNamesToControls(
+  lines: readonly SnapshotLine[],
+  names: ReadonlySet<string>,
+): SnapshotLine[] {
+  return lines.flatMap((entry) => {
+    if (!entry.addressableNode || !entry.namedByText) return [entry];
+    const { label, ...node } = entry.addressableNode;
+    if (!label || !names.has(normalizeText(label))) return [entry];
+    return [
+      { ...entry, addressableNode: node },
+      { line: 'StaticText', text: label, depth: entry.depth + 1, ref: null },
+    ];
   });
 }
 
@@ -280,12 +306,19 @@ function resolveLineContext(
   };
 }
 
-/** The nearest kept ancestor the backend issued a ref for: the control a nested text line repeats. */
+/**
+ * The nearest kept ancestor that has a ref and reports a string: the control a nested text line
+ * repeats. A clickable element without a name can sit between the two.
+ */
 function findAddressedAncestor(
   drafts: readonly SnapshotDraftNode[],
   parentIndex: number | undefined,
 ): SnapshotDraftNode | undefined {
-  const index = findAncestorIndex(drafts, parentIndex, (draft) => draft.ref !== undefined);
+  const index = findAncestorIndex(
+    drafts,
+    parentIndex,
+    ({ ref, node }) => ref !== undefined && (node.label ?? node.value) !== undefined,
+  );
   return index === undefined ? undefined : drafts[index];
 }
 
@@ -307,7 +340,7 @@ function indexDraftNodes(drafts: SnapshotDraftNode[]): SnapshotDraftNode[] {
 
 /**
  * Every string an agent can address a node BY: the accessible name of each node the backend issued
- * a ref for.
+ * a ref for, in the form in which a selector compares it. Text printed in place of a name is not one.
  *
  * A `<label>` element's text and the accessible name of the control it labels are the same string,
  * and the accessibility tree's own rule is that the control answers for the label. Keeping both
@@ -323,12 +356,13 @@ function collectAddressableNames(
 ): Set<string> {
   const names = new Set<string>();
   for (const entry of lines) {
-    if (entry.addressableNode?.label) names.add(entry.addressableNode.label);
+    if (entry.addressableNode?.label && !entry.namedByText)
+      names.add(normalizeText(entry.addressableNode.label));
   }
   // Refs the snapshot text never showed are nodes too, and report the same strings.
   for (const ref of refs) {
     const label = snapshotNodeFromMetadata(ref.data).label;
-    if (label) names.add(label);
+    if (label) names.add(normalizeText(label));
   }
   return names;
 }
@@ -354,7 +388,7 @@ function reflessDraftFromLine(
 ): SnapshotDraftNode | undefined {
   const role = extractRole(entry.line);
   if (role && PRESENTATIONAL_REFLESS_ROLES.has(role.toLowerCase())) return undefined;
-  const text = extractReflessLineText(entry.line);
+  const text = entry.text ?? extractReflessLineText(entry.line);
   if (!text || isTextAlreadyReported(text, reportedByLabels, context)) return undefined;
   const type = role ?? 'StaticText';
   return {
@@ -387,9 +421,10 @@ function isTextAlreadyReported(
   reportedByLabels: ReadonlySet<string>,
   context: ReflessLineContext,
 ): boolean {
-  if (context.insideLabelElement && reportedByLabels.has(text)) return true;
-  const ancestor = context.addressedAncestor?.node;
-  return ancestor?.label === text || ancestor?.value === text;
+  const compared = normalizeText(text);
+  if (context.insideLabelElement && reportedByLabels.has(compared)) return true;
+  const { label, value } = context.addressedAncestor?.node ?? {};
+  return [label, value].some((reported) => reported && normalizeText(reported) === compared);
 }
 
 function snapshotNodeFromLine(
@@ -507,13 +542,19 @@ function stripQuotedText(line: string): string {
 }
 
 /**
- * The bracket that holds the ref and the states. The backend says why it gave a ref to an element
- * without an interactive role in a second bracket: `generic [ref=e2] clickable [cursor:pointer]`.
+ * The bracket that holds the ref and the states, ahead of any printed value. The backend says why
+ * it gave a ref to an element without an interactive role in a second bracket:
+ * `generic [ref=e2] clickable [cursor:pointer, onclick]`.
  */
+const REF_BRACKETS =
+  /^(?:[^:[]|\[[^\]]*\])*?\[([^\]]*\bref\s*=\s*['"]?@?e\d+[^\]]*)\]\s*((?:clickable|focusable|editable)\s*\[[^\]]*\]\s*)?(?=:|$)/i;
+
 function extractNodeAnnotation(line: string): string | undefined {
-  return stripQuotedText(line).match(
-    /\[([^\]]*\bref\s*=\s*['"]?@?e\d+[^\]]*)\]\s*(?:[a-z]+\s*\[[^\]]*\]\s*)?(?=:|$)/i,
-  )?.[1];
+  return stripQuotedText(line).match(REF_BRACKETS)?.[1];
+}
+
+function hasRefReason(line: string): boolean {
+  return stripQuotedText(line).match(REF_BRACKETS)?.[2] !== undefined;
 }
 
 function normalizeBrowserRef(value: string | undefined): string | null {
@@ -577,6 +618,14 @@ function readMetadataBoolean(
     if (typeof value === 'boolean') return value;
   }
   return undefined;
+}
+
+/**
+ * Text as the selector engine compares it. The same table pins both
+ * (contracts/fixtures/selector-text-normalization.json).
+ */
+function normalizeText(value: string): string {
+  return value.trim().toLowerCase().replaceAll(/\s+/g, ' ');
 }
 
 function isString(value: unknown): value is string {

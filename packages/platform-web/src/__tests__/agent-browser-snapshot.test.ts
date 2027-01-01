@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 
+import { attachRefs } from '@agent-device/kernel/snapshot';
+import { resolveRecordedTarget } from '@agent-device/selectors';
 import { normalizeAgentBrowserSnapshot } from '../agent-browser-snapshot.ts';
 
 describe('normalizeAgentBrowserSnapshot', () => {
@@ -33,6 +37,180 @@ describe('normalizeAgentBrowserSnapshot', () => {
       { ref: undefined, text: 'Open card', selected: undefined, parentIndex: 1 },
       { ref: 'e5', text: 'Draft text', selected: undefined, parentIndex: undefined },
       { ref: 'e6', text: undefined, selected: undefined, parentIndex: undefined },
+    ]);
+  });
+
+  describe('an element named by the text it shows', () => {
+    // `snapshot -i` of agent-browser 0.39.0: a <label for>, a <label> around its checkbox, a <div>
+    // around its button, a card, a clickable word that repeats a link, two cards alike, a label that
+    // differs in case from its field, a focusable cell with a name of its own, and a <span> inside a
+    // button. The backend reports the name `""` for an element it names by its text.
+    const snapshot = [
+      '- LabelText "Email" [ref=e1] clickable [cursor:pointer]',
+      '- textbox "Email" [ref=e2]',
+      '- LabelText "I agree" [ref=e3] clickable [cursor:pointer, onclick]',
+      '  - checkbox "I agree" [checked=false, ref=e6]',
+      '- generic "Reply" [ref=e4] clickable [cursor:pointer, onclick]',
+      '  - button "Reply" [ref=e7]',
+      '- generic "Open card" [ref=e5] clickable [cursor:pointer, onclick]',
+      '- generic "Home" [ref=e8] clickable [cursor:pointer, onclick]',
+      '- link "Home" [ref=e9]',
+      '- generic "Same card" [ref=e10] clickable [cursor:pointer, onclick]',
+      '- generic "Same card" [ref=e11] clickable [cursor:pointer, onclick]',
+      '- LabelText "POST  CODE" [ref=e12] clickable [cursor:pointer]',
+      '- textbox "Post code" [ref=e13]',
+      '- gridcell "Alpha" [ref=e14] focusable [tabindex]',
+      '- button "Alpha" [ref=e15]',
+      '- button "Save" [ref=e16]',
+      '  - generic "SAVE" [ref=e17] clickable [cursor:pointer]',
+    ].join('\n');
+    const unnamed = ['e1', 'e3', 'e4', 'e5', 'e8', 'e10', 'e11', 'e12', 'e17'];
+    const refs = {
+      ...Object.fromEntries(unnamed.map((ref) => [ref, { name: '' }])),
+      e14: { name: 'Alpha', role: 'gridcell' },
+    };
+    const rect = { x: 0, y: 0, width: 200, height: 20 };
+
+    async function capture() {
+      const { nodes } = await normalizeAgentBrowserSnapshot(
+        { snapshot, refs },
+        {
+          details: async (shown) => new Map(shown.map((ref) => [ref, { rect }])),
+          frameContentInsets: async () => new Map(),
+        },
+      );
+      return nodes;
+    }
+
+    /** The ref an action on `selector` goes to, or why there is none. */
+    async function target(selector: string, requireRect = true): Promise<string | undefined> {
+      const nodes = attachRefs(await capture(), 'backend-issued');
+      const policy = { platform: 'web', requireRect, ambiguity: 'fail-closed' } as const;
+      const outcome = resolveRecordedTarget(selector, nodes, policy);
+      return outcome.kind === 'resolved' ? outcome.winner.ref : outcome.reason;
+    }
+
+    test.each([
+      ['Email', 'e2'],
+      ['I agree', 'e6'],
+      ['Reply', 'e7'],
+      ['Home', 'e9'],
+      ['Open card', 'e5'],
+      ['Same card', 'ambiguous'],
+      ['Post code', 'e13'],
+      ['Save', 'e16'],
+    ])('leaves the name "%s" to a control that has it', async (name, ref) => {
+      expect(await target(`label="${name}"`)).toBe(ref);
+      expect(await target(`text="${name}"`)).toBe(ref);
+    });
+
+    test('is not an element with an accessible name of its own', async () => {
+      expect(await target('role="gridcell" label="Alpha"')).toBe('e14');
+      expect(await target('role="button" label="Alpha"')).toBe('e15');
+    });
+
+    test('keeps its ref, and its text when nothing else reports it', async () => {
+      const shown = (await capture()).map((node) => [node.ref, node.label, node.value]);
+      expect(shown).toEqual([
+        ['e1', undefined, undefined],
+        ['e2', 'Email', undefined],
+        ['e3', undefined, undefined],
+        ['e6', 'I agree', undefined],
+        ['e4', undefined, undefined],
+        [undefined, undefined, 'Reply'],
+        ['e7', 'Reply', undefined],
+        ['e5', 'Open card', undefined],
+        ['e8', undefined, undefined],
+        [undefined, undefined, 'Home'],
+        ['e9', 'Home', undefined],
+        ['e10', 'Same card', undefined],
+        ['e11', 'Same card', undefined],
+        ['e12', undefined, undefined],
+        ['e13', 'Post code', undefined],
+        ['e14', 'Alpha', undefined],
+        ['e15', 'Alpha', undefined],
+        ['e16', 'Save', undefined],
+        ['e17', undefined, undefined],
+      ]);
+      // A read looks at the lines without a ref as well.
+      for (const [name, ref] of [
+        ['Email', 'e2'],
+        ['Post code', 'e13'],
+        ['Save', 'e16'],
+      ]) {
+        expect(await target(`text="${name}"`, false)).toBe(ref);
+      }
+    });
+  });
+
+  test('reports the text of a button once when a clickable element inside it shows it', async () => {
+    // A full snapshot prints the text on its own line.
+    const result = await normalizeAgentBrowserSnapshot({
+      snapshot: [
+        '- button "Save" [ref=e1]',
+        '  - generic [ref=e2] clickable [cursor:pointer, onclick]',
+        '    - StaticText "Save "',
+      ].join('\n'),
+      refs: { e1: { name: 'Save', role: 'button' }, e2: { name: '', role: 'generic' } },
+    });
+    expect(result.nodes.map(({ ref, label, value }) => [ref, label, value])).toEqual([
+      ['e1', 'Save', undefined],
+      ['e2', undefined, undefined],
+    ]);
+  });
+
+  test('compares names as the selector engine does', async () => {
+    const table = path.resolve(
+      import.meta.dirname,
+      '../../../../contracts/fixtures/selector-text-normalization.json',
+    );
+    const cases = JSON.parse(fs.readFileSync(table, 'utf8')) as {
+      name: string;
+      input: string;
+      normalized: string;
+    }[];
+    const named = cases.filter(({ normalized }) => normalized !== '');
+    expect(named).not.toEqual([]);
+    for (const { name, input, normalized } of named) {
+      const { nodes } = await normalizeAgentBrowserSnapshot({
+        snapshot: `- generic "${normalized}" [ref=e1] clickable [cursor:pointer]`,
+        refs: { e1: { name: '' }, e2: { name: input, role: 'button' } },
+      });
+      expect(nodes[0]?.label, name).toBeUndefined();
+    }
+  });
+
+  test('keeps a tab in the text of an element that leaves its name to a control', async () => {
+    const result = await normalizeAgentBrowserSnapshot({
+      snapshot: [
+        '- generic "Total\t12" [ref=e1] clickable [cursor:pointer]',
+        '- button "Total 12" [ref=e2]',
+      ].join('\n'),
+      refs: { e1: { name: '' }, e2: { name: 'Total 12' } },
+    });
+    expect(result.nodes.map(({ label, value }) => label ?? value)).toEqual([
+      undefined,
+      'Total\t12',
+      'Total 12',
+    ]);
+  });
+
+  test('reads no ref and no reason from page text that looks like one', async () => {
+    const result = await normalizeAgentBrowserSnapshot({
+      snapshot: [
+        'see [ref=e9] note [1]',
+        '- paragraph: see [ref=e9] note [1]',
+        '- paragraph: see [ref=e9] clickable [1]',
+        '- textbox "Note" [ref=e1]: [x] clickable [y]',
+        '- button "Note" [ref=e2]',
+      ].join('\n'),
+      refs: {},
+    });
+    expect(result.nodes.map(({ ref, label, value }) => [ref, label, value])).toEqual([
+      [undefined, undefined, 'see [ref=e9] note [1]'],
+      [undefined, undefined, 'see [ref=e9] clickable [1]'],
+      ['e1', 'Note', '[x] clickable [y]'],
+      ['e2', 'Note', undefined],
     ]);
   });
 
