@@ -39,6 +39,25 @@ test('typed Maestro id and text selectors keep their primary field semantics', (
   expect(matches(node, { text: '^Submit.*' })).toBe(true);
 });
 
+test('typed Maestro id selectors do not match nodes without an identifier', () => {
+  const [missingId, emptyId, blankId, withId] = makeSnapshot([
+    { index: 1, label: 'Submit' },
+    { index: 2, identifier: '', label: 'Submit' },
+    { index: 3, identifier: '   ', label: 'Submit' },
+    { index: 4, identifier: 'checkout-submit', label: 'Submit' },
+  ]).nodes;
+
+  for (const node of [missingId!, emptyId!, blankId!]) {
+    expect(matches(node, { id: '.*' })).toBe(false);
+    expect(matches(node, { id: '(checkout)?' })).toBe(false);
+    expect(matches(node, { id: '^$' })).toBe(false);
+    expect(matches(node, { text: 'Submit' })).toBe(true);
+  }
+
+  expect(matches(withId!, { id: '.*' })).toBe(true);
+  expect(matches(withId!, { id: 'checkout-submit' })).toBe(true);
+});
+
 test('intersects every field in a compound Maestro selector', () => {
   const node = makeSnapshot([
     {

@@ -40,7 +40,7 @@ export function matchesMaestroTypedSelector(
   selector: MaestroSelectorMatcher,
 ): boolean {
   const textTerms = [
-    selector.id?.(node.identifier ?? ''),
+    selector.id === undefined ? undefined : matchesMaestroIdentifier(node, selector.id),
     selector.text === undefined ? undefined : matchesMaestroVisibleText(node, selector.text),
   ].filter((matched): matched is boolean => matched !== undefined);
   if (textTerms.length === 0 && selector.enabled === undefined && selector.selected === undefined) {
@@ -71,6 +71,11 @@ function compileMaestroSelectorValue(query: string): MaestroTextMatcher {
   const normalizedQuery = normalizeText(query);
   const matchesRegex = compileMaestroRegex(query);
   return (value) => normalizeText(value) === normalizedQuery || matchesRegex(value);
+}
+
+function matchesMaestroIdentifier(node: SnapshotNode, matches: MaestroTextMatcher): boolean {
+  const identifier = node.identifier?.trim();
+  return identifier ? matches(identifier) : false;
 }
 
 function matchesMaestroVisibleText(node: SnapshotNode, matches: MaestroTextMatcher): boolean {
