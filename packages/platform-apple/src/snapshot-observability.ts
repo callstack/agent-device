@@ -47,6 +47,7 @@ export type LaunchObservationPort = Readonly<{
     device: DeviceInfo,
     appBundleId: string,
     signal: AbortSignal,
+    nativeLaunchPid?: number,
   ): Promise<LaunchObservation>;
 }>;
 
@@ -95,7 +96,7 @@ export function createLaunchObservationProbe(
 ): LaunchObservationPort {
   const hint = deriveIosCaptureHint(createIosSnapshotRequest({ depth: 1, interactiveOnly: true }));
   return Object.freeze({
-    awaitObservable: async (device, appBundleId, signal) => {
+    awaitObservable: async (device, appBundleId, signal, nativeLaunchPid) => {
       if (!hasSimulatorBridge(device)) return { observation: 'not-eligible' };
       let deadline: number | undefined;
       for (;;) {
@@ -126,7 +127,21 @@ export function createLaunchObservationProbe(
         if (outcome.stage !== 'failed') return { observation: 'observable' };
         signal.throwIfAborted();
         const { kind, code } = outcome.failure;
-        const windowMs = LAUNCH_TRANSITION_WINDOW_MS.get(code);
+        // On cold launch SpringBoard can remain primary while the app registers. Only the
+        // process just launched without a runner gets that window, and only before its first read.
+        const waitingForOwner = code === 'foreground-owner-unverified';
+        if (
+          target.pid !== nativeLaunchPid ||
+          (!waitingForOwner &&
+            code !== 'foreground-owner-unavailable' &&
+            code !== 'automation-mode-unavailable')
+        ) {
+          nativeLaunchPid = undefined;
+        }
+        const windowMs =
+          nativeLaunchPid !== undefined && waitingForOwner
+            ? FOREGROUND_OWNER_REGISTRATION_WINDOW_MS
+            : LAUNCH_TRANSITION_WINDOW_MS.get(code);
         if (windowMs === undefined) return probeFailed({ source: 'bridge', kind, code });
         const now = deps.clock.now();
         deadline = Math.min(deadline ?? Number.POSITIVE_INFINITY, now + windowMs);

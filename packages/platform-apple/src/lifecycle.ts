@@ -244,7 +244,15 @@ async function openAppleApplication(
       {
         observation,
         ...(host.nativeOnly
-          ? { confirmationUnreadable: launch.confirmation !== undefined }
+          ? {
+              confirmationUnreadable: launch.confirmation !== undefined,
+              nativeLaunchPid:
+                !launch.followUpUrl &&
+                launch.positionals.length === 1 &&
+                launch.positionals[0] === input.appBundleId
+                  ? launched?.launchedPid
+                  : undefined,
+            }
           : {
               answerConfirmation: confirmationAnswer(binding, input, launch),
               redispatchLaunchUrl: confirmationRedispatch(binding, input, launch),

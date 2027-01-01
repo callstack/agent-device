@@ -172,6 +172,28 @@ test.for([
   expect(timing.runnerPrewarmScheduled).toBeUndefined();
 });
 
+test.for([
+  ['app', openInput(), 4242],
+  ['URL', launchUrlInput(), undefined],
+] as const)(
+  'native %s open scopes the initial ownership wait to the launch',
+  async ([, request, pid]) => {
+    const { host } = simulatorHost({ events: [] });
+    const interactor = await host.localInteractors.resolve(simulator, {});
+    vi.mocked(interactor.open).mockResolvedValue({ launchedPid: 4242 });
+    const signal = new AbortController().signal;
+    const awaitObservable = vi.fn(async () => OBSERVABLE);
+    const lifecycle = bindAppleApplicationLifecycle({
+      host,
+      device: simulator,
+      signal,
+      observation: { awaitObservable },
+    });
+    await lifecycle.openApplication(request);
+    expect(awaitObservable).toHaveBeenCalledWith(simulator, request.appBundleId, signal, pid);
+  },
+);
+
 test('close terminates the app natively', async () => {
   const events: string[] = [];
   const { host } = simulatorHost({ events });
