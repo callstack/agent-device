@@ -4,6 +4,7 @@
  * `IosTargetActivation`. A reason the runner never stamps drops the fact rather than passing it
  * through: an undisclosed repair is a bug, a fabricated one is worse.
  */
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
   isIosTargetActivationReason,
   type IosTargetActivation,
@@ -17,6 +18,15 @@ export type UnmappedPriorStateDetail = Readonly<{
   reason: IosTargetActivationReason;
   rawPriorState: number;
 }>;
+
+/** Names an unmapped prior state in the request log, for both readers of the stamp. */
+export function logUnmappedPriorState(detail: UnmappedPriorStateDetail): void {
+  emitDiagnostic({
+    level: 'debug',
+    phase: 'ios_runner_target_activation_prior_state_unmapped',
+    data: detail,
+  });
+}
 
 /** Wire key on the runner data payload of the command that activated (#2682). */
 export const TARGET_ACTIVATION_WIRE_KEY = 'targetActivation';

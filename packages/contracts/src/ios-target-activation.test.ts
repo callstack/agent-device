@@ -40,3 +40,15 @@ test('target activation disclosure never invents a pid the runner did not isolat
   assert.match(disclosure, /no single other app with an active accessibility session/);
   assert.equal(disclosure.includes('pid'), false, disclosure);
 });
+
+test('target activation disclosure says a stopped app was launched and blames no other app', () => {
+  const disclosure = iosTargetActivationDisclosure({
+    reason: 'stale_target',
+    priorState: 'notRunning',
+    otherActiveApplicationPid: 4562,
+  });
+  assert.match(disclosure, /was not running when this command arrived, so the runner launched it/);
+  assert.match(disclosure, /may have crashed or been closed/);
+  assert.match(disclosure, /Re-capture before the next step/);
+  assert.equal(/other app|4562/.test(disclosure), false, disclosure);
+});

@@ -248,6 +248,12 @@ type CommandDescriptorBase = {
    * themselves. Absent means the command may load plugins, so its route syncs them first.
    */
   pluginSync?: false;
+  /**
+   * `false` when a foreground repair inside the command is not the session app found out of the
+   * foreground: `open` and `prepare` start apps, `settings` drives the Settings app, and a composite
+   * leaves the disclosure to its steps. Absent means the response names the repair (#2682).
+   */
+  disclosesForegroundRepair?: false;
   catalog: CommandCatalogFacet;
   /** Required iff `catalog.group === 'public'`; see {@link CommandFrameworkTier}. */
   frameworkTier?: CommandFrameworkTier;

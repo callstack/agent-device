@@ -24,7 +24,6 @@ import {
   buildIosSnapshotPresentationKey,
 } from '@agent-device/capture-kit/ios-snapshot-planning';
 import { collectIosTextInputGeometry } from '@agent-device/capture-kit/ios-snapshot-runtime';
-import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   isRecord,
@@ -47,7 +46,11 @@ import {
   iosSystemSurfaceHost,
   type IosSystemSurfaceProvenance,
 } from '@agent-device/contracts/ios-system-surface';
-import { TARGET_ACTIVATION_WIRE_KEY, readTargetActivationFact } from './target-activation.ts';
+import {
+  TARGET_ACTIVATION_WIRE_KEY,
+  logUnmappedPriorState,
+  readTargetActivationFact,
+} from './target-activation.ts';
 import {
   attachSnapshotViewportEvidence,
   attachSnapshotCompleteTree,
@@ -88,12 +91,9 @@ export function readAppleSnapshotResult(
   const presentedSurface = readPresentedSurfaceFact(result);
   const keyboard = readSnapshotKeyboardBandFact(result.keyboard);
   const observation = readSnapshotObservation(result.observation);
-  const targetActivation = readTargetActivationFact(result[TARGET_ACTIVATION_WIRE_KEY], (detail) =>
-    emitDiagnostic({
-      level: 'debug',
-      phase: 'ios_runner_target_activation_prior_state_unmapped',
-      data: detail,
-    }),
+  const targetActivation = readTargetActivationFact(
+    result[TARGET_ACTIVATION_WIRE_KEY],
+    logUnmappedPriorState,
   );
   const nodes = Array.isArray(result.nodes) ? (result.nodes as RawSnapshotNode[]) : undefined;
   const qualityPayload = readQualityPayload(result.qualityPayload, systemSurface);

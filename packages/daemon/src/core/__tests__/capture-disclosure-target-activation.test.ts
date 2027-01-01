@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { iosTargetActivationDisclosure } from '@agent-device/contracts/ios-target-activation';
 import type { IosTargetActivation } from '@agent-device/kernel/snapshot';
-import { withCaptureDisclosures, withTargetActivationDisclosure } from '../capture-disclosure.ts';
+import { recordTargetActivation } from '@agent-device/host-kit/target-activation-scope';
+import {
+  withRequestRepairDisclosure,
+  withCaptureDisclosures,
+  withTargetActivationDisclosure,
+} from '../capture-disclosure.ts';
 
 const FACT: IosTargetActivation = {
   reason: 'stale_target',
@@ -154,3 +159,25 @@ test('a repair the capture already spoke keeps its typed field without a copied 
   assert.equal(data.warnings, undefined);
   assert.deepEqual(data.targetActivation, FACT);
 });
+
+async function dispatchWithRepair(command: string) {
+  return dataOf(
+    await withRequestRepairDisclosure(command, async () => {
+      recordTargetActivation(FACT);
+      return okResponse({});
+    }),
+  );
+}
+
+test('a request discloses the repair that one of its runner commands recorded', async () => {
+  const data = await dispatchWithRepair('press');
+  assert.deepEqual(data.targetActivation, FACT);
+  assert.deepEqual(data.warnings, [iosTargetActivationDisclosure(FACT)]);
+});
+
+test.each(['open', 'prepare', 'settings', 'batch', 'replay', 'test'])(
+  '%s starts apps or leaves the disclosure to its steps, so it names no repair of its own',
+  async (command) => {
+    assert.deepEqual(await dispatchWithRepair(command), {});
+  },
+);

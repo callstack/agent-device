@@ -1,7 +1,12 @@
 import type { CommandName } from '@agent-device/command-surface';
 import type { BatchRunResult, BatchStepResult } from '@agent-device/command-registry/batch';
 import { readCommandMessage } from '@agent-device/kernel/success-text';
-import { resultOutput, type CliOutputFormatter, type CliOutput } from '../output-common.ts';
+import {
+  appendWarningLinesText,
+  resultOutput,
+  type CliOutputFormatter,
+  type CliOutput,
+} from '../output-common.ts';
 
 function batchCliOutput(result: BatchRunResult): CliOutput {
   const lines = [
@@ -19,5 +24,6 @@ export const batchCliOutputFormatters = {
 
 function renderBatchStepLine(result: BatchStepResult): string {
   const description = readCommandMessage(result.data) ?? result.command;
-  return `${result.step}. OK ${description} (${result.durationMs}ms)`;
+  const line = `${result.step}. OK ${description} (${result.durationMs}ms)`;
+  return appendWarningLinesText(line, result.data ?? {}) ?? line;
 }

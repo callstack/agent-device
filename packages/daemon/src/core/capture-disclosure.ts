@@ -2,6 +2,11 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { systemSurfaceDisclosure } from '@agent-device/contracts/system-surface-disclosure';
 import { iosTargetActivationDisclosure } from '@agent-device/contracts/ios-target-activation';
+import { commandDisclosesForegroundRepair } from '@agent-device/command-registry/registry';
+import {
+  firstTargetActivation,
+  runInTargetActivationScope,
+} from '@agent-device/host-kit/target-activation-scope';
 import { formatPostGestureOutcomeWarning } from '@agent-device/capture-kit/post-gesture-stability';
 
 /** The capture provenance a response must be disclosed against (#2438, #2682, gesture outcomes). */
@@ -86,6 +91,20 @@ export function withTargetActivationDisclosure(
     'targetActivation',
     snapshot?.targetActivation,
     iosTargetActivationDisclosure,
+  );
+}
+
+/**
+ * Runs one routed request and discloses the first foreground repair it made, also when it captured no
+ * tree, such as `press <x> <y>`, `scroll` or `home`.
+ */
+export async function withRequestRepairDisclosure(
+  command: string,
+  dispatch: () => Promise<DaemonResponse>,
+): Promise<DaemonResponse> {
+  if (!commandDisclosesForegroundRepair(command)) return await dispatch();
+  return await runInTargetActivationScope(async () =>
+    withTargetActivationDisclosure(await dispatch(), { targetActivation: firstTargetActivation() }),
   );
 }
 
