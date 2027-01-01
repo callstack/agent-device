@@ -1,6 +1,8 @@
 import { parseAllDocuments } from 'yaml';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
+import { executeMaestroProgram, makePort } from './__tests__/runtime-port-fixtures.ts';
+import { parseMaestroProgram } from './program-ir-parser.ts';
 import {
   exportReplayActionsToMaestro,
   inspectMaestroFlow,
@@ -86,6 +88,20 @@ type "Draft\n\n"
     const result = exportReplayScriptToMaestro(`type ${JSON.stringify(text)}`);
 
     expect(parseYamlDocs(result.yaml)).toEqual([[{ inputText: text }]]);
+  });
+
+  test('replays exported literal and variable text as recorded', async () => {
+    const text = 'cost \\${amount} for ${USER}';
+    const { yaml } = exportReplayScriptToMaestro(`env USER="Ada"\ntype ${JSON.stringify(text)}\n`);
+    const execute = vi.fn(async () => ({}));
+
+    await executeMaestroProgram(parseMaestroProgram(yaml), makePort({ execute }));
+
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: expect.objectContaining({ text: 'cost ${amount} for Ada' }),
+      }),
+    );
   });
 
   test('exports each app target when a script switches apps and returns', () => {
