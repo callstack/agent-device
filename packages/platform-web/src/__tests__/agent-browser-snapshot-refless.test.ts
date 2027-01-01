@@ -134,6 +134,20 @@ describe('normalizeAgentBrowserSnapshot ref-less content', () => {
     ]);
   });
 
+  test('preserves option selection without treating its label as an annotation', async () => {
+    const result = await normalizeAgentBrowserSnapshot({
+      snapshot: `${FORM_AFTER_SUBMIT.snapshot}\n- option "selected" [ref=e9]`,
+      refs: { ...FORM_AFTER_SUBMIT.refs, e9: { name: 'selected', role: 'option' } },
+    });
+
+    expect(result.nodes.find((node) => node.ref === 'e7')).toMatchObject({
+      label: 'Red',
+      selected: true,
+    });
+    expect(result.nodes.find((node) => node.ref === 'e8')?.selected).toBeUndefined();
+    expect(result.nodes.find((node) => node.ref === 'e9')?.selected).toBeUndefined();
+  });
+
   test('subsumes a label element text under the control that carries it as its name', async () => {
     // The backend prints the same visible string twice: as the `<label>` element's text and as the
     // accessible name of the control it labels. Two nodes reporting `Name` would make the ordinary
