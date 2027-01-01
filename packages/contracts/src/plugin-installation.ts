@@ -11,7 +11,7 @@ export type PluginReleaseDeclaration = Readonly<{ package: string }>;
 
 const DEVELOPMENT_VERSION = /^\d+\.\d+\.\d+-dev$/;
 const RELEASE_VERSION =
-  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-nightly(?:-0-22)?\.\d{8}\.[1-9]\d*)?$/;
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-nightly\.\d{8}\.[1-9]\d*)?$/;
 
 /** Published first-party plugins share the core's release version. */
 export function firstPartyPluginVersion(coreVersion: string): string | undefined {
