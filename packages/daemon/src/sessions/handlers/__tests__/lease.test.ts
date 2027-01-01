@@ -859,7 +859,7 @@ test('lease_allocate refuses a provider no registered runtime claims, before rec
       assert.equal(error.details?.package, '@agent-device/limrun');
       assert.equal(
         error.details?.installCommand,
-        'agent-device plugins add @agent-device/limrun@nightly-0.22',
+        'agent-device plugins add @agent-device/limrun@nightly',
       );
       assert.match(String(error.details?.hint), /daemon stop/);
       assert.match(String(error.details?.hint), /embedded host.*plugin factory/);
