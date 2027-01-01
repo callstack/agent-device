@@ -21,14 +21,12 @@ export type LimrunBudgetOutcome<T> =
 
 /**
  * Waits for `work` within `budgetMs`, unref'd so a daemon close is never held open by the timer alone.
- * A standalone process passes `holdsProcess`: without it, Node exits with 0 while `work` is pending.
  * Both of the work's answers are mapped to outcomes in this step, so a work item that rejects can
  * never reach the process as an unhandled rejection, whether it answers inside the budget or after it.
  */
 export async function awaitLimrunWithinBudget<T>(
   work: Promise<T>,
   budgetMs: number,
-  options: { holdsProcess?: boolean } = {},
 ): Promise<LimrunBudgetOutcome<T>> {
   const settled = Promise.resolve(work).then(
     (value): LimrunBudgetOutcome<T> => ({ ok: true, value }),
@@ -40,7 +38,7 @@ export async function awaitLimrunWithinBudget<T>(
       settled,
       new Promise<LimrunBudgetOutcome<T>>((expired) => {
         timer = setTimeout(() => expired({ ok: false, expired: true }), budgetMs);
-        if (!options.holdsProcess) timer.unref?.();
+        timer.unref?.();
       }),
     ]);
   } finally {

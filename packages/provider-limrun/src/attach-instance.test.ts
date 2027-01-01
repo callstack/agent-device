@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { afterEach, expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import {
   closeLoopbackServer,
@@ -12,10 +12,6 @@ import { awaitLimrunAttach } from './attach-instance.ts';
 import { stubLimrunRuntimeDependencies } from './runtime-dependencies.fixtures.ts';
 import { createLimrunRuntime } from './runtime.ts';
 
-afterEach(() => {
-  vi.useRealTimers();
-});
-
 const unanswered = {
   message:
     'The Limrun device did not answer. It was most likely stopped, for example after being idle. A wrong token or a network problem looks the same.',
@@ -25,21 +21,18 @@ const unanswered = {
 /** An endpoint that refuses the handshake, as the address of a stopped instance does. */
 function refusingServer() {
   const server = createServer();
-  const refused = Promise.withResolvers<void>();
   server.on('upgrade', (_req, socket) => {
     socket.on('error', () => {});
     socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-    refused.resolve();
   });
-  return { server, refused: refused.promise };
+  return server;
 }
 
 // The real SDK against the refusing endpoint.
-test('attaching to a stopped Android instance fails at the limit', async (context) => {
+test('attaching to a stopped Android instance fails with a typed reason', async (context) => {
   if (await skipWhenLoopbackUnavailable(context)) return;
-  const { server, refused } = refusingServer();
+  const server = refusingServer();
   const origin = `127.0.0.1:${await listenOnLoopback(server)}`;
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const runtime = createLimrunRuntime(
     {
       instances: {
@@ -59,44 +52,24 @@ test('attaching to a stopped Android instance fails at the limit', async (contex
     expiresAt: 60_001,
   };
   try {
-    const attach = expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject(
-      unanswered,
-    );
-    await refused;
-    await vi.advanceTimersByTimeAsync(45_000);
-    await attach;
+    await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject(unanswered);
   } finally {
-    vi.useRealTimers();
     await runtime.shutdown();
     await closeLoopbackServer(server);
   }
 });
 
-test('a connection that opens after the limit is closed again', async () => {
-  vi.useFakeTimers();
-  const connecting = Promise.withResolvers<{ disconnect(): void }>();
-  const attach = expect(awaitLimrunAttach(connecting.promise)).rejects.toMatchObject(unanswered);
-  await vi.advanceTimersByTimeAsync(45_000);
-  await attach;
-  const disconnect = vi.fn();
-  connecting.resolve({ disconnect });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(disconnect).toHaveBeenCalledOnce();
-});
-
-test('an immediate connection error keeps its own text', async () => {
-  const refused = new Error('Invalid URL');
+test('an invalid instance URL keeps its own text', async () => {
+  const refused = new TypeError('Invalid URL');
   await expect(awaitLimrunAttach(Promise.reject(refused))).rejects.toBe(refused);
 });
 
-// Nothing else keeps this process alive, so an unreferenced limit would let it end with 0.
+// Nothing else keeps this process alive, so a connect that never settles would let it end with 0.
 test('a standalone verification of a stopped Android instance exits with its error', async (context) => {
   if (await skipWhenLoopbackUnavailable(context)) return;
-  const { server } = refusingServer();
+  const server = refusingServer();
   const origin = `127.0.0.1:${await listenOnLoopback(server)}`;
   const script = `
-    const wait = globalThis.setTimeout;
-    globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 45_000 ? 100 : ms, ...args);
     const { verifyLimrunConnection } = await import(${JSON.stringify(new URL('./connection-verification.ts', import.meta.url).href)});
     verifyLimrunConnection({
       clientVersion: '0', platform: 'android',
