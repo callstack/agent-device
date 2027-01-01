@@ -58,7 +58,7 @@ npx skills add callstack/agent-device --skill swarm-verify
 ```
 
 - **iOS on a Mac** — Provide a simulator `.app` and bundle ID. Use [Simlock](https://incubator.callstack.com/simlock/) or a fresh simulator with [simslim](https://github.com/MobAI-App/simslim).
-- **Android** — Provide a trusted APK and package name. Use a separate instance of [APKSim (experimental)](/docs/commands#run-an-android-app-with-apksim-experimental) for each worker.
+- **Android** — Provide a trusted APK and package name. Give each worker its own [Google APKSim instance](/docs/commands#run-an-android-app-with-apksim-experimental) or [aglose/apksim ADB serial](/docs/commands#use-agloseapksim-over-adb).
 
 Try a dry run before you start any devices.
 

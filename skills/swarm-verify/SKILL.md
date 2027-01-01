@@ -24,12 +24,27 @@ description: Test Android or iOS apps with parallel agents when the user asks fo
 
 ### Local Android · APKSim
 
-- Get permission to run trusted APK code on the host.
-- Use a local Unix socket and a fresh instance name. Data survives close.
+Get permission to run trusted APK code on the host. Choose one workflow.
+
+**Google Android CLI** — Use a local Unix socket and a fresh instance name. Data survives close.
 
 ```bash
 agent-device devices --platform android
 agent-device open "$build" --platform android --serial "apksim:$name" --session "$name"
+```
+
+**aglose/apksim** — Start one process per worker. Give each worker a fresh `slot` like `qa7f31` (1–16 lowercase letters or digits, starting with a letter, excluding `instance`).
+
+```bash
+apksim --headless --adb auto --data-slots "$slot" "$build"
+```
+
+In another terminal, set `serial` to the `localhost:PORT` printed by that worker. Check the state before opening the app.
+
+```bash
+adb connect "${serial:?}"
+[[ $(adb -s "$serial" get-state) == device ]] &&
+  agent-device open "$appId" --platform android --serial "$serial" --session "$name"
 ```
 
 ### Local iOS · Mac
@@ -92,6 +107,7 @@ Reserve 30 seconds for cleanup within the lease or five-minute local run.
 The coordinator cleans up even on failure or interruption.
 
 - Stop workers. Run `agent-device close --session "$name"` for each opened app.
+- For aglose/apksim, run `adb disconnect "${serial:?}"` for each connection you made and stop only processes you started.
 - Release every owned Simlock lease with `simlock release "$leaseId"` using `lease.id`. Remove only simulators this run created.
 - Run `agent-device disconnect --session "$name"` for every owned cloud booking attempt, even if close fails. Report unconfirmed stops immediately. Retry pending disconnects until released.
 
