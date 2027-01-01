@@ -8,8 +8,7 @@ any missing provider plugins for ADC, Limrun, Revyl and run.cloud.
 ## Capture a screenshot without an app build
 
 You need Node.js 22.12 or later and [Early Access approval](https://router.agent-device.dev/#waitlist).
-For paid business use, finish billing setup and add prepaid credit before booking.
-If your team has a Sponsored plan, the session counts against its budget.
+DeviceRouter is in paid Early Access for business use.
 
 Install the CLI and approve sign-in in your browser.
 
@@ -22,18 +21,23 @@ This example books an iOS simulator for up to five minutes with a $0.50 total sp
 It opens Settings and saves `settings.png` in the current directory. The shell attempts
 to disconnect even if a command fails.
 
+Before booking, agents must check that the user approved five minutes and the $0.50 cap.
+If either approval is missing or the approved duration is shorter, stop.
+
 ```sh
-(
+sh <<'SH'
   set -e
   session="settings-$(node -p 'crypto.randomUUID()')"
+  printf 'Session: %s\n' "$session"
   trap 'agent-device disconnect --session "$session"' EXIT
-  # Agents must verify user approval for five minutes and a $0.50 cap before booking.
-  # If either limit is unapproved or the approved time is shorter, stop here.
   agent-device connect cloud --platform ios --max-minutes 5 --max-usd 0.50 --session "$session"
   agent-device open Settings --session "$session"
   agent-device screenshot ./settings.png --session "$session"
-)
+SH
 ```
+
+If the stop is pending or the shell exits without confirming release, retry
+`agent-device disconnect --session <name>` with the printed session name.
 
 For an Android emulator, replace `--platform ios` with `--platform android`. For Limrun
 Android, install Android SDK Platform-Tools and put `adb` on your `PATH`.
@@ -51,7 +55,7 @@ provider at a higher rate within your cap. To retry installation, run the comman
 the CLI prints, including any release tag. To install all plugins before booking, run
 `agent-device plugins add @agent-device/router`.
 
-After manual plugin changes, close your sessions and run `agent-device daemon stop`
+After plugins change, close your sessions and run `agent-device daemon stop`
 before reconnecting. If you started the daemon with `--state-dir`, pass the same
 `--state-dir` to `daemon stop`.
 
