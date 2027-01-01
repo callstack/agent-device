@@ -109,7 +109,11 @@ test('a missing AX server is re-read inside its window until it registers', asyn
 test('a cold bridge can register after the wrong-owner window', async () => {
   let now = 0;
   const { observe } = probe(
-    [...Array(12).fill(failed('foreground-owner-unavailable')), acquired()],
+    [
+      ...Array(11).fill(failed('foreground-owner-unavailable')),
+      failed('automation-mode-unavailable'),
+      acquired(),
+    ],
     {
       now: () => now,
       sleep: async (ms) => {
@@ -124,6 +128,7 @@ test('a cold bridge can register after the wrong-owner window', async () => {
 });
 
 test.for([
+  ['automation-mode-unavailable', 3_000],
   ['foreground-owner-unavailable', 3_000],
   ['foreground-owner-unverified', 1_000],
   ['foreground-owner-changed', 1_000],
