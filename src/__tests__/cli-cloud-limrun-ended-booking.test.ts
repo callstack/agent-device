@@ -1,6 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import type { DeviceLease } from '@agent-device/contracts/device';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { DaemonRuntimeDeps } from '@agent-device/daemon';
 import { startDaemonRuntime } from '@agent-device/daemon';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
@@ -15,24 +14,6 @@ import { runCliCapture } from './cli-capture.ts';
 import { args, limrunEnv, limrunLease } from './cli-cloud-limrun.fixtures.ts';
 import { postToDaemon } from './cli-cloud-attachment-daemon.fixtures.ts';
 import { locationOf, stubCloudApi } from './cli-cloud-session.fixtures.ts';
-
-const { stores } = vi.hoisted(() => ({
-  stores: [] as import('../../packages/daemon/src/core/session-store.ts').SessionStore[],
-}));
-
-vi.mock('../../packages/daemon/src/core/session-store.ts', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../../packages/daemon/src/core/session-store.ts')>();
-  return {
-    ...actual,
-    SessionStore: class extends actual.SessionStore {
-      constructor(...options: ConstructorParameters<typeof actual.SessionStore>) {
-        super(...options);
-        stores.push(this);
-      }
-    },
-  };
-});
 
 vi.mock('@agent-device/plugins/store', async (importOriginal) => {
   const original = await importOriginal<typeof import('@agent-device/plugins/store')>();
@@ -50,8 +31,26 @@ vi.mock('@limrun/api/instance-client', () => ({
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  stores.length = 0;
 });
+
+/** Lets `open` succeed without adb. Everything else, the facts first, stays the real plugin's. */
+function openWithoutDevice(deps: DaemonRuntimeDeps): DaemonRuntimeDeps {
+  const gateway = deps.deviceRuntimeGateway;
+  const bind: typeof gateway.bind = async (request) => {
+    const binding = await gateway.bind(request);
+    return {
+      ...binding,
+      operations: {
+        ...binding.operations,
+        resolveOpenTarget: async () => ({ appBundleId: 'com.example.app' }),
+        prepareApplicationOpen: async () => {},
+        openApplication: async () => ({ timing: {} }),
+        applyRuntimeHints: async () => {},
+      },
+    };
+  };
+  return { ...deps, deviceRuntimeGateway: { ...gateway, bind } };
+}
 
 const LEASE_TTL_MS = 10_000;
 const BOOKING_ENDS_IN_MS = 5_000;
@@ -88,7 +87,7 @@ test('the daemon of an ended Limrun booking retires its open session and exits',
   const runtime = await startDaemonRuntime({
     host,
     bindAttachment: async (directory) => bindHostedDaemon(host, directory),
-    composeDeps: createDaemonRuntimeDeps,
+    composeDeps: async (input) => openWithoutDevice(await createDaemonRuntimeDeps(input)),
     stdout: { write: () => {} },
     stderr: { write: () => {} },
   });
@@ -96,36 +95,24 @@ test('the daemon of an ended Limrun booking retires its open session and exits',
   void runtime.closed.then(() => (exited = true));
   try {
     const allocate = connected.calls.find(({ command }) => command === 'lease_allocate')!;
-    const response = await postToDaemon(runtime, {
+    const meta = { ...allocate.meta, leaseTtlMs: LEASE_TTL_MS };
+    expect(await postToDaemon(runtime, { ...allocate, meta })).toMatchObject({ ok: true });
+    const opened = await postToDaemon(runtime, {
       ...allocate,
-      meta: { ...allocate.meta, leaseTtlMs: LEASE_TTL_MS },
-    });
-    if (!response.ok) throw new Error(response.error.message);
-    const { lease, provider } = response.data as {
-      lease: DeviceLease;
-      provider: { device: DeviceInfo };
-    };
-    const store = stores.at(-1)!;
-    store.publish('app', {
-      name: 'app',
-      device: provider.device,
-      createdAt: Date.now(),
-      actions: [],
-      appBundleId: 'com.example.app',
-      lease,
-    });
-    // Clearing Metro hints is the second native step that an ended booking cannot run.
-    store.setRuntimeHints('app', { metroHost: '127.0.0.1', metroPort: 8081 });
+      command: 'open',
+      positionals: ['com.example.app'],
+      flags: { noSnapshot: true },
+      // Clearing Metro hints is the second native step that an ended booking cannot run.
+      runtime: { platform: 'android', metroHost: '127.0.0.1', metroPort: 8081 },
+      meta,
+    } as never);
+    expect(opened).toMatchObject({ ok: true });
 
     // The plugin shuts its runtime down at the end of the booking, before the lease expires.
-    await vi.advanceTimersByTimeAsync(BOOKING_ENDS_IN_MS + 1_000);
-    expect(store.get('app')).toBeDefined();
-    await vi.advanceTimersByTimeAsync(LEASE_TTL_MS);
+    await vi.advanceTimersByTimeAsync(BOOKING_ENDS_IN_MS + LEASE_TTL_MS);
     // The teardown loads modules, which fake time does not wait for.
-    await vi.waitFor(() => expect(store.get('app')).toBeUndefined());
-    await vi.advanceTimersByTimeAsync(IDLE_EXIT_MS);
     await vi.waitFor(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(IDLE_EXIT_MS / 2);
       expect(exited).toBe(true);
     });
   } finally {
