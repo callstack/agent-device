@@ -49,6 +49,7 @@ import {
   sendPointerInput,
   type AgentBrowserBatchEntry,
 } from './agent-browser-pointer.ts';
+import { sendPacedText } from './agent-browser-text-entry.ts';
 import {
   AGENT_BROWSER_DOCTOR_HINT,
   AGENT_BROWSER_REFUSAL_REASONS,
@@ -132,7 +133,7 @@ export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptio
     async clickRef(ref) {
       await runJson(['click', browserRefSelector(ref)]);
     },
-    async fill(x, y, text) {
+    async fill(x, y, text, pacing) {
       // The shared web interactor is coordinate-first; bridge that to low-level
       // browser input until a future ref-targeted web path can call native fill.
       // The click's own pointer commands count toward a later failure's disclosure.
@@ -149,16 +150,17 @@ export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptio
           await sends.send(['press', 'Backspace']);
           return;
         }
-        await sendTextEntry(sends.send, 'fill', ['keyboard', 'type', text]);
+        await sendPacedText(sendTextEntry, runJson, 'fill', ['keyboard', 'type'], text, pacing);
       } catch (error) {
         throw sends.discloseDispatch(error);
       }
     },
-    async fillRef(ref, text) {
-      await sendTextEntry(runJson, 'fill', ['fill', browserRefSelector(ref), text]);
+    async fillRef(ref, text, pacing) {
+      const command = ['fill', browserRefSelector(ref)];
+      await sendPacedText(sendTextEntry, runJson, 'fill', command, text, pacing);
     },
-    async typeText(text) {
-      await sendTextEntry(runJson, 'type', ['keyboard', 'type', text]);
+    async typeText(text, pacing) {
+      await sendPacedText(sendTextEntry, runJson, 'type', ['keyboard', 'type'], text, pacing);
     },
     async scroll(direction, scrollOptions) {
       await runPacedScroll(runJson, direction, scrollOptions);
