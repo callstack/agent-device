@@ -427,6 +427,46 @@ press text="Hold" --hold-ms 1000 --count 3 --interval-ms 150
     ]);
   });
 
+  test('exports cropped screenshots with their target selector', () => {
+    const result = exportReplayScriptToMaestro(`open com.example.app
+screenshot checkout.png --crop-on id="amount"
+`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([
+      { appId: 'com.example.app' },
+      [
+        { launchApp: { appId: 'com.example.app' } },
+        { takeScreenshot: { path: 'checkout.png', cropOn: { id: 'amount' } } },
+      ],
+    ]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  test('rejects incompatible screenshot crop targets with the source line and action', () => {
+    const run = () =>
+      exportReplayScriptToMaestro(`open com.example.app
+screenshot checkout.png --crop-on @e3
+`);
+    expect(run).toThrowError(AppError);
+    expect(run).toThrowError(
+      expect.objectContaining({
+        code: 'INVALID_ARGS',
+        message: expect.stringContaining(
+          'line 2 (screenshot checkout.png): screenshot --crop-on target is not Maestro-compatible',
+        ),
+        details: {
+          unsupported: [
+            {
+              line: 2,
+              action: 'screenshot checkout.png',
+              message: 'screenshot --crop-on target is not Maestro-compatible',
+            },
+          ],
+        },
+      }),
+    );
+  });
+
   test('rejects native-only replay actions', () => {
     expect(() =>
       exportReplayScriptToMaestro(`open com.example.app
