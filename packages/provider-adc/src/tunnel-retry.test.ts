@@ -2,7 +2,7 @@ import { execFile, fork } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import type { Socket } from 'node:net';
+import { createConnection, type Socket } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -69,6 +69,12 @@ if (args.includes('nodaemon')) {
   let redialing = false;
   net.createServer((client) => client.once('data', async (line) => {
     const command = JSON.parse(line);
+    if (command[0] === 'die') process.exit();
+    if (command[0] === 'reject') {
+      client.pause();
+      client.write('reading');
+      return setTimeout(() => client.destroy(), 50);
+    }
     if (command[0] === 'connect') {
       dial(command[1]);
       return client.end('connected to ' + command[1]);
@@ -528,6 +534,32 @@ async function expectNoLaterDial(adc: Awaited<ReturnType<typeof phone>>) {
   expect(adc.answers).toHaveLength(dials);
   await vi.waitFor(() => expect(adc.endpoint.clients.size).toBe(0));
 }
+
+unix(
+  'keeps the connection when the ADB server cuts one client, and ends with the server',
+  async () => {
+    const adc = await phone(() => 'accept');
+    const control = adc.tunnel.socketSpec;
+    try {
+      await adc.tunnel.connect();
+      const client = createConnection(control.slice('localfilesystem:'.length));
+      client.on('error', () => {});
+      client.write(JSON.stringify(['reject']));
+      await once(client, 'data');
+      const cut = new Promise((resolve) => client.once('close', resolve));
+      client.write(Buffer.alloc(4 * 1024 * 1024));
+      await cut;
+      await adc.adb('get-state');
+      expect(adc.tunnel.closed.aborted).toBe(false);
+      expect(adc.answers).toEqual(['accept']);
+      const ended = once(adc.tunnel.closed, 'abort');
+      await adc.adb('die');
+      await ended;
+    } finally {
+      await adc.stop();
+    }
+  },
+);
 
 unix('ends at once and dials no more when the lease token is rejected', async () => {
   const adc = await phone((handshake) => (handshake === 1 ? 'accept' : 'expired'));

@@ -204,6 +204,7 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     await operations.closeApplication!(ending);
     await operations.clearRuntimeHints!({ appId: app, values, endingSession: true });
     for (const kept of [
+      operations.ensureReady!({}),
       operations.closeApplication!(close),
       operations.closeApplication!({ ...ending, mode: 'kill' }),
       operations.closeApplication!({ ...ending, positionals: ['com.example.other'] }),

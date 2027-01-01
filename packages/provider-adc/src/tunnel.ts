@@ -40,7 +40,7 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
   const server = preparePrivateServer(access, signal);
-  const { directory, relay, fault, lose, track } = server;
+  const { directory, relay, lose, track } = server;
   const devicePath = path.join(directory, 'device');
   const serverPath = path.join(directory, 'server');
   const clientPath = path.join(directory, 'client');
@@ -69,10 +69,8 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
     track(socket);
     const upstream = createConnection(serverPath);
     track(upstream);
-    upstream.on('error', () => {
-      socket.destroy();
-      fault();
-    });
+    // Ends this client only. A busy server can refuse one too. The supervisor reports a server exit.
+    upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
     upstream.on('close', () => socket.destroy());
     socket.on('close', () => upstream.destroy());

@@ -247,6 +247,7 @@ export async function createPlatformOwner(
       }
       async function readyDevice() {
         requireInteractor();
+        session.requireOnline();
         return device;
       }
       const interaction = bindProviderInteractionOperations({

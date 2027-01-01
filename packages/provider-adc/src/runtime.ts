@@ -45,6 +45,7 @@ export type AdcSession = LeaseSession & {
   socketSpec: string;
   adb: AndroidAdbProvider;
   reverses: Reverses;
+  requireOnline(): void;
   clipboard:
     | { kind: 'unprobed' }
     | { kind: 'probing'; pending: Promise<AndroidClipboardShellSupport> }
@@ -233,6 +234,7 @@ export function createLeaseRegistration<Session extends LeaseSession, Tunnel ext
     await table.release(leaseId);
     throw new AppError('COMMAND_FAILED', 'The ADC device connection ended.', {
       reason: LEASE_REASONS.instanceEnded.reason,
+      hint: 'Open the app again in the same session. If that fails, connect again.',
     });
   }
   const owner = providerRuntimeOwner('adc', instance);
@@ -373,6 +375,7 @@ export function createRegistration(
           device,
           adb,
           reverses: tunnel.reverses,
+          requireOnline: tunnel.requireOnline,
           clipboard: { kind: 'unprobed' },
         },
         retire: () => android.closeAdbRoute(route),
