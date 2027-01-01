@@ -55,12 +55,6 @@ export function pluginPackageSelector(
     : declaration.package;
 }
 
-/** The global install that updates agent-device: `nightly` for a main nightly, else `latest`. */
-export function coreUpdateCommand(coreVersion: string): string {
-  const channel = coreVersion.includes('-nightly.') ? 'nightly' : 'latest';
-  return `npm install -g agent-device@${channel}`;
-}
-
 export function pluginInstallCommand(
   declaration: PluginReleaseDeclaration,
   coreVersion: string,

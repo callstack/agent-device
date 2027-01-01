@@ -626,7 +626,7 @@ async function installFailure(
 
 /** A first-party plugin that npm lacks at the core's version ships in a later core release. */
 async function unpublishedReleaseHint(name: string, coreVersion: string): Promise<string> {
-  const { coreUpdateCommand } = await import('@agent-device/contracts/plugin-installation');
+  const { coreUpdateCommand } = await import('@agent-device/host-kit/version');
   return `Update agent-device with ${coreUpdateCommand(coreVersion)}, then run agent-device plugins add ${name} again. To keep this agent-device, pass an explicit plugin version or tag.`;
 }
 
