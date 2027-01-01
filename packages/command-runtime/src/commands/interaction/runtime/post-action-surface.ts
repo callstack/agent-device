@@ -65,16 +65,19 @@ function controlStateChanged(before: SurfaceScopedNodes, after: SurfaceScopedNod
   return previous.length !== current.length || previous.some((key, i) => key !== current[i]);
 }
 
-// Keep the digest's node identity and order independence, including repeated controls.
+// Use capture order only to distinguish controls with the same digest tuple.
 function controlStateKeys({ nodes }: SurfaceScopedNodes): string[] {
   const keys: string[] = [];
+  const occurrences = new Map<string, number>();
   for (const node of nodes) {
+    const identity = JSON.stringify([node.type ?? '', node.label ?? '', node.identifier ?? '']);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+
     const markers = stateMarkers(node);
     const value = isEditableRole(node) ? '' : (node.value ?? '');
     if (!value && markers.length === 0) continue;
-    keys.push(
-      JSON.stringify([node.type ?? '', node.label ?? '', node.identifier ?? '', value, ...markers]),
-    );
+    keys.push(JSON.stringify([identity, occurrence, value, ...markers]));
   }
   return keys.sort();
 }

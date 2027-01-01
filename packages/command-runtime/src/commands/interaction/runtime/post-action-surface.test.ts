@@ -81,7 +81,21 @@ test.each([
   });
 });
 
-test('verify associates state with the control independent of capture order', () => {
+test('verify detects selection moving between two identical buttons', () => {
+  const buttons = (selected: number) =>
+    makeSnapshotState(
+      [0, 1].map((index) => ({ index, type: 'Button', selected: index === selected })),
+    );
+  const baseline = buttons(0);
+
+  assert.equal(summarizePostActionEvidence(buttons(0), baseline).changedFromBefore, false);
+  assert.deepEqual(summarizePostActionEvidence(buttons(1), baseline), {
+    ...summarizeAxEvidence(baseline.nodes),
+    changedFromBefore: true,
+  });
+});
+
+test('verify associates state with distinct controls independent of capture order', () => {
   const mail = { index: 0, type: 'Switch', label: 'Mail', checked: true };
   const news = { index: 1, type: 'Switch', label: 'News', checked: false };
   const baseline = makeSnapshotState([mail, news]);
