@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, test } from 'vitest';
+import { beforeAll, test } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import {
   CORE_SIMULATOR_INFO_PLIST,
@@ -33,7 +33,6 @@ let developerDir: string;
 beforeAll(() => {
   developerDir = fs.realpathSync(mkdtempForTestSync('agent-device-simctl-wrapper-'));
 });
-afterAll(() => fs.rmSync(developerDir, { recursive: true, force: true }));
 
 type Installation = {
   wrapper?: string;
@@ -111,6 +110,18 @@ test.each<[string, Installation]>([
   ['the binary is writable by others', { binary: { mode: 0o100757 } }],
 ])('the wrapper stays when %s', (_name, installation) => {
   assert.equal(decide(installation), undefined);
+});
+
+test('the wrapper stays when the framework version cannot be read', () => {
+  const files = filesOf(NEWER_FRAMEWORK);
+  const unreadable: SimctlWrapperFiles = {
+    ...files,
+    readText: (file) => {
+      if (file !== CORE_SIMULATOR_INFO_PLIST) return files.readText(file);
+      throw Object.assign(new Error(`EACCES: ${file}`), { code: 'EACCES' });
+    },
+  };
+  assert.equal(developerDirWithRedundantFirstLaunch(developerDir, unreadable), undefined);
 });
 
 test('the wrapper stays for a relative DEVELOPER_DIR', () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, test, vi } from 'vitest';
+import { beforeEach, test, vi } from 'vitest';
 import { withCommandExecutorOverride, withCommandHost } from '@agent-device/host-kit/command';
 import { AppError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -33,7 +33,6 @@ beforeEach(() => {
   bin = mkdtempForTestSync('agent-device-simctl-launch-');
   vi.mocked(developerDirWithRedundantFirstLaunch).mockReturnValue(SELECTED);
 });
-afterEach(() => fs.rmSync(bin, { recursive: true, force: true }));
 
 async function runSimctl(script: string, options?: AppleToolExecOptions) {
   fs.writeFileSync(path.join(bin, 'xcrun'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
@@ -64,6 +63,8 @@ test('the wrapper runs when the caller names its own environment or Xcode', asyn
   assert.equal(own.stdout, `||simctl ${SCOPED}\n`);
   const pinned = await runSimctl(PRINT_LAUNCH, { envOverrides: { DEVELOPER_DIR: '/other' } });
   assert.equal(pinned.stdout, `/other||simctl ${SCOPED}\n`);
+  const cleared = await runSimctl(PRINT_LAUNCH, { envOverrides: { DEVELOPER_DIR: undefined } });
+  assert.equal(cleared.stdout, `||simctl ${SCOPED}\n`);
 });
 
 test('the wrapper runs outside a host scope, where the selection is unknown', async () => {
