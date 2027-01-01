@@ -48,12 +48,13 @@ function providerWithCapabilities(capabilities: unknown) {
   };
 }
 
-test('loads a local provider that declares holdsCloudDevice and forgetsEndedConnectionLease', () => {
+test('loads a local provider that declares the optional lease capabilities', () => {
   expect(
     validateAgentDevicePlugin(
       providerWithCapabilities({
         ...localConnection,
         holdsCloudDevice: true,
+        keepsIdleBookedDevice: true,
         forgetsEndedConnectionLease: true,
       }),
     ),
@@ -140,6 +141,7 @@ test.each([
   { ...localConnection, requiresRemoteDaemon: true },
   { ...localConnection, supportsDirectPortReverse: 'true' },
   { ...localConnection, holdsCloudDevice: 'true' },
+  { ...localConnection, keepsIdleBookedDevice: 'true' },
   { ...localConnection, forgetsEndedConnectionLease: 'true' },
 ])('refuses invalid local provider capabilities %j', (capabilities) => {
   expect(

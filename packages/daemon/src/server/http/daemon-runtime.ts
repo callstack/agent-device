@@ -336,6 +336,7 @@ async function startDaemonRuntimeOnHost(
     defaultLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_TTL_MS),
     minLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_MIN_TTL_MS),
     maxLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_MAX_TTL_MS),
+    leaseEndsAt: attachment?.leaseEndsAt,
     onLeaseExpired: (lease, reason) => {
       let finishProvider!: () => void;
       const providerEnd = new Promise<void>((resolve) => {

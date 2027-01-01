@@ -114,6 +114,7 @@ export class LeaseRegistry {
   private readonly macOsAppTenantIds = new Set<string>();
   private readonly maxActiveSimulatorLeases: number;
   private readonly resolveLeaseTtlMs: ReturnType<typeof createLeaseTtlResolver>;
+  private readonly leaseEndsAt?: number;
   private readonly now: () => number;
   private readonly onLeaseExpired?: (
     lease: DeviceLease,
@@ -129,6 +130,7 @@ export class LeaseRegistry {
       ? Math.max(0, Number(options.maxActiveSimulatorLeases))
       : 0;
     this.resolveLeaseTtlMs = createLeaseTtlResolver(options);
+    this.leaseEndsAt = options.leaseEndsAt;
     this.now = options.now ?? (() => Date.now());
     this.onLeaseExpired = options.onLeaseExpired;
     this.onProviderLeasesChanged = options.onProviderLeasesChanged;
@@ -156,7 +158,13 @@ export class LeaseRegistry {
     this.assertDeviceAvailable(normalized);
     this.assertNoRunBindingLease(normalized);
     this.enforceCapacity(normalized.backend);
-    const lease = createDeviceLease(normalized, leaseTtlMs, this.now(), chosenLeaseId);
+    const now = this.now();
+    const lease = createDeviceLease(
+      normalized,
+      this.leaseExpiry(now, leaseTtlMs),
+      now,
+      chosenLeaseId,
+    );
     if (providerAllocating) {
       this.providerRentals?.reserve(lease);
       this.allocating.add(lease.leaseId);
@@ -197,7 +205,8 @@ export class LeaseRegistry {
       });
     }
     this.enforceCapacity(normalized.backend);
-    const lease = createDeviceLease(normalized, leaseTtlMs, this.now(), id);
+    const now = this.now();
+    const lease = createDeviceLease(normalized, this.leaseExpiry(now, leaseTtlMs), now, id);
     this.issueLease(lease);
     this.hostTtlMsByLeaseId.set(id, leaseTtlMs);
     return { ...lease };
@@ -762,7 +771,7 @@ export class LeaseRegistry {
       if (hold.expiresAt === undefined || hold.expiresAt > now) return false;
       releasedAt = Math.max(releasedAt, hold.expiresAt);
     }
-    if (releasedAt === 0) return true;
+    if (releasedAt === 0 || this.leaseEndsAt !== undefined) return true;
     const hostTtlMs = this.hostTtlMsByLeaseId.get(lease.leaseId);
     const ttlMs = leaseOwnTtlMs(lease);
     const renewedAt = Math.max(releasedAt, lease.heartbeatAt);
@@ -859,12 +868,19 @@ export class LeaseRegistry {
     return requireActiveLease(this.leases.get(leaseId));
   }
 
+  private leaseExpiry(now: number, ttlMs: number): number {
+    return this.leaseEndsAt ?? now + ttlMs;
+  }
+
   /** Every renewal route ends here, so a host-pinned lease never outlives the host's window. */
   private refreshLease(lease: DeviceLease, ttlMs: number, now = this.now()): DeviceLease {
     assertLeaseDeviceKey(lease.deviceKey);
     const hostTtlMs = this.hostTtlMsByLeaseId.get(lease.leaseId);
     lease.heartbeatAt = now;
-    lease.expiresAt = now + (hostTtlMs === undefined ? ttlMs : Math.min(ttlMs, hostTtlMs));
+    lease.expiresAt = this.leaseExpiry(
+      now,
+      hostTtlMs === undefined ? ttlMs : Math.min(ttlMs, hostTtlMs),
+    );
     this.bindLease(lease);
     return { ...lease };
   }

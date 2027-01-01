@@ -30,6 +30,7 @@ import {
 } from './cloud-attachment-schema.ts';
 import { asCloudRecord } from '../cloud-response.ts';
 import { requireConnectionTarget } from './generated-config.ts';
+import { connectionProviderCapabilities } from './provider-policy.ts';
 import {
   admitCloudCredentialDirectory,
   CLOUD_CONNECTION_REASONS,
@@ -249,6 +250,9 @@ function bindAttachmentFlags(
           AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({
             ...location,
             generation: session.generation,
+            keepsIdleDevice:
+              connectionProviderCapabilities(plugin.provider, options.host.env)
+                .keepsIdleBookedDevice === true,
           }),
         },
       },
@@ -354,7 +358,7 @@ function replaceHostedLeaseIdLocked(
 
 export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) {
   const refuse = () => cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  let launch: Partial<ConnectionLocation & { generation: string }> | null;
+  let launch: Partial<ConnectionLocation & { generation: string; keepsIdleDevice: boolean }> | null;
   try {
     launch = JSON.parse(host.env.AGENT_DEVICE_HOSTED_ATTACHMENT ?? 'null');
   } catch {
@@ -397,6 +401,8 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
   return {
     host: { ...host, env: { ...host.env, AGENT_DEVICE_HOSTED_ATTACHMENT: undefined } },
     hostedAttachment,
+    // Core capped the credential at the booking deadline, so the lease never outlives the booking.
+    leaseEndsAt: launch?.keepsIdleDevice === true ? Date.parse(input.expiresAt) : undefined,
     assertCurrent,
     session,
     generation,

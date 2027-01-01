@@ -672,6 +672,8 @@ function assertLocalConnectionCapabilities(policy: ConnectionProviderCapabilitie
       'usesCloudWebDriverLease',
     ].some((key) => typeof policy[key as keyof ConnectionProviderCapabilities] !== 'boolean') ||
     (policy.holdsCloudDevice !== undefined && typeof policy.holdsCloudDevice !== 'boolean') ||
+    (policy.keepsIdleBookedDevice !== undefined &&
+      typeof policy.keepsIdleBookedDevice !== 'boolean') ||
     (policy.forgetsEndedConnectionLease !== undefined &&
       typeof policy.forgetsEndedConnectionLease !== 'boolean') ||
     policy.requiresRemoteDaemon

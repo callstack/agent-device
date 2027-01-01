@@ -40,3 +40,29 @@ test('canceling an active hold re-upsert preserves the hold and blocks device ad
   assert.deepEqual(registry.listHumanControlHolds(authority), []);
   assert.doesNotThrow(() => registry.assertHumanControlAdmission(lease));
 });
+
+test('a fixed lease end outlasts idle time, and neither renewal nor a released hold moves it', async () => {
+  let now = 0;
+  const leaseEndsAt = 3_600_000;
+  const registry = new LeaseRegistry({ now: () => now, leaseEndsAt });
+  const lease = registry.allocateLease({ ...HUMAN_CONTROL_LEASE_REQUEST, ttlMs: 300_000 });
+  assert.equal(lease.expiresAt, leaseEndsAt);
+  const scope = { ...HUMAN_CONTROL_LEASE_REQUEST, leaseId: lease.leaseId };
+
+  now = 3_000_000;
+  assert.deepEqual(registry.consumeExpiredLeases(), []);
+  assert.equal(registry.heartbeatLease({ ...scope, ttlMs: 300_000 }).expiresAt, leaseEndsAt);
+  assert.equal(registry.heartbeatLease(scope).expiresAt, leaseEndsAt);
+  await registry.putHumanControlHold({ kind: 'lease', leaseId: lease.leaseId }, 'console', {
+    ttlMs: 700_000,
+  });
+
+  now = leaseEndsAt;
+  assert.deepEqual(registry.consumeExpiredLeases(), []);
+  now = 3_700_000;
+  assert.equal(registry.inspectActiveLease(lease.leaseId), undefined);
+  assert.deepEqual(
+    registry.consumeExpiredLeases().map(({ leaseId }) => leaseId),
+    [lease.leaseId],
+  );
+});
