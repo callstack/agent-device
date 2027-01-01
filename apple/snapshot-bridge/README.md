@@ -78,7 +78,7 @@ Check the Simulator for a prompt before you retry the URL.
 
 Both modes allow up to three seconds for a cold automation client or an empty primary owner to register.
 A different owner normally has one second to give way.
-In native-only mode, a launch can use the registration window while SpringBoard still owns the screen.
+In native-only mode, a launch can use the registration window while another process still owns the foreground.
 A change during acquisition always uses the shorter deadline.
 
 `isNativeOnlyIosSimulator` in `packages/platform-apple/src/simulator-native-only.ts` owns the mode.

@@ -86,7 +86,7 @@ export function hasSimulatorBridge(device: DeviceInfo): boolean {
   return device.platform === 'apple' && isHandheldAppleSimulator(device);
 }
 
-// SpringBoard can stay primary during native startup. Once acquisition starts, a
+// Another process can stay primary during native startup. Once acquisition starts, a
 // different foreground owner gets only the normal transition window.
 function launchDeadline(registering: boolean) {
   let deadline = Number.POSITIVE_INFINITY;
