@@ -6,7 +6,7 @@ import { detectScreenshotImageFormat } from './screenshot-image.ts';
 
 const SIGNATURE_BYTES = 12;
 /** HEIC and AVIF photos start with an `ftyp` box too, so only the brand tells a video. */
-const MP4_BRAND = /^ftyp(?:isom|iso[2-6]|mp4[12]|avc1|dash|MSNV)$/;
+const MP4_BRAND = /^ftyp(?:iso[2-9a-z]|mp4[12]|avc1|dash|MSNV)$/;
 const MOV_BRAND = 'ftypqt  ';
 
 type MediaType = Pick<AddMediaInput, 'kind' | 'extension'>;

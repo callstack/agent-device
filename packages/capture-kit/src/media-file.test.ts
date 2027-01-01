@@ -27,14 +27,13 @@ test.each([
   await expect(requireMediaFile(mediaFile(name, bytes))).resolves.toEqual(expected);
 });
 
-test.each('isom iso2 iso3 iso4 iso5 iso6 mp41 mp42 avc1 dash MSNV'.split(' '))(
-  'takes the brand %s as an MP4',
-  async (brand) => {
-    await expect(requireMediaFile(mediaFile('clip', ftyp(brand)))).resolves.toMatchObject({
-      extension: 'mp4',
-    });
-  },
-);
+const MP4_BRANDS =
+  'isom iso2 iso3 iso4 iso5 iso6 iso7 iso8 iso9 isoa isob isoc isod isoe mp41 mp42 avc1 dash MSNV';
+test.each(MP4_BRANDS.split(' '))('takes the brand %s as an MP4', async (brand) => {
+  await expect(requireMediaFile(mediaFile('clip', ftyp(brand)))).resolves.toMatchObject({
+    extension: 'mp4',
+  });
+});
 
 test('follows a symbolic link to a photo', async () => {
   const target = mediaFile('original.jpg', JPEG);
@@ -57,6 +56,7 @@ test.each([
   ['an AVIF photo', ftyp('avif')],
   ['an M4A sound', ftyp('M4A ')],
   ['a 3GP video', ftyp('3gp4')],
+  ['an M4V video', ftyp('M4V ')],
   ['a cut brand', ftyp('isom').subarray(0, 11)],
 ] as const)('refuses %s whatever its name', async (_label, bytes) => {
   await expect(requireMediaFile(mediaFile('broken.mp4', bytes))).rejects.toMatchObject({
