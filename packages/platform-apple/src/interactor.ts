@@ -81,6 +81,7 @@ export function createAppleInteractor(
     open: (app, options) =>
       openIosApp(device, app, {
         appBundleId: options?.appBundleId,
+        ...(options?.voice ? { voice: true } : {}),
         launchConsole: options?.launchConsole,
         launchArgs: options?.launchArgs,
         terminateRunningApp: options?.terminateRunningApp,

@@ -75,6 +75,11 @@ test.each([
   });
   const binding = await bindOrdinary(createAndroidPlatformRuntime(host), runtimeDevice);
   const { facts } = binding;
+  expect(facts.operations.injectMicrophone).toMatchObject({
+    available: false,
+    reason: 'unsupported-platform-leaf',
+    hint: expect.stringContaining('Microphone injection'),
+  });
   expect(facts.device.providerMode).toBe('local');
   expect(facts.operations.networkDump).toEqual({ available: true });
   expect(facts.operations.listApps).toEqual({ available: true });

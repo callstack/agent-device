@@ -353,6 +353,7 @@ async function openLaunchUrl(
   const execution = {
     ...input.execution,
     clearAppState: undefined,
+    voice: undefined,
     launchConsole: undefined,
     launchArgs: undefined,
   };
@@ -700,6 +701,7 @@ function isTvOsSimulator(device: DeviceInfo): boolean {
 function isDirectAppLaunch(input: OpenApplicationInput): boolean {
   return (
     input.execution.clearAppState === true ||
+    input.execution.voice === true ||
     Boolean(input.execution.launchConsole?.trim()) ||
     Boolean(input.execution.launchArgs?.length)
   );

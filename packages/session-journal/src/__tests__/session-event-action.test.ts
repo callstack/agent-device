@@ -133,6 +133,7 @@ test('action events retain only typed command-owned flags', () => {
           platform: 'ios',
           surface: 'app',
           relaunch: true,
+          voice: true,
           launchArgs: ['plain-private-value'],
           header: ['X-Customer: private-customer'],
           replayEnv: ['CUSTOMER=private-customer'],
@@ -147,6 +148,7 @@ test('action events retain only typed command-owned flags', () => {
     platform: 'ios',
     surface: 'app',
     relaunch: true,
+    voice: true,
   });
   assert.equal(JSON.stringify(details).includes('private-customer'), false);
   assert.equal(JSON.stringify(details).includes('plain-private-value'), false);

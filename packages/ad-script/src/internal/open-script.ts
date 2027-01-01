@@ -44,6 +44,7 @@ export function appendOpenActionScriptArgs(
   for (const positional of action.positionals) {
     parts.push(formatScriptArg(positional));
   }
+  if (action.flags.voice) parts.push('--voice');
   if (action.flags.relaunch) {
     parts.push('--relaunch');
   }
@@ -74,6 +75,7 @@ const OPEN_SCRIPT_REFUSAL_REASONS = {
 } as const satisfies ReasonTable<'replay'>;
 
 const OPEN_TOGGLES = new Map<string, SessionAction['flags']>([
+  ['--voice', { voice: true }],
   ['--relaunch', { relaunch: true }],
   ['--test-ime', { testIme: true }],
   ['--no-test-ime', { testIme: false }],

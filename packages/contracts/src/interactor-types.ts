@@ -393,6 +393,7 @@ export type Interactor = InteractorAppActions & {
     options?: {
       activity?: string;
       appBundleId?: string;
+      voice?: boolean;
       launchConsole?: string;
       launchArgs?: string[];
       metroRoutePort?: number;

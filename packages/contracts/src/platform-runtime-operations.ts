@@ -191,6 +191,7 @@ export const hardwareButtonRuntimePlanUses = Object.freeze([
   mediaRewindRuntimeUse,
   mediaFastForwardRuntimeUse,
 ] as const);
+export const microphoneRuntimeUse = defineUse({ required: ['injectMicrophone'] });
 export const appEventRuntimeUse = defineUse({ required: ['triggerAppEvent'] });
 export const settingsRuntimeUse = defineUse({ required: ['setSetting'] });
 export const settingReadUse = defineUse({ required: ['readSetting'] });

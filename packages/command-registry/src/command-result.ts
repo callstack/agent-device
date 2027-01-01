@@ -69,6 +69,7 @@ export interface CommandResultMap {
   'lock-screen': LockScreenCommandResult;
   longpress: LongPressCommandResponseData;
   media: MediaCommandResult;
+  mic: { message: string };
   orientation: OrientationCommandResult;
   prepare: PrepareCommandResult;
   press: PressCommandResponseData;

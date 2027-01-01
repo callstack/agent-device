@@ -459,3 +459,28 @@ test('provider interactor resolution refuses launch-console before a relaunch cl
   });
   expect(calls).toEqual([]);
 });
+
+test('voice requires a direct app launch and passes the opt-in to the interactor', async () => {
+  const calls: unknown[] = [];
+  const params = {
+    device: IOS_SIMULATOR,
+    interactor: interactorWithOpen(async (_app, options) => {
+      calls.push(options);
+    }),
+    execution: { voice: true },
+    positionals: ['org.example.test'],
+  };
+  await invokeApplicationOpen(params);
+  expect(calls).toEqual([expect.objectContaining({ voice: true })]);
+  for (const changes of [
+    { positionals: [] },
+    { positionals: ['https://example.org'] },
+    { positionals: ['org.example.test', 'demo://start'] },
+    { execution: { voice: true, launchConsole: '/log' } },
+  ]) {
+    await expect(invokeApplicationOpen({ ...params, ...changes })).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+    });
+  }
+  expect(calls).toHaveLength(1);
+});

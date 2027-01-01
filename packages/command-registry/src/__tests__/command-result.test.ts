@@ -160,6 +160,7 @@ test('CommandResultMap is seeded only from already-existing contract result type
     | 'scroll'
     | 'prepare'
     | 'push'
+    | 'mic'
     | 'trigger-app-event'
     | 'doctor'
     | 'audit'

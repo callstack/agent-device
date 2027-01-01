@@ -195,6 +195,13 @@ test.each([
     hint: 'Run open without Metro settings: drop these flags, and any default from the environment, the config file or the connection.',
   },
   {
+    feature: 'voice input',
+    flags: { voice: true, relaunch: true },
+    operations: { injectMicrophone: openRefusal },
+    message: 'open is not supported on this device',
+    hint: openRefusal.hint,
+  },
+  {
     feature: 'launch arguments',
     flags: { launchArgs: ['x'], clearAppState: true },
     operations: {
@@ -211,7 +218,9 @@ test.each([
   async (refusal) => {
     const { flags, operations, message, hint } = refusal;
     const sessionStore = makeSessionStore();
-    const device = makeAndroidEmulator();
+    const voice = 'voice' in flags;
+    const device = voice ? makeAppleSimulator() : makeAndroidEmulator();
+    const platform = voice ? 'ios' : 'android';
     mockResolveTargetDevice.mockResolvedValue(device);
     const inspect: InspectDeviceRuntimeFacts = async (candidate) => {
       const facts = lifecycleRuntimeFacts(candidate);
@@ -237,7 +246,7 @@ test.each([
       });
 
     const response = await open({
-      flags: { platform: 'android', ...flags },
+      flags: { platform, ...flags },
       runtime: { metroPort: 8081 },
     });
 
@@ -255,7 +264,7 @@ test.each([
     expect(mockApplyRuntimeHints).not.toHaveBeenCalled();
     expect(mockDispatch).not.toHaveBeenCalled();
     expect(sessionStore.get('runtime-open-false-fact')).toBeUndefined();
-    expect(await open({ flags: { platform: 'android' } })).toMatchObject({ ok: true });
+    expect(await open({ flags: { platform } })).toMatchObject({ ok: true });
   },
 );
 
@@ -932,4 +941,41 @@ test('an open with new hints clears nothing for replaced hints that no open appl
   expect([set.ok, opened.ok]).toEqual([true, true]);
   expect(mockClearRuntimeHints).not.toHaveBeenCalled();
   expect(applies).toEqual([{ appId: 'com.example.metro', host: '10.0.2.2', port: '8082' }]);
+});
+
+test('a network client cannot restart an app with a local microphone helper', async () => {
+  mockResolveTargetDevice.mockResolvedValue(makeAppleSimulator());
+  mockInspectDeviceRuntimeFacts.mockImplementationOnce(async (device) => {
+    const facts = lifecycleRuntimeFacts(device);
+    return {
+      ...facts,
+      operations: { ...facts.operations, injectMicrophone: { available: true as const } },
+    };
+  });
+  const response = await handleSessionCommands({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    sessionStore: makeSessionStore(),
+    sessionName: 'remote-voice',
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    invoke: noopInvoke,
+    req: {
+      command: 'open',
+      session: 'remote-voice',
+      token: 't',
+      positionals: ['Demo'],
+      flags: { platform: 'ios', voice: true },
+      internal: { publicNetworkOnly: true },
+    },
+  });
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      message: 'Use open --voice with a local, unleased session.',
+    },
+  });
+  expect(mockBindDeviceRuntime).not.toHaveBeenCalled();
+  expect(mockDispatch).not.toHaveBeenCalled();
 });

@@ -25,6 +25,7 @@ import type {
   FoldCommandOptions,
   AppStateCommandOptions,
   AppSwitcherCommandOptions,
+  MicOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
   AppUninstallResponse,
@@ -199,6 +200,7 @@ export type AgentDeviceClient = {
     close: (options?: AppCloseOptions) => Promise<AppCloseResult>;
     push: (options: AppPushOptions) => Promise<CommandResult<'push'>>;
     pull: (options: AppPullOptions) => Promise<CommandResult<'pull'>>;
+    mic: (options: MicOptions) => Promise<CommandResult<'mic'>>;
     triggerEvent: (options: AppTriggerEventOptions) => Promise<CommandResult<'trigger-app-event'>>;
   };
   materializations: {

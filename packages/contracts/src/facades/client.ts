@@ -10,6 +10,7 @@ export type {
   AppOpenOptions,
   AppOpenResult,
   AppPullOptions,
+  MicOptions,
   AppPushOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,

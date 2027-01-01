@@ -389,6 +389,12 @@ test(
           taps.map((call) => call.request),
           [IOS_SETTLED_CLICK_TAP],
         );
+        const emptyClip = await daemon.callCommand('mic', ['play', ' '], flags);
+        assert.equal(
+          emptyClip.json?.error?.data?.code,
+          'INVALID_ARGS',
+          JSON.stringify(emptyClip.json),
+        );
         runnerTranscript.assertComplete();
       },
     );
@@ -408,6 +414,23 @@ test('Provider-backed integration iOS physical reinstall uses scripted devicectl
       assert.equal(boot.json?.result?.data?.platform, 'ios');
       assert.equal(boot.json?.result?.data?.id, PROVIDER_SCENARIO_IOS_REINSTALL_DEVICE.id);
       assert.equal(boot.json?.result?.data?.booted, true);
+      const flags = { platform: 'ios', udid: PROVIDER_SCENARIO_IOS_REINSTALL_DEVICE.id } as const;
+      const open = await daemon.callCommand('open', ['com.example.demo'], {
+        ...flags,
+        voice: true,
+      });
+      const clip = await daemon.callCommand('mic', ['play', 'tone.wav'], flags);
+      assert.equal(
+        open.json?.error?.data?.code,
+        'UNSUPPORTED_OPERATION',
+        JSON.stringify(open.json),
+      );
+      assert.equal(
+        open.json?.error?.data?.details?.reason,
+        'unsupported-device-kind',
+        JSON.stringify(open.json),
+      );
+      assert.equal(clip.json?.error?.data?.code, 'SESSION_NOT_FOUND', JSON.stringify(clip.json));
 
       const reinstall = await daemon.callCommand('reinstall', ['com.example.demo', appPath], {
         platform: 'ios',

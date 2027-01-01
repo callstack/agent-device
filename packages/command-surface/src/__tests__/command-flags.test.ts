@@ -8,6 +8,7 @@ import { getFlagDefinition } from '@agent-device/command-registry/flag-registry'
 import { getSchemaOnlyCliCommandSchema } from '../schema/command-overrides.ts';
 import { findCommandMetadata } from '../command-metadata.ts';
 import { buildRequestFlags, readMetadataCommandFlags } from '../command-flags.ts';
+import { openCommandFacet } from '../management/app.ts';
 
 test('readMetadataCommandFlags projects CLI-backed command fields and skips positionals', () => {
   const metadata = findCommandMetadata('scroll');
@@ -98,4 +99,20 @@ test('a sparse provider profile keeps explicit false and omits unset fields', ()
     undefined,
   );
   assert.deepEqual(flags, { providerApp: 'app', providerNetworkLogs: false });
+});
+
+test('open projects only an explicit boolean voice opt-in', () => {
+  for (const voice of [true, false, 'false', 1, {}]) {
+    const expected = voice === true ? true : undefined;
+    // @ts-expect-error Untyped callers can pass truthy non-booleans.
+    const options: InternalRequestOptions = { voice };
+    assert.equal(buildRequestFlags(options, undefined).voice, expected);
+    const input = openCommandFacet.cliReader(['Demo'], {
+      json: false,
+      help: false,
+      version: false,
+      voice: options.voice,
+    });
+    assert.equal(input.voice, expected);
+  }
 });

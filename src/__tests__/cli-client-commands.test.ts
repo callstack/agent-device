@@ -1021,6 +1021,7 @@ function createStubClient(params: {
       }),
       push: unexpectedCommandCall,
       pull: unexpectedCommandCall,
+      mic: unexpectedCommandCall,
       triggerEvent: unexpectedCommandCall,
     },
     materializations: {
@@ -1118,3 +1119,16 @@ function solidPngBuffer(
   }
   return PNG.sync.write(png);
 }
+
+test('mic play forwards the file path unchanged to the daemon', async () => {
+  const path = 'fixtures/test tone.aiff';
+  const result = await runCliCapture(['mic', 'play', path], async () => ({
+    ok: true,
+    data: { message: 'Finished microphone playback.' },
+  }));
+  assert.equal(result.code, null, result.stderr);
+  assert.deepEqual(
+    result.calls.map(({ command, positionals }) => [command, positionals]),
+    [['mic', ['play', path]]],
+  );
+});

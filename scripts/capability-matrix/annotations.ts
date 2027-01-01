@@ -715,6 +715,13 @@ export const MATRIX_SECTIONS = defineSections([
         note: 'Android needs version 11 or newer, with the main user in the foreground.',
       },
       {
+        id: 'mic',
+        label: 'Play audio through the microphone',
+        commands: ['mic'],
+        link: docs('commands', 'voice-input-on-ios-simulator'),
+        note: 'Needs a Mac, a local iOS Simulator, and a test app opened with `--voice`.',
+      },
+      {
         id: 'app-events',
         label: 'App event triggers through the app hook',
         commands: ['trigger-app-event'],

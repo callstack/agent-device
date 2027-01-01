@@ -75,6 +75,7 @@ const UNAVAILABLE_FACTS: UnavailablePlatformRuntimeFacts = {
   awaitAlert: { available: false, reason: 'unsupported-provider-mode' },
   acceptAlert: { available: false, reason: 'unsupported-provider-mode' },
   dismissAlert: { available: false, reason: 'unsupported-provider-mode' },
+  microphone: { available: false, reason: 'unsupported-provider-mode' },
   audioProbeCapture: { available: false, reason: 'unsupported-provider-mode' },
   audioProbeQuery: { available: false, reason: 'unsupported-provider-mode' },
   lifecycle,
@@ -213,6 +214,7 @@ test('the operations stated by name equal what each family facts builder produce
       dismiss: cell('dismissAlert'),
     }),
     ...audioProbeRuntimeOperationFacts({
+      microphone: cell('microphone'),
       capture: cell('audioProbeCapture'),
       query: cell('audioProbeQuery'),
     }),

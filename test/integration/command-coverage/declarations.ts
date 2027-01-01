@@ -17,13 +17,13 @@ import {
   ANDROID_APPLICATION_LIFECYCLE_CONTRACT_EVIDENCE,
   ANDROID_FOLD_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_HARDWARE_BUTTON_RUNTIME_CONTRACT_EVIDENCE,
-  ANDROID_HOVER_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_INSTALL_SOURCE_CONTRACT_EVIDENCE,
   ANDROID_LIFECYCLE_CONTRACT_EVIDENCE,
   ANDROID_LOCK_SCREEN_CONTRACT_EVIDENCE,
   ANDROID_PULL_CONTRACT_EVIDENCE,
   ANDROID_SHAKE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE,
+  ANDROID_INPUT_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_UNINSTALL_CONTRACT_EVIDENCE,
   ANDROID_MEDIA_CONTRACT_EVIDENCE,
@@ -610,6 +610,37 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'Uninstall belongs to the app-deployment family the Linux runtime declares unavailable (unsupported-platform-leaf): a Linux desktop app is launched by name and there is no installed package model to remove, so the command refuses at admission and no lane will observe a Linux uninstall.',
     ),
   },
+  [C.mic]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_INPUT_RUNTIME_CONTRACT_EVIDENCE,
+      'The Android runtime rejects microphone injection.',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'packages/platform-apple/src/audio/voice-launch.test.ts',
+      'local voice %s waits for the selected app and cleans up',
+      'Verify audio file delivery through the bundled test app helper with fake Apple tools.',
+    ),
+    macos: macos.contract(
+      'packages/platform-apple/src/audio/microphone.test.ts',
+      'only local iOS simulators qualify',
+      'The macOS host refuses simulated microphone input.',
+    ),
+    tvos: tvos.contract(
+      'packages/platform-apple/src/audio/microphone.test.ts',
+      'only local iOS simulators qualify',
+      'tvOS cannot inject microphone input.',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'web sessions refuse simulator microphone input',
+      'Web sessions expose no microphone injector.',
+    ),
+    linux: linux.contract(
+      LINUX_RUNTIME_EVIDENCE.path,
+      LINUX_RUNTIME_EVIDENCE.test,
+      'Linux sessions expose no microphone injector.',
+    ),
+  },
   [C.push]: {
     androidEmulator: androidEmulator.live(
       'full:lifecycle-system',
@@ -1059,7 +1090,7 @@ const COMMAND_COVERAGE_DECLARATIONS = {
   },
   [C.hover]: {
     androidEmulator: androidEmulator.contract(
-      ANDROID_HOVER_RUNTIME_CONTRACT_EVIDENCE,
+      ANDROID_INPUT_RUNTIME_CONTRACT_EVIDENCE,
       'Android runtime facts reject hover with the pointer-only web contract hint',
     ),
     iosSimulator: iosSimulator.contract(

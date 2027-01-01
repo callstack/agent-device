@@ -2,7 +2,11 @@ import type { AudioProbeResult, AudioProbeSource } from './audio-probe-result.ts
 import type { CleanupOutcome, LiveResourceHandle, ReattachOutcome } from './durable-resource.ts';
 import type { DurableResourceEnvelope } from './durable-resource-envelope.ts';
 import type { PendingTransferGuard } from './async-lifecycle.ts';
-import type { ResourceOwnershipFence, RuntimeOperationFact } from './platform-runtime.ts';
+import type {
+  ResourceOwnershipFence,
+  RuntimeOperationFact,
+  RuntimeOperationUnavailability,
+} from './platform-runtime.ts';
 
 export const AUDIO_PROBE_RESOURCE_KIND = 'audio-probe' as const;
 
@@ -56,7 +60,16 @@ export type AudioProbeQueryInput = Readonly<{
   bucketMs: number;
 }>;
 
+export type MicrophoneInput = { path: string; appBundleId?: string };
+
+export const microphoneUnsupportedOnPlatform: RuntimeOperationUnavailability = Object.freeze({
+  available: false,
+  reason: 'unsupported-platform-leaf',
+  hint: 'Microphone injection requires a local iOS Simulator on macOS.',
+});
+
 export type AudioProbeRuntimeOperations = Readonly<{
+  injectMicrophone(input: MicrophoneInput): Promise<void>;
   audioProbeStart(input: AudioProbeStartInput): Promise<AudioProbeStartResult>;
   audioProbeReattach(
     input: AudioProbeReattachInput,
@@ -70,19 +83,25 @@ export type AudioProbeRuntimeOperations = Readonly<{
 }>;
 
 /**
- * The two audio fact cells expanded onto their operation names. Capture covers the durable
+ * The audio fact cells expanded onto their operation names. Capture covers the durable
  * trio uniformly — an owner that can start the host capture is the same exact owner that
  * reattaches and cleans it up.
  */
 export function audioProbeRuntimeOperationFacts(
-  cells: Readonly<{ capture: RuntimeOperationFact; query: RuntimeOperationFact }>,
+  cells: Readonly<{
+    microphone?: RuntimeOperationFact;
+    capture: RuntimeOperationFact;
+    query: RuntimeOperationFact;
+  }>,
 ): Readonly<{
+  injectMicrophone: RuntimeOperationFact;
   audioProbeStart: RuntimeOperationFact;
   audioProbeReattach: RuntimeOperationFact;
   audioProbeCleanup: RuntimeOperationFact;
   audioProbeQuery: RuntimeOperationFact;
 }> {
   return Object.freeze({
+    injectMicrophone: cells.microphone ?? microphoneUnsupportedOnPlatform,
     audioProbeStart: cells.capture,
     audioProbeReattach: cells.capture,
     audioProbeCleanup: cells.capture,

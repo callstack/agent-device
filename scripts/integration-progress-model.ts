@@ -239,6 +239,11 @@ function countFlagReferences(text: string, key: string): number {
 function summarizeProviderScenarioFlagExclusions() {
   return [
     {
+      name: 'local iOS Simulator microphone injection',
+      owner: 'test/voice simulator probe',
+      keys: ['voice'],
+    },
+    {
       name: 'config, output, diagnostics, and transport',
       owner: 'args/CLI transport/auth tests',
       keys: [

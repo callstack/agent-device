@@ -78,6 +78,7 @@ export type InternalRequestOptions = InternalClientConfig &
     deviceNeeds?: string[];
     physical?: boolean;
     activity?: string;
+    voice?: boolean;
     launchConsole?: string;
     launchArgs?: string[];
     relaunch?: boolean;

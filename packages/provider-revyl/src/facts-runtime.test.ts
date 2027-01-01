@@ -61,6 +61,7 @@ const EXPECTED_CELLS = {
   audioProbeCleanup: 'mode',
   audioProbeQuery: 'mode',
   audioProbeReattach: 'mode',
+  injectMicrophone: 'mode',
   audioProbeStart: 'mode',
   awaitAlert: 'mode',
   bootTargetHeadless: 'mode',
@@ -165,6 +166,12 @@ test('every operation cell reports the verdict its matrix row promises', () => {
     assert.equal(fact.available, false, cell);
     assert.equal(fact.reason, REFUSAL_REASONS[expected], cell);
   }
+});
+
+test('the microphone refusal directs callers to a local simulator', () => {
+  const microphone = revylFacts(IOS_DEVICE).operations.injectMicrophone;
+  assert.ok(!microphone.available);
+  assert.match(microphone.hint ?? '', /microphone injection.*local iOS Simulator/);
 });
 
 test('the refused text-entry and system-button cells name the substitute a caller can run', () => {

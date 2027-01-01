@@ -250,10 +250,39 @@ const mediaCommandFacet = defineCommandFacet({
   daemonWriter: mediaDaemonWriter,
 });
 
+const micCommandFacet = defineCommandFacet({
+  name: 'mic',
+  effect: 'destructive',
+  text: {
+    summary: 'Play an audio file through the iOS Simulator microphone',
+    searchHint: 'microphone speech sound recording',
+  },
+  metadata: defineFieldCommandMetadata(
+    'mic',
+    'Play one local audio file (up to 30 seconds) after open with voice set to true. Start listening in the test app first.',
+    {
+      action: requiredField(enumField(['play'], 'play sends the file to the microphone.')),
+      path: requiredField(stringField('Local audio file path.')),
+    },
+  ),
+  run: (client, input) => client.apps.mic(input),
+  cliSchema: { usageOverride: 'mic play <file>', positionalArgs: ['play', 'file'] },
+  cliReader: ([action, path], flags) => ({
+    ...commonInputFromFlags(flags),
+    action: requiredString(action, 'Use mic play <file>.'),
+    path: requiredString(path, 'Use mic play <file>.'),
+  }),
+  daemonWriter: direct(PUBLIC_COMMANDS.mic, (input) => [
+    requiredString(input.action, 'Use mic play <file>.'),
+    requiredString(input.path, 'Use mic play <file>.'),
+  ]),
+});
+
 export const pushManagementCommandFacets = [
   pushCommandFacet,
   pullCommandFacet,
   mediaCommandFacet,
+  micCommandFacet,
   triggerAppEventCommandFacet,
 ] as const;
 

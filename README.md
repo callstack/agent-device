@@ -84,6 +84,16 @@ Refs are valid only in the latest output: after a `--settle` command, use the re
 
 ![agent-device demo showing Codex using agent-device to create a new contact in the iOS Contacts app from a simple prompt](./website/docs/public/agent-device-contacts.gif)
 
+### Test voice input on a local iOS Simulator
+
+On a Mac with Xcode and a working audio input, use `open --voice` to restart your test app.
+Start listening in the app, then use `mic play <file>`. No Simee installation or virtual driver is required.
+See [voice input](website/docs/docs/commands.md#voice-input-on-ios-simulator) and the [simulator test](test/voice/README.md).
+
+The [bundled helper](apple/voice/microphone.c) adapts
+[Simee's microphone code](https://github.com/auto-mobile-oss/simee/blob/30f6345579c3df77e182cce5798fc483b62964c4/crates/sim-api/native/app_shim.c)
+under its [Apache-2.0 license](apple/voice/LICENSE).
+
 ### Add MCP tools to your agent
 
 `agent-device mcp` starts the official stdio MCP server, exposing the installed commands as structured tools over the same execution path as the CLI:

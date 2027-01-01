@@ -288,6 +288,10 @@ const appStateUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'WebDriver provider runtimes do not expose a foreground app-state operation.',
 );
+const microphoneUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'WebDriver does not support microphone injection. Select a local iOS Simulator on macOS.',
+);
 const audioProbeUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'This WebDriver provider runtime does not expose the audio probe.',
@@ -542,6 +546,7 @@ function webDriverFacts(
     awaitAlert: alertUnavailable,
     acceptAlert: alertUnavailable,
     dismissAlert: alertUnavailable,
+    microphone: microphoneUnavailable,
     audioProbeCapture: audioProbeUnavailable,
     audioProbeQuery: audioProbeUnavailable,
     perf: audioProbeUnavailable,

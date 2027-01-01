@@ -2,6 +2,11 @@ import type { PlatformRequestScope } from '@agent-device/contracts/platform-runt
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
+import { resolve } from 'node:path';
+import { allowsHostDevice } from '../../core/daemon-policy.ts';
+import { admitRuntimeUse } from '../../core/runtime-admission.ts';
+import { microphoneRuntimeUse } from '@agent-device/contracts/platform-runtime-operations';
+import { successText } from '@agent-device/kernel/success-text';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -9,7 +14,7 @@ import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { createPlatformRequestScope } from '../../core/platform-request-scope.ts';
 import type { SessionRef, SessionState } from '../../core/session-state.ts';
 import type { SessionStore } from '../../core/session-store.ts';
-import { contextFromFlags } from '../../core/context.ts';
+import { contextFromFlags, requestCwd } from '../../core/context.ts';
 import {
   requireSessionOrExplicitSelector,
   resolveCommandDevice,
@@ -190,6 +195,7 @@ async function runBoundSessionRoute(
        * lexically. A bare reference would dedupe the wiring and delete the proof with it.
        */
       resolveRuntime: SessionRouteRuntimeResolver;
+      guardSession?: Parameters<typeof runSessionOrSelectorDispatch>[0]['guardSession'];
       updateSession?: Parameters<typeof runSessionOrSelectorDispatch>[0]['updateSession'];
     }>,
 ): Promise<DaemonResponse> {
@@ -203,6 +209,7 @@ async function runBoundSessionRoute(
     command: params.command,
     positionals,
     platformServices,
+    ...(params.guardSession ? { guardSession: params.guardSession } : {}),
     ...(params.updateSession ? { updateSession: params.updateSession } : {}),
     prepare: async (device, ref, admittedSession) => {
       const bound = await params.resolveRuntime({
@@ -287,6 +294,52 @@ export async function handleAppEventCommand(
         session.appBundleId,
       );
       if (appBundleId !== undefined) params.sessionStore.update(ref, { appBundleId });
+    },
+  });
+}
+
+export async function handleVoiceCommand(
+  params: SessionRouteHandlerParams,
+): Promise<DaemonResponse> {
+  const command = PUBLIC_COMMANDS.mic;
+  return await runBoundSessionRoute({
+    ...params,
+    command,
+    guardSession: (session) => {
+      if (!session)
+        return errorResponse('SESSION_NOT_FOUND', 'Run open <app> --voice in this session first.');
+      if (!session.appBundleId)
+        return errorResponse(
+          'INVALID_ARGS',
+          'Microphone input requires an app opened with --voice.',
+          sessionAppRequiredDetails(),
+        );
+      return undefined;
+    },
+    resolveRuntime: async ({ positionals, ...bindings }) => {
+      const [action, path] = positionals;
+      if (action !== 'play' || positionals.length !== 2 || !path?.trim() || path.includes('\0'))
+        return { ok: false, response: errorResponse('INVALID_ARGS', 'Use mic play <file>.') };
+      if (!allowsHostDevice(params.req))
+        return {
+          ok: false,
+          response: errorResponse(
+            'UNSUPPORTED_OPERATION',
+            'Use mic play with a local, unleased session.',
+          ),
+        };
+      const admission = await admitRuntimeUse({ ...bindings, command, use: microphoneRuntimeUse });
+      if (admission.type === 'response') return { ok: false, response: admission.response };
+      return {
+        ok: true,
+        execute: async (context) => {
+          await admission.runtime.operations.injectMicrophone({
+            path: resolve(requestCwd(params.req, params.sessionStore.host), path),
+            appBundleId: context.appBundleId,
+          });
+          return successText('Finished microphone playback.');
+        },
+      };
     },
   });
 }

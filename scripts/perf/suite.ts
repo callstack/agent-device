@@ -451,6 +451,7 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
     [C.fold]: 'iPhone Duo only; the suite device has one panel.',
     [C.media]:
       'Every run would leave one more photo in the gallery; there is no command to remove it.',
+    [C.mic]: 'The fixture does not listen to the microphone, so there is no outcome to wait on.',
     [C.telephony]: 'The iOS simulator runtime refuses simulated calls and SMS.',
     [C.hardwareButton]: 'The iOS simulator runtime refuses hardware-button presses.',
     [C.shake]:
@@ -473,6 +474,7 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
     [C.pull]: 'iOS App Group containers only; Android has no App Group pull.',
     [C.media]:
       'Every run would leave one more photo in the gallery; there is no command to remove it.',
+    [C.mic]: 'Microphone input works only on a local iOS Simulator.',
     [C.actionButton]: 'Android has no key event for the Action button.',
     [C.shake]:
       'What a shake does is app-defined, and the fixture handles none, so there is no outcome to wait on.',

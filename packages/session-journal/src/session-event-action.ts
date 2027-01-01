@@ -300,7 +300,7 @@ const SETTLE_SAFE_FLAG_SPEC = {
 
 const SAFE_ACTION_FLAG_SPECS: Record<string, SafeFlagSpec> = {
   [PUBLIC_COMMANDS.open]: {
-    booleans: [{ source: 'relaunch' }, { source: 'testIme' }],
+    booleans: [{ source: 'relaunch' }, { source: 'testIme' }, { source: 'voice' }],
     enums: [{ source: 'surface', values: SESSION_SURFACES }],
   },
   [PUBLIC_COMMANDS.click]: touchSafeFlagSpec(),

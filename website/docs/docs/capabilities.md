@@ -272,6 +272,7 @@ What a **Yes** does not claim:
 | [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | Yes | Yes | No | No | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | No | Yes | Yes | No | No |
 | [Add a photo to the gallery](/docs/commands#photo-gallery) | Yes | No | Yes | Yes | No | No |
+| [Play audio through the microphone](/docs/commands#voice-input-on-ios-simulator) | Yes | No | No | No | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No | No |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | Yes | No | No | No |
 
@@ -293,6 +294,7 @@ What a **Yes** does not claim:
 | [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | Yes | Yes | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | Yes | Yes | No | No |
 | [Add a photo to the gallery](/docs/commands#photo-gallery) | No | No | No | No | No |
+| [Play audio through the microphone](/docs/commands#voice-input-on-ios-simulator) | No | No | No | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No |
 | [Call and SMS simulation](/docs/commands#navigation) | Yes | No | No | No | No |
 
@@ -314,6 +316,7 @@ What a **Yes** does not claim:
 | [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No |
 | [Add a photo to the gallery](/docs/commands#photo-gallery) | No | No | No | No |
+| [Play audio through the microphone](/docs/commands#voice-input-on-ios-simulator) | No | No | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | No | No |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No |
 
@@ -335,6 +338,7 @@ What a **Yes** does not claim:
 | [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No | Yes | Yes | No | No | Supported by the plugin via Android broadcasts; unverified live | unverified | unverified | unverified |
 | [Add a photo to the gallery](/docs/commands#photo-gallery) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Play audio through the microphone](/docs/commands#voice-input-on-ios-simulator) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 
@@ -345,6 +349,7 @@ What a **Yes** does not claim:
 - **System and app settings helpers**: Each helper admits on its own, and a target may run only a subset of the helpers.
 - **Clipboard read and write**: Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.
 - **Add a photo to the gallery**: Android needs version 11 or newer, with the main user in the foreground.
+- **Play audio through the microphone**: Needs a Mac, a local iOS Simulator, and a test app opened with `--voice`.
 
 ## Capabilities that are not per-device commands
 

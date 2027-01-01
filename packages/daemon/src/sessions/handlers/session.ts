@@ -4,6 +4,7 @@ import { handleRuntimeCommand } from './session-runtime-command.ts';
 import {
   handleKeyboardCommand,
   handleVoiceOverCommand,
+  handleVoiceCommand,
   handleAppEventCommand,
 } from '../../execution/handlers/session-selector-dispatch.ts';
 import { handleSessionAppDeploymentCommand } from './session-app-deployment-route.ts';
@@ -219,6 +220,7 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
     await handleReleaseMaterializedPathsCommand({ req }),
   push: handleSessionAppDeploymentCommand,
   pull: handleSessionAppDeploymentCommand,
+  mic: handleVoiceCommand,
   media: handleMediaCommand,
   'trigger-app-event': handleAppEventCommand,
   open: handleSessionOpenCommandGroup,

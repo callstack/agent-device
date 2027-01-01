@@ -61,15 +61,19 @@ export const APP_LAUNCH_REASONS = {
 export const IOS_SIMULATOR_OPENURL_TIMEOUT_HINT =
   'The Simulator may still have received the URL; CoreSimulator is slow to answer. Retry the open, or read any "Open in" prompt with alert get and answer it with alert accept --label "<open button>" or alert dismiss --label "<cancel button>".';
 
+type SimulatorLaunchOptions = {
+  voice?: boolean;
+  launchConsole?: string;
+  launchArgs?: string[];
+  terminateRunningApp?: boolean;
+};
+
 // fallow-ignore-next-line complexity
 export async function openIosApp(
   device: DeviceInfo,
   app: string,
-  options?: {
+  options?: SimulatorLaunchOptions & {
     appBundleId?: string;
-    launchConsole?: string;
-    launchArgs?: string[];
-    terminateRunningApp?: boolean;
     url?: string;
     runnerOptions?: AppleRunnerCommandOptions;
   },
@@ -167,6 +171,7 @@ export async function openIosApp(
   const bundleId = options?.appBundleId ?? (await resolveIosApp(device, app));
   if (device.kind === 'simulator') {
     return await launchIosSimulatorApp(device, bundleId, {
+      ...(options?.voice ? { voice: true, signal: options.runnerOptions?.signal } : {}),
       ...(launchConsole ? { launchConsole } : {}),
       ...(launchArgs ? { launchArgs } : {}),
       ...(options?.terminateRunningApp ? { terminateRunningApp: true } : {}),
@@ -347,9 +352,11 @@ async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): P
     allowFailure: true,
     timeoutMs: IOS_SIMULATOR_TERMINATE_TIMEOUT_MS,
   });
-  if (result.exitCode === 0) return;
-  const stderr = result.stderr.toLowerCase();
-  if (stderr.includes('found nothing to terminate')) return;
+  if (result.exitCode === 0 || result.stderr.toLowerCase().includes('found nothing to terminate')) {
+    const { forgetVoiceApp } = await import('../audio/voice-launch.ts');
+    await forgetVoiceApp(device, bundleId);
+    return;
+  }
   throw new AppError(
     'COMMAND_FAILED',
     `xcrun exited with code ${result.exitCode}`,
@@ -360,11 +367,21 @@ async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): P
 async function launchIosSimulatorApp(
   device: DeviceInfo,
   bundleId: string,
-  options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
+  options?: SimulatorLaunchOptions & { signal?: AbortSignal },
 ): Promise<ApplicationLaunchReport> {
   await assertNotSystemSurfaceHost(bundleId);
   await ensureBootedSimulator(device);
   await prepareIosSimulatorForLaunch(device, { keyboard: true });
+
+  if (options?.voice) {
+    const { launchVoiceApp } = await import('../audio/voice-launch.ts');
+    await launchVoiceApp(device, bundleId, options.launchArgs ?? [], options.signal);
+    return {};
+  }
+  if (restartsSimulatorApp(options)) {
+    const { forgetVoiceApp } = await import('../audio/voice-launch.ts');
+    await forgetVoiceApp(device, bundleId);
+  }
 
   let consecutiveFBSFailures = 0;
   const MAX_CONSECUTIVE_FBS_FAILURES = 3;
@@ -424,14 +441,17 @@ async function launchIosSimulatorApp(
   }
 }
 
+function restartsSimulatorApp(options?: SimulatorLaunchOptions) {
+  return options?.terminateRunningApp || Boolean(options?.launchArgs?.length);
+}
+
 function buildIosSimulatorLaunchArgs(
   deviceId: string,
   bundleId: string,
-  options?: { launchConsole?: string; launchArgs?: string[]; terminateRunningApp?: boolean },
+  options?: SimulatorLaunchOptions,
 ): string[] {
   const args = ['launch'];
   const launchArgs = options?.launchArgs;
-  const hasLaunchArgs = Boolean(launchArgs && launchArgs.length > 0);
   // `--console-pty` is the console mode this path needs: simctl writes the app's bytes to its own
   // stdout through a PTY, which is what the caller redirects. `--stdout=<path>`/`--stderr=<path>`
   // cannot substitute, because they resolve the given path inside the device's data container
@@ -439,7 +459,7 @@ function buildIosSimulatorLaunchArgs(
   if (options?.launchConsole) args.push('--console-pty');
   // `simctl launch` on an already-running app brings the existing process forward and ignores
   // launch arguments unless `--terminate-running-process` restarts it with the new argv.
-  if (options?.terminateRunningApp || hasLaunchArgs) args.push('--terminate-running-process');
+  if (restartsSimulatorApp(options)) args.push('--terminate-running-process');
   args.push(deviceId, bundleId);
   if (launchArgs && launchArgs.length > 0) {
     args.push(...launchArgs);

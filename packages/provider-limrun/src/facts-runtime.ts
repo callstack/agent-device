@@ -81,6 +81,10 @@ const portReverseUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Limrun port reverse requires an active Android Limrun session.',
 );
+const microphoneUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Limrun does not support microphone injection. Select a local iOS Simulator on macOS.',
+);
 const audioProbeUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Limrun does not expose the audio probe.',
@@ -193,6 +197,7 @@ export function limrunAppLogFacts(
       ),
       ...(isAndroid ? limrunAndroidSettingsFacts() : limrunAppleSettingsFacts(interactionFacts)),
       ...audioProbeRuntimeOperationFacts({
+        microphone: microphoneUnavailable,
         capture: audioProbeUnavailable,
         query: audioProbeUnavailable,
       }),
@@ -275,6 +280,7 @@ export function limrunUnavailableFacts(
     awaitAlert: liveSessionUnavailable,
     acceptAlert: liveSessionUnavailable,
     dismissAlert: liveSessionUnavailable,
+    microphone: liveSessionUnavailable,
     audioProbeCapture: liveSessionUnavailable,
     audioProbeQuery: liveSessionUnavailable,
     perf: liveSessionUnavailable,
