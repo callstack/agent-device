@@ -18,9 +18,9 @@ afterEach(() => {
   vi.mocked(readVersion).mockReset();
 });
 
-// The release `scripts/release-version.mjs` stamps on the 0.22 source branch. Its provider plugins
-// publish at the same version, and their `latest` tag stays the staged placeholder.
-const NIGHTLY_0_22 = '0.22.0-nightly-0-22.20261118.187';
+// The release `scripts/release-version.mjs` stamps on a nightly. Its provider plugins publish at the
+// same version.
+const NIGHTLY = '0.22.0-nightly.20261118.186';
 
 test('connect names a missing provider plugin and returns installation guidance before dispatch', async () => {
   const { home, env } = pluginHome();
@@ -167,11 +167,9 @@ test('connect does not call a selected plugin missing when it has no connection 
   assert.equal(JSON.parse(result.stdout).error.details.reason, 'plugin-unavailable');
 });
 
-// A channel plugin's `latest` tag is the staged placeholder, so an unversioned selector installs a
-// package that exports no factory and the plugin manager refuses it as `incompatible_plugin`. The
-// guidance has to name the release built with the running core.
-test('a 0.22 nightly core prescribes the matching channel plugin release', async () => {
-  vi.mocked(readVersion).mockReturnValue(NIGHTLY_0_22);
+// The guidance has to name the release built with the running core.
+test('a nightly core prescribes the matching channel plugin release', async () => {
+  vi.mocked(readVersion).mockReturnValue(NIGHTLY);
   const { home, env } = pluginHome();
   const result = await runCliCapture(
     ['connect', 'browserstack', '--platform', 'android', '--session', 'checkout', '--json'],
@@ -185,7 +183,7 @@ test('a 0.22 nightly core prescribes the matching channel plugin release', async
     provider: 'browserstack',
     package: '@agent-device/browserstack',
     installCommand: 'agent-device plugins add @agent-device/browserstack',
-    requiredVersion: NIGHTLY_0_22,
+    requiredVersion: NIGHTLY,
   });
   assert.match(error.hint, /plugins add @agent-device\/browserstack\n/);
   assert.match(error.hint, /If a local daemon is already running/);
@@ -237,8 +235,8 @@ test('a stable core prescribes the plain package for the same plugin', async () 
   assert.ok(help?.includes(`${error.details.installCommand}\n`));
 });
 
-test('a 0.22 nightly core prescribes its exact TestMu plugin release', async () => {
-  vi.mocked(readVersion).mockReturnValue(NIGHTLY_0_22);
+test('a nightly core prescribes its exact TestMu plugin release', async () => {
+  vi.mocked(readVersion).mockReturnValue(NIGHTLY);
   const { home, env } = pluginHome();
   const result = await runCliCapture(
     ['connect', 'testmu', '--platform', 'android', '--session', 'checkout', '--json'],

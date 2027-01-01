@@ -32,6 +32,16 @@ export function findProjectRoot(): string {
   return resolved;
 }
 
+/** The npm dist-tag an agent-device version updates from: `nightly` for a nightly, else `latest`. */
+export function updateDistTag(version: string): 'latest' | 'nightly' {
+  return version.includes('-nightly.') ? 'nightly' : 'latest';
+}
+
+/** The global install that updates agent-device from its own dist-tag. */
+export function coreUpdateCommand(version: string): string {
+  return `npm install -g agent-device@${updateDistTag(version)}`;
+}
+
 /**
  * Whether `candidate` is a later release than `baseline` (see {@link compareVersions}).
  */

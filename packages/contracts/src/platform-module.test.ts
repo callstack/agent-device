@@ -11,7 +11,6 @@ import {
   type PlatformPartitionIsCanonical,
 } from './platform-module.ts';
 import {
-  coreUpdateCommand,
   getOptionalPlatformPluginDeclaration,
   missingOptionalPlatformError,
   pluginInstallationHint,
@@ -99,7 +98,7 @@ test('the optional-family install-hint catalog maps each optional family to its 
 test('an optional family install command names the same release as the provider catalog', () => {
   // Published cores offer a bare install. Source builds need an explicit tag.
   const declaration = getOptionalPlatformPluginDeclaration('vega')!;
-  for (const version of ['0.22.0-nightly-0-22.20261118.187', '0.22.0-nightly.20261118.186']) {
+  for (const version of ['0.22.0', '0.22.0-nightly.20261118.186']) {
     assert.equal(
       pluginInstallCommand(declaration, version),
       pluginInstallCommand({ package: '@agent-device/browserstack' }, version).replace(
@@ -119,19 +118,10 @@ test('an optional family install command names the same release as the provider 
   assert.equal(pluginPackageSelector(declaration, '0.22.0'), '@agent-device/vega');
 });
 
-test.each([
-  ['0.22.0', 'latest'],
-  ['0.22.0-dev', 'latest'],
-  ['0.22.0-nightly.20261118.186', 'nightly'],
-  ['0.22.0-nightly-0-22.20261118.187', 'latest'],
-])('agent-device %s updates from the %s tag', (version, tag) => {
-  assert.equal(coreUpdateCommand(version), `npm install -g agent-device@${tag}`);
-});
-
 test('a third-party plugin keeps its bare name with no channel tag or version pin', () => {
   // Only first-party packages share the core's release channel; any other name has no such tag.
   for (const name of ['acme-hosted-plugin', '@acme/agent-device-plugin', '@agent-device-x/vega']) {
-    for (const version of ['0.22.0-dev', '0.22.0', '0.22.0-nightly-0-22.20261118.187']) {
+    for (const version of ['0.22.0-dev', '0.22.0', '0.22.0-nightly.20261118.186']) {
       assert.equal(pluginPackageSelector({ package: name }, version), name);
       assert.equal(
         pluginInstallCommand({ package: name }, version),

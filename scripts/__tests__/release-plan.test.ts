@@ -207,140 +207,38 @@ test('each missing protection is named on its own', () => {
   assert.match(repositorySetupGaps(creatable).join(), /tag ruleset/);
 });
 
-test('the 0.22 source publishes an isolated nightly channel from its own version and SHA', () => {
-  assert.deepEqual(
-    planRelease(run({ sourceBranch: '0.22', sha: NIGHTLY_COMMIT, rootVersion: '0.22.0-dev' })),
-    {
-      mode: 'nightly',
-      version: '0.22.0-nightly-0-22.20261011.42',
-      distTag: 'nightly-0.22',
-      commit: NIGHTLY_COMMIT,
-    },
-  );
-});
-
-for (const latestStable of ['0.22.0', '0.22.1', '0.23.0']) {
-  test(`0.22 nightlies remain available after stable ${latestStable} ships`, () => {
-    const source = run({
-      sourceBranch: '0.22',
-      rootVersion: '0.22.0-dev',
-      latestStable,
-    });
-    for (const event of ['schedule', 'workflow_dispatch']) {
-      assert.deepEqual(planRelease({ ...source, event }), {
-        mode: 'nightly',
-        version: '0.22.0-nightly-0-22.20261011.42',
-        distTag: 'nightly-0.22',
-        commit: MAIN,
-      });
-    }
-    assert.throws(
-      () => planRelease({ ...source, sourceBranch: 'main' }),
-      /not ahead of the published/,
-    );
-  });
-}
-
-test('0.22 deduplication ignores main nightlies and skips only its own published source', () => {
-  const source = run({ sourceBranch: '0.22', sha: NIGHTLY_COMMIT, rootVersion: '0.22.0-dev' });
-  assert.equal(planRelease(source).mode, 'nightly');
-  const tags = new Map([
-    ...source.tags,
-    ['nightly-0.22/v0.22.0-nightly-0-22.20261010.41', NIGHTLY_COMMIT],
-  ]);
-  assert.match(skipReason(planRelease({ ...source, tags })), /already ships/);
-  assert.equal(planRelease(run({ tags })).mode, 'nightly');
-});
-
-test('0.22 refuses another series, unsupported sources, non-main workflow refs and stable selection', () => {
-  assert.throws(() => planRelease(run({ sourceBranch: '0.22' })), /0\.22.*version/);
-  assert.throws(() => planRelease(run({ sourceBranch: 'feature' })), /source/);
+test('a schedule respects the published npm day without a Git tag', () => {
+  const input = run({ tags: new Map(), latestNightly: '0.21.25-nightly.20261011.41' });
+  assert.equal(planRelease(input).mode, 'skip');
+  assert.equal(planRelease({ ...input, event: 'workflow_dispatch' }).mode, 'nightly');
   assert.throws(
-    () => planRelease(run({ sourceBranch: '0.22', ref: 'refs/heads/0.22' })),
-    /main or a vX/,
+    () => planRelease({ ...input, event: 'workflow_dispatch', ciConclusion: 'failure' }),
+    /CI on/,
   );
-  assert.throws(
-    () => planRelease(run({ sourceBranch: '0.22', ref: 'refs/tags/v0.22.0' })),
-    /source/,
+  assert.equal(
+    planRelease({ ...input, latestNightly: '0.21.25-nightly.20261010.41' }).mode,
+    'nightly',
   );
 });
-
-for (const ciConclusion of [
-  'failure',
-  'cancelled',
-  'missing',
-  'queued',
-  'in_progress',
-  'pending',
-]) {
-  test(`0.22 skips scheduled ${ciConclusion} CI and refuses a manual publish`, () => {
-    const source = run({ sourceBranch: '0.22', rootVersion: '0.22.0-dev', ciConclusion });
-    assert.equal(planRelease(source).mode, 'skip');
-    assert.throws(() => planRelease({ ...source, event: 'workflow_dispatch' }), /CI on/);
-  });
-}
-
-for (const sourceBranch of ['main', '0.22'] as const) {
-  test(sourceBranch + ' schedule respects the published npm day without a Git tag', () => {
-    const rootVersion = sourceBranch === '0.22' ? '0.22.0-dev' : '0.21.25-dev';
-    const base = sourceBranch === '0.22' ? '0.22.0' : '0.21.25';
-    const suffix = sourceBranch === '0.22' ? 'nightly-0-22' : 'nightly';
-    const latestNightly = base + '-' + suffix + '.20261011.41';
-    const input = run({ sourceBranch, rootVersion, tags: new Map(), latestNightly });
-    assert.equal(planRelease(input).mode, 'skip');
-    assert.equal(planRelease({ ...input, event: 'workflow_dispatch' }).mode, 'nightly');
-    assert.throws(
-      () => planRelease({ ...input, event: 'workflow_dispatch', ciConclusion: 'failure' }),
-      /CI on/,
-    );
-    assert.equal(
-      planRelease({ ...input, latestNightly: base + '-' + suffix + '.20261010.41' }).mode,
-      'nightly',
-    );
-    const other = sourceBranch === '0.22' ? 'nightly' : 'nightly-0-22';
-    assert.equal(
-      planRelease({ ...input, latestNightly: base + '-' + other + '.20261011.41' }).mode,
-      'nightly',
-    );
-  });
-}
 
 function runPlanner(
   options: {
     fresh?: boolean;
     producer?: Record<string, unknown>;
     artifact?: Record<string, unknown>;
-    schedule?: string;
-    source?: string;
+    event?: 'schedule' | 'workflow_dispatch';
     ref?: string;
     ci?: string;
     ciSha?: string;
     ciEvent?: string;
-    rootVersion?: string;
-    tags?: string;
-    publishedNightly?: string | null;
-    latestStable?: string;
+    publishedNightly?: string;
   } = {},
 ) {
   const root = mkdtempForTestSync('release-plan-');
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '0.21.38-dev' }));
-  const event = path.join(root, 'event.json');
-  fs.writeFileSync(
-    event,
-    JSON.stringify(
-      options.source
-        ? { inputs: { source_branch: options.source } }
-        : { schedule: options.schedule ?? '53 1 * * *' },
-    ),
-  );
-  const git = path.join(bin, 'git');
-  fs.writeFileSync(
-    git,
-    '#!/usr/bin/env node\nprocess.stdout.write(process.env.RELEASE_TEST_TAGS);\n',
-    { mode: 0o755 },
-  );
+  fs.writeFileSync(path.join(bin, 'git'), '#!/usr/bin/env node\n', { mode: 0o755 });
   const responses = {
     [`/repos/owner/repo/actions/workflows/release-companions.yml/runs?head_sha=${MAIN}&event=push&branch=main&per_page=1`]:
       {
@@ -373,36 +271,19 @@ function runPlanner(
         },
       ],
     },
-    '/repos/owner/repo/commits/0.22': { sha: NIGHTLY_COMMIT },
-    [`/repos/owner/repo/contents/package.json?ref=${NIGHTLY_COMMIT}`]: {
-      content: Buffer.from(
-        JSON.stringify({ version: options.rootVersion ?? '0.22.0-dev' }),
-      ).toString('base64'),
-    },
-    [`/repos/owner/repo/actions/workflows/ci.yml/runs?head_sha=${NIGHTLY_COMMIT}&event=push&branch=0.22&per_page=1`]:
+    [`/repos/owner/repo/actions/workflows/ci.yml/runs?head_sha=${MAIN}&event=push&branch=main&per_page=1`]:
       {
         workflow_runs: [
           {
-            head_sha: options.ciSha ?? NIGHTLY_COMMIT,
+            head_sha: options.ciSha ?? MAIN,
             event: options.ciEvent ?? 'push',
-            head_branch: '0.22',
+            head_branch: 'main',
             status: options.ci === 'pending' ? 'in_progress' : 'completed',
             conclusion: options.ci ?? 'success',
           },
         ],
       },
-    [`/repos/owner/repo/actions/workflows/ci.yml/runs?head_sha=${MAIN}&event=push&branch=main&per_page=1`]:
-      {
-        workflow_runs: [
-          {
-            head_sha: MAIN,
-            event: 'push',
-            head_branch: 'main',
-            status: 'completed',
-            conclusion: 'success',
-          },
-        ],
-      },
+    [`/repos/owner/repo/commits/${MAIN}`]: { parents: [], files: [] },
     [`/repos/owner/repo/actions/workflows/ci.yml/runs?head_sha=${MAIN}&event=push&per_page=1`]: {
       workflow_runs: [
         {
@@ -415,11 +296,8 @@ function runPlanner(
       ],
     },
     [`/repos/owner/repo/compare/main...${MAIN}`]: { status: 'identical' },
-    '/agent-device/latest': { version: options.latestStable ?? '0.21.37' },
+    '/agent-device/latest': { version: '0.21.37' },
     '/agent-device/nightly': options.publishedNightly
-      ? { version: options.publishedNightly }
-      : null,
-    '/agent-device/nightly-0.22': options.publishedNightly
       ? { version: options.publishedNightly }
       : null,
     '/repos/owner/repo/rulesets?targets=tag': [{ id: 1 }],
@@ -461,11 +339,9 @@ globalThis.setTimeout = (callback) => { callback(); return 0; };
       env: {
         ...process.env,
         PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-        RELEASE_TEST_TAGS: options.tags ?? '',
-        GITHUB_EVENT_NAME: options.source ? 'workflow_dispatch' : 'schedule',
+        GITHUB_EVENT_NAME: options.event ?? 'schedule',
         GITHUB_REF: options.ref ?? 'refs/heads/main',
         GITHUB_SHA: MAIN,
-        GITHUB_EVENT_PATH: event,
         GITHUB_RUN_NUMBER: '42',
         GITHUB_API_URL: 'https://api.github.test',
         GITHUB_REPOSITORY: 'owner/repo',
@@ -490,110 +366,61 @@ globalThis.setTimeout = (callback) => { callback(); return 0; };
   };
 }
 
-test('the scheduled planner resolves 0.22 once and reads its manifest and push CI by that exact SHA', () => {
-  const result = runPlanner();
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.output, /dist_tag=nightly-0\.22/);
-  assert.match(result.output, new RegExp(`commit=${NIGHTLY_COMMIT}`));
-  assert.match(result.output, /version=0\.22\.0-nightly-0-22\./);
-  assert.match(result.output, /nightly_tag=nightly-0\.22\/v0\.22\.0-nightly-0-22/);
-  assert.equal(
-    result.requests.filter((request) => request === '/repos/owner/repo/commits/0.22').length,
-    1,
-  );
-  assert.ok(
-    result.requests.includes(`/repos/owner/repo/contents/package.json?ref=${NIGHTLY_COMMIT}`),
-  );
-  assert.ok(
-    result.requests.includes(
-      `/repos/owner/repo/actions/workflows/ci.yml/runs?head_sha=${NIGHTLY_COMMIT}&event=push&branch=0.22&per_page=1`,
-    ),
-  );
-});
-
 for (const options of [
   { ci: 'failure' },
   { ci: 'cancelled' },
   { ci: 'pending' },
-  { ciSha: MAIN },
+  { ciSha: NIGHTLY_COMMIT },
   { ciEvent: 'pull_request' },
 ]) {
-  test(`the 0.22 entrypoint fails closed for CI ${JSON.stringify(options)}`, () => {
+  test(`the scheduled entrypoint fails closed for CI ${JSON.stringify(options)}`, () => {
     const result = runPlanner(options);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.output, /mode=skip/);
-    assert.doesNotMatch(result.output, /dist_tag=nightly-0/);
-    assert.ok(
-      !result.requests.some(
-        (request) => request.includes('/commits/') && !request.endsWith('/0.22'),
-      ),
-      '0.22 never substitutes parent CI',
-    );
+    assert.doesNotMatch(result.output, /dist_tag=nightly/);
   });
 }
 
-test('manual fixed-source selection works; unsupported sources, refs and schedules fail before API calls', () => {
-  const manual = runPlanner({ source: '0.22' });
-  assert.equal(manual.status, 0, manual.stderr);
-  assert.match(manual.output, /dist_tag=nightly-0\.22/);
-  for (const options of [
-    { source: 'feature' },
-    { source: '0.22', ref: 'refs/heads/0.22' },
-    { source: '0.22', ref: 'refs/tags/v0.22.0' },
-    { schedule: '0 0 * * *' },
-  ]) {
-    const result = runPlanner(options);
-    assert.notEqual(result.status, 0);
-    assert.deepEqual(result.requests, []);
-  }
+test('a manual run from another branch fails before API calls', () => {
+  const result = runPlanner({ event: 'workflow_dispatch', ref: 'refs/heads/0.22' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /main or a vX\.Y\.Z tag/);
+  assert.deepEqual(result.requests, []);
 });
 
-test('the original main schedule, manual nightly and stable retry keep their channels and source', () => {
+test('the schedule, manual nightly and stable retry keep their channels and source', () => {
   for (const options of [
-    { schedule: '23 1 * * *' },
-    { source: 'main' },
-    { source: 'main', ref: 'refs/tags/v0.21.38' },
-  ]) {
+    {},
+    { event: 'workflow_dispatch' },
+    { event: 'workflow_dispatch', ref: 'refs/tags/v0.21.38' },
+  ] as const) {
     const result = runPlanner(options);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.output, new RegExp(`commit=${MAIN}`));
-    assert.match(result.output, options.ref ? /dist_tag=latest/ : /dist_tag=nightly\n/);
-    assert.ok(!result.requests.includes('/repos/owner/repo/commits/0.22'));
+    if ('ref' in options) {
+      assert.match(result.output, /dist_tag=latest/);
+    } else {
+      assert.match(result.output, /dist_tag=nightly\n/);
+      assert.match(result.output, /nightly_tag=nightly\/v0\.21\.38-nightly\.20261011\.42\n/);
+    }
   }
 });
 
-for (const source of ['main', '0.22'] as const) {
-  test(
-    source + ' scheduled entrypoint deduplicates from its npm channel before any publish',
-    () => {
-      const today = PLANNER_TIME.slice(0, 10).replaceAll('-', '');
-      const version = source === '0.22' ? '0.22.0-nightly-0-22.' : '0.21.38-nightly.';
-      const result = runPlanner({
-        schedule: source === '0.22' ? '53 1 * * *' : '23 1 * * *',
-        publishedNightly: version + today + '.41',
-        latestStable: source === '0.22' ? '0.23.0' : '0.21.37',
-      });
-      assert.equal(result.status, 0, result.stderr);
-      assert.match(result.output, /mode=skip/);
-      assert.doesNotMatch(result.output, /dist_tag=nightly/);
-      assert.ok(
-        result.requests.includes(
-          '/agent-device/' + (source === '0.22' ? 'nightly-0.22' : 'nightly'),
-        ),
-      );
-      if (source === '0.22') assert.ok(!result.requests.includes('/agent-device/latest'));
-      const manual = runPlanner({ source, publishedNightly: version + today + '.41' });
-      assert.equal(manual.status, 0, manual.stderr);
-      assert.match(manual.output, /mode=nightly/);
-      assert.ok(!manual.requests.includes('/agent-device/nightly'));
-      assert.ok(!manual.requests.includes('/agent-device/nightly-0.22'));
-    },
-  );
-}
+test('the scheduled entrypoint deduplicates from its npm channel before any publish', () => {
+  const publishedNightly = '0.21.38-nightly.20261011.41';
+  const result = runPlanner({ publishedNightly });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.output, /mode=skip/);
+  assert.doesNotMatch(result.output, /dist_tag=nightly/);
+  assert.ok(result.requests.includes('/agent-device/nightly'));
+  const manual = runPlanner({ event: 'workflow_dispatch', publishedNightly });
+  assert.equal(manual.status, 0, manual.stderr);
+  assert.match(manual.output, /mode=nightly/);
+  assert.ok(!manual.requests.includes('/agent-device/nightly'));
+});
 
 test('stable uses only the successful main attempt at the tagged commit', () => {
-  const tag = { source: 'main', ref: 'refs/tags/v0.21.38' };
-  const result = runPlanner(tag);
+  const result = runPlanner({ event: 'workflow_dispatch', ref: 'refs/tags/v0.21.38' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.output, /companion_id=13\n/);
   assert.match(result.output, /companion_digest=sha256:a{64}\n/);
@@ -607,7 +434,7 @@ test.each([
   { artifact: { name: 'companions-0.21.38-1' } },
   { artifact: { digest: null } },
 ])('stable rejects inconsistent package metadata %j', (options) => {
-  const invalid = runPlanner({ source: 'main', ref: 'refs/tags/v0.21.38', ...options });
+  const invalid = runPlanner({ event: 'workflow_dispatch', ref: 'refs/tags/v0.21.38', ...options });
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /main package/);
 });
@@ -618,7 +445,7 @@ test.each([
   { ref: 'refs/tags/v0.21.39' },
   { fresh: true },
 ])('stable packs from source for %j', (options) => {
-  const result = runPlanner({ source: 'main', ref: 'refs/tags/v0.21.38', ...options });
+  const result = runPlanner({ event: 'workflow_dispatch', ref: 'refs/tags/v0.21.38', ...options });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.output, /companion_id=\n/);
   if (options.fresh || options.ref)
