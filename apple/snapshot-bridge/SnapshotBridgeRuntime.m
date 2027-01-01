@@ -777,8 +777,9 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
   }
-  void *raw = [root AXUIElement];
-  if (!raw) {
+  // AXUIElement is borrowed from the wrapper. Keep the element alive through the focus probe.
+  id applicationElement = (__bridge id)[root AXUIElement];
+  if (!applicationElement) {
     *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
   }
@@ -868,7 +869,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     // The check above covers the first request; every later request checks again, and so does the
     // read after acquisition.
     __block BOOL ownershipChecked = YES;
-    snapshot = captureSnapshotTree((__bridge id)raw, maxDepth, maxNodes, nativeLevelsHint,
+    snapshot = captureSnapshotTree(applicationElement, maxDepth, maxNodes, nativeLevelsHint,
         ^id(id element, NSUInteger depth, NSUInteger nodes, NSError **captureError) {
           BOOL checked = ownershipChecked;
           ownershipChecked = NO;
@@ -925,7 +926,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   // A cut tree can lose a focused node on its own, so only a complete tree is evidence. A caller that
   // requires the full-screen proof has no runner to switch to, so it keeps the tree. Read the request:
   // the local variable is also set for a secondary panel, whose caller can switch.
-  if (!read.requireFullScreenWindow && !acquisitionTruncated && [self appHidesFocusedInputFromTree:tree application:(__bridge id)raw options:options]) {
+  if (!read.requireFullScreenWindow && !acquisitionTruncated && [self appHidesFocusedInputFromTree:tree application:applicationElement options:options]) {
     *error = failureResponse(requestId, @"unsupported", @"keyboard-focus-outside-tree", @"a keyboard is visible and no captured element holds focus");
     return nil;
   }
