@@ -71,12 +71,13 @@ agent-device connect cloud list --platform "$platform" --live --json
 
 For Android, select ADC through DeviceRouter (`--vendor adc`). Direct `connect adc` requires separate credentials.
 For iOS, filter for available compatible simulators with `app-install`, then pin the lowest `usdMicrosPerMinute` vendor.
-If capacity runs out, pause before changing provider or price.
+On a concurrency limit, finish and release the current wave. Reassess unallocated missions within the approved budget.
+Ask before changing provider or price.
 Check build compatibility, billing units and account limits.
 Show the live rate, estimated batch cost and sum of caps across all waves.
 Get approval for the count, five minutes each and exact per-device dollar cap.
 Before each booking, verify that approval covers it and a worker is ready.
-If approved for less than five minutes, stop.
+If approved for less than five minutes, stop. A shorter work deadline still needs approval for the five-minute booking cap.
 Never top up, force a connection or rebook automatically.
 
 Check `agent-device connection status --session "$name" --json`.
@@ -85,7 +86,7 @@ Use the offer’s device and OS flags. Omit `--os` if absent.
 
 ```bash
 agent-device connect cloud --platform "$platform" --vendor "$vendor" --device "$device" --os "$os" --session "$name" --max-minutes 5 --max-usd "$cap" --no-login --json
-agent-device install "$build" --session "$name"
+agent-device install "$appId" "$build" --session "$name"
 agent-device open "$appId" --session "$name"
 ```
 
