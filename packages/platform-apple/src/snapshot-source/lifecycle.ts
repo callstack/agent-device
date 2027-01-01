@@ -21,6 +21,7 @@ import {
   type SnapshotBridgeEnvelope,
   type SnapshotBridgeForegroundOwner,
 } from './protocol.ts';
+import { acceptNativeAxHit, type HitRequest } from './hit-test.ts';
 import { roundTripSnapshotBridge } from './transport.ts';
 import type {
   SnapshotSourceBridgeBinary,
@@ -42,6 +43,13 @@ type BridgeSession = {
   readonly socketPath: string;
   readonly process: SnapshotSourceProcess;
   socket?: SnapshotSourceSocket;
+  /** A guest start time verified against the host process for this capture generation. */
+  verifiedTarget?: Readonly<{
+    pid: number;
+    generation: string;
+    simulatorSetPath: string | undefined;
+    startTime: string;
+  }>;
 };
 
 /**
@@ -103,11 +111,6 @@ export class SnapshotBridgeManager {
     Readonly<{ generation: string | undefined; failure: SnapshotSourceError }>
   >();
   private readonly requestQueues = new Map<string, Promise<void>>();
-  /** Per Simulator, the guest's start time for the newest target generation a `ps` read verified. */
-  private readonly targetStartTimes = new Map<
-    string,
-    Readonly<{ generation: string; startTime: string }>
-  >();
   /**
    * Every turn and creation underway. The queue names only the newest request for a Simulator, so this
    * is how `close()` reaches a creation, and a capture already in flight behind it, from the moment
@@ -172,6 +175,62 @@ export class SnapshotBridgeManager {
     });
   }
 
+  /** A point may only be queried on the live bridge that proved this capture's process. */
+  async hitTest(input: HitRequest, limits: SnapshotSourceLimits) {
+    if (this.closed) throw closedSourceRefusal();
+    const deadline = createSnapshotSourceDeadline(limits.maxDurationMs, input.signal);
+    const {
+      pid,
+      generation,
+      point,
+      simulator: { udid, simulatorSetPath },
+    } = input;
+    return this.withSimulatorLock(udid, deadline, async () => {
+      const session = liveSession(this.entries.get(udid));
+      const proof = session?.verifiedTarget;
+      if (
+        !session?.socket ||
+        session.socket.destroyed ||
+        !session.process.isAlive() ||
+        !proof ||
+        proof.pid !== pid ||
+        proof.generation !== generation ||
+        proof.simulatorSetPath !== simulatorSetPath
+      )
+        throw snapshotSourceError('stale-target', 'hit-test-target-mismatch');
+      const requestId = randomUUID();
+      const request = {
+        verb: 'hitTest',
+        requestId,
+        pid,
+        generation,
+        x: point.x,
+        y: point.y,
+        expectedProcessStartTime: proof.startTime,
+        maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
+        maxResponseBytes: limits.maxResponseBytes,
+      };
+      try {
+        return await roundTripSnapshotBridge({
+          process: session.process,
+          socket: session.socket,
+          frame: encodeSnapshotBridgeFrame(request, limits),
+          deadline,
+          limits,
+          host: this.host,
+          accept: (envelope) =>
+            acceptNativeAxHit(
+              envelope,
+              { requestId, pid, generation, processStartTime: proof.startTime },
+              limits,
+            ),
+        });
+      } catch (error) {
+        throw await this.handleRequestFailure(error, session, session);
+      }
+    });
+  }
+
   private async requestInSimulator(
     input: SnapshotBridgeRequest,
     turn: OwnedWork,
@@ -185,9 +244,13 @@ export class SnapshotBridgeManager {
     try {
       // The guest reads the target's start time around the tree and refuses a read whose expected
       // start time names another process, so a generation it already answered for needs no `ps`.
-      const learned = this.targetStartTimes.get(udid);
+      const learned = session?.verifiedTarget;
       const expectedStartTime =
-        learned?.generation === input.target.generation ? learned.startTime : undefined;
+        learned?.generation === input.target.generation &&
+        learned.pid === input.target.pid &&
+        learned.simulatorSetPath === input.target.simulator.simulatorSetPath
+          ? learned.startTime
+          : undefined;
       // A resolved target carries the start time its resolver just read, so only the read after the
       // exchange is needed: an unchanged start time then proves the tree came from that process.
       const verifiedStartTime = input.target.processStartTime;
@@ -215,11 +278,13 @@ export class SnapshotBridgeManager {
           deadline,
         );
         if (typeof envelope.processStartTime === 'string' && envelope.processStartTime) {
-          this.targetStartTimes.set(udid, {
+          session.verifiedTarget = {
+            pid: input.target.pid,
+            simulatorSetPath: input.target.simulator.simulatorSetPath,
             generation: input.target.generation,
             startTime: envelope.processStartTime,
-          });
-        }
+          };
+        } else session.verifiedTarget = undefined;
       }
       return envelope;
     } catch (error) {
@@ -287,7 +352,6 @@ export class SnapshotBridgeManager {
     this.closed = true;
     this.readiness.close();
     this.startupFailures.clear();
-    this.targetStartTimes.clear();
     const adopted = [...this.activeWork];
     this.requestQueues.clear();
     for (const work of adopted) work.interrupt.abort();

@@ -374,6 +374,14 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
                 ok: true,
                 pid: this.responsePid ?? request.pid,
                 generation: this.responseGeneration ?? request.generation,
+                ...(request.verb === 'hitTest'
+                  ? {
+                      hit: {
+                        pid: request.pid,
+                        node: { XC_kAXXCAttributeLabel: 'Buy', XC_kAXXCAttributeChildren: [] },
+                      },
+                    }
+                  : {}),
                 truncated: false,
                 automationEnabled: true,
                 ...(guestStartTime ? { processStartTime: guestStartTime } : {}),

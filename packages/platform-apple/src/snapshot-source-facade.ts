@@ -22,6 +22,7 @@ export type SimulatorSnapshotSource = Readonly<{
   readForegroundOwner?(
     request: import('./snapshot-source/adapter.ts').SimulatorForegroundOwnerRequest,
   ): Promise<import('./snapshot-source/protocol.ts').SnapshotBridgeForegroundOwner>;
+  hitTest?: import('./snapshot-source/adapter.ts').SimulatorBridgeSnapshotSource['hitTest'];
   close(): Promise<void>;
 }>;
 
@@ -47,6 +48,10 @@ export function createSimulatorSnapshotSource(host: HostEnvironment): SimulatorS
         };
       }
       return await (await load()).acquire(request);
+    },
+    hitTest: async (request) => {
+      if (closed || !implementation) return null;
+      return (await implementation).hitTest(request);
     },
     readForegroundOwner: async (request) => {
       if (closed) {
