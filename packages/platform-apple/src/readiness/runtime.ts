@@ -10,6 +10,7 @@ import {
   simctlBootRefusedAlreadyBooted,
   scopeSimctlArgsForDevice,
 } from '../core/simctl.ts';
+import { isNativeOnlyIosSimulator } from '../simulator-native-only.ts';
 import { getSimulatorState } from '../simulator-state.ts';
 
 /** Readiness reads exactly these host ports; the lifecycle binding composes the same subset. */
@@ -70,8 +71,9 @@ export async function ensureAppleReady(
     return { ...device, booted: true };
   }
 
+  const warmsRunner = !options.skipRunnerWarmup && !isNativeOnlyIosSimulator(device);
   const keepHot = () => {
-    if (!options.skipRunnerWarmup) host.deviceReadiness.appleAutomation.keepHot(device);
+    if (warmsRunner) host.deviceReadiness.appleAutomation.keepHot(device);
   };
   const recentlyObservedBooted = await readRecentBootObservation(host, device);
   if (recentlyObservedBooted) {

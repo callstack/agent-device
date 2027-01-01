@@ -33,7 +33,7 @@ An observe-only capture skips the route and uses the provider's capture, because
 **Fallback.** If bridge acquisition fails without cancellation, or presentation fails, use one typed XCTest fallback with explicit source residue.
 After a generation-scoped fallback, disable the bridge for that app generation. A new app generation enables it again.
 A refusal that gives evidence about the screen, not the app, has capture scope, because the screen can change by the next keystroke.
-ADR 0038 states the other fallback rules. `contracts/fixtures/ios-snapshot-bridge-refusals.json` is the one table of refusal scopes.
+ADR 0038 states the other fallback rules, and the experimental native-only Simulator daemon that has no XCTest fallback. `contracts/fixtures/ios-snapshot-bridge-refusals.json` is the one table of refusal scopes.
 The bridge reads one process, so it refuses a tree in which remote web or scene-hosted content (`AXRemoteElement`) can be on screen (`remote-content-boundary`).
 Refs from that tree would target the host views, and XCTest resolves remote elements (#2484).
 It also refuses a complete tree with a keyboard and no focused node when the app names a responder (`keyboard-focus-outside-tree`), because an accessible container can then hide the input.

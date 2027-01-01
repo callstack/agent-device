@@ -61,6 +61,13 @@ export type RunnerPrewarmPolicy = Readonly<{
   awaitPrewarmAfterOpen: boolean;
 }>;
 
+/** A daemon that drives the device without XCTest starts no runner, whatever the plan holds. */
+export const NATIVE_ONLY_PREWARM_POLICY: RunnerPrewarmPolicy = Object.freeze({
+  runnerDemand: 'none',
+  shouldPrewarmRunner: false,
+  awaitPrewarmAfterOpen: false,
+});
+
 /**
  * Only a local Simulator has a runner-free observation path (the host AX bridge), so only it
  * consults the plan and never waits for runner readiness after the open: bridge observation does
@@ -143,6 +150,8 @@ export async function settleAppleOpen(
     observation?: LaunchObservationPort;
     answerConfirmation?: () => Promise<LaunchConfirmationAttempt>;
     redispatchLaunchUrl?: () => Promise<void>;
+    /** The device may hold this launch behind a confirmation that nothing here can read. */
+    confirmationUnreadable?: boolean;
   }>,
   timing: MutableOpenTiming,
 ): Promise<LaunchConfirmationOutcome | LaunchConfirmationAbsent | undefined> {
@@ -173,6 +182,9 @@ export async function settleAppleOpen(
         },
       );
     }
+  }
+  if (launch.confirmationUnreadable && observed?.observation !== 'observable') {
+    probeFailure = 'runner';
   }
   if (localIosSimulator && observed?.observation !== 'observable') {
     await host.clock.sleep(POST_OPEN_SETTLE_MS, binding.signal);
