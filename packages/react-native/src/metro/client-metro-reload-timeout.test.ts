@@ -34,7 +34,6 @@ test('reloadMetro falls back to /message websocket when /reload times out', asyn
       status: 0,
       body: '',
       transport: 'message-socket',
-      unconfirmed: true,
     });
     assert.deepEqual(upgradePaths, ['/message', '/message']);
     assert.deepEqual(

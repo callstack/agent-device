@@ -58,7 +58,7 @@ import {
   resolveMetroReloadEndpoints,
   type MetroReloadEndpoints,
 } from './metro-reload-endpoints.ts';
-import { readMetroAppConnection } from './metro-app-connection.ts';
+import { hasNoConnectedApp } from './metro-app-connection.ts';
 import {
   METRO_RELOAD_REASONS,
   probeProjectMetro,
@@ -1069,9 +1069,7 @@ export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<Reloa
   const timeoutMs = parseTimeout(input.timeoutMs, 10_000, 1_000);
   const endpoints = await resolveReloadEndpoints(input);
   const { reloadUrl, messageSocketUrl } = endpoints;
-  const connection = await readMetroAppConnection(endpoints);
-  if (connection === 'none') throw noAppConnectedError(reloadUrl);
-  const unconfirmed = connection === 'unknown' ? { unconfirmed: true as const } : {};
+  if (await hasNoConnectedApp(endpoints)) throw noAppConnectedError(reloadUrl);
   // Expo Router with static/server web output renders /reload as a web page whose first compile
   // can exceed the timeout; fall back to /message so reload still reaches the app (an
   // unresponsive server now takes up to 2x timeoutMs to fail).
@@ -1083,13 +1081,9 @@ export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<Reloa
       status: response.status,
       body: response.body,
       transport: 'http',
-      ...unconfirmed,
     };
   }
-  return {
-    ...(await reloadViaMessageSocketFallback(reloadUrl, messageSocketUrl, timeoutMs, response)),
-    ...unconfirmed,
-  };
+  return await reloadViaMessageSocketFallback(reloadUrl, messageSocketUrl, timeoutMs, response);
 }
 
 function noAppConnectedError(reloadUrl: string): AppError {

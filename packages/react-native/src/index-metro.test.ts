@@ -489,7 +489,6 @@ test('reloadMetro preserves the bundle URL route prefix', async () => {
       status: 200,
       body: 'OK',
       transport: 'http',
-      unconfirmed: true,
     });
   } finally {
     await closeLoopbackServer(server);
@@ -526,7 +525,6 @@ test('reloadMetro preserves a path-prefixed Expo virtual-entry bundle URL suppli
       status: 200,
       body: 'OK',
       transport: 'http',
-      unconfirmed: true,
     });
   } finally {
     await closeLoopbackServer(server);

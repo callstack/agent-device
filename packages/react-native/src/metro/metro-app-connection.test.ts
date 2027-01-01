@@ -44,22 +44,22 @@ test('a reload fails and sends nothing when the dev server has no connected app'
   assert.equal(reloads, 0);
 });
 
-test('a reload with a connected peer is confirmed', async () => {
-  const { outcome, reloads } = await reloadAgainst({ peers: { result: { 'socket#1': null } } });
-  assert.equal((outcome as { reloaded?: boolean }).reloaded, true);
-  assert.equal('unconfirmed' in (outcome as object), false);
-  assert.equal(reloads, 1);
-});
-
 test.each<[string, ServerOptions]>([
+  ['has a peer', { peers: { result: { 'socket#1': null } } }],
   ['answers getpeers with an error', { peers: { error: 'TypeError' } }],
   ['does not answer getpeers', {}],
   ['refuses the message socket', { acceptMessageUpgrade: false }],
   ['lists a debuggable app that is no peer', { peers: { result: {} }, inspectorTargets: [app] }],
   ['has no peer and no inspector list', { peers: { result: {} } }],
-])('a reload is sent but unconfirmed when the dev server %s', async (_case, options) => {
-  const { outcome, reloads } = await reloadAgainst(options);
-  assert.equal((outcome as { unconfirmed?: boolean }).unconfirmed, true);
+])('a reload succeeds when the dev server %s', async (_case, options) => {
+  const { outcome, port, reloads } = await reloadAgainst(options);
+  assert.deepEqual(outcome, {
+    reloaded: true,
+    reloadUrl: `http://127.0.0.1:${port}/reload`,
+    status: 200,
+    body: 'OK',
+    transport: 'http',
+  });
   assert.equal(reloads, 1);
 });
 
