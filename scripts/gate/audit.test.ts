@@ -9,7 +9,7 @@ import test from 'node:test';
 import { CHECK_CATALOG } from '../check-affected/checks.ts';
 import { audit, formatFailures } from './audit.ts';
 import { MANUAL_ONLY_OWNERS } from './declarations.ts';
-import { covered, loadModel, type Model } from './model.ts';
+import { createCoverage, loadModel, type Model } from './model.ts';
 import { loadLanes } from './workflows.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
@@ -75,11 +75,12 @@ jobs:
 // declaration, and the next parked check would be waved through under a name that no longer
 // describes it.
 test('every manual-only declaration names a registered check no qualifying lane owns', () => {
+  const covered = createCoverage(base);
   for (const id of Object.keys(MANUAL_ONLY_OWNERS)) {
     const spec = CHECK_CATALOG.find((entry) => entry.id === id);
     assert.ok(spec, `manual-only declaration "${id}" names no registered check`);
     assert.equal(
-      covered(spec, null, base).covered,
+      covered(spec, null).covered,
       false,
       `"${id}" is owned by a pull_request/schedule lane again — drop its MANUAL_ONLY_OWNERS entry`,
     );
