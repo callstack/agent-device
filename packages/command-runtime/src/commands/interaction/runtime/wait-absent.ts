@@ -39,7 +39,6 @@ export async function waitForAbsent<Runtime extends SelectorWaitRuntime>(
   selectorExpression: string,
   timeoutMs: number | null | undefined,
 ): Promise<Extract<WaitCommandResult, { kind: 'absent' }>> {
-  const capturePolicy = deriveSelectorCapturePolicy();
   return await waitForAbsence({
     runtime,
     options,
@@ -49,19 +48,18 @@ export async function waitForAbsent<Runtime extends SelectorWaitRuntime>(
     presentError: (observation, evidence) =>
       waitTargetPresentError(selectorExpression, observation, evidence),
     observe: async (signal) => {
-      const capture = await operations.captureSnapshot(
+      const context = { ...options, signal };
+      const { observation } = await observeAbsence(
         runtime,
-        { ...options, signal },
-        {
-          updateSession: true,
-          includeHiddenContentHints: false,
-          ...capturePolicy,
-        },
-      );
-      const { observation } = await resolveAbsenceObservationState(
-        capture.snapshot,
+        context,
+        'wait',
         selectorExpression,
-        runtime.backend.platform,
+        (policy) =>
+          operations.captureSnapshot(runtime, context, {
+            updateSession: true,
+            includeHiddenContentHints: false,
+            ...policy,
+          }),
       );
       return observation;
     },
