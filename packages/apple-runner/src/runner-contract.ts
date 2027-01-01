@@ -23,7 +23,6 @@ export {
   RUNNER_ERROR_CODES,
   RUNNER_ERROR_REASONS,
   RUNNER_PASS_THROUGH_CODES,
-  type RunnerErrorCodeRow,
   type RunnerTableErrorCode,
 } from './runner-error-codes.ts';
 
@@ -117,10 +116,8 @@ export function resolveRunnerStartupSignal(
 }
 
 /**
- * The code the XCTest runner answers with when it declines to place a scroll gesture under the
- * on-screen keyboard (#2500). It is the runner's own vocabulary, so it is declared here beside the
- * table row that keeps it off the wire, and the Apple scroll owner matches it on
- * `details.runnerErrorCode` rather than on error text.
+ * XCTest refuses a scroll under the on-screen keyboard (#2500). The Apple scroll owner
+ * recognizes the refusal by this code in `details.runnerErrorCode`.
  */
 export const SCROLL_KEYBOARD_OCCLUDES_SURFACE_RUNNER_CODE: RunnerTableErrorCode =
   'SCROLL_KEYBOARD_OCCLUDES_SURFACE';

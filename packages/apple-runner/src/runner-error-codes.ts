@@ -16,7 +16,7 @@ import type { AppErrorCode, DispatchDisclosure, ReasonTable } from '@agent-devic
  *   `details.runnerErrorCode`, which family policy reads (`RUNNER_BUSY` retriable contention,
  *   `ALERT_NOT_FOUND`, the scroll keyboard refusal, retriable `APP_NOT_RUNNING`).
  */
-export type RunnerErrorCodeRow = Readonly<{
+type RunnerErrorCodeRow = Readonly<{
   dispatched: DispatchDisclosure;
   reason?: string;
   diagnosticOnly?: Readonly<{
