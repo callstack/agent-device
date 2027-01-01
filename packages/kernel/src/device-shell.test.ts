@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import {
   assertDeviceShellArgv,
@@ -12,6 +13,11 @@ const UNGUARDED = expect.objectContaining({
   code: 'INVALID_ARGS',
   details: expect.objectContaining({ reason: 'unguarded-device-shell-argv' }),
 });
+
+/** What `hdc` sends to the device shell: `SplitOptionAndCommand` in its `src/host/main.cpp`. */
+function hdcCommandLine(words: readonly string[]): string {
+  return words.map((word) => (word.includes(' ') ? `"${word}"` : word)).join(' ');
+}
 
 describe('deviceShellArgv', () => {
   it('renders safe words byte-identical and quotes injection vectors', () => {
@@ -51,6 +57,23 @@ describe('deviceShellArgv', () => {
     ]);
   });
 
+  it.skipIf(process.platform === 'win32')('carries every word through HDC to a shell', () => {
+    const marks = [...'\t\n~*?[]{}\';&|<>()#!$`"\\%=-'];
+    const words = [
+      ...marks,
+      ...marks.map((mark) => `a${mark}b`),
+      ...marks.map((mark) => `a ${mark} b`),
+      ' ',
+      '--flag',
+      '$HOME',
+      '$(echo x)',
+      `a b-c 😀中 ;$"'`,
+    ];
+    const [, ...rendered] = deviceShellArgv('hdc', 'shell', ['printf', String.raw`%s\0`, ...words]);
+    const output = execFileSync('sh', ['-c', hdcCommandLine(rendered)], { encoding: 'utf8' });
+    expect(output.split('\0').slice(0, -1)).toEqual(words);
+  });
+
   it('escapes what HDC double-quoting leaves live instead of quoting around it', () => {
     expect(
       deviceShellArgv('hdc', 'shell', ['am', 'force-stop', 'com.example.app'], ['-t', 'target']),
@@ -75,7 +98,7 @@ describe('deviceShellArgv', () => {
     ]);
     expect(deviceShellArgv('hdc', 'shell', [String.raw`C:\Users\me\app.apk`])).toEqual([
       'shell',
-      String.raw`C:\\Users\\me\\app.apk`,
+      String.raw`'C:\Users\me\app.apk'`,
     ]);
   });
 
