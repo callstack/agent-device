@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { test, vi } from 'vitest';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import { createCloudWebDriverCapabilities } from './capabilities.ts';
+import type { WebDriverClient } from './webdriver-client.ts';
+import { createWebDriverInteractor } from './webdriver-interactor.ts';
+
+function textEntryInteractor(signal?: AbortSignal, platform: 'ios' | 'android' = 'ios') {
+  const sendKeys = vi.fn(async (_text: string) => {});
+  const sendElementKeys = vi.fn(async (_id: string, _text: string) => {});
+  const interactor = createWebDriverInteractor({
+    client: {
+      performActions: async () => {},
+      releaseActions: async () => {},
+      activeElementReference: async () => 'none',
+      activeElement: async () => ({
+        id: 'field',
+        rect: { x: 0, y: 0, width: 100, height: 100 },
+      }),
+      clearElement: async () => {},
+      sendKeys,
+      sendElementKeys,
+    } as unknown as WebDriverClient,
+    backend: platform === 'ios' ? 'xctest' : 'android',
+    capabilities: createCloudWebDriverCapabilities({ provider: 'test', platform }),
+    signal,
+  });
+  return { interactor, sendKeys, sendElementKeys };
+}
+
+test('on iOS type and fill send one character per request with delayMs and one request without it', async () => {
+  const { interactor, sendKeys, sendElementKeys } = textEntryInteractor();
+
+  await interactor.type('a😀b', 1);
+  await interactor.type('a😀b', 0);
+  await interactor.fill(12, 24, 'a😀b', 1);
+  await interactor.fill(12, 24, 'a😀b');
+
+  // A paced fill addresses the field once; the rest goes to whatever holds focus.
+  assert.deepEqual(sendKeys.mock.calls, [['a'], ['😀'], ['b'], ['a😀b'], ['😀'], ['b']]);
+  assert.deepEqual(sendElementKeys.mock.calls, [
+    ['field', 'a'],
+    ['field', 'a😀b'],
+  ]);
+});
+
+test('on Android type and fill send the whole text in one request even with delayMs', async () => {
+  const { interactor, sendKeys, sendElementKeys } = textEntryInteractor(undefined, 'android');
+
+  await interactor.type('abc', 1);
+  await interactor.fill(12, 24, 'abc', 1);
+
+  assert.deepEqual(sendKeys.mock.calls, [['abc']]);
+  assert.deepEqual(sendElementKeys.mock.calls, [['field', 'abc']]);
+});
+
+test('a paced fill canceled between characters stops and counts the tap, clear, and characters', async () => {
+  const controller = new AbortController();
+  const reason = createRequestCanceledError({ command: 'fill' });
+  const { interactor, sendKeys, sendElementKeys } = textEntryInteractor(controller.signal);
+  sendKeys.mockImplementation(async (text) => {
+    if (text === 'b') controller.abort(reason);
+  });
+
+  await assert.rejects(interactor.fill(12, 24, 'abcd', 1), (error: AppError) => {
+    assert.equal(error.details?.reason, 'request_canceled');
+    assert.equal(error.details?.command, 'fill');
+    assert.equal(error.details?.dispatched, 'unknown');
+    assert.equal(error.details?.dispatchedSteps, 4);
+    return true;
+  });
+
+  assert.equal(sendElementKeys.mock.calls.length, 1);
+  assert.equal(sendKeys.mock.calls.length, 1);
+  assert.equal(reason.details?.dispatchedSteps, undefined);
+});
+
+test('a fill canceled before its first character sends no text', async () => {
+  const { interactor, sendElementKeys } = textEntryInteractor(AbortSignal.abort());
+
+  await assert.rejects(interactor.fill(12, 24, 'abcd'), (error: AppError) => {
+    assert.equal(error.details?.reason, 'request_canceled');
+    assert.equal(error.details?.dispatchedSteps, 2);
+    return true;
+  });
+
+  assert.equal(sendElementKeys.mock.calls.length, 0);
+});
+
+test('a character the driver refuses in a paced type keeps its error and counts the ones before it', async () => {
+  const { interactor, sendKeys } = textEntryInteractor();
+  sendKeys.mockImplementation(async (text) => {
+    if (text === 'c') throw new AppError('COMMAND_FAILED', 'keys refused', { status: 400 });
+  });
+
+  await assert.rejects(interactor.type('abcd', 1), (error: AppError) => {
+    assert.equal(error.message, 'keys refused');
+    assert.equal(error.details?.dispatchedSteps, 2);
+    return true;
+  });
+
+  assert.equal(sendKeys.mock.calls.length, 3);
+});

@@ -25,7 +25,7 @@ import type {
   CloudWebDriverPreparedSession,
   CloudWebDriverRuntimeOptions,
 } from './runtime.ts';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 
 /** Why a provider WebDriver session could not be allocated or cleaned up. */
 const WEBDRIVER_SESSION_REASONS = {
@@ -45,7 +45,6 @@ export type WebDriverProviderSession = Readonly<{
   lease: DeviceLease;
   device: DeviceInfo;
   client: WebDriverClient;
-  interactor: Interactor;
   prepared: CloudWebDriverPreparedSession;
   capabilities: CloudWebDriverProviderCapabilities;
   webDriverSessionId: string;
@@ -154,8 +153,16 @@ export class WebDriverSessionManager {
     return this.liveSession(this.entriesByLeaseId.get(leaseId));
   }
 
-  getInteractor(device: DeviceInfo): Interactor | undefined {
-    return this.findSessionForDevice(device)?.interactor;
+  getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor | undefined {
+    const session = this.findSessionForDevice(device);
+    if (!session) return undefined;
+    return createWebDriverInteractor({
+      client: session.client,
+      backend: snapshotBackendForPlatform(session.prepared.platform),
+      capabilities: session.capabilities,
+      targetId: session.device.id,
+      signal: runner?.signal,
+    });
   }
 
   heartbeat(lease: DeviceLease): Record<string, unknown> | undefined {
@@ -344,12 +351,6 @@ export class WebDriverSessionManager {
       capabilities,
       webDriverSessionId: session.sessionId,
       providerSessionId: prepared.providerSessionId ?? session.sessionId,
-      interactor: createWebDriverInteractor({
-        client,
-        backend: snapshotBackendForPlatform(prepared.platform),
-        capabilities,
-        targetId: device.id,
-      }),
     });
   }
 

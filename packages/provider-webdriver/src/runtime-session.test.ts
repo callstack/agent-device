@@ -160,6 +160,42 @@ test('cloud artifact lookup does not accept a provider session id without its le
   }
 });
 
+test('a canceled command stops the paced text it is typing into the session', async () => {
+  const controller = new AbortController();
+  const sent: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/session')) {
+      return jsonResponse({ value: { sessionId: 'wd-1', capabilities: {} } });
+    }
+    if (url.endsWith('/keys')) {
+      sent.push(...(JSON.parse(String(init?.body)) as { value: string[] }).value);
+      controller.abort();
+    }
+    return jsonResponse({ value: null });
+  };
+  const runtime = makeRuntime({ platform: 'ios' });
+  const lease = makeLease();
+
+  try {
+    await runtime.leaseLifecycle.allocate!(lease);
+    const [device] = (await runtime.deviceInventoryProvider({
+      leaseProvider: 'webdriver-test',
+      leaseId: lease.leaseId,
+    }))!;
+    await assert.rejects(
+      runtime.getInteractor(device!, { signal: controller.signal })!.type('abc', 1),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.details?.reason === 'request_canceled' &&
+        error.details?.dispatchedSteps === 1,
+    );
+    assert.deepEqual(sent, ['a']);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 function makeRuntime(overrides: Partial<CloudWebDriverRuntimeOptions> = {}) {
   return createCloudWebDriverRuntime({
     clientVersion: 'test',
