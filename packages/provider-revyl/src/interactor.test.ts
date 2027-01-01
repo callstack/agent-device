@@ -308,6 +308,66 @@ test('scroll dispatches the planned finger path as one drag', async () => {
   assert.equal('durationMs' in report, false);
 });
 
+/** A live session whose `health` reports `opened` while it opens and `turned` from then on. */
+async function turnedInteractor(
+  platform: 'ios' | 'android',
+  opened: { screen_width: number; screen_height: number },
+  turned: Partial<typeof opened>,
+) {
+  let screen: Partial<typeof opened> = opened;
+  const live = await liveInteractor(platform, {
+    respond: {
+      'GET /api/v1/execution/device-proxy/run-1/health': () => ({
+        body: { status: 'ok', device_connected: true, platform, ...screen },
+      }),
+    },
+  });
+  screen = turned;
+  return live;
+}
+
+const IPHONE_UPRIGHT = { screen_width: 440, screen_height: 956 };
+const IPHONE_TURNED = { screen_width: 956, screen_height: 440 };
+
+test('an iOS scroll after a rotation is planned in the turned screen', async () => {
+  const { fixture, interactor } = await turnedInteractor('ios', IPHONE_UPRIGHT, IPHONE_TURNED);
+  await interactor.scroll?.('down');
+
+  assert.deepEqual(fixture.bodyFor('drag'), {
+    start_x: 478,
+    start_y: 352,
+    end_x: 478,
+    end_y: 88,
+  });
+});
+
+test('an iOS scroll after a rotation stays inside a container on the right half', async () => {
+  const { fixture, interactor } = await turnedInteractor('ios', IPHONE_UPRIGHT, IPHONE_TURNED);
+  await interactor.scroll?.('down', {
+    containerRect: { x: 500, y: 60, width: 300, height: 340 },
+  });
+
+  assert.equal(fixture.bodyFor('drag').start_x, 650);
+});
+
+test('an iOS scroll uses the size from open when health stops reporting one', async () => {
+  const { fixture, interactor } = await turnedInteractor('ios', IPHONE_UPRIGHT, {});
+  await interactor.scroll?.('down');
+
+  assert.equal(fixture.bodyFor('drag').start_x, 220);
+});
+
+test('an Android scroll after a rotation keeps the upright screen size', async () => {
+  const { fixture, interactor } = await turnedInteractor(
+    'android',
+    { screen_width: 1080, screen_height: 2400 },
+    { screen_width: 2400, screen_height: 1080 },
+  );
+  await interactor.scroll?.('down');
+
+  assert.equal(fixture.bodyFor('drag').start_x, 540);
+});
+
 test('a scroll that names a duration sends it when the worker takes one', async () => {
   const { fixture, interactor } = await liveInteractor('ios', { dragDuration: true });
   const report = (await interactor.scroll?.('down', { pixels: 300, durationMs: 900 })) as Record<

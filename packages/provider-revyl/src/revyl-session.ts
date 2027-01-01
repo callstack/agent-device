@@ -602,7 +602,7 @@ export async function stopRevylSession(client: RevylClient, sessionId: string): 
   await client.stopDeviceSession(sessionId);
 }
 
-function readRevylScreenSize(health: RevylWorkerHealth): RevylScreenSize | undefined {
+export function readRevylScreenSize(health: RevylWorkerHealth): RevylScreenSize | undefined {
   const { screen_width: width, screen_height: height } = health;
   if (
     typeof width !== 'number' ||
