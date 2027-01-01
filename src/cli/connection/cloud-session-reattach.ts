@@ -28,7 +28,8 @@ type CloudAccess = Parameters<typeof fetchCloudRelease>[1];
 /**
  * Requests a fresh attachment for an existing booking by id. Only `attach=1` rotates the scoped
  * token; a status lookup does not. `attachMode` asks for the attachment form the installed plugin
- * declares. The answer must name the same booking, platform and plugin. Its deadline may move earlier, never later.
+ * declares. The answer must name the same booking, platform and plugin. Its deadline may move
+ * earlier, never later.
  */
 export async function reattachCloudSession(
   access: CloudAccess,

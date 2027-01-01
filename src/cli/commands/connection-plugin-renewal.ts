@@ -20,6 +20,7 @@ import {
   type PluginCloudAttachment,
 } from '../connection/cloud-attachment-schema.ts';
 import {
+  bookingDeadline,
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_REASONS,
   readCloudConnection,
@@ -173,7 +174,7 @@ export async function renewPluginAttachment(renewal: PluginRenewal): Promise<voi
       id: binding.id,
       platform,
       plugin: binding.plugin,
-      deadlineAt: binding.deadlineAt,
+      deadlineAt: bookingDeadline(record, binding),
       ...(attachMode ? { attachMode } : {}),
     },
     budget.signal,

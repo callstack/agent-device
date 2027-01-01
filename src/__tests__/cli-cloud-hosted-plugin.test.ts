@@ -378,6 +378,49 @@ test('a renewal that returns an earlier booking end saves it before the new daem
   expect(readCloudConnection(location)?.deadlineAt).toBe(deadlineAt);
 });
 
+test('a retry of an interrupted renewal never moves the saved booking end later', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const original = Date.parse(hostedDevice.deadlineAt);
+  const answer = (end: number) => {
+    const deadlineAt = new Date(end).toISOString();
+    const session = pluginSession(renewedToken);
+    return Response.json({
+      ...session,
+      deadlineAt,
+      attach: { ...session.attach, expiresAt: deadlineAt },
+    });
+  };
+  const earlier = original - 1_800_000;
+  const cloud = stubCloud([answer(earlier), answer(original - 900_000)]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const { generation } = readCloudConnection(location)!;
+  const expired = { ...pluginSession().attach, kind: 'plugin' as const };
+  expired.expiresAt = new Date(0).toISOString();
+  replacePluginAttachment(location, generation, expired, 1);
+
+  // The renewal stops after it saved the earlier end, before it replaced the attachment.
+  const rename = fs.renameSync;
+  const interrupted = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (to === cloudAttachmentPath(location)) throw new Error('interrupted');
+    rename(from, to);
+  });
+  expect((await runCliCapture(connect, { env })).code).toBe(1);
+  interrupted.mockRestore();
+  const saved = { deadlineAt: new Date(earlier).toISOString(), attachmentRefresh: { revision: 2 } };
+  expect(readCloudConnection(location)).toMatchObject(saved);
+
+  const retried = await runCliCapture(connect, { env });
+  expect(JSON.parse(retried.stdout).error.details.reason).toBe('cloud_session_invalid');
+  expect(cloud.filter(({ url }) => url.searchParams.get('attach') === '1')).toHaveLength(2);
+  expect(savedAttachment(location)).toMatchObject({ revision: 1, attach: { token } });
+  expect(readCloudConnection(location)).toMatchObject(saved);
+
+  vi.useFakeTimers({ toFake: ['Date'], now: earlier + 1_000 });
+  const ended = await runCliCapture(connect, { env });
+  expect(JSON.parse(ended.stdout).error.details.reason).toBe('cloud_session_ended');
+});
+
 test('a rejected scoped credential renews once by booking id and the retry uses the new revision', async () => {
   const { env } = fixtureEnv();
   const location = locationOf(env);

@@ -39,6 +39,7 @@ import {
 } from '../connection/cloud-attachment.ts';
 import { stopHostedPluginDaemon } from '../connection/cloud-plugin-attachment.ts';
 import {
+  bookingDeadline,
   cloudConnectionUnavailable,
   cloudRequestFingerprint,
   CLOUD_CONNECTION_FORGET_HINT,
@@ -943,9 +944,9 @@ async function revalidateHostedConnection(
   if (!state || !binding || !record)
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   requireConnectionTarget(params.flags, state.target);
-  // An elapsed booking can no longer be renewed or verified.
-  if (Date.parse(binding.deadlineAt) <= Date.now()) throw cloudSessionEnded();
-  budget.limitTo(budget.elapsedMs() + Math.max(0, Date.parse(binding.deadlineAt) - Date.now()));
+  const remainingMs = Date.parse(bookingDeadline(record, binding)) - Date.now();
+  if (remainingMs <= 0) throw cloudSessionEnded();
+  budget.limitTo(budget.elapsedMs() + remainingMs);
   const renewal = { location, state, binding, access: options.access, params, budget, timings };
   const plugin = binding.transport === 'plugin';
   const settled = plugin ? await settlePluginAttachment(renewal) : undefined;
