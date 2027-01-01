@@ -43,7 +43,7 @@ agent-device open "$apk" --platform android --serial "apksim:$name" --session "$
 
 ### Local · iOS Simulator
 
-On a Mac, prefer SimLock. Check `simlock status --json` for capacity.
+On a Mac, prefer Simlock. Check `simlock status --json` for capacity.
 Use a distinct requester per worker and save each grant privately. Start the deadline at grant time.
 
 ```bash
@@ -51,8 +51,8 @@ simlock lease --platform ios --device "$model" --mode slim --agent-id "$name" --
 ```
 
 Read the UDID from `device.driverDeviceId` and the set from `environment.SIMLOCK_IOS_DEVICE_SET`.
-Pass `--ios-simulator-device-set "$set"` on every SimLock device command, including cleanup.
-Without SimLock, use `simslim on "$udid"` on a fresh disposable simulator per worker and omit the device-set flag.
+Pass `--ios-simulator-device-set "$set"` on every Simlock device command, including cleanup.
+Without Simlock, use `simslim on "$udid"` on a fresh disposable simulator per worker and omit the device-set flag.
 Never modify personal simulators. If the journey needs disabled services, use full mode instead.
 
 ```bash
@@ -106,7 +106,7 @@ Reserve 30 seconds for cleanup within the lease or five-minute local run.
 ## Finish
 
 Even on failure or interruption, stop workers and run `agent-device close --session "$name"` for each opened app.
-Release each owned SimLock grant with `simlock release "$leaseId"` using `lease.id`, even if install or close fails.
+Release each owned Simlock grant with `simlock release "$leaseId"` using `lease.id`, even if install or close fails.
 Remove only disposable simulators created by this run.
 For every owned hosted booking attempt, always run `agent-device disconnect --session "$name"`, even if close fails.
 If a stop is still pending, retry disconnect until it reports released.
