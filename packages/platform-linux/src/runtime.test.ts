@@ -385,6 +385,7 @@ function expectLinuxNavigationAndKeyboardFacts(
     'awaitAlert',
     'acceptAlert',
     'dismissAlert',
+    'addMedia',
   ] as const) {
     expect(binding.facts.operations[operation]).toEqual({
       available: false,

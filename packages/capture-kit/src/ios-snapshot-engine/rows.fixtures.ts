@@ -49,3 +49,49 @@ export const legitimatelyLabeledCellNodes: RawSnapshotNode[] = [
   },
   { index: 2, depth: 2, parentIndex: 1, type: 'StaticText', label: 'Research details' },
 ];
+
+const listRowRect = { x: 16, y: 572, width: 370, height: 56 };
+
+export function buttonRowNodes(
+  row: Partial<RawSnapshotNode>,
+  button: Partial<RawSnapshotNode>,
+): RawSnapshotNode[] {
+  return [
+    {
+      index: 0,
+      depth: 0,
+      type: 'Application',
+      label: 'Example',
+      rect: { x: 0, y: 0, width: 402, height: 874 },
+    },
+    {
+      index: 1,
+      depth: 1,
+      parentIndex: 0,
+      type: 'Cell',
+      enabled: true,
+      hittable: true,
+      rect: listRowRect,
+      ...row,
+    },
+    {
+      index: 2,
+      depth: 2,
+      parentIndex: 1,
+      type: 'Button',
+      label: 'Plan',
+      enabled: true,
+      hittable: button.enabled !== false,
+      rect: listRowRect,
+      ...button,
+    },
+    {
+      index: 3,
+      depth: 3,
+      parentIndex: 2,
+      type: 'StaticText',
+      label: 'Plan',
+      rect: { x: 32, y: 588, width: 33, height: 24 },
+    },
+  ];
+}

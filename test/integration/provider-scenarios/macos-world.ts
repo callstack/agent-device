@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type { AppleRunnerProvider } from '@agent-device/apple-runner';
 import type { AppleRunnerScreenRecordingTransport } from '../../../src/platform-runtime-screen-recording-apple-runner-transport.ts';
@@ -5,6 +6,7 @@ import { PROVIDER_SCENARIO_MACOS } from './fixtures.ts';
 import { createProviderScenarioHarness, type ProviderScenarioHarness } from './harness.ts';
 import { createRecordingAppleToolProvider, type FlatToolCall } from './providers.ts';
 import { validPng } from './assertions.ts';
+import type { ProviderScenarioProviderEntry, ProviderScenarioTranscript } from './transcript.ts';
 
 export type MacOsDesktopWorld = {
   daemon: ProviderScenarioHarness;
@@ -63,6 +65,118 @@ export async function createMacOsDesktopWorld(
     appleTool,
     close: async () => await daemon.close(),
   };
+}
+
+/** One exact request the scripted XCTest runner answers for the System Settings session. */
+function macOsSettingsRunnerEntry(
+  request: { command: string } & Record<string, unknown>,
+  result: () => Record<string, unknown> = () => ({}),
+): ProviderScenarioProviderEntry {
+  return {
+    command: `macos.runner.${request.command}`,
+    deviceId: PROVIDER_SCENARIO_MACOS.id,
+    platform: 'apple',
+    request: { ...request, appBundleId: 'com.apple.systempreferences' },
+    result,
+  };
+}
+
+/** Every capture must name the session app and carry no option besides `interactiveOnly`. */
+export function assertMacOsSettingsSnapshotRequests(transcript: ProviderScenarioTranscript): void {
+  const requests = transcript.calls
+    .filter((call) => call.command === 'macos.runner.snapshot')
+    // The runner receives JSON, which drops the options the daemon leaves undefined.
+    .map((call) => JSON.parse(JSON.stringify(call.request)) as Record<string, unknown>);
+  assert.ok(requests.length > 0, 'Expected the app session to capture snapshots');
+  for (const { interactiveOnly: _, ...request } of requests) {
+    assert.deepEqual(request, {
+      command: 'snapshot',
+      appBundleId: 'com.apple.systempreferences',
+    });
+  }
+}
+
+/**
+ * The System Settings window as the scripted XCTest runner serves it to an app session. Only the
+ * exact text-entry requests change the search field, so a later capture shows what reached the
+ * runner.
+ */
+export function macOsSettingsWindowRunnerEntries(): ProviderScenarioProviderEntry[] {
+  let searchText = '';
+  return [
+    {
+      command: 'macos.runner.snapshot',
+      deviceId: PROVIDER_SCENARIO_MACOS.id,
+      platform: 'apple',
+      repeat: true,
+      result: () => ({ nodes: settingsWindowNodes(searchText), truncated: false }),
+    },
+    macOsSettingsRunnerEntry({ command: 'tap', x: 110, y: 74 }),
+    macOsSettingsRunnerEntry({ command: 'tap', x: 110, y: 124 }),
+    macOsSettingsRunnerEntry(
+      { command: 'type', text: 'blue', delayMs: 0, textEntryMode: 'append' },
+      () => {
+        searchText += 'blue';
+        return {};
+      },
+    ),
+    macOsSettingsRunnerEntry(
+      { command: 'type', x: 110, y: 74, text: 'Wi-Fi', delayMs: 0, textEntryMode: 'replace' },
+      () => {
+        searchText = 'Wi-Fi';
+        return {};
+      },
+    ),
+    macOsSettingsRunnerEntry({ command: 'gestureViewport' }, () => ({
+      x: 0,
+      y: 0,
+      x2: 800,
+      y2: 600,
+    })),
+    macOsSettingsRunnerEntry({
+      command: 'drag',
+      x: 500,
+      y: 500,
+      x2: 500,
+      y2: 200,
+      durationMs: 100,
+    }),
+  ];
+}
+
+function settingsWindowNodes(searchText: string) {
+  return [
+    {
+      index: 0,
+      type: 'Application',
+      label: 'System Settings',
+      rect: { x: 0, y: 0, width: 800, height: 600 },
+    },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'SearchField',
+      label: 'Search',
+      value: searchText,
+      hittable: true,
+      rect: { x: 20, y: 60, width: 180, height: 28 },
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      type: 'Button',
+      label: 'General',
+      hittable: true,
+      rect: { x: 20, y: 100, width: 180, height: 48 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      type: 'Button',
+      hittable: true,
+      rect: { x: 300, y: 100, width: 20, height: 20 },
+    },
+  ];
 }
 
 function runScriptedMacOsHelper(args: readonly string[]): {

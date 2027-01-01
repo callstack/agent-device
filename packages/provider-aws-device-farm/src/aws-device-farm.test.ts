@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, test, vi } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import {
@@ -12,6 +13,8 @@ import {
   type AwsDeviceFarmRemoteAccessSession,
 } from './aws-device-farm.ts';
 import { buildCloudWebDriverBaseCapabilities } from '@agent-device/provider-webdriver/plugin';
+
+vi.mock('node:timers/promises', { spy: true });
 
 const ARN = 'arn:aws:devicefarm:us-west-2:1:session/pending';
 
@@ -60,22 +63,26 @@ test('a canceled request stops the remote-access session mid-startup', async () 
   assert.deepEqual(client.stopped, [ARN]);
 });
 
-// The daemon's allocation deadline caps the startup wait so a client that
-// stops waiting at that deadline never abandons a still-polling daemon.
-test('the allocation deadline caps the startup wait below its own default', async () => {
-  const client = fakeClient({ status: 'PENDING' });
-  const prepare = createAwsDeviceFarmPrepareSession({
-    ...baseOptions(client),
-    startupTimeoutMs: 60_000,
-    pollIntervalMs: 5,
+test('startup keeps the normal poll interval until only a partial interval remains', async () => {
+  let now = 1_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const pause = vi.mocked(sleep).mockClear();
+  pause.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+  const observations = [1_000, 6_025, 6_100];
+  const client = fakeClient({ status: 'PENDING' }, () => {
+    now = observations.shift() ?? assert.fail('unexpected poll');
   });
-  const startedAt = Date.now();
+  const prepare = createAwsDeviceFarmPrepareSession(baseOptions(client));
 
   await assert.rejects(
-    () => prepare({ lease: makeLease(), req: { deadline: Date.now() + 40 }, base: baseSession() }),
+    prepare({ lease: makeLease(), req: { deadline: 6_100 }, base: baseSession() }),
     /Timed out waiting for AWS Device Farm/,
   );
-  assert.ok(Date.now() - startedAt < 5_000, 'the wait must end at the deadline, not the default');
+  assert.deepEqual(
+    pause.mock.calls.map(([ms]) => ms),
+    [5_000, 75],
+  );
+  assert.deepEqual(observations, []);
   assert.deepEqual(client.stopped, [ARN]);
 });
 

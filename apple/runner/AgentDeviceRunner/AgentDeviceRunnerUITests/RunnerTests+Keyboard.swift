@@ -38,11 +38,20 @@ struct RunnerKeyboardPress: Codable {
 
 /// Keyboard coverage read from the capture's complete pre-projection root snapshot on iOS XCTest.
 /// Visible frames include the input assistant and share the nodes' normalized coordinate space.
-/// A complete scan with no keyboard establishes absence; projected or partial trees never do.
+/// A complete scan with no on-screen keyboard or assistant establishes absence on the wire.
 enum RunnerKeyboardBandFact: Equatable {
   case visible(CGRect)
   case absent
+  // A captured keyboard has usable geometry outside the viewport; focus can remain in its field.
+  case offscreen
   case unmeasurable(String)
+
+  var allowsFocusedInputRecovery: Bool {
+    switch self {
+    case .visible, .offscreen: return true
+    case .absent, .unmeasurable: return false
+    }
+  }
 
   var payload: KeyboardBandFactPayload {
     switch self {
@@ -58,7 +67,7 @@ enum RunnerKeyboardBandFact: Equatable {
         reason: nil,
         treeBound: true
       )
-    case .absent:
+    case .absent, .offscreen:
       return KeyboardBandFactPayload(kind: "absent", frame: nil, reason: nil, treeBound: true)
     case .unmeasurable(let reason):
       return KeyboardBandFactPayload(kind: "unmeasurable", frame: nil, reason: reason)
@@ -68,14 +77,14 @@ enum RunnerKeyboardBandFact: Equatable {
   var logKind: String {
     switch self {
     case .visible: return "visible"
-    case .absent: return "absent"
+    case .absent, .offscreen: return "absent"
     case .unmeasurable: return "unmeasurable"
     }
   }
 
   var logReason: String {
     switch self {
-    case .visible, .absent: return "-"
+    case .visible, .absent, .offscreen: return "-"
     case .unmeasurable(let reason): return reason
     }
   }
@@ -152,12 +161,22 @@ extension RunnerTests {
 #endif
   }
 
+  @MainActor
+  private func keyboardDisplayFrame(viewport: SnapshotViewport) -> CGRect? {
+    guard case .reported(_, let interfaceOrientation) = viewport else { return nil }
+    let size = requestLitPanel.map { CGSize(width: $0.widthPt, height: $0.heightPt) } ?? commandSoleScreenSize()
+    return SurfaceGeometry.panelFrame(nativeSize: size, orientation: interfaceOrientation)
+  }
+
+  @MainActor
   private func keyboardBandFact(snapshot: XCUIElementSnapshot, viewport: SnapshotViewport) -> RunnerKeyboardBandFact {
     // A live exists/frame pair can race keyboard dismissal after the tree was captured.
     var pending: [(XCUIElementSnapshot, SnapshotGeometrySpace, String?)] = [(snapshot, .appOrientation, nil)]
-    var keyboardFrame: CGRect?
+    var keyboardFrame = CGRect.null
     var assistantFrame = CGRect.null
-    var sawKeyboard = false
+    var sawUnusableKeyboard = false
+    var sawOffscreenKeyboard = false
+    let displayFrame = keyboardDisplayFrame(viewport: viewport)
     while let (node, inheritedSpace, parentType) = pending.popLast() {
       let type = elementTypeName(node.elementType)
       let space = SnapshotGeometrySpace.space(
@@ -167,25 +186,32 @@ extension RunnerTests {
         inheritedFrom: inheritedSpace,
         viewport: viewport
       )
+      pending.append(contentsOf: node.children.map { ($0, space, type) })
+      let isKeyboard = node.elementType == .keyboard
+      guard isKeyboard || SnapshotKeyboardSurface.isInputAssistant(type: type, identifier: node.identifier) else { continue }
       let frame = space.orientedFrame(of: node.frame)
-      if node.elementType == .keyboard {
-        sawKeyboard = true
-        // A stale keyboard in another window must not hide a valid captured keyboard.
-        if SnapshotGeometry.isPositiveFinite(node.frame), SnapshotGeometry.isPositiveFinite(frame) {
-          keyboardFrame = keyboardFrame.map { $0.union(frame) } ?? frame
-        }
-      } else if SnapshotKeyboardSurface.isInputAssistant(type: type, identifier: node.identifier),
-        SnapshotGeometry.isPositiveFinite(node.frame), SnapshotGeometry.isPositiveFinite(frame) {
+      guard SnapshotGeometry.isPositiveFinite(node.frame), SnapshotGeometry.isPositiveFinite(frame) else {
+        if isKeyboard { sawUnusableKeyboard = true }
+        continue
+      }
+      // A minimized keyboard can still have a full-sized frame just below the display.
+      if let bounds = displayFrame, !SnapshotGeometry.isPositiveFinite(frame.intersection(bounds)) {
+        if isKeyboard { sawOffscreenKeyboard = true }
+        continue
+      }
+      if isKeyboard {
+        keyboardFrame = keyboardFrame.union(frame)
+      } else {
         assistantFrame = assistantFrame.union(frame)
       }
-      pending.append(contentsOf: node.children.map { ($0, space, type) })
     }
-    guard let keyboardFrame else {
-      return sawKeyboard
-        ? .unmeasurable(RunnerKeyboardBandReason.unusableFrame)
-        : runnerKeyboardBandFact(exists: false, frame: .zero)
+    if keyboardFrame.isNull && sawUnusableKeyboard {
+      return .unmeasurable(RunnerKeyboardBandReason.unusableFrame)
     }
-    return runnerKeyboardBandFact(exists: true, frame: keyboardFrame.union(assistantFrame))
+    if !keyboardFrame.isNull || (sawOffscreenKeyboard && !assistantFrame.isNull) {
+      return runnerKeyboardBandFact(exists: true, frame: keyboardFrame.union(assistantFrame))
+    }
+    return sawOffscreenKeyboard ? .offscreen : .absent
   }
 }
 

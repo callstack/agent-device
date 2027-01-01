@@ -199,13 +199,7 @@ export async function resolveMaestroSwipeOperation(
 
   const target = await resolveMaestroTarget(
     authored.from,
-    {
-      purpose: 'swipe',
-      timeoutMs:
-        'optional' in request.command && request.command.optional === true
-          ? MAESTRO_COMPATIBILITY_PRESETS.command.optionalTargetLookupTimeoutMs
-          : MAESTRO_COMPATIBILITY_PRESETS.command.targetLookupTimeoutMs,
-    },
+    { purpose: 'swipe', timeoutMs: request.targetTimeoutMs },
     request,
     operations,
   );

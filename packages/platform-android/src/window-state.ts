@@ -9,7 +9,8 @@ import {
   ANDROID_RESUMED_ACTIVITY_MARKERS,
   ANDROID_WINDOW_FOCUS_DUMPS,
   clearAndroidBlockingDialogObservation,
-  parseAndroidComponent,
+  dumpMarkerPattern,
+  parseAndroidForegroundInDumpOrder,
   parseAndroidResumedActivity,
   readAndroidBlockingDialogFocus,
 } from './app-parsers.ts';
@@ -46,7 +47,7 @@ const ANDROID_WINDOW_QUESTIONS = {
   // answered: a system window (the notification shade, say) owns the focus but not the foreground.
   foreground: {
     tiers: [ANDROID_WINDOW_FOCUS_DUMPS, ANDROID_RESUMED_ACTIVITY_DUMPS],
-    section: markerSectionPattern(ANDROID_FOCUS_MARKERS),
+    section: dumpMarkerPattern(ANDROID_FOCUS_MARKERS),
   },
   // Which activity AMS reports resumed: the authority for `am kill`, which reaps on process
   // state rather than input focus. WMS focus can lag activity resume after `launchApp`, name a
@@ -54,24 +55,17 @@ const ANDROID_WINDOW_QUESTIONS = {
   // (IME, dialog), so the kill precondition asks this rather than `foreground`.
   resumedActivity: {
     tiers: [ANDROID_RESUMED_ACTIVITY_DUMPS],
-    section: markerSectionPattern(ANDROID_RESUMED_ACTIVITY_MARKERS),
+    section: dumpMarkerPattern(ANDROID_RESUMED_ACTIVITY_MARKERS),
   },
   // Whether a blocking dialog owns the focus: only the focused-window line can carry that title,
   // and only the window dumps print it.
   blockingDialog: {
     tiers: [ANDROID_WINDOW_FOCUS_DUMPS],
-    section: markerSectionPattern([ANDROID_FOCUSED_WINDOW_MARKER]),
+    section: dumpMarkerPattern([ANDROID_FOCUSED_WINDOW_MARKER]),
   },
 } as const satisfies Record<string, AndroidWindowQuestion>;
 
 type AndroidWindowQuestionName = keyof typeof ANDROID_WINDOW_QUESTIONS;
-
-// Two questions about the same markers: which component the focus line names (text order, the
-// legacy foreground parse), and whether the dump prints a focus section at all.
-const ANDROID_FOCUS_LINE = new RegExp(
-  `(?:${ANDROID_FOCUS_MARKERS.map(escapeRegExp).join('|')})(.*)$`,
-  'gm',
-);
 
 /**
  * Per serial and per question, whether each dump variant has EVER been seen to print the section
@@ -129,7 +123,7 @@ export async function getAndroidAppState(
   read: AndroidWindowDumpReader = createAndroidWindowDumpReader(device),
 ): Promise<AppStateRuntimeResult> {
   for (const args of orderAndroidWindowDumps(device, 'foreground')) {
-    const state = parseLegacyAndroidForegroundApp(await read(args));
+    const state = parseAndroidForegroundInDumpOrder(await read(args));
     if (state) return state;
   }
   return {};
@@ -228,20 +222,4 @@ function orderAndroidWindowDumpTier(
 
 function androidWindowDumpMemoKey(name: AndroidWindowQuestionName, command: string): string {
   return `${name} ${command}`;
-}
-
-function markerSectionPattern(markers: readonly string[]): RegExp {
-  return new RegExp(markers.map(escapeRegExp).join('|'));
-}
-
-function escapeRegExp(value: string): string {
-  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-}
-
-function parseLegacyAndroidForegroundApp(text: string): AppStateRuntimeResult | null {
-  for (const match of text.matchAll(ANDROID_FOCUS_LINE)) {
-    const component = parseAndroidComponent(match[1] ?? '');
-    if (component) return component;
-  }
-  return null;
 }

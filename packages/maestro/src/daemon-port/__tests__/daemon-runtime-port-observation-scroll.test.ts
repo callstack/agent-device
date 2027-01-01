@@ -47,6 +47,7 @@ test('fails scrollUntilVisible when the target stays absent', async () => {
       },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toMatchObject({
@@ -104,6 +105,7 @@ test('scrolls until the target is fully visible in the screen viewport', async (
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -163,6 +165,7 @@ test('uses Maestro swipeFromCenter semantics inside the visible vertical contain
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -235,6 +238,7 @@ test('ignores a larger scroll container that does not intersect the application 
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -299,6 +303,7 @@ test("prefers the target's visible nested scroll container over its visible ance
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -351,6 +356,7 @@ test('does not treat a target larger than the viewport as fully visible', async 
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 

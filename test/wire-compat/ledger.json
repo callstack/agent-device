@@ -161,7 +161,7 @@
     "packages/remote/src/daemon-artifacts.ts#DownloadRemoteArtifactParams": "sha256:c56b0b77a5aa7744f6203599d4a60fc8dd23d63f831c8d5ac550fd83cf167e5e",
     "packages/remote/src/daemon-artifacts.ts#buildDaemonArtifactUrl": "sha256:06dcde057809b507f70f7bb5cdef9bde6515be84b67e45865cf19e70b8636208",
     "packages/remote/src/daemon-artifacts.ts#downloadRemoteArtifact": "sha256:3f3b6c01601c54ab2c76c8cb0946de623da4d24ba32254c75ae8a3993f66adcf",
-    "packages/remote/src/daemon-artifacts.ts#isRemoteDaemon": "sha256:0f6a714c5f60ce4e8548d811b516d8b6241eca9f7e5414733732da395b8a00e7",
+    "packages/remote/src/daemon-artifacts.ts#isRemoteDaemon": "sha256:a8fedb3465a7e87356ae2f54390bd740994ef4e6ee92e8c889de3947ec8c83e5",
     "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:ec5fba6dc0c74701c058bd72f3797b907574b51d73816cfa686985e0bf3bc794",
     "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath": "sha256:5ce73fdf74d196068c41c8637c8b87f5e05b8942e5697ab2b343e5a029a810ea",
     "packages/remote/src/daemon-artifacts.ts#resolveOrdinaryArtifactFallbackPath": "sha256:e8b1cb5243194e1d4fc7e376979ca5aae3aaf55cfdd33102e1410b2033fb3a4f",
@@ -786,6 +786,11 @@
       "declaration": "packages/remote/src/artifact-download.ts#requestRemoteArtifact",
       "digest": "sha256:f42118c70a3269fef52cdd88cd341738b0ea296f69f2f7304702f8d73e877aa5",
       "rationale": "The optional client-local callback checks ownership after the connection is prepared and holds admission through header write completion. The response is read outside admission. A refusal before send skips local file cleanup. The method, path, headers, status and body framing are unchanged. #5839 adds a reason to the client-local timeout error."
+    },
+    {
+      "declaration": "packages/remote/src/daemon-artifacts.ts#isRemoteDaemon",
+      "digest": "sha256:a8fedb3465a7e87356ae2f54390bd740994ef4e6ee92e8c889de3947ec8c83e5",
+      "rationale": "The return type is now a type guard, so callers read the base URL without an assertion. The check itself is unchanged, and so are the requests and responses."
     }
   ]
 }

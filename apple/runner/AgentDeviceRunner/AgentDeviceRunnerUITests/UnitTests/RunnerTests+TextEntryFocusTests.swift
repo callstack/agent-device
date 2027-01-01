@@ -208,6 +208,36 @@ extension RunnerTests {
     XCTAssertNil(try clearTextInput(app: app, reader: &reader, endsEntry: true))
   }
 
+  // The live value is the same for an empty field and for one whose text is its placeholder string.
+  @MainActor
+  func testFillTellsTextThatReadsLikeThePlaceholderFromAnEmptyField() throws {
+    for (prefilled, text) in [(true, ""), (true, "hello"), (true, "seedvalue"), (false, ""), (false, "hello"), (false, "seedvalue")] {
+      let field = try launchTextEntryWitness(
+        prefilled: prefilled, extra: ["--agent-device-text-entry-witness-placeholder"]
+      )
+      defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+      XCTAssertEqual(field.value as? String, "seedvalue")
+
+      let counts = try assertWitnessEntry(field, text: text)
+
+      XCTAssertEqual(counts.selections > 0, prefilled, "prefilled=\(prefilled) text=\(text)")
+    }
+  }
+
+  @MainActor
+  func testClearThatLeavesThePlaceholderStringIsUnconfirmed() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: [
+      "--agent-device-text-entry-witness-placeholder", "--agent-device-text-entry-witness-refuse-edits",
+    ])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+
+    let response = try executeWitnessEntry(field, text: "")
+
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(response.data?.verification, "unconfirmed")
+    XCTAssertEqual(response.data?.after, "seedvalue")
+  }
+
   @MainActor
   func testClearUsesTheRefreshedFieldAndValueTogether() throws {
     let field = try launchTextEntryWitness(prefilled: true)

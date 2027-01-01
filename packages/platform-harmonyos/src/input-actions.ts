@@ -13,6 +13,7 @@ import type { HarmonyHdcRunner } from './hdc.ts';
 import { invalidateHarmonyGestureViewport, readHarmonyGestureViewport } from './snapshot.ts';
 
 const DEFAULT_SCROLL_VELOCITY_PX_PER_SECOND = 300;
+const KEYCODE_ENTER = 2054;
 
 export async function pressHarmony(
   hdc: HarmonyHdcRunner,
@@ -163,7 +164,7 @@ export async function pressHarmonyKeyboardKey(
     await backHarmony(hdc, device);
     return;
   }
-  await hdc.runShell(device, ['uitest', 'uiInput', 'keyEvent', key]);
+  await hdc.runShell(device, ['uitest', 'uiInput', 'keyEvent', KEYCODE_ENTER]);
 }
 
 export async function setHarmonyOrientation(

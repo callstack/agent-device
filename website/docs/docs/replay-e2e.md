@@ -141,7 +141,7 @@ A `#` only starts a comment at the beginning of a line. A scroll line carries `-
 
 An `is` step also keeps `--raw`, `--depth` and `--scope`. For example, `is visible id="checkout" --scope Cart` checks the Cart subtree. `is absent` requires a full-depth, unscoped capture.
 
-In `find`, `wait` and `is` steps, quote text that looks like a flag and leave the flags themselves unquoted. For example, `find text "--first" exists` checks for the text `--first` without clicking. `wait text "--raw" 2500` waits up to 2500 ms for the text `--raw`. In `is text id="status" "--raw" --raw`, the quoted value is the expected text and the final flag requests a raw capture.
+In `find`, `wait`, `is`, `type`, `fill`, `press`, `click`, `swipe`, `gesture`, `keyboard` and `fold` steps, quote text that looks like a flag and leave the flags themselves unquoted. For example, `type "--delay-ms" 50 --delay-ms 5` types `--delay-ms 50` with a 5 ms delay between characters.
 
 In a `.ad` script, `wait text "@e12-s3"` searches for the literal substring `@e12-s3`. A reference target such as `wait @e12-s3` replays as `wait @e12` because the generation belongs to the session that issued the ref.
 

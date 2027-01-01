@@ -61,11 +61,13 @@ export const OFFSCREEN_TARGET_SNAPSHOT_SAMPLE = {
 @e8 [cell] "Screen Time"`,
 };
 
-// Never-settled press: success response, no diff, NEVER_SETTLED_HINT attached.
+// Never-settled press: success response, no diff, changing nodes + NEVER_SETTLED_HINT attached.
 export const NOT_SETTLED_SAMPLE = {
   command: 'agent-device press @e12 --settle',
   output: `Tapped @e12 (166, 240)
 not settled after 10000ms
+changing nodes (1):
+~ "Tick 35"
 hint: The UI kept changing for the whole settle budget (animation, carousel, or ticker?), so no settled diff is shown. Raise --timeout, wait for specific content, or take a fresh snapshot.`,
 };
 

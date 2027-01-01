@@ -578,6 +578,7 @@ function sourceRuntimeFacts(
       deployMaterializedApp: materializationAvailable ? { available: true } : unavailable,
       sendPushNotification: unavailable,
       pullAppGroupFile: unavailable,
+      addMedia: unavailable,
       uninstallApp: unavailable,
       networkDump: unavailable,
       screenRecordingStart: unavailable,

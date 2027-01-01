@@ -106,7 +106,7 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
       };
       const appTarget = async (port: number) => {
         try {
-          const targets = await listTargets(port);
+          const targets = await listTargets(port, signal);
           return targets.find((target) => target.url.includes(`/${appId}/`));
         } catch (error) {
           inspectorError = error;
@@ -116,7 +116,7 @@ export function createAres(bin: string | undefined, hostEnv: HostEnv) {
 
       const { value: target } = await pollUntilSettled({
         deadline: Deadline.fromTimeoutMs(timeoutMs),
-        intervalMs: 500,
+        intervalMs: 100,
         signal,
         settled: (found) => found !== undefined,
         probe: async () => {

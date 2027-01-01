@@ -245,6 +245,12 @@ export function resolveRunnerHandoffTarget(device: DeviceInfo): RunnerHandoffTar
   return { handoff: true, lane: 'physical_coredevice' };
 }
 
+/** A physical iPhone or iPad whose runner is reached through CoreDevice. */
+export function isCoreDeviceRunnerTarget(device: DeviceInfo): boolean {
+  const target = resolveRunnerHandoffTarget(device);
+  return target.handoff && target.lane === 'physical_coredevice';
+}
+
 export function resolveRunnerSdkName(
   platformName: RunnerApplePlatformName,
   deviceKind: DeviceInfo['kind'],

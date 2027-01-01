@@ -2,6 +2,7 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   parseAndroidComponent,
+  parseAndroidForegroundInDumpOrder,
   parseAndroidLaunchablePackages,
   parseAndroidProcessRecords,
   parseAndroidResumedActivity,
@@ -70,6 +71,19 @@ test.each([
   ' u0 com.example.app}',
 ])('parseAndroidComponent names no component in %j', (segment) => {
   assert.equal(parseAndroidComponent(segment), null);
+});
+
+test('foreground in dump order skips historical fields and keeps the first live component', () => {
+  const dump = [
+    '  mLastResumedActivity: ActivityRecord{98 u0 com.example.old/.Main t7}',
+    '  topResumedActivity=ActivityRecord{99 u0 com.example.live/.Home t8}',
+    '  mCurrentFocus=Window{1 u0 com.example.other/.Window}',
+  ].join('\n');
+
+  assert.deepEqual(parseAndroidForegroundInDumpOrder(dump), {
+    package: 'com.example.live',
+    activity: '.Home',
+  });
 });
 
 test('parseAndroidResumedActivity reads every resumed-marker shape', () => {

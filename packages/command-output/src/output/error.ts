@@ -11,7 +11,7 @@ import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 import type { OutputReader } from '../output-common.ts';
 import { formatReplayDivergenceReport } from '@agent-device/contracts/replay-divergence-data';
-import { collapseWarningText, pinnedRefText } from '../output-common.ts';
+import { collapseWarningText, formatChangingNodeLabels, pinnedRefText } from '../output-common.ts';
 import { colorize } from './color.ts';
 
 /**
@@ -269,6 +269,7 @@ function formatBody(
   const candidateLines = formatErrorCandidateViews(options.candidateViews);
   if (candidateLines.length > 0) body.push(candidateLines.join('\n'));
   body.push(...formatAlertChoiceLines(normalized.details));
+  body.push(...formatChangingNodeLines(normalized.details));
   const logLine = options.withLog === false ? undefined : formatLogLine(normalized);
   if (logLine) body.push(logLine);
   // ADR 0012: the divergence compact report always renders; --debug's raw
@@ -299,6 +300,11 @@ function formatAlertChoiceLines(details: NormalizedError['details']): string[] {
           `Buttons: ${labels.length > 0 ? labels.map((label) => JSON.stringify(label)).join(', ') : 'none enabled'}`,
         ]),
   ];
+}
+
+function formatChangingNodeLines(details: NormalizedError['details']): string[] {
+  const labels = formatChangingNodeLabels(details?.changingNodes);
+  return labels.length > 0 ? ['Changing nodes:', ...labels.map((label) => `  ${label}`)] : [];
 }
 
 /**

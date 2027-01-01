@@ -604,14 +604,9 @@ function formatUnsupportedFlagMessage(
       ? `Flag ${unsupported[0]} requires a command that supports it.`
       : `Flags ${unsupported.join(', ')} require a command that supports them.`;
   }
-  const message =
-    unsupported.length === 1
-      ? `Flag ${unsupported[0]} is not supported for command ${command}.`
-      : `Flags ${unsupported.join(', ')} are not supported for command ${command}.`;
-  const hints = getCommandSchema(command)?.text.refusedFlagHints;
-  if (!hints) return message;
-  const details = new Set(disallowed.map(({ key }) => hints[key]).filter(Boolean));
-  return details.size > 0 ? [message, ...details].join(' ') : message;
+  return unsupported.length === 1
+    ? `Flag ${unsupported[0]} is not supported for command ${command}.`
+    : `Flags ${unsupported.join(', ')} are not supported for command ${command}.`;
 }
 
 // Usage text lives in cli-help.ts, which pulls the full command schema surface.

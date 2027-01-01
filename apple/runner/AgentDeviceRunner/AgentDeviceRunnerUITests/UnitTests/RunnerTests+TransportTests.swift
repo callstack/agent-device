@@ -356,6 +356,26 @@ extension RunnerTests {
     }
   }
 
+  func testIdleStopEndsTheRunnerUnlessALaterCommandArrives() throws {
+    let endpoint = try startTransportListener()
+    let kept = TransportSocket(port: endpoint.port)
+    defer { kept.connection.cancel() }
+    let ended = expectation(description: "runner ended")
+    ended.isInverted = true
+    doneExpectation = ended
+    try kept.send(endpoint.rawCommand(#"{"command":"idleStop","durationMs":500}"#))
+    XCTAssertEqual(try kept.response().status, 200)
+    try kept.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
+    XCTAssertEqual(try kept.response().status, 200)
+    wait(for: [ended], timeout: 1)
+
+    let idle = expectation(description: "idle runner ended")
+    doneExpectation = idle
+    try kept.send(endpoint.rawCommand(#"{"command":"idleStop","durationMs":200}"#))
+    XCTAssertEqual(try kept.response().status, 200)
+    wait(for: [idle], timeout: 3)
+  }
+
   func testHttpShutdownClosesOtherConnectionsAndDropsPipelineTail() throws {
     let endpoint = try startTransportListener()
     let idle = TransportSocket(port: endpoint.port)

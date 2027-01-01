@@ -147,7 +147,11 @@ export type AppleToolProvider = {
   simulatorFiles: {
     copyToHost(request: AppleSimulatorFileCopy): Promise<void>;
     openContainer(request: AppleSimulatorContainerRequest): Promise<AppleSimulatorContainer | null>;
-    stageFile(path: string, signal?: AbortSignal): Promise<AsyncDisposable & { path: string }>;
+    stageFile(
+      path: string,
+      signal?: AbortSignal,
+      timeoutMs?: number,
+    ): Promise<AsyncDisposable & { path: string }>;
   };
   simulatorApps: {
     list(device: DeviceInfo, options?: SimulatorAppListOptions): Promise<SimulatorAppListRead>;

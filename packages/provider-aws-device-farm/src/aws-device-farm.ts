@@ -266,9 +266,12 @@ async function waitForRunningRemoteAccessSession(
     signal?.throwIfAborted();
     if (last.status === 'RUNNING') return last;
     throwIfRemoteAccessSessionEnded(last);
-    if (Date.now() >= deadline) break;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
     // Wake early on cancellation; the typed reason is rethrown at the loop top.
-    await sleep(pollIntervalMs, undefined, { signal }).catch(() => signal?.throwIfAborted());
+    await sleep(Math.min(pollIntervalMs, remainingMs), undefined, { signal }).catch(() =>
+      signal?.throwIfAborted(),
+    );
     last = await options.client.getRemoteAccessSession(arn);
   }
   throw new AppError('COMMAND_FAILED', 'Timed out waiting for AWS Device Farm remote access.', {
