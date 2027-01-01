@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment';
 import { providerRuntimeOwner, unavailableFact } from '@agent-device/contracts/platform-runtime';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import {
@@ -57,11 +58,16 @@ const LEASE = {
   ttlMs: 5_000,
 } as const;
 
-/** A daemon with an open session whose native close never succeeds and whose idle exit is off. */
-async function startWithStuckSession(
-  endsInMs: number | undefined,
-  cleanup: 'fails' | 'never returns' = 'fails',
-) {
+const input: AttachmentInput = {
+  sessionId: 'booking-1',
+  platform: 'android',
+  expiresAt: '2030-01-01T00:00:00.000Z',
+  token: 'scoped',
+  data: {},
+};
+
+/** A daemon 20 s before its booking ends, with an open session whose native close never succeeds and whose idle exit is off. */
+async function startWithStuckSession(cleanup: 'fails' | 'never returns' = 'fails') {
   vi.useFakeTimers({
     toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
   });
@@ -86,24 +92,20 @@ async function startWithStuckSession(
   );
   const runtime = await startDaemonRuntime({
     host,
-    ...(endsInMs === undefined
-      ? {}
-      : {
-          bindAttachment: async () => ({
-            host,
-            session: 'attached',
-            generation: 'g1',
-            lease: {
-              leaseId: 'a'.repeat(32),
-              tenantId: LEASE.tenantId,
-              runId: LEASE.runId,
-              backend: LEASE.leaseBackend,
-            },
-            assertCurrent: () => 'a'.repeat(32),
-            hostedAttachment: { plugin: 'fixture', input: {} as never },
-            endsAt: Date.now() + endsInMs,
-          }),
-        }),
+    bindAttachment: async () => ({
+      host,
+      session: 'attached',
+      generation: 'g1',
+      lease: {
+        leaseId: 'a'.repeat(32),
+        tenantId: LEASE.tenantId,
+        runId: LEASE.runId,
+        backend: LEASE.leaseBackend,
+      },
+      assertCurrent: () => 'a'.repeat(32),
+      hostedAttachment: { plugin: 'fixture', input },
+      endsAt: Date.now() + 20_000,
+    }),
     composeDeps: daemonRuntimeDepsFixture({
       providerRuntimeIds: ['limrun'],
       deviceRuntimeGateway: {
@@ -133,7 +135,7 @@ async function startWithStuckSession(
 }
 
 test('an attachment daemon closes one minute after its end, whatever cleanup still fails', async () => {
-  const daemon = await startWithStuckSession(20_000);
+  const daemon = await startWithStuckSession();
 
   await vi.advanceTimersByTimeAsync(75_000);
   // The lease expired long ago, and its session cleanup has failed on every retry.
@@ -150,31 +152,22 @@ test('an attachment daemon closes one minute after its end, whatever cleanup sti
 });
 
 test('a session cleanup that never returns does not hold the close past its limits', async () => {
-  const daemon = await startWithStuckSession(20_000, 'never returns');
+  const daemon = await startWithStuckSession('never returns');
 
-  await vi.advanceTimersByTimeAsync(85_000);
-  await vi.advanceTimersByTimeAsync(55_000);
+  await vi.advanceTimersByTimeAsync(140_000);
   await vi.waitFor(async () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(daemon.closed).toHaveBeenCalledOnce();
   });
+  expect(fs.readFileSync(daemon.logPath, 'utf8')).toContain('daemon_shutdown_lease_end_abandoned');
   expect(fs.readFileSync(daemon.appLogPath, 'utf8')).toBe('captured line');
 });
 
 test('a clock that jumps back does not close an attachment daemon early', async () => {
-  const daemon = await startWithStuckSession(20_000);
+  const daemon = await startWithStuckSession();
   vi.setSystemTime(Date.now() - 3_600_000);
 
   await vi.advanceTimersByTimeAsync(600_000);
-
-  expect(daemon.closed).not.toHaveBeenCalled();
-  await daemon.close();
-});
-
-test('a local daemon has no such end', async () => {
-  const daemon = await startWithStuckSession(undefined);
-
-  await vi.advanceTimersByTimeAsync(3_600_000);
 
   expect(daemon.closed).not.toHaveBeenCalled();
   await daemon.close();

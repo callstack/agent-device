@@ -222,7 +222,6 @@ test('a daemon that loses its registration while it composes refuses to start an
           lease: { leaseId: 'lease', tenantId: 'tenant' },
           assertCurrent: () => 'lease',
           hostedAttachment: {},
-          endsAt: Number.POSITIVE_INFINITY,
         }) as never,
       composeDeps: async (input) => {
         const ownerFile = path.join(lockPath, 'owner.json');

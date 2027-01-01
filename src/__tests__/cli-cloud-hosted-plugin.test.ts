@@ -21,6 +21,7 @@ import {
   readCloudConnection,
   writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
+import { hostedPluginDaemonDir } from '../cli/connection/cloud-plugin-attachment.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
 import { hostedReadinessReply, runCliCapture } from './cli-capture.ts';
 import { attachmentDaemon } from './cli-cloud-attachment-daemon.fixtures.ts';
@@ -47,6 +48,7 @@ vi.mock('@agent-device/daemon-client', async (importOriginal) => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   stop.mockReset();
 });
@@ -238,11 +240,7 @@ test('connects through an installed package the catalog never lists and keeps it
   let providers: readonly string[] | undefined;
   const runtime = await startDaemonRuntime({
     host,
-    bindAttachment: async (directory) => {
-      const binding = bindHostedDaemon(host, directory);
-      expect(binding.endsAt).toBe(Date.parse(hostedDevice.deadlineAt));
-      return binding;
-    },
+    bindAttachment: async (directory) => bindHostedDaemon(host, directory),
     ownership: 'embedded',
     composeDeps: async (params) => {
       const deps = await createDaemonRuntimeDeps(params);
@@ -304,6 +302,47 @@ test('a bind refusal reaches the daemon start with the plugin code and reason', 
     code: 'UNAUTHORIZED',
     details: { reason: 'cloud_attachment_token_rejected' },
   });
+});
+
+test('an attachment daemon outlives its credential and closes after the booking', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  stubCloud();
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const { generation } = readRemoteConnectionState(location)!.cloudSession!;
+  const deadline = Date.parse(hostedDevice.deadlineAt);
+  const expiresAt = new Date(deadline - 1_800_000).toISOString();
+  const attach = { ...pluginSession().attach, expiresAt };
+  replacePluginAttachment(location, generation, attach as never, 1);
+  const stateDir = hostedPluginDaemonDir(location, { generation });
+  const host = createTestHostEnvironment({
+    env: {
+      ...env,
+      AGENT_DEVICE_STATE_DIR: stateDir,
+      AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0',
+      AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({ ...location, generation }),
+    },
+  });
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  const runtime = await startDaemonRuntime({
+    host,
+    bindAttachment: async (directory) => bindHostedDaemon(host, directory),
+    ownership: 'embedded',
+    composeDeps: createDaemonRuntimeDeps,
+    stdout: { write: () => {} },
+    stderr: { write: () => {} },
+  });
+  const close = vi.fn();
+  void runtime.closed.then(close);
+
+  vi.setSystemTime(deadline - 60_000);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(close).not.toHaveBeenCalled();
+
+  vi.setSystemTime(deadline + 60_000);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await runtime.closed;
 });
 
 test('a rejected scoped credential renews once by booking id and the retry uses the new revision', async () => {

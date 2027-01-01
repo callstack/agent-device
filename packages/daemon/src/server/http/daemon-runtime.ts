@@ -109,6 +109,8 @@ const DAEMON_PROVIDER_RELEASE_DRAIN_TIMEOUT_MS = 2_000;
 // A handler that ignores cancellation must not hold `close()` forever; past this it is reported
 // abandoned and the registration stays held while the process lives.
 const DAEMON_REQUEST_DRAIN_TIMEOUT_MS = 5_000;
+// Lets a command that started at the very end of the booking answer first.
+const ATTACHMENT_END_GRACE_MS = 60_000;
 // An orphaned `simctl recordVideo` releases the host-wide recording lock only after it finishes
 // finalizing on SIGINT; force-killing it sooner leaves every later recording failing with EBUSY
 // (#2170). Bound the grace to the recorder purpose, so daemon startup stays under the client budget.
@@ -394,6 +396,10 @@ async function startDaemonRuntimeOnHost(
       }
     }).catch(() => undefined);
     void leaseSessionEnd.retryPending();
+    if (!startingUp && attachment && Date.now() >= attachment.endsAt + ATTACHMENT_END_GRACE_MS) {
+      void emitDaemonDiagnostic(logPath, 'daemon_attachment_ended', {}, 'info').catch(() => {});
+      void close();
+    }
   }, LEASE_EXPIRY_SWEEP_INTERVAL_MS);
   leaseExpirySweep.unref();
   rollback.onRollback(() => clearInterval(leaseExpirySweep));
@@ -796,7 +802,11 @@ async function startDaemonRuntimeOnHost(
     if (closeOptions.cause) await emitFatalDiagnostic(closeOptions.cause);
     const requests = await drainInFlightRequests();
     await serversClosed;
-    await settleWithin(() => leaseSessionEnd.drain(), LONGEST_SESSION_TEARDOWN_MS);
+    const budgetMs = LONGEST_SESSION_TEARDOWN_MS;
+    // An attachment daemon must end. Elsewhere a recording export may outlast this budget.
+    if (!attachment) await leaseSessionEnd.drain();
+    else if ((await settleWithin(() => leaseSessionEnd.drain(), budgetMs)).kind === 'deadline')
+      await emitDaemonDiagnostic(logPath, 'daemon_shutdown_lease_end_abandoned', { budgetMs });
     // Hand runners off before session teardown. Force debug for detach refusals during SIGTERM (#2681).
     let handedOffRunners: readonly string[] = [];
     try {
@@ -975,11 +985,6 @@ async function startDaemonRuntimeOnHost(
       if (ownership === 'detached') void close();
     },
   );
-
-  if (attachment) {
-    const { closeAfterAttachmentEnd } = await import('./daemon-attachment-end.ts');
-    closeAfterAttachmentEnd({ endsAt: attachment.endsAt, logPath, close, closed });
-  }
 
   startingUp = false;
 
