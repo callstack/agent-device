@@ -1097,7 +1097,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `hdc-empty-word-unsupported` | `hdc` drops an empty element, so the device command would lose an operand. |
-| `hdc-shell-fragment-unsupported` | `hdc` double-quotes every element, so a shell fragment cannot reach the device as a script. |
+| `hdc-shell-fragment-unsupported` | `hdc` quotes an element with a space, so a shell fragment cannot reach the device as a script. |
 | `unguarded-device-shell-argv` | A `shell`/`exec-out` command the device-shell builder did not build was refused before dispatch. |
 
 ### Durable capture
