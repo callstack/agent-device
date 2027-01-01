@@ -49,7 +49,7 @@ test('hits use only the last verified tree generation and its live guest', async
   }
   await assert.rejects(manager.hitTest(hit, limits), { failureCode: 'source-closed' });
 });
-test('a tree with no guest process start time cannot authorize input', async () => {
+test('a tree with no guest process start time cannot authorize a point read', async () => {
   const fixture = createLifecycleFixture();
   const manager = new SnapshotBridgeManager(fixture.host);
   try {
@@ -82,6 +82,24 @@ test('identical device IDs in different simulator sets keep separate guests and 
     assert.deepEqual(
       fixture.sockets.map((s) => s.requests[1]?.expectedProcessStartTime),
       ['one', 'two'],
+    );
+  } finally {
+    await manager.close();
+  }
+});
+
+test('after a refused point read the next request reconnects to the same verified guest', async () => {
+  const fixture = createLifecycleFixture({ guestStartTimes: ['first', undefined, 'first'] });
+  const manager = new SnapshotBridgeManager(fixture.host);
+  try {
+    await manager.request({ target, bridge, limits, maxDepth: 10, deadline: deadline() });
+    await assert.rejects(manager.hitTest(hit, limits), mismatch);
+    assert.equal(fixture.sockets[0]!.destroyed, true);
+    assert.equal((await manager.hitTest(hit, limits))?.node.label, 'Buy');
+    assert.equal(fixture.processes.length, 1);
+    assert.deepEqual(
+      fixture.sockets.map((socket) => socket.writes),
+      [2, 1],
     );
   } finally {
     await manager.close();

@@ -157,11 +157,7 @@ export class SnapshotBridgeManager {
       const previousSession = liveSession(this.entries.get(key));
       const session = await this.ensureSession(key, input, input.deadline, turn);
       try {
-        const socket =
-          session.socket && !session.socket.destroyed
-            ? session.socket
-            : await this.connectUntilReady(session, input.deadline, turn.interrupt.signal);
-        if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+        const socket = await this.requestSocket(session, input.deadline, turn);
         const requestId = randomUUID();
         return await roundTripSnapshotBridge({
           process: session.process,
@@ -187,46 +183,36 @@ export class SnapshotBridgeManager {
     const deadline = createSnapshotSourceDeadline(limits.maxDurationMs, input.signal);
     const { pid, generation, point, simulator } = input;
     const key = sessionKey(simulator);
-    return this.withSimulatorLock(key, deadline, async () => {
+    return this.withSimulatorLock(key, deadline, async (turn) => {
       const session = liveSession(this.entries.get(key));
-      const proof = session?.verifiedTarget;
-      if (
-        !session?.socket ||
-        session.socket.destroyed ||
-        !session.process.isAlive() ||
-        !proof ||
-        proof.pid !== pid ||
-        proof.generation !== generation
-      )
+      const processStartTime = verifiedStartTimeFor(session, input);
+      if (!session?.process.isAlive() || !processStartTime)
         throw snapshotSourceError('stale-target', 'hit-test-target-mismatch');
-      const requestId = randomUUID();
-      const request = {
-        verb: 'hitTest',
-        requestId,
-        pid,
-        generation,
-        x: point.x,
-        y: point.y,
-        expectedProcessStartTime: proof.startTime,
-        simulatorUdid: simulator.udid,
-        surfaceHostExecutables,
-        maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
-        maxResponseBytes: limits.maxResponseBytes,
-      };
       try {
+        const socket = await this.requestSocket(session, deadline, turn);
+        const requestId = randomUUID();
+        const request = {
+          verb: 'hitTest',
+          requestId,
+          pid,
+          generation,
+          x: point.x,
+          y: point.y,
+          expectedProcessStartTime: processStartTime,
+          simulatorUdid: simulator.udid,
+          surfaceHostExecutables,
+          maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
+          maxResponseBytes: limits.maxResponseBytes,
+        };
         return await roundTripSnapshotBridge({
           process: session.process,
-          socket: session.socket,
+          socket,
           frame: encodeSnapshotBridgeFrame(request, limits),
           deadline,
           limits,
           host: this.host,
           accept: (envelope) =>
-            acceptNativeAxHit(
-              envelope,
-              { requestId, pid, generation, processStartTime: proof.startTime },
-              limits,
-            ),
+            acceptNativeAxHit(envelope, { requestId, pid, generation, processStartTime }, limits),
         });
       } catch (error) {
         throw await this.handleRequestFailure(error, session, session);
@@ -247,11 +233,7 @@ export class SnapshotBridgeManager {
     try {
       // The guest reads the target's start time around the tree and refuses a read whose expected
       // start time names another process, so a generation it already answered for needs no `ps`.
-      const learned = session.verifiedTarget;
-      const expectedStartTime =
-        learned?.generation === input.target.generation && learned.pid === input.target.pid
-          ? learned.startTime
-          : undefined;
+      const expectedStartTime = verifiedStartTimeFor(session, input.target);
       // A resolved target carries the start time its resolver just read, so only the read after the
       // exchange is needed: an unchanged start time then proves the tree came from that process.
       const verifiedStartTime = input.target.processStartTime;
@@ -629,13 +611,11 @@ export class SnapshotBridgeManager {
     if (refused?.failureKind === 'timeout') throw refused;
   }
 
-  private async exchange(
+  private async requestSocket(
     session: BridgeSession,
-    input: SnapshotBridgeRequest,
     deadline: SnapshotSourceDeadline,
     turn: OwnedWork,
-    expectedProcessStartTime: string | undefined,
-  ): Promise<SnapshotBridgeEnvelope> {
+  ) {
     const socket =
       session.socket && !session.socket.destroyed
         ? session.socket
@@ -644,6 +624,17 @@ export class SnapshotBridgeManager {
     if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
     if (socket.destroyed)
       throw snapshotSourceError('transport-failure', 'bridge-connection-closed');
+    return socket;
+  }
+
+  private async exchange(
+    session: BridgeSession,
+    input: SnapshotBridgeRequest,
+    deadline: SnapshotSourceDeadline,
+    turn: OwnedWork,
+    expectedProcessStartTime: string | undefined,
+  ): Promise<SnapshotBridgeEnvelope> {
+    const socket = await this.requestSocket(session, deadline, turn);
     const requestId = randomUUID();
     const request = createSnapshotBridgeDescribeRequest({
       requestId,
@@ -823,6 +814,16 @@ async function waitForSimulatorTurn(
       if (!stop.aborted) throw snapshotSourceError('timeout', 'bridge-request-deadline');
     }),
   ]);
+}
+
+function verifiedStartTimeFor(
+  session: BridgeSession | undefined,
+  target: Pick<SnapshotSourceTarget, 'pid' | 'generation'>,
+) {
+  const proof = session?.verifiedTarget;
+  return proof?.generation === target.generation && proof.pid === target.pid
+    ? proof.startTime
+    : undefined;
 }
 
 function shouldDiscardSession(
