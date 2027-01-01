@@ -57,8 +57,8 @@ Run this command to install only `swarm-verify`.
 npx skills add callstack/agent-device --skill swarm-verify
 ```
 
-- **iOS on a Mac** — Provide a simulator `.app` and bundle ID. Use Simlock or a fresh simulator with simslim.
-- **Android** — Provide a trusted APK and package name. Use a separate APKSim instance for each worker.
+- **iOS on a Mac** — Provide a simulator `.app` and bundle ID. Use [Simlock](https://incubator.callstack.com/simlock/) or a fresh simulator with [simslim](https://github.com/MobAI-App/simslim).
+- **Android** — Provide a trusted APK and package name. Use a separate instance of [APKSim (experimental)](/docs/commands#run-an-android-app-with-apksim-experimental) for each worker.
 
 Try a dry run before you start any devices.
 

@@ -27,8 +27,6 @@ its own plugins, so the host you type on needs no plugin.
 
 Use a full npm package name. For a first-party plugin, a bare name installs the version that matches your CLI. Add `@version` or `@tag` to choose a different release. Updates honor that choice until you add the bare package again.
 
-For parallel iOS and Android testing, install [swarm-verify](/docs/agent-setup#test-apps-in-parallel) with the skills CLI. The `agent-device plugins` commands manage providers.
-
 ### Plugins follow CLI upgrades
 
 After you upgrade or downgrade agent-device, the first eligible command moves each first-party plugin you added by its bare name to the version that matches the new CLI. This includes the vendor plugins that `@agent-device/router` installed; a vendor with its own pinned release, such as Run.cloud, moves to the release the new CLI names. The update runs before agent-device starts a local daemon, and a daemon you start yourself runs it on its own host. It installs through npm with your environment and npm settings, as `plugins update` does, and writes to stderr only, so `--json` output stays unchanged:
