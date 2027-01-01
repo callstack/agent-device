@@ -193,6 +193,13 @@ static dispatch_source_t startRequestWatchdog(NSUInteger durationMs, SnapshotWat
 - (nullable NSString *)currentOrientation;
 @end
 
+static const long kBuiltInDisplayType = 0;
+static Class<AgentDeviceDisplay> displayClass(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ dlopen(kQuartzCorePath.UTF8String, RTLD_NOW); });
+  return (Class<AgentDeviceDisplay>)objc_lookUpClass("CADisplay");
+}
+
 @protocol NativeAxHitElement <AgentDeviceForegroundElement>
 + (nullable id<NativeAxHitElement>)elementAtCoordinate:(CGPoint)point withVisualPadding:(BOOL)padding;
 - (nullable void *)elementRef;
@@ -201,11 +208,11 @@ static dispatch_source_t startRequestWatchdog(NSUInteger durationMs, SnapshotWat
 // A single main display needs no cross-panel backlight lookup. Reject any second built-in
 // display even if its backlight is off, as it can become active before dispatch.
 static id<AgentDeviceDisplay> singleInputDisplay(void) {
-  Class<AgentDeviceDisplay> displays = (Class<AgentDeviceDisplay>)objc_lookUpClass("CADisplay");
+  Class<AgentDeviceDisplay> displays = displayClass();
   id<AgentDeviceDisplay> main = [displays mainDisplay];
   NSUInteger builtIn = 0;
   for (id<AgentDeviceDisplay> panel in [displays displays]) {
-    if (panel.displayType != 0) continue;
+    if (panel.displayType != kBuiltInDisplayType) continue;
     if (![panel isEqual:main]) return nil;
     builtIn++;
   }
@@ -235,7 +242,6 @@ static BOOL panelTransform(CGSize points, NSString *turn, CGAffineTransform *tra
 - (long)backlightState;
 @end
 
-static const long kBuiltInDisplayType = 0;
 // BLSBacklightState: off, then the three states in which the panel shows content.
 static const long kBacklightOff = 0;
 static const long kBacklightLastLitState = 3;
@@ -432,16 +438,15 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
 {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    dlopen(kQuartzCorePath.UTF8String, RTLD_NOW);
     dlopen(kBacklightServicesPath.UTF8String, RTLD_NOW);
   });
-  Class<AgentDeviceDisplay> displayClass = (Class<AgentDeviceDisplay>)objc_lookUpClass("CADisplay");
+  Class<AgentDeviceDisplay> displays = displayClass();
   Class<AgentDeviceBacklight> referenceClass = (Class<AgentDeviceBacklight>)objc_lookUpClass("BLSDisplayReference");
   Class<AgentDeviceBacklight> backlightClass = (Class<AgentDeviceBacklight>)objc_lookUpClass("BLSBacklight");
   @try {
-    id<AgentDeviceDisplay> mainDisplay = [displayClass mainDisplay];
+    id<AgentDeviceDisplay> mainDisplay = [displays mainDisplay];
     NSMutableArray<SnapshotBridgePanel *> *panels = [NSMutableArray array];
-    for (id<AgentDeviceDisplay> display in [displayClass displays]) {
+    for (id<AgentDeviceDisplay> display in [displays displays]) {
       if ([display displayType] != kBuiltInDisplayType) continue;
       id reference = [referenceClass referenceForCADisplay:display];
       id<AgentDeviceBacklight> backlight = reference ? [backlightClass sharedBacklightForDisplay:reference] : nil;
@@ -827,19 +832,24 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
   }
   id<AgentDeviceDisplay> display = singleInputDisplay();
   if (!display)
-    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"expected a single built-in display");
+    return failureResponse(requestId, @"unsupported", @"hit-display-ambiguous", @"expected a single built-in display");
   NSString *rotation = hitRotation(display);
   CGFloat scale = display.pointScale;
   CGSize native = display.nativeSize;
   if (!isfinite(scale) || !(scale > 0) || !AgentDeviceForegroundFrameIsMeasurable((CGRect){CGPointZero, native}))
-    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"unknown panel geometry");
+    return failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"unknown panel geometry");
   CGSize points = CGSizeMake(native.width / scale, native.height / scale);
   NSDictionary *landscape = nil;
   CGAffineTransform transform;
   if (!panelTransform(points, rotation, &transform))
-    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"unknown panel orientation or scale");
+    return failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"unknown panel orientation or scale");
   if (!CGAffineTransformIsIdentity(transform)) {
+    if (!CGRectContainsPoint(CGRectMake(0, 0, points.height, points.width), point))
+      return failureResponse(requestId, @"bad_request", @"hit-test-invalid", @"the point is outside the landscape viewport");
     point = CGPointApplyAffineTransform(point, transform);
+    // A reversed axis maps its first pixel to the exclusive upper bound.
+    point.x = MIN(point.x, nextafter(points.width, 0));
+    point.y = MIN(point.y, nextafter(points.height, 0));
     landscape = @{@"rotation":rotation, @"width":@(points.height), @"height":@(points.width),
                   @"x":@(point.x), @"y":@(point.y)};
   }
@@ -847,13 +857,15 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
     return failureResponse(requestId, @"bad_request", @"hit-test-invalid", @"the point is outside the display");
   id<NativeAxHitElement> element = [elementClass elementAtCoordinate:point withVisualPadding:NO];
   if (element && element.pid != pid)
-    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"the receiver belongs to another process");
+    return failureResponse(requestId, @"unsupported", @"hit-foreign-process", @"the receiver belongs to another process");
   id reference = [element respondsToSelector:@selector(elementRef)] ? (__bridge id)[element elementRef] : nil;
   id hit = NSNull.null;
+  if (element && !reference)
+    return failureResponse(requestId, @"reader_unavailable", @"hit-element-unreadable", @"the hit element has no reference");
   if (reference) {
     NSError *readFailure = nil;
     NSDictionary *node = [self factsOfElement:reference error:&readFailure];
-    if (!node) {
+    if (!node[kAttributeElementType] || !node[kAttributeFrame]) {
       return failureResponse(requestId, @"reader_unavailable", @"hit-element-unreadable",
           readFailure.localizedDescription ?: @"the hit element reported no facts");
     }
@@ -867,7 +879,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
   }
   id<AgentDeviceDisplay> after = singleInputDisplay();
   if (![rotation isEqual:hitRotation(after)] || ![display isEqual:after] || after.pointScale != scale || !CGSizeEqualToSize(after.nativeSize, native)) {
-    return failureResponse(requestId, @"unsupported", @"hit-test-unavailable", @"display rotated during hit test");
+    return failureResponse(requestId, @"unsupported", @"hit-display-changed", @"display rotated during hit test");
   }
   return @{
     kProtocolVersionKey : @(kProtocolVersion),

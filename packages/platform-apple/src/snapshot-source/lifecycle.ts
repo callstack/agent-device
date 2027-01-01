@@ -1,3 +1,4 @@
+import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
@@ -37,17 +38,21 @@ const CONNECT_ATTEMPT_TIMEOUT_MS = 250;
 const SHUTDOWN_TERM_TIMEOUT_MS = 500;
 const SHUTDOWN_KILL_TIMEOUT_MS = 500;
 
+const surfaceHostExecutables = IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable);
+function sessionKey({ udid, simulatorSetPath }: SnapshotSourceTarget['simulator']) {
+  return JSON.stringify([simulatorSetPath, udid]);
+}
+
 type BridgeSession = {
-  readonly udid: string;
+  readonly key: string;
   readonly bridgePath: string;
   readonly socketPath: string;
   readonly process: SnapshotSourceProcess;
   socket?: SnapshotSourceSocket;
-  /** A guest start time verified against the host process for this capture generation. */
+  /** Process identity only. A point read cannot prove that a captured tree is still current. */
   verifiedTarget?: Readonly<{
     pid: number;
     generation: string;
-    simulatorSetPath: string | undefined;
     startTime: string;
   }>;
 };
@@ -132,8 +137,9 @@ export class SnapshotBridgeManager {
 
   async request(input: SnapshotBridgeRequest): Promise<SnapshotBridgeEnvelope> {
     if (this.closed) throw closedSourceRefusal();
-    return await this.withSimulatorLock(input.target.simulator.udid, input.deadline, (turn) =>
-      this.requestInSimulator(input, turn),
+    const key = sessionKey(input.target.simulator);
+    return await this.withSimulatorLock(key, input.deadline, (turn) =>
+      this.requestInSimulator(key, input, turn),
     );
   }
 
@@ -145,11 +151,11 @@ export class SnapshotBridgeManager {
     input: SnapshotForegroundOwnerRequest,
   ): Promise<SnapshotBridgeForegroundOwner> {
     if (this.closed) throw closedSourceRefusal();
-    return await this.withSimulatorLock(input.simulator.udid, input.deadline, async (turn) => {
+    const key = sessionKey(input.simulator);
+    return await this.withSimulatorLock(key, input.deadline, async (turn) => {
       if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
-      const udid = input.simulator.udid;
-      const previousSession = liveSession(this.entries.get(udid));
-      const session = await this.ensureSession(udid, input, input.deadline, turn);
+      const previousSession = liveSession(this.entries.get(key));
+      const session = await this.ensureSession(key, input, input.deadline, turn);
       try {
         const socket =
           session.socket && !session.socket.destroyed
@@ -175,18 +181,14 @@ export class SnapshotBridgeManager {
     });
   }
 
-  /** A point may only be queried on the live bridge that proved this capture's process. */
+  /** Only the live guest that verified this process generation may read the point. */
   async hitTest(input: HitRequest, limits: SnapshotSourceLimits) {
     if (this.closed) throw closedSourceRefusal();
     const deadline = createSnapshotSourceDeadline(limits.maxDurationMs, input.signal);
-    const {
-      pid,
-      generation,
-      point,
-      simulator: { udid, simulatorSetPath },
-    } = input;
-    return this.withSimulatorLock(udid, deadline, async () => {
-      const session = liveSession(this.entries.get(udid));
+    const { pid, generation, point, simulator } = input;
+    const key = sessionKey(simulator);
+    return this.withSimulatorLock(key, deadline, async () => {
+      const session = liveSession(this.entries.get(key));
       const proof = session?.verifiedTarget;
       if (
         !session?.socket ||
@@ -194,8 +196,7 @@ export class SnapshotBridgeManager {
         !session.process.isAlive() ||
         !proof ||
         proof.pid !== pid ||
-        proof.generation !== generation ||
-        proof.simulatorSetPath !== simulatorSetPath
+        proof.generation !== generation
       )
         throw snapshotSourceError('stale-target', 'hit-test-target-mismatch');
       const requestId = randomUUID();
@@ -207,6 +208,8 @@ export class SnapshotBridgeManager {
         x: point.x,
         y: point.y,
         expectedProcessStartTime: proof.startTime,
+        simulatorUdid: simulator.udid,
+        surfaceHostExecutables,
         maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
         maxResponseBytes: limits.maxResponseBytes,
       };
@@ -232,23 +235,21 @@ export class SnapshotBridgeManager {
   }
 
   private async requestInSimulator(
+    key: string,
     input: SnapshotBridgeRequest,
     turn: OwnedWork,
   ): Promise<SnapshotBridgeEnvelope> {
     if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
     const deadline = input.deadline;
     remainingSnapshotSourceMs(deadline, 'bridge-request-deadline');
-    const udid = input.target.simulator.udid;
-    const previousSession = liveSession(this.entries.get(udid));
-    const session = await this.ensureSession(udid, bridgeSessionRequest(input), deadline, turn);
+    const previousSession = liveSession(this.entries.get(key));
+    const session = await this.ensureSession(key, bridgeSessionRequest(input), deadline, turn);
     try {
       // The guest reads the target's start time around the tree and refuses a read whose expected
       // start time names another process, so a generation it already answered for needs no `ps`.
-      const learned = session?.verifiedTarget;
+      const learned = session.verifiedTarget;
       const expectedStartTime =
-        learned?.generation === input.target.generation &&
-        learned.pid === input.target.pid &&
-        learned.simulatorSetPath === input.target.simulator.simulatorSetPath
+        learned?.generation === input.target.generation && learned.pid === input.target.pid
           ? learned.startTime
           : undefined;
       // A resolved target carries the start time its resolver just read, so only the read after the
@@ -280,7 +281,6 @@ export class SnapshotBridgeManager {
         if (typeof envelope.processStartTime === 'string' && envelope.processStartTime) {
           session.verifiedTarget = {
             pid: input.target.pid,
-            simulatorSetPath: input.target.simulator.simulatorSetPath,
             generation: input.target.generation,
             startTime: envelope.processStartTime,
           };
@@ -310,18 +310,18 @@ export class SnapshotBridgeManager {
   }
 
   private async withSimulatorLock<T>(
-    udid: string,
+    key: string,
     deadline: SnapshotSourceDeadline,
     action: (turn: OwnedWork) => Promise<T>,
   ): Promise<T> {
-    const previous = this.requestQueues.get(udid) ?? Promise.resolve();
+    const previous = this.requestQueues.get(key) ?? Promise.resolve();
     const { promise: turnFinished, resolve: releaseTurn } = Promise.withResolvers<void>();
     const turn: OwnedWork = { interrupt: new AbortController(), settled: turnFinished };
     // Registered before the first await, so it happens in the same synchronous step as the `closed`
     // check in `request()`: a turn can never join the active set after `close()` has read it.
     this.activeWork.add(turn);
     const current = previous.then(() => turnFinished);
-    this.requestQueues.set(udid, current);
+    this.requestQueues.set(key, current);
     try {
       await waitForSimulatorTurn(previous, deadline, turn.interrupt.signal);
       if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
@@ -329,7 +329,7 @@ export class SnapshotBridgeManager {
     } finally {
       releaseTurn();
       this.activeWork.delete(turn);
-      if (this.requestQueues.get(udid) === current) this.requestQueues.delete(udid);
+      if (this.requestQueues.get(key) === current) this.requestQueues.delete(key);
     }
   }
 
@@ -356,9 +356,9 @@ export class SnapshotBridgeManager {
     this.requestQueues.clear();
     for (const work of adopted) work.interrupt.abort();
     const sessions: BridgeSession[] = [];
-    for (const [udid, entry] of this.entries) {
+    for (const [key, entry] of this.entries) {
       if (entry.phase !== 'live') continue;
-      this.entries.delete(udid);
+      this.entries.delete(key);
       sessions.push(entry.session);
     }
     this.closing = Promise.all([
@@ -371,12 +371,12 @@ export class SnapshotBridgeManager {
   }
 
   private async ensureSession(
-    udid: string,
+    key: string,
     input: BridgeSessionRequest,
     deadline: SnapshotSourceDeadline,
     turn: OwnedWork,
   ): Promise<BridgeSession> {
-    const existing = liveSession(this.entries.get(udid));
+    const existing = liveSession(this.entries.get(key));
     if (existing) {
       if (existing.bridgePath === input.bridge.path && existing.process.isAlive()) {
         if (!existing.socket || existing.socket.destroyed) {
@@ -388,8 +388,8 @@ export class SnapshotBridgeManager {
     }
 
     if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
-    const startupFailure = this.startupFailures.get(udid);
-    this.startupFailures.delete(udid);
+    const startupFailure = this.startupFailures.get(key);
+    this.startupFailures.delete(key);
     if (startupFailure && startupFailure.generation === input.generation) {
       throw startupFailure.failure;
     }
@@ -400,17 +400,17 @@ export class SnapshotBridgeManager {
         deadline.signal,
       );
     return await this.readiness
-      .value(`${udid}:${input.bridge.path}`, {
+      .value(`${key}:${input.bridge.path}`, {
         start: (signal) =>
-          this.createSession(udid, input, signal).catch((error: unknown) => {
+          this.createSession(key, input, signal).catch((error: unknown) => {
             const failure = asSnapshotSourceError(error);
             if (!this.closed) {
-              this.startupFailures.set(udid, { generation: input.generation, failure });
+              this.startupFailures.set(key, { generation: input.generation, failure });
             }
             throw failure;
           }),
         wait: async (ms, stop) => {
-          const creation = this.entries.get(udid);
+          const creation = this.entries.get(key);
           const left = Math.max(0, waitDeadline.clock.remainingMs(waitDeadline.now()));
           await waitForSnapshotSourceDelay(
             deadline,
@@ -427,7 +427,7 @@ export class SnapshotBridgeManager {
           }
         },
         pending: () => {
-          const creation = this.entries.get(udid);
+          const creation = this.entries.get(key);
           if (
             deadline.clock.remainingMs(deadline.now()) <= 0 &&
             creation?.phase === 'creating' &&
@@ -440,17 +440,17 @@ export class SnapshotBridgeManager {
         },
       })
       .catch((error: unknown) => {
-        if (this.startupFailures.get(udid)?.failure === error) this.startupFailures.delete(udid);
+        if (this.startupFailures.get(key)?.failure === error) this.startupFailures.delete(key);
         throw error;
       });
   }
 
   private async createSession(
-    udid: string,
+    key: string,
     input: BridgeSessionRequest,
     signal: AbortSignal,
   ): Promise<BridgeSession> {
-    const socketPath = snapshotSourceSocketPath(this.host, udid, this.ownerId);
+    const socketPath = snapshotSourceSocketPath(this.host, key, this.ownerId);
     const { promise: settled, resolve: resolveSettled } = Promise.withResolvers<void>();
     const creation: OwnedWork = { interrupt: new AbortController(), settled };
     const expiry = new AbortController();
@@ -469,7 +469,7 @@ export class SnapshotBridgeManager {
     };
     // Registered before the first await, in the same synchronous step as the refusal check below: from
     // here the creation is the only owner of this Simulator's bridge, and of whatever it starts.
-    this.entries.set(udid, entry);
+    this.entries.set(key, entry);
     this.activeWork.add(creation);
     try {
       assertOpen();
@@ -480,7 +480,7 @@ export class SnapshotBridgeManager {
       // than a host failure: the creation started nothing, so it has nothing to stop.
       assertOpen();
       const session: BridgeSession = {
-        udid,
+        key,
         bridgePath: input.bridge.path,
         socketPath,
         process: this.host.start(input.simulator, input.bridge.path, socketPath, {
@@ -491,7 +491,7 @@ export class SnapshotBridgeManager {
       try {
         await this.connectUntilReady(session, deadline, creation.interrupt.signal);
         assertOpen();
-        this.entries.set(udid, { phase: 'live', session });
+        this.entries.set(key, { phase: 'live', session });
         return session;
       } catch (error) {
         const failure = expiry.signal.aborted
@@ -513,7 +513,7 @@ export class SnapshotBridgeManager {
       clearTimeout(timer);
       resolveSettled();
       this.activeWork.delete(creation);
-      if (this.entries.get(udid) === entry) this.entries.delete(udid);
+      if (this.entries.get(key) === entry) this.entries.delete(key);
     }
   }
 
@@ -758,8 +758,8 @@ export class SnapshotBridgeManager {
   }
 
   private async removeSession(session: BridgeSession, stopProcess: boolean): Promise<void> {
-    const entry = this.entries.get(session.udid);
-    if (entry?.phase === 'live' && entry.session === session) this.entries.delete(session.udid);
+    const entry = this.entries.get(session.key);
+    if (entry?.phase === 'live' && entry.session === session) this.entries.delete(session.key);
     await this.dispose(session, stopProcess);
   }
 

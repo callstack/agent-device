@@ -26,6 +26,22 @@
       "consequence": "foreground-ownership"
     },
     {
+      "code": "hit-display-ambiguous",
+      "consequence": "coordinate-space-unresolved"
+    },
+    {
+      "code": "hit-display-changed",
+      "consequence": "coordinate-space-unresolved"
+    },
+    {
+      "code": "hit-foreign-process",
+      "consequence": "foreground-ownership"
+    },
+    {
+      "code": "hit-element-unreadable",
+      "consequence": "tree-changed"
+    },
+    {
       "code": "bridge-read-in-flight",
       "consequence": "bridge-read-busy"
     },
@@ -91,6 +107,10 @@
     "generation-required",
     "guest-error",
     "guest-tree-root-invalid",
+    "hit-invalid",
+    "hit-test-invalid",
+    "hit-test-target-mismatch",
+    "hit-test-unavailable",
     "host-operation-timeout",
     "json-object-required",
     "multiple-frames",

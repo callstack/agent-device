@@ -21,7 +21,12 @@ const envelope = {
   ok: true,
   hit: {
     pid: PID,
-    node: { XC_kAXXCAttributeLabel: 'Buy', XC_kAXXCAttributeChildren: [] },
+    node: {
+      XC_kAXXCAttributeElementType: 'UIButton',
+      XC_kAXXCAttributeLabel: 'Buy',
+      XC_kAXXCAttributeFrame: { X: 1, Y: 1, Width: 100, Height: 100 },
+      XC_kAXXCAttributeChildren: [],
+    },
   },
 };
 
@@ -30,7 +35,19 @@ test('accepts a hit and a null hit', () => {
   assert.equal(acceptNativeAxHit({ ...envelope, hit: null }, expected, limits), null);
 });
 
+test('preserves the panel point on both landscape turns', () => {
+  for (const rotation of ['rot90', 'rot270']) {
+    const landscape = { rotation, width: 844, height: 390, x: 20, y: 80 };
+    assert.deepEqual(
+      acceptNativeAxHit({ ...envelope, hit: { ...envelope.hit, landscape } }, expected, limits)
+        ?.landscape,
+      landscape,
+    );
+  }
+});
+
 test.each([
+  [{ hit: { ...envelope.hit, node: { XC_kAXXCAttributeChildren: [] } } }, 'hit-invalid'],
   [{ processStartTime: undefined }, 'hit-test-target-mismatch'],
   [{ processStartTime: 'guest-2' }, 'hit-test-target-mismatch'],
   [{ hit: { ...envelope.hit, pid: PID + 1 } }, 'hit-invalid'],

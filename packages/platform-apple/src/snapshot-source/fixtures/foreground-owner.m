@@ -27,7 +27,19 @@ static NSString *captureScenario;
 + (id)systemApplication;
 @end
 
+static CGPoint probed;
 @implementation AXElement
++ (id)elementAtCoordinate:(CGPoint)point withVisualPadding:(BOOL)padding
+{
+  if (padding) abort();
+  probed = point;
+  if ([captureScenario isEqual:@"hit-none"]) return nil;
+  return [captureScenario isEqual:@"hit-foreign"] ? systemApplicationElement : primaryApplication;
+}
+- (void *)elementRef
+{
+  return [captureScenario isEqual:@"hit-no-ref"] ? NULL : (__bridge void *)self;
+}
 + (id)primaryApp
 {
   primaryAppReads++;
@@ -89,6 +101,11 @@ static NSArray *siblingNodes(NSString *scenario)
 static id snapshot(id element, NSDictionary *options, NSError **error)
 {
   captureCount++;
+  if ([captureScenario hasPrefix:@"hit-"]) {
+    if ([captureScenario isEqual:@"hit-lost"]) primaryApplication = systemApplicationElement;
+    if ([captureScenario isEqual:@"hit-empty"]) return @{};
+    return @{@"UIAccessibilitySnapshotKeyAttributes": @{@0: @"UIButton", @6: [NSObject new]}};
+  }
   requestedAttributes = options[@"attributes"];
   if ([captureScenario isEqual:@"runtime-budget"]) {
     BOOL root = ![element isKindOfClass:NSNumber.class];
@@ -309,7 +326,7 @@ static NSArray<FixtureDisplay *> *fixtureDisplays;
 - (void)update
 {
   displayUpdates++;
-  self.currentOrientation = self.shownOrientation;
+  self.currentOrientation = [captureScenario isEqual:@"hit-turn"] && displayUpdates > 1 ? @"rot90" : self.shownOrientation;
 }
 - (BOOL)respondsToSelector:(SEL)selector
 {
@@ -473,6 +490,37 @@ int main(int argc, const char *argv[])
     system.pid = 7;
 
     primaryApplication = target;
+    if ([scenario hasPrefix:@"hit-"]) {
+      target.frame = system.frame = CGRectMake(0, 0, 400, 800);
+      systemApplicationElement = system;
+      fixtureWindowFrame = target.frame;
+      FixtureDisplay *display = fixtureDisplay(1, 0, CGSizeMake(1200, 2400), 1);
+      fixtureDisplays = @[display];
+      if ([scenario isEqual:@"hit-panels"]) fixtureDisplays = @[display, fixtureDisplay(2, 0, display.nativeSize, 0)];
+      if ([scenario isEqual:@"hit-unknown"]) display.shownOrientation = nil;
+      if ([scenario hasPrefix:@"hit-rot"]) display.shownOrientation = [scenario substringFromIndex:4];
+      NSString *setupError = nil;
+      BridgeRuntime *client = [[FixtureRuntime alloc] initWithError:&setupError];
+      require(client != nil, setupError);
+      NSDictionary *reply = [client hitTestForProcess:42 point:CGPointZero maxDurationMs:1000 requestId:@"point"];
+      NSString *refusal = @{
+        @"hit-foreign": @"hit-foreign-process",
+        @"hit-panels": @"hit-display-ambiguous",
+        @"hit-unknown": @"window-coordinate-space-unresolved",
+        @"hit-lost": @"foreground-owner-changed",
+        @"hit-turn": @"hit-display-changed",
+        @"hit-no-ref": @"hit-element-unreadable",
+        @"hit-empty": @"hit-element-unreadable"
+      }[scenario];
+      if (refusal) require([reply[@"error_code"] isEqual:refusal], reply.description);
+      else if ([scenario isEqual:@"hit-none"]) require(reply[@"hit"] == NSNull.null, reply.description);
+      else {
+        require([reply[@"hit"][@"pid"] isEqual:@42], reply.description);
+        if ([scenario isEqual:@"hit-rot90"]) require(probed.x == 0 && probed.y > 799 && probed.y < 800, reply.description);
+        if ([scenario isEqual:@"hit-rot270"]) require(probed.y == 0 && probed.x > 399 && probed.x < 400, reply.description);
+      }
+      return 0;
+    }
     NSString *expectedCode = nil;
     NSUInteger expectedCaptures = 0;
     if ([scenario isEqual:@"runtime-budget"]) {

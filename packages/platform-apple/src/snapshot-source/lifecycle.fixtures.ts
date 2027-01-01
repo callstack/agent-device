@@ -378,7 +378,12 @@ class FakeSocket extends EventEmitter implements SnapshotSourceSocket {
                   ? {
                       hit: {
                         pid: request.pid,
-                        node: { XC_kAXXCAttributeLabel: 'Buy', XC_kAXXCAttributeChildren: [] },
+                        node: {
+                          XC_kAXXCAttributeElementType: 'UIButton',
+                          XC_kAXXCAttributeLabel: 'Buy',
+                          XC_kAXXCAttributeFrame: { X: 1, Y: 1, Width: 100, Height: 100 },
+                          XC_kAXXCAttributeChildren: [],
+                        },
                       },
                     }
                   : {}),

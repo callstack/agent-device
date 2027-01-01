@@ -76,7 +76,8 @@ export function acceptNativeAxHit(
     throw snapshotSourceError('malformed-tree', 'hit-invalid');
   }
   const [node, extra] = decodeSnapshotBridgeTree(hit.node, { truncated: false }, limits).nodes;
-  if (!node || extra) throw snapshotSourceError('malformed-tree', 'hit-invalid');
+  if (!node?.role || !node.rect || extra)
+    throw snapshotSourceError('malformed-tree', 'hit-invalid');
   return hit.landscape === undefined
     ? { pid: hit.pid, node }
     : { pid: hit.pid, node, landscape: readLandscapeHit(hit.landscape) };

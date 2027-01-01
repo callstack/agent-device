@@ -65,6 +65,10 @@ const CAPTURE_SCOPED_REFUSALS: ReadonlyMap<string, CaptureScopedConsequence> = n
   ['foreground-owner-unavailable', 'foreground-registration'],
   ['foreground-owner-unverified', 'foreground-ownership'],
   ['foreground-owner-changed', 'foreground-ownership'],
+  ['hit-display-ambiguous', 'coordinate-space-unresolved'],
+  ['hit-display-changed', 'coordinate-space-unresolved'],
+  ['hit-foreign-process', 'foreground-ownership'],
+  ['hit-element-unreadable', 'tree-changed'],
   // The runner-served reader runs one read at a time: the refusal says only that another read, such
   // as one a cancelled capture left running, has not returned yet.
   ['bridge-read-in-flight', 'bridge-read-busy'],
