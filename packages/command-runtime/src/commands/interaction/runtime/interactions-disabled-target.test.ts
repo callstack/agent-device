@@ -57,6 +57,7 @@ test('a ref plan says so when any of its keys is disabled', async () => {
 
   assert.equal(taps.length, 2);
   assert.equal(result.warningReason, 'target_disabled');
+  assert.match(result.warning ?? '', /^At least one target is disabled/);
 });
 
 test.each(['Cancel', 'Help'])(

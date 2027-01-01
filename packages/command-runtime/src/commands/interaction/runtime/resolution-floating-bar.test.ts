@@ -108,6 +108,16 @@ test('a row with no point clear of the floating bar is pressed at its center wit
   });
 });
 
+test('a disabled row beside the floating bar is pressed with the disabled warning only', async () => {
+  const tree = listTree({ ...ROW, y: 776, height: 20 }, FLOATING_SEARCH).map((node) =>
+    node.label === 'General' ? { ...node, enabled: false, hittable: false } : node,
+  );
+  assert.deepEqual(await press(runnerSnapshot(tree)), {
+    point: { x: 201, y: 786 },
+    warningReason: 'target_disabled',
+  });
+});
+
 test.each([
   { name: 'inside the row', child: { x: 181, y: 756, width: 40, height: 12 } },
   { name: 'past the row edge', child: { x: 181, y: 754, width: 40, height: 14 } },

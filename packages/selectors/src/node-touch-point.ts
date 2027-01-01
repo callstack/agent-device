@@ -278,7 +278,9 @@ export function describeTouchRisk(
   return {
     warningReason: 'target_disabled',
     warning:
-      'The target is disabled, so the app may have ignored this touch. ' +
+      (targets.length > 1
+        ? 'At least one target is disabled, so the app may have ignored its touch. '
+        : 'The target is disabled, so the app may have ignored this touch. ') +
       'If nothing changed, enable it first, take a fresh snapshot -i, and retry.',
   };
 }
