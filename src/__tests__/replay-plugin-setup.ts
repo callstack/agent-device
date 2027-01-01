@@ -35,6 +35,9 @@ beforeEach(async () => {
   );
   return async () => {
     closed = true;
-    if (registry) await (await registry).close();
+    if (!registry) return;
+    // Replay already received any discovery failure. Only close can fail teardown.
+    const opened = await registry.catch(() => undefined);
+    await opened?.close();
   };
 });

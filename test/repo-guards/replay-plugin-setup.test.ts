@@ -9,10 +9,11 @@ import { mkdtempForTestSync } from '@agent-device/test-kit';
 test.each([1, 2])(
   'test %i resolves concurrent replay requests from one fresh setup store',
   async () => {
-    const home = process.env.AGENT_DEVICE_HOME;
+    const originalHome = process.env.AGENT_DEVICE_HOME;
+    const redirectedHome = mkdtempForTestSync('empty-replay-home-');
     const discover = vi.spyOn(store, 'storePluginCandidates');
     try {
-      vi.stubEnv('AGENT_DEVICE_HOME', mkdtempForTestSync('empty-replay-home-'));
+      vi.stubEnv('AGENT_DEVICE_HOME', redirectedHome);
       const [first, second, backend] = await Promise.all([
         getReplayExecution(),
         getReplayExecution(),
@@ -21,10 +22,23 @@ test.each([1, 2])(
       expect(first).toBe(second);
       expect(backend.id).toBe('maestro');
       expect(discover).toHaveBeenCalledTimes(1);
-      expect(discover.mock.calls[0]?.[0].AGENT_DEVICE_HOME).toBe(home);
+      const captured = discover.mock.calls[0]?.[0];
+      expect(captured?.AGENT_DEVICE_HOME).not.toBe(redirectedHome);
+      expect(captured?.AGENT_DEVICE_HOME).toBe(originalHome);
+      expect(captured?.VITEST).toBe('true');
     } finally {
       discover.mockRestore();
       vi.unstubAllEnvs();
     }
   },
 );
+
+test('a failed discovery rejects replay without failing teardown again', async () => {
+  const failure = new Error('plugin discovery failed');
+  const discover = vi.spyOn(store, 'storePluginCandidates').mockRejectedValueOnce(failure);
+  try {
+    await expect(getReplayExecution()).rejects.toBe(failure);
+  } finally {
+    discover.mockRestore();
+  }
+});
