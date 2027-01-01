@@ -813,24 +813,28 @@ for (const path of ['/upload/preflight', '/upload/direct']) {
     try {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       const direct = path === '/upload/direct';
-      const uploadId = await withIO(preflight(port, Buffer.alloc(0), 4), 'the preflight');
-      // The direct route starts its upload pipe after this read, so the pipe starts expired.
-      stats = vi.spyOn(fs.promises, 'stat').mockImplementation((async (
-        target: fs.PathLike,
-        options?: fs.StatOptions,
-      ) => {
-        if (String(target).endsWith('/payload')) {
-          held.resolve();
-          await release.promise;
-        }
-        return await stat(target, options);
-      }) as typeof fs.promises.stat);
+      let target = path;
+      if (direct) {
+        const uploadId = await withIO(preflight(port, Buffer.alloc(0), 4), 'the preflight');
+        target = `${path}/${uploadId}`;
+        // The direct route starts its upload pipe after this read, so the pipe starts expired.
+        stats = vi.spyOn(fs.promises, 'stat').mockImplementation((async (
+          file: fs.PathLike,
+          options?: fs.StatOptions,
+        ) => {
+          if (String(file).endsWith('/payload')) {
+            held.resolve();
+            await release.promise;
+          }
+          return await stat(file, options);
+        }) as typeof fs.promises.stat);
+      }
       const watch = watchServer(server);
       const socket = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true });
       const client = readResponses(socket);
-      const admitted = watch.admitted(direct ? `${path}/${uploadId}` : path);
+      const admitted = watch.admitted(target);
       socket.write(
-        `${direct ? `PUT ${path}/${uploadId}` : `POST ${path}`} HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+        `${direct ? 'PUT' : 'POST'} ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
           `Authorization: Bearer ${TOKEN}\r\nTransfer-Encoding: chunked\r\n\r\n`,
       );
       await withIO(direct ? held.promise : admitted, 'the request admitted');

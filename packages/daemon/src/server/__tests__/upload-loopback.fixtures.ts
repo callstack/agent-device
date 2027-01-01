@@ -218,7 +218,10 @@ export function keepSending(socket: net.Socket, chunk: Buffer): Promise<void> {
       while (sent < BYTES_BEYOND_SOCKET_BUFFERS) {
         sent += chunk.length;
         const last = sent >= BYTES_BEYOND_SOCKET_BUFFERS;
-        const flushed = socket.write(chunk, last ? () => resolve() : undefined);
+        const flushed = socket.write(
+          chunk,
+          last ? (error) => (error ? reject(error) : resolve()) : undefined,
+        );
         if (!flushed && !last) {
           socket.once('drain', pump);
           return;
