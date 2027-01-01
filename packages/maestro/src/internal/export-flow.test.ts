@@ -238,6 +238,31 @@ wait visible label="Save" 25000
     );
   });
 
+  test('warns when wait scope cannot be exported and preserves the timeout', () => {
+    const result = exportReplayScriptToMaestro(`open com.example.app
+wait text "Saved" 3000 --scope Cart
+wait 'id="save"' 4000 --scope Cart
+`);
+
+    expect(parseYamlDocs(result.yaml)[1]).toEqual([
+      { launchApp: { appId: 'com.example.app' } },
+      { extendedWaitUntil: { visible: 'Saved', timeout: 3000 } },
+      { extendedWaitUntil: { visible: { id: 'save' }, timeout: 4000 } },
+    ]);
+    expect(result.warnings).toEqual([
+      {
+        line: 2,
+        action: 'wait text Saved 3000',
+        message: 'wait --scope Cart is not represented by Maestro wait',
+      },
+      {
+        line: 3,
+        action: 'wait id="save" 4000',
+        message: 'wait --scope Cart is not represented by Maestro wait',
+      },
+    ]);
+  });
+
   // #3197: `scroll --until` became part of a scroll action, so the export names
   // the stop condition it cannot carry instead of exporting a bare page scroll.
   test('warns when scroll --until exports as a bare Maestro scroll', () => {

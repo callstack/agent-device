@@ -287,6 +287,22 @@ function convertWaitAction(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
 ): ConvertedAction {
+  const converted = convertWaitTarget(action, resolveSelector);
+  const scope = action.flags.snapshotScope;
+  if (converted.kind !== 'commands' || scope === undefined) return converted;
+  return {
+    ...converted,
+    warnings: [
+      ...(converted.warnings ?? []),
+      `wait --scope ${scope} is not represented by Maestro wait`,
+    ],
+  };
+}
+
+function convertWaitTarget(
+  action: SessionAction,
+  resolveSelector: MaestroExportOptions['resolveSelector'],
+): ConvertedAction {
   const [first] = action.positionals;
   if (!first) return { kind: 'unsupported', message: 'wait requires a target or duration' };
   if (first.startsWith('@')) {
