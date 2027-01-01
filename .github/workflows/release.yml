@@ -499,14 +499,35 @@ jobs:
           path: ${{ runner.temp }}/runners
           merge-multiple: true
 
-      # The glob needs a build suffix, so it cannot replace the Xcode 27 assets.
+      # A rerun keeps each published pair. Builds are not byte-identical, so it replaces half a pair
+      # with a whole new one. The manifest goes last: a client reads it before the archive.
+      # The glob needs a build suffix, so it cannot name the Xcode 27 assets.
       - name: Upload runner assets to GitHub Release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.plan.outputs.version }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber \
-            "$RUNNER_TEMP/runners/agent-device-ios-local-runner-$VERSION"-*
+          set -euo pipefail
+          published="$(gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.state)"')"
+          cd "$RUNNER_TEMP/runners"
+          for manifest in "agent-device-ios-local-runner-$VERSION"-*.manifest.json; do
+            archive="${manifest%.manifest.json}.tar.gz"
+            test -f "$manifest"
+            test -f "$archive"
+            if grep -qxF "$manifest uploaded" <<< "$published" &&
+              grep -qxF "$archive uploaded" <<< "$published"; then
+              continue
+            fi
+            for asset in "$manifest" "$archive"; do
+              if grep -qF "$asset " <<< "$published"; then
+                gh release delete-asset "$TAG" "$asset" --yes
+              fi
+            done
+            gh release upload "$TAG" "$archive"
+            gh release upload "$TAG" "$manifest"
+          done
 
   # Publishes the snapshot helper that sign-helpers signed for this release. It holds no secret.
   android-snapshot-helper:

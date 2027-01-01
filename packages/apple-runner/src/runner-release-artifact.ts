@@ -18,13 +18,18 @@ import {
   isRecord,
   readHostCpuArchSync,
 } from './host.ts';
-import { requireRunnerPhaseRemainingMs, type RunnerPhaseBudget } from './runner-phase-budget.ts';
-import { runnerReleaseAssetStem } from './runner-release-asset.ts';
+import {
+  createRunnerPhaseBudget,
+  requireRunnerPhaseRemainingMs,
+  type RunnerPhaseBudget,
+} from './runner-phase-budget.ts';
+import { isXcode26, runnerReleaseAssetStem } from './runner-release-asset.ts';
 import { resolveExistingXctestrunProductPaths } from './runner-xctestrun-products.ts';
 
-const MANIFEST_TIMEOUT_MS = 2500;
-// Only a matching manifest starts this download. The alternative is a compile of tens of seconds.
-const ARCHIVE_TIMEOUT_MS = 15_000;
+const RELEASE_FETCH_TIMEOUT_MS = 2500;
+const XCODE_26_ARCHIVE_TIMEOUT_MS = 15_000;
+// The slowest measured compile on a GitHub runner took 98 s. A stalled download must leave time for it.
+const LOCAL_BUILD_RESERVE_MS = 100_000;
 const MANIFEST_MAX_BYTES = 4096;
 const ARCHIVE_MAX_BYTES = 12 * 1024 * 1024;
 
@@ -104,6 +109,13 @@ function createReleaseStepSignal(
   return budget?.signal ? AbortSignal.any([budget.signal, timeout]) : timeout;
 }
 
+/** The part of `budget` a download may spend while a local build can still follow it. */
+function reserveLocalBuild(budget: RunnerPhaseBudget | undefined): RunnerPhaseBudget | undefined {
+  const remainingMs = budget?.deadline?.remainingMs();
+  if (remainingMs === undefined) return budget;
+  return createRunnerPhaseBudget(remainingMs - LOCAL_BUILD_RESERVE_MS, budget?.signal);
+}
+
 /** Stages a complete release product set under the caller's existing runner cache lock. */
 async function stageRunnerReleaseArtifact(
   derived: string,
@@ -113,10 +125,14 @@ async function stageRunnerReleaseArtifact(
   const version = expected.packageVersion;
   const stem = runnerReleaseAssetStem(version, expected);
   if (!stem || !acceptsRelease(expected)) return null;
+  const xcode26 = isXcode26(expected.xcodeVersion);
+  const downloadBudget = xcode26 ? reserveLocalBuild(budget) : budget;
+  const downloadMs = downloadBudget?.deadline?.remainingMs() ?? Infinity;
+  if (xcode26 && downloadMs < RELEASE_FETCH_TIMEOUT_MS) return null;
   const lookupSignal = createReleaseStepSignal(
-    budget,
+    downloadBudget,
     'runner_release_lookup',
-    MANIFEST_TIMEOUT_MS,
+    RELEASE_FETCH_TIMEOUT_MS,
   );
   const base = `https://github.com/callstack/agent-device/releases/download/v${version}/${stem}`;
   let download: string | undefined;
@@ -129,7 +145,13 @@ async function stageRunnerReleaseArtifact(
     const archive = await fetchReleaseFile(
       `${base}.tar.gz`,
       ARCHIVE_MAX_BYTES,
-      createReleaseStepSignal(budget, 'runner_release_download', ARCHIVE_TIMEOUT_MS),
+      xcode26
+        ? createReleaseStepSignal(
+            downloadBudget,
+            'runner_release_download',
+            XCODE_26_ARCHIVE_TIMEOUT_MS,
+          )
+        : lookupSignal,
     );
     if (!archive) return null;
     if (createHash('sha256').update(archive).digest('hex') !== manifest.sha256) {

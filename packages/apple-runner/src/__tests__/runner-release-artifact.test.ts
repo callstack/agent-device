@@ -7,6 +7,7 @@ import {
   resolveRunnerSandboxBuildArgs,
   type RunnerXctestrunCacheMetadata,
 } from '../runner-cache-metadata.ts';
+import { createRunnerPhaseBudget } from '../runner-phase-budget.ts';
 import { evaluateExistingXctestrun } from '../runner-cache.ts';
 import { resolveReleasedXctestrunArtifact } from '../runner-release-artifact.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
@@ -194,39 +195,58 @@ it('cancels a stalled archive download with its request', async () => {
   expect(fs.readdirSync(derived)).toEqual([]);
 });
 
+const XCODE_26 = { xcodeVersion: '26.2', xcodeBuildVersion: '17C52' };
+const XCODE_27 = { xcodeVersion: '27.1', xcodeBuildVersion: '27A9275' };
+
 it.each([
-  { stalled: 'manifest', limitMs: 2_500, calls: 1 },
-  { stalled: 'archive', limitMs: 15_000, calls: 2 },
-])('gives up on a stalled $stalled after $limitMs ms', async ({ stalled, limitMs, calls }) => {
+  { name: '27 manifest', xcode: XCODE_27, stalled: 'manifest', endsAtMs: 2_500 },
+  {
+    name: '27 archive, on the limit it shares',
+    xcode: XCODE_27,
+    stalled: 'archive',
+    endsAtMs: 2_500,
+  },
+  { name: '26 manifest', xcode: XCODE_26, stalled: 'manifest', endsAtMs: 2_500 },
+  { name: '26 archive', xcode: XCODE_26, stalled: 'archive', endsAtMs: 16_000 },
+  {
+    name: '26 archive, before the time reserved for a local build',
+    xcode: XCODE_26,
+    stalled: 'archive',
+    budgetMs: 110_000,
+    endsAtMs: 10_000,
+  },
+])('gives up on a stalled download: $name', async ({ xcode, stalled, budgetMs, endsAtMs }) => {
+  const manifestMs = 1_000;
+  const expected = { ...expectedCacheMetadata, ...xcode };
   const derived = await makeScratchDir();
   const extractRunnerReleaseArchive = vi.fn();
   appleRunnerTestHost.update({ readHostCpuArchSync: () => 'arm64', extractRunnerReleaseArchive });
-  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
   // Fake timers do not drive the native AbortSignal.timeout.
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
     const timeout = new AbortController();
     setTimeout(() => timeout.abort(new DOMException('timed out', 'TimeoutError')), ms);
     return timeout.signal;
   });
-  const stallStarted = Promise.withResolvers<void>();
   const fetch = vi.fn(async (url: string, { signal }: { signal: AbortSignal }) => {
     if (stalled === 'archive' && url.endsWith('.manifest.json')) {
+      await new Promise((resolve) => setTimeout(resolve, manifestMs));
       return Response.json({
-        ...expectedCacheMetadata,
-        version: expectedCacheMetadata.packageVersion,
+        ...expected,
+        version: expected.packageVersion,
         architecture: 'arm64',
         sha256: 'a'.repeat(64),
         xctestrun: 'runner.xctestrun',
       });
     }
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new Uint8Array([1]));
-        signal.addEventListener('abort', () => controller.error(signal.reason));
-        stallStarted.resolve();
-      },
-    });
-    return new Response(body);
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1]));
+          signal.addEventListener('abort', () => controller.error(signal.reason));
+        },
+      }),
+    );
   });
   vi.stubGlobal('fetch', fetch);
   onTestFinished(() => {
@@ -239,18 +259,17 @@ it.each([
   const settled = vi.fn();
   const result = resolveReleasedXctestrunArtifact({
     derived,
-    expectedCacheMetadata,
-    options: { budget: { signal: owner.signal } },
+    expectedCacheMetadata: expected,
+    options: { budget: createRunnerPhaseBudget(budgetMs, owner.signal) },
     assertAdmitted: () => {},
   }).finally(settled);
-  await stallStarted.promise;
-  await vi.advanceTimersByTimeAsync(limitMs - 1);
+  await vi.advanceTimersByTimeAsync(endsAtMs - 1);
+  expect(fetch).toHaveBeenCalledTimes(stalled === 'archive' ? 2 : 1);
   expect(settled).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
 
   await expect(result).resolves.toBeNull();
   expect(owner.signal.aborted).toBe(false);
-  expect(fetch).toHaveBeenCalledTimes(calls);
   expect(extractRunnerReleaseArchive).not.toHaveBeenCalled();
   expect(fs.readdirSync(derived)).toEqual([]);
 });
