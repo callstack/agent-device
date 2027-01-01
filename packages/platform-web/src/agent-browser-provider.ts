@@ -336,10 +336,36 @@ function buildScrollArgs(direction: string, distance: number | undefined): strin
   return ['scroll', direction, ...(distance === undefined ? [] : [String(distance)])];
 }
 
+// Keep selector values out of the page script. A cross-origin frame has no readable document.
+const READ_TEST_IDS = `(() => {
+  const ids = [];
+  const roots = [document];
+  for (const root of roots) {
+    for (const element of root.querySelectorAll('*')) {
+      const id = element.getAttribute('data-testid');
+      if (id !== null && element.checkVisibility({ visibilityProperty: true })) ids.push(id);
+      if (element.shadowRoot) roots.push(element.shadowRoot);
+      if (element.matches('iframe,frame') && element.contentDocument &&
+          element.checkVisibility({ visibilityProperty: true })) {
+        roots.push(element.contentDocument);
+      }
+    }
+  }
+  return ids;
+})()`;
+
 async function captureAgentBrowserSnapshot(
   runJson: AgentBrowserRunJson,
   options: WebSnapshotOptions | undefined,
 ): Promise<WebSnapshotResult> {
+  if (options?.testIdsOnly) {
+    const data = await runJson(['eval', READ_TEST_IDS]);
+    const testIds = readProperty(data, 'result');
+    if (!Array.isArray(testIds) || !testIds.every((id) => typeof id === 'string')) {
+      throw new AppError('COMMAND_FAILED', 'Could not read test IDs from the page.');
+    }
+    return { nodes: [], testIds };
+  }
   const data = await runJson(buildSnapshotArgs(options));
   return await normalizeAgentBrowserSnapshot(
     data,
