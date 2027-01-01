@@ -31,6 +31,11 @@ import {
   readStringProperty,
   type JsonObject,
 } from './json-utils.ts';
+import {
+  buildRefReads,
+  pageMayHaveTestIds,
+  TEST_ID_PROBE_SCRIPT,
+} from './agent-browser-ref-reads.ts';
 import type { WebToolbox } from './toolbox.ts';
 import type {
   WebProvider,
@@ -362,14 +367,15 @@ function buildSnapshotArgs(options: WebSnapshotOptions | undefined): string[] {
   ];
 }
 
-/** Each batch handles up to 200 refs: two reads per box, one per frame style. */
-const MAX_REFS_PER_BATCH = 200;
+/** One batch process has to answer inside `AGENT_BROWSER_TIMEOUT_MS`, also on a slow page. */
+const MAX_READS_PER_BATCH = 400;
 
 type AgentBrowserRunJson = (args: string[], run?: AgentBrowserRunOptions) => Promise<unknown>;
 
 /**
  * Read data-testid alongside boxes in the same process. DOM ids can change between loads,
- * so only the author-provided test hook can become a recorded identifier.
+ * so only the author-provided test hook can become a recorded identifier. When a capture needs more
+ * than one batch, the first one also asks whether the page can have a data-testid at all.
  *
  * Keep going after a failed read: --bail would lose every later ref in the batch.
  */
@@ -380,15 +386,14 @@ async function readRefsInBatches<T>(
   parse: (result: unknown, identifier?: string) => T | undefined,
 ): Promise<Map<string, T>> {
   const values = new Map<string, T>();
-  // No refs is an empty group list, so the loop below never runs and the backend is never called.
-  for (let start = 0; start < refs.length; start += MAX_REFS_PER_BATCH) {
-    const group = refs.slice(start, start + MAX_REFS_PER_BATCH);
-    const commands = group.map((ref) => ['get', property, browserRefSelector(ref)]);
-    if (property === 'box') {
-      for (const ref of group) {
-        commands.push(['get', 'attr', browserRefSelector(ref), 'data-testid']);
-      }
-    }
+  let readTestIds = property === 'box';
+  let start = 0;
+  // No refs means no iteration, so the backend is never called.
+  while (start < refs.length) {
+    const group = refs.slice(start, start + MAX_READS_PER_BATCH / (readTestIds ? 2 : 1));
+    const probesTestIds = readTestIds && start === 0 && group.length < refs.length;
+    const commands = buildRefReads(group.map(browserRefSelector), property, readTestIds);
+    if (probesTestIds) commands.push(['eval', TEST_ID_PROBE_SCRIPT]);
     const entries = parseBatchEntries(
       await runJson(['batch'], { stdin: JSON.stringify(commands) }),
       commands,
@@ -396,14 +401,18 @@ async function readRefsInBatches<T>(
       group.length,
     );
     for (const [index, ref] of group.entries()) {
-      const entry = entries[index];
-      const attr = entries[group.length + index];
-      const identifier = attr?.success ? readStringProperty(attr.result, 'value') : undefined;
-      const value = parse(entry?.success ? entry.result : undefined, identifier);
+      const testId = entryResult(entries[group.length + index]);
+      const value = parse(entryResult(entries[index]), readStringProperty(testId, 'value'));
       if (value !== undefined) values.set(ref, value);
     }
+    if (probesTestIds) readTestIds = pageMayHaveTestIds(entryResult(entries.at(-1)));
+    start += group.length;
   }
   return values;
+}
+
+function entryResult(entry: AgentBrowserBatchEntry | undefined): unknown {
+  return entry?.success ? entry.result : undefined;
 }
 
 async function fetchRefDetails(
