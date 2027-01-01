@@ -1,5 +1,9 @@
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { resolveAppleToolProvider } from '../core/tool-provider.ts';
 import type {
+  AddMediaInput,
+  AddMediaResult,
   AppDeploymentInput,
   AppDeploymentInstaller,
   AppDeploymentResult,
@@ -20,9 +24,15 @@ import {
   type RuntimeOperationFact,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
-import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isHandheldAppleDevice, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
+import {
+  copyHostFile,
+  makeHostTemporaryDirectory,
+  removeHostDirectory,
+} from '@agent-device/host-kit/host-file';
+import { Deadline } from '@agent-device/host-kit/retry';
 import { isMissingAppErrorOutput } from '../core/physical-device-apps.ts';
 import {
   IOS_APP_UNINSTALL_TIMEOUT_MS,
@@ -32,6 +42,10 @@ import {
 import { IOS_DEVICECTL_DEFAULT_HINT, resolveIosDevicectlHint } from '../core/devicectl.ts';
 import { ensureAppleReady } from '../readiness/runtime.ts';
 import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
+
+const IOS_SIMULATOR_ADD_MEDIA_TIMEOUT_MS = 60_000;
+/** A file name has at most 255 bytes, and the extension needs four of them. */
+const MAX_PHOTO_NAME_BYTES = 251;
 
 const available = Object.freeze({ available: true } as const);
 const coreDeviceRequired = Object.freeze({
@@ -43,6 +57,11 @@ const simulatorOnly = Object.freeze({
   available: false,
   reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   hint: 'Push notifications are supported on Apple simulators only.',
+} as const);
+const mediaSimulatorOnly = Object.freeze({
+  available: false,
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  hint: 'media add supports iPhone and iPad simulators, not physical devices.',
 } as const);
 const unsupportedLeaf = Object.freeze({
   available: false,
@@ -59,6 +78,7 @@ export function appleAppDeploymentFacts(device: DeviceInfo): Readonly<{
   deployMaterializedApp: RuntimeOperationFact;
   sendPushNotification: RuntimeOperationFact;
   pullAppGroupFile: RuntimeOperationFact;
+  addMedia: RuntimeOperationFact;
   uninstallApp: RuntimeOperationFact;
 }> {
   const deploy = appleDeployFact(device);
@@ -68,6 +88,7 @@ export function appleAppDeploymentFacts(device: DeviceInfo): Readonly<{
     deployMaterializedApp: deploy,
     sendPushNotification: applePushFact(device),
     pullAppGroupFile: deploy,
+    addMedia: appleMediaFact(device),
     uninstallApp: deploy,
   });
 }
@@ -102,6 +123,12 @@ export function createAppleAppDeploymentOperations(params: {
             await pushAppleNotification(host, device, input, signal);
             return {};
           },
+        }
+      : {}),
+    ...(facts.addMedia.available
+      ? {
+          addMedia: async (input: AddMediaInput) =>
+            await addSimulatorPhoto(host, device, input, signal),
         }
       : {}),
   });
@@ -333,6 +360,44 @@ async function pushAppleNotification(
   }
 }
 
+/** simctl refuses a photo whose name has no photo extension, so it gets a copy that has one. */
+async function addSimulatorPhoto(
+  host: PlatformRuntimeHost,
+  device: DeviceInfo,
+  photo: AddMediaInput,
+  signal: AbortSignal,
+): Promise<AddMediaResult> {
+  const name = new StringDecoder().write(Buffer.from(photo.name).subarray(0, MAX_PHOTO_NAME_BYTES));
+  const directory = await makeHostTemporaryDirectory('agent-device-ios-media-');
+  try {
+    const copy = path.join(directory, `${name}.${photo.extension}`);
+    await copyHostFile(photo.path, copy);
+    const deadline = Deadline.fromTimeoutMs(IOS_SIMULATOR_ADD_MEDIA_TIMEOUT_MS);
+    const staged = await resolveAppleToolProvider().simulatorFiles.stageFile(
+      copy,
+      signal,
+      deadline.remainingMs(),
+    );
+    try {
+      await runAppleTool(
+        host,
+        {
+          tool: 'simctl',
+          args: scopeSimctlArgsForDevice(device, ['addmedia', device.id, staged.path]),
+          timeoutMs: Math.max(1, deadline.remainingMs()),
+        },
+        signal,
+        'Adding the photo to the simulator failed',
+      );
+      return { fileName: path.basename(staged.path) };
+    } finally {
+      await staged[Symbol.asyncDispose]();
+    }
+  } finally {
+    await removeHostDirectory(directory);
+  }
+}
+
 /**
  * The one request path this module uses to run a tolerated Apple tool call: it forces
  * `allowFailure`, then guards the result itself through `requireExecSuccess` so a non-zero
@@ -374,6 +439,11 @@ function appleDeployFact(device: DeviceInfo): RuntimeOperationFact {
 function applePushFact(device: DeviceInfo): RuntimeOperationFact {
   if (!isSupportedAppleDeploymentLeaf(device)) return unsupportedLeaf;
   return device.kind === 'simulator' ? available : simulatorOnly;
+}
+
+function appleMediaFact(device: DeviceInfo): RuntimeOperationFact {
+  if (!isHandheldAppleDevice(device)) return unsupportedLeaf;
+  return device.kind === 'simulator' ? available : mediaSimulatorOnly;
 }
 
 function isSupportedAppleDeploymentLeaf(device: DeviceInfo): boolean {

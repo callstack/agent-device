@@ -75,6 +75,38 @@ extension RunnerTests {
 #endif
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
+extension RunnerTests {
+  /// The simulator also opens the app switcher for a press held at 0.99 of the height and then
+  /// dragged, but physical devices do not, so this checks the gesture itself.
+  @MainActor
+  func testAppSwitcherSwipesFromTheEdgeAndPausesBeforeLifting() throws {
+    app.launch()
+    defer { app.terminate() }
+    let selector = #selector(XCUICoordinate.press(forDuration:thenDragTo:withVelocity:thenHoldForDuration:))
+    let method = try XCTUnwrap(class_getInstanceMethod(XCUICoordinate.self, selector))
+    var gestures: [(start: CGPoint, press: Double, end: CGPoint, hold: Double)] = []
+    let stub = imp_implementationWithBlock({ start, press, end, _, hold in
+      gestures.append((start.screenPoint, press, end.screenPoint, hold))
+    } as @convention(block) (XCUICoordinate, Double, XCUICoordinate, CGFloat, Double) -> Void)
+    let original = method_setImplementation(method, stub)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(stub)
+    }
+
+    try performAppSwitcherGesture(app: app)
+
+    XCTAssertEqual(gestures.count, 1)
+    let gesture = try XCTUnwrap(gestures.first)
+    XCTAssertEqual(gesture.start.y, app.frame.maxY, accuracy: 2)
+    XCTAssertLessThan(gesture.press, 0.1)
+    XCTAssertEqual(gesture.end.y, app.frame.midY, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(gesture.hold, 0.5)
+  }
+}
+#endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
   import ObjectiveC.runtime
 
   /// Answers `-[XCUIElement frame]` from a plan while counting the reads, so a test decides which

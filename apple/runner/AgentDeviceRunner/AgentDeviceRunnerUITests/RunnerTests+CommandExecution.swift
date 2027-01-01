@@ -57,7 +57,7 @@ extension RunnerTests {
       return refusal.response
     }
     switch command.command {
-    case .status, .activate, .terminate, .targetReset, .shutdown, .recordStart, .recordStop, .uptime,
+    case .status, .activate, .terminate, .targetReset, .idleStop, .shutdown, .recordStart, .recordStop, .uptime,
       .appState, .pasteboardWrite, .snapshot, .snapshotBridge, .voiceover:
       return Response(
         ok: false,
@@ -198,7 +198,7 @@ extension RunnerTests {
           )
         }
         if command.synthesized == true {
-          let context = deferredWindowTapContext(app: activeApp)
+          let context = deferredWindowContext(app: activeApp)
           switch try performSynthesizedTapGesture(app: activeApp, x: x, y: y, context: context) {
           case .performed(let timing):
             rememberTextEntryTap(textInput)
@@ -247,7 +247,10 @@ extension RunnerTests {
       }
       let durationMs = command.durationMs ?? 800
 #if os(iOS)
-      let context = try synthesizedCoordinateContext(app: activeApp)
+      // A rotated point needs the window to check the reported display size against (#5804).
+      let deferred = deferredWindowContext(app: activeApp)
+      let context = try deferred?.geometry.orientation == RunnerInterfaceOrientation.portrait
+        ? deferred : synthesizedCoordinateContext(app: activeApp)
       switch try performSynthesizedGesture({
         try synthesizedLongPressAt(app: activeApp, x: x, y: y, durationMs: durationMs, context: context)
       }) {

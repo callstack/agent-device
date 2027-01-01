@@ -96,6 +96,11 @@ export type RunnerLease = {
   simulatorTarget?: RunnerLeaseSimulatorTarget;
   createdAtMs: number;
   /**
+   * Set once `close` kept this physical runner. It can still hold the closed app, which only the
+   * daemon that kept it resets, so a new daemon stops the runner instead of adopting it.
+   */
+  keptAfterClose?: true;
+  /**
    * The owner arbitrates device ownership through host-global device claims (#1320). Written since
    * v0.21.0; see {@link leaseOwnerHoldsDeviceClaims} for what its absence means.
    */
@@ -721,6 +726,7 @@ function normalizeRunnerLease(value: unknown, deviceId: string): RunnerLease | n
     cacheKey: readOptionalNonEmptyString(raw.cacheKey),
     ...optionalSimulatorSetPath(raw.simulatorSetPath),
     simulatorTarget: readSimulatorTarget(raw.simulatorTarget, deviceId),
+    ...(raw.keptAfterClose === true ? { keptAfterClose: true as const } : {}),
     ...(raw.deviceClaimProtocol === 1 ? { deviceClaimProtocol: 1 as const } : {}),
   };
 }

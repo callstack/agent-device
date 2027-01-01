@@ -107,6 +107,7 @@ import {
 } from './host.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isCoreDeviceRunnerTarget } from './apple-runner-platform.ts';
 import {
   ensureRunnerSession,
   readRunnerSessionLiveness,
@@ -206,6 +207,7 @@ const NON_SURFACE_RUNNER_COMMANDS: ReadonlySet<RunnerCommand['command']> = new S
   'status',
   'uptime',
   'targetReset',
+  'idleStop',
   'shutdown',
   'snapshotBridge',
   'pasteboardWrite',
@@ -284,13 +286,23 @@ function withBusyResendAttempts(refusal: AppError, attempts: number): AppError {
   return refusal;
 }
 
+/** How long reads on a CoreDevice iPhone or iPad may wait for XCTest to see the relaunched app. */
+const RELAUNCHED_APP_STATE_TIMEOUT_MS = 2_000;
+
 export async function notifyIosRunnerAppRelaunched(
   device: DeviceInfo,
   options: AppleRunnerCommandOptions = {},
 ): Promise<void> {
   if (!isIosFamily(device)) return;
   try {
-    await runAppleRunnerCommand(device, { command: 'targetReset' }, options);
+    await runAppleRunnerCommand(
+      device,
+      {
+        command: 'targetReset',
+        ...(isCoreDeviceRunnerTarget(device) ? { timeoutMs: RELAUNCHED_APP_STATE_TIMEOUT_MS } : {}),
+      },
+      options,
+    );
   } catch (error) {
     emitDiagnostic({
       level: 'warn',
@@ -326,11 +338,13 @@ export function prewarmAppleRunnerCache(
     options,
     failurePhase: 'ios_runner_cache_prewarm_failed',
     task: async (runnerOptions) => {
-      // A cache prewarm owns the build phase it starts: one budget for the
-      // `xcodebuild` the cache decision may call for.
+      // A cache prewarm owns the build phase it starts: one budget for the wait on another
+      // build's lock and the `xcodebuild` the cache decision may call for.
+      const { DEFAULT_RUNNER_START_BUDGET_MS } = await import('./runner-start-budget.ts');
+      const { buildTimeoutMs = 2 * DEFAULT_RUNNER_START_BUDGET_MS, signal } = runnerOptions;
       await ensureXctestrunArtifact(device, {
         ...runnerOptions,
-        budget: createRunnerPhaseBudget(runnerOptions.buildTimeoutMs, runnerOptions.signal),
+        budget: createRunnerPhaseBudget(buildTimeoutMs, signal),
       });
     },
   });

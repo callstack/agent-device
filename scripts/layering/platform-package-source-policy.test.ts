@@ -71,3 +71,11 @@ test('syntax checks ignore comments and strings and allow deferred imports and h
   ].join('\n');
   assert.deepEqual(checkPlatformPackageSourcePolicy(facadeFile, source, 'apple'), []);
 });
+
+test('reports the original line of each violation after clean code', () => {
+  const source = '\nconst clean = 1;\nfetch("/");\n\nprocess.cwd();';
+  assert.deepEqual(
+    checkPlatformPackageSourcePolicy(mechanicsFile, source, 'apple').map((v) => v.line),
+    [3, 5],
+  );
+});

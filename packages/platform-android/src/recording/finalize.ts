@@ -109,6 +109,9 @@ async function stopAndExportAndroidRecording(
 ): Promise<FinishOutcome<ScreenRecordingCompletion>> {
   const { host, transport, evidence, recording, startedAtMs, progress } = params;
   let reachedLimit = params.reachedLimit === true;
+  let empty: ReadonlySet<number> | undefined;
+  let chunkCount = journaledChunkCount(progress?.learned) ?? evidence.chunks.length;
+  let lossWarning = journaledLossWarning(progress?.learned);
   const outcome = await stopAndExportScreenRecording({
     snapshot: recording,
     progress,
@@ -121,7 +124,7 @@ async function stopAndExportAndroidRecording(
         const activeRecorderAlreadyGone = await stopOwnedChunks(transport, evidence.chunks);
         reachedLimit =
           (activeRecorderAlreadyGone && params.activeRecorderRetired !== true) || reachedLimit;
-        await waitForStableArtifacts(transport, evidence.chunks);
+        empty = await waitForStableArtifacts(transport, evidence.chunks);
         return {
           observation: { recorder: 'confirmed' },
           ...(reachedLimit ? { warning: PLATFORM_LIMIT_WARNING } : {}),
@@ -130,30 +133,46 @@ async function stopAndExportAndroidRecording(
       // Each chunk is pulled until its host copy plays, which is the playability check for the pulled
       // set; the finalizer checks the export once more because that is the file the caller is served.
       collect: async (collectedPath) => {
-        await pullChunks(transport, evidence.chunks, collectedPath, (hostPath) =>
-          host.screenRecording.finalize.sniff({ outputPath: hostPath }),
+        // A retry may resume after the stop but before a successful collection.
+        const partial = await pullChunks(
+          transport,
+          evidence.chunks,
+          collectedPath,
+          (hostPath) => host.screenRecording.finalize.sniff({ outputPath: hostPath }),
+          empty ?? (await waitForStableArtifacts(transport, evidence.chunks)),
         );
-        // The set's size is a host fact a stop with no marker left needs to finish it.
-        progress?.record({ [COLLECTED_CHUNKS_KEY]: evidence.chunks.length });
+        if (partial?.rejectedCopy) await host.screenRecording.outputs.remove(partial.rejectedCopy);
+        chunkCount = partial?.count ?? evidence.chunks.length;
+        lossWarning = partial?.warning;
+        progress?.record({
+          [COLLECTED_CHUNKS_KEY]: chunkCount,
+          [LOSS_WARNING_KEY]: lossWarning ?? null,
+        });
       },
       finalize: ({ collectedPath, exportPath, stoppedAtMs }) =>
         exportCollectedChunks({
           host,
-          chunkCount: evidence.chunks.length,
+          chunkCount,
+          lossWarning,
           recording,
           startedAtMs,
           stoppedAtMs,
           collectedPath,
           exportPath,
         }),
-      discard: (collectedPath) =>
-        discardCollectedChunks(host, collectedPath, evidence.chunks.length),
+      discard: (collectedPath) => discardCollectedChunks(host, collectedPath, chunkCount),
     },
   });
   return await recordCompletionAndDisposeChunks(params, outcome);
 }
 
 const COLLECTED_CHUNKS_KEY = 'androidCollectedChunks';
+const LOSS_WARNING_KEY = 'androidChunkLossWarning';
+
+function journaledLossWarning(learned: JsonObject | undefined): string | undefined {
+  const warning = learned?.[LOSS_WARNING_KEY];
+  return typeof warning === 'string' ? warning : undefined;
+}
 
 /**
  * How many chunks the journaled stop collected or exported, when its record holds that fact: the
@@ -195,6 +214,7 @@ export async function finishFromJournal(
         exportCollectedChunks({
           host,
           chunkCount,
+          lossWarning: journaledLossWarning(params.progress?.learned),
           recording,
           startedAtMs: params.startedAtMs,
           stoppedAtMs,
@@ -213,6 +233,7 @@ async function exportCollectedChunks(
   params: Readonly<{
     host: PlatformRuntimeHost;
     chunkCount: number;
+    lossWarning: string | undefined;
     recording: ScreenRecordingLiveSnapshot;
     startedAtMs: number;
     stoppedAtMs: number;
@@ -227,7 +248,8 @@ async function exportCollectedChunks(
     exportClientPath: recording.clientOutPath,
     count: chunkCount,
   });
-  const chunked = files.length > 1;
+  // Even a single surviving clip can start late in the gesture timeline.
+  const chunked = files.length > 1 || params.lossWarning !== undefined;
   let finalization: Awaited<
     ReturnType<PlatformRuntimeHost['screenRecording']['finalize']['complete']>
   >;
@@ -235,6 +257,8 @@ async function exportCollectedChunks(
     await copyCollectedChunksToExport(host, files);
     finalization = await host.screenRecording.finalize.complete({
       outputPath: exportPath,
+      outputWritten: true,
+      startedAt: params.startedAtMs,
       showTouches: chunked || recording.overlaySkipped ? false : recording.showTouches,
       gestureEvents: recording.gestureEvents,
       exportQuality: recording.exportQuality ?? 'medium',
@@ -253,7 +277,14 @@ async function exportCollectedChunks(
     startedAtMs: params.startedAtMs,
     stoppedAtMs: params.stoppedAtMs,
   });
-  return finalizationFromExport({ finalization, captured, recording, chunked, files });
+  return finalizationFromExport({
+    finalization,
+    captured,
+    recording,
+    chunked,
+    files,
+    lossWarning: params.lossWarning,
+  });
 }
 
 async function copyCollectedChunksToExport(
@@ -288,14 +319,15 @@ function finalizationFromExport(
     captured: Readonly<{ capturedDurationMs?: number; idleTailWarning?: string }>;
     recording: ScreenRecordingLiveSnapshot;
     chunked: boolean;
+    lossWarning: string | undefined;
     files: readonly Readonly<{ collected: ScreenRecordingChunk; served: ScreenRecordingChunk }>[];
   }>,
 ): ScreenRecordingFinalization {
   const { finalization, captured, recording, chunked, files } = params;
   const warnings = [
     finalization.warning,
-    ...(chunked ? [CHUNKED_WARNING] : []),
-    captured.idleTailWarning,
+    ...(files.length > 1 ? [CHUNKED_WARNING] : []),
+    params.lossWarning ?? captured.idleTailWarning,
   ].filter((warning): warning is string => warning !== undefined && warning.length > 0);
   return {
     ...(finalization.telemetryPath === undefined
@@ -311,7 +343,7 @@ function finalizationFromExport(
     ...(captured.capturedDurationMs === undefined
       ? {}
       : { capturedDurationMs: captured.capturedDurationMs }),
-    ...(chunked ? { chunks: files.map((file) => file.served) } : {}),
+    ...(files.length > 1 ? { chunks: files.map((file) => file.served) } : {}),
     // The recorders are gone and the chunks still sit on the device: owed a removal, safe to do.
     nativePathDisposition: 'retirable',
   };

@@ -42,7 +42,7 @@ export function createLaunchArgumentRefusalProbe(params: {
       (await resolveRequestTargetDevice(
         { ...params.req, flags: launchFlags },
         resolveOpenTargetDeviceOptions(
-          { positionals: target ? [target] : [], flags: launchFlags },
+          { ...params.req, positionals: target ? [target] : [], flags: launchFlags },
           params.env,
         ),
         launchFlags,

@@ -257,9 +257,12 @@ extension RunnerTests {
   private func performCoordinateAppSwitcherGesture(app: XCUIApplication) throws {
 #if !os(tvOS)
     let target = try normalizedOffsetAnchor(app: app)
-    let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99))
-    let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-    start.press(forDuration: 0.6, thenDragTo: end)
+    // The system gesture is a swipe from the very edge that pauses before lifting. Holding at the
+    // edge first leaves the app in front on physical devices, and so does starting at 0.99 on an
+    // iPhone. A swipe that ends at 0.7 only shows the Dock on an iPad in landscape.
+    let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
+    let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.6)
 #endif
   }
 
@@ -922,7 +925,7 @@ extension RunnerTests {
     let coordinate = try interactionCoordinate(app: app, x: x, y: y)
     switch button {
     case "primary":
-      coordinate.tap()
+      coordinate.click()
     case "secondary":
       coordinate.rightClick()
     case "middle":
@@ -1074,6 +1077,10 @@ extension RunnerTests {
       message: "coordinate tap is not supported on tvOS; move focus with swipe or scroll, then select the focused element",
       hint: "tvOS has no coordinate input; move focus with swipe/scroll to the target, then select it."
     )
+#elseif os(macOS)
+    // On macOS 27, tap() can report success without sending mouse events.
+    try interactionCoordinate(app: app, x: x, y: y, treeProven: treeProven).click()
+    return .performed
 #else
     try interactionCoordinate(app: app, x: x, y: y, treeProven: treeProven).tap()
     return .performed

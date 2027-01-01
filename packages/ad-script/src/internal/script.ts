@@ -350,7 +350,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (isClickLikeCommand(command)) {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     const target = parsed.positionals[0];
     if (target === undefined) return action;
@@ -374,7 +374,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (command === 'fill') {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     if (!hasFillTargetAndText(parsed.positionals)) {
       action.positionals = parsed.positionals;
@@ -422,7 +422,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
     command === 'fold' ||
     command === 'keyboard'
   ) {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     action.positionals = parsed.positionals;
     return action;
@@ -483,10 +483,17 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (command === 'find' || command === 'is' || command === 'wait') {
-    const parsed = parseReplayCommandFlags(command, args, quoted);
+    const waitInput =
+      command === 'wait'
+        ? extractReplayWaitTimeout(args, quoted)
+        : { args, quoted, timeoutMs: undefined };
+    const parsed = parseReplayCommandFlags(command, waitInput.args, waitInput.quoted);
     Object.assign(action.flags, parsed.flags);
-    action.positionals =
-      command === 'wait' ? parsed.positionals.map(stripWaitRefGeneration) : parsed.positionals;
+    const positionals =
+      waitInput.timeoutMs === undefined
+        ? parsed.positionals
+        : [...parsed.positionals, waitInput.timeoutMs];
+    action.positionals = command === 'wait' ? positionals.map(stripWaitRefGeneration) : positionals;
     return action;
   }
 
@@ -504,6 +511,33 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
       ? args.map((token) => stripRecordedRefGeneration(token))
       : args;
   return action;
+}
+
+function extractReplayWaitTimeout(
+  args: string[],
+  quoted?: readonly boolean[],
+): { args: string[]; quoted: readonly boolean[] | undefined; timeoutMs: string | undefined } {
+  const nextArgs: string[] = [];
+  const nextQuoted: boolean[] = [];
+  let timeoutMs: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index]!;
+    const isQuoted = quoted?.[index] === true;
+    const value = args[index + 1];
+    if (!isQuoted && token === '--timeout' && value !== undefined && /^\d+$/.test(value)) {
+      timeoutMs = value;
+      index += 1;
+      continue;
+    }
+    nextArgs.push(token);
+    nextQuoted.push(isQuoted);
+  }
+  const hasTarget = nextArgs.length > 0;
+  const stableMissingQuiet = nextArgs[0] === 'stable' && nextArgs.length < 2;
+  if (timeoutMs === undefined || !hasTarget || stableMissingQuiet) {
+    return { args, quoted, timeoutMs: undefined };
+  }
+  return { args: nextArgs, quoted: quoted ? nextQuoted : undefined, timeoutMs };
 }
 
 /**

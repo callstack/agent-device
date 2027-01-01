@@ -62,6 +62,7 @@ function checkoutTap(selector: MaestroSelector, targetPositions: number[], keybo
         command: { kind: 'tapOn', source: { line: 2 }, target: { space: 'target', selector } },
         generation: 0,
         env: {},
+        targetTimeoutMs: 17_000,
         invalidateObservation() {},
       }),
   };

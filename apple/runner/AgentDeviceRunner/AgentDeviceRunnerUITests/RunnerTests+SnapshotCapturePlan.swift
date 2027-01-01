@@ -427,12 +427,7 @@ extension RunnerTests {
     // The one coordinate-space pass (#2661): reported frames become the app's orientation space
     // before presentation reads them. A backend with unknown orientation (the windowless sweep)
     // turns nothing.
-    let normalizedAcquisition = acquisition.replacingNodes(
-      SnapshotGeometrySpace.normalized(
-        nodes: acquisition.nodes,
-        viewport: acquisition.viewport
-      )
-    )
+    let normalizedAcquisition = acquisition.normalized()
 
     let presented: SnapshotBackendCapture
     do {

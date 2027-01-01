@@ -40,7 +40,13 @@ test.each([
     platform: 'android',
   });
 
-  await port.execute({ command, generation: 0, env: {}, invalidateObservation() {} });
+  await port.execute({
+    command,
+    generation: 0,
+    env: {},
+    targetTimeoutMs: 17_000,
+    invalidateObservation() {},
+  });
 
   expect(requests.map((request) => request.command)).toEqual([
     'type',
@@ -74,6 +80,7 @@ test('propagates input stabilization failures after dispatch', async () => {
       command: { kind: 'inputText', source: { line: 2 }, text: 'hello' },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toMatchObject({ code: 'COMMAND_FAILED', message: 'Snapshot helper is unavailable.' });
@@ -131,6 +138,7 @@ test('commits Maestro input text before dispatching an immediate tap', async () 
     command: { kind: 'inputText', source: { line: 2 }, text: 'hello' },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
@@ -141,6 +149,7 @@ test('commits Maestro input text before dispatching an immediate tap', async () 
     },
     generation: 1,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 

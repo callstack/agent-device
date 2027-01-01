@@ -186,6 +186,8 @@ A path marked retirable still needs its manifest until retirement completes.
 **Checkpoints mark durable, valid artifacts; they never mark attempts.**
 `collected` is recorded only after the collected copy passes the playability sniff (`ftyp` + `moov`, the existing video check in `packages/capture-kit/src/recording/video.ts`).
 Thus a pull of a not-yet-finalized MP4 leaves no checkpoint.
+For a multi-chunk Android recording, collection may omit a chunk only if every size probe finds it empty or absent, or every pull succeeds and confirms a missing video container.
+To deliver recoverable video to local and remote callers, the checkpoint must contain at least one playable chunk and preserve a warning naming every omitted device file.
 `finalized` is recorded after the export is written.
 Step 1 records its observation.
 But step 1 is **re-attempted on every retry while the observation is `unconfirmed` and no export is committed**.

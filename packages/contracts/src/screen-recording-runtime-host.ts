@@ -299,6 +299,9 @@ export type ScreenRecordingFinalizer = Readonly<{
   complete(
     input: Readonly<{
       outputPath: string;
+      /** Set only after the destination copy or download has finished writing. */
+      outputWritten?: true;
+      startedAt?: number;
       showTouches: boolean;
       gestureEvents: readonly RecordingGestureEvent[];
       exportQuality?: RecordingExportQuality;

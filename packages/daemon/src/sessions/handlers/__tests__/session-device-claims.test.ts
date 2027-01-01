@@ -529,10 +529,12 @@ test('a foreign live claim rejects open before platform preparation or mutation'
   assert.equal(acquired.status, 'acquired');
   if (acquired.status !== 'acquired') return;
 
+  const platformResourceCleanup = platformResourceCleanupFixture();
   const response = await handleOpenCommand({
     host: createTestHostEnvironment(),
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
+    platformResourceCleanup,
     req: {
       command: 'open',
       token: 'test',
@@ -564,6 +566,8 @@ test('a foreign live claim rejects open before platform preparation or mutation'
   assert.equal(mockApplyRuntimeHints.mock.calls.length, 0);
   assert.equal(vi.mocked(activateAndroidTestIme).mock.calls.length, 0);
   assert.equal(mockDispatch.mock.calls.length, 0);
+  // The device is another owner's, so its runner is not this open's to stop.
+  assert.equal(platformResourceCleanup.stopKeptExecutionHost.mock.calls.length, 0);
   assert.equal(store.get('second-session'), undefined);
 });
 

@@ -694,6 +694,52 @@ test('companion admission uses the worker environment before registration', asyn
   }
 });
 
+test('bridge disconnect retires local HTTP work and leaves the next bridge usable', async () => {
+  const started = createDeferred<void>();
+  const closed = createDeferred<void>();
+  const localServer = http.createServer((req, res) => {
+    if (req.url === '/slow') {
+      res.once('close', () => closed.resolve());
+      res.write('partial');
+      started.resolve();
+      return;
+    }
+    res.end('fresh');
+  });
+  cleanupTasks.push(() => closeLoopbackServer(localServer));
+  const localPort = await listenOnLoopback(localServer);
+
+  const first = createDeferred<Duplex>();
+  const next = createDeferred<Duplex>();
+  const bridge = createCompanionBridgeServer();
+  let connections = 0;
+  bridge.serveBridgeUpgrade((socket) => {
+    (connections++ === 0 ? first : next).resolve(socket);
+  });
+  cleanupTasks.push(() => closeLoopbackServer(bridge.server));
+  const bridgePort = await bridge.listen();
+  startMetroCompanionWorker({ bridgePort, localPort });
+
+  const request = (path: string) =>
+    encodeTextFrame(
+      JSON.stringify({ type: 'http-request', requestId: 'asset', method: 'GET', path }),
+    );
+  const original = await waitFor(first.promise, 2_000, 'first bridge');
+  original.write(request('/slow'));
+  await waitFor(started.promise, 2_000, 'local response');
+  original.destroy();
+  await waitFor(closed.promise, 2_000, 'abandoned response close');
+
+  const replacement = await waitFor(next.promise, 2_000, 'replacement bridge');
+  const reply = createDeferred<string>();
+  attachWebSocketFrameParser(replacement, (text) => reply.resolve(text));
+  replacement.write(request('/fresh'));
+  const response = JSON.parse(await waitFor(reply.promise, 2_000, 'replacement response'));
+  assert.equal(response.type, 'http-response');
+  assert.equal(response.bodyBase64, Buffer.from('fresh').toString('base64'));
+  assert.equal(connections, 2);
+});
+
 test('metro companion worker proxies bridge http requests to the local server', async () => {
   const requests = [
     { requestId: 'req-text', method: 'GET', path: '/text' },

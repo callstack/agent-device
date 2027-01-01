@@ -175,10 +175,21 @@ export function resolveVisibleTouchPoint(
   });
 }
 
+const MAX_COMPETITOR_REFS = 5;
+const COMPETITOR_HINT_REASON =
+  'Every safely tappable region of the parent belongs to one of its child controls.';
+const GENERIC_COMPETITOR_HINT = `Tap the specific interactive child you intend, or use a more specific selector. ${COMPETITOR_HINT_REASON}`;
+
 export function resolveNodeTouchPoint(
   node: SnapshotNode,
   nodes: SnapshotState['nodes'],
-  request: { tap?: boolean; invalidMessage: string; blockedTargetLabel: string } & (
+  request: {
+    tap?: boolean;
+    invalidMessage: string;
+    blockedTargetLabel: string;
+    /** True when `nodes` is the caller's active complete ref frame (ADR 0014). */
+    competitorRefsActionable?: boolean;
+  } & (
     | { blockedTargetDetails: { ref: string }; shellQuotedSelector?: never }
     /**
      * The recovery names a command that takes the selector, so the caller hands it over as one
@@ -199,6 +210,7 @@ export function resolveNodeTouchPoint(
       'no',
     );
   }
+  const competitorRefBodies = resolution.competitorRefs.slice(0, MAX_COMPETITOR_REFS);
   throw discloseDispatch(
     new AppError(
       'COMMAND_FAILED',
@@ -206,13 +218,33 @@ export function resolveNodeTouchPoint(
       {
         reason: INTERACTION_ERROR_REASONS.coveredByInteractiveDescendants.reason,
         ...request.blockedTargetDetails,
-        competitorRefs: resolution.competitorRefs.slice(0, 5).map((ref) => `@${ref}`),
+        competitorRefs: competitorRefBodies.map((ref) => `@${ref}`),
         competitorCount: resolution.competitorCount,
-        hint: 'Tap the specific interactive child you intend, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+        hint: coveredByInteractiveDescendantsHint(
+          competitorRefBodies,
+          resolution.competitorCount,
+          request.competitorRefsActionable === true,
+        ),
       },
     ),
     'no',
   );
+}
+
+function coveredByInteractiveDescendantsHint(
+  competitorRefBodies: readonly string[],
+  competitorCount: number,
+  refsActionable: boolean,
+): string {
+  if (!refsActionable || competitorRefBodies.length === 0) return GENERIC_COMPETITOR_HINT;
+  const items = competitorRefBodies.map((ref) => `@${ref}`);
+  const remaining = Math.max(0, competitorCount - items.length);
+  if (remaining > 0) items.push(`+${remaining} more`);
+  const target =
+    competitorCount === 1 && items.length === 1
+      ? `its interactive child ${items[0]}`
+      : `one of its interactive children: ${items.join(', ')}`;
+  return `Act on ${target}, or use a more specific selector. ${COMPETITOR_HINT_REASON}`;
 }
 
 /** The disclosure of a tap that no point of its target could keep clear of a floating bar. */

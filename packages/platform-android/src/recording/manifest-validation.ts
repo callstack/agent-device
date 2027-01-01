@@ -199,11 +199,18 @@ function completionChunksMatch(
   completion: ScreenRecordingCompletion,
   outputPath: string,
   clientOutputPath: string | undefined,
-  expectedChunks = completion.chunks === undefined ? 1 : completion.chunks.length,
+  nativeCount = completion.chunks?.length ?? 1,
 ): boolean {
-  if (expectedChunks === 1) return completion.chunks === undefined;
+  // A partial recording serves only the surviving chunks, numbered from the caller's base path.
+  if (
+    (completion.chunks?.length ?? 1) < nativeCount &&
+    (typeof completion.warning !== 'string' || !completion.warning.trim())
+  )
+    return false;
+  if (completion.chunks === undefined) return nativeCount >= 1;
   return (
-    completion.chunks?.length === expectedChunks &&
+    completion.chunks.length >= 2 &&
+    completion.chunks.length <= nativeCount &&
     completion.chunks.every(
       (chunk, index) =>
         chunk.path === chunkPathAt(outputPath, index + 1) &&

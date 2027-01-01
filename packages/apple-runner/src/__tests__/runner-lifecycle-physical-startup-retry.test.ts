@@ -437,3 +437,92 @@ test('a new request that reuses the ID of a failed one starts its own runner', a
   });
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
 });
+
+test('a physical-device listener EADDRINUSE early exit restarts once instead of short-circuiting as exhausted startup', async () => {
+  const collidedSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 54277,
+    state: 'starting',
+  });
+  const freshSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 54278,
+    state: 'starting',
+  });
+  const portInUseError = runnerConnectFailure(
+    'xcodebuild_exited_early',
+    'Runner did not accept connection (xcodebuild exited early): runner listener port 54277 is already in use',
+    {
+      reason: 'runner_listener_port_in_use',
+      dispatched: 'no',
+      port: 54277,
+    },
+  );
+
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(collidedSession)
+    .mockResolvedValueOnce(freshSession);
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(portInUseError)
+    .mockResolvedValueOnce({ nodes: [] });
+
+  const requestDeadlineMs = Date.now() + 30_000;
+  appleRunnerTestHost.update({ getRequestDeadlineMs: () => requestDeadlineMs });
+
+  const result = await runAppleRunnerCommand(
+    IOS_DEVICE,
+    { command: 'snapshot', interactiveOnly: true },
+    { requestId: 'req-physical-eaddrinuse' },
+  );
+
+  assert.deepEqual(result, { nodes: [] });
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+  assert.deepEqual(mockInvalidateRunnerSession.mock.calls[0], [
+    collidedSession,
+    'runner_connect_failed_before_command_send',
+  ]);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], freshSession);
+  const restartTimeoutMs = mockEnsureRunnerSession.mock.calls[1]?.[1]?.startupTimeoutMs;
+  assert.ok(restartTimeoutMs > 0 && restartTimeoutMs <= 30_000);
+});
+
+test('prepareIosRunner on a physical device retries a listener EADDRINUSE early exit without marking the artifact bad', async () => {
+  const collidedSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 54277,
+    state: 'starting',
+    xctestrunPath: '/tmp/restored.xctestrun',
+    xctestrunArtifact: makeRunnerArtifact({ xctestrunPath: '/tmp/restored.xctestrun' }),
+  });
+  const freshSession = makeRunnerSession({
+    device: IOS_DEVICE,
+    port: 54278,
+    state: 'starting',
+    xctestrunPath: '/tmp/restored.xctestrun',
+    xctestrunArtifact: makeRunnerArtifact({ xctestrunPath: '/tmp/restored.xctestrun' }),
+  });
+  const portInUseError = runnerConnectFailure(
+    'xcodebuild_exited_early',
+    'Runner did not accept connection (xcodebuild exited early): runner listener port 54277 is already in use',
+    {
+      reason: 'runner_listener_port_in_use',
+      dispatched: 'no',
+      port: 54277,
+    },
+  );
+
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(collidedSession)
+    .mockResolvedValueOnce(freshSession);
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(portInUseError)
+    .mockResolvedValueOnce({ currentUptimeMs: 1234 });
+
+  const prepared = await prepareIosRunner(IOS_DEVICE, {
+    requestId: 'req-prepare-physical-eaddrinuse',
+  });
+
+  assert.deepEqual(prepared.runner, { currentUptimeMs: 1234 });
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+  assert.equal(mockMarkRunnerXctestrunArtifactBadForRun.mock.calls.length, 0);
+});

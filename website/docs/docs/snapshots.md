@@ -104,6 +104,7 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
   wrappers collapse. Use `snapshot --raw` to see which wrapper the app reports as focused.
 - On Android, `snapshot -i` also keeps the title and message of a standard alert dialog, so you can see what its buttons confirm.
 - With the Android snapshot helper, `snapshot -i` shows `[checked]` or `[unchecked]` on a tappable row whose only switch, checkbox, or radio has no line of its own. When a regular snapshot lists the control on its own line, `is checked` reads the state there.
+- On iOS, when `snapshot -i` prints a list row and the button that fills it as one line, that line keeps the button's disabled and selected state. It keeps the button's value when the row has no value of its own.
 - When the Android snapshot helper captures the tree, the `Page:` and `App:` lines (`appName` and `appBundleId` in `--json`) name the foreground application window: active or focused, at the highest layer, and not a system UI or keyboard window. After a failed `open`, for example, they name the launcher. An app other than the session app shows its package name in both lines. `androidSnapshot.foregroundWindowPackage` in `--json` carries it, and the session keeps its app. The UIAutomator fallback names the session app.
 - On Android, repeating an unfiltered snapshot when nothing on screen changed (content or bounds) returns a short acknowledgement instead of the tree. `-i`, `-d`, `-s`, `--json`, and `--raw` always print full output. Add `--force-full` to get the full tree anyway.
 - The default text output is a compact view for planning and targeting actions. It lists visible elements first and may collapse helper and accessibility noise. Use `--raw` or `--json` when you need the full provider tree. Keep `--raw` for troubleshooting, such as when you need the full off-screen tree that summaries abbreviate.
@@ -445,12 +446,12 @@ The response-level `keyboard` field tells you what the capture observed:
 - `visible` carries a `frame` observed by the producer in the same coordinates as node bounds.
   On iOS XCTest, it comes from the capture's complete pre-projection root snapshot, includes the input
   assistant bar, and uses the same coordinate normalization as the nodes.
-- `derived` carries a `frame` inferred from a docked keyboard tree, with `derivation: "docked-tree"`.
+- `derived` carries a `frame` inferred from a docked keyboard tree, with `derivation: "docked-tree"`. On iOS Simulator, the default snapshot includes the prediction strip when it sits directly above the keys.
 - `visibility-only` carries a boolean `visible` from a provider probe, without a frame.
 - `tree-rejected` means the full tree was checked with a usable viewport but could not establish a
   docked band. Its optional `visible` carries probe visibility. Projecting that tree does not retry
   the rejected geometry.
-- `absent` means the producer explicitly established absence.
+- `absent` means the producer explicitly established absence. On iOS Simulator, a complete snapshot can confirm dismissal when the inactive keyboard and its keys remain below the screen.
 - `unmeasurable` carries a `reason` when the producer cannot establish a frame or visibility.
 
 Appium iOS and Android snapshots include a visibility probe. Each capture, including a `wait` poll
@@ -458,9 +459,12 @@ or the capture before `fill`, adds one sequential probe with a 500 ms timeout. A
 probe unknown; it does not discard the tree. Appium iOS can also report a derived docked band during capture. Limrun iOS reports
 the same keyboard observations as local iOS XCTest. Android Appium can derive the band when a tap resolves the tree's viewport.
 
-On iOS XCTest, a successful scan of the complete pre-projection root snapshot with no keyboard
-is the explicit observation that establishes `absent`. A failed or timed-out capture does not
-establish absence. Missing keyboard nodes in a projected or partial tree never mean the keyboard is hidden. A positive probe establishes presence but
+On iOS XCTest, a complete scan of the root snapshot reports `absent` if it finds no keyboard.
+With a known display frame, it also reports `absent` when all keyboard frames are outside the
+display, unless the shortcut bar remains on-screen, in which case the result is `visible` with
+the bar's frame. The scan ignores off-screen input assistant bars and keeps the full frame of a
+partially visible keyboard. Without a known display frame, it does not filter off-screen frames.
+A failed or timed-out capture does not establish absence. Missing keyboard nodes in a projected or partial tree never mean the keyboard is hidden. A positive probe establishes presence but
 cannot locate the covered area. A negative probe establishes absence only when the tree also resolves
 no docked band. Neither probe result overrides a resolvable docked tree. Element taps use measured or
 derived frames to refuse an app target whose dispatched tap point is behind the keyboard. Keyboard

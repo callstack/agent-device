@@ -75,6 +75,7 @@ const RUNNER_INTERNAL: Readonly<Record<string, boolean>> = {
   activate: false,
   terminate: false,
   targetReset: false,
+  idleStop: false,
 };
 
 // `record` observes the app, but starting or stopping the recorder changes runner state, so a

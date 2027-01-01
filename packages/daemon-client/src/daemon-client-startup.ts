@@ -511,13 +511,6 @@ async function attemptLocalDaemonStartup(
     return await recoverFailedDaemonLaunch(settings, error);
   }
   const observation: StartupPhaseObservation = { spawnedAtMs, receipts: {} };
-  // Only this launch's own child can reach its channel. Each phase's first receipt on this
-  // launcher's clock resets the stall window.
-  launch.channel?.onMessage((message) => {
-    const phase = parseDaemonStartupProgressMessage(message);
-    if (phase && observation.receipts[phase] === undefined)
-      observation.receipts[phase] = Date.now();
-  });
   const startup = await waitForDaemonStartup(deadline, settings, launch, observation);
   if (startup.kind === 'ready') return { daemon: startup.daemon };
   if (startup.kind === 'retry') {
@@ -623,6 +616,16 @@ async function waitForDaemonStartup(
   launch: DaemonStartupLaunch,
   observation: StartupPhaseObservation,
 ): Promise<DaemonStartupWaitResult> {
+  const registration = new AbortController();
+  // Only this launch's own child can reach its channel. Each phase's first receipt on this
+  // launcher's clock resets the stall window.
+  launch.channel?.onMessage((message) => {
+    const phase = parseDaemonStartupProgressMessage(message);
+    if (!phase || observation.receipts[phase] !== undefined) return;
+    observation.receipts[phase] = Date.now();
+    if (phase === 'registered') registration.abort();
+  });
+  let wake: AbortSignal | undefined = registration.signal;
   let earlyExit: ExecDetachedExit | undefined;
   void launch.exited.then((exit) => {
     earlyExit = exit;
@@ -636,7 +639,9 @@ async function waitForDaemonStartup(
       // An in-flight exit outranks a `ready` read: the publisher is gone.
       if (settled && !(settled.kind === 'ready' && earlyExit)) return settled;
     }
-    await sleep(Math.min(100, remainingStartupBudget(deadline)));
+    // Registration only wakes a poll. If publication or identity lags, resume timed polling.
+    await sleep(Math.min(100, remainingStartupBudget(deadline)), wake);
+    if (wake?.aborted) wake = undefined;
   }
   return classifyExpiredDaemonStartup(settings, launch, earlyExit);
 }

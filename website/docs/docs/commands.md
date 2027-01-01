@@ -114,7 +114,7 @@ Exact behavior: `agent-device help shutdown`.
 Select a device:
 
 - `--platform apple` covers iOS, tvOS, and macOS. Add `--target mobile|tv|desktop` to choose phone or tablet, TV, or desktop targets.
-- With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. Commands inside a session use the session's device.
+- With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. When only stopped iPhone simulators tie and no iPhone or iPad is connected or booted, an `open --platform ios` without a lease or a proxy boots the one with the newest iOS version and names it. Commands inside a session use the session's device.
 - Commands without `--session` use an implicit session for your worktree and platform. For named sessions and `--session-lock`, see [Sessions](/docs/sessions).
 
 #### Run an Android app with apksim (experimental)
@@ -679,6 +679,8 @@ agent-device close --platform web
 - Each web session has its own browser, cookies, and storage. Sessions with different `--session` names run at once. A session name is 1 to 30 letters, digits, `_`, or `-` (1 to 17 under tenant isolation); another name fails with `web_session_name_invalid`. Without `--session`, each workspace gets its own browser.
 - Supported: URL open, snapshot refs, `get text/attrs`, `is visible/hidden/exists/absent/focused/text`, `find text/selector`, click/press, hover, fill/type, wait, `network dump`, `audio probe`, screenshot, close, and replay scripts made from those commands.
 - Web `find` uses the matched element to bring fields into view for `focus` and `type`. If `click`, `fill`, `focus`, or `type` matches multiple elements, narrow the selector or use `--first` or `--last` in snapshot order.
+- Web `click`, `press`, and `hover` press the point resolved for a selector. A browser drops input outside its window: there, a target resolved at the centre of its box is scrolled to and acted on through its element, and any other point, including a selector `fill` target or raw coordinates, is refused with `window-check-failed` and nothing is sent. Scroll it into view and target it again.
+- A web `@ref` carries no bounds, so `press @ref`, or `click @ref` with options such as `--count` or `--settle`, needs a selector target.
 - A coordinate or selector `fill` clicks the point and replaces the field's text. When the click does not reach an editable text field, such as a date input or a field in a cross-origin frame, it fails with `text_entry_focus_not_observed` and types nothing. Run `snapshot -i` and fill the field by ref instead.
 - If the backend requires confirmation, `close` reports a cleanup failure and the browser stays open. Leave the browser session idle so the managed backend can close it after its idle timeout (5 minutes by default). See `agent-device help web`.
 - `hover --settle` on web needs a selector or coordinate target, because web refs carry no geometry.
@@ -927,7 +929,7 @@ agent-device open --platform macos --surface desktop
 - On `frontmost-app` and `menubar`, Finder and similar apps read two quick `--count` clicks as a double-click. Pass an `--interval-ms` longer than the system double-click time to keep them apart.
 - macOS desktop automation runs through the optional `@agent-device/macos` plugin (`agent-device plugins add @agent-device/macos`; see [Installation](/docs/installation#macos-desktop-notes)). Without the plugin, a command such as `devices` or `open` that names `--platform macos` answers `UNSUPPORTED_PLATFORM` with `error.details.reason: plugin-not-installed`, the package name, and the install command. A `devices` call that names no platform leaves the Mac out. iOS and tvOS targets do not need the plugin.
 - macOS also supports `clipboard`, `trigger-app-event`, `logs`, `network dump`, `audio probe` (needs Screen Recording permission), `alert`, and part of `settings` (see [Settings helpers](#settings-helpers)).
-- Mobile-only commands are unsupported on macOS: `boot`, `shutdown`, `home`, `orientation`, `app-switcher`, `action-button`, `shake`, `fold`, `install`, `reinstall`, `uninstall`, `install-from-source`, and `push`.
+- Mobile-only commands are unsupported on macOS: `boot`, `shutdown`, `home`, `orientation`, `app-switcher`, `action-button`, `shake`, `media`, `fold`, `install`, `reinstall`, `uninstall`, `install-from-source`, and `push`.
 
 Set `AGENT_DEVICE_MACOS_APP_BACKEND=native` to run macOS app sessions without XCTest. The app can stay behind other windows, and your pointer stays yours. With the native backend:
 
@@ -1065,10 +1067,10 @@ Exact behavior: `agent-device help audit`.
 Wait for a duration, text, selector, strict absence, or stable UI.
 
 ```bash
-agent-device wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs]
+agent-device wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs] [--timeout <ms>]
 ```
 
-Also accepts: [common options](#common-options): `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
+Also accepts: [common options](#common-options): `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
 Supported targets: [Wait for text, selectors, and timeouts](/docs/capabilities#inspect-and-verify-the-ui).
 
@@ -1131,6 +1133,7 @@ Handle system alerts:
 - iOS can show a confirmation dialog as a popover without its Cancel button. When none of its buttons has a recognized decline label, `alert dismiss` fails with `ALERT_BUTTON_NOT_FOUND`. To close a popup without choosing a button, take a `screenshot` and press an empty point outside the popup. When the app lets touches through a popover (`passthroughViews`), that press may not close it.
 - `--label` presses the one enabled button of the system alert on screen when the command runs whose label is exactly that text, whatever its rank. It never presses an app's own alert or the app underneath. It refuses with the same reasons, and presses nothing, when no enabled button or several carry the label, or when the alert changes before the tap. It succeeds only when that alert is gone. Android and macOS refuse `--label` with `alert-label-unsupported`.
 - On Android, an unrecognized or ambiguous button fails with `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
+- On Android, `accept` and `dismiss` press a button only after two reads 600 ms apart report it with the same label at the same position. A prompt that is still sliding in is not pressed where it was. If no two such reads agree within the alert window, they fail with `alert-button-moving`, and nothing is pressed.
 - With `alert`, `ALERT_UNRESOLVED` means the runner could not finish reading the prompt or found one without actionable controls. Inspect it with `screenshot` and `snapshot -i`, then `press @ref` if the visible button has a ref. On iOS, the same error can stop a coordinate press before it taps when the check for a blocking system prompt is inconclusive. Inspect the screen with `screenshot` before retrying.
 - `alert-window-expired`, `ALERT_CONFIRMATION_UNAVAILABLE`, `ALERT_DEADLINE_EXCEEDED`, and `dispatched: unknown` mean the press may have happened. Run `alert get` before you act again.
 - An `alert get` that fails with `runner_main_thread_timeout` does not mean there is no alert. Run `alert get` again.
@@ -1248,6 +1251,8 @@ agent-device gesture tap 80 300 200 450 --count 20 --pause-ms 100 # repeated two
 A successful `click` or `press` means the action was sent to where the command found the target. It does not confirm that the element received it or that the screen changed. When the next step depends on it, add `--verify` (reports `changedFromBefore`), add `--settle` (returns the diff once the UI goes quiet), or follow with `wait <selector>`. Before you retry a failed interaction, see [Retry after a failed command](#retry-after-a-failed-command).
 
 `--settle` reads the tree in the same view as the refs you last read: the full tree after `snapshot`, the interactive view after `snapshot -i`.
+
+On iOS Simulator, the default simulator snapshot includes the prediction strip in the measured keyboard area when it sits directly above the keys. A press by ref or selector on a row behind the strip fails with `tap_keyboard_occludes_target`. A raw-coordinate press still dispatches. If the last snapshot places the point behind the keyboard and outside its known controls, the command warns you.
 
 After an action that animated the screen, a `click` or `press` on a ref or selector waits for the target to come to rest. If it does not, the command refuses with `target_still_moving` and nothing is pressed. Run `wait <selector>` on the target and retry, or add `--settle`. A refused `@ref` press needs a new `snapshot -i`, because the wait retires the ref. Presses at raw coordinates, and `click @ref` on the web, skip this check.
 
@@ -1512,8 +1517,9 @@ Things to know:
 - `scroll refresh` is one slow pull down. On Android and iOS, it starts inside the scroll container when the current snapshot identifies one.
 - On touch platforms (not the watchOS Digital Crown or desktop wheel scrolls), a directional scroll keeps its length and moves its start out of the outer 20% of the screen on its axis, where bottom bars, tab bars, and floating composers sit. It moves only as far as the edge padding allows, and a scroll container can still clamp, shorten, or move the swipe. On iOS, the built-in Apple runner uses the captured list and overlapping controls to choose a clear start for vertical scrolls, including refresh and repeated passes. WebDriver, Appium, and Revyl do not use this overlap information. When an `up` or `down` scroll moves nothing and its start lay on an element over the list, the `scroll_no_progress` refusal names that element in `details.swipeStartedOn`. Start a `swipe x1 y1 x2 y2` inside the list instead.
 - With a keyboard up, the scroll stays above the keyboard and leaves it open. If too little room is left, end editing first: on Android, use `keyboard dismiss`; on iOS, use a visible dismissal control.
-- A refused scroll names its cause in `details.reason`, and the hint gives the next step; see [error reasons](/docs/error-reasons#scroll). Run `scroll top` after `scroll_refresh_not_at_top`. Other reasons: `scroll_keyboard_occludes_surface`, `scroll_no_progress`, `scroll_until_pass_limit`, `scroll_until_edge_reached`, `scroll_until_no_progress`, `scroll_until_capture_unreadable`, `scroll_until_app_not_foreground`, `scroll_edge_pass_limit`, `scroll_edge_no_progress`, `scroll_edge_capture_unreadable`, `scroll_max_passes_requires_until`, and `scroll_max_passes_invalid`.
+- A refused scroll names its cause in `details.reason`, and the hint gives the next step; see [error reasons](/docs/error-reasons#scroll). Run `scroll top` after `scroll_refresh_not_at_top`. Other reasons: `tap_keyboard_occludes_target`, `scroll_keyboard_occludes_surface`, `scroll_no_progress`, `scroll_until_pass_limit`, `scroll_until_edge_reached`, `scroll_until_no_progress`, `scroll_until_capture_unreadable`, `scroll_until_app_not_foreground`, `scroll_edge_pass_limit`, `scroll_edge_no_progress`, `scroll_edge_capture_unreadable`, `scroll_max_passes_requires_until`, and `scroll_max_passes_invalid`.
 - On Android, in a session with an app, `scroll --until` fails with `scroll_until_app_not_foreground` when a capture shows the launcher, or when the foreground app changes between passes, for example after a crash. It can start in another app, such as a browser tab, photo picker, or Settings screen that the app opened.
+- On iOS, `scroll down --until` continues past a match behind the keyboard when the match is in a list with hidden content above or below, and the capture reports a measured frame (`visible`) or derives one from docked keys (`derived`, `docked-tree`). A visibility flag alone or missing geometry cannot establish coverage. If scrolling stalls or the passes run out with the match still covered, the command fails with `tap_keyboard_occludes_target`. End editing and retry. A fixed control behind the keyboard, such as a tab bar item, ends the search without a scroll.
 - `--no-post-gesture-stabilization` is for a caller that polls the screen itself, such as a test runner. Without your own polling, the next read can return a tree that is still moving. In the Node client or a batch step, pass `postGestureStabilization: false`. To apply it to every command, set `postGestureStabilization` to `false` in your user config, or set `AGENT_DEVICE_POST_GESTURE_STABILIZATION=0`.
 
 ## Retry after a failed command
@@ -2055,6 +2061,36 @@ agent-device push com.example.app '{"action":"com.example.app.PUSH","extras":{"t
 - iOS: simulator only, with an APNs-style JSON object payload.
 - A daemon that serves the public remote surface accepts only an inline JSON object payload. It refuses payload file paths with reason `REMOTE_HOST_INPUT_DENIED`.
 - Android: sends a broadcast with the payload `{"action":"<intent-action>","receiver":"<optional component>","extras":{...}}`. Extras may be strings, booleans, or numbers.
+
+## Photo gallery
+
+<!-- generated:command media -->
+
+Add a photo to the device gallery.
+
+```bash
+agent-device media add <path>
+```
+
+Supported targets: [Add a photo to the gallery](/docs/capabilities#system-and-hardware).
+
+Exact behavior: `agent-device help media`.
+
+<!-- /generated -->
+
+```bash
+agent-device media add ./receipt.jpg
+agent-device media add ./avatar.png --platform ios
+```
+
+- `media add` puts one local JPEG or PNG in the gallery of an iPhone or iPad simulator, or of a phone, tablet, or emulator with Android 11 or newer. Then choose it in the photo picker of the app.
+- The content of the file decides whether it is a photo, not its name. A missing file or a file that is not a JPEG or PNG fails with `INVALID_ARGS` before anything is sent. The command does not check that the photo is complete.
+- It never replaces a photo, so each run adds one more. On Android the name gets a random id, for example `receipt-3f0c5d1e-8b7a-4c2d-9e6f-1a2b3c4d5e6f.jpg`, and characters other than letters from A to Z, digits, `.`, `_`, and `-` are replaced. The extension follows the content of the file. `fileName` in the result gives the name. On a Limrun iOS simulator that name is a generated one, not the name of your file.
+- On Android, the command succeeds only after the gallery reports a width and a height for the photo. When the gallery reports none, the command removes the file again and fails with `media-photo-not-readable`. When it cannot remove the file, `details.leftOnDevice` gives the path. On iOS, the command succeeds when `simctl addmedia` does.
+- The gallery sorts the photo by the date stored in it. Without one, it uses the date of the file, so an old file can be far down in the picker. A photo sent to a remote daemon gets the date of the upload instead.
+- An `.ad` recording keeps the path as you typed it. A relative path is resolved from the directory where you run `replay`, not from the script.
+- With a remote daemon, the client uploads the photo, as `install` does with an app. A step of a remote `batch` or `replay` cannot upload, so it refuses `media`.
+- Android 10 and older fail with `media-android-version-unsupported`. When a second Android user is in the foreground, the command fails with `media-android-secondary-user`, because adb reaches only the gallery of the main user. Physical iPhones and iPads, Android TV, hosted provider devices other than Limrun, and every other platform refuse the command.
 
 ## App event triggers (app hook)
 
@@ -2755,7 +2791,10 @@ Exact behavior: `agent-device help record`.
 - `record start` defaults to app scope, which needs an active app session from `open <app>`; the backend decides what is captured. A local iOS simulator recording always captures the whole display, even at app scope. Use `--scope device` or `--scope system` for whole-screen capture (several apps, settings, the home screen) where the backend supports it.
 - On physical iOS devices, a recording is a series of runner screenshots: no audio, about 15 FPS by default, and dropped frames are expected.
 - Burned-in touch overlays export only on macOS hosts. Elsewhere, or when the export takes too long, `record stop` returns the raw video with `overlayWarning`.
+- A video with burned-in touches can have a variable frame rate. While the screen is still and no touch is drawn, it holds one frame instead of repeating it. Duration and event times stay the same. A tool that needs a constant frame rate must convert the video first.
+- `record stop` writes `startedAt` (ISO-8601 UTC, matching `generatedAt`) into `<video>.gesture-telemetry.json`. Subtract `startedAt` from a timestamp of `logs mark`, a session event, or a replay step to find the approximate position in the video; on an iOS simulator, the event appears about a second later in the video.
 - Android splits long recordings into MP4 chunks. A clip can end early when the screen stops changing; `capturedDurationMs` and a warning report how much the video covers.
+- If one of several Android chunks is empty, missing or lacks an MP4 index, `record stop` exports the playable chunks in order. The warning names each lost device file. The first surviving chunk takes the requested output path, including on a remote client. A failed transfer or an inconclusive check keeps the recording for another `record stop`.
 - If an Android encoder refuses the native screen size, `record start` retries once at a reduced size: the same aspect ratio, with the longer side at most 1280.
 - `android_screenrecord_startup_failed` means the device refused to record, also at the reduced size when its encoder was the cause, and `details.stderr` holds the device's message. agent-device has no other Android recording backend.
 - Limrun sessions always record the whole screen.
@@ -3164,7 +3203,7 @@ agent-device connect [cloud] list [--platform ios|android|harmonyos] [--form <fo
 | `--provider-network-profile <profile>` | Hosted cloud provider named network condition profile, for example 4g-lte-advanced-good. Mutually exclusive with --provider-custom-network |
 | `--provider-custom-network <shape>` | Hosted cloud provider custom network shape. Mutually exclusive with --provider-network-profile |
 | `--provider-no-resign-app` | iOS only: keep an Enterprise-signed app as uploaded instead of letting the provider re-sign it, which strips entitlements such as push notifications |
-| `--provider-network-logs` | Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture |
+| `--provider-network-logs` | Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures; after a remote or proxy close, they also print the id of a redacted download if one could be prepared. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR on the daemon host holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture |
 | `--provider-network-hosts <list>` | With --provider-network-logs: comma-separated hosts to capture, such as your app API hosts (exact hosts, wildcards like *.example.com, or localhost:&lt;port> routes). Replaces the noisy default of common public domains plus localhost:8081 |
 | `--provider-egress-hosts <list>` | Limrun: route only these comma-separated hosts (exact hosts, wildcards like *.example.com, or localhost:&lt;port> routes; at most 64 domains) through the daemon host, without inspection or a HAR file. Traffic exits from the machine running the daemon, which must stay connected, and DNS-over-HTTPS in the app bypasses the routing. Cannot be combined with --provider-network-logs |
 | `--aws-project-arn <arn>` | AWS Device Farm project ARN for hosted WebDriver sessions |

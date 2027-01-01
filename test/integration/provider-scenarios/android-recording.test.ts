@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import { collectedRecordingPath } from '@agent-device/capture-kit/recording-stop-sequence';
-import { assertRpcError, assertRpcOk } from './assertions.ts';
+import { assertRecordingStopped, assertRpcError, assertRpcOk } from './assertions.ts';
+import { likelyPlayableMp4Container } from './harness.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
 import {
   createAndroidRecordingScenarioHarness,
@@ -638,14 +639,15 @@ test.each([
 );
 
 /**
- * A user stop never discards video it could not prove lost. A two-chunk recording whose second file is
- * gone fails the discard rule, so every retry keeps the first clip, the marker, and the record.
+ * A reboot can leave the first clip intact and lose the second. The stop must export the surviving
+ * video before removing the device files, then replay that export and its warning on a retry.
  */
-test('Provider-backed integration Android record stop retries keep the first clip of a recording whose second chunk is gone', async () => {
+test('Provider-backed integration Android record stop exports the first clip and warns about the missing second chunk', async () => {
   await withAndroidRecordingScenario(
     'agent-device-provider-scenario-android-two-chunks-',
     async (tmpDir) => {
       const calls: string[][] = [];
+      const pulls: PullCall[] = [];
       const outputPath = path.join(tmpDir, 'two-chunks.mp4');
       const first = '/sdcard/agent-device-recording-913456789.mp4';
       const second = '/sdcard/agent-device-recording-913456790.mp4';
@@ -660,6 +662,7 @@ test('Provider-backed integration Android record stop retries keep the first cli
       });
       const provider = createAndroidRecordingProvider({
         calls,
+        pulls,
         manifests: [manifest],
         deadPids: ['4001', '4002'],
       });
@@ -673,6 +676,9 @@ test('Provider-backed integration Android record stop retries keep the first cli
                   calls.push([...args]);
                   return { stdout: '', stderr: '', exitCode: 1 };
                 }
+                if (args[0] === 'shell' && args[1] === 'rm') {
+                  assert.deepEqual(fs.readFileSync(outputPath), likelyPlayableMp4Container());
+                }
                 return await rebooted.exec(args, options);
               },
             };
@@ -683,23 +689,21 @@ test('Provider-backed integration Android record stop retries keep the first cli
       );
       seedAndroidRecordingResource(daemon, manifest, { recorderBootId: RECORDER_BOOT_ID });
       try {
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          assertRpcError(
-            await stopAndroidRecording(daemon, outputPath),
-            500,
-            'COMMAND_FAILED',
-            /artifact could be recovered/,
-          );
-        }
+        const stopped = await stopAndroidRecording(daemon, outputPath);
+        assertRecordingStopped(stopped, outputPath);
+        const data = assertRpcOk(stopped);
+        assert.ok(typeof data.warning === 'string' && data.warning.includes(second));
+        assert.deepEqual(pulls, [
+          { remotePath: first, localPath: collectedRecordingPath(outputPath) },
+        ]);
         assert.deepEqual(
           calls.map((args) => args.join(' ')).filter((call) => /^shell (rm|kill) /.test(call)),
-          [],
-          'neither chunk nor the marker is removed',
+          [`shell rm -f ${first}`, `shell rm -f ${second}`],
         );
-        assert.equal(
-          fs.existsSync(path.join(daemon.sessionDir(), 'screen-recording.resource.json')),
-          true,
-        );
+        const deviceCallsAfterFirstStop = calls.length;
+        assert.deepEqual(assertRpcOk(await stopAndroidRecording(daemon, outputPath)), data);
+        assert.equal(calls.length, deviceCallsAfterFirstStop, 'the retry reads only the record');
+        assert.deepEqual(fs.readFileSync(outputPath), likelyPlayableMp4Container());
       } finally {
         await daemon.close();
       }

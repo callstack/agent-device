@@ -458,7 +458,11 @@ function parseNetworkLine(
     raw: line,
     line: lineNumber,
   };
-  if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
+  if (backend === 'android') {
+    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, (text) =>
+      parseNetworkUrl(text, parseEmbeddedNetworkJson(text)),
+    );
+  }
   applyNetworkProjection(result, line, maybeJson, include, shown);
   if (shown) {
     collectShownValues(result, shown);

@@ -259,13 +259,16 @@ static void showFoldedDevice(BOOL folded)
 {
   panelReads++;
   if (foldsDuringRead && panelReads > 1) fixturePanels.firstObject.lit = YES;
-  return fixturePanels;
+  // Each read measures new panels, so a later read cannot change the panel that an earlier one accepted.
+  NSMutableArray<SnapshotBridgePanel *> *panels = [NSMutableArray array];
+  for (SnapshotBridgePanel *panel in fixturePanels) [panels addObject:fixturePanel(panel.points, panel.primary, panel.lit)];
+  return fixturePanels ? panels : nil;
 }
 - (BOOL)contentIsTurnedOnPanel:(SnapshotBridgePanel *)panel
 {
-  require(panel == fixturePanels.lastObject, @"only the matched secondary panel may be asked for its orientation");
+  require(panel.displayId == fixturePanels.lastObject.displayId, @"only the matched secondary panel may be asked for its orientation");
   orientationReads++;
-  return [captureScenario isEqual:@"duo-turned"] || (turnsDuringRead && orientationReads > 1);
+  return [captureScenario hasPrefix:@"duo-turned"] != (turnsDuringRead && orientationReads > 1);
 }
 - (BOOL)assertAutomationMode:(BOOL)wanted { return YES; }
 @end
@@ -519,15 +522,15 @@ int main(int argc, const char *argv[])
       if ([scenario isEqual:@"duo-one-panel"]) fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, YES) ];
       if ([scenario isEqual:@"duo-unmeasured"]) fixturePanels = nil;
       foldsDuringRead = [scenario isEqual:@"duo-folds-during-read"];
-      turnsDuringRead = [scenario isEqual:@"duo-turns-during-read"];
-      BOOL turned = [scenario isEqual:@"duo-turned"];
+      turnsDuringRead = [scenario hasPrefix:@"duo-turn"] && [scenario hasSuffix:@"-during-read"];
       // AXRuntime reports the full panel for a Split View pane too; only the pane's own window is narrow.
-      BOOL pane = [scenario isEqual:@"duo-split-pane"];
-      BOOL landscape = pane || [scenario isEqual:@"duo-landscape"];
+      BOOL pane = [scenario hasSuffix:@"split-pane"];
+      BOOL landscape = pane || [scenario containsString:@"landscape"];
       fixtureWindowFrame = pane ? CGRectMake(0, 0, 469, 669) : landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
-      BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded"] containsObject:scenario];
-      expectedCode = served ? nil : landscape || turned ? @"window-coordinate-space-unresolved" : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : @"app-window-not-full-screen";
-      expectedCaptures = served || landscape || foldsDuringRead || turnsDuringRead ? 1 : 0;
+      BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded", @"duo-turned-landscape"] containsObject:scenario];
+      BOOL unspanned = landscape || [scenario isEqual:@"duo-turned-upright-window"];
+      expectedCode = served ? nil : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : unspanned ? @"window-coordinate-space-unresolved" : @"app-window-not-full-screen";
+      expectedCaptures = served || unspanned || foldsDuringRead || turnsDuringRead ? 1 : 0;
     } else if ([scenario hasPrefix:@"owner-lost-"]) {
       replacementApplication = system;
       expectedCode = @"foreground-owner-changed";
@@ -630,7 +633,11 @@ int main(int argc, const char *argv[])
     // One read answers ownership and window placement before acquisition, the first request needs no
     // read of its own, each later request reads once, and so does the check after acquisition.
     if (expectedCode && [expectedCode isEqual:@"app-window-not-full-screen"]) require(orientationReads == 0, @"a window that fills no secondary panel must not cost an orientation read");
-    if ([scenario isEqual:@"duo-turned"]) require(orientationReads == 1, @"a turned panel is refused by its first orientation read");
+    if ([scenario isEqual:@"duo-turned-landscape"]) {
+      CGRect root = CGRectNull;
+      CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)result[@"tree"][@"XC_kAXXCAttributeFrame"], &root);
+      require(CGRectEqualToRect(root, CGRectMake(0, 0, 951, 669)), @"a turned root must take the box of its first window");
+    }
     if ([scenario isEqual:@"full-screen"]) require(panelReads == 0, @"an app that fills the system app's screen must not cost a panel read");
     if ([scenario isEqual:@"stable"]) require(primaryAppReads == 2, @"a one-request capture reads the primary app twice");
     if ([scenario isEqual:@"wide-continuation"]) require(primaryAppReads == 3, @"a continuation reads the primary app once more");

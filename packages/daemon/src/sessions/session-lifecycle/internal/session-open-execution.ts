@@ -17,6 +17,7 @@ import type {
 import { resolveSessionBootOwnership } from './session-boot-ownership.ts';
 import { canHostScopedDevices, type DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
+import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { requestCwd } from '../../../core/context.ts';
 import type {
@@ -849,6 +850,7 @@ export async function openNewSessionWithDeviceClaim(params: {
   selection?: DeviceSelectionResult;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
   platformServices: DaemonPlatformServices;
+  platformResourceCleanup?: PlatformResourceCleanup;
 }): Promise<SessionOpenResult> {
   const {
     req,
@@ -884,7 +886,20 @@ export async function openNewSessionWithDeviceClaim(params: {
     borrowedAttemptParent,
   } = claimDecision;
   const effects: NewSessionOpenEffects = { mayHaveStarted: false };
-  const rollbackClaim = async () =>
+  // A kept runner holds the closed app, and an open that failed may not have reset it.
+  const stopKeptExecutionHost = async () => {
+    // Another session on the device uses its runner.
+    if (sessionStore.findDeviceConflictHolder(device.id, sessionName)) return;
+    await params.platformResourceCleanup?.stopKeptExecutionHost(device).catch((error: unknown) => {
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'open_kept_execution_host_stop_failed',
+        data: { deviceId: device.id, error: String(error) },
+      });
+    });
+  };
+  const rollbackOpen = async () => {
+    await stopKeptExecutionHost();
     await rollbackNewSessionClaim({
       ownership: deviceClaim,
       effects,
@@ -892,6 +907,7 @@ export async function openNewSessionWithDeviceClaim(params: {
       sessionStore,
       env: params.host.env,
     });
+  };
   try {
     requireOpenSessionAdmission(req, sessionStore, undefined);
     const details = await prepareOpenCommandDetails({
@@ -915,7 +931,10 @@ export async function openNewSessionWithDeviceClaim(params: {
       borrowedClaim: borrowedParentClaim,
       sessionStore,
     });
-    if (ownershipRefused) return ownershipRefused;
+    if (ownershipRefused) {
+      await stopKeptExecutionHost();
+      return ownershipRefused;
+    }
     effects.mayHaveStarted = true;
     const requestedPositionals = req.positionals ?? [];
     // `open <app> <url>` carries both positionals. Collapsing to the resolved target would drop the
@@ -943,10 +962,10 @@ export async function openNewSessionWithDeviceClaim(params: {
       selection,
       androidLaunchIdentity: params.androidLaunchIdentity,
     });
-    if (!response.response.ok) await rollbackClaim();
+    if (!response.response.ok) await rollbackOpen();
     return response;
   } catch (error) {
-    await rollbackClaim();
+    await rollbackOpen();
     throw error;
   }
 }

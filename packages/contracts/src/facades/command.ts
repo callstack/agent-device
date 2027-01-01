@@ -30,6 +30,7 @@ export {
   readOptionalInteger,
   readOptionalNumber,
 } from '../input-validation.ts';
+export type { MediaCommandResult } from '../media.ts';
 export {
   APP_DEVICE_REASONS,
   IOS_SAFARI_BUNDLE_ID,

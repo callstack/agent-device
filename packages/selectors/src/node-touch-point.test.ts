@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { SnapshotAddressableNode } from '@agent-device/kernel/snapshot';
-import { resolveFocusTarget } from './node-touch-point.ts';
+import { resolveFocusTarget, resolveNodeTouchPoint } from './node-touch-point.ts';
 
 const ROOT: SnapshotAddressableNode = {
   index: 0,
@@ -140,4 +140,41 @@ test('android reads its own field types', () => {
     platform: 'android',
   });
   assert.deepEqual(target, { kind: 'target', node: field });
+});
+
+test('covered_by_interactive_descendants hint lists up to 5 actionable child refs with overflow', () => {
+  const cell = child(1, {
+    type: 'Cell',
+    label: 'Account settings',
+    rect: { x: 16, y: 200, width: 370, height: 64 },
+  });
+  const children = Array.from({ length: 7 }, (_, i) =>
+    child(i + 2, {
+      parentIndex: 1,
+      type: i === 1 ? 'Switch' : 'Button',
+      label: i === 0 ? 'password="alpha bravo"' : `Action ${i + 1}`,
+      rect: { x: 20, y: 200 + i * 9, width: 362, height: 9 },
+    }),
+  );
+
+  assert.throws(
+    () =>
+      resolveNodeTouchPoint(cell, [ROOT, cell, ...children], {
+        invalidMessage: 'Ref @e2 has no usable bounds',
+        blockedTargetLabel: 'Ref @e2',
+        blockedTargetDetails: { ref: '@e2' },
+        competitorRefsActionable: true,
+      }),
+    (error: unknown) => {
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'covered_by_interactive_descendants');
+      assert.deepEqual(details?.competitorRefs, ['@e3', '@e4', '@e5', '@e6', '@e7']);
+      assert.equal(details?.competitorCount, 7);
+      assert.equal(
+        details?.hint,
+        'Act on one of its interactive children: @e3, @e4, @e5, @e6, @e7, +2 more, or use a more specific selector. Every safely tappable region of the parent belongs to one of its child controls.',
+      );
+      return true;
+    },
+  );
 });

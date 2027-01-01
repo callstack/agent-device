@@ -12,7 +12,7 @@ import type {
   MaestroRunFlowCommand,
   MaestroRunFlowCondition,
 } from './program-ir.ts';
-import type { MaestroExecutionContext } from './engine-context.ts';
+import { hasLiveInterpolation, type MaestroExecutionContext } from './engine-context.ts';
 import { tryEvaluateMaestroBooleanExpression } from './engine-expression.ts';
 import { isMaestroConditionTruthy, isMaestroScriptResultTruthy } from './engine-truthiness.ts';
 import { type MaestroEngineOptions, type MaestroObservationCondition } from './engine-types.ts';
@@ -149,13 +149,13 @@ export async function conditionTruthMatches(
 ): Promise<boolean> {
   if (truth === undefined) return true;
   if (typeof truth === 'boolean') return truth;
-  const restricted = tryEvaluateMaestroBooleanExpression(
-    context.resolveDeferred(truth),
-    options.platform,
-  );
+  const deferred = context.resolveDeferred(truth);
+  const restricted = tryEvaluateMaestroBooleanExpression(deferred, options.platform);
   if (restricted !== undefined) return restricted;
   const resolved = resolveWithoutScript(truth, context);
-  if (resolved !== undefined && !resolved.includes('${')) return isMaestroConditionTruthy(resolved);
+  if (resolved !== undefined && !hasLiveInterpolation(deferred)) {
+    return isMaestroConditionTruthy(resolved);
+  }
   assertMaestroScriptsTrusted(options, field);
   // ponytail: function-scoped import keeps engine-eval-script (and node:vm) out of the maestro eager closure.
   const { evaluateMaestroConditionScript } = await import('./engine-eval-script.ts');

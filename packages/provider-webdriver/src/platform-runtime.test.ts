@@ -246,6 +246,12 @@ test.each([
       available: false,
       reason: 'unsupported-provider-mode',
     });
+    expect(binding.facts.operations.addMedia).toMatchObject({
+      available: false,
+      reason: 'unsupported-provider-mode',
+      hint: expect.stringContaining('gallery'),
+    });
+    expect(binding.operations.addMedia).toBeUndefined();
     const deployInput = {
       app: 'com.example.app',
       appPath: '/tmp/app',

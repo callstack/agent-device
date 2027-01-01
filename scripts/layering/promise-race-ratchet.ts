@@ -28,24 +28,29 @@ const RULE = 'R88 promise-race-ratchet';
 /** One `Promise.race(...)` call site in a production source file. */
 export type PromiseRaceCall = Readonly<{ file: string; line: number }>;
 
-// Programs memoized by source text: the ratchet measures both the working tree and the merge-base
-// through the same reader, and a file byte-identical at both ends is parsed once (the same
-// memoization the import parser in model.ts uses).
-const programsBySource = new Map<string, unknown>();
+// The head and merge base share most source text. Keep only the result of the walk,
+// so the parser can release each syntax tree before the next file.
+const linesBySource = new Map<string, readonly number[]>();
 
-function programFor(source: string): unknown {
-  let program = programsBySource.get(source);
-  if (!program) {
-    const parsed = parseSync('promise-race-ratchet.ts', source, { sourceType: 'module' });
-    if (parsed.errors.length > 0) {
-      throw new SyntaxError(
-        `Cannot parse for Promise.race count: ${parsed.errors.map(({ message }) => message).join('; ')}`,
-      );
-    }
-    program = parsed.program;
-    programsBySource.set(source, program);
+function raceLines(source: string): readonly number[] {
+  const cached = linesBySource.get(source);
+  if (cached) return cached;
+  const lines: number[] = [];
+  const parsed = parseSync('promise-race-ratchet.ts', source, { sourceType: 'module' });
+  if (parsed.errors.length > 0) {
+    throw new SyntaxError(
+      `Cannot parse for Promise.race count: ${parsed.errors.map(({ message }) => message).join('; ')}`,
+    );
   }
-  return program;
+  visitAst(parsed.program, (node) => {
+    if (node.type !== 'CallExpression') return;
+    const path = memberPath(node.callee);
+    if (!path || path.length !== 2 || path[0] !== 'Promise' || path[1] !== 'race') return;
+    const start = typeof node.start === 'number' ? node.start : 0;
+    lines.push(source.slice(0, start).split('\n').length);
+  });
+  linesBySource.set(source, lines);
+  return lines;
 }
 
 /**
@@ -62,13 +67,7 @@ export function packageOf(file: string): string {
 export function findPromiseRaceCalls(sources: ReadonlyMap<string, string>): PromiseRaceCall[] {
   const calls: PromiseRaceCall[] = [];
   for (const [file, source] of sources) {
-    visitAst(programFor(source), (node) => {
-      if (node.type !== 'CallExpression') return;
-      const path = memberPath(node.callee);
-      if (!path || path.length !== 2 || path[0] !== 'Promise' || path[1] !== 'race') return;
-      const start = typeof node.start === 'number' ? node.start : 0;
-      calls.push({ file, line: source.slice(0, start).split('\n').length });
-    });
+    for (const line of raceLines(source)) calls.push({ file, line });
   }
   return calls.sort((left, right) => left.file.localeCompare(right.file) || left.line - right.line);
 }

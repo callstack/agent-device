@@ -407,7 +407,8 @@ function unresolvedMaestroRuntimeDeviceFlags(
     noRecord: true,
     ...(requestedFlags?.testIme === undefined ? {} : { testIme: requestedFlags.testIme }),
   };
-  if (requestedFlags?.device) flags.device = requestedFlags.device;
+  if (requestedFlags?.device !== undefined) flags.device = requestedFlags.device;
+  if (requestedFlags?.serial !== undefined) flags.serial = requestedFlags.serial;
   return platform === 'android'
     ? unresolvedAndroidMaestroFlags(flags, requestedFlags)
     : unresolvedIosMaestroFlags(flags, requestedFlags);
@@ -417,7 +418,6 @@ function unresolvedAndroidMaestroFlags(
   flags: CommandFlags,
   requestedFlags: CommandFlags | undefined,
 ): CommandFlags {
-  if (requestedFlags?.serial) flags.serial = requestedFlags.serial;
   if (requestedFlags?.androidDeviceAllowlist) {
     flags.androidDeviceAllowlist = requestedFlags.androidDeviceAllowlist;
   }
@@ -428,7 +428,7 @@ function unresolvedIosMaestroFlags(
   flags: CommandFlags,
   requestedFlags: CommandFlags | undefined,
 ): CommandFlags {
-  if (requestedFlags?.udid) flags.udid = requestedFlags.udid;
+  if (requestedFlags?.udid !== undefined) flags.udid = requestedFlags.udid;
   if (requestedFlags?.iosSimulatorDeviceSet) {
     flags.iosSimulatorDeviceSet = requestedFlags.iosSimulatorDeviceSet;
   }

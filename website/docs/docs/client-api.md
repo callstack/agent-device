@@ -204,7 +204,8 @@ const closed = await client.sessions.close();
 
 `apps.open` also returns a response-level `selection` record describing whether the target came
 from an explicit selector, an existing session, one local booted/bootable candidate, the one booted
-simulator with the app installed, or one provider-owned candidate. Ambiguous requests fail with
+simulator with the app installed, the newest shut-down iPhone simulator that an iOS open booted
+(`newest-bootable-local`), or one provider-owned candidate. Ambiguous requests fail with
 structured retry selectors instead of silently retargeting.
 
 `devices.boot` returns the same `selection` record. When a boot names no device and several
@@ -316,6 +317,7 @@ const { state } = await client.command.lockScreen({ action: 'status' });
 await client.command.fold({ pose: 'open' });
 await client.command.telephony({ action: 'call', number: '5551234' });
 await client.command.telephony({ action: 'sms', number: '5551234', text: 'Your code is 1234' });
+const { fileName } = await client.command.media({ action: 'add', path: './receipt.jpg' });
 await client.command.fold({
   keyframes: [
     { atMs: 0, angle: 0 },
@@ -369,6 +371,7 @@ Supported command methods:
 - `lockScreen`
 - `fold`
 - `telephony`
+- `media`
 - `keyboard`
 - `clipboard`
 - `voiceover`

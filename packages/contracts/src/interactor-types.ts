@@ -356,8 +356,11 @@ export type ApplicationLaunchReport = Readonly<{
   endedBy?: 'crash-dialog';
 }>;
 
+/** A point that carries its element's handle when the handle would press the same place. */
+export type AimedPoint = Point & Readonly<{ ref?: string }>;
+
 export type InteractorAppActions = {
-  tap(x: number, y: number): Promise<Record<string, unknown> | void>;
+  tap(x: number, y: number, ref?: string): Promise<Record<string, unknown> | void>;
   /** Complete point-press semantics for owners with fused series, alternate buttons, or surfaces. */
   pressPoint?(point: Point, options: PressPointOptions): Promise<Record<string, unknown> | void>;
   longPress(x: number, y: number, durationMs?: number): Promise<Record<string, unknown> | void>;
@@ -425,7 +428,7 @@ export type Interactor = InteractorAppActions & {
    * platforms (web today) implement it; touch platforms have no hover state
    * and leave it undefined, which the `hover` command reports as unsupported.
    */
-  hover?(x: number, y: number): Promise<Record<string, unknown> | void>;
+  hover?(x: number, y: number, ref?: string): Promise<Record<string, unknown> | void>;
   hoverRef?(ref: string): Promise<Record<string, unknown> | void>;
   fillRef?(ref: string, text: string, delayMs?: number): Promise<Record<string, unknown> | void>;
   screenshot(outPath: string, options?: ScreenshotOptions): Promise<ScreenshotCaptureFacts | void>;

@@ -77,6 +77,8 @@ export type MaestroRuntimeRequest = {
   appId?: string;
   generation: number;
   cachedObservation?: MaestroObservation;
+  /** How long the command waits for its target. */
+  targetTimeoutMs: number;
   invalidateObservation(): void;
   signal?: AbortSignal;
 };

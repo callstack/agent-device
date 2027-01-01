@@ -32,7 +32,8 @@ function violation(file: string, line: number, message: string): LayeringViolati
   return { rule: RULE, file, line, message };
 }
 
-function lineOf(source: string, offset: number): number {
+function lineOf(source: string, node: Record<string, unknown>): number {
+  const offset = (node['start'] as number | undefined) ?? 0;
   return source.slice(0, offset).split('\n').length;
 }
 
@@ -113,13 +114,12 @@ export function checkPlatformPackageSourcePolicy(
     const record = node as Record<string, unknown>;
     const depth = isFunction(record) ? deferredDepth + 1 : deferredDepth;
     const type = record['type'];
-    const line = lineOf(source, (record['start'] as number | undefined) ?? 0);
 
     if (facade && type === 'ImportExpression' && depth === 0) {
       violations.push(
         violation(
           file,
-          line,
+          lineOf(source, record),
           `platform-${ownerFamily} facade dynamic import must be nested in a deferred function`,
         ),
       );
@@ -128,7 +128,7 @@ export function checkPlatformPackageSourcePolicy(
       violations.push(
         violation(
           file,
-          line,
+          lineOf(source, record),
           `platform-${ownerFamily} may not acquire ambient host authority from process; inject inert configuration or a contract host port`,
         ),
       );
@@ -140,7 +140,7 @@ export function checkPlatformPackageSourcePolicy(
         violations.push(
           violation(
             file,
-            line,
+            lineOf(source, record),
             `platform-${ownerFamily} may not acquire ambient host authority from fetch; use a contract host port`,
           ),
         );
@@ -149,7 +149,7 @@ export function checkPlatformPackageSourcePolicy(
         violations.push(
           violation(
             file,
-            line,
+            lineOf(source, record),
             `platform-${ownerFamily} may not probe the host at module evaluation; defer host-port calls until selected use`,
           ),
         );
@@ -158,7 +158,7 @@ export function checkPlatformPackageSourcePolicy(
         violations.push(
           violation(
             file,
-            line,
+            lineOf(source, record),
             'platform-apple must route xcrun through the focused appleTools host port',
           ),
         );

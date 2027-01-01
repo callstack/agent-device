@@ -151,6 +151,8 @@ extension RunnerTests {
     let repaired: Bool
     let expectedText: String?
     let observedText: String?
+    /// The placeholder string the field still showed when `observedText` read as empty.
+    var placeholderText: String? = nil
     var textEntryRoute: String? = nil
     var failure: TextEntryFailure? = nil
     var unconfirmed: TextEntryUnconfirmedEvidence? = nil
@@ -196,6 +198,9 @@ extension RunnerTests {
     enum Value: Equatable {
       case unreadable
       case empty
+      /// The field's snapshot reports its placeholder string: its text is the same string, or it is a
+      /// web or custom field that reports its placeholder while empty.
+      case placeholder
       case text(String)
     }
 
@@ -567,9 +572,13 @@ extension RunnerTests {
     // bursts from there reach only what is before the caret (#3851). Select all reaches all of it, but
     // only a read can show it took: a masked field can ignore it, so an unreadable value keeps the
     // bursts alone.
-    if case .text = clear.value {
+    if clear.value != .unreadable {
       var passes = 0
       var clearStopped = false
+      // Placeholder text that a pass leaves in place gets no more passes: a web or custom field
+      // that reports its placeholder while empty reads the same after every one.
+      let placeholderText = clear.value == .placeholder ? TextValueRead.text(input.attributes.shownText) : nil
+      let readsPlaceholderAsEmpty = placeholderText == nil
 #if targetEnvironment(simulator)
       var keys = ClearKeys.xCTest
       // The value before the latest HID Delete. The app handles a HID key press after it is
@@ -592,7 +601,7 @@ extension RunnerTests {
           }
           reader.focusedClear?.passes = passes
           if case .simulatorHIDDelete = keys {
-            hidPassBaseline = textValueRead(for: input.attributes, treatingPlaceholderAsEmpty: true)
+            hidPassBaseline = textValueRead(for: input.attributes, treatingPlaceholderAsEmpty: readsPlaceholderAsEmpty)
           }
 #endif
           let failure = reader.dispatch {
@@ -609,16 +618,16 @@ extension RunnerTests {
           return .posted
         },
         read: {
-          let read = textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)
+          var read = textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: readsPlaceholderAsEmpty)
 #if targetEnvironment(simulator)
           if let baseline = hidPassBaseline {
-            return try awaitHIDClearRead(first: read, baseline: baseline) {
+            read = try awaitHIDClearRead(first: read, baseline: baseline) {
               reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
-              return textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)
+              return textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: readsPlaceholderAsEmpty)
             }
           }
 #endif
-          return read
+          return read == placeholderText ? .text("") : read
         }
       )
       NSLog(
@@ -1014,13 +1023,30 @@ extension RunnerTests {
     return value
   }
 
-  /// A masked placeholder can hide text of the same length, so it cannot prove emptiness.
+  /// A masked placeholder can hide text of the same length, so it cannot prove emptiness. Nor can a
+  /// snapshot that reports the placeholder.
   func textValueForClear(_ attributes: (any XCUIElementAttributes)?) -> ClearInput.Value {
     guard let attributes, let value = editableTextValue(for: attributes, treatingPlaceholderAsEmpty: true) else {
       return .unreadable
     }
     if !value.isEmpty { return .text(value) }
-    return Self.isMaskedTextValue(attributes.shownText) ? .unreadable : .empty
+    if Self.isMaskedTextValue(attributes.shownText) { return .unreadable }
+    return textThatReadsLikeThePlaceholder(attributes) == nil ? .empty : .placeholder
+  }
+
+  /// The value a snapshot reports when it is the field's placeholder string, nil for anything else.
+  /// On iOS 27 the snapshot of an empty UIKit, SwiftUI or React Native field has no value. The live
+  /// `XCUIElement.value` answers with the placeholder for it, so a live element proves nothing.
+  func textThatReadsLikeThePlaceholder(_ attributes: any XCUIElementAttributes) -> String? {
+#if os(iOS)
+    guard attributes is any XCUIElementSnapshot else { return nil }
+    let shown = attributes.shownText
+    guard !Self.isMaskedTextValue(shown),
+          Self.textMatchesPlaceholder(shown, placeholder: attributes.placeholderValue) else { return nil }
+    return shown
+#else
+    return nil
+#endif
   }
 
   /// Whether an accessibility value is a masked rendering of a secure field: one or more

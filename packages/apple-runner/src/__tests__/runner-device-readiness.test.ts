@@ -8,10 +8,8 @@ import type {
   IosPhysicalDeviceRunnerControl,
 } from '../runner-physical-device.ts';
 import { preflightIosRunnerDeviceReadiness } from '../runner-device-readiness.ts';
-import {
-  RUNNER_DEVICE_READINESS_FAILURE_REASONS,
-  enrichRunnerStartupFailureWithDeviceStates,
-} from '../runner-error-classification.ts';
+import { RUNNER_DEVICE_READINESS_FAILURE_REASONS } from '../runner-error-classification.ts';
+import { enrichRunnerStartupFailureWithDeviceStates } from '../runner-device-state-enrichment.ts';
 import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
 import {
   deviceReadinessFixtures,

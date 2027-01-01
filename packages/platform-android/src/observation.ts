@@ -22,18 +22,15 @@ import {
   ANDROID_RESUMED_ACTIVITY_DUMPS,
   ANDROID_WINDOW_FOCUS_DUMPS,
   clearAndroidBlockingDialogObservation,
-  parseAndroidComponent,
+  dumpMarkerPattern,
   parseAndroidDisplaySize,
+  parseAndroidForegroundInDumpOrder,
   parseAndroidProcessRecords,
   readAndroidBlockingDialogFocus,
   resolveAndroidProcessOwner,
 } from './app-parsers.ts';
 
 const PROCESS_DUMP: readonly string[] = ['dumpsys', 'activity', 'processes'];
-const FOCUS_LINE = new RegExp(
-  `(?:${ANDROID_FOCUS_MARKERS.map(escapeRegExp).join('|')})(.*)$`,
-  'gm',
-);
 const PERMISSION_PACKAGES = new Set([
   'com.android.permissioncontroller',
   'com.google.android.permissioncontroller',
@@ -176,7 +173,7 @@ function createDumpReader(
 
 async function readAppState(device: DeviceInfo, read: DumpReader): Promise<AppStateRuntimeResult> {
   for (const args of orderedDumps(device, 'foreground')) {
-    const state = parseForeground(await read(args));
+    const state = parseAndroidForegroundInDumpOrder(await read(args));
     if (state) return state;
   }
   return {};
@@ -248,31 +245,19 @@ function orderedDumps(device: DeviceInfo, question: Question): readonly (readonl
 function recordSections(device: DeviceInfo, key: string, text: string): void {
   if (!text) return;
   const memo = everAnswered.get(device.id) ?? new Map<string, boolean>();
-  preservePositiveMemo(memo, `foreground ${key}`, markerPattern(ANDROID_FOCUS_MARKERS).test(text));
+  preservePositiveMemo(
+    memo,
+    `foreground ${key}`,
+    dumpMarkerPattern(ANDROID_FOCUS_MARKERS).test(text),
+  );
   preservePositiveMemo(
     memo,
     `blockingDialog ${key}`,
-    markerPattern([ANDROID_FOCUSED_WINDOW_MARKER]).test(text),
+    dumpMarkerPattern([ANDROID_FOCUSED_WINDOW_MARKER]).test(text),
   );
   everAnswered.set(device.id, memo);
 }
 
 function preservePositiveMemo(memo: Map<string, boolean>, key: string, answered: boolean): void {
   if (memo.get(key) !== true) memo.set(key, answered);
-}
-
-function parseForeground(text: string): AppStateRuntimeResult | null {
-  for (const match of text.matchAll(FOCUS_LINE)) {
-    const component = parseAndroidComponent(match[1] ?? '');
-    if (component) return component;
-  }
-  return null;
-}
-
-function markerPattern(markers: readonly string[]): RegExp {
-  return new RegExp(markers.map(escapeRegExp).join('|'));
-}
-
-function escapeRegExp(value: string): string {
-  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }

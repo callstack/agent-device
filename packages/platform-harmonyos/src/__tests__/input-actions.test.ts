@@ -79,7 +79,7 @@ test('HarmonyOS input primitives use the documented uiInput command names', asyn
     ['uitest', 'uiInput', 'keyEvent', 'Back'],
     ['uitest', 'uiInput', 'keyEvent', 'Home'],
     ['uitest', 'uiInput', 'keyEvent', 'Recent'],
-    ['uitest', 'uiInput', 'keyEvent', 'Enter'],
+    ['uitest', 'uiInput', 'keyEvent', 2054],
   ]);
   // Every call went to the one device this interactor was created for.
   assert.deepEqual([...new Set(hdc.calls.map((call) => call.target))], ['harmony-1']);

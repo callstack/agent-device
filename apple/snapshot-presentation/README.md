@@ -153,7 +153,10 @@ Thus, identical rows collapse under one addressable owner.
 
 One published capture publishes one space: the app's orientation space.
 `SnapshotGeometrySpace.normalized` settles the space in one pass over the flat acquired array, in `captureWithBackend`, between acquisition and presentation.
-The pass keys on each node's `type`, `parentIndex`, and `rect`.
+The pass keys on each node's `type`, `isRemote`, `rect`, and real parent.
+The regular walk drops duplicates, so it also hands over every node that it visited (`SnapshotReportedTree`).
+The pass resolves spaces in that tree, then places the nodes that the walk kept.
+Thus, the regular and raw projections publish the same frames.
 A window declares the space of its own subtree from its own box.
 That box is the app's box, or that box turned through a quarter.
 A node that is not a window inherits the space of the window above it.

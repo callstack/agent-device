@@ -153,7 +153,7 @@ test('recovery by labels confirms a gone instance and reports every id it ended'
   );
   const record = await releaseLimrunLease(limrun, leaseForRecovery(), undefined);
   expect(deletes).toEqual(['android-instance-a', 'android-instance-b']);
-  expect(record).toMatchObject({
+  expect(record?.provider).toMatchObject({
     limrunInstanceId: 'android-instance-a',
     limrunInstanceIds: ['android-instance-a', 'android-instance-b'],
     limrunInstanceCount: 2,
@@ -195,7 +195,7 @@ test('recovery by labels treats a 404 as confirmed, the way every other delete r
     throw Object.assign(new Error('not found'), { status: 404 });
   });
   const record = await releaseLimrunLease(limrun, leaseForRecovery(), undefined);
-  expect(record).toMatchObject({ limrunInstanceId: 'android-instance-a' });
+  expect(record?.provider).toMatchObject({ limrunInstanceId: 'android-instance-a' });
 });
 
 /**

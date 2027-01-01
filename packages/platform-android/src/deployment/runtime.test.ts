@@ -61,6 +61,22 @@ test.each([
   },
 );
 
+test.each(['emulator', 'device'] as const)('refuses media on an Android TV %s', (kind) => {
+  const tv = { ...device, kind, target: 'tv' as const };
+  expect(androidAppDeploymentFacts(tv).addMedia).toMatchObject({
+    available: false,
+    reason: 'unsupported-device-kind',
+  });
+  expect(androidAppDeploymentFacts(tv).deployApp.available).toBe(true);
+  expect(
+    createAndroidAppDeploymentOperations({
+      host: hostFixture(),
+      device: tv,
+      signal: new AbortController().signal,
+    }).addMedia,
+  ).toBeUndefined();
+});
+
 test('exposes the complete Android deployment operation set only for admitted kinds', async () => {
   const cleanup = vi.fn(async () => {});
   const prepareArtifact = vi.fn(async () => ({

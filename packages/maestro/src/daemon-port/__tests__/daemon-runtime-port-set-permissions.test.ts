@@ -29,6 +29,7 @@ test('setPermissions sends all as one backend call with specifics after it', asy
     appId: 'com.example.app',
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -72,6 +73,7 @@ test('a mid-sequence backend rejection names what already landed', async () => {
       appId: 'com.example.app',
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     })
     .then(
@@ -110,6 +112,7 @@ test('launchApp applies permissions after clearing but before launch', async () 
     appId: 'com.example.app',
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -135,6 +138,7 @@ test('launchApp without clearState applies permissions before launch', async () 
     appId: 'com.example.app',
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -159,6 +163,7 @@ test('launchApp with rejected permissions launches nothing', async () => {
       appId: 'com.example.app',
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toThrow(/health.*not supported/i);
@@ -177,6 +182,7 @@ test('setPermissions without an appId leaves targeting to the session app', asyn
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 

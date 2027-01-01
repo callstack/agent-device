@@ -81,10 +81,11 @@ function harness(
 }
 
 test('a finish stops once, collects to the output path, finalizes, and confirms the recorder', async () => {
-  const { start, calls } = harness();
+  const { start, calls, complete } = harness();
   const started = await start();
+  const handle = started.pendingHandle.transfer();
 
-  const outcome = await started.pendingHandle.transfer().finish();
+  const outcome = await handle.finish();
 
   expect(calls).toEqual([
     'prepare',
@@ -93,6 +94,13 @@ test('a finish stops once, collects to the output path, finalizes, and confirms 
     'collect:https://recorder.example/clip.mp4->/tmp/capture.mp4',
     'finalize',
   ]);
+  expect(complete).toHaveBeenCalledWith(
+    expect.objectContaining({
+      outputPath: '/tmp/capture.mp4',
+      outputWritten: true,
+      startedAt: handle.inspect().startedAt,
+    }),
+  );
   expect(outcome).toMatchObject({
     status: 'completed',
     result: {
@@ -103,9 +111,16 @@ test('a finish stops once, collects to the output path, finalizes, and confirms 
   });
 });
 
+test('a recorder writing directly to the destination still needs stability polling', async () => {
+  const { start, complete } = harness({ transport: { collect: undefined } });
+  await (await start()).pendingHandle.transfer().finish();
+  expect(complete).toHaveBeenCalledOnce();
+  expect(complete).not.toHaveBeenCalledWith(expect.objectContaining({ outputWritten: true }));
+});
+
 test('a collect that fails after a successful stop is retried by the next finish without a second stop', async () => {
   let collects = 0;
-  const { start, calls } = harness({
+  const { start, calls, complete } = harness({
     transport: {
       collect: async () => {
         collects += 1;
@@ -116,6 +131,7 @@ test('a collect that fails after a successful stop is retried by the next finish
   const handle = (await start()).pendingHandle.transfer();
 
   await expect(handle.finish()).rejects.toThrow('download dropped');
+  expect(complete).not.toHaveBeenCalled();
   await expect(handle.finish()).resolves.toMatchObject({ status: 'completed' });
 
   expect(calls.filter((call) => call === 'stop')).toHaveLength(1);
