@@ -31,13 +31,13 @@ const SCOPED = '--set /tmp/tenant/simulator-set getenv sim-1 HOME';
 let bin: string;
 beforeEach(() => {
   bin = mkdtempForTestSync('agent-device-simctl-launch-');
-  vi.mocked(developerDirWithRedundantFirstLaunch).mockReturnValue(SELECTED);
+  vi.mocked(developerDirWithRedundantFirstLaunch).mockImplementation((chosenDir) => chosenDir);
 });
 
 async function runSimctl(script: string, options?: AppleToolExecOptions) {
   fs.writeFileSync(path.join(bin, 'xcrun'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   const host = { env: { PATH: `${bin}:${process.env.PATH ?? ''}` }, cwd: bin };
-  return await withCommandHost({ host, requestEnv: undefined }, async () =>
+  return await withCommandHost({ host, requestEnv: { DEVELOPER_DIR: SELECTED } }, async () =>
     createLocalAppleToolProvider().simctl.run(ARGS, options),
   );
 }
@@ -54,13 +54,13 @@ test('a redundant first launch is skipped with the set, the selection and overri
 
 test('the wrapper runs when first launch may be needed', async () => {
   vi.mocked(developerDirWithRedundantFirstLaunch).mockReturnValue(undefined);
-  assert.equal((await runSimctl(PRINT_LAUNCH)).stdout, `||simctl ${SCOPED}\n`);
+  assert.equal((await runSimctl(PRINT_LAUNCH)).stdout, `${SELECTED}||simctl ${SCOPED}\n`);
 });
 
 test('the wrapper runs when the caller names its own environment or Xcode', async () => {
   const env = { PATH: process.env.PATH };
   const own = await runSimctl(PRINT_LAUNCH, { env: { ...env, PATH: `${bin}:${env.PATH}` } });
-  assert.equal(own.stdout, `||simctl ${SCOPED}\n`);
+  assert.equal(own.stdout, `${SELECTED}||simctl ${SCOPED}\n`);
   const pinned = await runSimctl(PRINT_LAUNCH, { envOverrides: { DEVELOPER_DIR: '/other' } });
   assert.equal(pinned.stdout, `/other||simctl ${SCOPED}\n`);
   const cleared = await runSimctl(PRINT_LAUNCH, { envOverrides: { DEVELOPER_DIR: undefined } });

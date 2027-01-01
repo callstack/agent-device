@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { resolveSelectedDeveloperDir } from '@agent-device/apple-runner';
-import { hostFileLstatSync, readHostTextFileSync } from '@agent-device/host-kit/host-file';
+import { readHostTextFileSync } from '@agent-device/host-kit/host-file';
 
 const CORE_SIMULATOR_RESOURCES =
   '/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources';
@@ -20,16 +20,6 @@ const EXPECTED_VERSION_LINE = /^EXPECTED_VERSION="([^"]*)"$/m;
 const BUNDLE_VERSION = /<key>CFBundleVersion<\/key>\s*<string>([^<]*)<\/string>/;
 const DOTTED_VERSION = /^\d+(?:\.\d+)*$/;
 
-export type SimctlWrapperFiles = Readonly<{
-  readText(file: string): string;
-  lstat(file: string): Readonly<{ isFile(): boolean; uid: number; mode: number }>;
-}>;
-
-const HOST_FILES: SimctlWrapperFiles = {
-  readText: readHostTextFileSync,
-  lstat: hostFileLstatSync,
-};
-
 /**
  * The selected developer dir when its `simctl` wrapper would run first launch although the
  * installed CoreSimulator is newer than it expects; `undefined` keeps the wrapper. Without
@@ -38,16 +28,15 @@ const HOST_FILES: SimctlWrapperFiles = {
  */
 export function developerDirWithRedundantFirstLaunch(
   chosenDir: string | undefined,
-  files: SimctlWrapperFiles = HOST_FILES,
+  readText: (file: string) => string = readHostTextFileSync,
 ): string | undefined {
   try {
     if (chosenDir !== undefined && !path.isAbsolute(chosenDir)) return undefined;
     const developerDir = resolveSelectedDeveloperDir(chosenDir);
-    const expected = expectedVersion(files.readText(path.join(developerDir, 'usr/bin/simctl')));
+    const expected = expectedVersion(readText(path.join(developerDir, 'usr/bin/simctl')));
     if (expected === undefined) return undefined;
-    const installed = BUNDLE_VERSION.exec(files.readText(CORE_SIMULATOR_INFO_PLIST))?.[1];
-    if (!isNewerVersion(installed, expected)) return undefined;
-    return isSystemOwnedFile(files.lstat(CORE_SIMULATOR_SIMCTL)) ? developerDir : undefined;
+    const installed = BUNDLE_VERSION.exec(readText(CORE_SIMULATOR_INFO_PLIST))?.[1];
+    return isNewerVersion(installed, expected) ? developerDir : undefined;
   } catch {
     return undefined;
   }
@@ -70,8 +59,4 @@ function isNewerVersion(installed: string | undefined, expected: string): boolea
     if (difference !== 0) return difference > 0;
   }
   return false;
-}
-
-function isSystemOwnedFile(stat: ReturnType<SimctlWrapperFiles['lstat']>): boolean {
-  return stat.isFile() && stat.uid === 0 && (stat.mode & 0o022) === 0;
 }
