@@ -30,6 +30,7 @@ import {
   snapshotSurfaceComparisonKey,
 } from './interaction-surface-signature.ts';
 import {
+  POST_GESTURE_STABILITY_SCHEDULE,
   runPostGestureStabilityLoop,
   type PostGestureStabilityOutcome,
 } from '@agent-device/capture-kit/post-gesture-stability';
@@ -328,9 +329,29 @@ const BUSY_INDICATOR_ROLES: ReadonlySet<string> = new Set([
   'progress-indicator',
 ]);
 
-export function clearSurfaceStabilization(session: SessionState | undefined): void {
+function clearSurfaceStabilization(session: SessionState | undefined): void {
   if (session?.deferredSurface?.kind !== 'stabilize') return;
   session.deferredSurface = undefined;
+}
+
+/**
+ * Lets the quiet window of a `--settle` about to run stand in for the owed stabilization. Android
+ * only: its captures read the current screen, while an Apple tree can repeat the pre-gesture one
+ * ({@link requiresPostGestureBaselineDistrust}). A window shorter than the loop's own poll interval
+ * proves less rest than the loop does, so it replaces nothing. Absent means settle's default.
+ */
+export function replaceStabilizationWithSettle(
+  session: SessionState | undefined,
+  requestedQuietMs: number | undefined,
+): void {
+  if (session?.device.platform !== 'android') return;
+  if (
+    requestedQuietMs !== undefined &&
+    requestedQuietMs < POST_GESTURE_STABILITY_SCHEDULE.intervalMs
+  ) {
+    return;
+  }
+  clearSurfaceStabilization(session);
 }
 
 /**

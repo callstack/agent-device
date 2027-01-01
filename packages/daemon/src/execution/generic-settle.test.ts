@@ -456,6 +456,7 @@ test('the settle observation runs after the post-gesture stabilization marker', 
 });
 
 const SCROLL_DOWN = { command: 'scroll', positionals: ['down'] };
+const DEFAULT_WINDOW_FLAGS = { settle: true } satisfies CommandFlags;
 
 /** A published session on a platform, and the scroll/back requests a case sends to it. */
 function seedPlatform(makePlatformSession: typeof makeAndroidSession) {
@@ -473,7 +474,7 @@ function seedPlatform(makePlatformSession: typeof makeAndroidSession) {
 test('on Android the settle quiet window is the only stabilization wait after a scroll', async () => {
   const { send, pending } = seedPlatform(makeAndroidSession);
 
-  await send({ ...SCROLL_DOWN, flags: { ...SETTLE_FLAGS } });
+  await send({ ...SCROLL_DOWN, flags: DEFAULT_WINDOW_FLAGS });
 
   expect(captureObservations).toEqual([{ postGestureStabilizationPending: false }]);
   expect(pending()).toBeUndefined();
@@ -492,7 +493,7 @@ test.each([SCROLL_DOWN, { command: 'back' }])(
       await send(SCROLL_DOWN);
       expect(pending()).toBeDefined();
 
-      await send({ ...request, flags: { ...SETTLE_FLAGS } });
+      await send({ ...request, flags: DEFAULT_WINDOW_FLAGS });
 
       expect(captureObservations).toEqual([
         { postGestureStabilizationPending: makePlatformSession === makeIosSession },
@@ -506,7 +507,7 @@ test('an Android scroll whose settle cannot observe leaves the wait to the next 
 
   const response = await send({
     ...SCROLL_DOWN,
-    flags: { ...SETTLE_FLAGS },
+    flags: DEFAULT_WINDOW_FLAGS,
     createCommandSurface: () => {
       throw new Error('runtime unavailable');
     },
@@ -526,12 +527,27 @@ test('an Android scroll canceled before settle observes keeps the wait', async (
     return {};
   });
   try {
-    await send({ ...SCROLL_DOWN, flags: { ...SETTLE_FLAGS }, requestId });
+    await send({ ...SCROLL_DOWN, flags: DEFAULT_WINDOW_FLAGS, requestId });
     expect(captureObservations).toEqual([{ postGestureStabilizationPending: true }]);
   } finally {
     clearRequestCanceled(requestId, registration);
   }
 });
+
+test.each([
+  { settleQuietMs: 100, pending: true },
+  { settleQuietMs: 199, pending: true },
+  { settleQuietMs: 200, pending: false },
+])(
+  'an Android settle window of $settleQuietMs ms leaves the stabilization wait: $pending',
+  async ({ settleQuietMs, pending }) => {
+    const { send } = seedPlatform(makeAndroidSession);
+
+    await send({ ...SCROLL_DOWN, flags: { settle: true, settleQuietMs } });
+
+    expect(captureObservations).toEqual([{ postGestureStabilizationPending: pending }]);
+  },
+);
 
 test('a stabilization opt-out leaves the settle observation, and drops the wait its first capture folds in', async () => {
   const sessionStore = makeSessionStore();
