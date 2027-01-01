@@ -10,6 +10,7 @@ import type {
   SettleParams,
   SurfaceScopedNodes,
 } from '@agent-device/contracts/interaction';
+import { getRequestSignal } from '@agent-device/host-kit/request';
 import { commandSupportsSettleObservation } from '@agent-device/command-registry/registry';
 import {
   captureSnapshotForSession,
@@ -20,6 +21,7 @@ import {
 import type { BoundContextFromFlags } from '../core/context.ts';
 import type { RuntimeAdmissionBindings } from '../core/request-runtime-binding.ts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
+import { clearSurfaceStabilization } from '../core/deferred-interaction-outcome.ts';
 import { resolveObservationCapture } from '../core/observation-capture.ts';
 import { isOutdatedObservation, refFrameTree } from '../core/ref-frame.ts';
 import { issueSettleRefs } from './session-snapshot.ts';
@@ -60,7 +62,9 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
  *    first capture on Apple fold in the #1542 post-gesture stabilization
  *    instead of racing it: every capture on this path goes through the same
  *    deferred outcome resolution a plain snapshot would. On Android settle's
- *    own quiet window is the only wait.
+ *    own quiet window is the only post-gesture stabilization wait, so the mark
+ *    is cleared once that window is about to run. Android freshness recovery
+ *    after `back` still applies.
  */
 
 /** Runs the settle loop and returns the observation to attach as `data.settle`. */
@@ -130,6 +134,17 @@ async function observeSettled(
 ): Promise<SettleObservation | undefined> {
   const runtime = await createGenericSettleRuntime(context);
   if (!runtime) return undefined;
+  const currentSession = () =>
+    context.sessionRef && context.sessionStore.resolveCurrent(context.sessionRef);
+  // An Android capture reads the current screen, so settle's quiet window proves rest by itself. An
+  // Apple tree can repeat the pre-gesture screen, which only the post-gesture loop detects (#1542).
+  // A canceled request watches nothing, so the next capture still owes the wait.
+  if (
+    context.session.device.platform === 'android' &&
+    !getRequestSignal(context.req.meta?.requestId)?.aborted
+  ) {
+    clearSurfaceStabilization(currentSession());
+  }
   // R2: the daemon reaches the settle engine through the runtime command
   // surface, never by importing `commands/` — the same seam the touch handlers
   // use for press/fill.
@@ -139,8 +154,7 @@ async function observeSettled(
     session: context.sessionName,
     requestId: context.req.meta?.requestId,
   });
-  if (context.sessionRef && !context.sessionStore.resolveCurrent(context.sessionRef))
-    return undefined;
+  if (context.sessionRef && !currentSession()) return undefined;
   const refsGeneration = issueSettleRefs(context.sessionRef, context.sessionStore, observation);
   return refsGeneration === undefined ? observation : { ...observation, refsGeneration };
 }

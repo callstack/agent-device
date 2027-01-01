@@ -328,7 +328,7 @@ const BUSY_INDICATOR_ROLES: ReadonlySet<string> = new Set([
   'progress-indicator',
 ]);
 
-function clearSurfaceStabilization(session: SessionState | undefined): void {
+export function clearSurfaceStabilization(session: SessionState | undefined): void {
   if (session?.deferredSurface?.kind !== 'stabilize') return;
   session.deferredSurface = undefined;
 }

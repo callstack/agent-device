@@ -3,6 +3,11 @@ import type { DaemonCommandSurface } from '@agent-device/contracts/daemon-comman
 import type { SettleObservation } from '@agent-device/contracts/interaction';
 import { daemonPlatformServicesFixture } from '../__tests__/support/platform-services-fixture.ts';
 import { beforeEach, expect, test, vi } from 'vitest';
+import {
+  clearRequestCanceled,
+  markRequestCanceled,
+  registerRequestAbort,
+} from '@agent-device/host-kit/request';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { PresentedSurface, RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import type { IosSystemSurfaceProvenance } from '@agent-device/contracts/ios-system-surface';
@@ -233,7 +238,7 @@ function legacyCaptureRuntimeBindings() {
   });
 }
 
-async function dispatchGeneric(params: {
+type DispatchGenericParams = {
   sessionName: string;
   sessionStore: SessionStore;
   command: string;
@@ -243,16 +248,21 @@ async function dispatchGeneric(params: {
   runtimeBindings?: Readonly<
     Pick<Parameters<typeof dispatchGenericCommand>[0], 'inspectFacts' | 'bindDevice'>
   >;
-}): Promise<DaemonResponse> {
+  createCommandSurface?: typeof testCreateCommandSurface;
+  requestId?: string;
+};
+
+async function dispatchGeneric(params: DispatchGenericParams): Promise<DaemonResponse> {
   const req: DaemonRequest = {
     token: 't',
     session: params.sessionName,
     command: params.command,
     positionals: params.positionals ?? [],
     ...(params.flags ? { flags: params.flags } : {}),
+    ...(params.requestId ? { meta: { requestId: params.requestId } } : {}),
   };
   return await dispatchGenericCommand({
-    createCommandSurface: testCreateCommandSurface,
+    createCommandSurface: params.createCommandSurface ?? testCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
     req,
     ref: params.sessionStore.lookup(params.sessionName)!,
@@ -445,23 +455,82 @@ test('the settle observation runs after the post-gesture stabilization marker', 
   expect(captureObservations[0]?.postGestureStabilizationPending).toBe(true);
 });
 
-test('on Android the settle quiet window is the only wait after a scroll', async () => {
-  const sessionStore = makeSessionStore();
-  const sessionName = 'generic-settle-android';
-  sessionStore.publish(sessionName, makeAndroidSession(sessionName));
-  mockCommandDispatch([AFTER_NODES]);
-  const scroll = { sessionName, sessionStore, command: 'scroll', positionals: ['down'] };
+const SCROLL_DOWN = { command: 'scroll', positionals: ['down'] };
 
-  await dispatchGeneric({ ...scroll, flags: { ...SETTLE_FLAGS } });
+/** A published session on a platform, and the scroll/back requests a case sends to it. */
+function seedPlatform(makePlatformSession: typeof makeAndroidSession) {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'generic-settle-platform';
+  sessionStore.publish(sessionName, makePlatformSession(sessionName));
+  mockCommandDispatch([AFTER_NODES]);
+  return {
+    send: (request: Omit<DispatchGenericParams, 'sessionName' | 'sessionStore'>) =>
+      dispatchGeneric({ sessionName, sessionStore, ...request }),
+    pending: () => pendingSurfaceStabilization(sessionStore.get(sessionName)),
+  };
+}
+
+test('on Android the settle quiet window is the only stabilization wait after a scroll', async () => {
+  const { send, pending } = seedPlatform(makeAndroidSession);
+
+  await send({ ...SCROLL_DOWN, flags: { ...SETTLE_FLAGS } });
 
   expect(captureObservations).toEqual([{ postGestureStabilizationPending: false }]);
-  const settled = sessionStore.get(sessionName) as SessionState;
-  expect(pendingSurfaceStabilization(settled)).toBeUndefined();
-  expect(settled.actions.at(-1)?.flags).not.toHaveProperty('postGestureStabilization');
+  expect(pending()).toBeUndefined();
 
   // Without settle nothing watched the screen, so the next capture owes the wait.
-  await dispatchGeneric(scroll);
-  expect(pendingSurfaceStabilization(settled)).toBeDefined();
+  await send(SCROLL_DOWN);
+  expect(pending()).toBeDefined();
+});
+
+test.each([SCROLL_DOWN, { command: 'back' }])(
+  '$command --settle drops the wait an unread Android scroll left, and keeps it on iOS',
+  async (request) => {
+    for (const makePlatformSession of [makeAndroidSession, makeIosSession]) {
+      captureObservations.length = 0;
+      const { send, pending } = seedPlatform(makePlatformSession);
+      await send(SCROLL_DOWN);
+      expect(pending()).toBeDefined();
+
+      await send({ ...request, flags: { ...SETTLE_FLAGS } });
+
+      expect(captureObservations).toEqual([
+        { postGestureStabilizationPending: makePlatformSession === makeIosSession },
+      ]);
+    }
+  },
+);
+
+test('an Android scroll whose settle cannot observe leaves the wait to the next capture', async () => {
+  const { send, pending } = seedPlatform(makeAndroidSession);
+
+  const response = await send({
+    ...SCROLL_DOWN,
+    flags: { ...SETTLE_FLAGS },
+    createCommandSurface: () => {
+      throw new Error('runtime unavailable');
+    },
+  });
+
+  expect(expectOkData(response).settle).toBeUndefined();
+  expect(captureObservations).toEqual([]);
+  expect(pending()).toMatchObject({ action: 'scroll' });
+});
+
+test('an Android scroll canceled before settle observes keeps the wait', async () => {
+  const requestId = 'generic-settle-canceled';
+  const { send } = seedPlatform(makeAndroidSession);
+  const registration = registerRequestAbort(requestId);
+  platformExecution.mockImplementationOnce(async () => {
+    markRequestCanceled(requestId);
+    return {};
+  });
+  try {
+    await send({ ...SCROLL_DOWN, flags: { ...SETTLE_FLAGS }, requestId });
+    expect(captureObservations).toEqual([{ postGestureStabilizationPending: true }]);
+  } finally {
+    clearRequestCanceled(requestId, registration);
+  }
 });
 
 test('a stabilization opt-out leaves the settle observation, and drops the wait its first capture folds in', async () => {
