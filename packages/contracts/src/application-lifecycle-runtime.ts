@@ -151,6 +151,11 @@ export type OpenApplicationInput = Readonly<{
   relaunch: boolean;
   prewarmRunnerBeforeOpen: boolean;
   enableTestIme: boolean;
+  /**
+   * The same request captures the opened app for its session next, so an observation leaves the
+   * capture host it started running for that capture. Without it, nothing would own that host.
+   */
+  captureFollows?: boolean;
   stateDir: string;
   /**
    * The transport hints this open must apply natively, paired with their fact-admitted apply
