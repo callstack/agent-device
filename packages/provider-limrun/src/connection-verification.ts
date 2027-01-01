@@ -3,6 +3,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { ProviderConnectionVerification } from '@agent-device/contracts/remote';
 import type { LimrunIosModel } from './device.ts';
 import type { LimrunInstanceAccess } from './instance-access.ts';
+import { awaitLimrunAttach } from './attach-instance.ts';
 import { readErrorStatus } from './error-text.ts';
 import {
   LIMRUN_INSTANCE_PROBE_OPTIONS,
@@ -108,7 +109,9 @@ function connectAttachedInstance(
     return (
       android &&
       import('@limrun/api/instance-client').then(({ createInstanceClient }) =>
-        createInstanceClient({ ...clientOptions, ...android }),
+        awaitLimrunAttach(createInstanceClient({ ...clientOptions, ...android }), {
+          holdsProcess: true,
+        }),
       )
     );
   }
