@@ -20,7 +20,17 @@ test('cloud-mobile checks ownership, caps one booking and disconnects the same s
   );
   assert.ok(before.includes('agent-device session list'));
   assert.ok(before.includes('agent-device connection status --session "$name" --json'));
+  const approval = skill.slice(
+    skill.indexOf('agent-device connection status'),
+    skill.indexOf(booking),
+  );
+  assert.match(approval, /user approved this provider, duration and exact USD cap/);
+  assert.match(approval, /duration is under five minutes, stop/);
+  assert.ok(approval.includes('if [[ -n "${os:-}" ]]; then options+=(--os "$os"); fi'));
+  assert.ok(approval.includes('if [[ -n "${build:-}" ]]; then options+=(--needs app-install); fi'));
+  assert.doesNotMatch(booking, /--os|--needs/);
   for (const flag of [
+    '"${options[@]}"',
     '--vendor "$vendor"',
     '--max-minutes "$minutes"',
     '--max-usd "$cap"',
@@ -28,9 +38,10 @@ test('cloud-mobile checks ownership, caps one booking and disconnects the same s
   ]) {
     assert.ok(booking.includes(flag), flag);
   }
-  for (const line of commands.slice(before.length)) {
+  for (const line of commands.slice(before.length, -1)) {
     assert.ok(line.includes('--session "$name"'), line);
   }
-  assert.equal(commands.at(-1), 'agent-device disconnect --session "$name"');
+  assert.equal(commands.at(-2), 'agent-device disconnect --session "$name" --json');
+  assert.equal(commands.at(-1), 'agent-device connection cost "$cloudSessionId" --json');
   assert.doesNotMatch(commands.join('\n'), /--force|--forget|auth login|[;&|]/);
 });

@@ -37,13 +37,22 @@ agent-device session list
 agent-device connection status --session "$name" --json
 ```
 
-Proceed only if the name is unused and status confirms it is disconnected. If ownership is uncertain, leave the session alone. Pin the approved offer and limits. If the offer has no OS version, omit `--os`.
+Proceed only if the name is unused and status confirms it is disconnected. If ownership is uncertain, leave the session alone. Use the approved offer. Set `build` to the approved file path or leave it empty for Settings. Set `os` only if the offer specifies a version.
 
 ```bash
-agent-device connect cloud --platform "$platform" --vendor "$vendor" --device "$device" --os "$os" --session "$name" --max-minutes "$minutes" --max-usd "$cap" --no-login --json
+options=()
+if [[ -n "${os:-}" ]]; then options+=(--os "$os"); fi
+if [[ -n "${build:-}" ]]; then options+=(--needs app-install); fi
 ```
 
-If connect fails or does not confirm `ready: true`, go directly to cleanup.
+Substitute the resulting flags directly if commands run in separate shells.
+Before booking, verify that the user approved this provider, duration and exact USD cap. If approval is missing or the duration is under five minutes, stop.
+
+```bash
+agent-device connect cloud --platform "$platform" --vendor "$vendor" --device "$device" "${options[@]}" --session "$name" --max-minutes "$minutes" --max-usd "$cap" --no-login --json
+```
+
+Save `data.cloudSessionId` from the connect result as `cloudSessionId` if present. If connect fails or does not confirm `ready: true`, go directly to cleanup.
 
 ## Verify
 
@@ -72,7 +81,13 @@ agent-device screenshot --session "$name"
 If you opened an app, run `agent-device close --session "$name"`. For every booking attempt you own, disconnect even after interruption, connect failure or close failure.
 
 ```bash
-agent-device disconnect --session "$name"
+agent-device disconnect --session "$name" --json
 ```
 
-If release is unconfirmed, alert the user immediately and retry disconnect with the same account. Report the device, result, redacted evidence paths, release status and cost. Mark provisional or unknown charges.
+If release is unconfirmed, alert the user immediately and retry disconnect with the same account. If disconnect omits the charge and you have the cloud session ID, check the cost with the same account. For a provisional charge, wait until `finalBy` before checking again.
+
+```bash
+agent-device connection cost "$cloudSessionId" --json
+```
+
+Report the device, result, redacted evidence paths, release status and cost. Mark provisional or unknown charges.
