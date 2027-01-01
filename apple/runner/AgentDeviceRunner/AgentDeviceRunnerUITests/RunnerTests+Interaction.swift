@@ -258,12 +258,14 @@ extension RunnerTests {
   @MainActor
   private func performCoordinateAppSwitcherGesture(app: XCUIApplication) throws {
 #if !os(tvOS)
-    let centerline = try screenCenterline(app: app)
+    let area = try appSwitcherSwipeArea(app: app)
     // The system gesture is a swipe from the very edge that pauses before lifting. Holding at the
     // edge first leaves the app in front on physical devices, and so does starting at 0.99 on an
     // iPhone. A swipe that ends at 0.7 only shows the Dock on an iPad in landscape.
-    centerline(0.999)
-      .press(forDuration: 0.05, thenDragTo: centerline(0.5), withVelocity: .default, thenHoldForDuration: 0.6)
+    let start = try interactionCoordinate(
+      app: app, x: area.midX, y: area.minY + area.height * 0.999, treeProven: true)
+    let end = try interactionCoordinate(app: app, x: area.midX, y: area.midY, treeProven: true)
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.6)
 #endif
   }
 
@@ -1134,25 +1136,22 @@ extension RunnerTests {
   }
 
 #if !os(tvOS)
-  /// The coordinate at a fraction of the screen's height, halfway across it. On iOS the app's tree
-  /// must answer, and the screen is measured, because the edge of an iPad window that does not fill
-  /// it is a resize handle. SpringBoard's frame cannot stand in: it stays portrait behind a
-  /// landscape app. A foldable, or a screen that cannot be measured, uses the resolved window.
+  /// The rectangle the app switcher swipe runs up: the resolved window, or the screen on an iPad,
+  /// where the edge of a window that does not fill it is a resize handle. An iPhone has no such
+  /// window and can report an undersized screen (#5804), so it never reads the screen size.
   @MainActor
-  private func screenCenterline(app: XCUIApplication) throws -> (CGFloat) -> XCUICoordinate {
+  private func appSwitcherSwipeArea(app: XCUIApplication) throws -> CGRect {
+    let window = try resolveCoordinateWindow(app: app).frame
 #if os(iOS)
-    let anchor = try requireReadableTreeAnchor(app: app)
     let orientation = Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
-    if requestLitPanel == nil, let size = soleDisplayPortraitSize(),
+    if UIDevice.current.userInterfaceIdiom == .pad, let size = soleDisplayPortraitSize(),
+      Self.panelCoversWindowSize(portraitSize: size, window: window, orientation: orientation),
       let screen = Self.soleScreenReferenceFrame(portraitSize: size, interfaceOrientation: orientation)
     {
-      let origin = app.coordinate(withNormalizedOffset: .zero)
-      return { origin.withOffset(CGVector(dx: screen.midX, dy: screen.height * $0)) }
+      return screen
     }
-#else
-    let anchor = try resolveCoordinateWindow(app: app).window ?? app
 #endif
-    return { anchor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: $0)) }
+    return window
   }
 
   /// `treeProven` is set by a caller whose own windows read already showed the tree answers.
