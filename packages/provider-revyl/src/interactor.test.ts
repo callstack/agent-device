@@ -357,7 +357,7 @@ test('an iOS scroll uses the size from open when health stops reporting one', as
   assert.equal(fixture.bodyFor('drag').start_x, 220);
 });
 
-test('an iOS scroll sends no drag when health fails', async () => {
+test('an iOS scroll that cannot read the screen size says nothing was sent', async () => {
   let failing = false;
   const { fixture, interactor } = await liveInteractor('ios', {
     respond: {
@@ -372,12 +372,12 @@ test('an iOS scroll sends no drag when health fails', async () => {
   await assert.rejects(
     interactor.scroll?.('down'),
     (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'provider-unconfirmed',
+      error instanceof AppError &&
+      error.details?.reason === 'provider-unconfirmed' &&
+      error.details?.dispatched === 'no' &&
+      error.details?.hint === undefined,
   );
-  assert.equal(
-    fixture.paths().some((request) => request.endsWith('/drag')),
-    false,
-  );
+  assert.ok(!fixture.paths().some((request) => request.endsWith('/drag')));
 });
 
 test('an Android scroll after a rotation keeps the upright screen size', async () => {
@@ -517,7 +517,9 @@ test('a session whose health reported no screen refuses to plan a scroll', async
   await assert.rejects(
     interactor.scroll?.('down'),
     (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'provider-viewport-unavailable',
+      error instanceof AppError &&
+      error.details?.reason === 'provider-viewport-unavailable' &&
+      error.details?.dispatched === 'no',
   );
   assert.equal(
     fixture.paths().some((request) => request.endsWith('/drag')),

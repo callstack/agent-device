@@ -454,7 +454,9 @@ async function readWorkerHealth(
 ): Promise<RevylWorkerHealth> {
   try {
     return await runWithinDeadline(
-      () => client.getWorkerHealth(runId, pollSignal(deadline, input)),
+      // Revyl answers this with 503 until the worker attaches, which is the not-ready this loop polls
+      // on. A transport replay would hide that answer for two seconds per poll.
+      () => client.getWorkerHealth(runId, pollSignal(deadline, input), { retry: false }),
       deadline,
       input,
     );

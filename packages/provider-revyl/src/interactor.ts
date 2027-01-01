@@ -25,6 +25,7 @@ import {
 import type { PermissionAction } from '@agent-device/contracts/settings-catalog';
 import {
   AppError,
+  asAppError,
   discloseDispatch,
   discloseDispatchAfterSteps,
   REQUEST_CANCELED_REASONS,
@@ -294,6 +295,7 @@ class RevylInteractor implements Interactor {
         {
           reason: REVYL_INTERACTOR_REASONS.viewportUnavailable.reason,
           runId: this.session.runId,
+          dispatched: 'no',
         },
       );
     }
@@ -325,12 +327,17 @@ class RevylInteractor implements Interactor {
 
   /**
    * The screen `/drag` measures its points in. iOS points follow the screen as it turns, so its size
-   * is read again for each scroll. Android points stay those of the upright screen.
+   * is read again for each scroll. Android points stay those of the upright screen. The read comes
+   * before the drag, so when it fails nothing was sent to the device.
    */
   private async scrollScreen(): Promise<RevylScreenSize | undefined> {
     const { client, platform, runId, screen } = this.session;
     if (platform !== 'ios') return screen;
-    return readRevylScreenSize(await client.getWorkerHealth(runId, this.signal)) ?? screen;
+    try {
+      return readRevylScreenSize(await client.getWorkerHealth(runId, this.signal)) ?? screen;
+    } catch (error) {
+      throw discloseDispatch(asAppError(error), 'no');
+    }
   }
 
   /**
