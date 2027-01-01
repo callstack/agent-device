@@ -50,22 +50,23 @@ export async function resolveCloudAdmission(options: {
   remoteRoute?: boolean;
 }) {
   const { command, usesSessions, stateDir, session, binding } = options;
+  const ownSession = session ?? 'default';
   if (!usesSessions || command === 'auth' || (command === 'disconnect' && options.forget)) return;
   const teardownSession =
-    command === 'disconnect' || command === 'connect' ? (session ?? 'default') : undefined;
+    command === 'disconnect' || command === 'connect' ? ownSession : undefined;
   const sweep = () =>
     sweepAdmittedExpiredBookings(
       stateDir,
       options.host,
       options.releaseProxyFrontLease,
-      session ?? 'default',
+      ownSession,
       teardownSession,
     );
   if (command === 'connect' || command === 'connection' || command === 'disconnect') {
     await sweep();
     return;
   }
-  const location = { stateDir, session: session ?? 'default' };
+  const location = { stateDir, session: ownSession };
   // `resolveCommandConnection` already admitted the caller to the selected booking.
   await sweep();
   return await admitSessionCommand(location, binding, options);

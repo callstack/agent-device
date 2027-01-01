@@ -390,7 +390,8 @@ async function startDaemonRuntimeOnHost(
         });
       }
     }).catch(() => undefined);
-    void leaseSessionEnd.retryPending();
+    // A retry that retires the last session leaves the daemon idle, and no request follows it.
+    void leaseSessionEnd.retryPending().then((retried) => retried && idleReap.noteActivity());
   }, LEASE_EXPIRY_SWEEP_INTERVAL_MS);
   leaseExpirySweep.unref();
   rollback.onRollback(() => clearInterval(leaseExpirySweep));

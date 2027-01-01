@@ -55,8 +55,8 @@ export type LeaseSessionEnd = Readonly<{
   closingAt(address: string): SessionRef | undefined;
   forgetClosing(leaseId: string): void;
   settlementFor: (lifetime: SessionRef['lifetime']) => ExpirySettlement | undefined;
-  /** Retries retained-host cleanup that failed after the registry removed its lease. */
-  retryPending: () => Promise<void>;
+  /** Retries cleanup that failed after the registry removed its lease. Answers whether any was due. */
+  retryPending: () => Promise<boolean>;
   finishShutdown: (failedLeases: Map<string, string[]>, timeoutMs: number) => Promise<void>;
   /**
    * Called when the daemon begins to leave. Shutdown tears every session down without taking an
@@ -399,12 +399,12 @@ export function createLeaseSessionEnd(params: {
       }
     },
     retryPending: async () => {
-      await Promise.all(
-        Array.from(pending, async ([leaseId, { reason, nextRetryAt }]) => {
-          if (!inFlight.has(leaseId) && nextRetryAt !== undefined && Date.now() >= nextRetryAt)
-            await end(leaseId, reason);
-        }),
+      const due = [...pending].filter(
+        ([leaseId, { nextRetryAt }]) =>
+          !inFlight.has(leaseId) && nextRetryAt !== undefined && Date.now() >= nextRetryAt,
       );
+      await Promise.all(due.map(async ([leaseId, { reason }]) => await end(leaseId, reason)));
+      return due.length > 0;
     },
     cancel: () => {
       closing = true;

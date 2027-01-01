@@ -56,7 +56,7 @@ vi.mock('../lease-session-end.ts', async (importOriginal) => {
         },
         retryPending: async () => {
           leaseProbe.retryCalls += 1;
-          await ender.retryPending();
+          return await ender.retryPending();
         },
         cancel: () => {
           leaseProbe.shutdownSteps.push('cancel');
