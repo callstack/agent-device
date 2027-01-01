@@ -36,7 +36,6 @@ export {
   mintRunnerToken,
   RUNNER_ERROR_CODES,
   RUNNER_PASS_THROUGH_CODES,
-  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
   SCROLL_KEYBOARD_OCCLUDES_SURFACE_RUNNER_CODE,
   buildRunnerSequenceCommand,
   parseRunnerSequenceResult,
@@ -44,6 +43,7 @@ export {
   type RunnerCommand,
   type RunnerSnapshotBridgeRequest,
 } from './runner-contract.ts';
+export { RUNNER_READY_PREFLIGHT_TIMEOUT_MS } from './runner-readiness-timeouts.ts';
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
 export {
   isRunnerMainThreadTimeoutError,

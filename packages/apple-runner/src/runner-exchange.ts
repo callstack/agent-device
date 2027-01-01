@@ -12,7 +12,6 @@ import {
   decodeRunnerResponseBody,
   isRunnerResponseOk,
   readRunnerResponseData,
-  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
   withRunnerCommandId,
   type RunnerCommand,
 } from './runner-contract.ts';
@@ -40,8 +39,10 @@ import {
   settleRunnerChargeForTerminalStatus,
   type RunnerSession,
 } from './runner-session-types.ts';
-
-const RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS = 2_000;
+import {
+  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
+  RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS,
+} from './runner-readiness-timeouts.ts';
 
 type RunnerExchangeSession = RunnerConnectionSession &
   Pick<
