@@ -215,8 +215,17 @@ it.each([
     budgetMs: 110_000,
     endsAtMs: 10_000,
   },
-])('gives up on a stalled download: $name', async ({ xcode, stalled, budgetMs, endsAtMs }) => {
-  const manifestMs = 1_000;
+  {
+    name: '26 archive, never requested once the manifest used the time',
+    xcode: XCODE_26,
+    stalled: 'archive',
+    budgetMs: 102_500,
+    manifestMs: 2_500,
+    endsAtMs: 2_500,
+    requests: 1,
+  },
+])('gives up on a stalled download: $name', async (scenario) => {
+  const { xcode, stalled, budgetMs, endsAtMs, manifestMs = 1_000 } = scenario;
   const expected = { ...expectedCacheMetadata, ...xcode };
   const derived = await makeScratchDir();
   const extractRunnerReleaseArchive = vi.fn();
@@ -264,11 +273,11 @@ it.each([
     assertAdmitted: () => {},
   }).finally(settled);
   await vi.advanceTimersByTimeAsync(endsAtMs - 1);
-  expect(fetch).toHaveBeenCalledTimes(stalled === 'archive' ? 2 : 1);
   expect(settled).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
 
   await expect(result).resolves.toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(scenario.requests ?? (stalled === 'archive' ? 2 : 1));
   expect(owner.signal.aborted).toBe(false);
   expect(extractRunnerReleaseArchive).not.toHaveBeenCalled();
   expect(fs.readdirSync(derived)).toEqual([]);

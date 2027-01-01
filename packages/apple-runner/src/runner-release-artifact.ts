@@ -116,6 +116,37 @@ function reserveLocalBuild(budget: RunnerPhaseBudget | undefined): RunnerPhaseBu
   return createRunnerPhaseBudget(remainingMs - LOCAL_BUILD_RESERVE_MS, budget?.signal);
 }
 
+type ReleaseDownloadSignals = {
+  manifest: AbortSignal | undefined;
+  /** Called when the archive request starts. Throws when the time for it is spent. */
+  startArchive: () => AbortSignal | undefined;
+};
+
+/** Limits both downloads, or returns null when a local build needs all the time that is left. */
+function createReleaseDownloadSignals(
+  xcodeVersion: string,
+  budget: RunnerPhaseBudget | undefined,
+): ReleaseDownloadSignals | null {
+  const limitManifest = (from: RunnerPhaseBudget | undefined) =>
+    createReleaseStepSignal(from, 'runner_release_lookup', RELEASE_FETCH_TIMEOUT_MS);
+  if (!isXcode26(xcodeVersion)) {
+    const shared = limitManifest(budget);
+    return { manifest: shared, startArchive: () => shared };
+  }
+  const downloadBudget = reserveLocalBuild(budget);
+  const downloadMs = downloadBudget?.deadline?.remainingMs() ?? Infinity;
+  if (downloadMs < RELEASE_FETCH_TIMEOUT_MS) return null;
+  return {
+    manifest: limitManifest(downloadBudget),
+    startArchive: () =>
+      createReleaseStepSignal(
+        downloadBudget,
+        'runner_release_download',
+        XCODE_26_ARCHIVE_TIMEOUT_MS,
+      ),
+  };
+}
+
 /** Stages a complete release product set under the caller's existing runner cache lock. */
 async function stageRunnerReleaseArtifact(
   derived: string,
@@ -125,33 +156,24 @@ async function stageRunnerReleaseArtifact(
   const version = expected.packageVersion;
   const stem = runnerReleaseAssetStem(version, expected);
   if (!stem || !acceptsRelease(expected)) return null;
-  const xcode26 = isXcode26(expected.xcodeVersion);
-  const downloadBudget = xcode26 ? reserveLocalBuild(budget) : budget;
-  const downloadMs = downloadBudget?.deadline?.remainingMs() ?? Infinity;
-  if (xcode26 && downloadMs < RELEASE_FETCH_TIMEOUT_MS) return null;
-  const lookupSignal = createReleaseStepSignal(
-    downloadBudget,
-    'runner_release_lookup',
-    RELEASE_FETCH_TIMEOUT_MS,
-  );
+  const signals = createReleaseDownloadSignals(expected.xcodeVersion, budget);
+  if (!signals) return null;
   const base = `https://github.com/callstack/agent-device/releases/download/v${version}/${stem}`;
   let download: string | undefined;
   let directory: string | undefined;
   let staged = false;
   try {
-    const data = await fetchReleaseFile(`${base}.manifest.json`, MANIFEST_MAX_BYTES, lookupSignal);
+    const data = await fetchReleaseFile(
+      `${base}.manifest.json`,
+      MANIFEST_MAX_BYTES,
+      signals.manifest,
+    );
     const manifest = data && readMatchingManifest(data, expected);
     if (!manifest) return null;
     const archive = await fetchReleaseFile(
       `${base}.tar.gz`,
       ARCHIVE_MAX_BYTES,
-      xcode26
-        ? createReleaseStepSignal(
-            downloadBudget,
-            'runner_release_download',
-            XCODE_26_ARCHIVE_TIMEOUT_MS,
-          )
-        : lookupSignal,
+      signals.startArchive(),
     );
     if (!archive) return null;
     if (createHash('sha256').update(archive).digest('hex') !== manifest.sha256) {
