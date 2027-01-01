@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
+import { decodeArtifactFilenameHeader } from '@agent-device/contracts/daemon-http';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   MAX_ARTIFACT_COMPRESSED_BYTES,
@@ -51,7 +52,7 @@ export async function receiveUpload(
 
   validateArtifactContentLength(req.headers['content-length']);
   const expectedSha256 = readExpectedUploadSha256(req);
-  const artifactFilename = sanitizeArtifactFilename(rawFilename);
+  const artifactFilename = sanitizeArtifactFilename(decodeArtifactFilenameHeader(rawFilename));
   const tempDir = createArtifactTempDir('upload');
   try {
     if (artifactType === 'file') {

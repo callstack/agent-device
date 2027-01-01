@@ -184,7 +184,7 @@
     "packages/remote/src/upload-client.ts#shouldRetryDirectUpload": "sha256:29059f076ff7f2b9540ad15408be48792b2d63a601ef2b9fb2d54f5576d49bbd",
     "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:183985dfe912398741bb9443e4a2fd74c7cfd044fb0daf00793e720a79781495",
     "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:a01f1e725dcb2ded04bc2673f2ef3fe80e9433d88f29d5c779357e6476b3c1fd",
-    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:dc43d41475f612f5f8a027ac5d27d3729d6ab4291df600052b4c74885fac6242",
+    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:03638db83048d55cbe0b7ef7ae6e1c01448da0c6a2a1446daece24d6d92f17cb",
     "packages/remote/src/upload-stream.ts#MAX_UPLOAD_REDIRECTS": "sha256:12ff46dfe33a1dce95bdb79c90c17a3ba4f3919e7dc4b3a1b04590fff430f79f",
     "packages/remote/src/upload-stream.ts#UploadHandoff": "sha256:1e1a07668b0491ceffd178090b493e65dcee74c66cf7e434710861f2148db009",
     "packages/remote/src/upload-stream.ts#UploadStreamResponse": "sha256:724e284c2a6bd7b4b3a49b1d8c61c8923d6cc24777c3d76224a69d190e56adce",
@@ -519,8 +519,8 @@
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#uploadLegacyArtifact",
-      "digest": "sha256:dc43d41475f612f5f8a027ac5d27d3729d6ab4291df600052b4c74885fac6242",
-      "rationale": "#4441 drops the hint that named the removed 5-minute timeout, and an expired transfer phase is no longer treated as a transport break, so this route is not re-entered by a fallback after the client's own budget ended the attempt. The POST /upload request itself is unchanged: same method, headers, chunked body and response parsing. A protocol-2 daemon sees the identical request in every case that completes, and no further request in a stalled one. The unreachable timeout message and hint are no longer passed, and the aggregate signal is required. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
+      "digest": "sha256:03638db83048d55cbe0b7ef7ae6e1c01448da0c6a2a1446daece24d6d92f17cb",
+      "rationale": "#4441 drops the hint that named the removed 5-minute timeout, and an expired transfer phase is no longer treated as a transport break, so this route is not re-entered by a fallback after the client's own budget ended the attempt. The POST /upload request itself is unchanged: same method, headers, chunked body and response parsing. A protocol-2 daemon sees the identical request in every case that completes, and no further request in a stalled one. The unreachable timeout message and hint are no longer passed, and the aggregate signal is required. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged. #6237 encodes x-artifact-filename when the name is outside printable ASCII. A printable ASCII name produces the same header bytes as before, including names that contain %. Other names now send a UTF-8'' percent-encoded value so Node can place them in the header; those names previously failed the upload with ERR_INVALID_CHAR. The route, method, remaining headers, chunked body and response parsing are unchanged. A daemon that does not decode the new form still accepts the request."
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-progress.ts#shouldReadDaemonProgressStream",

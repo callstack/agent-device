@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 // The daemon HTTP wire vocabulary shared by the daemon server, the remote
 // proxy, and every client that talks to them: the base path, the tenant, lease
@@ -118,6 +118,32 @@ export function buildDaemonHttpLeaseHeaders(leaseId: string | undefined): Record
   const normalizedLeaseId = leaseId?.trim();
   if (!normalizedLeaseId) return {};
   return { [DAEMON_HTTP_LEASE_HEADER]: normalizedLeaseId };
+}
+
+// Node refuses a header value with a control character or a code point above U+00FF.
+// A printable ASCII name stays unchanged; any other name is `UTF-8''` plus the same
+// percent-encoding artifact downloads use for `filename*` (RFC 6266 / RFC 5987).
+const ARTIFACT_FILENAME_HEADER_UTF8_PREFIX = "UTF-8''";
+
+/** Encode `x-artifact-filename` so the fallback `POST /upload` can carry a non-ASCII name. */
+export function encodeArtifactFilenameHeader(fileName: string): string {
+  if (!/[^ -~]/u.test(fileName)) return fileName;
+  // The UTF-8 round trip replaces lone surrogates, which `encodeURIComponent` rejects.
+  const encoded = encodeURIComponent(Buffer.from(fileName).toString()).replaceAll(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${ARTIFACT_FILENAME_HEADER_UTF8_PREFIX}${encoded}`;
+}
+
+/** Decode `x-artifact-filename`. A value without the `UTF-8''` prefix is returned unchanged. */
+export function decodeArtifactFilenameHeader(value: string): string {
+  if (!value.startsWith(ARTIFACT_FILENAME_HEADER_UTF8_PREFIX)) return value;
+  try {
+    return decodeURIComponent(value.slice(ARTIFACT_FILENAME_HEADER_UTF8_PREFIX.length));
+  } catch (error) {
+    throw new AppError('INVALID_ARGS', 'Invalid x-artifact-filename header', {}, error);
+  }
 }
 
 // See docs/adr/0006-daemon-rpc-protocol-version.md before changing this value.

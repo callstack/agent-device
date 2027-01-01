@@ -1,5 +1,8 @@
 import { expect, test, vi } from 'vitest';
-import { buildDaemonHttpAuthHeaders } from '@agent-device/contracts/daemon-http';
+import {
+  buildDaemonHttpAuthHeaders,
+  encodeArtifactFilenameHeader,
+} from '@agent-device/contracts/daemon-http';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   createDaemonProxy,
@@ -779,6 +782,28 @@ test('ordinary JSON preflight errors retain their status and body', async () => 
   );
   expect(response.status).toBe(503);
   expect(await response.json()).toEqual(error);
+});
+
+test('POST /upload forwards an encoded non-ASCII artifact filename unchanged', async () => {
+  const encoded = encodeArtifactFilenameHeader('写真.png');
+  const upstream = recordingUpstream(() => Response.json({ ok: true, uploadId: 'upload-1' }));
+  const proxy = proxyWith(upstream.fetch);
+
+  const response = await proxy.handle(
+    new Request(`${PROXY_ORIGIN}/agent-device/upload`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer client-secret',
+        'x-artifact-type': 'file',
+        'x-artifact-filename': encoded,
+        'content-type': 'application/octet-stream',
+      },
+      body: 'png-bytes',
+    }),
+  );
+
+  expect(response.status).toBe(200);
+  expect(upstream.requests[0]?.headers.get('x-artifact-filename')).toBe(encoded);
 });
 
 test('unsuccessful plain-text preflight responses pass through', async () => {
