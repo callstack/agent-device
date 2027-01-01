@@ -328,6 +328,7 @@ final class RunnerTests: XCTestCase {
   }
 
   override func tearDown() {
+    stopRecordingIfNeeded()
     transportQueue.sync { closeTransport() }
     super.tearDown()
   }
@@ -344,7 +345,8 @@ final class RunnerTests: XCTestCase {
   ]
 
   /// XCTest's wording for a query that hung. It must keep reaching `record(_:)`: a read that holds
-  /// its issues records this one again.
+  /// its issues records this one again, except `recording_frame`, which runs on a background timer
+  /// outside any command and holds all issues so a timed-out frame does not tear down the runner.
   static let hungQueryIssueWording = "Timed out while evaluating UI query"
 
   static func isHungQueryIssueDescription(_ description: String) -> Bool {

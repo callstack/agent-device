@@ -5,6 +5,7 @@ import {
   type CommandAttemptFailure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { requireLocationCoordinates } from '@agent-device/kernel/location-coordinates';
@@ -49,6 +50,9 @@ const ANDROID_SETTINGS_APP_REASONS = {
   // The named app resolves to an intent such as `settings`, not to an installed package.
   appNotPackage: { reason: 'setting_app_not_package' },
 } as const satisfies ReasonTable<'settings'>;
+
+const ANDROID_TASK_REMOVAL_TIMEOUT_MS = 2_000;
+const ANDROID_TASK_REMOVAL_POLL_MS = 50;
 
 /** The settings {@link setAndroidSetting} applies over adb, wherever an owner runs it. */
 export const ANDROID_SETTINGS = [
@@ -193,10 +197,7 @@ export async function setAndroidSetting(
         undefined,
         signal,
       );
-      await runAndroidShell(device, ['am', 'force-stop', packageName], {
-        allowFailure: true,
-        signal,
-      });
+      await stopAndroidAppAndAwaitTaskRemoval(device, packageName, signal);
       const result = await runAndroidShell(device, ['pm', 'clear', packageName], {
         allowFailure: true,
         signal,
@@ -524,4 +525,49 @@ function parseAndroidAppearance(stdout: string, stderr: string): 'light' | 'dark
   if (value === 'no') return 'light';
   if (value === 'auto') return 'auto';
   return null;
+}
+
+/**
+ * Force-stops the app and waits until Android has dropped the task it had on screen. `pm clear` on
+ * a task that is still closing makes Android kill the package's processes a second later, and that
+ * kill also hits an app opened in the meantime.
+ */
+async function stopAndroidAppAndAwaitTaskRemoval(
+  device: DeviceInfo,
+  packageName: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const visible = (await readAndroidTasks(device, signal)).filter(
+    // A task that shows another app's activity outlives the force-stop.
+    (task) => task.visible && task.topPackage === packageName,
+  );
+  await runAndroidShell(device, ['am', 'force-stop', packageName], { allowFailure: true, signal });
+  if (visible.length === 0) return;
+  const closing = new Set(visible.map((task) => task.id));
+  await pollUntilSettled({
+    probe: () => readAndroidTasks(device, signal),
+    settled: (tasks) => !tasks.some((task) => closing.has(task.id)),
+    deadline: Deadline.fromTimeoutMs(ANDROID_TASK_REMOVAL_TIMEOUT_MS),
+    intervalMs: ANDROID_TASK_REMOVAL_POLL_MS,
+    signal,
+  });
+}
+
+async function readAndroidTasks(
+  device: DeviceInfo,
+  signal?: AbortSignal,
+): Promise<{ id: string; visible: boolean; topPackage: string | undefined }[]> {
+  const { stdout } = await runAndroidShell(device, ['am', 'stack', 'list'], {
+    allowFailure: true,
+    signal,
+  });
+  return stdout.split('\n').flatMap((line) => {
+    const id = /^\s*taskId=(\d+):/.exec(line)?.[1];
+    if (!id) return [];
+    return {
+      id,
+      visible: /\bvisible=true\b/.test(line),
+      topPackage: /\btopActivity=ComponentInfo\{([^/}]+)\//.exec(line)?.[1],
+    };
+  });
 }

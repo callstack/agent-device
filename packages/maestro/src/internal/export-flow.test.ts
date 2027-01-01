@@ -1,6 +1,8 @@
 import { parseAllDocuments } from 'yaml';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
+import { executeMaestroProgram, makePort } from './__tests__/runtime-port-fixtures.ts';
+import { parseMaestroProgram } from './program-ir-parser.ts';
 import {
   exportReplayActionsToMaestro,
   inspectMaestroFlow,
@@ -88,6 +90,20 @@ type "Draft\n\n"
     expect(parseYamlDocs(result.yaml)).toEqual([[{ inputText: text }]]);
   });
 
+  test('replays exported literal and variable text as recorded', async () => {
+    const text = 'cost \\${amount} for ${USER}';
+    const { yaml } = exportReplayScriptToMaestro(`env USER="Ada"\ntype ${JSON.stringify(text)}\n`);
+    const execute = vi.fn(async () => ({}));
+
+    await executeMaestroProgram(parseMaestroProgram(yaml), makePort({ execute }));
+
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: expect.objectContaining({ text: 'cost ${amount} for Ada' }),
+      }),
+    );
+  });
+
   test('exports each app target when a script switches apps and returns', () => {
     const result = exportReplayScriptToMaestro(`open com.example.shop
 open com.example.auth
@@ -127,6 +143,17 @@ fill id="email" ""
         message:
           'fill "" exports as tapOn + eraseText; Maestro erases at most its 50-character default',
       },
+    ]);
+  });
+
+  test('exports coordinate fill as a point tap and the complete text', () => {
+    const result = exportReplayScriptToMaestro(`fill 100 200 "hello"
+fill 100 200 ""
+`);
+
+    const tapOn = { point: '100,200' };
+    expect(parseYamlDocs(result.yaml)).toEqual([
+      [{ tapOn }, { inputText: 'hello' }, { tapOn }, 'eraseText'],
     ]);
   });
 
@@ -276,6 +303,86 @@ press text="Retry" --hold-ms 1500
     ]);
   });
 
+  test('exports multi-token longpress selectors, coordinates, bare text, and trailing durations', () => {
+    const result = exportReplayScriptToMaestro(`open com.example.app
+longpress id="save" enabled=true
+longpress id="save" enabled=true 800
+longpress enabled=true label="Last message" 1200
+longpress Save Changes 900
+longpress 120 240
+longpress 120 240 600
+longpress id="save" ""
+`);
+
+    expect(() => inspectMaestroFlow(result.yaml, 'longpress.yaml')).not.toThrow();
+    expect(parseYamlDocs(result.yaml)).toEqual([
+      { appId: 'com.example.app' },
+      [
+        { launchApp: { appId: 'com.example.app' } },
+        { longPressOn: { id: 'save', enabled: true } },
+        { longPressOn: { id: 'save', enabled: true } },
+        { longPressOn: { enabled: true, text: 'Last message' } },
+        { longPressOn: 'Save Changes' },
+        { longPressOn: { point: '120,240' } },
+        { longPressOn: { point: '120,240' } },
+        { longPressOn: { id: 'save' } },
+      ],
+    ]);
+    expect(result.warnings).toEqual([
+      {
+        line: 3,
+        action: 'longpress id="save" enabled=true 800',
+        message:
+          'long-press duration exports as Maestro longPressOn; Maestro uses its default long-press duration instead of 800ms',
+      },
+      {
+        line: 4,
+        action: 'longpress enabled=true label="Last message" 1200',
+        message:
+          'label= selectors export as Maestro text; Maestro text matching is broader than agent-device label-only matching',
+      },
+      {
+        line: 4,
+        action: 'longpress enabled=true label="Last message" 1200',
+        message:
+          'long-press duration exports as Maestro longPressOn; Maestro uses its default long-press duration instead of 1200ms',
+      },
+      {
+        line: 5,
+        action: 'longpress Save Changes 900',
+        message:
+          'long-press duration exports as Maestro longPressOn; Maestro uses its default long-press duration instead of 900ms',
+      },
+      {
+        line: 7,
+        action: 'longpress 120 240 600',
+        message:
+          'long-press duration exports as Maestro longPressOn; Maestro uses its default long-press duration instead of 600ms',
+      },
+    ]);
+  });
+
+  test('rejects unsupported multi-token longpress selectors and blank numeric tokens', () => {
+    const run = () =>
+      exportReplayScriptToMaestro(`open com.example.app
+longpress id="save" visible 800
+longpress "   " 800
+wait "   "
+wait stable ""
+swipe "" "" "" ""
+`);
+    expect(run).toThrowError(AppError);
+    expect(run).toThrowError(
+      'line 2 (longpress id="save" visible 800): longpress target is not Maestro-compatible',
+    );
+    expect(run).toThrowError('line 3 (longpress     800): longpress requires a target');
+    expect(run).toThrowError('line 4 (wait): wait selector is not Maestro-compatible');
+    expect(run).toThrowError(
+      'line 5 (wait stable): wait stable takes at most a numeric quietMs and timeoutMs',
+    );
+    expect(run).toThrowError('line 6 (swipe): only coordinate swipe exports to Maestro');
+  });
+
   test('warns when double-tap and hold exports ignore repeated tap options', () => {
     const result = exportReplayScriptToMaestro(`open com.example.app
 click id="retry" --double-tap --count 2 --interval-ms 200
@@ -318,6 +425,46 @@ press text="Hold" --hold-ms 1000 --count 3 --interval-ms 150
         message: 'tap --interval-ms 150 is not represented by Maestro longPressOn',
       },
     ]);
+  });
+
+  test('exports cropped screenshots with their target selector', () => {
+    const result = exportReplayScriptToMaestro(`open com.example.app
+screenshot checkout.png --crop-on id="amount"
+`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([
+      { appId: 'com.example.app' },
+      [
+        { launchApp: { appId: 'com.example.app' } },
+        { takeScreenshot: { path: 'checkout.png', cropOn: { id: 'amount' } } },
+      ],
+    ]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  test('rejects incompatible screenshot crop targets with the source line and action', () => {
+    const run = () =>
+      exportReplayScriptToMaestro(`open com.example.app
+screenshot checkout.png --crop-on @e3
+`);
+    expect(run).toThrowError(AppError);
+    expect(run).toThrowError(
+      expect.objectContaining({
+        code: 'INVALID_ARGS',
+        message: expect.stringContaining(
+          'line 2 (screenshot checkout.png): screenshot --crop-on target is not Maestro-compatible',
+        ),
+        details: {
+          unsupported: [
+            {
+              line: 2,
+              action: 'screenshot checkout.png',
+              message: 'screenshot --crop-on target is not Maestro-compatible',
+            },
+          ],
+        },
+      }),
+    );
   });
 
   test('rejects native-only replay actions', () => {

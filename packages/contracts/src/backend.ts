@@ -421,6 +421,7 @@ export type AgentDeviceBackend = {
     context: BackendCommandContext,
     options?: BackendSnapshotOptions,
   ): Promise<BackendSnapshotResult>;
+  readTestIds?(context: BackendCommandContext): Promise<readonly string[]>;
   resolveGestureViewport?(context: BackendCommandContext): Promise<Rect | undefined>;
   captureScreenshot?(
     context: BackendCommandContext,

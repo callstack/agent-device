@@ -13,8 +13,7 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
 });
 afterEach(() => vi.mocked(runCmd).mockReset());
 
-const INSTALLING =
-  'Installing DeviceRouter vendor plugins (@agent-device/router@nightly-0.22)...\n';
+const INSTALLING = 'Installing DeviceRouter vendor plugins (@agent-device/router@nightly)...\n';
 const VENDORS = [
   '@agent-device/adc',
   '@agent-device/limrun',
@@ -68,7 +67,7 @@ test('a failed install prints its code and the manual command, never the failure
   );
   expect(await ensure(env)).toEqual([
     INSTALLING,
-    'Could not install the DeviceRouter vendor plugins (COMMAND_FAILED). To add them, run agent-device plugins add @agent-device/router@nightly-0.22\n',
+    'Could not install the DeviceRouter vendor plugins (COMMAND_FAILED). To add them, run agent-device plugins add @agent-device/router@nightly\n',
   ]);
   expect(fs.existsSync(path.join(home, 'config.json'))).toBe(false);
 });

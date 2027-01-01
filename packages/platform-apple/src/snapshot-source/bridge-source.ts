@@ -1,5 +1,8 @@
 import { AppError } from '@agent-device/kernel/errors';
-import { observeCompleteTreeKeyboard } from '@agent-device/contracts/tap-keyboard-occlusion';
+import {
+  keyboardControlOwnership,
+  observeCompleteTreeKeyboard,
+} from '@agent-device/contracts/tap-keyboard-occlusion';
 import type {
   CaptureHint,
   IosSnapshotAcquisition,
@@ -250,8 +253,15 @@ function createAcquisition(
       windows: decoded.unresolvedCoordinateSpaceWindows,
     });
   }
+  const owns = keyboardControlOwnership(decoded.nodes);
   const nodes = Object.freeze(
-    decoded.nodes.map((node) => Object.freeze({ ...node, pid: target.pid })),
+    decoded.nodes.map((node) =>
+      Object.freeze({
+        ...node,
+        pid: target.pid,
+        ...(owns(node) ? { keyboardOwned: true } : {}),
+      }),
+    ),
   );
   const residue = createAcquisitionResidue(hint, truncated, decoded.viewport);
   const lineage = Object.freeze({

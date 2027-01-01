@@ -38,6 +38,10 @@ const pullAppGroupUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not expose iOS App Group containers.',
 );
+const mediaUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'media add is not available on Revyl devices.',
+);
 const appStateUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not report which app the device has in the foreground.',
@@ -204,6 +208,7 @@ function revylOperationFacts(
     deployMaterializedApp: available,
     sendPushNotification: REVYL_PUSH_UNAVAILABLE,
     pullAppGroupFile: pullAppGroupUnavailable,
+    addMedia: mediaUnavailable,
     uninstallApp: uninstallUnavailable,
     appState: appStateUnavailable,
     networkDump: networkUnavailable,

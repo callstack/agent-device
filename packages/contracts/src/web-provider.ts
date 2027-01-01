@@ -19,12 +19,14 @@ export type WebSnapshotOptions = {
   depth?: number;
   scope?: string;
   includeRects?: boolean;
+  testIdsOnly?: boolean;
   surface?: SessionSurface;
   signal?: AbortSignal;
 };
 
 export type WebSnapshotResult = {
   nodes: RawSnapshotNode[];
+  testIds?: readonly string[];
   truncated?: boolean;
 };
 

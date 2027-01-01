@@ -22,7 +22,9 @@ const APP_FRAME = { X: 0, Y: 0, Width: 390, Height: 844 };
 const ASSISTANT_FRAME = { X: 0, Y: 509, Width: 390, Height: 44 };
 // The docked key plane stops 58 pt above the viewport bottom, as on iPhone 17 Pro.
 const DOCKED_KEYBOARD_WINDOW = guestNode('UIRemoteKeyboardWindow', APP_FRAME, [
-  guestNode('TUISystemInputAssistantView', ASSISTANT_FRAME),
+  guestNode('TUISystemInputAssistantView', ASSISTANT_FRAME, [
+    guestNode('UIButton', ASSISTANT_FRAME),
+  ]),
   guestNode(
     'UIKeyboardAutomatic',
     { X: 0, Y: 553, Width: 390, Height: 233 },
@@ -47,16 +49,18 @@ export const ADAPTER_KEYBOARD_CASES: readonly Readonly<{
   name: string;
   windows: readonly Record<string, unknown>[];
   truncated: boolean;
+  hasKeyboardButton?: true;
   keyboard: Record<string, unknown>;
 }>[] = [
   {
     name: 'a docked keyboard',
+    hasKeyboardButton: true,
     windows: [DOCKED_KEYBOARD_WINDOW],
     truncated: false,
     keyboard: {
       kind: 'derived',
       derivation: 'docked-tree',
-      frame: { x: 0, y: 553, width: 390, height: 291 },
+      frame: { x: 0, y: 509, width: 390, height: 335 },
       treeBound: true,
     },
   },
@@ -96,12 +100,26 @@ export const ADAPTER_KEYBOARD_CASES: readonly Readonly<{
     truncated: false,
     keyboard: notObserved,
   },
+  {
+    name: 'a prediction view without an assistant bar',
+    hasKeyboardButton: true,
+    windows: [
+      guestNode('UIRemoteKeyboardWindow', APP_FRAME, [
+        guestNode('TUIPredictionView', ASSISTANT_FRAME, [guestNode('UIButton', ASSISTANT_FRAME)]),
+      ]),
+    ],
+    truncated: false,
+    keyboard: notObserved,
+  },
   // A minimized or hardware keyboard leaves only its assistant bar.
   {
     name: 'an assistant bar without keys',
+    hasKeyboardButton: true,
     windows: [
       guestNode('UIRemoteKeyboardWindow', APP_FRAME, [
-        guestNode('TUISystemInputAssistantView', ASSISTANT_FRAME),
+        guestNode('TUISystemInputAssistantView', ASSISTANT_FRAME, [
+          guestNode('UIButton', ASSISTANT_FRAME),
+        ]),
       ]),
     ],
     truncated: false,

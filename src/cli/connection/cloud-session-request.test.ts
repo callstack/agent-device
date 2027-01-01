@@ -18,7 +18,7 @@ afterEach(() => vi.mocked(runCmd).mockReset());
 
 const HARMONY = '@agent-device/harmonyos';
 const ROUTER = '@agent-device/router';
-const INSTALL_HARMONY = `agent-device plugins add ${HARMONY}@nightly-0.22`;
+const INSTALL_HARMONY = `agent-device plugins add ${HARMONY}@nightly`;
 const claims = { apiVersion: 3, platform: 'harmonyos' };
 
 function prepare(home: ReturnType<typeof pluginHome>, flags: Partial<CliFlags> = {}) {
@@ -142,7 +142,7 @@ test.each([
     { vendor: 'adc' },
     {
       packages: [ROUTER],
-      hint: expect.stringMatching(/agent-device plugins add @agent-device\/router@nightly-0\.22$/),
+      hint: expect.stringMatching(/agent-device plugins add @agent-device\/router@nightly$/),
     },
   ],
 ])(

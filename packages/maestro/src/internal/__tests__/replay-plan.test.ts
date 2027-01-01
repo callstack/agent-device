@@ -113,6 +113,27 @@ describe('typed Maestro replay plan', () => {
     });
   });
 
+  test.each([
+    ["${maestro.platform == 'android'}", []],
+    ["maestro.platform == '\\${NAME}'", []],
+    ["maestro.platform == '${NAME}'", ['opaque']],
+  ])('plans the condition %s for iOS', async (condition, kinds) => {
+    const program = parseMaestroProgram(`---
+- runFlow:
+    when:
+      true: ${JSON.stringify(condition)}
+    commands:
+      - back
+`);
+
+    const plan = await compileMaestroReplayPlan(program, {
+      baseDir: process.cwd(),
+      platform: 'ios',
+    });
+
+    expect(plan.steps.map((step) => step.kind)).toEqual(kinds);
+  });
+
   test('refuses --from past a runScript or evalScript step, which can produce outputEnv values', async () => {
     // Each fixture puts its output-producing step first so the resume scan hits
     // that step's own no-skip branch rather than an unrelated opaque step first —

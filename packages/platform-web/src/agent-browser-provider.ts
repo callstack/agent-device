@@ -31,6 +31,12 @@ import {
   readStringProperty,
   type JsonObject,
 } from './json-utils.ts';
+import {
+  browserRefSelector,
+  planRefBatch,
+  readRefBatch,
+  refBatchCommands,
+} from './agent-browser-ref-reads.ts';
 import type { WebToolbox } from './toolbox.ts';
 import type {
   WebProvider,
@@ -330,10 +336,36 @@ function buildScrollArgs(direction: string, distance: number | undefined): strin
   return ['scroll', direction, ...(distance === undefined ? [] : [String(distance)])];
 }
 
+// Keep selector values out of the page script. A cross-origin frame has no readable document.
+const READ_TEST_IDS = `(() => {
+  const ids = [];
+  const roots = [document];
+  for (const root of roots) {
+    for (const element of root.querySelectorAll('*')) {
+      const id = element.getAttribute('data-testid');
+      if (id !== null && element.checkVisibility({ visibilityProperty: true })) ids.push(id);
+      if (element.shadowRoot) roots.push(element.shadowRoot);
+      if (element.matches('iframe,frame') && element.contentDocument &&
+          element.checkVisibility({ visibilityProperty: true })) {
+        roots.push(element.contentDocument);
+      }
+    }
+  }
+  return ids;
+})()`;
+
 async function captureAgentBrowserSnapshot(
   runJson: AgentBrowserRunJson,
   options: WebSnapshotOptions | undefined,
 ): Promise<WebSnapshotResult> {
+  if (options?.testIdsOnly) {
+    const data = await runJson(['eval', READ_TEST_IDS]);
+    const testIds = readProperty(data, 'result');
+    if (!Array.isArray(testIds) || !testIds.every((id) => typeof id === 'string')) {
+      throw new AppError('COMMAND_FAILED', 'Could not read test IDs from the page.');
+    }
+    return { nodes: [], testIds };
+  }
   const data = await runJson(buildSnapshotArgs(options));
   return await normalizeAgentBrowserSnapshot(
     data,
@@ -362,14 +394,12 @@ function buildSnapshotArgs(options: WebSnapshotOptions | undefined): string[] {
   ];
 }
 
-/** Each batch handles up to 200 refs: two reads per box, one per frame style. */
-const MAX_REFS_PER_BATCH = 200;
-
 type AgentBrowserRunJson = (args: string[], run?: AgentBrowserRunOptions) => Promise<unknown>;
 
 /**
  * Read data-testid alongside boxes in the same process. DOM ids can change between loads,
- * so only the author-provided test hook can become a recorded identifier.
+ * so only the author-provided test hook can become a recorded identifier. On a large
+ * page the first batch also asks whether the page can have a data-testid at all.
  *
  * Keep going after a failed read: --bail would lose every later ref in the batch.
  */
@@ -380,28 +410,25 @@ async function readRefsInBatches<T>(
   parse: (result: unknown, identifier?: string) => T | undefined,
 ): Promise<Map<string, T>> {
   const values = new Map<string, T>();
-  // No refs is an empty group list, so the loop below never runs and the backend is never called.
-  for (let start = 0; start < refs.length; start += MAX_REFS_PER_BATCH) {
-    const group = refs.slice(start, start + MAX_REFS_PER_BATCH);
-    const commands = group.map((ref) => ['get', property, browserRefSelector(ref)]);
-    if (property === 'box') {
-      for (const ref of group) {
-        commands.push(['get', 'attr', browserRefSelector(ref), 'data-testid']);
-      }
-    }
+  let testIds: Parameters<typeof planRefBatch>[1] = property === 'box' ? 'unknown' : 'none';
+  let pending = refs;
+  // No refs means no iteration, so the backend is never called.
+  while (pending.length > 0) {
+    const batch = planRefBatch(pending, testIds);
+    const commands = refBatchCommands(batch, property);
     const entries = parseBatchEntries(
       await runJson(['batch'], { stdin: JSON.stringify(commands) }),
       commands,
       refs.length,
-      group.length,
+      batch.refs.length,
     );
-    for (const [index, ref] of group.entries()) {
-      const entry = entries[index];
-      const attr = entries[group.length + index];
-      const identifier = attr?.success ? readStringProperty(attr.result, 'value') : undefined;
-      const value = parse(entry?.success ? entry.result : undefined, identifier);
+    const answer = readRefBatch(batch, entries);
+    for (const { ref, result, testId } of answer.reads) {
+      const value = parse(result, testId);
       if (value !== undefined) values.set(ref, value);
     }
+    testIds = answer.testIds;
+    pending = pending.slice(batch.refs.length);
   }
   return values;
 }
@@ -926,10 +953,6 @@ function textEntryFocusNotObservedError(x: number, y: number, cause: string): Ap
       hint: 'The click most likely missed the field, or the field is read-only, not a text input, or inside a frame or closed shadow root this backend cannot reach. Run snapshot -i again and fill the field it reports by ref (fill @eN <text>), rather than retrying the same coordinates or a selector.',
     },
   );
-}
-
-function browserRefSelector(ref: string): string {
-  return ref.startsWith('@') ? ref : `@${ref}`;
 }
 
 function parseRect(data: unknown): Rect | undefined {

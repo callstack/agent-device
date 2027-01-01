@@ -226,8 +226,8 @@ export function toReplayRepairHintCapture(
  *
  * A diagnostic capture uses a clean policy: it drops the failed action's
  * `snapshotRaw`/`snapshotScope`/`snapshotDepth` to show the full screen.
- * Pre-dispatch verification of a recorded `is` instead uses that step's
- * capture options to match the actual assertion; a failure then gets a
+ * Pre-dispatch verification of a recorded `get` or `is` uses that step's
+ * capture options to match dispatch; a failure then gets a
  * separate full diagnostic capture. Both use the interactive-only policy
  * (`divergenceCaptureInteractiveOnly`: full for non-rect `get`/`is`/`wait`
  * reads, interactive otherwise). The chrome filter
@@ -268,7 +268,7 @@ export async function captureDivergenceObservation(params: {
   logPath: string;
   action: ReplayReportAction;
   retryLaunchRace?: boolean;
-  /** Only pre-dispatch verification can use the assertion's projection. */
+  /** Only pre-dispatch verification can use the step's projection. */
   verificationFlags?: Pick<CommandFlags, 'snapshotRaw' | 'snapshotScope' | 'snapshotDepth'>;
   signal?: AbortSignal;
 }): Promise<DivergenceObservation> {

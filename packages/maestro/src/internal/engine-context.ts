@@ -68,7 +68,7 @@ export function createMaestroExecutionContext(
       observation = undefined;
     },
     resolve(value: string): string {
-      return resolveValue(value, currentValues());
+      return unescapeInterpolation(resolveValue(value, currentValues()));
     },
     resolveDeferred(value: string): string {
       return resolveValue(value, currentValues(), new Set(), false);
@@ -118,7 +118,8 @@ function resolveValue(
   resolving = new Set<string>(),
   failOnUnresolved = true,
 ): string {
-  const resolved = value.replaceAll(/\$\{([A-Za-z_][A-Za-z0-9_.]*)\}/g, (match, key: string) => {
+  const variable = /(?<!\\)\$\{([A-Za-z_][A-Za-z0-9_.]*)\}/g;
+  const resolved = value.replaceAll(variable, (match, key: string, offset: number) => {
     if (!Object.hasOwn(values, key)) {
       if (!failOnUnresolved) return match;
       throw new AppError('INVALID_ARGS', `Maestro variable "${key}" is not defined.`);
@@ -133,14 +134,29 @@ function resolveValue(
       new Set([...resolving, key]),
       failOnUnresolved,
     );
-    return resolved;
+    // A trailing backslash would escape a `${` that stays unresolved after it.
+    const escapesNext =
+      !failOnUnresolved &&
+      resolved.endsWith('\\') &&
+      resolveValue(value.slice(offset + match.length), values, resolving, false).startsWith('${');
+    return escapesNext ? match : resolved;
   });
-  if (failOnUnresolved) assertNoUnsupportedInterpolation(resolved);
+  if (failOnUnresolved) assertNoUnsupportedInterpolation(value.replaceAll(variable, '$1'));
   return resolved;
 }
 
+/** Whether `value` holds a `${` that no backslash escapes. */
+export function hasLiveInterpolation(value: string): boolean {
+  return /(?<!\\)\$\{/.test(value);
+}
+
+// Scoped values are resolved again when used, so only the final result drops the backslash.
+function unescapeInterpolation(value: string): string {
+  return value.replaceAll(/\\(\$\{[^$]*\})/g, '$1');
+}
+
 function assertNoUnsupportedInterpolation(value: string): void {
-  const interpolation = /\$\{[^{}]*\}/g;
+  const interpolation = /(?<!\\)\$\{[^{}]*\}/g;
   for (const match of value.matchAll(interpolation)) {
     throw new AppError(
       'INVALID_ARGS',

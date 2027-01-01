@@ -3,7 +3,11 @@ import type {
   DiffSnapshotCommandResult,
   ViewportCommandResult,
 } from '@agent-device/contracts/capture';
-import type { PrepareCommandResult, PushCommandResult } from '@agent-device/contracts/command';
+import type {
+  MediaCommandResult,
+  PrepareCommandResult,
+  PushCommandResult,
+} from '@agent-device/contracts/command';
 import type {
   AppStateCommandResult,
   BootCommandResult,
@@ -67,6 +71,7 @@ test('seeded CommandResult entries resolve to their existing contract result typ
   const telephony: Equal<CommandResult<'telephony'>, TelephonyCommandResult> = true;
   const shake: Equal<CommandResult<'shake'>, ShakeCommandResult> = true;
   const lockScreen: Equal<CommandResult<'lock-screen'>, LockScreenCommandResult> = true;
+  const media: Equal<CommandResult<'media'>, MediaCommandResult> = true;
   const wait: Equal<CommandResult<'wait'>, WaitCommandResult> = true;
   const prepare: Equal<CommandResult<'prepare'>, PrepareCommandResult> = true;
   const push: Equal<CommandResult<'push'>, PushCommandResult> = true;
@@ -101,6 +106,7 @@ test('seeded CommandResult entries resolve to their existing contract result typ
     telephony,
     shake,
     lockScreen,
+    media,
     wait,
     prepare,
     push,
@@ -149,6 +155,7 @@ test('CommandResultMap is seeded only from already-existing contract result type
     | 'telephony'
     | 'shake'
     | 'lock-screen'
+    | 'media'
     | 'wait'
     | 'scroll'
     | 'prepare'
