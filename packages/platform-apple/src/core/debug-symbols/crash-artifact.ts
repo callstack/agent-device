@@ -171,8 +171,7 @@ function readTextImageLine(line: string): AppleImage | null {
   if (!uuid) return null;
   const parsedName = readTextImageNameAndArch(match[3]!.trim(), match[5]!.trim());
   return {
-    name: parsedName.name,
-    arch: parsedName.arch,
+    ...parsedName,
     uuid,
     base: BigInt(match[1]!),
     end: BigInt(match[2]!),
@@ -183,14 +182,15 @@ function readTextImageLine(line: string): AppleImage | null {
 function readTextImageNameAndArch(
   rawName: string,
   imagePath: string,
-): { name: string; arch?: string } {
+): Pick<AppleImage, 'name' | 'arch' | 'bundleId'> {
   const tokens = rawName.split(/\s+/);
   const maybeArch = tokens.at(-1);
   if (maybeArch && TEXT_IMAGE_ARCH_RE.test(maybeArch)) {
     return { name: tokens.slice(0, -1).join(' ').trim(), arch: maybeArch };
   }
-  const executableName = path.basename(imagePath);
-  return { name: rawName.startsWith(executableName) ? executableName : rawName };
+  // macOS lists an image as `com.example.App (1.0)`, while its stack frames name the executable,
+  // or the bundle identifier in older reports.
+  return { name: path.basename(imagePath), bundleId: rawName.replace(/\s+\([^()]*\)$/, '') };
 }
 
 function readTextFrameMatches(lines: string[], images: AppleImage[]): TextFrameMatch[] {
@@ -231,7 +231,9 @@ function findTextFrameImage(
   imageName: string,
   address: bigint,
 ): AppleImage | undefined {
-  const matches = images.filter((candidate) => candidate.name === imageName);
+  const matches = images.filter(
+    (candidate) => candidate.name === imageName || candidate.bundleId === imageName,
+  );
   return matches.find((candidate) => imageContainsAddress(candidate, address)) ?? single(matches);
 }
 
