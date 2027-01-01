@@ -2738,10 +2738,10 @@ Exact behavior: `agent-device help audit`.
 Wait for a duration, text, selector, strict absence, or stable UI.
 
 ```bash
-agent-device wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs]
+agent-device wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs] [--timeout <ms>]
 ```
 
-Also accepts: [common options](#common-options): `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
+Also accepts: [common options](#common-options): `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
 Supported targets: [Wait for text, selectors, and timeouts](/docs/capabilities#inspect-and-verify-the-ui).
 
@@ -9862,6 +9862,8 @@ agent-device replay export ./workflows/checkout.ad --out ./maestro/checkout.yaml
 `replay export` only converts the file: it does not start the daemon or contact a device. Without `--out`, it prints the YAML to stdout.
 
 Choose a different file for `--out`. If the destination refers to the input script, even through a symbolic link or hard link, the CLI returns `INVALID_ARGS` and leaves the script intact. A separate existing output file is overwritten.
+
+Export escapes regex metacharacters in selector IDs and preserves variable references. `cart.pay` becomes `cart\.pay` so it cannot match `cartXpay`, and `cart.${BUTTON_ID}` becomes `cart\.${BUTTON_ID}`. Maestro still treats the substituted variable value as a regular expression. If the escaped literal exceeds the regex length limit, export reports the source line.
 
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
 
