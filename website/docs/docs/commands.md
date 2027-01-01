@@ -2106,13 +2106,13 @@ agent-device push com.example.app '{"action":"com.example.app.PUSH","extras":{"t
 
 <!-- generated:command media -->
 
-Add a photo to the device gallery.
+Add a photo or video to the device gallery.
 
 ```bash
 agent-device media add <path>
 ```
 
-Supported targets: [Add a photo to the gallery](/docs/capabilities#system-and-hardware).
+Supported targets: [Add a photo or video to the gallery](/docs/capabilities#system-and-hardware).
 
 Exact behavior: `agent-device help media`.
 
@@ -2121,15 +2121,16 @@ Exact behavior: `agent-device help media`.
 ```bash
 agent-device media add ./receipt.jpg
 agent-device media add ./avatar.png --platform ios
+agent-device media add ./clip.mp4
 ```
 
-- `media add` puts one local JPEG or PNG in the gallery of an iPhone or iPad simulator, or of a phone, tablet, or emulator with Android 11 or newer. Then choose it in the photo picker of the app.
-- The content of the file decides whether it is a photo, not its name. A missing file or a file that is not a JPEG or PNG fails with `INVALID_ARGS` before anything is sent. The command does not check that the photo is complete.
-- It never replaces a photo, so each run adds one more. On Android the name gets a random id, for example `receipt-3f0c5d1e-8b7a-4c2d-9e6f-1a2b3c4d5e6f.jpg`, and characters other than letters from A to Z, digits, `.`, `_`, and `-` are replaced. The extension follows the content of the file. `fileName` in the result gives the name. On a Limrun iOS simulator that name is a generated one, not the name of your file.
-- On Android, the command succeeds only after the gallery reports a width and a height for the photo. When the gallery reports none, the command removes the file again and fails with `media-photo-not-readable`. When it cannot remove the file, `details.leftOnDevice` gives the path. On iOS, the command succeeds when `simctl addmedia` does.
-- The gallery sorts the photo by the date stored in it. Without one, it uses the date of the file, so an old file can be far down in the picker. A photo sent to a remote daemon gets the date of the upload instead.
+- `media add` puts one local JPEG or PNG photo, or one MP4 or MOV video, in the gallery of an iPhone or iPad simulator, or of a phone, tablet, or emulator with Android 11 or newer. Then choose it in the photo picker of the app.
+- The first bytes of the file decide what it is, not its name. A missing file, or a file that does not start as a JPEG, PNG, MP4, or MOV, fails with `INVALID_ARGS` before anything is sent. HEIC and AVIF photos and M4V and 3GP videos are refused. The command does not check that the file is complete.
+- It never replaces a photo or video, so each run adds one more. On Android the name gets a random id, for example `receipt-3f0c5d1e-8b7a-4c2d-9e6f-1a2b3c4d5e6f.jpg`, and characters other than letters from A to Z, digits, `.`, `_`, and `-` are replaced. The extension follows the content of the file. `fileName` in the result gives the name. On a Limrun iOS simulator that name is a generated one, not the name of your file.
+- On Android, the command succeeds only after the gallery reports a width and a height for the file. When the gallery reports none, the command removes the file again and fails with `media-photo-not-readable` or `media-video-not-readable`. A video with only sound has no width and height. When it cannot remove the file, `details.leftOnDevice` gives the path. On iOS, the command succeeds when `simctl addmedia` does, also for a video with only sound.
+- The gallery sorts a photo or video by the date stored in it. Without one, it uses the date of the file, so an old file can be far down in the picker. A file sent to a remote daemon gets the date of the upload instead.
 - An `.ad` recording keeps the path as you typed it. A relative path is resolved from the directory where you run `replay`, not from the script.
-- With a remote daemon, the client uploads the photo, as `install` does with an app. A step of a remote `batch` or `replay` cannot upload, so it refuses `media`.
+- With a remote daemon, the client uploads the file, as `install` does with an app. A step of a remote `batch` or `replay` cannot upload, so it refuses `media`.
 - Android 10 and older fail with `media-android-version-unsupported`. When a second Android user is in the foreground, the command fails with `media-android-secondary-user`, because adb reaches only the gallery of the main user. Physical iPhones and iPads, Android TV, hosted provider devices other than Limrun, and every other platform refuse the command.
 
 ## App event triggers (app hook)
