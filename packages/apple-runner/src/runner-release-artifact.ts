@@ -19,9 +19,12 @@ import {
   readHostCpuArchSync,
 } from './host.ts';
 import { requireRunnerPhaseRemainingMs, type RunnerPhaseBudget } from './runner-phase-budget.ts';
+import { runnerReleaseAssetStem } from './runner-release-asset.ts';
 import { resolveExistingXctestrunProductPaths } from './runner-xctestrun-products.ts';
 
-const RELEASE_FETCH_TIMEOUT_MS = 2500;
+const MANIFEST_TIMEOUT_MS = 2500;
+// Only a matching manifest starts this download. The alternative is a compile of tens of seconds.
+const ARCHIVE_TIMEOUT_MS = 15_000;
 const MANIFEST_MAX_BYTES = 4096;
 const ARCHIVE_MAX_BYTES = 12 * 1024 * 1024;
 
@@ -29,7 +32,6 @@ function acceptsRelease(metadata: RunnerXctestrunCacheMetadata): boolean {
   return (
     metadata.deviceKind === 'simulator' &&
     metadata.sdkName === 'iphonesimulator' &&
-    /^27(?:\.|$)/.test(metadata.xcodeVersion) &&
     /^\d+\.\d+\.\d+$/.test(metadata.packageVersion) &&
     JSON.stringify(metadata.runnerBundleBuildSettings) ===
       JSON.stringify(resolveRunnerBundleBuildSettings({})) &&
@@ -43,7 +45,7 @@ function acceptsRelease(metadata: RunnerXctestrunCacheMetadata): boolean {
 async function fetchReleaseFile(
   url: string,
   maxBytes: number,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
 ): Promise<Buffer | null> {
   const response = await fetch(url, { signal });
   if (!response.ok || !response.body) {
@@ -91,10 +93,14 @@ function readMatchingManifest(data: Buffer, expected: RunnerXctestrunCacheMetada
   return { sha256: manifest.sha256, xctestrun: manifest.xctestrun };
 }
 
-function createReleaseExtractionSignal(budget: RunnerPhaseBudget | undefined) {
-  const remaining = requireRunnerPhaseRemainingMs(budget, 'runner_release_extract');
-  if (remaining === undefined) return budget?.signal;
-  const timeout = AbortSignal.timeout(remaining);
+function createReleaseStepSignal(
+  budget: RunnerPhaseBudget | undefined,
+  phase: string,
+  limitMs = Infinity,
+): AbortSignal | undefined {
+  const timeoutMs = Math.min(limitMs, requireRunnerPhaseRemainingMs(budget, phase) ?? Infinity);
+  if (timeoutMs === Infinity) return budget?.signal;
+  const timeout = AbortSignal.timeout(timeoutMs);
   return budget?.signal ? AbortSignal.any([budget.signal, timeout]) : timeout;
 }
 
@@ -104,30 +110,33 @@ async function stageRunnerReleaseArtifact(
   expected: RunnerXctestrunCacheMetadata,
   budget: RunnerPhaseBudget | undefined,
 ): Promise<{ directory: string; xctestrunPath: string; productPaths: string[] } | null> {
-  if (!acceptsRelease(expected)) return null;
-  const remaining = requireRunnerPhaseRemainingMs(budget, 'runner_release_lookup');
-  const timeout = AbortSignal.timeout(Math.min(RELEASE_FETCH_TIMEOUT_MS, remaining ?? Infinity));
-  const downloadSignal = budget?.signal ? AbortSignal.any([budget.signal, timeout]) : timeout;
   const version = expected.packageVersion;
-  const base = `https://github.com/callstack/agent-device/releases/download/v${version}/agent-device-ios-local-runner-${version}`;
+  const stem = runnerReleaseAssetStem(version, expected);
+  if (!stem || !acceptsRelease(expected)) return null;
+  const lookupSignal = createReleaseStepSignal(
+    budget,
+    'runner_release_lookup',
+    MANIFEST_TIMEOUT_MS,
+  );
+  const base = `https://github.com/callstack/agent-device/releases/download/v${version}/${stem}`;
   let download: string | undefined;
   let directory: string | undefined;
   let staged = false;
   try {
-    const data = await fetchReleaseFile(
-      `${base}.manifest.json`,
-      MANIFEST_MAX_BYTES,
-      downloadSignal,
-    );
+    const data = await fetchReleaseFile(`${base}.manifest.json`, MANIFEST_MAX_BYTES, lookupSignal);
     const manifest = data && readMatchingManifest(data, expected);
     if (!manifest) return null;
-    const archive = await fetchReleaseFile(`${base}.tar.gz`, ARCHIVE_MAX_BYTES, downloadSignal);
+    const archive = await fetchReleaseFile(
+      `${base}.tar.gz`,
+      ARCHIVE_MAX_BYTES,
+      createReleaseStepSignal(budget, 'runner_release_download', ARCHIVE_TIMEOUT_MS),
+    );
     if (!archive) return null;
     if (createHash('sha256').update(archive).digest('hex') !== manifest.sha256) {
       throw new Error('Apple runner release checksum mismatch');
     }
 
-    const signal = createReleaseExtractionSignal(budget);
+    const signal = createReleaseStepSignal(budget, 'runner_release_extract');
     const build = path.join(derived, 'Build');
     await fs.mkdir(build, { recursive: true });
     download = await fs.mkdtemp(path.join(build, 'ReleaseProducts-'));

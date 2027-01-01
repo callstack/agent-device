@@ -423,6 +423,87 @@ jobs:
     with:
       release_tag: v${{ needs.plan.outputs.version }}
 
+  # An Xcode 26 host downloads only a runner that its own Xcode build made. Nothing that publishes
+  # the release waits for these two jobs. Without the assets, that host compiles the runner.
+  compile-xcode-26-runner:
+    name: Compile iOS runner (Xcode ${{ matrix.xcode }})
+    needs: [plan, publish]
+    if: needs.plan.outputs.mode == 'stable'
+    strategy:
+      fail-fast: false
+      matrix:
+        xcode: ['26.2', '26.3', '26.4.1', '26.5', '26.6']
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    cache-mode: none
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+      AGENT_DEVICE_XCUITEST_PLATFORM: ios
+      AGENT_DEVICE_XCUITEST_DESTINATION: generic/platform=iOS Simulator
+      AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ github.workspace }}/.tmp/ios-runner-derived
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.commit }}
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          cache-store: 'false'
+
+      - name: Build simulator runner
+        run: sh ./scripts/build-xcuitest-apple.sh
+
+      - name: Package local iOS simulator runner
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/package-apple-runner-source.mjs
+          node --experimental-strip-types scripts/package-ios-local-runner.mjs \
+            "$VERSION" "$AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH" \
+            "$AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH"/Build/Products/*iphonesimulator*.xctestrun \
+            .tmp/release-assets
+
+      - name: Upload packaged runner
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: xcode-26-runner-${{ matrix.xcode }}
+          path: .tmp/release-assets/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  xcode-26-runner-assets:
+    name: Xcode 26 runner assets
+    needs: [plan, github-release, compile-xcode-26-runner]
+    if: ${{ !cancelled() && needs.github-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download packaged runners
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: xcode-26-runner-*
+          path: ${{ runner.temp }}/runners
+          merge-multiple: true
+
+      # The glob needs a build suffix, so it cannot replace the Xcode 27 assets.
+      - name: Upload runner assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$RUNNER_TEMP/runners/agent-device-ios-local-runner-$VERSION"-*
+
   # Publishes the snapshot helper that sign-helpers signed for this release. It holds no secret.
   android-snapshot-helper:
     name: Android helper assets

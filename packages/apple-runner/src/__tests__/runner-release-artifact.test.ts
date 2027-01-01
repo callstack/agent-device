@@ -108,7 +108,7 @@ it.each([
     calls: 1,
   },
   { name: 'Intel host', arch: 'x64', calls: 0 },
-  { name: 'older Xcode', xcodeVersion: '26.2', calls: 0 },
+  { name: 'older Xcode', xcodeVersion: '16.4', calls: 0 },
 ] as const)('falls back without creating products ($name)', async (scenario) => {
   const derived = await makeScratchDir();
   const extractRunnerReleaseArchive = vi.fn();
@@ -134,5 +134,62 @@ it.each([
   ).resolves.toBeNull();
   expect(fetch).toHaveBeenCalledTimes(scenario.calls);
   expect(extractRunnerReleaseArchive).not.toHaveBeenCalled();
+  expect(fs.readdirSync(derived)).toEqual([]);
+});
+
+it.each([
+  { xcodeVersion: '27.1', xcodeBuildVersion: '27A9275', stem: '0.21.44' },
+  { xcodeVersion: '26.2', xcodeBuildVersion: '17C52', stem: '0.21.44-17C52' },
+])('asks only for the asset of Xcode $xcodeVersion', async ({ stem, ...xcode }) => {
+  appleRunnerTestHost.update({ readHostCpuArchSync: () => 'arm64' });
+  const fetch = vi.fn(async (_url: string) => new Response(null, { status: 404 }));
+  vi.stubGlobal('fetch', fetch);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  await resolveReleasedXctestrunArtifact({
+    derived: await makeScratchDir(),
+    expectedCacheMetadata: { ...expectedCacheMetadata, ...xcode },
+    options: {},
+    assertAdmitted: () => {},
+  });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    `https://github.com/callstack/agent-device/releases/download/v0.21.44/agent-device-ios-local-runner-${stem}.manifest.json`,
+  ]);
+});
+
+it('cancels a stalled archive download with its request', async () => {
+  const derived = await makeScratchDir();
+  appleRunnerTestHost.update({ readHostCpuArchSync: () => 'arm64' });
+  const owner = new AbortController();
+  const canceled = new Error('canceled');
+  const fetch = vi.fn(async (url: string, { signal }: { signal: AbortSignal }) => {
+    if (url.endsWith('.manifest.json')) {
+      return Response.json({
+        ...expectedCacheMetadata,
+        version: expectedCacheMetadata.packageVersion,
+        architecture: 'arm64',
+        sha256: 'a'.repeat(64),
+        xctestrun: 'runner.xctestrun',
+      });
+    }
+    const stalled = new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+    owner.abort(canceled);
+    return stalled;
+  });
+  vi.stubGlobal('fetch', fetch);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  await expect(
+    resolveReleasedXctestrunArtifact({
+      derived,
+      expectedCacheMetadata,
+      options: { budget: { signal: owner.signal } },
+      assertAdmitted: () => {},
+    }),
+  ).rejects.toBe(canceled);
   expect(fs.readdirSync(derived)).toEqual([]);
 });
