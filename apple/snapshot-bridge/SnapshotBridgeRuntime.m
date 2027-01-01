@@ -71,8 +71,6 @@ static NSDictionary *captureFailureResponse(NSString *requestId, SnapshotCapture
   }
   return failureResponse(requestId, @"malformed_tree", @"snapshot-tree-malformed", message);
 }
-static NSString *const kXctAutomationSupportPath =
-    @"/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework/XCTAutomationSupport";
 static NSString *const kAxRuntimePath =
     @"/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime";
 static NSString *const kQuartzCorePath = @"/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
@@ -80,26 +78,13 @@ static NSString *const kBacklightServicesPath =
     @"/System/Library/PrivateFrameworks/BacklightServices.framework/BacklightServices";
 static NSString *const kAccessibilityErrorKey = @"accessibility-error";
 
-typedef NSDictionary<NSString *, id> *_Nullable (*DefaultSnapshotParametersFn)(void);
-typedef NSArray<NSNumber *> *_Nullable (*AttributeNumbersForNamesFn)(NSArray<NSString *> *names);
+typedef CFTypeRef (*CreateApplicationFn)(pid_t);
+typedef int (*CopyParameterizedAttributeFn)(CFTypeRef, int, CFTypeRef, CFTypeRef *);
+typedef void (*SetRequestingClientFn)(int);
+typedef NSNumber *(*AttributeNumberFn)(NSString *);
 typedef uint32_t (*AXValueGetTypeFn)(const void *value);
 typedef Boolean (*AXValueGetValueFn)(const void *value, uint32_t type, void *out);
 typedef bool (*AutomationEnabledFn)(void);
-
-@interface XCTAccessibilityFramework : NSObject
-- (instancetype)initForRemoteAccess;
-- (nullable id)userTestingSnapshotForElement:(id)element
-                                      options:(NSDictionary<NSString *, id> *)options
-                                        error:(NSError **)error;
-@end
-
-@interface XCAccessibilityElement : NSObject
-- (nullable void *)AXUIElement;
-@end
-
-@protocol XCAccessibilityElementFactory <NSObject>
-+ (nullable XCAccessibilityElement *)elementWithProcessIdentifier:(pid_t)pid;
-@end
 
 #import "ForegroundApplicationGeometry.h"
 
@@ -271,10 +256,11 @@ static BOOL treeHasKeyboardWithoutFocus(NSDictionary *tree)
 }
 
 @implementation BridgeRuntime {
-  XCTAccessibilityFramework *_framework;
-  Class<XCAccessibilityElementFactory> _elementClass;
-  DefaultSnapshotParametersFn _defaultSnapshotParameters;
-  AttributeNumbersForNamesFn _attributeNumbersForNames;
+  CreateApplicationFn _createApplication;
+  CopyParameterizedAttributeFn _copyAttribute;
+  SetRequestingClientFn _setRequestingClient;
+  AttributeNumberFn _attributeNumber;
+  int _snapshotAttribute;
   AXValueGetTypeFn _valueGetType;
   AXValueGetValueFn _valueGetValue;
   AutomationEnabledFn _automationEnabled;
@@ -286,32 +272,55 @@ static BOOL treeHasKeyboardWithoutFocus(NSDictionary *tree)
   if (!self) return nil;
 
   dlopen(kAxRuntimePath.UTF8String, RTLD_NOW);
-  dlopen(kXctAutomationSupportPath.UTF8String, RTLD_NOW);
-
-  Class frameworkClass = objc_lookUpClass("XCTAccessibilityFramework");
-  _elementClass = (Class<XCAccessibilityElementFactory>)objc_lookUpClass("XCAccessibilityElement");
-  if (!frameworkClass || !_elementClass) {
-    if (error) *error = @"XCTAutomationSupport accessibility classes are unavailable";
-    return nil;
-  }
-
-  _framework = [(XCTAccessibilityFramework *)[frameworkClass alloc] initForRemoteAccess];
-  if (!_framework || ![_framework respondsToSelector:@selector(userTestingSnapshotForElement:options:error:)]) {
-    if (error) *error = @"XCTAccessibilityFramework snapshot API is unavailable";
-    return nil;
-  }
-
-  _defaultSnapshotParameters = (DefaultSnapshotParametersFn)dlsym(RTLD_DEFAULT, "XCTDefaultSnapshotParameters");
-  _attributeNumbersForNames = (AttributeNumbersForNamesFn)dlsym(
-      RTLD_DEFAULT, "XCAXAccessibilityAttributesForStringAttributes");
+  _createApplication = (CreateApplicationFn)dlsym(RTLD_DEFAULT, "_AXUIElementCreateAppElementWithPid");
+  _copyAttribute = (CopyParameterizedAttributeFn)dlsym(RTLD_DEFAULT, "AXUIElementCopyParameterizedAttributeValue");
+  _setRequestingClient = (SetRequestingClientFn)dlsym(RTLD_DEFAULT, "_AXSetRequestingClient");
+  _attributeNumber = (AttributeNumberFn)dlsym(RTLD_DEFAULT, "AXAttributeForXCAttribute");
   _valueGetType = (AXValueGetTypeFn)dlsym(RTLD_DEFAULT, "AXValueGetType");
   _valueGetValue = (AXValueGetValueFn)dlsym(RTLD_DEFAULT, "AXValueGetValue");
   _automationEnabled = (AutomationEnabledFn)dlsym(RTLD_DEFAULT, "_AXSAutomationEnabled");
-  if (!_defaultSnapshotParameters || !_attributeNumbersForNames || !_valueGetType || !_valueGetValue) {
-    if (error) *error = @"AX snapshot conversion functions are unavailable";
+  if (!_createApplication || !_copyAttribute || !_setRequestingClient || !_attributeNumber ||
+      !_valueGetType || !_valueGetValue) {
+    if (error) *error = @"AX snapshot functions are unavailable";
     return nil;
   }
+  _snapshotAttribute = _attributeNumber(@"kAXXCParameterizedAttributeUserTestingSnapshotParameterized").intValue;
+  if (_snapshotAttribute <= 0) {
+    if (error) *error = @"AX snapshot attribute is unavailable";
+    return nil;
+  }
+  // On first boot the simulator can lack a live AX server even after the host writes preferences.
+  bool (*enabled)(void) = dlsym(RTLD_DEFAULT, "_AXSApplicationAccessibilityEnabled");
+  void (*enable)(bool) = dlsym(RTLD_DEFAULT, "_AXSApplicationAccessibilitySetEnabled");
+  if (enabled && enable && !enabled()) enable(true);
   return self;
+}
+
+// The wire vocabulary uses XC_ prefixes. AXRuntime takes the unprefixed names.
+- (NSArray<NSNumber *> *)attributeNumbers:(NSArray<NSString *> *)names
+{
+  NSMutableArray *result = [NSMutableArray arrayWithCapacity:names.count];
+  for (NSString *name in names) {
+    if (![name hasPrefix:@"XC_"]) return @[];
+    NSNumber *number = _attributeNumber([name substringFromIndex:3]);
+    if (![number isKindOfClass:NSNumber.class]) return @[];
+    [result addObject:number];
+  }
+  return result;
+}
+
+- (nullable id)userTestingSnapshotForElement:(id)element options:(NSDictionary *)options error:(NSError **)error
+{
+  // UIKit serves the user-testing snapshot to the automation client on the requesting thread.
+  _setRequestingClient(2);
+  CFTypeRef value = NULL;
+  int code = _copyAttribute((__bridge CFTypeRef)element, _snapshotAttribute, (__bridge CFTypeRef)options, &value);
+  id result = CFBridgingRelease(value);
+  if (!code && result) return result;
+  if (error) {
+    *error = [NSError errorWithDomain:@"AXRuntime" code:code userInfo:@{kAccessibilityErrorKey: @(code)}];
+  }
+  return nil;
 }
 
 - (BOOL)assertAutomationMode:(BOOL)wanted
@@ -467,7 +476,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
   NSNumber *attribute = [options[@"attributes"] firstObject];
   if (!element || ![attribute isKindOfClass:NSNumber.class]) return NO;
   @try {
-    NSDictionary *read = [_framework userTestingSnapshotForElement:element options:options error:NULL];
+    NSDictionary *read = [self userTestingSnapshotForElement:element options:options error:NULL];
     if (![read isKindOfClass:NSDictionary.class]) return NO;
     NSDictionary *attributes = read[kSnapshotAttributes];
     id value = [attributes isKindOfClass:NSDictionary.class] ? attributes[attribute] : nil;
@@ -647,7 +656,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
   if (!element || ![attribute isKindOfClass:NSNumber.class]) return nil;
   @try {
     NSError *failure = nil;
-    NSDictionary *read = [_framework userTestingSnapshotForElement:element options:options error:&failure];
+    NSDictionary *read = [self userTestingSnapshotForElement:element options:options error:&failure];
     if (![read isKindOfClass:NSDictionary.class]) return nil;
     NSDictionary *attributes = read[kSnapshotAttributes];
     if (![attributes isKindOfClass:NSDictionary.class]) return nil;
@@ -667,7 +676,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
 - (BOOL)appHidesFocusedInputFromTree:(NSDictionary *)tree application:(id)application options:(NSDictionary *)options
 {
   if (!treeHasKeyboardWithoutFocus(tree)) return NO;
-  NSArray<NSNumber *> *numbers = _attributeNumbersForNames(@[ kAttributeResponderElement ]);
+  NSArray<NSNumber *> *numbers = [self attributeNumbers:@[ kAttributeResponderElement ]];
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != 1) return NO;
   NSMutableDictionary *responderOptions = [options mutableCopy];
   responderOptions[@"attributes"] = numbers;
@@ -675,7 +684,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
   responderOptions[@"maxChildren"] = @0;
   responderOptions[@"maxArrayCount"] = @0;
   @try {
-    NSDictionary *read = [_framework userTestingSnapshotForElement:application options:responderOptions error:NULL];
+    NSDictionary *read = [self userTestingSnapshotForElement:application options:responderOptions error:NULL];
     NSDictionary *attributes = [read isKindOfClass:NSDictionary.class] ? read[kSnapshotAttributes] : nil;
     id responder = [attributes isKindOfClass:NSDictionary.class] ? attributes[numbers.firstObject] : nil;
     return responder && responder != [NSNull null] && ![responder isEqual:application];
@@ -773,13 +782,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
   NSUInteger maxNodes = read.maxNodes;
   NSUInteger nativeLevelsHint = read.nativeLevelsHint;
   BOOL requireFullScreenWindow = read.requireFullScreenWindow;
-  XCAccessibilityElement *root = [_elementClass elementWithProcessIdentifier:pid];
-  if (!root) {
-    *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
-    return nil;
-  }
-  // AXUIElement is borrowed from the wrapper. Keep the element alive through the focus probe.
-  id applicationElement = (__bridge id)[root AXUIElement];
+  id applicationElement = CFBridgingRelease(_createApplication(pid));
   if (!applicationElement) {
     *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
@@ -798,14 +801,14 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
     kAttributeAutomationType,
     kAttributeTraits,
   ];
-  NSArray<NSNumber *> *numbers = _attributeNumbersForNames(names);
+  NSArray<NSNumber *> *numbers = [self attributeNumbers:names];
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != names.count) {
     // The placeholder attribute is optional: a runtime whose vocabulary lacks it serves the capture
     // without placeholders rather than failing every capture over a fact no consumer depends on.
     NSMutableArray<NSString *> *required = [names mutableCopy];
     [required removeObject:kAttributePlaceholderValue];
     names = required;
-    numbers = _attributeNumbersForNames(names);
+    numbers = [self attributeNumbers:names];
   }
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != names.count) {
     *error = failureResponse(requestId, @"reader_unavailable", @"attribute-vocabulary-mismatch", @"AX attribute vocabulary is incompatible");
@@ -816,13 +819,13 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
     (void)stop;
     if ([number isKindOfClass:NSNumber.class]) namesByNumber[number] = names[index];
   }];
-  NSMutableDictionary *options = [_defaultSnapshotParameters() mutableCopy];
-  if (!options) options = [NSMutableDictionary dictionary];
+  NSMutableDictionary *options = [NSMutableDictionary dictionary];
+  options[@"traverseFromParentsToChildren"] = @YES;
   options[@"attributes"] = numbers;
   options[@"maxDepth"] = @(maxDepth);
   options[@"maxChildren"] = @(maxNodes);
   options[@"maxArrayCount"] = @(maxNodes);
-  NSArray<NSNumber *> *interactionAttribute = _attributeNumbersForNames(@[ kAttributeIsUserInteractionEnabled ]);
+  NSArray<NSNumber *> *interactionAttribute = [self attributeNumbers:@[ kAttributeIsUserInteractionEnabled ]];
   NSMutableDictionary *interactionOptions = nil;
   if ([interactionAttribute isKindOfClass:NSArray.class] && interactionAttribute.count == 1) {
     interactionOptions = [options mutableCopy];
@@ -831,7 +834,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
     interactionOptions[@"maxChildren"] = @0;
     interactionOptions[@"maxArrayCount"] = @0;
   }
-  NSArray<NSNumber *> *visiblePointAttribute = _attributeNumbersForNames(@[ kAttributeVisiblePoint ]);
+  NSArray<NSNumber *> *visiblePointAttribute = [self attributeNumbers:@[ kAttributeVisiblePoint ]];
   NSMutableDictionary *visiblePointOptions = nil;
   if ([visiblePointAttribute isKindOfClass:NSArray.class] && visiblePointAttribute.count == 1) {
     visiblePointOptions = [options mutableCopy];
@@ -888,7 +891,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
           bounded[@"maxDepth"] = @(depth);
           bounded[@"maxChildren"] = @(nodes);
           bounded[@"maxArrayCount"] = @(nodes);
-          return [_framework userTestingSnapshotForElement:element options:bounded error:captureError];
+          return [self userTestingSnapshotForElement:element options:bounded error:captureError];
         }, &acquisitionTruncated, &recovery, &runtimeError);
     // Whatever the acquisition returned, a target that lost the screen during it is an ownership
     // change, never a failed read, and nothing more is read from it.

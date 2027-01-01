@@ -50,6 +50,10 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
 
   test.each([
     'stable',
+    'client-enabled',
+    'client-disabled',
+    'client-missing',
+    'client-attribute-missing',
     'full-screen',
     'windowed',
     'duo-unfolded',
@@ -133,7 +137,7 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'missing',
     'malformed',
     'depth-recovery',
-    'depth-wrapper',
+    'depth-timeout',
     'depth-missing-element',
     'depth-null-element',
     'depth-missing-count',

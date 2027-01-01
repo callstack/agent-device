@@ -7,9 +7,10 @@ private runtime binding lives in `SnapshotBridgeRuntime.m`. It is compiled for t
 and is never downloaded, pre-signed, or built by npm installation. It serves
 iPhone and iPad Simulators, which both run the iOS Simulator runtime (#3844).
 
-The guest process uses the `XCTAccessibilityFramework` remote-access client
-from the simulator runtime and the `userTestingSnapshotForElement:options:error:`
-snapshot API. Requests and responses are length-prefixed JSON frames:
+The guest process and the runner use AXRuntime to request the user-testing
+snapshot. The guest binds no XCTest framework. A new simulator can lack a
+live accessibility server. The reader enables application accessibility
+when the runtime reports that it is disabled. Requests and responses are length-prefixed JSON frames:
 
 ```text
 uint32 big-endian byte length
