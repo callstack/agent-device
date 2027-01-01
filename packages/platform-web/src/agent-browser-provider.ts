@@ -32,9 +32,10 @@ import {
   type JsonObject,
 } from './json-utils.ts';
 import {
-  buildRefReads,
-  pageMayHaveTestIds,
-  TEST_ID_PROBE_SCRIPT,
+  browserRefSelector,
+  planRefBatch,
+  readRefBatch,
+  refBatchCommands,
 } from './agent-browser-ref-reads.ts';
 import type { WebToolbox } from './toolbox.ts';
 import type {
@@ -367,15 +368,12 @@ function buildSnapshotArgs(options: WebSnapshotOptions | undefined): string[] {
   ];
 }
 
-/** One batch process has to answer inside `AGENT_BROWSER_TIMEOUT_MS`, also on a slow page. */
-const MAX_READS_PER_BATCH = 400;
-
 type AgentBrowserRunJson = (args: string[], run?: AgentBrowserRunOptions) => Promise<unknown>;
 
 /**
  * Read data-testid alongside boxes in the same process. DOM ids can change between loads,
- * so only the author-provided test hook can become a recorded identifier. When a capture needs more
- * than one batch, the first one also asks whether the page can have a data-testid at all.
+ * so only the author-provided test hook can become a recorded identifier. On a large
+ * page the first batch also asks whether the page can have a data-testid at all.
  *
  * Keep going after a failed read: --bail would lose every later ref in the batch.
  */
@@ -386,33 +384,27 @@ async function readRefsInBatches<T>(
   parse: (result: unknown, identifier?: string) => T | undefined,
 ): Promise<Map<string, T>> {
   const values = new Map<string, T>();
-  let readTestIds = property === 'box';
-  let start = 0;
+  let testIds: Parameters<typeof planRefBatch>[1] = property === 'box' ? 'unknown' : 'none';
+  let pending = refs;
   // No refs means no iteration, so the backend is never called.
-  while (start < refs.length) {
-    const group = refs.slice(start, start + MAX_READS_PER_BATCH / (readTestIds ? 2 : 1));
-    const probesTestIds = readTestIds && start === 0 && group.length < refs.length;
-    const commands = buildRefReads(group.map(browserRefSelector), property, readTestIds);
-    if (probesTestIds) commands.push(['eval', TEST_ID_PROBE_SCRIPT]);
+  while (pending.length > 0) {
+    const batch = planRefBatch(pending, testIds);
+    const commands = refBatchCommands(batch, property);
     const entries = parseBatchEntries(
       await runJson(['batch'], { stdin: JSON.stringify(commands) }),
       commands,
       refs.length,
-      group.length,
+      batch.refs.length,
     );
-    for (const [index, ref] of group.entries()) {
-      const testId = entryResult(entries[group.length + index]);
-      const value = parse(entryResult(entries[index]), readStringProperty(testId, 'value'));
+    const answer = readRefBatch(batch, entries);
+    for (const { ref, result, testId } of answer.reads) {
+      const value = parse(result, testId);
       if (value !== undefined) values.set(ref, value);
     }
-    if (probesTestIds) readTestIds = pageMayHaveTestIds(entryResult(entries.at(-1)));
-    start += group.length;
+    testIds = answer.testIds;
+    pending = pending.slice(batch.refs.length);
   }
   return values;
-}
-
-function entryResult(entry: AgentBrowserBatchEntry | undefined): unknown {
-  return entry?.success ? entry.result : undefined;
 }
 
 async function fetchRefDetails(
@@ -935,10 +927,6 @@ function textEntryFocusNotObservedError(x: number, y: number, cause: string): Ap
       hint: 'The click most likely missed the field, or the field is read-only, not a text input, or inside a frame or closed shadow root this backend cannot reach. Run snapshot -i again and fill the field it reports by ref (fill @eN <text>), rather than retrying the same coordinates or a selector.',
     },
   );
-}
-
-function browserRefSelector(ref: string): string {
-  return ref.startsWith('@') ? ref : `@${ref}`;
 }
 
 function parseRect(data: unknown): Rect | undefined {

@@ -104,9 +104,9 @@ test('agent-browser provider keeps the geometry a batch did measure', async () =
 });
 
 for (const { page, probe, batches } of [
-  { page: 'has no test id', probe: { result: false }, batches: [401, 400, 50] },
-  { page: 'may have a test id', probe: { result: true }, batches: [401, 400, 400, 100] },
-  { page: 'could not be probed', probe: undefined, batches: [401, 400, 400, 100] },
+  { page: 'has no test id', probe: { result: false }, batches: [401, 2000, 300] },
+  { page: 'may have a test id', probe: { result: true }, batches: [401, 2000, 2000, 600] },
+  { page: 'could not be probed', probe: undefined, batches: [401, 2000, 2000, 600] },
 ]) {
   test(`agent-browser provider bounds the reads per batch when the page ${page}`, async () => {
     await withWebProvider(async (provider) => {
@@ -114,7 +114,7 @@ for (const { page, probe, batches } of [
       const snapshot = await withCommandExecutorOverride(
         batchExecutor(
           calls,
-          () => manyRefSnapshotPayload(650),
+          () => manyRefSnapshotPayload(2500),
           ([verb, property, ref]) => {
             if (verb === 'eval') return probe;
             return property === 'box' ? boxRect(ref) : { value: `id-${ref}` };
@@ -131,10 +131,10 @@ for (const { page, probe, batches } of [
         batches,
       );
       assert.equal(commands.flat().filter(([verb]) => verb === 'eval').length, 1);
-      assert.equal(snapshot.nodes.filter((node) => node.rect !== undefined).length, 650);
+      assert.equal(snapshot.nodes.filter((node) => node.rect !== undefined).length, 2500);
       assert.equal(
         snapshot.nodes.filter((node) => node.identifier === `id-@${node.ref}`).length,
-        probe?.result === false ? 200 : 650,
+        probe?.result === false ? 200 : 2500,
       );
     });
   });
