@@ -140,6 +140,13 @@ export type DaemonTerminationResult =
       signal?: NodeJS.Signals;
     }>;
 
+/** Asks one observed daemon lifetime to leave without waiting for it. False when it is not running. */
+export function requestDaemonExit({ pid, startTime }: Readonly<OwnerIdentity>): boolean {
+  return (
+    isAgentDeviceDaemonProcess(pid, startTime ?? undefined) && trySignalProcess(pid, 'SIGTERM')
+  );
+}
+
 /** Owns every signal and exit wait for one observed daemon lifetime. */
 export async function stopDaemonProcess(
   observed: Readonly<OwnerIdentity>,

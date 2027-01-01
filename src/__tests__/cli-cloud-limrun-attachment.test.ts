@@ -33,7 +33,15 @@ import {
   writeHostedDaemonRegistration,
 } from './cli-cloud-limrun.fixtures.ts';
 
-const { stop } = vi.hoisted(() => ({ stop: vi.fn(async () => undefined) }));
+const { stop, requestExit } = vi.hoisted(() => ({
+  stop: vi.fn(async () => undefined),
+  requestExit: vi.fn(() => false),
+}));
+
+vi.mock('@agent-device/daemon-contracts/daemon-process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/daemon-contracts/daemon-process')>()),
+  requestDaemonExit: requestExit,
+}));
 
 vi.mock('@agent-device/daemon-client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/daemon-client')>()),
@@ -51,6 +59,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   stop.mockReset();
+  requestExit.mockReset();
 });
 
 test.each([
@@ -350,6 +359,47 @@ test.each(['stale-v1-login', 'unbound'] as const)(
     expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
   },
 );
+
+test('a command asks the daemon of another session to leave without waiting, and a later one clears it', async () => {
+  const { env, location } = await bookLimrunWithDaemon();
+  const record = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...record, deadlineAt: new Date(0).toISOString() });
+  const { logPath } = resolveDaemonPaths(hostedPluginDaemonDir(location, record));
+  const sweep = (session: string) =>
+    resolveCloudAdmission({
+      command: 'connection',
+      usesSessions: true,
+      stateDir: location.stateDir,
+      host: createTestHostEnvironment({ env }),
+      session,
+      binding: undefined,
+    });
+
+  requestExit.mockReturnValue(true);
+  await sweep('unrelated');
+  expect(requestExit).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
+  expect(fs.readFileSync(logPath, 'utf8')).toContain('expired-booking-sweep');
+
+  // The daemon is gone by now.
+  requestExit.mockReturnValue(false);
+  await sweep('unrelated');
+  expect(stop).toHaveBeenCalledOnce();
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+});
+
+test('a command waits for the expired daemon of its own session', async () => {
+  const { env, location } = await bookLimrunWithDaemon();
+  const record = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...record, deadlineAt: new Date(0).toISOString() });
+
+  await runCliCapture(['connection', 'status', '--session', location.session, '--json'], { env });
+
+  expect(requestExit).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+});
 
 test('forget with a stale v1 login clears a paired Limrun booking locally without stopping its daemon', async () => {
   const { env, location } = await bookLimrunWithDaemon();

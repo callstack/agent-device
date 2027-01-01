@@ -188,6 +188,34 @@ export function hasHostedPluginDaemonRegistration(
   }
 }
 
+/**
+ * Asks the daemon of another session's expired booking to leave, without waiting: it closes its own
+ * leases and claims. Answers whether it still runs, so a later sweep clears what it leaves.
+ */
+export async function askHostedPluginDaemonToStop(
+  location: ConnectionLocation,
+  generation: string,
+  host: HostEnvironment,
+): Promise<boolean> {
+  const paths = resolveDaemonPaths(hostedPluginDaemonDir(location, { generation }), host);
+  const { readDaemonStopIdentity } =
+    await import('@agent-device/daemon-contracts/daemon-registration');
+  const { identity } = readDaemonStopIdentity(paths.infoPath, {
+    session: location.session,
+    generation,
+  });
+  if (!identity) return false;
+  const { requestDaemonExit } = await import('@agent-device/daemon-contracts/daemon-process');
+  if (!requestDaemonExit(identity)) return false;
+  // A signal carries no reason, so the requester leaves it in the daemon's own log.
+  const { withDaemonDiagnosticsScope } =
+    await import('@agent-device/daemon-contracts/daemon-diagnostics-scope');
+  await withDaemonDiagnosticsScope({ logPath: paths.logPath }, () =>
+    emitDiagnostic({ phase: 'daemon_stop_requested', data: { by: 'expired-booking-sweep' } }),
+  );
+  return true;
+}
+
 export async function stopHostedPluginDaemon(
   location: ConnectionLocation,
   generation: string | undefined,

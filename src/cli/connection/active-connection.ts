@@ -58,6 +58,7 @@ export async function resolveCloudAdmission(options: {
       stateDir,
       options.host,
       options.releaseProxyFrontLease,
+      session ?? 'default',
       teardownSession,
     );
   if (command === 'connect' || command === 'connection' || command === 'disconnect') {
@@ -98,14 +99,23 @@ async function sweepAdmittedExpiredBookings(
   stateDir: string,
   host: HostEnvironment,
   release: ReleaseProxyFrontLease | undefined,
+  ownSession: string,
   teardownSession?: string,
 ): Promise<void> {
   await cleanExpiredCloudAttachments(
     stateDir,
     (record) => admitsExpiredBooking(stateDir, host.env, record, teardownSession),
     async (location, generation) => {
-      const { stopHostedPluginDaemon } = await import('./cloud-plugin-attachment.ts');
+      const { askHostedPluginDaemonToStop, stopHostedPluginDaemon } =
+        await import('./cloud-plugin-attachment.ts');
+      // A command waits only for its own session's daemon.
+      if (
+        location.session !== ownSession &&
+        (await askHostedPluginDaemonToStop(location, generation, host))
+      )
+        return false;
       await stopHostedPluginDaemon(location, generation, host);
+      return true;
     },
     async (location, attachment) => {
       const state = readRemoteConnectionState(location);
