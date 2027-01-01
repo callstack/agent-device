@@ -151,6 +151,38 @@ test('wait absent text refuses truncated and sparse captures until a complete ca
   assert.ok(result.waitedMs > 0);
 });
 
+test('wait absent text without findText polls until a matching substring disappears', async () => {
+  const device = absentDevice([snapshot('Refreshing content'), snapshot()]);
+
+  const result = await device.selectors.wait({
+    session: 'default',
+    target: { kind: 'absent-text', text: 'Refreshing', timeoutMs: 1000 },
+  });
+
+  assert.equal(result.kind, 'absent');
+  assert.ok(result.waitedMs >= 300);
+});
+
+test('wait absent text times out with target-present evidence when matching text persists', async () => {
+  const device = absentDevice([snapshot('Refreshing content')]);
+
+  await assert.rejects(
+    device.selectors.wait({
+      session: 'default',
+      target: { kind: 'absent-text', text: 'Refreshing', timeoutMs: 500 },
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.details?.reason, WAIT_REASONS.targetPresent.reason);
+      assert.equal(error.details?.text, 'Refreshing');
+      assert.equal(error.details?.timeoutMs, 500);
+      assert.equal(typeof error.details?.waitedMs, 'number');
+      assert.equal(error.details?.readableCaptures, 2);
+      return true;
+    },
+  );
+});
+
 test('wait absent succeeds immediately when the selector has zero matches', async () => {
   const result = await waitAbsent(absentDevice([snapshot()]));
 

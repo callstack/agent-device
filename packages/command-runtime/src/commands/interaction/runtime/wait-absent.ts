@@ -13,9 +13,8 @@ import {
   absenceUnreadableError,
 } from '@agent-device/selectors/absence-observation-errors';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
-import { observeAbsence } from './selector-capture-policy.ts';
 import { checkWaitText, matchesWaitText } from '@agent-device/selectors';
-import { deriveSelectorCapturePolicy } from './selector-capture-policy.ts';
+import { deriveSelectorCapturePolicy, observeAbsence } from './selector-capture-policy.ts';
 import type {
   SelectorWaitOperations,
   SelectorWaitRuntime,
