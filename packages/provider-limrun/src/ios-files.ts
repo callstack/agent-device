@@ -199,7 +199,7 @@ export function createLimrunSimulatorFiles(
       });
       return {
         path: result.path,
-        [Symbol.asyncDispose]: remove,
+        [Symbol.asyncDispose]: () => remove().catch(() => {}),
       };
     },
   };

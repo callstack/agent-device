@@ -74,8 +74,8 @@ export function createLimrunAppDeploymentOperations(
   operationDrain?: LimrunRequestOperationDrain,
 ): Partial<PlatformRuntimeOperations> {
   const facts = limrunAppDeploymentFacts(options, device);
-  if (!facts.deployApp.available) return {};
-  const bind = options.bindDeployment!;
+  const bind = options.bindDeployment;
+  if (!bind || !facts.deployApp.available) return {};
   const load = async () => {
     signal.throwIfAborted();
     const operations = await bind(device, signal, operationDrain);

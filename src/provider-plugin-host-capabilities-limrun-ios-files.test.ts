@@ -143,10 +143,15 @@ test.each([false, true])(
   },
 );
 
-test.each([false, true])(
-  'media add stages the photo with its extension and cleans up, tool failure=%s',
-  async (fail) => {
+test.each([
+  { fail: false, failFileMethod: undefined },
+  { fail: true, failFileMethod: undefined },
+  { fail: false, failFileMethod: 'DELETE' },
+])(
+  'media add stages the photo with its extension and cleans up: %j',
+  async ({ fail, failFileMethod }) => {
     const f = await fixture({
+      failFileMethod,
       simctlResult: { code: fail ? 1 : 0, stdout: '', stderr: fail ? 'photo rejected' : '' },
     });
     const photo = path.join(f.directory, 'receipt');
@@ -174,7 +179,7 @@ test.each([false, true])(
       ['addmedia', 'booted', `/staging/${upload!.name}`],
     ]);
     expect(removal).toMatchObject({ method: 'DELETE', name: upload!.name });
-    expect(f.storage.files.size).toBe(0);
+    expect(f.storage.files.size).toBe(failFileMethod ? 1 : 0);
   },
 );
 
