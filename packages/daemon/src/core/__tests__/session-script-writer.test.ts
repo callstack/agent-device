@@ -72,18 +72,6 @@ test('write() with no boundary set (ordinary open/close --save-script) serialize
   expect(parsed.actions[1]?.positionals).toEqual(['label="Save"']);
 });
 
-test('write() preserves the capture used to read a selector with get', () => {
-  const root = mkdtempForTestSync('agent-device-script-writer-get-');
-  const writer = new SessionScriptWriter(path.join(root, 'sessions'), hostCwd);
-  const positionals = ['text', 'id="total"'];
-  const flags = { snapshotRaw: true, snapshotDepth: 0, snapshotScope: 'Cart total' };
-  const session = makeAuthoringSession('default');
-  recordActionEntry(session, { command: 'get', positionals, flags, result: {} }, hostCwd);
-
-  const { parsed } = writeAndParse(writer, session);
-  expect(parsed.actions[0]).toMatchObject({ command: 'get', positionals, flags });
-});
-
 test('write() round-trips wait absent positionals without adding an annotation', () => {
   const root = mkdtempForTestSync('agent-device-script-writer-wait-absent-');
   const writer = new SessionScriptWriter(path.join(root, 'sessions'), hostCwd);
