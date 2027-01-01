@@ -513,6 +513,7 @@ export type RunnerResponsePayload = {
     alertButtons?: unknown;
     barTitleBefore?: unknown;
     barTitleAfter?: unknown;
+    actual?: unknown;
   };
   data?: unknown;
 };
@@ -573,8 +574,7 @@ export function readAlertChoiceRefusal(
   ) {
     return {};
   }
-  const title = error?.alertTitle;
-  const buttons = error?.alertButtons;
+  const { alertTitle: title, alertButtons: buttons } = error ?? {};
   return {
     ...(typeof title === 'string' ? { alertTitle: title } : {}),
     ...(Array.isArray(buttons)
@@ -594,10 +594,20 @@ function readBackBarTitles(
   scrubText: (text: string) => string,
 ): Readonly<{ barTitleBefore?: string; barTitleAfter?: string }> {
   if (runnerErrorCode !== ('BACK_SWIPE_UNVERIFIED' satisfies RunnerTableErrorCode)) return {};
-  const before = error?.barTitleBefore;
-  const after = error?.barTitleAfter;
+  const { barTitleBefore: before, barTitleAfter: after } = error ?? {};
   if (typeof before !== 'string' || typeof after !== 'string') return {};
   return { barTitleBefore: scrubText(before), barTitleAfter: scrubText(after) };
+}
+
+/** The field's value on an iOS `TEXT_ENTRY_MISMATCH`, absent when unreadable or ambiguous. */
+export function readTextEntryMismatchActual(
+  runnerErrorCode: string | undefined,
+  error: RunnerResponsePayload['error'],
+  scrubText: (text: string) => string,
+): Readonly<{ actual?: string }> {
+  return runnerErrorCode === 'TEXT_ENTRY_MISMATCH' && typeof error?.actual === 'string'
+    ? { actual: scrubText(error.actual) }
+    : {};
 }
 
 /** The refusal hint once dismiss controls are known; the runner's own hint otherwise. */
@@ -620,16 +630,12 @@ export function decodeRunnerResponseBody(
   } catch {
     parsed = undefined;
   }
-  if (!isRunnerEnvelopeObject(parsed)) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new AppError('COMMAND_FAILED', 'Invalid runner response', {
       text: scrubText?.(text) ?? text,
     });
   }
-  return parsed;
-}
-
-function isRunnerEnvelopeObject(parsed: unknown): parsed is RunnerResponsePayload {
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  return parsed as RunnerResponsePayload;
 }
 
 /** The runner's `ok` is a Swift `Bool`, so only the literal `true` is an answer. */
@@ -663,11 +669,8 @@ export function buildRunnerResponseError(
     ...(dismissControls.length > 0 ? { dismissControls } : {}),
     ...readAlertChoiceRefusal(runnerErrorCode, payload.error),
     ...readBackBarTitles(runnerErrorCode, payload.error, text),
-    xcodebuild: {
-      exitCode: 1,
-      stdout: '',
-      stderr: '',
-    },
+    ...readTextEntryMismatchActual(runnerErrorCode, payload.error, text),
+    xcodebuild: { exitCode: 1, stdout: '', stderr: '' },
     hint: backDismissHint(dismissControls) ?? hint,
     logPath,
   });

@@ -199,3 +199,54 @@ describe('back bar titles', () => {
     }
   });
 });
+
+describe('text entry mismatch actual', () => {
+  const mismatch = (
+    code: string,
+    error: object,
+    diagnostics?: Parameters<typeof buildRunnerResponseError>[2],
+  ) =>
+    buildRunnerResponseError(
+      { ok: false, error: { code, message: 'mismatch', ...error } },
+      undefined,
+      diagnostics,
+    ).details;
+
+  test('TEXT_ENTRY_MISMATCH publishes actual, including an empty read-back', () => {
+    assert.equal(mismatch('TEXT_ENTRY_MISMATCH', { actual: '12345' })?.actual, '12345');
+    assert.equal(mismatch('TEXT_ENTRY_MISMATCH', { actual: '' })?.actual, '');
+  });
+
+  test('other codes and non-string or absent actual omit the field', () => {
+    for (const details of [
+      mismatch('TEXT_INPUT_COMMIT_NOT_OBSERVED', { actual: '12345' }),
+      mismatch('TEXT_ENTRY_MISMATCH', {}),
+      mismatch('TEXT_ENTRY_MISMATCH', { actual: 12345 }),
+    ]) {
+      assert.equal(details !== undefined && 'actual' in details, false);
+    }
+  });
+
+  test('scrubs actual in details and in the nested runner payload', () => {
+    const scrub = (value: string) => value.replaceAll('tok-', '[SCRUBBED]-');
+    const scrubNested = (value: unknown): unknown => {
+      if (typeof value === 'string') return scrub(value);
+      if (Array.isArray(value)) return value.map(scrubNested);
+      if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubNested(v)]));
+      }
+      return value;
+    };
+    const details = mismatch(
+      'TEXT_ENTRY_MISMATCH',
+      { actual: 'tok-12345' },
+      { scrubText: scrub, scrubPayload: scrubNested },
+    );
+    assert.equal(details?.actual, '[SCRUBBED]-12345');
+    assert.equal(
+      (details?.runner as { error?: { actual?: string } } | undefined)?.error?.actual,
+      '[SCRUBBED]-12345',
+    );
+    assert.equal(JSON.stringify(details).includes('tok-'), false);
+  });
+});

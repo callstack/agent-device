@@ -175,7 +175,8 @@ final class RunnerCommandJournal {
       lifecycleErrorMessage: entry.error?.message,
       lifecycleErrorHint: entry.error?.hint,
       lifecycleErrorAlertTitle: entry.error?.alertTitle,
-      lifecycleErrorAlertButtons: entry.error?.alertButtons
+      lifecycleErrorAlertButtons: entry.error?.alertButtons,
+      lifecycleErrorActual: entry.error?.actual
     )
   }
 
