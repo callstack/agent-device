@@ -133,7 +133,7 @@ export async function waitForRunner(
   let answered: Response | undefined;
   try {
     answered = await retryWithPolicy(
-      async ({ deadline: attemptDeadline }) => {
+      async ({ attempt, deadline: attemptDeadline }) => {
         const response = await attemptRunnerConnection({
           device,
           endpoint,
@@ -146,7 +146,7 @@ export async function waitForRunner(
           markUsbmuxUnattached,
           signal,
           attemptDeadline,
-          tunnelPreflightDeadline,
+          tunnelPreflightDeadline: attempt === 1 ? tunnelPreflightDeadline : undefined,
           setRoute: (nextRoute) => {
             route = nextRoute;
           },
@@ -402,7 +402,7 @@ async function tryPrimaryRunnerRoute(params: {
   if (response || route.kind !== 'usbmux') return { response, usedCachedTunnelIp };
 
   // A healthy wireless uptime can outlast the retry window, especially after the tunnel
-  // cache expires. Only this in-flight probe gets more time. Refusals keep the same retry window.
+  // cache expires. Discovery, the first tunnel probe and any stale-address refresh share one limit.
   const tunnelDeadline = params.tunnelPreflightDeadline ?? params.attemptDeadline;
   const fallback = await params.resolveRoute(tunnelDeadline?.remainingMs());
   if (fallback.kind === 'usbmux') return { response: null, usedCachedTunnelIp };
@@ -423,15 +423,17 @@ async function tryRefreshedDeviceTunnel(
     resolveRoute: RunnerRouteResolver;
     signal?: AbortSignal;
     attemptDeadline?: Deadline;
+    tunnelPreflightDeadline?: Deadline;
     setRoute: (route: RunnerCommandRoute) => void;
     setLastError: (error: unknown) => void;
   },
   usedCachedTunnelIp: boolean,
 ): Promise<Response | null> {
-  if (params.device.kind !== 'device' || !usedCachedTunnelIp || params.attemptDeadline?.isExpired())
-    return null;
+  if (params.device.kind !== 'device' || !usedCachedTunnelIp) return null;
+  if (params.tunnelPreflightDeadline?.isExpired()) return null;
+  const attemptDeadline = params.tunnelPreflightDeadline ?? params.attemptDeadline;
   invalidateDeviceTunnelIpCache(params.device.id);
-  const refreshed = await params.resolveRoute(params.attemptDeadline?.remainingMs(), true);
+  const refreshed = await params.resolveRoute(attemptDeadline?.remainingMs(), true);
   params.setRoute(refreshed);
   return await tryRunnerRoute(params.device, refreshed, {
     command: params.command,
@@ -439,7 +441,7 @@ async function tryRefreshedDeviceTunnel(
     timeoutMs: params.timeoutMs,
     listenerPending: params.listenerPending,
     signal: params.signal,
-    attemptDeadline: params.attemptDeadline,
+    attemptDeadline,
     onError: params.setLastError,
   });
 }

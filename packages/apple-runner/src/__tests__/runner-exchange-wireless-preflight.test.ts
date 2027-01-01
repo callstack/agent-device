@@ -78,6 +78,7 @@ test('wireless refusal stops retrying after one second without sending the tap',
       resolveTunnel: async () => ({ tunnelIp: '::1' }),
     }),
   });
+  const timeout = vi.spyOn(AbortSignal, 'timeout');
   const commands: string[] = [];
   vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
     commands.push(JSON.parse(String(init.body)).command);
@@ -89,6 +90,9 @@ test('wireless refusal stops retrying after one second without sending the tap',
   await rejected;
   assert.ok(commands.length > 0 && commands.every((command) => command === 'uptime'));
   assert.equal(Date.now() - start, 1_000);
+  const [first, ...retries] = timeout.mock.calls;
+  assert.deepEqual(first, [2_000]);
+  assert.ok(retries.length > 0 && retries.every(([ms]) => ms <= 1_000));
 });
 
 test('a cabled runner keeps the normal probe limit', async () => {
@@ -105,4 +109,40 @@ test('a simulator keeps the normal probe limit', async () => {
   vi.stubGlobal('fetch', async () => reply());
   await tap(5_000, iosSimulator);
   assert.deepEqual(timeout.mock.calls, [[1_000], [5_000]]);
+});
+
+test('a stale cached tunnel can refresh after the retry window within the first probe', async () => {
+  let cached = false;
+  const tunnel = vi.fn(async () => {
+    if (!cached) return { tunnelIp: '::1' };
+    vi.advanceTimersByTime(200);
+    return { tunnelIp: '::2' };
+  });
+  appleRunnerTestHost.update({
+    resolveIosPhysicalDeviceControl: (device) => ({
+      ...appleRunnerTestHost.defaults().resolveIosPhysicalDeviceControl(device),
+      resolveTunnel: tunnel,
+    }),
+  });
+  vi.stubGlobal('fetch', async () => reply());
+  await tap(5_000);
+  cached = true;
+  const timeout = vi.spyOn(AbortSignal, 'timeout');
+  const commands: string[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    commands.push(JSON.parse(String(init.body)).command);
+    if (String(url).includes('[::1]')) {
+      vi.advanceTimersByTime(1_200);
+      throw new Error('stale address');
+    }
+    assert.match(String(url), /\[::2\]/);
+    return reply();
+  });
+  await tap(5_000);
+  assert.deepEqual(tunnel.mock.calls, [
+    [iosDevice, 2_000],
+    [iosDevice, 800],
+  ]);
+  assert.deepEqual(timeout.mock.calls, [[2_000], [600], [3_600]]);
+  assert.deepEqual(commands, ['uptime', 'uptime', 'tap']);
 });
