@@ -18,6 +18,7 @@ export type MetroReloadTargetInput = {
 };
 
 export type MetroReloadEndpoints = {
+  serverUrl: URL;
   reloadUrl: string;
   messageSocketUrl: string;
 };
@@ -92,5 +93,9 @@ export function buildMetroReloadEndpoints(serverUrl: URL): MetroReloadEndpoints 
   const messageSocketUrl = new URL(serverUrl);
   messageSocketUrl.protocol = serverUrl.protocol === 'https:' ? 'wss:' : 'ws:';
   messageSocketUrl.pathname = `${prefix}/message`;
-  return { reloadUrl: reloadUrl.toString(), messageSocketUrl: messageSocketUrl.toString() };
+  return {
+    serverUrl,
+    reloadUrl: reloadUrl.toString(),
+    messageSocketUrl: messageSocketUrl.toString(),
+  };
 }

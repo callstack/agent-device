@@ -1304,6 +1304,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `metro_dev_server_unresolved` | No dev server is bound to the session and none was found for its app; nothing was reloaded. |
+| `metro_no_app_connected` | The dev server answered that no app is connected to it; nothing was reloaded. |
 
 ### Platform runtime
 
