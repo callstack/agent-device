@@ -82,6 +82,43 @@ extension RunnerTests {
   func testAppSwitcherSwipesFromTheEdgeAndPausesBeforeLifting() throws {
     app.launch()
     defer { app.terminate() }
+
+    let gesture = try recordedAppSwitcherSwipe()
+
+    XCTAssertEqual(gesture.start.y, app.frame.maxY, accuracy: 2)
+    XCTAssertLessThan(gesture.press, 0.1)
+    XCTAssertEqual(gesture.end.y, app.frame.midY, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(gesture.hold, 0.5)
+  }
+
+  /// The bottom edge of a small iPad window is a resize handle, so the swipe starts at the screen's
+  /// edge there. A screen reported smaller than the window, and any iPhone, keep the window.
+  @MainActor
+  func testAppSwitcherSwipeStartsAtTheScreenEdgeOnlyForAnIPadWindowTheScreenCovers() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window")
+    app.launch()
+    defer { app.terminate() }
+    let screen = app.frame
+    let small = CGRect(x: 40, y: 100, width: screen.width / 2, height: screen.height / 2)
+    let large = screen.insetBy(dx: 10, dy: 60)
+    let cases: [(name: String, idiom: UIUserInterfaceIdiom, window: CGRect, undersized: Bool, area: CGRect)] = [
+      ("small iPad window", .pad, small, false, screen),
+      ("undersized screen report", .pad, large, true, large),
+      ("iPhone", .phone, small, false, small),
+    ]
+    for testCase in cases {
+      let restoreDisplay = testCase.undersized ? try reportUndersizedSoleDisplay() : {}
+      defer { restoreDisplay() }
+      let gesture = try withIdiom(testCase.idiom, windowFrame: testCase.window) { try recordedAppSwitcherSwipe() }
+      XCTAssertEqual(gesture.start.x, testCase.area.midX, accuracy: 1, testCase.name)
+      XCTAssertEqual(gesture.start.y, testCase.area.maxY, accuracy: 2, testCase.name)
+      XCTAssertEqual(gesture.end.y, testCase.area.midY, accuracy: 1, testCase.name)
+    }
+  }
+
+  /// Runs the app switcher gesture with the press recorded instead of sent.
+  @MainActor
+  private func recordedAppSwitcherSwipe() throws -> (start: CGPoint, press: Double, end: CGPoint, hold: Double) {
     let selector = #selector(XCUICoordinate.press(forDuration:thenDragTo:withVelocity:thenHoldForDuration:))
     let method = try XCTUnwrap(class_getInstanceMethod(XCUICoordinate.self, selector))
     var gestures: [(start: CGPoint, press: Double, end: CGPoint, hold: Double)] = []
@@ -93,15 +130,36 @@ extension RunnerTests {
       method_setImplementation(method, original)
       imp_removeBlock(stub)
     }
-
     try performAppSwitcherGesture(app: app)
-
     XCTAssertEqual(gestures.count, 1)
-    let gesture = try XCTUnwrap(gestures.first)
-    XCTAssertEqual(gesture.start.y, app.frame.maxY, accuracy: 2)
-    XCTAssertLessThan(gesture.press, 0.1)
-    XCTAssertEqual(gesture.end.y, app.frame.midY, accuracy: 1)
-    XCTAssertGreaterThanOrEqual(gesture.hold, 0.5)
+    return try XCTUnwrap(gestures.first)
+  }
+
+  /// Runs `body` as if on a device of `idiom` whose app windows all read `windowFrame`.
+  @MainActor
+  private func withIdiom<Result>(
+    _ idiom: UIUserInterfaceIdiom, windowFrame: CGRect, _ body: () throws -> Result
+  ) throws -> Result {
+    let idiomMethod = try XCTUnwrap(
+      class_getInstanceMethod(UIDevice.self, #selector(getter: UIDevice.userInterfaceIdiom)))
+    let frameMethod = try XCTUnwrap(
+      class_getInstanceMethod(XCUIElement.self, #selector(getter: XCUIElement.frame)))
+    typealias ReadFrame = @convention(c) (XCUIElement, Selector) -> CGRect
+    let readFrame = unsafeBitCast(method_getImplementation(frameMethod), to: ReadFrame.self)
+    let idiomStub = imp_implementationWithBlock(
+      { _ in idiom.rawValue } as @convention(block) (UIDevice) -> Int)
+    let frameStub = imp_implementationWithBlock({ element in
+      element is XCUIApplication ? readFrame(element, #selector(getter: XCUIElement.frame)) : windowFrame
+    } as @convention(block) (XCUIElement) -> CGRect)
+    let originalIdiom = method_setImplementation(idiomMethod, idiomStub)
+    let originalFrame = method_setImplementation(frameMethod, frameStub)
+    defer {
+      method_setImplementation(idiomMethod, originalIdiom)
+      method_setImplementation(frameMethod, originalFrame)
+      imp_removeBlock(idiomStub)
+      imp_removeBlock(frameStub)
+    }
+    return try body()
   }
 }
 #endif
