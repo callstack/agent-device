@@ -694,8 +694,7 @@ export type ExpiredBookingAdmission = { mayUseSavedCredentials: boolean };
 export async function cleanExpiredCloudAttachments(
   stateDir: string,
   admits: (record: CloudConnectionRecord) => ExpiredBookingAdmission | null,
-  /** Answers whether the daemon left nothing. Otherwise a later sweep removes the attachment. */
-  retireExpiredDaemon: (location: ConnectionLocation, generation: string) => Promise<boolean>,
+  retireExpiredDaemon: (location: ConnectionLocation, generation: string) => Promise<void>,
   releaseExpiredProxyFront: (
     location: ConnectionLocation,
     attachment: ProxyFrontAttachment,
@@ -741,8 +740,10 @@ export async function cleanExpiredCloudAttachments(
       } else if (current.phase === 'pending' || kind === 'agent-device-daemon') {
         removeCloudAttachment(location);
       } else {
-        const gone = await retireExpiredDaemon(location, current.generation).catch(() => false);
-        if (gone) removeCloudAttachment(location);
+        await retireExpiredDaemon(location, current.generation).then(
+          () => removeCloudAttachment(location),
+          () => undefined,
+        );
       }
     });
   }

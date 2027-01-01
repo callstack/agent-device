@@ -5,7 +5,6 @@ import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolu
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
-import { readProcessStartTime } from '@agent-device/host-kit/process';
 import {
   readRemoteConnectionState,
   removeRemoteConnectionState,
@@ -352,49 +351,25 @@ test.each(['stale-v1-login', 'unbound'] as const)(
   },
 );
 
-test.each([
-  { left: 'a live daemon', sweeps: [true, true] },
-  { left: 'a dead registration', sweeps: [true, false] },
-])(
-  'a command in another session never stops an expired daemon and clears $left',
-  async ({ left, sweeps }) => {
-    const { env, location } = await bookLimrunWithDaemon();
-    const record = readCloudConnection(location)!;
-    writeCloudConnection(location, { ...record, deadlineAt: new Date(0).toISOString() });
-    const { infoPath, lockPath } = resolveDaemonPaths(hostedPluginDaemonDir(location, record));
-    const owner =
-      left === 'a live daemon'
-        ? { pid: process.pid, startTime: readProcessStartTime(process.pid) }
-        : { pid: 999_999_999, startTime: 'dead' };
-    fs.mkdirSync(lockPath);
-    fs.writeFileSync(
-      path.join(lockPath, 'owner.json'),
-      JSON.stringify({ ...owner, acquiredAtMs: 0 }),
-    );
-    const registration = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
-    const identity = { pid: owner.pid, processStartTime: owner.startTime };
-    fs.writeFileSync(infoPath, JSON.stringify({ ...registration, ...identity }));
-    const kill = vi.spyOn(process, 'kill');
+test("a command removes another session's expired attachment and leaves its daemon alone", async () => {
+  const { env, location } = await bookLimrunWithDaemon();
+  const record = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...record, deadlineAt: new Date(0).toISOString() });
+  const kill = vi.spyOn(process, 'kill');
 
-    const kept: boolean[] = [];
-    for (const _sweep of sweeps) {
-      await resolveCloudAdmission({
-        command: 'connection',
-        usesSessions: true,
-        stateDir: location.stateDir,
-        host: createTestHostEnvironment({ env }),
-        session: 'unrelated',
-        binding: undefined,
-      });
-      kept.push(fs.existsSync(cloudAttachmentPath(location)));
-    }
+  await resolveCloudAdmission({
+    command: 'connection',
+    usesSessions: true,
+    stateDir: location.stateDir,
+    host: createTestHostEnvironment({ env }),
+    session: 'unrelated',
+    binding: undefined,
+  });
 
-    expect(kept).toEqual(sweeps);
-    expect(fs.existsSync(lockPath)).toBe(left === 'a live daemon');
-    expect(stop).not.toHaveBeenCalled();
-    expect(kill.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
-  },
-);
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+  expect(kill.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+});
 
 test('forget with a stale v1 login clears a paired Limrun booking locally without stopping its daemon', async () => {
   const { env, location } = await bookLimrunWithDaemon();

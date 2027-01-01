@@ -188,27 +188,6 @@ export function hasHostedPluginDaemonRegistration(
   }
 }
 
-/**
- * Whether the daemon of another session's expired booking left nothing behind. It ends by itself after
- * its booking, so this never signals it or waits for it: it only retires what a dead daemon left.
- */
-export async function clearAbandonedHostedDaemon(
-  location: ConnectionLocation,
-  generation: string,
-  host: HostEnvironment,
-): Promise<boolean> {
-  if (!hasHostedPluginDaemonRegistration(location, generation, host)) return true;
-  const paths = resolveDaemonPaths(hostedPluginDaemonDir(location, { generation }), host);
-  const { readDaemonStopIdentity, observedDaemonIdentityOfRegistration } =
-    await import('@agent-device/daemon-contracts/daemon-registration');
-  const { recoverAbandonedDaemonRegistration } =
-    await import('@agent-device/daemon-contracts/daemon-registration-owner');
-  const record = readDaemonStopIdentity(paths.infoPath, { session: location.session, generation });
-  const observed = observedDaemonIdentityOfRegistration(record);
-  const left = await recoverAbandonedDaemonRegistration({ paths, observed, lockTimeoutMs: 0 });
-  return left.status === 'absent';
-}
-
 export async function stopHostedPluginDaemon(
   location: ConnectionLocation,
   generation: string | undefined,

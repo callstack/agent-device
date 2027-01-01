@@ -148,7 +148,6 @@ test.each(['proxy-front', 'plugin'] as const)(
       () => ({ mayUseSavedCredentials: false }),
       async (_location, generation) => {
         callbacks.push(generation);
-        return true;
       },
       async (_location, attachment) => {
         callbacks.push(attachment);
@@ -175,7 +174,7 @@ test('the sweep leaves an expired attachment untouched when an invalid legacy sa
   await cleanExpiredCloudAttachments(
     location.stateDir,
     () => ({ mayUseSavedCredentials: false }),
-    async () => true,
+    async () => undefined,
     async () => undefined,
   );
   expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
@@ -187,7 +186,7 @@ test('an expired proxy-front attachment is removed even when its release fails',
   await cleanExpiredCloudAttachments(
     location.stateDir,
     () => ({ mayUseSavedCredentials: true }),
-    async () => true,
+    async () => undefined,
     async (_location, attachment) => {
       attempts.push(attachment);
       throw new Error('the front did not confirm the release');
