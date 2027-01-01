@@ -450,6 +450,7 @@ test.for([
     'window-coordinate-space-unresolved',
     "which reports captured geometry in the app's own orientation space",
   ],
+  ['foreground-owner-unavailable', 'while accessibility had no registered foreground owner'],
   ['foreground-owner-unverified', 'while another surface owned the foreground'],
   ['foreground-owner-changed', 'while another surface owned the foreground'],
   ['snapshot-tree-changed', 'while the screen changed during the bridge read'],

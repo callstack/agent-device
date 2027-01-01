@@ -335,9 +335,10 @@ static BOOL treeHasKeyboardWithoutFocus(NSDictionary *tree)
   return [elementClass primaryApp];
 }
 
-static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> application, pid_t pid)
+static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
 {
-  return [application respondsToSelector:@selector(pid)] && [application pid] == pid;
+  if (!application) return 0;
+  return [application respondsToSelector:@selector(pid)] ? [application pid] : -1;
 }
 
 // The snapshot API reports the frames of an app that runs in an iPadOS window relative to that
@@ -426,7 +427,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     // The primary app reads empty until automation mode is on, as it is for every describe request.
     [self assertAutomationMode:YES];
     id<AgentDeviceForegroundElement> application = [self primaryForegroundApplication];
-    pid_t pid = [application respondsToSelector:@selector(pid)] ? [application pid] : 0;
+    pid_t pid = foregroundPid(application);
     if (pid <= 0) {
       return failureResponse(requestId, @"unsupported", @"foreground-owner-unavailable", @"no primary foreground accessibility owner");
     }
@@ -732,7 +733,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
                              secondaryPanel:(nullable SnapshotBridgePanel *)secondaryPanel
 {
   id<AgentDeviceForegroundElement> owner = [self primaryForegroundApplication];
-  if (!AgentDeviceApplicationHasPid(owner, pid)) {
+  if (foregroundPid(owner) != pid) {
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorForegroundOwnerChanged
         userInfo:@{NSLocalizedDescriptionKey: @"foreground accessibility ownership changed during acquisition"}];
   }
@@ -848,7 +849,12 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   @try {
     // One primary-app read answers both checks before acquisition.
     id<AgentDeviceForegroundElement> application = [self primaryForegroundApplication];
-    if (!AgentDeviceApplicationHasPid(application, pid)) {
+    pid_t ownerPid = foregroundPid(application);
+    if (ownerPid == 0) {
+      *error = failureResponse(requestId, @"unsupported", @"foreground-owner-unavailable", @"no primary foreground accessibility owner");
+      return nil;
+    }
+    if (ownerPid != pid) {
       *error = failureResponse(requestId, @"unsupported", @"foreground-owner-unverified", @"target app is not the primary foreground accessibility owner");
       return nil;
     }

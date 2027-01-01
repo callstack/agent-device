@@ -128,6 +128,7 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'siblings-changed-descendants',
     'siblings-two-parents',
     'covered',
+    'zero-pid',
     'changed',
     'missing',
     'malformed',

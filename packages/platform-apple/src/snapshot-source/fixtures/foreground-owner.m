@@ -556,10 +556,12 @@ int main(int argc, const char *argv[])
       expectedCode = @"foreground-owner-changed";
       expectedCaptures = 1;
     } else {
-      require([@[@"covered", @"missing", @"malformed"] containsObject:scenario], @"unknown scenario");
+      require([@[@"covered", @"missing", @"zero-pid", @"malformed"] containsObject:scenario], @"unknown scenario");
       primaryApplication = [scenario isEqualToString:@"covered"] ? system :
           [scenario isEqualToString:@"missing"] ? nil : @"invalid";
-      expectedCode = @"foreground-owner-unverified";
+      if ([scenario isEqual:@"zero-pid"]) primaryApplication = [AXElement new];
+      expectedCode = [scenario isEqual:@"missing"] || [scenario isEqual:@"zero-pid"]
+          ? @"foreground-owner-unavailable" : @"foreground-owner-unverified";
     }
 
     NSString *setupError = nil;

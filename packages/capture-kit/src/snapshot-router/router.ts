@@ -761,6 +761,8 @@ function captureScopedFallbackWarning(code: string, consequence: CaptureScopedCo
       return `${thisCapture} while the bridge is still being prepared.`;
     case 'bridge-read-busy':
       return `${thisCapture} while an earlier bridge read was still running.`;
+    case 'foreground-registration':
+      return `${thisCapture}, while accessibility had no registered foreground owner.`;
     case 'foreground-ownership':
       return `${thisCapture}, while another surface owned the foreground.`;
     case 'tree-changed':

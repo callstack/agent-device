@@ -106,6 +106,42 @@ test('a missing AX server is re-read inside its window until it registers', asyn
   expect(acquire).toHaveBeenCalledTimes(3);
 });
 
+test('a cold bridge can register after the wrong-owner window', async () => {
+  let now = 0;
+  const { observe } = probe(
+    [...Array(12).fill(failed('foreground-owner-unavailable')), acquired()],
+    {
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+    },
+  );
+  await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
+    observation: 'observable',
+  });
+  expect(now).toBe(1_800);
+});
+
+test.for([
+  ['foreground-owner-unavailable', 3_000],
+  ['foreground-owner-unverified', 1_000],
+  ['foreground-owner-changed', 1_000],
+] as const)('empty owner reads cannot extend the %s deadline', async ([first, limit]) => {
+  let now = 0;
+  const { observe } = probe([failed(first), failed('foreground-owner-unavailable')], {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  });
+  await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
+    observation: 'unobservable',
+    proof: 'launch-transition',
+  });
+  expect(now).toBe(limit);
+});
+
 test('an ownership miss after an AX-server miss shrinks the deadline to the ownership window', async () => {
   // AX-server window (5 s) opens at t=0; the ownership miss at t=2 s must end the wait by t=3 s,
   // not at t=5 s, so a launch-time system dialog reaches the typed fallback quickly.

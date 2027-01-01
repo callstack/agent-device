@@ -51,6 +51,13 @@ export type LaunchObservationPort = Readonly<{
 }>;
 
 /**
+ * A bridge that has just started reports no primary app until accessibility automation registers,
+ * which takes a moment. Home and every app still name an owner, so only an empty answer is retried,
+ * for a bounded window; any other failure refuses at once.
+ */
+export const FOREGROUND_OWNER_REGISTRATION_WINDOW_MS = 3_000;
+
+/**
  * A freshly launched app is not yet the primary foreground owner while SpringBoard animates it
  * in, and its accessibility server registers a moment after its process appears. The bridge
  * reports those states as typed failures. Each code gets its own window, measured from the first
@@ -63,6 +70,7 @@ const OBSERVATION_POLL_MS = 150;
 const LAUNCH_TRANSITION_WINDOW_MS: ReadonlyMap<string, number> = new Map([
   ['application-element-missing', 5_000],
   ['application-server-unavailable', 5_000],
+  ['foreground-owner-unavailable', FOREGROUND_OWNER_REGISTRATION_WINDOW_MS],
   ['foreground-owner-unverified', 1_000],
   ['foreground-owner-changed', 1_000],
 ]);
