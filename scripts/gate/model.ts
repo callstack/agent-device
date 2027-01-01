@@ -150,28 +150,34 @@ export function checkUnits(spec: CheckSpec, model: Model): Unit[] {
 
 // --- Coverage ----------------------------------------------------------------
 
-function laneUnits(lane: Lane, model: Model): Unit[] {
+function laneUnits(lane: Lane, model: Model, unitsFor: (spec: CheckSpec) => Unit[]): Unit[] {
   const fromGates = lane.gates.flatMap((id) => {
     const spec = CHECK_CATALOG.find((entry) => entry.id === id);
-    return spec ? checkUnits(spec, model) : [];
+    return spec ? unitsFor(spec) : [];
   });
   return [...fromGates, ...lane.verbatim.flatMap((name) => scriptUnits(name, model))];
 }
 
 // A new audit must expand globs again, even if it reuses the same model.
 export function createCoverage(model: Model) {
-  const units = new Map<Lane, Unit[]>();
+  const checks = new Map<CheckSpec, Unit[]>();
+  const lanes = new Map<Lane, Unit[]>();
+  function unitsFor(spec: CheckSpec) {
+    if (!checks.has(spec)) checks.set(spec, checkUnits(spec, model));
+    return checks.get(spec)!;
+  }
+
   return function covered(spec: CheckSpec, file: string | null) {
-    const wanted = checkUnits(spec, model);
+    const wanted = unitsFor(spec);
     const usable = model.lanes.filter(
       (lane) => lane.qualifying && (file === null || triggersOnPath(lane, file)),
     );
     const owners = new Map<Unit, string[]>();
     for (const lane of usable) {
-      let have = units.get(lane);
+      let have = lanes.get(lane);
       if (!have) {
-        have = laneUnits(lane, model);
-        units.set(lane, have);
+        have = laneUnits(lane, model, unitsFor);
+        lanes.set(lane, have);
       }
       for (const want of wanted) {
         if (have.some((unit) => unitCovers(unit, want)))

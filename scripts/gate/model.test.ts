@@ -110,7 +110,7 @@ test('`node --test` globs expand against the tree, which is how test:smoke is ow
   }
 });
 
-test('coverage expands a lane once per audit and still filters each path', (t) => {
+test('coverage expands each check and lane once per audit and still filters each path', (t) => {
   const lane = {
     ...model.lanes[0]!,
     qualifying: true,
@@ -122,7 +122,11 @@ test('coverage expands a lane once per audit and still filters each path', (t) =
   const fixture = {
     ...model,
     lanes: [lane],
-    scripts: { ...model.scripts, probe: 'node --test scripts/gate/*.test.ts' },
+    scripts: {
+      ...model.scripts,
+      lint: 'node --test scripts/check-affected/*.test.ts',
+      probe: 'node --test scripts/gate/*.test.ts',
+    },
   };
   const reads = t.mock.method(fs, 'readdirSync');
   for (const count of [1, 2]) {
@@ -131,6 +135,6 @@ test('coverage expands a lane once per audit and still filters each path', (t) =
     assert.ok(covered(lint, null).covered);
     assert.ok(covered(lint, 'src/test.ts').covered);
     assert.ok(!covered(lint, 'other/test.ts').covered);
-    assert.equal(reads.mock.callCount(), count);
+    assert.equal(reads.mock.callCount(), 2 * count);
   }
 });
