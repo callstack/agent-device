@@ -5,19 +5,26 @@ import { createCloudWebDriverCapabilities } from './capabilities.ts';
 import type { WebDriverClient } from './webdriver-client.ts';
 import { createWebDriverInteractor } from './webdriver-interactor.ts';
 
-function textEntryInteractor(signal?: AbortSignal, platform: 'ios' | 'android' = 'ios') {
+function textEntryInteractor(
+  signal?: AbortSignal,
+  platform: 'ios' | 'android' = 'ios',
+  onRequest: (route: string) => void = () => {},
+) {
   const sendKeys = vi.fn(async (_text: string) => {});
   const sendElementKeys = vi.fn(async (_id: string, _text: string) => {});
   const interactor = createWebDriverInteractor({
     client: {
-      performActions: async () => {},
+      performActions: async () => onRequest('performActions'),
       releaseActions: async () => {},
-      activeElementReference: async () => 'none',
-      activeElement: async () => ({
-        id: 'field',
-        rect: { x: 0, y: 0, width: 100, height: 100 },
-      }),
-      clearElement: async () => {},
+      activeElementReference: async () => {
+        onRequest('activeElementReference');
+        return 'none';
+      },
+      activeElement: async () => {
+        onRequest('activeElement');
+        return { id: 'field', rect: { x: 0, y: 0, width: 100, height: 100 } };
+      },
+      clearElement: async () => onRequest('clearElement'),
       sendKeys,
       sendElementKeys,
     } as unknown as WebDriverClient,
@@ -75,17 +82,35 @@ test('a paced fill canceled between characters stops and counts the tap, clear, 
   assert.equal(reason.details?.dispatchedSteps, undefined);
 });
 
-test('a fill canceled before its first character sends no text', async () => {
-  const { interactor, sendElementKeys } = textEntryInteractor(AbortSignal.abort());
+test.each([
+  { during: 'activeElementReference', text: 'abcd', dispatchedSteps: undefined },
+  { during: 'activeElement', text: 'abcd', dispatchedSteps: 1 },
+  { during: 'activeElement', text: '', dispatchedSteps: 1 },
+  { during: 'clearElement', text: 'abcd', dispatchedSteps: 2 },
+])(
+  'a fill of "$text" canceled during $during sends nothing more',
+  async ({ during, text, dispatchedSteps }) => {
+    const controller = new AbortController();
+    const routes: string[] = [];
+    const { interactor, sendElementKeys } = textEntryInteractor(
+      controller.signal,
+      'ios',
+      (route) => {
+        routes.push(route);
+        if (route === during) controller.abort();
+      },
+    );
 
-  await assert.rejects(interactor.fill(12, 24, 'abcd'), (error: AppError) => {
-    assert.equal(error.details?.reason, 'request_canceled');
-    assert.equal(error.details?.dispatchedSteps, 2);
-    return true;
-  });
+    await assert.rejects(interactor.fill(12, 24, text), (error: AppError) => {
+      assert.equal(error.details?.reason, 'request_canceled');
+      assert.equal(error.details?.dispatchedSteps, dispatchedSteps);
+      return true;
+    });
 
-  assert.equal(sendElementKeys.mock.calls.length, 0);
-});
+    assert.equal(routes.at(-1), during);
+    assert.equal(sendElementKeys.mock.calls.length, 0);
+  },
+);
 
 test('a character the driver refuses in a paced type keeps its error and counts the ones before it', async () => {
   const { interactor, sendKeys } = textEntryInteractor();

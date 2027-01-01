@@ -238,7 +238,7 @@ class WebDriverInteractor implements Interactor {
 
   async type(text: string, delayMs = 0): Promise<void> {
     this.requireSupport('type');
-    await this.sendPacedText(text, delayMs, 0, (chunk) => this.client.sendKeys(chunk));
+    await this.sendPacedText(text, delayMs, (chunk) => this.client.sendKeys(chunk));
   }
 
   async fill(x: number, y: number, text: string, delayMs = 0): Promise<Record<string, unknown>> {
@@ -248,14 +248,22 @@ class WebDriverInteractor implements Interactor {
     const active = await this.client.activeElementReference(TEXT_ENTRY_PROBE_TIMEOUT_MS);
     if (active === 'unsupported') throw textEntryClearTargetUnavailableError();
     const focusedBeforeTap = active === 'none' ? undefined : active.id;
-    await this.tap(x, y);
-    const focusedElementId = await this.awaitTextEntryReadiness(focusedBeforeTap, x, y);
-    await this.client.clearElement(focusedElementId);
-    if (text.length > 0) {
-      // The tap and the clear already reached the device.
-      await this.sendPacedText(text, delayMs, 2, (chunk) =>
-        this.client.sendElementKeys(focusedElementId, chunk),
-      );
+    let dispatchedSteps = 0;
+    try {
+      this.throwIfCanceled();
+      await this.tap(x, y);
+      dispatchedSteps += 1;
+      const focusedElementId = await this.awaitTextEntryReadiness(focusedBeforeTap, x, y);
+      this.throwIfCanceled();
+      await this.client.clearElement(focusedElementId);
+      dispatchedSteps += 1;
+      if (text.length > 0) {
+        await this.sendPacedText(text, delayMs, (chunk) =>
+          this.client.sendElementKeys(focusedElementId, chunk),
+        );
+      }
+    } catch (error) {
+      throw discloseDispatchAfterSteps(error, dispatchedSteps);
     }
     return { backend: 'webdriver', x, y, text, textEntryReadiness: 'focused-element' };
   }
@@ -263,18 +271,17 @@ class WebDriverInteractor implements Interactor {
   private async sendPacedText(
     text: string,
     delayMs: number,
-    priorSteps: number,
     sendFirst: (chunk: string) => Promise<void>,
   ): Promise<void> {
     // Appium on Android rewrites the whole field from its read-back text, which is bullets in a
     // password field, so a second request would corrupt the value.
     const paced = delayMs > 0 && this.backend === 'xctest';
     const chunks = paced ? Array.from(text) : [text];
-    let dispatchedSteps = priorSteps;
+    let dispatchedSteps = 0;
     try {
       for (const [index, chunk] of chunks.entries()) {
         if (index > 0) await abortableSleep(delayMs, undefined, { signal: this.signal });
-        else if (this.signal?.aborted) throw this.canceledTextEntry(this.signal.reason);
+        else this.throwIfCanceled();
         // Later characters follow the focus: WebDriverAgent taps an element that lost it, which
         // would undo the move to the next box of a one-time code.
         await (index === 0 ? sendFirst(chunk) : this.client.sendKeys(chunk));
@@ -287,6 +294,10 @@ class WebDriverInteractor implements Interactor {
           : error;
       throw discloseDispatchAfterSteps(failure, dispatchedSteps);
     }
+  }
+
+  private throwIfCanceled(): void {
+    if (this.signal?.aborted) throw this.canceledTextEntry(this.signal.reason);
   }
 
   /** A new error each time: the signal's reason is shared, so the step count cannot go on it. */
