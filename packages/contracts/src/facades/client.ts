@@ -143,6 +143,7 @@ export type {
   DoctorCommandOptions,
   HardwareButtonCommandOptions,
   LockScreenCommandOptions,
+  MediaCommandOptions,
   HomeCommandOptions,
   KeyboardCommandOptions,
   OrientationCommandOptions,

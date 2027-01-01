@@ -26,12 +26,14 @@ import {
   ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_UNINSTALL_CONTRACT_EVIDENCE,
+  ANDROID_MEDIA_CONTRACT_EVIDENCE,
   ANDROID_VIEWPORT_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_VOICEOVER_CONTRACT_EVIDENCE,
   APPLE_ACTION_BUTTON_FACT_EVIDENCE,
   APPLE_HARDWARE_BUTTON_FACT_EVIDENCE,
   APPLE_HOVER_DENIAL_EVIDENCE,
   APPLE_LOCK_SCREEN_FACT_EVIDENCE,
+  APPLE_MEDIA_FACT_EVIDENCE,
   APPLE_NAVIGATION_FACTS_EVIDENCE,
   APPLE_SHAKE_FACT_EVIDENCE,
   LINUX_HOVER_DENIAL_EVIDENCE,
@@ -1589,6 +1591,37 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       LINUX_RUNTIME_EVIDENCE.path,
       LINUX_RUNTIME_EVIDENCE.test,
       'the exact-owner runtime fact refuses a hinge pose on the Linux desktop',
+    ),
+  },
+  [C.media]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_MEDIA_CONTRACT_EVIDENCE,
+      'the photo is pushed under a free name, scanned and confirmed with a width and a height',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'test/integration/provider-scenarios/ios-media.test.ts',
+      'Provider-backed integration iOS media add sends the photo through simctl',
+      'simctl addmedia receives a copy of the photo with an extension that matches its content',
+    ),
+    macos: macos.contract(
+      APPLE_MEDIA_FACT_EVIDENCE.path,
+      APPLE_MEDIA_FACT_EVIDENCE.test,
+      'the exact-owner runtime fact refuses media on the macOS host leaf',
+    ),
+    tvos: tvos.contract(
+      APPLE_MEDIA_FACT_EVIDENCE.path,
+      APPLE_MEDIA_FACT_EVIDENCE.test,
+      'the exact-owner runtime fact refuses media on the tvOS leaf',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'push reports the runtime-owned unavailable readiness and push facts',
+      'the web runtime fact refuses a photo for a device gallery',
+    ),
+    linux: linux.contract(
+      LINUX_RUNTIME_EVIDENCE.path,
+      LINUX_RUNTIME_EVIDENCE.test,
+      'the exact-owner runtime fact refuses media on the Linux desktop',
     ),
   },
   [C.telephony]: {

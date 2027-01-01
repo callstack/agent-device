@@ -317,6 +317,7 @@ const { state } = await client.command.lockScreen({ action: 'status' });
 await client.command.fold({ pose: 'open' });
 await client.command.telephony({ action: 'call', number: '5551234' });
 await client.command.telephony({ action: 'sms', number: '5551234', text: 'Your code is 1234' });
+const { fileName } = await client.command.media({ action: 'add', path: './receipt.jpg' });
 await client.command.fold({
   keyframes: [
     { atMs: 0, angle: 0 },
@@ -370,6 +371,7 @@ Supported command methods:
 - `lockScreen`
 - `fold`
 - `telephony`
+- `media`
 - `keyboard`
 - `clipboard`
 - `voiceover`

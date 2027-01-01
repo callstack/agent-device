@@ -34,6 +34,27 @@ test.each([
   expect(facts.sendPushNotification).toMatchObject({ reason: 'owner-capability-missing' });
 });
 
+test.each([
+  ['iOS simulator', limrunIosDevice],
+  ['Android emulator', androidDevice],
+] as const)('refuses media on an active Limrun %s', (_name, device) => {
+  const options = {
+    host: unusedLimrunRuntimeHost(),
+    ownsDevice: () => true,
+    bindDeployment: async () => ({ addMedia: async () => ({ fileName: 'photo.jpg' }) }),
+  };
+  const facts = limrunAppDeploymentFacts(options, device);
+  expect(facts.deployApp).toEqual({ available: true });
+  expect(facts.addMedia).toMatchObject({
+    available: false,
+    reason: 'unsupported-provider-mode',
+    hint: expect.stringContaining('Limrun'),
+  });
+  expect(
+    createLimrunAppDeploymentOperations(options, device, new AbortController().signal),
+  ).not.toHaveProperty('addMedia');
+});
+
 test('refuses push on a Limrun watchOS simulator while deployment stays available', () => {
   const watch = { ...limrunIosDevice, appleOs: 'watchos' as const };
   const facts = limrunAppDeploymentFacts(

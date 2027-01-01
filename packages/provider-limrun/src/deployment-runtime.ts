@@ -27,6 +27,10 @@ const pullUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Limrun App Group pulls require an iPhone or iPad simulator.',
 );
+const mediaUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'media add is not available on Limrun devices.',
+);
 export type LimrunAppDeploymentRuntimeOptions = Readonly<{
   host: PlatformRuntimeHost;
   ownsDevice(device: DeviceInfo): boolean;
@@ -63,6 +67,7 @@ export function limrunAppDeploymentFacts(
       : sessionActive
         ? pullUnavailable
         : deploymentUnavailable,
+    addMedia: sessionActive ? mediaUnavailable : deploymentUnavailable,
   });
 }
 

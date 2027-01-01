@@ -3,7 +3,9 @@ import type {
   AppPushOptions,
   AppTriggerEventOptions,
   JsonObject,
+  MediaCommandOptions,
 } from '@agent-device/contracts/client';
+import { AppError } from '@agent-device/kernel/errors';
 import type { CommandSchemaOverride } from '@agent-device/command-registry/command-schema';
 import type { CommandResultMap } from '@agent-device/command-registry/command-result';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
@@ -17,6 +19,8 @@ import type { CliReader, DaemonWriter } from '../cli-grammar/types.ts';
 import type { JsonSchema } from '../command-contract.ts';
 import {
   constSchema,
+  enumField,
+  enumSchema,
   jsonSchemaField,
   looseObjectField,
   looseObjectSchema,
@@ -34,8 +38,8 @@ import { defineFieldCommandMetadata } from '../field-command-contract.ts';
  * This family's advertised MCP `outputSchema`s, keyed by daemon command name and projected into
  * the command map by `command-output-schemas.ts`. Non-strict like every other entry: no
  * `additionalProperties: false`, so additive response fields such as `cost` keep validating.
- * Neither command carries the post-action observation trait (#1652): both fire-and-report a push
- * delivery or an app event, not an interaction, so no settle graft applies here.
+ * No command here carries the post-action observation trait (#1652): each fires and reports a push
+ * delivery, an app event or an added photo, not an interaction, so no settle graft applies here.
  */
 export const PUSH_MANAGEMENT_COMMAND_OUTPUT_SCHEMAS = {
   // packages/contracts/src/push.ts — discriminated union on public platform.
@@ -69,7 +73,21 @@ export const PUSH_MANAGEMENT_COMMAND_OUTPUT_SCHEMAS = {
     },
     ['event', 'eventUrl', 'transport', 'message'],
   ),
-} satisfies Pick<Record<keyof CommandResultMap, JsonSchema>, 'push' | 'trigger-app-event'>;
+
+  // packages/contracts/src/media.ts
+  media: objectSchema(
+    {
+      action: constSchema('add'),
+      platform: enumSchema(['ios', 'android']),
+      fileName: stringSchema('The name the gallery holds the photo under.'),
+      message: stringSchema(),
+    },
+    ['action', 'platform', 'fileName', 'message'],
+  ),
+} satisfies Pick<
+  Record<keyof CommandResultMap, JsonSchema>,
+  'push' | 'trigger-app-event' | 'media'
+>;
 
 const pushCommandMetadata = defineFieldCommandMetadata(
   'push',
@@ -192,9 +210,50 @@ const triggerAppEventCommandFacet = defineCommandFacet({
   daemonWriter: triggerAppEventDaemonWriter,
 });
 
+export const mediaCliReader: CliReader = (positionals, flags) => {
+  const [action, path, ...extra] = positionals;
+  if (action !== 'add' || !path || extra.length > 0) {
+    throw new AppError('INVALID_ARGS', 'media requires: media add <path>');
+  }
+  return { ...commonInputFromFlags(flags), action, path };
+};
+
+export const mediaDaemonWriter: DaemonWriter = direct(PUBLIC_COMMANDS.media, (input) => {
+  const { action, path } = input as MediaCommandOptions;
+  return [action, path];
+});
+
+const mediaCommandFacet = defineCommandFacet({
+  name: 'media',
+  effect: 'write',
+  text: {
+    summary: 'Add a photo to the device gallery',
+    searchHint: 'image picture camera roll library picker',
+    cliDetail:
+      'iPhone and iPad simulators, and the main user of Android 11 or newer except Android TV. Adds a new photo on every run and never replaces one.',
+  },
+  metadata: defineFieldCommandMetadata(
+    'media',
+    'Add one local JPEG or PNG photo to the gallery of an iPhone or iPad simulator, or of the main user of an Android 11 or newer phone, tablet, or emulator, so the app under test can pick it. The file content decides whether it is a photo, not its name. It never replaces a photo: on Android it gets a random id in its name, and the result names the stored file. A remote daemon receives the file as an upload. Physical iPhones, TVs, Apple Watch, desktops, web targets, and hosted provider devices refuse this command.',
+    {
+      action: requiredField(enumField(['add'], 'add puts the photo in the gallery.')),
+      path: requiredField(stringField('Path of the JPEG or PNG file on this computer.')),
+    },
+  ),
+  run: (client, input) => client.command.media(input),
+  cliSchema: {
+    usageOverride: 'media add <path>',
+    listUsageOverride: 'media add <path>',
+    positionalArgs: ['add', 'path'],
+  },
+  cliReader: mediaCliReader,
+  daemonWriter: mediaDaemonWriter,
+});
+
 export const pushManagementCommandFacets = [
   pushCommandFacet,
   pullCommandFacet,
+  mediaCommandFacet,
   triggerAppEventCommandFacet,
 ] as const;
 
