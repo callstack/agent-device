@@ -351,6 +351,26 @@ test.each(['stale-v1-login', 'unbound'] as const)(
   },
 );
 
+test("a command removes another session's expired attachment and leaves its daemon alone", async () => {
+  const { env, location } = await bookLimrunWithDaemon();
+  const record = readCloudConnection(location)!;
+  writeCloudConnection(location, { ...record, deadlineAt: new Date(0).toISOString() });
+  const kill = vi.spyOn(process, 'kill');
+
+  await resolveCloudAdmission({
+    command: 'connection',
+    usesSessions: true,
+    stateDir: location.stateDir,
+    host: createTestHostEnvironment({ env }),
+    session: 'unrelated',
+    binding: undefined,
+  });
+
+  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+  expect(kill.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+});
+
 test('forget with a stale v1 login clears a paired Limrun booking locally without stopping its daemon', async () => {
   const { env, location } = await bookLimrunWithDaemon();
   const daemonDir = hostedPluginDaemonDir(location, readCloudConnection(location)!);

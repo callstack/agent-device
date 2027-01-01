@@ -32,6 +32,7 @@ import { asCloudRecord } from '../cloud-response.ts';
 import { requireConnectionTarget } from './generated-config.ts';
 import {
   admitCloudCredentialDirectory,
+  bookingDeadline,
   CLOUD_CONNECTION_REASONS,
   cloudAttachmentPath,
   readCloudCredentialJson,
@@ -397,6 +398,7 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
   return {
     host: { ...host, env: { ...host.env, AGENT_DEVICE_HOSTED_ATTACHMENT: undefined } },
     hostedAttachment,
+    endsAt: Date.parse(bookingDeadline(record, binding)),
     assertCurrent,
     session,
     generation,
