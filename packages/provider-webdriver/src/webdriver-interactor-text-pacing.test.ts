@@ -37,18 +37,37 @@ function textEntryInteractor(
 
 test('on iOS type and fill send one character per request with delayMs and one request without it', async () => {
   const { interactor, sendKeys, sendElementKeys } = textEntryInteractor();
+  const sends: { to: string; text: string; at: number }[] = [];
+  sendKeys.mockImplementation(async (text) => {
+    sends.push({ to: 'focus', text, at: performance.now() });
+  });
+  sendElementKeys.mockImplementation(async (id, text) => {
+    sends.push({ to: id, text, at: performance.now() });
+  });
 
-  await interactor.type('a😀b', 1);
+  await interactor.type('a😀b', 30);
   await interactor.type('a😀b', 0);
-  await interactor.fill(12, 24, 'a😀b', 1);
+  await interactor.fill(12, 24, 'a😀b', 30);
   await interactor.fill(12, 24, 'a😀b');
 
   // A paced fill addresses the field once; the rest goes to whatever holds focus.
-  assert.deepEqual(sendKeys.mock.calls, [['a'], ['😀'], ['b'], ['a😀b'], ['😀'], ['b']]);
-  assert.deepEqual(sendElementKeys.mock.calls, [
-    ['field', 'a'],
-    ['field', 'a😀b'],
-  ]);
+  assert.deepEqual(
+    sends.map(({ to, text }) => `${to} ${text}`),
+    [
+      'focus a',
+      'focus 😀',
+      'focus b',
+      'focus a😀b',
+      'field a',
+      'focus 😀',
+      'focus b',
+      'field a😀b',
+    ],
+  );
+  assert.ok(sends[1]!.at - sends[0]!.at >= 20);
+  assert.ok(sends[2]!.at - sends[1]!.at >= 20);
+  assert.ok(sends[5]!.at - sends[4]!.at >= 20);
+  assert.ok(sends[6]!.at - sends[5]!.at >= 20);
 });
 
 test('on Android type and fill send the whole text in one request even with delayMs', async () => {
