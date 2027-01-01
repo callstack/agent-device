@@ -2897,6 +2897,8 @@ A successful `click` or `press` means the action was sent to where the command f
 
 `--settle` reads the tree in the same view as the refs you last read: the full tree after `snapshot`, the interactive view after `snapshot -i`.
 
+On iOS Simulator, the default simulator snapshot includes the prediction strip in the measured keyboard area when it sits directly above the keys. A press by ref or selector on a row behind the strip fails with `tap_keyboard_occludes_target`. A raw-coordinate press still dispatches. If the last snapshot places the point behind the keyboard and outside its known controls, the command warns you.
+
 After an action that animated the screen, a `click` or `press` on a ref or selector waits for the target to come to rest. If it does not, the command refuses with `target_still_moving` and nothing is pressed. Run `wait <selector>` on the target and retry, or add `--settle`. A refused `@ref` press needs a new `snapshot -i`, because the wait retires the ref. Presses at raw coordinates, and `click @ref` on the web, skip this check.
 
 A raw-coordinate press has no ref to wait on and skips that check. To confirm that a coordinate press changed the screen, capture before and after, then diff:
@@ -10540,10 +10542,10 @@ By default, Android bounds are physical pixels, as the accessibility tree report
 The response-level `keyboard` field tells you what the capture observed:
 
 * `visible` carries a `frame` observed by the producer in the same coordinates as node bounds. On iOS XCTest, it comes from the capture’s complete pre-projection root snapshot, includes the input assistant bar, and uses the same coordinate normalization as the nodes.
-* `derived` carries a `frame` inferred from a docked keyboard tree, with `derivation: "docked-tree"`.
+* `derived` carries a `frame` inferred from a docked keyboard tree, with `derivation: "docked-tree"`. On iOS Simulator, the default snapshot includes the prediction strip when it sits directly above the keys.
 * `visibility-only` carries a boolean `visible` from a provider probe, without a frame.
 * `tree-rejected` means the full tree was checked with a usable viewport but could not establish a docked band. Its optional `visible` carries probe visibility. Projecting that tree does not retry the rejected geometry.
-* `absent` means the producer explicitly established absence.
+* `absent` means the producer explicitly established absence. On iOS Simulator, a complete snapshot can confirm dismissal when the inactive keyboard and its keys remain below the screen.
 * `unmeasurable` carries a `reason` when the producer cannot establish a frame or visibility.
 
 Appium iOS and Android snapshots include a visibility probe. Each capture, including a `wait` poll or the capture before `fill`, adds one sequential probe with a 500 ms timeout. A timeout leaves the probe unknown; it does not discard the tree. Appium iOS can also report a derived docked band during capture. Limrun iOS reports the same keyboard observations as local iOS XCTest. Android Appium can derive the band when a tap resolves the tree’s viewport.
