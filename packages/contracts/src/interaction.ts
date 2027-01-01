@@ -8,7 +8,7 @@ import type {
   SnapshotPresentation,
 } from '@agent-device/kernel/snapshot';
 import type { ResponseCoordinates, ResponseCost } from '@agent-device/kernel/contracts';
-import type { ClickButton } from './click-button.ts';
+import type { ClickButton, TOUCH_WARNING_REASONS } from './click-button.ts';
 import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 import type { PostGestureOutcome } from './snapshot-model.ts';
 
@@ -356,8 +356,6 @@ export type SettleObservation = {
 };
 
 /** Why a delivered touch may have had no effect. `warning` or `hint` says what to do about it. */
-export const TOUCH_WARNING_REASONS = ['floating_bar_may_take_touch', 'target_disabled'] as const;
-
 export type TouchWarningReason = (typeof TOUCH_WARNING_REASONS)[number];
 
 /**

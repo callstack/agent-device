@@ -13,7 +13,7 @@ import type {
   SwipeOptions,
   TypeTextOptions,
 } from '@agent-device/contracts/client';
-import { TOUCH_WARNING_REASONS } from '@agent-device/contracts/interaction';
+import { TOUCH_WARNING_REASONS } from '@agent-device/contracts/click-button';
 import { SWIPE_PATTERNS } from '@agent-device/contracts/scroll-gesture';
 import type { CommandSchemaOverride } from '@agent-device/command-registry/command-schema';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
