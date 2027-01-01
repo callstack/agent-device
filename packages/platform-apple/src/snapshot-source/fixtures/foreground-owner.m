@@ -515,8 +515,14 @@ int main(int argc, const char *argv[])
         @"hit-empty": @"hit-element-unreadable"
       }[scenario];
       if (refusal) require([reply[@"error_code"] isEqual:refusal], reply.description);
-      else if ([scenario isEqual:@"hit-none"]) require(reply[@"hit"] == NSNull.null, reply.description);
+      else if ([scenario isEqual:@"hit-none"]) require([reply[@"ok"] isEqual:@YES] && reply[@"hit"] == NSNull.null, reply.description);
       else {
+        NSDictionary *hit = reply[@"hit"];
+        require([reply[@"ok"] isEqual:@YES] && [hit isKindOfClass:NSDictionary.class], reply.description);
+        require([hit[@"node"][@"XC_kAXXCAttributeElementType"] isEqual:@"UIButton"] &&
+                hit[@"node"][@"XC_kAXXCAttributeFrame"] != nil, reply.description);
+        if ([scenario isEqual:@"hit-rot0"]) require(!hit[@"landscape"], reply.description);
+        else require([hit[@"landscape"][@"rotation"] isEqual:display.shownOrientation], reply.description);
         if ([scenario isEqual:@"hit-rot90"]) require(probed.x == 0 && probed.y > 799 && probed.y < 800, reply.description);
         if ([scenario isEqual:@"hit-rot270"]) require(probed.y == 0 && probed.x > 399 && probed.x < 400, reply.description);
       }
