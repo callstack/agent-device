@@ -317,6 +317,8 @@ test.each(['ios', 'android'] as const)(
         data: { apiUrl: instance, ...(platform === 'android' ? { adbWebSocketUrl: adb } : {}) },
       },
     });
+    // An idle booked Limrun device keeps the five-minute lease window.
+    expect(daemon.leaseEndsAt).toBeUndefined();
     expect(ambientCredentialNames(daemon.host.env)).toEqual([]);
     expect(attached.host.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN).toBeUndefined();
     expect(attached.host.env.AGENT_DEVICE_CLOUD_API_KEY).toBeUndefined();

@@ -10,7 +10,7 @@ import {
   createRecoveryPlatformScope,
 } from '@agent-device/daemon-contracts/device-claim-recovery';
 import crypto from 'node:crypto';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, errorMessage, normalizeError } from '@agent-device/kernel/errors';
 import { SessionStore } from '../../core/session-store.ts';
 import {
   DAEMON_CAPABILITIES,
@@ -341,6 +341,7 @@ async function startDaemonRuntimeOnHost(
     defaultLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_TTL_MS),
     minLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_MIN_TTL_MS),
     maxLeaseTtlMs: parseIntegerEnv(env.AGENT_DEVICE_LEASE_MAX_TTL_MS),
+    leaseEndsAt: attachment?.leaseEndsAt,
     onLeaseExpired: (lease, reason) => {
       let finishProvider!: () => void;
       const providerEnd = new Promise<void>((resolve) => {
@@ -437,18 +438,6 @@ async function startDaemonRuntimeOnHost(
   });
 
   let stopMetadataLossWatch: () => void = () => {};
-
-  const emitFatalDiagnostic = async (error: unknown): Promise<void> => {
-    await withDaemonDiagnosticsScope({ logPath }, () => {
-      emitDiagnostic({
-        level: 'error',
-        phase: 'daemon_fatal',
-        data: {
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    });
-  };
 
   const shutdownClaimLedger = createDaemonShutdownClaimLedger(env);
 
@@ -799,7 +788,10 @@ async function startDaemonRuntimeOnHost(
     stopMetadataLossWatch();
     // Close uncooperative connections within the request drain budget.
     const serversClosed = closeDaemonServers(servers, requestDrainTimeoutMs);
-    if (closeOptions.cause) await emitFatalDiagnostic(closeOptions.cause);
+    if (closeOptions.cause) {
+      const error = errorMessage(closeOptions.cause);
+      await emitDaemonDiagnostic(logPath, 'daemon_fatal', { error }, 'error');
+    }
     const requests = await drainInFlightRequests();
     await serversClosed;
     const budgetMs = LONGEST_SESSION_TEARDOWN_MS;

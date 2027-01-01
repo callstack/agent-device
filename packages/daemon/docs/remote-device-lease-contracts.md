@@ -13,6 +13,8 @@ Only a refresh that sends the lease id turns it on for a lease that is already l
 An unexpired `retainOnClose` lease keeps an idle daemon alive.
 Other leases, including human-control holds, do not.
 If the caller stops heartbeats for a retained lease, that lease expires after its `ttlMs`.
+The lease of a booked device that is kept while idle ends at the returned `expiresAt` instead.
+Heartbeats do not move that end. An explicit release ends the lease earlier.
 Idle reap then shuts the daemon down within one more idle window.
 
 A session cannot outlive the lease it binds at creation.
@@ -209,6 +211,9 @@ Thus, a handler that ignores its cancellation cannot hold a rented device open.
 The inactivity TTL that the client asked for determines which leases this preservation reaches.
 The daemon default is one minute.
 For lease-using commands, proxy connections and providers that declare `holdsCloudDevice` or `usesCloudWebDriverLease` request the shared five-minute window.
+If a provider declares `hostedAttachment.keepsIdleDevice`, the daemon of a booked session replaces this window with a fixed end.
+That end is the end of the session credential, which is never later than the booking deadline.
+No renewal moves it. Leases outside a booking keep their window.
 Other providers and host-allocated `macos-app` leases use no profile TTL.
 Admission and heartbeats renew the existing window when no window is named.
 
