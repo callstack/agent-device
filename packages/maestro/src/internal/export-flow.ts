@@ -398,7 +398,10 @@ function convertScreenshotAction(
   if (cropOn === undefined) return { kind: 'commands', commands: [{ takeScreenshot: name }] };
   const target = readTapTarget(cropOn, undefined, resolveSelector);
   if (!target) {
-    return { kind: 'unsupported', message: 'screenshot --crop-on target is not Maestro-compatible' };
+    return {
+      kind: 'unsupported',
+      message: 'screenshot --crop-on target is not Maestro-compatible',
+    };
   }
   return {
     kind: 'commands',
