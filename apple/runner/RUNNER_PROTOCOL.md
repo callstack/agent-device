@@ -465,12 +465,12 @@ declaration for the current rules.
 - **Runner error codes** (for example `RUNNER_BUSY`, `RUNNER_WEDGED`, `MAIN_THREAD_TIMEOUT`). On the runner
   side, `RunnerWireErrorCode` and `RunnerPassThroughErrorCode` ([`RunnerErrorCodes.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerErrorCodes.swift))
   hold the wire codes. `pnpm generate:runner-error-codes` writes that file from `RUNNER_ERROR_CODES` and
-  `RUNNER_PASS_THROUGH_CODES` in [`runner-contract.ts`](../../packages/apple-runner/src/runner-contract.ts). To add a code, edit the TypeScript declaration and run the generator.
+  `RUNNER_PASS_THROUGH_CODES` in [`runner-error-codes.ts`](../../packages/apple-runner/src/runner-error-codes.ts). To add a code, edit the TypeScript declaration and run the generator.
   `RUNNER_BUSY` and `RUNNER_WEDGED` come from the busy gate in
   [`RunnerTests+CommandDispatch.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandDispatch.swift), and `MAIN_THREAD_TIMEOUT` from
   the main-thread watchdog in [`RunnerTests+Transport.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Transport.swift). The daemon
   classifies a runner-reported code in `classifyRunnerReportedError`
-  ([`runner-contract.ts`](../../packages/apple-runner/src/runner-contract.ts)): codes whose `RUNNER_ERROR_CODES` row is `diagnosticOnly`
+  ([`runner-error-codes.ts`](../../packages/apple-runner/src/runner-error-codes.ts)): codes whose `RUNNER_ERROR_CODES` row is `diagnosticOnly`
   arrive as `COMMAND_FAILED` with `details.runnerErrorCode`, unless their row names the wire code the
   caller already reads that family under. Other codes pass through as typed codes. A code whose row
   (`runnerErrorCodeRow`) names a `reason` also publishes `details.reason`, so a caller never reads the
