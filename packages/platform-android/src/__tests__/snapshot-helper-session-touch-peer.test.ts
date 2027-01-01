@@ -286,6 +286,10 @@ test('a proven helper that closes without an answer leaves the command effect un
     assert.ok(error instanceof AppError);
     assert.equal(error.details?.reason, 'android_snapshot_helper_session_exchange_failed');
     assert.equal(error.details?.dispatched, 'unknown');
+    assert.equal(
+      error.details?.hint,
+      'The command may have run. Take a new snapshot, then continue from what the screen shows. Do not repeat the command before you look.',
+    );
   } finally {
     await listener.close();
   }

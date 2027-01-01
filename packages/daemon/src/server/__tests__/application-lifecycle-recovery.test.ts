@@ -338,6 +338,7 @@ test('daemon lifecycle finalization admits its distinct runtime-hint cleanup bef
   expect(clearRuntimeHints).toHaveBeenCalledExactlyOnceWith({
     appId: 'com.example.app',
     values: runtimeHints,
+    endingSession: true,
   });
   expect(finalize.mock.invocationCallOrder[0]).toBeLessThan(
     clearRuntimeHints.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,

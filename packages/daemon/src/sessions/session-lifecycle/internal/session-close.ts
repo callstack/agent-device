@@ -54,7 +54,11 @@ import {
   commitRepairScriptBeforeClose,
   finalizeOrdinaryCloseScript,
 } from './session-close-script.ts';
-import { admitCloseRuntime, type CloseRuntime } from './session-close-runtime-admission.ts';
+import {
+  admitCloseRuntime,
+  requireReadyForNamedClose,
+  type CloseRuntime,
+} from './session-close-runtime-admission.ts';
 import { appendResponseWarning } from './session-open-warnings.ts';
 import {
   closeCleanupError,
@@ -386,6 +390,7 @@ export async function handleSessionCloseCommands(
   });
   if (admission.type === 'response') return admission.response;
   session = sessionStore.requireCurrent(ref);
+  await requireReadyForNamedClose(admission.runtime, app, session.appBundleId);
   // Teardown can restore durable IME state, terminate an app, or shut down a target. All are
   // mutating leaves, so invalidate the frame before the first teardown phase, not after dispatch.
   expireRefFrame(session);
