@@ -70,6 +70,21 @@ test('on iOS type and fill send one character per request with delayMs and one r
   assert.ok(sends[6]!.at - sends[5]!.at >= 20);
 });
 
+test.each([
+  { where: 'between letters', text: 'a\r\nb', chunks: ['a', '\r\n', 'b'] },
+  { where: 'next to lone line breaks', text: '\r\n\n\r', chunks: ['\r\n', '\n', '\r'] },
+])('on iOS a paced Windows line ending $where stays in one request', async ({ text, chunks }) => {
+  const { interactor, sendKeys, sendElementKeys } = textEntryInteractor();
+
+  await interactor.type(text, 1);
+  assert.deepEqual(sendKeys.mock.calls.flat(), chunks);
+
+  sendKeys.mockClear();
+  await interactor.fill(12, 24, text, 1);
+  assert.deepEqual(sendElementKeys.mock.calls, [['field', chunks[0]]]);
+  assert.deepEqual(sendKeys.mock.calls.flat(), chunks.slice(1));
+});
+
 test('on Android type and fill send the whole text in one request even with delayMs', async () => {
   const { interactor, sendKeys, sendElementKeys } = textEntryInteractor(undefined, 'android');
 

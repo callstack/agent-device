@@ -119,13 +119,7 @@ const ANDROID_SYSTEM_BUTTON_KEYCODES = { home: 3, appSwitcher: 187 } as const;
 const DISPLAY_DENSITY_READ_BUDGET_MS = 5_000;
 
 export function createWebDriverInteractor(options: WebDriverInteractorOptions): Interactor {
-  return new WebDriverInteractor(
-    options.client,
-    options.backend,
-    options.capabilities,
-    options.targetId,
-    options.signal,
-  );
+  return new WebDriverInteractor(options);
 }
 
 class WebDriverInteractor implements Interactor {
@@ -135,18 +129,12 @@ class WebDriverInteractor implements Interactor {
   private readonly targetId: string | undefined;
   private readonly signal: AbortSignal | undefined;
 
-  constructor(
-    client: WebDriverClient,
-    backend: Extract<SnapshotResult['backend'], 'android' | 'xctest'>,
-    capabilities: CloudWebDriverProviderCapabilities,
-    targetId?: string,
-    signal?: AbortSignal,
-  ) {
-    this.client = client;
-    this.backend = backend;
-    this.capabilities = capabilities;
-    this.targetId = targetId;
-    this.signal = signal;
+  constructor(options: WebDriverInteractorOptions) {
+    this.client = options.client;
+    this.backend = options.backend;
+    this.capabilities = options.capabilities;
+    this.targetId = options.targetId;
+    this.signal = options.signal;
   }
 
   async open(
@@ -276,7 +264,8 @@ class WebDriverInteractor implements Interactor {
     // Appium on Android rewrites the whole field from its read-back text, which is bullets in a
     // password field, so a second request would corrupt the value.
     const paced = delayMs > 0 && this.backend === 'xctest';
-    const chunks = paced ? Array.from(text) : [text];
+    // A Windows line ending stays together, as without a delay: sent apart, it can press Return twice.
+    const chunks = paced ? (text.match(/\r\n|[\s\S]/gu) ?? []) : [text];
     let dispatchedSteps = 0;
     try {
       for (const [index, chunk] of chunks.entries()) {
