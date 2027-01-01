@@ -7,6 +7,7 @@ import {
   type DispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import type { ALERT_REFUSAL_REASONS } from '@agent-device/contracts/alert-contract';
 import crypto from 'node:crypto';
 import type {
   RunnerCommand,
@@ -261,6 +262,22 @@ export const RUNNER_ERROR_CODES = {
   // Required alert acquisition failed or exhausted its deadline. It establishes no absence and
   // activates nothing.
   ALERT_UNRESOLVED: { dispatched: 'no' },
+  // An `accept` or `dismiss` exhausted its deadline or lost the alert presentation before any
+  // button was activated: the press never went out, so the refusal proves nothing was pressed
+  // (#6131). The runner keeps the deadline and unreadable-presentation wording in its message.
+  ALERT_NOT_ACTIVATED: { dispatched: 'no' },
+  // The one alert activation went out and the confirmation window ended without proving the
+  // alert gone or replacing it: the deadline ran out, or the presentation could not be read.
+  // The press may have landed, so the alert state stays unknown (#6131). Both codes keep their
+  // prior wire spellings and share the prompt-confirm refusal reason the Android tree driver uses.
+  ALERT_DEADLINE_EXCEEDED: {
+    dispatched: 'unknown',
+    reason: 'alert-window-expired' satisfies typeof ALERT_REFUSAL_REASONS.windowExpired.reason,
+  },
+  ALERT_CONFIRMATION_UNAVAILABLE: {
+    dispatched: 'unknown',
+    reason: 'alert-window-expired' satisfies typeof ALERT_REFUSAL_REASONS.windowExpired.reason,
+  },
   // A coordinate `fill` whose point identified no text input (#1721). The synthesized first-responder
   // replacement this route would otherwise take has no element, so its clear and its typed text reach
   // whichever field already holds focus. The refusal answers before the focus tap.
@@ -427,8 +444,6 @@ export const RUNNER_PASS_THROUGH_CODES = [
   'TEXT_INPUT_CLEAR_NOT_OBSERVED',
   'TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED',
   'XCTEST_RECORDED_FAILURE', // the failure was recorded by XCTest itself
-  'ALERT_DEADLINE_EXCEEDED',
-  'ALERT_CONFIRMATION_UNAVAILABLE',
   'IOS_TREE_CAPTURE_TIMEOUT',
   'IOS_AX_SNAPSHOT_FAILED',
   'IOS_RAW_SNAPSHOT_TOO_LARGE',
@@ -985,15 +1000,4 @@ function readSequenceResults(value: unknown): RunnerSequenceStepResult[] {
         typeof record.gestureEndUptimeMs === 'number' ? record.gestureEndUptimeMs : undefined,
     };
   });
-}
-
-/**
- * True when the runner answered that it cannot run Apple's accessibility audit
- * (`NATIVE_AUDIT_UNAVAILABLE`): its OS is older than iOS 17, or it is not an iOS runner.
- */
-export function isRunnerNativeAuditUnavailableError(error: unknown): boolean {
-  return (
-    error instanceof AppError &&
-    error.details?.runnerErrorCode === ('NATIVE_AUDIT_UNAVAILABLE' satisfies RunnerTableErrorCode)
-  );
 }
