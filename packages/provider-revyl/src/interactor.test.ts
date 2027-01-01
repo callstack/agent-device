@@ -357,6 +357,29 @@ test('an iOS scroll uses the size from open when health stops reporting one', as
   assert.equal(fixture.bodyFor('drag').start_x, 220);
 });
 
+test('an iOS scroll sends no drag when health fails', async () => {
+  let failing = false;
+  const { fixture, interactor } = await liveInteractor('ios', {
+    respond: {
+      'GET /api/v1/execution/device-proxy/run-1/health': () =>
+        failing
+          ? { status: 500, body: { detail: 'worker dropped the run' } }
+          : { body: { status: 'ok', device_connected: true, platform: 'ios', ...IPHONE_UPRIGHT } },
+    },
+  });
+  failing = true;
+
+  await assert.rejects(
+    interactor.scroll?.('down'),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'provider-unconfirmed',
+  );
+  assert.equal(
+    fixture.paths().some((request) => request.endsWith('/drag')),
+    false,
+  );
+});
+
 test('an Android scroll after a rotation keeps the upright screen size', async () => {
   const { fixture, interactor } = await turnedInteractor(
     'android',
