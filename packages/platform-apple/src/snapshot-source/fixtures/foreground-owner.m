@@ -174,7 +174,7 @@ static id snapshot(id element, NSDictionary *options, NSError **error)
     // measurable during it, so only a proof taken after the probe can see that.
     if ([options[@"maxDepth"] isEqual:@0]) {
       systemApplicationElement = nil;
-      return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @YES } };
+      return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @9: @YES } };
     }
     return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @"UIDimmingView", @2: @"fixture app" },
               @"UIAccessibilitySnapshotKeyElement": element,
@@ -184,7 +184,7 @@ static id snapshot(id element, NSDictionary *options, NSError **error)
     // The responder read asks for one attribute of the app element alone.
     if ([options[@"maxDepth"] isEqual:@0]) {
       BOOL named = ![captureScenario isEqual:@"keyboard-no-responder"];
-      return @{ @"UIAccessibilitySnapshotKeyAttributes": named ? @{ @0: [FixtureElement new] } : @{} };
+      return @{ @"UIAccessibilitySnapshotKeyAttributes": named ? @{ @11: [FixtureElement new] } : @{} };
     }
     // The numbers of the frame, automation type and traits attributes; 19 is a keyboard, bit 21 is focus.
     BOOL focused = [captureScenario isEqual:@"keyboard-focused-input"];
@@ -201,7 +201,7 @@ static id snapshot(id element, NSDictionary *options, NSError **error)
   if ([captureScenario hasPrefix:@"duo-"]) {
     // The dimming view's interaction probe is the last native read, after the acquisition's proof.
     BOOL dimming = [captureScenario isEqual:@"duo-folded-at-final-proof"];
-    if (dimming && [options[@"maxDepth"] isEqual:@0]) return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @YES } };
+    if (dimming && [options[@"maxDepth"] isEqual:@0]) return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @9: @YES } };
     return @{ @"UIAccessibilitySnapshotKeyAttributes": dimming ? @{ @0: @"UIDimmingView", @2: @"fixture app" } : @{ @2: @"fixture app" },
               @"UIAccessibilitySnapshotKeyElement": element,
               @"UIAccessibilitySnapshotKeyChildren": @[ @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @6: [NSObject new] },
@@ -275,10 +275,11 @@ static NSNumber *attributeNumber(NSString *name)
   if ([name isEqual:@"kAXXCParameterizedAttributeUserTestingSnapshotParameterized"]) return [captureScenario isEqual:@"client-attribute-missing"] ? nil : @95006;
   if ([name isEqual:@"kAXXCAttributeChildren"]) return @(childrenAttributeNumber);
   NSArray *attributes = @[@"ElementType", @"ElementBaseType", @"Label", @"Value", @"PlaceholderValue",
-                          @"Identifier", @"Frame", @"AutomationType", @"Traits"];
+                          @"Identifier", @"Frame", @"AutomationType", @"Traits",
+                          @"IsUserInteractionEnabled", @"VisiblePoint", @"ResponderElement"];
   for (NSUInteger i = 0; i < attributes.count; ++i)
     if ([name isEqual:[@"kAXXCAttribute" stringByAppendingString:attributes[i]]]) return @(i);
-  return @0;
+  return nil;
 }
 // The app window's own box, which turns with the interface while the AXRuntime frames stay upright.
 static CGRect fixtureWindowFrame;

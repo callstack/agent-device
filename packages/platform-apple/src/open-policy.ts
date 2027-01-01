@@ -148,7 +148,6 @@ export async function settleAppleOpen(
   localIosSimulator: boolean,
   launch: Readonly<{
     observation?: LaunchObservationPort;
-    nativeLaunchPid?: number;
     answerConfirmation?: () => Promise<LaunchConfirmationAttempt>;
     redispatchLaunchUrl?: () => Promise<void>;
     /** The device may hold this launch behind a confirmation that nothing here can read. */
@@ -158,13 +157,7 @@ export async function settleAppleOpen(
 ): Promise<LaunchConfirmationOutcome | LaunchConfirmationAbsent | undefined> {
   const startedAtMs = Date.now();
   const observe = async () =>
-    await observeLaunchedApp(
-      binding,
-      input,
-      localIosSimulator,
-      launch.observation,
-      launch.nativeLaunchPid,
-    );
+    await observeLaunchedApp(binding, input, localIosSimulator, launch.observation);
   let observed = await observe();
   let report: LaunchConfirmationOutcome | undefined;
   let probeFailure: LaunchConfirmationProbeFailure | undefined;
@@ -369,14 +362,8 @@ async function observeLaunchedApp(
   input: OpenApplicationInput,
   localIosSimulator: boolean,
   observation: LaunchObservationPort | undefined,
-  nativeLaunchPid?: number,
 ): Promise<LaunchObservation | undefined> {
   if (!localIosSimulator || !hasSimulatorBridge(binding.device)) return undefined;
   if (!observation || !input.appBundleId) return undefined;
-  return await observation.awaitObservable(
-    binding.device,
-    input.appBundleId,
-    binding.signal,
-    nativeLaunchPid,
-  );
+  return await observation.awaitObservable(binding.device, input.appBundleId, binding.signal);
 }

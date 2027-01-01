@@ -10,7 +10,6 @@ import { setAppleRunnerHostEnvironment } from './core/runner-owner-state.ts';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import {
   COMING_UP,
-  coldSimulatorLifecycleHost,
   LAUNCH_URL,
   launchUrlInput,
   launchUrlSimulator,
@@ -20,7 +19,6 @@ import {
   simulatorHost,
   tvOsSimulator,
 } from './lifecycle.fixtures.ts';
-import { ensureAppleReady } from './readiness/runtime.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
 import { bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
 import { createApplePlatformRuntime } from './runtime.ts';
@@ -172,43 +170,6 @@ test.for([
   expect(timing.runnerPrewarmScheduled).toBeUndefined();
 });
 
-test.for([
-  ['app', openInput(), 4242],
-  ['URL', launchUrlInput(), undefined],
-] as const)(
-  'native %s open scopes the initial ownership wait to the launch',
-  async ([, request, pid]) => {
-    const { host } = simulatorHost({ events: [] });
-    const interactor = await host.localInteractors.resolve(simulator, {});
-    vi.mocked(interactor.open).mockResolvedValue({ launchedPid: 4242 });
-    const signal = new AbortController().signal;
-    const awaitObservable = vi.fn(async () => OBSERVABLE);
-    const lifecycle = bindAppleApplicationLifecycle({
-      host,
-      device: simulator,
-      signal,
-      observation: { awaitObservable },
-    });
-    await lifecycle.openApplication(request);
-    expect(awaitObservable).toHaveBeenCalledWith(simulator, request.appBundleId, signal, pid);
-  },
-);
-
-test('close terminates the app natively', async () => {
-  const events: string[] = [];
-  const { host } = simulatorHost({ events });
-  await bindAppleApplicationLifecycle({
-    host,
-    device: simulator,
-    signal: new AbortController().signal,
-  }).closeApplication({
-    appBundleId: 'com.example.app',
-    positionals: ['com.example.app'],
-    execution: {},
-  } as never);
-  expect(events).toEqual(['close']);
-});
-
 test('a launch URL that may be held reports the unread prompt without asking the runner', async () => {
   const { lifecycle, events } = launchUrlSimulator(async () => ({}), [COMING_UP]);
   const outcome = await lifecycle.openApplication(launchUrlInput());
@@ -218,34 +179,6 @@ test('a launch URL that may be held reports the unread prompt without asking the
   });
   // `release` only stops a speculative runner; no alert leg and no second launch follows the open.
   expect(events).toEqual(['release', `open ${LAUNCH_URL}`, 'observe unobservable']);
-});
-
-test('a cold boot warms no runner cache', async () => {
-  const warmups = async () => {
-    const { host } = coldSimulatorLifecycleHost();
-    const keepHot = vi.fn();
-    const prewarmRunnerCache = vi.fn(async () => {});
-    const observed: PlatformRuntimeHost = {
-      ...host,
-      appleApplications: { ...host.appleApplications, prewarmRunnerCache },
-      deviceReadiness: {
-        ...host.deviceReadiness,
-        appleAutomation: { ...host.deviceReadiness.appleAutomation, keepHot },
-      },
-    };
-    await bindAppleApplicationLifecycle({
-      host: observed,
-      device: { ...simulator, booted: false },
-      signal: new AbortController().signal,
-    }).prepareApplicationOpen({ prewarmRunnerOnColdBoot: true, execution: {} } as never);
-    await ensureAppleReady(observed, simulator, new AbortController().signal);
-    return { keepHot: keepHot.mock.calls.length, cache: prewarmRunnerCache.mock.calls.length };
-  };
-  expect(await warmups()).toEqual({ keepHot: 0, cache: 0 });
-  setMode(undefined);
-  const defaults = await warmups();
-  expect(defaults.keepHot).toBeGreaterThan(0);
-  expect(defaults.cache).toBe(1);
 });
 
 function snapshots(
@@ -294,14 +227,6 @@ test('a missing bridge route cannot send a native-only read to the runner', asyn
     },
   });
   expect(resolve).not.toHaveBeenCalled();
-});
-
-test('an ordinary snapshot comes from the bridge', async () => {
-  const { captureSnapshot, runner } = snapshots(sourceReturning(bridgeAcquisition()));
-  await expect(captureSnapshot(input)).resolves.toMatchObject({
-    producer: 'simulator-ax-bridge',
-  });
-  expect(runner).not.toHaveBeenCalled();
 });
 
 test.for([

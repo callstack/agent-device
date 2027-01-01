@@ -84,7 +84,7 @@ test.for([
     'a session prewarm without a health check',
     () => prewarmIosRunnerSession(simulator, { propagateError: true, healthCheck: false }),
   ],
-  ['a cache prewarm', () => prewarmAppleRunnerCache(simulator, { propagateError: true })],
+  ['an explicit cache prewarm', () => prewarmAppleRunnerCache(simulator, { propagateError: true })],
   ['a build with no device', () => buildAppleRunnerCacheWithoutDevice({ timeoutMs: 1_000 })],
 ] as const)('%s is refused before any process starts', async ([_name, run]) => {
   await withCountedTools(async () => {
@@ -123,4 +123,11 @@ test('a provider keeps its own runner for a simulator', async () => {
   );
   expect(runCommand).toHaveBeenCalledOnce();
   expect(launches).toEqual([]);
+});
+
+test('a speculative cache prewarm skips the local build in native-only mode', async () => {
+  await withCountedTools(async () => {
+    await prewarmAppleRunnerCache(simulator);
+    expect(launches).toEqual([]);
+  });
 });

@@ -65,7 +65,9 @@ These captures have no source in this mode:
 
 - An app with visible remote content, such as a web view (`remote-content-boundary`).
 - A registered system surface, or its host process that outlives its sheet (`system-surface-presented`).
-- An app under a system alert or another foreground owner (`foreground-owner-unverified`).
+- No primary foreground owner (`foreground-owner-unavailable`).
+- A system alert or another foreground owner over the app (`foreground-owner-unverified`).
+- A change of foreground owner during capture (`foreground-owner-changed`).
 - An app in an iPadOS window (`app-window-not-full-screen`).
 - An app whose orientation differs from its window geometry (`window-coordinate-space-unresolved`).
 - SpringBoard, observe-only, and custom-action captures.
@@ -76,7 +78,7 @@ Check the Simulator for a prompt before you retry the URL.
 
 Both modes allow up to three seconds for a cold automation client or an empty primary owner to register.
 A different owner normally has one second to give way.
-Only a direct native-only launch with the expected process ID can use the registration window for that transition.
+In native-only mode, a launch can use the registration window while SpringBoard still owns the screen.
 A change during acquisition always uses the shorter deadline.
 
 `isNativeOnlyIosSimulator` in `packages/platform-apple/src/simulator-native-only.ts` owns the mode.

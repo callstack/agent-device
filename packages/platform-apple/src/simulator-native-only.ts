@@ -28,27 +28,6 @@ const NATIVE_ONLY_SIMULATOR_REASONS = {
 
 const NATIVE_ONLY_HINT = `The daemon runs with ${NATIVE_ONLY_ENV}, which never starts the XCTest runner. Use a daemon with another --state-dir that starts without it.`;
 
-/**
- * Operations the demand table assigns to the runner that a local simulator serves without one:
- * `simctl recordVideo`, `xctrace` and host process reads, `simctl openurl`, and a text observation
- * that answers `found: false` with no live runner, so the caller reads the bridge tree. A native
- * route for another operation adds its name here.
- */
-const NATIVELY_SERVED_RUNNER_OPERATIONS: ReadonlySet<RuntimeOperationName> = new Set([
-  'findText',
-  'triggerAppEvent',
-  'perfFrames',
-  'perfMemorySample',
-  'perfMemorySnapshot',
-  'perfNativeCaptureStart',
-  'perfNativeCaptureReattach',
-  'perfNativeCaptureCleanup',
-  'perfProfileReport',
-  'screenRecordingStart',
-  'screenRecordingReattach',
-  'screenRecordingCleanup',
-]);
-
 /** Screenshots come from the framebuffer reader or `simctl`; `--capture-backend runner` is refused. */
 export const NATIVE_ONLY_SCREENSHOT_BACKENDS = Object.freeze({
   captureBackends: [],
@@ -105,28 +84,11 @@ export function applyNativeOnlyOperationFacts<T extends Record<string, RuntimeOp
   return Object.fromEntries(
     Object.entries(operations).map(([operation, fact]) => [
       operation,
-      fact.available && needsRunner(operation as RuntimeOperationName)
+      fact.available && appleSimulatorOperationHost(operation as RuntimeOperationName) === 'runner'
         ? RUNNER_OPERATION_REFUSED
         : fact,
     ]),
   ) as T;
-}
-
-/** Drops the bound operations that {@link applyNativeOnlyOperationFacts} refused. */
-export function bindNativeOnlyOperations<T extends object>(device: DeviceInfo, operations: T): T {
-  if (!isNativeOnlyIosSimulator(device)) return operations;
-  return Object.fromEntries(
-    Object.entries(operations).filter(
-      ([operation]) => !needsRunner(operation as RuntimeOperationName),
-    ),
-  ) as T;
-}
-
-function needsRunner(operation: RuntimeOperationName): boolean {
-  return (
-    appleSimulatorOperationHost(operation) === 'runner' &&
-    !NATIVELY_SERVED_RUNNER_OPERATIONS.has(operation)
-  );
 }
 
 // This route leaves the bridge available after a timeout or target replacement.

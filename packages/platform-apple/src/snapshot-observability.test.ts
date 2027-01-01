@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   countDiagnosticEventsByPhase,
   withDiagnosticsScope,
@@ -6,6 +6,7 @@ import {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { simulatorAddressFor } from './core/simctl.ts';
+import { setAppleRunnerHostEnvironment } from './core/runner-owner-state.ts';
 import { createLaunchObservationProbe } from './snapshot-observability.ts';
 import type {
   SnapshotSourceFailure,
@@ -147,28 +148,18 @@ test.for([
   expect(now).toBe(limit);
 });
 
-test.for([
-  [target.pid, 'foreground-owner-unverified', 3000],
-  [target.pid + 1, 'foreground-owner-unverified', 1000],
-  [target.pid, 'foreground-owner-changed', 1000],
-] as const)('native launch PID %s bounds %s', async ([pid, code, limit]) => {
-  let now = 0;
-  const { observe } = probe([failed(code)], {
-    now: () => now,
-    sleep: async (ms) => {
-      now += ms;
-    },
-  });
-  await expect(
-    observe.awaitObservable(simulator, 'com.example.app', signal(), pid),
-  ).resolves.toEqual({
-    observation: 'unobservable',
-    proof: 'launch-transition',
-  });
-  expect(now).toBe(limit);
-});
+afterEach(() => setAppleRunnerHostEnvironment({ env: {}, cwd: process.cwd() }));
 
-test('a new native app must actually take the foreground before the probe succeeds', async () => {
+function enableNativeMode() {
+  setAppleRunnerHostEnvironment({
+    env: { AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY: '1' },
+    cwd: process.cwd(),
+  });
+}
+
+test('a native launch waits for the app to take the foreground during registration', async () => {
+  enableNativeMode();
+
   let now = 0;
   const { observe } = probe(
     [...Array(12).fill(failed('foreground-owner-unverified')), acquired()],
@@ -179,17 +170,16 @@ test('a new native app must actually take the foreground before the probe succee
       },
     },
   );
-  await expect(
-    observe.awaitObservable(simulator, 'com.example.app', signal(), target.pid),
-  ).resolves.toEqual({
+  await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
     observation: 'observable',
   });
   expect(now).toBe(1800);
 });
 
-test.for([undefined, target.pid])(
-  'an ownership miss after an AX-server miss shrinks the deadline for launch PID %s',
-  async (pid) => {
+test.each([false, true])(
+  'an ownership miss after an AX-server miss shrinks the deadline (native mode %s)',
+  async (native) => {
+    if (native) enableNativeMode();
     // AX-server window (5 s) opens at t=0; the ownership miss at t=2 s must end the wait by t=3 s,
     // not at t=5 s, so a launch-time system dialog reaches the typed fallback quickly.
     let now = 0;
@@ -208,9 +198,7 @@ test.for([undefined, target.pid])(
         },
       },
     );
-    await expect(
-      observe.awaitObservable(simulator, 'com.example.app', signal(), pid),
-    ).resolves.toEqual({
+    await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
       observation: 'unobservable',
       proof: 'launch-transition',
     });

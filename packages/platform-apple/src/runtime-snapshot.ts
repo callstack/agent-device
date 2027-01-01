@@ -1,3 +1,4 @@
+import type { SnapshotFallbackCause } from '@agent-device/capture-kit/snapshot-router';
 import {
   type CaptureSnapshotInput,
   bindLocalSnapshotInteractor,
@@ -42,6 +43,10 @@ export function bindAppleSnapshotRuntime(
     resolveInteractor: host.localInteractors.resolve,
   });
   const nativeOnly = isNativeOnlyIosSimulator(request.device);
+  const runnerSnapshot = async (input: CaptureSnapshotInput, cause: SnapshotFallbackCause) => {
+    if (nativeOnly) throw nativeOnlySnapshotRefusal(cause);
+    return await appSnapshot.captureSnapshot(input);
+  };
   // Only the routed bridge proves the foreground owner; the runner, observe-only and macOS readers
   // do not, so an owner capture never reaches them. It picks the app itself, so it names none.
   const captureForegroundOwner = async (input: CaptureSnapshotInput) => {
@@ -55,15 +60,13 @@ export function bindAppleSnapshotRuntime(
   const captureSnapshot = async (input: CaptureSnapshotInput) => {
     if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
     if (input.options?.observeOnly === true) {
-      if (nativeOnly) throw nativeOnlySnapshotRefusal({ code: 'observe-only' });
-      return await appSnapshot.captureSnapshot(input);
+      return await runnerSnapshot(input, { code: 'observe-only' });
     }
     if (
       isIosFamily(request.device) &&
       (input.options?.surface ?? input.execution?.surface) === 'springboard'
     ) {
-      if (nativeOnly) throw nativeOnlySnapshotRefusal({ code: 'springboard-surface' });
-      return await appSnapshot.captureSnapshot(input);
+      return await runnerSnapshot(input, { code: 'springboard-surface' });
     }
     const helperSurface = isMacOs(request.device)
       ? macOsHelperSurface(input.options?.surface, request.appBackend)
@@ -77,14 +80,10 @@ export function bindAppleSnapshotRuntime(
       );
     }
     if (!route) {
-      if (nativeOnly) throw nativeOnlySnapshotRefusal({ code: 'no-bridge-route' });
-      return await appSnapshot.captureSnapshot(input);
+      return await runnerSnapshot(input, { code: 'no-bridge-route' });
     }
     const signal = captureSnapshotSignal(request.signal, input);
-    return await route.capture(request.device, input, signal, async (fallbackInput, cause) => {
-      if (nativeOnly) throw nativeOnlySnapshotRefusal(cause);
-      return await appSnapshot.captureSnapshot(fallbackInput);
-    });
+    return await route.capture(request.device, input, signal, runnerSnapshot);
   };
   return Object.freeze({
     captureSnapshot,

@@ -72,11 +72,10 @@ import {
 } from '@agent-device/contracts/session';
 import { macOsDesktop } from './core/macos-desktop.ts';
 import { isMacOsLeafInstalled } from './macos-leaf.ts';
-import { applyWatchOsOperationFacts, bindWatchOsOperations } from './os/watchos/facts.ts';
+import { applyWatchOsOperationFacts } from './os/watchos/facts.ts';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import {
   applyNativeOnlyOperationFacts,
-  bindNativeOnlyOperations,
   isNativeOnlyIosSimulator,
   NATIVE_ONLY_SCREENSHOT_BACKENDS,
 } from './simulator-native-only.ts';
@@ -484,15 +483,19 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             await host.deviceShutdown.apple.shutdownTarget(request.device, request.scope.signal),
         })),
       };
+      const restricted =
+        request.device.appleOs === 'watchos' || isNativeOnlyIosSimulator(request.device);
+      const admitted: Readonly<Record<string, RuntimeOperationFact>> = facts.operations;
       return Object.freeze({
         device: logs.device,
         owner,
         facts,
         operations: Object.freeze(
-          bindNativeOnlyOperations(
-            request.device,
-            bindWatchOsOperations(request.device, facts.operations, operations),
-          ),
+          restricted
+            ? Object.fromEntries(
+                Object.entries(operations).filter(([name]) => admitted[name]?.available === true),
+              )
+            : operations,
         ),
         [Symbol.asyncDispose]: async () => await logs[Symbol.asyncDispose](),
       }) satisfies DeviceBinding<PlatformRuntimeOperations>;

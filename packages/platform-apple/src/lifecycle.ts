@@ -129,14 +129,13 @@ export function bindAppleApplicationLifecycleWithServices(
     prepareApplicationOpen: async (input) => {
       const readied = await params.host.ensureReady(device, params.signal, {
         deadlineAtMs: input.execution.startupDeadlineAtMs,
-        onColdBootStart:
-          input.prewarmRunnerOnColdBoot && !params.host.nativeOnly
-            ? () => {
-                void params.host.appleApplications
-                  .prewarmRunnerCache(device, input.execution, params.signal)
-                  .catch(() => {});
-              }
-            : undefined,
+        onColdBootStart: input.prewarmRunnerOnColdBoot
+          ? () => {
+              void params.host.appleApplications
+                .prewarmRunnerCache(device, input.execution, params.signal)
+                .catch(() => {});
+            }
+          : undefined,
         // #4791: this is the boot step `open` owns, so its answer is what the session records as boot
         // ownership. Readiness always answers it, whether or not the caller asked.
         onSimulatorBoot: input.onBootPerformance,
@@ -244,7 +243,7 @@ async function openAppleApplication(
       {
         observation,
         ...(host.nativeOnly
-          ? nativeLaunchObservation(launch, input.appBundleId, launched?.launchedPid)
+          ? { confirmationUnreadable: launch.confirmation !== undefined }
           : {
               answerConfirmation: confirmationAnswer(binding, input, launch),
               redispatchLaunchUrl: confirmationRedispatch(binding, input, launch),
@@ -264,19 +263,6 @@ async function openAppleApplication(
     }
     throw error;
   }
-}
-
-function nativeLaunchObservation(
-  launch: AppleLaunchPlan,
-  appBundleId: string | undefined,
-  launchedPid: number | undefined,
-) {
-  const direct =
-    !launch.followUpUrl && launch.positionals.length === 1 && launch.positionals[0] === appBundleId;
-  return {
-    confirmationUnreadable: launch.confirmation !== undefined,
-    nativeLaunchPid: direct ? launchedPid : undefined,
-  };
 }
 
 async function closeAppleApplicationForRelaunch(

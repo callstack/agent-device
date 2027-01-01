@@ -10,6 +10,7 @@ import type {
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import { normalizeError } from '@agent-device/kernel/errors';
+import { isNativeOnlyIosSimulator } from './simulator-native-only.ts';
 import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
 import {
   isSimulatorTargetDiscoveryPending,
@@ -47,7 +48,6 @@ export type LaunchObservationPort = Readonly<{
     device: DeviceInfo,
     appBundleId: string,
     signal: AbortSignal,
-    nativeLaunchPid?: number,
   ): Promise<LaunchObservation>;
 }>;
 
@@ -86,23 +86,21 @@ export function hasSimulatorBridge(device: DeviceInfo): boolean {
   return device.platform === 'apple' && isHandheldAppleSimulator(device);
 }
 
-// During a direct launch SpringBoard can stay primary while the app registers. After
-// acquisition starts, a change of owner must use the shorter transition deadline.
-function launchDeadline(nativeLaunchPid: number | undefined) {
+// SpringBoard can stay primary during native startup. Once acquisition starts, a
+// different foreground owner gets only the normal transition window.
+function launchDeadline(registering: boolean) {
   let deadline = Number.POSITIVE_INFINITY;
-  return (pid: number, code: string, now: number) => {
-    if (
-      pid !== nativeLaunchPid ||
-      (code !== 'foreground-owner-unverified' &&
-        code !== 'foreground-owner-unavailable' &&
-        code !== 'automation-mode-unavailable')
-    ) {
-      nativeLaunchPid = undefined;
-    }
+  return (code: string, now: number) => {
     const windowMs =
-      nativeLaunchPid === undefined
-        ? LAUNCH_TRANSITION_WINDOW_MS.get(code)
-        : FOREGROUND_OWNER_REGISTRATION_WINDOW_MS;
+      registering && code === 'foreground-owner-unverified'
+        ? FOREGROUND_OWNER_REGISTRATION_WINDOW_MS
+        : LAUNCH_TRANSITION_WINDOW_MS.get(code);
+    if (
+      code !== 'foreground-owner-unverified' &&
+      code !== 'foreground-owner-unavailable' &&
+      code !== 'automation-mode-unavailable'
+    )
+      registering = false;
     if (windowMs === undefined) return undefined;
     deadline = Math.min(deadline, now + windowMs);
     return deadline;
@@ -119,9 +117,9 @@ export function createLaunchObservationProbe(
 ): LaunchObservationPort {
   const hint = deriveIosCaptureHint(createIosSnapshotRequest({ depth: 1, interactiveOnly: true }));
   return Object.freeze({
-    awaitObservable: async (device, appBundleId, signal, nativeLaunchPid) => {
+    awaitObservable: async (device, appBundleId, signal) => {
       if (!hasSimulatorBridge(device)) return { observation: 'not-eligible' };
-      const deadlineFor = launchDeadline(nativeLaunchPid);
+      const deadlineFor = launchDeadline(isNativeOnlyIosSimulator(device));
       for (;;) {
         const resolved = await resolveLaunchedTarget(
           deps.resolveTarget,
@@ -151,7 +149,7 @@ export function createLaunchObservationProbe(
         signal.throwIfAborted();
         const { kind, code } = outcome.failure;
         const now = deps.clock.now();
-        const deadline = deadlineFor(target.pid, code, now);
+        const deadline = deadlineFor(code, now);
         if (deadline === undefined) return probeFailed({ source: 'bridge', kind, code });
         if (now >= deadline) return { observation: 'unobservable', proof: 'launch-transition' };
         await deps.clock.sleep(Math.min(OBSERVATION_POLL_MS, deadline - now), signal);
