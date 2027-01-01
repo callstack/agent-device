@@ -27,7 +27,10 @@ import { INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operat
 import { bindAdmittedProviderInteractorOperations } from '@agent-device/contracts/interactor-operation-binding';
 import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
-import { availableApplicationLifecycleOperations } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  availableApplicationLifecycleOperations,
+  type CloseApplicationInput,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   bindDirectApplicationLifecycle,
   bindProviderApplicationLifecycleInteractor,
@@ -60,12 +63,18 @@ const permissionOtherAppUnavailable = unavailableFact(
   'ADC changes permissions only for the session app. Open the app first, and name no other app.',
 );
 
-/** The reverse ends with the device connection, so a release that finds none has nothing to retry. */
+/** Cleanup of an ending session must not fail only because the device connection is gone. */
 function toleratesEndedConnection(error: unknown) {
   if (isReconnecting(error)) return;
   if (error instanceof AppError && error.details?.reason === LEASE_REASONS.connectionClosed.reason)
     return;
   throw error;
+}
+
+function endsOnlyTheSession(input: CloseApplicationInput) {
+  const { endingSession, ensureReady, mode, positionals, appBundleId } = input;
+  if (!endingSession || ensureReady || mode === 'kill') return false;
+  return positionals.every((app) => app === appBundleId);
 }
 
 export async function createPlatformOwner(
@@ -210,12 +219,7 @@ export async function createPlatformOwner(
           facts,
           operations: {
             async closeApplication(input) {
-              if (
-                !input.endingSession ||
-                input.ensureReady ||
-                input.mode === 'kill' ||
-                input.positionals.some((app) => app !== input.appBundleId)
-              ) {
+              if (!endsOnlyTheSession(input)) {
                 throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
                   reason: LEASE_REASONS.connectionClosed.reason,
                 });
@@ -279,20 +283,22 @@ export async function createPlatformOwner(
       const lifecycle: typeof direct = {
         ...direct,
         applyRuntimeHints: metro.applyRuntimeHints,
-        clearRuntimeHints: metro.clearRuntimeHints,
+        clearRuntimeHints: async (input) => {
+          const clearing = metro.clearRuntimeHints(input);
+          await (input.endingSession ? clearing.catch(toleratesEndedConnection) : clearing);
+        },
+        closeApplication: async (input) => {
+          const closing = direct.closeApplication(input);
+          await (endsOnlyTheSession(input) ? closing.catch(toleratesEndedConnection) : closing);
+        },
         prepareApplicationOpen: async (input) => {
           await direct.prepareApplicationOpen(input);
           return {
             startMetroForward: async (port: number) => {
               const release = await metro.forward(port);
-              // The second command also keeps a reconnect from setting the reverse again.
-              const forget = () =>
-                adb.exec(['reverse', '--remove', `tcp:${port}`], { allowFailure: true });
               return async () => {
-                await release().catch(async (error: unknown) => {
-                  toleratesEndedConnection(error);
-                  await forget().catch(toleratesEndedConnection);
-                });
+                session.reverses.delete(`tcp:${port}`);
+                await release().catch(toleratesEndedConnection);
               };
             },
           };

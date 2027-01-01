@@ -16,7 +16,7 @@ import {
   providerRuntimeInstance,
 } from '@agent-device/contracts/platform-runtime';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
-import { createAdbProvider } from './adb.ts';
+import { createAdbProvider, type Reverses } from './adb.ts';
 import type { AndroidClipboardShellSupport } from '@agent-device/contracts/android-clipboard-support';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import { matchesPlatformSelector, type DeviceInfo } from '@agent-device/kernel/device';
@@ -44,6 +44,7 @@ type LeaseSession = { leaseId: string; device: DeviceInfo };
 export type AdcSession = LeaseSession & {
   socketSpec: string;
   adb: AndroidAdbProvider;
+  reverses: Reverses;
   clipboard:
     | { kind: 'unprobed' }
     | { kind: 'probing'; pending: Promise<AndroidClipboardShellSupport> }
@@ -371,6 +372,7 @@ export function createRegistration(
           socketSpec: tunnel.socketSpec,
           device,
           adb,
+          reverses: tunnel.reverses,
           clipboard: { kind: 'unprobed' },
         },
         retire: () => android.closeAdbRoute(route),

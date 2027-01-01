@@ -104,7 +104,10 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
   };
   const open = vi.fn();
   const android = fakeAndroidHost({
-    createLeaseInteractor: vi.fn().mockReturnValue({ open }),
+    createLeaseInteractor: vi.fn((_device, adb) => ({
+      open,
+      close: async () => void (await adb.exec(['shell', 'am', 'force-stop', 'app'])),
+    })) as never,
     bindRuntimeHints: vi.fn().mockReturnValue(hints),
   });
   const { runtime, platformModule } = createRegistration(config, {}, android);
@@ -186,6 +189,18 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     await expect(inspect()).rejects.toBe(reconnecting);
     await expect(cleanupAfterLoss()).resolves.toBeUndefined();
     expect([...reverses.keys()]).toEqual(['tcp:9000']);
+    hints.clearRuntimeHints.mockImplementation(inspect);
+    const close = { positionals: [app], appBundleId: app, surface: 'app', execution: {} } as const;
+    const ending = { ...close, endingSession: true } as const;
+    await operations.closeApplication!(ending);
+    await operations.clearRuntimeHints!({ appId: app, values, endingSession: true });
+    for (const kept of [
+      operations.closeApplication!(close),
+      operations.closeApplication!({ ...ending, mode: 'kill' }),
+      operations.closeApplication!({ ...ending, positionals: ['com.example.other'] }),
+      operations.clearRuntimeHints!({ appId: app, values }),
+    ])
+      await expect(kept).rejects.toBe(reconnecting);
     // The lease can also end while the reconnect is still running.
     closed.abort();
     await vi.waitFor(() => expect(android.closeAdbRoute).toHaveBeenCalledOnce());

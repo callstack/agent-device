@@ -219,14 +219,17 @@ it.skipIf(process.platform === 'win32')(
 
     await provider.exec(['reverse', '--no-rebind', 'tcp:8081', 'tcp:8082']);
     await provider.exec(['reverse', 'tcp:9000', 'tcp:9000']);
-    await provider.exec(['reverse', '--remove', 'tcp:9000']);
-    const command = ['reverse', '--no-rebind', 'tcp:8081', 'tcp:8082'];
-    expect([...connection.reverses]).toEqual([['tcp:8081', command]]);
-    // A release without a connection is not restored later.
-    socket.mockImplementation(() => {
-      throw new Error('reconnecting');
-    });
-    await expect(provider.exec(['reverse', '--remove', 'tcp:8081'])).rejects.toThrow();
-    expect(connection.reverses.size).toBe(0);
+    await provider.exec(['reverse', '--list']);
+    const recorded = [
+      ['tcp:8081', ['reverse', '--no-rebind', 'tcp:8081', 'tcp:8082']],
+      ['tcp:9000', ['reverse', 'tcp:9000', 'tcp:9000']],
+    ];
+    expect([...connection.reverses]).toEqual(recorded);
+    // The device accepts this reverse, but the connection drops before the command ends.
+    for (const options of [{}, { allowFailure: true }]) {
+      const late = interrupt(provider.exec(['reverse', 'tcp:7000', 'tcp:7000'], options));
+      await expect(late).rejects.toMatchObject({ details });
+    }
+    expect([...connection.reverses]).toEqual(recorded);
   },
 );

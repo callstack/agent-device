@@ -38,7 +38,7 @@ const CONNECTION_DROPPED: AndroidAdbFailureClassification = {
   retriable: true,
 };
 
-/** The `adb reverse` command behind each port reverse, by device endpoint. */
+/** The `adb reverse` commands that a new connection runs again, by device endpoint. */
 export type Reverses = Map<string, readonly string[]>;
 /** The connection that the provider runs on. `link` changes when it drops. */
 type AdbConnection = Readonly<{ link: object; reverses: Reverses }>;
@@ -93,9 +93,6 @@ export function createAdbProvider(
       throw new AppError('INVALID_ARGS', 'This Android lease owns its ADB server.');
     requireManagedAndroidAdbCommand(command);
     const selected = requireManagedAndroidAdbSerial(target, serial);
-    // Before the connection check, so a release without a connection still prevents a restore.
-    if (command[0] === 'reverse' && command[1] === '--remove')
-      connection?.reverses.delete(command[2] ?? '');
     const socketSpec = socket();
     const argv = serializeAndroidAdbInvocation({
       target: { ...selected, hostGlobals: ['-L', socketSpec] },
@@ -114,8 +111,13 @@ export function createAdbProvider(
       try {
         const result = await withCommandHost(scope, terminal);
         if (result.exitCode === 0) {
-          const [device, host] = command.slice(1).filter((arg) => !arg.startsWith('--'));
-          if (command[0] === 'reverse' && device && host) connection?.reverses.set(device, command);
+          const [name, ...rest] = command;
+          const [device, host] = rest.filter((arg) => !arg.startsWith('--'));
+          if (!connection || name !== 'reverse' || !device || !host) return result;
+          // The reverse ended with the connection that it was set on.
+          if (connection.link !== link)
+            throw new AppError('COMMAND_FAILED', 'The device connection dropped.');
+          connection.reverses.set(device, command);
           return result;
         }
         const failure = failureOf(result);

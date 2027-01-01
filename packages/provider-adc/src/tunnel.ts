@@ -46,7 +46,6 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
   const clientPath = path.join(directory, 'client');
   const socketSpec = 'localfilesystem:' + clientPath;
   const serial = 'localfilesystem:' + devicePath;
-  /** The `adb reverse` commands that a new connection runs again, by device endpoint. */
   const reverses: Reverses = new Map();
   const run = (args: readonly string[], signal: AbortSignal, timeout?: number) =>
     exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal, timeout });

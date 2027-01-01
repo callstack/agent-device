@@ -49,7 +49,7 @@ if (args.includes('nodaemon')) {
       if (!fs.existsSync(fault)) {
         answered = true;
         hangUp = () => device.destroy();
-        upload = () => device.write(Buffer.alloc(48 * 1024 * 1024));
+        upload = () => device.write(Buffer.alloc(16 * 1024 * 1024));
         return online.resolve();
       }
       const kind = fs.readFileSync(fault, 'utf8');
@@ -386,7 +386,7 @@ unix(
 );
 
 unix(
-  'keeps a connection that takes only 128 KB of a full send queue per probe',
+  'keeps a connection that takes only 32 KB of a full send queue per probe',
   async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const adc = await phone((handshake) => (handshake === 1 ? 'accept' : 'busy'));
@@ -402,8 +402,9 @@ unix(
       ws!.pause();
       await adc.adb('upload');
       await probe(12, async () => {
-        allowance = 128 * 1024;
-        ws!.resume();
+        allowance += 32 * 1024;
+        // One read can take 64 KB, which uses up two probes.
+        if (allowance > 0) ws!.resume();
         await vi.waitFor(() => expect(allowance).toBeLessThanOrEqual(0), 4000);
       });
       expect(adc.answers).toEqual(['accept']);

@@ -320,6 +320,8 @@ export type OpenApplicationOutcome = OpenApplicationOutcomeBase &
 export type RuntimeHintsApplicationInput = Readonly<{
   appId?: string;
   values: RuntimeHintValues;
+  /** Only session teardown may skip a clear while a provider has no device connection. */
+  endingSession?: true;
 }>;
 
 /** Native close dispatch; target omission means the platform's session-level close semantics. */

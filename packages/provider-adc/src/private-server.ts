@@ -25,7 +25,8 @@ const RECONNECT_PAUSE_MS = 500;
 const RESUME_MS = 30_000;
 const PROBE_MS = 5_000;
 const SILENT_PROBES = 5;
-const PING_BYTES = 256 * 1024;
+// A read from a local socket returns at most 64 KiB, so less than 128 KiB separates two pings.
+const PING_BYTES = 64 * 1024;
 
 type Resume = (signal: AbortSignal) => Promise<void>;
 /** The connection to the device. `dial` is its newest attempt, and aborting it ends that attempt. */
