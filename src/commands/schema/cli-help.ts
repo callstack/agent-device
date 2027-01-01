@@ -143,7 +143,7 @@ ${WAIT_FAILURE_CONTRACT}
   wait stable [quietMs] [timeoutMs] (defaults 500/10000) is the fallback for open/relaunch/navigation, or an intentionally-unsettled mutation -- not after a --settle whose diff already shows the change. Ambiguous find: add --first or --last.
 
 Navigation:
-  Pick a coordinate gesture point near the target's center, away from edges/tab bars/nav bars/the home indicator (those trigger system navigation); macOS context menus are secondary clicks (help macos). Action sheets/menus/camera screens are normal UI: snapshot -i, press by label/ref, handle permission sheets via UI/alert. If back is ambiguous, prefer a nav/back ref, tab-bar ref, or deep link over repeating it.
+  Pick a coordinate gesture point near the target's center, away from edges/tab bars/nav bars/the home indicator (system navigation); macOS context menus are secondary clicks (help macos). Action sheets/menus/camera screens are normal UI: snapshot -i, press by label/ref, handle permission sheets via UI/alert. If the app needs a photo, run media add <path> before opening the picker. Ambiguous back: use a nav/back ref, tab-bar ref, or deep link.
 
 Validation and evidence:
   Nearby mutation diff: diff snapshot -i; with no prior snapshot it initializes the baseline (zero changes) instead of failing.
