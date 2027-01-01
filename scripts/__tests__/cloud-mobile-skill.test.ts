@@ -7,10 +7,13 @@ test('cloud-mobile checks ownership, caps one booking and disconnects the same s
     new URL('../../skills/cloud-mobile/SKILL.md', import.meta.url),
     'utf8',
   );
-  const commands = [...skill.matchAll(/(?:^|`)(agent-device [^`\n]+)/gm)].map((match) => match[1]);
+  const commands = [...skill.matchAll(/(?:^|`)(agent-device [^`\n]+)/gm)].map(
+    (match) => match[1] ?? '',
+  );
   const bookings = commands.filter((line) => line.startsWith('agent-device connect cloud --'));
   assert.equal(bookings.length, 1);
   const [booking] = bookings;
+  assert.ok(booking);
   const before = commands.slice(0, commands.indexOf(booking));
   assert.ok(
     before.includes('agent-device connect cloud list --platform "$platform" --live --json'),
