@@ -194,6 +194,7 @@ unix('scopes the leased phone to its lease and removes its private server on rel
     const device = inventory?.[0];
     if (!device) throw new Error('No leased device');
     expect(allocated?.device).toEqual(device);
+    expect(device.name).toBe('ADC HarmonyOS phone');
     expect(device).toMatchObject({ platform: 'harmonyos', target: 'mobile', booted: true });
     expect(oh.authorized).toEqual(['Bearer ' + token]);
     expect(await oh.echoed()).toBe('HDC bytes');

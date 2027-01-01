@@ -160,22 +160,25 @@ test.each([
   },
 );
 
-test('requests the ADC OpenHarmony profile with its own OS version', () => {
+test.each([
+  ['openharmony-phone', '7.0', 'OpenHarmony 7.0'],
+  ['harmonyos-next-phone', '6.0', 'HarmonyOS 6.0'],
+])('requests the ADC %s profile with its own OS version', (device, osVersion, os) => {
   const request = readCloudSessionRequest({
     help: false,
     json: false,
     version: false,
     vendor: 'adc',
     platform: 'harmonyos',
-    device: 'openharmony-phone',
-    osVersion: '7.0',
+    device,
+    osVersion,
     needs: 'device-eu',
   });
   expect(request).toMatchObject({
     platform: 'harmonyos',
-    device: 'openharmony-phone',
+    device,
     vendor: 'adc',
-    os: 'OpenHarmony 7.0',
+    os,
     needs: ['device-eu'],
   });
 });
