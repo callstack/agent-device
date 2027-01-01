@@ -53,6 +53,7 @@ Some shared steps use other screen coordinates or waits on Android. The `on.andr
 | `push` | Not timed: the fixture has no notification authorization. | lifecycle (adb broadcast) |
 | `telephony` | Not timed: the simulator refuses calls and SMS. | lifecycle (`telephony sms`) |
 | `media` | Not timed: every run would leave a photo in the gallery. | Same reason. |
+| `mic` | The fixture does not listen to the microphone, so there is no outcome to wait on. | Microphone input works only on a local iOS Simulator. |
 | `shake` | Not timed: the fixture handles no shake. | Same reason. |
 | `lock-screen` | Not timed: a locked screen covers the fixture for every step after it. | Same reason. |
 | `snapshot` | home-reads: `snapshot-forced-tree` | heavy-feed: `snapshot-raw-one-shot` |
