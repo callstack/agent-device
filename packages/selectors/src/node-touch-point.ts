@@ -264,6 +264,25 @@ export function describeTapBesideFloatingBar(
   };
 }
 
+/**
+ * Why a delivered tap may have had no effect. A disabled target is pressed anyway, because some apps
+ * draw a control as disabled and still handle its touch.
+ */
+export function describeTouchRisk(
+  targets: readonly { node?: SnapshotNode; point?: Point }[],
+  jitterPx = 0,
+): { warningReason?: TouchWarningReason; warning?: string } {
+  if (!targets.some(({ node }) => node?.enabled === false)) {
+    return describeTapBesideFloatingBar(targets, jitterPx);
+  }
+  return {
+    warningReason: 'target_disabled',
+    warning:
+      'The target is disabled, so the app may have ignored this touch. ' +
+      'If nothing changed, enable it first, take a fresh snapshot -i, and retry.',
+  };
+}
+
 /** `details.ref` is the bare ref body on every reason; the blocked-target label keeps its `@`. */
 function bareTargetDetails(
   details: { ref: string } | { selector: string },

@@ -8,9 +8,12 @@ import type {
   ResolvedTarget,
 } from '@agent-device/contracts/interaction';
 import { AppError } from '@agent-device/kernel/errors';
-import { describeTapBesideFloatingBar } from '@agent-device/selectors/node-touch-point';
+import {
+  describeTapBesideFloatingBar,
+  describeTouchRisk,
+} from '@agent-device/selectors/node-touch-point';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
-import type { Point } from '@agent-device/kernel/snapshot';
+import { findNodeByRef, normalizeRef, type Point } from '@agent-device/kernel/snapshot';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
 import { isFillableType } from '@agent-device/contracts/snapshot';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
@@ -216,7 +219,7 @@ async function tapCommand(
     atRest,
     {
       ...atRest,
-      ...describeTapBesideFloatingBar([atRest], options.jitterPx),
+      ...describeTouchRisk([atRest], options.jitterPx),
       ...(formattedBackendResult ? { backendResult: formattedBackendResult } : {}),
     },
     observation,
@@ -344,7 +347,7 @@ async function tapRefPlanCommand(
     finalTarget,
     {
       ...finalTarget,
-      ...describeTapBesideFloatingBar(
+      ...describeTouchRisk(
         members.map((member) => member.atRest),
         options.jitterPx,
       ),
@@ -400,13 +403,18 @@ async function maybeTapRefTarget(
   // backend fast path can silently "succeed", so errors must be raised here).
   // No snapshot / no usable rect → no-op; never adds a capture round trip.
   const { tapTarget } = runtime.backend;
-  return await dispatchNativeRefInteraction(
+  // Read before the dispatch, from the snapshot the ref names; a node without a rect counts too.
+  const session = await runtime.sessions.get(options.session ?? 'default');
+  const ref = normalizeRef(options.target.ref) ?? '';
+  const node = findNodeByRef(session?.snapshot?.nodes ?? [], ref) ?? undefined;
+  const dispatched = await dispatchNativeRefInteraction(
     runtime,
     options,
     options.target,
     action,
     async (context, refTarget) => await tapTarget(context, refTarget),
   );
+  return { ...dispatched, ...describeTouchRisk([{ node }]) };
 }
 
 async function maybeFillRefTarget(

@@ -174,8 +174,8 @@ type InteractionExtra = {
 };
 
 const touchWarningReasonSchema = enumSchema(
-  ['floating_bar_may_take_touch'],
-  'Why a delivered touch may have missed its target.',
+  ['floating_bar_may_take_touch', 'target_disabled'],
+  'Why a delivered touch may have had no effect.',
 );
 
 /**

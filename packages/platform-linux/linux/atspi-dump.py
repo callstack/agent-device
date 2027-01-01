@@ -171,7 +171,12 @@ def traverse_node(accessible, depth, parent_index, ctx, app_info, window_title=N
     except Exception:
         state_set = None
 
-    enabled = has_state(state_set, Atspi.StateType.ENABLED) if state_set else None
+    # GTK4 never sets ENABLED; it sets SENSITIVE on everything that is not disabled.
+    enabled = (
+        has_state(state_set, Atspi.StateType.ENABLED) or has_state(state_set, Atspi.StateType.SENSITIVE)
+        if state_set
+        else None
+    )
     selected = has_state(state_set, Atspi.StateType.SELECTED) if state_set else None
     checked = get_checked(role_name, state_set)
     focused = has_state(state_set, Atspi.StateType.FOCUSED) if state_set else None
