@@ -43,6 +43,18 @@ export type Reverses = Map<string, readonly string[]>;
 /** The connection that the provider runs on. `link` changes when it drops. */
 type AdbConnection = Readonly<{ link: object; reverses: Reverses }>;
 
+/** Keeps the record equal to what a successful `adb reverse` command left on the device. */
+function recordReverse(command: readonly string[], reverses: Reverses, dropped: boolean) {
+  const [name, ...args] = command;
+  const [device, host] = args.filter((arg) => !arg.startsWith('--'));
+  if (name !== 'reverse' || !device) return;
+  // Only `--remove` names a device endpoint alone.
+  if (!host) reverses.delete(device);
+  // The reverse ended with the connection that it was set on.
+  else if (dropped) throw new AppError('COMMAND_FAILED', 'The device connection dropped.');
+  else reverses.set(device, command);
+}
+
 /** The transport failure behind a failed command, which adb's own output does not name. */
 function transportFailure(
   [name = '']: readonly string[],
@@ -111,13 +123,7 @@ export function createAdbProvider(
       try {
         const result = await withCommandHost(scope, terminal);
         if (result.exitCode === 0) {
-          const [name, ...rest] = command;
-          const [device, host] = rest.filter((arg) => !arg.startsWith('--'));
-          if (!connection || name !== 'reverse' || !device || !host) return result;
-          // The reverse ended with the connection that it was set on.
-          if (connection.link !== link)
-            throw new AppError('COMMAND_FAILED', 'The device connection dropped.');
-          connection.reverses.set(device, command);
+          if (connection) recordReverse(command, connection.reverses, connection.link !== link);
           return result;
         }
         const failure = failureOf(result);

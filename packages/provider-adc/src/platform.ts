@@ -295,9 +295,15 @@ export async function createPlatformOwner(
           await direct.prepareApplicationOpen(input);
           return {
             startMetroForward: async (port: number) => {
+              const { reverses } = session;
+              const endpoint = `tcp:${port}`;
+              const existing = reverses.get(endpoint);
               const release = await metro.forward(port);
+              const created = reverses.get(endpoint);
               return async () => {
-                session.reverses.delete(`tcp:${port}`);
+                // A forward can also reuse a reverse that it does not own.
+                if (created !== existing && reverses.get(endpoint) === created)
+                  reverses.delete(endpoint);
                 await release().catch(toleratesEndedConnection);
               };
             },

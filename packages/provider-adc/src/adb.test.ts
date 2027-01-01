@@ -219,6 +219,8 @@ it.skipIf(process.platform === 'win32')(
 
     await provider.exec(['reverse', '--no-rebind', 'tcp:8081', 'tcp:8082']);
     await provider.exec(['reverse', 'tcp:9000', 'tcp:9000']);
+    await provider.exec(['reverse', 'tcp:9001', 'tcp:9001']);
+    await provider.exec(['reverse', '--remove', 'tcp:9001']);
     await provider.exec(['reverse', '--list']);
     const recorded = [
       ['tcp:8081', ['reverse', '--no-rebind', 'tcp:8081', 'tcp:8082']],

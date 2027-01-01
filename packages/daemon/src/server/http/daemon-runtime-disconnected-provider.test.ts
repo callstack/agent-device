@@ -216,6 +216,7 @@ test('expiry clears the hints for the app they were set for once across cleanup 
     expect(clearRuntimeHints).toHaveBeenCalledExactlyOnceWith({
       appId: 'com.example.bound',
       values: { metroHost: 'scoped.example', metroPort: '8082' },
+      endingSession: true,
     });
   } finally {
     await closeProviderDaemon(runtime);
