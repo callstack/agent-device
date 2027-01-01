@@ -2,11 +2,11 @@
 title: ADC
 ---
 
-ADC provides Android phones and Android TVs, and [OpenHarmony phones](#openharmony-through-devicerouter) through DeviceRouter. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
+ADC provides Android phones and Android TVs, and [OpenHarmony phones](#openharmony-through-devicerouter) through DeviceRouter. ADC devices are virtual devices, not physical phones. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
 
 The private server sets `ADB_BURST_MODE=1` regardless of your shell setting. When both ends support `delayed_ack`, ADB can send multiple chunks of an APK before waiting for a reply. This setting leaves your local ADB server unchanged.
 
-`settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` needs an emulator and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Other settings are unavailable on ADC devices.
+`settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` is not supported on ADC devices and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Use an Android emulator for it. Other settings are unavailable on ADC devices.
 
 The Android features on this page require version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Install the ADC plugin from npm.
 
