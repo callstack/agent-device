@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { MaestroReplayPlanStep } from './replay-plan-types.ts';
 import { canonicalJson } from './shared.ts';
 
 export function computeMaestroReplayPlanDigest(plan: {
@@ -6,7 +7,7 @@ export function computeMaestroReplayPlanDigest(plan: {
   readonly target?: string;
   readonly runtimeHints?: Readonly<Record<string, unknown>>;
   readonly initialStaticEnv: Readonly<Record<string, unknown>>;
-  readonly steps: readonly unknown[];
+  readonly steps: readonly MaestroReplayPlanStep[];
 }): string {
   const canonical = {
     version: 2,
@@ -14,7 +15,12 @@ export function computeMaestroReplayPlanDigest(plan: {
     target: plan.target ?? null,
     runtimeHints: plan.runtimeHints ?? null,
     initialStaticEnv: plan.initialStaticEnv,
-    steps: plan.steps,
+    steps: plan.steps.map(digestedStep),
   };
   return createHash('sha256').update(canonicalJson(canonical), 'utf8').digest('hex');
+}
+
+function digestedStep(step: MaestroReplayPlanStep): unknown {
+  const { endsFlowsOfLength: _timing, ...digested } = step;
+  return 'body' in digested ? { ...digested, body: digested.body.map(digestedStep) } : digested;
 }

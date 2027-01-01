@@ -1,5 +1,10 @@
 import { commandSupportsSettleObservation } from '@agent-device/command-registry/registry';
-import { pinnedRefText, type CliOutputFormatter, type CliOutput } from './output-common.ts';
+import {
+  formatChangingNodeLabels,
+  pinnedRefText,
+  type CliOutputFormatter,
+  type CliOutput,
+} from './output-common.ts';
 
 /**
  * Compact `--settle` (#1101) rendering appended to a command's own success
@@ -22,6 +27,7 @@ type SettleTextView = {
   };
   tail?: Array<{ ref?: string; role?: string; label?: string }>;
   tailTruncated?: boolean;
+  changingNodes?: Array<{ label?: string }>;
   refsGeneration?: number;
 };
 
@@ -64,6 +70,7 @@ function formatSettleText(settle: unknown): string {
     formatSettleVerdict(view),
     ...formatSettleDiffLines(view),
     ...formatSettleTailLines(view),
+    ...formatSettleChangingNodeLines(view),
   ];
   if (view.hint) parts.push(`hint: ${view.hint}`);
   return `\n${parts.join('\n')}`;
@@ -121,6 +128,13 @@ function formatSettleTailLines(view: SettleTextView): string[] {
     lines.push('… more interactive elements not shown, use snapshot -i');
   }
   return lines;
+}
+
+function formatSettleChangingNodeLines(view: SettleTextView): string[] {
+  const labels = formatChangingNodeLabels(view.changingNodes);
+  return labels.length > 0
+    ? [`changing nodes (${labels.length}):`, ...labels.map((label) => `~ ${label}`)]
+    : [];
 }
 
 function formatSettleVerdict(view: SettleTextView): string {

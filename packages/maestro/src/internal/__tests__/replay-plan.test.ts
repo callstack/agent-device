@@ -113,6 +113,27 @@ describe('typed Maestro replay plan', () => {
     });
   });
 
+  test.each([
+    ["${maestro.platform == 'android'}", []],
+    ["maestro.platform == '\\${NAME}'", []],
+    ["maestro.platform == '${NAME}'", ['opaque']],
+  ])('plans the condition %s for iOS', async (condition, kinds) => {
+    const program = parseMaestroProgram(`---
+- runFlow:
+    when:
+      true: ${JSON.stringify(condition)}
+    commands:
+      - back
+`);
+
+    const plan = await compileMaestroReplayPlan(program, {
+      baseDir: process.cwd(),
+      platform: 'ios',
+    });
+
+    expect(plan.steps.map((step) => step.kind)).toEqual(kinds);
+  });
+
   test('refuses --from past a runScript or evalScript step, which can produce outputEnv values', async () => {
     // Each fixture puts its output-producing step first so the resume scan hits
     // that step's own no-skip branch rather than an unrelated opaque step first —
@@ -141,6 +162,30 @@ describe('typed Maestro replay plan', () => {
       allowed: false,
       reason: 'step 1 (evalScript) can produce outputEnv values and cannot be skipped safely.',
     });
+  });
+
+  test('the end of a flattened runFlow does not change the digest', async () => {
+    const plan = await compileMaestroReplayPlan(
+      parseMaestroProgram(
+        [
+          '---',
+          '- repeat:',
+          '    times: 1',
+          '    commands:',
+          '      - runFlow:',
+          '          commands:',
+          '            - back',
+          '- runFlow:',
+          '    commands:',
+          '      - back',
+        ].join('\n'),
+      ),
+      { baseDir: '/flows', platform: 'android' },
+    );
+
+    expect(plan.steps.at(-1)?.endsFlowsOfLength).toEqual([1]);
+    // Computed before plans recorded where a flattened flow ends (a11fa3eb07).
+    expect(plan.digest).toBe('1510c07fadf8f54dc4a99774effc9447b96c161689010210341b32f626e7e097');
   });
 
   test('executes from a stable plan index and reports plan ordinals', async () => {

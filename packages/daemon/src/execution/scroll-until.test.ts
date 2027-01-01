@@ -432,3 +432,121 @@ test('only a default pass over an uncovered measured list is offered for sizing'
     assert.deepEqual(defaultListPass(explicit, { containerRect }), {});
   }
 });
+
+/** The list scaffold of `tree`, reporting the hidden content that proves it scrolls vertically. */
+function verticalList(nodes: SnapshotNode[]): SnapshotNode[] {
+  return nodes.map((node) =>
+    node.type === 'ScrollView' ? { ...node, hiddenContentBelow: true } : node,
+  );
+}
+
+function keyboardCapture(nodes: SnapshotNode[]) {
+  return capture({
+    producer: 'simulator-ax-bridge',
+    nodes,
+    keyboard: {
+      kind: 'derived',
+      derivation: 'docked-tree',
+      treeBound: true,
+      frame: { x: 0, y: 546, width: 400, height: 254 },
+    },
+  });
+}
+
+test('a match behind the captured keyboard band keeps the search going', async () => {
+  const result = await run({
+    captures: [keyboardCapture(verticalList(tree(550))), keyboardCapture(verticalList(tree(250)))],
+  });
+  assert.equal(result.passes, 1);
+  assert.equal(
+    (await run({ captures: [keyboardCapture(verticalList(twinTree(630, 250)))] })).passes,
+    0,
+  );
+});
+
+test('a stalled search reports the keyboard only if it still covers the target', async () => {
+  await assert.rejects(
+    run({ captures: [keyboardCapture(verticalList(tree(550)))] }),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'tap_keyboard_occludes_target' &&
+      error.details.hint === 'End editing to hide the keyboard, then retry scroll --until.' &&
+      error.details.passes === 3,
+  );
+  await assert.rejects(
+    run({
+      captures: [
+        keyboardCapture(verticalList(tree(550))),
+        keyboardCapture(verticalList(tree(550, 'Other'))),
+      ],
+    }),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'scroll_until_edge_reached',
+  );
+});
+
+test('a keyboard band measured by any iOS producer keeps the search going', async () => {
+  const measured = (y: number) =>
+    capture({
+      nodes: verticalList(tree(y)),
+      keyboard: { kind: 'visible', frame: { x: 0, y: 546, width: 400, height: 254 } },
+    });
+  assert.equal((await run({ captures: [measured(600), measured(250)] })).passes, 1);
+});
+
+test('a match without a frame is measured through its visibility anchor', async () => {
+  const anchored = (y: number, hittable: boolean) =>
+    keyboardCapture(
+      verticalList(
+        scrollable(row(2, y, 'Row'), {
+          index: 3,
+          parentIndex: 2,
+          type: 'StaticText',
+          label: 'Email',
+          hittable,
+        } as SnapshotNode),
+      ),
+    );
+  for (const hittable of [false, true]) {
+    const captures = [anchored(600, hittable), anchored(250, hittable)];
+    assert.equal((await run({ captures })).passes, 1);
+  }
+});
+
+test('a pass limit with the match still covered reports the keyboard and allows more passes', async () => {
+  const captures = [550, 548].map((y) => keyboardCapture(verticalList(tree(y))));
+  await assert.rejects(run({ captures, passLimit: 1 }), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'tap_keyboard_occludes_target');
+    assert.equal(error.details?.passes, 1);
+    assert.match(String(error.details?.hint), /retry scroll --until/);
+    assert.match(String(error.details?.hint), /--max-passes/);
+    return true;
+  });
+});
+
+test('a fixed control behind the keyboard beside a list ends the search without a swipe', async () => {
+  const fixed = { ...row(3, 740, 'Settings'), type: 'Button', parentIndex: 0 };
+  const result = await run({
+    selector: 'label=Settings',
+    captures: [keyboardCapture(verticalList(scrollable(row(2, 200), fixed)))],
+    onScroll: () => assert.fail('the list must stay in place'),
+  });
+  assert.equal(result.passes, 0);
+});
+
+test('a scroll container needs vertical evidence before a covered match keeps the search going', async () => {
+  const carousel = { ...row(3, 560, 'Carousel'), type: 'ScrollView', parentIndex: 1 };
+  const item = { ...row(4, 560), parentIndex: 3 };
+  const uncovered = keyboardCapture(verticalList(tree(250)));
+  const alone = scrollable(
+    { ...carousel, index: 2, parentIndex: 0 },
+    { ...item, index: 3, parentIndex: 2 },
+  );
+  assert.equal((await run({ captures: [keyboardCapture(alone), uncovered] })).passes, 0);
+
+  const nested = scrollable(row(2, 200, 'Row'), carousel, item).map((node) =>
+    node.index === 1 ? { ...node, hiddenContentBelow: true } : node,
+  );
+  assert.equal((await run({ captures: [keyboardCapture(nested), uncovered] })).passes, 1);
+});

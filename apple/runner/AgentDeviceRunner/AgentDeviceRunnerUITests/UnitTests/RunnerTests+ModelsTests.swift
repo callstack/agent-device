@@ -287,7 +287,7 @@ extension RunnerTests {
   /// never evaluated for them and neither is the derived one. If a command starts reaching the
   /// prepared path, removing it here is a claim the equivalence assertion below has to keep proving.
   private static let commandsAnsweredBeforeThePreparedPath: Set<CommandType> = [
-    .status, .uptime, .appState, .pasteboardWrite, .activate, .terminate, .targetReset, .shutdown,
+    .status, .uptime, .appState, .pasteboardWrite, .activate, .terminate, .targetReset, .idleStop, .shutdown,
     .recordStart, .recordStop, .snapshot, .snapshotBridge, .voiceover,
   ]
 
@@ -405,6 +405,7 @@ extension RunnerTests {
       (.activate, expectation(interaction: false, retry: false, launch: .mayLaunch, converts: true, retains: true, isReadOnly: false)),
       (.terminate, expectation(interaction: false, retry: false, launch: .noApp, converts: false, retains: true, isReadOnly: false)),
       (.targetReset, expectation(interaction: false, retry: false, launch: .noApp, converts: false, retains: true, isReadOnly: false)),
+      (.idleStop, expectation(interaction: false, retry: false, launch: .noApp, converts: false, retains: true, isReadOnly: false)),
       (.shutdown, expectation(interaction: false, retry: false, launch: .noApp, converts: false, retains: true, isReadOnly: false))
     ]
     for (type, rowExpectation) in table {

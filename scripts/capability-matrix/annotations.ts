@@ -708,6 +708,13 @@ export const MATRIX_SECTIONS = defineSections([
         link: docs('commands', 'push-notification-simulation'),
       },
       {
+        id: 'media',
+        label: 'Add a photo to the gallery',
+        commands: ['media'],
+        link: docs('commands', 'photo-gallery'),
+        note: 'Android needs version 11 or newer, with the main user in the foreground.',
+      },
+      {
         id: 'app-events',
         label: 'App event triggers through the app hook',
         commands: ['trigger-app-event'],

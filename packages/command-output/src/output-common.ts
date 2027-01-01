@@ -171,3 +171,15 @@ export function pinnedRefText(ref: unknown, refsGeneration: unknown): string | u
   const body = ref.startsWith('@') ? ref.slice(1) : ref;
   return `@${body}${REF_PIN_SEPARATOR}${refsGeneration}`;
 }
+
+/** Quoted one-line labels from a `changingNodes` list (`--settle` and `wait stable`). */
+export function formatChangingNodeLabels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const label = (entry as { label?: unknown }).label;
+    if (typeof label !== 'string') return [];
+    const normalized = label.replaceAll(/\s+/g, ' ').trim();
+    return normalized.length > 0 ? [JSON.stringify(normalized)] : [];
+  });
+}

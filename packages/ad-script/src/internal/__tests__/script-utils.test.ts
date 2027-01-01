@@ -28,3 +28,26 @@ test.each([
   const { actions } = parseReplayScriptDetailed(line);
   expect(actions).toMatchObject([{ command: 'keyboard', positionals, flags }]);
 });
+
+test('a saved type step keeps a literal delay flag and number alongside the real delay', () => {
+  const positionals = ['notes', '--delay-ms', '50'];
+  const flags = { delayMs: 5 };
+  const line = formatPortableActionLine({ ts: 0, command: 'type', positionals, flags });
+  const [action] = parseReplayScriptDetailed(line).actions;
+  expect(action?.positionals).toStrictEqual(positionals);
+  expect(action?.flags).toStrictEqual(flags);
+});
+
+test('a quoted fill label cannot consume the numeric field value as a delay', () => {
+  const [action] = parseReplayScriptDetailed("fill @e2 '--delay-ms' 42").actions;
+  expect(action?.positionals).toStrictEqual(['@e2', '42']);
+  expect(action?.result?.refLabel).toBe('--delay-ms');
+  expect(action?.flags).toStrictEqual({});
+});
+
+test('a quoted press label cannot turn a single press into a double tap', () => {
+  const [action] = parseReplayScriptDetailed('press @e1 "--double-tap"').actions;
+  expect(action?.positionals).toStrictEqual(['@e1']);
+  expect(action?.result?.refLabel).toBe('--double-tap');
+  expect(action?.flags).toStrictEqual({});
+});

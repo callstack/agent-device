@@ -53,6 +53,7 @@ test.each(selectors)(
         command: { kind: 'tapOn', source: { line: 2 }, target: { space: 'target', selector } },
         generation: 0,
         env: {},
+        targetTimeoutMs: 17_000,
         invalidateObservation() {},
       }),
     ).rejects.toMatchObject({
@@ -84,6 +85,7 @@ test.each(selectors)(
       command: { kind: 'tapOn', source: { line: 2 }, target: { space: 'target', selector } },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
     expect(requests.map(({ command }) => command)).toEqual(['snapshot', 'click']);
@@ -115,6 +117,7 @@ test('an atomic selector miss cannot fall back to coordinates from a newly unanc
       },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toMatchObject({
@@ -166,6 +169,7 @@ test('Maestro authored absolute points do not consume snapshot geometry', async 
     command: { kind: 'tapOn', source: { line: 2 }, target: { space: 'absolute', x: 591, y: 335 } },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   expect(requests.map(({ command }) => command)).toEqual(['click']);
@@ -196,6 +200,7 @@ test('Maestro scrollUntilVisible refuses a gesture derived from an unanchored co
       },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toMatchObject({

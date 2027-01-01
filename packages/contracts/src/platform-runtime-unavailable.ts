@@ -196,6 +196,7 @@ export function createUnavailablePlatformRuntimeFacts(
       deployMaterializedApp: frozen.appDeployment,
       sendPushNotification: frozen.appDeployment,
       pullAppGroupFile: frozen.appDeployment,
+      addMedia: frozen.appDeployment,
       uninstallApp: frozen.appDeployment,
       appState: frozen.appState,
       accessibilityAudit: frozen.snapshot,

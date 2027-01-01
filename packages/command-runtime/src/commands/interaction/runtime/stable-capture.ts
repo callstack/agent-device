@@ -9,7 +9,7 @@ import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { isViewportRootNode } from '@agent-device/contracts/snapshot';
 import { snapshotProducerFacts } from '@agent-device/contracts/snapshot-producers';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
-import type { SurfaceScopedNodes } from '@agent-device/contracts/interaction';
+import type { SettleChangingNode, SurfaceScopedNodes } from '@agent-device/contracts/interaction';
 import { now, sleep } from '../../runtime-common.ts';
 import {
   captureSelectorSnapshot,
@@ -18,6 +18,7 @@ import {
 } from './selector-read-shared.ts';
 import { runWithinWaitDeadline } from './wait-deadline.ts';
 import {
+  createChangingNodeTracker,
   stableCaptureSignal,
   stableCaptureSignalsHaveBroadReplacement,
   stableCaptureSignalsEqual,
@@ -92,6 +93,8 @@ export type StableCaptureLoopResult = {
   quietMs: number;
   /** The most recent completed capture, settled or not. */
   lastCapture?: CapturedSnapshot;
+  /** Nodes that kept changing across captures when the loop timed out without settling. */
+  changingNodes?: SettleChangingNode[];
   /** A capture threw; the run ended there, without a verdict. */
   failure?: { error: unknown };
 };
@@ -144,15 +147,19 @@ export async function runStableCaptureLoop(
     settled: boolean,
     stalled: boolean,
     waitedMs: number,
-  ): StableCaptureLoopResult => ({
-    settled,
-    stalled,
-    waitedMs,
-    captures,
-    nodeCount: pacing.lastNodeCount,
-    quietMs,
-    lastCapture,
-  });
+  ): StableCaptureLoopResult => {
+    const changingNodes = !settled ? pacing.changingNodes() : [];
+    return {
+      settled,
+      stalled,
+      waitedMs,
+      captures,
+      nodeCount: pacing.lastNodeCount,
+      quietMs,
+      lastCapture,
+      ...(changingNodes.length > 0 ? { changingNodes } : {}),
+    };
+  };
   const unfinished = (read: Exclude<StableCaptureRead, { kind: 'captured' }>) => ({
     ...result(false, read.kind === 'stalled', now(runtime) - start),
     ...(read.kind === 'failed' ? { failure: { error: read.error } } : {}),
@@ -314,6 +321,7 @@ function createStableCapturePacing(start: number) {
   let lastSignal: StableCaptureSignal | undefined;
   let lastNodeCount = 0;
   let quietSinceMs = start;
+  const changingTracker = createChangingNodeTracker();
   // The time of the regular second capture while the early look runs ahead of it.
   let regularCaptureAtMs: number | undefined;
   /** The wait for the regular second capture after an early look, whatever that look found. */
@@ -327,6 +335,10 @@ function createStableCapturePacing(start: number) {
     /** Node count of the most recent capture, reported on every result shape. */
     get lastNodeCount(): number {
       return lastNodeCount;
+    },
+    /** Top nodes that kept changing across transitions in this run. */
+    changingNodes(): SettleChangingNode[] {
+      return changingTracker.topNodes();
     },
     /** Folds one capture in: settled, or how long to wait before the next one (<= 0 ends the run). */
     observe(params: {
@@ -343,6 +355,9 @@ function createStableCapturePacing(start: number) {
       const isFirst = lastSignal === undefined;
       const changed = !stableCaptureSignalsEqual(lastSignal, params.signal);
       if (changed) {
+        if (lastSignal !== undefined) {
+          changingTracker.recordTransition(lastSignal, params.signal);
+        }
         // The UI is still moving: the quiet window restarts from this capture.
         lastSignal = params.signal;
         lastNodeCount = params.nodeCount;
@@ -372,6 +387,7 @@ function createStableCapturePacing(start: number) {
       lastSignal = params.signal;
       lastNodeCount = params.nodeCount;
       quietSinceMs = params.nowMs;
+      changingTracker.reset();
     },
     /** The wait before the next capture, given the window currently in force. */
     delayMs(params: {

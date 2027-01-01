@@ -133,7 +133,7 @@ export async function ensureRunnerSession(
       const existing = runnerSessions().get(device.id);
       if (existing) {
         assertExpectedRunnerSession(existing, options.expectedRunnerSessionId);
-        const reusable = await resolveReusableRunnerSession(device, existing, budget.phase);
+        const reusable = await resolveReusableSession(device, existing, budget.phase, options);
         if (reusable) {
           reusable.retention?.cancel();
           return reusable;
@@ -484,13 +484,13 @@ async function isRunnerSessionServing(
   return false;
 }
 
-async function resolveReusableRunnerSession(
+async function resolveReusableSession(
   device: DeviceInfo,
   existing: RunnerSession,
   startupBudget: RunnerPhaseBudget,
+  options: Pick<AppleRunnerLifecycleOptions, 'iosXctestrunFile'>,
 ): Promise<RunnerSession | null> {
   if (!(await isRunnerSessionServing(device, existing))) return null;
-
   const existingArtifact = existing.xctestrunArtifact;
   if (!existing.launch.local || existingArtifact?.cache === 'external') {
     emitDiagnostic({
@@ -506,11 +506,12 @@ async function resolveReusableRunnerSession(
     });
     return existing;
   }
-
   const expectedMetadata = resolveExpectedRunnerCacheMetadata(device, undefined, startupBudget);
   const expectedDerived = resolveRunnerDerivedPath(device, expectedMetadata);
   const expectedCacheKey = resolveRunnerCacheKey(expectedMetadata);
+  // A runner that `close` kept on a phone is a source build, so it cannot stand in for a named file.
   if (
+    (existing.retention && device.kind === 'device' && options.iosXctestrunFile) ||
     existingArtifact?.derived !== expectedDerived ||
     existingArtifact.cacheKey !== expectedCacheKey
   ) {

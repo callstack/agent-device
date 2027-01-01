@@ -52,6 +52,7 @@ Some shared steps use other screen coordinates or waits on Android. The `on.andr
 | `hardware-button` | Not timed: the simulator refuses hardware-button presses. | lifecycle (`hardware-button wake`) |
 | `push` | Not timed: the fixture has no notification authorization. | lifecycle (adb broadcast) |
 | `telephony` | Not timed: the simulator refuses calls and SMS. | lifecycle (`telephony sms`) |
+| `media` | Not timed: every run would leave a photo in the gallery. | Same reason. |
 | `shake` | Not timed: the fixture handles no shake. | Same reason. |
 | `lock-screen` | Not timed: a locked screen covers the fixture for every step after it. | Same reason. |
 | `snapshot` | home-reads: `snapshot-forced-tree` | heavy-feed: `snapshot-raw-one-shot` |

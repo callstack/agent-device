@@ -135,6 +135,7 @@ test.each([true, false])(
         'createCommandSurface',
         'inspectFacts',
         'logPath',
+        'platformResourceCleanup',
         'platformServices',
         'reconcileOrphanedDeviceClaim',
         'req',

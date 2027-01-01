@@ -59,6 +59,7 @@ test('waits for a delayed input target using fresh snapshots', async () => {
       },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).resolves.toEqual({});
@@ -147,6 +148,7 @@ test('atomically dispatches a unique exact iOS target from same-generation evide
       generation: 0,
       cachedObservation: { ...observation },
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).resolves.toEqual({});
@@ -222,6 +224,7 @@ test('retries an iOS non-hittable coordinate fallback when the hierarchy does no
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -290,6 +293,7 @@ test('does not retry an iOS tap when only the rendered surface changes', async (
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -337,6 +341,7 @@ test('uses screenshot evidence without a redundant hierarchy baseline for iOS po
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -396,6 +401,7 @@ test('records an exhausted inline tap settle', async () => {
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
