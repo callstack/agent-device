@@ -401,20 +401,17 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (command === 'get') {
-    const sub = args[0];
-    const target = args[1];
+    const { positionals, flags } = parseReplayCommandFlags(command, args, quoted);
+    action.flags = flags;
+    const [sub, target, label] = positionals;
     if (sub === undefined || target === undefined) {
-      action.positionals = args;
-      return action;
-    }
-    if (target.startsWith('@')) {
+      action.positionals = positionals;
+    } else if (target.startsWith('@')) {
       action.positionals = [sub, stripRecordedRefGeneration(target)];
-      if (args[2]) {
-        action.result = { refLabel: args[2] };
-      }
-      return action;
+      if (label) action.result = { refLabel: label };
+    } else {
+      action.positionals = [sub, positionals.slice(1).join(' ')];
     }
-    action.positionals = [sub, args.slice(1).join(' ')];
     return action;
   }
 

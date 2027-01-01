@@ -139,9 +139,9 @@ scroll bottom
 
 A `#` only starts a comment at the beginning of a line. A scroll line carries `--until` and `--max-passes`, and keeps its distance either as a relative amount positional (`scroll down 0.8` or `scroll down 0.8 --until <selector>`) or as an explicit pixel distance (`scroll down --pixels <n>` or `scroll down --pixels <n> --until <selector>`). `wait` carries `--raw`, `--depth <n>`, and `--scope <selector|@ref>` to choose the capture its target is read from. Scripts use only these long spellings: the `-d`/`-s` CLI aliases are not flags in a script, so a hand-written line such as `wait text -s so funny` still waits for that literal text.
 
-An `is` step also keeps `--raw`, `--depth` and `--scope`. For example, `is visible id="checkout" --scope Cart` checks the Cart subtree. `is absent` requires a full-depth, unscoped capture.
+Selector-based `get` and `is` steps also keep `--raw`, `--depth` and `--scope`. For example, `get text id="total" --scope Cart` reads the total in the Cart subtree. `is absent` requires a full-depth, unscoped capture.
 
-In `find`, `wait`, `is`, `type`, `fill`, `press`, `click`, `swipe`, `gesture`, `keyboard` and `fold` steps, quote text that looks like a flag and leave the flags themselves unquoted. For example, `type "--delay-ms" 50 --delay-ms 5` types `--delay-ms 50` with a 5 ms delay between characters.
+In `find`, `wait`, `get`, `is`, `type`, `fill`, `press`, `click`, `swipe`, `gesture`, `keyboard` and `fold` steps, quote text that looks like a flag and leave the flags themselves unquoted. For example, `type "--delay-ms" 50 --delay-ms 5` types `--delay-ms 50` with a 5 ms delay between characters.
 
 In a `.ad` script, `wait text "@e12-s3"` searches for the literal substring `@e12-s3`. A reference target such as `wait @e12-s3` replays as `wait @e12` because the generation belongs to the session that issued the ref.
 

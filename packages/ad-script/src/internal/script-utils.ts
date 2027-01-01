@@ -82,7 +82,7 @@ const SCROLL_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
 ]);
 
 /**
- * `wait` and `is` record the same capture flags (#3197, #6070). Only the long
+ * `wait`, `get` and `is` record the same capture flags (#3197, #6070). Only the long
  * forms are script flags. Reading the CLI aliases would change the meaning
  * of literal text such as `wait text -s so funny`.
  */
@@ -131,12 +131,13 @@ type ScriptFlagEntry = {
 };
 
 /** The commands whose script line carries flags from the parse tables. */
-export type ScriptFlagCommand = 'scroll' | 'wait' | 'is' | 'find' | 'alert';
+export type ScriptFlagCommand = 'scroll' | 'wait' | 'get' | 'is' | 'find' | 'alert';
 
 /** Which script flag tokens each flag-carrying command reads. */
 const SCRIPT_FLAG_MAPS: Record<ScriptFlagCommand, Map<string, ScriptFlagEntry>> = {
   scroll: SCROLL_SCRIPT_FLAG_MAP,
   wait: SELECTOR_CAPTURE_FLAG_MAP,
+  get: SELECTOR_CAPTURE_FLAG_MAP,
   is: SELECTOR_CAPTURE_FLAG_MAP,
   find: FIND_SCRIPT_FLAG_MAP,
   alert: ALERT_SCRIPT_FLAG_MAP,

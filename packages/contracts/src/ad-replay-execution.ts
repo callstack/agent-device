@@ -223,7 +223,7 @@ export type AdReplayStepRuntime = Readonly<{
   ): Promise<AdReplayStepFailure>;
   /**
    * Build a target-binding divergence from `evidence`. Reuse the last verification screen
-   * unless the assertion requested a different projection from the diagnostic screen.
+   * unless the step requested a different projection from the diagnostic screen.
    * `artifactPaths` is the pre-step snapshot, as above. `scrubVars` as above.
    */
   buildTargetBindingFailure(

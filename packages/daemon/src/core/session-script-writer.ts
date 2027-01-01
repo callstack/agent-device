@@ -604,10 +604,10 @@ function formatFillActionLine(parts: string[], action: SessionAction): string | 
 function formatGetActionLine(parts: string[], action: SessionAction): string | undefined {
   const sub = action.positionals[0];
   const ref = action.positionals[1];
-  if (!sub || !ref) return undefined;
+  if (!sub || !ref?.startsWith('@')) return undefined;
   parts.push(formatScriptArg(sub));
   parts.push(formatScriptArg(stripRecordedRefGeneration(ref)));
-  if (ref.startsWith('@')) appendRefLabel(parts, action);
+  appendRefLabel(parts, action);
   return parts.join(' ');
 }
 

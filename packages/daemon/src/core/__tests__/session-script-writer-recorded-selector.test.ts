@@ -2,6 +2,7 @@ import type { SessionAction } from '@agent-device/contracts/session';
 import { test, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { recordActionEntry } from '../session-action-recorder.ts';
 import { SessionScriptWriter } from '../session-script-writer.ts';
 import { makeAuthoringSession } from '../../__tests__/support/session-factories.ts';
 import { parseReplayScriptDetailed } from '@agent-device/ad-script';
@@ -55,4 +56,16 @@ test.each([
 
   const { parsed } = writeAndParse(writer, session);
   expect(parsed.actions[0]?.positionals).toEqual([expected]);
+});
+
+test('write() preserves the capture used to read a selector with get', () => {
+  const root = mkdtempForTestSync('agent-device-script-writer-get-');
+  const writer = new SessionScriptWriter(path.join(root, 'sessions'), hostCwd);
+  const positionals = ['text', 'id="total"'];
+  const flags = { snapshotRaw: true, snapshotDepth: 0, snapshotScope: 'Cart total' };
+  const session = makeAuthoringSession('default');
+  recordActionEntry(session, { command: 'get', positionals, flags, result: {} }, hostCwd);
+
+  const { parsed } = writeAndParse(writer, session);
+  expect(parsed.actions[0]).toMatchObject({ command: 'get', positionals, flags });
 });
