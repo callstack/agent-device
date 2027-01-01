@@ -107,7 +107,8 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     min: 0,
     max: 10_000,
     usageLabel: '--delay-ms <ms>',
-    usageDescription: 'Delay between typed characters',
+    usageDescription:
+      'Delay between typed characters. On Android, ADB shell and the test IME send text in bulk by default. If focus moves after each digit of a one-time code, try type 428193 --delay-ms 50 from the first box.',
     projectConfig: true,
     recorded: true,
   },

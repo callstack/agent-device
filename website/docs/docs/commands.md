@@ -1288,7 +1288,7 @@ agent-device fill <x> <y> <text> | fill <@ref|selector> <text> | fill <x y|@ref|
 
 | Option | What it does |
 | --- | --- |
-| `--delay-ms <ms>` | Delay between typed characters |
+| `--delay-ms <ms>` | Delay between typed characters. On Android, ADB shell and the test IME send text in bulk by default. If focus moves after each digit of a one-time code, try type 428193 --delay-ms 50 from the first box. |
 | `--record-as <VAR>` | Fill: send the live text but publish ${VAR} in an armed .ad recording |
 | `--text-stdin` | Fill: read the text from stdin (max 64 KiB, one trailing newline removed) instead of argv |
 | `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
@@ -1311,7 +1311,7 @@ agent-device type <text> [--delay-ms <ms>]
 
 | Option | What it does |
 | --- | --- |
-| `--delay-ms <ms>` | Delay between typed characters |
+| `--delay-ms <ms>` | Delay between typed characters. On Android, ADB shell and the test IME send text in bulk by default. If focus moves after each digit of a one-time code, try type 428193 --delay-ms 50 from the first box. |
 
 Supported targets: [Type into the focused field](/docs/capabilities#interact-with-the-app).
 
@@ -1321,7 +1321,8 @@ Exact behavior: `agent-device help type`.
 
 - `fill` replaces the field value. `type` appends to the focused field: use `fill @ref "text"` to target a field, or `press @ref` then `type "text"`.
 - On an iOS simulator, `type "Now"` appends text to the focused reply field in an expanded notification. Press Send separately. If `type` detects an expanded notification but cannot confirm reply focus, it returns `TEXT_INPUT_NOT_FOCUSED` without typing or activating the app.
-- Use plain `fill` or `type` first. Add `--delay-ms` only when a debounced or search-as-you-type field misses characters.
+- On Android with ADB shell or the test IME, a split one-time code can lose digits before focus moves to the next box. Focus the first box (for example, `agent-device press 'id="otp-1"'`), then run `agent-device type 428193 --delay-ms 50`. `fill` can fail verification when no single box holds the full code.
+- For debounced or search-as-you-type fields, try plain `fill` or `type` first. Add `--delay-ms` if the field misses characters.
 - `fill --text-stdin` keeps a secret out of process arguments. Pipe it with `printf %s`. Output shows the value as `${VAR}` with `--record-as <VAR>`, and as `[REDACTED]` otherwise. While script recording is armed, pass `--record-as <VAR>` or `--no-record`. Batch steps do not accept `--text-stdin`.
 - `--text-stdin` and `--record-as` keep the text out of agent-device's own output and scripts. On iOS, XCTest's own logs and `.xcresult` bundle can still hold typed text, so use test-only credentials. See [Security and trust](/docs/security-trust).
 - On iOS, a masked field that shows as many bullets as its placeholder can look empty after a failed clear, so `fill` can type next to the old text. Check the field after you fill a secure field.
