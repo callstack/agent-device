@@ -65,11 +65,11 @@ export interface CommandResultMap {
   'hardware-button': HardwareButtonCommandResult;
   home: HomeCommandResult;
   hover: HoverCommandResponseData;
-  mic: { message: string };
   keyboard: KeyboardCommandResult;
   'lock-screen': LockScreenCommandResult;
   longpress: LongPressCommandResponseData;
   media: MediaCommandResult;
+  mic: { message: string };
   orientation: OrientationCommandResult;
   prepare: PrepareCommandResult;
   press: PressCommandResponseData;

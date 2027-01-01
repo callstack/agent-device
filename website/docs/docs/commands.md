@@ -576,6 +576,8 @@ Play an audio file through the iOS Simulator microphone.
 agent-device mic play <file>
 ```
 
+Supported targets: [Play audio through the microphone](/docs/capabilities#system-and-hardware).
+
 Exact behavior: `agent-device help mic`.
 
 <!-- /generated -->

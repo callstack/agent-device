@@ -471,7 +471,7 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--voice',
     usageDescription: 'Restart a local iOS Simulator test app with the bundled microphone helper',
-    inputDescription: 'Restart a local iOS Simulator test app with simulated microphone input.',
+    inputDescription: 'Restart the app so mic can play audio.',
   },
   {
     key: 'launchConsole',

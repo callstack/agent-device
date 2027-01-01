@@ -45,8 +45,7 @@ import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/devi
 import { audioProbeRuntimeOperationFacts } from '@agent-device/contracts/audio-probe-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
 import { createHostAudioProbeCaptureOperations } from '@agent-device/capture-kit';
-import { microphoneFact, injectMicrophone } from './audio/microphone.ts';
-import { appleAudioProbeCaptureFact } from './audio/runtime.ts';
+import { microphoneFact, appleAudioProbeCaptureFact } from './audio/runtime.ts';
 import { createApplePerfOperations } from './perf/runtime.ts';
 import { createAppleAppLogRuntime } from './logs/runtime.ts';
 import { dumpAppleNetworkTraffic } from './network/runtime.ts';
@@ -302,8 +301,10 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
         }));
       const microphoneOperations: Partial<Pick<PlatformRuntimeOperations, 'injectMicrophone'>> =
         whenAdmitted(facts.operations.injectMicrophone, () => ({
-          injectMicrophone: (input) =>
-            injectMicrophone(request.device, input, request.scope.signal),
+          injectMicrophone: async (input) => {
+            const { injectMicrophone } = await import('./audio/microphone.ts');
+            return injectMicrophone(request.device, input, request.scope.signal);
+          },
         }));
       const operations: DeviceBinding<PlatformRuntimeOperations>['operations'] = {
         ...nativeAuditOperations,

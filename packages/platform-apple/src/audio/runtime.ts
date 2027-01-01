@@ -1,9 +1,24 @@
-import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import { hostPlatform } from '@agent-device/host-kit/process';
 import {
+  resolveDeviceAppleOs,
+  isIosFamily,
+  isMacOs,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
+import {
+  unavailableFact,
   type RuntimeOperationFact,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import { isHostSystemAudioProbeDevice } from '@agent-device/contracts/audio-probe-support';
+
+export function microphoneFact(device: DeviceInfo): RuntimeOperationFact {
+  if (device.kind !== 'simulator' || resolveDeviceAppleOs(device) !== 'ios')
+    return unavailableFact('unsupported-device-kind', 'Select a local iOS Simulator.');
+  if (hostPlatform() !== 'darwin')
+    return unavailableFact('unsupported-device-backend', 'Microphone injection requires macOS.');
+  return { available: true };
+}
 
 /**
  * The apple cells of the retired `audio` bucket, stated exactly: the ScreenCaptureKit sampler

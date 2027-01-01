@@ -8,25 +8,12 @@ import {
   hostFileStat,
   removeHostDirectory,
 } from '@agent-device/host-kit/host-file';
-import { hostPlatform } from '@agent-device/host-kit/process';
 import type { MicrophoneInput } from '@agent-device/contracts/audio-probe-runtime';
-import {
-  unavailableFact,
-  type RuntimeOperationFact,
-} from '@agent-device/contracts/platform-runtime';
-import { resolveDeviceAppleOs, type DeviceInfo } from '@agent-device/kernel/device';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { voiceDirectory, waitForVoiceMarker } from './voice-launch.ts';
 import { randomBytes } from 'node:crypto';
 import { runAppleToolCommand } from '../core/tool-provider.ts';
-
-export function microphoneFact(device: DeviceInfo): RuntimeOperationFact {
-  if (device.kind !== 'simulator' || resolveDeviceAppleOs(device) !== 'ios')
-    return unavailableFact('unsupported-device-kind', 'Select a local iOS Simulator.');
-  if (hostPlatform() !== 'darwin')
-    return unavailableFact('unsupported-device-backend', 'Microphone injection requires macOS.');
-  return { available: true };
-}
 
 const busy = new Set<string>();
 export async function injectMicrophone(

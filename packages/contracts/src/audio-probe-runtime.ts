@@ -2,11 +2,10 @@ import type { AudioProbeResult, AudioProbeSource } from './audio-probe-result.ts
 import type { CleanupOutcome, LiveResourceHandle, ReattachOutcome } from './durable-resource.ts';
 import type { DurableResourceEnvelope } from './durable-resource-envelope.ts';
 import type { PendingTransferGuard } from './async-lifecycle.ts';
-import {
-  PLATFORM_RUNTIME_REASONS,
-  type ResourceOwnershipFence,
-  type RuntimeOperationFact,
-  unavailableFact,
+import type {
+  ResourceOwnershipFence,
+  RuntimeOperationFact,
+  RuntimeOperationUnavailability,
 } from './platform-runtime.ts';
 
 export const AUDIO_PROBE_RESOURCE_KIND = 'audio-probe' as const;
@@ -63,10 +62,11 @@ export type AudioProbeQueryInput = Readonly<{
 
 export type MicrophoneInput = { path: string; appBundleId?: string };
 
-export const microphoneUnsupportedOnPlatform = unavailableFact(
-  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  'Microphone injection requires a local iOS Simulator on macOS.',
-);
+export const microphoneUnsupportedOnPlatform: RuntimeOperationUnavailability = Object.freeze({
+  available: false,
+  reason: 'unsupported-platform-leaf',
+  hint: 'Microphone injection requires a local iOS Simulator on macOS.',
+});
 
 export type AudioProbeRuntimeOperations = Readonly<{
   injectMicrophone(input: MicrophoneInput): Promise<void>;

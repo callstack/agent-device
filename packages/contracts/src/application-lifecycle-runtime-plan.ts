@@ -52,8 +52,14 @@ export const openSnapshotFailureUse = defineUse({
 });
 
 export const openApplicationRuntimePlanUses = Object.freeze([
-  ...Object.values(openUses),
-  ...Object.values(voiceOpenUses),
+  openUses.basic,
+  openUses.apply,
+  openUses.clear,
+  openUses.both,
+  voiceOpenUses.basic,
+  voiceOpenUses.apply,
+  voiceOpenUses.clear,
+  voiceOpenUses.both,
   openSnapshotFailureUse,
 ] as const);
 

@@ -6,7 +6,8 @@ import {
   IOS_TEST_DEVICE,
   TVOS_TEST_SIMULATOR,
 } from '../core/__tests__/apple-core-stub-helpers.ts';
-import { injectMicrophone, microphoneFact } from './microphone.ts';
+import { injectMicrophone } from './microphone.ts';
+import { microphoneFact } from './runtime.ts';
 
 const signal = new AbortController().signal;
 test('only local iOS simulators qualify', () => {

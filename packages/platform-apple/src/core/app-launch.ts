@@ -1,4 +1,3 @@
-import { launchVoiceApp, forgetVoiceApp } from '../audio/voice-launch.ts';
 import path from 'node:path';
 import { domainToASCII } from 'node:url';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
@@ -354,6 +353,7 @@ async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): P
     timeoutMs: IOS_SIMULATOR_TERMINATE_TIMEOUT_MS,
   });
   if (result.exitCode === 0 || result.stderr.toLowerCase().includes('found nothing to terminate')) {
+    const { forgetVoiceApp } = await import('../audio/voice-launch.ts');
     await forgetVoiceApp(device, bundleId);
     return;
   }
@@ -374,10 +374,14 @@ async function launchIosSimulatorApp(
   await prepareIosSimulatorForLaunch(device, { keyboard: true });
 
   if (options?.voice) {
+    const { launchVoiceApp } = await import('../audio/voice-launch.ts');
     await launchVoiceApp(device, bundleId, options.launchArgs ?? [], options.signal);
     return {};
   }
-  if (restartsSimulatorApp(options)) await forgetVoiceApp(device, bundleId);
+  if (restartsSimulatorApp(options)) {
+    const { forgetVoiceApp } = await import('../audio/voice-launch.ts');
+    await forgetVoiceApp(device, bundleId);
+  }
 
   let consecutiveFBSFailures = 0;
   const MAX_CONSECUTIVE_FBS_FAILURES = 3;

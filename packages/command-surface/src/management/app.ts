@@ -63,7 +63,7 @@ const openCommandMetadata = defineFieldCommandMetadata(
     ),
     relaunch: booleanField('Force relaunch.'),
     timeoutMs: integerField(
-      'Startup budget in milliseconds. Bounds the Simulator boot wait, so a never-booted Simulator can finish its first-boot migration; omit for the default startup behavior.',
+      'Startup budget in milliseconds. Raise it for the first boot of a Simulator; omit for the default.',
       { min: 1 },
     ),
     waitMs: optionField('waitMs'),

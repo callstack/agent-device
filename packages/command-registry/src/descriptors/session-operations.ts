@@ -71,7 +71,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     catalog: { group: 'public' },
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
-      ? { ownerFiles: ['packages/command-surface/src/management/voice.ts'] as const }
+      ? { ownerFiles: ['packages/command-surface/src/management/push.ts'] as const }
       : {}),
 
     frameworkTier: 'extended',
