@@ -183,9 +183,9 @@ another frame. The session keeps serving the next connection:
 - `focus <requestId>` — read the focused window type and root package after clearing the accessibility cache
 - `density <requestId>` — read the default display's effective density now, a `wm density` override
   included, into `densityDpi`; omitted when the display could not be read
-- `screenshot <requestId>` — return a PNG of the default display in the `payloadBase64` header,
-  with the number of logical displays the helper can see in `displayCount` and the default
-  display's logical `Surface.ROTATION_*` index in `displayRotation`. `displayRotation` is omitted
+- `screenshot <requestId>` — return a PNG of the default display as raw bytes in the response body,
+  with its byte count in `byteLength`, the number of logical displays in `displayCount`, and the
+  default display's logical `Surface.ROTATION_*` index in `displayRotation`. `displayRotation` is omitted
   when the rotation changed during the capture or could not be read. Both are omitted when the
   helper could not read its displays. For one display with stable rotation, `densityDpi` reports
   the effective density if positive readings before and after the capture agree.
