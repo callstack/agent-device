@@ -26,6 +26,7 @@ export function platformResourceCleanupFixture(
     cleanupSessionlessExecutionHost: vi.fn(
       overrides.cleanupSessionlessExecutionHost ?? (async () => {}),
     ),
+    stopKeptExecutionHost: vi.fn(overrides.stopKeptExecutionHost ?? (async () => {})),
     retainExecutionHostAfterClose: vi.fn(overrides.retainExecutionHostAfterClose ?? (() => false)),
   }) as PlatformResourceCleanupFixture;
 }

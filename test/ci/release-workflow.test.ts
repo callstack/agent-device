@@ -284,32 +284,21 @@ test('release publication follows the build and the Apple runner compile', () =>
   expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build', 'compile-apple-runners']);
 });
 
-// Build and the Apple runner compile run scripts from the planned source, which can be the 0.22
-// branch, while this release.yml comes from main. They may call only package scripts that every
-// supported source branch declares. A new name here first has to land on each of those branches.
-const CROSS_BRANCH_PACKAGE_SCRIPTS = ['release:prepare', 'package:xcuitest'];
-
-test('planned-source jobs call only package scripts every source branch declares', () => {
+// The two jobs split what `build:package` compiles, so a release still compiles the Apple runner
+// and builds every package.
+test('the release splits the package build between Build and the Apple runner compile', () => {
+  const scripts = (
+    JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    }
+  ).scripts;
   const pnpmScripts = (job: string) =>
     (workflow.jobs[job]?.steps ?? []).flatMap((step) =>
       [...(step.run ?? '').matchAll(/\bpnpm (?:run )?([\w:-]+)/g)].map(([, name]) => name),
     );
   expect(pnpmScripts('build')).toEqual(['release:prepare']);
   expect(pnpmScripts('compile-apple-runners')).toEqual(['package:xcuitest']);
-  for (const name of [...pnpmScripts('build'), ...pnpmScripts('compile-apple-runners')]) {
-    expect(CROSS_BRANCH_PACKAGE_SCRIPTS).toContain(name);
-  }
-});
-
-// On main the two jobs split what `build:package` compiles, so a release still compiles the Apple
-// runner and builds every package.
-test('main splits the package build between Build and the Apple runner compile', () => {
-  const scripts = (
-    JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
-      scripts: Record<string, string>;
-    }
-  ).scripts;
-  for (const name of CROSS_BRANCH_PACKAGE_SCRIPTS) expect(scripts[name]).toBeTruthy();
+  expect(scripts['package:xcuitest']).toBeTruthy();
   const prepare = scripts['release:prepare']!.split(' && ');
   expect(prepare).not.toContain('pnpm package:xcuitest');
   for (const step of scripts['build:package']!.split(' && ')) {
@@ -359,47 +348,14 @@ test('the version stamping entrypoint is pinned to the workflow commit', () => {
   expect(entrypoint?.with?.ref).toBe('${{ github.workflow_sha }}');
 });
 
-test('both nightly schedules keep separate concurrency groups for cron and manual selection', () => {
-  expect(workflow.on.schedule.map((entry) => entry.cron)).toEqual(
-    expect.arrayContaining(['23 1 * * *', '53 1 * * *']),
-  );
-  expect(workflow.concurrency.group).toContain(
-    "(github.event.schedule == '53 1 * * *' || inputs.source_branch == '0.22') && 'release-nightly-0.22'",
-  );
+test('one nightly schedule and manual runs share a concurrency group', () => {
+  expect(workflow.on.schedule).toEqual([{ cron: '23 1 * * *' }]);
   expect(workflow.concurrency.group).toContain("|| 'release-nightly'");
 });
 
-test('the internal nightly signs the planned source and every package before npm publication', () => {
-  const publisher = workflow.jobs.publish;
-  const steps = publisher?.steps ?? [];
-  const binding = steps.find((step) => step.id === 'source-attestation');
-  expect(binding).toBeDefined();
-  expect(binding?.if).toBe("needs.plan.outputs.dist_tag == 'nightly-0.22'");
-  expect(binding?.uses).toMatch(/^actions\/attest@[a-f0-9]{40}$/);
-  expect(binding?.with?.['subject-path']).toBe('${{ runner.temp }}/npm-packages/*.tgz');
-  expect(binding?.with?.['create-storage-record']).toBe('false');
-  expect(binding?.with?.['predicate-type']).toBe(
-    'https://agent-device.dev/attestations/release-source/v1',
-  );
-  const predicate = JSON.parse(String(binding?.with?.predicate ?? '{}'));
-  expect(predicate.source).toEqual({
-    repository: '${{ github.server_url }}/${{ github.repository }}',
-    ref: 'refs/heads/0.22',
-    commit: '${{ needs.plan.outputs.commit }}',
-  });
-  expect(predicate.workflowCommit).toBe('${{ github.workflow_sha }}');
-  expect(predicate.version).toBe('${{ needs.plan.outputs.version }}');
-  expect(publisher?.permissions?.attestations).toBe('write');
-  const writers = Object.entries(workflow.jobs)
-    .filter(([, job]) => job.permissions?.attestations === 'write')
-    .map(([name]) => name);
-  expect(writers).toEqual(['publish']);
-  expect(steps.indexOf(binding!)).toBeLessThan(steps.findIndex((step) => step.name === 'Publish'));
-});
-
-test('both fixed nightly source branches receive push CI', () => {
+test('the nightly source branch receives push CI', () => {
   const ci = parse(fs.readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8'));
-  expect(ci.on.push.branches).toEqual(['main', '0.22']);
+  expect(ci.on.push.branches).toEqual(['main']);
 });
 
 test('only an isolated main push builds reusable companion packages', () => {

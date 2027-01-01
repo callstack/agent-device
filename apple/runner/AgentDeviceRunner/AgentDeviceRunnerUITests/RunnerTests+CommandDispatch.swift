@@ -462,8 +462,8 @@ extension RunnerTests {
     case .status:
       return executeStatus(command: command)
     case .targetReset:
-      return resetTargetAfterExternalRelaunch()
-    case .shutdown, .recordStop:
+      return resetTargetAfterExternalRelaunch(stateTimeoutMs: command.timeoutMs)
+    case .shutdown, .recordStop, .idleStop:
       return Response(
         ok: false,
         error: ErrorPayload(
@@ -680,7 +680,7 @@ extension RunnerTests {
   /// The route that may bring something forward: a system surface genuinely on screen is served in
   /// place, and otherwise the requested session app is resolved and activated. What happens to a
   /// stopped app is the caller's `launchPolicy`; the `.existingApp` refusal belongs to
-  /// `notRunningRefusal` because it is only meaningful once nothing is presented (#2890).
+  /// `relaunchAdmission` because it is only meaningful once nothing is presented (#2890).
   @MainActor
   private func prepareActivatedTarget(command: Command) -> ActiveCommandPreparation {
     if systemModalHost == .pineboard, command.command == .snapshot || command.command == .remotePress {
@@ -711,10 +711,15 @@ extension RunnerTests {
     let normalizedBundleId = command.appBundleId?
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let requestedBundleId = (normalizedBundleId?.isEmpty == true) ? nil : normalizedBundleId
-    if let bundleId = requestedBundleId,
-      let notRunning = notRunningRefusal(command: command, bundleId: bundleId)
-    {
-      return .response(notRunning)
+    // A command that waited for a relaunched app saw it run, so an app that is gone now has exited.
+    // Activating it would start it again and hide that exit.
+    var waitedForRelaunch = false
+    if let bundleId = requestedBundleId {
+      switch relaunchAdmission(command: command, bundleId: bundleId) {
+      case .refused(let notRunning): return .response(notRunning)
+      case .afterWait: waitedForRelaunch = true
+      case .immediate: break
+      }
     }
     if requestedBundleId == nil {
       // Do not reuse stale bundle targets when the caller does not explicitly request one.
@@ -734,7 +739,8 @@ extension RunnerTests {
 #endif
     if let bundleId = requestedBundleId {
       if mainOwned.bundleId != bundleId || mainOwned.app == nil {
-        _ = activateTarget(bundleId: bundleId, reason: "bundle_changed")
+        _ = activateTarget(
+          bundleId: bundleId, reason: "bundle_changed", activates: !waitedForRelaunch)
       } else {
         refreshCachedTargetIfProcessChanged(bundleId: bundleId)
       }
@@ -742,7 +748,10 @@ extension RunnerTests {
 
     // Read back after the bundle resolution above, which is what may have just bound a target.
     var activeApp = mainOwned.app ?? app
-    if let bundleId = requestedBundleId, targetNeedsActivation(activeApp) {
+    if waitedForRelaunch, let bundleId = requestedBundleId, activeApp.state != .runningForeground {
+      return .response(notRunningResponse(command: command, bundleId: bundleId))
+    }
+    if let bundleId = requestedBundleId, !waitedForRelaunch, targetNeedsActivation(activeApp) {
       activeApp = activateTarget(bundleId: bundleId, reason: "stale_target")
     } else if requestedBundleId == nil, targetNeedsActivation(activeApp) {
       ensureRunnerHostAppActive(reason: "missing_app_bundle")
@@ -754,6 +763,9 @@ extension RunnerTests {
       requestedBundleId: requestedBundleId
     )
     if !skipExistenceWait && !activeApp.waitForExistence(timeout: appExistenceTimeout) {
+      if waitedForRelaunch {
+        return .response(Response(ok: false, error: .targetAppUnavailable(bundleId: requestedBundleId)))
+      }
       if let bundleId = requestedBundleId {
         activeApp = activateTarget(bundleId: bundleId, reason: "missing_after_wait")
         guard activeApp.waitForExistence(timeout: appExistenceTimeout) else {
@@ -766,6 +778,9 @@ extension RunnerTests {
 
     if command.traits.isInteraction {
       if let bundleId = requestedBundleId, activeApp.state != .runningForeground {
+        if waitedForRelaunch {
+          return .response(notRunningResponse(command: command, bundleId: bundleId))
+        }
         activeApp = activateTarget(bundleId: bundleId, reason: "interaction_foreground_guard")
       } else if requestedBundleId == nil, activeApp.state != .runningForeground {
         ensureRunnerHostAppActive(reason: "interaction_missing_app_bundle")

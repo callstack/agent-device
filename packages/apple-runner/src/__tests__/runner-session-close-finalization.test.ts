@@ -411,6 +411,65 @@ test('an idle expiry queued during reuse cannot stop the generation that was jus
   }
 });
 
+test('a kept physical runner is told to end itself, and its lease refuses adoption', async () => {
+  const device = physicalDeviceNamed('close-finalize-self-stop');
+  process.env.AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS = '60000';
+  const session = await ensureReadyRunner(device);
+  mockSendRunnerCommandOnce.mockImplementation(async () => runnerResponse({}));
+
+  await closeRunner(device, true);
+
+  assert.deepEqual(
+    mockSendRunnerCommandOnce.mock.calls.map(([, , command]) => command.command),
+    ['idleStop'],
+  );
+  assert.ok(session.retention);
+  assert.equal(readRunnerLeaseFile(device.id).keptAfterClose, true);
+});
+
+test('a physical runner that does not confirm its idle stop is stopped at once', async () => {
+  const device = physicalDeviceNamed('close-finalize-self-stop-lost');
+  await ensureReadyRunner(device);
+  mockSendRunnerCommandOnce.mockRejectedValue(new Error('device is not reachable'));
+
+  await closeRunner(device, true);
+
+  assert.equal(readRunnerSessionLiveness(device.id), null);
+  assert.equal(runnerLeaseExists(device.id), false);
+});
+
+test('a physical runner from a named xctestrun file is never kept', async () => {
+  const device = physicalDeviceNamed('close-finalize-external');
+  mockEnsureXctestrunArtifact.mockResolvedValue({
+    xctestrunPath: '/tmp/external.xctestrun',
+    derived: '/tmp',
+    cache: 'external',
+    artifact: 'valid',
+    buildMs: 0,
+    xctestrunPathSource: 'external',
+  });
+  await ensureReadyRunner(device);
+  mockSendRunnerCommandOnce.mockImplementation(async () => runnerResponse({}));
+
+  await closeRunner(device, true);
+
+  assert.equal(readRunnerSessionLiveness(device.id), null);
+});
+
+test('a session that names an xctestrun file does not get a kept physical runner', async () => {
+  const device = physicalDeviceNamed('close-finalize-then-external');
+  const kept = await ensureReadyRunner(device);
+  mockSendRunnerCommandOnce.mockImplementation(async () => runnerResponse({}));
+  await closeRunner(device, true);
+  assert.ok(kept.retention);
+
+  const next = await ensureRunnerSession(device, { iosXctestrunFile: '/tmp/external.xctestrun' });
+
+  assert.notEqual(next, kept);
+  assert.equal(kept.state, 'stopped');
+  assert.equal(mockRunCmdBackground.mock.calls.length, 2);
+});
+
 test('a start that fails without using a retained runner leaves it retained', async () => {
   const device = deviceNamed('close-finalize-failed-start-retention');
   const session = await ensureReadyRunner(device);
@@ -565,6 +624,19 @@ async function drainRunnerMainThread(device: DeviceInfo, session: RunnerSession)
 
 function deviceNamed(name: string): DeviceInfo {
   return { ...IOS_SIMULATOR, id: `${name}-sim` };
+}
+
+function physicalDeviceNamed(name: string): DeviceInfo {
+  return { ...deviceNamed(name), kind: 'device', appleOs: 'ios' };
+}
+
+function readRunnerLeaseFile(deviceId: string): { keptAfterClose?: boolean } {
+  return JSON.parse(
+    fs.readFileSync(
+      path.join(process.env.AGENT_DEVICE_IOS_RUNNER_LEASE_DIR ?? '', `${deviceId}.json`),
+      'utf8',
+    ),
+  );
 }
 
 function runnerLeaseExists(deviceId: string): boolean {

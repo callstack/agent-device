@@ -35,6 +35,9 @@ struct InspectionManifest: Encodable {
   let inputPath: String
   let renderWidth: Int
   let renderHeight: Int
+  let durationMs: Double
+  let frameCount: Int
+  let decodedMs: Double
   let items: [Item]
 }
 
@@ -42,6 +45,7 @@ enum InspectError: Error, CustomStringConvertible {
   case invalidArgs(String)
   case missingVideoTrack
   case frameExtractionFailed(String)
+  case sampleReadFailed(String)
 
   var description: String {
     switch self {
@@ -49,7 +53,7 @@ enum InspectError: Error, CustomStringConvertible {
       return message
     case .missingVideoTrack:
       return "Input video does not contain a video track."
-    case .frameExtractionFailed(let message):
+    case .frameExtractionFailed(let message), .sampleReadFailed(let message):
       return message
     }
   }
@@ -130,11 +134,15 @@ func run() throws {
     )
   }
 
+  let samples = try readSamples(of: sourceVideoTrack, in: asset)
   let manifest = InspectionManifest(
     generatedAt: ISO8601DateFormatter().string(from: Date()),
     inputPath: inputURL.path,
     renderWidth: Int(renderSize.width.rounded()),
     renderHeight: Int(renderSize.height.rounded()),
+    durationMs: durationMs,
+    frameCount: samples.count,
+    decodedMs: samples.decodedMs,
     items: manifestItems
   )
   let manifestURL = outputDirURL.appendingPathComponent("manifest.json")
@@ -142,6 +150,24 @@ func run() throws {
   encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
   try encoder.encode(manifest).write(to: manifestURL)
   print(manifestURL.path)
+}
+
+/// The frame count, and the time from the first decode to the last: the length a player sees when it
+/// ignores the edit list.
+func readSamples(of track: AVAssetTrack, in asset: AVAsset) throws -> (count: Int, decodedMs: Double) {
+  let reader = try AVAssetReader(asset: asset)
+  let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+  reader.add(output)
+  let readFailure = { InspectError.sampleReadFailed("Failed to read samples: \(String(describing: reader.error))") }
+  guard reader.startReading() else { throw readFailure() }
+  var times: [Double] = []
+  while let sample = output.copyNextSampleBuffer() {
+    guard CMSampleBufferGetNumSamples(sample) > 0 else { continue }
+    let decode = CMSampleBufferGetDecodeTimeStamp(sample)
+    times.append((decode.isNumeric ? decode : CMSampleBufferGetPresentationTimeStamp(sample)).seconds)
+  }
+  guard reader.status == .completed else { throw readFailure() }
+  return (times.count, ((times.last ?? 0) - (times.first ?? 0)) * 1000)
 }
 
 func clampedSampleTimeMs(_ sampleTimeMs: Double, durationMs: Double) -> Double {

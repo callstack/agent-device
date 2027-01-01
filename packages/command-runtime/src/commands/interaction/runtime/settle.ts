@@ -187,6 +187,7 @@ async function readSettledOutcome(
     // The window the loop actually ran. For an unrequested settle that is the one its own captures
     // priced, which `base` cannot know because it is built before the first read.
     quietMs: outcome.quietMs,
+    ...(outcome.changingNodes?.length ? { changingNodes: outcome.changingNodes } : {}),
   };
   if (!outcome.lastCapture) {
     return {

@@ -38,6 +38,25 @@ test('notifies the retained runner that an external app relaunch replaced its ta
   assert.equal(mockStopIosRunnerSession.mock.calls.length, 0);
 });
 
+test.each([
+  { name: 'a CoreDevice iPhone', device: { kind: 'device' as const }, timeoutMs: 2_000 },
+  {
+    name: 'an XCTest-backed iPhone',
+    device: { kind: 'device' as const, iosPhysicalDeviceBackend: 'xctest' as const },
+    timeoutMs: undefined,
+  },
+  { name: 'a simulator', device: {}, timeoutMs: undefined },
+])('the target reset lets reads on $name wait $timeoutMs ms', async ({ device, timeoutMs }) => {
+  const target: DeviceInfo = { ...iosSimulator, appleOs: 'ios', ...device };
+  const runCommand = vi.fn<AppleRunnerCommandExecutor>(async () => ({}));
+
+  await withAppleRunnerProvider(runCommand, { deviceId: target.id }, async () => {
+    await notifyIosRunnerAppRelaunched(target);
+  });
+
+  assert.equal(runCommand.mock.calls[0]?.[1].timeoutMs, timeoutMs);
+});
+
 test('discards the retained runner when target reset cannot be confirmed', async () => {
   const runCommand = vi.fn<AppleRunnerCommandExecutor>(async () => {
     throw new Error('runner transport failed');

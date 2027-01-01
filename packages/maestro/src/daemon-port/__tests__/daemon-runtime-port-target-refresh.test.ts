@@ -72,6 +72,7 @@ test('falls back to fresh Maestro geometry when atomic iOS dispatch resolves off
     generation: 0,
     cachedObservation: observation,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -156,6 +157,7 @@ test.each(['ios', 'android'] as const)(
       generation: 0,
       cachedObservation: observation,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
 
@@ -229,6 +231,7 @@ test('captures fresh target state immediately after a same-generation observatio
     generation: 0,
     cachedObservation: observation,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 

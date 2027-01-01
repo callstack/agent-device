@@ -103,43 +103,42 @@ test('agent-browser provider keeps the geometry a batch did measure', async () =
   });
 });
 
-test('agent-browser provider splits snapshot geometry into bounded batches', async () => {
-  await withWebProvider(async (provider) => {
-    const calls: AgentBrowserCall[] = [];
-    const snapshot = await withCommandExecutorOverride(
-      async (cmd, args, options) => {
-        const cliArgs = recordCall(calls, cmd, args, options.stdin);
-        if (cliArgs[0] !== 'batch') return manyRefSnapshotPayload(250);
-        const commands = readBatchCommands(options.stdin);
-        return jsonResult(
-          commands.map((command) => ({
-            command,
-            success: true,
-            error: null,
-            result: { x: 1, y: 2, width: 10, height: 20 },
-          })),
-          1,
-        );
-      },
-      async () => await provider.snapshot({ includeRects: true }),
-    );
+for (const { page, probe, batches } of [
+  { page: 'has no test id', probe: { result: false }, batches: [401, 2000, 300] },
+  { page: 'may have a test id', probe: { result: true }, batches: [401, 2000, 2000, 600] },
+  { page: 'could not be probed', probe: undefined, batches: [401, 2000, 2000, 600] },
+]) {
+  test(`agent-browser provider bounds the reads per batch when the page ${page}`, async () => {
+    await withWebProvider(async (provider) => {
+      const calls: AgentBrowserCall[] = [];
+      const snapshot = await withCommandExecutorOverride(
+        batchExecutor(
+          calls,
+          () => manyRefSnapshotPayload(2500),
+          ([verb, property, ref]) => {
+            if (verb === 'eval') return probe;
+            return property === 'box' ? boxRect(ref) : { value: `id-${ref}` };
+          },
+        ),
+        async () => await provider.snapshot({ includeRects: true }),
+      );
 
-    // The backend reads a batch from stdin as one JSON array, so refs are fetched in bounded groups
-    // rather than as one unbounded payload.
-    const groups = calls
-      .filter((call) => call.args[0] === 'batch')
-      .map((call) => readBatchCommands(call.stdin));
-    assert.deepEqual(
-      groups.map((group) => group.length),
-      [400, 100],
-    );
-    assert.equal(
-      snapshot.nodes.filter((node) => node.rect !== undefined).length,
-      250,
-      'every ref of both groups keeps the box its entry reported',
-    );
+      const commands = calls
+        .filter((call) => call.args[0] === 'batch')
+        .map((call) => readBatchCommands(call.stdin));
+      assert.deepEqual(
+        commands.map((batch) => batch.length),
+        batches,
+      );
+      assert.equal(commands.flat().filter(([verb]) => verb === 'eval').length, 1);
+      assert.equal(snapshot.nodes.filter((node) => node.rect !== undefined).length, 2500);
+      assert.equal(
+        snapshot.nodes.filter((node) => node.identifier === `id-@${node.ref}`).length,
+        probe?.result === false ? 200 : 2500,
+      );
+    });
   });
-});
+}
 
 test('agent-browser provider keeps a capture whose later groups measured after an early one failed', async () => {
   // The refusal below is a statement about the capture, so it has to be decided over all of it: a
@@ -152,7 +151,7 @@ test('agent-browser provider keeps a capture whose later groups measured after a
         const cliArgs = recordCall(calls, cmd, args, options.stdin);
         if (cliArgs[0] !== 'batch') return manyRefSnapshotPayload(250);
         const commands = readBatchCommands(options.stdin);
-        const firstGroup = commands.length === 400;
+        const firstGroup = commands.length === 401;
         return jsonResult(
           commands.map((command) =>
             firstGroup

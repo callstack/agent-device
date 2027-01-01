@@ -7,10 +7,11 @@ import { AppError, type ReasonTable } from './errors.ts';
 //
 // The two transports quote differently, which is why a caller names the transport instead of
 // choosing quoting. `adb` deliberately escapes nothing ("just like ssh(1)"), so a word reaches the
-// device shell inside whatever quotes we put in it and POSIX single-quoting is correct. `hdc` wraps
-// every element it forwards in double quotes, so our quotes would arrive as data while `$`,
-// backquote, and `"` stay live at the device shell — an escaped word is correct there and a
-// single-quoted one is both corrupted and injectable.
+// device shell inside whatever quotes we put in it and POSIX single-quoting is correct. `hdc` does
+// the same, except that it wraps an element containing a space in double quotes and escapes nothing
+// inside them (`SplitOptionAndCommand` in its `src/host/main.cpp`, unchanged from OpenHarmony 3.0
+// to 7.0). In such an element our quotes would arrive as data while `$`, backquote, and `"` stay
+// live at the device shell — so there, and only there, a word is escaped instead of quoted.
 //
 // A device-shell command can only be produced by `deviceShellArgv`, which renders every word for its
 // transport, and every dispatch boundary refuses a `shell`/`exec-out` command it did not produce. The
@@ -27,7 +28,7 @@ const SAFE_SHELL_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
 const DEVICE_SHELL_REASONS = {
   // `hdc` drops an empty element, so the device command would lose an operand.
   emptyWordUnsupported: { reason: 'hdc-empty-word-unsupported' },
-  // `hdc` double-quotes every element, so a shell fragment cannot reach the device as a script.
+  // `hdc` quotes an element with a space, so a shell fragment cannot reach the device as a script.
   shellFragmentUnsupported: { reason: 'hdc-shell-fragment-unsupported' },
   // A `shell`/`exec-out` command the device-shell builder did not build was refused before dispatch.
   unguardedArgv: { reason: 'unguarded-device-shell-argv' },
@@ -79,7 +80,7 @@ export type DeviceShellArgv = readonly string[] & {
 // one rebuild a transport is allowed to do is {@link relayDeviceShellArgvWithoutOptions}.
 const mintedDeviceShellOptionRuns = new WeakMap<readonly string[], number>();
 
-/** The characters the device shell still acts on inside the double quotes `hdc` puts around elements. */
+/** What the device shell still acts on inside the double quotes `hdc` puts around a spaced word. */
 const HDC_DOUBLE_QUOTED_LIVE_WORD = /[\\$"`]/g;
 
 /**
@@ -103,14 +104,14 @@ function renderShellWord(word: ShellWord, transport: DeviceShellTransport): stri
           },
         );
       }
-      return renderDoubleQuotedShellWord(word);
+      if (word.includes(' ')) return renderDoubleQuotedShellWord(word);
     }
     return shellQuoteIfNeeded(word);
   }
   if (transport === 'hdc') {
     throw new AppError(
       'INVALID_ARGS',
-      'hdc wraps every element in double quotes, so a shell fragment would reach the device as literal text instead of a script.',
+      'hdc wraps an element with a space in double quotes, so a shell fragment would reach the device as literal text instead of a script.',
       { reason: DEVICE_SHELL_REASONS.shellFragmentUnsupported.reason },
     );
   }
@@ -120,10 +121,11 @@ function renderShellWord(word: ShellWord, transport: DeviceShellTransport): stri
  * Builds a device-shell command from words:
  * `deviceShellArgv('adb', 'shell', ['am', 'force-stop', packageName])` →
  * `['shell', 'am', 'force-stop', <quoted packageName>]`. A bare safe word renders byte-identical to
- * itself on the adb transport, so only a value that would have been an injection vector changes.
+ * itself, so only a value that would have been an injection vector changes.
  *
  * The transport is required because it decides quoting: `adb` forwards words verbatim while `hdc`
- * double-quotes each one. A fragment is refused on `hdc`, where it cannot survive as a script.
+ * double-quotes each one that contains a space. A fragment is refused on `hdc`, where it cannot
+ * survive as a script.
  *
  * `prefix` carries transport options that must travel inside the same argv as the subcommand: the
  * `-t <target>` of an `hdc` command sent through the generic host command port, or an adb

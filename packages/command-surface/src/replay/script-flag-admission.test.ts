@@ -162,3 +162,10 @@ test.each(['--raw', '--scope', '--depth'])(
     expect(flags).toEqual({ snapshotRaw: true, snapshotDepth: 0, snapshotScope: 'Cart' });
   },
 );
+
+test('get keeps a quoted flag name as a legacy ref label', () => {
+  const step = parseStep('get attrs @e2-s3 "--raw"');
+  expect(step.positionals).toEqual(['attrs', '@e2']);
+  expect(step.result?.refLabel).toBe('--raw');
+  expect(step.flags).toEqual({});
+});

@@ -5,7 +5,13 @@ import { afterEach, test, vi } from 'vitest';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 import { resetAllProcessMemosForTests } from '@agent-device/kernel/ttl-memo';
 import { resolveAgentDeviceProjectRoot } from './project-root.ts';
-import { compareVersions, findProjectRoot, isNewerVersion, readVersion } from './version.ts';
+import {
+  compareVersions,
+  coreUpdateCommand,
+  findProjectRoot,
+  isNewerVersion,
+  readVersion,
+} from './version.ts';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -156,4 +162,12 @@ test('compareVersions reads malformed or prefixed versions conservatively', () =
   assert.equal(compareVersions('garbage', '0.0.1'), -1);
   assert.equal(compareVersions('garbage', '0.0.0'), 0);
   assert.equal(compareVersions('1.2.3.4', '1.2.3'), -1, 'four segments is not a version');
+});
+
+test.each([
+  ['0.22.0', 'latest'],
+  ['0.22.0-dev', 'latest'],
+  ['0.22.0-nightly.20261118.186', 'nightly'],
+])('agent-device %s updates from the %s tag', (version, tag) => {
+  assert.equal(coreUpdateCommand(version), `npm install -g agent-device@${tag}`);
 });

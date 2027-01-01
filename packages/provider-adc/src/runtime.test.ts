@@ -227,6 +227,11 @@ it.each([
         const facts = await owner.inspectFacts(device, ['appState']);
         expect(facts.operations.appState.available).toBe(true);
         expect(facts.operations.readClipboard.available).toBe(false);
+        expect(facts.operations.addMedia).toMatchObject({
+          available: false,
+          reason: 'unsupported-provider-mode',
+          hint: expect.stringContaining('ADC'),
+        });
         const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
         return await binding.operations.appState?.();
       };

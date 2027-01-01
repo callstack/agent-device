@@ -501,6 +501,15 @@ test('physical coredevice lane adopts the detached runner and names its lane', a
   expect(readStaleRunnerLease(physicalCoreDevice.id)).toBeNull();
 });
 
+test('a physical runner that a close kept is refused without a probe', async () => {
+  writeStaleLeaseFor(physicalCoreDevice, { keptAfterClose: true });
+  mockIsProcessAlive.mockReturnValue(true);
+
+  expect(await tryAdoptRunnerSessionFromLease(physicalCoreDevice, {})).toBeNull();
+  expect(adoptionRefusalReason()).toBe('kept_after_close');
+  expect(mockSendRunnerCommandOnce).not.toHaveBeenCalled();
+});
+
 test('physical lane refuses the usbmux-only xctest backend before reading anything', async () => {
   writeStaleLeaseFor(physicalXctestDevice);
   mockIsProcessAlive.mockReturnValue(true);

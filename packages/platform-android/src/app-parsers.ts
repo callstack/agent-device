@@ -26,8 +26,7 @@ export const ANDROID_RESUMED_ACTIVITY_MARKERS = [
 export const ANDROID_FOCUS_MARKERS = [
   ANDROID_FOCUSED_WINDOW_MARKER,
   'mFocusedApp=AppWindowToken{',
-  'mResumedActivity:',
-  'ResumedActivity:',
+  ...ANDROID_RESUMED_ACTIVITY_MARKERS,
 ] as const;
 
 /**
@@ -137,17 +136,42 @@ export function clearAndroidBlockingDialogObservation(
   return focusedPackage ? { status: 'clear', focusedPackage } : { status: 'clear' };
 }
 
+export function dumpMarkerPattern(markers: readonly string[]): RegExp {
+  return new RegExp(`(?:^|\\s)(?:${markers.map(escapeRegExp).join('|')})`);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+}
+
+const FOCUS_FIELDS = ANDROID_FOCUS_MARKERS.map((marker) => ({
+  marker,
+  pattern: dumpMarkerPattern([marker]),
+}));
+
+const FOCUS_LINE = new RegExp(`${dumpMarkerPattern(ANDROID_FOCUS_MARKERS).source}(.*)$`, 'gm');
+
+/** Window-state and observation read fields in dump order, while appstate ranks focus markers. */
+export function parseAndroidForegroundInDumpOrder(
+  text: string,
+): { package: string; activity: string } | null {
+  for (const match of text.matchAll(FOCUS_LINE)) {
+    const component = parseAndroidComponent(match[1] ?? '');
+    if (component) return component;
+  }
+  return null;
+}
+
 export function parseAndroidFocusSegment<T>(
   text: string,
   parse: (segment: string, raw: string, marker: string) => T | null,
 ): T | null {
   const lines = text.split('\n');
-  for (const marker of ANDROID_FOCUS_MARKERS) {
+  for (const { marker, pattern } of FOCUS_FIELDS) {
     for (const line of lines) {
-      const markerIndex = line.indexOf(marker);
-      if (markerIndex === -1) continue;
-      const raw = line.trim();
-      const parsed = parse(line.slice(markerIndex + marker.length), raw, marker);
+      const match = pattern.exec(line);
+      if (!match) continue;
+      const parsed = parse(line.slice(match.index + match[0].length), line.trim(), marker);
       if (parsed) return parsed;
     }
   }

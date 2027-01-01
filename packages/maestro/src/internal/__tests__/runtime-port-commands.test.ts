@@ -211,6 +211,7 @@ describe('MaestroRuntimePort', () => {
         command: { kind: 'waitForAnimationToEnd', source: { line: 2 }, timeout: 50 },
         generation: 4,
         env: {},
+        targetTimeoutMs: 17_000,
         invalidateObservation: waitInvalidation,
       }),
     ).resolves.toEqual({});
@@ -219,6 +220,7 @@ describe('MaestroRuntimePort', () => {
         command: { kind: 'runScript', source: { line: 3 }, file: 'setup.js' },
         generation: 5,
         env: {},
+        targetTimeoutMs: 17_000,
         invalidateObservation: scriptInvalidation,
       }),
     ).resolves.toEqual({});
@@ -258,6 +260,7 @@ describe('MaestroRuntimePort', () => {
         },
         generation: 0,
         env: {},
+        targetTimeoutMs: 17_000,
         invalidateObservation: () => events.push('invalidate'),
       }),
     ).rejects.toThrow('dispatch failed');
@@ -390,6 +393,7 @@ describe('MaestroRuntimePort', () => {
         command: command as Extract<typeof command, { kind: 'tapOn' }>,
         generation: 0,
         env: {},
+        targetTimeoutMs: 17_000,
         invalidateObservation: vi.fn(),
       }),
     ).rejects.toMatchObject({
@@ -419,6 +423,7 @@ describe('MaestroRuntimePort', () => {
         command: command as Extract<typeof command, { kind: 'tapOn' }>,
         generation: 0,
         env: {},
+        targetTimeoutMs: 7_000,
         invalidateObservation: vi.fn(),
       }),
     ).rejects.toMatchObject({ details: { reason: 'maestro-test-failure' } });
@@ -444,6 +449,7 @@ describe('MaestroRuntimePort', () => {
         command: command as Extract<typeof command, { kind: 'tapOn' }>,
         generation: 0,
         env: {},
+        targetTimeoutMs: 17_000,
         invalidateObservation: vi.fn(),
       }),
     ).rejects.toBe(failure);

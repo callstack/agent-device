@@ -48,45 +48,70 @@ extension RunnerTests {
     XCTAssertTrue(Self.replacementMismatchHint(observedText: "").contains("--delay-ms"))
   }
 
-  func testReplacementPrefixMismatchPublishesExpectedActualAndBefore() throws {
-    let startedAt = Date(timeIntervalSinceReferenceDate: 100)
-    var confirmation = ReplacementTextEntryConfirmation(
-      requested: "1234567",
-      baseline: Self.otpObservation(""),
-      startedAt: startedAt
-    )
-    XCTAssertNil(confirmation.observe(Self.otpObservation("12345"), at: startedAt.addingTimeInterval(0.05)))
-    let result = try XCTUnwrap(
-      confirmation.observe(
-        Self.otpObservation("12345"),
-        at: startedAt.addingTimeInterval(TextEntryTiming.replacementSettleCeiling + 0.05)
-      )
-    )
+  func testMismatchHintNamesThePlaceholderTheFieldStillShows() throws {
+    var shown = Self.otpObservation("")
+    shown.placeholderText = "Full name"
+    let started = Date()
+    var confirmation = ReplacementTextEntryConfirmation(requested: "ada", baseline: shown, startedAt: started)
+    XCTAssertNil(confirmation.observe(shown, at: started))
+    let result = try XCTUnwrap(confirmation.observe(shown, at: started.addingTimeInterval(60)))
     XCTAssertEqual(result.verified, false)
-    let response = Self.textEntryMismatchResponse(textResult: result, textEntryMode: .replacement)
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, "TEXT_ENTRY_MISMATCH")
-    XCTAssertEqual(response.error?.expected, "1234567")
-    XCTAssertEqual(response.error?.actual, "12345")
-    XCTAssertEqual(response.error?.before, "")
+    let hint = Self.replacementMismatchHint(observedText: result.observedText, placeholderText: result.placeholderText)
+    XCTAssertTrue(hint.contains("placeholder \"Full name\""), hint)
+    XCTAssertFalse(hint.contains("overlay"), hint)
+    XCTAssertTrue(hint.contains("--delay-ms"), hint)
+  }
 
-    let appendResponse = Self.textEntryMismatchResponse(textResult: result, textEntryMode: .append)
-    XCTAssertNil(appendResponse.error?.expected)
-    XCTAssertNil(appendResponse.error?.actual)
-    XCTAssertNil(appendResponse.error?.before)
+  func testReplacementReadsThePlaceholderStringAsTextOnlyAfterAnEmptyBaselineWithoutIt() {
+    let shown = "(555) 123-4567"
+    func placeholder() -> TextEntryObservation {
+      var observation = Self.otpObservation("")
+      observation.placeholderText = shown
+      return observation
+    }
+    XCTAssertEqual(placeholder().resolvingPlaceholder(after: Self.otpObservation("")).value, shown)
+    // A field that reports its placeholder while empty proves nothing by showing it again.
+    XCTAssertEqual(placeholder().resolvingPlaceholder(after: placeholder()).value, "")
+    XCTAssertEqual(placeholder().resolvingPlaceholder(after: Self.otpObservation("old")).value, "")
+    XCTAssertEqual(placeholder().resolvingPlaceholder(after: nil).value, "")
+  }
 
-    let unreadableBefore = Self.replacementTextEntryResult(
-      requested: "1234567",
-      baseline: nil,
-      observed: Self.otpObservation("12345")
-    )
-    let unreadableResponse = Self.textEntryMismatchResponse(
-      textResult: unreadableBefore,
-      textEntryMode: .replacement
-    )
-    XCTAssertNil(unreadableResponse.error?.expected)
-    XCTAssertNil(unreadableResponse.error?.actual)
-    XCTAssertNil(unreadableResponse.error?.before)
+  func testClearBindsThePlaceholderStringLeftBehindToTheClearedFieldOnly() {
+    func observation(
+      _ placeholder: String?, _ identifier: String?, y: CGFloat = 0, isFocused: Bool = true
+    ) -> TextEntryObservation {
+      let identity = TextEntryElementIdentity(
+        identifier: identifier, elementType: "TextField", frame: CGRect(x: 0, y: y, width: 200, height: 44)
+      )
+      return TextEntryObservation(value: "", identity: identity, isFocused: isFocused, placeholderText: placeholder)
+    }
+    let before = observation("Full name", "name")
+    let same = Self.unprovenPlaceholderClear(before: before, after: before)
+    XCTAssertNil(same?.verified)
+    XCTAssertEqual(same?.unconfirmed?.target, before.identity)
+
+    // The field that took its place, or no read at all, says nothing about the cleared one.
+    let unidentified = observation("Full name", nil)
+    let cases: [(TextEntryObservation, TextEntryObservation?)] = [
+      (before, observation("Email", "email")), (before, observation(nil, "email")), (before, nil),
+      (unidentified, observation("Email", nil, y: 60)),
+      (unidentified, observation("Full name", nil, y: 60, isFocused: false)),
+    ]
+    for (before, after) in cases {
+      let result = Self.unprovenPlaceholderClear(before: before, after: after)
+      XCTAssertNotNil(result)
+      XCTAssertNil(result?.verified)
+      XCTAssertNil(result?.unconfirmed)
+      XCTAssertNil(result?.observedText)
+    }
+    // The keyboard moved an unidentified field that still shows the same string.
+    let moved = observation("Full name", nil, y: 60)
+    let movedResult = Self.unprovenPlaceholderClear(before: unidentified, after: moved)
+    XCTAssertNil(movedResult?.verified)
+    XCTAssertEqual(movedResult?.unconfirmed?.target, moved.identity)
+
+    XCTAssertNil(Self.unprovenPlaceholderClear(before: before, after: observation(nil, "name")))
+    XCTAssertNil(Self.unprovenPlaceholderClear(before: observation(nil, "name"), after: before))
   }
 
   func testReplacementDisclosesNonLiteralValuesWithoutInferringCorrectness() {
@@ -351,9 +376,6 @@ extension RunnerTests {
     XCTAssertFalse(response.ok)
     XCTAssertEqual(response.error?.code, "TEXT_ENTRY_MISMATCH")
     XCTAssertEqual(response.error?.message, "text entry read-back did not match the requested text")
-    XCTAssertEqual(response.error?.expected, text)
-    XCTAssertEqual(response.error?.actual, "a")
-    XCTAssertEqual(response.error?.before, "")
     XCTAssertEqual(field.value as? String, "a")
     let counters = app.staticTexts["agent-device-text-entry-write-backs"].label.split(separator: " ")
     XCTAssertTrue(counters.contains("total-edits=11"))

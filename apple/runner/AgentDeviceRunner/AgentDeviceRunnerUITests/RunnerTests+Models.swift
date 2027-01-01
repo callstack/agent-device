@@ -49,6 +49,8 @@ enum CommandType: String, Codable, CaseIterable {
   case activate
   case terminate
   case targetReset
+  /// Ends the runner after `durationMs` without another command; any later command cancels it.
+  case idleStop
   case shutdown
 }
 
@@ -73,7 +75,7 @@ enum CommandLaunchPolicy: Equatable {
   /// Refuses with `APP_NOT_RUNNING` rather than starting a stopped app, because `activate()` on a
   /// not-running app is a bare launch (#2852). The refusal is about a session app, so it answers an
   /// explicitly requested bundle id; a request naming no app has no session app to refuse. It is
-  /// enforced on iOS only: `notRunningRefusal` is `#if os(iOS)`, the platform that can read an app's
+  /// enforced on iOS only: `relaunchAdmission` is `#if os(iOS)`, the platform that can read an app's
   /// state without launching it. Off iOS these commands keep the activation route they had before
   /// this axis existed, and no refusal can occur there.
   /// On macOS the policy also decides the foreground question: a read of an app that is running
@@ -367,7 +369,7 @@ extension Command {
         ? .presentedSurfaceQuery
         : .presentedSurfaceMutation
 
-    case .recordStop, .uptime, .terminate, .targetReset, .shutdown:
+    case .recordStop, .uptime, .terminate, .targetReset, .idleStop, .shutdown:
       return .runnerLifecycle
 
     case .pasteboardWrite:

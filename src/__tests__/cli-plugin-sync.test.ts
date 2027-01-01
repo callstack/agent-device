@@ -265,7 +265,7 @@ test('a source build names an explicit release for a plugin that is too old', as
   const { body } = await runBuild(['--send-source'], { pinned: true });
 
   expect(body.error.hint).toBe(
-    'Run agent-device plugins add @agent-device/limrun@nightly-0.22 and retry.',
+    'Run agent-device plugins add @agent-device/limrun@nightly and retry.',
   );
 });
 

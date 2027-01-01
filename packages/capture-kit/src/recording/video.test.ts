@@ -98,6 +98,26 @@ test('each validator resolution after one settles runs the cache check again, pe
   ).toEqual(['/cache/one', '/cache/one', '/cache/two']);
 });
 
+test('a failed MP4 read cannot prove that a pulled file has no video', async () => {
+  const mp4 = writeFixture('unreadable.mp4', Buffer.concat([ftyp, moov]));
+  const read = vi.spyOn(fs, 'readSync').mockImplementationOnce(() => {
+    throw new Error('I/O failure');
+  });
+  try {
+    await expect(hasVideoContainer(mp4)).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+  } finally {
+    read.mockRestore();
+  }
+});
+
+test('exhausting the MP4 scan budget does not prove that the index is absent', async () => {
+  const mp4 = writeFixture(
+    'many-boxes.mp4',
+    Buffer.concat([ftyp, ...Array(32).fill(mp4Atom('free', Buffer.alloc(0))), moov]),
+  );
+  await expect(hasVideoContainer(mp4)).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+});
+
 test('callers share one validator compile, and each waits for it within its own budget', async () => {
   // A cold compile on a loaded CI runner outlasted a fixed 30 s wait while record stop had most of
   // its 70 s finalization budget left. A caller without a deadline that starts the compile first must

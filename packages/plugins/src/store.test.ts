@@ -136,7 +136,6 @@ test('add, pinned update and remove preserve flags, options and old installation
 
 test.each([
   ['@agent-device/limrun', '0.22.1'],
-  ['@agent-device/maestro', '0.22.0-nightly-0-22.20261118.187'],
   ['@agent-device/replay', '0.22.0-nightly.20261118.186'],
   ['@agent-device/web', '0.22.1'],
 ])('bare add stages %s at the running core version %s', async (name, version) => {
@@ -397,20 +396,19 @@ test.each(['stdout', 'stderr'])(
   },
 );
 
-test('a matching release missing from npm tells the user to update agent-device on its channel', async () => {
+test('a matching release missing from npm tells the user to update agent-device to the stable release', async () => {
   const { env } = pluginHome();
   vi.mocked(runCmd).mockRejectedValue(
     new AppError('COMMAND_FAILED', 'npm install failed', {
       stdout: JSON.stringify({
         error: {
           code: 'ETARGET',
-          summary:
-            'No matching version found for @agent-device/adc@0.22.0-nightly-0-22.20261203.370.',
+          summary: 'No matching version found for @agent-device/adc@0.22.1.',
         },
       }),
     }),
   );
-  const coreVersion = '0.22.0-nightly-0-22.20261203.370';
+  const coreVersion = '0.22.1';
   await assert.rejects(
     changePlugin('add', '@agent-device/adc', env, coreVersion),
     (error: unknown) => {
@@ -420,7 +418,7 @@ test('a matching release missing from npm tells the user to update agent-device 
         `@agent-device/adc@${coreVersion}, the release that matches this agent-device, is not published.`,
       );
       assert.equal(error.details?.reason, 'plugin_version_resolution_failed');
-      assert.match(String(error.details?.hint), /npm install -g agent-device@nightly-0\.22/);
+      assert.match(String(error.details?.hint), /npm install -g agent-device@latest/);
       assert.match(
         String(error.details?.hint),
         /agent-device plugins add @agent-device\/adc again/,
@@ -433,7 +431,7 @@ test('a matching release missing from npm tells the user to update agent-device 
 
 test('a missing dependency release keeps the registry guidance, not the agent-device update', async () => {
   const { env } = pluginHome();
-  const coreVersion = '0.22.0-nightly-0-22.20261203.384';
+  const coreVersion = '0.22.1';
   vi.mocked(runCmd).mockRejectedValue(
     new AppError('COMMAND_FAILED', 'npm install failed', {
       stdout: JSON.stringify({

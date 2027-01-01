@@ -16,6 +16,7 @@ export const RUNTIME_OPERATION_EFFECTS: Readonly<
   acceptAlert: 'mutates',
   accessibilityAudit: 'repeatable',
   actionButton: 'mutates',
+  addMedia: 'mutates',
   appLogCleanup: 'repeatable',
   appLogDoctor: 'repeatable',
   appLogInspect: 'repeatable',

@@ -30,6 +30,8 @@ import { buildIosInteractiveSnapshotPresentation } from '@agent-device/capture-k
 import { assertTapTargetClearOfVisibleKeyboard } from '@agent-device/selectors/keyboard-occlusion';
 
 export const MAESTRO_OBSERVATION_POLL_MS = MAESTRO_RUNTIME_ADAPTER_POLICY.observationPollMs;
+/** A failed read or dispatch may recover for this long, also when no wait is left. */
+export const MAESTRO_READ_RECOVERY_MS = MAESTRO_RUNTIME_ADAPTER_POLICY.readRecoveryMs;
 export type DaemonMaestroRuntimeDependencies = {
   readonly now: () => number;
   readonly sleep: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
@@ -169,11 +171,13 @@ export async function observeTypedMaestroCondition(params: {
 }): Promise<MaestroTargetMatch> {
   validateTimeout(params.timeoutMs, 'observation');
   let lastMatch: MaestroTargetMatch | undefined;
-  const conditionDeadline = params.dependencies.now() + params.timeoutMs;
+  const startedAt = params.dependencies.now();
+  const conditionDeadline = startedAt + params.timeoutMs;
+  const recoveryDeadline = startedAt + Math.max(params.timeoutMs, MAESTRO_READ_RECOVERY_MS);
 
   while (true) {
     throwIfAborted(params.context.signal);
-    const snapshot = await captureRetriableMaestroSnapshot(params, conditionDeadline);
+    const snapshot = await captureRetriableMaestroSnapshot(params, recoveryDeadline);
     const match = resolveTargetFromSnapshot({
       query: { selector: params.condition.selector },
       context: params.context,

@@ -11,7 +11,11 @@ import type { Interactor } from '@agent-device/contracts/interactor-types';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import type { TvRemoteButton } from '@agent-device/contracts/tv-remote';
 import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
-import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  discloseDispatchAfterSteps,
+} from '@agent-device/kernel/errors';
 import { snapshotCaptureScaleFrom, snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 
@@ -264,8 +268,32 @@ export function createPageInteractor(
     await pressKeyEvents(definition);
   };
 
-  const insertText = async (text: string) => {
-    await page().send('Input.insertText', { text });
+  const canceledInputError = (cause?: unknown) =>
+    session.retirementAbort.signal.aborted
+      ? tvLeaseEnded(session)
+      : createRequestCanceledError(
+          signal?.reason instanceof AppError ? signal.reason.details : undefined,
+          cause,
+        );
+
+  const insertText = async (text: string, delayMs = 0, priorSteps = 0) => {
+    const chunks = delayMs > 0 && text ? Array.from(text) : [text];
+    const inputSignal = signal
+      ? AbortSignal.any([session.retirementAbort.signal, signal])
+      : session.retirementAbort.signal;
+    let dispatchedSteps = priorSteps;
+    try {
+      for (const [index, chunk] of chunks.entries()) {
+        if (index > 0) await sleep(delayMs, undefined, { signal: inputSignal });
+        else if (signal?.aborted) throw canceledInputError(signal.reason);
+        await page().send('Input.insertText', { text: chunk });
+        dispatchedSteps += 1;
+      }
+    } catch (error) {
+      const failure =
+        !(error instanceof AppError) && inputSignal.aborted ? canceledInputError(error) : error;
+      throw discloseDispatchAfterSteps(failure, dispatchedSteps);
+    }
   };
 
   const run = <T>(operation: () => Promise<T>) => runTvOperation(session, operation);
@@ -318,12 +346,12 @@ export function createPageInteractor(
     longPress: (x, y, durationMs = 800) => run(() => press(x, y, durationMs)),
     hover: (x, y) => run(() => hover(x, y)),
     focus: (x, y) => run(() => press(x, y, 100)),
-    type: (text) => run(() => insertText(text)),
-    fill: (x, y, text) =>
+    type: (text, delayMs) => run(() => insertText(text, delayMs)),
+    fill: (x, y, text, delayMs) =>
       run(async () => {
         await press(x, y, 100);
         await page().evaluate(SELECT_FOCUSED_CONTENTS);
-        if (text) await insertText(text);
+        if (text) await insertText(text, delayMs, 2);
         else await pressKeyEvents(BACKSPACE);
       }),
     // A wheel event has no duration, so durationMs does not apply.

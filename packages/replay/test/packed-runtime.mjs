@@ -44,7 +44,7 @@ try {
       assert.equal(
         error.details.installCommand,
         sourceBuild
-          ? 'agent-device plugins add @agent-device/replay@nightly-0.22'
+          ? 'agent-device plugins add @agent-device/replay@nightly'
           : 'agent-device plugins add @agent-device/replay',
       );
       assert.equal(error.details.requiredVersion, sourceBuild ? undefined : coreVersion);

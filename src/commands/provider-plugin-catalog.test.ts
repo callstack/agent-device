@@ -11,8 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'vitest';
 import { providerPluginHelp, providerPluginInstallCommand } from './provider-plugin-catalog.ts';
 
-const NIGHTLY_0_22 = '0.22.0-nightly-0-22.20261118.187';
-const MAIN_NIGHTLY_0_22 = '0.22.0-nightly.20261118.186';
+const NIGHTLY = '0.22.0-nightly.20261118.186';
 
 /** The rows for plugins this repository publishes; a vetted external plugin pins a release. */
 function inRepoDeclarations() {
@@ -25,20 +24,17 @@ function declaration(provider: string) {
   return found;
 }
 
-test.each([NIGHTLY_0_22, MAIN_NIGHTLY_0_22])(
-  '0.22 nightly core %s suggests a CLI-matched install',
-  (coreVersion) => {
-    for (const { provider } of inRepoDeclarations()) {
-      assert.equal(
-        providerPluginInstallCommand(declaration(provider), coreVersion),
-        `agent-device plugins add @agent-device/${provider}`,
-      );
-    }
-  },
-);
+test('a nightly core suggests a CLI-matched install', () => {
+  for (const { provider } of inRepoDeclarations()) {
+    assert.equal(
+      providerPluginInstallCommand(declaration(provider), NIGHTLY),
+      `agent-device plugins add @agent-device/${provider}`,
+    );
+  }
+});
 
 test('a vetted external plugin installs its pinned release on every core', () => {
-  for (const coreVersion of [NIGHTLY_0_22, MAIN_NIGHTLY_0_22, '0.22.0-dev', '0.22.1', '0.0.0']) {
+  for (const coreVersion of [NIGHTLY, '0.22.0-dev', '0.22.1', '0.0.0']) {
     assert.equal(
       providerPluginInstallCommand(declaration('runcloud'), coreVersion),
       'agent-device plugins add @run-cloud/agent-device@0.2.0-next.5',
@@ -51,7 +47,7 @@ test('a vetted external plugin installs its pinned release on every core', () =>
 test('a 0.22 source checkout names the nightly tag', () => {
   assert.equal(
     providerPluginInstallCommand(declaration('browserstack'), '0.22.0-dev'),
-    'agent-device plugins add @agent-device/browserstack@nightly-0.22',
+    'agent-device plugins add @agent-device/browserstack@nightly',
   );
 });
 
@@ -106,7 +102,7 @@ test('the catalog names which plugin providers a route must admit itself', () =>
 });
 
 test('help gives nightly and stable users the same plugin selectors as recovery', () => {
-  const nightly = providerPluginHelp(NIGHTLY_0_22);
+  const nightly = providerPluginHelp(NIGHTLY);
   const stable = providerPluginHelp('0.22.0');
   for (const provider of ['browserstack', 'aws-device-farm']) {
     assert.ok(nightly.includes(`connect ${provider}; @agent-device/${provider})`));

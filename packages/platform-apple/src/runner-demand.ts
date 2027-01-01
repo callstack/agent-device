@@ -37,6 +37,7 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   deployMaterializedApp: 'simulator',
   sendPushNotification: 'simulator',
   pullAppGroupFile: 'simulator',
+  addMedia: 'simulator',
   uninstallApp: 'simulator',
   appState: 'simulator',
   appLogStart: 'simulator',

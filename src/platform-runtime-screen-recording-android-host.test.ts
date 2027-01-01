@@ -718,6 +718,19 @@ test('credits a path as absent only from a probe that answered, not from one tha
   }
 });
 
+test('a blank stat result does not prove that an Android recording is empty', async () => {
+  adbExecutor.override = async () => result('  \n');
+  try {
+    const transport = await createAndroidScreenRecordingTransport(
+      android,
+      createLiveTestHostEnvironment(),
+    );
+    await expect(transport.size('/sdcard/capture.mp4')).resolves.toBe('uncertain');
+  } finally {
+    adbExecutor.override = undefined;
+  }
+});
+
 test('retains an interrupted empty-stderr manifest probe as unavailable', async () => {
   adbExecutor.override = async (args) => {
     expect(args).toEqual(['shell', 'test', '-e', '/sdcard/interrupted.json']);

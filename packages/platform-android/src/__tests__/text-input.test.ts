@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { ANDROID_TEST_IME_OPEN_HINT, fillAndroid, typeAndroid } from '../text-input.ts';
 import { assertRejectsAppError } from './test-utils/app-error.ts';
@@ -63,6 +63,42 @@ test('typeAndroid preserves percent signs while encoding spaces', async () => {
   );
 });
 
+function decodeShellText(args: readonly string[]): string {
+  // Android's input text command decodes space escapes separately for each invocation.
+  return (args[3] ?? '').replaceAll('%s', ' ');
+}
+
+test('typeAndroid preserves literal %s pairs alongside spaces and across chunks', async () => {
+  await withFakeAdb(
+    () => undefined,
+    async ({ calls, device }) => {
+      const text = '1234567%s %s%s';
+      await typeAndroid(device, text);
+      assert.equal(shellInputTextCalls(calls).map(decodeShellText).join(''), text);
+    },
+  );
+});
+
+test('fillAndroid can verify literal %s on the shell route', async () => {
+  let state = '';
+  await withFakeAdb(
+    (args) => {
+      const response = snapshotHelperResponse(args, () => state);
+      if (response !== undefined) return response;
+      if (isShellKeyevent(args, 'KEYCODE_DEL')) state = '';
+      if (isShellInput(args, 'text')) state += decodeShellText(args);
+      return undefined;
+    },
+    async ({ device }) => {
+      await fillAndroid(device, 10, 10, 'x=%s.');
+      assert.equal(state, 'x=%s.');
+    },
+    {
+      provider: { snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT },
+    },
+  );
+}, 10_000);
+
 test('typeAndroid sends one character at a time when delay is requested', async () => {
   await withFakeAdb(
     () => undefined,
@@ -98,6 +134,35 @@ test('typeAndroid leaves safe text unquoted', async () => {
     async ({ calls, device }) => {
       await typeAndroid(device, 'hello');
       assert.deepEqual(shellInputTextCalls(calls), [['shell', 'input', 'text', 'hello']]);
+    },
+  );
+});
+
+test('typeAndroid delays between characters and ENTER, including empty lines', async () => {
+  const events: [string, number][] = [];
+  await withFakeAdb(
+    (args) => {
+      if (isShellInput(args, 'text') || isShellKeyevent(args, 'ENTER')) {
+        events.push([args.slice(2).join(' '), Date.now()]);
+      }
+      return undefined;
+    },
+    async ({ device }) => {
+      vi.useFakeTimers({ now: 0 });
+      try {
+        await Promise.all([typeAndroid(device, '\na\n\nb\n', 50), vi.runAllTimersAsync()]);
+        assert.deepEqual(events, [
+          ['keyevent ENTER', 0],
+          ['text a', 50],
+          ['keyevent ENTER', 100],
+          ['keyevent ENTER', 150],
+          ['text b', 200],
+          ['keyevent ENTER', 250],
+        ]);
+        assert.equal(Date.now(), 250);
+      } finally {
+        vi.useRealTimers();
+      }
     },
   );
 });
@@ -285,7 +350,7 @@ test('fillAndroid tolerates delayed React Native text verification', async () =>
         return undefined;
       }
       if (isShellInput(args, 'text')) {
-        state += (args[3] ?? '').replaceAll('%s', ' ');
+        state += decodeShellText(args);
         return undefined;
       }
       return { stderr: `unexpected args: ${args.join(' ')}`, exitCode: 1 };

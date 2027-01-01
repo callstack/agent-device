@@ -63,6 +63,7 @@ type SizeRule =
 
 /** The captured-screen facts every audit pass reads. */
 type AuditFacts = {
+  keyboardChrome?: ReadonlySet<string>;
   platform: AuditContext['platform'];
   producer: AuditContext['producer'];
   byIndex: ReadonlyMap<number, SnapshotNode>;
@@ -88,10 +89,15 @@ function nameGroupKey(role: string, name: string): string {
  * Advisory accessibility findings for one captured screen. Runs on the semantic nodes as
  * captured, before display label dedup, and reads only facts the capture already published.
  */
-export function auditSnapshot(nodes: readonly SnapshotNode[], context: AuditContext): AuditResult {
+export function auditSnapshot(
+  nodes: readonly SnapshotNode[],
+  context: AuditContext,
+  keyboardChrome?: ReadonlySet<string>,
+): AuditResult {
   const facts: AuditFacts = {
     platform: context.platform,
     producer: context.producer,
+    keyboardChrome,
     byIndex: new Map(nodes.map((node) => [node.index, node])),
     children: buildChildrenByParent(nodes),
   };
@@ -160,7 +166,13 @@ export async function auditSnapshotState(
   context: AuditContext,
 ): Promise<AuditResult> {
   const { readSnapshotScreenReaderOrderEvidence } = await import('@agent-device/contracts/capture');
-  const audit = auditSnapshot(withRetainedTapFacts(snapshot), context);
+  const nodes = withRetainedTapFacts(snapshot);
+  // Audit captures the full tree. The bridge's keyboardOwned also includes app assistant buttons.
+  const keyboardChrome =
+    context.producer === 'simulator-ax-bridge'
+      ? (await import('../snapshot-chrome.ts')).collectKeyboardChromeRefs(nodes)
+      : undefined;
+  const audit = auditSnapshot(nodes, context, keyboardChrome);
   const evidence = await readSnapshotScreenReaderOrderEvidence(snapshot);
   if (!evidence) return audit;
   const screenReaderOrder = estimatedScreenReaderOrder(snapshot, evidence);
@@ -347,7 +359,13 @@ function androidTouchableRole(node: SnapshotNode, facts: AuditFacts): string | u
 type ControlOwnership = 'app' | 'platform-sized' | 'system';
 
 function controlOwnership(node: SnapshotNode, scan: AuditFacts): ControlOwnership {
-  if (node.systemBar !== undefined || node.keyboardOwned === true) return 'system';
+  if (node.systemBar !== undefined) return 'system';
+  if (
+    scan.keyboardChrome
+      ? node.ref && scan.keyboardChrome.has(node.ref)
+      : node.keyboardOwned === true
+  )
+    return 'system';
   if (scan.platform !== 'ios') return 'app';
   if (node.role === '_UIGrabber' || node.subrole === '_UIGrabber') return 'system';
   const parent = parentOf(node, scan);

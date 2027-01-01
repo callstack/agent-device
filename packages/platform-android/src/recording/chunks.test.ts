@@ -161,7 +161,8 @@ test('does not force-signal a pid after its path ownership changes during gracef
       stops.push(input);
       return 'ownership-lost' as const;
     },
-  } as never;
+    inspect: async () => 'ownership-lost' as const,
+  };
   await expect(
     stopChunk(transport, {
       index: 1,
@@ -210,7 +211,7 @@ test('gives exact SIGINT ownership ten seconds before considering force stop', a
         return options?.force ? ('stopped' as const) : ('uncertain' as const);
       },
       inspect: async () => (++polls === 3 ? ('missing' as const) : ('owned-alive' as const)),
-    } as never;
+    };
     const stopping = stopChunk(transport, {
       index: 1,
       remotePath: '/sdcard/agent-device-recording-2.mp4',
@@ -235,7 +236,7 @@ test('forces only after the full ten-second identity polling window remains aliv
         return 'stopped' as const;
       },
       inspect: async () => 'owned-alive' as const,
-    } as never;
+    };
     const stopping = stopChunk(transport, {
       index: 1,
       remotePath: '/sdcard/agent-device-recording-2.mp4',
@@ -247,6 +248,109 @@ test('forces only after the full ten-second identity polling window remains aliv
     await vi.advanceTimersByTimeAsync(1);
     await expect(stopping).resolves.toBe(false);
     expect(calls).toEqual([{}, { force: true }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('keeps the ten-second force-stop deadline when each identity inspect is slow', async () => {
+  vi.useFakeTimers();
+  try {
+    const startedAt = Date.now();
+    const forcedAt: number[] = [];
+    const transport = {
+      stop: async (_process: unknown, options?: { force?: boolean }) => {
+        if (options?.force) forcedAt.push(Date.now() - startedAt);
+        return 'stopped' as const;
+      },
+      inspect: async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 280));
+        return 'owned-alive' as const;
+      },
+    };
+    const stopping = stopChunk(transport, {
+      index: 1,
+      remotePath: '/sdcard/agent-device-recording-2.mp4',
+      remotePid: '42',
+      remoteStartTime: '7',
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(stopping).resolves.toBe(false);
+    expect(forcedAt).toHaveLength(1);
+    expect(forcedAt[0]).toBeGreaterThanOrEqual(10_000);
+    expect(forcedAt[0]).toBeLessThanOrEqual(10_560);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('finishes a rotated recording whose recorder was read mid-exit', async () => {
+  vi.useFakeTimers();
+  try {
+    let nextPid = 41;
+    const exiting = new Set<string>();
+    const exited = new Set<string>();
+    const signals: string[] = [];
+    const runtime = await start({
+      start: async () => recordingProcess(String(++nextPid)),
+      // An exiting process loses its command line before it is gone.
+      inspect: async ({ pid }: { pid: string }) => {
+        if (exited.has(pid)) return 'missing';
+        if (!exiting.has(pid)) return 'owned-alive';
+        exited.add(pid);
+        return 'ownership-lost';
+      },
+      stop: async ({ pid }: { pid: string }) => {
+        if (exited.has(pid)) return 'already-missing' as const;
+        signals.push(pid);
+        exiting.add(pid);
+        return 'stopped' as const;
+      },
+    });
+    const handle = (await runtime.screenRecordingStart(recordingInput())).pendingHandle.transfer();
+    await vi.advanceTimersByTimeAsync(170_000);
+    const finishing = expect(handle.finish()).resolves.toMatchObject({ status: 'completed' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await finishing;
+    expect(signals).toEqual(['42', '43']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each([
+  { signal: 'stopped', states: ['ownership-lost', 'ownership-lost'] },
+  { signal: 'stopped', states: ['ownership-lost', 'uncertain'] },
+  { signal: 'stopped', states: ['ownership-lost', 'owned-alive'] },
+  { signal: 'stopped', states: ['ownership-lost', 'foreign-writer'] },
+  { signal: 'stopped', states: ['owned-alive', 'foreign-writer'] },
+  { signal: 'uncertain', states: ['ownership-lost'] },
+] as const)('refuses without another signal after $signal, $states', async ({ signal, states }) => {
+  vi.useFakeTimers();
+  try {
+    const stops: Array<{ force?: boolean }> = [];
+    let inspects = 0;
+    const refused = expect(
+      stopChunk(
+        {
+          stop: async (_process, options) => {
+            stops.push(options ?? {});
+            return signal;
+          },
+          inspect: async () => states[inspects++] ?? 'missing',
+        },
+        {
+          index: 1,
+          remotePath: '/sdcard/agent-device-recording-2.mp4',
+          remotePid: '42',
+          remoteStartTime: '7',
+        },
+      ),
+    ).rejects.toThrow('ownership could not be confirmed');
+    await vi.advanceTimersByTimeAsync(10_000);
+    await refused;
+    expect(inspects).toBe(states.length);
+    expect(stops).toEqual([{}]);
   } finally {
     vi.useRealTimers();
   }

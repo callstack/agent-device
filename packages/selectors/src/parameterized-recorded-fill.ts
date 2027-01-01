@@ -71,6 +71,7 @@ const STRUCTURAL_KEYS_BY_PATH = new Map<string, ReadonlySet<string>>([
     'settle',
     new Set([
       'captures',
+      'changingNodes',
       'diff',
       'hint',
       'quietMs',
@@ -83,6 +84,7 @@ const STRUCTURAL_KEYS_BY_PATH = new Map<string, ReadonlySet<string>>([
       'waitedMs',
     ]),
   ],
+  ['settle.changingNodes', new Set(['label'])],
   ['settle.diff', new Set(['lines', 'summary', 'truncated'])],
   ['settle.diff.lines', new Set(['kind', 'ref', 'text'])],
   ['settle.diff.summary', new Set(['additions', 'removals', 'unchanged'])],
@@ -558,9 +560,9 @@ const RUNNER_MISMATCH_READ_BACK_FIELDS = ['expected', 'actual', 'before'] as con
 
 /**
  * Replaces the text a sensitive fill's response read back from the field: the unconfirmed
- * evidence, and the diff lines and tail labels of a `--settle` observation. Refs, counts and
- * summaries stay. This runs before literal parameterization, so a short literal cannot rewrite
- * the `verification` discriminator this checks.
+ * evidence, and the diff lines, tail labels, and changingNodes labels of a `--settle` observation.
+ * Refs, counts and summaries stay. This runs before literal parameterization, so a short literal
+ * cannot rewrite the `verification` discriminator this checks.
  */
 export function redactFillReadBack<TPayload extends ReadBackRecord | undefined>(
   payload: TPayload,
@@ -581,7 +583,7 @@ export function redactFillReadBack<TPayload extends ReadBackRecord | undefined>(
 }
 
 function redactSettleReadBack(settle: ReadBackRecord, placeholder: string): ReadBackRecord {
-  const { diff, tail } = settle;
+  const { diff, tail, changingNodes } = settle;
   return {
     ...settle,
     ...(isRecord(diff) && Array.isArray(diff.lines)
@@ -594,6 +596,11 @@ function redactSettleReadBack(settle: ReadBackRecord, placeholder: string): Read
       : {}),
     ...(Array.isArray(tail)
       ? { tail: tail.map((entry) => redactTextField(entry, 'label', placeholder)) }
+      : {}),
+    ...(Array.isArray(changingNodes)
+      ? {
+          changingNodes: changingNodes.map((entry) => redactTextField(entry, 'label', placeholder)),
+        }
       : {}),
   };
 }

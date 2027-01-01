@@ -507,6 +507,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/perf-capture-resource-store',
     '@agent-device/capture-kit/perf-capture-session-resource',
     '@agent-device/capture-kit/perf-runtime-plan',
+    '@agent-device/capture-kit/photo-file',
     '@agent-device/capture-kit/png',
     '@agent-device/capture-kit/png-crop',
     '@agent-device/capture-kit/png-resize',

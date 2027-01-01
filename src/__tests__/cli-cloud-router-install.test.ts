@@ -27,7 +27,7 @@ test('connect cloud on an empty plugin store installs the router and offers its 
   const connect = await runCliCapture(connectArgs, { env });
 
   expect(connect.stderr).toContain(
-    'Installing DeviceRouter vendor plugins (@agent-device/router@nightly-0.22)...',
+    'Installing DeviceRouter vendor plugins (@agent-device/router@nightly)...',
   );
   expect(JSON.parse(connect.stdout).error.details.reason).toBe('cloud_transport_unsupported');
   expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1].body)).accepts).toEqual([

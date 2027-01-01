@@ -374,6 +374,7 @@ async function runWebSmoke(context: WebSmokeContext): Promise<void> {
     await assertWebNetwork(context);
     await assertReadAndVisibility(context);
     await assertWebControls(context);
+    await assertWebTestIdAbsence(context);
     await assertWebInteractions(context);
     await assertWebScreenshot(context);
   } finally {
@@ -538,6 +539,41 @@ async function assertWebControls(context: WebSmokeContext): Promise<void> {
     '5000',
     ...context.common,
   ]);
+}
+
+async function assertWebTestIdAbsence(context: WebSmokeContext): Promise<void> {
+  const ids = ['toast', 'loading-spinner'];
+  for (const id of ids) {
+    const check = await runStep(
+      context,
+      'find ' + id,
+      ['is', 'absent', 'id=' + id, ...context.common],
+      1,
+    );
+    assert.equal(check.json?.error?.details?.observation, 'present');
+    const wait = await runStep(
+      context,
+      'wait for ' + id,
+      ['wait', 'absent', 'id=' + id, '1000', ...context.common],
+      1,
+    );
+    assert.equal(wait.json?.error?.details?.reason, 'wait_target_present');
+  }
+  await runStep(context, 'dismiss notifications', [
+    'click',
+    'label="Ready marker"',
+    ...context.common,
+  ]);
+  for (const id of ids) {
+    await runStep(context, 'check removed ' + id, ['is', 'absent', 'id=' + id, ...context.common]);
+    await runStep(context, 'wait for removed ' + id, [
+      'wait',
+      'absent',
+      'id=' + id,
+      '1000',
+      ...context.common,
+    ]);
+  }
 }
 
 async function assertWebInteractions(context: WebSmokeContext): Promise<void> {
@@ -855,6 +891,10 @@ function fixtureHtml(): string {
       <button id=":r0:" data-testid="reply-alpha" onclick="this.textContent='Sent to Alpha'">Reply</button>
       <button id=":r1:" data-testid="reply-beta" onclick="this.textContent='Sent to Beta'">Reply</button>
       <p id="status" role="status" aria-live="polite">Idle</p>
+      <section id="notifications">
+        <div role="status" data-testid="toast">Saved</div>
+        <div data-testid="loading-spinner"></div>
+      </section>
       <input id="city" aria-label="City" autocomplete="off" style="margin-top: 200vh" />
       <button
         type="button"
@@ -865,6 +905,7 @@ function fixtureHtml(): string {
       </button>
     </main>
     <script>
+      document.querySelector('#ready').onclick = () => document.querySelector('#notifications').remove();
       const email = document.querySelector('#email');
       const status = document.querySelector('#status');
       const submit = document.querySelector('#submit');

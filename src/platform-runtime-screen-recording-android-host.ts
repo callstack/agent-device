@@ -101,7 +101,7 @@ export async function createAndroidScreenRecordingTransport(
       const probe = await probeRemotePath(remotePath, signal);
       if (probe !== 'present') return probe === 'absent' ? undefined : 'uncertain';
       const result = await shell(['stat', '-c', '%s', remotePath], signal);
-      if (result.exitCode !== 0) return 'uncertain';
+      if (result.exitCode !== 0 || !/^\d+$/.test(result.stdout.trim())) return 'uncertain';
       const size = Number(result.stdout.trim());
       return Number.isSafeInteger(size) && size >= 0 ? size : 'uncertain';
     },

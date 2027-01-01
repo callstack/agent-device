@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest';
 import type { MaestroDaemonOperationRequest } from '../daemon-runtime-public-operation.ts';
 import { createDaemonMaestroRuntimePort } from '../daemon-runtime-port.ts';
-import { MAESTRO_OBSERVATION_POLL_MS } from '../daemon-runtime-port-observation.ts';
+import {
+  MAESTRO_OBSERVATION_POLL_MS,
+  MAESTRO_READ_RECOVERY_MS,
+} from '../daemon-runtime-port-observation.ts';
 import { makeRuntimeEnvelope, makeDependencies } from './daemon-runtime-port-fixtures.ts';
 
 test('retries typed transient snapshot failures within the observation budget', async () => {
@@ -55,7 +58,7 @@ test('retries typed transient snapshot failures within the observation budget', 
   expect(clock.value).toBe(MAESTRO_OBSERVATION_POLL_MS);
 });
 
-test('includes initial snapshot recovery in the selector timeout', async () => {
+test('recovers a failed first read after a short selector timeout', async () => {
   const clock = { value: 0 };
   let snapshots = 0;
   const port = createDaemonMaestroRuntimePort({
@@ -100,10 +103,10 @@ test('includes initial snapshot recovery in the selector timeout', async () => {
       env: {},
     }),
   ).resolves.toMatchObject({ matched: true });
-  expect(clock.value).toBe(500);
+  expect(clock.value).toBe(3 * MAESTRO_OBSERVATION_POLL_MS);
 });
 
-test('bounds initial typed snapshot recovery by the authored observation timeout', async () => {
+test('bounds the recovery of a failed read when the authored timeout is shorter', async () => {
   const clock = { value: 0 };
   const port = createDaemonMaestroRuntimePort({
     ...makeRuntimeEnvelope({ flags: { platform: 'android', replayBackend: 'maestro' } }),
@@ -127,7 +130,7 @@ test('bounds initial typed snapshot recovery by the authored observation timeout
       env: {},
     }),
   ).rejects.toMatchObject({ message: 'Foreground app window is transitioning.' });
-  expect(clock.value).toBe(500);
+  expect(clock.value).toBe(MAESTRO_READ_RECOVERY_MS);
 });
 
 test('does not retry deterministic snapshot failures', async () => {
