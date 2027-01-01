@@ -207,7 +207,7 @@ function expectApplePerfAvailability(
     'perfNativeCaptureCleanup',
     'perfProfileReport',
   ] as const) {
-    expect(binding.facts.operations[operation].available).toBe(available);
+    expect(binding.facts.operations[operation]?.available).toBe(available);
     expect(binding.operations[operation]).toBeTypeOf(available ? 'function' : 'undefined');
   }
 }
@@ -545,7 +545,7 @@ function expectOperationAvailability(
   operation: keyof PlatformRuntimeOperations,
   available: boolean,
 ): void {
-  expect(binding.facts.operations[operation].available).toBe(available);
+  expect(binding.facts.operations[operation]?.available).toBe(available);
   expect(binding.operations[operation]).toBeTypeOf(available ? 'function' : 'undefined');
 }
 

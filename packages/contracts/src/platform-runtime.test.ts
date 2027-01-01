@@ -195,10 +195,9 @@ test('binding narrowing treats omitted preferred and conditional facts as unavai
     inspectConditional: { available: true },
     mutate: { available: true },
   });
-  delete (binding.facts.operations as Partial<DeviceBinding<TestOperations>['facts']['operations']>)
-    .inspectFast;
-  delete (binding.facts.operations as Partial<DeviceBinding<TestOperations>['facts']['operations']>)
-    .inspectConditional;
+  const mutableFacts = binding.facts.operations as Record<string, unknown>;
+  delete mutableFacts.inspectFast;
+  delete mutableFacts.inspectConditional;
 
   const runtime = narrowDeviceBinding(binding, inspectUse);
   assert.equal(runtime.facts.inspectFast.available, false);
@@ -206,8 +205,7 @@ test('binding narrowing treats omitted preferred and conditional facts as unavai
   assert.equal(runtime.facts.inspectConditional.available, false);
   assert.equal(runtime.operations.inspectConditional, undefined);
 
-  delete (binding.facts.operations as Partial<DeviceBinding<TestOperations>['facts']['operations']>)
-    .inspect;
+  delete mutableFacts.inspect;
   assert.throws(
     () => narrowDeviceBinding(binding, inspectUse),
     (error) => error instanceof AppError && error.details?.reason === 'runtime-contract-invalid',

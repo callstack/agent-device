@@ -169,10 +169,7 @@ test('a node without a usable rect answers found without a node (the rescue stay
 const TARGET_RECT = { x: 24, y: 210, width: 354, height: 44 };
 const TARGET_NODE = { identifier: 'increment', label: 'Increment', rect: TARGET_RECT };
 
-function readTouchReceiver(
-  data: Record<string, unknown>,
-  node: typeof TARGET_NODE = TARGET_NODE,
-) {
+function readTouchReceiver(data: Record<string, unknown>, node: typeof TARGET_NODE = TARGET_NODE) {
   readAppleRunnerTouchReceiver.mockResolvedValue(data);
   return bindAppleReadTouchReceiverRuntime({
     device: IOS_SIMULATOR,
