@@ -17,6 +17,7 @@ public final class SnapshotHelperTestSuite {
     SessionHandshakeTest.run();
     SessionResponseWriterTest.run();
     SessionFrameWriterTest.run();
+    SessionIdleWaitTest.run();
     GestureViewportReaderTest.run();
     DisplayExtentTest.run();
     ScreenshotDisplayTest.run();

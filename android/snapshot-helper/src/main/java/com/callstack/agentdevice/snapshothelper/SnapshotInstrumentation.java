@@ -9,6 +9,10 @@ import android.net.LocalSocket;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -75,8 +79,10 @@ public final class SnapshotInstrumentation extends Instrumentation {
         if (sessionSocket == null) {
           throw new IllegalArgumentException("authenticated-session-v1 requires sessionSocket");
         }
-        runSnapshotSession(
+        String endReason = runSnapshotSession(
             sessionSocket,
+            readLongArgument(
+                arguments, "sessionIdleTimeoutMs", SessionIdleWait.DEFAULT_TIMEOUT_MS),
             waitForIdleQuietMs,
             waitForIdleTimeoutMs,
             timeoutMs,
@@ -84,6 +90,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             maxNodes);
         result.putString("ok", "true");
         result.putString("sessionEnded", "true");
+        result.putString("sessionEndReason", endReason);
         finishSafely(0, result);
         return;
       }
@@ -176,8 +183,10 @@ public final class SnapshotInstrumentation extends Instrumentation {
     }
   }
 
-  private void runSnapshotSession(
+  /** Serves the session until it ends, and answers why it ended. */
+  private String runSnapshotSession(
       String launchedSocketName,
+      long idleTimeoutMs,
       long waitForIdleQuietMs,
       long waitForIdleTimeoutMs,
       long timeoutMs,
@@ -203,7 +212,11 @@ public final class SnapshotInstrumentation extends Instrumentation {
           + (android.os.Build.VERSION.SDK_INT >= 31 ? ",app" : ""));
       sendStatus(2, ready);
 
+      SessionIdleWait idle = new SessionIdleWait(SystemClock::elapsedRealtime, idleTimeoutMs);
       while (!Thread.currentThread().isInterrupted()) {
+        if (!idle.awaitConnection(timeoutMsLeft -> awaitConnection(server, timeoutMsLeft))) {
+          return "idle";
+        }
         try (LocalSocket socket = server.accept()) {
           // Positive peer identity first: a peer that is not adbd, or whose credentials cannot be
           // read at all, is rejected before any command byte is read or any response is written.
@@ -215,6 +228,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
           // only accept loop with the reply.
           SessionResponseWriter.FrameSink sink = null;
           String requestId = "";
+          boolean authenticated = false;
           try {
             LocalSocketSessionChannel channel =
                 new LocalSocketSessionChannel(socket, SystemClock::elapsedRealtime);
@@ -231,6 +245,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             random.nextBytes(serverNonce);
             SessionPeerPolicy.authenticatePeer(
                 channel, sink, SystemClock::elapsedRealtime, baseDeadlineAtMs, secret, serverNonce);
+            authenticated = true;
             String[] parts =
                 SessionPeerPolicy.readSessionCommand(
                         channel,
@@ -243,7 +258,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             requestId = parts.length > 1 ? parts[1] : "";
             if ("quit".equals(action)) {
               writeSessionOkQuietly(sink, requestId);
-              return;
+              return "quit";
             }
             boolean automationCommand =
                 "input".equals(action) || "screenshot".equals(action)
@@ -295,9 +310,25 @@ public final class SnapshotInstrumentation extends Instrumentation {
             }
           } catch (IOException ignored) {
             // Close the failed connection without appending another frame to a partial response.
+          } finally {
+            if (authenticated) idle.renew();
           }
         }
       }
+      return "interrupted";
+    }
+  }
+
+  private static boolean awaitConnection(LocalServerSocket server, int timeoutMs)
+      throws IOException {
+    StructPollfd pollfd = new StructPollfd();
+    pollfd.fd = server.getFileDescriptor();
+    pollfd.events = (short) OsConstants.POLLIN;
+    try {
+      return Os.poll(new StructPollfd[] {pollfd}, timeoutMs) > 0;
+    } catch (ErrnoException error) {
+      if (error.errno == OsConstants.EINTR) return false;
+      throw new IOException("session socket poll failed", error);
     }
   }
 
