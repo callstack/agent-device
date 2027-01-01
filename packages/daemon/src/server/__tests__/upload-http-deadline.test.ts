@@ -8,6 +8,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { createDaemonHttpServer } from '../http/http-server.ts';
 import { cleanupUploadedArtifact } from '../../resources/artifact-tracking.ts';
 import {
+  keepSending,
   readResponses,
   watchAcceptedArtifactBytes,
   watchServer,
@@ -783,23 +784,7 @@ test('a single-shot upload that expires mid-body answers a client that is still 
         assert.equal(JSON.parse(answer?.body ?? '{}').reason, 'transfer_ingress_deadline_exceeded');
         // The expiry did not destroy the connection: the server lingers and discards, so a
         // client that has not read its answer yet keeps sending without a reset.
-        const sentAfterAnswer = new Promise<void>((resolve, reject) => {
-          socket.once('error', reject);
-          let more = 0;
-          const pumpMore = () => {
-            while (more < 4 * 1024 * 1024) {
-              more += chunk.length;
-              const last = more >= 4 * 1024 * 1024;
-              const flushed = socket.write(chunk, last ? () => resolve() : undefined);
-              if (!flushed && !last) {
-                socket.once('drain', pumpMore);
-                return;
-              }
-            }
-          };
-          pumpMore();
-        });
-        await withIO(sentAfterAnswer, 'the body bytes sent after the answer');
+        await withIO(keepSending(socket, chunk), 'the body bytes sent after the answer');
         // The server half-closed with a FIN after its answer, and its lingering grace then
         // ends the connection without a reset.
         await withIO(client.ended, "the server's FIN");
@@ -816,6 +801,57 @@ test('a single-shot upload that expires mid-body answers a client that is still 
     await closeLoopbackServer(server);
   }
 });
+
+for (const path of ['/upload/preflight', '/upload/direct']) {
+  test(`an expiry before ${path} reads its body to the end still lets the client finish sending`, async (t) => {
+    if (await skipWhenLoopbackUnavailable(t)) return;
+    const { server, port } = await startServer();
+    const held = barrier();
+    const release = barrier();
+    const stat = fs.promises.stat.bind(fs.promises);
+    let stats: { mockRestore: () => void } | undefined;
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const direct = path === '/upload/direct';
+      const uploadId = await withIO(preflight(port, Buffer.alloc(0), 4), 'the preflight');
+      // The direct route starts its upload pipe after this read, so the pipe starts expired.
+      stats = vi.spyOn(fs.promises, 'stat').mockImplementation((async (
+        target: fs.PathLike,
+        options?: fs.StatOptions,
+      ) => {
+        if (String(target).endsWith('/payload')) {
+          held.resolve();
+          await release.promise;
+        }
+        return await stat(target, options);
+      }) as typeof fs.promises.stat);
+      const watch = watchServer(server);
+      const socket = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+      const client = readResponses(socket);
+      const admitted = watch.admitted(direct ? `${path}/${uploadId}` : path);
+      socket.write(
+        `${direct ? `PUT ${path}/${uploadId}` : `POST ${path}`} HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+          `Authorization: Bearer ${TOKEN}\r\nTransfer-Encoding: chunked\r\n\r\n`,
+      );
+      await withIO(direct ? held.promise : admitted, 'the request admitted');
+      await flushIO();
+      await vi.advanceTimersByTimeAsync(120_000);
+      const [answer] = await withIO(client.responses(1), 'the typed answer');
+      assert.equal(JSON.parse(answer?.body ?? '{}').reason, 'transfer_phase_timeout');
+      release.resolve();
+      const chunk = Buffer.alloc(64 * 1024, 0x61);
+      const framed = Buffer.concat([Buffer.from('10000\r\n'), chunk, Buffer.from('\r\n')]);
+      await withIO(keepSending(socket, framed), 'the body bytes sent after the answer');
+      assert.deepEqual(client.errors, [], 'no reset reached the client');
+      socket.destroy();
+    } finally {
+      release.resolve();
+      stats?.mockRestore();
+      vi.useRealTimers();
+      await closeLoopbackServer(server);
+    }
+  });
+}
 
 test('a hash mismatch found past the deadline answers the deadline expiry', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
@@ -918,25 +954,9 @@ for (const route of ['/upload/preflight', '/upload/finalize']) {
         chunk,
         Buffer.from('\r\n'),
       ]);
-      // The client keeps sending 2 MiB, well past the refusal, as a client that has not
-      // read its answer yet would.
-      const sent = new Promise<void>((resolve, reject) => {
-        socket.once('error', reject);
-        let total = 0;
-        const pump = () => {
-          while (total < 2 * 1024 * 1024) {
-            total += chunk.length;
-            const last = total >= 2 * 1024 * 1024;
-            const flushed = socket.write(framed, last ? () => resolve() : undefined);
-            if (!flushed && !last) {
-              socket.once('drain', pump);
-              return;
-            }
-          }
-        };
-        pump();
-      });
-      await withIO(sent, 'the oversized body sent past the refusal');
+      // The client keeps sending well past the refusal, as a client that has not read its
+      // answer yet would.
+      await withIO(keepSending(socket, framed), 'the oversized body sent past the refusal');
       const [answer] = await withIO(client.responses(1), 'the typed refusal');
       assert.equal(answer?.status, 400, 'the client reads its typed refusal');
       await withIO(client.ended, 'the server half-close with a FIN');

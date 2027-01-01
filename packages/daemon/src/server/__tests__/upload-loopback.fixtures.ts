@@ -205,3 +205,26 @@ function readChunkedBody(buffer: string, start: number): { text: string; end: nu
     if (size === 0) return { text, end: cursor };
   }
 }
+
+/** More than the socket buffers hold, so the writes finish only while the server keeps reading. */
+const BYTES_BEYOND_SOCKET_BUFFERS = 32 * 1024 * 1024;
+
+/** Sends `chunk` again and again, as a client does that has not read its answer yet. */
+export function keepSending(socket: net.Socket, chunk: Buffer): Promise<void> {
+  return new Promise((resolve, reject) => {
+    socket.once('error', reject);
+    let sent = 0;
+    const pump = () => {
+      while (sent < BYTES_BEYOND_SOCKET_BUFFERS) {
+        sent += chunk.length;
+        const last = sent >= BYTES_BEYOND_SOCKET_BUFFERS;
+        const flushed = socket.write(chunk, last ? () => resolve() : undefined);
+        if (!flushed && !last) {
+          socket.once('drain', pump);
+          return;
+        }
+      }
+    };
+    pump();
+  });
+}
