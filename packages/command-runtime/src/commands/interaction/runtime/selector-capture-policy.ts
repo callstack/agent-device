@@ -1,3 +1,5 @@
+import type { AgentDeviceBackend } from '@agent-device/contracts/backend';
+import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
 import type { CapturedSnapshot } from './selector-read-shared.ts';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { selectorContainsKey, type IsPredicate } from '@agent-device/selectors';
@@ -8,7 +10,6 @@ import {
   type ResolvedAbsenceObservation,
 } from '@agent-device/selectors/absence-observation-resolution';
 import { toBackendContext } from '../../runtime-common.ts';
-import type { SelectorWaitRuntime, WaitCommandContext } from './selector-wait.ts';
 
 export type SelectorCapturePolicy = {
   includeRects: boolean;
@@ -23,8 +24,10 @@ export function deriveSelectorCapturePolicy(predicate?: IsPredicate): SelectorCa
 }
 
 export async function observeAbsence(
-  runtime: SelectorWaitRuntime,
-  options: WaitCommandContext,
+  runtime: Pick<AgentDeviceRuntime, 'signal'> & {
+    backend: Pick<AgentDeviceBackend, 'platform' | 'readTestIds'>;
+  },
+  options: CommandContext,
   command: 'is' | 'wait',
   expression: string,
   capture: (policy: SelectorCapturePolicy) => Promise<CapturedSnapshot>,
