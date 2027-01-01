@@ -2,6 +2,7 @@ package com.callstack.agentdevice.snapshothelper;
 
 import android.app.Instrumentation;
 import android.app.UiAutomation;
+import android.content.ContentResolver;
 import android.content.res.Resources;
 import android.net.Credentials;
 import android.net.LocalServerSocket;
@@ -9,6 +10,7 @@ import android.net.LocalSocket;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -32,6 +34,8 @@ public final class SnapshotInstrumentation extends Instrumentation {
   private static final int SESSION_COMMAND_READ_BASE_TIMEOUT_MS = 2_000;
   private static final int SESSION_RESPONSE_WRITE_BASE_TIMEOUT_MS = 8_000;
   private static final long SHORT_IDLE_TIMEOUT_MS = 100;
+  /** Matches the idle windows of the daemon and of a retained iOS runner. */
+  private static final long SESSION_IDLE_TIMEOUT_MS = 5 * 60_000;
   private static final long ROOT_CAPTURE_STABILIZATION_TIMEOUT_MS = 500;
   private static final int DEFAULT_MAX_DEPTH = 128;
   private static final int DEFAULT_MAX_NODES = 5_000;
@@ -79,10 +83,9 @@ public final class SnapshotInstrumentation extends Instrumentation {
         if (sessionSocket == null) {
           throw new IllegalArgumentException("authenticated-session-v1 requires sessionSocket");
         }
-        String endReason = runSnapshotSession(
+        boolean endedIdle = runSnapshotSession(
             sessionSocket,
-            readLongArgument(
-                arguments, "sessionIdleTimeoutMs", SessionIdleWait.DEFAULT_TIMEOUT_MS),
+            readLongArgument(arguments, "sessionIdleTimeoutMs", SESSION_IDLE_TIMEOUT_MS),
             waitForIdleQuietMs,
             waitForIdleTimeoutMs,
             timeoutMs,
@@ -90,7 +93,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             maxNodes);
         result.putString("ok", "true");
         result.putString("sessionEnded", "true");
-        result.putString("sessionEndReason", endReason);
+        if (endedIdle) result.putString("sessionEndReason", "idle");
         finishSafely(0, result);
         return;
       }
@@ -183,8 +186,8 @@ public final class SnapshotInstrumentation extends Instrumentation {
     }
   }
 
-  /** Serves the session until it ends, and answers why it ended. */
-  private String runSnapshotSession(
+  /** Serves the session until it ends, and answers whether it ended for want of a command. */
+  private boolean runSnapshotSession(
       String launchedSocketName,
       long idleTimeoutMs,
       long waitForIdleQuietMs,
@@ -212,10 +215,24 @@ public final class SnapshotInstrumentation extends Instrumentation {
           + (android.os.Build.VERSION.SDK_INT >= 31 ? ",app" : ""));
       sendStatus(2, ready);
 
-      SessionIdleWait idle = new SessionIdleWait(SystemClock::elapsedRealtime, idleTimeoutMs);
+      StructPollfd listener = new StructPollfd();
+      listener.fd = server.getFileDescriptor();
+      listener.events = (short) OsConstants.POLLIN;
+      // Android puts back the rotation from before UiAutomation connected when this process ends, so
+      // an idle end would undo an `orientation` command in a session that is still open.
+      int launchRotation = lockedRotation();
+      long idleDeadlineAtMs = SystemClock.elapsedRealtime() + idleTimeoutMs;
       while (!Thread.currentThread().isInterrupted()) {
-        if (!idle.awaitConnection(timeoutMsLeft -> awaitConnection(server, timeoutMsLeft))) {
-          return "idle";
+        long idleLeftMs = Math.max(0, idleDeadlineAtMs - SystemClock.elapsedRealtime());
+        try {
+          if (Os.poll(new StructPollfd[] {listener}, (int) idleLeftMs) == 0) {
+            if (lockedRotation() == launchRotation) return true;
+            idleDeadlineAtMs = SystemClock.elapsedRealtime() + idleTimeoutMs;
+            continue;
+          }
+        } catch (ErrnoException error) {
+          if (error.errno == OsConstants.EINTR) continue;
+          throw new IOException("session socket poll failed", error);
         }
         try (LocalSocket socket = server.accept()) {
           // Positive peer identity first: a peer that is not adbd, or whose credentials cannot be
@@ -258,7 +275,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             requestId = parts.length > 1 ? parts[1] : "";
             if ("quit".equals(action)) {
               writeSessionOkQuietly(sink, requestId);
-              return "quit";
+              return false;
             }
             boolean automationCommand =
                 "input".equals(action) || "screenshot".equals(action)
@@ -311,25 +328,20 @@ public final class SnapshotInstrumentation extends Instrumentation {
           } catch (IOException ignored) {
             // Close the failed connection without appending another frame to a partial response.
           } finally {
-            if (authenticated) idle.renew();
+            if (authenticated) idleDeadlineAtMs = SystemClock.elapsedRealtime() + idleTimeoutMs;
           }
         }
       }
-      return "interrupted";
+      return false;
     }
   }
 
-  private static boolean awaitConnection(LocalServerSocket server, int timeoutMs)
-      throws IOException {
-    StructPollfd pollfd = new StructPollfd();
-    pollfd.fd = server.getFileDescriptor();
-    pollfd.events = (short) OsConstants.POLLIN;
-    try {
-      return Os.poll(new StructPollfd[] {pollfd}, timeoutMs) > 0;
-    } catch (ErrnoException error) {
-      if (error.errno == OsConstants.EINTR) return false;
-      throw new IOException("session socket poll failed", error);
-    }
+  /** The rotation the device is locked to, or -1 while auto-rotate is on. */
+  private int lockedRotation() {
+    ContentResolver settings = getContext().getContentResolver();
+    return Settings.System.getInt(settings, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
+        ? -1
+        : Settings.System.getInt(settings, Settings.System.USER_ROTATION, 0);
   }
 
   /**

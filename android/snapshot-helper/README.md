@@ -125,11 +125,16 @@ server closes that connection; the process stays alive for the next connection.
 
 A session ends itself after 5 minutes without a command, so a host that was killed, crashed or lost
 its connection does not leave the helper holding `UiAutomation`. `-e sessionIdleTimeoutMs <ms>`
-changes that window; it must be positive. The window restarts when an authenticated command
-finishes, so a refused peer does not extend it, and a connection that is already waiting when it
-ends is still served. The final instrumentation result names the end in `sessionEndReason`: `quit`,
-`idle` or `interrupted`. The host treats `idle` as a normal end and starts a new session when the
-next command needs one.
+changes that window. It restarts after each connection whose host proved that it holds the secret,
+even if no command follows; a refused peer does not extend it. A connection that is already waiting
+when the window ends is still served. The window stands still while the device sleeps, so the helper
+can stay longer than that. After an idle end, the final instrumentation result has
+`sessionEndReason=idle`. The host treats that as a normal end and starts a new session when the next
+command needs one.
+
+When the helper ends, Android puts back the rotation from before `UiAutomation` connected. While the
+rotation lock differs from the one at launch, the helper starts a new window instead of ending, so a
+session left open keeps the rotation that `orientation` set.
 
 The host owns the socket name and declares it in the launch; the helper binds it unchanged and
 refuses a name outside the `agentdevice-snapshot-helper-` namespace. The ready record repeats that

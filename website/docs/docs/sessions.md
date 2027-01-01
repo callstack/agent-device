@@ -172,10 +172,11 @@ daemon shuts down gracefully.
 CoreDevice iPhone or iPad, the runner also ends itself soon after that time when its daemon is gone or
 the device is unplugged, unless the idle stop is disabled. A new daemon stops a runner that an earlier daemon kept on the device.
 
-On Android, `close` stops the snapshot helper on the device. If the daemon is killed or loses the
-device first, the helper ends itself after 5 minutes without a command, so other UI automation tools
-can use the device again. In a session that stays open, the next command that needs the helper starts
-it again.
+On Android, `close` stops the snapshot helper on a local device. On a leased device, the helper stops
+when the lease ends. If the daemon is killed or loses the device first, the helper ends itself after
+5 minutes without a command, so other UI automation tools can use the device again. In a session that
+stays open, the next command that needs the helper starts it again. After `orientation`, the helper
+stays until the earlier rotation is back, because its exit would undo the change.
 
 ## Wait for a slow or busy device
 

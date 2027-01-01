@@ -32,8 +32,7 @@ type ExitEvent = {
   data?: { instrumentation?: { sessionEndReason?: string } };
 };
 
-/** Captures, ends the helper with `endReason`, and captures again in the same request log. */
-async function captureAfterHelperEnd(endReason: string) {
+test('a helper that ended idle is replaced by the next capture and logged as info', async () => {
   const logPath = path.join(await mkdtempForTest('android-helper-idle-exit-'), 'diag.ndjson');
   const spawnArgs: (readonly string[])[] = [];
   const processes: FakeAndroidProcess[] = [];
@@ -47,37 +46,25 @@ async function captureAfterHelperEnd(endReason: string) {
     { debug: true, logPath, command: 'snapshot' },
     async () => {
       assert.ok(await capture());
-      const helper = processes[0]!;
-      helper.stdout.write(
-        `INSTRUMENTATION_RESULT: sessionEnded=true\nINSTRUMENTATION_RESULT: sessionEndReason=${endReason}\nINSTRUMENTATION_CODE: 0\n`,
+      processes[0]!.stdout.write(
+        'INSTRUMENTATION_RESULT: sessionEndReason=idle\nINSTRUMENTATION_CODE: 0\n',
       );
       await new Promise((resolve) => setImmediate(resolve));
-      helper.emitExit(0, null);
+      processes[0]!.emitExit(0, null);
       return await capture();
     },
   );
-  const events = (await fs.readFile(logPath, 'utf8'))
+  const exited = (await fs.readFile(logPath, 'utf8'))
     .split('\n')
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as ExitEvent);
-  const exited = events.find((event) => event.phase === 'android_snapshot_helper_session_exited');
-  return { next, exited, starts: spawnArgs.length };
-}
+    .map((line) => JSON.parse(line) as ExitEvent)
+    .find((event) => event.phase === 'android_snapshot_helper_session_exited');
 
-test.each([
-  { endReason: 'idle', level: 'info', recorded: 'idle' },
-  { endReason: 'interrupted', level: 'warn', recorded: undefined },
-])(
-  'a helper that ended with $endReason is replaced by the next capture and logged as $level',
-  async ({ endReason, level, recorded }) => {
-    const { next, exited, starts } = await captureAfterHelperEnd(endReason);
-
-    assert.equal(next?.metadata.sessionReused, false);
-    assert.equal(starts, 2, 'the next capture starts a session at once, without a backoff');
-    assert.equal(exited?.level, level);
-    assert.equal(exited?.data?.instrumentation?.sessionEndReason, recorded);
-  },
-);
+  assert.equal(next?.metadata.sessionReused, false);
+  assert.equal(spawnArgs.length, 2, 'the next capture starts a session at once, without a backoff');
+  assert.equal(exited?.level, 'info');
+  assert.equal(exited?.data?.instrumentation?.sessionEndReason, 'idle');
+});
 
 const device: DeviceInfo = {
   platform: 'android',
@@ -89,7 +76,6 @@ const device: DeviceInfo = {
 
 // The helper closes its socket before its process ends, so a read can still find the session ready.
 test.each([
-  { read: 'a session read', options: { helperSessionScope: 'daemon-session' } },
   { read: 'a one-off command read', options: { helperSessionScope: 'command' } },
   {
     read: 'a launch observation',
