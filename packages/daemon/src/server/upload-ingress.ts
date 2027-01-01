@@ -223,7 +223,9 @@ function endExchange(req: IncomingMessage, res: ServerResponse, error: AppError)
     res.setHeader('connection', 'close');
     sendRestJsonError(res, normalizeError(error));
   }
-  if (req.complete) return;
+  // `complete` only says that the last bytes arrived. A reader that stopped leaves them unread, and
+  // the close owner waits for them.
+  if (req.readableEnded) return;
   const closeConnection = () => lingerThenClose(req);
   if (res.writableFinished) closeConnection();
   else res.once('finish', closeConnection);

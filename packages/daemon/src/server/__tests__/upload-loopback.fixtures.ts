@@ -1,7 +1,92 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
-import type http from 'node:http';
+import http from 'node:http';
 import type net from 'node:net';
 import { vi } from 'vitest';
+import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import { listenOnLoopback } from '@agent-device/test-kit';
+import { createDaemonHttpServer } from '../http/http-server.ts';
+
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
+export const TOKEN = 'daemon-secret';
+export const AUTH = { authorization: `Bearer ${TOKEN}` };
+export const JSON_HEADERS = { ...AUTH, 'content-type': 'application/json' };
+
+type RouteResponse = { status: number; headers: http.IncomingHttpHeaders; body: string };
+
+export async function withIO<T>(pending: Promise<T>, label: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const guard = new Promise<never>((_, reject) => {
+    timeout = realSetTimeout(() => reject(new Error(`${label} did not complete in 3s`)), 3_000);
+  });
+  try {
+    return await Promise.race([pending, guard]);
+  } finally {
+    realClearTimeout(timeout);
+  }
+}
+
+export function barrier(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+export async function flushIO(): Promise<void> {
+  for (let i = 0; i < 100; i += 1) await new Promise((r) => setImmediate(r));
+}
+
+export function routeRequest(port: number, options: http.RequestOptions, body?: string | Buffer) {
+  return new Promise<RouteResponse>((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, agent: false, ...options }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () =>
+        resolve({
+          status: res.statusCode ?? 0,
+          headers: res.headers,
+          body: Buffer.concat(chunks).toString('utf8'),
+        }),
+      );
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+export async function startServer() {
+  const server = await createDaemonHttpServer({
+    token: TOKEN,
+    handleRequest: async (): Promise<DaemonResponse> => ({ ok: true, data: {} }),
+    env: process.env,
+    cwd: process.cwd(),
+  });
+  return { server, port: await listenOnLoopback(server) };
+}
+
+export async function preflight(
+  port: number,
+  bytes: Buffer,
+  sizeBytes = bytes.length,
+): Promise<string> {
+  const response = await routeRequest(
+    port,
+    { method: 'POST', path: '/upload/preflight', headers: JSON_HEADERS },
+    JSON.stringify({
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+      uploadAttemptId: crypto.randomUUID(),
+      fileName: 'artifact.bin',
+      sizeBytes,
+      artifactType: 'file',
+    }),
+  );
+  assert.equal(response.status, 200);
+  return (JSON.parse(response.body) as { uploadId: string }).uploadId;
+}
 
 /**
  * Observes the server's own answers, so a test waits on the server's state instead of
@@ -151,6 +236,29 @@ export function watchAcceptedArtifactBytes(fileName: string) {
         ? Promise.resolve()
         : new Promise<void>((resolve) => waiters.push({ bytes, resolve })),
     restore: () => spy.mockRestore(),
+  };
+}
+
+/** Holds every write to a direct upload's payload file until released, as a stalled disk does. */
+export function holdPayloadWrites() {
+  const held: Array<() => void> = [];
+  const createWriteStream = fs.createWriteStream;
+  const spy = vi.spyOn(fs, 'createWriteStream').mockImplementation((path, options) =>
+    createWriteStream(path, {
+      ...(typeof options === 'object' ? options : {}),
+      fs: {
+        open: fs.open,
+        close: fs.close,
+        write: (fd, buffer, offset, length, position, callback) =>
+          void held.push(() => fs.write(fd, buffer, offset, length, position, callback)),
+      },
+    }),
+  );
+  return {
+    release: () => {
+      spy.mockRestore();
+      for (const write of held.splice(0)) write();
+    },
   };
 }
 

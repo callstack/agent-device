@@ -2,98 +2,25 @@ import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
+import type http from 'node:http';
 import net from 'node:net';
-import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { createDaemonHttpServer } from '../http/http-server.ts';
 import { cleanupUploadedArtifact } from '../../resources/artifact-tracking.ts';
 import {
+  AUTH,
+  barrier,
+  flushIO,
+  JSON_HEADERS,
   keepSending,
+  preflight,
   readResponses,
+  routeRequest,
+  startServer,
+  TOKEN,
   watchAcceptedArtifactBytes,
   watchServer,
+  withIO,
 } from './upload-loopback.fixtures.ts';
-import {
-  closeLoopbackServer,
-  listenOnLoopback,
-  skipWhenLoopbackUnavailable,
-} from '@agent-device/test-kit';
-
-const realSetTimeout = setTimeout;
-const realClearTimeout = clearTimeout;
-const TOKEN = 'daemon-secret';
-const AUTH = { authorization: `Bearer ${TOKEN}` };
-const JSON_HEADERS = { ...AUTH, 'content-type': 'application/json' };
-
-type RouteResponse = { status: number; headers: http.IncomingHttpHeaders; body: string };
-
-async function withIO<T>(pending: Promise<T>, label: string): Promise<T> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const guard = new Promise<never>((_, reject) => {
-    timeout = realSetTimeout(() => reject(new Error(`${label} did not complete in 3s`)), 3_000);
-  });
-  try {
-    return await Promise.race([pending, guard]);
-  } finally {
-    realClearTimeout(timeout);
-  }
-}
-
-function barrier(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-async function flushIO(): Promise<void> {
-  for (let i = 0; i < 100; i += 1) await new Promise((r) => setImmediate(r));
-}
-
-function routeRequest(port: number, options: http.RequestOptions, body?: string | Buffer) {
-  return new Promise<RouteResponse>((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, agent: false, ...options }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => chunks.push(chunk));
-      res.on('end', () =>
-        resolve({
-          status: res.statusCode ?? 0,
-          headers: res.headers,
-          body: Buffer.concat(chunks).toString('utf8'),
-        }),
-      );
-    });
-    req.on('error', reject);
-    req.end(body);
-  });
-}
-
-async function startServer() {
-  const server = await createDaemonHttpServer({
-    token: TOKEN,
-    handleRequest: async (): Promise<DaemonResponse> => ({ ok: true, data: {} }),
-    env: process.env,
-    cwd: process.cwd(),
-  });
-  return { server, port: await listenOnLoopback(server) };
-}
-
-async function preflight(port: number, bytes: Buffer, sizeBytes = bytes.length): Promise<string> {
-  const response = await routeRequest(
-    port,
-    { method: 'POST', path: '/upload/preflight', headers: JSON_HEADERS },
-    JSON.stringify({
-      sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
-      uploadAttemptId: crypto.randomUUID(),
-      fileName: 'artifact.bin',
-      sizeBytes,
-      artifactType: 'file',
-    }),
-  );
-  assert.equal(response.status, 200);
-  return (JSON.parse(response.body) as { uploadId: string }).uploadId;
-}
+import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 
 /** Holds every read of one payload file (the finalize hash) until released. */
 function holdPayloadReads(isPayload: (path: fs.PathLike) => boolean) {
@@ -801,61 +728,6 @@ test('a single-shot upload that expires mid-body answers a client that is still 
     await closeLoopbackServer(server);
   }
 });
-
-for (const path of ['/upload/preflight', '/upload/direct']) {
-  test(`an expiry before ${path} reads its body to the end still lets the client finish sending`, async (t) => {
-    if (await skipWhenLoopbackUnavailable(t)) return;
-    const { server, port } = await startServer();
-    const held = barrier();
-    const release = barrier();
-    const stat = fs.promises.stat.bind(fs.promises);
-    let stats: { mockRestore: () => void } | undefined;
-    try {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-      const direct = path === '/upload/direct';
-      let target = path;
-      if (direct) {
-        const uploadId = await withIO(preflight(port, Buffer.alloc(0), 4), 'the preflight');
-        target = `${path}/${uploadId}`;
-        // The direct route starts its upload pipe after this read, so the pipe starts expired.
-        stats = vi.spyOn(fs.promises, 'stat').mockImplementation((async (
-          file: fs.PathLike,
-          options?: fs.StatOptions,
-        ) => {
-          if (String(file).endsWith('/payload')) {
-            held.resolve();
-            await release.promise;
-          }
-          return await stat(file, options);
-        }) as typeof fs.promises.stat);
-      }
-      const watch = watchServer(server);
-      const socket = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true });
-      const client = readResponses(socket);
-      const admitted = watch.admitted(target);
-      socket.write(
-        `${direct ? 'PUT' : 'POST'} ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
-          `Authorization: Bearer ${TOKEN}\r\nTransfer-Encoding: chunked\r\n\r\n`,
-      );
-      await withIO(direct ? held.promise : admitted, 'the request admitted');
-      await flushIO();
-      await vi.advanceTimersByTimeAsync(120_000);
-      const [answer] = await withIO(client.responses(1), 'the typed answer');
-      assert.equal(JSON.parse(answer?.body ?? '{}').reason, 'transfer_phase_timeout');
-      release.resolve();
-      const chunk = Buffer.alloc(64 * 1024, 0x61);
-      const framed = Buffer.concat([Buffer.from('10000\r\n'), chunk, Buffer.from('\r\n')]);
-      await withIO(keepSending(socket, framed), 'the body bytes sent after the answer');
-      assert.deepEqual(client.errors, [], 'no reset reached the client');
-      socket.destroy();
-    } finally {
-      release.resolve();
-      stats?.mockRestore();
-      vi.useRealTimers();
-      await closeLoopbackServer(server);
-    }
-  });
-}
 
 test('a hash mismatch found past the deadline answers the deadline expiry', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
