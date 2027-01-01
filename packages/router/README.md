@@ -27,6 +27,8 @@ to disconnect even if a command fails.
   set -e
   session="settings-$(node -p 'crypto.randomUUID()')"
   trap 'agent-device disconnect --session "$session"' EXIT
+  # Agents must verify user approval for five minutes and a $0.50 cap before booking.
+  # If either limit is unapproved or the approved time is shorter, stop here.
   agent-device connect cloud --platform ios --max-minutes 5 --max-usd 0.50 --session "$session"
   agent-device open Settings --session "$session"
   agent-device screenshot ./settings.png --session "$session"
