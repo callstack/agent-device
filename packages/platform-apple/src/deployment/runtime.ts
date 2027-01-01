@@ -32,6 +32,7 @@ import {
   makeHostTemporaryDirectory,
   removeHostDirectory,
 } from '@agent-device/host-kit/host-file';
+import { Deadline } from '@agent-device/host-kit/retry';
 import { isMissingAppErrorOutput } from '../core/physical-device-apps.ts';
 import {
   IOS_APP_UNINSTALL_TIMEOUT_MS,
@@ -367,25 +368,34 @@ async function addSimulatorPhoto(
   signal: AbortSignal,
 ): Promise<AddMediaResult> {
   const name = new StringDecoder().write(Buffer.from(photo.name).subarray(0, MAX_PHOTO_NAME_BYTES));
-  const fileName = `${name}.${photo.extension}`;
   const directory = await makeHostTemporaryDirectory('agent-device-ios-media-');
   try {
-    const copy = path.join(directory, fileName);
+    const copy = path.join(directory, `${name}.${photo.extension}`);
     await copyHostFile(photo.path, copy);
-    await runAppleTool(
-      host,
-      {
-        tool: 'simctl',
-        args: scopeSimctlArgsForDevice(device, ['addmedia', device.id, copy]),
-        timeoutMs: IOS_SIMULATOR_ADD_MEDIA_TIMEOUT_MS,
-      },
+    const deadline = Deadline.fromTimeoutMs(IOS_SIMULATOR_ADD_MEDIA_TIMEOUT_MS);
+    const staged = await resolveAppleToolProvider().simulatorFiles.stageFile(
+      copy,
       signal,
-      'Adding the photo to the simulator failed',
+      deadline.remainingMs(),
     );
+    try {
+      await runAppleTool(
+        host,
+        {
+          tool: 'simctl',
+          args: scopeSimctlArgsForDevice(device, ['addmedia', device.id, staged.path]),
+          timeoutMs: Math.max(1, deadline.remainingMs()),
+        },
+        signal,
+        'Adding the photo to the simulator failed',
+      );
+      return { fileName: path.basename(staged.path) };
+    } finally {
+      await staged[Symbol.asyncDispose]();
+    }
   } finally {
     await removeHostDirectory(directory);
   }
-  return { fileName };
 }
 
 /**
