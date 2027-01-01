@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeAll, test } from 'vitest';
+import { beforeAll, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import {
   CORE_SIMULATOR_INFO_PLIST,
@@ -10,6 +10,9 @@ import {
   developerDirWithRedundantFirstLaunch,
   type SimctlWrapperFiles,
 } from '../simctl-wrapper.ts';
+
+// The shared hermetic-xcode setup mocks this module for every suite.
+vi.unmock('../simctl-wrapper.ts');
 
 // `usr/bin/simctl` of Xcode 26.2, byte for byte.
 const XCODE_26_WRAPPER = String.raw`#!/bin/bash
