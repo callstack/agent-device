@@ -1247,6 +1247,7 @@ These reasons can come from more than one command.
 | `limrun_download_too_large` | The download body is larger than the byte budget, so the transfer stopped. |
 | `limrun_download_endpoint_blocked` | An authenticated download requires HTTPS on the instance origin. |
 | `limrun_instance_command_failed` | The instance refused or could not answer the command; its text, with this session's credential removed, is the message. |
+| `limrun_proxy_failed` | The connection to the instance failed at the proxy: its setting is not valid, or its answer was not. |
 | `limrun_file_response_invalid` | The instance returned an unreadable JSON reply for a simulator file operation. |
 | `limrun_perf_system_app_not_sampled` | The instance samples only apps you installed, so an iOS system app such as Settings has no figure. |
 | `limrun_perf_app_not_running` | The app has no process on the instance, so there is nothing to sample. |

@@ -9,6 +9,8 @@ import {
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
 import { normalizeError } from '@agent-device/kernel/errors';
+import { awaitLimrunAttach } from './attach-instance.ts';
+import { connectLimrunInstanceClient } from './instance-error-scrubbing.ts';
 import { stubLimrunRuntimeDependencies } from './runtime-dependencies.fixtures.ts';
 import { createLimrunRuntime } from './runtime.ts';
 
@@ -105,11 +107,21 @@ test.each(['android', 'ios'] as const)(
     const published = normalizeError(
       await allocationFailure(platform, 'https://instance.invalid/api'),
     );
-    expect(published.message).toContain('The proxy setting is not valid');
+    expect(published.details).toMatchObject({ reason: 'limrun_proxy_failed' });
     expect(JSON.stringify(published)).not.toMatch(/dummyvalue|proxy\.invalid/);
     expect(published).not.toHaveProperty('cause');
   },
 );
+
+test('a connect error that contains the token is still an unanswered attach', async () => {
+  const connecting = connectLimrunInstanceClient(
+    async (): Promise<object> => {
+      throw new Error('refused secret-token');
+    },
+    { token: 'secret-token' },
+  );
+  await expect(awaitLimrunAttach(connecting)).rejects.toMatchObject(unanswered);
+});
 
 // Nothing else keeps this process alive, so a connect that never settles would let it end with 0.
 test('a standalone verification of a stopped Android instance exits with its error', async (context) => {

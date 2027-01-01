@@ -1,4 +1,5 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { LIMRUN_INSTANCE_REASONS } from './instance-error-scrubbing.ts';
 
 const LIMRUN_ATTACH_REASONS = {
   // An existing Android instance refused or did not answer a new connection, most likely because it was stopped.
@@ -12,8 +13,12 @@ export async function awaitLimrunAttach<Client>(connecting: Promise<Client>): Pr
   } catch (error) {
     // A malformed instance URL fails as a TypeError or a SyntaxError, before the SDK connects.
     if (error instanceof TypeError || error instanceof SyntaxError) throw error;
-    // An AppError already names its own failure, such as an unusable proxy.
-    if (error instanceof AppError) throw error;
+    if (
+      error instanceof AppError &&
+      error.details?.reason === LIMRUN_INSTANCE_REASONS.proxyFailed.reason
+    ) {
+      throw error;
+    }
     throw new AppError(
       'COMMAND_FAILED',
       'The Limrun device did not answer. It was most likely stopped, for example after being idle. A wrong token or a network problem looks the same.',

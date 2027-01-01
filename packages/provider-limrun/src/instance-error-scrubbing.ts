@@ -19,7 +19,10 @@ export async function connectLimrunInstanceClient<
       throw new AppError(
         'COMMAND_FAILED',
         'The Limrun connection failed at the proxy. The proxy setting is not valid, or the proxy gave an invalid answer.',
-        { hint: 'Check HTTP_PROXY and HTTPS_PROXY in the environment of the daemon, then retry.' },
+        {
+          reason: LIMRUN_INSTANCE_REASONS.proxyFailed.reason,
+          hint: 'Check HTTP_PROXY and HTTPS_PROXY in the environment of the daemon, then retry.',
+        },
       );
     }
     throw scrubInstanceCommandFailure(error, secrets);
@@ -30,11 +33,13 @@ function isProxyFailure(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'EPROXY';
 }
 
-/** Every `details.reason` a command sent to an attached or created instance publishes. */
-const LIMRUN_INSTANCE_REASONS = {
+/** Every `details.reason` a connection or a command to an attached or created instance publishes. */
+export const LIMRUN_INSTANCE_REASONS = {
   // The instance refused or could not answer the command; its text, with this session's credential
   // removed, is the message.
   commandFailed: { reason: 'limrun_instance_command_failed' },
+  // The connection to the instance failed at the proxy: its setting is not valid, or its answer was not.
+  proxyFailed: { reason: 'limrun_proxy_failed' },
 } as const satisfies ReasonTable<'limrun'>;
 
 /**
