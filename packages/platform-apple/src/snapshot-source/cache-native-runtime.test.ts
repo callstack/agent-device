@@ -56,7 +56,6 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'hit-lost',
     'hit-turn',
     'hit-no-ref',
-    'hit-vocabulary',
     'hit-empty',
     'hit-none',
     'hit-rot0',

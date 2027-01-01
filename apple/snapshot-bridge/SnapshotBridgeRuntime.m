@@ -797,31 +797,25 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
   return nil;
 }
 
-- (nullable NSDictionary *)factsOfElement:(id)element requestId:(NSString *)requestId failure:(NSDictionary **)failure
+- (nullable NSDictionary *)factsOfElement:(id)element error:(NSError **)error
 {
   NSArray<NSString *> *names = @[
     kAttributeElementType, kAttributeElementBaseType, kAttributeLabel, kAttributeValue, kAttributeIdentifier,
     kAttributeFrame, kAttributeAutomationType, kAttributeTraits,
   ];
   NSArray<NSNumber *> *numbers = [self attributeNumbers:names];
-  if (numbers.count != names.count) {
-    *failure = failureResponse(requestId, @"reader_unavailable", @"attribute-vocabulary-mismatch", @"AX attribute vocabulary is incompatible");
-    return nil;
-  }
+  if (numbers.count != names.count) return nil;
   NSMutableDictionary *options = [@{@"traverseFromParentsToChildren":@YES} mutableCopy];
   options[@"attributes"] = numbers;
   options[@"maxDepth"] = @0;
   options[@"maxChildren"] = @0;
   options[@"maxArrayCount"] = @0;
-  NSError *error = nil;
-  NSDictionary *snapshot = [self userTestingSnapshotForElement:element options:options error:&error];
-  NSDictionary *node = [snapshot isKindOfClass:NSDictionary.class] ?
-      [self nodeFromSnapshot:snapshot namesByNumber:[NSDictionary dictionaryWithObjects:names forKeys:numbers]
-          interactionOptions:nil elements:nil] : nil;
-  if (node[kAttributeElementType] && node[kAttributeFrame]) return node;
-  *failure = failureResponse(requestId, @"reader_unavailable", @"hit-element-unreadable",
-      error.localizedDescription ?: @"the hit element reported no facts");
-  return nil;
+  NSDictionary *snapshot = [self userTestingSnapshotForElement:element options:options error:error];
+  if (![snapshot isKindOfClass:NSDictionary.class]) return nil;
+  return [self nodeFromSnapshot:snapshot
+                  namesByNumber:[NSDictionary dictionaryWithObjects:names forKeys:numbers]
+             interactionOptions:nil
+                       elements:nil];
 }
 
 - (NSDictionary *)readHitForProcess:(pid_t)pid point:(CGPoint)point requestId:(NSString *)requestId
@@ -869,9 +863,12 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
   if (element && !reference)
     return failureResponse(requestId, @"reader_unavailable", @"hit-element-unreadable", @"the hit element has no reference");
   if (reference) {
-    NSDictionary *failure = nil;
-    NSDictionary *node = [self factsOfElement:reference requestId:requestId failure:&failure];
-    if (!node) return failure;
+    NSError *readFailure = nil;
+    NSDictionary *node = [self factsOfElement:reference error:&readFailure];
+    if (!node[kAttributeElementType] || !node[kAttributeFrame]) {
+      return failureResponse(requestId, @"reader_unavailable", @"hit-element-unreadable",
+          readFailure.localizedDescription ?: @"the hit element reported no facts");
+    }
     hit = landscape ? @{@"node":node, @"landscape":landscape} : @{@"node":node};
   }
   ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES secondaryPanel:nil];

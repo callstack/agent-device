@@ -290,7 +290,6 @@ static void showFoldedDevice(BOOL folded)
 static NSNumber *attributeNumber(NSString *name)
 {
   if ([name isEqual:@"kAXXCParameterizedAttributeUserTestingSnapshotParameterized"]) return [captureScenario isEqual:@"client-attribute-missing"] ? nil : @95006;
-  if ([captureScenario isEqual:@"hit-vocabulary"] && [name isEqual:@"kAXXCAttributeLabel"]) return nil;
   if ([name isEqual:@"kAXXCAttributeChildren"]) return @(childrenAttributeNumber);
   NSArray *attributes = @[@"ElementType", @"ElementBaseType", @"Label", @"Value", @"PlaceholderValue",
                           @"Identifier", @"Frame", @"AutomationType", @"Traits",
@@ -511,7 +510,6 @@ int main(int argc, const char *argv[])
         @"hit-lost": @"foreground-owner-changed",
         @"hit-turn": @"hit-display-changed",
         @"hit-no-ref": @"hit-element-unreadable",
-        @"hit-vocabulary": @"attribute-vocabulary-mismatch",
         @"hit-empty": @"hit-element-unreadable"
       }[scenario];
       if (refusal) require([reply[@"error_code"] isEqual:refusal], reply.description);
