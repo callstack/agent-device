@@ -446,12 +446,12 @@ The response-level `keyboard` field tells you what the capture observed:
 - `visible` carries a `frame` observed by the producer in the same coordinates as node bounds.
   On iOS XCTest, it comes from the capture's complete pre-projection root snapshot, includes the input
   assistant bar, and uses the same coordinate normalization as the nodes.
-- `derived` carries a `frame` inferred from a docked keyboard tree, with `derivation: "docked-tree"`.
+- `derived` carries a `frame` inferred from a docked keyboard tree, with `derivation: "docked-tree"`. On iOS Simulator, the default snapshot includes the prediction strip when it sits directly above the keys.
 - `visibility-only` carries a boolean `visible` from a provider probe, without a frame.
 - `tree-rejected` means the full tree was checked with a usable viewport but could not establish a
   docked band. Its optional `visible` carries probe visibility. Projecting that tree does not retry
   the rejected geometry.
-- `absent` means the producer explicitly established absence.
+- `absent` means the producer explicitly established absence. On iOS Simulator, a complete snapshot can confirm dismissal when the inactive keyboard and its keys remain below the screen.
 - `unmeasurable` carries a `reason` when the producer cannot establish a frame or visibility.
 
 Appium iOS and Android snapshots include a visibility probe. Each capture, including a `wait` poll
