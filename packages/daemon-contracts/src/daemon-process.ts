@@ -140,14 +140,24 @@ export type DaemonTerminationResult =
       signal?: NodeJS.Signals;
     }>;
 
-/** Asks one observed daemon lifetime to leave without waiting for it. False when it is not running. */
-export function requestDaemonExit({ pid, startTime }: Readonly<OwnerIdentity>): boolean {
-  return (
-    isAgentDeviceDaemonProcess(pid, startTime ?? undefined) && trySignalProcess(pid, 'SIGTERM')
-  );
+/** Signals a process only while it is provably the observed daemon lifetime. */
+function signalVerifiedDaemon(
+  { pid, startTime }: Readonly<OwnerIdentity>,
+  signal: 'SIGTERM' | 'SIGKILL',
+): 'signaled' | 'signal-failed' | 'identity-unverified' {
+  if (!isAgentDeviceDaemonProcess(pid, startTime ?? undefined)) return 'identity-unverified';
+  return trySignalProcess(pid, signal) ? 'signaled' : 'signal-failed';
 }
 
-/** Owns every signal and exit wait for one observed daemon lifetime. */
+/** Asks one observed daemon lifetime to leave and does not wait for it. */
+export async function requestDaemonExit(
+  identity: DaemonProcessIdentity,
+): Promise<'requested' | 'not-running' | 'unverified'> {
+  if ((await waitForDaemonExit(identity, { timeoutMs: 0 })).exited) return 'not-running';
+  return signalVerifiedDaemon(identity, 'SIGTERM') === 'signaled' ? 'requested' : 'unverified';
+}
+
+/** Stops one observed daemon lifetime and waits for its exit. */
 export async function stopDaemonProcess(
   observed: Readonly<OwnerIdentity>,
   options: {
@@ -195,19 +205,15 @@ async function signalAndWaitForDaemonExit(
     previousExitMode?: 'graceful' | 'forced';
   },
 ): Promise<DaemonTerminationResult | Readonly<{ status: 'survived' }>> {
-  const verified = isAgentDeviceDaemonProcess(identity.pid, identity.startTime);
-  const signaled = verified && trySignalProcess(identity.pid, options.signal);
-  const mode = signaled
-    ? signalExitMode(options.signal)
-    : (options.previousExitMode ?? 'already-exited');
+  const sent = signalVerifiedDaemon(identity, options.signal);
+  const mode =
+    sent === 'signaled'
+      ? signalExitMode(options.signal)
+      : (options.previousExitMode ?? 'already-exited');
   const wait = await waitForDaemonExit(identity, {
     timeoutMs: mode === 'already-exited' ? 0 : options.timeoutMs,
   });
   if (wait.exited) return { status: 'exited', identity, mode };
-  if (signaled) return { status: 'survived' };
-  return {
-    status: 'retained',
-    signal: options.signal,
-    reason: verified ? 'signal-failed' : 'identity-unverified',
-  };
+  if (sent === 'signaled') return { status: 'survived' };
+  return { status: 'retained', signal: options.signal, reason: sent };
 }

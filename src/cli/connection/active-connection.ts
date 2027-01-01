@@ -106,14 +106,11 @@ async function sweepAdmittedExpiredBookings(
     stateDir,
     (record) => admitsExpiredBooking(stateDir, host.env, record, teardownSession),
     async (location, generation) => {
-      const { askHostedPluginDaemonToStop, stopHostedPluginDaemon } =
+      const { clearOtherSessionDaemon, stopHostedPluginDaemon } =
         await import('./cloud-plugin-attachment.ts');
       // A command waits only for its own session's daemon.
-      if (
-        location.session !== ownSession &&
-        (await askHostedPluginDaemonToStop(location, generation, host))
-      )
-        return false;
+      if (location.session !== ownSession)
+        return await clearOtherSessionDaemon(location, generation, host);
       await stopHostedPluginDaemon(location, generation, host);
       return true;
     },

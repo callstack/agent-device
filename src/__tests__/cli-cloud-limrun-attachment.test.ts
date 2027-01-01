@@ -35,7 +35,7 @@ import {
 
 const { stop, requestExit } = vi.hoisted(() => ({
   stop: vi.fn(async () => undefined),
-  requestExit: vi.fn(() => false),
+  requestExit: vi.fn(),
 }));
 
 vi.mock('@agent-device/daemon-contracts/daemon-process', async (importOriginal) => ({
@@ -360,33 +360,40 @@ test.each(['stale-v1-login', 'unbound'] as const)(
   },
 );
 
-test('a command asks the daemon of another session to leave without waiting, and a later one clears it', async () => {
+test('a command never stops or waits for the daemon of another session, and a later one clears it', async () => {
   const { env, location } = await bookLimrunWithDaemon();
   const record = readCloudConnection(location)!;
   writeCloudConnection(location, { ...record, deadlineAt: new Date(0).toISOString() });
-  const { logPath } = resolveDaemonPaths(hostedPluginDaemonDir(location, record));
-  const sweep = (session: string) =>
-    resolveCloudAdmission({
+  const { infoPath, logPath } = resolveDaemonPaths(hostedPluginDaemonDir(location, record));
+  const sweep = async () => {
+    await resolveCloudAdmission({
       command: 'connection',
       usesSessions: true,
       stateDir: location.stateDir,
       host: createTestHostEnvironment({ env }),
-      session,
+      session: 'unrelated',
       binding: undefined,
     });
+    return fs.existsSync(cloudAttachmentPath(location));
+  };
 
-  requestExit.mockReturnValue(true);
-  await sweep('unrelated');
-  expect(requestExit).toHaveBeenCalledOnce();
-  expect(stop).not.toHaveBeenCalled();
-  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(true);
+  // A daemon that has just published its registration may still be starting.
+  expect(await sweep()).toBe(true);
+  expect(requestExit).not.toHaveBeenCalled();
+
+  fs.utimesSync(infoPath, new Date(0), new Date(0));
+  requestExit.mockResolvedValue('unverified');
+  expect(await sweep()).toBe(true);
+  expect(fs.existsSync(logPath)).toBe(false);
+
+  requestExit.mockResolvedValue('requested');
+  expect(await sweep()).toBe(true);
   expect(fs.readFileSync(logPath, 'utf8')).toContain('expired-booking-sweep');
 
-  // The daemon is gone by now.
-  requestExit.mockReturnValue(false);
-  await sweep('unrelated');
-  expect(stop).toHaveBeenCalledOnce();
-  expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
+  requestExit.mockResolvedValue('not-running');
+  expect(await sweep()).toBe(false);
+  expect(fs.existsSync(infoPath)).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
 });
 
 test('a command waits for the expired daemon of its own session', async () => {

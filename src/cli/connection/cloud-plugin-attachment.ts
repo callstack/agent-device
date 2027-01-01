@@ -188,32 +188,46 @@ export function hasHostedPluginDaemonRegistration(
   }
 }
 
+/** Longer than a daemon's startup after it publishes its registration. */
+const PUBLISHED_STARTUP_MS = 60_000;
+
 /**
- * Asks the daemon of another session's expired booking to leave, without waiting: it closes its own
- * leases and claims. Answers whether it still runs, so a later sweep clears what it leaves.
+ * Asks the daemon of another session's expired booking to leave, and never waits for it or forces it:
+ * it closes its own leases and claims. Answers whether it is gone, so a later sweep clears the rest.
  */
-export async function askHostedPluginDaemonToStop(
+export async function clearOtherSessionDaemon(
   location: ConnectionLocation,
   generation: string,
   host: HostEnvironment,
 ): Promise<boolean> {
   const paths = resolveDaemonPaths(hostedPluginDaemonDir(location, { generation }), host);
-  const { readDaemonStopIdentity } =
+  const registration = lstatIfPresent(paths.infoPath);
+  if (!registration) return !lstatIfPresent(paths.lockPath);
+  // A repeated signal ends a daemon that still starts without its cleanup.
+  if (Date.now() - registration.mtimeMs < PUBLISHED_STARTUP_MS) return false;
+  const { readDaemonStopIdentity, observedDaemonIdentityOfRegistration } =
     await import('@agent-device/daemon-contracts/daemon-registration');
-  const { identity } = readDaemonStopIdentity(paths.infoPath, {
-    session: location.session,
-    generation,
-  });
-  if (!identity) return false;
-  const { requestDaemonExit } = await import('@agent-device/daemon-contracts/daemon-process');
-  if (!requestDaemonExit(identity)) return false;
-  // A signal carries no reason, so the requester leaves it in the daemon's own log.
-  const { withDaemonDiagnosticsScope } =
-    await import('@agent-device/daemon-contracts/daemon-diagnostics-scope');
-  await withDaemonDiagnosticsScope({ logPath: paths.logPath }, () =>
-    emitDiagnostic({ phase: 'daemon_stop_requested', data: { by: 'expired-booking-sweep' } }),
+  const expected = { session: location.session, generation };
+  const observed = observedDaemonIdentityOfRegistration(
+    readDaemonStopIdentity(paths.infoPath, expected),
   );
-  return true;
+  if (!observed?.startTime) return false;
+  const { requestDaemonExit } = await import('@agent-device/daemon-contracts/daemon-process');
+  const exit = await requestDaemonExit({ pid: observed.pid, startTime: observed.startTime });
+  if (exit === 'not-running') {
+    const { recoverAbandonedDaemonRegistration } =
+      await import('@agent-device/daemon-contracts/daemon-registration-owner');
+    return (await recoverAbandonedDaemonRegistration({ paths, observed })).status !== 'retained';
+  }
+  if (exit === 'requested') {
+    // A signal carries no reason, so the requester leaves it in the daemon's own log.
+    const { withDaemonDiagnosticsScope } =
+      await import('@agent-device/daemon-contracts/daemon-diagnostics-scope');
+    await withDaemonDiagnosticsScope({ logPath: paths.logPath }, () =>
+      emitDiagnostic({ phase: 'daemon_stop_requested', data: { by: 'expired-booking-sweep' } }),
+    );
+  }
+  return false;
 }
 
 export async function stopHostedPluginDaemon(
