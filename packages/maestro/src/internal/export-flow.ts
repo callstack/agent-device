@@ -1,7 +1,7 @@
 import type { SessionAction } from '@agent-device/contracts/session';
 import { GESTURE_FLING_DURATION_MS } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
-import { selectorContainsKey, splitSelectorFromArgs } from '@agent-device/selectors';
+import { selectorContainsKey } from '@agent-device/selectors';
 import { formatMaestroPoint } from './export-points.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
 import type { ConvertedAction, MaestroExportCommand, MaestroExportConfig } from './export-types.ts';
@@ -188,9 +188,7 @@ function convertLongPressAction(
   const last = action.positionals.at(-1);
   const durationMs = action.positionals.length > 1 && isNumber(last) ? Number(last) : null;
   const targetTokens = durationMs === null ? action.positionals : action.positionals.slice(0, -1);
-  const split = splitSelectorFromArgs(targetTokens);
-  const expression =
-    split && split.rest.length === 0 ? split.selectorExpression : targetTokens.join(' ').trim();
+  const expression = targetTokens.join(' ').trim();
   if (!expression) return { kind: 'unsupported', message: 'longpress requires a target' };
   const target = resolveSelector(expression);
   if (!target) {
@@ -311,9 +309,7 @@ function convertWaitAction(
     if (!text) return { kind: 'unsupported', message: 'wait text requires the text to wait for' };
     return extendedWaitUntilVisible(text, timeoutMs);
   }
-  const split = splitSelectorFromArgs(target);
-  const expression =
-    split && split.rest.length === 0 ? split.selectorExpression : target.join(' ').trim();
+  const expression = target.join(' ').trim();
   const selector = resolveSelector(expression);
   if (!selector) return { kind: 'unsupported', message: 'wait selector is not Maestro-compatible' };
   return {
