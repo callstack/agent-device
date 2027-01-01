@@ -15,9 +15,7 @@ extension RunnerTests {
       alertButtons: ["Don’t Allow", "Allow"],
       barTitleBefore: "Third",
       barTitleAfter: "Detail",
-      expected: "1234567",
-      actual: "12345",
-      before: ""
+      actual: "12345"
     )
     let encoded = try JSONEncoder().encode(payload)
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])

@@ -384,6 +384,8 @@ the labels of the alert's enabled buttons. The host publishes them as `details.a
 and `details.dispatched: "no"`. A lifecycle status of such a refusal carries them as
 `lifecycleErrorAlertTitle` and `lifecycleErrorAlertButtons`.
 
+On an iOS replacement `fill` whose settled value does not match the request, `TEXT_ENTRY_MISMATCH` carries `actual`, the value the field holds. `actual` is absent when the field cannot be read or still shows its placeholder string. The host publishes it as `details.actual`, scrubbed by transport diagnostics and replaced with `${VAR}` or `[REDACTED]` for sensitive fills. A lifecycle status of such a failure carries it as `lifecycleErrorActual`.
+
 At the handoff to the tap event, after the destination is prepared, the runner reads the alert
 again. When its title, content or buttons changed, when the chosen button is gone, disabled,
 relabeled, not hittable or moved, or when a `text` label no longer names exactly that one enabled

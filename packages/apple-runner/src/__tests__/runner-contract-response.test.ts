@@ -200,50 +200,53 @@ describe('back bar titles', () => {
   });
 });
 
-describe('text entry mismatch details', () => {
-  const mismatch = { expected: '1234567', actual: '12345', before: '' };
-  const refusal = (
+describe('text entry mismatch actual', () => {
+  const mismatch = (
     code: string,
     error: object,
     diagnostics?: Parameters<typeof buildRunnerResponseError>[2],
   ) =>
     buildRunnerResponseError(
-      { ok: false, error: { code, message: 'text entry read-back did not match', ...error } },
+      { ok: false, error: { code, message: 'mismatch', ...error } },
       undefined,
       diagnostics,
     ).details;
 
-  test('TEXT_ENTRY_MISMATCH publishes expected, actual, and before', () => {
-    const details = refusal('TEXT_ENTRY_MISMATCH', mismatch);
-    assert.equal(details?.runnerErrorCode, 'TEXT_ENTRY_MISMATCH');
-    assert.equal(details?.expected, '1234567');
-    assert.equal(details?.actual, '12345');
-    assert.equal(details?.before, '');
+  test('TEXT_ENTRY_MISMATCH publishes actual, including an empty read-back', () => {
+    assert.equal(mismatch('TEXT_ENTRY_MISMATCH', { actual: '12345' })?.actual, '12345');
+    assert.equal(mismatch('TEXT_ENTRY_MISMATCH', { actual: '' })?.actual, '');
   });
 
-  test('TEXT_ENTRY_MISMATCH scrubs expected, actual, and before through diagnostics.scrubText', () => {
-    const details = refusal(
-      'TEXT_ENTRY_MISMATCH',
-      { expected: 'tok-1234567', actual: 'tok-12345', before: 'tok-old' },
-      {
-        scrubText: (value) => value.replaceAll('tok-', '[SCRUBBED]-'),
-        scrubPayload: (payload) => payload,
-      },
-    );
-    assert.equal(details?.expected, '[SCRUBBED]-1234567');
-    assert.equal(details?.actual, '[SCRUBBED]-12345');
-    assert.equal(details?.before, '[SCRUBBED]-old');
-  });
-
-  test('another code, or an incomplete triple, publishes none of the three fields', () => {
+  test('other codes and non-string or absent actual omit the field', () => {
     for (const details of [
-      refusal('TEXT_INPUT_COMMIT_NOT_OBSERVED', mismatch),
-      refusal('TEXT_ENTRY_MISMATCH', { expected: '1234567', actual: '12345' }),
-      refusal('TEXT_ENTRY_MISMATCH', { expected: '1234567', actual: '12345', before: 0 }),
+      mismatch('TEXT_INPUT_COMMIT_NOT_OBSERVED', { actual: '12345' }),
+      mismatch('TEXT_ENTRY_MISMATCH', {}),
+      mismatch('TEXT_ENTRY_MISMATCH', { actual: 12345 }),
     ]) {
-      assert.equal(details !== undefined && 'expected' in details, false);
       assert.equal(details !== undefined && 'actual' in details, false);
-      assert.equal(details !== undefined && 'before' in details, false);
     }
+  });
+
+  test('scrubs actual in details and in the nested runner payload', () => {
+    const scrub = (value: string) => value.replaceAll('tok-', '[SCRUBBED]-');
+    const scrubNested = (value: unknown): unknown => {
+      if (typeof value === 'string') return scrub(value);
+      if (Array.isArray(value)) return value.map(scrubNested);
+      if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubNested(v)]));
+      }
+      return value;
+    };
+    const details = mismatch(
+      'TEXT_ENTRY_MISMATCH',
+      { actual: 'tok-12345' },
+      { scrubText: scrub, scrubPayload: scrubNested },
+    );
+    assert.equal(details?.actual, '[SCRUBBED]-12345');
+    assert.equal(
+      (details?.runner as { error?: { actual?: string } } | undefined)?.error?.actual,
+      '[SCRUBBED]-12345',
+    );
+    assert.equal(JSON.stringify(details).includes('tok-'), false);
   });
 });

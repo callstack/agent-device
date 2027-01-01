@@ -434,29 +434,75 @@ const ALTERED_READ_BACK_FAILURE = (text: string) =>
     actualInput: { text: '00 062 91 77', className: 'android.widget.EditText' },
   });
 
+const IOS_READ_BACK_FAILURE = () =>
+  new AppError('TEXT_ENTRY_MISMATCH', 'text entry read-back did not match the requested text', {
+    runnerErrorCode: 'TEXT_ENTRY_MISMATCH',
+    dispatched: 'unknown',
+    actual: '00 062 91 77',
+    runner: {
+      ok: false,
+      error: {
+        code: 'TEXT_ENTRY_MISMATCH',
+        message: 'text entry read-back did not match the requested text',
+        actual: '00 062 91 77',
+      },
+    },
+  });
+
+const androidReadBackDetails = (placeholder: string) => ({
+  failureReason: 'text_mismatch',
+  expected: placeholder,
+  actual: placeholder,
+  targetInput: { text: placeholder, className: 'android.widget.EditText' },
+  actualInput: { text: placeholder, className: 'android.widget.EditText' },
+});
+
+const iosReadBackDetails = (placeholder: string) => ({
+  runnerErrorCode: 'TEXT_ENTRY_MISMATCH',
+  actual: placeholder,
+  runner: { error: { actual: placeholder } },
+});
+
 test.each([
-  ['an unrecorded', {}, '[REDACTED]', makeSession],
-  ['a --record-as', { recordAs: 'CODE' }, '${CODE}', makeAuthoringSession],
+  [
+    'an unrecorded Android',
+    {},
+    '[REDACTED]',
+    makeSession,
+    ALTERED_READ_BACK_FAILURE,
+    androidReadBackDetails,
+  ],
+  [
+    'a --record-as Android',
+    { recordAs: 'CODE' },
+    '${CODE}',
+    makeAuthoringSession,
+    ALTERED_READ_BACK_FAILURE,
+    androidReadBackDetails,
+  ],
+  ['an unrecorded iOS', {}, '[REDACTED]', makeSession, IOS_READ_BACK_FAILURE, iosReadBackDetails],
+  [
+    'a --record-as iOS',
+    { recordAs: 'CODE' },
+    '${CODE}',
+    makeAuthoringSession,
+    IOS_READ_BACK_FAILURE,
+    iosReadBackDetails,
+  ],
 ])(
   '%s --text-stdin fill failure that reports an altered read-back returns no part of it',
-  async (_name, flags, placeholder, sessionFor) => {
+  async (_name, flags, placeholder, sessionFor, failure, expectedDetails) => {
     const { response } = fillWithStdinText(
       sessionFor('web', { device: WEB_DESKTOP_DEVICE }),
       flags,
-      ALTERED_READ_BACK_FAILURE,
+      failure,
       '000629177',
     );
 
     const result = await response;
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error.details).toMatchObject({
-      failureReason: 'text_mismatch',
-      expected: placeholder,
-      actual: placeholder,
-      targetInput: { text: placeholder, className: 'android.widget.EditText' },
-      actualInput: { text: placeholder, className: 'android.widget.EditText' },
-    });
+    expect(result.error.details).toMatchObject(expectedDetails(placeholder));
     expect(JSON.stringify(result)).not.toContain('062 91');
   },
 );
@@ -485,59 +531,6 @@ test('an empty --record-as fill that fails to clear returns no part of the resid
   });
   expect(JSON.stringify(result)).not.toContain('residual-4471');
 });
-
-const IOS_MISMATCH_FAILURE = (text: string) =>
-  new AppError('TEXT_ENTRY_MISMATCH', 'text entry read-back did not match the requested text', {
-    runnerErrorCode: 'TEXT_ENTRY_MISMATCH',
-    dispatched: 'unknown',
-    expected: text,
-    actual: '00062',
-    before: 'prev-99',
-    runner: {
-      ok: false,
-      error: {
-        code: 'TEXT_ENTRY_MISMATCH',
-        message: 'text entry read-back did not match the requested text',
-        expected: text,
-        actual: '00062',
-        before: 'prev-99',
-      },
-    },
-  });
-
-test.each([
-  ['an unrecorded', {}, '[REDACTED]', makeSession],
-  ['a --record-as', { recordAs: 'CODE' }, '${CODE}', makeAuthoringSession],
-])(
-  '%s --text-stdin iOS TEXT_ENTRY_MISMATCH failure redacts expected, actual, and before',
-  async (_name, flags, placeholder, sessionFor) => {
-    const { response } = fillWithStdinText(
-      sessionFor('web', { device: WEB_DESKTOP_DEVICE }),
-      flags,
-      IOS_MISMATCH_FAILURE,
-      '000629177',
-    );
-
-    const result = await response;
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.details).toMatchObject({
-      runnerErrorCode: 'TEXT_ENTRY_MISMATCH',
-      expected: placeholder,
-      actual: placeholder,
-      before: placeholder,
-      runner: {
-        error: {
-          expected: placeholder,
-          actual: placeholder,
-          before: placeholder,
-        },
-      },
-    });
-    expect(JSON.stringify(result)).not.toContain('00062');
-    expect(JSON.stringify(result)).not.toContain('prev-99');
-  },
-);
 
 test.each([
   ['a one-letter value', 'a'],
