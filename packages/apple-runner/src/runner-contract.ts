@@ -256,14 +256,14 @@ export const RUNNER_ERROR_CODES = {
     dispatched: 'no',
     reason: RUNNER_ERROR_REASONS.alertButtonAmbiguous.reason,
   },
-  // The launch confirmation check found a different alert before activation.
+  // The current alert does not match the launch confirmation.
   ALERT_NOT_LAUNCH_CONFIRMATION: { dispatched: 'no' },
-  // A failed or timed-out read does not prove that the alert is absent.
+  // The read failed, timed out or found no actionable controls. The alert may still be present.
   ALERT_UNRESOLVED: { dispatched: 'no' },
-  // The deadline expired or the alert became unreadable before activation (#6131).
+  // Before dispatch the deadline expired, the alert became unreadable or activation was unsupported.
   ALERT_NOT_ACTIVATED: { dispatched: 'no' },
-  // After activation either failure leaves the outcome unknown. Keep both wire codes
-  // and share the Android prompt confirmation reason (#6131).
+  // After dispatch a timeout or unreadable alert leaves the outcome unknown.
+  // Both wire codes share the Android prompt confirmation reason (#6131).
   ALERT_DEADLINE_EXCEEDED: {
     dispatched: 'unknown',
     reason: 'alert-window-expired' satisfies typeof ALERT_REFUSAL_REASONS.windowExpired.reason,
