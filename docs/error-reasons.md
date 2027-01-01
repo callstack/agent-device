@@ -343,6 +343,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `media-android-version-unsupported` | The gallery scan that `media add` uses needs Android 11 or newer, so nothing was sent. |
 | `media-android-secondary-user` | A second Android user is in the foreground. adb reaches only the gallery of the main user, so nothing was sent. |
 | `media-photo-not-readable` | Android read no width and height from the photo. The pushed file is removed again, or named in `leftOnDevice`. |
+| `media-video-not-readable` | Android read no width and height from the video, for example because it holds only sound. The pushed file is removed again, or named in `leftOnDevice`. |
 
 ### `metro`
 
