@@ -27,7 +27,8 @@ Use separate test accounts or read-only missions when workers share state.
 
 If the user did not select a backend, offer local APKSim or paid ADC.
 Never switch automatically.
-Use a fresh session name and a private evidence directory per worker.
+Generate a random run prefix and append the worker number to form each session name.
+Create a private evidence directory per worker.
 Check `agent-device session list` for conflicts.
 Pass the same `--session` on every device command for that worker.
 
@@ -42,13 +43,17 @@ Round each cap down to six decimal places.
 If the cap cannot cover five minutes, stop.
 Never add funds or replace a session.
 
+Before each booking, check `agent-device connection status --session "$name" --json`.
+If the name has a binding or the result is uncertain, skip that name.
+If connect reuses a binding, leave that session untouched.
 Use the selected phone's device and OS values.
 Stagger starts and let each worker begin as soon as its app opens.
 Allow time for allocation separately from device use.
-Use the actual lease deadline and reserve at least 30 seconds for cleanup.
+Give each worker an absolute stop time at least 30 seconds before the lease deadline.
+Include installation and app launch in the device budget.
 
 ```bash
-agent-device connect cloud --platform android --vendor adc --device "$device" --os "$os" --session "$name" --max-minutes 5 --max-usd "$cap" --no-login
+agent-device connect cloud --platform android --vendor adc --device "$device" --os "$os" --session "$name" --max-minutes 5 --max-usd "$cap" --no-login --json
 agent-device install "$apk" --session "$name"
 agent-device open "$package" --session "$name"
 ```
@@ -89,7 +94,8 @@ Do not give workers lifecycle commands.
 
 ## Finish
 
-On success, failure or interruption, stop the worker and close its opened app with `agent-device close --session "$name"`.
+On success, failure or interruption, stop the worker.
+Close its opened app with `agent-device close --session "$name"`.
 For every owned ADC booking attempt, always run `agent-device disconnect --session "$name"`, even if open or close failed.
 Confirm release and report any uncertain stop immediately.
 Never disconnect an unrelated session.
