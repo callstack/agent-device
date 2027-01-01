@@ -62,7 +62,7 @@ export const WAIT_COMMAND_OUTPUT_SCHEMAS = {
   ),
 } satisfies Pick<Record<keyof CommandResultMap, JsonSchema>, 'wait'>;
 
-const waitCommandDescription = `Wait for duration, text, ref, selector, strict absence of selector/text, or stable UI (max ${MAX_ARMABLE_WAIT_WINDOW_MS} ms). Text matches label, identifier, or value, never an editable field's current value or repeating label. Absence requires zero matches. Stable waits for a quiet UI window. Prefer this over polling snapshot.`;
+const waitCommandDescription = `Wait for duration, text, ref, selector, selector/text to be strictly absent, or stable UI (max ${MAX_ARMABLE_WAIT_WINDOW_MS} ms). Text matches label, identifier, or value, never an editable field's current value or repeating label. Absence requires zero matches. Stable waits for a quiet UI window. Prefer this over polling snapshot.`;
 
 const waitCommandMetadata = defineFieldCommandMetadata(WAIT_COMMAND_NAME, waitCommandDescription, {
   kind: enumField(WAIT_KIND_VALUES),
