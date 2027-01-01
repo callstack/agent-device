@@ -174,6 +174,7 @@ export default defineConfig({
             'scripts/__tests__/closure-growth-rule.test.ts',
             'scripts/__tests__/agent-setup-startup-contract.test.ts',
             'scripts/__tests__/npm-skills-exclusion.test.ts',
+            'scripts/__tests__/cloud-mobile-skill.test.ts',
             'scripts/__tests__/simulator-skills-contract.test.ts',
             // Parse Swift guards and declarations before deriving the simulator selection.
             'scripts/__tests__/swift-conditional-compilation.test.ts',

@@ -46,7 +46,7 @@ Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links
 
 ### Cursor plugin manifest
 
-The [Cursor-format manifest](.cursor-plugin/plugin.json) points to five [skills](skills/): device automation, iOS simulators, Android emulators, exploratory testing, and parallel testing on iOS and Android. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
+The [Cursor-format manifest](.cursor-plugin/plugin.json) loads the [skills directory](skills/), including [cloud-mobile](skills/cloud-mobile/SKILL.md) for one hosted iOS simulator or Android emulator. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
 
 With your app installed on a local simulator, try this prompt:
 
