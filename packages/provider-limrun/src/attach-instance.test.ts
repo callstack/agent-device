@@ -1,16 +1,20 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import {
   closeLoopbackServer,
   listenOnLoopback,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
-import { awaitLimrunAttach } from './attach-instance.ts';
+import { normalizeError } from '@agent-device/kernel/errors';
 import { stubLimrunRuntimeDependencies } from './runtime-dependencies.fixtures.ts';
 import { createLimrunRuntime } from './runtime.ts';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const unanswered = {
   message:
@@ -28,6 +32,36 @@ function refusingServer() {
   return server;
 }
 
+function leaseFor(platform: 'android' | 'ios'): DeviceLease {
+  return {
+    leaseId: 'lease-1',
+    tenantId: 'team-a',
+    runId: 'run-a',
+    backend: `${platform}-instance`,
+    leaseProvider: 'limrun',
+    createdAt: 1,
+    heartbeatAt: 1,
+    expiresAt: 60_001,
+  };
+}
+
+/** The failure of allocating an attached instance with the real SDK. */
+async function allocationFailure(platform: 'android' | 'ios', apiUrl: string): Promise<unknown> {
+  const access = { apiUrl, token: 'token', adbUrl: 'ws://127.0.0.1:1' };
+  const runtime = createLimrunRuntime(
+    { instances: { [platform]: access } },
+    stubLimrunRuntimeDependencies(),
+  );
+  try {
+    return await runtime.leaseLifecycle.allocate!(leaseFor(platform)).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  } finally {
+    await runtime.shutdown();
+  }
+}
+
 // The real SDK against the refusing endpoint.
 test('attaching to a stopped Android instance fails with a typed reason', async (context) => {
   if (await skipWhenLoopbackUnavailable(context)) return;
@@ -41,28 +75,41 @@ test('attaching to a stopped Android instance fails with a typed reason', async 
     },
     stubLimrunRuntimeDependencies(),
   );
-  const lease: DeviceLease = {
-    leaseId: 'lease-1',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'android-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
   try {
-    await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject(unanswered);
+    await expect(runtime.leaseLifecycle.allocate!(leaseFor('android'))).rejects.toMatchObject(
+      unanswered,
+    );
   } finally {
     await runtime.shutdown();
     await closeLoopbackServer(server);
   }
 });
 
-test('an invalid instance URL keeps its own text', async () => {
-  const refused = new TypeError('Invalid URL');
-  await expect(awaitLimrunAttach(Promise.reject(refused))).rejects.toBe(refused);
-});
+test.each(['nonsense', 'localhost:1234'])(
+  'an invalid instance URL keeps its own error: %s',
+  async (apiUrl) => {
+    const failure = await allocationFailure('android', apiUrl);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toHaveProperty('details.reason');
+    expect((failure as Error).message).toMatch(/URL/);
+  },
+);
+
+test.each(['android', 'ios'] as const)(
+  'an invalid proxy setting is named without its value: %s',
+  async (platform) => {
+    for (const name of ['HTTPS_PROXY', 'https_proxy']) {
+      vi.stubEnv(name, 'http://user:dummyvalue@proxy.invalid:bad');
+    }
+    for (const name of ['NO_PROXY', 'no_proxy']) vi.stubEnv(name, '');
+    const published = normalizeError(
+      await allocationFailure(platform, 'https://instance.invalid/api'),
+    );
+    expect(published.message).toContain('The proxy setting is not valid');
+    expect(JSON.stringify(published)).not.toMatch(/dummyvalue|proxy\.invalid/);
+    expect(published).not.toHaveProperty('cause');
+  },
+);
 
 // Nothing else keeps this process alive, so a connect that never settles would let it end with 0.
 test('a standalone verification of a stopped Android instance exits with its error', async (context) => {

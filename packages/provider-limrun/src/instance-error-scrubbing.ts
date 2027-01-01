@@ -14,8 +14,20 @@ export async function connectLimrunInstanceClient<
     const client = await connect({ ...access, ...LIMRUN_INSTANCE_CLIENT_LOGGING });
     return withInstanceCredentialScrubbing(client, secrets);
   } catch (error) {
+    if (isProxyFailure(error)) {
+      // The SDK's text can hold the whole proxy URL, password included, so neither it nor a cause is kept.
+      throw new AppError(
+        'COMMAND_FAILED',
+        'The Limrun connection failed at the proxy. The proxy setting is not valid, or the proxy gave an invalid answer.',
+        { hint: 'Check HTTP_PROXY and HTTPS_PROXY in the environment of the daemon, then retry.' },
+      );
+    }
     throw scrubInstanceCommandFailure(error, secrets);
   }
+}
+
+function isProxyFailure(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'EPROXY';
 }
 
 /** Every `details.reason` a command sent to an attached or created instance publishes. */

@@ -5,6 +5,7 @@ import { AsyncCleanupStack } from '@agent-device/contracts/async-lifecycle';
 import type { LimrunAppLogDescriptor } from './app-log-descriptor.ts';
 import type { LimrunAppLogReader, LimrunAppLogReconnectOutcome } from './app-log-runtime.ts';
 import { fromLimrunOrgApi, isLimrunApiNotFound, requireLimrunOrgClient } from './client-options.ts';
+import { awaitLimrunAttach } from './attach-instance.ts';
 import { connectLimrunInstanceClient } from './instance-error-scrubbing.ts';
 import {
   connectLimrunHostAdbSerial,
@@ -165,7 +166,10 @@ async function openAndroidReader(
   descriptor: LimrunAppLogDescriptor,
   dependencies: LimrunRuntimeDependencies,
 ): Promise<LimrunAppLogReconnectOutcome> {
-  const client = await connectLimrunInstanceClient(createAndroidInstanceClient, access);
+  const connecting = connectLimrunInstanceClient(createAndroidInstanceClient, access);
+  const client = await (descriptor.ownership === 'attached'
+    ? awaitLimrunAttach(connecting)
+    : connecting);
   const rollback = new AsyncCleanupStack();
   let adopted = false;
   rollback.defer(async () => {
