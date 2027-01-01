@@ -279,6 +279,31 @@ test('metro reload forwards host, port, bundle URL, and timeout to client.metro.
   assert.equal(stdout, 'Reloaded React Native apps via http://127.0.0.1:9090/reload\n');
 });
 
+test('metro reload says when Metro did not confirm a connected app', async () => {
+  const client = createStubClient({
+    installFromSource: async () => {
+      throw new Error('unexpected install call');
+    },
+    reloadMetro: async () => ({
+      reloaded: true,
+      reloadUrl: 'http://localhost:8081/reload',
+      status: 200,
+      body: 'OK',
+      transport: 'http',
+      unconfirmed: true,
+    }),
+  });
+  const stdout = await withCapturedStdoutAsync(async () => {
+    await tryRunClientBackedCommand({
+      command: 'metro',
+      positionals: ['reload'],
+      flags: { json: false, help: false, version: false },
+      client,
+    });
+  });
+  assert.equal(stdout, 'Reload sent. Metro did not confirm that an app is connected.\n');
+});
+
 test('events prints a parsed session timeline from the generic CLI route', async () => {
   let observed: Parameters<AgentDeviceClient['observability']['events']>[0] | undefined;
   const client = createStubClient({

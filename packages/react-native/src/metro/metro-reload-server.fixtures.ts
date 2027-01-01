@@ -22,6 +22,9 @@ function decodeMaskedTextFrame(frame: Buffer): string | null {
 export function createMetroReloadTestServer(options: {
   onReload: RequestListener;
   acceptMessageUpgrade?: boolean;
+  /** The server's answer to `getpeers`; without it the request gets no answer. */
+  peers?: { result: Record<string, unknown> } | { error: string };
+  inspectorTargets?: unknown[];
 }) {
   const acceptMessageUpgrade = options.acceptMessageUpgrade ?? true;
   const upgradePaths: string[] = [];
@@ -31,6 +34,10 @@ export function createMetroReloadTestServer(options: {
   const server = createServer((req, res) => {
     if (req.url === '/reload') {
       options.onReload(req, res);
+      return;
+    }
+    if (req.url === '/json/list' && options.inspectorTargets) {
+      res.end(JSON.stringify(options.inspectorTargets));
       return;
     }
     res.statusCode = 404;
@@ -59,7 +66,13 @@ export function createMetroReloadTestServer(options: {
     );
     socket.on('data', (frame: Buffer) => {
       const text = decodeMaskedTextFrame(frame);
-      if (text) receivedMessages.push(text);
+      if (!text) return;
+      const { method, id } = JSON.parse(text);
+      if (method !== 'getpeers') receivedMessages.push(text);
+      else if (options.peers) {
+        const reply = Buffer.from(JSON.stringify({ version: 2, id, ...options.peers }));
+        socket.write(Buffer.concat([Buffer.from([0x81, reply.length]), reply]));
+      }
     });
   });
 

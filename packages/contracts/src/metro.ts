@@ -58,6 +58,8 @@ export type ReloadMetroResult = {
   status: number;
   body: string;
   transport: 'http' | 'message-socket';
+  /** Set when the dev server did not confirm that an app is connected to receive the reload. */
+  unconfirmed?: true;
 };
 
 // The client-facing Metro command vocabulary lives here rather than in a contracts/client-*.ts

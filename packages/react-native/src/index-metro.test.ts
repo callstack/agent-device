@@ -482,13 +482,14 @@ test('reloadMetro preserves the bundle URL route prefix', async () => {
       timeoutMs: 1_000,
     });
 
-    assert.deepEqual(requests, ['/metro/runtime-1/reload']);
+    assert.deepEqual(requests, ['/metro/runtime-1/message', '/metro/runtime-1/reload']);
     assert.deepEqual(result, {
       reloaded: true,
       reloadUrl: `http://127.0.0.1:${address.port}/metro/runtime-1/reload`,
       status: 200,
       body: 'OK',
       transport: 'http',
+      unconfirmed: true,
     });
   } finally {
     await closeLoopbackServer(server);
@@ -518,13 +519,14 @@ test('reloadMetro preserves a path-prefixed Expo virtual-entry bundle URL suppli
       timeoutMs: 1_000,
     });
 
-    assert.deepEqual(requests, ['/metro/runtime-1/reload']);
+    assert.deepEqual(requests, ['/metro/runtime-1/message', '/metro/runtime-1/reload']);
     assert.deepEqual(result, {
       reloaded: true,
       reloadUrl: `http://127.0.0.1:${address.port}/metro/runtime-1/reload`,
       status: 200,
       body: 'OK',
       transport: 'http',
+      unconfirmed: true,
     });
   } finally {
     await closeLoopbackServer(server);

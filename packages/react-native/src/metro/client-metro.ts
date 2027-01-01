@@ -58,7 +58,9 @@ import {
   resolveMetroReloadEndpoints,
   type MetroReloadEndpoints,
 } from './metro-reload-endpoints.ts';
+import { readMetroAppConnection } from './metro-app-connection.ts';
 import {
+  METRO_RELOAD_REASONS,
   probeProjectMetro,
   resolveMetroReloadServerUrl,
   type MetroAppTarget,
@@ -962,11 +964,11 @@ export async function prepareMetroRuntime(
   return result;
 }
 
-// An HTML document on a 2xx means the server has no HTTP reload route and answered with the app
-// page fallback (Expo does this), so a 200 there must not be reported as a successful reload.
-function looksLikeHtmlDocumentBody(body: string): boolean {
+// An HTML document or a JSON manifest on a 2xx means the server has no HTTP reload route and answered
+// with its fallback for the app (Expo does this), so a 200 there must not be reported as a reload.
+function looksLikeAppFallbackBody(body: string): boolean {
   const head = body.trimStart().slice(0, 15).toLowerCase();
-  return head.startsWith('<!doctype') || head.startsWith('<html');
+  return head.startsWith('<!doctype') || head.startsWith('<html') || head.startsWith('{');
 }
 
 // {"version":2,"method":"reload"} on the /message websocket is the broadcast the dev-server CLIs
@@ -1065,19 +1067,39 @@ async function reloadViaMessageSocketFallback(
 
 export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<ReloadMetroResult> {
   const timeoutMs = parseTimeout(input.timeoutMs, 10_000, 1_000);
-  const { reloadUrl, messageSocketUrl } = await resolveReloadEndpoints(input);
+  const endpoints = await resolveReloadEndpoints(input);
+  const { reloadUrl, messageSocketUrl } = endpoints;
+  const connection = await readMetroAppConnection(endpoints);
+  if (connection === 'none') throw noAppConnectedError(reloadUrl);
+  const unconfirmed = connection === 'unknown' ? { unconfirmed: true as const } : {};
   // Expo Router with static/server web output renders /reload as a web page whose first compile
   // can exceed the timeout; fall back to /message so reload still reaches the app (an
   // unresponsive server now takes up to 2x timeoutMs to fail).
   const response = await fetchText(reloadUrl, timeoutMs);
-  if (response !== 'timed-out' && response.ok && !looksLikeHtmlDocumentBody(response.body)) {
+  if (response !== 'timed-out' && response.ok && !looksLikeAppFallbackBody(response.body)) {
     return {
       reloaded: true,
       reloadUrl,
       status: response.status,
       body: response.body,
       transport: 'http',
+      ...unconfirmed,
     };
   }
-  return await reloadViaMessageSocketFallback(reloadUrl, messageSocketUrl, timeoutMs, response);
+  return {
+    ...(await reloadViaMessageSocketFallback(reloadUrl, messageSocketUrl, timeoutMs, response)),
+    ...unconfirmed,
+  };
+}
+
+function noAppConnectedError(reloadUrl: string): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'No app is connected to this Metro server, so nothing was reloaded.',
+    {
+      reason: METRO_RELOAD_REASONS.noAppConnected.reason,
+      reloadUrl,
+      hint: `Run agent-device open <app> --metro-port ${new URL(reloadUrl).port || '<port>'}.`,
+    },
+  );
 }
