@@ -5,6 +5,7 @@ import {
   runCmd,
   runCmdStreaming,
   whichCmd,
+  commandDeveloperDir,
   type ExecOptions,
   type ExecResult,
   commandHostEnvironment,
@@ -30,6 +31,7 @@ import type {
   AppleToolExecOptions,
   AppleXcrunToolProvider,
 } from './tool-provider-types.ts';
+import { CORE_SIMULATOR_SIMCTL, developerDirWithRedundantFirstLaunch } from './simctl-wrapper.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 
 export type {
@@ -108,12 +110,45 @@ function keepWholeLines(tail: string, maxChars: number): string {
   return firstNewline === -1 ? '' : kept.slice(firstNewline + 1);
 }
 
+/** Whether `commandDeveloperDir` names the selection that a child with these options receives. */
+function hostSelectsXcode(options: AppleToolExecOptions | undefined): boolean {
+  if (options?.env !== undefined || options?.envOverrides?.DEVELOPER_DIR !== undefined)
+    return false;
+  try {
+    commandHostEnvironment();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The `xcrun` argv for one simctl call. When the selected Xcode's wrapper would only repeat first
+ * launch, `xcrun` runs the binary the wrapper execs, with the `DEVELOPER_DIR` the wrapper exports.
+ */
+function localSimctlLaunch(
+  args: ScopedSimctlArgs,
+  options?: AppleToolExecOptions,
+): { commandArgs: string[]; options?: AppleToolExecOptions } {
+  const developerDir = hostSelectsXcode(options)
+    ? developerDirWithRedundantFirstLaunch(commandDeveloperDir())
+    : undefined;
+  if (developerDir === undefined) return { commandArgs: [...simctlCommand(args)], options };
+  return {
+    commandArgs: [CORE_SIMULATOR_SIMCTL, ...args],
+    options: {
+      ...options,
+      envOverrides: { ...options?.envOverrides, DEVELOPER_DIR: developerDir },
+    },
+  };
+}
+
 /** Stamp `simulator-screenshot-timeout`, preserving exec's own timeout evidence. */
 async function runLocalSimctlCommand(
   args: ScopedSimctlArgs,
-  options?: AppleToolExecOptions,
+  requestedOptions?: AppleToolExecOptions,
 ): Promise<ExecResult> {
-  const commandArgs = [...simctlCommand(args)];
+  const { commandArgs, options } = localSimctlLaunch(args, requestedOptions);
   if (options?.allowFailure || !isSimctlScreenshotArgs(args)) {
     return options?.maxStdoutChars === undefined
       ? await runCmd('xcrun', commandArgs, options)
