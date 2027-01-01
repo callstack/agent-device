@@ -46,6 +46,7 @@ import type {
 import {
   CLICK_INPUT,
   isBatchEntry,
+  sameBatchCommand,
   sendPointerInput,
   type AgentBrowserBatchEntry,
 } from './agent-browser-pointer.ts';
@@ -150,17 +151,17 @@ export function createAgentBrowserWebProvider(options: AgentBrowserProviderOptio
           await sends.send(['press', 'Backspace']);
           return;
         }
-        await sendPacedText(sendTextEntry, runJson, 'fill', ['keyboard', 'type'], text, pacing);
+        await sendPacedText(runJson, 'fill', ['keyboard', 'type'], text, pacing);
       } catch (error) {
         throw sends.discloseDispatch(error);
       }
     },
     async fillRef(ref, text, pacing) {
       const command = ['fill', browserRefSelector(ref)];
-      await sendPacedText(sendTextEntry, runJson, 'fill', command, text, pacing);
+      await sendPacedText(runJson, 'fill', command, text, pacing);
     },
     async typeText(text, pacing) {
-      await sendPacedText(sendTextEntry, runJson, 'type', ['keyboard', 'type'], text, pacing);
+      await sendPacedText(runJson, 'type', ['keyboard', 'type'], text, pacing);
     },
     async scroll(direction, scrollOptions) {
       await runPacedScroll(runJson, direction, scrollOptions);
@@ -221,51 +222,6 @@ function createAgentBrowserSendLedger(
       return discloseDispatchAfterSteps(error, dispatchedSteps);
     },
   };
-}
-
-/**
- * Sends one command that carries caller text (`fill`, `keyboard type`) as a one-entry `batch` read
- * from stdin. The text is often a password, so it must stay out of the backend's argv, which every
- * host user can read from the process table, and out of `details.args` on a failure. The backend
- * exits non-zero for a failed entry and still prints the entry list, so the entry's own `success`
- * verdict decides the outcome. `userCommand` names the agent-device command the user ran, which
- * the failure hint tells them to retry: a coordinate `fill` sends `keyboard type` underneath.
- */
-async function sendTextEntry(
-  send: AgentBrowserRunJson,
-  userCommand: 'fill' | 'type',
-  command: readonly string[],
-): Promise<void> {
-  const commandName = command[0] ?? 'batch';
-  const label = `agent-browser ${command.slice(0, commandName === 'keyboard' ? 2 : 1).join(' ')}`;
-  const data = await send(['batch'], {
-    stdin: JSON.stringify([command]),
-    textEntryLabel: label,
-  });
-  const entry: unknown = Array.isArray(data) && data.length === 1 ? data[0] : undefined;
-  if (!isBatchEntry(entry) || !sameBatchCommand(entry.command, command)) {
-    throw new AppError('COMMAND_FAILED', `${label} returned an unusable result`, {
-      cmd: AGENT_BROWSER,
-      args: ['batch'],
-      command: commandName,
-      reason: AGENT_BROWSER_REFUSAL_REASONS.textEntryResultUnusable.reason,
-      hint: AGENT_BROWSER_DOCTOR_HINT,
-    });
-  }
-  if (entry.success) return;
-  // The backend's own error text is not carried: nothing proves it does not quote the text.
-  const target = commandName === 'fill' ? ` for ${command[1]}` : '';
-  throw new AppError('COMMAND_FAILED', `${label} failed${target}`, {
-    cmd: AGENT_BROWSER,
-    args: ['batch'],
-    command: commandName,
-    reason: AGENT_BROWSER_REFUSAL_REASONS.textEntryFailed.reason,
-    // The backend ran and refused this entry, so its install is not the suspect.
-    hint:
-      userCommand === 'fill'
-        ? 'The page refused this text entry: the field may have changed or gone. Run snapshot -i again and retry fill with the ref it reports.'
-        : 'The page refused this text entry: the focused field may have changed or gone. Focus the field again (click it) and retry type.',
-  });
 }
 
 type ScrollStep = {
@@ -537,19 +493,6 @@ function parseBatchEntries(
       throw unusable(AGENT_BROWSER_REFUSAL_REASONS.entryCommand.reason);
   }
   return data;
-}
-
-/** The echo as the backend printed it, which for these commands is exactly the array that was sent. */
-function sameBatchCommand(
-  echoed: unknown,
-  command: readonly string[] | undefined,
-): echoed is readonly string[] {
-  return (
-    command !== undefined &&
-    Array.isArray(echoed) &&
-    echoed.length === command.length &&
-    echoed.every((token, index) => token === command[index])
-  );
 }
 
 async function runAgentBrowserJson(

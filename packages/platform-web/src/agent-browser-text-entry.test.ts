@@ -69,6 +69,11 @@ test.each<[string, (provider: WebProvider) => Promise<void> | undefined, unknown
     (web) => web.fillRef?.('@e2', 'a\t\n', paced),
     [['fill', '@e2', 'a'], 25, insert('\t'), 25, insert('\n')],
   ],
+  [
+    'ref fill with a Windows line ending',
+    (web) => web.fillRef?.('@e2', 'a\r\nb', paced),
+    [['fill', '@e2', 'a'], 25, insert('\r\n'), 25, insert('b')],
+  ],
   ['empty ref fill', (web) => web.fillRef?.('@e2', '', paced), [['fill', '@e2', '']]],
   ['type without a delay', (web) => web.typeText('ab', { delayMs: 0 }), [type('ab')]],
 ])('%s pauses only between typed characters', async (_name, run, expected) => {
