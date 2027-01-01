@@ -633,6 +633,14 @@ export function readProxyFrontAttachment(
   }
 }
 
+/** When a booking ends. A renewal may move the end earlier, and only the record takes the new one. */
+export function bookingDeadline(
+  record: Pick<CloudConnectionRecord, 'deadlineAt'>,
+  binding: Pick<CloudSessionBinding, 'deadlineAt'>,
+): string {
+  return record.deadlineAt ?? binding.deadlineAt;
+}
+
 function isExpired(record: CloudConnectionRecord): boolean {
   return record.deadlineAt !== undefined && Date.parse(record.deadlineAt) <= Date.now();
 }

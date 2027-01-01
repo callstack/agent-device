@@ -22,6 +22,7 @@ import {
   readCloudConnection,
   writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
+import { hostedPluginDaemonDir } from '../cli/connection/cloud-plugin-attachment.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
 import { hostedReadinessReply, runCliCapture } from './cli-capture.ts';
 import { attachmentDaemon, postToDaemon } from './cli-cloud-attachment-daemon.fixtures.ts';
@@ -48,6 +49,7 @@ vi.mock('@agent-device/daemon-client', async (importOriginal) => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   stop.mockReset();
 });
@@ -106,6 +108,22 @@ function fixtureEnv(keepsIdleDevice?: boolean) {
     home,
     records,
   };
+}
+
+/** The host that starts the attachment daemon of a booked generation. */
+function daemonHost(env: ReturnType<typeof fixtureEnv>['env'], generation: string) {
+  const location = locationOf(env);
+  const stateDir = hostedPluginDaemonDir(location, { generation });
+  const host = createTestHostEnvironment({
+    env: {
+      ...env,
+      AGENT_DEVICE_STATE_DIR: stateDir,
+      AGENT_DEVICE_DAEMON_SERVER_MODE: 'http',
+      AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0',
+      AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({ ...location, generation }),
+    },
+  });
+  return { host, stateDir };
 }
 
 /** The same session from a plugin store without the package, as after `plugins remove`. */
@@ -356,6 +374,117 @@ test('a bind refusal reaches the daemon start with the plugin code and reason', 
     code: 'UNAUTHORIZED',
     details: { reason: 'cloud_attachment_token_rejected' },
   });
+});
+
+test('an attachment daemon outlives its credential and closes after the booking', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  stubCloud();
+  const connected = await runCliCapture(connect, { env });
+  expect(connected.code).toBeNull();
+  const { generation } = readRemoteConnectionState(location)!.cloudSession!;
+  const deadline = Date.parse(hostedDevice.deadlineAt);
+  const expiresAt = new Date(deadline - 1_800_000).toISOString();
+  const attach = { ...pluginSession().attach, kind: 'plugin' as const, expiresAt };
+  replacePluginAttachment(location, generation, attach, 1);
+  const { host } = daemonHost(env, generation);
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  const runtime = await startDaemonRuntime({
+    host,
+    bindAttachment: async (directory) => {
+      const binding = bindHostedDaemon(host, directory);
+      expect(binding.endsAt).toBe(deadline);
+      return binding;
+    },
+    ownership: 'embedded',
+    composeDeps: createDaemonRuntimeDeps,
+    stdout: { write: () => {} },
+    stderr: { write: () => {} },
+  });
+
+  // The credential expired, so the daemon refuses the request, but it is still open to answer it.
+  vi.setSystemTime(deadline - 60_000);
+  await vi.advanceTimersByTimeAsync(5_000);
+  const allocate = connected.calls.find(({ command }) => command === 'lease_allocate')!;
+  expect(await postToDaemon(runtime, allocate)).toMatchObject({
+    error: { details: { reason: 'cloud_attachment_token_rejected' } },
+  });
+
+  vi.setSystemTime(deadline + 60_000);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await runtime.closed;
+});
+
+test('a renewal that returns an earlier booking end saves it before the new daemon starts', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const deadline = Date.parse(hostedDevice.deadlineAt) - 1_800_000;
+  const deadlineAt = new Date(deadline).toISOString();
+  const renewed = pluginSession(renewedToken);
+  renewed.attach.expiresAt = new Date(deadline - 600_000).toISOString();
+  stubCloud([Response.json({ ...renewed, deadlineAt })]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const { generation } = readCloudConnection(location)!;
+  const expired = { ...pluginSession().attach, kind: 'plugin' as const };
+  expired.expiresAt = new Date(0).toISOString();
+  replacePluginAttachment(location, generation, expired, 1);
+
+  const { host, stateDir } = daemonHost(env, generation);
+  const ends = new Set<number>();
+  const reconnected = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) => {
+      ends.add(bindHostedDaemon(host, stateDir).endsAt);
+      return hostedReadinessReply(req) ?? { ok: true, data: {} };
+    },
+  });
+
+  expect(reconnected.code, reconnected.stdout).toBeNull();
+  expect([...ends]).toEqual([deadline]);
+  expect(readCloudConnection(location)?.deadlineAt).toBe(deadlineAt);
+});
+
+test('a retry of an interrupted renewal never moves the saved booking end later', async () => {
+  const { env } = fixtureEnv();
+  const location = locationOf(env);
+  const original = Date.parse(hostedDevice.deadlineAt);
+  const answer = (end: number) => {
+    const deadlineAt = new Date(end).toISOString();
+    const session = pluginSession(renewedToken);
+    return Response.json({
+      ...session,
+      deadlineAt,
+      attach: { ...session.attach, expiresAt: deadlineAt },
+    });
+  };
+  const earlier = original - 1_800_000;
+  const cloud = stubCloud([answer(earlier), answer(original - 900_000)]);
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const { generation } = readCloudConnection(location)!;
+  const expired = { ...pluginSession().attach, kind: 'plugin' as const };
+  expired.expiresAt = new Date(0).toISOString();
+  replacePluginAttachment(location, generation, expired, 1);
+
+  // The renewal stops after it saved the earlier end, before it replaced the attachment.
+  const rename = fs.renameSync;
+  const interrupted = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (to === cloudAttachmentPath(location)) throw new Error('interrupted');
+    rename(from, to);
+  });
+  expect((await runCliCapture(connect, { env })).code).toBe(1);
+  interrupted.mockRestore();
+  const saved = { deadlineAt: new Date(earlier).toISOString(), attachmentRefresh: { revision: 2 } };
+  expect(readCloudConnection(location)).toMatchObject(saved);
+
+  const retried = await runCliCapture(connect, { env });
+  expect(JSON.parse(retried.stdout).error.details.reason).toBe('cloud_session_invalid');
+  expect(cloud.filter(({ url }) => url.searchParams.get('attach') === '1')).toHaveLength(2);
+  expect(savedAttachment(location)).toMatchObject({ revision: 1, attach: { token } });
+  expect(readCloudConnection(location)).toMatchObject(saved);
+
+  vi.useFakeTimers({ toFake: ['Date'], now: earlier + 1_000 });
+  const ended = await runCliCapture(connect, { env });
+  expect(JSON.parse(ended.stdout).error.details.reason).toBe('cloud_session_ended');
 });
 
 test('a rejected scoped credential renews once by booking id and the retry uses the new revision', async () => {

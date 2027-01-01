@@ -198,6 +198,7 @@ export function createAppleRunnerRuntime(options: {
             return await resolveExpoDevClientLaunchUrl(device, input);
           },
           runnerFreeObservation: false,
+          nativeOnly: false,
         },
       }),
     bindRunnerOperations: (request: {

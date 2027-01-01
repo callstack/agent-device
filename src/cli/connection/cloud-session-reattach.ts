@@ -28,7 +28,8 @@ type CloudAccess = Parameters<typeof fetchCloudRelease>[1];
 /**
  * Requests a fresh attachment for an existing booking by id. Only `attach=1` rotates the scoped
  * token; a status lookup does not. `attachMode` asks for the attachment form the installed plugin
- * declares. The answer must name the same booking, platform and plugin, and keep its deadline.
+ * declares. The answer must name the same booking, platform and plugin. Its deadline may move
+ * earlier, never later.
  */
 export async function reattachCloudSession(
   access: CloudAccess,
@@ -40,7 +41,7 @@ export async function reattachCloudSession(
     attachMode?: 'direct';
   },
   signal: AbortSignal,
-): Promise<PluginCloudAttachment> {
+): Promise<{ attachment: PluginCloudAttachment; deadlineAt: string }> {
   if (!isSessionId(booking.id)) throw invalidSession();
   assertSafeAllocationId(booking.id, access);
   const url = new URL(`/v1/sessions/${booking.id}?attach=1`, access.cloudBaseUrl);
@@ -94,7 +95,7 @@ export async function reattachCloudSession(
     !isUsablePluginAttachment(attachment, deadlineAt)
   )
     throw invalidSession();
-  return attachment;
+  return { attachment, deadlineAt };
 }
 
 /**

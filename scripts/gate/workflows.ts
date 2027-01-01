@@ -69,9 +69,10 @@ function declaredGate(
   return typeof gate === 'string' && gate.trim() ? (gate.trim() as CheckId) : undefined;
 }
 
+type ActionReader = (uses: string | undefined) => ActionDoc | null;
 function declaredGates(
   steps: readonly RawStep[],
-  root: string,
+  readAction: ActionReader,
   chain: readonly string[] = [],
   inputs: Readonly<Record<string, unknown>> = {},
 ): CheckId[] {
@@ -82,13 +83,18 @@ function declaredGates(
       gates.push(gate);
       continue;
     }
-    const action = readLocalAction(step.uses, root);
+    const action = readAction(step.uses);
     if (!action || !step.uses) continue;
     if (chain.includes(step.uses)) {
       throw new Error(`composite action cycle: ${[...chain, step.uses].join(' → ')}`);
     }
     gates.push(
-      ...declaredGates(action.runs?.steps ?? [], root, [...chain, step.uses], step.with ?? {}),
+      ...declaredGates(
+        action.runs?.steps ?? [],
+        readAction,
+        [...chain, step.uses],
+        step.with ?? {},
+      ),
     );
   }
   return gates;
@@ -107,17 +113,18 @@ function declaredGates(
 // harmless here because a file inside an action's own directory belongs to that action.
 function localActionFiles(
   steps: readonly RawStep[],
+  readAction: ActionReader,
   root: string,
   chain: readonly string[] = [],
 ): string[] {
   const files: string[] = [];
   for (const step of steps) {
-    const action = readLocalAction(step.uses, root);
+    const action = readAction(step.uses);
     if (!action || !step.uses || chain.includes(step.uses)) continue;
     const dir = step.uses.slice(2);
     files.push(
       ...filesUnder(path.join(root, dir)).map((file) => path.posix.join(dir, file)),
-      ...localActionFiles(action.runs?.steps ?? [], root, [...chain, step.uses]),
+      ...localActionFiles(action.runs?.steps ?? [], readAction, root, [...chain, step.uses]),
     );
   }
   return files;
@@ -142,6 +149,7 @@ function triggerPaths(on: Record<string, { paths?: string[]; 'paths-ignore'?: st
 function workflowLanes(
   file: string,
   doc: WorkflowDoc,
+  readAction: ActionReader,
   root: string,
   scripts: Readonly<Record<string, string>>,
 ): Lane[] {
@@ -158,8 +166,14 @@ function workflowLanes(
       label: laneLabel(doc.name ?? file, job.name ?? jobId),
       qualifying,
       triggers: Object.keys(on),
-      gates: [...new Set(declaredGates(steps, root, [], inputs))],
-      uses: [...new Set([`.github/workflows/${file}`, ...files, ...localActionFiles(steps, root)])],
+      gates: [...new Set(declaredGates(steps, readAction, [], inputs))],
+      uses: [
+        ...new Set([
+          `.github/workflows/${file}`,
+          ...files,
+          ...localActionFiles(steps, readAction, root),
+        ]),
+      ],
       verbatim: steps.flatMap((step) =>
         typeof step.run === 'string' ? verbatimScripts(step.run, scripts) : [],
       ),
@@ -214,6 +228,12 @@ export function loadLanes(
   root: string,
   scripts: Readonly<Record<string, string>> = {},
 ): Lane[] {
+  const actions = new Map<string, ActionDoc | null>();
+  function readAction(uses: string | undefined) {
+    if (!uses) return null;
+    if (!actions.has(uses)) actions.set(uses, readLocalAction(uses, root));
+    return actions.get(uses)!;
+  }
   return fs
     .readdirSync(dir)
     .filter((entry) => entry.endsWith('.yml'))
@@ -222,6 +242,7 @@ export function loadLanes(
       workflowLanes(
         file,
         parse(fs.readFileSync(path.join(dir, file), 'utf8')) as WorkflowDoc,
+        readAction,
         root,
         scripts,
       ),

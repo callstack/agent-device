@@ -47,6 +47,25 @@ npx skills add callstack/agent-device
 
 Skills come from the GitHub repository, not the npm package. The [agent-device skill](https://github.com/callstack/agent-device/blob/main/skills/agent-device/SKILL.md) is the main entry point. For simulator-only work, use the [iOS Simulator skill](https://github.com/callstack/agent-device/blob/main/skills/ios-simulator/SKILL.md) or [Android Emulator skill](https://github.com/callstack/agent-device/blob/main/skills/android-emulator/SKILL.md). Skills tell the agent to start work directly and to read the installed CLI help only when the task is specialized or a command is unclear. Because the help ships with the CLI, it always matches your installed version.
 
+### Test apps in parallel
+
+For one device, use [dogfood](https://github.com/callstack/agent-device/blob/main/skills/dogfood/SKILL.md). For multiple devices, use [swarm-verify](https://github.com/callstack/agent-device/blob/main/skills/swarm-verify/SKILL.md) with an agent that can delegate tasks. Each worker tests one journey on a separate device, up to ten at a time.
+
+Run this command to install only `swarm-verify`.
+
+```bash
+npx skills add callstack/agent-device --skill swarm-verify
+```
+
+- **iOS on a Mac** — Provide a simulator `.app` and bundle ID. Use [Simlock](https://incubator.callstack.com/simlock/) or a fresh simulator with [simslim](https://github.com/MobAI-App/simslim).
+- **Android** — Provide a trusted APK and package name. Use a separate instance of [APKSim (experimental)](/docs/commands#run-an-android-app-with-apksim-experimental) for each worker.
+
+Try a dry run before you start any devices.
+
+> Use /swarm-verify to plan local tests for search, cart updates and checkout cancellation. Check local capacity. Show the plan and stop.
+
+The skill prefers local devices. For [paid cloud devices](#give-a-cloud-agent-a-mobile-device), approve the switch, sign-in and build upload first. Before booking, review the total cost cap across batches. Approve the device count, five minutes per device and the spending cap per device.
+
 ## Recommended agent rule
 
 Add this rule to your agent client's project rules or custom instructions. [Set up your client](#set-up-your-agent-client) shows where the file goes for each client.

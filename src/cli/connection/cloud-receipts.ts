@@ -9,6 +9,7 @@ import {
   type HostedCloudAccess,
 } from './cloud-access.ts';
 import {
+  bookingDeadline,
   readCloudConnectionQuietly,
   samePairedBooking,
   tryWithConnectionLock,
@@ -108,7 +109,7 @@ export function startSessionReceipts(
     interactive: false,
     silent: true,
     optionalLoginUntil: building
-      ? Date.parse(record.deadlineAt ?? binding.deadlineAt) - CLOUD_AUTH_TIMEOUT_MS
+      ? Date.parse(bookingDeadline(record, binding)) - CLOUD_AUTH_TIMEOUT_MS
       : undefined,
   })
     .then((value) =>

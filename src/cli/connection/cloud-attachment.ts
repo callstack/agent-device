@@ -32,6 +32,7 @@ import { asCloudRecord } from '../cloud-response.ts';
 import { requireConnectionTarget } from './generated-config.ts';
 import {
   admitCloudCredentialDirectory,
+  bookingDeadline,
   CLOUD_CONNECTION_REASONS,
   cloudAttachmentPath,
   readCloudCredentialJson,
@@ -403,6 +404,7 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
     hostedAttachment,
     // Core capped the credential at the booking deadline, so the lease never outlives the booking.
     leaseEndsAt: launch?.keepsIdleDevice === true ? Date.parse(input.expiresAt) : undefined,
+    endsAt: Date.parse(bookingDeadline(record, binding)),
     assertCurrent,
     session,
     generation,
