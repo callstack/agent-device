@@ -18,7 +18,6 @@ import {
   recordingExtensionForPlatform,
 } from '@agent-device/capture-kit/recording-output-path';
 import { type DaemonResponse } from '@agent-device/kernel/contracts';
-import { isHandheldAppleSimulator } from '@agent-device/kernel/device';
 
 const DEFAULT_VIDEO_PADDING = { prerollMs: 1_000, tailMs: 3_000 };
 const LOCAL_VIRTUAL_DEVICE_VIDEO_PADDING = { prerollMs: 0, tailMs: 2_000 };
@@ -76,7 +75,7 @@ export async function startReplayTestVideoRecordingIfReady(
     return startResponse;
   }
 
-  const { prerollMs } = videoPaddingFor(activeSession);
+  const { prerollMs } = await videoPaddingFor(activeSession);
   const prerollStartedAt = Date.now();
   await sleep(prerollMs);
   appendVideoTimingEvent(appendTimingEvent, {
@@ -102,7 +101,7 @@ export async function finalizeReplayTestVideoRecording(
   if (req.flags?.recordVideo !== true) return undefined;
   const activeSession = sessionStore.get();
   if (!activeSession?.screenRecording) return undefined;
-  const { tailMs } = videoPaddingFor(activeSession);
+  const { tailMs } = await videoPaddingFor(activeSession);
 
   appendVideoTimingEvent(appendTimingEvent, {
     type: 'video_tail_start',
@@ -136,7 +135,8 @@ export async function finalizeReplayTestVideoRecording(
   return stopResponse;
 }
 
-function videoPaddingFor({ device, lease }: ReplaySessionState) {
+async function videoPaddingFor({ device, lease }: ReplaySessionState) {
+  const { isHandheldAppleSimulator } = await import('@agent-device/kernel/device');
   const isVirtualDevice =
     (device.platform === 'android' && device.kind === 'emulator') ||
     isHandheldAppleSimulator(device);

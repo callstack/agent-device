@@ -189,7 +189,7 @@ async function stopMockRecording(params: {
 function expectRecordVideoCalls(params: {
   generatedSession: string;
   startFlags: DaemonRequest['flags'];
-  artifactsDir: string | undefined;
+  artifactsDir: string;
   admissionLedger: RecordRuntimeHandlerParams['admissionLedger'];
   requestScope: RecordRuntimeHandlerParams['requestScope'];
   throwIfCanceled: RecordRuntimeHandlerParams['throwIfCanceled'];
@@ -211,7 +211,7 @@ function expectRecordVideoCalls(params: {
   }
   assert.deepEqual(startCall.req.positionals, [
     'start',
-    path.join(artifactsDir ?? '', 'attempt-1', 'recording.mp4'),
+    path.join(artifactsDir, 'attempt-1', 'recording.mp4'),
   ]);
   assert.deepEqual(startCall.req.flags, params.startFlags);
   expectRecordRuntimeCall(stopCall, params);
@@ -335,23 +335,24 @@ async function runRecordVideoSuite(params: {
     tests?: Array<{ session?: string; artifactsDir?: string }>;
   };
   const testResult = suite.tests?.[0] ?? {};
-  const generatedSession = testResult.session;
+  const { session: generatedSession, artifactsDir } = testResult;
   if (typeof generatedSession !== 'string') throw new Error('Expected generated test session');
+  if (typeof artifactsDir !== 'string') throw new Error('Expected a test artifacts directory');
   return {
     finish,
     recordingState,
     events,
     nestedRequests,
     generatedSession,
-    artifactsDir: testResult.artifactsDir,
+    artifactsDir,
     admissionLedger: screenRecordingAdmissionLedger,
     requestScope,
   };
 }
 
-function readTimingEvents(artifactsDir: string | undefined) {
+function readTimingEvents(artifactsDir: string) {
   return fs
-    .readFileSync(path.join(artifactsDir ?? '', 'attempt-1', 'replay-timing.ndjson'), 'utf8')
+    .readFileSync(path.join(artifactsDir, 'attempt-1', 'replay-timing.ndjson'), 'utf8')
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line) as { type?: string; requestedDurationMs?: number });
