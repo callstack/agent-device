@@ -8,7 +8,10 @@
  * function-scoped imports so the entry evaluates only what a host-bound operation needs.
  */
 
-export { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
+export {
+  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
+  RUNNER_STARTUP_TIMEOUT_MS,
+} from './runner-startup-transport.ts';
 export { listUsbmuxDeviceUdids } from './runner-usbmux.ts';
 export async function createLaunchedAppleRunnerProvider(
   ...args: Parameters<
@@ -43,7 +46,6 @@ export {
   type RunnerCommand,
   type RunnerSnapshotBridgeRequest,
 } from './runner-contract.ts';
-export { RUNNER_READY_PREFLIGHT_TIMEOUT_MS } from './runner-readiness-timeouts.ts';
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
 export {
   isRunnerMainThreadTimeoutError,

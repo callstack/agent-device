@@ -2,6 +2,8 @@ import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { Deadline, emitDiagnostic, withDiagnosticTimer } from './host.ts';
 import {
+  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
+  RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS,
   waitForRunner,
   resolveDefaultRunnerStartupTimeoutMs,
   type RunnerConnectionSession,
@@ -39,10 +41,6 @@ import {
   settleRunnerChargeForTerminalStatus,
   type RunnerSession,
 } from './runner-session-types.ts';
-import {
-  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
-  RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS,
-} from './runner-readiness-timeouts.ts';
 
 type RunnerExchangeSession = RunnerConnectionSession &
   Pick<
