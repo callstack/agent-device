@@ -105,8 +105,9 @@ A tree that carries the expected start time needs no `ps` after it.
 
 The host sends `hitTest` only to a live local guest that has verified the process for a tree read.
 The host checks the simulator set, PID and generation against that bridge.
-The guest checks the process start time, registered system surface hosts, full-screen foreground owner and display before and after the read.
-It refuses a foreign receiver, multiple built-in panels or an unknown orientation.
+The guest reads the process start time before the point read and again after it. Both must match the verified start time.
+It checks registered system surface hosts, the full-screen foreground owner and the display before and after the read.
+It accepts only upright portrait (`rot0`) and landscape (`rot90` or `rot270`). It refuses a foreign receiver or multiple built-in panels.
 It returns one element or a null hit.
 Only a non-null landscape hit includes the rotation and panel point.
 The generation identifies a process, not a screen. Callers must check that the tree was accepted and is still current.

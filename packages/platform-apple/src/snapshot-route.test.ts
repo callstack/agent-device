@@ -9,10 +9,7 @@ import { createLocalAppleToolProvider, withAppleToolProvider } from './core/tool
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import { createSimulatorSnapshotTargetResolver } from './snapshot-target.ts';
-import type {
-  SnapshotSourceFailure,
-  SnapshotSourceOutcome,
-} from '@agent-device/capture-kit/snapshot-source-channel';
+import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
 import {
   bridgeAcquisition,
@@ -418,27 +415,31 @@ test('a runner session change leaves the local bridge circuit open for the retir
   ]);
 });
 
-async function expectCaptureOnlyFallback(failure: SnapshotSourceFailure, warning: string) {
-  const source = sourceReturning({ stage: 'failed', failure });
+test('a bridge still being prepared sends only that capture to the runner', async () => {
+  const source = sourceReturning({
+    stage: 'failed',
+    failure: { kind: 'preparing', code: 'bridge-preparation-pending' },
+  });
   const fallback = vi.fn(async () => runnerResult());
   const route = createAppleSnapshotRoute(platformRuntimeHostFixture(), {
     source,
     targets: targetsResolvedBy(vi.fn(async () => target)),
   });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const capture = await route.capture(ios, input, signal(), fallback);
-    expect(capture.warnings).toEqual([warning]);
-  }
+  const first = await route.capture(ios, input, signal(), fallback);
+  const second = await route.capture(ios, input, signal(), fallback);
+
+  // An attempt in flight says nothing about this app generation, so unlike a failed bridge it must
+  // not close the circuit: a stable screen would never use the finished preparation.
   expect(source.acquire).toHaveBeenCalledTimes(2);
   expect(fallback).toHaveBeenCalledTimes(2);
-}
-
-test('a bridge still being prepared sends only that capture to the runner', async () => {
-  await expectCaptureOnlyFallback(
-    { kind: 'preparing', code: 'bridge-preparation-pending' },
+  const pending = [
     'Simulator AX snapshot unavailable (bridge-preparation-pending); used XCTest for this capture while the bridge is still being prepared.',
-  );
+  ];
+  expect(first.warnings).toEqual(pending);
+  // The circuit-disabled sentence would mean the route gave up on the bridge for this generation,
+  // and the app-generation sentence would mean the same; only this capture moved to the runner.
+  expect(second.warnings).toEqual(pending);
 });
 
 // A transient screen condition must not retire the app generation. After a tap or resize,
@@ -451,10 +452,6 @@ test.for([
   ['foreground-owner-unavailable', 'while accessibility had no registered foreground owner'],
   ['foreground-owner-unverified', 'while another surface owned the foreground'],
   ['foreground-owner-changed', 'while another surface owned the foreground'],
-  [
-    'hit-element-unreadable',
-    'because the bridge could not read the element at the requested point',
-  ],
   ['snapshot-tree-changed', 'while the screen changed during the bridge read'],
   ['keyboard-focus-outside-tree', 'while nothing in the bridge tree held keyboard focus'],
   [
@@ -462,10 +459,23 @@ test.for([
     'while the app window did not fill the screen; the runner republishes a windowed capture in screen space',
   ],
 ] as const)('a %s refusal sends only that capture to the runner', async ([code, consequence]) => {
-  await expectCaptureOnlyFallback(
-    { kind: 'unsupported', code },
+  const source = sourceReturning({ stage: 'failed', failure: { kind: 'unsupported', code } });
+  const fallback = vi.fn(async () => runnerResult());
+  const route = createAppleSnapshotRoute(platformRuntimeHostFixture(), {
+    source,
+    targets: targetsResolvedBy(vi.fn(async () => target)),
+  });
+
+  const first = await route.capture(ios, input, signal(), fallback);
+  const second = await route.capture(ios, input, signal(), fallback);
+
+  expect(source.acquire).toHaveBeenCalledTimes(2);
+  expect(fallback).toHaveBeenCalledTimes(2);
+  const refused = [
     `Simulator AX snapshot unavailable (${code}); used XCTest for this capture, ${consequence}.`,
-  );
+  ];
+  expect(first.warnings).toEqual(refused);
+  expect(second.warnings).toEqual(refused);
 });
 
 test('a new app generation re-enables the bridge', async () => {

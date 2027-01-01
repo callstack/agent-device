@@ -802,8 +802,6 @@ function captureScopedFallbackWarning(code: string, consequence: CaptureScopedCo
       return `${thisCapture}, while accessibility had no registered foreground owner.`;
     case 'foreground-ownership':
       return `${thisCapture}, while another surface owned the foreground.`;
-    case 'hit-element-unreadable':
-      return `${thisCapture}, because the bridge could not read the element at the requested point.`;
     case 'tree-changed':
       return `${thisCapture}, while the screen changed during the bridge read.`;
     case 'keyboard-focus-outside-tree':

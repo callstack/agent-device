@@ -317,11 +317,10 @@ type FixtureRequest = { requestId: string } & (
   | { verb: 'hitTest'; pid: number; generation: string; x: number; y: number }
 );
 
-function fixtureHit({ pid, x, y }: { pid: number; x: number; y: number }) {
+function fixtureHit({ x, y }: { x: number; y: number }) {
   const frame = { x: 1, y: 1, width: 100, height: 100 };
   if (!containsPoint(frame, x, y)) return null;
   return {
-    pid,
     node: {
       XC_kAXXCAttributeElementType: 'UIButton',
       XC_kAXXCAttributeLabel: 'Buy',

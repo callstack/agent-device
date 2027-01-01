@@ -157,20 +157,13 @@ export class SnapshotBridgeManager {
       const previousSession = liveSession(this.entries.get(key));
       const session = await this.ensureSession(key, input, input.deadline, turn);
       try {
-        const socket = await this.requestSocket(session, input.deadline, turn);
-        const requestId = randomUUID();
-        return await roundTripSnapshotBridge({
-          process: session.process,
-          socket,
-          frame: encodeSnapshotBridgeFrame(
-            createSnapshotBridgeForegroundOwnerRequest(requestId),
-            input.limits,
-          ),
-          deadline: input.deadline,
-          limits: input.limits,
-          host: this.host,
-          accept: (envelope) => acceptSnapshotBridgeForegroundOwner(envelope, requestId),
-        });
+        return await this.roundTrip(
+          session,
+          turn,
+          input,
+          createSnapshotBridgeForegroundOwnerRequest,
+          acceptSnapshotBridgeForegroundOwner,
+        );
       } catch (error) {
         throw await this.handleRequestFailure(error, session, previousSession);
       }
@@ -189,31 +182,26 @@ export class SnapshotBridgeManager {
       if (!session?.process.isAlive() || !processStartTime)
         throw snapshotSourceError('stale-target', 'hit-test-target-mismatch');
       try {
-        const socket = await this.requestSocket(session, deadline, turn);
-        const requestId = randomUUID();
-        const request = {
-          verb: 'hitTest',
-          requestId,
-          pid,
-          generation,
-          x: point.x,
-          y: point.y,
-          expectedProcessStartTime: processStartTime,
-          simulatorUdid: simulator.udid,
-          surfaceHostExecutables,
-          maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
-          maxResponseBytes: limits.maxResponseBytes,
-        };
-        return await roundTripSnapshotBridge({
-          process: session.process,
-          socket,
-          frame: encodeSnapshotBridgeFrame(request, limits),
-          deadline,
-          limits,
-          host: this.host,
-          accept: (envelope) =>
+        return await this.roundTrip(
+          session,
+          turn,
+          { deadline, limits },
+          (requestId) => ({
+            verb: 'hitTest',
+            requestId,
+            pid,
+            generation,
+            x: point.x,
+            y: point.y,
+            expectedProcessStartTime: processStartTime,
+            simulatorUdid: simulator.udid,
+            surfaceHostExecutables,
+            maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
+            maxResponseBytes: limits.maxResponseBytes,
+          }),
+          (envelope, requestId) =>
             acceptNativeAxHit(envelope, { requestId, pid, generation, processStartTime }, limits),
-        });
+        );
       } catch (error) {
         throw await this.handleRequestFailure(error, session, session);
       }
@@ -243,7 +231,18 @@ export class SnapshotBridgeManager {
           : (verifiedStartTime ?? (await this.readTargetStartTime(input.target, deadline)));
       let envelope: SnapshotBridgeEnvelope;
       try {
-        envelope = await this.exchange(session, input, deadline, turn, expectedStartTime);
+        envelope = await this.roundTrip(
+          session,
+          turn,
+          input,
+          (requestId) => this.describeRequest(input, requestId, expectedStartTime),
+          (envelope, requestId) =>
+            acceptSnapshotBridgeEnvelope(envelope, {
+              requestId,
+              pid: input.target.pid,
+              generation: input.target.generation,
+            }),
+        );
       } catch (error) {
         // A read that met a replaced or exited process fails as that, not as the bridge's refusal. A
         // close keeps its own failure; a cancelled or expired request has no deadline left to read in.
@@ -611,11 +610,13 @@ export class SnapshotBridgeManager {
     if (refused?.failureKind === 'timeout') throw refused;
   }
 
-  private async requestSocket(
+  private async roundTrip<T>(
     session: BridgeSession,
-    deadline: SnapshotSourceDeadline,
     turn: OwnedWork,
-  ) {
+    { deadline, limits }: Pick<SnapshotBridgeRequest, 'deadline' | 'limits'>,
+    request: (requestId: string) => Readonly<Record<string, unknown>>,
+    accept: (envelope: SnapshotBridgeEnvelope, requestId: string) => T,
+  ): Promise<T> {
     const socket =
       session.socket && !session.socket.destroyed
         ? session.socket
@@ -624,25 +625,30 @@ export class SnapshotBridgeManager {
     if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
     if (socket.destroyed)
       throw snapshotSourceError('transport-failure', 'bridge-connection-closed');
-    return socket;
+    const requestId = randomUUID();
+    return await roundTripSnapshotBridge({
+      process: session.process,
+      socket,
+      frame: encodeSnapshotBridgeFrame(request(requestId), limits),
+      deadline,
+      limits,
+      host: this.host,
+      accept: (envelope) => accept(envelope, requestId),
+    });
   }
 
-  private async exchange(
-    session: BridgeSession,
+  private describeRequest(
     input: SnapshotBridgeRequest,
-    deadline: SnapshotSourceDeadline,
-    turn: OwnedWork,
+    requestId: string,
     expectedProcessStartTime: string | undefined,
-  ): Promise<SnapshotBridgeEnvelope> {
-    const socket = await this.requestSocket(session, deadline, turn);
-    const requestId = randomUUID();
-    const request = createSnapshotBridgeDescribeRequest({
+  ) {
+    return createSnapshotBridgeDescribeRequest({
       requestId,
       pid: input.target.pid,
       generation: input.target.generation,
       maxDepth: Math.min(input.limits.maxTraversalDepth, input.maxDepth),
       maxNodes: input.limits.maxNodes,
-      maxDurationMs: remainingSnapshotSourceMs(deadline, 'bridge-request-deadline'),
+      maxDurationMs: remainingSnapshotSourceMs(input.deadline, 'bridge-request-deadline'),
       maxResponseBytes: input.limits.maxResponseBytes,
       ...(input.nativeLevelsHint !== undefined ? { nativeLevelsHint: input.nativeLevelsHint } : {}),
       ...(input.surfaceHostExecutables
@@ -655,21 +661,6 @@ export class SnapshotBridgeManager {
         : {}),
       ...(expectedProcessStartTime !== undefined ? { expectedProcessStartTime } : {}),
       ...(input.requireFullScreenWindow ? { requireFullScreenWindow: true as const } : {}),
-    });
-    const frame = encodeSnapshotBridgeFrame(request, input.limits);
-    return await roundTripSnapshotBridge({
-      process: session.process,
-      socket,
-      frame,
-      deadline,
-      limits: input.limits,
-      host: this.host,
-      accept: (envelope) =>
-        acceptSnapshotBridgeEnvelope(envelope, {
-          requestId,
-          pid: input.target.pid,
-          generation: input.target.generation,
-        }),
     });
   }
 

@@ -6,7 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// runner both answer through this function, so a request means the same thing on either transport.
 NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request);
 
-/// Refuses a malformed surface check or a system sheet that can cover a primary app.
-NSDictionary *_Nullable SnapshotBridgeSurfaceRefusal(NSDictionary *request, NSString *requestId);
+/// Only the local guest accepts a point read, after it verifies the target process.
+NSDictionary *SnapshotBridgeHandleHitTest(NSDictionary *request, NSNumber *pid);
 
 NS_ASSUME_NONNULL_END

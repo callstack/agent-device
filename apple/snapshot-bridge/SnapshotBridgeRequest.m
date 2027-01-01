@@ -89,7 +89,7 @@ static id surfaceHostExecutables(NSDictionary *request)
   return value;
 }
 
-NSDictionary *SnapshotBridgeSurfaceRefusal(NSDictionary *request, NSString *requestId)
+static NSDictionary *surfaceRefusal(NSDictionary *request, NSString *requestId)
 {
   id surfaceHosts = surfaceHostExecutables(request);
   NSString *simulatorUdid = [request[kSimulatorUdidKey] isKindOfClass:NSString.class] ? request[kSimulatorUdidKey] : @"";
@@ -106,6 +106,36 @@ static NSDictionary *withTargetIdentity(NSDictionary *response, NSNumber *pid, N
   annotated[@"pid"] = pid;
   annotated[@"generation"] = generation;
   return annotated;
+}
+
+static BOOL finiteCoordinate(id value)
+{
+  return [value isKindOfClass:NSNumber.class] &&
+      CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID() && isfinite([value doubleValue]);
+}
+
+NSDictionary *SnapshotBridgeHandleHitTest(NSDictionary *request, NSNumber *pid)
+{
+  NSString *requestId = [request[kRequestIdKey] isKindOfClass:NSString.class] ? request[kRequestIdKey] : @"";
+  NSUInteger ms;
+  NSString *generation = request[@"generation"];
+  if (!requestId.length || ![request[@"expectedProcessStartTime"] isKindOfClass:NSString.class] ||
+      ![generation isKindOfClass:NSString.class] || !generation.length ||
+      !validBoundInteger(request[@"maxDurationMs"], 1, kMaximumDurationMs, &ms) ||
+      !validBoundInteger(request[@"maxResponseBytes"], 1024, kMaximumFrameBytes, NULL) ||
+      !finiteCoordinate(request[@"x"]) || !finiteCoordinate(request[@"y"]))
+    return failureResponse(requestId, @"bad_request", @"hit-test-invalid", @"expected a generation, time limit and finite point");
+  if (!request[@"surfaceHostExecutables"])
+    return failureResponse(requestId, @"bad_request", @"surface-hosts-invalid", @"hitTest requires the system surface host check");
+  NSDictionary *refusal = surfaceRefusal(request, requestId);
+  if (refusal) return withTargetIdentity(refusal, pid, generation);
+  NSString *setupError = nil;
+  BridgeRuntime *runtime = sharedRuntime(&setupError);
+  if (!runtime) return failureResponse(requestId, @"unsupported", @"runtime-unavailable", setupError);
+  CGPoint point = CGPointMake([request[@"x"] doubleValue], [request[@"y"] doubleValue]);
+  NSDictionary *reply = [runtime hitTestForProcess:pid.intValue point:point maxDurationMs:ms requestId:requestId];
+  if ([reply[@"ok"] isEqual:@YES]) refusal = surfaceRefusal(request, requestId);
+  return withTargetIdentity(refusal ?: reply, pid, generation);
 }
 
 NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
@@ -154,7 +184,7 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
   }
   id fullScreenValue = request[@"requireFullScreenWindow"];
   BOOL requireFullScreenWindow = [fullScreenValue isKindOfClass:NSNumber.class] && [fullScreenValue boolValue];
-  NSDictionary *refusal = SnapshotBridgeSurfaceRefusal(request, requestId);
+  NSDictionary *refusal = surfaceRefusal(request, requestId);
   if (refusal) return withTargetIdentity(refusal, pidValue, generation);
 
   NSString *setupError = nil;
@@ -180,7 +210,7 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
                                                  error:&error];
   if (response) {
     // A sheet presented during the capture covers what it read.
-    refusal = SnapshotBridgeSurfaceRefusal(request, requestId);
+    refusal = surfaceRefusal(request, requestId);
     return refusal ? withTargetIdentity(refusal, pidValue, generation) : response;
   }
   if (error) return withTargetIdentity(error, pidValue, generation);

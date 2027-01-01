@@ -24,7 +24,6 @@ type LandscapeHit = Readonly<{
   y: number;
 }>;
 export type NativeAxHit = Readonly<{
-  pid: number;
   node: RawSnapshotNode;
   landscape?: LandscapeHit;
 }>;
@@ -72,13 +71,13 @@ export function acceptNativeAxHit(
   }
   const { hit } = envelope;
   if (hit === null) return null;
-  if (!isRecord(hit) || hit.pid !== expected.pid || !isRecord(hit.node)) {
+  if (!isRecord(hit) || !isRecord(hit.node)) {
     throw snapshotSourceError('malformed-tree', 'hit-invalid');
   }
   const [node, extra] = decodeSnapshotBridgeTree(hit.node, { truncated: false }, limits).nodes;
   if (!node?.role || !node.rect || extra)
     throw snapshotSourceError('malformed-tree', 'hit-invalid');
   return hit.landscape === undefined
-    ? { pid: hit.pid, node }
-    : { pid: hit.pid, node, landscape: readLandscapeHit(hit.landscape) };
+    ? { node }
+    : { node, landscape: readLandscapeHit(hit.landscape) };
 }

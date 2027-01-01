@@ -34,9 +34,6 @@ export type SimulatorForegroundOwnerRequest = Readonly<{
 
 export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget> &
   Readonly<{
-    hitTest(
-      request: import('./hit-test.ts').HitRequest,
-    ): Promise<import('./hit-test.ts').NativeAxHit | null>;
     /** Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. */
     readForegroundOwner(
       request: SimulatorForegroundOwnerRequest,
@@ -94,7 +91,6 @@ export function createSimulatorSnapshotSource(
   });
   return Object.freeze({
     ...source,
-    hitTest: (request) => manager.hitTest(request, limits),
     readForegroundOwner: async (request: SimulatorForegroundOwnerRequest) => {
       try {
         // No other reader can stand in for this one, so it waits for a cold bridge to be built and

@@ -95,42 +95,6 @@ static NSDictionary *staleTarget(NSDictionary *request, NSString *code, NSString
   return failure;
 }
 
-static BOOL finiteCoordinate(id value)
-{
-  return [value isKindOfClass:NSNumber.class] &&
-      CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID() && isfinite([value doubleValue]);
-}
-
-static NSDictionary *hitTest(NSDictionary *request, NSNumber *pid)
-{
-  NSString *requestId = [request[kRequestIdKey] isKindOfClass:NSString.class] ? request[kRequestIdKey] : @"";
-  NSNumber *ms = request[@"maxDurationMs"];
-  NSString *generation = request[@"generation"];
-  if (!requestId.length || ![request[@"expectedProcessStartTime"] isKindOfClass:NSString.class] ||
-      ![generation isKindOfClass:NSString.class] || !generation.length ||
-      !finiteCoordinate(ms) || ms.doubleValue < 1 || ms.doubleValue > kMaximumDurationMs ||
-      floor(ms.doubleValue) != ms.doubleValue ||
-      !finiteCoordinate(request[@"x"]) || !finiteCoordinate(request[@"y"]))
-    return failureResponse(requestId, @"bad_request", @"hit-test-invalid", @"expected a generation, time limit and finite point");
-  if (!request[@"surfaceHostExecutables"])
-    return failureResponse(requestId, @"bad_request", @"surface-hosts-invalid", @"hitTest requires the system surface host check");
-  NSDictionary *refusal = SnapshotBridgeSurfaceRefusal(request, requestId);
-  if (refusal) return refusal;
-  NSString *setupError = nil;
-  BridgeRuntime *runtime = sharedRuntime(&setupError);
-  if (!runtime) return failureResponse(requestId, @"unsupported", @"runtime-unavailable", setupError);
-  CGPoint point = CGPointMake([request[@"x"] doubleValue], [request[@"y"] doubleValue]);
-  NSMutableDictionary *reply = [[runtime hitTestForProcess:pid.intValue point:point maxDurationMs:ms.unsignedIntegerValue
-                                                requestId:requestId] mutableCopy];
-  if ([reply[@"ok"] isEqual:@YES]) {
-    refusal = SnapshotBridgeSurfaceRefusal(request, requestId);
-    if (refusal) return refusal;
-  }
-  reply[@"pid"] = pid;
-  reply[@"generation"] = generation;
-  return reply;
-}
-
 /*
  * Answers one request and proves which process it read, so the host needs no process-table read
  * after it. The target's start time is read before and after the tree. A change between the two
@@ -156,7 +120,7 @@ static NSDictionary *handleRequest(NSDictionary *request)
   if ([expected isKindOfClass:NSString.class] && ![expected isEqualToString:startTime]) {
     return staleTarget(request, @"target-process-changed", @"the target pid names a new process");
   }
-  NSDictionary *response = readingHit ? hitTest(request, pid) : SnapshotBridgeHandleRequest(request);
+  NSDictionary *response = readingHit ? SnapshotBridgeHandleHitTest(request, pid) : SnapshotBridgeHandleRequest(request);
   if (![SnapshotBridgeProcessStartTime(pid.intValue) isEqualToString:startTime]) {
     return staleTarget(request, @"target-process-changed", @"the target process changed while its tree was read");
   }
