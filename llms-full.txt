@@ -2,11 +2,11 @@
 
 # ADC
 
-ADC provides Android phones and Android TVs, and [OpenHarmony phones](#openharmony-through-devicerouter) through DeviceRouter. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
+ADC provides Android phones and Android TVs, and [OpenHarmony phones](#openharmony-through-devicerouter) through DeviceRouter. ADC devices are virtual devices, not physical phones. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
 
 The private server sets `ADB_BURST_MODE=1` regardless of your shell setting. When both ends support `delayed_ack`, ADB can send multiple chunks of an APK before waiting for a reply. This setting leaves your local ADB server unchanged.
 
-`settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` needs an emulator and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Other settings are unavailable on ADC devices.
+`settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` is not supported on ADC devices and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Use an Android emulator for it. Other settings are unavailable on ADC devices.
 
 The Android features on this page require version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Install the ADC plugin from npm.
 
@@ -54,7 +54,12 @@ agent-device disconnect --session tv
 
 Use `--target mobile` for a phone. The provider verifies the workspace key at connect time, creates the lease on first use and releases it on teardown. Direct bookings have a two-hour maximum from creation. For a self-hosted ADC instance, set `ADC_API_URL` to its trusted HTTPS origin. Both connection modes verify the WebSocket endpoint against this origin.
 
-If the ADB tunnel drops, the daemon keeps ownership of the device until ADC confirms release.
+If the connection to an Android device drops, agent-device connects to the same device again for up to 30 seconds. The phone and its apps stay, and port forwarding is restored after the reconnect. A dead connection is noticed after 25 to 30 seconds.
+
+* **The command that the drop interrupted** fails. agent-device never repeats a command that changes the device, because it may have run. Take a new snapshot, then continue from what the screen shows.
+* **A command sent during the reconnect** fails with reason `adc-tunnel-reconnecting`. Wait 5 seconds, take a new snapshot, then continue.
+
+If the device does not come back, the session ends. The daemon keeps ownership of the device until ADC confirms release. An OpenHarmony session ends at the first drop.
 
 ### Attach to an existing lease
 
@@ -111,7 +116,7 @@ agent-device logs stop --session phone
 
 If ADB reports an unauthorized or missing device, a running stream keeps polling until the app process answers again. If `logs stop` fails with `cleanup-pending`, run it again.
 
-If the ADB tunnel drops, a running stream enters the `failed` state with reason `owner-unavailable`. While the session is still open, new `logs` commands fail without probing local ADB. This includes `logs path` and `logs stop`.
+After a reconnect, a running stream continues and can repeat lines that it wrote before the drop. If the device does not come back, the stream enters the `failed` state with reason `owner-unavailable`. While the session is still open, new `logs` commands fail without probing local ADB. This includes `logs path` and `logs stop`.
 
 When the lease ends, the session ends with it. `logs read` reports reason `provider-instance-ended`, and a new `logs start` fails with `SESSION_NOT_FOUND`. Reconnect to ADC and open the app again before starting a new stream.
 
@@ -6834,6 +6839,7 @@ These reasons can come from more than one command.
 | `MACOS_APP_LEASE_HOST_OWNED`         | Only the host administrator releases a `macos-app` lease.                                                                                                                                                                              |
 | `MACOS_APP_LEASE_HOST_ALLOCATED`     | Only the host administrator allocates a `macos-app` lease.                                                                                                                                                                             |
 | `adc-tunnel-not-ready`               | The first connection to a leased ADC device did not succeed: the short time for retries ran out, the device server could not run, or the start was canceled. `details.connection` names the last connection failure, if there was one. |
+| `adc-tunnel-reconnecting`            | The connection to a leased ADC device dropped and agent-device is connecting to the same device again. Wait a few seconds, take a new snapshot, then continue from what the screen shows.                                              |
 | `LEASE_LEDGER_OVERWRITE`             | The CLI already tracks an allocated lease and must release or transfer it before it allocates another.                                                                                                                                 |
 | `hosted_lease_grant_refused`         | The hosted lease reply named no recognized device, or a device on another target than the connection.                                                                                                                                  |
 
