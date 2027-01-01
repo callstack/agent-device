@@ -45,6 +45,30 @@ func sourceVideoTrack(of asset: AVURLAsset) throws -> AVAssetTrack {
   return track
 }
 
+/// When each frame of `track` starts to show, in decode order. A sample's own time, which is all a
+/// passthrough reader reports, runs late when an encoder made room for reordered frames, and an edit
+/// list hides that. Returns nil when the edit list is not one plain shift, or a sample cannot be read.
+func shownFrameTimes(of track: AVAssetTrack) throws -> [CMTime]? {
+  let edits = track.segments.filter { !$0.isEmpty }.map(\.timeMapping)
+  guard edits.count == 1, let edit = edits.first,
+    abs(edit.source.duration.seconds - edit.target.duration.seconds) < 0.01
+  else { return nil }
+  let mediaOffset = edit.source.start - edit.target.start
+
+  guard let asset = track.asset else { throw RecordingScriptError.missingVideoTrack }
+  let reader = try AVAssetReader(asset: asset)
+  let output = AVAssetReaderSampleReferenceOutput(track: track)
+  reader.add(output)
+  reader.startReading()
+  var times: [CMTime] = []
+  while let sample = output.copyNextSampleBuffer() {
+    let time = CMSampleBufferGetPresentationTimeStamp(sample)
+    if time.isNumeric { times.append(time - mediaOffset) }
+  }
+  guard reader.status == .completed else { return nil }
+  return times
+}
+
 /// Copies `videoTrack` for `timeRange` into a fresh composition, carrying the optional audio track
 /// along when present. The caller owns any `preferredTransform` policy: overlay re-applies it
 /// through a video-composition layer instruction instead of propagating the source transform.

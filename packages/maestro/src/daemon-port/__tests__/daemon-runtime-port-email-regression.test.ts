@@ -48,12 +48,14 @@ test('resolves the Email input below its caption through the runtime port', asyn
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
     command: { kind: 'inputText', source: { line: 3 }, text: 'qa@example.com' },
     generation: 1,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 

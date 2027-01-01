@@ -11,6 +11,7 @@ import {
   type PlatformPartitionIsCanonical,
 } from './platform-module.ts';
 import {
+  coreUpdateCommand,
   getOptionalPlatformPluginDeclaration,
   missingOptionalPlatformError,
   pluginInstallationHint,
@@ -113,9 +114,18 @@ test('an optional family install command names the same release as the provider 
   }
   assert.equal(
     pluginInstallCommand(declaration, '0.22.0-dev'),
-    'agent-device plugins add @agent-device/vega@nightly-0.22',
+    'agent-device plugins add @agent-device/vega@nightly',
   );
   assert.equal(pluginPackageSelector(declaration, '0.22.0'), '@agent-device/vega');
+});
+
+test.each([
+  ['0.22.0', 'latest'],
+  ['0.22.0-dev', 'latest'],
+  ['0.22.0-nightly.20261118.186', 'nightly'],
+  ['0.22.0-nightly-0-22.20261118.187', 'latest'],
+])('agent-device %s updates from the %s tag', (version, tag) => {
+  assert.equal(coreUpdateCommand(version), `npm install -g agent-device@${tag}`);
 });
 
 test('a third-party plugin keeps its bare name with no channel tag or version pin', () => {

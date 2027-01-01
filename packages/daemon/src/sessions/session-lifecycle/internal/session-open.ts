@@ -1,6 +1,7 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
+import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 import { claimOwnerVisible } from '../../session-routing.ts';
 import { resolveRequestTargetDeviceSelection } from '../../../core/request-device-resolution.ts';
 import {
@@ -91,6 +92,7 @@ export type SessionOpenCommandInput = Readonly<{
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
+  platformResourceCleanup?: PlatformResourceCleanup;
   /** This daemon's policy denies `device-shutdown`, so a failed open may not stop its own launch. */
   deviceShutdownDenied?: boolean;
 }>;
@@ -413,6 +415,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
             runtimeHintPlan,
             reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
             platformServices: params.platformServices,
+            platformResourceCleanup: params.platformResourceCleanup,
             selection,
             androidLaunchIdentity,
           }),

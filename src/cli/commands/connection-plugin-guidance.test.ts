@@ -36,7 +36,7 @@ test('connect names a missing provider plugin and returns installation guidance 
     reason: 'plugin-not-installed',
     provider: 'testmu',
     package: '@agent-device/testmu',
-    installCommand: 'agent-device plugins add @agent-device/testmu@nightly-0.22',
+    installCommand: 'agent-device plugins add @agent-device/testmu@nightly',
   });
   assert.match(error.hint, /agent-device plugins add @agent-device\/testmu/);
   assert.match(error.hint, /retry your original command/);
@@ -62,7 +62,7 @@ test('connect browserstack without its plugin names the package, even with crede
     reason: 'plugin-not-installed',
     provider: 'browserstack',
     package: '@agent-device/browserstack',
-    installCommand: 'agent-device plugins add @agent-device/browserstack@nightly-0.22',
+    installCommand: 'agent-device plugins add @agent-device/browserstack@nightly',
   });
   assert.match(error.hint, /agent-device plugins add @agent-device\/browserstack/);
 });
@@ -98,10 +98,7 @@ test('connect keeps an unknown provider separate from a known missing plugin', a
 
 test.each([
   ['0.22.0', 'Reinstall it with agent-device plugins update @agent-device/testmu.'],
-  [
-    '0.22.0-dev',
-    'To choose a release, run agent-device plugins add @agent-device/testmu@nightly-0.22.',
-  ],
+  ['0.22.0-dev', 'To choose a release, run agent-device plugins add @agent-device/testmu@nightly.'],
   ['0.0.0', 'Use an explicit package version or tag to reinstall it.'],
 ])(
   'connect reports a failed unpinned registry plugin on CLI version %s',
@@ -283,7 +280,10 @@ test.each([
     vi.mocked(readVersion).mockReturnValue('0.22.0-dev');
     const help = await usageForCommand(topic);
     for (const plugin of plugins) {
-      assert.ok(help?.includes(`agent-device plugins add @agent-device/${plugin}@nightly-0.22`));
+      assert.match(
+        help ?? '',
+        new RegExp(`agent-device plugins add @agent-device/${plugin}@nightly(?!-)`),
+      );
     }
   },
 );

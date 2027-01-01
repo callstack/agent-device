@@ -46,6 +46,10 @@ const unavailable = createFullyUnavailablePlatformRuntimeFacts(unsupported);
 const disconnected = createFullyUnavailablePlatformRuntimeFacts(
   unavailableFact(PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason),
 );
+const mediaUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'media add is not available on ADC devices.',
+);
 const locationCoordinatesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   'ADC devices are physical. Use an Android emulator to set location coordinates.',
@@ -178,6 +182,7 @@ export async function createPlatformOwner(
         deployMaterializedApp: available,
         uninstallApp: available,
         sendPushNotification: available,
+        addMedia: mediaUnavailable,
       },
     };
   }

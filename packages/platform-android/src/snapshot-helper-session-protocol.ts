@@ -185,7 +185,7 @@ function cancelledAfterSend(cancellation: unknown, command: string | undefined):
  * which may still report a failure of its own. A cancellation rejects instead.
  */
 export type AndroidSnapshotHelperSessionSendOutcome =
-  | { kind: 'answered'; response: string }
+  | { kind: 'answered'; response: string; body?: Buffer }
   | { kind: 'notSent'; error: AppError }
   | { kind: 'sentUnknown'; error: unknown };
 
@@ -381,7 +381,19 @@ export function sendAndroidSnapshotHelperSessionCommand(
       if (phase === 'nonce-sent') return notSent();
       if (responseBytes === 0) return sentUnknown();
       cleanup();
-      resolve({ kind: 'answered', response: Buffer.concat(chunks).toString('utf8') });
+      const response = Buffer.concat(chunks);
+      if (commandName === 'screenshot') {
+        const separator = response.indexOf('\n\n');
+        if (separator >= 0) {
+          return resolve({
+            kind: 'answered',
+            response: response.subarray(0, separator + 2).toString('utf8'),
+            body: response.subarray(separator + 2),
+          });
+        }
+        return resolve({ kind: 'answered', response: '' });
+      }
+      resolve({ kind: 'answered', response: response.toString('utf8') });
     });
   });
 }
@@ -613,6 +625,20 @@ export function parseAndroidSnapshotHelperSessionTouchResponse(
     throw new AppError('COMMAND_FAILED', 'Android automation helper returned incomplete headers');
   }
   return headers;
+}
+
+export function parseAndroidSnapshotHelperScreenshotBody(
+  headers: Record<string, string>,
+  body: Buffer | undefined,
+): Buffer {
+  const length = headers.byteLength;
+  if (!length || !/^[1-9]\d*$/.test(length) || !body || body.length !== Number(length)) {
+    throw new AppError('COMMAND_FAILED', 'Android screenshot helper returned a malformed body', {
+      expectedBytes: length && /^[1-9]\d*$/.test(length) ? length : undefined,
+      actualBytes: body?.length,
+    });
+  }
+  return body;
 }
 
 export function isAndroidSnapshotHelperSessionCommandAcknowledged(

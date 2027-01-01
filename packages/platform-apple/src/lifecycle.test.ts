@@ -13,10 +13,14 @@ import {
   simulatorHost,
 } from './lifecycle.fixtures.ts';
 
-test.each(['coredevice', 'xctest'] as const)(
-  'retains a physical iOS runner through relaunch and resets its target with the %s backend',
-  async (iosPhysicalDeviceBackend) => {
-    const selectedDevice = { ...device, iosPhysicalDeviceBackend };
+test.each([
+  ['ios', 'coredevice'],
+  ['ios', 'xctest'],
+  ['ipados', 'coredevice'],
+] as const)(
+  'retains a physical %s runner through relaunch and resets its target with the %s backend',
+  async (appleOs, iosPhysicalDeviceBackend) => {
+    const selectedDevice = { ...device, appleOs, iosPhysicalDeviceBackend };
     const signal = new AbortController().signal;
     const events: string[] = [];
     const interactor = {
@@ -158,10 +162,14 @@ test('preserves the health check when physical iOS runner prewarm is awaited', a
   expect(prewarmRunnerSession).toHaveBeenCalledWith(device, {}, signal, true);
 });
 
-test.each(['ipados', 'tvos', 'visionos'] as const)(
-  'preserves runner restart semantics for a physical %s target',
-  async (appleOs) => {
-    const selectedDevice = { ...device, appleOs };
+test.each([
+  ['ipados', 'xctest'],
+  ['tvos', 'coredevice'],
+  ['visionos', 'coredevice'],
+] as const)(
+  'preserves runner restart semantics for a physical %s target with the %s backend',
+  async (appleOs, iosPhysicalDeviceBackend) => {
+    const selectedDevice = { ...device, appleOs, iosPhysicalDeviceBackend };
     const signal = new AbortController().signal;
     const events: string[] = [];
     const interactor = {

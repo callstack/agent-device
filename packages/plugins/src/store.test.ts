@@ -397,7 +397,7 @@ test.each(['stdout', 'stderr'])(
   },
 );
 
-test('a matching release missing from npm tells the user to update agent-device on its channel', async () => {
+test('a matching release missing from npm tells the user to update agent-device to the stable release', async () => {
   const { env } = pluginHome();
   vi.mocked(runCmd).mockRejectedValue(
     new AppError('COMMAND_FAILED', 'npm install failed', {
@@ -420,7 +420,7 @@ test('a matching release missing from npm tells the user to update agent-device 
         `@agent-device/adc@${coreVersion}, the release that matches this agent-device, is not published.`,
       );
       assert.equal(error.details?.reason, 'plugin_version_resolution_failed');
-      assert.match(String(error.details?.hint), /npm install -g agent-device@nightly-0\.22/);
+      assert.match(String(error.details?.hint), /npm install -g agent-device@latest/);
       assert.match(
         String(error.details?.hint),
         /agent-device plugins add @agent-device\/adc again/,

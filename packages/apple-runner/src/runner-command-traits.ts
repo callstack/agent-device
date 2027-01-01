@@ -45,6 +45,12 @@ const OFF_QUEUE_READ_TRAITS: RunnerCommandTraits = {
   readinessPreflightExempt: true,
 };
 
+// Sets the runner's own timer on its transport, off the journal and command queue.
+const OFF_QUEUE_LIFECYCLE_TRAITS: RunnerCommandTraits = {
+  ...READINESS_PREFLIGHT_EXEMPT_MUTATION_TRAITS,
+  queued: false,
+};
+
 // Only runner commands this daemon actually sends should become preflight-skip eligible.
 // The retired tapSeries/dragSeries/interactionFrame wire commands were removed from both
 // daemon and runner; an old daemon paired with a new runner gets a decode rejection and
@@ -112,6 +118,7 @@ export const RUNNER_COMMAND_TRAITS = {
   activate: READINESS_PREFLIGHT_EXEMPT_MUTATION_TRAITS,
   terminate: READINESS_PREFLIGHT_EXEMPT_MUTATION_TRAITS,
   targetReset: READINESS_PREFLIGHT_EXEMPT_MUTATION_TRAITS,
+  idleStop: OFF_QUEUE_LIFECYCLE_TRAITS,
   shutdown: DEFAULT_TRAITS,
 } as const satisfies Record<RunnerCommand['command'], RunnerCommandTraitsEntry>;
 
@@ -162,6 +169,7 @@ const RUNNER_COMMAND_SURFACE_POLICY = {
   activate: 'none',
   terminate: 'none',
   targetReset: 'none',
+  idleStop: 'none',
   shutdown: 'none',
 } as const satisfies Record<RunnerCommand['command'], RunnerSurfacePolicy>;
 

@@ -155,6 +155,10 @@
       "types": "./src/capture-admission/perf-runtime-plan.ts",
       "default": "./src/capture-admission/perf-runtime-plan.ts"
     },
+    "./photo-file": {
+      "types": "./src/photo-file.ts",
+      "default": "./src/photo-file.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "default": "./src/png.ts"

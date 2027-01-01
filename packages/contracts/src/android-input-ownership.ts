@@ -188,10 +188,12 @@ export const IOS_KEYBOARD_SUBTREE_CHROME_ROLES: ReadonlySet<string> = new Set([
   'TUIPredictionView',
 ]);
 
+export const IOS_INPUT_ASSISTANT_ROLE = 'TUISystemInputAssistantView';
+
 /** Keyboard hosts the app can also fill: chrome itself, subtree left to the app. */
 export const IOS_KEYBOARD_CHROME_MARKER_ROLES: ReadonlySet<string> = new Set([
   '_UIRemoteKeyboardPlaceholderView',
-  'TUISystemInputAssistantView',
+  IOS_INPUT_ASSISTANT_ROLE,
   'TUISystemInputAssistantPageView',
 ]);
 

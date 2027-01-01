@@ -76,6 +76,7 @@ test('replaces pre-mutation evidence with the stable post-mutation snapshot', as
     command: { kind: 'inputText', source: { line: 2 }, text: 'hello' },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
@@ -86,6 +87,7 @@ test('replaces pre-mutation evidence with the stable post-mutation snapshot', as
     },
     generation: 1,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 

@@ -245,6 +245,7 @@ extension RunnerTests {
   }
 #endif
 
+  @MainActor
   func performAppSwitcherGesture(app: XCUIApplication) throws {
     if pressTvRemote(.home) {
       sleepFor(resolveTvRemoteDoublePressDelay())
@@ -254,12 +255,17 @@ extension RunnerTests {
     try performCoordinateAppSwitcherGesture(app: app)
   }
 
+  @MainActor
   private func performCoordinateAppSwitcherGesture(app: XCUIApplication) throws {
 #if !os(tvOS)
-    let target = try normalizedOffsetAnchor(app: app)
-    let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99))
-    let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-    start.press(forDuration: 0.6, thenDragTo: end)
+    let area = try appSwitcherSwipeArea(app: app)
+    // The system gesture is a swipe from the very edge that pauses before lifting. Holding at the
+    // edge first leaves the app in front on physical devices, and so does starting at 0.99 on an
+    // iPhone. A swipe that ends at 0.7 only shows the Dock on an iPad in landscape.
+    let start = try interactionCoordinate(
+      app: app, x: area.midX, y: area.minY + area.height * 0.999, treeProven: true)
+    let end = try interactionCoordinate(app: app, x: area.midX, y: area.midY, treeProven: true)
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.6)
 #endif
   }
 
@@ -1130,14 +1136,22 @@ extension RunnerTests {
   }
 
 #if !os(tvOS)
-  /// The element a normalized-offset XCTest gesture anchors on: the resolved window, which on iOS
-  /// must come from a tree that answers.
-  private func normalizedOffsetAnchor(app: XCUIApplication) throws -> XCUIElement {
+  /// The rectangle the app switcher swipe runs up: the resolved window, or the screen on an iPad,
+  /// where the edge of a window that does not fill it is a resize handle. An iPhone has no such
+  /// window and can report an undersized screen (#5804), so it never reads the screen size.
+  @MainActor
+  private func appSwitcherSwipeArea(app: XCUIApplication) throws -> CGRect {
+    let window = try resolveCoordinateWindow(app: app).frame
 #if os(iOS)
-    return try requireReadableTreeAnchor(app: app)
-#else
-    return try resolveCoordinateWindow(app: app).window ?? app
+    let orientation = Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
+    if UIDevice.current.userInterfaceIdiom == .pad, let size = soleDisplayPortraitSize(),
+      Self.panelCoversWindowSize(portraitSize: size, window: window, orientation: orientation),
+      let screen = Self.soleScreenReferenceFrame(portraitSize: size, interfaceOrientation: orientation)
+    {
+      return screen
+    }
 #endif
+    return window
   }
 
   /// `treeProven` is set by a caller whose own windows read already showed the tree answers.

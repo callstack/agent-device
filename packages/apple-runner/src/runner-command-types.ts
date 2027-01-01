@@ -73,6 +73,8 @@ export type RunnerCommand = {
     | 'activate'
     | 'terminate'
     | 'targetReset'
+    // Ends the runner after `durationMs` without another command; any later command cancels it.
+    | 'idleStop'
     | 'shutdown';
   commandId?: string;
   statusCommandId?: string;

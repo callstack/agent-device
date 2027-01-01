@@ -167,6 +167,26 @@ func run() throws {
     }
   }
 
+  if let timingTrack = try addTimingTrack(
+    to: composition,
+    asset: asset,
+    videoTrack: sourceVideoTrack,
+    markers: markerWindows(in: overlayLayer),
+    frameDuration: videoComposition.frameDuration
+  ) {
+    videoComposition.sourceTrackIDForFrameTiming = timingTrack.trackID
+    // Under the opaque video, so it never shows. A timing track that no instruction names is
+    // ignored: the export then renders every grid frame.
+    instruction.layerInstructions.append(
+      AVMutableVideoCompositionLayerInstruction(assetTrack: timingTrack))
+    videoComposition.instructions = [instruction]
+    // With a second track, the animation tool converts the picture between the BT.709 and sRGB
+    // curves, which lifts dark greys. Composing on the sRGB curve leaves it alone.
+    videoComposition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+    videoComposition.colorTransferFunction = kCVImageBufferTransferFunction_sRGB as String
+    videoComposition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+  }
+
   videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(
     postProcessingAsVideoLayer: videoLayer,
     in: parentLayer
@@ -411,6 +431,102 @@ func resolvedFrameDuration(for track: AVAssetTrack, maximumFrameRate: Int32) -> 
   }
 
   return shortest
+}
+
+/// Above this share of wanted frames, a timing track saves too little to be worth it.
+let maximumTimedFrameShare = 0.8
+
+/// Adds a track that only tells the export when to render. A still screen without a marker repeats
+/// its last frame, so the output holds that frame instead of encoding it again. The track is an empty
+/// edit where frames are wanted, which AVFoundation renders at `frameDuration`, and one stretched
+/// tick of the source where the picture stands still, which is a single frame. Returns nil, for an
+/// export of every grid frame, when little of the recording is still or its frame times are unknown.
+func addTimingTrack(
+  to composition: AVMutableComposition,
+  asset: AVURLAsset,
+  videoTrack: AVAssetTrack,
+  markers: [ClosedRange<Double>],
+  frameDuration: CMTime
+) throws -> AVMutableCompositionTrack? {
+  let end = composition.duration
+  let frame = frameDuration.seconds
+  guard end.isNumeric, end.seconds > frame, let shownTimes = try shownFrameTimes(of: videoTrack)
+  else { return nil }
+
+  let gridCount = Int((end.seconds / frame).rounded(.up))
+  var wanted = [Bool](repeating: false, count: gridCount)
+  func want(_ first: Double, _ last: Double) {
+    let lower = max(0, min(first, Double(gridCount)))
+    let upper = max(-1, min(last, Double(gridCount - 1)))
+    guard lower <= upper else { return }
+    for index in Int(lower)...Int(upper) { wanted[index] = true }
+  }
+  want(0, 0)
+  // Players that ignore the edit list end at the last decode time, so a still ending needs frames of
+  // its own: more than the two by which the encoder's reordering makes decoding run ahead.
+  want(Double(gridCount - 4), Double(gridCount - 1))
+  // A source frame shows from the first grid frame at or after it. One that is within rounding of a
+  // grid frame wants the next one too.
+  let rounding = 0.01
+  for time in [videoTrack.timeRange.start] + shownTimes {
+    let position = time.seconds / frame
+    want((position - rounding).rounded(.up), (position + rounding).rounded(.up))
+  }
+  // The frame after a marker ends is the one that clears it.
+  for marker in markers {
+    want((marker.lowerBound / frame).rounded(.down), (marker.upperBound / frame).rounded(.down) + 1)
+  }
+  guard Double(wanted.filter { $0 }.count) <= Double(gridCount) * maximumTimedFrameShare
+  else { return nil }
+
+  // A track cannot end in an empty edit, so the last tick of the recording closes it.
+  let tick = CMTime(value: 1, timescale: 600)
+  let closing = end - tick
+  var segments: [AVCompositionTrackSegment] = []
+  func hold(_ range: CMTimeRange) {
+    segments.append(
+      AVCompositionTrackSegment(
+        url: asset.url,
+        trackID: videoTrack.trackID,
+        sourceTimeRange: CMTimeRange(start: videoTrack.timeRange.start, duration: tick),
+        targetTimeRange: range
+      ))
+  }
+  var first = 0
+  while first < gridCount {
+    var next = first
+    while next < gridCount, wanted[next] == wanted[first] { next += 1 }
+    let range = CMTimeRange(
+      start: CMTimeMultiply(frameDuration, multiplier: Int32(first)),
+      end: CMTimeMinimum(closing, CMTimeMultiply(frameDuration, multiplier: Int32(next)))
+    )
+    if wanted[first] {
+      segments.append(AVCompositionTrackSegment(timeRange: range))
+    } else {
+      hold(range)
+    }
+    first = next
+  }
+  hold(CMTimeRange(start: closing, end: end))
+
+  guard let track = composition.addMutableTrack(
+    withMediaType: .video,
+    preferredTrackID: kCMPersistentTrackID_Invalid
+  ) else {
+    throw RecordingScriptError.exportFailed("Failed to create the frame timing track.")
+  }
+  try track.validateSegments(segments)
+  track.segments = segments
+  return track
+}
+
+/// When each marker is on screen, read from the animations that draw it.
+func markerWindows(in overlayLayer: CALayer) -> [ClosedRange<Double>] {
+  (overlayLayer.sublayers ?? []).flatMap { layer in
+    (layer.animationKeys() ?? []).compactMap { key in
+      layer.animation(forKey: key).map { $0.beginTime...($0.beginTime + $0.duration) }
+    }
+  }
 }
 
 func overlayPoint(reference: ReferenceSize, x: Double, y: Double, renderSize: CGSize) -> CGPoint {

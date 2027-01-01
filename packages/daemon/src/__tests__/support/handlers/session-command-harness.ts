@@ -2,6 +2,8 @@ import { createPlatformRequestScope } from '../../../core/platform-request-scope
 import { handleSessionCommands as handleProductionSessionCommands } from '../../../sessions/handlers/session.ts';
 import type { SessionCommandInput } from '../../../sessions/handlers/session-command-input.ts';
 import type {
+  AddMediaInput,
+  AddMediaResult,
   AppDeploymentInput,
   AppDeploymentResult,
   DeployMaterializedAppInput,
@@ -23,7 +25,7 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
-import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isHandheldAppleDevice, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { beforeEach, vi } from 'vitest';
 import {
   applicationLifecycleRuntimeFixture,
@@ -69,6 +71,9 @@ export const mockDeployMaterializedAppRuntime = vi.fn(
 export const mockPushNotificationRuntime = vi.fn(
   async (_input: PushNotificationInput): Promise<PushNotificationResult> => ({}),
 );
+export const mockAddMediaRuntime = vi.fn(
+  async (_input: AddMediaInput): Promise<AddMediaResult> => ({ fileName: 'photo.jpg' }),
+);
 export const mockUninstallAppRuntime = vi.fn(
   async (_input: AppUninstallInput): Promise<AppUninstallResult> => ({ wasInstalled: false }),
 );
@@ -103,6 +108,8 @@ beforeEach(() => {
   mockDeployMaterializedAppRuntime.mockResolvedValue({});
   mockPushNotificationRuntime.mockReset();
   mockPushNotificationRuntime.mockResolvedValue({});
+  mockAddMediaRuntime.mockReset();
+  mockAddMediaRuntime.mockResolvedValue({ fileName: 'photo.jpg' });
   mockUninstallAppRuntime.mockReset();
   mockUninstallAppRuntime.mockResolvedValue({ wasInstalled: false });
   mockBindDeviceRuntime.mockClear();
@@ -171,6 +178,7 @@ function readinessFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperati
       materializeAppSource: operationAvailability(deployment.source),
       deployMaterializedApp: operationAvailability(deployment.source),
       sendPushNotification: operationAvailability(deployment.push),
+      addMedia: operationAvailability(deployment.media),
       uninstallApp: operationAvailability(deployment.uninstall),
       appState: operationAvailability(device.platform === 'android'),
       ensureReady: operationAvailability(device.appleOs !== 'watchos'),
@@ -262,6 +270,11 @@ async function readinessBinding(
             sendPushNotification: async (input) => await mockPushNotificationRuntime(input),
           }
         : {}),
+      ...(facts.operations.addMedia.available
+        ? {
+            addMedia: async (input) => await mockAddMediaRuntime(input),
+          }
+        : {}),
       ...(facts.operations.uninstallApp.available
         ? {
             uninstallApp: async (input) => await mockUninstallAppRuntime(input),
@@ -288,6 +301,10 @@ function deploymentAvailability(device: DeviceInfo) {
     source: deploy && (device.platform === 'apple' || device.platform === 'android'),
     push:
       device.platform === 'android' || (device.platform === 'apple' && device.kind === 'simulator'),
+    media:
+      device.platform === 'android'
+        ? uninstallKinds && device.target !== 'tv'
+        : isHandheldAppleDevice(device) && device.kind === 'simulator',
     uninstall:
       deploy &&
       ((device.platform === 'apple' && (device.kind === 'simulator' || device.kind === 'device')) ||

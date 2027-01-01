@@ -842,7 +842,7 @@ test('delayed suite recording and cleanup leave a replacement attempt lifetime i
   const finishTail = deferred();
   const sleep = retry.sleep;
   vi.spyOn(retry, 'sleep').mockImplementation(async (ms) => {
-    if (ms !== 3_000) return await sleep(ms);
+    if (ms !== 2_000) return await sleep(ms);
     tailStarted.resolve();
     await finishTail.promise;
   });
@@ -954,8 +954,7 @@ test('a recording on a timed-out attempt exports inside the video tail when repl
   let tailReached = false;
   const sleep = retry.sleep;
   vi.spyOn(retry, 'sleep').mockImplementation(async (ms) => {
-    if (ms === 2_000) return;
-    if (ms !== 3_000) return await sleep(ms);
+    if (ms !== 2_000) return await sleep(ms);
     tailReached = true;
     settleReplay.resolve();
     const key = `session:${name}`;

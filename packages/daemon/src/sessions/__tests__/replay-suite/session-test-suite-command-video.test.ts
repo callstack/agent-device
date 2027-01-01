@@ -10,14 +10,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, test, vi } from 'vitest';
 import { SessionStore } from '../../../core/session-store.ts';
+import type { SessionState } from '../../../core/session-state.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
-import { makeIosSession } from '../../../__tests__/support/session-factories.ts';
+import {
+  makeAndroidSession,
+  makeIosSession,
+} from '../../../__tests__/support/session-factories.ts';
 import { runReplayTestCommand } from '@agent-device/replay-port/test-command';
 import {
   replayInvokeOverDispatch,
   splitReplayCommandRequest,
 } from '@agent-device/replay-port/replay-dispatch-envelope';
-import { createLiveTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
+import {
+  ANDROID_EMULATOR,
+  createLiveTestHostEnvironment,
+  mkdtempForTestSync,
+} from '@agent-device/test-kit';
 import { replayScriptSourceBundleFor } from '../../../__tests__/support/replay-script-source-fixture.ts';
 import {
   unavailableBindDevice,
@@ -181,7 +189,7 @@ async function stopMockRecording(params: {
 function expectRecordVideoCalls(params: {
   generatedSession: string;
   startFlags: DaemonRequest['flags'];
-  artifactsDir: string | undefined;
+  artifactsDir: string;
   admissionLedger: RecordRuntimeHandlerParams['admissionLedger'];
   requestScope: RecordRuntimeHandlerParams['requestScope'];
   throwIfCanceled: RecordRuntimeHandlerParams['throwIfCanceled'];
@@ -203,7 +211,7 @@ function expectRecordVideoCalls(params: {
   }
   assert.deepEqual(startCall.req.positionals, [
     'start',
-    path.join(artifactsDir ?? '', 'attempt-1', 'recording.mp4'),
+    path.join(artifactsDir, 'attempt-1', 'recording.mp4'),
   ]);
   assert.deepEqual(startCall.req.flags, params.startFlags);
   expectRecordRuntimeCall(stopCall, params);
@@ -239,6 +247,7 @@ function expectRecordRuntimeCall(
 async function runRecordVideoSuite(params: {
   flags: DaemonRequest['flags'];
   throwIfCanceled: RecordRuntimeHandlerParams['throwIfCanceled'];
+  makeAttemptSession?: (name: string) => SessionState;
 }) {
   await getReplayExecution();
   vi.useFakeTimers({ now: 1_000 });
@@ -307,7 +316,7 @@ async function runRecordVideoSuite(params: {
     invoke: replayInvokeOverDispatch(async (nestedReq) => {
       nestedRequests.push(nestedReq);
       if (nestedReq.command === 'open') {
-        const provisionalSession = makeIosSession(nestedReq.session);
+        const provisionalSession = (params.makeAttemptSession ?? makeIosSession)(nestedReq.session);
         sessionStore.publish(nestedReq.session, provisionalSession);
         const hookResponse = await nestedReq.internal?.openLifecycle?.beforeDispatch?.();
         if (hookResponse && !hookResponse.ok) return hookResponse;
@@ -326,18 +335,27 @@ async function runRecordVideoSuite(params: {
     tests?: Array<{ session?: string; artifactsDir?: string }>;
   };
   const testResult = suite.tests?.[0] ?? {};
-  const generatedSession = testResult.session;
+  const { session: generatedSession, artifactsDir } = testResult;
   if (typeof generatedSession !== 'string') throw new Error('Expected generated test session');
+  if (typeof artifactsDir !== 'string') throw new Error('Expected a test artifacts directory');
   return {
     finish,
     recordingState,
     events,
     nestedRequests,
     generatedSession,
-    artifactsDir: testResult.artifactsDir,
+    artifactsDir,
     admissionLedger: screenRecordingAdmissionLedger,
     requestScope,
   };
+}
+
+function readTimingEvents(artifactsDir: string) {
+  return fs
+    .readFileSync(path.join(artifactsDir, 'attempt-1', 'replay-timing.ndjson'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as { type?: string; requestedDurationMs?: number });
 }
 
 test('test finalizes replay video exactly once when cancellation arrives after start', async () => {
@@ -358,14 +376,10 @@ test('test finalizes replay video exactly once when cancellation arrives after s
   assert.equal(run.finish.mock.calls.length, 1);
   assert.equal(run.recordingState.liveSlotCleared, true);
   assert.deepEqual(run.events, ['record:start', 'open:dispatch', 'record:stop']);
-  const timingPath = path.join(run.artifactsDir ?? '', 'attempt-1', 'replay-timing.ndjson');
-  const timingEvents = fs
-    .readFileSync(timingPath, 'utf8')
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line) as { type?: string });
   assert.deepEqual(
-    timingEvents.map((event) => event.type).filter((type) => type?.startsWith('video_')),
+    readTimingEvents(run.artifactsDir)
+      .map((event) => event.type)
+      .filter((type) => type?.startsWith('video_')),
     ['video_recording_start', 'video_preroll_done', 'video_tail_start', 'video_recording_stop'],
   );
   assert.equal(
@@ -387,6 +401,37 @@ test('test --record-video --hide-touches starts the attempt recording without th
       (nestedReq) => nestedReq.flags?.recordVideo === true || nestedReq.flags?.hideTouches,
     ),
     false,
+  );
+});
+
+const lease = {
+  leaseId: 'lease-1',
+  tenantId: 'tenant-1',
+  runId: 'run-1',
+  backend: 'android-instance' as const,
+};
+
+test.each<[string, (name: string) => SessionState, number[]]>([
+  ['a local iOS simulator', makeIosSession, [0, 2_000]],
+  ['a local Android emulator', makeAndroidSession, [0, 2_000]],
+  [
+    'a physical Android device',
+    (name) => makeAndroidSession(name, { device: { ...ANDROID_EMULATOR, kind: 'device' } }),
+    [1_000, 3_000],
+  ],
+  ['a leased emulator', (name) => makeAndroidSession(name, { lease }), [1_000, 3_000]],
+])('test --record-video pads the recording of %s', async (_label, makeAttemptSession, expected) => {
+  const run = await runRecordVideoSuite({
+    flags: { recordVideo: true },
+    throwIfCanceled: vi.fn<() => void>(),
+    makeAttemptSession,
+  });
+
+  assert.deepEqual(
+    readTimingEvents(run.artifactsDir)
+      .filter(({ type }) => type === 'video_preroll_done' || type === 'video_tail_start')
+      .map((event) => event.requestedDurationMs),
+    expected,
   );
 });
 

@@ -126,7 +126,7 @@ extension RunnerTests {
       .unresolvedScreen
     )
     let capture = {
-      outcome = Self.resolveCapturedAppScreen(app: app, litPanel: litPanel)
+      outcome = self.resolveCapturedAppScreen(app: app, litPanel: litPanel)
     }
     if Thread.isMainThread {
       capture()
@@ -155,10 +155,19 @@ extension RunnerTests {
     )
   }
 
-  private static func resolveCapturedAppScreen(
+  private func resolveCapturedAppScreen(
     app: XCUIApplication,
     litPanel: RunnerLitPanel?
   ) -> Result<CapturedAppScreen, RunnerAppScreenCaptureFailure> {
+    // A non-running target app has no window, and querying `windows.firstMatch.exists` on it
+    // makes XCTest retry for ~2s — outliving the 1s `recording_frame` slice on every tick after
+    // the app exits, dropping every frame and holding the main thread busy.
+    if app !== springboard {
+      let state = app.state
+      if state == .notRunning || state == .unknown {
+        return .failure(.unresolvedWindow)
+      }
+    }
     var screen: AnyObject?
     var displayID: UInt = 0
     var resolution: RunnerApplicationScreenFailure = .unresolvedScreen
@@ -177,7 +186,7 @@ extension RunnerTests {
     else {
       return .failure(RunnerAppScreenCaptureFailure(resolution))
     }
-    return capturedScreen(captureScreen, displayID: displayID)
+    return Self.capturedScreen(captureScreen, displayID: displayID)
   }
 
   /// Samples the same sole-screen route that synthesized gestures use when the app tree refuses

@@ -26,12 +26,14 @@ import {
   ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_UNINSTALL_CONTRACT_EVIDENCE,
+  ANDROID_MEDIA_CONTRACT_EVIDENCE,
   ANDROID_VIEWPORT_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_VOICEOVER_CONTRACT_EVIDENCE,
   APPLE_ACTION_BUTTON_FACT_EVIDENCE,
   APPLE_HARDWARE_BUTTON_FACT_EVIDENCE,
   APPLE_HOVER_DENIAL_EVIDENCE,
   APPLE_LOCK_SCREEN_FACT_EVIDENCE,
+  APPLE_MEDIA_FACT_EVIDENCE,
   APPLE_NAVIGATION_FACTS_EVIDENCE,
   APPLE_SHAKE_FACT_EVIDENCE,
   LINUX_HOVER_DENIAL_EVIDENCE,
@@ -397,7 +399,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:fixture-replays',
       'a fixture .ad flow runs through public replay',
     ),
-    macos: macos.gap('No command-specific macOS replay evidence exists beyond the suite runner'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario replays a macOS script in the open app session and its click reaches the scripted runner at the resolved point',
+    ),
     tvos: tvos.gap('No tvOS-specific replay command evidence exists yet'),
     web: web.contract(
       'packages/daemon/src/sessions/handlers/__tests__/session-command-replay.test.ts',
@@ -417,7 +422,11 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:fixture-replays',
       'fixture scripts run as a suite with JUnit artifacts',
     ),
-    macos: macos.gap('No command-specific macOS test-suite evidence exists yet'),
+    macos: macos.contract(
+      'package.json',
+      'src/bin.ts test test/integration/replays/macos',
+      'the replay-macos CI gate runs the System Settings script through the test command and fails when the suite fails; no macOS lane asserts the JUnit content',
+    ),
     tvos: tvos.gap('No tvOS-specific test-suite command evidence exists yet'),
     web: web.accepted(
       'No command-specific web test-suite evidence exists',
@@ -713,7 +722,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:observability-artifacts',
       'nested get/is results are asserted',
     ),
-    macos: macos.gap('No command-specific macOS batch evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario batches two reads and gets the filled field value back from the scripted runner',
+    ),
     tvos: tvos.gap('No tvOS-specific batch command evidence exists yet'),
     web: web.contract(
       'packages/daemon/src/sessions/session-lifecycle/internal/__tests__/session-devices-batch-runtime.test.ts',
@@ -776,7 +788,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:form-input',
       'snapshot diff observes a form state mutation',
     ),
-    macos: macos.gap('No command-specific macOS snapshot-diff evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario diffs the scripted app window and sees only the typed field change',
+    ),
     tvos: tvos.gap('No tvOS-specific snapshot-diff command evidence exists yet'),
     web: web.contract(
       'packages/platform-web/src/runtime.test.ts',
@@ -797,7 +812,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'Provider-backed integration audit publishes pinned finding refs and keeps stale plain refs refused',
       'audit publishes pinned finding refs the next press accepts and keeps stale plain refs refused',
     ),
-    macos: macos.gap('No macOS audit evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario audits the scripted app window, reports its unnamed control and leaves target size unchecked',
+    ),
     tvos: tvos.gap('No tvOS audit evidence exists yet'),
     web: web.contract(
       'packages/capture-kit/src/snapshot/__tests__/snapshot-audit.test.ts',
@@ -965,7 +983,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:automation-input',
       'find reports the automation heading',
     ),
-    macos: macos.gap('No command-specific macOS find evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario finds the search field of the scripted app window by label',
+    ),
     tvos: tvos.gap('No tvOS-specific find command evidence exists yet'),
     web: web.live('find locates the ready marker through text and selector expressions'),
     linux: linux.commandEvidenceLive('the command-evidence lane resolves a live AT-SPI role match'),
@@ -1000,7 +1021,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:form-input',
       'replacement text is read back from the fixture input',
     ),
-    macos: macos.gap('No command-specific macOS fill evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends a replacing text entry at the field point to the scripted runner, and a later get reads the scripted value back',
+    ),
     tvos: tvos.gap('No tvOS-specific fill command evidence exists yet'),
     web: web.live('fill updates the accessible email value and fixture status'),
     linux: linux.contract(
@@ -1018,7 +1042,9 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:automation-input',
       'an 800ms hold increments the durable long-press counter',
     ),
-    macos: macos.gap('No command-specific macOS long-press evidence exists yet'),
+    macos: macos.gap(
+      'An 800ms hold on macOS 27.3.1 answered "Tapped" and the app did not react (live run in #6106), so no evidence shows a macOS long press taking effect',
+    ),
     tvos: tvos.gap('No tvOS-specific long-press command evidence exists yet'),
     web: web.contract(
       'packages/platform-web/src/runtime.ts',
@@ -1096,7 +1122,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:form-input',
       'AX-independent first-responder typing appends and is read back from a focused fixture field',
     ),
-    macos: macos.gap('No command-specific macOS type evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends an appending text entry to the scripted runner and the diff shows the typed text',
+    ),
     tvos: tvos.gap('No tvOS-specific type command evidence exists yet'),
     web: web.contract(
       'test/integration/provider-scenarios/web-desktop.test.ts',
@@ -1340,7 +1369,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'full:fixture-replays',
       'fixture direction canary proves both compact-safe directional swipes move content',
     ),
-    macos: macos.gap('No command-specific macOS swipe evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends the swipe to the scripted runner as a drag between the requested points',
+    ),
     tvos: tvos.gap('No tvOS-specific swipe command evidence exists yet'),
     web: web.contract(
       'packages/platform-web/src/runtime.test.ts',
@@ -1358,7 +1390,10 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'smoke:form-input',
       'snapshot-derived field coordinates focus the target before typed text is read back',
     ),
-    macos: macos.gap('No command-specific macOS focus evidence exists yet'),
+    macos: macos.live(
+      'provider:macos-desktop',
+      'the provider scenario sends the focus to the scripted runner as a tap at the requested point',
+    ),
     tvos: tvos.gap('No tvOS-specific focus command evidence exists yet'),
     web: web.contract(
       'packages/platform-web/src/interactor.test.ts',
@@ -1589,6 +1624,37 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       LINUX_RUNTIME_EVIDENCE.path,
       LINUX_RUNTIME_EVIDENCE.test,
       'the exact-owner runtime fact refuses a hinge pose on the Linux desktop',
+    ),
+  },
+  [C.media]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_MEDIA_CONTRACT_EVIDENCE,
+      'the photo is pushed under a free name, scanned and confirmed with a width and a height',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'test/integration/provider-scenarios/ios-media.test.ts',
+      'Provider-backed integration iOS media add sends the photo through simctl',
+      'simctl addmedia receives a copy of the photo with an extension that matches its content',
+    ),
+    macos: macos.contract(
+      APPLE_MEDIA_FACT_EVIDENCE.path,
+      APPLE_MEDIA_FACT_EVIDENCE.test,
+      'the exact-owner runtime fact refuses media on the macOS host leaf',
+    ),
+    tvos: tvos.contract(
+      APPLE_MEDIA_FACT_EVIDENCE.path,
+      APPLE_MEDIA_FACT_EVIDENCE.test,
+      'the exact-owner runtime fact refuses media on the tvOS leaf',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'push reports the runtime-owned unavailable readiness and push facts',
+      'the web runtime fact refuses a photo for a device gallery',
+    ),
+    linux: linux.contract(
+      LINUX_RUNTIME_EVIDENCE.path,
+      LINUX_RUNTIME_EVIDENCE.test,
+      'the exact-owner runtime fact refuses media on the Linux desktop',
     ),
   },
   [C.telephony]: {

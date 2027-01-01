@@ -62,6 +62,7 @@ const FORMATTER_COMMANDS = [
   'lock-screen',
   'logs',
   'longpress',
+  'media',
   'metro',
   'network',
   'open',

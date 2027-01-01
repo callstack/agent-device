@@ -216,9 +216,13 @@ test('runtime wait stable cannot settle when the budget only reaches the quiet d
         session: 'default',
         target: { kind: 'stable', quietMs: 300, timeoutMs: 300 },
       }),
-    (error: unknown) =>
-      error instanceof Error &&
-      (error as { details?: { reason?: string } }).details?.reason === 'wait_stable_timeout',
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'wait_stable_timeout');
+      assert.equal(details?.changingNodes, undefined);
+      return true;
+    },
   );
   assert.ok(clock.now() <= 300, `loop must not run past its budget, elapsed ${clock.now()}ms`);
 });
@@ -370,7 +374,7 @@ test('runtime wait stable requires quiet captures after instability before settl
   assert.equal(captures, 4);
 });
 
-test('runtime wait stable times out with capture stats when never settling', async () => {
+test('runtime wait stable times out with capture stats and changing nodes when never settling', async () => {
   const clock = createFakeClock();
   let captures = 0;
   const device = createAgentDevice({
@@ -384,8 +388,15 @@ test('runtime wait stable times out with capture stats when never settling', asy
               index: 0,
               depth: 0,
               type: 'Button',
-              label: `Item ${captures}`,
-              rect: { x: 0, y: 0, width: 1, height: 1 },
+              label: 'Pause',
+              rect: { x: 0, y: 40, width: 100, height: 40 },
+            },
+            {
+              index: 1,
+              depth: 0,
+              type: 'StaticText',
+              label: `00:0${captures}`,
+              rect: { x: 0, y: 0, width: 80, height: 30 },
             },
           ]),
         };
@@ -403,12 +414,15 @@ test('runtime wait stable times out with capture stats when never settling', asy
         session: 'default',
         target: { kind: 'stable', quietMs: 500, timeoutMs: 1_000 },
       }),
-    (error: unknown) =>
-      error instanceof Error &&
-      error.message === 'wait timed out waiting for a stable UI' &&
-      (error as { details?: { reason?: string; captures?: number } }).details?.reason ===
-        'wait_stable_timeout' &&
-      typeof (error as { details?: { captures?: number } }).details?.captures === 'number',
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, 'wait timed out waiting for a stable UI');
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'wait_stable_timeout');
+      assert.equal(typeof details?.captures, 'number');
+      assert.deepEqual(details?.changingNodes, [{ label: `00:0${captures}` }]);
+      return true;
+    },
   );
   assert.ok(captures > 1);
 });
@@ -484,6 +498,7 @@ test('runtime wait stable times out when a backend capture stalls past the wait 
       assert.equal(details?.reason, 'wait_stable_timeout');
       assert.equal(details?.captureStalled, true);
       assert.equal(details?.captures, 0);
+      assert.equal(details?.changingNodes, undefined);
       return true;
     },
   );

@@ -37,7 +37,7 @@ Works with Claude Code, Codex, Cursor, Windsurf, Cline, Goose, and any agent tha
 Install the CLI and check setup. It requires Node.js 22.12 or newer; web automation requires Node.js 24 or newer. See [Installation](https://agent-device.dev/docs/installation) for target requirements.
 
 ```bash
-npm install -g agent-device@nightly-0.22
+npm install -g agent-device@latest
 agent-device doctor
 agent-device help workflow
 ```
@@ -46,7 +46,7 @@ Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links
 
 ### Cursor plugin manifest
 
-The [Cursor-format manifest](.cursor-plugin/plugin.json) points to four [skills](skills/): device automation, iOS simulators, Android emulators, and exploratory testing. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
+The [Cursor-format manifest](.cursor-plugin/plugin.json) points to five [skills](skills/): device automation, iOS simulators, Android emulators, exploratory testing, and multi-device Android checks. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
 
 With your app installed on a local simulator, try this prompt:
 
