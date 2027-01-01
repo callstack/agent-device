@@ -1,9 +1,11 @@
-import { fork } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import type { Socket } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { mkdtempForTest } from '@agent-device/test-kit';
@@ -28,8 +30,8 @@ vi.mock('node:timers/promises', async (importOriginal) => {
 const unix = it.skipIf(process.platform === 'win32');
 
 /**
- * ADB as far as the first connection uses it: a private server that dials the device on `connect`
- * and holds `wait-for-device` until the device answers.
+ * ADB as far as the connection uses it: a private server that dials the device on `connect`, dials
+ * it again by itself when it is lost, and holds `wait-for-device` until the device answers.
  */
 const FAKE_ADB = `#!/usr/bin/env node
 const net = require('node:net');
@@ -37,23 +39,42 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 const socketPath = (spec) => spec.slice('localfilesystem:'.length);
 if (args.includes('nodaemon')) {
-  const online = Promise.withResolvers();
+  let online = Promise.withResolvers();
+  let upload;
+  const dial = (spec) => {
+    const device = net.createConnection(socketPath(spec), () => device.write('CNXN'));
+    let answered = false;
+    device.once('data', () => {
+      const fault = __dirname + '/fault';
+      if (!fs.existsSync(fault)) {
+        answered = true;
+        upload = () => device.write(Buffer.alloc(48 * 1024 * 1024));
+        return online.resolve();
+      }
+      const kind = fs.readFileSync(fault, 'utf8');
+      fs.unlinkSync(fault);
+      if (kind === 'exit') process.kill(process.pid, 'SIGKILL');
+      device.destroy();
+    });
+    device.on('error', () => {});
+    device.on('close', () => {
+      if (answered) online = Promise.withResolvers();
+      if (answered || redialing) {
+        redialing = true;
+        setTimeout(() => dial(spec), 100);
+      }
+    });
+  };
+  let redialing = false;
   net.createServer((client) => client.once('data', async (line) => {
     const command = JSON.parse(line);
     if (command[0] === 'connect') {
-      const device = net.createConnection(socketPath(command[1]), () => device.write('CNXN'));
-      device.once('data', () => {
-        const fault = __dirname + '/fault';
-        if (!fs.existsSync(fault)) return online.resolve();
-        const kind = fs.readFileSync(fault, 'utf8');
-        fs.unlinkSync(fault);
-        if (kind === 'exit') process.kill(process.pid, 'SIGKILL');
-        device.destroy();
-      });
-      device.on('error', () => {});
+      dial(command[1]);
       return client.end('connected to ' + command[1]);
     }
     await online.promise;
+    if (command.includes('reverse')) fs.appendFileSync(__dirname + '/reverses', command.slice(2).join(' ') + '\\n');
+    if (command.includes('upload')) upload();
     if (!command.includes('get-state')) return client.end();
     const states = __dirname + '/states';
     const [state, ...later] = fs.existsSync(states) ? JSON.parse(fs.readFileSync(states)) : ['device'];
@@ -73,7 +94,7 @@ if (args.includes('nodaemon')) {
 }
 `;
 
-type Answer = 'accept' | 'refuse' | 'close';
+type Answer = 'accept' | 'refuse' | 'busy' | 'close';
 
 /** A leased phone whose endpoint takes one connection at a time and answers 403 to any other. */
 async function phone(answer: (handshake: number) => Answer, adbScript = FAKE_ADB) {
@@ -89,11 +110,13 @@ async function phone(answer: (handshake: number) => Answer, adbScript = FAKE_ADB
     verifyClient: (_info, done) => {
       const next = open > 0 ? 'refuse' : answer(answers.length + 1);
       answers.push(next);
-      done(next !== 'refuse', 403);
+      done(next !== 'refuse' && next !== 'busy', next === 'busy' ? 409 : 403);
     },
   });
+  const sockets: Socket[] = [];
   endpoint.on('connection', (ws, request) => {
     open += 1;
+    sockets.push(request.socket);
     request.socket.once('close', () => (open -= 1));
     if (answers.at(-1) === 'close') ws.close();
     ws.on('message', (message) => ws.send(message));
@@ -114,6 +137,14 @@ async function phone(answer: (handshake: number) => Answer, adbScript = FAKE_ADB
     answers,
     tools,
     endpoint,
+    /** The phone's side of each accepted connection, oldest first. */
+    sockets,
+    async adb(...args: string[]) {
+      const env = { ...process.env, ANDROID_HOME: sdk };
+      await promisify(execFile)(path.join(tools, 'adb'), ['-L', tunnel.socketSpec, ...args], {
+        env,
+      });
+    },
     /** The private directory of each attempt. */
     directories: () => vi.mocked(fork).mock.calls.map(([, argv]) => String(argv?.[1])),
     async stop() {
@@ -300,21 +331,161 @@ unix.each([
   }
 });
 
-unix('does not replace a connection that was ready once', async () => {
-  const adc = await phone(() => 'accept');
+/** Lets the probes of `seconds` run, with time for the sockets to work between two probes. */
+async function pass(seconds: number, between: () => void = () => {}) {
+  for (let second = 0; second < seconds; second += 5) {
+    between();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    vi.advanceTimersByTime(5000);
+  }
+}
+
+unix(
+  'notices a connection that stops answering without a close frame',
+  async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const adc = await phone(() => 'accept');
+    try {
+      await adc.tunnel.connect();
+      await pass(60);
+      expect(adc.answers).toEqual(['accept']);
+      const [ws] = adc.endpoint.clients;
+      ws!.pause();
+      await pass(20);
+      expect(adc.tunnel.drops).toBe(0);
+      await pass(15);
+      expect(adc.tunnel.drops).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+      await adc.stop();
+    }
+  },
+  15_000,
+);
+
+unix(
+  'keeps a slow connection whose send queue stays full',
+  async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const adc = await phone(() => 'accept');
+    try {
+      await adc.tunnel.connect();
+      const [ws] = adc.endpoint.clients;
+      let allowance = 0;
+      ws!.removeAllListeners('message');
+      adc.sockets[0]!.on('data', (bytes: Buffer) => {
+        allowance -= bytes.length;
+        if (allowance <= 0) ws!.pause();
+      });
+      // The pongs of a slow connection come late. Without any, only the send queue shows progress.
+      vi.spyOn(ws!, 'pong').mockImplementation(() => {});
+      ws!.pause();
+      await adc.adb('upload');
+      await pass(60, () => {
+        allowance = 1024 * 1024;
+        ws!.resume();
+      });
+      expect(adc.answers).toEqual(['accept']);
+      expect(adc.tunnel.drops).toBe(0);
+      // The queue is still full, but nothing leaves it any more.
+      await pass(40);
+      expect(adc.tunnel.drops).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+      await adc.stop();
+    }
+  },
+  15_000,
+);
+
+unix(
+  'connects again to the same phone after a drop and restores its port reverses',
+  async () => {
+    const adc = await phone((handshake) => (handshake === 2 ? 'busy' : 'accept'));
+    try {
+      await adc.tunnel.connect();
+      const { serial, socketSpec } = adc.tunnel;
+      adc.tunnel.reverses.set('tcp:8081', 'tcp:8081');
+      adc.sockets[0]!.destroy();
+      await vi.waitFor(() => expect(() => adc.tunnel.requireOnline()).toThrow());
+      expect(() => adc.tunnel.requireOnline()).toThrow(
+        expect.objectContaining({
+          details: expect.objectContaining({ reason: 'adc-tunnel-reconnecting', retriable: true }),
+        }),
+      );
+      await vi.waitFor(() => adc.tunnel.requireOnline(), 5000);
+      expect(adc.answers).toEqual(['accept', 'busy', 'accept']);
+      expect(adc.tunnel).toMatchObject({ serial, socketSpec });
+      expect(adc.tunnel.closed.aborted).toBe(false);
+      expect(adc.directories()).toHaveLength(1);
+      const reverses = await readFile(path.join(adc.tools, 'reverses'), 'utf8');
+      expect(reverses).toContain('reverse tcp:8081 tcp:8081\n');
+    } finally {
+      await adc.stop();
+    }
+    expectRemoved(adc.directories());
+  },
+  10_000,
+);
+
+unix('ends at once when the lease refuses a new connection', async () => {
+  const adc = await phone((handshake) => (handshake === 1 ? 'accept' : 'refuse'));
   try {
     await adc.tunnel.connect();
-    const { closed } = adc.tunnel;
-    const ended = once(closed, 'abort');
-    for (const ws of adc.endpoint.clients) ws.terminate();
+    const ended = once(adc.tunnel.closed, 'abort');
+    adc.sockets[0]!.destroy();
     await ended;
-    await adc.tunnel.close();
-    expect(adc.tunnel.closed).toBe(closed);
-    expect(adc.answers).toEqual(['accept']);
+    expect(adc.answers).toEqual(['accept', 'refuse']);
+    expect(() => adc.tunnel.requireOnline()).toThrow('ADC device connection ended.');
   } finally {
     await adc.stop();
   }
 });
+
+unix(
+  'ends when the phone stays out of reach for the whole reconnect time',
+  async () => {
+    const adc = await phone((handshake) => (handshake === 1 ? 'accept' : 'busy'));
+    const budget = new AbortController();
+    try {
+      await adc.tunnel.connect();
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(budget.signal);
+      const ended = once(adc.tunnel.closed, 'abort');
+      adc.sockets[0]!.destroy();
+      await vi.waitFor(() => expect(adc.answers.length).toBeGreaterThan(2), 5000);
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
+      expect(adc.tunnel.closed.aborted).toBe(false);
+      budget.abort();
+      await ended;
+    } finally {
+      vi.restoreAllMocks();
+      await adc.stop();
+    }
+  },
+  10_000,
+);
+
+unix(
+  'stops a reconnect at once when the session closes',
+  async () => {
+    const adc = await phone((handshake) => (handshake === 1 ? 'accept' : 'busy'));
+    try {
+      await adc.tunnel.connect();
+      adc.sockets[0]!.destroy();
+      await vi.waitFor(() => expect(adc.answers).toContain('busy'));
+      const startedAt = Date.now();
+      await adc.tunnel.close();
+      expect(Date.now() - startedAt).toBeLessThan(2000);
+      const dials = adc.answers.length;
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(adc.answers).toHaveLength(dials);
+    } finally {
+      await adc.stop();
+    }
+    expectRemoved(adc.directories());
+  },
+  10_000,
+);
 
 unix('reports the private server ready only when its socket accepts', async () => {
   const root = await mkdtempForTest('adc-listening-');

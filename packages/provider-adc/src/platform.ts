@@ -38,6 +38,7 @@ import {
 } from '@agent-device/platform-android/mechanics';
 
 import { adcInstaller } from './install.ts';
+import { isReconnecting } from './private-server.ts';
 import type { AdcSession } from './runtime.ts';
 
 const available = { available: true } as const;
@@ -64,10 +65,11 @@ function releaseMetroOnLease(release: () => Promise<void>) {
     try {
       await release();
     } catch (error) {
-      // The reverse transport dies with the private ADB server. Other failures need a retry.
+      // The reverse ends with the device connection. Other failures need a retry.
       if (
-        !(error instanceof AppError) ||
-        error.details?.reason !== LEASE_REASONS.connectionClosed.reason
+        !isReconnecting(error) &&
+        (!(error instanceof AppError) ||
+          error.details?.reason !== LEASE_REASONS.connectionClosed.reason)
       )
         throw error;
     }

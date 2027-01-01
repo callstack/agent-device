@@ -24,6 +24,13 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
     get closed() {
       return connection.current.server.closed;
     },
+    get drops() {
+      return connection.current.server.drops;
+    },
+    get reverses() {
+      return connection.current.reverses;
+    },
+    requireOnline: () => connection.current.server.requireOnline(),
     connect: connection.connect,
     close: connection.close,
   };
@@ -39,6 +46,15 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
   const clientPath = path.join(directory, 'client');
   const socketSpec = 'localfilesystem:' + clientPath;
   const serial = 'localfilesystem:' + devicePath;
+  /** The port reverses to set again on a new connection, by device endpoint. */
+  const reverses = new Map<string, string>();
+  const run = (args: string[], signal: AbortSignal, timeout?: number) =>
+    exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal, timeout });
+  async function resume(budget: AbortSignal) {
+    await run(['-s', serial, 'wait-for-device'], budget);
+    for (const [device, host] of reverses)
+      await run(['-s', serial, 'reverse', device, host], budget);
+  }
   // adb auto-starts a server on ECONNREFUSED. Its clients always reach this listener, even if
   // the foreground server dies. Retire the entire directory before closing the listener.
   const control = createServer((socket) => {
@@ -71,19 +87,18 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
       // ADB pipelines writes only when the device also advertises delayed_ack.
       env: { ...childEnv, ADB_BURST_MODE: '1' },
     };
-    await server.start('ADB', command, timeout, async (budget) => {
-      const run = (args: string[]) =>
-        exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal: budget, timeout: 15_000 });
-      await run(['connect', serial]);
+    async function connect(budget: AbortSignal) {
+      await run(['connect', serial], budget, 15_000);
       try {
-        await run(['-s', serial, 'wait-for-device']);
-        const { stdout } = await run(['-s', serial, 'get-state']);
+        await run(['-s', serial, 'wait-for-device'], budget, 15_000);
+        const { stdout } = await run(['-s', serial, 'get-state'], budget, 15_000);
         if (stdout.trim() !== 'device') lose('device not ready');
       } catch (error) {
         if (!budget.aborted) lose('device not ready');
         throw error;
       }
-    });
+    }
+    await server.start('ADB', command, timeout, connect, resume);
   }
-  return { server, serial, socketSpec, open };
+  return { server, serial, socketSpec, reverses, open };
 }

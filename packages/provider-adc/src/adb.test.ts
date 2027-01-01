@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mkdtempForTest } from '@agent-device/test-kit';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { sampleAndroidFramePerf } from '@agent-device/platform-android/mechanics';
 import { createAdbProvider } from './adb.ts';
 
@@ -180,5 +180,46 @@ it.skipIf(process.platform === 'win32')(
     const install = await provider.exec(['install', 'app.apk'], { allowFailure: true });
     expect(install).toMatchObject({ exitCode: 255 });
     expect(install.failure).toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'tells a command that the connection drop interrupted to look at the screen first',
+  async () => {
+    const sdk = await mkdtempForTest('adc-drop-');
+    const tools = path.join(sdk, 'platform-tools');
+    await mkdir(tools);
+    await writeFile(path.join(tools, 'adb'), '#!/bin/sh\n[ "$5" = reverse ] || exit 1\n', {
+      mode: 0o700,
+    });
+    const connection = { drops: 0, reverses: new Map<string, string>() };
+    const socket = vi.fn(() => 'localfilesystem:/private/server');
+    const env = { ...process.env, ANDROID_HOME: sdk };
+    const provider = createAdbProvider('leased', socket, env, undefined, connection);
+    const interrupt = <T>(running: Promise<T>) => {
+      connection.drops += 1;
+      return running;
+    };
+    const details = {
+      adbFailure: 'connection_dropped',
+      hint: expect.stringMatching(/may have run.*take a new snapshot, then continue/),
+    };
+    for (const args of [
+      ['shell', 'input', 'tap', '1', '1'],
+      ['install', 'app.apk'],
+    ]) {
+      socket.mockClear();
+      await expect(interrupt(provider.exec(args))).rejects.toMatchObject({ details });
+      expect(socket).toHaveBeenCalledOnce();
+      const tolerated = await interrupt(provider.exec(args, { allowFailure: true }));
+      expect(tolerated.failure?.reason).toBe('connection_dropped');
+    }
+    const own = await provider.exec(['install', 'app.apk'], { allowFailure: true });
+    expect(own.failure).toBeUndefined();
+
+    await provider.exec(['reverse', '--no-rebind', 'tcp:8081', 'tcp:8082']);
+    await provider.exec(['reverse', 'tcp:9000', 'tcp:9000']);
+    await provider.exec(['reverse', '--remove', 'tcp:9000']);
+    expect([...connection.reverses]).toEqual([['tcp:8081', 'tcp:8082']]);
   },
 );

@@ -359,7 +359,12 @@ export function createRegistration(
       const route = android.createAdbRoute({
         teardown: createAdbProvider(device.id, () => tunnel.socketSpec, env).exec,
       });
-      const adb = createAdbProvider(device.id, () => requireLive().socketSpec, env, route);
+      const socket = () => {
+        const { socketSpec } = requireLive();
+        tunnel.requireOnline();
+        return socketSpec;
+      };
+      const adb = createAdbProvider(device.id, socket, env, route, tunnel);
       return {
         session: {
           leaseId,

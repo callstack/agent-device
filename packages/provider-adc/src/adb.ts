@@ -31,6 +31,25 @@ const STREAM_CLOSED: AndroidAdbFailureClassification = {
   retriable: true,
 };
 
+/** The whole device connection dropped while the command ran. */
+const CONNECTION_DROPPED: AndroidAdbFailureClassification = {
+  reason: 'connection_dropped',
+  hint: 'The connection to the leased device dropped while this command ran, so the command may have run. agent-device is connecting to the same device again. Wait 5 seconds, take a new snapshot, then continue from what the screen shows. Do not repeat the command before you look.',
+  retriable: true,
+};
+
+/** What the provider shares with the connection that it runs on. */
+type AdbConnection = Readonly<{ drops: number; reverses: Map<string, string> }>;
+
+/** Port reverses end with the connection. This records the ones that a new connection needs. */
+function recordReverse([name, ...args]: readonly string[], reverses: Map<string, string>) {
+  if (name !== 'reverse') return;
+  const [device, host] = args.filter((arg) => !arg.startsWith('--'));
+  if (args.includes('--remove-all')) reverses.clear();
+  else if (device && args.includes('--remove')) reverses.delete(device);
+  else if (device && host) reverses.set(device, host);
+}
+
 function endedWithoutExitStatus(result: { exitCode?: unknown; stderr?: unknown }) {
   return result.exitCode === 255 && result.stderr === '';
 }
@@ -63,6 +82,7 @@ export function createAdbProvider(
   socket: () => string,
   env: NodeJS.ProcessEnv,
   helperRoute?: AndroidAdbRoute,
+  connection?: AdbConnection,
 ): AndroidAdbProvider {
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
@@ -86,12 +106,17 @@ export function createAdbProvider(
       const run = () => runCmd(adb, argv, { ...options, env: childEnv });
       const terminal = () => withoutCommandExecutorOverride(run);
       const shell = DEVICE_SHELL_COMMANDS.has(command[0] ?? '');
+      const drops = connection?.drops;
       try {
         const result = await withCommandHost(scope, terminal);
+        if (result.exitCode !== 0 && connection?.drops !== drops)
+          return { ...result, failure: CONNECTION_DROPPED };
+        if (connection && result.exitCode === 0) recordReverse(command, connection.reverses);
         return shell && endedWithoutExitStatus(result)
           ? { ...result, failure: STREAM_CLOSED }
           : result;
       } catch (error) {
+        if (connection?.drops !== drops) throw attachAdbFailureHint(error, CONNECTION_DROPPED);
         if (shell && error instanceof AppError && endedWithoutExitStatus(error.details ?? {}))
           throw attachAdbFailureHint(error, STREAM_CLOSED);
         if (isCommandTimeoutError(error) && command[0] === 'install') {

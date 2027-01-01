@@ -253,6 +253,25 @@ unix('ends the lease and its private server when the connection drops', async ()
   }
 });
 
+unix('ends the lease when the connection stops answering without a close frame', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const oh = await phone();
+  try {
+    await oh.runtime.leaseLifecycle.allocate!(lease);
+    const server = await oh.server();
+    for (const ws of oh.upstream.clients) ws.pause();
+    for (let probe = 0; probe < 7; probe += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      vi.advanceTimersByTime(5000);
+    }
+    await expectGone(server);
+    expect(oh.authorized).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+    await oh.stop();
+  }
+});
+
 unix('starts HDC again on a new port when its port is taken', async () => {
   const oh = await phone({ takenPorts: 1 });
   try {

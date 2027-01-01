@@ -1,3 +1,4 @@
+import { AppError } from '@agent-device/kernel/errors';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import type { StartMetroForward } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -75,9 +76,15 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
 
 it('forwards Metro through the attached ADC lease and returns its cleanup', async () => {
   const closed = new AbortController();
+  const requireOnline = vi.fn();
   const serial = 'localfilesystem:/metro-device';
   vi.mocked(prepareAdb).mockReturnValueOnce(
-    fakeTunnel({ serial, socketSpec: 'localfilesystem:/metro-server', closed: closed.signal }),
+    fakeTunnel({
+      serial,
+      socketSpec: 'localfilesystem:/metro-server',
+      closed: closed.signal,
+      requireOnline,
+    }),
   );
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
@@ -165,6 +172,16 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     };
     hints.forward.mockResolvedValueOnce(inspect);
     const cleanupAfterLoss = await prepared.startMetroForward(8081);
+    // A close during a reconnect must not wait for the device or keep the session.
+    const reconnecting = new AppError('COMMAND_FAILED', 'The connection dropped.', {
+      reason: 'adc-tunnel-reconnecting',
+    });
+    requireOnline.mockImplementation(() => {
+      throw reconnecting;
+    });
+    await expect(inspect()).rejects.toBe(reconnecting);
+    await expect(cleanupAfterLoss()).resolves.toBeUndefined();
+    requireOnline.mockReset();
     closed.abort();
     await vi.waitFor(() => expect(android.closeAdbRoute).toHaveBeenCalledOnce());
     await expect(inspect()).rejects.toMatchObject({

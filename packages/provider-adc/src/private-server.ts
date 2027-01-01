@@ -14,16 +14,57 @@ const TUNNEL_REASONS = {
   // the device server could not run, or the start was canceled. `details.connection` names the last
   // connection failure, if there was one.
   notReady: { reason: 'adc-tunnel-not-ready' },
+  // The connection to a leased ADC device dropped and agent-device is connecting to the same device
+  // again. Wait a few seconds, take a new snapshot, then continue from what the screen shows.
+  reconnecting: { reason: 'adc-tunnel-reconnecting' },
 } as const satisfies ReasonTable<'leases'>;
 
 const STARTUP_MS = 45_000;
 const RECONNECT_MS = 10_000;
 const RECONNECT_PAUSE_MS = 500;
+// Longer than the first connection's retries: the endpoint can refuse a new connection until it
+// notices that the dropped one is gone.
+const RESUME_MS = 30_000;
+const PROBE_MS = 5_000;
+const SILENT_PROBES = 5;
 
 export function connectionClosed(message: string) {
   return new AppError('DEVICE_NOT_FOUND', message, {
     reason: LEASE_REASONS.connectionClosed.reason,
   });
+}
+
+export function isReconnecting(error: unknown) {
+  return error instanceof AppError && error.details?.reason === TUNNEL_REASONS.reconnecting.reason;
+}
+
+/** The refusals of a new connection to a lease that is over. Any other refusal can pass. */
+const LEASE_OVER: ReadonlySet<number | undefined> = new Set([401, 403, 404, 410]);
+
+/**
+ * Calls `end` when the connection is silent for too long, because a network drop without a close
+ * frame raises no event. A pong can wait behind a large transfer, so received bytes and a send queue
+ * that moves count too. Without a queue, sent bytes prove nothing: the OS buffers them.
+ */
+function watchLiveness(ws: WebSocket, socket: Socket, end: () => void) {
+  let last = { received: 0, sent: 0, queued: false };
+  let silent = 0;
+  const timer = setInterval(() => {
+    const queue = socket.writableLength;
+    const now = {
+      received: socket.bytesRead,
+      sent: socket.bytesWritten - queue,
+      queued: queue > 0,
+    };
+    const alive =
+      now.received > last.received || (last.queued && now.sent > last.sent) || ws.isPaused;
+    silent = alive ? 0 : silent + 1;
+    last = now;
+    if (silent >= SILENT_PROBES) end();
+    else ws.ping();
+  }, PROBE_MS);
+  timer.unref();
+  ws.once('close', () => clearInterval(timer));
 }
 
 /** One private device server: its directory, its supervisor and the relay to the leased device. */
@@ -35,14 +76,38 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
   const sockets = new Set<Socket>();
   const listeners = new Set<Server>();
   const closed = new AbortController();
-  const fault = () => closed.abort(connectionClosed('ADC device connection ended.'));
   const dialed: Promise<void>[] = [];
   let lost: string | undefined;
-  let ready = false;
+  let link: 'connecting' | 'ready' | 'reconnecting' | 'closed' = 'connecting';
+  let drops = 0;
+  let resume: ((budget: AbortSignal) => Promise<void>) | undefined;
+  function fault() {
+    link = 'closed';
+    closed.abort(connectionClosed('ADC device connection ended.'));
+  }
   /** Ends this server because the device connection failed. `failure` must not hold access data. */
   function lose(failure: string) {
     if (!closed.signal.aborted) lost = failure;
     fault();
+  }
+  /** Waits for the device on a new connection. The device server dials a lost device by itself. */
+  async function reconnect(resume: (budget: AbortSignal) => Promise<void>) {
+    link = 'reconnecting';
+    const budget = AbortSignal.any([closed.signal, AbortSignal.timeout(RESUME_MS)]);
+    try {
+      // Until it dials, the server can still report the lost connection as ready.
+      await once(relay, 'connection', { signal: budget });
+      for (let seen = -1; seen !== drops;) {
+        seen = drops;
+        await resume(budget).catch((error: unknown) => {
+          if (seen === drops || budget.aborted) throw error;
+        });
+      }
+      budget.throwIfAborted();
+      if (link === 'reconnecting') link = 'ready';
+    } catch {
+      lose('the device did not come back');
+    }
   }
   function track(socket: Socket) {
     sockets.add(socket);
@@ -62,19 +127,37 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
       return;
     }
     dialed.push(new Promise((resolve) => ws.once('close', () => resolve())));
-    function drop(failure: string) {
-      if (!socket.destroyed) lose(failure);
+    let dropped = false;
+    function drop(failure: string, final = false) {
+      if (dropped || socket.destroyed) return;
+      dropped = true;
+      drops += 1;
+      if (link === 'reconnecting' && !final) {
+        // The device server dials again as soon as its socket closes.
+        setTimeout(() => socket.destroy(), RECONNECT_PAUSE_MS).unref();
+        return;
+      }
+      if (link === 'ready' && resume && !final) void reconnect(resume);
+      else lose(failure);
       socket.destroy();
     }
+    ws.on('upgrade', (response) =>
+      watchLiveness(ws, response.socket, () => {
+        drop('no answer');
+        ws.terminate();
+      }),
+    );
     // With this listener, ws leaves the refused request open until the socket's close ends it.
-    ws.on('unexpected-response', (_request, response) => drop(`HTTP ${response.statusCode}`));
+    ws.on('unexpected-response', (_request, { statusCode }) =>
+      drop(`HTTP ${statusCode}`, LEASE_OVER.has(statusCode)),
+    );
     ws.on('close', (code) => drop(`WebSocket close ${code}`));
     ws.on('error', (error: NodeJS.ErrnoException) => drop(error.code ?? 'WebSocket error'));
     const stream = createWebSocketStream(ws);
     stream.on('error', () => drop('WebSocket stream error'));
     socket.on('error', () => ws.terminate());
     socket.on('close', () => {
-      if (!ready && !closing) lose('closed by the device server');
+      if (link === 'connecting') lose('closed by the device server');
       ws.terminate();
     });
     socket.pipe(stream).pipe(socket);
@@ -90,6 +173,7 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
   }
   let retired = false;
   async function teardown() {
+    link = 'closed';
     // Before fork there is no supervisor exit to signal the end of startup.
     if (!supervisor) fault();
     if (!retired) {
@@ -128,12 +212,16 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
     // Teardown can retire the directory while this listener starts.
     startup.throwIfAborted();
   }
-  /** Runs the server under its supervisor, then `connect` within the same startup budget. */
+  /**
+   * Runs the server under its supervisor, then `connect` within the same startup budget. With
+   * `onReconnect`, a later drop does not end the server: it resolves when the device answers again.
+   */
   async function start(
     protocol: 'ADB' | 'HDC',
     command: { executable: string; args: readonly string[]; env: NodeJS.ProcessEnv; port?: number },
     timeout: AbortSignal,
     connect: (budget: AbortSignal) => Promise<void>,
+    onReconnect?: (budget: AbortSignal) => Promise<void>,
   ) {
     const helper = new URL('./device-server.mjs', import.meta.url);
     const argv = [command.executable, directory, String(command.port ?? ''), ...command.args];
@@ -170,7 +258,8 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
       await once(child, 'message', { signal: budget });
       await connect(budget);
       budget.throwIfAborted();
-      ready = true;
+      link = 'ready';
+      resume = onReconnect;
     } catch (error) {
       throw new AppError(
         'COMMAND_FAILED',
@@ -187,6 +276,22 @@ export function preparePrivateServer(access: Attach, signal: AbortSignal) {
     /** Whether the device connection failed, rather than the server or its caller. */
     get lost() {
       return lost !== undefined;
+    },
+    /** How many times the device connection dropped. */
+    get drops() {
+      return drops;
+    },
+    /** Refuses a command that has no device connection to run on. */
+    requireOnline() {
+      closed.signal.throwIfAborted();
+      if (link !== 'reconnecting') return;
+      throw new AppError('COMMAND_FAILED', 'The connection to the leased ADC device dropped.', {
+        reason: TUNNEL_REASONS.reconnecting.reason,
+        adbFailure: 'device_offline',
+        adbHostRefusal: true,
+        retriable: true,
+        hint: 'agent-device is connecting to the same device again. Wait 5 seconds, take a new snapshot, then continue from what the screen shows.',
+      });
     },
     fault,
     lose,
