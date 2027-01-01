@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  assertLocalRunnerPermitted,
   runCmdStreaming,
   emitDiagnostic,
   emitRequestProgress,
@@ -517,6 +518,7 @@ export async function ensureXctestrunArtifact(
     forceRunnerXctestrunRebuild?: boolean;
   } & ExternalXctestRunnerOptions,
 ): Promise<RunnerXctestrunArtifact> {
+  await assertLocalRunnerPermitted(device);
   const external = resolveExternalXctestrunArtifact(options);
   if (external) return external;
 

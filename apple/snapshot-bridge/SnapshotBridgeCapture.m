@@ -49,8 +49,7 @@ id SnapshotNodeElement(NSDictionary *node)
     id tree = self.reader(element, attemptDepth, MIN(self.maximumNodes, self.remainingNodes + 1), &failure);
     if (tree) return tree;
     NSNumber *nativeCode = failure.userInfo[@"accessibility-error"];
-    BOOL rejected = ([nativeCode isKindOfClass:NSNumber.class] && nativeCode.integerValue == -25201) ||
-        ([failure.domain isEqualToString:@"com.apple.dt.xctest.automation-support.error"] && failure.code == 5);
+    BOOL rejected = [nativeCode isKindOfClass:NSNumber.class] && nativeCode.integerValue == -25201;
     if (rejected) self.rejected++;
     if (!rejected || attemptDepth <= 1 || retries >= 2) {
       if (error) *error = failure;
