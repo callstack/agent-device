@@ -78,10 +78,34 @@ test('artifacts lists an owned active and recently released provider session', a
   await releaseLease(world, lease);
   world.providerCalls.length = 0;
 
+  for (const unauthorized of [
+    {},
+    { leaseId: 'f'.repeat(32) },
+    { leaseId: lease.leaseId, flags: { leaseId: 'f'.repeat(32) } },
+    { flags: { leaseId: '   ' } },
+  ]) {
+    await assert.rejects(
+      () =>
+        listArtifacts(world, {
+          tenantId: 'tenant-a',
+          runId: 'run-a',
+          providerSessionId: 'session-tenant-a',
+          ...unauthorized,
+        }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'UNAUTHORIZED' &&
+        error.details?.reason === 'LEASE_OUTPUT_MISMATCH' &&
+        error.details?.field === 'leaseId',
+    );
+  }
+  assert.deepEqual(world.providerCalls, []);
+
   const released = await listArtifacts(world, {
     tenantId: 'tenant-a',
     runId: 'run-a',
     providerSessionId: 'session-tenant-a',
+    leaseId: ` ${lease.leaseId.toUpperCase()} `,
   });
   assert.equal(released.ok, true);
   assert.deepEqual(world.providerCalls, [
@@ -210,6 +234,7 @@ test('artifacts refuses a released provider session after the retention window',
     tenantId: 'tenant-a',
     runId: 'run-a',
     providerSessionId: 'session-tenant-a',
+    leaseId: lease.leaseId,
   });
   assert.equal(retained.ok, true);
 
