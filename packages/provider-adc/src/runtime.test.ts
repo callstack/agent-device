@@ -77,6 +77,9 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
 it('forwards Metro through the attached ADC lease and returns its cleanup', async () => {
   const closed = new AbortController();
   const requireOnline = vi.fn();
+  const reverses = new Map(
+    ['tcp:8081', 'tcp:9000'].map((port) => [port, ['reverse', port, port]] as const),
+  );
   const serial = 'localfilesystem:/metro-device';
   vi.mocked(prepareAdb).mockReturnValueOnce(
     fakeTunnel({
@@ -84,6 +87,7 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
       socketSpec: 'localfilesystem:/metro-server',
       closed: closed.signal,
       requireOnline,
+      reverses,
     }),
   );
   const config = credentials({
@@ -181,7 +185,8 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     });
     await expect(inspect()).rejects.toBe(reconnecting);
     await expect(cleanupAfterLoss()).resolves.toBeUndefined();
-    requireOnline.mockReset();
+    expect([...reverses.keys()]).toEqual(['tcp:9000']);
+    // The lease can also end while the reconnect is still running.
     closed.abort();
     await vi.waitFor(() => expect(android.closeAdbRoute).toHaveBeenCalledOnce());
     await expect(inspect()).rejects.toMatchObject({

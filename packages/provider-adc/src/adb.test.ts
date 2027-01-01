@@ -192,12 +192,12 @@ it.skipIf(process.platform === 'win32')(
     await writeFile(path.join(tools, 'adb'), '#!/bin/sh\n[ "$5" = reverse ] || exit 1\n', {
       mode: 0o700,
     });
-    const connection = { drops: 0, reverses: new Map<string, string>() };
+    const connection = { link: {}, reverses: new Map<string, readonly string[]>() };
     const socket = vi.fn(() => 'localfilesystem:/private/server');
     const env = { ...process.env, ANDROID_HOME: sdk };
     const provider = createAdbProvider('leased', socket, env, undefined, connection);
     const interrupt = <T>(running: Promise<T>) => {
-      connection.drops += 1;
+      connection.link = {};
       return running;
     };
     const details = {
@@ -220,6 +220,13 @@ it.skipIf(process.platform === 'win32')(
     await provider.exec(['reverse', '--no-rebind', 'tcp:8081', 'tcp:8082']);
     await provider.exec(['reverse', 'tcp:9000', 'tcp:9000']);
     await provider.exec(['reverse', '--remove', 'tcp:9000']);
-    expect([...connection.reverses]).toEqual([['tcp:8081', 'tcp:8082']]);
+    const command = ['reverse', '--no-rebind', 'tcp:8081', 'tcp:8082'];
+    expect([...connection.reverses]).toEqual([['tcp:8081', command]]);
+    // A release without a connection is not restored later.
+    socket.mockImplementation(() => {
+      throw new Error('reconnecting');
+    });
+    await expect(provider.exec(['reverse', '--remove', 'tcp:8081'])).rejects.toThrow();
+    expect(connection.reverses.size).toBe(0);
   },
 );

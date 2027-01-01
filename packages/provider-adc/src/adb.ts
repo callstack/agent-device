@@ -38,20 +38,20 @@ const CONNECTION_DROPPED: AndroidAdbFailureClassification = {
   retriable: true,
 };
 
-/** What the provider shares with the connection that it runs on. */
-type AdbConnection = Readonly<{ drops: number; reverses: Map<string, string> }>;
+/** The `adb reverse` command behind each port reverse, by device endpoint. */
+export type Reverses = Map<string, readonly string[]>;
+/** The connection that the provider runs on. `link` changes when it drops. */
+type AdbConnection = Readonly<{ link: object; reverses: Reverses }>;
 
-/** Port reverses end with the connection. This records the ones that a new connection needs. */
-function recordReverse([name, ...args]: readonly string[], reverses: Map<string, string>) {
-  if (name !== 'reverse') return;
-  const [device, host] = args.filter((arg) => !arg.startsWith('--'));
-  if (args.includes('--remove-all')) reverses.clear();
-  else if (device && args.includes('--remove')) reverses.delete(device);
-  else if (device && host) reverses.set(device, host);
-}
-
-function endedWithoutExitStatus(result: { exitCode?: unknown; stderr?: unknown }) {
-  return result.exitCode === 255 && result.stderr === '';
+/** The transport failure behind a failed command, which adb's own output does not name. */
+function transportFailure(
+  [name = '']: readonly string[],
+  outcome: { exitCode?: unknown; stderr?: unknown },
+  dropped: boolean,
+) {
+  if (dropped) return CONNECTION_DROPPED;
+  const endedWithoutExitStatus = outcome.exitCode === 255 && outcome.stderr === '';
+  return DEVICE_SHELL_COMMANDS.has(name) && endedWithoutExitStatus ? STREAM_CLOSED : undefined;
 }
 
 export function adbExecutable(env: NodeJS.ProcessEnv) {
@@ -93,6 +93,9 @@ export function createAdbProvider(
       throw new AppError('INVALID_ARGS', 'This Android lease owns its ADB server.');
     requireManagedAndroidAdbCommand(command);
     const selected = requireManagedAndroidAdbSerial(target, serial);
+    // Before the connection check, so a release without a connection still prevents a restore.
+    if (command[0] === 'reverse' && command[1] === '--remove')
+      connection?.reverses.delete(command[2] ?? '');
     const socketSpec = socket();
     const argv = serializeAndroidAdbInvocation({
       target: { ...selected, hostGlobals: ['-L', socketSpec] },
@@ -105,20 +108,21 @@ export function createAdbProvider(
       const { argv, command } = route(args, options?.serverPort);
       const run = () => runCmd(adb, argv, { ...options, env: childEnv });
       const terminal = () => withoutCommandExecutorOverride(run);
-      const shell = DEVICE_SHELL_COMMANDS.has(command[0] ?? '');
-      const drops = connection?.drops;
+      const link = connection?.link;
+      const failureOf = (outcome: { exitCode?: unknown; stderr?: unknown }) =>
+        transportFailure(command, outcome, connection?.link !== link);
       try {
         const result = await withCommandHost(scope, terminal);
-        if (result.exitCode !== 0 && connection?.drops !== drops)
-          return { ...result, failure: CONNECTION_DROPPED };
-        if (connection && result.exitCode === 0) recordReverse(command, connection.reverses);
-        return shell && endedWithoutExitStatus(result)
-          ? { ...result, failure: STREAM_CLOSED }
-          : result;
+        if (result.exitCode === 0) {
+          const [device, host] = command.slice(1).filter((arg) => !arg.startsWith('--'));
+          if (command[0] === 'reverse' && device && host) connection?.reverses.set(device, command);
+          return result;
+        }
+        const failure = failureOf(result);
+        return failure ? { ...result, failure } : result;
       } catch (error) {
-        if (connection?.drops !== drops) throw attachAdbFailureHint(error, CONNECTION_DROPPED);
-        if (shell && error instanceof AppError && endedWithoutExitStatus(error.details ?? {}))
-          throw attachAdbFailureHint(error, STREAM_CLOSED);
+        const failure = failureOf((error instanceof AppError && error.details) || {});
+        if (failure) throw attachAdbFailureHint(error, failure);
         if (isCommandTimeoutError(error) && command[0] === 'install') {
           error.details = {
             ...error.details,

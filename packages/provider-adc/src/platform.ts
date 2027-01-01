@@ -60,20 +60,12 @@ const permissionOtherAppUnavailable = unavailableFact(
   'ADC changes permissions only for the session app. Open the app first, and name no other app.',
 );
 
-function releaseMetroOnLease(release: () => Promise<void>) {
-  return async () => {
-    try {
-      await release();
-    } catch (error) {
-      // The reverse ends with the device connection. Other failures need a retry.
-      if (
-        !isReconnecting(error) &&
-        (!(error instanceof AppError) ||
-          error.details?.reason !== LEASE_REASONS.connectionClosed.reason)
-      )
-        throw error;
-    }
-  };
+/** The reverse ends with the device connection, so a release that finds none has nothing to retry. */
+function toleratesEndedConnection(error: unknown) {
+  if (isReconnecting(error)) return;
+  if (error instanceof AppError && error.details?.reason === LEASE_REASONS.connectionClosed.reason)
+    return;
+  throw error;
 }
 
 export async function createPlatformOwner(
@@ -291,8 +283,18 @@ export async function createPlatformOwner(
         prepareApplicationOpen: async (input) => {
           await direct.prepareApplicationOpen(input);
           return {
-            startMetroForward: async (port: number) =>
-              releaseMetroOnLease(await metro.forward(port)),
+            startMetroForward: async (port: number) => {
+              const release = await metro.forward(port);
+              // The second command also keeps a reconnect from setting the reverse again.
+              const forget = () =>
+                adb.exec(['reverse', '--remove', `tcp:${port}`], { allowFailure: true });
+              return async () => {
+                await release().catch(async (error: unknown) => {
+                  toleratesEndedConnection(error);
+                  await forget().catch(toleratesEndedConnection);
+                });
+              };
+            },
           };
         },
         openApplication: async (input) =>

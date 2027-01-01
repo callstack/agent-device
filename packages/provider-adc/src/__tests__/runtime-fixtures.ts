@@ -39,7 +39,7 @@ export function fakeTunnel(
     serial: 'localfilesystem:/test-device',
     socketSpec: 'localfilesystem:/test-server',
     connect: async () => {},
-    drops: 0,
+    link: { kind: 'ready' },
     reverses: new Map(),
     requireOnline: () => {},
     closed: new AbortController().signal,

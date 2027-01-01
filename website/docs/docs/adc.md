@@ -54,9 +54,9 @@ agent-device disconnect --session tv
 
 Use `--target mobile` for a phone. The provider verifies the workspace key at connect time, creates the lease on first use and releases it on teardown. Direct bookings have a two-hour maximum from creation. For a self-hosted ADC instance, set `ADC_API_URL` to its trusted HTTPS origin. Both connection modes verify the WebSocket endpoint against this origin.
 
-If the connection to an Android device drops, agent-device connects to the same device again for up to 30 seconds. The phone, its apps and its port forwarding stay. A connection that goes silent without closing counts as dropped after about 30 seconds.
+If the connection to an Android device drops, agent-device connects to the same device again for up to 30 seconds. The phone and its apps stay, and port forwarding is restored after the reconnect. A dead connection is noticed after 25 to 30 seconds.
 
-- **The command that the drop interrupted** fails and is never repeated, because it may have run. Take a new snapshot, then continue from what the screen shows.
+- **The command that the drop interrupted** fails. agent-device never repeats a command that changes the device, because it may have run. Take a new snapshot, then continue from what the screen shows.
 - **A command sent during the reconnect** fails with reason `adc-tunnel-reconnecting`. Wait 5 seconds, take a new snapshot, then continue.
 
 If the device does not come back, the session ends. The daemon keeps ownership of the device until ADC confirms release. An OpenHarmony session ends at the first drop.

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { adbEnvironment, adbExecutable } from './adb.ts';
+import { adbEnvironment, adbExecutable, type Reverses } from './adb.ts';
 import type { Attach } from './client.ts';
 import { prepareConnection, preparePrivateServer } from './private-server.ts';
 
@@ -24,8 +24,8 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
     get closed() {
       return connection.current.server.closed;
     },
-    get drops() {
-      return connection.current.server.drops;
+    get link() {
+      return connection.current.server.link;
     },
     get reverses() {
       return connection.current.reverses;
@@ -46,14 +46,23 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
   const clientPath = path.join(directory, 'client');
   const socketSpec = 'localfilesystem:' + clientPath;
   const serial = 'localfilesystem:' + devicePath;
-  /** The port reverses to set again on a new connection, by device endpoint. */
-  const reverses = new Map<string, string>();
-  const run = (args: string[], signal: AbortSignal, timeout?: number) =>
+  /** The `adb reverse` commands that a new connection runs again, by device endpoint. */
+  const reverses: Reverses = new Map();
+  const run = (args: readonly string[], signal: AbortSignal, timeout?: number) =>
     exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal, timeout });
-  async function resume(budget: AbortSignal) {
-    await run(['-s', serial, 'wait-for-device'], budget);
-    for (const [device, host] of reverses)
-      await run(['-s', serial, 'reverse', device, host], budget);
+  async function resume(signal: AbortSignal) {
+    await run(['-s', serial, 'wait-for-device'], signal);
+    const restored = new Set<string>();
+    for (const [device, command] of reverses) {
+      await run(['-s', serial, ...command], signal);
+      restored.add(device);
+    }
+    // A reverse can be released while it is restored.
+    const released = () => [...restored].find((device) => !reverses.has(device));
+    for (let device = released(); device; device = released()) {
+      await run(['-s', serial, 'reverse', '--remove', device], signal);
+      restored.delete(device);
+    }
   }
   // adb auto-starts a server on ECONNREFUSED. Its clients always reach this listener, even if
   // the foreground server dies. Retire the entire directory before closing the listener.
