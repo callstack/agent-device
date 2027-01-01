@@ -215,7 +215,7 @@ On BrowserStack, AWS Device Farm, and TestMu AI, `fill` replaces existing text a
 
 Use `snapshot -i` to confirm the target. If the driver does not support the `/element/active` route, `fill` refuses before tapping. Keyboard visibility alone cannot identify the element to clear. `type` remains append-only. Use `press <target>` followed by `type <text>` only when you want to append text without confirming where it lands.
 
-`--delay-ms` applies on iOS only. On Android, the driver writes the whole field at once, so `type` and `fill` send the text in one request.
+`--delay-ms` applies on iOS only. With it, `fill` sends the first character to the confirmed element and the rest to the element that has focus. On Android, the driver writes the whole field at once, so `type` and `fill` send the text in one request.
 
 ## Retrieve artifacts after close
 
