@@ -29,6 +29,21 @@ export function parseInstrumentationRecords(output: string): {
   return { status: state.status, results: state.results };
 }
 
+/**
+ * The helper's own last word. A helper that Android refuses UiAutomation cannot finish with a result,
+ * so it reports that failure as a status record.
+ */
+export function findFinalHelperRecord(
+  output: string,
+  protocol: string,
+): Record<string, string> | undefined {
+  const { results, status } = parseInstrumentationRecords(output);
+  return (
+    results.find((record) => record.agentDeviceProtocol === protocol) ??
+    status.find((record) => record.agentDeviceProtocol === protocol && record.ok === 'false')
+  );
+}
+
 function readInstrumentationRecordLine(
   line: string,
   state: AndroidInstrumentationRecordState,

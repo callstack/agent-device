@@ -8,6 +8,7 @@ import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -32,6 +33,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
   private static final int DEFAULT_MAX_DEPTH = 128;
   private static final int DEFAULT_MAX_NODES = 5_000;
   private Bundle arguments;
+  private volatile boolean uiAutomationRefused;
 
   @Override
   public void onCreate(Bundle arguments) {
@@ -203,7 +205,8 @@ public final class SnapshotInstrumentation extends Instrumentation {
           + (android.os.Build.VERSION.SDK_INT >= 31 ? ",app" : ""));
       sendStatus(2, ready);
 
-      while (!Thread.currentThread().isInterrupted()) {
+      // Android does not connect a refused helper later, so the session ends after that answer.
+      while (!Thread.currentThread().isInterrupted() && !uiAutomationRefused) {
         try (LocalSocket socket = server.accept()) {
           // Positive peer identity first: a peer that is not adbd, or whose credentials cannot be
           // read at all, is rejected before any command byte is read or any response is written.
@@ -378,6 +381,13 @@ public final class SnapshotInstrumentation extends Instrumentation {
   }
 
   private void finishSafely(int resultCode, Bundle result) {
+    if (uiAutomationRefused) {
+      // After a refusal, finish() always throws "while connecting", so its result would be lost in a
+      // crash. A status reaches the host before the process ends.
+      sendStatus(resultCode, result);
+      Process.killProcess(Process.myPid());
+      return;
+    }
     RuntimeException lastError = null;
     for (int attempt = 0; attempt < 100; attempt += 1) {
       try {
@@ -475,7 +485,9 @@ public final class SnapshotInstrumentation extends Instrumentation {
     try {
       return BoundedUiAutomationConnection.await(this::tryGetConnectedUiAutomation, timeoutMs);
     } catch (IllegalStateException error) {
-      throw UiAutomationHeldException.typed(error);
+      IllegalStateException typed = UiAutomationHeldException.typed(error);
+      uiAutomationRefused = typed instanceof UiAutomationHeldException;
+      throw typed;
     }
   }
 

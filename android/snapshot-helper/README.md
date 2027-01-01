@@ -123,9 +123,11 @@ one snapshot. This avoids paying UiAutomation connect/teardown cost per call. Ea
 short-lived connection: the client connects, sends a single command line, reads the response, and the
 server closes that connection; the process stays alive for the next connection.
 
-Android connects one `UiAutomation` client at a time. When another tool is connected, a session command
-fails at once with `errorType=com.callstack.agentdevice.snapshothelper.UiAutomationHeldException`. The
-host then checks the device and names the other tool if it runs as instrumentation.
+Android connects one `UiAutomation` client at a time. When another client is connected, the helper
+reports `ok=false` and `errorType=com.callstack.agentdevice.snapshothelper.UiAutomationHeldException`,
+and its process ends at once, in every mode. `Instrumentation.finish()` throws after such a refusal, so
+a one-shot run sends this as an `INSTRUMENTATION_STATUS` record, not as its final result. A session
+answers the command first. The host adds the name of the other tool if it runs as instrumentation.
 
 The host owns the socket name and declares it in the launch; the helper binds it unchanged and
 refuses a name outside the `agentdevice-snapshot-helper-` namespace. The ready record repeats that

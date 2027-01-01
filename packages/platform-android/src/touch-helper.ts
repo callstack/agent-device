@@ -13,7 +13,7 @@ import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diag
 import { runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
 import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import {
-  parseInstrumentationRecords,
+  findFinalHelperRecord,
   readInstrumentationResultNumber,
 } from './instrumentation-helper.ts';
 import {
@@ -29,7 +29,6 @@ import {
   androidTouchInjectionRefusedError,
   discloseHelperTouchDispatch,
   readAndroidTouchInjectionRefusal,
-  rejectWhileUiAutomationHeld,
   runAndroidSnapshotHelperSessionTouchCommand,
   type AndroidTouchHelperAction,
 } from './snapshot-helper-session.ts';
@@ -255,7 +254,6 @@ async function readViewport(
   } catch (error) {
     // Idempotent, so a one-shot run may answer in place of this session, not of a replacement.
     if (isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
-    if (session) await rejectWhileUiAutomationHeld(session, error, { adb: prepared.adb });
     emitDiagnostic({
       level: 'warn',
       phase: 'android_touch_helper_viewport_session_fallback',
@@ -323,7 +321,14 @@ async function runOneShotTouchHelper<Result>(
       ...(options.replacing ? { replacing: options.replacing } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     },
-    async (checkAdmission) => await runOneShotTouchHelperOnRoute(options, checkAdmission),
+    async (checkAdmission) => {
+      try {
+        return await runOneShotTouchHelperOnRoute(options, checkAdmission);
+      } catch (error) {
+        const { nameAndroidUiAutomationHolder } = await import('./ui-automation-holder.ts');
+        throw await nameAndroidUiAutomationHolder(options.adb, error, options.signal);
+      }
+    },
   );
 }
 
@@ -388,9 +393,7 @@ async function runOneShotTouchHelperOnRoute<Result>(
 }
 
 export function readAndroidTouchHelperFinalRecord(output: string): Record<string, string> {
-  const finalResult = parseInstrumentationRecords(output).results.find(
-    (record) => record.agentDeviceProtocol === ANDROID_SNAPSHOT_HELPER_PROTOCOL,
-  );
+  const finalResult = findFinalHelperRecord(output, ANDROID_SNAPSHOT_HELPER_PROTOCOL);
   if (!finalResult) {
     throw new AppError(
       HELPER_NO_FINAL_RESULT,

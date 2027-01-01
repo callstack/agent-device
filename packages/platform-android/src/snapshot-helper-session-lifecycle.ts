@@ -628,11 +628,6 @@ function recordFailedSessionBackoff(params: {
   );
 }
 
-/** A failure that says nothing about the helper build must not keep it off the persistent path. */
-export function forgetAndroidSnapshotHelperSessionBackoff(identity: string): void {
-  failedSessions().delete(identity);
-}
-
 /** A reused session that answers shows its helper is not frozen, so an earlier silence is dropped. */
 export function recordAndroidSnapshotHelperReusedCapture(identity: string): void {
   silentReusedSessions().delete(identity);

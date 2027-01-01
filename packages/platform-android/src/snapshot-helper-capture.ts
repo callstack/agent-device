@@ -7,6 +7,7 @@ import {
 } from './snapshot-capture-failure-reason.ts';
 import { execFailureDetails } from '@agent-device/host-kit/command';
 import {
+  findFinalHelperRecord,
   parseInstrumentationRecords,
   readAndroidHelperStderrDiagnostic,
   readInstrumentationResultBoolean,
@@ -354,7 +355,7 @@ function readAndroidSnapshotHelperOutput(
 
 export function parseAndroidSnapshotHelperOutput(output: string): AndroidSnapshotHelperOutput {
   const records = parseInstrumentationRecords(output);
-  const finalResult = readFinalHelperResult(records.results);
+  const finalResult = readFinalHelperResult(output);
   const xml = decodeHelperXml(collectHelperChunks(records.status), finalResult);
 
   return {
@@ -383,10 +384,8 @@ function collectHelperChunks(records: Array<Record<string, string>>): AndroidSna
   return chunks;
 }
 
-function readFinalHelperResult(records: Array<Record<string, string>>): Record<string, string> {
-  const finalResult = records.find(
-    (record) => record.agentDeviceProtocol === ANDROID_SNAPSHOT_HELPER_PROTOCOL,
-  );
+function readFinalHelperResult(output: string): Record<string, string> {
+  const finalResult = findFinalHelperRecord(output, ANDROID_SNAPSHOT_HELPER_PROTOCOL);
   if (!finalResult) {
     throw new AppError('COMMAND_FAILED', 'Android snapshot helper did not return a final result');
   }
