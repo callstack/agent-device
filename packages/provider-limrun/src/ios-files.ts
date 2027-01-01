@@ -178,14 +178,14 @@ export function createLimrunSimulatorFiles(
           }),
       };
     },
-    stageFile: async (localPath, inputSignal) => {
+    stageFile: async (localPath, inputSignal, timeoutMs) => {
       const url = urlFor('files', `agent-device-${randomUUID()}${path.extname(localPath)}`);
       const remove = () =>
         operation({ requestCancellation: 'ignore', timeoutMs: 15_000 }, async (signal) => {
           const response = await request('DELETE', url, signal);
           await response.body?.cancel();
         });
-      const result = await operation({ signal: inputSignal }, async (signal) => {
+      const result = await operation({ signal: inputSignal, timeoutMs }, async (signal) => {
         const response = await request(
           'PUT',
           url,

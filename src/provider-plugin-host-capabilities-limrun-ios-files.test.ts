@@ -143,6 +143,41 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'media add stages the photo with its extension and cleans up, tool failure=%s',
+  async (fail) => {
+    const f = await fixture({
+      simctlResult: { code: fail ? 1 : 0, stdout: '', stderr: fail ? 'photo rejected' : '' },
+    });
+    const photo = path.join(f.directory, 'receipt');
+    await fs.writeFile(photo, 'photo bytes');
+    const { createAppleToolHost } = await import('./platform-runtime-apple-tool-host.ts');
+    const operations = f.runner.bindDeployment({
+      host: { appleTools: createAppleToolHost() } as unknown as PlatformRuntimeHost,
+      signal: new AbortController().signal,
+      install: async () => ({}),
+    });
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const added = operations.addMedia!({ path: photo, name: 'receipt', extension: 'jpg' });
+      if (fail) await expect(added).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      else expect(await added).toEqual({ fileName: f.storage.calls[0]?.name });
+      // The upload gets the limit of media add, not the 15 s one of a small file.
+      expect(timeout.mock.calls[0]?.[0]).toBeGreaterThan(15_000);
+    } finally {
+      timeout.mockRestore();
+    }
+    const [upload, removal] = f.storage.calls;
+    expect(upload).toMatchObject({ method: 'PUT', name: expect.stringMatching(/\.jpg$/) });
+    expect(upload!.body.toString()).toBe('photo bytes');
+    expect(vi.mocked(f.session.client.simctl).mock.calls.map(([args]) => args)).toEqual([
+      ['addmedia', 'booted', `/staging/${upload!.name}`],
+    ]);
+    expect(removal).toMatchObject({ method: 'DELETE', name: upload!.name });
+    expect(f.storage.files.size).toBe(0);
+  },
+);
+
 test('binary installed metadata uses shared Expo launch hints and explicit URL precedence', async () => {
   const f = await fixture({
     containers: {

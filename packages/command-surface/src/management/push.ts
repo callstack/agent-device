@@ -234,7 +234,7 @@ const mediaCommandFacet = defineCommandFacet({
   },
   metadata: defineFieldCommandMetadata(
     'media',
-    'Add one local JPEG or PNG photo to the gallery of an iPhone or iPad simulator, or of the main user of an Android 11 or newer phone, tablet, or emulator, so the app under test can pick it. The file content decides whether it is a photo, not its name. It never replaces a photo: on Android it gets a random id in its name, and the result names the stored file. A remote daemon receives the file as an upload. Physical iPhones, TVs, Apple Watch, desktops, web targets, and hosted provider devices refuse this command.',
+    'Add one local JPEG or PNG photo to the gallery of an iPhone or iPad simulator, or of the main user of an Android 11 or newer phone, tablet, or emulator, so the app under test can pick it. The file content decides whether it is a photo, not its name. It never replaces a photo: on Android it gets a random id in its name, and the result names the stored file. A remote daemon receives the file as an upload. Physical iPhones, TVs, Apple Watch, desktops, web targets, and hosted provider devices other than Limrun refuse this command.',
     {
       action: requiredField(enumField(['add'], 'add puts the photo in the gallery.')),
       path: requiredField(stringField('Path of the JPEG or PNG file on this computer.')),

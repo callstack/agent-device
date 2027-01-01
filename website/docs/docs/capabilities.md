@@ -334,7 +334,7 @@ What a **Yes** does not claim:
 | [Clipboard read and write](/docs/commands#clipboard) | Yes | Yes | Yes | Yes | Yes | Write only with `cmd clipboard` | No | No | Refused on Android 16 (per plugin docs) | unverified | Yes (per plugin docs) | unverified |
 | [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No | Yes | Yes | No | No | Supported by the plugin via Android broadcasts; unverified live | unverified | unverified | unverified |
-| [Add a photo to the gallery](/docs/commands#photo-gallery) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
+| [Add a photo to the gallery](/docs/commands#photo-gallery) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 
