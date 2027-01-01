@@ -461,6 +461,7 @@ const RECORDED_SCRIPT_FLAGS: ReadonlyMap<string, RecordedScriptFlags> = new Map(
 export function parseReplaySeriesFlags(
   command: string,
   args: string[],
+  quoted: readonly boolean[],
 ): { positionals: string[]; flags: SessionAction['flags'] } {
   const positionals: string[] = [];
   const flags: SessionAction['flags'] = {};
@@ -477,6 +478,10 @@ export function parseReplaySeriesFlags(
 
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
+    if (quoted[index]) {
+      positionals.push(token);
+      continue;
+    }
 
     if (isClickLikeCommand(command) && token === '--double-tap') {
       flags.doubleTap = true;
