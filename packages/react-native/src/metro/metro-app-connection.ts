@@ -1,9 +1,7 @@
-import { isRecord } from '@agent-device/kernel/record';
-import { listMetroInspectorTargets } from '../react-devtools/metro-inspector.ts';
 import type { MetroReloadEndpoints } from './metro-reload-endpoints.ts';
 
 const PEERS_TIMEOUT_MS = 500;
-const PEERS_REQUEST_ID = 'agent-device-peers';
+const PEERS_REQUEST = { version: 2, method: 'getpeers', target: 'server', id: 'agent-device' };
 
 /**
  * Whether the dev server clearly answers that no app can receive a reload: its message socket, which
@@ -11,11 +9,14 @@ const PEERS_REQUEST_ID = 'agent-device-peers';
  * answer: the React Native community server fails the request when it has a peer, and Re.Pack ignores it.
  */
 export async function hasNoConnectedApp(endpoints: MetroReloadEndpoints): Promise<boolean> {
-  if (!(await answersNoPeers(endpoints.messageSocketUrl))) return false;
-  const targets = await listMetroInspectorTargets(new URL('.', endpoints.reloadUrl)).catch(
-    () => undefined,
-  );
-  return targets?.length === 0;
+  try {
+    if (!(await answersNoPeers(endpoints.messageSocketUrl))) return false;
+    // The inspector module needs a global WebSocket to load, which an answer has just proven.
+    const { listMetroInspectorTargets } = await import('../react-devtools/metro-inspector.ts');
+    return (await listMetroInspectorTargets(endpoints.serverUrl)).length === 0;
+  } catch {
+    return false;
+  }
 }
 
 async function answersNoPeers(messageSocketUrl: string): Promise<boolean> {
@@ -27,26 +28,17 @@ async function answersNoPeers(messageSocketUrl: string): Promise<boolean> {
       resolve(noPeers);
     };
     const timer = setTimeout(() => settle(false), PEERS_TIMEOUT_MS);
-    socket.addEventListener('open', () => {
-      socket.send(
-        JSON.stringify({ version: 2, method: 'getpeers', target: 'server', id: PEERS_REQUEST_ID }),
-      );
-    });
+    socket.addEventListener('open', () => socket.send(JSON.stringify(PEERS_REQUEST)));
     socket.addEventListener('message', ({ data }) => {
-      const reply = parseReply(data);
-      if (reply?.id !== PEERS_REQUEST_ID) return;
-      settle(isRecord(reply.result) && Object.keys(reply.result).length === 0);
+      try {
+        const { version, id, error, result } = JSON.parse(String(data));
+        if (id !== PEERS_REQUEST.id) return;
+        settle(version === 2 && error === undefined && JSON.stringify(result) === '{}');
+      } catch {
+        settle(false);
+      }
     });
-    socket.addEventListener('error', () => settle(false));
+    // A failed connection closes too.
     socket.addEventListener('close', () => settle(false));
   });
-}
-
-function parseReply(data: unknown): Record<string, unknown> | undefined {
-  try {
-    const reply: unknown = JSON.parse(String(data));
-    return isRecord(reply) ? reply : undefined;
-  } catch {
-    return undefined;
-  }
 }

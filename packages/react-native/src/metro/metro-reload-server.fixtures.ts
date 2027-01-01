@@ -23,7 +23,7 @@ export function createMetroReloadTestServer(options: {
   onReload: RequestListener;
   acceptMessageUpgrade?: boolean;
   /** The server's answer to `getpeers`; without it the request gets no answer. */
-  peers?: { result: Record<string, unknown> } | { error: string };
+  peers?: { version?: number; result?: Record<string, unknown>; error?: string };
   inspectorTargets?: unknown[];
 }) {
   const acceptMessageUpgrade = options.acceptMessageUpgrade ?? true;

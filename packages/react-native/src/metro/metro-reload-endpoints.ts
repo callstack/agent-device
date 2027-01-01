@@ -18,6 +18,7 @@ export type MetroReloadTargetInput = {
 };
 
 export type MetroReloadEndpoints = {
+  serverUrl: URL;
   reloadUrl: string;
   messageSocketUrl: string;
 };
@@ -92,5 +93,19 @@ export function buildMetroReloadEndpoints(serverUrl: URL): MetroReloadEndpoints 
   const messageSocketUrl = new URL(serverUrl);
   messageSocketUrl.protocol = serverUrl.protocol === 'https:' ? 'wss:' : 'ws:';
   messageSocketUrl.pathname = `${prefix}/message`;
-  return { reloadUrl: reloadUrl.toString(), messageSocketUrl: messageSocketUrl.toString() };
+  return {
+    serverUrl,
+    reloadUrl: reloadUrl.toString(),
+    messageSocketUrl: messageSocketUrl.toString(),
+  };
+}
+
+/** The `open` flags that point an app at this dev server; only a bundle URL carries https or a mount. */
+export function metroOpenFlags(serverUrl: URL, bundleUrl: string | undefined): string {
+  if (bundleUrl && (serverUrl.protocol === 'https:' || serverUrl.pathname !== '/')) {
+    return `--bundle-url "${Object.assign(new URL(bundleUrl), { host: serverUrl.host })}"`;
+  }
+  const port = `--metro-port ${serverUrl.port || 80}`;
+  if (['localhost', '127.0.0.1', '[::1]'].includes(serverUrl.hostname)) return port;
+  return `--metro-host ${serverUrl.hostname} ${port}`;
 }

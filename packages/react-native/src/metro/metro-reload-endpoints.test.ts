@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
+  metroOpenFlags,
   isMetroTargetBound,
   parsePort,
   resolveMetroReloadEndpoints,
@@ -77,6 +78,7 @@ test('resolveMetroReloadEndpoints keeps the bundle URL mount prefix instead of c
       },
     }),
     {
+      serverUrl: new URL('http://127.0.0.1:8082'),
       reloadUrl: 'http://127.0.0.1:8082/reload',
       messageSocketUrl: 'ws://127.0.0.1:8082/message',
     },
@@ -89,6 +91,7 @@ test('resolveMetroReloadEndpoints keeps the bundle URL mount prefix instead of c
         'http://proxy.example.test/tenant-42/.expo/.virtual-metro-entry.bundle?platform=android',
     }),
     {
+      serverUrl: new URL('http://proxy.example.test/tenant-42'),
       reloadUrl: 'http://proxy.example.test/tenant-42/reload',
       messageSocketUrl: 'ws://proxy.example.test/tenant-42/message',
     },
@@ -101,6 +104,7 @@ test('resolveMetroReloadEndpoints keeps the bundle URL mount prefix instead of c
       bundleUrl: 'https://proxy.example.test/metro/runtime-1/index.bundle?platform=ios',
     }),
     {
+      serverUrl: new URL('https://proxy.example.test/metro/runtime-1'),
       reloadUrl: 'https://proxy.example.test/metro/runtime-1/reload',
       messageSocketUrl: 'wss://proxy.example.test/metro/runtime-1/message',
     },
@@ -112,8 +116,21 @@ test('resolveMetroReloadEndpoints keeps the bundle URL mount prefix instead of c
       bundleUrl: 'http://127.0.0.1:8081/index.bundle?platform=ios',
     }),
     {
+      serverUrl: new URL('http://127.0.0.1:8081'),
       reloadUrl: 'http://127.0.0.1:8081/reload',
       messageSocketUrl: 'ws://127.0.0.1:8081/message',
     },
   );
+});
+
+test.each([
+  ['http://localhost:8081', undefined, '--metro-port 8081'],
+  ['http://10.0.0.5:8082', undefined, '--metro-host 10.0.0.5 --metro-port 8082'],
+  [
+    'https://metro.example/runtime-1',
+    'https://metro.example/runtime-1/index.bundle?platform=ios',
+    '--bundle-url "https://metro.example/runtime-1/index.bundle?platform=ios"',
+  ],
+])('metroOpenFlags names the dev server %s', (serverUrl, bundleUrl, flags) => {
+  assert.equal(metroOpenFlags(new URL(serverUrl), bundleUrl), flags);
 });
