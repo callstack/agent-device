@@ -14,8 +14,9 @@ const ATTACH_BUDGET_MS = 45_000;
  */
 export async function awaitLimrunAttach<Client extends { disconnect(): void }>(
   connecting: Promise<Client>,
+  options?: { holdsProcess?: boolean },
 ): Promise<Client> {
-  const answer = await awaitLimrunWithinBudget(connecting, ATTACH_BUDGET_MS);
+  const answer = await awaitLimrunWithinBudget(connecting, ATTACH_BUDGET_MS, options);
   if (answer.ok) return answer.value;
   if ('rejected' in answer) throw answer.error;
   // A connection that still opens would keep a device awake that nothing uses.

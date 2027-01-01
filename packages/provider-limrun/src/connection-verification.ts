@@ -130,7 +130,9 @@ async function verifyAttachedInstance(
   const platformName = android ? 'Android' : 'iOS';
   let model: string | undefined;
   try {
-    const client = await (android ? awaitLimrunAttach(connecting) : connecting);
+    const client = await (android
+      ? awaitLimrunAttach(connecting, { holdsProcess: true })
+      : connecting);
     model = client.deviceInfo?.model;
     client.disconnect();
   } catch {
