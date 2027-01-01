@@ -463,17 +463,21 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
+          xctestrun=("$AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH"/Build/Products/*iphonesimulator*.xctestrun)
+          if [ "${#xctestrun[@]}" -ne 1 ]; then
+            echo "Expected one xctestrun, found ${#xctestrun[@]}: ${xctestrun[*]}" >&2
+            exit 1
+          fi
           node scripts/package-apple-runner-source.mjs
           node --experimental-strip-types scripts/package-ios-local-runner.mjs \
-            "$VERSION" "$AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH" \
-            "$AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH"/Build/Products/*iphonesimulator*.xctestrun \
-            .tmp/release-assets
+            "$VERSION" "$AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH" "${xctestrun[0]}" \
+            "$RUNNER_TEMP/release-assets"
 
       - name: Upload packaged runner
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: xcode-26-runner-${{ matrix.xcode }}
-          path: .tmp/release-assets/
+          path: ${{ runner.temp }}/release-assets/
           compression-level: 0
           if-no-files-found: error
           overwrite: true

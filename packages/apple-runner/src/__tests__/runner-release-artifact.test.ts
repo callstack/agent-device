@@ -193,3 +193,64 @@ it('cancels a stalled archive download with its request', async () => {
   ).rejects.toBe(canceled);
   expect(fs.readdirSync(derived)).toEqual([]);
 });
+
+it.each([
+  { stalled: 'manifest', limitMs: 2_500, calls: 1 },
+  { stalled: 'archive', limitMs: 15_000, calls: 2 },
+])('gives up on a stalled $stalled after $limitMs ms', async ({ stalled, limitMs, calls }) => {
+  const derived = await makeScratchDir();
+  const extractRunnerReleaseArchive = vi.fn();
+  appleRunnerTestHost.update({ readHostCpuArchSync: () => 'arm64', extractRunnerReleaseArchive });
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  // Fake timers do not drive the native AbortSignal.timeout.
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const timeout = new AbortController();
+    setTimeout(() => timeout.abort(new DOMException('timed out', 'TimeoutError')), ms);
+    return timeout.signal;
+  });
+  const stallStarted = Promise.withResolvers<void>();
+  const fetch = vi.fn(async (url: string, { signal }: { signal: AbortSignal }) => {
+    if (stalled === 'archive' && url.endsWith('.manifest.json')) {
+      return Response.json({
+        ...expectedCacheMetadata,
+        version: expectedCacheMetadata.packageVersion,
+        architecture: 'arm64',
+        sha256: 'a'.repeat(64),
+        xctestrun: 'runner.xctestrun',
+      });
+    }
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1]));
+        signal.addEventListener('abort', () => controller.error(signal.reason));
+        stallStarted.resolve();
+      },
+    });
+    return new Response(body);
+  });
+  vi.stubGlobal('fetch', fetch);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const owner = new AbortController();
+  const settled = vi.fn();
+  const result = resolveReleasedXctestrunArtifact({
+    derived,
+    expectedCacheMetadata,
+    options: { budget: { signal: owner.signal } },
+    assertAdmitted: () => {},
+  }).finally(settled);
+  await stallStarted.promise;
+  await vi.advanceTimersByTimeAsync(limitMs - 1);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+
+  await expect(result).resolves.toBeNull();
+  expect(owner.signal.aborted).toBe(false);
+  expect(fetch).toHaveBeenCalledTimes(calls);
+  expect(extractRunnerReleaseArchive).not.toHaveBeenCalled();
+  expect(fs.readdirSync(derived)).toEqual([]);
+});
