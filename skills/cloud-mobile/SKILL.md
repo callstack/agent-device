@@ -1,93 +1,30 @@
 ---
 name: cloud-mobile
-description: Use one hosted iOS simulator or Android emulator when requested or when no suitable local device is available, such as iOS from Linux without a Mac. Use DeviceRouter for hosted testing. Skip local-only requests and generic app testing. For parallel or multi-device tests, use swarm-verify.
+description: Use one hosted iOS simulator or Android emulator through DeviceRouter when requested or when no suitable local device is available, such as testing iOS from Linux without a Mac. Skip local-only requests and generic mobile testing. For parallel tests, use swarm-verify.
 allowed-tools: Bash(agent-device:*)
 ---
 
 # One hosted mobile device
 
-If the user requests parallel or multi-device testing, use `swarm-verify`. If it is missing, share the [setup guide](https://agent-device.dev/docs/agent-setup#test-apps-in-parallel). Do not install it automatically.
+- Prefer a suitable local device unless the user requests hosting. Respect local-only requests. For multiple devices, use `swarm-verify`.
+- Check the simulator `.app` and bundle ID or the Android APK and package name. Reject device IPAs. Without a build, offer a Settings check.
+- For a dry run, report prerequisites and stop before sign-in, upload or booking.
+- Run each command separately. Read `agent-device help remote`. If sign-in is needed, ask the user to run `agent-device auth login`. Never request secrets.
 
-For a plan or dry run, check the build and explain the prerequisites. Stop before sign-in, upload or booking.
+## Choose and book once
 
-## Check the target
-
-Run each command separately with the trusted CLI. Replace placeholders with actual values.
-
-```bash
-agent-device help remote
-```
-
-- Get approval before switching to paid cloud, changing provider, signing in or uploading a build. Never request or print secrets. Never top up the account.
-- For iOS, verify a Simulator `.app` and bundle ID. Reject a device IPA. For Android, verify an APK and package name.
-- Without a build, offer a Settings smoke test. Confirm this scope before booking.
+- Run `agent-device connect cloud list --platform <platform> --live --json`. Skip unavailable offers and offers without `book`.
+- Use the offer’s `book` flags. Add `--platform` if missing. Never infer `--os` from the display. For a build, require `--needs app-install`.
+- Show the provider, rate, billing units and estimated cost. If the offer uses the user’s own provider key, the provider bills separately.
+- Pick a unique name. Check `agent-device session list` and `agent-device connection status --session <name> --json`. Proceed only if unused and disconnected.
+- Verify user approval for the provider, any upload, duration and exact USD cap. If approval is missing or the duration is under five minutes, stop. Never round up, top up, replace a session or rebook.
 
 ```bash
-agent-device connect cloud list --platform "$platform" --live --json
+agent-device connect cloud <book flags> --session <name> --max-minutes <minutes> --max-usd <cap> --no-login --json
 ```
 
-Choose an available offer that matches the platform, device, OS and required capabilities. For a build, require `app-install`. Show the provider, rate, billing units and estimated cost. Get approval for the duration and exact USD cap. If the time limit is below five minutes, stop. Never round up or rebook automatically.
+## Verify and release
 
-## Book once
-
-Choose a unique random session name. Use it on every session command.
-
-```bash
-agent-device session list
-agent-device connection status --session "$name" --json
-```
-
-Proceed only if the name is unused and status confirms it is disconnected. If ownership is uncertain, leave the session alone. Use the approved offer. Set `build` to the approved file path or leave it empty for Settings. Set `os` only if the offer specifies a version.
-
-```bash
-options=()
-if [[ -n "${os:-}" ]]; then options+=(--os "$os"); fi
-if [[ -n "${build:-}" ]]; then options+=(--needs app-install); fi
-```
-
-Substitute the resulting flags directly if commands run in separate shells.
-Before booking, verify that the user approved this provider, duration and exact USD cap. If approval is missing or the duration is under five minutes, stop.
-
-```bash
-agent-device connect cloud --platform "$platform" --vendor "$vendor" --device "$device" "${options[@]}" --session "$name" --max-minutes "$minutes" --max-usd "$cap" --no-login --json
-```
-
-Save `data.cloudSessionId` from the connect result as `cloudSessionId` if present. If connect fails or does not confirm `ready: true`, go directly to cleanup.
-
-## Verify
-
-For an approved build upload, run these commands. If install fails, go directly to cleanup.
-
-```bash
-agent-device install "$appId" "$build" --session "$name"
-agent-device open "$appId" --session "$name"
-```
-
-For the smoke test, skip installation and open Settings instead.
-
-```bash
-agent-device open Settings --session "$name"
-```
-
-If open fails, go directly to cleanup. Check the requested behavior with a fresh snapshot. Save evidence before the deadline.
-
-```bash
-agent-device snapshot -i --session "$name"
-agent-device screenshot --session "$name"
-```
-
-## Clean up
-
-If you opened an app, run `agent-device close --session "$name"`. For every booking attempt you own, disconnect even after interruption, connect failure or close failure.
-
-```bash
-agent-device disconnect --session "$name" --json
-```
-
-If release is unconfirmed, alert the user immediately and retry disconnect with the same account. If disconnect omits the charge and you have the cloud session ID, check the cost with the same account. For a provisional charge, wait until `finalBy` before checking again.
-
-```bash
-agent-device connection cost "$cloudSessionId" --json
-```
-
-Report the device, result, redacted evidence paths, release status and cost. Mark provisional or unknown charges.
+- Save `data.cloudSessionId` when available. Only after `ready: true`, install and open the approved build or open Settings. Use `--session <name>` on every device command. Check the requested behavior and save a screenshot.
+- On success, failure or interruption, run `agent-device disconnect --session <name> --json` for your own booking attempt. If `released: false`, the stop is pending even on exit code zero. Alert the user and retry disconnect with the same account.
+- If the charge is missing, run `agent-device connection cost <cloud-session-id> --json` with the saved ID. Recheck provisional charges after `finalBy`. Report the result, evidence path, release status and cost, marking unknown or provisional amounts.
