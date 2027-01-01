@@ -24,6 +24,7 @@ function adc(): ProviderAgentDevicePlugin {
             supportsDirectPortReverse: false,
             usesCloudWebDriverLease: false,
             holdsCloudDevice: true,
+            keepsIdleBookedDevice: true,
           },
           resolve({ flags, env }) {
             credentials(env);

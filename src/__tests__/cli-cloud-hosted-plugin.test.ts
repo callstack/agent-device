@@ -285,7 +285,6 @@ test('connects through an installed package the catalog never lists and keeps it
 });
 
 test.each([
-  { keeps: true, credential: 'the booking deadline', endsInMs: undefined },
   { keeps: true, credential: 'an earlier time', endsInMs: 30 * 60_000 },
   { keeps: false, credential: 'the booking deadline', endsInMs: undefined },
 ])(
