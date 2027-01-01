@@ -364,6 +364,7 @@ export function sendAndroidSnapshotHelperSessionCommand(
             port,
             reason: SNAPSHOT_HELPER_SESSION_REASONS.exchangeFailed.reason,
             dispatched: 'unknown',
+            hint: 'The command may have run. Take a new snapshot, then continue from what the screen shows. Do not repeat the command before you look.',
           },
           cause,
         ),

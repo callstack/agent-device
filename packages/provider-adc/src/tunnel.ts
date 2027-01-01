@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { adbEnvironment, adbExecutable } from './adb.ts';
+import { adbEnvironment, adbExecutable, type Reverses } from './adb.ts';
 import type { Attach } from './client.ts';
 import { prepareConnection, preparePrivateServer } from './private-server.ts';
 
@@ -24,6 +24,13 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
     get closed() {
       return connection.current.server.closed;
     },
+    get link() {
+      return connection.current.server.link;
+    },
+    get reverses() {
+      return connection.current.reverses;
+    },
+    requireOnline: () => connection.current.server.requireOnline(),
     connect: connection.connect,
     close: connection.close,
   };
@@ -33,22 +40,37 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
   const server = preparePrivateServer(access, signal);
-  const { directory, relay, fault, lose, track } = server;
+  const { directory, relay, lose, track } = server;
   const devicePath = path.join(directory, 'device');
   const serverPath = path.join(directory, 'server');
   const clientPath = path.join(directory, 'client');
   const socketSpec = 'localfilesystem:' + clientPath;
   const serial = 'localfilesystem:' + devicePath;
+  const reverses: Reverses = new Map();
+  const run = (args: readonly string[], signal: AbortSignal, timeout?: number) =>
+    exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal, timeout });
+  async function resume(signal: AbortSignal) {
+    await run(['-s', serial, 'wait-for-device'], signal);
+    const restored = new Set<string>();
+    for (const [device, command] of reverses) {
+      await run(['-s', serial, ...command], signal);
+      restored.add(device);
+    }
+    // A reverse can be released while it is restored.
+    const released = () => [...restored].find((device) => !reverses.has(device));
+    for (let device = released(); device; device = released()) {
+      await run(['-s', serial, 'reverse', '--remove', device], signal);
+      restored.delete(device);
+    }
+  }
   // adb auto-starts a server on ECONNREFUSED. Its clients always reach this listener, even if
   // the foreground server dies. Retire the entire directory before closing the listener.
   const control = createServer((socket) => {
     track(socket);
     const upstream = createConnection(serverPath);
     track(upstream);
-    upstream.on('error', () => {
-      socket.destroy();
-      fault();
-    });
+    // Ends this client only. A busy server can refuse one too. The supervisor reports a server exit.
+    upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
     upstream.on('close', () => socket.destroy());
     socket.on('close', () => upstream.destroy());
@@ -71,19 +93,18 @@ function prepareAttempt(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSig
       // ADB pipelines writes only when the device also advertises delayed_ack.
       env: { ...childEnv, ADB_BURST_MODE: '1' },
     };
-    await server.start('ADB', command, timeout, async (budget) => {
-      const run = (args: string[]) =>
-        exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal: budget, timeout: 15_000 });
-      await run(['connect', serial]);
+    async function connect(budget: AbortSignal) {
+      await run(['connect', serial], budget, 15_000);
       try {
-        await run(['-s', serial, 'wait-for-device']);
-        const { stdout } = await run(['-s', serial, 'get-state']);
+        await run(['-s', serial, 'wait-for-device'], budget, 15_000);
+        const { stdout } = await run(['-s', serial, 'get-state'], budget, 15_000);
         if (stdout.trim() !== 'device') lose('device not ready');
       } catch (error) {
         if (!budget.aborted) lose('device not ready');
         throw error;
       }
-    });
+    }
+    await server.start('ADB', command, timeout, connect, resume);
   }
-  return { server, serial, socketSpec, open };
+  return { server, serial, socketSpec, reverses, open };
 }
