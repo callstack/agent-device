@@ -66,13 +66,10 @@ export async function createLimrunIosSession(
   // The wrapper is loaded here, not imported: the runtime façade keeps its merge-base eager closure
   // (ADR-0027).
   const { connectLimrunInstanceClient } = await import('./instance-error-scrubbing.ts');
-  const connecting = connectLimrunInstanceClient(createIosInstanceClient, {
+  const client = await connectLimrunInstanceClient(createIosInstanceClient, {
     apiUrl: options.apiUrl,
     token: options.token,
   });
-  const client = await (options.ownership === 'attached'
-    ? (await import('./attach-instance.ts')).awaitLimrunAttach(connecting)
-    : connecting);
   try {
     const { model, osVersion } = client.deviceInfo;
     const appleOs = model.startsWith('Apple Watch')

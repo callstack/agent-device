@@ -208,22 +208,6 @@ export function daemonShuttingDownResponse(): DaemonResponse {
   };
 }
 
-/** The answer to a request that outlived the shutdown drain. */
-export function daemonAbandonedRequestResponse(): DaemonResponse {
-  return {
-    ok: false,
-    error: {
-      code: 'COMMAND_FAILED',
-      message: 'The daemon stopped before this command finished.',
-      hint: 'Run agent-device connection status if you booked the device: the booking may have ended. Otherwise check the device and run the command again.',
-      details: {
-        reason: DAEMON_LIFECYCLE_REASONS.requestAbandoned.reason,
-        dispatched: 'unknown',
-      },
-    },
-  };
-}
-
 export function createDaemonLifecycleAdmission(params: {
   token: string;
   identity: DaemonLifecycleFence;

@@ -51,13 +51,11 @@ import {
   type ShutdownReport,
   type StartupRollback,
 } from './server-shutdown.ts';
-import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonInvokeFn } from '../../core/daemon-request.ts';
 import type { SessionRef } from '../../core/session-state.ts';
 import {
   createDaemonIdleReap,
   createDaemonLifecycleAdmission,
-  daemonAbandonedRequestResponse,
 } from '../../sessions/server/daemon-idle-reap.ts';
 import { withDaemonDiagnosticsScope } from '@agent-device/daemon-contracts/daemon-diagnostics-scope';
 import { createSessionIdleExpiry } from './daemon-session-idle-expiry.ts';
@@ -108,8 +106,6 @@ const DAEMON_PROVIDER_RELEASE_DRAIN_TIMEOUT_MS = 2_000;
 // A handler that ignores cancellation must not hold `close()` forever; past this it is reported
 // abandoned and the registration stays held while the process lives.
 const DAEMON_REQUEST_DRAIN_TIMEOUT_MS = 5_000;
-// Time for the answer to an abandoned request to reach its client before its connection is cut.
-const DAEMON_ABANDONED_REPLY_GRACE_MS = 500;
 // An orphaned `simctl recordVideo` releases the host-wide recording lock only after it finishes
 // finalizing on SIGINT; force-killing it sooner leaves every later recording failing with EBUSY
 // (#2170). Bound the grace to the recorder purpose, so daemon startup stays under the client budget.
@@ -564,7 +560,7 @@ async function startDaemonRuntimeOnHost(
 
   // Reaps this daemon process when it sits fully idle (no open sessions, no
   // in-flight requests, no active recording) past AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS.
-  const inFlightRequests = new Map<ReturnType<DaemonInvokeFn>, (reply: DaemonResponse) => void>();
+  const inFlightRequests = new Set<ReturnType<DaemonInvokeFn>>();
   // Who owns this process decides what it publishes and which lifecycle request it answers. A host
   // that starts the runtime passes `embedded`; the daemon executable leaves it detached.
   const ownership = options.ownership ?? 'detached';
@@ -604,11 +600,9 @@ async function startDaemonRuntimeOnHost(
   const handleRequest: DaemonInvokeFn = lifecycleAdmission.admit(async (req) => {
     idleReap.cancel();
     const dispatch = runtimeState.run(() => dispatchRequest(req));
-    const reply = Promise.withResolvers<DaemonResponse>();
-    inFlightRequests.set(dispatch, reply.resolve);
-    dispatch.then(reply.resolve, reply.reject);
+    inFlightRequests.add(dispatch);
     try {
-      return await reply.promise;
+      return await dispatch;
     } finally {
       inFlightRequests.delete(dispatch);
       idleReap.noteActivity();
@@ -774,7 +768,7 @@ async function startDaemonRuntimeOnHost(
     if (total === 0) return { drained: 0, abandoned: 0 };
     cancelAllRequests();
     const outcome = await settleWithin(
-      () => Promise.allSettled(inFlightRequests.keys()).then(() => 'drained' as const),
+      () => Promise.allSettled(inFlightRequests).then(() => 'drained' as const),
       requestDrainTimeoutMs,
     );
     abandonedRequests = outcome.kind === 'settled' ? 0 : inFlightRequests.size;
@@ -783,7 +777,6 @@ async function startDaemonRuntimeOnHost(
         abandoned: abandonedRequests,
         budgetMs: requestDrainTimeoutMs,
       });
-      for (const reply of inFlightRequests.values()) reply(daemonAbandonedRequestResponse());
     }
     return { drained: total - abandonedRequests, abandoned: abandonedRequests };
   };
@@ -796,10 +789,7 @@ async function startDaemonRuntimeOnHost(
     clearInterval(leaseExpirySweep);
     stopMetadataLossWatch();
     // Close uncooperative connections within the request drain budget.
-    const serversClosed = closeDaemonServers(
-      servers,
-      requestDrainTimeoutMs + DAEMON_ABANDONED_REPLY_GRACE_MS,
-    );
+    const serversClosed = closeDaemonServers(servers, requestDrainTimeoutMs);
     if (closeOptions.cause) await emitFatalDiagnostic(closeOptions.cause);
     const requests = await drainInFlightRequests();
     await serversClosed;

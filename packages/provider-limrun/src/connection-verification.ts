@@ -3,6 +3,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { ProviderConnectionVerification } from '@agent-device/contracts/remote';
 import type { LimrunIosModel } from './device.ts';
 import type { LimrunInstanceAccess } from './instance-access.ts';
+import { awaitLimrunAttach } from './attach-instance.ts';
 import { readErrorStatus } from './error-text.ts';
 import {
   LIMRUN_INSTANCE_PROBE_OPTIONS,
@@ -129,7 +130,7 @@ async function verifyAttachedInstance(
   const platformName = android ? 'Android' : 'iOS';
   let model: string | undefined;
   try {
-    const client = await connecting;
+    const client = await (android ? awaitLimrunAttach(connecting) : connecting);
     model = client.deviceInfo?.model;
     client.disconnect();
   } catch {
