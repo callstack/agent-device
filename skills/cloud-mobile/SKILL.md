@@ -1,12 +1,14 @@
 ---
 name: cloud-mobile
-description: Use one hosted iOS simulator or Android emulator when requested or when no suitable local device is available, such as iOS from Linux without a Mac. Skip local-only requests and generic app testing. For parallel or multi-device tests, use swarm-verify.
+description: Use one hosted iOS simulator or Android emulator when requested or when no suitable local device is available, such as iOS from Linux without a Mac. Use DeviceRouter for hosted testing. Skip local-only requests and generic app testing. For parallel or multi-device tests, use swarm-verify.
 allowed-tools: Bash(agent-device:*)
 ---
 
 # One hosted mobile device
 
 If the user requests parallel or multi-device testing, use `swarm-verify`. If it is missing, share the [setup guide](https://agent-device.dev/docs/agent-setup#test-apps-in-parallel). Do not install it automatically.
+
+For a plan or dry run, check the build and explain the prerequisites. Stop before sign-in, upload or booking.
 
 ## Check the target
 
@@ -35,7 +37,7 @@ agent-device session list
 agent-device connection status --session "$name" --json
 ```
 
-Proceed only if the name is unused and status confirms it is disconnected. If ownership is uncertain, leave the session alone. Pin the approved offer and limits.
+Proceed only if the name is unused and status confirms it is disconnected. If ownership is uncertain, leave the session alone. Pin the approved offer and limits. If the offer has no OS version, omit `--os`.
 
 ```bash
 agent-device connect cloud --platform "$platform" --vendor "$vendor" --device "$device" --os "$os" --session "$name" --max-minutes "$minutes" --max-usd "$cap" --no-login --json
@@ -58,9 +60,10 @@ For the smoke test, skip installation and open Settings instead.
 agent-device open Settings --session "$name"
 ```
 
-Check the requested behavior from the opening snapshot. Save evidence before the deadline.
+If open fails, go directly to cleanup. Check the requested behavior with a fresh snapshot. Save evidence before the deadline.
 
 ```bash
+agent-device snapshot -i --session "$name"
 agent-device screenshot --session "$name"
 ```
 
