@@ -1012,6 +1012,7 @@ These reasons can come from more than one command.
 | `daemon-instance-mismatch` | The request names a different daemon instance than the one answering it. |
 | `daemon-owner-embedded` | A live host process owns this daemon and ends it through its own `close()`. |
 | `daemon_shutting_down` | The daemon has begun to leave, so it refuses every new request; retry against a new daemon. |
+| `daemon_request_abandoned` | The daemon stopped while it still worked on this request, so the outcome is unknown. |
 | `daemon-startup-failed` | Startup failed while this request waited for recovery. |
 | `daemon-owner-unrecognized` | The daemon record states an owner this build cannot prove, so `daemon stop` signaled nothing and a client did not replace that daemon. Stop the process by its own means and remove its daemon.json, or update agent-device if a newer build wrote the record. |
 | `daemon_retirement_unconfirmed` | A daemon was asked to retire, by `daemon stop`, by a client replacing it, or by cleanup after a replay, and the retirement could not be confirmed: its ownership, lock, record or cleanup stayed unresolved. `details.retirement` says which; state and diagnostics stay in the state directory. |

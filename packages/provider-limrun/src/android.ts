@@ -88,11 +88,14 @@ export async function createLimrunAndroidSession(
   // The wrapper is loaded here, not imported: the runtime façade keeps its merge-base eager closure
   // (ADR-0027), and this is one of the two routes that builds an instance client.
   const { connectLimrunInstanceClient } = await import('./instance-error-scrubbing.ts');
-  const client = await connectLimrunInstanceClient(createAndroidInstanceClient, {
+  const connecting = connectLimrunInstanceClient(createAndroidInstanceClient, {
     apiUrl: options.apiUrl,
     adbUrl: options.adbUrl,
     token: options.token,
   });
+  const client = await (options.ownership === 'attached'
+    ? (await import('./attach-instance.ts')).awaitLimrunAttach(connecting)
+    : connecting);
   const session: LimrunAndroidAdbSession = {
     platform: 'android',
     lease: options.lease,

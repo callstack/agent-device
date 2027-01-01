@@ -396,6 +396,8 @@ export const DAEMON_LIFECYCLE_REASONS = {
   ownerEmbedded: { reason: 'daemon-owner-embedded' },
   // The daemon has begun to leave, so it refuses every new request; retry against a new daemon.
   shuttingDown: { reason: 'daemon_shutting_down' },
+  // The daemon stopped while it still worked on this request, so the outcome is unknown.
+  requestAbandoned: { reason: 'daemon_request_abandoned' },
   // Startup failed while this request waited for recovery.
   startupFailed: { reason: 'daemon-startup-failed' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;

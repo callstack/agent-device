@@ -75,7 +75,7 @@ test('a request that ignores cancellation is abandoned at the drain budget and k
       method: 'agent_device.command',
       params: { command: 'devices', meta: { requestId: 'hung-1' } },
     }),
-  }).catch(() => undefined);
+  });
   await vi.waitFor(() => expect(reached).toHaveBeenCalled(), { timeout: 10_000 });
 
   const report = await runtime.close();
@@ -84,7 +84,8 @@ test('a request that ignores cancellation is abandoned at the drain budget and k
   expect(fs.existsSync(paths.infoPath)).toBe(true);
   // A close nobody scoped for diagnostics (a signal, the idle reap) still leaves its record.
   expect(fs.readFileSync(paths.logPath, 'utf8')).toContain('daemon_shutdown_requests_abandoned');
-  await hung;
+  // The waiting client gets a typed answer, not a closed connection.
+  expect(JSON.stringify(await (await hung).json())).toContain('daemon_request_abandoned');
 });
 
 test('a plugin that never finishes shutting down is reported pending at the budget', async () => {
