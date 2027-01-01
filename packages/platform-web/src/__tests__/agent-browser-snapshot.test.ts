@@ -3,6 +3,39 @@ import { describe, expect, test } from 'vitest';
 import { normalizeAgentBrowserSnapshot } from '../agent-browser-snapshot.ts';
 
 describe('normalizeAgentBrowserSnapshot', () => {
+  test('keeps the ref and the states of an element the backend calls clickable, focusable or editable', async () => {
+    const result = await normalizeAgentBrowserSnapshot({
+      snapshot: [
+        '- grid',
+        '  - gridcell "Alpha" [selected, ref=e8] focusable [tabindex]',
+        '- generic [ref=e2] clickable [cursor:pointer, onclick]',
+        '  - StaticText "Open card"',
+        '- generic [ref=e5] editable [contenteditable]: Draft text',
+        '- row [ref=e6] clickable [cursor:pointer, onclick]',
+      ].join('\n'),
+      refs: {
+        e2: { role: 'generic' },
+        e5: { role: 'generic' },
+        e6: { role: 'row' },
+        e8: { name: 'Alpha', role: 'gridcell' },
+      },
+    });
+    expect(
+      result.nodes.map(({ ref, label, value, selected, parentIndex }) => ({
+        ref,
+        text: label ?? value,
+        selected,
+        parentIndex,
+      })),
+    ).toEqual([
+      { ref: 'e8', text: 'Alpha', selected: true, parentIndex: undefined },
+      { ref: 'e2', text: undefined, selected: undefined, parentIndex: undefined },
+      { ref: undefined, text: 'Open card', selected: undefined, parentIndex: 1 },
+      { ref: 'e5', text: 'Draft text', selected: undefined, parentIndex: undefined },
+      { ref: 'e6', text: undefined, selected: undefined, parentIndex: undefined },
+    ]);
+  });
+
   test('reads only explicit checked states from the ref annotation', async () => {
     const result = await normalizeAgentBrowserSnapshot({
       snapshot: [

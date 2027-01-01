@@ -506,8 +506,14 @@ function stripQuotedText(line: string): string {
   return line.replaceAll(/"(?:[^"\\]|\\.)*"/g, '""').replaceAll(/'(?:[^'\\]|\\.)*'/g, "''");
 }
 
+/**
+ * The bracket that holds the ref and the states. The backend says why it gave a ref to an element
+ * without an interactive role in a second bracket: `generic [ref=e2] clickable [cursor:pointer]`.
+ */
 function extractNodeAnnotation(line: string): string | undefined {
-  return stripQuotedText(line).match(/\[([^\]]*\bref\s*=\s*['"]?@?e\d+[^\]]*)\]\s*(?=:|$)/i)?.[1];
+  return stripQuotedText(line).match(
+    /\[([^\]]*\bref\s*=\s*['"]?@?e\d+[^\]]*)\]\s*(?:[a-z]+\s*\[[^\]]*\]\s*)?(?=:|$)/i,
+  )?.[1];
 }
 
 function normalizeBrowserRef(value: string | undefined): string | null {
