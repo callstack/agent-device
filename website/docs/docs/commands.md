@@ -1159,7 +1159,7 @@ agent-device click <x y|@ref|@ref,...|selector>
 | `--hold-ms <ms>` | Press or gesture tap hold duration for each iteration; for gesture pan, the hold before the move |
 | `--jitter-px <n>` | Deterministic per-axis coordinate jitter in pixels |
 | `--double-tap` | Use double-tap gesture per press iteration |
-| `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
+| `--verify` | Return an AX digest and node counts. With a baseline, changedFromBefore also checks control states and values outside text fields |
 | `--button primary\|secondary\|middle` | Click: choose mouse button (middle reserved for future macOS support) |
 
 Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
@@ -1187,7 +1187,7 @@ Aliases: `tap`.
 | `--hold-ms <ms>` | Press or gesture tap hold duration for each iteration; for gesture pan, the hold before the move |
 | `--jitter-px <n>` | Deterministic per-axis coordinate jitter in pixels |
 | `--double-tap` | Use double-tap gesture per press iteration |
-| `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
+| `--verify` | Return an AX digest and node counts. With a baseline, changedFromBefore also checks control states and values outside text fields |
 
 Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
@@ -1250,6 +1250,8 @@ agent-device gesture tap 80 300 200 450 --count 20 --pause-ms 100 # repeated two
 
 A successful `click` or `press` means the action was sent to where the command found the target. It does not confirm that the element received it or that the screen changed. When the next step depends on it, add `--verify` (reports `changedFromBefore`), add `--settle` (returns the diff once the UI goes quiet), or follow with `wait <selector>`. Before you retry a failed interaction, see [Retry after a failed command](#retry-after-a-failed-command).
 
+With `--verify`, `evidence.changedFromBefore` can be `true` even when the digest stays the same. The digest covers node types, labels and identifiers. Verification also checks control states (`checked`, `selected`, `enabled`) and values outside text fields. A switch flipping or a slider moving counts. So does an unrelated change such as a progress bar advancing. A surface transition reports `true` without comparing nodes. Without a baseline, the field is absent.
+
 `--settle` reads the tree in the same view as the refs you last read: the full tree after `snapshot`, the interactive view after `snapshot -i`.
 
 On iOS Simulator, the default simulator snapshot includes the prediction strip in the measured keyboard area when it sits directly above the keys. A press by ref or selector on a row behind the strip fails with `tap_keyboard_occludes_target`. A raw-coordinate press still dispatches. If the last snapshot places the point behind the keyboard and outside its known controls, the command warns you.
@@ -1291,7 +1293,7 @@ agent-device fill <x> <y> <text> | fill <@ref|selector> <text> | fill <x y|@ref|
 | `--delay-ms <ms>` | Delay between typed characters |
 | `--record-as <VAR>` | Fill: send the live text but publish ${VAR} in an armed .ad recording |
 | `--text-stdin` | Fill: read the text from stdin (max 64 KiB, one trailing newline removed) instead of argv |
-| `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
+| `--verify` | Return an AX digest and node counts. With a baseline, changedFromBefore also checks control states and values outside text fields |
 
 Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 

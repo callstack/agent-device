@@ -1,4 +1,5 @@
 import { summarizeAxEvidence } from '@agent-device/capture-kit/snapshot-evidence';
+import { isEditableRole, stateMarkers } from '@agent-device/capture-kit/snapshot-lines';
 import type {
   InteractionEvidence,
   PostActionSurfaceChange,
@@ -39,11 +40,8 @@ export function resolvePostActionSurfaceChange(
 }
 
 /**
- * `--verify` evidence for one post-action capture (#1047). Same surface: the digest comparison
- * against the pre-action baseline, as before. Cross-surface: no digest comparison is made — the
- * surface itself was replaced, which is a change by construction, and `surfaceChange` discloses
- * that this is what `changedFromBefore` reports. Missing baseline: no comparison is claimed —
- * `changedFromBefore` is omitted instead of reading as an unchanged screen.
+ * A surface transition is itself a change. Within a surface, compare control state separately
+ * so the public digest stays stable and no control values enter the evidence.
  */
 export function summarizePostActionEvidence(
   after: SurfaceScopedNodes,
@@ -55,8 +53,30 @@ export function summarizePostActionEvidence(
   if (baseline === undefined) return summary;
   return {
     ...summary,
-    changedFromBefore: summary.digest !== summarizeAxEvidence(baseline.nodes).digest,
+    changedFromBefore:
+      summary.digest !== summarizeAxEvidence(baseline.nodes).digest ||
+      controlStateChanged(baseline, after),
   };
+}
+
+function controlStateChanged(before: SurfaceScopedNodes, after: SurfaceScopedNodes): boolean {
+  const previous = controlStateKeys(before);
+  const current = controlStateKeys(after);
+  return previous.length !== current.length || previous.some((key, i) => key !== current[i]);
+}
+
+// Keep the digest's node identity and order independence, including repeated controls.
+function controlStateKeys({ nodes }: SurfaceScopedNodes): string[] {
+  const keys: string[] = [];
+  for (const node of nodes) {
+    const markers = stateMarkers(node);
+    const value = isEditableRole(node) ? '' : (node.value ?? '');
+    if (!value && markers.length === 0) continue;
+    keys.push(
+      JSON.stringify([node.type ?? '', node.label ?? '', node.identifier ?? '', value, ...markers]),
+    );
+  }
+  return keys.sort();
 }
 
 /**

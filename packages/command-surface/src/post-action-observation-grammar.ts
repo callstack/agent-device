@@ -26,7 +26,7 @@ import { booleanField, integerField } from './command-input.ts';
 
 const verifyField = () =>
   booleanField(
-    'Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot.',
+    'Return an AX digest and node counts. With a baseline, changedFromBefore also checks control states and values outside text fields.',
   );
 
 const settleFields = () => ({

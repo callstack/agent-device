@@ -227,7 +227,7 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--verify',
     usageDescription:
-      'Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot',
+      'Return an AX digest and node counts. With a baseline, changedFromBefore also checks control states and values outside text fields',
     projectConfig: true,
     recorded: false,
   },
