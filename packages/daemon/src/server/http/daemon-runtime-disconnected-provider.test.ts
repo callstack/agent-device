@@ -69,11 +69,7 @@ const providerLease = {
   ttlMs: 100,
 } as const;
 
-async function startProviderDaemon(
-  deps: Partial<DaemonRuntimeDeps>,
-  inheritedLease?: DeviceLease,
-  idleTimeoutMs = '0',
-) {
+async function startProviderDaemon(deps: Partial<DaemonRuntimeDeps>, inheritedLease?: DeviceLease) {
   vi.useFakeTimers({
     toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
   });
@@ -95,7 +91,7 @@ async function startProviderDaemon(
         AGENT_DEVICE_STATE_DIR: stateDir,
         AGENT_DEVICE_CLAIMS_DIR: `${stateDir}/claims`,
         AGENT_DEVICE_DAEMON_SERVER_MODE: 'http',
-        AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: idleTimeoutMs,
+        AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0',
         AGENT_DEVICE_LEASE_MIN_TTL_MS: '1',
       },
     }),
@@ -182,7 +178,7 @@ test.each([false, true])(
   },
 );
 
-test('expiry clears the hints for the app they were set for once across cleanup retries, then the idle daemon exits', async () => {
+test('expiry clears the hints for the app they were set for once across cleanup retries', async () => {
   const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
   const clearRuntimeHints = vi.fn(async () => {});
   const { gateway, bind } = createLifecycleDeviceRuntimeGatewaySpies(async (device, signal) => ({
@@ -196,19 +192,13 @@ test('expiry clears the hints for the app they were set for once across cleanup 
       throw new Error('binding disposal failed');
     },
   }));
-  const { runtime, registry, store } = await startProviderDaemon(
-    {
-      deviceRuntimeGateway: {
-        ...gateway,
-        applicationLifecycle: applicationLifecycleResourceFixture(),
-      },
-      leaseLifecycleProvider: { release },
+  const { runtime, registry, store } = await startProviderDaemon({
+    deviceRuntimeGateway: {
+      ...gateway,
+      applicationLifecycle: applicationLifecycleResourceFixture(),
     },
-    undefined,
-    '60000',
-  );
-  const exited = vi.fn();
-  void runtime.closed.then(exited);
+    leaseLifecycleProvider: { release },
+  });
   const lease = registry.allocateLease(providerLease);
   store.publish('leased', {
     ...makeIosSession('leased'),
@@ -230,8 +220,6 @@ test('expiry clears the hints for the app they were set for once across cleanup 
       values: { metroHost: 'scoped.example', metroPort: '8082' },
       endingSession: true,
     });
-    await vi.advanceTimersByTimeAsync(90_000);
-    expect(exited).toHaveBeenCalledOnce();
   } finally {
     await closeProviderDaemon(runtime);
   }

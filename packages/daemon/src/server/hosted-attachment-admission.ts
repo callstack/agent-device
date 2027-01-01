@@ -23,6 +23,8 @@ export type HostedAttachmentScope = HostedDaemonAttachmentIdentity & {
 export type HostedAttachmentBinding = HostedAttachmentScope & {
   host: HostEnvironment;
   hostedAttachment: HostedPluginAttachment;
+  /** When the credential ends, at the latest at the booking deadline. The daemon closes after it. */
+  endsAt: number;
 };
 
 export type HostedAuxiliaryAdmission = (request: {

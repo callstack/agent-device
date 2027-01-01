@@ -144,7 +144,7 @@ export function createLimrunRuntime(
 }
 
 class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
-  readonly limrun: Limrun | undefined;
+  private readonly limrun: Limrun | undefined;
   /**
    * A lease has an owner from the step it is allocated until the one disposal of it confirms. Allocate,
    * join, release, recovery, shutdown and every reader of a live session go through this one map, so an
@@ -159,7 +159,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
    */
   private capturesInstance?: LimrunCaptureLifecycle;
   /** Whether this runtime has shut down; it then holds nothing, so it must create nothing. */
-  shutDown = false;
+  private shutDown = false;
   private readonly options: LimrunRuntimeOptions;
   private readonly dependencies: LimrunRuntimeDependencies;
   readonly provider = LIMRUN_PROVIDER;
@@ -937,7 +937,6 @@ async function loadLimrunPlatformRuntime(
     ownsDevice: (device) => runtime.ownsDevice(device),
     hasLiveSession: (device) => runtime.hasLiveSession(device),
     hasPendingRelease: (device) => runtime.hasPendingRelease(device),
-    attachmentEnded: () => runtime.shutDown && !runtime.limrun,
     liveNetworkCaptureEntries: (device) => runtime.liveNetworkCaptureEntries(device),
     getInteractor: (device, runner) => runtime.getInteractor(device, runner),
     lifecycleSession: (device) => runtime.getSessionForDevice(device),

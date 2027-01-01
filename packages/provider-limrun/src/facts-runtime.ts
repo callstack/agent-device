@@ -61,10 +61,6 @@ export const liveSessionUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
   'Limrun requires a matching live provider session for this device.',
 );
-const attachmentEnded = unavailableFact(
-  PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason,
-  'The booking of this Limrun instance ended.',
-);
 const prepareUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Apple runner preparation is unavailable for Limrun-owned devices.',
@@ -242,22 +238,6 @@ export function limrunReleaseFacts(
       finalizeApplicationClose: available,
       clearRuntimeHints: isHandheldAppleSimulator(device) ? available : runtimeHintsUnavailable,
       shutdownTarget: available,
-    },
-  };
-}
-
-/** After a booking ended, nothing of its app is left to close: the daemon retires the session. */
-export function limrunEndedFacts(
-  options: LimrunPlatformRuntimeOwnerOptions,
-  device: DeviceInfo,
-): RuntimeFacts<PlatformRuntimeOperations> {
-  const facts = limrunUnavailableFacts(options, device);
-  return {
-    ...facts,
-    operations: {
-      ...facts.operations,
-      finalizeApplicationClose: attachmentEnded,
-      clearRuntimeHints: attachmentEnded,
     },
   };
 }

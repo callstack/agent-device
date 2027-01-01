@@ -238,7 +238,11 @@ test('connects through an installed package the catalog never lists and keeps it
   let providers: readonly string[] | undefined;
   const runtime = await startDaemonRuntime({
     host,
-    bindAttachment: async (directory) => bindHostedDaemon(host, directory),
+    bindAttachment: async (directory) => {
+      const binding = bindHostedDaemon(host, directory);
+      expect(binding.endsAt).toBe(Date.parse(hostedDevice.deadlineAt));
+      return binding;
+    },
     ownership: 'embedded',
     composeDeps: async (params) => {
       const deps = await createDaemonRuntimeDeps(params);

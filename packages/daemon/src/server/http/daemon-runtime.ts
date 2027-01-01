@@ -38,7 +38,10 @@ import { createRequestHandler } from '../request-router.ts';
 import { getLeaseRegistryExecutionLocks } from '../request-execution-scope.ts';
 import type { LeaseEndReason } from '../../sessions/lease-lifecycle.ts';
 import { settleExpiredSession } from '../../sessions/session-teardown.ts';
-import { resolveDaemonSessionTeardownTimeoutMs } from '../../sessions/session-teardown-budget.ts';
+import {
+  LONGEST_SESSION_TEARDOWN_MS,
+  resolveDaemonSessionTeardownTimeoutMs,
+} from '../../sessions/session-teardown-budget.ts';
 import { finalizeDaemonSessionApplicationLifecycle } from '../application-lifecycle-recovery.ts';
 import { runtimeHintsClearInput } from '../../sessions/session-runtime.ts';
 import {
@@ -390,8 +393,7 @@ async function startDaemonRuntimeOnHost(
         });
       }
     }).catch(() => undefined);
-    // A retry that retires the last session leaves the daemon idle, and no request follows it.
-    void leaseSessionEnd.retryPending().then((retried) => retried && idleReap.noteActivity());
+    void leaseSessionEnd.retryPending();
   }, LEASE_EXPIRY_SWEEP_INTERVAL_MS);
   leaseExpirySweep.unref();
   rollback.onRollback(() => clearInterval(leaseExpirySweep));
@@ -794,7 +796,7 @@ async function startDaemonRuntimeOnHost(
     if (closeOptions.cause) await emitFatalDiagnostic(closeOptions.cause);
     const requests = await drainInFlightRequests();
     await serversClosed;
-    await leaseSessionEnd.drain();
+    await settleWithin(() => leaseSessionEnd.drain(), LONGEST_SESSION_TEARDOWN_MS);
     // Hand runners off before session teardown. Force debug for detach refusals during SIGTERM (#2681).
     let handedOffRunners: readonly string[] = [];
     try {
@@ -973,6 +975,11 @@ async function startDaemonRuntimeOnHost(
       if (ownership === 'detached') void close();
     },
   );
+
+  if (attachment) {
+    const { closeAfterAttachmentEnd } = await import('./daemon-attachment-end.ts');
+    closeAfterAttachmentEnd({ endsAt: attachment.endsAt, logPath, close, closed });
+  }
 
   startingUp = false;
 

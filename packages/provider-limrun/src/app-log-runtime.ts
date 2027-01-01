@@ -51,7 +51,6 @@ import {
   deploymentOptions,
   limrunAppLogFacts,
   limrunAppLogRecoveryFacts,
-  limrunEndedFacts,
   limrunUnavailableFacts,
   limrunReleaseFacts,
 } from './facts-runtime.ts';
@@ -86,8 +85,6 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
     openCurrent(device: DeviceInfo): Promise<LimrunAppLogReader | undefined>;
     hasLiveSession(device: DeviceInfo): boolean;
     hasPendingRelease?(device: DeviceInfo): boolean;
-    /** A runtime without an account only attaches, and its plugin shuts it down when the booking ends. */
-    attachmentEnded?(): boolean;
     /** The entries of the device lease's live `--provider-network-logs` capture, or nothing when none is live. */
     liveNetworkCaptureEntries?(
       device: DeviceInfo,
@@ -123,7 +120,6 @@ export function createLimrunPlatformRuntimeOwner(
     ownsDevice,
     inspectFacts: async (device) => {
       if (!ownsDevice(device)) return limrunUnavailableFacts(options, device);
-      if (options.attachmentEnded?.()) return limrunEndedFacts(options, device);
       if (options.hasLiveSession(device)) return limrunAppLogFacts(options, device);
       return options.hasPendingRelease?.(device)
         ? limrunReleaseFacts(options, device)
