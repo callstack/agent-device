@@ -280,7 +280,10 @@ test.each([
     vi.mocked(readVersion).mockReturnValue('0.22.0-dev');
     const help = await usageForCommand(topic);
     for (const plugin of plugins) {
-      assert.ok(help?.includes(`agent-device plugins add @agent-device/${plugin}@nightly`));
+      assert.match(
+        help ?? '',
+        new RegExp(`agent-device plugins add @agent-device/${plugin}@nightly(?!-)`),
+      );
     }
   },
 );
