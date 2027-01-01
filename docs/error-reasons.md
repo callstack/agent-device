@@ -1259,6 +1259,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `limrun_adb_tunnel_cleaned_up` | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it. |
 | `limrun_instance_unreachable` | The instance stopped answering, so its app state cannot be read. |
+| `limrun_attach_unanswered` | An existing Android instance did not answer in time, most likely because it was stopped. |
 | `limrun_egress_empty_entry` | The --provider-egress-hosts list has an empty entry, such as a doubled or trailing comma. |
 | `limrun_egress_too_many_domains` | The --provider-egress-hosts list names more than 64 domains, the destination tunnel's limit. |
 | `limrun_egress_with_capture` | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
@@ -1300,6 +1301,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `metro_dev_server_unresolved` | No dev server is bound to the session and none was found for its app; nothing was reloaded. |
+| `metro_no_app_connected` | The dev server answered that no app is connected to it; nothing was reloaded. |
 
 ### Platform runtime
 
