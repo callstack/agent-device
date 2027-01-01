@@ -293,7 +293,7 @@ function wrapDependencyInstallError(
 async function fetchText(
   url: string,
   timeoutMs: number,
-): Promise<{ ok: boolean; status: number; body: string }> {
+): Promise<{ ok: boolean; status: number; body: string } | 'timed-out'> {
   try {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
@@ -305,7 +305,7 @@ async function fetchText(
     };
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
-      throw new AppError('COMMAND_FAILED', `Timed out fetching ${url} after ${timeoutMs}ms`);
+      return 'timed-out';
     }
     throw error;
   }
@@ -1028,29 +1028,26 @@ async function resolveReloadEndpoints(input: ReloadMetroOptions): Promise<MetroR
   return buildMetroReloadEndpoints(resolved.serverUrl);
 }
 
-export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<ReloadMetroResult> {
-  const timeoutMs = parseTimeout(input.timeoutMs, 10_000, 1_000);
-  const { reloadUrl, messageSocketUrl } = await resolveReloadEndpoints(input);
-  const response = await fetchText(reloadUrl, timeoutMs);
-  if (response.ok && !looksLikeHtmlDocumentBody(response.body)) {
-    return {
-      reloaded: true,
-      reloadUrl,
-      status: response.status,
-      body: response.body,
-      transport: 'http',
-    };
-  }
+async function reloadViaMessageSocketFallback(
+  reloadUrl: string,
+  messageSocketUrl: string,
+  timeoutMs: number,
+  response: { status: number; body: string } | 'timed-out',
+): Promise<ReloadMetroResult> {
   try {
     await broadcastReloadOverMessageSocket(messageSocketUrl, timeoutMs);
   } catch (error) {
+    const timedOut = response === 'timed-out';
     throw new AppError(
       'COMMAND_FAILED',
-      `React Native dev server reload failed (${response.status}).`,
+      timedOut
+        ? `React Native dev server reload timed out fetching ${reloadUrl} after ${timeoutMs}ms and message socket fallback failed.`
+        : `React Native dev server reload failed (${response.status}).`,
       {
         reloadUrl,
-        status: response.status,
-        body: response.body.slice(0, 500),
+        ...(timedOut
+          ? { timeoutMs }
+          : { status: response.status, body: response.body.slice(0, 500) }),
         messageSocketUrl,
         hint: 'Verify Metro or Re.Pack is running and the target React Native app is connected to this dev server instance.',
       },
@@ -1060,8 +1057,27 @@ export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<Reloa
   return {
     reloaded: true,
     reloadUrl: messageSocketUrl,
-    status: response.status,
+    status: response === 'timed-out' ? 0 : response.status,
     body: '',
     transport: 'message-socket',
   };
+}
+
+export async function reloadMetro(input: ReloadMetroOptions = {}): Promise<ReloadMetroResult> {
+  const timeoutMs = parseTimeout(input.timeoutMs, 10_000, 1_000);
+  const { reloadUrl, messageSocketUrl } = await resolveReloadEndpoints(input);
+  // Expo Router with static/server web output renders /reload as a web page whose first compile
+  // can exceed the timeout; fall back to /message so reload still reaches the app (an
+  // unresponsive server now takes up to 2x timeoutMs to fail).
+  const response = await fetchText(reloadUrl, timeoutMs);
+  if (response !== 'timed-out' && response.ok && !looksLikeHtmlDocumentBody(response.body)) {
+    return {
+      reloaded: true,
+      reloadUrl,
+      status: response.status,
+      body: response.body,
+      transport: 'http',
+    };
+  }
+  return await reloadViaMessageSocketFallback(reloadUrl, messageSocketUrl, timeoutMs, response);
 }

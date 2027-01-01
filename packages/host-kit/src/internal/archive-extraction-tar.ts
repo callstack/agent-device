@@ -17,6 +17,8 @@ import {
   type ArchiveManifestEntry,
 } from './archive-safety.ts';
 
+const GUNZIP_CHUNK_SIZE = 32 * 1024;
+
 type TarOptions = {
   archivePath: string;
   outputRoot: string;
@@ -115,7 +117,12 @@ function streamTar(
   signal?: AbortSignal,
 ): Promise<void> {
   const stream = gzip
-    ? pipeline(createReadStream(archivePath), createGunzip(), extractor, { signal })
+    ? pipeline(
+        createReadStream(archivePath),
+        createGunzip({ chunkSize: GUNZIP_CHUNK_SIZE }),
+        extractor,
+        { signal },
+      )
     : pipeline(createReadStream(archivePath), extractor, { signal });
   stream.catch(() => {});
   return stream;

@@ -35,3 +35,47 @@ test('preserves Android adjacent packet enrichment', () => {
     line: 7,
   });
 });
+
+const url = 'https://api.example.com/profile';
+const pending = `--> GET ${url}`;
+const failed = `POST ${url}/login status=500 duration=90`;
+const json = JSON.stringify({ method: 'POST', url: `${url}/login`, status: 500, duration: 90 });
+
+function readRequest(request: string, ...lines: string[]) {
+  const { dump } = readRecentNetworkTrafficFromText(lines.join('\n'), {
+    path: '/sessions/one/app.log',
+    exists: true,
+    backend: 'android',
+    maxEntries: 5,
+    include: 'summary',
+    maxPayloadChars: 2048,
+    maxScanLines: 100,
+  });
+  const entry = dump.entries.find((item) => item.raw === request);
+  assert.ok(entry);
+  return entry;
+}
+
+test.each([
+  [failed, pending],
+  [pending, failed],
+  [json, pending],
+  [pending, json],
+])('takes no status from a neighbour: %s / %s', (...lines) => {
+  const entry = readRequest(pending, ...lines);
+  assert.equal(entry.status, undefined);
+  assert.equal(entry.durationMs, undefined);
+});
+
+test.each([
+  [pending, `Response: ${url} headers: {"a":"b"} status=200 duration=12`],
+  [pending, `<-- GET ${url} {"ok":true} status=200 duration=12`],
+  [`${pending}?header=1`, `<-- GET ${url}?header=1 status=200 duration=12`],
+  [`${pending}?body=1`, `<-- GET ${url}?body=1 status=200 duration=12`],
+  [pending, `--> GET ${url}/other`, `<-- GET ${url} status=200 duration=12`],
+  [pending, '', 'status=200 duration=12'],
+])('keeps its own status: %s / %s', (request, ...lines) => {
+  const entry = readRequest(request, request, ...lines);
+  assert.equal(entry.status, 200);
+  assert.equal(entry.durationMs, 12);
+});

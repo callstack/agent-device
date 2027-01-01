@@ -327,14 +327,39 @@ extension RunnerTests {
   ) throws {
     try recorder.start(bootstrap: capture) { [weak self] in
       guard let self else { return nil }
-      return try? self.runMainThreadWorkIfIdle(
+      let captured = try? self.runMainThreadWorkIfIdle(
         "recording_frame",
         timeout: self.recordingFrameCaptureTimeout,
         timeoutError: Self.mainThreadExecutionTimeoutError
       ) {
-        try capture().get().image
+        self.captureRecordingFrame(capture)
       }
+      return captured ?? nil
     }
+  }
+
+  /// Samples one periodic recording frame inside an issue-holding scope. Because `recording_frame`
+  /// runs asynchronously on a background timer outside any command, any unheld `XCTIssue` recorded on
+  /// the main thread ends `testCommand` as soon as this block returns and discards the active clip.
+  @MainActor
+  private func captureRecordingFrame(
+    _ capture: () -> Result<CapturedAppScreen, RunnerAppScreenCaptureFailure>
+  ) -> RunnerImage? {
+    var outcome: Result<CapturedAppScreen, RunnerAppScreenCaptureFailure> = .failure(.unresolvedScreen)
+    let (issues, exception) = holdingRecordedIssues {
+      outcome = capture()
+    }
+    for issue in issues {
+      NSLog("AGENT_DEVICE_RUNNER_RECORDING_FRAME_ISSUE=%@", issue.compactDescription)
+    }
+    if let exception {
+      NSLog("AGENT_DEVICE_RUNNER_RECORDING_FRAME_EXCEPTION=%@", exception)
+      return nil
+    }
+    guard case .success(let captured) = outcome else {
+      return nil
+    }
+    return captured.image
   }
 
   /// The error a `record start` bootstrap raises when no initial frame arrived. On iOS the last capture

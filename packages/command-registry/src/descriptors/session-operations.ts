@@ -24,6 +24,7 @@ import {
 import {
   deployAppUse,
   pullAppGroupFileUse,
+  readyAddMediaUse,
   readyMaterializeAndDeployAppUse,
   readySendPushNotificationUse,
   uninstallAppUse,
@@ -398,6 +399,22 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     recordingEffect: 'mutates-app',
     daemon: { route: 'session', refFrameEffect: 'may-invalidate' },
     platformExecution: { kind: 'device-runtime', use: readySendPushNotificationUse },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: true,
+    compositeResource: 'none',
+  },
+  {
+    name: 'media',
+    deviceClaimPolicy: 'transient-exclusive',
+    ...(ownerFilesEnabled
+      ? { ownerFiles: ['packages/command-surface/src/management/push.ts'] as const }
+      : {}),
+    catalog: { group: 'public' },
+    frameworkTier: 'extended',
+    recordsSessionAction: true,
+    recordingEffect: 'mutates-app',
+    daemon: { route: 'session', refFrameEffect: 'may-invalidate' },
+    platformExecution: { kind: 'device-runtime', use: readyAddMediaUse },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
     batchable: true,
     compositeResource: 'none',

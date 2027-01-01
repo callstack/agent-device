@@ -82,10 +82,11 @@ const waitCommandMetadata = defineFieldCommandMetadata(WAIT_COMMAND_NAME, waitCo
 const waitCliSchema = {
   usageOverride:
     'wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs]',
-  usageFlags: [],
+  usageFlags: ['timeoutMs'],
   positionalArgs: ['durationOrSelector', 'timeoutMs?'],
   allowsExtraPositionals: true,
-  allowedFlags: [...SELECTOR_SNAPSHOT_FLAGS],
+  allowedFlags: [...SELECTOR_SNAPSHOT_FLAGS, 'timeoutMs'],
+  explicitOnlyFlags: ['timeoutMs'],
 } as const;
 
 export const waitCliReader: CliReader = (positionals, flags) =>
@@ -103,11 +104,7 @@ export const waitCommandFacet = defineCommandFacet({
   text: {
     summary: 'Wait for a duration, text, selector, strict absence, or stable UI',
     searchHint: 'disappear sleep assert visible',
-    refusedFlagHints: {
-      timeoutMs:
-        'Put the timeout in milliseconds after the wait target, as in wait text OTP 20000.',
-    },
-    cliDetail: `A fixed wait takes one nonnegative duration in milliseconds, as in wait 1500. A ref accepts one optional nonnegative timeout in milliseconds, as in wait @e12 2000. Use wait text 0042 to match the text "0042". Add a timeout after the text, for example wait text 0042 2500. The text wait matches a substring. In .ad scripts, wait text @e12-s3 searches for the full string, while wait @e12-s3 replays against @e12. To wait for exact text to disappear, use a selector such as wait absent 'text="Refreshing content"'. The wait stable durations are nonnegative milliseconds: in wait stable 500 2000, the quiet window is 500 ms and the timeout is 2000 ms.`,
+    cliDetail: `A fixed wait takes one nonnegative duration in milliseconds, as in wait 1500. A ref accepts one optional nonnegative timeout in milliseconds, as in wait @e12 2000. Use wait text 0042 to match the text "0042". Add a timeout after the text, for example wait text 0042 2500, or pass --timeout 2500. The text wait matches a substring. In .ad scripts, wait text @e12-s3 searches for the full string, while wait @e12-s3 replays against @e12. To wait for exact text to disappear, use a selector such as wait absent 'text="Refreshing content"'. The wait stable durations are nonnegative milliseconds: in wait stable 500 2000 (or wait stable 500 --timeout 2000), the quiet window is 500 ms and the timeout is 2000 ms. wait stable requires quietMs before --timeout.`,
   },
   metadata: waitCommandMetadata,
   run: (client, { kind: _kind, ...options }) => client.command.wait(options as WaitCommandOptions),
@@ -131,33 +128,56 @@ function readWaitOptionsFromPositionals(
     ...selectionOptionsFromFlags(flags),
     ...selectorSnapshotOptionsFromFlags(flags),
   };
+  if (parsed.kind === 'invalid') throw new AppError('INVALID_ARGS', parsed.message);
+  const timeoutMs = resolveWaitFlagTimeout(flags.timeoutMs, parsed);
   switch (parsed.kind) {
     case 'absent':
-      return readAbsentWaitOptions(base, parsed);
+      return readAbsentWaitOptions(base, parsed, timeoutMs);
     case 'sleep':
       return { ...base, durationMs: parsed.durationMs };
     case 'text':
-      return readTextWaitOptions(base, parsed);
+      return readTextWaitOptions(base, parsed, timeoutMs);
     case 'ref':
-      return { ...base, ref: parsed.rawRef, ...readTimeoutOption(parsed.timeoutMs) };
+      return { ...base, ref: parsed.rawRef, ...readTimeoutOption(timeoutMs) };
     case 'stable':
       return {
         ...base,
         stable: true,
         ...readQuietOption(parsed.quietMs),
-        ...readTimeoutOption(parsed.timeoutMs),
+        ...readTimeoutOption(timeoutMs),
       };
-    case 'invalid':
-      throw new AppError('INVALID_ARGS', parsed.message);
     case 'selector':
       return {
         ...base,
         selector: parsed.selectorExpression,
-        ...readTimeoutOption(parsed.timeoutMs),
+        ...readTimeoutOption(timeoutMs),
       };
     default:
       return assertNever(parsed);
   }
+}
+
+function resolveWaitFlagTimeout(
+  flagTimeoutMs: number | undefined,
+  parsed: Exclude<WaitParsed, { kind: 'invalid' }>,
+): number | null {
+  if (parsed.kind === 'sleep') {
+    if (flagTimeoutMs !== undefined) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'wait <ms> takes one duration in milliseconds and does not accept --timeout.',
+      );
+    }
+    return null;
+  }
+  if (flagTimeoutMs === undefined) return parsed.timeoutMs;
+  if (parsed.timeoutMs !== null && parsed.timeoutMs !== flagTimeoutMs) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `Conflicting wait timeout: positional ${parsed.timeoutMs} ms and --timeout ${flagTimeoutMs} ms. Pass only one.`,
+    );
+  }
+  return flagTimeoutMs;
 }
 
 type WaitCliBaseOptions = ReturnType<typeof selectionOptionsFromFlags> &
@@ -166,22 +186,24 @@ type WaitCliBaseOptions = ReturnType<typeof selectionOptionsFromFlags> &
 function readAbsentWaitOptions(
   base: WaitCliBaseOptions,
   parsed: Extract<WaitParsed, { kind: 'absent' }>,
+  timeoutMs: number | null,
 ): WaitCommandOptions {
   const refusedOption = absenceCaptureOptionRefusal(base);
   if (refusedOption) throw absenceCaptureOptionError(refusedOption, 'wait');
   return {
     ...base,
     absent: parsed.selectorExpression,
-    ...readTimeoutOption(parsed.timeoutMs),
+    ...readTimeoutOption(timeoutMs),
   };
 }
 
 function readTextWaitOptions(
   base: WaitCliBaseOptions,
   parsed: Extract<WaitParsed, { kind: 'text' }>,
+  timeoutMs: number | null,
 ): WaitCommandOptions {
   if (!parsed.text) throw new AppError('INVALID_ARGS', 'wait requires text.');
-  return { ...base, text: parsed.text, ...readTimeoutOption(parsed.timeoutMs) };
+  return { ...base, text: parsed.text, ...readTimeoutOption(timeoutMs) };
 }
 
 // fallow-ignore-next-line complexity

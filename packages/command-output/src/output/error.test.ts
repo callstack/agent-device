@@ -532,3 +532,18 @@ test('formatTerminalError adds a usage line only to an argument error', () => {
   const args = formatTerminalError(new AppError('INVALID_ARGS', 'Missing target.'), { synopsis });
   assert.equal(args.lines.at(-1), `  Usage: ${synopsis}`);
 });
+
+test('formatHumanError and formatTerminalError render changing nodes from wait stable timeouts', () => {
+  const err = new AppError('COMMAND_FAILED', 'wait timed out waiting for a stable UI', {
+    reason: 'wait_stable_timeout',
+    changingNodes: [{ label: '00:04' }, { label: 'Loading\n40%' }],
+  });
+
+  const human = formatHumanError(err, { reader: 'model' });
+  assert.deepEqual(human.body, ['Changing nodes:', '  "00:04"', '  "Loading 40%"']);
+
+  const terminal = formatTerminalError(err);
+  assert.ok(terminal.lines.includes('Changing nodes:'));
+  assert.ok(terminal.lines.includes('  "00:04"'));
+  assert.ok(terminal.lines.includes('  "Loading 40%"'));
+});

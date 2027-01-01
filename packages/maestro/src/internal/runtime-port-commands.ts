@@ -218,7 +218,7 @@ async function executeTargetCommand(
         command.target,
         {
           purpose: 'doubleTap',
-          timeoutMs: targetLookupTimeout(command),
+          timeoutMs: request.targetTimeoutMs,
         },
         request,
         operations,
@@ -239,7 +239,7 @@ async function executeTargetCommand(
         command.target,
         {
           purpose: 'longPress',
-          timeoutMs: targetLookupTimeout(command),
+          timeoutMs: request.targetTimeoutMs,
         },
         request,
         operations,
@@ -278,17 +278,11 @@ async function resolveTapOnTarget(
 ): Promise<MaestroInputTarget> {
   const query = {
     purpose: 'tap' as const,
-    timeoutMs: targetLookupTimeout(command),
+    timeoutMs: request.targetTimeoutMs,
     allowAtomicSelectorDispatch: command.repeat === undefined && command.delay === undefined,
     ...(command.retryTapIfNoChange === true ? { includeSurfaceSignature: true } : {}),
   };
   return await resolveInputTarget(command.target, query, request, operations);
-}
-
-function targetLookupTimeout(command: { readonly optional?: boolean }): number {
-  return command.optional === true
-    ? MAESTRO_COMPATIBILITY_PRESETS.command.optionalTargetLookupTimeoutMs
-    : MAESTRO_COMPATIBILITY_PRESETS.command.targetLookupTimeoutMs;
 }
 
 function tapOnInput(command: MaestroCommandOf<'tapOn'>, target: MaestroInputTarget) {

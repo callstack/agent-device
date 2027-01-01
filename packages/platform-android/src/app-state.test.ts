@@ -19,6 +19,27 @@ test('keeps window-focus precedence when multiple markers are present', () => {
   ).toEqual({ package: 'com.example.application', activity: '.Window' });
 });
 
+test('falls back to the live activity behind a system window', async () => {
+  const activityDump = [
+    '  mLastResumedActivity: ActivityRecord{98 u0 com.example.old/.Main t7}',
+    '  topResumedActivity=ActivityRecord{99 u0 com.example.live/.Home t8}',
+  ].join('\n');
+  const state = await readAndroidAppStateWithExecutor(async (args) => ({
+    exitCode: 0,
+    stdout:
+      args.join(' ') === 'shell dumpsys activity activities'
+        ? activityDump
+        : 'mCurrentFocus=Window{123 u0 NotificationShade}',
+  }));
+
+  expect(state).toEqual({ package: 'com.example.live', activity: '.Home' });
+});
+
+test('ignores a historical activity when there is no current one', () => {
+  const dump = '  mLastResumedActivity: ActivityRecord{98 u0 com.example.old/.Main t7}';
+  expect(parseAndroidForegroundApp(dump)).toBeNull();
+});
+
 test('returns no app for output without a recognized focus marker', () => {
   expect(parseAndroidForegroundApp('mCurrentFocus=Window{1 u0 StatusBar}')).toBeNull();
 });

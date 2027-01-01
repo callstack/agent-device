@@ -262,21 +262,41 @@ async function stageSources(
   const projectDir = path.relative(root, await fs.realpath(host.cwd)) || '.';
   const preview: Preview = { projectDir, files: [], omitted: [], untracked };
   const links = new Set<Link>();
-  for (const [file, stat] of entries) {
+  const directories = new Map<string, Promise<string | undefined>>();
+
+  async function stage([file, stat]: [string, BigIntStats | undefined]) {
     signal.throwIfAborted();
     const reason = omissionReason(file, stat, hidden.has(file));
     if (reason && !named.has(file)) {
       preview.omitted.push({ path: file, reason });
-      continue;
+      return;
     }
     if (!stat) refuse('path', 'Expected a working file:', file);
     const edited = changed.has(file) || hidden.has(file);
     const dest = path.join(sourceDir, file);
-    await fs.mkdir(path.dirname(dest), { recursive: true });
+    const dir = path.dirname(dest);
+    if (dir !== sourceDir) {
+      if (!directories.has(dir)) directories.set(dir, fs.mkdir(dir, { recursive: true }));
+      await directories.get(dir);
+      signal.throwIfAborted();
+    }
     const value = await stageEntry(root, dest, file, stat);
-    if ('target' in value)
-      links.add({ path: file, ...value, bytes: Buffer.byteLength(value.target), edited });
-    else preview.files.push({ path: file, ...value, edited });
+    return { file, edited, value };
+  }
+
+  const batchSize = 4;
+  const files = [...entries];
+  for (let i = 0; i < files.length; i += batchSize) {
+    // Drain every write before cleanup and report failures in source order.
+    const results = await Promise.allSettled(files.slice(i, i + batchSize).map(stage));
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+      if (!result.value) continue;
+      const { file, value, edited } = result.value;
+      if ('target' in value)
+        links.add({ path: file, ...value, bytes: Buffer.byteLength(value.target), edited });
+      else preview.files.push({ path: file, ...value, edited });
+    }
   }
   await stageLinks(preview, links, sourceDir, signal);
   return preview;

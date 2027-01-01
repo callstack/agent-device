@@ -11,7 +11,7 @@
 // import each family's actions; `packages/daemon/src/sessions/session-teardown.ts` calls Android cleanup on every
 // session close), so reachability from `src/bin.ts` is the whole tree, and the layering graph
 // does not resolve relative imports inside `packages/`. The repo's *enforced* platform partition
-// can: `CANONICAL_PLATFORM_FAMILIES` names the families, layering R13 pins each family's runtime
+// can: `PLATFORMS` names the families, layering R13 pins each family's runtime
 // to `packages/platform-<family>/`, and the remaining family-owned
 // trees are named by a family or Apple-leaf directory segment (`android/`, `apple/`,
 // `packages/platform-<family>/<asset>/`, `test/integration/replays/<leaf>/`,
@@ -27,10 +27,10 @@
 // unconditionally, and the routing decision on `ios.yml` was taken against a 90-day
 // retrospective replay of merged PRs (issue #1781), not against this rule alone.
 
-import { CANONICAL_PLATFORM_FAMILIES } from '../layering/platform-package-policy.ts';
+import { PLATFORMS } from '@agent-device/kernel/device';
 import type { CheckId, SelectionReason } from './model.ts';
 
-export type PlatformFamily = (typeof CANONICAL_PLATFORM_FAMILIES)[number];
+export type PlatformFamily = (typeof PLATFORMS)[number];
 
 // A family, an Apple leaf that owns a subset of the family's lanes, or the fixture app.
 export type Leaf = PlatformFamily | 'ios' | 'macos' | 'fixture-app';
@@ -66,9 +66,7 @@ const APPLE_LEAF_TAGS: Readonly<Record<string, 'ios' | 'macos' | 'apple'>> = {
   xcuitest: 'apple',
 };
 
-const OTHER_FAMILIES: readonly PlatformFamily[] = CANONICAL_PLATFORM_FAMILIES.filter(
-  (family) => family !== 'apple',
-);
+const OTHER_FAMILIES: readonly PlatformFamily[] = PLATFORMS.filter((family) => family !== 'apple');
 
 const ALL_DEVICE_LANES: readonly CheckId[] = [...new Set(Object.values(LEAF_LANES).flat())];
 

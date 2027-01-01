@@ -10,7 +10,11 @@ import {
 } from './assertions.ts';
 import { PROVIDER_SCENARIO_MACOS } from './fixtures.ts';
 import { createProviderScenarioTempPath, withProviderScenarioResource } from './harness.ts';
-import { createMacOsDesktopWorld } from './macos-world.ts';
+import {
+  assertMacOsSettingsSnapshotRequests,
+  createMacOsDesktopWorld,
+  macOsSettingsWindowRunnerEntries,
+} from './macos-world.ts';
 import { createAppleRunnerProviderFromTranscript } from './providers.ts';
 import { runProviderScenario } from './scenario.ts';
 import { createProviderTranscript } from './transcript.ts';
@@ -82,6 +86,7 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
       },
       result: { x: 737.5, y: 476.5, referenceWidth: 400, referenceHeight: 800 },
     },
+    ...macOsSettingsWindowRunnerEntries(),
   ]);
   const appleRunnerProvider = createAppleRunnerProviderFromTranscript(
     runnerTranscript,
@@ -97,6 +102,19 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
       const scaledScreenshotPath = createProviderScenarioTempPath(
         'agent-device-provider-scenario-macos-scaled',
         'png',
+      );
+      const replayScriptPath = createProviderScenarioTempPath(
+        'agent-device-provider-scenario-macos-replay',
+        'ad',
+      );
+      fs.writeFileSync(
+        replayScriptPath,
+        [
+          'context platform=macos',
+          'is exists "role=button label=General"',
+          'click "role=button label=General"',
+          '',
+        ].join('\n'),
       );
       try {
         await runProviderScenario(daemon, [
@@ -160,6 +178,99 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
               pixels: 200,
               durationMs: 50,
             },
+          },
+          {
+            name: 'capture app window baseline',
+            command: 'snapshot',
+          },
+          {
+            name: 'find search field in app window',
+            command: 'find',
+            positionals: ['label', 'Search', 'get', 'attrs'],
+            expectData: { ref: '@e2' },
+            assert: (find) => {
+              assert.equal(find.json?.result?.data?.node?.type, 'SearchField');
+            },
+          },
+          {
+            name: 'focus search field coordinates',
+            command: 'focus',
+            positionals: ['110', '74'],
+            expectData: { x: 110, y: 74 },
+          },
+          {
+            name: 'type into focused search field',
+            command: 'type',
+            positionals: ['blue'],
+            expectData: { text: 'blue' },
+          },
+          {
+            name: 'diff app window against the baseline',
+            command: 'diff',
+            positionals: ['snapshot'],
+            expectData: {
+              baselineInitialized: false,
+              summary: { additions: 1, removals: 1, unchanged: 3 },
+            },
+            assert: (diff) => {
+              const lines = diff.json?.result?.data?.lines as Array<{ kind: string; text: string }>;
+              assert.deepEqual(
+                lines.filter((line) => line.kind !== 'unchanged'),
+                [
+                  { kind: 'removed', text: '@e2 [search] "Search"' },
+                  { kind: 'added', text: '@e2 [search] "blue"' },
+                ],
+              );
+            },
+          },
+          {
+            name: 'replace search field text by selector',
+            command: 'fill',
+            positionals: ['label=Search', 'Wi-Fi'],
+            expectData: { x: 110, y: 74, text: 'Wi-Fi' },
+          },
+          {
+            name: 'swipe app window coordinates',
+            command: 'swipe',
+            input: { from: { x: 500, y: 500 }, to: { x: 500, y: 200 } },
+            expectData: { x1: 500, y1: 500, x2: 500, y2: 200 },
+          },
+          {
+            name: 'batch reads of the filled app window',
+            command: 'batch',
+            flags: {
+              batchSteps: [
+                { command: 'get', positionals: ['attrs', 'label=Search'] },
+                { command: 'is', positionals: ['exists', 'role=button label=General'] },
+              ],
+            },
+            expectData: { total: 2, executed: 2 },
+            assert: (batch) => {
+              const [search, general] = batch.json?.result?.data?.results ?? [];
+              assert.equal(search?.data?.node?.value, 'Wi-Fi', JSON.stringify(batch.json));
+              assert.equal(general?.data?.pass, true, JSON.stringify(batch.json));
+            },
+          },
+          {
+            name: 'audit app window without a size check',
+            command: 'audit',
+            assert: (audit) => {
+              const data = audit.json?.result?.data;
+              // The unnamed button is 20x20, so a checked size would add a `small-target` finding.
+              assert.deepEqual(
+                data?.findings?.map(({ kind, ref }: { kind: string; ref: string }) => [kind, ref]),
+                [['missing-name', '@e4']],
+              );
+              assert.match(String(data?.limitations), /Target size was not checked/);
+            },
+          },
+          {
+            // Without an open session or a device selector, replay steps drive the real Mac.
+            name: 'replay script steps against the open app session',
+            command: 'replay',
+            positionals: [replayScriptPath],
+            flags: { platform: 'macos' },
+            expectData: { replayed: 2 },
           },
           {
             name: 'read logs path',
@@ -614,7 +725,9 @@ test('Provider-backed integration macOS desktop flow uses semantic host and help
       } finally {
         fs.rmSync(screenshotPath, { force: true });
         fs.rmSync(scaledScreenshotPath, { force: true });
+        fs.rmSync(replayScriptPath, { force: true });
       }
+      assertMacOsSettingsSnapshotRequests(runnerTranscript);
       runnerTranscript.assertComplete();
     },
   );

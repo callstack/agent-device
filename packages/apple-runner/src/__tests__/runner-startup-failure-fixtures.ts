@@ -450,6 +450,38 @@ export const RUNNER_STARTUP_FAILURE_FIXTURES: readonly RunnerStartupFailureFixtu
     ].join('\n'),
     note: 'Sanitized runner.log excerpt from a physical iPhone run where NWListener failed to bind the desired port with EADDRINUSE and xcodebuild exited early.',
   },
+  {
+    id: 'automation-mode-enable-timeout',
+    reason: 'runner_automation_mode_stalled',
+    site: 'launch-test-without-building',
+    xcodeVersion: 'Xcode 27.3 (iOS 18.7.11 physical device)',
+    provenance: 'reported-log-excerpt',
+    output: [
+      '2026-12-27 23:36:09.665885-0800 AgentDeviceRunnerUITests-Runner[603:16866] [Default] Running tests...',
+      '2026-12-27 23:37:09.821247-0800 AgentDeviceRunnerUITests-Runner[603:16866] [Default] Failed to initialize for UI testing: Error Domain=com.apple.dt.XCTest.XCTFuture Code=1000 "Timed out while enabling automation mode." UserInfo={NSLocalizedDescription=Timed out while enabling automation mode.}',
+      'Testing failed:',
+      '\tAgentDeviceRunnerUITests-Runner (603) encountered an error (The test runner failed to initialize for UI testing. (Underlying Error: Timed out while enabling automation mode.))',
+      '** TEST EXECUTE FAILED **',
+      '',
+    ].join('\n'),
+    note: 'Sanitized runner.log excerpt from a physical iPhone launch where XCTest waited 60 s for UI Automation approval and exited before the 75 s connect deadline.',
+  },
+  {
+    id: 'testmanagerd-control-session-stalled',
+    reason: 'runner_automation_mode_stalled',
+    site: 'launch-test-without-building',
+    xcodeVersion: 'Xcode 27.3 (iOS 18.7.11 physical device)',
+    provenance: 'reported-log-excerpt',
+    output: [
+      '14:23:52.878 xcodebuild[2300:7245528] Successfully connected to service com.apple.dt.testmanagerd.remote on Core Device device TestPhone (Connected, iOS 18.7.11 22H384, 00000000-0000-0000-0000-000000000000)',
+      '14:23:52.879 xcodebuild[2300:7245528] Successfully connected to testmanagerd',
+      '14:23:52.879 xcodebuild[2300:7245528] Initiating control session with IDE capabilities: <XCTCapabilities: 0x798a978780>: {',
+      '    "report crashes capability" = 3;',
+      '}',
+      '',
+    ].join('\n'),
+    note: 'Sanitized testmanagerd.log excerpt from a timed-out physical iPhone launch where testmanagerd accepted the connection and never replied to control-session initiation before the connect deadline.',
+  },
 ];
 
 export function buildForTestingFixtures(): RunnerStartupFailureFixture[] {

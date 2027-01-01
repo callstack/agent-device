@@ -20,6 +20,7 @@ test('uses the structured gesture contract without observing absolute swipes', a
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
@@ -34,6 +35,7 @@ test('uses the structured gesture contract without observing absolute swipes', a
     },
     generation: 1,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
@@ -44,6 +46,7 @@ test('uses the structured gesture contract without observing absolute swipes', a
     },
     generation: 2,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   await port.execute({
@@ -54,6 +57,7 @@ test('uses the structured gesture contract without observing absolute swipes', a
     },
     generation: 3,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -121,6 +125,7 @@ test('keeps directional right swipes inside the system gesture edges', async () 
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -142,6 +147,7 @@ test('uses Maestro iOS screen-swipe geometry', async () => {
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -168,6 +174,7 @@ test('truncates percentage coordinates with Maestro integer arithmetic', async (
     },
     generation: 0,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
 
@@ -210,6 +217,7 @@ test.each([
       },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
 
@@ -243,6 +251,7 @@ test('rejects stale typed selector evidence before input execution', async () =>
       },
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     }),
   ).rejects.toThrow(/evidence generation 9 does not match 0/);

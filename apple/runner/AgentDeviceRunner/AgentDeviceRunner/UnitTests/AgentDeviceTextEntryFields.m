@@ -109,6 +109,9 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-prefill"]) {
       self.text = @"seedvalue";
     }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-placeholder"]) {
+      self.placeholder = @"seedvalue";
+    }
   }
   return self;
 }

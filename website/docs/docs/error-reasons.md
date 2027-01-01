@@ -29,6 +29,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `alert-wait-timeout` | `alert wait` saw no actionable alert within its window. |
 | `alert_button_undecided` | The sheet's buttons name no single choice for the asked-for action. |
 | `alert_capture_undecided` | The capture is alert-shaped but resolves to no single alert. |
+| `alert-button-moving` | No two reads agreed on where the chosen alert button is, so nothing was pressed. |
 | `alert-window-expired` | A press went out but the confirm window never settled whether the alert is gone. |
 | `alert-label-unsupported` | `alert accept\|dismiss --label` reached a backend that cannot choose a button by label; only the iOS XCTest runner can. Nothing was pressed. |
 | `alert-wait-window-too-long` | `alert wait` was given a longer window than it can honour; the command refuses it before running and never shortens it. `details.maxWaitWindowMs` names the limit. |
@@ -338,6 +339,14 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
+### `media`
+
+| Reason | Meaning |
+| --- | --- |
+| `media-android-version-unsupported` | The gallery scan that `media add` uses needs Android 11 or newer, so nothing was sent. |
+| `media-android-secondary-user` | A second Android user is in the foreground. adb reaches only the gallery of the main user, so nothing was sent. |
+| `media-photo-not-readable` | Android read no width and height from the photo. The pushed file is removed again, or named in `leftOnDevice`. |
+
 ### `metro`
 
 | Reason | Meaning |
@@ -443,6 +452,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `tap_keyboard_occludes_target` | The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls or its passes run out with the match still covered. End editing and retry. |
 | `sequence-recording-unsupported` | A multi-ref press sequence cannot be recorded; record one press per key, or pass `--no-record`. |
 | `sequence-replay-guard-unsupported` | A multi-ref press sequence cannot carry a replay target guard; re-record one press per key. |
 | `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
@@ -568,6 +578,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `scroll_edge_pass_limit` | `scroll top` or `scroll bottom` reached its pass limit before the edge. |
 | `scroll_edge_no_progress` | The `scroll top` or `scroll bottom` gestures did not move the content. |
 | `scroll_edge_capture_unreadable` | `scroll top` or `scroll bottom` could not read the screen between passes. |
+| `tap_keyboard_occludes_target` | The keyboard covers the target's tap point. On iOS, `scroll down --until` also reports this when scrolling stalls or its passes run out with the match still covered. End editing and retry. |
 | `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
 ### `session`
@@ -857,6 +868,7 @@ These reasons can come from more than one command.
 | `device_developer_mode_disabled` | Developer Mode is off on the physical device, so it refuses the runner. |
 | `device_developer_disk_image_unavailable` | The physical device reports no developer disk image, and the runner build named no other cause. |
 | `runner_listener_port_in_use` | The runner's listener failed to bind its assigned port because that port was already in use. |
+| `runner_automation_mode_stalled` | Physical iPhone or iPad stalled while enabling UI Automation or initiating the testmanagerd control session. |
 | `build_failed_unclassified` | The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps. |
 | `runner_process_exited` | The runner launcher exited before the runner accepted a connection. |
 | `runner_termination_failed` | The runner launcher could not stop its runner process. |

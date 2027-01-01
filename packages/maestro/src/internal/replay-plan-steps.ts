@@ -1,4 +1,8 @@
-import { createMaestroExecutionContext, type MaestroExecutionContext } from './engine-context.ts';
+import {
+  createMaestroExecutionContext,
+  hasLiveInterpolation,
+  type MaestroExecutionContext,
+} from './engine-context.ts';
 import { stripUndefined } from './shared.ts';
 import {
   assertIncludePathAvailable,
@@ -7,7 +11,10 @@ import {
   registerIncludedProgramPaths,
   sourcePathKey,
 } from './engine-flow.ts';
-import { tryEvaluateMaestroBooleanExpression } from './engine-expression.ts';
+import {
+  tryEvaluateMaestroBooleanExpression,
+  unwrapMaestroExpression,
+} from './engine-expression.ts';
 import type { MaestroRuntimeCommand } from './engine-types.ts';
 import type {
   MaestroCommand,
@@ -141,7 +148,7 @@ async function compileCommand(
       );
       if (decision === 'flatten') {
         state.staticallyExecutedControls += 1;
-        return body;
+        return markFlattenedFlowEnd(body);
       }
       return [opaqueStep(plannedCommand, scopes, appId, body)];
     }
@@ -230,10 +237,18 @@ function staticBooleanConditionDecision(
   if (condition === false) return 'omit';
   if (typeof condition !== 'string') return undefined;
   const resolved = context.resolveDeferred(condition);
-  if (hasUnresolvedVariable(resolved)) return 'opaque';
+  if (hasLiveInterpolation(unwrapMaestroExpression(resolved))) return 'opaque';
   const decision = tryEvaluateMaestroBooleanExpression(resolved, platform);
   if (decision === undefined) return 'opaque';
   return decision ? undefined : 'omit';
+}
+
+/** Keeps the end of a flattened flow, because a flow with an interaction is one itself. */
+function markFlattenedFlowEnd(body: readonly MaestroReplayPlanStep[]): MaestroReplayPlanStep[] {
+  const last = body.at(-1);
+  if (!last) return [];
+  const endsFlowsOfLength = [...(last.endsFlowsOfLength ?? []), body.length];
+  return [...body.slice(0, -1), { ...last, endsFlowsOfLength }];
 }
 
 function resolveRunFlowInclude(
@@ -245,10 +260,6 @@ function resolveRunFlowInclude(
     ...command,
     include: { ...command.include, path: context.resolve(command.include.path) },
   };
-}
-
-function hasUnresolvedVariable(value: string): boolean {
-  return /\$\{[A-Za-z_][A-Za-z0-9_.]*\}/.test(value);
 }
 
 function commandStep(

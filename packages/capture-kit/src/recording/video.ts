@@ -250,7 +250,16 @@ function isSwiftVideoValidatorUnavailable(stderr: string, stdout: string): boole
  * spawns nothing, which is what lets a stop check a copy before it trusts it (ADR 0024 2.3).
  */
 export async function hasVideoContainer(filePath: string): Promise<boolean> {
-  return (await readVideoContainerKind(filePath)) !== undefined;
+  try {
+    return (await inspectVideoContainer(filePath)) !== undefined;
+  } catch (error) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Could not read the recording container',
+      { retriable: true },
+      error,
+    );
+  }
 }
 
 /**
@@ -262,14 +271,16 @@ export async function readVideoContainerKind(
   filePath: string,
 ): Promise<'mp4' | 'webm' | undefined> {
   try {
-    const stats = fs.statSync(filePath);
-    if (!stats.isFile() || stats.size <= 0) {
-      return undefined;
-    }
+    return await inspectVideoContainer(filePath);
   } catch {
     return undefined;
   }
+}
 
+async function inspectVideoContainer(filePath: string): Promise<'mp4' | 'webm' | undefined> {
+  const stats = fs.statSync(filePath);
+  if (!stats.isFile()) throw new Error('Recording is not a regular file');
+  if (stats.size <= 0) return undefined;
   if (filePath.toLowerCase().endsWith('.webm')) {
     return hasPlayableWebmStructure(filePath) ? 'webm' : undefined;
   }
@@ -279,8 +290,8 @@ export async function readVideoContainerKind(
 // Loaded on the first validated file rather than on import: this scan is what a recording
 // completion asks for, and nothing that merely imports this module should evaluate it.
 async function isMp4Container(filePath: string): Promise<boolean> {
-  const { findMp4Atom } = await import('./mp4-atoms.ts');
+  const { readMp4Atom } = await import('./mp4-atoms.ts');
   return (
-    findMp4Atom(filePath, ['ftyp']) !== undefined && findMp4Atom(filePath, ['moov']) !== undefined
+    readMp4Atom(filePath, ['ftyp']) !== undefined && readMp4Atom(filePath, ['moov']) !== undefined
   );
 }

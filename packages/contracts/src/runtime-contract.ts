@@ -48,6 +48,12 @@ export type CommandSessionRecord = {
    */
   refFrameSnapshot?: SnapshotState;
   /**
+   * True when the active ADR 0014 ref frame has `scope === 'all'` (a complete snapshot), false for
+   * a partial frame (`find`, `--scope`, settled diff, divergence) or expired frame. Absent for
+   * pre-frame sessions and non-daemon runtimes.
+   */
+  refFrameComplete?: boolean;
+  /**
    * #3471: the tree the session's last resolving mutation acted through, with the instant that
    * mutation finished. The moving-target gate screens a freshly resolved rect against it to decide
    * whether the position is still owed a re-observation, which is why the pre-action tree — and not

@@ -31,6 +31,7 @@ test.each([
       facts.materializeAppSource,
       facts.deployMaterializedApp,
       facts.sendPushNotification,
+      facts.addMedia,
     ]) {
       expect(fact).toMatchObject({ available: false, reason: 'unsupported-platform-leaf' });
     }

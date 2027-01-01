@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
@@ -765,56 +766,49 @@ test('a busy exit while a live lock holder defers publication reaches the ceilin
   }
 });
 
-test('a repeated phase message keeps the first receipt time', async () => {
+test('early registered messages wake one poll and keep the first receipt without proving readiness', async () => {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '30000');
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-duplicate-phase-'));
-  fs.mkdirSync(paths.baseDir, { recursive: true });
-  fs.writeFileSync(path.join(paths.baseDir, 'defer-publication'), 'wait');
   const gate = path.join(paths.baseDir, 'emit-phase');
   const now = virtualClock();
   const started = now.value;
-  let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
-  const reported: unknown[] = [];
-  const booted = registrationBooted(paths);
+  let received = 0;
   spawn.mockImplementation(
     planRegisteredDaemonLaunches([
-      () => ({
+      {
         ...unregisteredDaemonLaunch(paths),
         fixtureOptions: { emitPhaseFromGate: true },
-        observe(launched) {
-          child = launched;
-          launched.channel?.onMessage((message) => reported.push(message));
+        observe(child) {
+          child.channel?.onMessage((message) => {
+            if (parseDaemonStartupProgressMessage(message) === 'registered') received += 1;
+          });
         },
-      }),
+      },
     ]),
   );
-  let sent = 0;
-  pause.mockImplementation(async () => {
-    if (!booted()) return await realPause();
-    if (now.value - started < 30_000) {
-      now.value += 1_000;
-      const elapsed = now.value - started;
-      if (elapsed === 1_000 || elapsed === 10_000) {
-        publishFileSync({ destination: gate, contents: 'lock-acquired' });
-        sent += 1;
-        for (let attempt = 0; reported.length < sent && attempt < 400; attempt += 1)
-          await realPause(5);
-      }
-    }
-    await realPause(20);
+  pause.mockImplementationOnce(async (ms, signal) => {
+    assert.equal(ms, 100);
+    await waitForFixtureFile(path.join(paths.baseDir, 'registration-held'));
+    assert.ok(signal && !signal.aborted);
+    now.value = started + 1_000;
+    const wake = once(signal, 'abort', { signal: AbortSignal.timeout(4_000) });
+    publishFileSync({ destination: gate, contents: 'registered' });
+    await wake;
+    assert.equal(received, 1);
   });
-  try {
-    const failure = await expectStartupFailure(sendToDaemon(request(paths)));
-    assert.equal(failure.details?.reason, 'startup-ceiling');
-    assert.equal(reported.length, 2, 'the child must have sent the phase twice');
-    assert.equal(
-      startupPhases(failure)['lock-acquired'],
-      1_000,
-      'the duplicate must keep the first receipt time, not the latest',
-    );
-  } finally {
-    await (child?.exited ?? Promise.resolve());
-  }
+  pause.mockImplementation(async (ms, signal) => {
+    assert.equal(ms, 100);
+    assert.equal(signal, undefined);
+    now.value = started + 10_000;
+    publishFileSync({ destination: gate, contents: 'registered' });
+    for (let attempt = 0; received < 2 && attempt < 400; attempt += 1) await realPause();
+    assert.equal(received, 2);
+    now.value = started + 30_000;
+  });
+  const failure = await expectStartupFailure(sendToDaemon(request(paths)));
+  assert.equal(failure.details?.reason, 'startup-ceiling');
+  assert.equal(startupPhases(failure).registered, 1_000);
+  assert.equal(pause.mock.calls.length, 2);
 });
 
 test('a planted symlink named like an old marker file is never followed or modified by a full start', async (t) => {

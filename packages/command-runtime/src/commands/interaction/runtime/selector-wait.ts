@@ -2,6 +2,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { findNodeByRef, normalizeRef, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { DaemonWaitTarget } from '@agent-device/contracts/daemon-command-surface';
 import type { AgentDeviceBackend } from '@agent-device/contracts/backend';
+import type { SettleChangingNode } from '@agent-device/contracts/interaction';
 import type { PublicPlatform } from '@agent-device/kernel/device';
 import type { CapturedSnapshot } from './selector-read-shared.ts';
 import { checkWaitText, STALE_REF_HINT } from '@agent-device/selectors';
@@ -75,6 +76,7 @@ type StableCaptureResult = {
   waitedMs: number;
   captures: number;
   nodeCount: number;
+  changingNodes?: SettleChangingNode[];
   failure?: { error: unknown };
 };
 

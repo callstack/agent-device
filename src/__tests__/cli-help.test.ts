@@ -185,6 +185,7 @@ test('help physical-device documents the runner/daemon lifecycle detail moved ou
     /keeps a healthy iOS simulator XCTest runner warm by default so the next open on that simulator \(same udid in the same simulator set\) skips the runner build/,
   );
   assert.match(result.stdout, /its device lease ends on close/);
+  assert.match(result.stdout, /keeps the runner of a CoreDevice iPhone or iPad in the same way/);
   assert.match(result.stdout, /AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS/);
   assert.match(
     result.stdout,
@@ -356,14 +357,13 @@ test('rotate fails with a migration message pointing to orientation', async () =
 });
 
 test.each([['text', 'OTP'], ['role="button" label="Continue"']])(
-  'wait with --timeout explains the positional timeout after %s',
+  'wait with --timeout sends the trailing timeout after %s',
   async (...target) => {
     const result = await runCliCapture(['wait', ...target, '--timeout', '20000']);
-    assert.equal(result.code, 1);
-    assert.equal(result.calls.length, 0);
-    assert.match(result.stderr, /INVALID_ARGS/);
-    assert.match(result.stderr, /after the wait target/);
-    assert.match(result.stderr, /wait text OTP 20000/);
+    assert.equal(result.code, null);
+    assert.equal(result.calls.length, 1);
+    assert.equal(result.calls[0]?.command, 'wait');
+    assert.equal(result.calls[0]?.positionals.at(-1), '20000');
   },
 );
 

@@ -6,7 +6,6 @@ import {
   type DispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import { isCommandTimeoutError } from './host.ts';
 import type {
   IosDeveloperDiskImageState,
   IosDeveloperModeState,
@@ -63,6 +62,8 @@ type RunnerErrorMatch = {
   foreignMessageIncludesAll?: readonly string[];
   /** Every entry must appear in lowercased runnerToolText (message plus tool stdout/stderr). */
   toolTextIncludesAll?: readonly string[];
+  /** No entry may appear in lowercased runnerToolText. */
+  toolTextExcludesAny?: readonly string[];
   /** Every entry must appear in the SAME line of lowercased runnerToolText (#2688 review). */
   toolTextLineIncludesAll?: readonly string[];
   /** Required details evidence beyond code/message. */
@@ -185,6 +186,8 @@ export const RUNNER_STARTUP_FAILURE_REASONS = {
   deviceDeveloperDiskImageUnavailable: { reason: 'device_developer_disk_image_unavailable' },
   // The runner's listener failed to bind its assigned port because that port was already in use.
   listenerPortInUse: { reason: 'runner_listener_port_in_use' },
+  // Physical iPhone or iPad stalled while enabling UI Automation or initiating the testmanagerd control session.
+  automationModeStalled: { reason: 'runner_automation_mode_stalled' },
   /** An unclassified build is not evidence of a signing problem, so the hint names none. */
   // The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps.
   buildFailedUnclassified: { reason: 'build_failed_unclassified' },
@@ -241,13 +244,21 @@ type RunnerErrorRule = {
 };
 
 /**
- * The advice the provisioning-profile rows share (#2688). Named once so the three rows that require a
- * different complaint cannot drift into three different fixes for one lever.
+ * Advice shared across multiple rule rows so rows pointing at the same user action cannot drift
+ * (#2688): the three provisioning-profile complaints, and the two physical UI Automation stall
+ * checks (launch-log automation-mode timeout and `testmanagerd.log` control-session stall).
  */
-const PROFILE_UNUSABLE: RunnerErrorRule['buildFailure'] = {
-  reason: RUNNER_STARTUP_FAILURE_REASONS.signingProvisioningProfileMissing.reason,
-  hint: 'Install/select a valid iOS provisioning profile, or set AGENT_DEVICE_IOS_PROVISIONING_PROFILE.',
-};
+const SHARED_STARTUP_FAILURES = {
+  profileUnusable: {
+    reason: RUNNER_STARTUP_FAILURE_REASONS.signingProvisioningProfileMissing.reason,
+    hint: 'Install/select a valid iOS provisioning profile, or set AGENT_DEVICE_IOS_PROVISIONING_PROFILE.',
+  },
+  automationModeStalled: {
+    reason: RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason,
+    hint: 'Check the phone for a UI Automation prompt and retry. Reboot the phone if it happens again.',
+    messageSuffix: () => 'physical iOS device stalled while starting UI automation',
+  },
+} satisfies Record<string, NonNullable<RunnerErrorRule['buildFailure']>>;
 
 const NO_RETRY: RunnerErrorVerdicts = {
   retryable: false,
@@ -470,6 +481,29 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     },
   },
   {
+    // XCTest waits up to 60 s for UI Automation approval on a physical iPhone/iPad, then logs this
+    // sentence and exits before the 75 s connect deadline (#6062). Retries stay enabled.
+    reason: 'automation_mode_enable_timeout',
+    match: {
+      toolTextIncludesAll: ['timed out while enabling automation mode'],
+      details: (details) => details.isPhysicalHandheldAppleDevice === true,
+    },
+    verdicts: {},
+    buildFailure: SHARED_STARTUP_FAILURES.automationModeStalled,
+  },
+  {
+    // Physical iOS testmanagerd accepted the CoreDevice connection and received control-session
+    // initiation without replying before the connect deadline. Retries stay enabled because
+    // testmanagerd can recover on its own without a reboot.
+    reason: 'testmanagerd_control_session_stalled',
+    match: {
+      toolTextIncludesAll: ['successfully connected to testmanagerd', 'initiating control session'],
+      toolTextExcludesAny: ['got reply to control session'],
+    },
+    verdicts: {},
+    buildFailure: SHARED_STARTUP_FAILURES.automationModeStalled,
+  },
+  {
     // A scoped set's simulator is reachable to xcodebuild only through `-DVTSimulatorSetLocation`, a
     // private Xcode user default; an Xcode that stops reading it finds no simulator with that id.
     reason: 'simulator_set_destination_not_found',
@@ -555,7 +589,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_no_profiles_for_bundle_id',
     match: { toolTextIncludesAll: ['no profiles for'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   // A profile named in the tool's output is only evidence when the output also says what is wrong with
   // that profile, in the same line (#2688 review). One bare `provisioning profile` substring was the
@@ -571,7 +605,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_xcode_error',
     match: { toolTextLineIncludesAll: ['provisioning profile', 'ideprovisioningerrordomain'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // "Provisioning profile \"X\" doesn't include application identifier ..." — the profile that is
@@ -579,7 +613,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_does_not_cover',
     match: { toolTextLineIncludesAll: ['provisioning profile', "doesn't include"] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // "Provisioning profile \"X\" has expired" — installing it again is not the fix; replacing it is,
@@ -588,7 +622,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_expired',
     match: { toolTextLineIncludesAll: ['provisioning profile', 'has expired'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // Signing is involved but nothing above names how: the reason says signing and the hint stays
@@ -615,9 +649,10 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
 function matchesRunnerErrorRule(error: AppError, match: RunnerErrorMatch): boolean {
   if (match.code !== undefined && error.code !== match.code) return false;
   if (match.details !== undefined && !match.details(error.details ?? {})) return false;
-  if (match.toolTextIncludesAll) {
+  if (match.toolTextIncludesAll || match.toolTextExcludesAny) {
     const text = runnerToolText(error);
-    if (!match.toolTextIncludesAll.every((part) => text.includes(part))) return false;
+    if (match.toolTextIncludesAll?.some((part) => !text.includes(part))) return false;
+    if (match.toolTextExcludesAny?.some((part) => text.includes(part))) return false;
   }
   if (
     match.toolTextLineIncludesAll &&
@@ -912,87 +947,3 @@ export type IosRunnerDeviceStates = Readonly<{
   developerDiskImageHint: string;
   passcodeRequired?: boolean;
 }>;
-
-/**
- * The device's turn on a startup failure (#2683, #2690 review), applied by the session's startup
- * catch so it reaches every path that stops a runner before it serves a command: a cold build, a warm
- * derived cache that fails at install, or an external xctestrun that never launches. The phone's own
- * state rides along as `details.developerDiskImage` on all of them, because it is a fact whoever is
- * reading this failure wants.
- *
- * It becomes the *reason* only when the failure carries no reason of its own and no rule row matched.
- * `devicectl` reports the image only while the tunnel is up and the phone is booted, so an
- * unavailable reading that reached here is a fact about the device rather than a snapshot of a sleeping
- * phone — but a failure that already named a cause, or that a row looked at and declined to name one
- * for, outranks a state that may have been cleared before the failure was written down. And a command
- * the host killed at its own deadline says nothing about the device either: the build that never
- * finished cannot have been refused for want of developer support, so a timeout outranks a state too.
- * An error that is not an `AppError` comes back untouched: a cancellation and a foreign failure keep
- * their identity.
- */
-export function enrichRunnerStartupFailureWithDeviceStates(
-  error: unknown,
-  states: IosRunnerDeviceStates | undefined,
-): unknown {
-  if (!states || !(error instanceof AppError)) return error;
-  const details: AppErrorDetails = {
-    ...error.details,
-    developerDiskImage: states.developerDiskImage,
-  };
-  if (states.passcodeRequired !== undefined) details.passcodeRequired = states.passcodeRequired;
-  const unclaimed = claimedStartupFailureReason(error) === undefined;
-  if (
-    unclaimed &&
-    states.developerDiskImage === 'unavailable' &&
-    !startupFailureRuleMatched(error) &&
-    !startupFailureHostDeadlineHit(error)
-  ) {
-    details.reason = RUNNER_STARTUP_FAILURE_REASONS.deviceDeveloperDiskImageUnavailable.reason;
-    details.hint = states.developerDiskImageHint;
-  } else if (
-    states.passcodeRequired === true &&
-    (unclaimed || typeof error.details?.runnerConnectFailureReason === 'string')
-  ) {
-    details.hint = 'Unlock the device and retry.';
-  }
-  return new AppError(error.code, error.message, details, error.cause);
-}
-
-/**
- * The reason a startup failure already carries, discounting the placeholder the classifier publishes
- * when nothing proved a cause. Without this discount the build catch's own
- * `build_failed_unclassified` would read as a claimed cause and silence the device everywhere.
- */
-function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReason | undefined {
-  const reason = error.details?.reason;
-  const unclassified = RUNNER_STARTUP_FAILURE_REASONS.buildFailedUnclassified.reason;
-  return typeof reason === 'string' && reason !== unclassified
-    ? (reason as RunnerStartupFailureReason)
-    : undefined;
-}
-
-/**
- * Whether the host's own execution deadline ended the command behind this failure. A build the host
- * killed at `buildTimeoutMs` reaches the startup catch as `build_failed_unclassified` with nothing
- * matched, and an unavailable image sitting on the device would then be named as the cause of a build
- * that was simply too slow (#2690 review). A catch that published a classification carries the answer
- * in `details.startupHostDeadlineHit` for the same reason it carries `startupRuleMatched`: its wrapper
- * buries the tool error a level too deep to inspect. A failure that never passed through such a catch
- * is read here, where the exec's own `timeoutMs` detail is still in reach.
- */
-function startupFailureHostDeadlineHit(error: AppError): boolean {
-  const published = error.details?.startupHostDeadlineHit;
-  return typeof published === 'boolean' ? published : isCommandTimeoutError(error);
-}
-
-/**
- * Whether a rule row already reached this failure. A catch that published a classification carries its
- * own answer in `details.startupRuleMatched`, because its wrapper keeps the tool's text one level too
- * deep for the rows to read again — re-classifying the wrapper would report "nothing matched" for a
- * failure whose cause a row had just declined to name (#2690 review). A failure that never passed
- * through such a catch is classified here, which is the same answer its own publisher would have given.
- */
-function startupFailureRuleMatched(error: AppError): boolean {
-  const published = error.details?.startupRuleMatched;
-  return typeof published === 'boolean' ? published : classifyRunnerStartupFailure(error).matched;
-}

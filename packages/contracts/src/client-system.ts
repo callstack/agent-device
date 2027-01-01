@@ -106,6 +106,12 @@ export type ActionButtonCommandOptions = DeviceCommandBaseOptions;
 
 export type ShakeCommandOptions = DeviceCommandBaseOptions;
 
+export type MediaCommandOptions = DeviceCommandBaseOptions & {
+  action: 'add';
+  /** A JPEG or PNG file on this computer. */
+  path: string;
+};
+
 export type TvRemoteCommandOptions = DeviceCommandBaseOptions & {
   button: TvRemoteButton;
   durationMs?: number;

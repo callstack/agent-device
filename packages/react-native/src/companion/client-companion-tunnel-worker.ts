@@ -287,6 +287,7 @@ async function handleBridgeHttpRequest(
       new URL(message.path, `${normalizeBaseUrl(options.localBaseUrl)}/`),
       {
         method: message.method,
+        signal: generation.lifetime.signal,
         headers: message.headers,
         ...(message.bodyBase64 ? { body: Buffer.from(message.bodyBase64, 'base64') } : {}),
       },
@@ -449,17 +450,26 @@ async function handleBridgeMessage(
 
 type BridgeGeneration = {
   bridgeSocket: WebSocket;
-  closed: boolean;
+  readonly closed: boolean;
+  readonly lifetime: AbortController;
   upstreamSockets: Map<string, WebSocket>;
 };
 
 function createBridgeGeneration(bridgeSocket: WebSocket): BridgeGeneration {
-  return { bridgeSocket, closed: false, upstreamSockets: new Map() };
+  const lifetime = new AbortController();
+  return {
+    bridgeSocket,
+    lifetime,
+    get closed() {
+      return lifetime.signal.aborted;
+    },
+    upstreamSockets: new Map(),
+  };
 }
 
 function closeBridgeGeneration(generation: BridgeGeneration): void {
   if (generation.closed) return;
-  generation.closed = true;
+  generation.lifetime.abort();
   for (const socket of generation.upstreamSockets.values()) {
     closeSocketQuietly(socket, 1012, 'bridge disconnected');
   }

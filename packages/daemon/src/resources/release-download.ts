@@ -87,9 +87,7 @@ export async function attachReleaseDownload(
   hostEnv: NodeJS.ProcessEnv,
 ): Promise<CloudArtifactsResult> {
   const kinds = new Set<string>(result.cloudArtifacts.map(({ kind }) => kind));
-  const held = (await listDownloadableArtifacts(reader, hostEnv)).find(
-    ({ artifactType }) => artifactType !== undefined && kinds.has(artifactType),
-  );
+  const [held] = await listDownloadableArtifacts(reader, hostEnv, kinds);
   return held?.artifactType ? withArtifactId(result, held.artifactType, held.id) : result;
 }
 

@@ -4,7 +4,7 @@ import type {
 } from '@agent-device/contracts/runtime-contract';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { movingTargetBaseline } from './deferred-interaction-outcome.ts';
-import { refFrameTree } from './ref-frame.ts';
+import { refFrame } from './ref-frame.ts';
 import type { SessionRef, SessionState } from './session-state.ts';
 import type { SessionStore } from './session-store.ts';
 
@@ -26,7 +26,8 @@ function toRuntimeSessionRecord(
   options: RuntimeSessionRecordOptions = {},
 ): CommandSessionRecord | undefined {
   if (!session) return undefined;
-  const frameTree = refFrameTree(session);
+  const frame = refFrame(session);
+  const frameTree = frame.tree;
   // #3471: the gate judges a fresh rect against the tree the PREVIOUS action acted through, so that
   // tree has to reach the command layer; the `snapshot` beside it cannot show a target having moved.
   const baseline = movingTargetBaseline(session);
@@ -41,7 +42,10 @@ function toRuntimeSessionRecord(
           // `@eN` to the node the caller was authorized against, not to whatever
           // now sits at that index in a newer observation.
           ...(frameTree && options.omitRefFrameSnapshot !== true
-            ? { refFrameSnapshot: frameTree }
+            ? {
+                refFrameSnapshot: frameTree,
+                refFrameComplete: frame.state === 'active' && frame.scope === 'all',
+              }
             : {}),
           ...(baseline ? { movingTargetBaseline: baseline } : {}),
         }

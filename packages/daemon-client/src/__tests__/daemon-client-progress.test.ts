@@ -3,9 +3,13 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { RequestProgressEvent } from '@agent-device/contracts/progress';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import type { Socket } from 'node:net';
+import { IncomingMessage } from 'node:http';
+import { Socket } from 'node:net';
 import { test } from 'vitest';
-import { readDaemonSocketProgressResponse } from '../daemon-client-progress.ts';
+import {
+  readDaemonHttpProgressResponse,
+  readDaemonSocketProgressResponse,
+} from '../daemon-client-progress.ts';
 import { beginStderrCapture } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
 
@@ -335,4 +339,30 @@ test('readDaemonSocketProgressResponse rejects invalid response lines with reque
       error.details?.requestId === 'req-invalid-socket-progress' &&
       error.details?.line === '{not-json}',
   );
+});
+
+test('HTTP progress preserves split UTF-8 and an unterminated response after progress', async () => {
+  const stream = new IncomingMessage(new Socket());
+  const events: RequestProgressEvent[] = [];
+  const response = new Promise<string>((resolve, reject) => {
+    readDaemonHttpProgressResponse(stream, {
+      req: { session: 'default', command: 'test', positionals: [], flags: {}, token: 'secret' },
+      onProgress: (event) => events.push(event),
+      handleResponseBody: resolve,
+      reject,
+      clearTimeout: () => {},
+    });
+  });
+  const progress = replayProgressLine(1);
+  const bytes = Buffer.from(responseLine({ text: 'a🙂b' }));
+  const split = bytes.indexOf('🙂') + 1;
+  stream.push(progress.slice(0, 10));
+  stream.push(progress.slice(10));
+  stream.push(Buffer.concat([Buffer.from('\r\n  \n'), bytes.subarray(0, split)]));
+  stream.push(bytes.subarray(split));
+  stream.push(null);
+
+  assert.deepEqual(JSON.parse(await response), { ok: true, data: { text: 'a🙂b' } });
+  assert.equal(events.length, 1);
+  assert.equal(replayTestEvent(events[0]).stepIndex, 1);
 });

@@ -1,11 +1,12 @@
 import type { SessionAction } from '@agent-device/contracts/session';
 import { GESTURE_FLING_DURATION_MS } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
-import { selectorContainsKey, splitSelectorFromArgs } from '@agent-device/selectors';
+import { selectorContainsKey } from '@agent-device/selectors';
 import { formatMaestroPoint } from './export-points.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
 import type { ConvertedAction, MaestroExportCommand, MaestroExportConfig } from './export-types.ts';
 import { NAVIGATION_ACTION_CONVERTERS } from './export-navigation.ts';
+import { maestroPatternForLiteralId } from './selector-regex.ts';
 import { stringifyMaestroYamlDocuments } from './export-yaml.ts';
 
 export type MaestroExportWarning = {
@@ -59,9 +60,17 @@ export function exportReplayActionsToMaestro(
   };
   const commands: MaestroExportCommand[] = [];
 
+  const resolveSelector = (expression: string) => {
+    const selector = options.resolveSelector(expression);
+    if (!selector || typeof selector === 'string' || typeof selector.id !== 'string')
+      return selector;
+    const id = maestroPatternForLiteralId(selector.id);
+    return id === null ? null : { ...selector, id };
+  };
+
   for (const [index, action] of actions.entries()) {
     const line = options.actionLines?.[index] ?? index + 1;
-    const converted = convertAction(action, options.resolveSelector);
+    const converted = convertAction(action, resolveSelector);
     switch (converted.kind) {
       case 'commands':
         commands.push(...converted.commands);
@@ -173,25 +182,35 @@ function convertLongPressAction(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
 ): ConvertedAction {
-  const [first, second] = action.positionals;
+  const [first, second, third] = action.positionals;
   if (!first) return { kind: 'unsupported', message: 'longpress requires a target' };
-  const target = readTapTarget(first, second, resolveSelector);
-  if (!target)
+  if (isNumber(first) && isNumber(second)) {
+    return {
+      kind: 'commands',
+      commands: [{ longPressOn: { point: formatMaestroPoint(first, second) } }],
+      warnings: isNumber(third) ? [formatLongPressDurationWarning(Number(third))] : [],
+    };
+  }
+  if (first.startsWith('@')) {
     return { kind: 'unsupported', message: 'longpress target is not Maestro-compatible' };
+  }
+  const last = action.positionals.at(-1);
+  const durationMs = action.positionals.length > 1 && isNumber(last) ? Number(last) : null;
+  const targetTokens = durationMs === null ? action.positionals : action.positionals.slice(0, -1);
+  const expression = targetTokens.join(' ').trim();
+  if (!expression) return { kind: 'unsupported', message: 'longpress requires a target' };
+  const target = resolveSelector(expression);
+  if (!target) {
+    return { kind: 'unsupported', message: 'longpress target is not Maestro-compatible' };
+  }
   return {
     kind: 'commands',
     commands: [{ longPressOn: target }],
     warnings: [
-      ...readLabelSelectorWarnings(first),
-      ...readLongPressDuration(action).map(formatLongPressDurationWarning),
+      ...readLabelSelectorWarnings(expression),
+      ...(durationMs === null ? [] : [formatLongPressDurationWarning(durationMs)]),
     ],
   };
-}
-
-function readLongPressDuration(action: SessionAction): number[] {
-  const [first, second, third] = action.positionals;
-  const duration = isNumber(first) && isNumber(second) ? third : second;
-  return duration && isNumber(duration) ? [Number(duration)] : [];
 }
 
 function formatLongPressDurationWarning(durationMs: number): string {
@@ -220,11 +239,13 @@ function convertFillAction(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
 ): ConvertedAction {
-  const [target, text] = action.positionals;
+  const [target, second] = action.positionals;
+  const isPoint = [target, second].every((value) => isNumber(value) && value.trim() !== '');
+  const text = isPoint ? action.positionals[2] : second;
   if (!target || text === undefined) {
     return { kind: 'unsupported', message: 'fill requires a target and text' };
   }
-  const tapTarget = readTapTarget(target, undefined, resolveSelector);
+  const tapTarget = readTapTarget(target, isPoint ? second : undefined, resolveSelector);
   if (!tapTarget) return { kind: 'unsupported', message: 'fill target is not Maestro-compatible' };
   if (text.length === 0) {
     // The clear request (#2063): `inputText: ""` types nothing in Maestro, so the recorded
@@ -251,8 +272,10 @@ function convertFillAction(
 }
 
 function convertTypeAction(action: SessionAction): ConvertedAction {
-  const [text] = action.positionals;
-  if (text === undefined) return { kind: 'unsupported', message: 'type requires text' };
+  if (action.positionals.length === 0) {
+    return { kind: 'unsupported', message: 'type requires text' };
+  }
+  const text = action.positionals.join(' ');
   const eraseCount = readBackspaceCount(text);
   if (eraseCount !== null) return { kind: 'commands', commands: [{ eraseText: eraseCount }] };
   return { kind: 'commands', commands: [{ inputText: text }] };
@@ -297,9 +320,7 @@ function convertWaitAction(
     if (!text) return { kind: 'unsupported', message: 'wait text requires the text to wait for' };
     return extendedWaitUntilVisible(text, timeoutMs);
   }
-  const split = splitSelectorFromArgs(target);
-  const expression =
-    split && split.rest.length === 0 ? split.selectorExpression : target.join(' ').trim();
+  const expression = target.join(' ').trim();
   const selector = resolveSelector(expression);
   if (!selector) return { kind: 'unsupported', message: 'wait selector is not Maestro-compatible' };
   return {
@@ -518,5 +539,5 @@ function formatActionForMessage(action: SessionAction): string {
 }
 
 function isNumber(value: string | undefined): value is string {
-  return value !== undefined && Number.isFinite(Number(value));
+  return value !== undefined && value.trim() !== '' && Number.isFinite(Number(value));
 }

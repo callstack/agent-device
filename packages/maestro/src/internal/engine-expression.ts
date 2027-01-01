@@ -16,7 +16,7 @@ export function tryEvaluateMaestroBooleanExpression(
   }
 }
 
-function unwrapMaestroExpression(value: string): string {
+export function unwrapMaestroExpression(value: string): string {
   const trimmed = value.trim();
   return trimmed.startsWith('${') && trimmed.endsWith('}') ? trimmed.slice(2, -1).trim() : trimmed;
 }

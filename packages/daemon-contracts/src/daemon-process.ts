@@ -61,6 +61,7 @@ export type DaemonExitWait = {
   elapsedMs: number;
 };
 
+const DAEMON_EXIT_EARLY_PROBE_MS = 10;
 const DAEMON_EXIT_POLL_MS = 100;
 
 /**
@@ -95,6 +96,14 @@ export async function waitForDaemonExit(
     );
   };
   let exited = hasExited();
+  if (
+    !exited &&
+    options.pollMs === undefined &&
+    deadline - Date.now() > DAEMON_EXIT_EARLY_PROBE_MS
+  ) {
+    await sleep(DAEMON_EXIT_EARLY_PROBE_MS);
+    exited = !isProcessAlive(identity.pid);
+  }
   while (!exited && Date.now() < deadline) {
     await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
     exited = hasExited();

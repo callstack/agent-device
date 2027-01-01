@@ -34,6 +34,8 @@ vi.mock('../runner-usbmux.ts', async (importOriginal) => {
 });
 
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
 import path from 'node:path';
 import { shouldRetryRunnerConnectError } from '../runner-error-classification.ts';
 import { clearDeviceTunnelIpCache } from '../runner-command-route.ts';
@@ -398,6 +400,156 @@ test('waitForRunner refuses a runner that does not declare its token rule', asyn
     'runner-token-fixture',
   );
   assert.equal(init?.redirect, 'error');
+});
+
+/** A simulator session whose launch log grows as another program answers on the runner's port. */
+function startingSessionWithLog(log: { text: string }, ready: AbortController): RunnerSession {
+  return makeRunnerSession({
+    device: iosSimulator,
+    state: 'starting',
+    startupRetryWake: ready.signal,
+    readLogTail: () => log.text,
+  });
+}
+
+function stubForeignServer(onAnswer: (count: number) => void) {
+  const foreign = vi.fn(async () => {
+    onAnswer(foreign.mock.calls.length);
+    return new Response('not a runner', { status: 404 });
+  });
+  vi.stubGlobal('fetch', foreign);
+  return foreign;
+}
+
+const LISTENER_PORT_IN_USE_LOG =
+  'AGENT_DEVICE_RUNNER_LISTENER_FAILED=POSIXErrorCode(rawValue: 48): Address already in use\n';
+
+test.each([
+  { when: 'by the first answer', failsAtAnswer: 1, exits: false },
+  { when: 'after the first answer', failsAtAnswer: 2, exits: false },
+  { when: 'and exits during the answer', failsAtAnswer: 1, exits: true },
+])(
+  'waitForRunner names a port another server holds when the runner logs it $when (#6075)',
+  async ({ failsAtAnswer, exits }) => {
+    const log = { text: '' };
+    const settled = new AbortController();
+    const session = startingSessionWithLog(log, settled);
+    const foreign = stubForeignServer((count) => {
+      if (count !== failsAtAnswer) return;
+      log.text = LISTENER_PORT_IN_USE_LOG;
+      if (!exits) return;
+      session.launch.local!.child!.exitCode = 65;
+      settled.abort();
+    });
+
+    const error = await waitForRunner(
+      iosSimulator,
+      session.endpoint,
+      { command: 'uptime' },
+      undefined,
+      5_000,
+      session,
+    ).catch((error: unknown) => error);
+
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'runner_listener_port_in_use');
+    assert.match(error.message, /runner listener port 8100 is already in use/);
+    assert.equal(foreign.mock.calls.length, failsAtAnswer);
+  },
+);
+
+test('waitForRunner refuses a starting runner without a token rule once its listener is ready', async () => {
+  const ready = new AbortController();
+  const session = startingSessionWithLog({ text: '' }, ready);
+  const answers = stubForeignServer(() => ready.abort());
+
+  const error = await waitForRunner(
+    iosSimulator,
+    session.endpoint,
+    { command: 'uptime' },
+    undefined,
+    5_000,
+    session,
+  ).catch((error: unknown) => error);
+
+  assert.ok(error instanceof AppError);
+  assert.equal(error.details?.reason, 'runner_token_unsupported');
+  assert.equal(answers.mock.calls.length, 2);
+});
+
+test('waitForRunner reaches a runner that shares its port with another server (#6075)', async () => {
+  // On macOS a listener on 127.0.0.1 opens beside one on every address and gets the new loopback
+  // connections, while a connection made earlier stays with the other server. One server plays both.
+  const ready = new AbortController();
+  const foreignConnections = new WeakSet<Socket>();
+  const server = http.createServer((request, response) => {
+    if (foreignConnections.has(request.socket)) {
+      response.writeHead(404).end('not a runner');
+      ready.abort();
+      return;
+    }
+    response.setHeader('X-Agent-Device-Runner-Auth', 'required').end('{"ok":true}');
+  });
+  server.on('connection', (socket) => {
+    if (!ready.signal.aborted) foreignConnections.add(socket);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const session = {
+      ...startingSessionWithLog({ text: '' }, ready),
+      endpoint: { ...RUNNER_ENDPOINT_FIXTURE, port: (server.address() as AddressInfo).port },
+    };
+
+    for (let command = 0; command < 3; command += 1) {
+      const response = await waitForRunner(
+        iosSimulator,
+        session.endpoint,
+        { command: 'uptime' },
+        undefined,
+        5_000,
+        session,
+      );
+      assert.equal(await response.text(), '{"ok":true}');
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('waitForRunner refuses at once when the launch cannot report its listener', async () => {
+  const session = makeRunnerSession({ device: iosSimulator, state: 'starting' });
+  const answers = stubForeignServer(() => {});
+
+  const error = await waitForRunner(
+    iosSimulator,
+    session.endpoint,
+    { command: 'uptime' },
+    undefined,
+    5_000,
+    session,
+  ).catch((error: unknown) => error);
+
+  assert.ok(error instanceof AppError);
+  assert.equal(error.details?.reason, 'runner_token_unsupported');
+  assert.equal(answers.mock.calls.length, 1);
+});
+
+test('waitForRunner keeps the token refusal when the launch log never settles the port', async () => {
+  const session = startingSessionWithLog({ text: '' }, new AbortController());
+  stubForeignServer(() => {});
+
+  const error = await waitForRunner(
+    iosSimulator,
+    session.endpoint,
+    { command: 'uptime' },
+    undefined,
+    500,
+    session,
+  ).catch((error: unknown) => error);
+
+  assert.ok(error instanceof AppError);
+  assert.equal(error.details?.reason, 'runner_token_unsupported');
 });
 
 test('waitForRunner types a simulator runner that never accepts as a refused connection', async () => {

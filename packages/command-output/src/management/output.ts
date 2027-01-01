@@ -285,6 +285,7 @@ export const managementCliOutputFormatters = {
   install: resultOutput(deployCliOutput),
   reinstall: resultOutput(deployCliOutput),
   'install-from-source': resultOutput(installFromSourceCliOutput),
+  media: messageOutput,
   prepare: messageOutput,
   viewport: messageOutput,
 } as const satisfies Partial<Record<CommandName, CliOutputFormatter>>;
