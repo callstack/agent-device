@@ -1,4 +1,6 @@
 import path from 'node:path';
+import fs from 'node:fs';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
@@ -98,6 +100,28 @@ test('a newer boot of the same UDID in another set cannot prove a reboot', async
   assert.deepEqual(await observeSimulatorBootTimeMs(scoped), UNOBSERVED);
   simulatorsRun(first);
   assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
+});
+
+test('a trailing argument does not hide a boot or turn a longer filename into a match', async () => {
+  const [pid, row] = launchd(42, BOOTED_AT, IOS_SIMULATOR.id);
+  simulatorsRun([pid, { ...row, command: row.command + ' --extra' }]);
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
+    observed: true,
+    bootedAtMs: BOOTED_AT,
+  });
+  simulatorsRun([pid, { ...row, command: row.command + '.other' }]);
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
+});
+
+test('a symlinked set matches its canonical launchd_sim path', async () => {
+  const dir = mkdtempForTestSync('simulator-boot-');
+  const target = path.join(dir, 'device set');
+  const alias = path.join(dir, 'alias');
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, alias, 'junction');
+  simulatorsRun(launchd(42, BOOTED_AT, IOS_SIMULATOR.id, fs.realpathSync(target)));
+  const result = await observeSimulatorBootTimeMs({ ...IOS_SIMULATOR, simulatorSetPath: alias });
+  assert.deepEqual(result, { observed: true, bootedAtMs: BOOTED_AT });
 });
 
 test('another device launchd_sim answers nothing about this one', async () => {

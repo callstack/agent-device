@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { DeviceBootObservation } from '@agent-device/contracts/device-boot';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { runCmd } from '@agent-device/host-kit/command';
-import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
+import { hostHomeDirectory, realHostPathSync } from '@agent-device/host-kit/host-file';
 import { simulatorAddressFor } from './core/simctl.ts';
 
 /**
@@ -27,8 +27,7 @@ export async function observeSimulatorBootTimeMs(
   const { udid, simulatorSetPath } = simulatorAddressFor(device);
   const setPath =
     simulatorSetPath ?? path.join(hostHomeDirectory(), 'Library/Developer/CoreSimulator/Devices');
-  const bootstrap = path.join(setPath, udid, 'data/var/run/launchd_bootstrap.plist');
-  const bootedAtMs = await readNewestBootMs(pids, bootstrap);
+  const bootedAtMs = await readNewestBootMs(pids, setPath, udid);
   return bootedAtMs === undefined
     ? { observed: false, reason: 'unobserved' }
     : { observed: true, bootedAtMs };
@@ -53,15 +52,17 @@ async function readLaunchdSimPids(): Promise<number[]> {
 /** The newest boot among the processes naming this device's Simulator bootstrap. */
 async function readNewestBootMs(
   pids: readonly number[],
-  bootstrap: string,
+  setPath: string,
+  udid: string,
 ): Promise<number | undefined> {
   const { posixStartTimeMs, readProcessIdentities } =
     await import('@agent-device/host-kit/process');
   const identities = await readProcessIdentities(pids, { timeoutMs: BOOT_PROBE_TIMEOUT_MS });
   const nowMs = Date.now();
+  const suffix = path.sep + path.join(udid, 'data/var/run/launchd_bootstrap.plist');
   let newest: number | undefined;
   for (const { command, startTime } of identities.values()) {
-    if (!command || !startTime || !isLaunchdSimForDevice(command, bootstrap)) continue;
+    if (!command || !startTime || !isLaunchdSimForDevice(command, setPath, suffix)) continue;
     const startedAtMs = posixStartTimeMs(startTime);
     // A boot that begins after this instant is a host clock that moved underneath the probe, which
     // proves nothing about the device; the caller stays as cautious as it was before the probe.
@@ -71,11 +72,16 @@ async function readNewestBootMs(
   return newest;
 }
 
-function isLaunchdSimForDevice(command: string, bootstrap: string): boolean {
-  const [executable] = command.trim().split(/\s+/, 1);
-  return (
-    executable !== undefined &&
-    executable.split('/').pop() === SIMULATOR_LAUNCHD_PROCESS &&
-    command.trimEnd().endsWith(` ${bootstrap}`)
-  );
+function isLaunchdSimForDevice(command: string, setPath: string, suffix: string): boolean {
+  const [, executable, args] = /^(\S+)\s+(?:-c\s+)?(.+)$/.exec(command.trim()) ?? [];
+  if (!executable || !args || path.basename(executable) !== SIMULATOR_LAUNCHD_PROCESS) return false;
+  const end = args.indexOf(suffix);
+  if (end <= 0 || !/^($|\s)/.test(args.slice(end + suffix.length))) return false;
+  const observed = args.slice(0, end);
+  if (observed === setPath) return true;
+  try {
+    return realHostPathSync(observed) === realHostPathSync(setPath);
+  } catch {
+    return false;
+  }
 }
