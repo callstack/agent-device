@@ -107,6 +107,12 @@ static int elementPid(id element) {
   return [element respondsToSelector:name] ? ((int (*)(id, SEL))objc_msgSend)(element, name) : 0;
 }
 
+static id frontApp(int *pid) {
+  id app = ask(NSClassFromString(@"AXElement"), "primaryApp");
+  *pid = elementPid(app);
+  return app;
+}
+
 static BOOL supportsLegacyTouch(NSOperatingSystemVersion version) {
   return version.majorVersion == 26 && (version.minorVersion == 2 || version.minorVersion == 5);
 }
@@ -593,6 +599,8 @@ static BOOL screenSize(CGSize *screen) {
   return screen->width > 0 && screen->height > 0 && isfinite(screen->width) && isfinite(screen->height);
 }
 
+#include "TextInput.h"
+
 static NSData *reportLine(Outcome outcome) {
   NSMutableDictionary *report = [@{
     @"ok": outcome.failure.reason ? @NO : @YES, @"delivery": outcome.delivery,
@@ -741,6 +749,15 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   NSString *refusal = displayRefusal(display, ask(displays, "displays"));
   if (refusal) {
     outcome.failure = fail(@"unavailable", refusal);
+    return reportLine(outcome);
+  }
+  if ([plan isKindOfClass:NSDictionary.class] && (plan[@"text"] || plan[@"field"])) {
+    if (!copyAttribute) {
+      outcome.failure = fail(@"unavailable", @"text input requires the accessibility runtime");
+      return reportLine(outcome);
+    }
+    outcome = plan[@"field"] ? sendFieldKey(plan) : sendFieldText(plan);
+    *ready = !outcome.failure.reason;
     return reportLine(outcome);
   }
   // Pin the turn before both processes build their cancellation frames.

@@ -404,7 +404,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             }),
           ),
         ),
-        ...whenAdmitted(facts.operations.focusPoint, () =>
+        ...whenAdmitted(nativeInput ? undefined : facts.operations.focusPoint, () =>
           bindLocalFocusInteractor({
             device: request.device,
             signal: request.scope.signal,
@@ -433,7 +433,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
                 resolveInteractor: host.localInteractors.resolve,
               }),
         ),
-        ...whenAdmitted(facts.operations.typeText, () =>
+        ...whenAdmitted(nativeInput ? undefined : facts.operations.typeText, () =>
           bindLocalTypeTextInteractor({
             device: request.device,
             signal: request.scope.signal,
@@ -481,6 +481,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           device: request.device,
           signal: request.scope.signal,
         }),
+        ...nativeInput?.text,
         ...whenAdmitted(facts.operations.ensureReady, () => ({
           ensureReady: async ({ skipRunnerWarmup }: EnsureReadyInput) =>
             await ensureAppleReady(host, request.device, request.scope.signal, {

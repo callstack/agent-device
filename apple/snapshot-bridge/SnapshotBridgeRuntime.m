@@ -803,7 +803,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
 - (nullable NSDictionary *)factsOfElement:(id)element error:(NSError **)error
 {
   NSArray<NSString *> *names = @[
-    kAttributeElementType, kAttributeElementBaseType, kAttributeLabel, kAttributeValue, kAttributeIdentifier,
+    kAttributeElementType, kAttributeElementBaseType, kAttributeLabel, kAttributeIdentifier,
     kAttributeFrame, kAttributeAutomationType, kAttributeTraits,
   ];
   NSArray<NSNumber *> *numbers = [self attributeNumbers:names];

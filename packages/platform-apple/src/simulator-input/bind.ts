@@ -1,3 +1,6 @@
+import { bindNativeText, type NativeTextOperations } from './text.ts';
+import { sendSimulatorEdit } from './contact.ts';
+import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { classifyTouchReceiverReading } from '../touch-receiver-reading.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
 import { bindNativeGestures } from './gestures.ts';
@@ -56,6 +59,7 @@ type Proof = Readonly<{
   generation: string;
   point: Point;
   hit: NativeAxHit;
+  matched: RawSnapshotNode;
 }>;
 
 function requirePrimaryTap({
@@ -85,7 +89,7 @@ export function bindNativeInput(
 ): Pick<
   PlatformRuntimeOperations,
   'readTouchReceiver' | 'tapPoint' | 'scrollDirection' | 'gestureViewport' | 'performGesturePlan'
-> & { prewarmInput(device: DeviceInfo): void } {
+> & { text: NativeTextOperations; prewarmInput(device: DeviceInfo): void } {
   const simulator = simulatorAddressFor(device);
   let pending: Proof | undefined;
   const capture = (appBundleId: string, readSignal = signal) =>
@@ -112,9 +116,14 @@ export function bindNativeInput(
     return hit;
   }
 
-  async function receiver(app: string, point: Point, readSignal: AbortSignal): Promise<Proof> {
+  async function receiver(
+    app: string,
+    point: Point,
+    readSignal: AbortSignal,
+    prior?: SnapshotResult,
+  ): Promise<Proof> {
     void prewarmSimulatorInput(simulator, runtimeLifetime).catch(() => {});
-    const snapshot = await capture(app, readSignal);
+    const snapshot = prior ?? (await capture(app, readSignal));
     const owner = displayOwner(snapshot, app);
     const generation = snapshot.comparisonIdentity?.lineage.generation;
     if (!owner || !generation || !snapshot.nodes) refuse('no complete app capture');
@@ -141,7 +150,7 @@ export function bindNativeInput(
       match.hittable !== true
     )
       refuse('receiver is absent, covered or ambiguous');
-    return { app, pid, generation, point: { x: point.x, y: point.y }, hit };
+    return { app, pid, generation, point: { x: point.x, y: point.y }, hit, matched: match };
   }
 
   async function prove(app: string | undefined, point: Point, readSignal: AbortSignal) {
@@ -181,7 +190,37 @@ export function bindNativeInput(
       refuse('receiver changed before dispatch');
   }
 
+  async function dispatchPress(proof: Proof, ms: number) {
+    const { landscape } = proof.hit;
+    const { x, y } = landscape ?? proof.point;
+    await sendSimulatorContact({
+      address: simulator,
+      expectedPid: proof.pid,
+      signal,
+      runtimeLifetime,
+      points: [
+        { ms: 0, x, y },
+        { ms, x, y },
+      ],
+      rotation: landscape?.rotation,
+      beforeDispatch: (checkSignal) => recheckReceiver(proof, checkSignal),
+    });
+  }
+
   return {
+    text: bindNativeText({
+      signal,
+      capture: (app) => {
+        pending = undefined;
+        return capture(app);
+      },
+      receiver: async (app, point, snapshot) => {
+        const proof = await receiver(app, point, signal, snapshot);
+        return { node: proof.matched, press: (ms) => dispatchPress(proof, ms) };
+      },
+      send: (expectedPid, plan) =>
+        sendSimulatorEdit({ address: simulator, signal, runtimeLifetime, expectedPid }, plan),
+    }),
     prewarmInput: (readyDevice) => {
       void route.prepareNativeReader?.(readyDevice, runtimeLifetime).catch(() => {});
       void prewarmSimulatorInput(simulatorAddressFor(readyDevice), runtimeLifetime).catch(() => {});
@@ -223,27 +262,14 @@ export function bindNativeInput(
       )
         refuse('no verified receiver for this tap');
       const {
-        pid,
-        hit: { node, landscape },
+        hit: { node },
       } = proof;
       // The Toggle label can prove the owner for a probe. A touch there need not flip the switch.
       if (isToggle(node) && proof.hit.touchMatch !== 'innerSwitch')
         refuse('the enclosing Toggle does not establish a switch contact point');
-      const { x, y } = landscape ?? proof.point;
       // A Switch can receive both phases of a 20 ms tap without changing value on iOS 27.
       const ms = options.holdMs || (node.type === 'Switch' ? 50 : 20);
-      await sendSimulatorContact({
-        address: simulator,
-        expectedPid: pid,
-        signal,
-        runtimeLifetime,
-        points: [
-          { ms: 0, x, y },
-          { ms, x, y },
-        ],
-        rotation: landscape?.rotation,
-        beforeDispatch: (checkSignal) => recheckReceiver(proof, checkSignal),
-      });
+      await dispatchPress(proof, ms);
     },
   };
 }

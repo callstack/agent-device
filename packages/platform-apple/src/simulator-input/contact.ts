@@ -1,3 +1,4 @@
+import type { TextPlan } from './text.ts';
 import { GESTURE_MAX_CONTACTS } from '@agent-device/contracts/gesture-plan-types';
 import type { Point } from '@agent-device/kernel/snapshot';
 import { runCmdBackground } from '@agent-device/host-kit/command';
@@ -14,6 +15,8 @@ import { selectedDisplayToolchain, type DisplayToolchain } from '../simulator-di
 import { buildSimulatorInput } from './build.ts';
 
 const INPUT_REASONS = {
+  // A secure edit failed. Do not copy any helper diagnostics into the error.
+  secure: { reason: 'secure-edit-failed' },
   // The contact requires a local simulator.
   notLocal: { reason: 'simulator-contact-not-local' },
   // The input helper did not return a valid delivery report.
@@ -48,7 +51,7 @@ export type SimulatorContact = InputTarget &
   }>;
 
 /** What the helper proved. Anything but `none` may have acted on the app. */
-type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete';
+type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete' | 'sent';
 type Report = Readonly<{
   ok: boolean;
   delivery: Delivery;
@@ -56,7 +59,7 @@ type Report = Readonly<{
   message?: string;
 }>;
 
-const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete'];
+const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete', 'sent'];
 const MAX_POINTS = 2_000;
 export const MAX_CONTACT_DURATION_MS = 10_000;
 // RunnerSwipePointerPath adds travel to the requested hold before interpolating the endpoints.
@@ -90,10 +93,28 @@ export async function sendSimulatorContact(contact: SimulatorContact): Promise<v
   await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms);
 }
 
+export async function sendSimulatorEdit(target: InputTarget, plan: TextPlan): Promise<void> {
+  if (!validTarget(target))
+    throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
+  const secure = 'fill' in plan && plan.fill.secure;
+  // Secure and paced edits confirm every character on the guest.
+  const durationMs =
+    'text' in plan && (secure || plan.delayMs) ? plan.text.length * (1000 + plan.delayMs) : 0;
+  await sendPlan(
+    target,
+    JSON.stringify({ ...plan, expectedPid: target.expectedPid }),
+    durationMs,
+    'text' in plan ? 'complete' : 'sent',
+    secure,
+  );
+}
+
 async function sendPlan(
   contact: SupervisorTarget,
   plan: string,
   durationMs: number,
+  expected: Delivery = 'complete',
+  secure = false,
 ): Promise<Report> {
   const { signal } = contact;
   if (hasScopedAppleToolProvider()) {
@@ -116,11 +137,14 @@ async function sendPlan(
   }
   const report = await runHelper(contact, { binary, toolchain, plan, durationMs });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
-  if (report.ok && report.delivery === 'complete') return report;
+  if (report.ok && report.delivery === expected) return report;
+  const message = secure ? 'Secure text input failed.' : report.message;
   throw failureOf(
     report,
-    new AppError('COMMAND_FAILED', report.message ?? 'the simulator input failed', {
-      reason: report.reason ?? INPUT_REASONS.noReport.reason,
+    new AppError('COMMAND_FAILED', message ?? 'the simulator input failed', {
+      reason: secure
+        ? INPUT_REASONS.secure.reason
+        : (report.reason ?? INPUT_REASONS.noReport.reason),
       delivery: report.delivery,
       retriable: false,
     }),
@@ -385,7 +409,7 @@ function reusableReply(report: Report, scope?: AbortSignal, signal?: AbortSignal
   return !!(
     scope &&
     report.ok &&
-    (report.delivery === 'complete' || report.delivery === 'none') &&
+    (report.delivery === 'complete' || report.delivery === 'none' || report.delivery === 'sent') &&
     !scope.aborted &&
     !signal?.aborted
   );
