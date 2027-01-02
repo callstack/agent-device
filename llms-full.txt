@@ -3003,12 +3003,12 @@ Replace text in a UI input.
 agent-device fill <x> <y> <text> | fill <@ref|selector> <text> | fill <x y|@ref|selector> --text-stdin
 ```
 
-| Option              | What it does                                                                                                   |
-| ------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `--delay-ms <ms>`   | Delay between typed characters                                                                                 |
-| `--record-as <VAR>` | Fill: send the live text but publish ${VAR} in an armed .ad recording                                          |
-| `--text-stdin`      | Fill: read the text from stdin (max 64 KiB, one trailing newline removed) instead of argv                      |
-| `--verify`          | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
+| Option              | What it does                                                                                                                       |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `--delay-ms <ms>`   | Delay between typed characters. Android sends text in bulk; for a one-time code split into boxes, type from the first box with 50. |
+| `--record-as <VAR>` | Fill: send the live text but publish ${VAR} in an armed .ad recording                                                              |
+| `--text-stdin`      | Fill: read the text from stdin (max 64 KiB, one trailing newline removed) instead of argv                                          |
+| `--verify`          | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot                     |
 
 Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
@@ -3022,9 +3022,9 @@ Append text to the focused input.
 agent-device type <text> [--delay-ms <ms>]
 ```
 
-| Option            | What it does                   |
-| ----------------- | ------------------------------ |
-| `--delay-ms <ms>` | Delay between typed characters |
+| Option            | What it does                                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `--delay-ms <ms>` | Delay between typed characters. Android sends text in bulk; for a one-time code split into boxes, type from the first box with 50. |
 
 Supported targets: [Type into the focused field](/docs/capabilities#interact-with-the-app).
 
@@ -3032,7 +3032,8 @@ Exact behavior: `agent-device help type`.
 
 * `fill` replaces the field value. `type` appends to the focused field: use `fill @ref "text"` to target a field, or `press @ref` then `type "text"`.
 * On an iOS simulator, `type "Now"` appends text to the focused reply field in an expanded notification. Press Send separately. If `type` detects an expanded notification but cannot confirm reply focus, it returns `TEXT_INPUT_NOT_FOCUSED` without typing or activating the app.
-* Use plain `fill` or `type` first. Add `--delay-ms` only when a debounced or search-as-you-type field misses characters.
+* On Android with ADB shell or the test IME, a split one-time code can lose digits before focus moves to the next box. Focus the first box (for example, `agent-device press 'id="otp-1"'`), then run `agent-device type 428193 --delay-ms 50`. `fill` can fail verification when no single box holds the full code.
+* Use plain `fill` or `type` first. Add `--delay-ms` only for split code boxes, or for a debounced or search-as-you-type field that misses characters.
 * `fill --text-stdin` keeps a secret out of process arguments. Pipe it with `printf %s`. Output shows the value as `${VAR}` with `--record-as <VAR>`, and as `[REDACTED]` otherwise. While script recording is armed, pass `--record-as <VAR>` or `--no-record`. Batch steps do not accept `--text-stdin`.
 * `--text-stdin` and `--record-as` keep the text out of agent-device’s own output and scripts. On iOS, XCTest’s own logs and `.xcresult` bundle can still hold typed text, so use test-only credentials. See [Security and trust](/docs/security-trust).
 * On iOS, a masked field that shows as many bullets as its placeholder can look empty after a failed clear, so `fill` can type next to the old text. Check the field after you fill a secure field.
@@ -9946,6 +9947,8 @@ Export escapes regex metacharacters in selector IDs and preserves variable refer
 Export warns when a wait has `--scope`, because the Maestro wait does not preserve that capture scope. A native `wait text` matches a literal substring, while the exported Maestro text selector is a full-match regular expression: `Saved` can match `Saved successfully` in the native wait but not in Maestro. For an enabled editable field that is not showing a hint, the native wait matches its identifier or a distinct label, not its typed value or a label that repeats that value, as Android may report. Native text waits can also use a backend text read before scoped snapshot capture, so scope does not necessarily exclude text outside the scoped tree on every backend. Explicit wait timeouts are preserved.
 
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
+
+If a `type` or nonempty `fill` step sets `--delay-ms` above zero, `replay export` warns that the YAML omits the delay. Use native `.ad` replay to keep it.
 
 Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can switch between apps and return to the original app. The first app remains the flow’s default `appId`; relaunch options and app-specific deep links stay attached to their authored targets.
 
