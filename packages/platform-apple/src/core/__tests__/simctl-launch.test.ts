@@ -6,9 +6,13 @@ import { withCommandExecutorOverride, withCommandHost } from '@agent-device/host
 import { AppError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import { scopeSimctlArgsForDevice } from '../simctl.ts';
+import { buildSimctlArgsForDevice, scopeSimctlArgsForDevice } from '../simctl.ts';
 import { CORE_SIMULATOR_SIMCTL, developerDirWithRedundantFirstLaunch } from '../simctl-wrapper.ts';
-import { createLocalAppleToolProvider } from '../tool-provider.ts';
+import {
+  createLocalAppleToolProvider,
+  startLocalSimctl,
+  withAppleToolProvider,
+} from '../tool-provider.ts';
 import type { AppleToolExecOptions } from '../tool-provider-types.ts';
 
 vi.mock('../simctl-wrapper.ts', async (importOriginal) => ({
@@ -50,6 +54,34 @@ test('a redundant first launch is skipped with the set, the selection and overri
   assert.equal((await runSimctl(PRINT_LAUNCH, options)).stdout, expected);
   const capped = await runSimctl(PRINT_LAUNCH, { ...options, maxStdoutChars: 1_000 });
   assert.equal(capped.stdout, expected);
+});
+
+async function startSimctl(env?: (hostEnv: NodeJS.ProcessEnv) => NodeJS.ProcessEnv) {
+  fs.writeFileSync(path.join(bin, 'xcrun'), `#!/bin/sh\n${PRINT_LAUNCH}\n`, { mode: 0o755 });
+  const host = { env: { PATH: `${bin}:${process.env.PATH ?? ''}` }, cwd: bin };
+  const command = buildSimctlArgsForDevice(SIMULATOR, ['getenv', 'sim-1', 'HOME']);
+  return await withCommandHost({ host, requestEnv: { DEVELOPER_DIR: SELECTED } }, async () => {
+    const options = env ? { env: env(host.env) } : {};
+    return (await (await startLocalSimctl(command, options)).wait).stdout;
+  });
+}
+
+test('a long-running launch skips a redundant first launch', async () => {
+  const direct = `${SELECTED}||${CORE_SIMULATOR_SIMCTL} ${SCOPED}\n`;
+  assert.equal(await startSimctl(), direct);
+  assert.equal(await startSimctl((hostEnv) => hostEnv), direct);
+});
+
+test('a long-running launch keeps the wrapper when first launch may be needed', async () => {
+  vi.mocked(developerDirWithRedundantFirstLaunch).mockReturnValue(undefined);
+  assert.equal(await startSimctl(), `${SELECTED}||simctl ${SCOPED}\n`);
+});
+
+test('a long-running launch keeps the wrapper for another environment or a scoped provider', async () => {
+  const wrapped = `${SELECTED}||simctl ${SCOPED}\n`;
+  assert.equal(await startSimctl((hostEnv) => ({ ...hostEnv })), wrapped);
+  const scoped = withAppleToolProvider(createLocalAppleToolProvider(), async () => startSimctl());
+  assert.equal(await scoped, wrapped);
 });
 
 test('the wrapper runs when first launch may be needed', async () => {

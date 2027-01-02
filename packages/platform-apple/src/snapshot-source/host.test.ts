@@ -35,7 +35,7 @@ test('snapshot bridge socket paths stay within the AF_UNIX limit and are target-
 test.each([
   ['the default simulator set', undefined, []],
   ['a scoped simulator set', '/tmp/scoped-set', ['--set', '/tmp/scoped-set']],
-] as const)('the bridge spawns inside %s', (_label, simulatorSetPath, setArgs) => {
+] as const)('the bridge spawns inside %s', async (_label, simulatorSetPath, setArgs) => {
   const spawn = vi.mocked(runCmdBackground);
   spawn.mockReset();
   const child = Object.assign(new EventEmitter(), {
@@ -49,7 +49,7 @@ test.each([
     wait: new Promise(() => {}),
   });
 
-  const started = createSnapshotSourceHost(createLiveTestHostEnvironment()).start(
+  const started = await createSnapshotSourceHost(createLiveTestHostEnvironment()).start(
     simulatorAddressFor({
       platform: 'apple',
       id: 'simulator-1',
@@ -99,7 +99,10 @@ test('the detached bridge starts in the host directory, not the process director
   await withCommandHost(
     { host: { env: { PATH: bin, EVIDENCE: evidence }, cwd: hostCwd }, requestEnv: undefined },
     async () => {
-      createSnapshotSourceHost({ env: { PATH: bin, EVIDENCE: evidence }, cwd: hostCwd }).start(
+      await createSnapshotSourceHost({
+        env: { PATH: bin, EVIDENCE: evidence },
+        cwd: hostCwd,
+      }).start(
         simulatorAddressFor({
           platform: 'apple',
           id: 'simulator-1',
