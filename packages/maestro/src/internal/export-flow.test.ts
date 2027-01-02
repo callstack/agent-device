@@ -57,6 +57,38 @@ type "New York" "City  Hall"
     ]);
   });
 
+  test('warns on each lost typing delay without repeating the input in the warning', () => {
+    const script = `# Sign in
+type 428193 --delay-ms 50
+fill id="city" "New York" --delay-ms 90
+`;
+    const result = exportReplayScriptToMaestro(script);
+    const plain = exportReplayScriptToMaestro(script.replaceAll(/ --delay-ms \d+/g, ''));
+
+    expect(result.yaml).toBe(plain.yaml);
+    expect(result.warnings).toEqual([
+      {
+        line: 2,
+        action: 'type --delay-ms 50',
+        message: 'Maestro export cannot preserve type --delay-ms 50',
+      },
+      ...plain.warnings,
+      {
+        line: 3,
+        action: 'fill --delay-ms 90',
+        message: 'Maestro export cannot preserve fill --delay-ms 90',
+      },
+    ]);
+  });
+
+  test('adds no timing warning for a zero delay or an empty fill', () => {
+    const result = exportReplayScriptToMaestro(`type hello --delay-ms 0
+fill 10 20 "" --delay-ms 50
+`);
+    const plain = exportReplayScriptToMaestro('type hello\nfill 10 20 ""\n');
+    expect(result).toEqual(plain);
+  });
+
   test('rejects a type step without text', () => {
     expect(() => exportReplayScriptToMaestro('type\n')).toThrowError(
       expect.objectContaining({

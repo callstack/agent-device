@@ -12,6 +12,7 @@ export const MAESTRO_COMPAT_SUPPORTED_CAPABILITIES = [
 ] as const;
 
 export const MAESTRO_COMPAT_LIMITATIONS = [
+  'If a type or nonempty fill step sets --delay-ms above zero, replay export warns that the YAML omits the delay. Use native .ad replay to keep it.',
   'On the native iOS runner, use tapOn on a visible dismissal control. If the app supports drag dismissal, use a swipe that stays above the keyboard.',
   'Permissions: every entry is one settings permission call, applied in order with all first; the step stops at the first entry the selected platform refuses, earlier entries stay applied, and the error names what landed. Android’s only allow level is while-in-use, so location: inuse and location: never mean allow and deny there, while location: always and photos: limited are Apple-only and fail. On iOS simulators, grant, deny, or reset on notifications returns ios-notification-permission-unsupported. Answer the notification prompt with the CLI command alert accept or alert dismiss, which this Maestro subset does not include. For all, simctl privacy determines which services the runtime can change, and current runtimes leave notifications untouched.',
   'Runtime: iOS and Android only; launchApp.clearState and standalone clearState support Android and iOS simulators, launch arguments are Apple-only (a map-form argument key gains a leading - unless its value is a boolean, as in Maestro), and other standalone device utility/state commands are unsupported.',

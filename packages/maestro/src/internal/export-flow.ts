@@ -536,6 +536,19 @@ function appendWarnings(
       message,
     });
   }
+
+  const { command, flags, positionals } = action;
+  if (command !== 'type' && command !== 'fill') return;
+  if (flags.delayMs === undefined || flags.delayMs <= 0) return;
+  if (command === 'fill' && positionals.at(-1) === '') return;
+
+  // Include the lost option in JSON diagnostics without copying the typed text.
+  const option = `${command} --delay-ms ${flags.delayMs}`;
+  context.warnings.push({
+    line,
+    action: option,
+    message: `Maestro export cannot preserve ${option}`,
+  });
 }
 
 function formatMaestroYaml(config: MaestroExportConfig, commands: MaestroExportCommand[]): string {

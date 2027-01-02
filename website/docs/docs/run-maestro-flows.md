@@ -83,6 +83,8 @@ Export escapes regex metacharacters in selector IDs and preserves variable refer
 
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
 
+If a `type` or nonempty `fill` step sets `--delay-ms` above zero, `replay export` warns that the YAML omits the delay. Use native `.ad` replay to keep it. For example, `type 428193 --delay-ms 50` exports as `inputText: "428193"`. The warning names the source line and the omitted delay.
+
 Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can switch between apps and return to the original app. The first app remains the flow's default `appId`; relaunch options and app-specific deep links stay attached to their authored targets.
 
 Deep links, including schemes without `//` such as `tel:` and `mailto:`, export as `openLink`. A standalone `open tel:+15551234567` emits only the link command; `open com.example.app mailto:agent@example.test` emits the app launch followed by the link.
