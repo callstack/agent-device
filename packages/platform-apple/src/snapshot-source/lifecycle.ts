@@ -464,7 +464,7 @@ export class SnapshotBridgeManager {
         key,
         bridgePath: input.bridge.path,
         socketPath,
-        process: this.host.start(input.simulator, input.bridge.path, socketPath, {
+        process: await this.host.start(input.simulator, input.bridge.path, socketPath, {
           signal: deadline.signal,
         }),
       };
