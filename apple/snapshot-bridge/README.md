@@ -122,7 +122,7 @@ A plain overlay can intercept touches while the accessibility hit still names th
 For each named hit, the guest also requests the view at the same panel point.
 It returns `touchMatch: "element"` if the view or one of its first seven parents has the named element’s AX reference.
 For a SwiftUI Toggle with an identifier, a shallow read can link its unnamed `UISwitch` to the view at the point.
-The guest returns `touchMatch: "inner-switch"` only when the view chain contains that exact child reference.
+The guest returns `touchMatch: "innerSwitch"` only when the view chain contains that exact child reference.
 The host requires this match on both reads at the switch point. A label match alone cannot authorize a Toggle press.
 The walk stops at a process boundary.
 An unavailable view hit cannot authorize input.

@@ -18,6 +18,8 @@ const INPUT_REASONS = {
   notLocal: { reason: 'simulator-contact-not-local' },
   // The input helper did not return a valid delivery report.
   noReport: { reason: 'no-report' },
+  // The final receiver check did not finish in time. No input was sent.
+  expired: { reason: 'receiver-expired' },
   // The contact plan failed validation before dispatch.
   invalidPlan: { reason: 'invalid-plan' },
 } as const satisfies ReasonTable<'simulator input'>;
@@ -28,7 +30,7 @@ type InputTarget = Readonly<{
   expectedPid: number;
   signal?: AbortSignal;
   runtimeLifetime?: AbortSignal;
-  beforeDispatch?: () => Promise<void>;
+  beforeDispatch?: (signal: AbortSignal) => Promise<void>;
 }>;
 
 export type SimulatorContact = InputTarget &
@@ -353,16 +355,33 @@ function reusableReply(report: Report, scope?: AbortSignal, signal?: AbortSignal
   );
 }
 async function verifyBeforeDispatch(
-  check: () => Promise<void>,
+  check: (signal: AbortSignal) => Promise<void>,
   signal?: AbortSignal,
   scope?: AbortSignal,
 ) {
-  const checkSignal = scope && signal ? AbortSignal.any([signal, scope]) : (signal ?? scope);
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), 100);
+  const checkSignal = AbortSignal.any([
+    deadline.signal,
+    ...(signal ? [signal] : []),
+    ...(scope ? [scope] : []),
+  ]);
   try {
-    await untilAborted(check(), checkSignal);
+    checkSignal.throwIfAborted();
+    await untilAborted(check(checkSignal), checkSignal);
   } catch (error) {
-    if (checkSignal?.aborted) throw notSent(canceled());
+    if (signal?.aborted || scope?.aborted) throw notSent(canceled());
+    if (deadline.signal.aborted)
+      throw notSent(
+        new AppError('COMMAND_FAILED', 'The receiver check expired before dispatch.', {
+          reason: INPUT_REASONS.expired.reason,
+          delivery: 'none',
+          retriable: false,
+        }),
+      );
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

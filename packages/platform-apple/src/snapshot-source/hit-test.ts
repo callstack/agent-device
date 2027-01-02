@@ -25,7 +25,7 @@ type LandscapeHit = Readonly<{
 }>;
 export type NativeAxHit = Readonly<{
   node: RawSnapshotNode;
-  touchMatch: 'element' | 'inner-switch' | undefined;
+  touchMatch: 'element' | 'innerSwitch' | undefined;
   landscape?: LandscapeHit;
 }>;
 
@@ -81,9 +81,7 @@ export function acceptNativeAxHit(
   return {
     node,
     touchMatch:
-      hit.touchMatch === 'element' || hit.touchMatch === 'inner-switch'
-        ? hit.touchMatch
-        : undefined,
+      hit.touchMatch === 'element' || hit.touchMatch === 'innerSwitch' ? hit.touchMatch : undefined,
     ...(hit.landscape === undefined ? {} : { landscape: readLandscapeHit(hit.landscape) }),
   };
 }

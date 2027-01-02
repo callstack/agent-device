@@ -11,7 +11,7 @@ vi.mock('./contact.ts', () => ({
   MAX_CONTACT_DURATION_MS: 10000,
   prewarmSimulatorInput: vi.fn(async () => {}),
   sendSimulatorContact: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
-    await contact.beforeDispatch?.();
+    await contact.beforeDispatch?.(new AbortController().signal);
     delivered();
   }),
 }));
@@ -237,7 +237,7 @@ test.each([100, 101])('the final receiver read has a time limit (%i ms)', async 
 
 test('the verified inner switch receives one press, but a change to the owner refuses', async () => {
   const owner = { ...node, type: 'Switch', role: 'SwiftUI.AccessibilityNode' };
-  const hit = { ...matchedHit, node: owner, touchMatch: 'inner-switch' as const };
+  const hit = { ...matchedHit, node: owner, touchMatch: 'innerSwitch' as const };
   const b = setup({ nodes: [owner] }, hit);
   const inner = { type: 'Switch', rect: { x: 10, y: 110, width: 50, height: 30 } };
   expect(await b.readTouchReceiver({ ...probe, target: { point, node: inner } })).toMatchObject({
@@ -256,7 +256,7 @@ test.each([
   node,
   { ...node, type: 'Switch', role: 'SwiftUI.AccessibilityNode', identifier: ' ', label: 'Flight' },
 ])('an inner switch requires an identified Toggle owner (%j)', async (owner) => {
-  const b = setup({ nodes: [owner] }, { ...matchedHit, node: owner, touchMatch: 'inner-switch' });
+  const b = setup({ nodes: [owner] }, { ...matchedHit, node: owner, touchMatch: 'innerSwitch' });
   await expect(b.readTouchReceiver(probe)).rejects.toMatchObject(refused);
   expect(sendSimulatorContact).not.toHaveBeenCalled();
 });

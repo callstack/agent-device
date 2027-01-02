@@ -232,3 +232,17 @@ test('a springboard session preserves runner-presented search field geometry for
     textInputRects: [searchRect],
   });
 });
+
+test.each([true, false])(
+  'Maestro coordinate proof respects selector fallback (%s)',
+  async (fallback) => {
+    const { store, session } = setup();
+    const result = await runInteraction(store, session.name, 'click', ['40', '760'], {
+      maestro: { allowNonHittableCoordinateFallback: fallback },
+    });
+    expect(result?.ok).toBe(true);
+    expect(mockTapPoint.mock.calls[0]?.[0].options.tapOrigin).toBe(
+      fallback ? undefined : 'coordinate',
+    );
+  },
+);

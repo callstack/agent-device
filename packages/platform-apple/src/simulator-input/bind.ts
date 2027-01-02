@@ -99,7 +99,7 @@ export function bindNativePress(
       refuse('no named app receiver');
     if (
       !hit.touchMatch ||
-      (hit.touchMatch === 'inner-switch' && (!isToggle(hit.node) || !hit.node.identifier?.trim()))
+      (hit.touchMatch === 'innerSwitch' && (!isToggle(hit.node) || !hit.node.identifier?.trim()))
     )
       refuse('unable to match the touch receiver to the named element');
     return hit;
@@ -154,7 +154,7 @@ export function bindNativePress(
     }
   }
 
-  async function recheckReceiver(proof: Proof) {
+  async function recheckReceiver(proof: Proof, checkSignal: AbortSignal) {
     const {
       pid,
       hit: { node, landscape },
@@ -162,7 +162,7 @@ export function bindNativePress(
     const started = performance.now();
     let current: NativeAxHit;
     try {
-      current = await liveHit(pid, proof.generation, proof.point, signal);
+      current = await liveHit(pid, proof.generation, proof.point, checkSignal);
     } catch (error) {
       if (error instanceof AppError) throw discloseDispatch(error, 'no');
       signal.throwIfAborted();
@@ -192,7 +192,7 @@ export function bindNativePress(
         input.target.node,
         input.target.parent,
       );
-      return verdict.kind === 'other' && proof.hit.touchMatch === 'inner-switch'
+      return verdict.kind === 'other' && proof.hit.touchMatch === 'innerSwitch'
         ? { ...verdict, innerSwitchVerified: true }
         : verdict;
     },
@@ -215,7 +215,7 @@ export function bindNativePress(
         hit: { node, landscape },
       } = proof;
       // The Toggle label can prove the owner for a probe. A touch there need not flip the switch.
-      if (isToggle(node) && proof.hit.touchMatch !== 'inner-switch')
+      if (isToggle(node) && proof.hit.touchMatch !== 'innerSwitch')
         refuse('the enclosing Toggle does not establish a switch contact point');
       const { x, y } = landscape ?? proof.point;
       // A Switch can receive both phases of a 20 ms tap without changing value on iOS 27.
@@ -230,7 +230,7 @@ export function bindNativePress(
           { ms, x, y },
         ],
         rotation: landscape?.rotation,
-        beforeDispatch: () => recheckReceiver(proof),
+        beforeDispatch: (checkSignal) => recheckReceiver(proof, checkSignal),
       });
     },
   };

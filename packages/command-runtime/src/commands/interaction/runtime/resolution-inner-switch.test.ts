@@ -314,6 +314,7 @@ test.each([
     change: { identifier: undefined, label: undefined },
     accepted: false,
   },
+  { name: 'a padded identifier', change: { identifier: '  wifi\n' }, accepted: true },
   { name: 'another identifier', change: { identifier: 'other' }, accepted: false },
   { name: 'a shifted row', change: { rect: { ...ROW, y: ROW.y + 20 } }, accepted: false },
   { name: 'a covering button', change: { type: 'Button' }, accepted: false },

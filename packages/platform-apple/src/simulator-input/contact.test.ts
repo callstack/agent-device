@@ -629,3 +629,33 @@ test('abort during a stalled receiver check stops preparation without dispatch',
   assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
   run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
 });
+
+test('a pending receiver check expires before the helper receives a plan', async () => {
+  vi.useFakeTimers();
+  const run = helper();
+  const started = Promise.withResolvers<AbortSignal>();
+  try {
+    const result = failureOf(
+      sendSimulatorContact({
+        ...TAP,
+        beforeDispatch: async (signal) => {
+          started.resolve(signal);
+          await new Promise<void>(() => {});
+        },
+      }),
+    );
+    await run.started;
+    run.reply({ ok: true, delivery: 'none' });
+    const signal = await started.promise;
+    await vi.advanceTimersByTimeAsync(100);
+    const error = await result;
+    assert.equal(signal.aborted, true);
+    assert.equal(error.details?.reason, 'receiver-expired');
+    assert.equal(error.details?.dispatched, 'no');
+    assert.equal(run.inputEnded(), true);
+    assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
+  } finally {
+    run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
+    vi.useRealTimers();
+  }
+});

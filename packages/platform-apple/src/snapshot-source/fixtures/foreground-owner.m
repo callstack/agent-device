@@ -570,7 +570,7 @@ int main(int argc, const char *argv[])
         if ([display.shownOrientation isEqual:@"rot0"]) require(!hit[@"landscape"], reply.description);
         else require([hit[@"landscape"][@"rotation"] isEqual:display.shownOrientation], reply.description);
         NSString *match = hit[@"touchMatch"];
-        if ([scenario isEqual:@"hit-touch-switch"]) require([match isEqual:@"inner-switch"], reply.description);
+        if ([scenario isEqual:@"hit-touch-switch"]) require([match isEqual:@"innerSwitch"], reply.description);
         else if (![scenario hasPrefix:@"hit-touch-"] || [scenario isEqual:@"hit-touch-direct"])
           require([match isEqual:@"element"], reply.description);
         else require(!match, reply.description);

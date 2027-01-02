@@ -877,7 +877,7 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
     if (!candidate) return nil;
     if ([candidate isEqual:reference]) return @"element";
     if (depth == 0) innerSwitch = [self innerSwitchOf:reference node:node];
-    if (innerSwitch && [candidate isEqual:innerSwitch]) return @"inner-switch";
+    if (innerSwitch && [candidate isEqual:innerSwitch]) return @"innerSwitch";
     if (![current respondsToSelector:@selector(parent)]) return nil;
     current = current.parent;
   }

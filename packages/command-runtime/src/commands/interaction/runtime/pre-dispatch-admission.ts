@@ -317,7 +317,8 @@ async function refuseUnreachedTarget(
       toggleOwner &&
       toggleOwner.identifier?.trim() &&
       receiver.type === 'Switch' &&
-      receiver.identifier === toggleOwner.identifier &&
+      receiver.identifier?.replaceAll(/\s+/g, ' ').trim() ===
+        toggleOwner.identifier.replaceAll(/\s+/g, ' ').trim() &&
       areCapturedRectsAtSamePosition(receiver.rect, toggleOwner.rect)
     )
       return;
