@@ -57,10 +57,12 @@ import {
   rejectAndroidHelperContent,
   resolveAndroidSnapshotHelperCaptureOwnership,
   runAndroidHelperOneShot,
-  runAndroidHelperOperation,
   type AndroidSnapshotHelperSessionAcquisition,
 } from './snapshot-helper-session-lifecycle.ts';
-import { captureFromAndroidSnapshotHelperSession } from './snapshot-helper-session.ts';
+import {
+  captureFromAndroidSnapshotHelperSession,
+  runAndroidHelperRead,
+} from './snapshot-helper-session.ts';
 import { isAndroidSnapshotHelperSessionGenerationChanged } from './snapshot-helper-session-protocol.ts';
 import {
   createAndroidHelperInstallStep,
@@ -319,7 +321,7 @@ export async function captureAndroidUiHierarchy(
   const adbProvider = resolveAndroidAdbProvider(device, options.helperAdb);
   const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider);
   // Admitted before the artifact resolves, so a reset after this keeps its start unpublished.
-  return await runAndroidHelperOperation(async (operation) => {
+  return await runAndroidHelperRead(async (operation) => {
     const helper = await withDiagnosticTimer(
       'android_snapshot_helper_artifact_resolution',
       async () =>

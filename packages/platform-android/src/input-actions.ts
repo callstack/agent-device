@@ -132,11 +132,27 @@ export async function pressAndroidEnter(device: DeviceInfo): Promise<void> {
   await runAndroidShell(device, ['input', 'keyevent', 'ENTER']);
 }
 
+/**
+ * When the helper ends, Android puts back the rotation from before it connected. So it ends before a
+ * rotation change, and the next helper connects with the new rotation.
+ */
+async function endHelperBeforeRotationChange(device: DeviceInfo): Promise<void> {
+  const { getAndroidSnapshotHelperSessionDeviceKey } =
+    await import('./snapshot-helper-retirement.ts');
+  const { getLiveAndroidSnapshotHelperSession, stopAndroidSnapshotHelperSession } =
+    await import('./snapshot-helper-session-lifecycle.ts');
+  const session = await getLiveAndroidSnapshotHelperSession(
+    getAndroidSnapshotHelperSessionDeviceKey(device),
+  );
+  if (session) await stopAndroidSnapshotHelperSession(session);
+}
+
 export async function setAndroidOrientation(
   device: DeviceInfo,
   orientation: DeviceRotation,
 ): Promise<void> {
   const userRotation = resolveAndroidUserRotation(orientation);
+  await endHelperBeforeRotationChange(device);
   await runAndroidShell(device, ['settings', 'put', 'system', 'accelerometer_rotation', '0']);
   await runAndroidShell(device, ['settings', 'put', 'system', 'user_rotation', userRotation]);
   await settleAndroidOrientation(device, orientation, userRotation);
@@ -144,6 +160,7 @@ export async function setAndroidOrientation(
 
 /** No display settle: the sensor picks the next rotation, so there is no target to wait for. */
 export async function unlockAndroidOrientation(device: DeviceInfo): Promise<void> {
+  await endHelperBeforeRotationChange(device);
   await runAndroidShell(device, ['settings', 'put', 'system', 'accelerometer_rotation', '1']);
 }
 
