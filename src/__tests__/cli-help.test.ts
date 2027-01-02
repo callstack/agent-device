@@ -375,17 +375,22 @@ test('a command without a refused-flag hint keeps the generic error', async () =
   assert.doesNotMatch(result.stderr, /after the wait target/);
 });
 
-test.each([['text', 'Refreshing content'], ['text "Refreshing content"']])(
-  'wait absent explains exact text selectors for %s',
-  async (...target) => {
-    const result = await runCliCapture(['wait', 'absent', ...target]);
-    assert.equal(result.code, 1);
-    assert.equal(result.calls.length, 0);
-    assert.match(result.stderr, /wait absent 'text="Refreshing content"'/);
-    assert.match(result.stderr, /exact/i);
-    assert.match(result.stderr, /wait text.*substring/i);
-  },
-);
+test('wait absent text forwards absent text positionals', async () => {
+  const result = await runCliCapture(['wait', 'absent', 'text', 'Refreshing content']);
+  assert.equal(result.code, null);
+  assert.equal(result.calls.length, 1);
+  assert.equal(result.calls[0]?.command, 'wait');
+  assert.deepEqual(result.calls[0]?.positionals, ['absent', 'text', 'Refreshing content']);
+});
+
+test('wait absent explains exact text selectors for text "Refreshing content"', async () => {
+  const result = await runCliCapture(['wait', 'absent', 'text "Refreshing content"']);
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  assert.match(result.stderr, /wait absent 'text="Refreshing content"'/);
+  assert.match(result.stderr, /wait absent text/i);
+  assert.match(result.stderr, /substring/i);
+});
 
 // From #1052 (credit: @vku2018): the alias must compose with the bare-ref
 // hint — `tap e3` normalizes to press, then gets the @e3 suggestion.

@@ -4,7 +4,12 @@ import { AppError } from '@agent-device/kernel/errors';
 import { selectorContainsKey } from '@agent-device/selectors';
 import { formatMaestroPoint } from './export-points.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
-import type { ConvertedAction, MaestroExportCommand, MaestroExportConfig } from './export-types.ts';
+import type {
+  ConvertedAction,
+  ConvertedWarning,
+  MaestroExportCommand,
+  MaestroExportConfig,
+} from './export-types.ts';
 import { NAVIGATION_ACTION_CONVERTERS } from './export-navigation.ts';
 import { maestroPatternForLiteralId } from './selector-regex.ts';
 import { stringifyMaestroYamlDocuments } from './export-yaml.ts';
@@ -235,6 +240,14 @@ function readIgnoredRepeatedTapOptionWarnings(
   return warnings;
 }
 
+function readIgnoredTypingDelayWarnings(action: SessionAction): ConvertedWarning[] {
+  const { delayMs } = action.flags;
+  if (delayMs === undefined || delayMs <= 0) return [];
+  // Keep typed text out of the delay diagnostic.
+  const option = `${action.command} --delay-ms ${delayMs}`;
+  return [{ action: option, message: `Maestro export cannot preserve ${option}` }];
+}
+
 function convertFillAction(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
@@ -267,6 +280,7 @@ function convertFillAction(
     warnings: [
       ...readLabelSelectorWarnings(target),
       'fill exports as tapOn + inputText; Maestro may append text instead of replacing existing field contents',
+      ...readIgnoredTypingDelayWarnings(action),
     ],
   };
 }
@@ -277,13 +291,32 @@ function convertTypeAction(action: SessionAction): ConvertedAction {
   }
   const text = action.positionals.join(' ');
   const eraseCount = readBackspaceCount(text);
-  if (eraseCount !== null) return { kind: 'commands', commands: [{ eraseText: eraseCount }] };
-  return { kind: 'commands', commands: [{ inputText: text }] };
+  return {
+    kind: 'commands',
+    commands: [eraseCount !== null ? { eraseText: eraseCount } : { inputText: text }],
+    warnings: readIgnoredTypingDelayWarnings(action),
+  };
 }
 
 // The `wait` keyword forms follow `@agent-device/command-registry/wait-positionals`. That module
 // stays off this package's eager closure, so the keywords that are not selectors are named here.
 function convertWaitAction(
+  action: SessionAction,
+  resolveSelector: MaestroExportOptions['resolveSelector'],
+): ConvertedAction {
+  const converted = convertWaitTarget(action, resolveSelector);
+  const scope = action.flags.snapshotScope;
+  if (converted.kind !== 'commands' || scope === undefined) return converted;
+  return {
+    ...converted,
+    warnings: [
+      ...(converted.warnings ?? []),
+      `wait --scope ${scope} is not represented by Maestro wait`,
+    ],
+  };
+}
+
+function convertWaitTarget(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
 ): ConvertedAction {
@@ -411,19 +444,22 @@ function convertScreenshotAction(
 }
 
 function convertScrollAction(action: SessionAction): ConvertedAction {
-  const [direction] = action.positionals;
+  const [direction, amount] = action.positionals;
   if (direction && direction !== 'down') {
     return { kind: 'unsupported', message: `scroll ${direction} is not exported yet` };
   }
-  // #3197: `--until` is now part of a scroll action, so the export says when it
-  // cannot carry the stop condition rather than exporting a bare page scroll and
-  // letting the flow lose the step that made it land on the target.
-  const until = typeof action.flags.until === 'string' ? action.flags.until : undefined;
+  const { pixels, until, maxPasses } = action.flags;
+  const omitted: string[] = [];
+  if (amount !== undefined) omitted.push(`amount ${amount}`);
+  if (pixels !== undefined) omitted.push(`--pixels ${pixels}`);
+  if (until !== undefined) {
+    const limit = maxPasses === undefined ? '' : ` --max-passes ${maxPasses}`;
+    omitted.push(`--until ${until}${limit}`);
+  }
   return {
     kind: 'commands',
     commands: ['scroll'],
-    warnings:
-      until === undefined ? [] : [`scroll --until ${until} is not represented by Maestro scroll`],
+    warnings: omitted.map((option) => `scroll ${option} is not represented by Maestro scroll`),
   };
 }
 
@@ -525,16 +561,16 @@ function readBackspaceCount(text: string): number | null {
 
 function appendWarnings(
   context: ExportContext,
-  warnings: string[] | undefined,
+  warnings: ConvertedWarning[] | undefined,
   action: SessionAction,
   line: number,
 ): void {
-  for (const message of warnings ?? []) {
-    context.warnings.push({
-      line,
-      action: formatActionForMessage(action),
-      message,
-    });
+  for (const warning of warnings ?? []) {
+    context.warnings.push(
+      typeof warning === 'string'
+        ? { line, action: formatActionForMessage(action), message: warning }
+        : { line, ...warning },
+    );
   }
 }
 

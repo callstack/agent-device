@@ -20,7 +20,7 @@ import { observeUntil, type ObservationClock, type ObservationSchedule } from '.
  * before an unsettled surface times out, and always complete two captures so a
  * quiet pair can form even under a tight budget.
  */
-const POST_GESTURE_STABILITY_SCHEDULE: ObservationSchedule = {
+export const POST_GESTURE_STABILITY_SCHEDULE: ObservationSchedule = {
   intervalMs: 200,
   budgetMs: 1_500,
   minPolls: 2,

@@ -1,5 +1,13 @@
-import { discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
-import type { LinuxInputProvider, LinuxToolProvider } from './tool-provider-types.ts';
+import {
+  AppError,
+  createRequestCanceledError,
+  discloseDispatchAfterSteps,
+} from '@agent-device/kernel/errors';
+import type {
+  LinuxInputProvider,
+  LinuxInputTool,
+  LinuxToolProvider,
+} from './tool-provider-types.ts';
 import {
   DEFAULT_SCROLL_AMOUNT,
   type ScrollDirection,
@@ -10,6 +18,15 @@ import { ensureInputTool } from './linux-env.ts';
 
 /** Per-action timeout — prevents hung xdotool/ydotool from blocking indefinitely. */
 const INPUT_TIMEOUT_MS = 10_000;
+
+/**
+ * Text is typed in runs of about this long, and a cancellation takes effect between runs. Killing
+ * the tool during a run could leave a key pressed.
+ */
+const TYPED_RUN_MS = 1_000;
+
+/** Time ydotool takes per character by default, before any requested delay. */
+const TYPED_CHARACTER_MS = 40;
 
 async function xdotool(provider: LinuxToolProvider, ...args: string[]): Promise<void> {
   await provider.runCommand('xdotool', args, { allowFailure: false, timeoutMs: INPUT_TIMEOUT_MS });
@@ -315,6 +332,7 @@ export async function typeLinux(
   provider: LinuxToolProvider,
   text: string,
   delayMs = 0,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (provider.input) {
     await provider.input.typeText(text, { delayMs });
@@ -322,14 +340,55 @@ export async function typeLinux(
   }
 
   const { tool } = await ensureInputTool(provider);
+  const characters = Array.from(text);
+  const runLength = Math.max(1, Math.floor(TYPED_RUN_MS / (delayMs + TYPED_CHARACTER_MS)));
+  let dispatchedSteps = 0;
+  try {
+    for (let start = 0; start < characters.length; start += runLength) {
+      // xdotool also waits out the delay after the last character of a run; ydotool does not.
+      if (start > 0) await provider.sleep(tool === 'ydotool' ? delayMs : 0, signal);
+      else if (signal?.aborted) throw canceledTypingError(signal);
+      const run = characters.slice(start, start + runLength).join('');
+      await typeRun(provider, tool, run, delayMs);
+      dispatchedSteps += 1;
+    }
+  } catch (error) {
+    const failure =
+      !(error instanceof AppError) && signal?.aborted ? canceledTypingError(signal, error) : error;
+    throw discloseDispatchAfterSteps(failure, dispatchedSteps);
+  }
+}
+
+async function typeRun(
+  provider: LinuxToolProvider,
+  tool: LinuxInputTool,
+  text: string,
+  delayMs: number,
+): Promise<void> {
+  const args = ['type'];
   if (tool === 'xdotool') {
-    const args = ['type'];
     if (delayMs > 0) args.push('--delay', String(delayMs));
     args.push('--clearmodifiers', '--', text);
-    await xdotool(provider, ...args);
+    await provider.runCommand('xdotool', args, {
+      allowFailure: false,
+      timeoutMs: INPUT_TIMEOUT_MS + delayMs,
+    });
   } else {
-    await ydotool(provider, 'type', '--', text);
+    // ydotool 1.0.4 interprets backslash escapes in an argument, but not in stdin.
+    if (delayMs > 0) args.push('--key-delay', String(delayMs));
+    args.push('--file', '-');
+    await provider.runCommand('ydotool', args, {
+      allowFailure: false,
+      timeoutMs: INPUT_TIMEOUT_MS,
+      stdin: text,
+    });
   }
+}
+
+/** A new error each time, because the caller records its step count in the details. */
+function canceledTypingError(signal: AbortSignal, cause: unknown = signal.reason): AppError {
+  const details = signal.reason instanceof AppError ? signal.reason.details : undefined;
+  return createRequestCanceledError(details, cause);
 }
 
 export async function fillLinux(
@@ -338,6 +397,7 @@ export async function fillLinux(
   y: number,
   text: string,
   delayMs = 0,
+  signal?: AbortSignal,
 ): Promise<void> {
   // Click to focus the field
   await pressLinux(provider, x, y);
@@ -352,5 +412,5 @@ export async function fillLinux(
     return;
   }
   // Type replacement text
-  await typeLinux(provider, text, delayMs);
+  await typeLinux(provider, text, delayMs, signal);
 }

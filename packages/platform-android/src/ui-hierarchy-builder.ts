@@ -23,8 +23,10 @@ import { isPositiveFiniteRect, pickLargestRect, rectContains } from '@agent-devi
 import {
   ANDROID_WINDOW_TYPE_INPUT_METHOD,
   COMPOSE_CONTAINER_CLASS_NAME,
+  hostsWebContent,
   isAgentTarget,
   isVerticalComposeScroller,
+  isVerticalWebScroller,
   readAndroidScreenReaderFacts,
   readAndroidSiblingOrder,
   type AndroidNode,
@@ -88,7 +90,7 @@ type AndroidSnapshotBuildState = {
   composeRoleFolds: ReadonlyMap<AndroidNode, AndroidNode>;
   /** The role nodes those containers absorb, which the regular projection omits. */
   foldedComposeRoleNodes: ReadonlySet<AndroidNode>;
-  composeScrollContainer?: AndroidNode;
+  virtualScrollContainer?: AndroidNode;
   /** Every node of an input method window, published as `keyboardOwned`. */
   inputMethodWindowNodes: ReadonlySet<AndroidNode>;
   /** Largest helper-reported application/window frame, used as the regular viewport fallback. */
@@ -219,8 +221,8 @@ function initializeAndroidSnapshotPresentation(
     ? new Map()
     : collectComposeRoleFolds(tree, state.presentationBudget);
   state.foldedComposeRoleNodes = new Set(state.composeRoleFolds.values());
-  state.composeScrollContainer = state.options.keepVerticalScrollers
-    ? findComposeScrollContainer(tree, state)
+  state.virtualScrollContainer = state.options.keepVerticalScrollers
+    ? findVirtualScrollContainer(tree, state)
     : undefined;
   state.inputMethodWindowNodes = collectAndroidInputMethodWindowNodes(
     tree,
@@ -402,7 +404,7 @@ function appendAndroidNodeIfPresented(
   }
   if (
     !state.options.raw &&
-    node !== state.composeScrollContainer &&
+    node !== state.virtualScrollContainer &&
     !shouldIncludeAndroidNode(
       node,
       state.options,
@@ -536,7 +538,14 @@ function appendAndroidSnapshotNode(
   // fixed sibling that follows scroll content can be re-parented under the last
   // retained row by normalizeSnapshotTree's depth fallback (#1377).
   state.sourceNodes.push(node);
-  const rawNode = createAndroidRawSnapshotNode(state, node, parentIndex, systemChrome, systemBar);
+  const rawNode = createAndroidRawSnapshotNode(
+    state,
+    node,
+    parentIndex,
+    systemChrome,
+    systemBar,
+    effectiveRect,
+  );
   if (interactionBounds) attachSnapshotNodeInteractionBounds(rawNode, interactionBounds);
   publishAndroidPresentationNode(state, node, rawNode, effectiveRect, windowRect);
   return currentIndex;
@@ -548,6 +557,7 @@ function createAndroidRawSnapshotNode(
   parentIndex: number | undefined,
   systemChrome: boolean,
   systemBar: RawSnapshotNode['systemBar'],
+  effectiveRect: Rect | undefined,
 ): AndroidRawSnapshotNode {
   const importantForAccessibility = state.options.raw
     ? readAndroidScreenReaderFacts(node)?.important
@@ -555,8 +565,8 @@ function createAndroidRawSnapshotNode(
   return {
     index: state.nodes.length,
     type:
-      node === state.composeScrollContainer
-        ? COMPOSE_SCROLL_CONTAINER_CLASS_NAME
+      node === state.virtualScrollContainer
+        ? VIRTUAL_SCROLL_CONTAINER_CLASS_NAME
         : ((state.composeRoleFolds.get(node) ?? node).type ?? undefined),
     label: node.label ?? undefined,
     value: node.value ?? undefined,
@@ -571,7 +581,7 @@ function createAndroidRawSnapshotNode(
     hittable: isAgentTarget(node) || undefined,
     depth: compactedAndroidNodeDepth(state.nodes, parentIndex),
     parentIndex,
-    ...androidScrollActionHints(state, node),
+    ...androidScrollActionHints(state, node, effectiveRect),
     ...(systemChrome ? { systemChrome: true } : {}),
     ...(systemBar ? { systemBar } : {}),
     ...(state.inputMethodWindowNodes.has(node)
@@ -683,33 +693,72 @@ function hasInteractiveDescendant(state: AndroidSnapshotBuildState, node: Androi
  * regular projection hides, and raw must count them all.
  */
 function androidScrollActionHints(
-  { composeScrollContainer, hidden }: AndroidSnapshotBuildState,
+  { virtualScrollContainer, hidden }: AndroidSnapshotBuildState,
   node: AndroidNode,
+  effectiveRect: Rect | undefined,
 ): { hiddenContentAbove?: true; hiddenContentBelow?: true } {
-  if (node !== composeScrollContainer && !isVerticalScrollableNode(node, hidden)) return {};
+  if (node !== virtualScrollContainer && !isVerticalScrollableNode(node, hidden)) return {};
+  const [above, below] =
+    node === virtualScrollContainer && isVerticalWebScroller(node)
+      ? webScrollDirections(node, effectiveRect, hidden)
+      : [node.canScrollBackward, node.canScrollForward];
   return {
-    ...(node.canScrollBackward ? { hiddenContentAbove: true as const } : {}),
-    ...(node.canScrollForward ? { hiddenContentBelow: true as const } : {}),
+    ...(above ? { hiddenContentAbove: true as const } : {}),
+    ...(below ? { hiddenContentBelow: true as const } : {}),
   };
 }
 
-const COMPOSE_SCROLL_CONTAINER_CLASS_NAME = 'android.widget.ScrollView';
+/**
+ * Whether web content continues above and below. Reads the vertical actions, because a page at its
+ * bottom keeps the forward action while it can still move sideways. A scrolling part that fills the
+ * visible page takes the same swipe, and the page moves when that part is at its end, so either one
+ * counts.
+ */
+function webScrollDirections(
+  page: AndroidNode,
+  visibleRect: Rect | undefined,
+  hidden: ReadonlySet<AndroidNode>,
+): [above: boolean, below: boolean] {
+  const filling = webScrollersInside(page, hidden).filter(
+    ({ rect }) => rect && visibleRect && rectContains(rect, visibleRect),
+  );
+  const scrollers = [page, ...filling];
+  return [
+    scrollers.some((node) => node.canScrollUp === true),
+    scrollers.some((node) => node.canScrollDown === true),
+  ];
+}
 
-function findComposeScrollContainer(
+function webScrollersInside(root: AndroidNode, hidden: ReadonlySet<AndroidNode>): AndroidNode[] {
+  const inside = root.children.filter((child) => !hidden.has(child));
+  for (const node of inside) inside.push(...node.children.filter((child) => !hidden.has(child)));
+  return inside.filter(isVerticalWebScroller);
+}
+
+const VIRTUAL_SCROLL_CONTAINER_CLASS_NAME = 'android.widget.ScrollView';
+
+function findVirtualScrollContainer(
   tree: AndroidUiHierarchy,
   { hidden, presentationBudget }: AndroidSnapshotBuildState,
 ): AndroidNode | undefined {
   const lists: AndroidNode[] = [];
+  const pages: AndroidNode[] = [];
+  // A web page gives its lists a native class, also when they are hidden or only move sideways. Once
+  // the helper names a vertical direction in web content, that alone tells which part scrolls.
+  const namesWebDirection = webScrollersInside(tree, hidden).length > 0;
   const outside = [...tree.children];
   for (const node of outside) {
     presentationBudget.check('work');
     if (hidden.has(node)) continue;
-    if (isVerticalNativeScroller(node, hidden)) return undefined;
-    if (isVerticalComposeScroller(node) && !isFilledByScroller(node, hidden)) lists.push(node);
+    if (isVerticalWebScroller(node)) pages.push(node);
+    else if (namesWebDirection && hostsWebContent(node)) outside.push(...node.children);
+    else if (isVerticalNativeScroller(node, hidden)) return undefined;
+    else if (isVerticalComposeScroller(node) && !isFilledByScroller(node, hidden)) lists.push(node);
     else outside.push(...node.children);
   }
-  const largestRect = pickLargestRect(lists.flatMap((list) => list.rect ?? []));
-  return lists.find((list) => list.rect === largestRect);
+  const candidates = lists.length > 0 ? lists : pages;
+  const largestRect = pickLargestRect(candidates.flatMap((candidate) => candidate.rect ?? []));
+  return candidates.find((candidate) => candidate.rect === largestRect);
 }
 
 function isFilledByScroller(list: AndroidNode, hidden: ReadonlySet<AndroidNode>): boolean {

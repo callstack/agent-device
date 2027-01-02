@@ -584,6 +584,24 @@ test('runner_endpoint_probe_exhausted is decided by the typed reason, not the me
   );
 });
 
+// An `accept` or `dismiss` that activated no button is a no-dispatch refusal; the two codes that
+// follow the one activation keep their wire spellings and disclose an unconfirmed window so no
+// caller reads a post-press timeout as a refusal that pressed nothing (#6131).
+test('an alert accept or dismiss discloses whether the button was activated', () => {
+  const unactivated = classifyRunnerReportedError('ALERT_NOT_ACTIVATED');
+  assert.equal(unactivated.code, 'ALERT_NOT_ACTIVATED');
+  assert.equal(unactivated.details.runnerErrorCode, 'ALERT_NOT_ACTIVATED');
+  assert.equal(unactivated.details.dispatched, 'no');
+  assert.equal(unactivated.details.reason, undefined);
+  for (const code of ['ALERT_DEADLINE_EXCEEDED', 'ALERT_CONFIRMATION_UNAVAILABLE'] as const) {
+    const activated = classifyRunnerReportedError(code);
+    assert.equal(activated.code, code);
+    assert.equal(activated.details.runnerErrorCode, code);
+    assert.equal(activated.details.dispatched, 'unknown');
+    assert.equal(activated.details.reason, 'alert-window-expired');
+  }
+});
+
 // The literals are what the Swift runner encodes, so they are the contract and not a constant
 // name: a rename on one side has to fail here rather than silently split the pair (#2728).
 test('a refused screen capture keeps the runner reason and stays off the wire code', () => {

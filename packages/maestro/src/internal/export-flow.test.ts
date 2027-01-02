@@ -57,6 +57,38 @@ type "New York" "City  Hall"
     ]);
   });
 
+  test('warns on each lost typing delay without repeating the input in the warning', () => {
+    const script = `# Sign in
+type 428193 --delay-ms 50
+fill id="city" "New York" --delay-ms 90
+`;
+    const result = exportReplayScriptToMaestro(script);
+    const plain = exportReplayScriptToMaestro(script.replaceAll(/ --delay-ms \d+/g, ''));
+
+    expect(result.yaml).toBe(plain.yaml);
+    expect(result.warnings).toEqual([
+      {
+        line: 2,
+        action: 'type --delay-ms 50',
+        message: 'Maestro export cannot preserve type --delay-ms 50',
+      },
+      ...plain.warnings,
+      {
+        line: 3,
+        action: 'fill --delay-ms 90',
+        message: 'Maestro export cannot preserve fill --delay-ms 90',
+      },
+    ]);
+  });
+
+  test('adds no timing warning for a zero delay or an empty fill', () => {
+    const result = exportReplayScriptToMaestro(`type hello --delay-ms 0
+fill 10 20 "" --delay-ms 50
+`);
+    const plain = exportReplayScriptToMaestro('type hello\nfill 10 20 ""\n');
+    expect(result).toEqual(plain);
+  });
+
   test('rejects a type step without text', () => {
     expect(() => exportReplayScriptToMaestro('type\n')).toThrowError(
       expect.objectContaining({
@@ -238,6 +270,31 @@ wait visible label="Save" 25000
     );
   });
 
+  test('warns when wait scope cannot be exported and preserves the timeout', () => {
+    const result = exportReplayScriptToMaestro(`open com.example.app
+wait text "Saved" 3000 --scope Cart
+wait 'id="save"' 4000 --scope Cart
+`);
+
+    expect(parseYamlDocs(result.yaml)[1]).toEqual([
+      { launchApp: { appId: 'com.example.app' } },
+      { extendedWaitUntil: { visible: 'Saved', timeout: 3000 } },
+      { extendedWaitUntil: { visible: { id: 'save' }, timeout: 4000 } },
+    ]);
+    expect(result.warnings).toEqual([
+      {
+        line: 2,
+        action: 'wait text Saved 3000',
+        message: 'wait --scope Cart is not represented by Maestro wait',
+      },
+      {
+        line: 3,
+        action: 'wait id="save" 4000',
+        message: 'wait --scope Cart is not represented by Maestro wait',
+      },
+    ]);
+  });
+
   // #3197: `scroll --until` became part of a scroll action, so the export names
   // the stop condition it cannot carry instead of exporting a bare page scroll.
   test('warns when scroll --until exports as a bare Maestro scroll', () => {
@@ -255,6 +312,33 @@ scroll down --until 'id="far-button"'
         // The action label names positionals only, so the flag shows in the message.
         action: 'scroll down',
         message: 'scroll --until id="far-button" is not represented by Maestro scroll',
+      },
+    ]);
+  });
+
+  test('warns for each lost scroll distance and keeps the search limit with the stop condition', () => {
+    const result = exportReplayScriptToMaestro(`# Checkout
+scroll down
+scroll down 0.25
+scroll down --pixels 120 --until id=checkout --max-passes 3
+`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([['scroll', 'scroll', 'scroll']]);
+    expect(result.warnings).toEqual([
+      {
+        line: 3,
+        action: 'scroll down 0.25',
+        message: 'scroll amount 0.25 is not represented by Maestro scroll',
+      },
+      {
+        line: 4,
+        action: 'scroll down',
+        message: 'scroll --pixels 120 is not represented by Maestro scroll',
+      },
+      {
+        line: 4,
+        action: 'scroll down',
+        message: 'scroll --until id=checkout --max-passes 3 is not represented by Maestro scroll',
       },
     ]);
   });

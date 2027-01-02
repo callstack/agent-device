@@ -2,7 +2,7 @@
   "name": "@agent-device/router",
   "version": "0.22.24-dev",
   "type": "module",
-  "description": "Every DeviceRouter vendor plugin for agent-device in one package.",
+  "description": "Use cloud iOS simulators and Android emulators through DeviceRouter with agent-device.",
   "files": [
     "README.md"
   ],
@@ -27,5 +27,14 @@
   "engines": {
     "node": ">=22.12"
   },
-  "homepage": "https://agent-device.dev/router"
+  "homepage": "https://router.agent-device.dev",
+  "keywords": [
+    "agent-device",
+    "devicerouter",
+    "ios-simulator",
+    "android-emulator",
+    "mobile-testing",
+    "ai-agents",
+    "ci"
+  ]
 }

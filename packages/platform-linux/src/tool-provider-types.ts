@@ -63,7 +63,7 @@ export type LinuxToolProvider = Readonly<{
     args: readonly string[],
   ): Readonly<{ exited: Promise<DetachedCommandExit> }>;
   /** Waits for interaction pacing between synthesized input steps. */
-  sleep(milliseconds: number): Promise<void>;
+  sleep(milliseconds: number, signal?: AbortSignal): Promise<void>;
   desktop: LinuxDesktopProvider;
   clipboard: LinuxClipboardProvider;
   screenshot: LinuxScreenshotProvider;
