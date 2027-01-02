@@ -1,10 +1,5 @@
 // UIKit publishes the alert container as a window descendant. Never infer an alert
 // from button text in ordinary app content or from the SpringBoard app switcher.
-static uint64_t alertTraits(id element) {
-  SEL traits = sel_registerName("traits");
-  return [element respondsToSelector:traits] ? ((uint64_t (*)(id, SEL))objc_msgSend)(element, traits) : 0;
-}
-
 static NSString *permissionSubject(NSString *title) {
   BOOL request = [title hasPrefix:@"Allow “"];
   if (!request && ![title hasPrefix:@"“"]) return nil;
@@ -32,19 +27,41 @@ static BOOL namesSessionApp(NSString *title, NSString *bundle) {
   return match != nil;
 }
 
-static NSString *dialogViewClass(id item, int pid) {
-  if (elementPid(item) != pid) return nil;
+typedef struct {
+  long children, traits, label;
+} DialogAttributes;
+
+// AXElement getters flatten a failed read into an empty value. Only AX's explicit
+// attribute-unsupported and no-value answers can stand for a missing attribute.
+static id dialogAttribute(id item, long attribute, Class type, id absent) {
   id ui = ask(item, "uiElement");
   SEL raw = sel_registerName("axElement");
-  if (![ui respondsToSelector:raw]) return nil;
+  if (!copyAttribute || ![ui respondsToSelector:raw]) return nil;
   CFTypeRef ref = ((CFTypeRef (*)(id, SEL))objc_msgSend)(ui, raw);
-  CFTypeRef name = NULL;
-  int status = ref && copyAttribute ? copyAttribute(ref, 5003, &name) : -1;
-  id value = CFBridgingRelease(name);
-  return status == 0 && [value isKindOfClass:NSString.class] ? value : nil;
+  if (!ref) return nil;
+  CFTypeRef result = NULL;
+  int status = copyAttribute(ref, attribute, &result);
+  id value = CFBridgingRelease(result);
+  if ((status == -25205 || status == -25212) && !value) return absent;
+  return status == 0 && [value isKindOfClass:type] ? value : nil;
 }
 
-static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
+static NSArray *dialogChildren(id item, DialogAttributes attributes) {
+  NSArray *refs = dialogAttribute(item, attributes.children, NSArray.class, @[]);
+  if (!refs || refs.count > 160) return nil;
+  Class cls = NSClassFromString(@"AXElement");
+  SEL wrap = sel_registerName("elementWithAXUIElement:");
+  if (![cls respondsToSelector:wrap]) return nil;
+  NSMutableArray *children = [NSMutableArray arrayWithCapacity:refs.count];
+  for (id ref in refs) {
+    id child = ((id (*)(id, SEL, CFTypeRef))objc_msgSend)(cls, wrap, (__bridge CFTypeRef)ref);
+    if (!child) return nil;
+    [children addObject:child];
+  }
+  return children;
+}
+
+static id readDialogTree(NSString *bundle, CGSize screen, NSMutableArray *targets, DialogAttributes attributes) {
   id display = ask(NSClassFromString(@"CADisplay"), "mainDisplay");
   NSString *turn = displayRotation(display);
   if (![@[@"rot0", @"rot90", @"rot270"] containsObject:turn ?: @""]) return nil;
@@ -53,7 +70,7 @@ static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
   NSString *owner = ask(app, "bundleId");
   BOOL system = [owner isEqual:@"com.apple.springboard"];
   if (pid <= 0 || ![bundle isKindOfClass:NSString.class] || !bundle.length || (!system && ![owner isEqual:bundle])) return nil;
-  NSArray *level = ask(app, "children");
+  NSArray *level = dialogChildren(app, attributes);
   if (!level.count) return nil;
   id dialog = nil;
   for (int depth = 1; depth <= 5 && level.count; depth++) {
@@ -62,21 +79,31 @@ static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
     for (id item in level) {
       // Action sheets lack the alert trait. Only follow the two extra levels
       // when UIKit presents the controller inside an app-owned popover.
-      NSString *view = !system && depth >= 3 ? dialogViewClass(item, pid) : nil;
-      if ((depth <= 3 && (alertTraits(item) & (1ULL << 56))) ||
+      if (elementPid(item) != pid) return nil;
+      NSString *view = !system && depth >= 3 ? dialogAttribute(item, 5003, NSString.class, @"") : @"";
+      NSNumber *traits = depth <= 3 ? dialogAttribute(item, attributes.traits, NSNumber.class, @0) : @0;
+      if (!view || !traits) return nil;
+      if ((traits.unsignedLongLongValue & (1ULL << 56)) ||
           [view isEqual:@"_UIAlertControllerPhoneTVMacView"]) {
         if (dialog) return nil;
         dialog = item;
       } else if (depth < 3 || (depth == 3 && [view isEqual:@"_UIPopoverView"]) ||
                  (depth == 4 && [view isEqual:@"UIView"])) {
-        NSArray *children = ask(item, "children");
-        if (children) [next addObjectsFromArray:children];
+        NSArray *children = dialogChildren(item, attributes);
+        if (!children) return nil;
+        [next addObjectsFromArray:children];
       }
     }
     level = next;
   }
-  if (!dialog) return system ? nil : NSNull.null;
-  NSString *title = ask(dialog, "label");
+  if (!dialog) {
+    int current = 0;
+    id foreground = frontApp(&current);
+    if (system || current != pid || ![bundle isEqual:ask(foreground, "bundleId")] ||
+        ![turn isEqual:displayRotation(display)]) return nil;
+    return NSNull.null;
+  }
+  NSString *title = dialogAttribute(dialog, attributes.label, NSString.class, nil);
   if (![title isKindOfClass:NSString.class] || !title.length || (system && !namesSessionApp(title, bundle))) return nil;
   NSMutableArray *texts = [NSMutableArray array], *buttons = [NSMutableArray array];
   NSMutableArray *stack = [NSMutableArray arrayWithObject:dialog];
@@ -85,11 +112,15 @@ static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
     if (++visited > 160) return nil;
     id item = stack.lastObject;
     [stack removeLastObject];
-    const uint64_t traits = alertTraits(item);
-    NSString *label = ask(item, "label");
+    if (elementPid(item) != pid) return nil;
+    NSNumber *word = dialogAttribute(item, attributes.traits, NSNumber.class, @0);
+    if (!word) return nil;
+    const uint64_t traits = word.unsignedLongLongValue;
+    NSString *label = (traits & (1 | 64)) ? dialogAttribute(item, attributes.label, NSString.class, @"") : @"";
+    if (!label) return nil;
     if (traits & 1) {
       if (traits & 256) continue; // UIAccessibilityTraitNotEnabled
-      if (elementPid(item) != pid || !label.length || ![item respondsToSelector:@selector(frame)]) return nil;
+      if (!label.length || ![item respondsToSelector:@selector(frame)]) return nil;
       CGRect frame = ((CGRect (*)(id, SEL))objc_msgSend)(item, @selector(frame));
       CGPoint center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
       if (CGRectIsEmpty(frame) || !CGRectContainsPoint((CGRect){CGPointZero,screen}, center)) return nil;
@@ -97,12 +128,26 @@ static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
       [targets addObject:item];
     } else {
       if ((traits & 64) && label.length && ![label isEqual:title]) [texts addObject:label];
-      for (id child in [ask(item, "children") reverseObjectEnumerator]) [stack addObject:child];
+      NSArray *children = dialogChildren(item, attributes);
+      if (!children) return nil;
+      for (id child in children.reverseObjectEnumerator) [stack addObject:child];
     }
   }
   if (!buttons.count || ![turn isEqual:displayRotation(display)]) return nil;
   // AXElement frames and the live button hit are both in panel coordinates.
   return @{@"rotation":turn,@"pid":@(pid),@"system":@(system),@"title":title,@"message":[texts componentsJoinedByString:@"\n"],@"buttons":buttons};
+}
+
+static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
+  NSNumber *(*number)(NSString *) = dlsym(RTLD_DEFAULT, "AXAttributeForXCAttribute");
+  if (!number) return nil;
+  DialogAttributes attributes = {
+    .children = number(@"kAXXCAttributeChildren").longValue,
+    .traits = number(@"kAXXCAttributeTraits").longValue,
+    .label = number(@"kAXXCAttributeLabel").longValue,
+  };
+  if (attributes.children <= 0 || attributes.traits <= 0 || attributes.label <= 0) return nil;
+  return readDialogTree(bundle, screen, targets, attributes);
 }
 
 static BOOL matchesDialog(NSDictionary *plan, CGSize screen, Position point) {
