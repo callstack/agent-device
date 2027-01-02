@@ -397,8 +397,10 @@ test('apple runner tree snapshot capture stays on the main queue', () => {
   const boundedCapture = extractSwiftFunction(source, 'captureSnapshotRootBounded');
 
   assert.doesNotMatch(boundedCapture, /DispatchQueue\.global/);
-  assert.match(boundedCapture, /runMainThreadWork/);
-  assert.match(boundedCapture, /captureSnapshotRoot\(element\)/);
+  assert.match(
+    boundedCapture,
+    /runMainThreadWork[\s\S]*self\.captureSnapshotRoot\(element, litDisplayID: litDisplayID\)/,
+  );
 });
 
 test('runner uses the shared presenter without a local facade or model aliases', () => {
