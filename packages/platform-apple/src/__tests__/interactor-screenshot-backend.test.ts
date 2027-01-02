@@ -42,13 +42,19 @@ test('routes an internal runner screenshot without changing the default backend'
     { env: process.env, cwd: process.cwd() },
   );
 
+  vi.mocked(captureScreenshotViaRunner).mockResolvedValueOnce({
+    displayID: 1,
+    pixelWidth: 1398,
+    pixelHeight: 2034,
+    pixelsPerPoint: 3,
+  });
   await interactor.screenshot('/tmp/default.png');
   const facts = await interactor.screenshot('/tmp/runner.png', {
     appBundleId: 'com.example.app',
     captureBackend: 'runner',
   });
 
-  expect(facts).toEqual({ simulatorCaptureSource: 'xctest' });
+  expect(facts).toEqual({ simulatorCaptureSource: 'xctest', simulatorPixelsPerPoint: 3 });
   expect(screenshotIos).toHaveBeenCalledOnce();
   expect(screenshotIos).toHaveBeenCalledWith(
     device,

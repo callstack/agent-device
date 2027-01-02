@@ -1,3 +1,4 @@
+import { readPngSize } from '@agent-device/capture-kit/png-size';
 import { isRemoteTempArtifactPath, normalizeTenantId } from '@agent-device/contracts/daemon-http';
 import path from 'node:path';
 import {
@@ -40,7 +41,10 @@ import {
   assertScreenshotCropPolicy,
 } from './screenshot-crop-target.ts';
 import { buildScreenshotCropWarnings, cropScreenshotToSelector } from './screenshot-crop.ts';
-import { annotateScreenshotWithRefs } from '@agent-device/capture-kit/screenshot-overlay';
+import {
+  annotateScreenshotWithRefs,
+  type OverlayDisplay,
+} from '@agent-device/capture-kit/screenshot-overlay';
 import {
   resolveBoundScreenshotRuntime,
   type BoundScreenshotRuntime,
@@ -136,6 +140,7 @@ export async function captureScreenshotArtifact(
     dispatchContext: DaemonCommandContext;
     captureScreenshot: BoundScreenshotRuntime['captureScreenshot'];
     crop?: ScreenshotCropBinding;
+    displayRun?: ScreenshotDisplayRun;
   }>,
 ): Promise<CapturedScreenshot> {
   const { session, sessionName, outPath, dispatchContext } = params;
@@ -231,7 +236,9 @@ async function executeScreenshot(
         })
       : undefined;
   try {
+    const displayRun: ScreenshotDisplayRun = { overlayRefs: flags?.overlayRefs };
     const captured = await captureScreenshotArtifact({
+      displayRun,
       createCommandSurface: params.createCommandSurface,
       session,
       sessionName: params.sessionName,
@@ -249,13 +256,14 @@ async function executeScreenshot(
         cropOn: params.cropOn,
         captureSnapshot: runtime.captureSnapshot,
         screenshotPath: captured.path,
+        display: displayRun.display,
         logPath: params.logPath,
         dispatchContext: params.dispatchContext,
       })),
       ...(await readScreenshotResultMetadata({
         device: session.device,
         path: captured.path,
-        requestedPixelDensity: flags?.screenshotPixelDensity,
+        requestedPixelDensity: displayRun.pixelDensity ?? flags?.screenshotPixelDensity,
         scale: flags?.screenshotScale,
       })),
     };
@@ -271,6 +279,12 @@ async function executeScreenshot(
     throw error;
   }
 }
+
+type ScreenshotDisplayRun = {
+  overlayRefs?: boolean;
+  pixelDensity?: number;
+  display?: OverlayDisplay;
+};
 
 function screenshotProducerTenant(req: DaemonRequest, session: SessionState): string | undefined {
   const scope = session.sessionScope;
@@ -340,6 +354,7 @@ async function screenshotOverlayRefsField(
     cropOn: string | undefined;
     captureSnapshot: BoundScreenshotRuntime['captureSnapshot'];
     screenshotPath: string;
+    display?: OverlayDisplay;
     logPath: string;
     dispatchContext: DaemonCommandContext;
   }>,
@@ -351,6 +366,7 @@ async function screenshotOverlayRefsField(
       session,
       logPath: params.logPath,
       screenshotPath: params.screenshotPath,
+      display: params.display,
       dispatchContext: params.dispatchContext,
       captureSnapshot,
     }),
@@ -366,6 +382,7 @@ async function annotateScreenshotWithSessionRefs(
     session: SessionState;
     logPath: string;
     screenshotPath: string;
+    display?: OverlayDisplay;
     dispatchContext: DaemonCommandContext;
     captureSnapshot: NonNullable<BoundScreenshotRuntime['captureSnapshot']>;
   }>,
@@ -392,6 +409,7 @@ async function annotateScreenshotWithSessionRefs(
   setSessionSnapshot(session, overlaySnapshot);
   return await annotateScreenshotWithRefs({
     screenshotPath: params.screenshotPath,
+    display: params.display,
     snapshot: overlaySnapshot,
   });
 }
@@ -444,6 +462,7 @@ function createBoundScreenshotBackend(
     dispatchContext: DaemonCommandContext;
     captureScreenshot: BoundScreenshotRuntime['captureScreenshot'];
     crop?: ScreenshotCropBinding;
+    displayRun?: ScreenshotDisplayRun;
   }>,
 ): AgentDeviceBackend {
   const { session, dispatchContext, captureScreenshot, crop } = params;
@@ -489,6 +508,12 @@ function createBoundScreenshotBackend(
         crop.run.warnings.push(...buildScreenshotCropWarnings(outcome));
       }
       const metadata = readScreenshotCaptureFacts(facts);
+      const density = facts.simulatorPixelsPerPoint;
+      if (params.displayRun) params.displayRun.pixelDensity = density;
+      if (params.displayRun?.overlayRefs && density) {
+        const { width, height } = await readPngSize(outPath);
+        params.displayRun.display = { width: width / density, height: height / density };
+      }
       return Object.keys(metadata).length ? metadata : undefined;
     },
   };

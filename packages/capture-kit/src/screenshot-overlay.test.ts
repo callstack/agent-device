@@ -258,6 +258,31 @@ test('buildScreenshotOverlayRefs prefers descendant text over generic android re
   ]);
 });
 
+test('simulator overlays preserve the screen coordinates of a placed window', () => {
+  // CoordinateSpaceTests.testNormalizedTranslatesOnlyAPlacedWindowsSubtree publishes these frames.
+  const snapshot = makeSnapshotState([
+    { index: 0, type: 'Application', rect: { x: 224, y: 207, width: 386, height: 682 } },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'Button',
+      label: 'Add',
+      hittable: true,
+      rect: { x: 559, y: 221, width: 37, height: 36 },
+    },
+  ]);
+
+  const refs = buildScreenshotOverlayRefs(snapshot, 1668, 2420, {
+    display: { width: 834, height: 1210 },
+  });
+  assert.deepEqual(refs.find((ref) => ref.label === 'Add')?.overlayRect, {
+    x: 1118,
+    y: 442,
+    width: 74,
+    height: 72,
+  });
+});
+
 test('buildScreenshotOverlayRefs keeps Android pixel rects aligned with screenshots', () => {
   const snapshot = makeSnapshotState(
     [

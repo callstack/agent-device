@@ -19,7 +19,10 @@ import type { ScreenshotCaptureFacts } from '@agent-device/contracts/interactor-
 import { resizePngFile } from '@agent-device/capture-kit/png-resize';
 import { readPngSize } from '@agent-device/capture-kit/png-size';
 import { resolvedWithinGrace } from '@agent-device/capture-kit/capture-fact-grace';
-import { computeDensityScaledScreenshotSize } from '@agent-device/capture-kit/screenshot-density';
+import {
+  computeDensityScaledScreenshotSize,
+  resolveScreenshotPixelDensity,
+} from '@agent-device/capture-kit/screenshot-density';
 import {
   IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS,
   IOS_SIMULATOR_SCREENSHOT_RETRY_BASE_DELAY_MS,
@@ -256,6 +259,7 @@ export async function captureSimulatorScreenshotWithFallback(
     return 'xctest';
   };
 
+  const simulatorPixelsPerPoint = resolveScreenshotPixelDensity(options.pixelDensity);
   const holdStatusBar =
     options.normalizeStatusBar === true ? deps.withNormalizedStatusBar : deps.withStatusBarHeld;
   try {
@@ -265,7 +269,7 @@ export async function captureSimulatorScreenshotWithFallback(
         if (read && deps.isKnownSinglePanel(device)) {
           await pendingStatusBarRepaint(device);
           signal?.throwIfAborted();
-          const frame = await read(device, options.pixelDensity ?? 1, signal);
+          const frame = await read(device, simulatorPixelsPerPoint, signal);
           signal?.throwIfAborted();
           if (frame) {
             try {
@@ -273,11 +277,18 @@ export async function captureSimulatorScreenshotWithFallback(
             } catch (error) {
               throw asAppError(error, 'COMMAND_FAILED');
             }
-            return { simulatorCaptureSource: 'display', displayRotation: frame.displayRotation };
+            return {
+              simulatorPixelsPerPoint,
+              simulatorCaptureSource: 'display',
+              displayRotation: frame.displayRotation,
+            };
           }
         }
         plan ??= await planCaptureTarget(device, deps, signal);
-        return { simulatorCaptureSource: await captureWithFallback(plan.display) };
+        return {
+          simulatorPixelsPerPoint,
+          simulatorCaptureSource: await captureWithFallback(plan.display),
+        };
       },
       signal,
     );

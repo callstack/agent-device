@@ -84,6 +84,8 @@ export type ScreenshotOptions = {
 export type ScreenshotCaptureFacts = Readonly<{
   displayRotation?: DeviceRotation;
   simulatorCaptureSource?: SimulatorCaptureSource;
+  /** Pixels per display point in the simulator PNG before command-level scaling. */
+  simulatorPixelsPerPoint?: number;
   /** Actual physical iOS capture route, including any fallback from CoreDevice to XCTest. */
   iosPhysicalCaptureBackend?: 'coredevice' | 'xctest';
 }>;

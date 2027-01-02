@@ -1,3 +1,4 @@
+import { resizePngFileToScale } from '@agent-device/capture-kit/png-resize';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import { forwardingCreateCommandSurfaceWithAnnotations } from './command-surface-fake.ts';
 
@@ -31,6 +32,7 @@ export const screenshotCommandSurface: CreateDaemonCommandSurface = async (confi
               surface: options.surface,
             },
           );
+          if (options.scale !== undefined) await resizePngFileToScale(reserved.path, options.scale);
           await reserved.publish();
           return {
             path: reserved.publishedPath ?? reserved.path,

@@ -938,3 +938,57 @@ test('a request screen mask reaches the bound simulator capture without changing
     expect(fixture.captureScreenshot.mock.lastCall?.[0].options?.screenMask).toBe(screenMask);
   }
 });
+
+test.each([
+  ['simctl', {}, 1, 466, 678, 42, 525, 298, 24],
+  ['display', { screenshotPixelDensity: 2 }, 2, 932, 1356, 84, 1050, 596, 48],
+  ['simctl', { screenshotScale: 0.5 }, 1, 233, 339, 21, 263, 149, 12],
+  ['xctest', { screenshotScale: 0.3 }, 1, 140, 203, 13, 157, 90, 7],
+  ['xctest', { screenshotCaptureBackend: 'runner' }, 3, 1398, 2034, 126, 1575, 894, 72],
+] as const)(
+  '%s simulator overlays use the whole display with %j',
+  async (source, flags, density, imageWidth, imageHeight, x, y, width, height) => {
+    const rect = { x: 42, y: 525, width: 298, height: 24 };
+    const fixture = screenshotRuntimeFixture({
+      onCapture: ({ outPath }) => {
+        writeSolidPng(outPath, 466 * density, 678 * density);
+        return { simulatorCaptureSource: source, simulatorPixelsPerPoint: density };
+      },
+      snapshotResult: () => ({
+        backend: 'xctest',
+        producer: 'apple-runner',
+        nodes: [
+          { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 381, height: 678 } },
+          { index: 1, parentIndex: 0, type: 'TextField', label: 'Username', hittable: true, rect },
+        ],
+      }),
+    });
+    const session = makeSession('ios', { device: IOS_SIMULATOR });
+    const outPath = path.join(mkdtempForTestSync('panel-overlay'), 'shot.png');
+    const req = screenshotRequest({
+      positionals: [outPath],
+      flags: { overlayRefs: true, ...flags },
+    });
+    const resolved = await resolveScreenshotGenericExecution({
+      hostCwd: process.cwd(),
+      createCommandSurface: testCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
+      req,
+      session,
+      inspectFacts: fixture.inspectFacts,
+      bindDevice: fixture.bindDevice,
+    });
+    const result = await executeResult(resolved, session, req, req.flags);
+    expect(result).toMatchObject({ width: imageWidth, height: imageHeight });
+    if (!('screenshotScale' in flags)) {
+      expect(result).toMatchObject({
+        pixelDensity: density,
+        logicalWidth: 466,
+        logicalHeight: 678,
+      });
+    }
+    expect(result.overlayRefs).toContainEqual(
+      expect.objectContaining({ rect, overlayRect: { x, y, width, height } }),
+    );
+  },
+);

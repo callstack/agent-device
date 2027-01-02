@@ -699,7 +699,7 @@ async function runAppleScreenshot(
     // Runner capture returns the XCTest surface as-is; density normalization belongs only to the
     // simctl capture pipeline. Of this branch's targets, only an iOS simulator capture waits for a
     // status bar window: physical-device and macOS captures take none.
-    await captureScreenshotViaRunner(
+    const captured = await captureScreenshotViaRunner(
       device,
       outPath,
       options.appBundleId,
@@ -707,7 +707,9 @@ async function runAppleScreenshot(
       runnerOpts,
       env,
     );
-    return device.kind === 'simulator' ? { simulatorCaptureSource: 'xctest' } : {};
+    return device.kind === 'simulator'
+      ? { simulatorCaptureSource: 'xctest', simulatorPixelsPerPoint: captured?.pixelsPerPoint }
+      : {};
   }
   return await screenshotIos(device, outPath, {
     env,
