@@ -117,7 +117,6 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
 }
 
 - (NSData *)capture:(uint32_t)density header:(uint32_t *)header changed:(BOOL *)changed {
-  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
   id before;
   id screen = [self activeScreen:&before];
   // A dark panel or powered external display can change without replacing the ports.
@@ -178,6 +177,12 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
 }
 @end
 
+static DisplayReader *readerForRequest(DisplayReader *reader, NSString *dir, NSUUID *udid, NSString *path) {
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+  if ([reader inventoryIsCurrent]) return reader;
+  return [[DisplayReader alloc] initWithDeveloperDir:dir udid:udid setPath:path];
+}
+
 static BOOL readRequest(uint32_t *request) {
   struct pollfd input = {STDIN_FILENO, POLLIN, 0};
   size_t received = 0;
@@ -197,10 +202,11 @@ int main(int argc, char **argv) {
     if (!udid) return 2;
     NSString *path = argc == 4 ? @(argv[3]) : nil;
     if (argc == 4 && !path.length) return 2;
-    DisplayReader *reader = [[DisplayReader alloc] initWithDeveloperDir:@(argv[1]) udid:udid setPath:path];
+    DisplayReader *reader = nil;
     uint32_t request[3];
     while (readRequest(request)) {
       @autoreleasepool {
+        reader = readerForRequest(reader, @(argv[1]), udid, path);
         uint32_t header[8] = {request[0], request[1]};
         NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.05;
         NSData *png;

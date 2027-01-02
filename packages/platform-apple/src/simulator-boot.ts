@@ -87,7 +87,7 @@ async function readNewestBootMs(
     // A boot that begins after this instant is a host clock that moved underneath the probe, which
     // proves nothing about the device; the caller stays as cautious as it was before the probe.
     if (startedAtMs === undefined || startedAtMs > nowMs) continue;
-    if (newest === undefined || startedAtMs > newest) newest = startedAtMs;
+    newest = Math.max(newest ?? startedAtMs, startedAtMs);
   }
   return newest;
 }

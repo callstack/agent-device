@@ -82,9 +82,11 @@ static BOOL checkInventory(void) {
   if ([reader activeScreen:&facts]) return NO;
   external.powerState = 0;
   if ([reader activeScreen:&facts] != integrated) return NO;
+  if (readerForRequest(reader, @"/xcode", context.deviceUDID, nil) != reader) return NO;
   context.bootGeneration++;
   if ([reader activeScreen:&facts]) return NO;
-  reader = bind();
+  if (readerForRequest(reader, @"/xcode", context.deviceUDID, @"/missing")) return NO;
+  reader = readerForRequest(reader, @"/xcode", context.deviceUDID, @"/set one");
   if ([reader activeScreen:&facts] != integrated) return NO;
   context.deviceIOPorts = @[integrated, original];
   if ([reader activeScreen:&facts] || [bind() activeScreen:&facts]) return NO;
