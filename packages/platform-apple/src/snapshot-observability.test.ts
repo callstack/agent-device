@@ -7,7 +7,10 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { simulatorAddressFor } from './core/simctl.ts';
 import { setAppleRunnerHostEnvironment } from './core/runner-owner-state.ts';
-import { createLaunchObservationProbe } from './snapshot-observability.ts';
+import {
+  createLaunchObservationProbe,
+  DISABLED_BRIDGE_READ_LIMIT_MS,
+} from './snapshot-observability.ts';
 import type {
   SnapshotSourceFailure,
   SnapshotSourceOutcome,
@@ -253,6 +256,39 @@ test('a generation whose bridge circuit is open is a failed probe without a brid
   expect(acquire).not.toHaveBeenCalled();
   expect(sleep).not.toHaveBeenCalled();
 });
+
+test.for([
+  ['answers', acquired(), { observation: 'observable' }],
+  [
+    'is refused',
+    failed('foreground-owner-unverified'),
+    { observation: 'probe-failed', failure: { source: 'circuit' } },
+  ],
+  [
+    'times out',
+    failed('bridge-request-deadline', 'timeout'),
+    { observation: 'probe-failed', failure: { source: 'circuit' } },
+  ],
+] as const)(
+  'one bounded read through an open circuit that %s is never repeated',
+  async ([_name, outcome, expected]) => {
+    const { observe, acquire, sleep } = probe(
+      [outcome],
+      { now: () => 0, sleep: async () => {} },
+      () => true,
+    );
+    await expect(
+      observe.awaitObservable(simulator, 'com.example.app', signal(), {
+        readDisabledBridgeOnce: true,
+      }),
+    ).resolves.toEqual(expected);
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(acquire).toHaveBeenCalledWith(
+      expect.objectContaining({ limits: { maxDurationMs: DISABLED_BRIDGE_READ_LIMIT_MS } }),
+    );
+    expect(sleep).not.toHaveBeenCalled();
+  },
+);
 
 test('the skip is reported, so a live run can tell it from an unresolvable target', async () => {
   await withDiagnosticsScope({ command: 'open' }, async () => {

@@ -48,8 +48,20 @@ export type LaunchObservationPort = Readonly<{
     device: DeviceInfo,
     appBundleId: string,
     signal: AbortSignal,
+    options?: LaunchObservationOptions,
   ): Promise<LaunchObservation>;
 }>;
+
+export type LaunchObservationOptions = Readonly<{
+  /**
+   * Reads a generation with an open circuit once, within `DISABLED_BRIDGE_READ_LIMIT_MS`. The
+   * answer serves this observation only and leaves the circuit open.
+   */
+  readDisabledBridgeOnce?: boolean;
+}>;
+
+/** A bridge that answers does so in tens of milliseconds; a refusal still pays the 3 s alert window. */
+export const DISABLED_BRIDGE_READ_LIMIT_MS = 500;
 
 /**
  * A bridge that has just started reports no primary app until accessibility automation registers,
@@ -116,8 +128,35 @@ export function createLaunchObservationProbe(
   }>,
 ): LaunchObservationPort {
   const hint = deriveIosCaptureHint(createIosSnapshotRequest({ depth: 1, interactiveOnly: true }));
+  async function observeDisabledBridge(
+    target: SimulatorSnapshotTarget,
+    deviceId: string,
+    signal: AbortSignal,
+    options: LaunchObservationOptions | undefined,
+  ): Promise<LaunchObservation> {
+    let refusal: string | undefined;
+    if (options?.readDisabledBridgeOnce) {
+      const limits = { maxDurationMs: DISABLED_BRIDGE_READ_LIMIT_MS };
+      const outcome = await deps.source.acquire({ target, hint, signal, limits });
+      signal.throwIfAborted();
+      if (outcome.stage !== 'failed') return { observation: 'observable' };
+      refusal = outcome.failure.code;
+    }
+    emitDiagnostic({
+      level: 'debug',
+      phase: 'ios_launch_observation_skipped',
+      data: {
+        reason: 'circuit-disabled',
+        deviceId,
+        generation: target.generation,
+        ...(refusal ? { refusal } : {}),
+      },
+    });
+    return probeFailed({ source: 'circuit' });
+  }
+
   return Object.freeze({
-    awaitObservable: async (device, appBundleId, signal) => {
+    awaitObservable: async (device, appBundleId, signal, options) => {
       if (!hasSimulatorBridge(device)) return { observation: 'not-eligible' };
       const deadlineFor = launchDeadline(isNativeOnlyIosSimulator(device));
       for (;;) {
@@ -133,16 +172,7 @@ export function createLaunchObservationProbe(
         // the codes it fails with are the ones this loop re-reads for seconds. Ask the circuit
         // first; a relaunch carries a new generation, which rebaselines and observes as usual.
         if (deps.isBridgeDisabled(target)) {
-          emitDiagnostic({
-            level: 'debug',
-            phase: 'ios_launch_observation_skipped',
-            data: {
-              reason: 'circuit-disabled',
-              deviceId: device.id,
-              generation: target.generation,
-            },
-          });
-          return probeFailed({ source: 'circuit' });
+          return await observeDisabledBridge(target, device.id, signal, options);
         }
         const outcome = await deps.source.acquire({ target, hint, signal });
         if (outcome.stage !== 'failed') return { observation: 'observable' };
