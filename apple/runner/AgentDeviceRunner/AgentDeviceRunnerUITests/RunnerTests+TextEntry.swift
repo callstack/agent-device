@@ -356,7 +356,7 @@ extension RunnerTests {
   struct TextEntryReader {
     private(set) var target: TextEntryTarget
 #if os(iOS) && targetEnvironment(simulator)
-    var simulatorEdits: SimulatorFieldEdits?
+    var simulatorField: RunnerSimulatorField?
 #endif
     var focusedClear: (keyName: String, passes: Int)?
     private var lastRead: ResolvedTextEntryInput?
@@ -521,13 +521,12 @@ extension RunnerTests {
     // Skip the clear only for confirmed empty text. A masked or unknown value still needs it.
     guard let clear = try reader.inputForClear(using: self), clear.value != .empty else { return nil }
 #if os(iOS) && targetEnvironment(simulator)
-    if let edits = reader.simulatorEdits {
-      if case .text(let value) = clear.value, reader.dispatch({ edits.field.select(value) }) {
-        return try deleteSimulatorSelection(edits.keyboard, value: value, reader: &reader)
-      }
+    if let field = reader.simulatorField {
+      // No clear key: the first inserted character replaces the selection.
+      if case .text(let value) = clear.value, reader.dispatch({ field.select(value) }) { return nil }
       // Nothing is edited yet, but selecting can move the focus: no key goes out before a fresh read.
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits outcome=unavailable reason=the text could not be selected")
-      reader.simulatorEdits = nil
+      reader.simulatorField = nil
       guard let snapshot = try reader.input()?.snapshot, snapshotHasKeyboardFocus(snapshot) else { return .clearNotObserved }
       return try clearBoundInput(app: app, reader: &reader, endsEntry: endsEntry)
     }
@@ -717,43 +716,6 @@ extension RunnerTests {
   }
 
 #if os(iOS) && targetEnvironment(simulator)
-  struct SimulatorFieldEdits {
-    let field: RunnerSimulatorField
-    let keyboard: RunnerSimulatorKeyboard
-  }
-
-  /// Everything the field-edit route needs, or nil with the reason logged. Edits and
-  /// selects nothing, so the caller can still choose the normal route.
-  static func simulatorFieldEdits(
-    prepare: (AutoreleasingUnsafeMutablePointer<NSString?>) -> RunnerSimulatorKeyboard? = RunnerSimulatorKeyboard.prepare(failure:),
-    bind: () -> RunnerSimulatorField?
-  ) -> SimulatorFieldEdits? {
-    var failure: NSString?
-    guard let keyboard = prepare(&failure), let field = bind() else {
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits outcome=unavailable reason=%@",
-            failure ?? "the focused field could not be bound")
-      return nil
-    }
-    NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits")
-    return SimulatorFieldEdits(field: field, keyboard: keyboard)
-  }
-
-  private func deleteSimulatorSelection(
-    _ keyboard: RunnerSimulatorKeyboard, value: String, reader: inout TextEntryReader
-  ) throws -> TextEntryFailure? {
-    reader.focusedClear = ("simulator-field-edits", 1)
-    guard reader.dispatch({ keyboard.pressDelete() == nil }) else {
-      return .clearNotObserved
-    }
-    let first = textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)
-    let observed = try awaitHIDClearRead(first: first, baseline: .text(value)) {
-      reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
-      return textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)
-    }
-    guard case .text("") = observed else { return .clearNotObserved }
-    return nil
-  }
-
   /// Command-A hides the software keyboard. Before iOS 27 the next XCTest key record brings it back,
   /// but a HID Delete leaves it hidden for about 1 s. Typed text is such a record; an entry that ends
   /// with the clear sends its Delete as one.

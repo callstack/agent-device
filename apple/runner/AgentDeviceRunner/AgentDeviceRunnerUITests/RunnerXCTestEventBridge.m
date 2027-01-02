@@ -660,6 +660,7 @@ typedef struct { uint64_t hash, identifier; } RunnerElementID;
   pid_t _pid;
   RunnerElementID _key;
   RunnerElementID (*_identity)(id);
+  NSString *_selectedValue;
 }
 
 + (instancetype)bindSnapshot:(id)snapshot pid:(pid_t)pid {
@@ -695,13 +696,16 @@ typedef struct { uint64_t hash, identifier; } RunnerElementID;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
     id<RunnerEditableElement> field = [self focusedField];
     if (!value.length || ![field.value isEqualToString:value]) return;
-    NSRange range = NSMakeRange(0, value.length);
-    [field setSelectedTextRange:range];
-    // AXElement caches attributes. Reacquire the responder to prove selection before Delete.
-    id<RunnerEditableElement> fresh = [self focusedField];
-    selected = [fresh.value isEqualToString:value] && NSEqualRanges(fresh.selectedTextRange, range);
+    [field setSelectedTextRange:NSMakeRange(0, value.length)];
+    _selectedValue = [value copy];
+    selected = [self field:[self focusedField] showsSelectedValueAt:NSMakeRange(0, value.length)];
   }];
   return !exception && selected;
+}
+
+// AXElement caches attributes, so `field` must be newly read.
+- (BOOL)field:(id<RunnerEditableElement>)field showsSelectedValueAt:(NSRange)range {
+  return [field.value isEqualToString:_selectedValue] && NSEqualRanges(field.selectedTextRange, range);
 }
 
 - (BOOL)insertText:(NSString *)text {
@@ -710,10 +714,20 @@ typedef struct { uint64_t hash, identifier; } RunnerElementID;
     [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
       usingBlock:^(NSString *character, NSRange range, NSRange enclosingRange, BOOL *stop) {
         id<RunnerEditableElement> current = [self focusedField];
-        if (!current) { *stop = YES; return; }
+        NSUInteger length = _selectedValue.length;
+        if (!current || (length && ![self field:current showsSelectedValueAt:NSMakeRange(0, length)])) { *stop = YES; return; }
         [current insertText:character];
         // Longer than one 60 Hz frame: SwiftUI drops onChange(of:) calls when two edits share a frame.
         usleep(20 * 1000);
+        if (length) {
+          // An app can answer an accepted edit with the same value, such as $0.00. Only a refused one leaves the caret elsewhere.
+          id<RunnerEditableElement> edited = [self focusedField];
+          if ([edited.value isEqualToString:_selectedValue] && ![self field:edited showsSelectedValueAt:NSMakeRange(length, 0)]) {
+            *stop = YES;
+            return;
+          }
+          _selectedValue = nil;
+        }
         done = NSMaxRange(range) == text.length;
       }];
   }];

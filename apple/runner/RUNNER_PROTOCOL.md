@@ -295,20 +295,18 @@ With `simulatorFieldEdits: true`, the runner edits the field directly when all o
 - The replacement is 1 to 64 UTF-16 units, has no control characters and no typing delay. Joined emoji contain a format character that counts as one.
 - The target is a `textField` with an identifier and keyboard focus.
 - The field is empty or its text is readable. Text that equals the placeholder does not qualify.
-- The simulator has a usable keyboard HID service. An attached viewer can occupy it.
 - The focused AX element binds to the XCTest snapshot by process, element hash and element ID.
 - If the field has text, it keeps a selection of all of it. A field that forces the caret to the end does not.
 
-If one is false, the runner keeps the normal route. If one of the last three is false, `runner.log` has
+If one is false, the runner keeps the normal route. If one of the last two is false, `runner.log` has
 `route=simulator-field-edits outcome=unavailable` and the reason. After the first edit the route does not change.
 A replacement whose synthesized clear fell back also keeps the normal route.
 
-An empty field gets no clear key. For a field with text, the runner selects the text once, after the last focus
-and value check, and sends one HID Delete. If the selection fails, it reads the original field again. The normal
+This route sends no key and needs no keyboard HID service. The runner selects the old text in the bound element, and
+the first `insertText:` replaces it. If the selection fails, the runner reads the original field again. The normal
 route continues only if that field still has keyboard focus. Otherwise the runner returns
-`TEXT_INPUT_CLEAR_NOT_OBSERVED` and sends no key. If the field does not read empty after the Delete, the runner returns
-the same error and inserts nothing. This includes a field that puts its own text into an empty value, such as
-`$0.00`: no read before the Delete can show that.
+`TEXT_INPUT_CLEAR_NOT_OBSERVED` and edits nothing. It returns the same error if the selection is gone before the
+first insertion, or if the field refuses that insertion: the value is unchanged and the caret is not at its end.
 The runner checks the original responder before each grapheme and calls `insertText:` on it.
 It waits 20 ms after each one, because SwiftUI drops `onChange(of:)` calls when two edits share a frame.
 It keeps the warmup read and replacement verification.

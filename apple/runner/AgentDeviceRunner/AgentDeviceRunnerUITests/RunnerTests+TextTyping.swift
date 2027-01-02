@@ -160,7 +160,9 @@ extension RunnerTests {
          let pid = Self.processIdentifier(of: app) {
         switch textValueForClear(snapshot) {
         case .empty, .text:
-          reader.simulatorEdits = Self.simulatorFieldEdits { RunnerSimulatorField.bind(snapshot, pid: pid_t(pid)) }
+          reader.simulatorField = RunnerSimulatorField.bind(snapshot, pid: pid_t(pid))
+          NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits%@",
+                reader.simulatorField == nil ? " outcome=unavailable reason=the focused field could not be bound" : "")
         case .placeholder, .unreadable: break
         }
       }
@@ -185,6 +187,12 @@ extension RunnerTests {
         try requireKeyboardFocus(&reader)
       }
       entryBaseline = textEntryObservation(for: try reader.input())
+#if os(iOS) && targetEnvironment(simulator)
+      if reader.simulatorField != nil {
+        // The first insertion proves that it replaced the old text, so the text is judged as after a clear.
+        entryBaseline = entryBaseline.map { TextEntryObservation(value: "", identity: $0.identity, isFocused: $0.isFocused) }
+      }
+#endif
     }
 
     // The shape this command posts, decided once: a spaced per-character plan, a peeled warmup plus
@@ -229,10 +237,10 @@ extension RunnerTests {
       }
       if currentTarget == nil && reader.focusedClear != nil { return interrupted }
 #if os(iOS) && targetEnvironment(simulator)
-      if let field = reader.simulatorEdits?.field {
+      if let field = reader.simulatorField {
         guard let snapshot = currentTarget?.snapshot, snapshotHasKeyboardFocus(snapshot) else { return interrupted }
         textEntryRoute = "simulator-field-edits"
-        return reader.dispatch { field.insert(value) } ? nil : .commitNotObserved
+        return reader.dispatch { field.insert(value) } ? nil : interrupted
       }
 #endif
 #if os(iOS)
