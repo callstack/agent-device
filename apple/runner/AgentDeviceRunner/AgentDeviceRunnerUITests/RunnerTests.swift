@@ -445,7 +445,7 @@ final class RunnerTests: XCTestCase {
       return
     }
     NSLog("AGENT_DEVICE_RUNNER_WAITING")
-    let result = XCTWaiter.wait(for: [expectation], timeout: 24 * 60 * 60)
+    let result = XCTWaiter.wait(for: [expectation], timeout: RunnerLifetimeConfiguration.fromEnvironment())
     NSLog("AGENT_DEVICE_RUNNER_WAIT_RESULT=%@", String(describing: result))
     if result != .completed {
       XCTFail("runner wait ended with \(result)")

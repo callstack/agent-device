@@ -5,6 +5,28 @@ import Network
 extension RunnerTests {
   private static let environmentToken = String(repeating: "t", count: 32)
 
+  func testRunnerLifetimeDefaultsToTwentyFourHours() {
+    XCTAssertEqual(RunnerLifetimeConfiguration.fromEnvironment([:]), 86_400)
+    for invalid in ["", "0", "-1", "1.5", "NaN", "4294967296"] {
+      XCTAssertEqual(
+        RunnerLifetimeConfiguration.fromEnvironment(["AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS": invalid]),
+        86_400,
+        invalid
+      )
+    }
+  }
+
+  func testRunnerLifetimeAcceptsPositiveWholeSeconds() {
+    XCTAssertEqual(
+      RunnerLifetimeConfiguration.fromEnvironment(["AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS": "30"]),
+      30
+    )
+    XCTAssertEqual(
+      RunnerLifetimeConfiguration.fromEnvironment(["AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS": "2592000"]),
+      2_592_000
+    )
+  }
+
   func testListenerConfigurationRequiresAPortAndAToken() {
     let port = ["AGENT_DEVICE_RUNNER_PORT": "8100"]
     let token = ["AGENT_DEVICE_RUNNER_TOKEN": Self.environmentToken]

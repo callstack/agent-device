@@ -12,7 +12,11 @@ import {
   runXcrun,
   hostEnvironment,
 } from './host.ts';
-import { isApplePlatform, type DeviceInfo } from '@agent-device/kernel/device';
+import {
+  isApplePlatform,
+  isHandheldAppleDevice,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import type { RunnerLogicalLeaseContext } from '@agent-device/contracts/runner-lease-context';
 import type { AppleRunnerLifecycleOptions } from './runner-provider.ts';
 import { flushRunnerLogAppends, getFreePort, resolveRunnerLaunchLogPath } from './runner-io.ts';
@@ -305,13 +309,21 @@ async function startRunnerSessionWithLease(
       port: await getFreePort(),
       token: mintRunnerToken(),
     }));
+    const lifetimeSeconds = isHandheldAppleDevice(device)
+      ? hostEnvironment().env.AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS
+      : undefined;
     ({ xctestrunPath, jsonPath } = await measureRunnerStartupStep(
       startupTimings,
       'prepare_xctestrun_env',
       async () =>
         await prepareXctestrunWithEnv(
           xctestrunArtifact.xctestrunPath,
-          runnerListenerEnv(endpoint),
+          {
+            ...runnerListenerEnv(endpoint),
+            ...(lifetimeSeconds === undefined
+              ? {}
+              : { AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS: lifetimeSeconds }),
+          },
           buildRunnerSessionXctestrunSuffix({
             deviceId: device.id,
             ownerToken: runnerOwnerToken(),

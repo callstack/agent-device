@@ -266,6 +266,7 @@ test('runner session invalidates after XCTest recorded mutation failures', async
 
 test('runner session starts xcodebuild through provider seams and reuses an alive session', async () => {
   const device = { ...IOS_SIMULATOR, id: 'runner-session-start-sim' };
+  vi.stubEnv('AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS', '30');
 
   const session = await ensureRunnerSession(device, {
     verbose: true,
@@ -282,7 +283,9 @@ test('runner session starts xcodebuild through provider seams and reuses an aliv
   const xcodebuildArgs = mockRunCmdBackground.mock.calls[0]?.[1];
   assert.ok(Array.isArray(xcodebuildArgs));
   assert.equal(xcodebuildArgs[xcodebuildArgs.indexOf('-derivedDataPath') + 1], '/tmp/derived');
-  assert.equal(mockPrepareXctestrunWithEnv.mock.calls[0]?.[1]?.AGENT_DEVICE_RUNNER_PORT, '8123');
+  const env = mockPrepareXctestrunWithEnv.mock.calls[0]?.[1];
+  assert.equal(env?.AGENT_DEVICE_RUNNER_PORT, '8123');
+  assert.equal(env?.AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS, '30');
   assert.match(
     String(mockPrepareXctestrunWithEnv.mock.calls[0]?.[2] ?? ''),
     /^session-runner-session-start-sim-owner-\d+-[a-f0-9]{8}-8123$/,
