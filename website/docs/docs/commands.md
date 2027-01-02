@@ -2717,6 +2717,9 @@ Exact behavior: `agent-device help screenshot`.
 
 <!-- /generated -->
 
+For repeated screenshots, [batch the captures or reuse a Node.js client](/docs/batching#take-repeated-screenshots)
+to avoid starting a CLI process for each image.
+
 <!-- generated:command viewport -->
 
 Resize the active web viewport for the current session.
