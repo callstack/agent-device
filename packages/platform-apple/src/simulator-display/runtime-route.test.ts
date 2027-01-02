@@ -60,6 +60,7 @@ test('the first single-panel capture uses its new verdict, the second makes no i
         );
         assert.deepEqual(facts, {
           displayRotation: 'landscape-right',
+          simulatorPixelsPerPoint: 1,
           simulatorCaptureSource: 'display',
         });
       }
@@ -81,7 +82,11 @@ test.each([
   const facts = await simulatorDisplay.run(read, () =>
     captureSimulatorScreenshotWithFallback(IOS_TEST_SIMULATOR, '', { ...options, ...flags }),
   );
-  assert.deepEqual(facts, { displayRotation: 'portrait', simulatorCaptureSource: 'simctl' });
+  assert.deepEqual(facts, {
+    displayRotation: 'portrait',
+    simulatorPixelsPerPoint: 1,
+    simulatorCaptureSource: 'simctl',
+  });
   assert.equal(read.mock.calls.length, 0);
   assert.deepEqual(events, ['boot', 'table', 'simctl', 'normalize']);
 });
@@ -127,7 +132,11 @@ test('a display miss retains the standard capture and its own rotation', async (
     () => captureSimulatorScreenshotWithFallback(IOS_TEST_SIMULATOR, '', options),
   );
   assert.deepEqual(events, ['boot', 'miss', 'table', 'simctl', 'normalize']);
-  assert.deepEqual(facts, { displayRotation: 'portrait', simulatorCaptureSource: 'simctl' });
+  assert.deepEqual(facts, {
+    displayRotation: 'portrait',
+    simulatorPixelsPerPoint: 1,
+    simulatorCaptureSource: 'simctl',
+  });
 });
 
 test('cancellation after a frame and a failed destination write are terminal', async () => {

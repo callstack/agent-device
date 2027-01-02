@@ -26,7 +26,6 @@ import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-
 import {
   assertSupportedScreenshotPixelDensity,
   readScreenshotResultMetadata,
-  resolveScreenshotPixelDensity,
 } from '@agent-device/capture-kit/screenshot-density';
 import { runtimeExecutionFromContext } from '../core/snapshot-runtime-capture-input.ts';
 import { requestCwd, type DaemonCommandContext } from '../core/context.ts';
@@ -283,20 +282,6 @@ async function executeScreenshot(
 
 type ScreenshotOverlayRun = { display?: OverlayDisplay };
 
-async function simulatorOverlayDisplay(
-  source: SimulatorCaptureSource | undefined,
-  flags: DaemonCommandContext,
-  path: string,
-): Promise<OverlayDisplay | undefined> {
-  if (source !== 'simctl' && source !== 'display') return undefined;
-  const density = resolveScreenshotPixelDensity(flags.screenshotPixelDensity);
-  // Scaling rounds the two axes independently. Keep the original extent for projection.
-  if (flags.screenshotScale !== undefined && flags.screenshotScale !== 1) {
-    return { density, beforeResize: await readPngSize(path) };
-  }
-  return { density };
-}
-
 function screenshotProducerTenant(req: DaemonRequest, session: SessionState): string | undefined {
   const scope = session.sessionScope;
   return normalizeTenantId(
@@ -519,12 +504,10 @@ function createBoundScreenshotBackend(
         crop.run.warnings.push(...buildScreenshotCropWarnings(outcome));
       }
       const metadata = readScreenshotCaptureFacts(facts);
-      if (params.overlay) {
-        params.overlay.display = await simulatorOverlayDisplay(
-          metadata.simulatorCaptureSource,
-          dispatchContext,
-          outPath,
-        );
+      const density = facts.simulatorPixelsPerPoint;
+      if (params.overlay && density) {
+        const { width, height } = await readPngSize(outPath);
+        params.overlay.display = { width: width / density, height: height / density };
       }
       return Object.keys(metadata).length ? metadata : undefined;
     },

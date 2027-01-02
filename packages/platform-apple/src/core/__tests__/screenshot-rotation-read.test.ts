@@ -40,7 +40,11 @@ test('a known single-panel capture reads its rotation beside the image', async (
     },
   });
   assert.deepEqual(events, ['probe-start', 'capture', 'probe-end']);
-  assert.deepEqual(facts, { displayRotation: 'landscape-left', simulatorCaptureSource: 'simctl' });
+  assert.deepEqual(facts, {
+    displayRotation: 'landscape-left',
+    simulatorPixelsPerPoint: 1,
+    simulatorCaptureSource: 'simctl',
+  });
 });
 
 test('a known single-panel read gets a 2 s budget and 250 ms after the image, then is aborted', async () => {
@@ -78,7 +82,7 @@ test('a known single-panel read gets a 2 s budget and 250 ms after the image, th
     await vi.advanceTimersByTimeAsync(1);
     assert.deepEqual(
       facts,
-      { simulatorCaptureSource: 'simctl' },
+      { simulatorPixelsPerPoint: 1, simulatorCaptureSource: 'simctl' },
       'the capture reports no rotation once the grace ends',
     );
     assert.equal(probeOptions?.signal?.aborted, true, 'the late read is aborted');
@@ -119,7 +123,11 @@ test('a known single-panel read waits out its grace after the status bar is rele
     },
   });
   assert.deepEqual(events, ['capture', 'released', 'read']);
-  assert.deepEqual(facts, { displayRotation: 'landscape-right', simulatorCaptureSource: 'simctl' });
+  assert.deepEqual(facts, {
+    displayRotation: 'landscape-right',
+    simulatorPixelsPerPoint: 1,
+    simulatorCaptureSource: 'simctl',
+  });
 });
 
 test('a known single-panel capture reports no rotation when its read fails', async () => {
@@ -136,7 +144,7 @@ test('a known single-panel capture reports no rotation when its read fails', asy
       captureWithRetry: async () => {},
     },
   });
-  assert.deepEqual(facts, { simulatorCaptureSource: 'simctl' });
+  assert.deepEqual(facts, { simulatorPixelsPerPoint: 1, simulatorCaptureSource: 'simctl' });
 });
 
 test('a device not known to be single-panel reads its panel table before the capture', async () => {
@@ -194,7 +202,7 @@ test('a read beside the capture that names a panel reports the stale single-pane
       captureWithRetry: async () => {},
     },
   });
-  assert.deepEqual(facts, { simulatorCaptureSource: 'simctl' });
+  assert.deepEqual(facts, { simulatorPixelsPerPoint: 1, simulatorCaptureSource: 'simctl' });
   assert.ok(
     vi
       .mocked(emitDiagnostic)
@@ -219,7 +227,7 @@ test('a read beside the capture that refuses an unidentified panel reports the s
         captureWithRetry: async () => {},
       },
     });
-    assert.deepEqual(facts, { simulatorCaptureSource: 'simctl' });
+    assert.deepEqual(facts, { simulatorPixelsPerPoint: 1, simulatorCaptureSource: 'simctl' });
     return vi
       .mocked(emitDiagnostic)
       .mock.calls.some(([event]) => event.phase === 'apple_display_single_panel_count_stale');

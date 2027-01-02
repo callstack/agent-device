@@ -47,10 +47,7 @@ type OverlayCandidate = Omit<ScreenshotOverlayRef, 'center'> & {
   score: number;
 };
 
-export type OverlayDisplay = {
-  density: number;
-  beforeResize?: { width: number; height: number };
-};
+export type OverlayDisplay = Pick<Rect, 'width' | 'height'>;
 
 export async function annotateScreenshotWithRefs(params: {
   screenshotPath: string;
@@ -75,16 +72,6 @@ export async function annotateScreenshotWithRefs(params: {
   return overlayRefs;
 }
 
-function displayBounds(display: OverlayDisplay, width: number, height: number): Rect {
-  const source = display.beforeResize ?? { width, height };
-  return {
-    x: 0,
-    y: 0,
-    width: source.width / display.density,
-    height: source.height / display.density,
-  };
-}
-
 export function buildScreenshotOverlayRefs(
   snapshot: SnapshotState,
   screenshotWidth: number,
@@ -93,7 +80,7 @@ export function buildScreenshotOverlayRefs(
 ): ScreenshotOverlayRef[] {
   // A simulator display capture includes the space outside a windowed app.
   const snapshotBounds = options.display
-    ? displayBounds(options.display, screenshotWidth, screenshotHeight)
+    ? { x: 0, y: 0, ...options.display }
     : resolveSnapshotBounds(snapshot.nodes);
 
   const nodeByIndex = buildSnapshotNodeMap(snapshot.nodes);

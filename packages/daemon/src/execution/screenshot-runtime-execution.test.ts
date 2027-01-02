@@ -940,18 +940,19 @@ test('a request screen mask reaches the bound simulator capture without changing
 });
 
 test.each([
-  [1, 466, 678, 42, 525, 298, 24],
-  [2, 932, 1356, 84, 1050, 596, 48],
-  [0.5, 233, 339, 21, 263, 149, 12],
-  [0.3, 140, 203, 13, 157, 90, 7],
-])(
-  'simulator overlays use the whole display at %sx for a smaller window',
-  async (density, imageWidth, imageHeight, x, y, width, height) => {
+  ['simctl', 1, 466, 678, 42, 525, 298, 24],
+  ['display', 2, 932, 1356, 84, 1050, 596, 48],
+  ['simctl', 0.5, 233, 339, 21, 263, 149, 12],
+  ['xctest', 0.3, 140, 203, 13, 157, 90, 7],
+  ['xctest', 3, 1398, 2034, 126, 1575, 894, 72],
+] as const)(
+  '%s simulator overlays use the whole display at %sx for a smaller window',
+  async (source, density, imageWidth, imageHeight, x, y, width, height) => {
     const rect = { x: 42, y: 525, width: 298, height: 24 };
     const fixture = screenshotRuntimeFixture({
       onCapture: ({ outPath }) => {
         writeSolidPng(outPath, 466 * Math.max(1, density), 678 * Math.max(1, density));
-        return { simulatorCaptureSource: 'simctl' };
+        return { simulatorCaptureSource: source, simulatorPixelsPerPoint: Math.max(1, density) };
       },
       snapshotResult: () => ({
         backend: 'xctest',
@@ -968,7 +969,11 @@ test.each([
       positionals: [outPath],
       flags: {
         overlayRefs: true,
-        ...(density < 1 ? { screenshotScale: density } : { screenshotPixelDensity: density }),
+        ...(density === 3
+          ? { screenshotCaptureBackend: 'runner' as const }
+          : density < 1
+            ? { screenshotScale: density }
+            : { screenshotPixelDensity: density }),
       },
     });
     const resolved = await resolveScreenshotGenericExecution({

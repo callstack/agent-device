@@ -272,7 +272,9 @@ test('simulator overlays preserve the screen coordinates of a placed window', ()
     },
   ]);
 
-  const refs = buildScreenshotOverlayRefs(snapshot, 1668, 2420, { display: { density: 2 } });
+  const refs = buildScreenshotOverlayRefs(snapshot, 1668, 2420, {
+    display: { width: 834, height: 1210 },
+  });
   assert.deepEqual(refs.find((ref) => ref.label === 'Add')?.overlayRect, {
     x: 1118,
     y: 442,
