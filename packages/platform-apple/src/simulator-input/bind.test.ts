@@ -489,7 +489,7 @@ test('launch preparation has no target and failed preparation does not authorize
   const ready = { ...ios, simulatorSetPath: '/tmp/isolated-simulators' };
   vi.mocked(prewarmSimulatorInput).mockRejectedValueOnce(new Error('not ready'));
   b.prewarmInput(ready);
-  expect(prepareNativeReader).toHaveBeenCalledWith(ready, request);
+  expect(prepareNativeReader).toHaveBeenCalledWith(ready, lifetime);
   expect(prewarmSimulatorInput).toHaveBeenCalledWith(
     { udid: ready.id, simulatorSetPath: ready.simulatorSetPath },
     lifetime,

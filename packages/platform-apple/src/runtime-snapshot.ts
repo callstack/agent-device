@@ -31,6 +31,23 @@ type AppleSnapshotRequest = Readonly<{
   appBackend: MacOsAppBackend;
 }>;
 
+function launchComparisonOptions(input: CaptureSnapshotInput) {
+  const options = input.options;
+  return input.firstScreenBaseline &&
+    options?.appBundleId &&
+    options.interactiveOnly === true &&
+    !options.raw &&
+    !options.scope &&
+    options.depth === undefined &&
+    !options.customActions &&
+    !options.preferredBackend &&
+    !options.transient &&
+    !options.foregroundOwnerProof &&
+    options.acquisitionIntent !== 'surface-observation'
+    ? options
+    : undefined;
+}
+
 /** Apple-owned selection between app snapshots and explicit macOS surface snapshots. */
 export function bindAppleSnapshotRuntime(
   host: PlatformRuntimeHost,
@@ -83,21 +100,8 @@ export function bindAppleSnapshotRuntime(
       return await runnerSnapshot(input, { code: 'no-bridge-route' });
     }
     const signal = captureSnapshotSignal(request.signal, input);
-    const options = input.options;
-    if (
-      nativeOnly &&
-      input.firstScreenBaseline &&
-      options?.interactiveOnly === true &&
-      options?.appBundleId &&
-      !options.raw &&
-      !options.scope &&
-      options.depth === undefined &&
-      !options.customActions &&
-      !options.preferredBackend &&
-      !options.transient &&
-      !options.foregroundOwnerProof &&
-      options.acquisitionIntent !== 'surface-observation'
-    ) {
+    const options = nativeOnly ? launchComparisonOptions(input) : undefined;
+    if (options?.appBundleId) {
       const sample = await route.takeLaunchBaseline?.(request.device, options.appBundleId, signal);
       if (sample) return host.snapshot.presentIosAcquisition(sample, options);
     }

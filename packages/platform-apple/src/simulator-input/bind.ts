@@ -182,7 +182,7 @@ export function bindNativeInput(
 
   return {
     prewarmInput: (readyDevice) => {
-      void route.prepareNativeReader?.(readyDevice, signal).catch(() => {});
+      void route.prepareNativeReader?.(readyDevice, runtimeLifetime).catch(() => {});
       void prewarmSimulatorInput(simulatorAddressFor(readyDevice), runtimeLifetime).catch(() => {});
     },
     ...bindNativeGestures({ address: simulator, signal, runtimeLifetime }, capture),
