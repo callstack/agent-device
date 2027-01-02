@@ -109,7 +109,7 @@ test('a different process, an unreadable screen or a title change alone cannot c
   for (const after of [
     snapshot([destination], 'app-2'),
     snapshot([destination, button]),
-    snapshot([bar]),
+    snapshot([bar, button]),
     null,
   ]) {
     const tap = vi.fn();
@@ -129,4 +129,69 @@ test('failure to read the initial navigation bar sends no contact', async () => 
     nativeBack(app, signal, vi.fn().mockRejectedValue(new Error('offline')), tap),
   ).rejects.toMatchObject({ details: { dispatched: 'no' } });
   expect(tap).not.toHaveBeenCalled();
+});
+
+test('Back checks an unlabeled button against a stable title before tapping', async () => {
+  const blank = { ...button, label: '' };
+  const initial = snapshot([bar, blank]);
+  const live = snapshot([bar, blank]);
+  const capture = vi
+    .fn()
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce(live)
+    .mockResolvedValue(snapshot([destination, blank]));
+  const tap = vi.fn();
+  await nativeBack(app, signal, capture, tap);
+  expect(tap).toHaveBeenCalledExactlyOnceWith(live, blank, { x: 40, y: 125 });
+  const unstable = vi
+    .fn()
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValue(snapshot([destination, blank]));
+  await expect(nativeBack(app, signal, unstable, tap)).rejects.toMatchObject({
+    details: { reason: 'back_swipe_not_dispatched', dispatched: 'no' },
+  });
+  expect(tap).toHaveBeenCalledOnce();
+});
+
+test('a minimal Back label cannot distinguish a retitle from a pop', async () => {
+  const minimal = { ...button, label: 'Back' };
+  const capture = vi
+    .fn()
+    .mockResolvedValueOnce(snapshot([bar, minimal]))
+    .mockResolvedValue(snapshot([destination, minimal]));
+  await expect(nativeBack(app, signal, capture, vi.fn())).rejects.toMatchObject({
+    details: {
+      reason: 'back_swipe_unverified',
+      barTitleBefore: 'Details',
+      barTitleAfter: 'Inbox',
+      dispatched: 'unknown',
+    },
+  });
+});
+
+test('a changed Back label can confirm a pop independently of the bar identifier', async () => {
+  const capture = vi
+    .fn()
+    .mockResolvedValueOnce(snapshot([bar, button]))
+    .mockResolvedValue(snapshot([bar, { ...button, label: 'Root' }]));
+  await nativeBack(app, signal, capture, vi.fn());
+  expect(capture).toHaveBeenCalledTimes(3);
+});
+
+test('cancellation after Back keeps delivery uncertain', async () => {
+  const controller = new AbortController();
+  const tap = vi.fn(async () => controller.abort());
+  await expect(
+    nativeBack(app, controller.signal, async () => snapshot([bar, button]), tap),
+  ).rejects.toMatchObject({ details: { reason: 'request_canceled', dispatched: 'unknown' } });
+  expect(tap).toHaveBeenCalledOnce();
+});
+
+test('the Back button disappearing at the root confirms navigation even with the same title', async () => {
+  const capture = vi
+    .fn()
+    .mockResolvedValueOnce(snapshot([bar, button]))
+    .mockResolvedValue(snapshot([bar]));
+  await nativeBack(app, signal, capture, vi.fn());
+  expect(capture).toHaveBeenCalledTimes(3);
 });

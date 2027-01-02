@@ -29,14 +29,18 @@ type Button = AlertChoice & { role: AlertButtonRole };
 type Info = AlertInfo & { buttons: string[] };
 type Candidate = { alert: Info; buttons: Button[] };
 
+function validTitle(title: unknown, system: unknown): title is string | undefined {
+  if (system) return typeof title === 'string' && !!title.trim();
+  return title === undefined || typeof title === 'string';
+}
+
 function observe(value: unknown): TreeAlertObservation<Candidate> {
   if (value === null) return { kind: 'none' };
   if (
     !isRecord(value) ||
     !Number.isSafeInteger(value.pid) ||
     Number(value.pid) <= 0 ||
-    typeof value.title !== 'string' ||
-    !value.title.trim() ||
+    !validTitle(value.title, value.system) ||
     typeof value.message !== 'string' ||
     typeof value.system !== 'boolean' ||
     !Array.isArray(value.buttons) ||
@@ -67,7 +71,7 @@ function observe(value: unknown): TreeAlertObservation<Candidate> {
   const alert: Info = {
     platform: 'ios',
     source: value.system ? 'system-dialog' : 'native-dialog',
-    title: value.title,
+    ...(value.title?.trim() ? { title: value.title } : {}),
     message: value.message,
     buttons: buttons.map((b) => b.label),
   };

@@ -124,3 +124,16 @@ test('an unreadable initial alert sends no contact', async () => {
   });
   expect(request.mock.calls).toEqual([[input.appBundleId]]);
 });
+
+test.each(['', undefined])('only app dialogs can omit their title (%s)', async (title) => {
+  const dialog = { ...prompt, system: false, title };
+  const request = vi.fn().mockResolvedValueOnce(dialog).mockResolvedValue(null);
+  expect(await nativeAlert('dismiss', input, signal, request)).toMatchObject({
+    handled: true,
+    button: 'Don’t Allow',
+  });
+  expect(request.mock.calls[1]?.[1].observation).toEqual(dialog);
+  expect(await nativeAlert('get', input, signal, async () => ({ ...prompt, title }))).toMatchObject(
+    { status: 'undecided' },
+  );
+});

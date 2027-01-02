@@ -103,8 +103,8 @@ static id readDialogTree(NSString *bundle, CGSize screen, NSMutableArray *target
         ![turn isEqual:displayRotation(display)]) return nil;
     return NSNull.null;
   }
-  NSString *title = dialogAttribute(dialog, attributes.label, NSString.class, nil);
-  if (![title isKindOfClass:NSString.class] || !title.length || (system && !namesSessionApp(title, bundle))) return nil;
+  NSString *title = dialogAttribute(dialog, attributes.label, NSString.class, @"");
+  if (!title || (system && !namesSessionApp(title, bundle))) return nil;
   NSMutableArray *texts = [NSMutableArray array], *buttons = [NSMutableArray array];
   NSMutableArray *stack = [NSMutableArray arrayWithObject:dialog];
   unsigned visited = 0;
