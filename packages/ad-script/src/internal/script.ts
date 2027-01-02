@@ -484,16 +484,15 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (command === 'find' || command === 'is' || command === 'wait') {
-    const waitInput =
+    const parsed =
       command === 'wait'
-        ? extractReplayWaitTimeout(args, quoted)
-        : { args, quoted, timeoutMs: undefined };
-    const parsed = parseReplayCommandFlags(command, waitInput.args, waitInput.quoted);
-    Object.assign(action.flags, parsed.flags);
-    const positionals =
-      waitInput.timeoutMs === undefined
-        ? parsed.positionals
-        : [...parsed.positionals, waitInput.timeoutMs];
+        ? parseReplayWaitArgs(args, quoted, lineNumber)
+        : parseReplayCommandFlags(command, args, quoted);
+    const { positionals, flags } = parsed;
+    if ('waitTimeoutFromFlag' in parsed && parsed.waitTimeoutFromFlag === true) {
+      action.waitTimeoutFromFlag = true;
+    }
+    action.flags = flags;
     action.positionals = command === 'wait' ? positionals.map(stripWaitRefGeneration) : positionals;
     return action;
   }
@@ -514,31 +513,79 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   return action;
 }
 
-function extractReplayWaitTimeout(
-  args: string[],
-  quoted?: readonly boolean[],
-): { args: string[]; quoted: readonly boolean[] | undefined; timeoutMs: string | undefined } {
+function parseReplayWaitArgs(args: string[], quoted: readonly boolean[], lineNumber: number) {
   const nextArgs: string[] = [];
   const nextQuoted: boolean[] = [];
   let timeoutMs: string | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
-    const isQuoted = quoted?.[index] === true;
-    const value = args[index + 1];
-    if (!isQuoted && token === '--timeout' && value !== undefined && /^\d+$/.test(value)) {
-      timeoutMs = value;
-      index += 1;
+    const isQuoted = quoted[index] === true;
+    if (isQuoted || !token.startsWith('--') || token === '--raw') {
+      nextArgs.push(token);
+      nextQuoted.push(isQuoted);
       continue;
     }
-    nextArgs.push(token);
-    nextQuoted.push(isQuoted);
+    const value = readWaitFlagValue(token, args[index + 1], quoted[index + 1] === true, lineNumber);
+    index += 1;
+    if (token === '--timeout') {
+      timeoutMs = value;
+    } else {
+      nextArgs.push(token, value);
+      nextQuoted.push(false, quoted[index] === true);
+    }
   }
-  const hasTarget = nextArgs.length > 0;
-  const stableMissingQuiet = nextArgs[0] === 'stable' && nextArgs.length < 2;
-  if (timeoutMs === undefined || !hasTarget || stableMissingQuiet) {
-    return { args, quoted, timeoutMs: undefined };
+  const parsed = parseReplayCommandFlags('wait', nextArgs, nextQuoted);
+  if (timeoutMs === undefined) return parsed;
+
+  assertWaitTimeoutOperands(parsed.positionals, lineNumber);
+  parsed.positionals.push(timeoutMs);
+  return { ...parsed, waitTimeoutFromFlag: true as const };
+}
+
+function readWaitFlagValue(
+  token: string,
+  value: string | undefined,
+  quoted: boolean,
+  lineNumber: number,
+): string {
+  if (token !== '--timeout' && token !== '--depth' && token !== '--scope') {
+    throw new AppError('INVALID_ARGS', `Unknown wait flag ${token} on line ${lineNumber}.`);
   }
-  return { args: nextArgs, quoted: quoted ? nextQuoted : undefined, timeoutMs };
+  if (value === undefined || (!quoted && value.startsWith('--'))) {
+    throw new AppError('INVALID_ARGS', `wait on line ${lineNumber} requires a value for ${token}.`);
+  }
+  if (token === '--timeout' && !/^\d+$/.test(value) && !value.includes('${')) {
+    throw new AppError('INVALID_ARGS', `wait on line ${lineNumber} requires digits for --timeout.`);
+  }
+  if (token === '--depth' && parseNonNegativeIntToken(value) === null) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `wait on line ${lineNumber} requires a valid --depth value.`,
+    );
+  }
+  return value;
+}
+
+export function assertWaitTimeoutOperands(
+  positionals: readonly string[],
+  lineNumber: number,
+): void {
+  const missing = missingWaitOperand(positionals);
+  if (missing) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `wait on line ${lineNumber} requires ${missing} when using --timeout.`,
+    );
+  }
+}
+
+function missingWaitOperand([target, second, third]: readonly string[]): string | undefined {
+  if (target === undefined) return 'a target';
+  if (target === 'stable' && second === undefined) return 'a quiet period';
+  if (target === 'text' && second === undefined) return 'a search string';
+  if (target === 'absent' && second === undefined) return 'a selector or text';
+  if (target === 'absent' && second === 'text' && third === undefined) return 'a search string';
+  return undefined;
 }
 
 /**
