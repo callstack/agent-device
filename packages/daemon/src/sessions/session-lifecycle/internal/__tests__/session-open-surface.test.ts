@@ -113,6 +113,17 @@ test('buildOpenResult reports an answered launch confirmation and omits one that
   assert.equal('launchConfirmationReason' in buildOpenResult(base), false);
 });
 
+test('open points to the simulator when the backend cannot inspect a confirmation', () => {
+  const result = buildOpenResult({
+    ...IOS_OPEN_RESULT_BASE,
+    hidePreviousClaimOwner: false,
+    outcome: { timing: {}, launchConfirmationProbeFailure: 'unsupported' },
+  });
+  expect(result.launchConfirmationProbeFailure).toBe('unsupported');
+  expect(result.warnings).toEqual([expect.stringContaining('Simulator')]);
+  expect(result.warnings).not.toEqual([expect.stringContaining('alert get')]);
+});
+
 test('tvOS launch warnings name the device OS and stay absent without a prompt', () => {
   const base = { ...IOS_OPEN_RESULT_BASE, device: TVOS_SIMULATOR, hidePreviousClaimOwner: false };
   for (const reason of ['alert-unrecognized', 'url-owner-unresolved'] as const) {

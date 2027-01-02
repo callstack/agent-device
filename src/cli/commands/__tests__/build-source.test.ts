@@ -2,12 +2,29 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
+import * as commands from '@agent-device/host-kit/command';
 import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import { mkdtempForTestSync, withCapturedStderrAsync } from '@agent-device/test-kit';
 import { withBuildSource } from '../build-source.ts';
-import { checkout } from './build.fixtures.ts';
+import { buildHost, checkout } from './build.fixtures.ts';
 
 afterEach(() => vi.restoreAllMocks());
+
+test('build hosts copy a clean repository without repeating Git setup', () => {
+  const git = vi.spyOn(commands, 'runCmdSync');
+  const first = buildHost();
+  fs.writeFileSync(path.join(first.cwd, 'app'), 'changed');
+  commands.runCmdSync('git', ['rm', '--cached', 'app'], first);
+  fs.writeFileSync(path.join(first.env.HOME, 'marker'), 'private');
+
+  git.mockClear();
+  const second = buildHost();
+  expect(git).not.toHaveBeenCalled();
+  assert.equal(fs.readFileSync(path.join(second.cwd, 'app'), 'utf8'), 'source');
+  assert.equal(fs.existsSync(path.join(second.env.HOME, 'marker')), false);
+  assert.equal(commands.runCmdSync('git', ['ls-files', 'app'], second).stdout.trim(), 'app');
+  assert.equal(commands.runCmdSync('git', ['status', '--porcelain'], second).stdout, '');
+});
 
 test('keeps ignored tracked Xcode settings without marking clean CRLF conversions edited', async () => {
   const { git, preview } = checkout({

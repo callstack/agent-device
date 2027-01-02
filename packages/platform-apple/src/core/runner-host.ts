@@ -142,6 +142,10 @@ export const appleRunnerHost: AppleRunnerHost = {
     const { enableIosSimulatorAppAccessibility } = await import('./ios-simulator-accessibility.ts');
     await enableIosSimulatorAppAccessibility(device);
   },
+  assertLocalRunnerPermitted: async (device) => {
+    const { assertLocalRunnerPermitted } = await import('../simulator-native-only.ts');
+    assertLocalRunnerPermitted(device);
+  },
   readApplePlistJson,
   hasScopedAppleToolProvider,
   buildSimctlArgsForDevice,

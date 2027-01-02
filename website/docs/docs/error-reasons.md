@@ -346,6 +346,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `media-android-version-unsupported` | The gallery scan that `media add` uses needs Android 11 or newer, so nothing was sent. |
 | `media-android-secondary-user` | A second Android user is in the foreground. adb reaches only the gallery of the main user, so nothing was sent. |
 | `media-photo-not-readable` | Android read no width and height from the photo. The pushed file is removed again, or named in `leftOnDevice`. |
+| `media-video-not-readable` | Android read no width and height from the video, for example because it holds only sound. The pushed file is removed again, or named in `leftOnDevice`. |
 
 ### `metro`
 
@@ -880,6 +881,8 @@ These reasons can come from more than one command.
 | `runner_start_budget_exhausted` | Starting the Apple runner took longer than its start budget; the next request starts over. |
 | `apple_toolchain_unreadable` | The Xcode toolchain version files the runner cache is keyed on could not be read. |
 | `apple_runner_host_unbound` | The Apple runner was asked for its host before the daemon bound one. |
+| `native_only_simulator_runner_refused` | The daemon runs with `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY`, so it refused to build or start the XCTest runner for an iPhone or iPad simulator. Nothing reached the device. |
+| `native_only_simulator_snapshot_refused` | The daemon runs with `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY` and the simulator accessibility bridge could not serve this snapshot; `details.snapshotRefusal` says why. |
 
 ### Artifact downloads
 
@@ -1260,6 +1263,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `limrun_adb_tunnel_cleaned_up` | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it. |
 | `limrun_instance_unreachable` | The instance stopped answering, so its app state cannot be read. |
+| `limrun_attach_unanswered` | An existing Android instance did not answer in time, most likely because it was stopped. |
 | `limrun_egress_empty_entry` | The --provider-egress-hosts list has an empty entry, such as a doubled or trailing comma. |
 | `limrun_egress_too_many_domains` | The --provider-egress-hosts list names more than 64 domains, the destination tunnel's limit. |
 | `limrun_egress_with_capture` | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
@@ -1301,6 +1305,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `metro_dev_server_unresolved` | No dev server is bound to the session and none was found for its app; nothing was reloaded. |
+| `metro_no_app_connected` | The dev server answered that no app is connected to it; nothing was reloaded. |
 
 ### Platform runtime
 

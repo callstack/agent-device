@@ -150,36 +150,46 @@ export function checkUnits(spec: CheckSpec, model: Model): Unit[] {
 
 // --- Coverage ----------------------------------------------------------------
 
-function laneUnits(lane: Lane, model: Model): Unit[] {
+function laneUnits(lane: Lane, model: Model, unitsFor: (spec: CheckSpec) => Unit[]): Unit[] {
   const fromGates = lane.gates.flatMap((id) => {
     const spec = CHECK_CATALOG.find((entry) => entry.id === id);
-    return spec ? checkUnits(spec, model) : [];
+    return spec ? unitsFor(spec) : [];
   });
   return [...fromGates, ...lane.verbatim.flatMap((name) => scriptUnits(name, model))];
 }
 
-export function covered(
-  spec: CheckSpec,
-  file: string | null,
-  model: Model,
-): { covered: boolean; missing: Unit[]; lanes: string[] } {
-  const wanted = checkUnits(spec, model);
-  const usable = model.lanes.filter(
-    (lane) => lane.qualifying && (file === null || triggersOnPath(lane, file)),
-  );
-  const owners = new Map<Unit, string[]>();
-  for (const lane of usable) {
-    const have = laneUnits(lane, model);
-    for (const want of wanted) {
-      if (have.some((unit) => unitCovers(unit, want)))
-        owners.set(want, [...(owners.get(want) ?? []), lane.label]);
-    }
+// A new audit must expand globs again, even if it reuses the same model.
+export function createCoverage(model: Model) {
+  const checks = new Map<CheckSpec, Unit[]>();
+  const lanes = new Map<Lane, Unit[]>();
+  function unitsFor(spec: CheckSpec) {
+    if (!checks.has(spec)) checks.set(spec, checkUnits(spec, model));
+    return checks.get(spec)!;
   }
-  const missing = wanted.filter((unit) => !owners.has(unit));
-  return {
-    covered: wanted.length > 0 && missing.length === 0,
-    missing,
-    lanes: [...new Set([...owners.values()].flat())].sort(),
+
+  return function covered(spec: CheckSpec, file: string | null) {
+    const wanted = unitsFor(spec);
+    const usable = model.lanes.filter(
+      (lane) => lane.qualifying && (file === null || triggersOnPath(lane, file)),
+    );
+    const owners = new Map<Unit, string[]>();
+    for (const lane of usable) {
+      let have = lanes.get(lane);
+      if (!have) {
+        have = laneUnits(lane, model, unitsFor);
+        lanes.set(lane, have);
+      }
+      for (const want of wanted) {
+        if (have.some((unit) => unitCovers(unit, want)))
+          owners.set(want, [...(owners.get(want) ?? []), lane.label]);
+      }
+    }
+    const missing = wanted.filter((unit) => !owners.has(unit));
+    return {
+      covered: wanted.length > 0 && missing.length === 0,
+      missing,
+      lanes: [...new Set([...owners.values()].flat())].sort(),
+    };
   };
 }
 
@@ -206,7 +216,8 @@ export function categories(model: Model): Category[] {
 }
 
 export function owningLanes(model: Model): Map<CheckId, string[]> {
-  return new Map(CHECK_CATALOG.map((spec) => [spec.id, covered(spec, null, model).lanes]));
+  const covered = createCoverage(model);
+  return new Map(CHECK_CATALOG.map((spec) => [spec.id, covered(spec, null).lanes]));
 }
 
 export function loadModel(

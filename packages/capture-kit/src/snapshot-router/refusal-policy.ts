@@ -16,6 +16,7 @@ export type CaptureScopedConsequence =
   | 'bridge-preparation'
   | 'bridge-read-busy'
   | 'coordinate-space-unresolved'
+  | 'foreground-registration'
   | 'foreground-ownership'
   | 'keyboard-focus-outside-tree'
   | 'tree-changed'
@@ -61,6 +62,7 @@ const CAPTURE_SCOPED_REFUSALS: ReadonlyMap<string, CaptureScopedConsequence> = n
   ['window-coordinate-space-unresolved', 'coordinate-space-unresolved'],
   ['app-window-not-full-screen', 'window-not-full-screen'],
   ['app-window-geometry-unproven', 'window-not-full-screen'],
+  ['foreground-owner-unavailable', 'foreground-registration'],
   ['foreground-owner-unverified', 'foreground-ownership'],
   ['foreground-owner-changed', 'foreground-ownership'],
   // The runner-served reader runs one read at a time: the refusal says only that another read, such

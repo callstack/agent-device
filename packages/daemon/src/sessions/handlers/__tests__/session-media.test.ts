@@ -108,6 +108,7 @@ test('media add sends the photo through one admitted binding and records the typ
   expect(mockAddMediaRuntime).toHaveBeenCalledExactlyOnceWith({
     path: path.join(cwd, 'receipt.jpg'),
     name: 'receipt',
+    kind: 'photo',
     extension: 'jpg',
   });
   expect(mockBindDeviceRuntime).toHaveBeenCalledOnce();
@@ -122,9 +123,24 @@ test('media add sends the photo through one admitted binding and records the typ
   });
 });
 
+test('media add names a video in its message', async () => {
+  const cwd = photoDirectory({ 'clip.mp4': Buffer.from('\0\0\0\u0014ftypmp42', 'latin1') });
+  mockAddMediaRuntime.mockResolvedValueOnce({ fileName: 'clip.mp4' });
+
+  const { response } = await dispatchMedia(['add', 'clip.mp4'], {
+    session: activeSession(),
+    meta: { cwd },
+  });
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: { fileName: 'clip.mp4', message: 'Added video to the gallery: clip.mp4' },
+  });
+});
+
 test.each([
-  ['a missing file', 'missing.jpg', 'Photo not found'],
-  ['a text file named .jpg', 'broken.jpg', 'Not a JPEG or PNG photo'],
+  ['a missing file', 'missing.jpg', 'File not found'],
+  ['a text file named .jpg', 'broken.jpg', 'Not a JPEG, PNG, MP4 or MOV file'],
 ])('media add refuses %s before it reads the device', async (_label, file, message) => {
   const cwd = photoDirectory({ 'broken.jpg': 'hello' });
   const session = activeSession();
