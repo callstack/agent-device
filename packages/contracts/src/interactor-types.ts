@@ -126,6 +126,7 @@ export type PressPointOptions = Readonly<{
  * reads the Swift sources and fails instead.
  */
 export const TEXT_ENTRY_ROUTES = [
+  'simulator-field-edits',
   'xctest-element',
   'synthesized-first-responder',
   'synthesized-first-responder-replacement',

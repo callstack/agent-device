@@ -289,7 +289,14 @@ agent-device version, and a configured `iosXctestrunFile` must be too, so no pee
 It is a lifecycle read, so the activation preflight is skipped and the state reported is the one
 the app is in, not the one a repair would leave.
 
-On an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.
+With `simulatorFieldEdits: true`, an eligible simulator replacement binds the focused AX element
+to the XCTest snapshot by process, element hash and element ID. It verifies the full UTF-16
+selection before one HID Delete. A missing keyboard service or an unconfirmed clear stops the
+replacement. The runner checks the original responder before each grapheme and calls
+`insertText:` on it. It keeps the warmup read and replacement verification. No failed edit
+switches to XCTest. See ADR 0011 for eligibility.
+
+By default on an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.
 If the field reports keyboard focus, the runner prepares the simulator keyboard HID service for Delete.
 If preparation fails before any key is sent, the runner uses XCTest for every pass.
 Both routes require the field to retain focus. If the field disappears or loses focus before the first
