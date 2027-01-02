@@ -48,7 +48,7 @@ function fixture() {
   }));
   const closed: string[] = [];
   build.mockResolvedValue('/compiled');
-  start.mockImplementation((_, __, id) => {
+  start.mockImplementation((_, __, { udid: id }) => {
     const stopped = Promise.withResolvers<void>();
     return {
       read,
@@ -85,7 +85,7 @@ test('prewarm and capture share a build, each device owns a reader, and each cap
   await capture();
   await capture(other);
   assert.deepEqual(
-    start.mock.calls.map(([, , id]) => id),
+    start.mock.calls.map(([, , address]) => address.udid),
     [device.id, other.id],
   );
   assert.equal(read.mock.calls.length, 3);
@@ -128,7 +128,22 @@ test('a toolchain change during a build cannot start the previous generation', a
   await runtime.close();
 });
 
-test('scoped providers, custom sets and invalid target ids cannot start or use a local reader', async () => {
+test('the same UDID in different simulator sets never shares a display reader', async () => {
+  const { runtime, capture } = fixture();
+  for (const simulatorSetPath of [undefined, '/set one', '/set two', '/set one', undefined]) {
+    assert.deepEqual(await capture({ ...device, simulatorSetPath }), {
+      displayRotation: 'portrait',
+    });
+  }
+  assert.deepEqual(
+    start.mock.calls.map(([, , address]) => address.simulatorSetPath),
+    [undefined, '/set one', '/set two'],
+  );
+  assert.equal(build.mock.calls.length, 1);
+  await runtime.close();
+});
+
+test('scoped providers and invalid target ids cannot start or use a local reader', async () => {
   const { runtime, capture } = fixture();
   const check = async (target = device) => {
     runtime.prewarm(target);
@@ -140,7 +155,6 @@ test('scoped providers, custom sets and invalid target ids cannot start or use a
     { deviceId: device.id },
     () => check(),
   );
-  await check({ ...device, simulatorSetPath: '/private/another' });
   await check({ ...device, id: 'booted' });
   assert.equal(build.mock.calls.length, 0);
   assert.equal(start.mock.calls.length, 0);

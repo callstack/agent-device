@@ -5,7 +5,7 @@ import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
 import { createScopedProvider } from '@agent-device/kernel/scoped-provider';
 import { observeSimulatorBootTimeMs } from '../simulator-boot.ts';
-import { simulatorAddressFor } from '../core/simctl.ts';
+import { simulatorAddressFor, type SimulatorAddress } from '../core/simctl.ts';
 import { hasScopedAppleToolProvider } from '../core/tool-provider.ts';
 import { createDetachedAttempts, waitForDetachedAttempt } from '../detached-attempt.ts';
 import {
@@ -30,7 +30,6 @@ function eligible(device: DeviceInfo) {
     isHandheldAppleSimulator(device) &&
     !hasScopedAppleToolProvider() &&
     !hasScopedAppleRunnerProvider() &&
-    !simulatorAddressFor(device).simulatorSetPath &&
     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(device.id)
   );
 }
@@ -105,6 +104,7 @@ export function createSimulatorDisplayRuntime() {
   const acquire = async (
     selection: DisplayToolchain,
     device: DeviceInfo,
+    address: SimulatorAddress,
     key: string,
     signal?: AbortSignal,
   ) => {
@@ -123,7 +123,7 @@ export function createSimulatorDisplayRuntime() {
     if (closed || signal?.aborted) throw cancelled();
     let reader: DisplayReader;
     try {
-      reader = startDisplayReader(binary, selection.developerDir, device.id);
+      reader = startDisplayReader(binary, selection.developerDir, address);
     } catch (error) {
       binaries.delete(selection.key);
       coolDown(key);
@@ -143,8 +143,9 @@ export function createSimulatorDisplayRuntime() {
 
   const capture = async (device: DeviceInfo, density: number, signal?: AbortSignal) => {
     const selection = selectedDisplayToolchain();
-    const key = JSON.stringify([selection.key, device.id]);
-    const reader = await acquire(selection, device, key, signal);
+    const address = simulatorAddressFor(device);
+    const key = JSON.stringify([selection.key, address]);
+    const reader = await acquire(selection, device, address, key, signal);
     try {
       return await reader.read(density, signal);
     } catch (error) {

@@ -1,3 +1,7 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { hostAccountHomeDirectory } from '@agent-device/host-kit/host-file';
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 
@@ -24,12 +28,14 @@ const mockIdentities = vi.mocked(readProcessIdentities);
 
 const BOOTED_AT = Date.UTC(2024, 0, 15, 10, 20, 30);
 const LAUNCHD = '/usr/bin/coresimd/launchd_sim';
-const BOOTSTRAP = `/data/users/*/library/developer/core simulator/devices/${IOS_SIMULATOR.id}/data/var/run/launchd_bootstrap.plist`;
+const accountHome = hostAccountHomeDirectory();
+assert.ok(accountHome);
+const DEFAULT_SET = path.join(accountHome, 'Library/Developer/CoreSimulator/Devices');
 
 type IdentityRow = readonly [pid: number, facts: HostProcessIdentityFacts];
 
-function launchd(pid: number, bootedAtMs: number, udid: string): IdentityRow {
-  const command = `${LAUNCHD} -c ${BOOTSTRAP.replace(IOS_SIMULATOR.id, udid)}`;
+function launchd(pid: number, bootedAtMs: number, udid: string, set = DEFAULT_SET): IdentityRow {
+  const command = `${LAUNCHD} -c ${path.join(set, udid, 'data/var/run/launchd_bootstrap.plist')}`;
   return [pid, { startTime: `posix:${bootedAtMs}`, command, zombie: false }];
 }
 
@@ -69,6 +75,25 @@ test('reads the boot from the launchd_sim that names this device and no other', 
   assert.deepEqual(mockIdentities.mock.calls, [[[4242, 7], { timeoutMs: 2_000 }]]);
 });
 
+test('the default simulator set follows the account when the daemon overrides HOME', async () => {
+  const otherHome = mkdtempForTestSync('daemon-home-');
+  const otherSet = path.join(otherHome, 'Library/Developer/CoreSimulator/Devices');
+  vi.stubEnv('HOME', otherHome);
+  vi.stubEnv('USERPROFILE', otherHome);
+  try {
+    simulatorsRun(
+      launchd(42, BOOTED_AT, IOS_SIMULATOR.id),
+      launchd(43, BOOTED_AT + 1000, IOS_SIMULATOR.id, otherSet),
+    );
+    assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
+      observed: true,
+      bootedAtMs: BOOTED_AT,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test('the newest boot wins when a device appears in more than one row', async () => {
   const newest = BOOTED_AT + 90_000;
   simulatorsRun(
@@ -82,6 +107,43 @@ test('the newest boot wins when a device appears in more than one row', async ()
 });
 
 const UNOBSERVED = { observed: false, reason: 'unobserved' };
+
+test('a newer boot of the same UDID in another set cannot prove a reboot', async () => {
+  const scoped = { ...IOS_SIMULATOR, simulatorSetPath: '/private/device sets/one' };
+  const first = launchd(42, BOOTED_AT, scoped.id, scoped.simulatorSetPath);
+  const second = launchd(43, BOOTED_AT + 1000, scoped.id, '/private/device sets/two');
+  simulatorsRun(first, second, launchd(44, BOOTED_AT + 2000, scoped.id));
+  assert.deepEqual(await observeSimulatorBootTimeMs(scoped), {
+    observed: true,
+    bootedAtMs: BOOTED_AT,
+  });
+  simulatorsRun(second);
+  assert.deepEqual(await observeSimulatorBootTimeMs(scoped), UNOBSERVED);
+  simulatorsRun(first);
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
+});
+
+test('a trailing argument does not hide a boot or turn a longer filename into a match', async () => {
+  const [pid, row] = launchd(42, BOOTED_AT, IOS_SIMULATOR.id);
+  simulatorsRun([pid, { ...row, command: row.command + ' --extra' }]);
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
+    observed: true,
+    bootedAtMs: BOOTED_AT,
+  });
+  simulatorsRun([pid, { ...row, command: row.command + '.other' }]);
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
+});
+
+test('a symlinked set matches its canonical launchd_sim path', async () => {
+  const dir = mkdtempForTestSync('simulator-boot-');
+  const target = path.join(dir, 'device set');
+  const alias = path.join(dir, 'alias');
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, alias, 'junction');
+  simulatorsRun(launchd(42, BOOTED_AT, IOS_SIMULATOR.id, fs.realpathSync(target)));
+  const result = await observeSimulatorBootTimeMs({ ...IOS_SIMULATOR, simulatorSetPath: alias });
+  assert.deepEqual(result, { observed: true, bootedAtMs: BOOTED_AT });
+});
 
 test('another device launchd_sim answers nothing about this one', async () => {
   simulatorsRun(launchd(4242, BOOTED_AT, 'OTHER-UDID'));

@@ -3,6 +3,15 @@ import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+/** The effective account's home from the OS, independent of HOME overrides. */
+export function hostAccountHomeDirectory(): string | undefined {
+  try {
+    return os.userInfo().homedir || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function hostHomeDirectory(): string {
   return os.homedir();
 }

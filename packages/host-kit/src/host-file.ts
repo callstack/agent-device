@@ -14,6 +14,7 @@ export {
   hostFileLstatSync,
   hostFileStat,
   hostFileStatSync,
+  hostAccountHomeDirectory,
   hostHomeDirectory,
   hostHomeDirectoryFromEnv,
   hostTemporaryDirectory,
