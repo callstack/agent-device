@@ -53,7 +53,7 @@ import {
   detachRunnerSessionsForShutdown,
   tryAdoptRunnerSessionFromLease,
 } from './runner-adoption.ts';
-import { buildRunnerSessionXctestrunSuffix } from './runner-artifact-env.ts';
+import { buildRunnerSessionXctestrunSuffix, runnerLifetimeEnv } from './runner-artifact-env.ts';
 import {
   abortRunnerSessionsAndPrepProcesses,
   cleanupOwnedIosRunnerLease,
@@ -311,7 +311,7 @@ async function startRunnerSessionWithLease(
       async () =>
         await prepareXctestrunWithEnv(
           xctestrunArtifact.xctestrunPath,
-          runnerListenerEnv(endpoint),
+          { ...runnerListenerEnv(endpoint), ...runnerLifetimeEnv() },
           buildRunnerSessionXctestrunSuffix({
             deviceId: device.id,
             ownerToken: runnerOwnerToken(),

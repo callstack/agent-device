@@ -1,10 +1,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
-import { publishFileSync, requireExecSuccess, runAppleToolCommand } from './host.ts';
+import {
+  emitDiagnostic,
+  hostEnvironment,
+  publishFileSync,
+  requireExecSuccess,
+  runAppleToolCommand,
+} from './host.ts';
 
 /** The xctestrun plist spells environment blocks as fully defined string maps. */
 type EnvMap = Record<string, string>;
+
+const RUNNER_MAX_LIFETIME_ENV = 'AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS';
+const MAX_RUNNER_LIFETIME_SECONDS = 0xffffffff;
+
+/** Validate the daemon override before writing the runner's session environment. */
+export function runnerLifetimeEnv(): EnvMap {
+  const raw = hostEnvironment().env[RUNNER_MAX_LIFETIME_ENV];
+  if (raw === undefined) return {};
+  const seconds = Number(raw);
+  if (
+    raw !== raw.trim() ||
+    !/^\+?[0-9]+$/.test(raw) ||
+    !Number.isInteger(seconds) ||
+    seconds > MAX_RUNNER_LIFETIME_SECONDS
+  ) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'runner_lifetime_invalid',
+      data: {
+        variable: RUNNER_MAX_LIFETIME_ENV,
+        reason: 'expected_uint32_seconds',
+        defaultSeconds: 86400,
+      },
+    });
+    return { [RUNNER_MAX_LIFETIME_ENV]: '86400' };
+  }
+  return { [RUNNER_MAX_LIFETIME_ENV]: String(seconds) };
+}
 
 /**
  * The name of the per-session `.xctestrun` a runner launch is started with, and the patterns that

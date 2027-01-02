@@ -119,7 +119,7 @@ jobs:
       # xctestrun's own test plan decides what runs — with one exception.
       #
       # `RunnerTests/testCommand` is not a test. It is the runner's server entry point: it
-      # opens an NWListener and blocks in `XCTWaiter.wait(timeout: 24 * 60 * 60)` until a
+      # opens an NWListener and blocks in XCTWaiter until the configured lifetime expires or a
       # client closes the session, which is exactly how production drives it
       # (packages/apple-runner/src/runner-session.ts always passes it as the sole
       # `-only-testing:`). It compiles unconditionally — the `#if AGENT_DEVICE_RUNNER_UNIT_TESTS`

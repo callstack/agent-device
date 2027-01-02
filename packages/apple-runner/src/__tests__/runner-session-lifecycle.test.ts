@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
+import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE, TVOS_SIMULATOR } from './device-fixtures.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { resolveRunnerCacheKey } from '../runner-cache-metadata.ts';
 import { resolveRunnerLaunchLogPath } from '../runner-io.ts';
@@ -247,6 +247,31 @@ test('every launch mints its own listener token for the runner, the session, and
   assert.notEqual(first.endpoint.token, second.endpoint.token);
   assert.equal(second.launch.local?.lease?.runnerToken, second.endpoint.token);
 });
+
+test.each([
+  { fixture: IOS_SIMULATOR, lifetime: '30' },
+  { fixture: IOS_SIMULATOR, lifetime: '0' },
+  { fixture: MACOS_DEVICE, lifetime: '0' },
+  { fixture: { ...TVOS_SIMULATOR, booted: true }, lifetime: '60' },
+  { fixture: { ...IOS_SIMULATOR, appleOs: 'visionos' as const }, lifetime: '60' },
+])(
+  'runner $fixture.appleOs forwards lifetime $lifetime at launch',
+  async ({ fixture, lifetime }) => {
+    const device = { ...fixture, id: 'runner-lifecycle-lifetime' };
+    vi.stubEnv('AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS', lifetime);
+    try {
+      const session = await ensureRunnerSession(device, {});
+      assert.equal(await ensureRunnerSession(device, {}), session);
+      assert.equal(mockRunCmdBackground.mock.calls.length, 1);
+      assert.equal(
+        mockPrepareXctestrunWithEnv.mock.calls[0]?.[1]?.AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS,
+        lifetime,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
 
 test('stopping the same registered runner twice tears it down once', async () => {
   const device = { ...IOS_SIMULATOR, id: 'runner-lifecycle-stop-twice' };

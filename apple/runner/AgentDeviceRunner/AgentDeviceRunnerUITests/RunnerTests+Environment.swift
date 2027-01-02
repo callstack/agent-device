@@ -3,6 +3,19 @@ import Network
 
 // MARK: - Environment
 
+struct RunnerLifetimeConfiguration {
+  static let defaultSeconds: TimeInterval = 24 * 60 * 60
+
+  static func fromEnvironment(
+    _ environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> TimeInterval {
+    guard
+      let seconds = environment["AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS"].flatMap({ UInt32($0) })
+    else { return defaultSeconds }
+    return TimeInterval(seconds == 0 ? UInt32.max : seconds)
+  }
+}
+
 /// What the daemon hands the runner through the session xctestrun's `EnvironmentVariables`. Both
 /// parts are required: a runner on a port of its own choosing is one no daemon can reach, and one
 /// without a token would listen to anyone.
