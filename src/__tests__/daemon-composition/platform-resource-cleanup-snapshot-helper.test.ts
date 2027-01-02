@@ -46,3 +46,11 @@ test('the composed cleanup names no snapshot helper for a non-Android device', a
 
   expect(mockStopAndroidHostSnapshotHelperSession).not.toHaveBeenCalled();
 });
+
+test('a failed Android open stops the helper its launch observation may have kept', async () => {
+  await platformResourceCleanup.stopKeptExecutionHost(ANDROID_EMULATOR);
+
+  expect(mockStopAndroidHostSnapshotHelperSession).toHaveBeenCalledExactlyOnceWith(
+    ANDROID_EMULATOR,
+  );
+});

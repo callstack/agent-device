@@ -271,7 +271,7 @@ async function observeOpenedApp(
   const launch = await observeAndroidLaunch(
     await binding.resolveInteractor(input.execution, appBundleId),
     appBundleId,
-    binding.signal,
+    { signal: binding.signal, keepHost: input.captureFollows },
   );
   return launch.observation === 'probe-failed'
     ? { postOpenObservation: 'probe-failed', postOpenObservationFailure: launch.failure }

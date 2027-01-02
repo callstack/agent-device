@@ -2,97 +2,25 @@ import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
+import type http from 'node:http';
 import net from 'node:net';
-import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { createDaemonHttpServer } from '../http/http-server.ts';
 import { cleanupUploadedArtifact } from '../../resources/artifact-tracking.ts';
 import {
+  AUTH,
+  barrier,
+  flushIO,
+  JSON_HEADERS,
+  keepSending,
+  preflight,
   readResponses,
+  routeRequest,
+  startServer,
+  TOKEN,
   watchAcceptedArtifactBytes,
   watchServer,
+  withIO,
 } from './upload-loopback.fixtures.ts';
-import {
-  closeLoopbackServer,
-  listenOnLoopback,
-  skipWhenLoopbackUnavailable,
-} from '@agent-device/test-kit';
-
-const realSetTimeout = setTimeout;
-const realClearTimeout = clearTimeout;
-const TOKEN = 'daemon-secret';
-const AUTH = { authorization: `Bearer ${TOKEN}` };
-const JSON_HEADERS = { ...AUTH, 'content-type': 'application/json' };
-
-type RouteResponse = { status: number; headers: http.IncomingHttpHeaders; body: string };
-
-async function withIO<T>(pending: Promise<T>, label: string): Promise<T> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const guard = new Promise<never>((_, reject) => {
-    timeout = realSetTimeout(() => reject(new Error(`${label} did not complete in 3s`)), 3_000);
-  });
-  try {
-    return await Promise.race([pending, guard]);
-  } finally {
-    realClearTimeout(timeout);
-  }
-}
-
-function barrier(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-async function flushIO(): Promise<void> {
-  for (let i = 0; i < 100; i += 1) await new Promise((r) => setImmediate(r));
-}
-
-function routeRequest(port: number, options: http.RequestOptions, body?: string | Buffer) {
-  return new Promise<RouteResponse>((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, agent: false, ...options }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => chunks.push(chunk));
-      res.on('end', () =>
-        resolve({
-          status: res.statusCode ?? 0,
-          headers: res.headers,
-          body: Buffer.concat(chunks).toString('utf8'),
-        }),
-      );
-    });
-    req.on('error', reject);
-    req.end(body);
-  });
-}
-
-async function startServer() {
-  const server = await createDaemonHttpServer({
-    token: TOKEN,
-    handleRequest: async (): Promise<DaemonResponse> => ({ ok: true, data: {} }),
-    env: process.env,
-    cwd: process.cwd(),
-  });
-  return { server, port: await listenOnLoopback(server) };
-}
-
-async function preflight(port: number, bytes: Buffer, sizeBytes = bytes.length): Promise<string> {
-  const response = await routeRequest(
-    port,
-    { method: 'POST', path: '/upload/preflight', headers: JSON_HEADERS },
-    JSON.stringify({
-      sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
-      uploadAttemptId: crypto.randomUUID(),
-      fileName: 'artifact.bin',
-      sizeBytes,
-      artifactType: 'file',
-    }),
-  );
-  assert.equal(response.status, 200);
-  return (JSON.parse(response.body) as { uploadId: string }).uploadId;
-}
+import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 
 /** Holds every read of one payload file (the finalize hash) until released. */
 function holdPayloadReads(isPayload: (path: fs.PathLike) => boolean) {
@@ -783,23 +711,7 @@ test('a single-shot upload that expires mid-body answers a client that is still 
         assert.equal(JSON.parse(answer?.body ?? '{}').reason, 'transfer_ingress_deadline_exceeded');
         // The expiry did not destroy the connection: the server lingers and discards, so a
         // client that has not read its answer yet keeps sending without a reset.
-        const sentAfterAnswer = new Promise<void>((resolve, reject) => {
-          socket.once('error', reject);
-          let more = 0;
-          const pumpMore = () => {
-            while (more < 4 * 1024 * 1024) {
-              more += chunk.length;
-              const last = more >= 4 * 1024 * 1024;
-              const flushed = socket.write(chunk, last ? () => resolve() : undefined);
-              if (!flushed && !last) {
-                socket.once('drain', pumpMore);
-                return;
-              }
-            }
-          };
-          pumpMore();
-        });
-        await withIO(sentAfterAnswer, 'the body bytes sent after the answer');
+        await withIO(keepSending(socket, chunk), 'the body bytes sent after the answer');
         // The server half-closed with a FIN after its answer, and its lingering grace then
         // ends the connection without a reset.
         await withIO(client.ended, "the server's FIN");
@@ -918,25 +830,9 @@ for (const route of ['/upload/preflight', '/upload/finalize']) {
         chunk,
         Buffer.from('\r\n'),
       ]);
-      // The client keeps sending 2 MiB, well past the refusal, as a client that has not
-      // read its answer yet would.
-      const sent = new Promise<void>((resolve, reject) => {
-        socket.once('error', reject);
-        let total = 0;
-        const pump = () => {
-          while (total < 2 * 1024 * 1024) {
-            total += chunk.length;
-            const last = total >= 2 * 1024 * 1024;
-            const flushed = socket.write(framed, last ? () => resolve() : undefined);
-            if (!flushed && !last) {
-              socket.once('drain', pump);
-              return;
-            }
-          }
-        };
-        pump();
-      });
-      await withIO(sent, 'the oversized body sent past the refusal');
+      // The client keeps sending well past the refusal, as a client that has not read its
+      // answer yet would.
+      await withIO(keepSending(socket, framed), 'the oversized body sent past the refusal');
       const [answer] = await withIO(client.responses(1), 'the typed refusal');
       assert.equal(answer?.status, 400, 'the client reads its typed refusal');
       await withIO(client.ended, 'the server half-close with a FIN');

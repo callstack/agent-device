@@ -9,6 +9,10 @@ import android.net.LocalSocket;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -28,6 +32,8 @@ public final class SnapshotInstrumentation extends Instrumentation {
   private static final int SESSION_COMMAND_READ_BASE_TIMEOUT_MS = 2_000;
   private static final int SESSION_RESPONSE_WRITE_BASE_TIMEOUT_MS = 8_000;
   private static final long SHORT_IDLE_TIMEOUT_MS = 100;
+  /** Matches the idle windows of the daemon and of a retained iOS runner. */
+  private static final long SESSION_IDLE_TIMEOUT_MS = 5 * 60_000;
   private static final long ROOT_CAPTURE_STABILIZATION_TIMEOUT_MS = 500;
   private static final int DEFAULT_MAX_DEPTH = 128;
   private static final int DEFAULT_MAX_NODES = 5_000;
@@ -75,8 +81,9 @@ public final class SnapshotInstrumentation extends Instrumentation {
         if (sessionSocket == null) {
           throw new IllegalArgumentException("authenticated-session-v1 requires sessionSocket");
         }
-        runSnapshotSession(
+        boolean endedIdle = runSnapshotSession(
             sessionSocket,
+            readLongArgument(arguments, "sessionIdleTimeoutMs", SESSION_IDLE_TIMEOUT_MS),
             waitForIdleQuietMs,
             waitForIdleTimeoutMs,
             timeoutMs,
@@ -84,6 +91,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             maxNodes);
         result.putString("ok", "true");
         result.putString("sessionEnded", "true");
+        if (endedIdle) result.putString("sessionEndReason", "idle");
         finishSafely(0, result);
         return;
       }
@@ -176,8 +184,10 @@ public final class SnapshotInstrumentation extends Instrumentation {
     }
   }
 
-  private void runSnapshotSession(
+  /** Serves the session until it ends, and answers whether it ended for want of a command. */
+  private boolean runSnapshotSession(
       String launchedSocketName,
+      long idleTimeoutMs,
       long waitForIdleQuietMs,
       long waitForIdleTimeoutMs,
       long timeoutMs,
@@ -203,7 +213,18 @@ public final class SnapshotInstrumentation extends Instrumentation {
           + (android.os.Build.VERSION.SDK_INT >= 31 ? ",app" : ""));
       sendStatus(2, ready);
 
+      StructPollfd listener = new StructPollfd();
+      listener.fd = server.getFileDescriptor();
+      listener.events = (short) OsConstants.POLLIN;
+      long idleDeadlineAtMs = SystemClock.elapsedRealtime() + idleTimeoutMs;
       while (!Thread.currentThread().isInterrupted()) {
+        long idleLeftMs = Math.max(0, idleDeadlineAtMs - SystemClock.elapsedRealtime());
+        try {
+          if (Os.poll(new StructPollfd[] {listener}, (int) idleLeftMs) == 0) return true;
+        } catch (ErrnoException error) {
+          if (error.errno == OsConstants.EINTR) continue;
+          throw new IOException("session socket poll failed", error);
+        }
         try (LocalSocket socket = server.accept()) {
           // Positive peer identity first: a peer that is not adbd, or whose credentials cannot be
           // read at all, is rejected before any command byte is read or any response is written.
@@ -215,6 +236,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
           // only accept loop with the reply.
           SessionResponseWriter.FrameSink sink = null;
           String requestId = "";
+          boolean authenticated = false;
           try {
             LocalSocketSessionChannel channel =
                 new LocalSocketSessionChannel(socket, SystemClock::elapsedRealtime);
@@ -231,6 +253,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             random.nextBytes(serverNonce);
             SessionPeerPolicy.authenticatePeer(
                 channel, sink, SystemClock::elapsedRealtime, baseDeadlineAtMs, secret, serverNonce);
+            authenticated = true;
             String[] parts =
                 SessionPeerPolicy.readSessionCommand(
                         channel,
@@ -243,7 +266,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             requestId = parts.length > 1 ? parts[1] : "";
             if ("quit".equals(action)) {
               writeSessionOkQuietly(sink, requestId);
-              return;
+              return false;
             }
             boolean automationCommand =
                 "input".equals(action) || "screenshot".equals(action)
@@ -295,9 +318,12 @@ public final class SnapshotInstrumentation extends Instrumentation {
             }
           } catch (IOException ignored) {
             // Close the failed connection without appending another frame to a partial response.
+          } finally {
+            if (authenticated) idleDeadlineAtMs = SystemClock.elapsedRealtime() + idleTimeoutMs;
           }
         }
       }
+      return false;
     }
   }
 

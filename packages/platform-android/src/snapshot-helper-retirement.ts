@@ -772,14 +772,11 @@ export async function reportSessionExitedOnItsOwn(
     session.processRecord.closed,
     ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
   );
+  const instrumentation = session.processRecord.exitResult() ?? session.processRecord.current();
   emitDiagnostic({
-    level: 'warn',
+    level: instrumentation.sessionEndReason === 'idle' ? 'info' : 'warn',
     phase: 'android_snapshot_helper_session_exited',
-    data: {
-      deviceKey,
-      capturedCount: session.capturedCount,
-      instrumentation: session.processRecord.exitResult() ?? session.processRecord.current(),
-    },
+    data: { deviceKey, capturedCount: session.capturedCount, instrumentation },
   });
 }
 

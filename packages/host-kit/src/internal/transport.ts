@@ -66,14 +66,17 @@ export function readNodeHttpResponseBody(
  * Reads a bounded request body. A declared length over the bound is refused before any
  * byte is read. A refusal leaves the request intact (`destroyOnReturn: false`): destroying
  * it would detach its socket and reset a client that is still sending, so the caller's
- * response owner answers and decides how the connection ends.
+ * response owner answers and decides how the connection ends. An aborted `signal` refuses
+ * the body in the same way: before the read, at the next chunk or at its end.
  */
 export async function readNodeHttpRequestBody(
   req: IncomingMessage,
   maxBodyBytes: number,
   tooLargeMessage: string,
   onAcceptedBytes?: (bytes: number) => void,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
+  signal?.throwIfAborted();
   const declaredLength = Number(req.headers['content-length']);
   if (Number.isFinite(declaredLength) && declaredLength > maxBodyBytes) {
     throw new AppError('INVALID_ARGS', tooLargeMessage);
@@ -81,6 +84,7 @@ export async function readNodeHttpRequestBody(
   const chunks: Buffer[] = [];
   let bodyBytes = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    signal?.throwIfAborted();
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     bodyBytes += buffer.length;
     if (bodyBytes > maxBodyBytes) {
@@ -89,6 +93,7 @@ export async function readNodeHttpRequestBody(
     chunks.push(buffer);
     if (buffer.length > 0) onAcceptedBytes?.(buffer.length);
   }
+  signal?.throwIfAborted();
   return Buffer.concat(chunks);
 }
 
