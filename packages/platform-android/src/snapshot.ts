@@ -298,7 +298,9 @@ function applyHiddenContentHintsToInteractiveSnapshot(params: {
   interactiveSnapshot: AndroidBuiltSnapshot;
 }): void {
   if (
-    collectExistingHiddenContentHints(params.interactiveSnapshot.nodes).size > 0 ||
+    params.interactiveSnapshot.nodes.some(
+      (node) => node.hiddenContentAbove || node.hiddenContentBelow,
+    ) ||
     hasAndroidScrollActionAttributes(params.entries)
   ) {
     return;
@@ -877,25 +879,6 @@ function hasAndroidScrollActionAttributes(entries: AndroidUiHierarchyCapture['en
   return entries.some(
     ({ node }) => node.canScrollForward !== undefined || node.canScrollBackward !== undefined,
   );
-}
-
-function collectExistingHiddenContentHints(
-  nodes: RawSnapshotNode[],
-): Map<number, HiddenContentHint> {
-  const hintsByIndex = new Map<number, HiddenContentHint>();
-  for (const node of nodes) {
-    const hint: HiddenContentHint = {};
-    if (node.hiddenContentAbove) {
-      hint.hiddenContentAbove = true;
-    }
-    if (node.hiddenContentBelow) {
-      hint.hiddenContentBelow = true;
-    }
-    if (hint.hiddenContentAbove || hint.hiddenContentBelow) {
-      hintsByIndex.set(node.index, hint);
-    }
-  }
-  return hintsByIndex;
 }
 
 function applyHiddenContentHintsToInteractiveNodes(
