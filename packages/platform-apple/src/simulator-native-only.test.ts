@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import { withAppleRunnerProvider } from '@agent-device/apple-runner';
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
+import { foregroundOwnerUnprovenError } from '@agent-device/contracts/snapshot-runtime';
+import { runtimeSubjectFact } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
@@ -91,7 +94,6 @@ test('operations that need the runner are refused at admission and left unbound'
   for (const refused of [
     'querySelector',
     'typeText',
-    'performGesturePlan',
     'readTextAtPoint',
     'readAlert',
     'keyboardStatus',
@@ -111,6 +113,11 @@ test('operations that need the runner are refused at admission and left unbound'
   for (const served of [
     'tapPoint',
     'readTouchReceiver',
+    'gestureViewport',
+    'performMultiTouchGesturePlan',
+    'performGesturePlan',
+    'performDirectionalFlingPlan',
+    'performTargetAuthoredDrag',
     'openApplication',
     'closeApplication',
     'captureSnapshot',
@@ -125,9 +132,84 @@ test('operations that need the runner are refused at admission and left unbound'
   }
 });
 
+test('native gesture admission allows in-app presets and refuses system gestures', async () => {
+  const { facts } = await bindRuntime(ios);
+  const plan = facts.operations.performGesturePlan;
+  for (const preset of ['left', 'right'])
+    expect(runtimeSubjectFact(plan, preset).available).toBe(true);
+  for (const preset of [
+    'left-edge',
+    'right-edge',
+    'split-view-left',
+    'split-view-right',
+    'split-view-exit',
+  ]) {
+    expect(runtimeSubjectFact(plan, preset)).toMatchObject({
+      available: false,
+      reason: 'unsupported-device-backend',
+      hint: expect.stringContaining(FLAG),
+    });
+  }
+});
+
+test('every native gesture tier checks the session app before sending', async ({
+  onTestFinished,
+}) => {
+  const capture = vi
+    .spyOn(await import('./snapshot-foreground-owner.ts'), 'captureForegroundOwner')
+    .mockImplementation(async () => {
+      throw foregroundOwnerUnprovenError('foreground-owner-changed');
+    });
+  const send = vi
+    .spyOn(await import('./simulator-input/contact.ts'), 'sendSimulatorContact')
+    .mockResolvedValue(undefined);
+  onTestFinished(() => {
+    capture.mockRestore();
+    send.mockRestore();
+  });
+  const { operations } = await bindRuntime(ios);
+  const refusal = { details: { reason: 'simulator_gesture_unproven', dispatched: 'no' } };
+  await expect(operations.gestureViewport!({})).rejects.toMatchObject(refusal);
+  expect(capture).not.toHaveBeenCalled();
+  const changed = {
+    code: 'COMMAND_FAILED',
+    details: { proofFailure: 'foreground-owner-changed', dispatched: 'no' },
+  };
+  await expect(operations.gestureViewport!(input)).rejects.toMatchObject(changed);
+  const viewport = { x: 0, y: 0, width: 390, height: 844 };
+  const plan = buildGesturePlan(
+    { intent: 'pan', origin: { x: 120, y: 300 }, delta: { x: 0, y: -100 }, durationMs: 300 },
+    viewport,
+    'ios',
+  );
+  for (const key of [
+    'performGesturePlan',
+    'performDirectionalFlingPlan',
+    'performMultiTouchGesturePlan',
+    'performTargetAuthoredDrag',
+  ] as const) {
+    await expect(operations[key]!({ plan }), key).rejects.toMatchObject(refusal);
+    await expect(operations[key]!({ ...input, plan }), key).rejects.toMatchObject(changed);
+  }
+  expect(capture).toHaveBeenCalledTimes(5);
+  for (const [, device, request] of capture.mock.calls) {
+    expect(device).toBe(ios);
+    expect(request.options).toEqual({ ...input.options, raw: true });
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
 test('iPad stays read-only even when the iPhone can press', async () => {
   const { operations, facts } = await bindRuntime(ipad);
-  for (const key of ['tapPoint', 'readTouchReceiver'] as const) {
+  for (const key of [
+    'tapPoint',
+    'readTouchReceiver',
+    'gestureViewport',
+    'performMultiTouchGesturePlan',
+    'performGesturePlan',
+    'performDirectionalFlingPlan',
+    'performTargetAuthoredDrag',
+  ] as const) {
     expect(facts.operations[key]).toMatchObject({ available: false });
     expect(operations[key]).toBeUndefined();
   }
@@ -138,6 +220,9 @@ test('the default mode and a physical iPhone keep the runner operations', async 
   expect(physical.facts.operations.tapPoint).toEqual({ available: true });
   setMode(undefined);
   const local = await bindRuntime(ios);
+  expect(runtimeSubjectFact(local.facts.operations.performGesturePlan, 'left-edge').available).toBe(
+    true,
+  );
   expect(local.facts.operations.tapPoint).toEqual({ available: true });
   expect(local.operations.tapPoint).toBeTypeOf('function');
 });

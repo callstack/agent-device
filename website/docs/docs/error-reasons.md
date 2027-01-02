@@ -1513,6 +1513,7 @@ These reasons can come from more than one command.
 | `no-report` | The input helper did not return a valid delivery report. |
 | `receiver-expired` | The final receiver check did not finish in time. No input was sent. |
 | `invalid-plan` | The contact plan failed validation before dispatch. |
+| `simulator_gesture_unproven` | The simulator could not verify the gesture before dispatch. |
 | `simulator_press_unproven` | The simulator could not verify the press target. |
 
 ### Snapshot capture

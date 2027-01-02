@@ -47,8 +47,8 @@ export type GestureViewportInput = Readonly<{
  * - `performDirectionalFlingPlan` — `gesture fling --direction`, whose speed semantics Linux
  *   cannot honor even though it executes coordinate flings through its drag primitive.
  * - `performMultiTouchGesturePlan` — pinch/rotate/transform, two-pointer pan, and multi-finger tap.
- *   On Apple this is the multi-touch XCTest synthesis, which runs on iOS/iPadOS simulators and
- *   physical devices.
+ *   On Apple the native-only iPhone simulator uses supervised contacts. Other supported iOS
+ *   and iPadOS targets use XCTest synthesis.
  * - `performTargetAuthoredDrag` — `gesture drag`, which needs an adapter preserving source hold,
  *   timed movement, and destination hold.
  */
@@ -115,6 +115,24 @@ export function gestureRuntimeOperationFacts(
   });
 }
 
+export function bindGesturePlanTiers(
+  facts: GestureRuntimeOperationFacts,
+  performPlan: GestureRuntimeOperations['performGesturePlan'],
+) {
+  return {
+    ...(facts.performGesturePlan.available ? { performGesturePlan: performPlan } : {}),
+    ...(facts.performDirectionalFlingPlan.available
+      ? { performDirectionalFlingPlan: performPlan }
+      : {}),
+    ...(facts.performMultiTouchGesturePlan.available
+      ? { performMultiTouchGesturePlan: performPlan }
+      : {}),
+    ...(facts.performTargetAuthoredDrag.available
+      ? { performTargetAuthoredDrag: performPlan }
+      : {}),
+  };
+}
+
 /**
  * Captures one selected owner's interactor authority for the lifetime of a request binding, and
  * exposes only the tiers that owner's own facts admitted.
@@ -141,16 +159,7 @@ function bindGestureOperations(
     return await interactor.performGesture(input.plan);
   };
   return Object.freeze({
-    ...(facts.performGesturePlan.available ? { performGesturePlan: performPlan } : {}),
-    ...(facts.performDirectionalFlingPlan.available
-      ? { performDirectionalFlingPlan: performPlan }
-      : {}),
-    ...(facts.performMultiTouchGesturePlan.available
-      ? { performMultiTouchGesturePlan: performPlan }
-      : {}),
-    ...(facts.performTargetAuthoredDrag.available
-      ? { performTargetAuthoredDrag: performPlan }
-      : {}),
+    ...bindGesturePlanTiers(facts, performPlan),
     ...(facts.gestureViewport.available
       ? {
           gestureViewport: async (input: GestureViewportInput) => {

@@ -129,6 +129,7 @@ export async function resolveBoundGestureRuntime(
     command: 'gesture',
     device: params.device,
     required: plan.use.required,
+    ...('preset' in params.input ? { subject: params.input.preset } : {}),
     inspectFacts: params.inspectFacts,
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,

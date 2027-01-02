@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { ChildProcess } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, test, vi } from 'vitest';
+import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
+import { attachSnapshotViewportEvidence } from '@agent-device/contracts/snapshot-private-evidence';
+import { bindNativeGestures } from './gestures.ts';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { simulatorAddressFor } from '../core/simctl.ts';
@@ -65,7 +68,7 @@ function helper(options: { pid?: number } = { pid: 7 }) {
 }
 
 /** The error of a contact, and the proof that its helper ran only once. */
-async function failureOf(contact: Promise<void>, helpers = 1): Promise<AppError> {
+async function failureOf(contact: Promise<unknown>, helpers = 1): Promise<AppError> {
   const error = await contact.then(
     () => assert.fail('the contact resolved'),
     (error: unknown) => error,
@@ -708,5 +711,67 @@ test('a pending receiver check expires before the helper receives a plan', async
   } finally {
     run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
     vi.useRealTimers();
+  }
+});
+
+test('a late gesture owner capture cannot send a plan after the supervisor deadline', async () => {
+  vi.useFakeTimers();
+  const run = helper();
+  const pending = Promise.withResolvers<AbortSignal>();
+  const options = { appBundleId: 'dev.example' };
+  const viewport = { x: 0, y: 0, width: 390, height: 844 };
+  const gestures = bindNativeGestures({ address: TAP.address }, async (_, signal) => {
+    if (signal) {
+      pending.resolve(signal);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    return {
+      backend: 'xctest',
+      producer: 'simulator-ax-bridge',
+      truncated: false,
+      nodes: attachSnapshotViewportEvidence(
+        [{ index: 0, pid: TAP.expectedPid, type: 'Application' }],
+        { kind: 'reported', rect: viewport },
+      ),
+      foregroundOwnerApp: { bundleId: options.appBundleId },
+      keyboard: { kind: 'absent', treeBound: true },
+      comparisonIdentity: {
+        producer: 'simulator-ax-bridge',
+        intent: 'full',
+        lineage: { generation: 'app-1' },
+        presentationKey: {
+          projection: 'raw',
+          depth: null,
+          scope: null,
+          interactiveOnly: false,
+          customActions: false,
+        },
+        residue: [],
+      },
+    };
+  });
+  try {
+    await gestures.gestureViewport({ options });
+    const result = failureOf(
+      gestures.performGesturePlan({
+        options,
+        plan: buildGesturePlan(
+          { intent: 'pan', origin: { x: 120, y: 300 }, delta: { x: 0, y: -100 }, durationMs: 300 },
+          viewport,
+          'ios',
+        ),
+      }),
+    );
+    await run.started;
+    run.reply({ ok: true, delivery: 'none' });
+    const signal = await pending.promise;
+    await vi.advanceTimersByTimeAsync(150);
+    const error = await result;
+    assert.equal(signal.aborted, true);
+    assert.equal(error.details?.reason, 'receiver-expired');
+    assert.equal(error.details?.dispatched, 'no');
+    assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
+  } finally {
+    run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
   }
 });

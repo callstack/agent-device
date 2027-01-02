@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
 import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
-import { bindNativePress } from './simulator-input/bind.ts';
+import { bindNativeInput } from './simulator-input/bind.ts';
 import { sendSimulatorContact } from './simulator-input/contact.ts';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
@@ -205,7 +205,7 @@ test('a named press cannot substitute a different foreground process', async () 
   await expect(route.captureForegroundOwner(ios, namedPress, signal())).rejects.toMatchObject(
     refusedFor('foreground-owner-changed'),
   );
-  const press = bindNativePress(ios, signal(), route, signal());
+  const press = bindNativeInput(ios, signal(), route, signal());
   await expect(
     press.tapPoint({
       appBundleId: namedPress.options.appBundleId,

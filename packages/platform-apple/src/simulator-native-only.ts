@@ -79,7 +79,17 @@ export function assertLocalRunnerPermitted(device: DeviceInfo): void {
   );
 }
 
-export function supportsNativePress(device: DeviceInfo): boolean {
+const PHONE_INPUT = new Set<RuntimeOperationName>([
+  'tapPoint',
+  'readTouchReceiver',
+  'gestureViewport',
+  'performMultiTouchGesturePlan',
+  'performGesturePlan',
+  'performDirectionalFlingPlan',
+  'performTargetAuthoredDrag',
+]);
+
+export function supportsNativeInput(device: DeviceInfo): boolean {
   return isNativeOnlyIosSimulator(device) && resolveDeviceAppleOs(device) === 'ios';
 }
 
@@ -89,16 +99,24 @@ export function applyNativeOnlyOperationFacts<T extends Record<string, RuntimeOp
   operations: T,
 ): T {
   if (!isNativeOnlyIosSimulator(device)) return operations;
-  const nativePress = supportsNativePress(device);
+  const nativeInput = supportsNativeInput(device);
   return Object.fromEntries(
-    Object.entries(operations).map(([operation, fact]) => [
-      operation,
-      fact.available &&
-      appleSimulatorOperationHost(operation as RuntimeOperationName) === 'runner' &&
-      !(nativePress && (operation === 'tapPoint' || operation === 'readTouchReceiver'))
-        ? RUNNER_OPERATION_REFUSED
-        : fact,
-    ]),
+    Object.entries(operations).map(([operation, fact]) => {
+      if (nativeInput && operation === 'performGesturePlan' && fact.available) {
+        return [
+          operation,
+          { ...fact, subjects: { left: fact, right: fact }, unlisted: RUNNER_OPERATION_REFUSED },
+        ];
+      }
+      return [
+        operation,
+        fact.available &&
+        appleSimulatorOperationHost(operation as RuntimeOperationName) === 'runner' &&
+        !(nativeInput && PHONE_INPUT.has(operation as RuntimeOperationName))
+          ? RUNNER_OPERATION_REFUSED
+          : fact,
+      ];
+    }),
   ) as T;
 }
 
