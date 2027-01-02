@@ -287,7 +287,7 @@ function parseSnapshotDepth(value: string | undefined, lineNumber: number): numb
 
 // fallow-ignore-next-line complexity
 function parseReplayScriptLine(line: string, lineNumber: number): SessionAction | null {
-  const { command, args, quoted } = tokenizeReplayAction(line);
+  const { command, args, quoted } = tokenizeReplayAction(line, lineNumber);
   if (command === undefined) return null;
 
   const action: SessionAction = {
@@ -574,7 +574,7 @@ function isNumericToken(token: string | undefined): token is string {
   return !Number.isNaN(Number(token));
 }
 
-function tokenizeReplayAction(line: string) {
+function tokenizeReplayAction(line: string, lineNumber: number) {
   let command: string | undefined;
   const args: string[] = [];
   const quoted: boolean[] = [];
@@ -584,7 +584,7 @@ function tokenizeReplayAction(line: string) {
     if (cursor >= line.length) break;
     const parsed =
       line[cursor] === '"'
-        ? readQuotedReplayToken(line, cursor)
+        ? readQuotedReplayToken(line, cursor, { lineNumber, command })
         : (readSingleQuotedReplayToken(line, cursor) ?? readBareReplayToken(line, cursor));
     if (command === undefined) {
       // Only the metadata reader understands quotes inside fields such as device="Pixel QA ".
@@ -610,6 +610,7 @@ function skipReplayWhitespace(line: string, cursor: number): number {
 function readQuotedReplayToken(
   line: string,
   cursor: number,
+  step: { lineNumber: number; command: string | undefined },
 ): { value: string; nextCursor: number } {
   const tokenStart = cursor + 1;
   let escaped = false;
@@ -624,7 +625,7 @@ function readQuotedReplayToken(
     escaped = char === '\\';
   }
   if (end >= line.length) {
-    throw new AppError('INVALID_ARGS', `Invalid replay script line: ${line}`);
+    throw new AppError('INVALID_ARGS', formatQuotedTokenFailure(step, 'unclosed double quote'));
   }
   // The scan above only locates the closing quote; the literal between the quotes can still
   // carry an invalid escape or a raw control character that JSON.parse refuses.
@@ -633,15 +634,20 @@ function readQuotedReplayToken(
   try {
     value = JSON.parse(literal);
   } catch {
-    throw new AppError(
-      'INVALID_ARGS',
-      `Invalid quoted value ${literal} in replay script line: ${line}`,
-      {
-        hint: 'Quoted replay values are JSON strings: escape backslashes, quotes, tabs, and newlines (\\\\, \\", \\t, \\n).',
-      },
-    );
+    throw new AppError('INVALID_ARGS', formatQuotedTokenFailure(step, 'invalid quoted value'), {
+      hint: 'Quoted replay values are JSON strings: escape backslashes, quotes, tabs, and newlines (\\\\, \\", \\t, \\n).',
+    });
   }
   return { value: value as string, nextCursor: end + 1 };
+}
+
+/** Names the step, never its source: the line can hold typed text. */
+function formatQuotedTokenFailure(
+  step: { lineNumber: number; command: string | undefined },
+  problem: string,
+): string {
+  const command = step.command === undefined ? '' : ` (${step.command})`;
+  return `Invalid replay script line ${step.lineNumber}${command}: ${problem}.`;
 }
 
 /**

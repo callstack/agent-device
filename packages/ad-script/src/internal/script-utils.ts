@@ -265,9 +265,7 @@ function isBareScriptToken(value: string): boolean {
   return BARE_SCRIPT_TOKEN_RE.test(value);
 }
 
-const TYPED_TEXT_COMMANDS = new Set(['fill', 'type']);
-
-type DivergenceActionLabelInput = {
+type ActionLabelInput = {
   command: string;
   positionals: readonly string[];
 };
@@ -279,35 +277,37 @@ type DivergenceActionLabelInput = {
  * merely redacted-if-secret-shaped. The target (selector / @ref / point)
  * still shows so the caller can see WHICH field failed.
  */
-export function formatDivergenceActionLabel(action: DivergenceActionLabelInput): string {
-  if (!TYPED_TEXT_COMMANDS.has(action.command)) {
-    const values = action.positionals.map((value) => formatScriptArg(value));
-    return [action.command, ...values].join(' ');
-  }
-  const targetTokens = divergenceTypingTargetTokens(action);
-  const targetLabel = targetTokens.map((value) => formatScriptArg(value)).join(' ');
-  return [action.command, targetLabel, '<text>'].filter((part) => part.length > 0).join(' ');
+export function formatDivergenceActionLabel(action: ActionLabelInput): string {
+  const shown = positionalsWithoutTypedText(action);
+  const hidesText = isTypingCommand(action.command) || shown.length < action.positionals.length;
+  const values = shown.map((value) => formatScriptArg(value));
+  return [action.command, ...values, ...(hidesText ? ['<text>'] : [])].join(' ');
 }
 
 /**
- * The identifying (non-text) positional tokens of a typing action:
- * `@ref`, a two-token point (`x y`), or a single selector. Everything after
- * is the typed value and is excluded.
+ * The positionals a diagnostic may show. A `fill` shows its target only when a text follows it:
+ * in a malformed step any value can be the text. A `find` ends at its first `fill` or `type`.
  */
-function divergenceTypingTargetTokens(action: DivergenceActionLabelInput): string[] {
-  if (action.command === 'type') return [];
-  const positionals = action.positionals;
-  const first = positionals[0];
-  if (first === undefined) return [];
-  if (first.startsWith('@')) return [first];
-  if (
-    positionals.length >= 3 &&
-    NUMERIC_ARG_RE.test(first) &&
-    NUMERIC_ARG_RE.test(positionals[1] ?? '')
-  ) {
-    return [first, positionals[1]!];
-  }
-  return [first];
+export function positionalsWithoutTypedText({
+  command,
+  positionals,
+}: ActionLabelInput): readonly string[] {
+  if (command === 'type') return [];
+  if (command === 'fill') return fillTargetPositionals(positionals);
+  if (command !== 'find') return positionals;
+  const typing = positionals.findIndex((value) => isTypingCommand(value.toLowerCase()));
+  return typing === -1 ? positionals : positionals.slice(0, typing + 1);
+}
+
+function fillTargetPositionals(positionals: readonly string[]): readonly string[] {
+  const [first = '', second = ''] = positionals;
+  const targetLength = isCoordinate(first) && isCoordinate(second) ? 2 : 1;
+  const hasTargetAndText = first.trim() !== '' && positionals.length > targetLength;
+  return hasTargetAndText ? positionals.slice(0, targetLength) : [];
+}
+
+function isCoordinate(value: string): boolean {
+  return value.trim() !== '' && Number.isFinite(Number(value));
 }
 
 // fallow-ignore-next-line complexity

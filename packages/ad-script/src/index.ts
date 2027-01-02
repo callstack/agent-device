@@ -10,6 +10,7 @@ export {
   formatScriptStringLiteral,
   isClickLikeCommand,
   isTouchTargetCommand,
+  positionalsWithoutTypedText,
   SCRIPT_FLAG_COMMANDS,
   scriptFlagEntries,
   stripRecordedRefGeneration,

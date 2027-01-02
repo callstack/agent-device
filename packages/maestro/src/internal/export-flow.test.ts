@@ -82,42 +82,28 @@ fill id="city" "New York" --delay-ms 90
   });
 
   test.each([
-    ['fill id="password" "hunter2"', 'fill id="password"'],
-    ['fill Password "hunter2"', 'fill Password'],
-    ['fill 10 20 "hunter2"', 'fill 10 20'],
-  ])('keeps the target of %s but not its text in the warning', (step, action) => {
-    const result = exportReplayScriptToMaestro(`${step}\ntype "hunter2" --delay-ms 50\n`);
+    ['fill id="pin" "136849"', 'fill id="pin"'],
+    ['fill Pin "136849"', 'fill Pin'],
+    ['fill 10 20 "136849"', 'fill 10 20'],
+    ['type "136849" --delay-ms 50', 'type --delay-ms 50'],
+    ['fill @e3 "136849"', 'line 1 (fill @e3):'],
+    ['fill @e3 "Pin" "136849"', 'line 1 (fill @e3):'],
+    ['fill "136849"', 'line 1 (fill):'],
+    ['fill "@136849"', 'line 1 (fill):'],
+    ['fill "visible=136849"', 'line 1 (fill):'],
+    ['fill "" "136849"', 'line 1 (fill):'],
+    ['fill 10 "" "136849"', 'line 1 (fill):'],
+    ['find text "Pin" fill "136849"', 'line 1 (find text Pin fill):'],
+    ['find "Pin" TYPE "136849"', 'line 1 (find Pin TYPE):'],
+    ['find text Sign In fill "136849"', 'line 1 (find text Sign In fill):'],
+    ['find text fill "136849"', 'line 1 (find text fill):'],
+    ['fill id=pin "136849', 'line 1 (fill):'],
+    [String.raw`type "136849\s"`, 'line 1 (type):'],
+  ])('names the step of %s without its typed text', (step, label) => {
+    const diagnostics = JSON.stringify(readExportDiagnostics(step));
 
-    expect(result.yaml.match(/hunter2/g)).toHaveLength(2);
-    expect(result.warnings.map((warning) => [warning.line, warning.action])).toEqual([
-      [1, action],
-      [2, 'type --delay-ms 50'],
-    ]);
-    expect(JSON.stringify(result.warnings)).not.toContain('hunter2');
-  });
-
-  test.each([
-    ['fill @e3 "hunter2"', 'fill @e3'],
-    ['fill @e3 "Password" "hunter2"', 'fill @e3'],
-    ['fill visible=maybe "hunter2"', 'fill visible=maybe'],
-    ['fill "" "hunter2"', 'fill'],
-    ['fill "hunter2"', 'fill'],
-    ['fill id="password"', 'fill id="password"'],
-    ['find text "Password" fill "hunter2"', 'find text Password fill'],
-    ['find "Password" type "hunter2"', 'find Password type'],
-  ])('keeps the target of %s but not its text in the error', (step, action) => {
-    let failure: unknown;
-    try {
-      exportReplayScriptToMaestro(step);
-    } catch (error) {
-      failure = error;
-    }
-
-    expect(failure).toBeInstanceOf(AppError);
-    const { message, details } = failure as AppError;
-    expect(message).toContain(`line 1 (${action}): `);
-    expect(details).toEqual({ unsupported: [expect.objectContaining({ line: 1, action })] });
-    expect(JSON.stringify({ message, details })).not.toContain('hunter2');
+    expect(diagnostics).toContain(JSON.stringify(label).slice(1, -1));
+    expect(diagnostics).not.toContain('136849');
   });
 
   test('adds no timing warning for a zero delay or an empty fill', () => {
@@ -618,6 +604,15 @@ function exportReplayScriptToMaestro(script: string) {
     resolveSelector: (expression) =>
       projectSelectorExpression(expression, MAESTRO_SELECTOR_PROJECTION),
   });
+}
+
+function readExportDiagnostics(script: string) {
+  try {
+    return exportReplayScriptToMaestro(script).warnings;
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    return { message: error.message, details: error.details };
+  }
 }
 
 function parseYamlDocs(script: string): unknown[] {

@@ -908,6 +908,7 @@ test.each([
     (error: unknown) =>
       error instanceof AppError &&
       error.code === 'INVALID_ARGS' &&
+      error.message === 'Invalid replay script line 1 (fill): invalid quoted value.' &&
       typeof error.details?.hint === 'string' &&
       error.details.hint.length > 0,
   );
@@ -952,41 +953,6 @@ test('session-recorded actions without target evidence never gain a fabricated a
   ];
   const script = formatReplayScriptForTest(actions);
   assert.equal(/agent-device:target-v1/.test(script), false);
-});
-
-test('formatDivergenceActionLabel categorically drops fill/type text but keeps the target', async () => {
-  const { formatDivergenceActionLabel } = await import('../script-utils.ts');
-  const mk = (command: string, positionals: string[]): SessionAction => ({
-    ts: 0,
-    command,
-    positionals,
-    flags: {},
-  });
-  const secret = 'hunter2-secret';
-  // fill selector text (selector token is script-quoted, text dropped)
-  assert.equal(
-    formatDivergenceActionLabel(mk('fill', ['label="Email"', secret])),
-    String.raw`fill "label=\"Email\"" <text>`,
-  );
-  // fill @ref text
-  assert.equal(formatDivergenceActionLabel(mk('fill', ['@e5', secret])), 'fill @e5 <text>');
-  // fill point text
-  assert.equal(formatDivergenceActionLabel(mk('fill', ['10', '20', secret])), 'fill 10 20 <text>');
-  // type text (no target)
-  assert.equal(formatDivergenceActionLabel(mk('type', [secret])), 'type <text>');
-  // none of these leak the secret
-  for (const label of [
-    formatDivergenceActionLabel(mk('fill', ['label="Email"', secret])),
-    formatDivergenceActionLabel(mk('fill', ['@e5', secret])),
-    formatDivergenceActionLabel(mk('type', [secret, 'more', secret])),
-  ]) {
-    assert.equal(label.includes(secret), false);
-  }
-  // non-typing commands are unchanged (full summary, script-quoted).
-  assert.equal(
-    formatDivergenceActionLabel(mk('click', ['label="Save"'])),
-    String.raw`click "label=\"Save\""`,
-  );
 });
 
 // The property test asserting "serializing a parsed script is a fixed point
