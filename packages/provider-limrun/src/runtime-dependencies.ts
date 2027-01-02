@@ -206,7 +206,7 @@ export type LimrunIosRunner = {
     snapshot: Readonly<{ capture: SnapshotRuntimeOperations; present: SnapshotRuntimePresenter }>;
   }): Pick<
     PlatformRuntimeOperations,
-    'appState' | 'findText' | 'querySelector' | 'readTextAtPoint'
+    'appState' | 'findText' | 'querySelector' | 'readTouchReceiver' | 'readTextAtPoint'
   > &
     SnapshotRuntimeOperations;
   dispose(): Promise<void>;

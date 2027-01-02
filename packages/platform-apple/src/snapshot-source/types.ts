@@ -74,7 +74,7 @@ export type SnapshotSourceHost = NativeBuildHost &
       bridgePath: string,
       socketPath: string,
       options?: { signal?: AbortSignal },
-    ): SnapshotSourceProcess;
+    ): SnapshotSourceProcess | Promise<SnapshotSourceProcess>;
     connect(
       socketPath: string,
       options: { signal?: AbortSignal; timeoutMs: number },

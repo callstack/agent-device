@@ -49,6 +49,7 @@ import {
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
 import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
+import { buildSimctlArgsForDevice } from '@agent-device/platform-apple/simctl';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 
 const roots: string[] = [];
@@ -71,6 +72,31 @@ describe('managed app-log process host', () => {
       'adb',
       ['logcat', '--pid', '123'],
       expect.objectContaining({ env: { ONLY_HOST_VALUE: 'host' } }),
+    );
+  });
+
+  test('starts a simulator log stream in its simulator set', async () => {
+    const fixture = processFixture();
+    const command = buildSimctlArgsForDevice(
+      {
+        platform: 'apple',
+        id: 'sim-1',
+        name: 'iPhone 17',
+        kind: 'simulator',
+        target: 'mobile',
+        simulatorSetPath: '/tmp/tenant',
+      },
+      ['spawn', 'sim-1', 'log', 'stream'],
+    );
+    const env = { ONLY_HOST_VALUE: 'host' };
+    await createManagedAppLogProcesses(fixture.sessionsDir, env).start({
+      ...fixture.request,
+      command: { kind: 'apple-simctl', command },
+    });
+    expect(exec.run).toHaveBeenCalledWith(
+      'xcrun',
+      ['simctl', '--set', '/tmp/tenant', 'spawn', 'sim-1', 'log', 'stream'],
+      expect.objectContaining({ env, allowFailure: true, captureOutput: false }),
     );
   });
 
@@ -437,14 +463,29 @@ describe('managed app-log process host', () => {
     expect(fs.existsSync(markerPath)).toBe(true);
   });
 
-  test('scopes ownership-lost legacy markers to the device encoded by their command', async () => {
+  const android = { id: 'emulator-5554', family: 'android', kind: 'emulator', target: 'mobile' };
+  const simulator = {
+    id: 'sim-1',
+    family: 'apple',
+    appleOs: 'ios',
+    kind: 'simulator',
+    target: 'mobile',
+  };
+  test.each([
+    ['adb -s emulator-5554 logcat -v time', android],
+    ['xcrun simctl spawn sim-1 log stream', simulator],
+    ['xcrun simctl --set /tmp/devices spawn sim-1 log stream', simulator],
+    ['xcrun simctl --set /tmp/path with spaces/devices spawn sim-1 log stream', simulator],
+    ['xcrun /Library/CoreSimulator/bin/simctl spawn sim-1 log stream', simulator],
+    ['/Library/CoreSimulator/bin/simctl spawn sim-1 log stream', simulator],
+  ])('scopes the ownership-lost legacy marker of %s to its device', async (command, device) => {
     const root = mkdtempForTestSync('agent-device-app-log-legacy-identity-');
     roots.push(root);
     const sessionsDir = path.join(root, 'sessions');
-    const markerPath = legacyMarker(sessionsDir, 'android', {
+    const markerPath = legacyMarker(sessionsDir, 'one', {
       pid: 99,
       startTime: processIdentity.startTime,
-      command: 'adb -s emulator-5554 logcat -v time',
+      command,
     });
     processIdentity.command = 'unrelated process';
 
@@ -454,12 +495,7 @@ describe('managed app-log process host', () => {
       {
         markerPath,
         reason: 'ownership-lost',
-        device: {
-          id: 'emulator-5554',
-          family: 'android',
-          kind: 'emulator',
-          target: 'mobile',
-        },
+        device,
       },
     ]);
     expect(fs.existsSync(markerPath)).toBe(true);

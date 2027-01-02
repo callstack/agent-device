@@ -5,11 +5,109 @@ import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fix
 import { summarizeAxEvidence } from '@agent-device/capture-kit/snapshot-evidence';
 import { iosSystemSurfaceDisclosure } from '@agent-device/contracts/ios-system-surface';
 import { selector } from './selector-read-utils.ts';
+import { summarizePostActionEvidence } from './post-action-surface.ts';
 import {
   buttonSnapshot,
   createSettleDevice,
   welcomeSnapshot,
 } from './__tests__/settle-device-fixtures.ts';
+
+test.each([false, true])('press --verify detects a switch flip with settle=%s', async (settle) => {
+  const switches = (checked: boolean) =>
+    makeSnapshotState(
+      ['Mail', 'Messages', 'Photos', 'Calendar', 'Notes'].map((label, index) => ({
+        index,
+        type: 'Switch',
+        label,
+        checked: index === 0 && checked,
+        rect: { x: 10, y: 20 + index * 60, width: 100, height: 40 },
+        hittable: true,
+      })),
+    );
+  const before = switches(false);
+  const after = switches(true);
+  let current = before;
+  const device = createSettleDevice({
+    stored: before,
+    captureSnapshot: () => ({ snapshot: current }),
+    tap: async () => {
+      current = after;
+      return { ok: true };
+    },
+  });
+
+  const result = await device.interactions.press(selector('label=Mail'), {
+    session: 'default',
+    verify: true,
+    ...(settle ? { settle: {} } : {}),
+  });
+
+  if (settle) assert.equal(result.settle?.settled, true);
+  assert.deepEqual(result.evidence, {
+    ...summarizeAxEvidence(before.nodes),
+    changedFromBefore: true,
+  });
+});
+
+test.each([
+  { type: 'CheckBox', before: { checked: false }, after: { checked: 'mixed' as const } },
+  { type: 'Tab', before: { selected: false }, after: { selected: true } },
+  { type: 'Button', before: { enabled: true }, after: { enabled: false } },
+  { type: 'Slider', before: { value: '25%' }, after: { value: '50%' } },
+])('verify detects a change to the $type alone', ({ type, before, after }) => {
+  const node = { index: 0, type, label: 'Control' };
+  const baseline = makeSnapshotState([{ ...node, ...before }]);
+  const current = makeSnapshotState([{ ...node, ...after }]);
+
+  assert.deepEqual(summarizePostActionEvidence(current, baseline), {
+    ...summarizeAxEvidence(baseline.nodes),
+    changedFromBefore: true,
+  });
+});
+
+test.each([
+  { type: 'TextField' },
+  { type: 'SecureTextField' },
+  { type: 'Custom', password: true },
+  { type: 'Custom', editable: true },
+])('verify ignores and omits the value of %j', (field) => {
+  const node = { index: 0, ...field };
+  const baseline = makeSnapshotState([{ ...node, value: 'before' }]);
+  const current = makeSnapshotState([{ ...node, value: 'private input' }]);
+
+  assert.deepEqual(summarizePostActionEvidence(current, baseline), {
+    ...summarizeAxEvidence([node]),
+    changedFromBefore: false,
+  });
+});
+
+test('verify detects selection moving between two identical buttons', () => {
+  const buttons = (selected: number) =>
+    makeSnapshotState(
+      [0, 1].map((index) => ({ index, type: 'Button', selected: index === selected })),
+    );
+  const baseline = buttons(0);
+
+  assert.equal(summarizePostActionEvidence(buttons(0), baseline).changedFromBefore, false);
+  assert.deepEqual(summarizePostActionEvidence(buttons(1), baseline), {
+    ...summarizeAxEvidence(baseline.nodes),
+    changedFromBefore: true,
+  });
+});
+
+test('verify associates state with distinct controls independent of capture order', () => {
+  const mail = { index: 0, type: 'Switch', label: 'Mail', checked: true };
+  const news = { index: 1, type: 'Switch', label: 'News', checked: false };
+  const baseline = makeSnapshotState([mail, news]);
+  const reordered = makeSnapshotState([news, mail]);
+  const swapped = makeSnapshotState([
+    { ...mail, checked: false },
+    { ...news, checked: true },
+  ]);
+
+  assert.equal(summarizePostActionEvidence(reordered, baseline).changedFromBefore, false);
+  assert.equal(summarizePostActionEvidence(swapped, baseline).changedFromBefore, true);
+});
 
 // #2438 cross-surface settle: iOS serves a web sign-in sheet
 // (com.apple.SafariViewService) IN PLACE over a still-foreground app, so a settled

@@ -28,7 +28,7 @@ type SimulatorCommandOptions = {
   signal?: AbortSignal;
 };
 
-// Recently-observed-Booted memo. `simctl list devices -j` costs ~0.7s per
+// Recently-observed-Booted memo. `simctl list devices -j` costs a process
 // spawn, and a single open --relaunch used to pay it three times (resolve,
 // close, launch). Mirrors the DEVICE_READY_CACHE_TTL_MS tradeoff at the daemon
 // layer: a simulator shut down externally inside the window surfaces the raw

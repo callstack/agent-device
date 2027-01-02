@@ -25,7 +25,10 @@ import { successText } from '@agent-device/kernel/success-text';
 import { requireIntInRange } from '@agent-device/kernel/validation';
 import type { DaemonCommandContext } from './context.ts';
 import type { DirectIosSelectorTarget } from './direct-ios-selector.ts';
-import type { QuerySelectorRuntimeOperations } from '@agent-device/contracts/selector-observation-runtime';
+import type {
+  QuerySelectorRuntimeOperations,
+  ReadTouchReceiverRuntimeOperations,
+} from '@agent-device/contracts/selector-observation-runtime';
 import {
   admitRuntimeOperations,
   type RuntimeAdmissionBindings,
@@ -196,6 +199,7 @@ export type BoundTouchExecutor = Readonly<{
    * guard refuses on the capture's verdict unchanged.
    */
   querySelector?: QuerySelectorRuntimeOperations['querySelector'];
+  readTouchReceiver?: ReadTouchReceiverRuntimeOperations['readTouchReceiver'];
 }>;
 
 export function createBoundTouchExecutor(
@@ -212,7 +216,13 @@ export function createBoundTouchExecutor(
   // declares it CONDITIONAL and only when the exact owner advertised it. The freeze keeps the
   // executor's shape identical to the builders' own.
   const querySelector = bound.captured ? bound.runtime.operations.querySelector : undefined;
-  return querySelector ? Object.freeze({ ...base, querySelector }) : base;
+  const readTouchReceiver = bound.captured ? bound.runtime.operations.readTouchReceiver : undefined;
+  if (!querySelector && !readTouchReceiver) return base;
+  return Object.freeze({
+    ...base,
+    ...(querySelector ? { querySelector } : {}),
+    ...(readTouchReceiver ? { readTouchReceiver } : {}),
+  });
 }
 
 function createBaseTouchExecutor(

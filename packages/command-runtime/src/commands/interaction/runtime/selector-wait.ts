@@ -9,7 +9,7 @@ import { checkWaitText, STALE_REF_HINT } from '@agent-device/selectors';
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import { resolveRefLabel } from './selector-read-utils.ts';
 import { sleepWithWaitCancellation } from './wait-polling.ts';
-import { waitForAbsent } from './wait-absent.ts';
+import { waitForAbsent, waitForAbsentText } from './wait-absent.ts';
 import { waitForSelector } from './wait-selector.ts';
 import { waitForStable } from './wait-stable.ts';
 import { waitForText } from './wait-text.ts';
@@ -144,6 +144,14 @@ export function createSelectorWaitCommands<Runtime extends SelectorWaitRuntime>(
           runtime,
           options,
           options.target.selector,
+          options.target.timeoutMs,
+        );
+      case 'absent-text':
+        return await waitForAbsentText(
+          operations,
+          runtime,
+          options,
+          options.target.text,
           options.target.timeoutMs,
         );
       case 'stable':

@@ -307,17 +307,27 @@ export function unavailableFact(
  * and so the next operation added there costs no additional branch.
  */
 export function whenAdmitted<T extends object>(
-  fact: RuntimeOperationFact,
+  fact: RuntimeOperationFact | undefined,
   build: () => T,
 ): T | Record<string, never> {
-  return fact.available ? build() : {};
+  return fact?.available ? build() : {};
 }
+
+export type OptionalRuntimeOperationKey = 'readTouchReceiver';
 
 export type RuntimeFacts<Operations extends object> = Readonly<{
   device: RuntimeDeviceShape;
-  operations: Readonly<{
-    [Key in RuntimeOperationKey<Operations>]: RuntimeOperationFact;
-  }>;
+  operations: Readonly<
+    {
+      [
+        Key in Exclude<RuntimeOperationKey<Operations>, OptionalRuntimeOperationKey>
+      ]: RuntimeOperationFact;
+    } & {
+      [
+        Key in Extract<RuntimeOperationKey<Operations>, OptionalRuntimeOperationKey>
+      ]?: RuntimeOperationFact;
+    }
+  >;
 }>;
 
 export type DeviceBinding<Operations extends object> = AsyncDisposable &
@@ -432,14 +442,20 @@ export function narrowDeviceBinding<
   const selectedOperations: Record<string, RuntimeOperation> = {};
 
   for (const key of use.required) {
-    const fact = requireRuntimeFact(binding.facts.operations, key);
+    const fact = requireRuntimeFact(
+      binding.facts.operations,
+      key as RuntimeOperationKey<Operations>,
+    );
     selectedFacts[key] = fact;
     if (!fact.available) throw unsupportedRuntimeOperation(key, fact);
     selectedOperations[key] = requireRuntimeOperation(binding.operations, key);
   }
 
   for (const key of use.preferred) {
-    const fact = requireRuntimeFact(binding.facts.operations, key);
+    const fact = optionalRuntimeFact(
+      binding.facts.operations,
+      key as RuntimeOperationKey<Operations>,
+    );
     selectedFacts[key] = fact;
     if (fact.available) {
       selectedOperations[key] = requireRuntimeOperation(binding.operations, key);
@@ -447,7 +463,10 @@ export function narrowDeviceBinding<
   }
 
   for (const key of use.conditional ?? []) {
-    const fact = requireRuntimeFact(binding.facts.operations, key);
+    const fact = optionalRuntimeFact(
+      binding.facts.operations,
+      key as RuntimeOperationKey<Operations>,
+    );
     selectedFacts[key] = fact;
     if (fact.available) {
       selectedOperations[key] = requireRuntimeOperation(binding.operations, key);
@@ -462,8 +481,19 @@ export function narrowDeviceBinding<
   }) as BoundDeviceRuntime<RuntimeUse<Operations, Required, Preferred, Conditional>>;
 }
 
+function optionalRuntimeFact<Operations extends object>(
+  facts: Readonly<Record<string, RuntimeOperationFact | undefined>>,
+  key: RuntimeOperationKey<Operations>,
+): RuntimeOperationFact {
+  const fact: unknown = facts[key];
+  if (fact === undefined) {
+    return unavailableFact(PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason);
+  }
+  return requireRuntimeFact(facts, key);
+}
+
 function requireRuntimeFact<Operations extends object>(
-  facts: RuntimeFacts<Operations>['operations'],
+  facts: Readonly<Record<string, RuntimeOperationFact | undefined>>,
   key: RuntimeOperationKey<Operations>,
 ): RuntimeOperationFact {
   const fact: unknown = facts[key];

@@ -51,5 +51,8 @@ function convertKeyboardAction(action: SessionAction): ConvertedAction {
   if (subcommand === 'enter' || subcommand === 'return') {
     return { kind: 'commands', commands: [{ pressKey: 'Enter' }] };
   }
-  return { kind: 'unsupported', message: `keyboard ${subcommand ?? ''}`.trim() };
+  return {
+    kind: 'unsupported',
+    message: 'only keyboard dismiss, enter and return export to Maestro',
+  };
 }

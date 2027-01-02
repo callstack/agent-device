@@ -85,15 +85,19 @@ Export warns when a wait has `--scope`, because the Maestro wait does not preser
 
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
 
+If a `type` or nonempty `fill` step sets `--delay-ms` above zero, `replay export` warns that the YAML omits the delay. Use native `.ad` replay to keep it.
+
 Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can switch between apps and return to the original app. The first app remains the flow's default `appId`; relaunch options and app-specific deep links stay attached to their authored targets.
 
 Deep links, including schemes without `//` such as `tel:` and `mailto:`, export as `openLink`. A standalone `open tel:+15551234567` emits only the link command; `open com.example.app mailto:agent@example.test` emits the app launch followed by the link.
+
+`scroll down 0.25` and `scroll down --pixels 120` each export as one Maestro `scroll`. The exporter warns when it omits a scroll distance or an `--until` condition and its `--max-passes` limit. Use native `.ad` replay if the next step depends on where the scroll stops.
 
 On the native iOS runner, use `tapOn` on a visible dismissal control. If the app supports drag dismissal, use a `swipe` that stays above the keyboard.
 
 On iOS, `tapOn` refuses an element whose tap point is covered by the keyboard. The failure reports `tap_keyboard_occludes_target` with `dispatched: no`. Dismiss the keyboard and retry. If the field dismisses the keyboard on Return, use `pressKey: Enter`.
 
-Export is strict. It writes Maestro YAML for compatible flow actions such as app launch, taps, long press, text input, keyboard dismiss/enter, back, home, text visibility assertions, coordinate swipes, basic scroll, screenshots, and `.ad` `env` directives. `home` exports as `pressKey: Home`, so flows that visit the home screen and reopen the app can be exported. Agent-only inspection or maintenance actions such as `snapshot`, `get`, `record`, `trace`, `settings`, and unsupported selector shapes fail with the source line and action instead of being silently dropped. Screenshots with compatible `--crop-on` targets export as `cropOn` and require Maestro 2.2.0 or newer. The built-in `replay --maestro` engine does not support `cropOn` yet. Known semantic differences are reported as warnings; for example, `.ad` `fill` exports as `tapOn` plus `inputText`, which may append text in Maestro rather than replacing existing field contents. Native `.ad` `label=` selectors export as Maestro `text:` selectors and warn because Maestro text matching is broader than label-only matching. A strict `wait absent` is reported as unsupported rather than mapped to Maestro's more lenient `notVisible` condition.
+Export is strict. It writes Maestro YAML for compatible flow actions such as app launch, taps, long press, text input, keyboard dismiss/enter, back, home, text visibility assertions, coordinate swipes, basic scroll, screenshots, and `.ad` `env` directives. `home` exports as `pressKey: Home`, so flows that visit the home screen and reopen the app can be exported. Agent-only inspection or maintenance actions such as `snapshot`, `get`, `record`, `trace`, `settings`, and unsupported selector shapes fail with the source line and command name instead of being silently dropped. Screenshots with compatible `--crop-on` targets export as `cropOn` and require Maestro 2.2.0 or newer. The built-in `replay --maestro` engine does not support `cropOn` yet. Known semantic differences are reported as warnings; for example, `.ad` `fill` exports as `tapOn` plus `inputText`, which may append text in Maestro rather than replacing existing field contents. Native `.ad` `label=` selectors export as Maestro `text:` selectors and warn because Maestro text matching is broader than label-only matching. A strict `wait absent` is reported as unsupported rather than mapped to Maestro's more lenient `notVisible` condition.
 
 ## Troubleshooting
 

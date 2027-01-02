@@ -269,6 +269,7 @@ struct Command: Codable {
   let allowNonHittableCoordinateFallback: Bool?
   let delayMs: Int?
   let textEntryMode: String?
+  var simulatorFieldEdits: Bool? = nil
   let action: String?
   /// `alert accept` only: tap nothing unless the resolved alert is the marked launch confirmation.
   let launchConfirmationOnly: Bool?

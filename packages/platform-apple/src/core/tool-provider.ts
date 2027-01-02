@@ -3,8 +3,13 @@ import {
   coerceExecResult,
   requireExecSuccess,
   runCmd,
+  runCmdBackground,
   runCmdStreaming,
   whichCmd,
+  boundCommandHost,
+  commandDeveloperDir,
+  type ExecBackgroundOptions,
+  type ExecBackgroundResult,
   type ExecOptions,
   type ExecResult,
   commandHostEnvironment,
@@ -108,14 +113,59 @@ function keepWholeLines(tail: string, maxChars: number): string {
   return firstNewline === -1 ? '' : kept.slice(firstNewline + 1);
 }
 
+type SimctlLaunchEnvironment = Pick<ExecOptions, 'env' | 'envOverrides'>;
+
+/** Whether `commandDeveloperDir` names the selection that a child with these options receives. */
+function hostSelectsXcode(options: SimctlLaunchEnvironment | undefined): boolean {
+  const host = boundCommandHost();
+  if (!host) return false;
+  if (options?.env !== undefined && options.env !== host.env) return false;
+  // An override key with an undefined value clears the variable for the child.
+  return !Object.hasOwn(options?.envOverrides ?? {}, 'DEVELOPER_DIR');
+}
+
+/**
+ * The `xcrun` argv for one simctl call. When the selected Xcode's wrapper would only repeat first
+ * launch, `xcrun` runs the binary the wrapper execs, with the `DEVELOPER_DIR` the wrapper exports.
+ */
+async function localSimctlLaunch(
+  args: ScopedSimctlArgs,
+  options?: SimctlLaunchEnvironment,
+): Promise<{ commandArgs: string[]; environment?: Pick<ExecOptions, 'envOverrides'> }> {
+  const wrapped = { commandArgs: [...simctlCommand(args)] };
+  if (!hostSelectsXcode(options)) return wrapped;
+  const { CORE_SIMULATOR_SIMCTL, developerDirWithRedundantFirstLaunch } =
+    await import('./simctl-wrapper.ts');
+  const developerDir = developerDirWithRedundantFirstLaunch(commandDeveloperDir());
+  if (developerDir === undefined) return wrapped;
+  return {
+    commandArgs: [CORE_SIMULATOR_SIMCTL, ...args],
+    environment: { envOverrides: { ...options?.envOverrides, DEVELOPER_DIR: developerDir } },
+  };
+}
+
+/**
+ * Starts a simctl call that outlives its request: a recorder, a log stream or a guest bridge. Under
+ * a scoped provider, which owns its simctl, it keeps the wrapper.
+ */
+export async function startLocalSimctl(
+  command: ScopedSimctlCommand,
+  options: ExecBackgroundOptions,
+): Promise<ExecBackgroundResult> {
+  if (hasScopedAppleToolProvider()) return runCmdBackground('xcrun', command, options);
+  const { commandArgs, environment } = await localSimctlLaunch(simctlCommandArgs(command), options);
+  return runCmdBackground('xcrun', commandArgs, { ...options, ...environment });
+}
+
 /** Stamp `simulator-screenshot-timeout`, preserving exec's own timeout evidence. */
 async function runLocalSimctlCommand(
   args: ScopedSimctlArgs,
-  options?: AppleToolExecOptions,
+  requestedOptions?: AppleToolExecOptions,
 ): Promise<ExecResult> {
-  const commandArgs = [...simctlCommand(args)];
-  if (options?.allowFailure || !isSimctlScreenshotArgs(args)) {
-    return options?.maxStdoutChars === undefined
+  const { commandArgs, environment } = await localSimctlLaunch(args, requestedOptions);
+  const options: AppleToolExecOptions = { ...requestedOptions, ...environment };
+  if (options.allowFailure || !isSimctlScreenshotArgs(args)) {
+    return options.maxStdoutChars === undefined
       ? await runCmd('xcrun', commandArgs, options)
       : await runCmdKeepingStdoutTail(commandArgs, options, options.maxStdoutChars);
   }

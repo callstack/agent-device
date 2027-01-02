@@ -4,5 +4,6 @@ export const WAIT_KIND_VALUES = [
   'ref',
   'selector',
   'absent',
+  'absent-text',
   'stable',
 ] as const;

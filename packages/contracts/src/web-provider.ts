@@ -14,6 +14,12 @@ export type WebScreenshotOptions = {
   surface?: SessionSurface;
 };
 
+export type WebTextEntryOptions = {
+  /** The pause between two typed characters; absent or 0 sends the whole text at once. */
+  delayMs?: number;
+  signal?: AbortSignal;
+};
+
 export type WebSnapshotOptions = {
   interactiveOnly?: boolean;
   depth?: number;
@@ -57,9 +63,9 @@ export type WebProvider = {
   hover?(x: number, y: number, ref?: string): Promise<void>;
   /** Hover a snapshot ref through the provider's own element handle. */
   hoverRef?(ref: string): Promise<void>;
-  fill(x: number, y: number, text: string, options?: { delayMs?: number }): Promise<void>;
-  fillRef?(ref: string, text: string, options?: { delayMs?: number }): Promise<void>;
-  typeText(text: string, options?: { delayMs?: number }): Promise<void>;
+  fill(x: number, y: number, text: string, options?: WebTextEntryOptions): Promise<void>;
+  fillRef?(ref: string, text: string, options?: WebTextEntryOptions): Promise<void>;
+  typeText(text: string, options?: WebTextEntryOptions): Promise<void>;
   scroll(
     direction: ScrollDirection,
     options?: { amount?: number; pixels?: number; durationMs?: number },

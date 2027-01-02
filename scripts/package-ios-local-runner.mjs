@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { portableXctestrunXml, requireSafeRelativePath } from './ios-local-runner-xctestrun.mjs';
 import { isReleaseVersion } from './release-version.mjs';
+import { runnerReleaseAssetStem } from '../packages/apple-runner/src/runner-release-asset.ts';
 import { computeRunnerSourceFingerprint } from '../packages/apple-runner/src/runner-source.ts';
 
 function sha256(file) {
@@ -24,7 +25,7 @@ function requireArm64Bundle(bundle) {
   }
   const executable = requireSafeRelativePath(info.CFBundleExecutable);
   if (executable !== path.basename(executable)) throw new Error(`Invalid executable: ${bundle}`);
-  execFileSync('xcrun', ['lipo', '-verify_arch', 'arm64', path.join(bundle, executable)], {
+  execFileSync('xcrun', ['lipo', path.join(bundle, executable), '-verify_arch', 'arm64'], {
     stdio: 'inherit',
   });
 }
@@ -114,7 +115,8 @@ function stageProducts(stage, { products, realProducts, appPaths, productPaths }
 }
 
 function writeRelease({ version, outputDir, stage, xctestrun, appPaths, manifestFields }) {
-  const stem = `agent-device-ios-local-runner-${version}`;
+  const stem = runnerReleaseAssetStem(version, manifestFields);
+  if (!stem) throw new Error(`No local runner asset for Xcode ${manifestFields.xcodeVersion}`);
   const archivePath = path.resolve(outputDir, `${stem}.tar.gz`);
   const manifestPath = path.resolve(outputDir, `${stem}.manifest.json`);
   fs.mkdirSync(outputDir, { recursive: true });

@@ -34,7 +34,11 @@ const reasonTable = (
 ) => ({ name, relativePath, kind, surfaces });
 
 const REASON_TABLES = [
-  reasonTable('RUNNER_ERROR_CODES', 'packages/apple-runner/src/runner-contract.ts', 'runnerCodes'),
+  reasonTable(
+    'RUNNER_ERROR_CODES',
+    'packages/apple-runner/src/runner-error-codes.ts',
+    'runnerCodes',
+  ),
   reasonTable('PRE_DISPATCH_REFUSAL_REASONS', 'packages/kernel/src/errors.ts', 'table'),
   reasonTable('SCROLL_REASONS', 'packages/contracts/src/scroll-reasons.ts', 'table'),
   reasonTable(

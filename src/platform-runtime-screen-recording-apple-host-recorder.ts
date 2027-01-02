@@ -20,10 +20,11 @@ const IDENTITY_POLL_MS = 25;
 const IDENTITY_TIMEOUT_MS = 2_000;
 const UNPUBLISHED_STOP_GRACE_MS = 5_000;
 
-// A host recorder keeps the command it was started with, except that `xcrun simctl` execs `simctl`.
+// A host recorder keeps the command it was started with, except that `xcrun` execs the `simctl` it
+// was given, by name or by path.
 const appleHostRecorderCommandMatches: ManagedProcessCommandMatcher = (persisted, observed) => {
   if (persisted === observed) return true;
-  const xcrunArgs = /^(?:\S*\/)?xcrun simctl (.+)$/.exec(persisted)?.[1];
+  const xcrunArgs = /^(?:\S*\/)?xcrun (?:\S*\/)?simctl (.+)$/.exec(persisted)?.[1];
   const simctlArgs = /^(?:\S*\/)?simctl (.+)$/.exec(observed)?.[1];
   return (
     xcrunArgs !== undefined &&

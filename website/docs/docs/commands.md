@@ -392,6 +392,7 @@ Exact behavior: `agent-device help close`.
 - ADB-backed Android: `open settings --relaunch` restarts the app that the intent opened. It fails when the intent matches more than one activity.
 - `close` stops the local Apple simulator or Android emulator that session's `open` booted, and reports it in `data.shutdown` — the same field `close --shutdown` reports. A device that was already running when the session opened keeps running unless you pass `--shutdown`. For an Apple simulator, the proof that `open` booted it is that open's own boot step performed the boot. When something else booted the simulator first, such as a concurrent `xcrun simctl boot`, plain `close` leaves it running and reports `boot-owner-unverified` in `warnings`. For an Android emulator, that stop is owed to the emulator process the session's `open` launched, which `close` checks first; when that process is gone or the host cannot answer for it, plain `close` leaves the emulator running and reports why in `warnings`. `close --shutdown` skips that check and stops the emulator anyway, then confirms the process its `open` launched exited; when the session recorded no emulator process, such as a session on an already-running emulator, there is no process to confirm and the command returns once the device was asked to stop. A daemon whose policy denies `device-shutdown` stops nothing: `close --shutdown` fails with `UNAUTHORIZED` and `error.details.reason: DAEMON_POLICY_DENIED`, and a plain `close` succeeds and says in `warnings` that it left the device running. Plain `close` never stops a physical or provider-owned device. Explicit provider shutdown follows the provider release action; with [Limrun](/docs/limrun), it can delete an instance.
 - When `close` or `open --relaunch` runs `am force-stop` on ADB-backed Android, it checks that the app has left the foreground before and after waiting for its stopped processes to exit. Each of these three waits has its own 10-second polling deadline. A foreground probe already in flight can finish after its deadline, so the command can take longer. If a wait expires, the command fails with `android-app-close-timeout`. If the command cannot list the app's processes, it fails with `android-process-probe-unavailable`. If that happens before the stop, the app keeps running. If `adb devices` returns a valid list that omits the session’s serial, plain `close` can still end that local session and release its claim. An empty list counts if ADB returned it successfully.
+- On ADB-backed Android, closing an app force-stops it and can cancel its alarms, even if it was already running. Android does not restore them when the app opens again; the app has to set them again. To keep the app running, never open it by name in that session: run `open` without an app, then a plain `close`.
 - To diagnose an Android foreground-close timeout (`details.phase: foreground`), inspect `details.foregroundObservations` and `details.initialProcessCount` in the JSON error. The observations retain at most the last five probes: `startMs` and `endMs` are milliseconds from the start of the foreground check, `remainingMs` is the budget left when the probe ends, and `result` is `target`, `other`, or `unknown`. The process count is read before force-stop. In the [session request log](/docs/sessions#find-a-sessions-logs-and-artifacts), the `android_close_foreground_fence` diagnostic records this history as `data.observations` with `data.initialProcessCount`. If a foreground probe throws, that diagnostic also retains the history with an `error` result for the failed probe; the command reports the probe failure.
 - On HarmonyOS, `open` reads the foreground app after the launch dispatch, for up to 5 seconds. When the opened app never holds the foreground, the open succeeds and `warnings` name it `open-not-foreground` with the app that holds the foreground, or the fact that no mission is foreground. A lock screen is a typical cause: unlock the device, then run the open again. When no read of the mission list succeeds in that budget, the warning says the probe could not read the device instead, and claims nothing about the app: check the device connection.
 - If a session holds a device claim and `close` cannot confirm its remaining cleanup, it keeps the session and its claim. Run `close` again with the same options to release the device, without `--save-script` if the first attempt saved the script. The same applies when `open --relaunch` cannot confirm its effects.
@@ -861,7 +862,7 @@ agent-device prepare ios-runner --platform ios --timeout 240000
 - CI may cache `~/.agent-device/apple-runner/derived` when the cache key includes the exact agent-device package contents and Xcode version. agent-device rebuilds a cached runner whose files changed, and trims old cache entries; see `AGENT_DEVICE_IOS_RUNNER_CACHE_KEEP` in [Configuration](/docs/configuration#supported-environment-variables).
 - `runner_cache_uncertifiable` means the build products could not be verified. Point `AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH` at a plain directory you own, or follow the error hint.
 - `~/.agent-device/ios-runner` belongs to older versions. Delete it once no older version runs.
-- On Apple silicon with Xcode 27.x, a stable release can download a matching iOS Simulator runner on the first launch without a local runner cache. If the download is unavailable or the exact Xcode and SDK builds differ, the CLI builds locally.
+- On Apple silicon with Xcode 26.2 or later, or 27.x, a stable release can download a matching iOS Simulator runner on the first launch without a local runner cache. If the download is unavailable or the exact Xcode and SDK builds differ, the CLI builds locally.
 - Runner build and start output goes to the session's `runner.log`. `daemon.log` covers daemon startup.
 
 ## TV targets
@@ -1106,7 +1107,7 @@ Exact behavior: `agent-device help audit`.
 Wait for a duration, text, selector, strict absence, or stable UI.
 
 ```bash
-agent-device wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs] [--timeout <ms>]
+agent-device wait <ms>|text <text>|@ref|<selector>|absent text <text> [timeoutMs]|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs] [--timeout <ms>]
 ```
 
 Also accepts: [common options](#common-options): `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
@@ -1289,6 +1290,10 @@ agent-device gesture tap 80 300 200 450 --count 20 --pause-ms 100 # repeated two
 
 A successful `click` or `press` means the action was sent to where the command found the target. It does not confirm that the element received it or that the screen changed. When the next step depends on it, add `--verify` (reports `changedFromBefore`), add `--settle` (returns the diff once the UI goes quiet), or follow with `wait <selector>`. Before you retry a failed interaction, see [Retry after a failed command](#retry-after-a-failed-command).
 
+With `--verify`, `evidence.changedFromBefore` can be `true` even when the digest stays the same. The digest covers node types, labels and identifiers. Verification also compares the `checked`, `selected` and `enabled` states that the snapshot reports. It compares `value` only outside text fields. A surface transition reports `true` without comparing nodes. Without a baseline, the field is absent.
+
+A switch flip counts when `checked` changes. A slider movement counts when the snapshot reports a new `value`. Android snapshots report `value` only for text fields, so moving a slider alone can leave `changedFromBefore` at `false`. An unrelated change such as a progress bar advancing can also give `true`.
+
 `--settle` reads the tree in the same view as the refs you last read: the full tree after `snapshot`, the interactive view after `snapshot -i`.
 
 On iOS Simulator, the default simulator snapshot includes the prediction strip in the measured keyboard area when it sits directly above the keys. A press by ref or selector on a row behind the strip fails with `tap_keyboard_occludes_target`. A raw-coordinate press still dispatches. If the last snapshot places the point behind the keyboard and outside its known controls, the command warns you.
@@ -1327,7 +1332,7 @@ agent-device fill <x> <y> <text> | fill <@ref|selector> <text> | fill <x y|@ref|
 
 | Option | What it does |
 | --- | --- |
-| `--delay-ms <ms>` | Delay between typed characters |
+| `--delay-ms <ms>` | Delay between typed characters. Android sends text in bulk; for a one-time code split into boxes, type from the first box with 50. |
 | `--record-as <VAR>` | Fill: send the live text but publish ${VAR} in an armed .ad recording |
 | `--text-stdin` | Fill: read the text from stdin (max 64 KiB, one trailing newline removed) instead of argv |
 | `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
@@ -1350,7 +1355,7 @@ agent-device type <text> [--delay-ms <ms>]
 
 | Option | What it does |
 | --- | --- |
-| `--delay-ms <ms>` | Delay between typed characters |
+| `--delay-ms <ms>` | Delay between typed characters. Android sends text in bulk; for a one-time code split into boxes, type from the first box with 50. |
 
 Supported targets: [Type into the focused field](/docs/capabilities#interact-with-the-app).
 
@@ -1360,7 +1365,8 @@ Exact behavior: `agent-device help type`.
 
 - `fill` replaces the field value. `type` appends to the focused field: use `fill @ref "text"` to target a field, or `press @ref` then `type "text"`.
 - On an iOS simulator, `type "Now"` appends text to the focused reply field in an expanded notification. Press Send separately. If `type` detects an expanded notification but cannot confirm reply focus, it returns `TEXT_INPUT_NOT_FOCUSED` without typing or activating the app.
-- Use plain `fill` or `type` first. Add `--delay-ms` only when a debounced or search-as-you-type field misses characters.
+- On Android with ADB shell or the test IME, a split one-time code can lose digits before focus moves to the next box. Focus the first box (for example, `agent-device press 'id="otp-1"'`), then run `agent-device type 428193 --delay-ms 50`. `fill` can fail verification when no single box holds the full code.
+- Use plain `fill` or `type` first. Add `--delay-ms` only for split code boxes, or for a debounced or search-as-you-type field that misses characters.
 - `fill --text-stdin` keeps a secret out of process arguments. Pipe it with `printf %s`. Output shows the value as `${VAR}` with `--record-as <VAR>`, and as `[REDACTED]` otherwise. While script recording is armed, pass `--record-as <VAR>` or `--no-record`. Batch steps do not accept `--text-stdin`.
 - `--text-stdin` and `--record-as` keep the text out of agent-device's own output and scripts. On iOS, XCTest's own logs and `.xcresult` bundle can still hold typed text, so use test-only credentials. See [Security and trust](/docs/security-trust).
 - On iOS, a masked field that shows as many bullets as its placeholder can look empty after a failed clear, so `fill` can type next to the old text. Check the field after you fill a secure field.

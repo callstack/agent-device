@@ -36,6 +36,7 @@ import {
 } from '@agent-device/platform-android/mechanics';
 import { reconnectLimrunAppLogReader } from './app-log-reconnect.ts';
 import { attachedLimrunInstanceId } from './device.ts';
+import { createInstanceClient as createAndroidInstanceClient } from '@limrun/api/instance-client';
 import { createInstanceClient as createIosInstanceClient } from '@limrun/api/ios-client';
 import type {
   LimrunAdbCommandOptions,
@@ -363,6 +364,17 @@ test('releases a reader acquired after reconnect cancellation', async () => {
   ).rejects.toThrow('recovery ended');
   expect(dispose).toHaveBeenCalledOnce();
   expect(iosClient.disconnect).toHaveBeenCalledOnce();
+});
+
+test('names an attached Android instance that refuses the reconnect', async () => {
+  vi.mocked(createAndroidInstanceClient).mockRejectedValueOnce(new Error('refused'));
+  await expect(
+    reconnectLimrunAppLogReader({
+      instances: { android: { ...ATTACHED_ACCESS, adbUrl: 'wss://attached.example/adb' } },
+      descriptor: { ...attachedDescriptor(), platform: 'android' },
+      dependencies: iosDependencies,
+    }),
+  ).rejects.toMatchObject({ details: { reason: 'limrun_attach_unanswered' } });
 });
 
 test('disconnects the acquired iOS client when reader construction fails', async () => {

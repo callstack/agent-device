@@ -1,3 +1,4 @@
+import { formatDivergenceActionLabel } from '@agent-device/ad-script';
 import type { Selector } from './internal/parse.ts';
 import {
   checkElementTargetArgs,
@@ -32,6 +33,7 @@ import { matchesWaitText } from './internal/node.ts';
 import {
   findAmbiguousMatchMessage,
   findBestMatchesByLocator,
+  isNonTypingFind,
   checkFindArgs,
   isReadOnlyFindAction,
   narrowFindMatches,
@@ -74,6 +76,7 @@ export {
   evaluateIsPredicate,
   findAmbiguousMatchMessage,
   findBestMatchesByLocator,
+  formatReplayReportActionLabel,
   isReadOnlyFindAction,
   narrowFindMatches,
   isRoleHintWord,
@@ -259,3 +262,16 @@ function validateSelectorExpression(expression: string): void {
 
 export { SELECTOR_RESOLUTION_POLICIES } from './internal/resolution-policy.ts';
 export type { SelectorResolutionPolicy } from './internal/resolution-policy.ts';
+
+/** The step label of a replay failure. After its query, a `find` shows only an action that types nothing. */
+function formatReplayReportActionLabel(action: {
+  command: string;
+  positionals: readonly string[];
+}): string {
+  const { command, positionals } = action;
+  if (command !== 'find' || isNonTypingFind(positionals)) {
+    return formatDivergenceActionLabel(action);
+  }
+  const target = positionals.slice(0, splitFindLocator(positionals).queryIndex + 1);
+  return `${formatDivergenceActionLabel({ command, positionals: target })} <text>`;
+}

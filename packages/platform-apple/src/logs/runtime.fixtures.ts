@@ -37,8 +37,12 @@ export function hostFixture(
   let markerReads = 0;
   const startProcess: AppLogRuntimeHost['processes']['start'] = vi.fn(async (request, signal) => {
     const { command } = request;
-    if (command.kind !== 'host') throw new Error('Expected an Apple host command');
-    backgroundCommands.push([command.request.executable, ...command.request.args]);
+    if (command.kind === 'android-adb') throw new Error('Expected an Apple command');
+    backgroundCommands.push(
+      command.kind === 'host'
+        ? [command.request.executable, ...command.request.args]
+        : ['xcrun', ...command.command],
+    );
     if (options.failProcessStart) throw new Error('start failed');
     if (options.startProcess) return await options.startProcess(request, signal);
     return {

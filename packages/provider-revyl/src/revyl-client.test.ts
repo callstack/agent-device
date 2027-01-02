@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { REVYL_DEFAULT_BACKEND_URL } from './credentials.ts';
 import {
@@ -175,6 +175,56 @@ test('a status that left the verdict unknown says so in the hint', async () => {
   );
 });
 
+test('a device read that fails never warns that an action may have landed', async () => {
+  const client = clientResponding((call) => {
+    if (call === 0) return jsonError(500, 'worker failed');
+    throw new DOMException('timed out', 'TimeoutError');
+  });
+  await assert.rejects(
+    async () => await client.captureWorkerScreenshot('run-1'),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'provider-unconfirmed' &&
+      error.details?.hint === undefined,
+  );
+
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+  try {
+    await assert.rejects(
+      async () => await client.getWorkerHealth('run-1'),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.message.includes('got no response within') &&
+        error.details?.hint === undefined,
+    );
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
+test('an install status that fails still warns that the install may have landed', async () => {
+  const client = clientResponding(() => jsonError(504, 'gateway timeout'));
+  await assert.rejects(
+    async () => await client.getInstallStatus('run-1', 'install-1'),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'provider-unconfirmed' &&
+      typeof error.details.hint === 'string' &&
+      error.details.hint.includes('may have landed'),
+  );
+});
+
+test('a health read outlasts one short network failure', async () => {
+  let attempts = 0;
+  const client = clientResponding(() => {
+    attempts += 1;
+    if (attempts === 1) throw new TypeError('fetch failed');
+    return jsonResponse({ device_connected: true });
+  });
+  assert.deepEqual(await client.getWorkerHealth('run-1'), { device_connected: true });
+  assert.equal(attempts, 2);
+});
+
 test('replays a retried GET and never a side-effecting action', async () => {
   let attempts = 0;
   const client = clientResponding(() => {
@@ -234,7 +284,8 @@ test('a readiness read answers the polling loop on its first attempt', async () 
   // The readiness loop owns the poll beat and the deadline, so a transport replay in front of these
   // two would hide Revyl's not-ready answer and stall the very wait being polled for.
   for (const read of [
-    async (client: RevylClient) => await client.getWorkerHealth('run-1'),
+    async (client: RevylClient) =>
+      await client.getWorkerHealth('run-1', undefined, { retry: false }),
     async (client: RevylClient) => await client.getWorkerConnection('run-1'),
   ]) {
     let attempts = 0;

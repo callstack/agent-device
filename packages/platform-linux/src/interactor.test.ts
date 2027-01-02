@@ -4,6 +4,11 @@ import { createLinuxHostStub } from './toolbox.fixtures.ts';
 import { createLinuxInteractor } from './interactor.ts';
 import { createLinuxToolProvider } from './tool-provider.ts';
 import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
+import {
+  type AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
 
 function host(
   tools: readonly string[] = ['xdotool'],
@@ -40,6 +45,35 @@ test('the Linux interactor routes alternate buttons to the alternate-button rout
     ['xdotool', ['click', '2']],
   ]);
 });
+
+test.each(['type', 'fill'] as const)(
+  'the Linux interactor stops %s between runs when the request is canceled',
+  async (method) => {
+    const controller = new AbortController();
+    const reason = createRequestCanceledError({ requestId: 'request-1' });
+    const stub = createLinuxHostStub({
+      env: { PATH: '/usr/bin', XDG_SESSION_TYPE: 'x11' },
+      tools: ['xdotool'],
+      respond: (_cmd, args) => {
+        if (args[0] === 'type') controller.abort(reason);
+        return {};
+      },
+    });
+    const provider = createLinuxToolProvider(stub.toolbox);
+    const interactor = createLinuxInteractor(stub.toolbox, provider, { signal: controller.signal });
+    const text = 'a'.repeat(100);
+
+    await assert.rejects(
+      method === 'type' ? interactor.type(text) : interactor.fill(10, 20, text),
+      (error: AppError) =>
+        isRequestCanceledError(error) &&
+        error.details?.requestId === 'request-1' &&
+        error.details.dispatchedSteps === 1,
+    );
+    assert.equal(stub.commands.filter(({ args }) => args[0] === 'type').length, 1);
+    assert.equal(reason.details?.dispatchedSteps, undefined);
+  },
+);
 
 test('the Linux interactor executes a planned fling as one drag with the resolved duration', async () => {
   const { stub, interactor } = host();

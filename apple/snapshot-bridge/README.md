@@ -18,7 +18,7 @@ UTF-8 JSON object
 ```
 
 The host owns all target identity, bounds, deadlines, and lifecycle decisions.
-A successful response carries only a bounded raw tree, the target pid and its
+A successful tree response carries only a bounded raw tree, the target pid and its
 start time, truncation, and protocol/source versions. A refusal carries the target pid, a
 typed error kind and code, and, for a running surface host, the
 `surfaceHostExecutable` it found. It does not expose an HTTP route or a public
@@ -100,6 +100,19 @@ If no live process has the target pid, the reader answers the request, and the h
 A tree carries the start time as `processStartTime`.
 The host verifies the first read of a target generation with `ps`, and then sends that start time with each later read of the generation.
 A tree that carries the expected start time needs no `ps` after it.
+
+## Local point reads
+
+The host sends `hitTest` only to a live local guest that has verified the process for a tree read.
+The host checks the simulator set, PID and generation against that bridge.
+The guest reads the process start time before the point read and again after it. Both must match the verified start time.
+It checks registered system surface hosts, the full-screen foreground owner and the display before and after the read.
+It accepts only upright portrait (`rot0`) and landscape (`rot90` or `rot270`). It refuses a foreign receiver or multiple built-in panels.
+It returns one element or a null hit.
+Only a non-null landscape hit includes the rotation and panel point.
+The generation identifies a process, not a screen. Callers must check that the tree was accepted and is still current.
+A plain overlay can intercept touches while AXRuntime still names the element below it.
+This read sends no input. The hosted reader does not accept this request.
 
 ## Foreground ownership
 
