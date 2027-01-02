@@ -507,6 +507,30 @@ test('only the first comparison can use the complete launch tree, never the live
   await route.shutdown();
 });
 
+test('an unpresentable launch sample falls through to a fresh capture', async () => {
+  const host = bridgePresentingHost();
+  const source = sourceReturning(bridgeAcquisition());
+  const route = createAppleSnapshotRoute(host, {
+    source,
+    targets: targetsResolvedBy(async () => target),
+  });
+  const signal = new AbortController().signal;
+  const { captureSnapshot } = bindAppleSnapshotRuntime(
+    host,
+    { device: ios, signal, appBackend: 'xctest' },
+    route,
+  );
+  await route.awaitObservable(ios, input.options.appBundleId, signal);
+  vi.mocked(host.snapshot.presentIosAcquisition).mockRejectedValueOnce(new Error('invalid sample'));
+  await captureSnapshot({
+    firstScreenBaseline: true,
+    options: { ...input.options, interactiveOnly: true },
+  });
+  expect(source.acquire).toHaveBeenCalledTimes(2);
+  expect(host.snapshot.presentIosAcquisition).toHaveBeenCalledTimes(2);
+  await route.shutdown();
+});
+
 test.each([true, false])(
   'capture uses the live route when the sample cannot serve the request (interactive %s)',
   async (interactiveOnly) => {

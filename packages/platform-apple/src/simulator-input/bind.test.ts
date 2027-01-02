@@ -495,6 +495,8 @@ test('launch preparation has no target and failed preparation does not authorize
     lifetime,
   );
   expect(captureForegroundOwner).not.toHaveBeenCalled();
-  await expect(b.tapPoint(tap)).rejects.toMatchObject({ details: { dispatched: 'no' } });
+  await expect(b.tapPoint(tap)).rejects.toMatchObject({
+    details: { reason: 'simulator_press_unproven', dispatched: 'no' },
+  });
   expect(sendSimulatorContact).not.toHaveBeenCalled();
 });

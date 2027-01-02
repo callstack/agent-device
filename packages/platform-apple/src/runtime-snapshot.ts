@@ -74,6 +74,22 @@ export function bindAppleSnapshotRuntime(
     const signal = captureSnapshotSignal(request.signal, input);
     return await route.captureForegroundOwner(request.device, input, signal);
   };
+  async function compareLaunch(
+    route: AppleSnapshotRoute,
+    input: CaptureSnapshotInput,
+    signal: AbortSignal,
+  ) {
+    const options = launchComparisonOptions(input);
+    if (!options?.appBundleId) return;
+    const sample = await route.takeLaunchBaseline?.(request.device, options.appBundleId, signal);
+    if (!sample) return;
+    try {
+      return await host.snapshot.presentIosAcquisition(sample, options);
+    } catch {
+      signal.throwIfAborted();
+      return undefined;
+    }
+  }
   const captureSnapshot = async (input: CaptureSnapshotInput) => {
     if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
     if (input.options?.observeOnly === true) {
@@ -100,10 +116,9 @@ export function bindAppleSnapshotRuntime(
       return await runnerSnapshot(input, { code: 'no-bridge-route' });
     }
     const signal = captureSnapshotSignal(request.signal, input);
-    const options = nativeOnly ? launchComparisonOptions(input) : undefined;
-    if (options?.appBundleId) {
-      const sample = await route.takeLaunchBaseline?.(request.device, options.appBundleId, signal);
-      if (sample) return host.snapshot.presentIosAcquisition(sample, options);
+    if (nativeOnly) {
+      const sample = await compareLaunch(route, input, signal);
+      if (sample) return sample;
     }
     return await route.capture(request.device, input, signal, runnerSnapshot);
   };
