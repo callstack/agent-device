@@ -165,8 +165,6 @@ static BOOL selectForReplacement(id field, int pid, NSDictionary *identity, NSRa
   SEL select = sel_registerName("setSelectedTextRange:");
   if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, identity) || nowMs() >= deadline) return NO;
   ((void (*)(id, SEL, NSRange))objc_msgSend)(field, select, range);
-  const double limit = nowMs() + 350;
-  while (!NSEqualRanges(selectionOf(field), range) && nowMs() < limit && !inputStopped()) usleep(10000);
   // Even an unconfirmed selection can change the field. The caller must report possible dispatch.
   return YES;
 }
@@ -222,9 +220,10 @@ static Outcome sendFieldText(NSDictionary *plan, double deadline) {
     range = NSMakeRange(0, value.length);
     if (!selectForReplacement(field, pid, identity, range, deadline)) return refused;
     selected = YES;
-    if (ambiguous && NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) {
-      value = @"";
-      range = NSMakeRange(0, 0);
+    const double limit = nowMs() + 350;
+    while (!NSEqualRanges(selectionOf(field), range)) {
+      if (nowMs() >= limit || inputStopped()) return uncertain;
+      usleep(10000);
     }
   }
   // Secure fields can drop a multi-character Unicode event. Confirm each character

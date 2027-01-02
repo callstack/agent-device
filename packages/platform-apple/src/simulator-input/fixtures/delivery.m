@@ -21,9 +21,14 @@ static dispatch_semaphore_t reading, resumeRead;
 @property uint64_t traits;
 @property(copy) NSString *axIdentifier;
 @property(copy) NSString *value;
-@property NSRange selectedTextRange;
+@property NSUInteger selections;
 @end
 @implementation TestField
+- (NSRange)selectedTextRange { return NSMakeRange(0, 0); }
+- (void)setSelectedTextRange:(NSRange)range {
+  assert(range.length == self.value.length);
+  self.selections++;
+}
 - (id)uiElement { return self; }
 - (CFTypeRef)axElement { return NULL; }
 @end
@@ -103,6 +108,19 @@ static void verifyFieldIdentity(void) {
   Outcome result = sendFieldText(clear, nowMs() + 100);
   assert([result.delivery isEqual:@"none"]);
   assert([result.failure.reason isEqual:@"clear-placeholder-ambiguous"]);
+  // The caret stays at zero even after the selection request. No HID client
+  // is installed here, so attempting an edit would fail the fixture.
+  int host[2], saved = dup(STDIN_FILENO);
+  assert(saved >= 0 && pipe(host) == 0);
+  assert(dup2(host[0], STDIN_FILENO) == STDIN_FILENO);
+  NSDictionary *fill = @{@"expectedPid": @42, @"fill": identity, @"text": @"new"};
+  Outcome pending = sendFieldText(fill, nowMs() + 100);
+  assert(dup2(saved, STDIN_FILENO) == STDIN_FILENO);
+  close(saved);
+  close(host[0]);
+  close(host[1]);
+  assert(field.selections == 1 && [pending.delivery isEqual:@"unconfirmed"]);
+  assert([pending.failure.reason isEqual:@"edit-unconfirmed"]);
   field.pid = 43;
   assert(!focusedField(42, identity));
   field.pid = 42;

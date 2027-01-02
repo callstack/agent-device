@@ -1509,6 +1509,9 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `typing-unproven` | The simulator could not verify the focused field and selection before typing. |
+| `edit-unconfirmed` | A selection or edit may have reached the field. Check the field before trying again. |
+| `keyboard_press_unavailable` | The simulator could not verify the focused field before sending the key. |
 | `clear-placeholder-ambiguous` | AX could not distinguish a placeholder from a real value. |
 | `secure-edit-failed` | A secure edit failed. Do not copy any helper diagnostics into the error. |
 | `simulator-contact-not-local` | The contact requires a local simulator. |
