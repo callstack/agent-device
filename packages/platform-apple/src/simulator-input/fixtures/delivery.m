@@ -1,0 +1,269 @@
+#import <Foundation/Foundation.h>
+// The macOS Apple Event registry already declares typeText.
+#define typeText simulatorTypeText
+#define main simulatorInputMain
+#import "SimulatorInput.m"
+#undef main
+#undef typeText
+#include <assert.h>
+
+static dispatch_semaphore_t reading, resumeRead;
+
+@interface AXElement : NSObject
+@end
+@implementation AXElement
++ (id)primaryApp {
+  dispatch_semaphore_signal(reading);
+  dispatch_semaphore_wait(resumeRead, DISPATCH_TIME_FOREVER);
+  return nil;
+}
+@end
+
+@interface TestDisplay : NSObject
+@property long displayType;
+@property(copy) NSString *currentOrientation;
+@property(copy) NSString *nextOrientation;
+@end
+@implementation TestDisplay
+- (void)update { self.currentOrientation = self.nextOrientation; }
+@end
+
+@interface Occurrence : NSObject
+@property int pid;
+@property NSInteger kind;
+@property uint64_t touchIdentifier;
+@end
+@implementation Occurrence
+@end
+
+static CFTypeRef property(CFTypeRef service, CFStringRef key) {
+  NSDictionary *properties = (__bridge NSDictionary *)service;
+  return CFBridgingRetain(properties[(__bridge NSString *)key]);
+}
+
+static CFTypeRef registryID(CFTypeRef service) {
+  return (__bridge CFTypeRef)((__bridge NSDictionary *)service)[@"registryID"];
+}
+
+static int failOnce(CFTypeRef element, long attribute, CFTypeRef *value) {
+  (void)element, (void)attribute, (void)value;
+  assert(atomic_load(&shared.askedAt) > 0);
+  atomic_store(&finished, true);
+  return -25204;
+}
+
+int main(void) {
+  @autoreleasepool {
+    TestDisplay *display = [TestDisplay new];
+    TestDisplay *secondary = [TestDisplay new];
+    assert(!displayRefusal(display, @[display]));
+    assert(displayRefusal(display, @[]));
+    assert(displayRefusal(nil, @[display]));
+    assert(displayRefusal(display, @[display, [NSObject new]]));
+    assert(displayRefusal(display, @[display, secondary]));
+    assert(displayRefusal(display, @[secondary, display]));
+    assert(displayRefusal(display, @[secondary]));
+    secondary.displayType = 1;
+    assert(!displayRefusal(display, @[display, secondary]));
+    assert(!displayRotation([NSObject new]));
+    assert(![@"rot0" isEqual:displayRotation(display)]);
+    for (NSString *rotation in @[@"rot0", @"rot90", @"rot180", @"rot270", @"unknown", @"rot0"]) {
+      display.nextOrientation = rotation;
+      assert([@"rot0" isEqual:displayRotation(display)] == [rotation isEqual:@"rot0"]);
+      assert([@"rot90" isEqual:displayRotation(display)] == [rotation isEqual:@"rot90"]);
+      assert([@"rot270" isEqual:displayRotation(display)] == [rotation isEqual:@"rot270"]);
+    }
+
+    copyAttribute = failOnce;
+    watchApp((void *)CFBridgingRetain([NSObject new]));
+    assert(atomic_load(&shared.failedReads) == 1 && atomic_load(&shared.answers) == 0);
+    assert(atomic_load(&shared.askedAt) == -1);
+
+    assert(supportsLegacyTouch((NSOperatingSystemVersion){26, 2, 0}));
+    assert(supportsLegacyTouch((NSOperatingSystemVersion){26, 5, 0}));
+    assert(!supportsLegacyTouch((NSOperatingSystemVersion){26, 4, 0}));
+    assert(!supportsLegacyTouch((NSOperatingSystemVersion){27, 0, 0}));
+    hid.copyServiceProperty = property;
+    hid.getServiceRegistryID = registryID;
+    NSDictionary *integrated = @{@"PrimaryUsagePage": @13, @"PrimaryUsage": @4,
+      @"Built-In": @1, @"DisplayIntegrated": @1, @"registryID": @27};
+    assert(touchscreenSender(@[integrated], nil) == 27);
+    assert(!touchscreenSender(@[integrated], @"main"));
+    NSMutableDictionary *second = integrated.mutableCopy;
+    second[@"Transport"] = @"CoreDevice";
+    second[@"registryID"] = @42;
+    assert(!touchscreenSender(@[integrated, second], nil));
+    assert(!touchscreenSender(@[second, integrated], nil));
+    [second removeObjectForKey:@"registryID"];
+    assert(!touchscreenSender(@[second, integrated], nil));
+    second[@"registryID"] = @42;
+    second[@"Built-In"] = @0;
+    assert(!touchscreenSender(@[second], nil));
+    second[@"displayUUID"] = @"panel";
+    assert(touchscreenSender(@[integrated, second], @"panel") == 42);
+    assert(!touchscreenSender(@[integrated, second], @"wrong"));
+    NSDictionary *boot = @{@"Transport": @"CoreDevice", @"Built-In": @1};
+    assert(servesDisplay((__bridge CFTypeRef)boot, nil));
+    assert(!servesDisplay((__bridge CFTypeRef)boot, @"main"));
+    assert(!servesDisplay((__bridge CFTypeRef)@{@"Built-In": @1}, nil));
+    assert(!servesDisplay((__bridge CFTypeRef)@{@"Transport": @"CoreDevice"}, nil));
+    NSMutableDictionary *panel = boot.mutableCopy;
+    panel[@"DisplayIntegrated"] = @0;
+    assert(!servesDisplay((__bridge CFTypeRef)panel, nil));
+    panel[@"DisplayIntegrated"] = @1;
+    assert(servesDisplay((__bridge CFTypeRef)panel, nil));
+    panel[@"displayUUID"] = @"main";
+    assert(!servesDisplay((__bridge CFTypeRef)panel, nil));
+    assert(!servesDisplay((__bridge CFTypeRef)panel, @"other"));
+    assert(servesDisplay((__bridge CFTypeRef)panel, @"main"));
+
+    atomic_store(&shared.expected, 42);
+    atomic_store(&shared.front, 42);
+    atomic_store(&shared.frontAt, 1000);
+    assert(frontDelayMs(1035) == 5 && frontDelayMs(1045) == 0);
+    assert(!admitFront(50).reason);
+    assert([admitFront(80).reason isEqual:@"foreground-unproven"]);
+    atomic_store(&shared.front, 43);
+    assert([admitFront(1).reason isEqual:@"foreground-changed"]);
+    atomic_store(&shared.front, 42);
+
+    frontDone = dispatch_semaphore_create(0);
+    reading = dispatch_semaphore_create(0);
+    resumeRead = dispatch_semaphore_create(0);
+    atomic_store(&finished, false);
+    atomic_store(&shared.frontAt, nowMs() - 150);
+    assert(start(watchFront, NULL));
+    dispatch_semaphore_wait(reading, DISPATCH_TIME_FOREVER);
+    Failure stale = stopReason(nowMs());
+    assert([stale.reason isEqual:@"foreground-unproven"]);
+    stopWatchers((Outcome){.delivery = @"cancelled", .failure = stale});
+    assert(watcherCount == 1 && atomic_load(&finished));
+    dispatch_semaphore_signal(resumeRead);
+    assert(!pthread_join(watchers[--watcherCount], NULL));
+    atomic_store(&shared.front, 42);
+    atomic_store(&shared.frontAt, nowMs());
+    assert(!stopReason(nowMs()).reason);
+    atomic_store(&shared.front, 43);
+    assert([stopReason(nowMs()).reason isEqual:@"foreground-changed"]);
+
+    DeliveryObserver *listener = [DeliveryObserver new];
+    shared.fingers = 2;
+    atomic_store(&shared.expected, 42);
+    atomic_store(&shared.observing, true);
+    reportsTouchDown = YES;
+    [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
+    assert(!atomic_load(&shared.lifted));
+    Occurrence *event = [Occurrence new];
+    event.pid = 42;
+    event.kind = 1;
+    event.touchIdentifier = 90;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!atomic_load(&shared.allDown));
+    event.touchIdentifier = 80;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(atomic_load(&shared.allDown));
+    atomic_store(&shared.lifting, true);
+    event.kind = 2;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    event.touchIdentifier = 70;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!atomic_load(&shared.lifted));
+    event.touchIdentifier = 90;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(atomic_load(&shared.lifted));
+
+    shared.hand = (ContactReceipts){0};
+    atomic_store(&shared.lifted, false);
+    atomic_store(&shared.allDown, false);
+    atomic_store(&shared.lifting, false);
+    event.kind = 1;
+    event.touchIdentifier = 0;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!atomic_load(&shared.allDown));
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(atomic_load(&shared.allDown));
+    event.kind = 2;
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!shared.hand.anonymousLifts);
+    atomic_store(&shared.lifting, true);
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(!atomic_load(&shared.lifted));
+    [listener touchDeliveryDidObserveOccurrence:event];
+    assert(atomic_load(&shared.lifted));
+    shared.hand = (ContactReceipts){0};
+    atomic_store(&shared.lifting, false);
+    atomic_store(&shared.lifted, false);
+    atomic_store(&shared.allDown, false);
+    reportsTouchDown = NO;
+    [listener touchUpOccuredForIdentifier:0 detached:NO context:0 pid:42];
+    assert(shared.hand.anonymousLifts == 0);
+    atomic_store(&shared.lifting, true);
+    [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:13];
+    assert(!atomic_load(&shared.lifted) && atomic_load(&shared.stranger) == 13);
+    atomic_store(&shared.stranger, 0);
+    [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
+    [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
+    assert(!atomic_load(&shared.lifted));
+    [listener touchUpOccuredForIdentifier:8 detached:NO context:0 pid:42];
+    assert(atomic_load(&shared.lifted) && !atomic_load(&shared.allDown));
+
+    size_t count = 0;
+    CGSize screen = CGSizeMake(390, 844);
+    Position left = panelPosition(230.25, 115.75, screen, @"rot90");
+    Position right = panelPosition(230.25, 115.75, screen, @"rot270");
+    assert(left.x == 115.75 && left.y == 613.75);
+    assert(right.x == 274.25 && right.y == 230.25);
+    NSMutableDictionary *tapPlan = [@{@"points":@[@[@0,@10,@20],@[@20,@10,@20]], @"expectedPid":@13, @"settled":@NO} mutableCopy];
+    ContactFrame *plainTap = parsePlan(tapPlan, screen, &count);
+    assert(plainTap && count == 2);
+    free(plainTap);
+    NSMutableDictionary *rotated = [tapPlan mutableCopy];
+    rotated[@"rotation"] = @"rot90";
+    ContactFrame *tap = parsePlan(rotated, screen, &count);
+    assert(tap && count == 2);
+    free(tap);
+    rotated[@"points"] = @[@[@0,@10,@20],@[@800,@10,@20]];
+    ContactFrame *hold = parsePlan(rotated, screen, &count);
+    assert(hold && count == 2 && hold[1].ms == 800);
+    free(hold);
+    rotated[@"rotation"] = @"rot180";
+    assert(!parsePlan(rotated, screen, &count));
+    rotated[@"rotation"] = @"rot270";
+    rotated[@"points"] = @[@[@0,@10,@20],@[@20,@11,@20]];
+    assert(!parsePlan(rotated, screen, &count));
+    rotated[@"viewport"] = @[@844,@390];
+    rotated[@"settled"] = @YES;
+    ContactFrame *swipe = parsePlan(rotated, screen, &count);
+    assert(swipe && count == 2);
+    assert(swipe[0].positions[0].x == 370 && swipe[1].positions[0].y == 11);
+    free(swipe);
+    rotated[@"rotation"] = @"rot90";
+    rotated[@"settled"] = @NO;
+    rotated[@"points"] = @[@[@0,@0,@20,@500,@200],@[@100,@30,@40,@510,@205]];
+    ContactFrame *turnedPair = parsePlan(rotated, screen, &count);
+    assert(turnedPair && turnedPair[0].positions[0].y < 844 && turnedPair[0].positions[0].y > 843);
+    assert(turnedPair[1].positions[1].x == 205 && turnedPair[1].positions[1].y == 334);
+    free(turnedPair);
+    rotated[@"viewport"] = @[@390,@844];
+    assert(!parsePlan(rotated, screen, &count));
+    for (NSNumber *badPid in @[@YES, @0, @1.5]) {
+      tapPlan[@"expectedPid"] = badPid;
+      assert(!parsePlan(tapPlan, screen, &count));
+    }
+    NSArray *pair = @[@0,@10,@20,@30,@40];
+    NSArray *end = @[@100,@20,@20,@30,@10];
+    NSMutableDictionary *plan = [@{@"points":@[pair,end], @"expectedPid":@42, @"settled":@NO} mutableCopy];
+    ContactFrame *parsed = parsePlan(plan, screen, &count);
+    assert(parsed && count == 2 && parsed[0].fingers == 2 && parsed[1].positions[1].y == 10);
+    free(parsed);
+    plan[@"settled"] = @YES;
+    assert(!parsePlan(plan, screen, &count));
+    plan[@"settled"] = @NO;
+    for (NSArray *bad in @[@[@100,@20,@20], @[@100,@20,@20,@390,@10], @[@100,@20,@20,@30]]) {
+      plan[@"points"] = @[pair,bad];
+      assert(!parsePlan(plan, screen, &count));
+    }
+  }
+  return 0;
+}
