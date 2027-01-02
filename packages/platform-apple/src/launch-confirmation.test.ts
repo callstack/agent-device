@@ -176,8 +176,11 @@ test('an approval on record is read without a guest call', async () => {
   expect(readGuestSimulatorPreferences).not.toHaveBeenCalled();
 });
 
-test('a simulator that recorded no approval yet still owes one', async () => {
-  const device = { ...simulatorApproving(simulator, {}), id: 'never-asked' };
+test.each([
+  ['an empty record', simulator.id],
+  ['no record file', 'never-asked'],
+])('a simulator with %s still owes a confirmation', async (_name, id) => {
+  const device = { ...simulatorApproving(simulator, {}), id };
   await expect(
     expectsLaunchConfirmation(
       device,

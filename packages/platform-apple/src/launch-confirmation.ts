@@ -74,9 +74,10 @@ const SIMCTL_APPROVAL_PREFIX = 'com.apple.CoreSimulator.CoreSimulatorBridge-->';
 
 /**
  * Whether iOS still has to ask before it opens the launch URL: it records the app the user approved
- * for each scheme, and asks again only for another app. The record outlives an uninstalled app. A simulator with no record yet has approved nothing. Apple's
- * own apps open without asking and leave no record. A scoped tool provider's simulator cannot be
- * read from this host, so nothing is expected of it.
+ * for each scheme, and asks again only for another app. The record outlives an uninstalled app. A
+ * simulator with no record yet has approved nothing. Apple's own apps open without asking and leave
+ * no record. A scoped tool provider's simulator cannot be read from this host, so nothing is
+ * expected of it.
  */
 export async function expectsLaunchConfirmation(
   device: DeviceInfo,
