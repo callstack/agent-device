@@ -822,4 +822,6 @@ test('ambiguous clear is a specific refusal without secure helper diagnostics', 
   assert.equal(error.details?.reason, 'clear-placeholder-ambiguous');
   assert.equal(error.details?.dispatched, 'no');
   assert.doesNotMatch(error.message, /private/);
+  assert.doesNotMatch(JSON.stringify([error.details, error.cause]), /private/);
+  assert.equal(error.cause, undefined);
 });

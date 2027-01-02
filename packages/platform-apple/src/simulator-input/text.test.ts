@@ -20,7 +20,11 @@ const fill = {
   delayMs: 0,
   allowNonHittableCoordinateFallback: false,
 };
-const refused = { details: { dispatched: 'no' } };
+const refused = {
+  code: 'COMMAND_FAILED',
+  details: { dispatched: 'no', reason: 'simulator_press_unproven' },
+};
+const noDispatch = (code: string) => ({ code, details: { dispatched: 'no' } });
 const absent = { kind: 'absent', treeBound: true } as const;
 const keyboard = {
   kind: 'derived',
@@ -118,7 +122,6 @@ test('type pins the focused field and allows LF in a multiline view', async () =
 
 test('type refuses ambiguous fields, secure fields, and missing focus', async () => {
   for (const b of [
-    setup({ type: 'SecureTextField' }),
     setup({ focused: false }),
     setup({ identifier: '' }),
     setup({ role: 'WebAccessibilityObjectWrapper' }),
@@ -126,6 +129,11 @@ test('type refuses ambiguous fields, secure fields, and missing focus', async ()
     await expect(b.typeText({ options, text: 'hello', delayMs: 0 })).rejects.toMatchObject(refused);
     expect(b.send).not.toHaveBeenCalled();
   }
+  const secure = setup({ type: 'SecureTextField' });
+  await expect(secure.typeText({ options, text: 'hello', delayMs: 0 })).rejects.toMatchObject(
+    noDispatch('INVALID_ARGS'),
+  );
+  expect(secure.send).not.toHaveBeenCalled();
   const b = setup();
   b.nodes.push({ ...field, index: 2, pid: 13 });
   await expect(b.typeText({ options, text: 'a', delayMs: 0 })).rejects.toMatchObject(refused);
@@ -134,10 +142,12 @@ test('type refuses ambiguous fields, secure fields, and missing focus', async ()
 
 test('fill rejects an invalid edit or stale identity before the focus tap', async () => {
   const b = setup({ focused: false });
+  for (const changes of [{ text: '\n' }, { text: 'a'.repeat(1025) }, { delayMs: 5000 }]) {
+    await expect(b.fillPoint({ ...fill, ...changes })).rejects.toMatchObject(
+      noDispatch('INVALID_ARGS'),
+    );
+  }
   for (const changes of [
-    { text: '\n' },
-    { text: 'a'.repeat(1025) },
-    { delayMs: 5000 },
     { target: { ...field, identifier: 'other' } },
     { allowNonHittableCoordinateFallback: true },
   ]) {
@@ -150,7 +160,9 @@ test('fill rejects an invalid edit or stale identity before the focus tap', asyn
 test('secure fill permits clearing, refuses non-ASCII, and skips a redundant press', async () => {
   const target = { ...field, type: 'SecureTextField' };
   const b = setup(target);
-  await expect(b.fillPoint({ ...fill, target, text: '🙂' })).rejects.toMatchObject(refused);
+  await expect(b.fillPoint({ ...fill, target, text: '🙂' })).rejects.toMatchObject(
+    noDispatch('INVALID_ARGS'),
+  );
   await b.fillPoint({ ...fill, target, text: '' });
   expect(b.press).not.toHaveBeenCalled();
   expect(b.send).toHaveBeenCalledExactlyOnceWith(13, {
@@ -173,8 +185,11 @@ test('a failed edit after a focus tap retains the prior dispatch', async () => {
 
 test('focus requires the same field to report focus after delivery', async () => {
   const b = setup({ focused: false });
+  b.capture
+    .mockResolvedValueOnce(b.snapshot)
+    .mockResolvedValue(setup({ identifier: 'other' }).snapshot);
   await expect(b.focusPoint({ options, point })).rejects.toMatchObject({
-    details: { dispatched: 'unknown' },
+    details: { reason: 'simulator_focus_unconfirmed', dispatched: 'unknown', dispatchedSteps: 1 },
   });
   expect(b.press).toHaveBeenCalledExactlyOnceWith(20);
 });
@@ -203,16 +218,21 @@ test('dismiss sends one key only while visible and verifies absence afterwards',
 test('dismiss never toggles the keyboard on missing evidence', async () => {
   const b = setup();
   b.nodes.pop();
-  await expect(b.keyboardDismiss({ options })).rejects.toMatchObject(refused);
+  await expect(b.keyboardDismiss({ options })).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    details: { reason: 'keyboard_dismiss_unavailable', dispatched: 'no' },
+  });
   b.capture.mockResolvedValue({ ...b.snapshot, keyboard: undefined });
-  await expect(b.keyboardDismiss({ options })).rejects.toMatchObject(refused);
+  await expect(b.keyboardDismiss({ options })).rejects.toMatchObject(
+    noDispatch('OBSERVATION_UNAVAILABLE'),
+  );
   expect(b.send).not.toHaveBeenCalled();
 });
 
 test('keyboard actions send unmodified named keys only', async () => {
   const b = setup();
   await expect(b.keyboardPress({ options, key: 'x', modifiers: [] })).rejects.toMatchObject(
-    refused,
+    noDispatch('UNSUPPORTED_OPERATION'),
   );
   await b.keyboardEnter({ options });
   await b.keyboardPress({ options, key: 'delete', modifiers: [] });
@@ -256,7 +276,6 @@ test('edits and keys refuse a changed generation, PID, frame or focus after prep
     setup({ pid: 14 }),
     setup({ rect: { x: 0, y: 300, width: 390, height: 50 } }),
     setup({ focused: false }),
-    setup({ type: 'SecureTextField' }),
   ]) {
     const b = setup();
     for (const invoke of [
@@ -275,9 +294,9 @@ test('edits and keys refuse a changed generation, PID, frame or focus after prep
 test('a failed live capture reports prior dispatch only after the focus tap', async () => {
   const b = setup();
   b.capture.mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'capture'));
-  await expect(b.keyboardEnter({ options })).rejects.toMatchObject(refused);
+  await expect(b.keyboardEnter({ options })).rejects.toMatchObject(noDispatch('COMMAND_FAILED'));
   b.capture.mockResolvedValueOnce(b.snapshot).mockRejectedValueOnce(new Error('check'));
-  await expect(b.fillPoint(fill)).rejects.toMatchObject(refused);
+  await expect(b.fillPoint(fill)).rejects.toMatchObject(noDispatch('UNKNOWN'));
   const c = setup({ focused: false });
   c.capture.mockResolvedValueOnce(c.snapshot).mockRejectedValueOnce(new Error('check'));
   await expect(c.fillPoint(fill)).rejects.toMatchObject({
@@ -285,4 +304,44 @@ test('a failed live capture reports prior dispatch only after the focus tap', as
   });
   expect(c.press).toHaveBeenCalledTimes(1);
   expect(c.send).not.toHaveBeenCalled();
+});
+
+test('focus rejects a replacement with the same identifier', async () => {
+  for (const changed of [{ role: 'other' }, { rect: { x: 0, y: 300, width: 390, height: 50 } }]) {
+    const b = setup({ focused: false });
+    b.capture.mockResolvedValueOnce(b.snapshot).mockResolvedValue(setup(changed).snapshot);
+    await expect(b.focusPoint({ options, point })).rejects.toMatchObject({
+      details: { reason: 'simulator_focus_unconfirmed', dispatched: 'unknown', dispatchedSteps: 1 },
+    });
+    expect(b.press).toHaveBeenCalledOnce();
+  }
+});
+
+test('dismiss cannot be confirmed by another generation with the same PID', async () => {
+  const b = setup();
+  b.capture
+    .mockResolvedValueOnce(b.snapshot)
+    .mockResolvedValueOnce(b.snapshot)
+    .mockResolvedValue({ ...setup({}, 'app-2').snapshot, keyboard: absent });
+  await expect(b.keyboardDismiss({ options })).rejects.toMatchObject({
+    details: { reason: 'keyboard_dismiss_unconfirmed', dispatched: 'unknown', dispatchedSteps: 1 },
+  });
+  expect(b.send).toHaveBeenCalledOnce();
+});
+
+test('keyboard status accepts visibility and measured facts without tree provenance', async () => {
+  const b = setup();
+  for (const fact of [
+    { kind: 'visibility-only', visible: true },
+    { kind: 'visibility-only', visible: false },
+    { kind: 'absent' },
+    { kind: 'visible', frame: keyboard.frame },
+    { kind: 'derived', frame: keyboard.frame, derivation: 'docked-tree' },
+  ] as const) {
+    b.capture.mockResolvedValue({ ...b.snapshot, keyboard: fact });
+    expect(await b.keyboardStatus({ options })).toMatchObject({
+      visible: fact.kind === 'visibility-only' ? fact.visible : fact.kind !== 'absent',
+    });
+  }
+  expect(b.send).not.toHaveBeenCalled();
 });

@@ -135,14 +135,12 @@ export function bindNativeText({
           const after = await owner(app);
           if (pid !== after.pid || generation !== after.generation) break;
           if (fieldTree(after.snapshot).some((n) => n.focused)) {
-            const focus = focusedField(after.snapshot, pid);
-            if (
-              focus.identifier === field.identifier &&
-              focus.secure === field.secure &&
-              focus.multiline === field.multiline
-            )
+            try {
+              verifySameFocus(snapshot, after.snapshot, pid, field);
               return;
-            break;
+            } catch {
+              break;
+            }
           }
           await pause(25, undefined, { signal });
         } while (performance.now() < deadline);

@@ -33,6 +33,7 @@ export function bindNativeKeyboard(
     surface?: string,
   ) => Promise<{
     pid: number;
+    generation: string;
     viewport: Rect;
     snapshot: SnapshotResult;
     send(plan: KeyboardPlan): Promise<void>;
@@ -59,12 +60,8 @@ export function bindNativeKeyboard(
     await send({ field, key });
   }
   function keyboardVisible({ keyboard }: SnapshotResult) {
-    if (
-      !keyboard ||
-      !('treeBound' in keyboard) ||
-      !keyboard.treeBound ||
-      !['visible', 'derived', 'absent'].includes(keyboard.kind)
-    )
+    if (keyboard?.kind === 'visibility-only') return keyboard.visible;
+    if (!keyboard || !['visible', 'derived', 'absent'].includes(keyboard.kind))
       throw discloseDispatch(
         new AppError(
           'OBSERVATION_UNAVAILABLE',
@@ -80,7 +77,7 @@ export function bindNativeKeyboard(
       visible: keyboardVisible((await keyboardOwner(input)).snapshot),
     }),
     keyboardDismiss: async (input) => {
-      const { pid, snapshot, viewport, send } = await keyboardOwner(input);
+      const { pid, generation, snapshot, viewport, send } = await keyboardOwner(input);
       if (!keyboardVisible(snapshot))
         return { kind: 'mechanism', wasVisible: false, visible: false, dismissed: false };
       const field = focusedField(snapshot, pid);
@@ -110,8 +107,8 @@ export function bindNativeKeyboard(
         const deadline = performance.now() + 1200;
         do {
           const next = await keyboardOwner(input);
-          if (next.pid !== pid) break;
-          if (next.snapshot.keyboard?.kind === 'absent' && next.snapshot.keyboard.treeBound)
+          if (next.pid !== pid || next.generation !== generation) break;
+          if (!keyboardVisible(next.snapshot))
             return {
               kind: 'mechanism',
               wasVisible: true,

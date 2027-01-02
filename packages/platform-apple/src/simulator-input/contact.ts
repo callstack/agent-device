@@ -15,6 +15,12 @@ import { selectedDisplayToolchain, type DisplayToolchain } from '../simulator-di
 import { buildSimulatorInput } from './build.ts';
 
 const INPUT_REASONS = {
+  // The simulator could not verify the focused field and selection before typing.
+  typing: { reason: 'typing-unproven' },
+  // A selection or edit may have reached the field. Check the field before trying again.
+  edit: { reason: 'edit-unconfirmed' },
+  // The simulator could not verify the focused field before sending the key.
+  key: { reason: 'keyboard_press_unavailable' },
   // AX could not distinguish a placeholder from a real value.
   ambiguousClear: { reason: 'clear-placeholder-ambiguous' },
   // A secure edit failed. Do not copy any helper diagnostics into the error.
