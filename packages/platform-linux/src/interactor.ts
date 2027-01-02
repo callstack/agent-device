@@ -1,6 +1,6 @@
 import { AppError } from '@agent-device/kernel/errors';
 import { singlePointerPlanEndpoints } from '@agent-device/gestures/gesture-plan';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import type { LinuxToolProvider } from './tool-provider-types.ts';
 import { backLinux, closeLinuxApp, homeLinux, openLinuxApp } from './app-lifecycle.ts';
 import { readLinuxClipboard, writeLinuxClipboard } from './clipboard.ts';
@@ -30,6 +30,7 @@ import type { LinuxToolbox } from './toolbox.ts';
 export function createLinuxInteractor(
   toolbox: LinuxToolbox,
   provider: LinuxToolProvider,
+  runner?: RunnerContext,
 ): Interactor {
   return {
     open: (app) => openLinuxApp(provider, app),
@@ -43,8 +44,8 @@ export function createLinuxInteractor(
     doubleTap: (x, y) => doubleClickLinux(provider, x, y),
     longPress: (x, y, durationMs) => longPressLinux(provider, x, y, durationMs),
     focus: (x, y) => focusLinux(provider, x, y),
-    type: (text, delayMs) => typeLinux(provider, text, delayMs),
-    fill: (x, y, text, delayMs) => fillLinux(provider, x, y, text, delayMs),
+    type: (text, delayMs) => typeLinux(provider, text, delayMs, runner?.signal),
+    fill: (x, y, text, delayMs) => fillLinux(provider, x, y, text, delayMs, runner?.signal),
     scroll: (direction, options) => scrollLinux(provider, direction, options),
     performGesture: async (plan) => {
       if (plan.topology !== 'single') {
