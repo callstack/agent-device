@@ -61,6 +61,7 @@ export type SimulatorContact = InputTarget &
 /** What the helper proved. Anything but `none` may have acted on the app. */
 type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete' | 'sent';
 type Report = Readonly<{
+  alert?: unknown;
   ok: boolean;
   delivery: Delivery;
   reason?: string;
@@ -211,6 +212,28 @@ function validControlledTravel({ settledScroll, viewport, points }: SimulatorCon
     end.ms >= 16 &&
     end.ms <= MAX_CONTACT_DURATION_MS &&
     (start.x !== end.x || start.y !== end.y)
+  );
+}
+
+export async function requestSimulatorAlert(
+  target: SupervisorTarget,
+  app: string,
+  choice?: import('./alerts.ts').AlertChoice,
+) {
+  if (!choice) return (await sendPlan(target, JSON.stringify({ alert: app }), 0, 'none')).alert;
+  const { pid, x, y } = choice;
+  await sendPlan(
+    { ...target, expectedPid: pid },
+    JSON.stringify({
+      alert: app,
+      choice,
+      expectedPid: pid,
+      points: [
+        [0, x, y],
+        [50, x, y],
+      ],
+    }),
+    50,
   );
 }
 

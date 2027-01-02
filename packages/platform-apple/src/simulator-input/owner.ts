@@ -1,5 +1,10 @@
 import { readSnapshotViewportEvidence } from '@agent-device/contracts/capture';
-import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  asAppError,
+  discloseDispatch,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import type { Rect } from '@agent-device/kernel/snapshot';
@@ -43,4 +48,12 @@ export function refuse(reason: string, proofFailure?: string): never {
     }),
     'no',
   );
+}
+
+export async function readWithoutDispatch<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    throw discloseDispatch(asAppError(error), 'no');
+  }
 }

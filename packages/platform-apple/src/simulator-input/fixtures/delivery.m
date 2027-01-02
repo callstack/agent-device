@@ -39,6 +39,10 @@ static TestField *responder;
 @implementation AXElement
 + (id)firstResponder { return responder; }
 + (int)pid { return 42; }
++ (id)bundleId { return @"dev.app"; }
++ (id)uiElement { return self; }
++ (CFTypeRef)axElement { return (__bridge CFTypeRef)self; }
++ (id)elementWithAXUIElement:(CFTypeRef)ref { return (__bridge id)ref; }
 + (id)primaryApp {
   if (!reading) return self;
   dispatch_semaphore_signal(reading);
@@ -130,9 +134,43 @@ static void verifyFieldIdentity(void) {
   responder = nil;
 }
 
+static long failedAttribute;
+static int failureCode, childReads;
+
+static int dialogRead(CFTypeRef ref, long attribute, CFTypeRef *value) {
+  assert(ref == (__bridge CFTypeRef)AXElement.class);
+  if (attribute == 1) childReads++;
+  if (attribute == failedAttribute && (attribute != 1 || childReads == 2)) return failureCode;
+  if (attribute == 1) *value = CFBridgingRetain(@[AXElement.class]);
+  else if (attribute == 2) *value = CFBridgingRetain(@0);
+  else if (attribute == 5003) *value = CFBridgingRetain(@"UIView");
+  else return -25205;
+  return 0;
+}
+
+static id quietApp(long attribute, int code) {
+  failedAttribute = attribute;
+  failureCode = code;
+  childReads = 0;
+  return readDialogTree(@"dev.app", CGSizeMake(390, 844), nil, (DialogAttributes){1, 2, 3});
+}
+
+static void verifyAlertAbsence(void) {
+  copyAttribute = dialogRead;
+  assert(quietApp(0, 0) == NSNull.null);
+  for (NSNumber *key in @[@1, @2, @5003]) {
+    assert(!quietApp(key.longValue, -25204));
+    assert(!quietApp(key.longValue, 0));
+    assert(quietApp(key.longValue, -25205) == NSNull.null);
+    assert(quietApp(key.longValue, -25212) == NSNull.null);
+  }
+  copyAttribute = NULL;
+}
+
 int main(void) {
   @autoreleasepool {
     verifyFieldIdentity();
+    verifyAlertAbsence();
     verifyDispatch();
     TestDisplay *display = [TestDisplay new];
     TestDisplay *secondary = [TestDisplay new];

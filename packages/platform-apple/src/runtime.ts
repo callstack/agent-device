@@ -482,6 +482,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           signal: request.scope.signal,
         }),
         ...nativeInput?.text,
+        ...nativeInput?.system,
         ...whenAdmitted(facts.operations.ensureReady, () => ({
           ensureReady: async ({ skipRunnerWarmup }: EnsureReadyInput) =>
             await ensureAppleReady(host, request.device, request.scope.signal, {

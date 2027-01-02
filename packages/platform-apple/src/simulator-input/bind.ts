@@ -1,3 +1,4 @@
+import { nativeBack } from './back.ts';
 import { bindNativeText, type NativeTextOperations } from './text.ts';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { classifyTouchReceiverReading } from '../touch-receiver-reading.ts';
@@ -14,6 +15,7 @@ import { simulatorAddressFor } from '../core/simctl.ts';
 import { displayOwner, inside, refuse } from './owner.ts';
 import {
   sendSimulatorEdit,
+  requestSimulatorAlert,
   prewarmSimulatorInput,
   sendSimulatorContact,
   MAX_CONTACT_DURATION_MS,
@@ -93,7 +95,14 @@ export function bindNativeInput(
 ): Pick<
   PlatformRuntimeOperations,
   'readTouchReceiver' | 'tapPoint' | 'scrollDirection' | 'gestureViewport' | 'performGesturePlan'
-> & { text: NativeTextOperations; prewarmInput(device: DeviceInfo): void } {
+> & {
+  text: NativeTextOperations;
+  system: Pick<
+    PlatformRuntimeOperations,
+    'back' | 'readAlert' | 'awaitAlert' | 'acceptAlert' | 'dismissAlert'
+  >;
+  prewarmInput(device: DeviceInfo): void;
+} {
   const simulator = simulatorAddressFor(device);
   let pending: Proof | undefined;
   const capture = (appBundleId: string, readSignal = signal) =>
@@ -157,10 +166,15 @@ export function bindNativeInput(
     return { app, pid, generation, point: { x: point.x, y: point.y }, hit, matched: match };
   }
 
-  async function prove(app: string | undefined, point: Point, readSignal: AbortSignal) {
+  async function prove(
+    app: string | undefined,
+    point: Point,
+    readSignal: AbortSignal,
+    prior?: SnapshotResult,
+  ) {
     if (!app || app === 'com.apple.springboard') refuse('an app session is required');
     try {
-      return await receiver(app, point, readSignal);
+      return await receiver(app, point, readSignal, prior);
     } catch (error) {
       if (error instanceof AppError && typeof error.details?.proofFailure === 'string')
         refuse('unable to verify the foreground app', error.details.proofFailure);
@@ -211,7 +225,39 @@ export function bindNativeInput(
     });
   }
 
+  async function alert(
+    action: import('@agent-device/contracts/alert-contract').AlertAction,
+    input: import('@agent-device/contracts/alert-runtime').AlertRuntimeInput,
+  ) {
+    pending = undefined;
+    const { nativeAlert } = await import('./alerts.ts');
+    return nativeAlert(action, input, signal, (app, choice) =>
+      requestSimulatorAlert({ address: simulator, signal, runtimeLifetime }, app, choice),
+    );
+  }
   return {
+    system: {
+      back: async ({ options, execution }) => {
+        pending = undefined;
+        const app = options?.appBundleId;
+        if (!app || execution?.surface === 'springboard' || app === 'com.apple.springboard')
+          refuse('back requires an app session');
+        await nativeBack(
+          app,
+          signal,
+          () => capture(app),
+          async (snapshot, button, point) => {
+            const proof = await prove(app, point, signal, snapshot);
+            if (proof.matched !== button) refuse('back button is covered');
+            await dispatchPress(proof, 20);
+          },
+        );
+      },
+      readAlert: (input) => alert('get', input),
+      awaitAlert: (input) => alert('wait', input),
+      acceptAlert: (input) => alert('accept', input),
+      dismissAlert: (input) => alert('dismiss', input),
+    },
     text: bindNativeText({
       signal,
       capture: (app, readSignal) => {
@@ -219,7 +265,7 @@ export function bindNativeInput(
         return capture(app, readSignal);
       },
       receiver: async (app, point, snapshot) => {
-        const proof = await receiver(app, point, signal, snapshot);
+        const proof = await prove(app, point, signal, snapshot);
         return { node: proof.matched, press: (ms) => dispatchPress(proof, ms) };
       },
       send: (expectedPid, plan, field, generation) =>

@@ -27,6 +27,7 @@ export const SIMULATOR_INPUT_BUILD_MS = 60_000;
 export const SIMULATOR_INPUT_SOURCES = [
   'SimulatorInput.m',
   'SimulatorHID.h',
+  'Alert.h',
   'Contact.h',
   'Supervisor.h',
   'TextInput.h',

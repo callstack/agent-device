@@ -329,6 +329,7 @@ static BOOL start(void *(*body)(void *), void *argument) {
 }
 
 typedef struct {
+  id alert;
   NSString *delivery;
   Failure failure;
 } Outcome;
@@ -560,6 +561,8 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
   id rotation = plan[@"rotation"];
   if (rotation && ![@"rot90" isEqual:rotation] && ![@"rot270" isEqual:rotation]) return NULL;
   NSArray *viewport = plan[@"viewport"];
+  if (plan[@"alert"] && (viewport || rotation || fingers != 1 || rows.count != 2 ||
+      ![plan[@"choice"] isKindOfClass:NSDictionary.class])) return NULL;
   CGSize bounds = screen;
   if (viewport) {
     if (rotation) bounds = CGSizeMake(screen.height, screen.width);
@@ -583,6 +586,7 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
     }
   }
   if (rotation && !viewport && (fingers != 1 || rows.count != 2 || moved(points, &points[1]))) goto invalid;
+  if (plan[@"alert"] && (points[1].ms != 50 || moved(points, &points[1]))) goto invalid;
   *count = rows.count;
   if (points[*count - 1].ms <= 0 || (settled && (!moved(points, &points[1]) || points[1].ms < 16 || points[1].ms > 10000))) goto invalid;
   return points;
@@ -600,6 +604,7 @@ static BOOL screenSize(CGSize *screen) {
 }
 
 #include "TextInput.h"
+#include "Alert.h"
 
 static NSData *reportLine(Outcome outcome) {
   NSMutableDictionary *report = [@{
@@ -607,6 +612,7 @@ static NSData *reportLine(Outcome outcome) {
   } mutableCopy];
   if ([outcome.delivery isEqual:@"complete"] && shared.hand.anonymousLifts)
     report[@"receipt"] = shared.hand.anonymousDowns ? @"pid-down-lift-count" : @"pid-lift-count";
+  if (outcome.alert) report[@"alert"] = outcome.alert;
   report[@"reason"] = outcome.failure.reason;
   report[@"message"] = outcome.failure.message;
   NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:report options:0 error:NULL] mutableCopy];
@@ -667,7 +673,19 @@ static Outcome sendContact(void) {
         if (!ready) CFRelease(element);
       }
     }
-    if (ready) outcome = perform(client, points, count, screen, plan[@"rotation"] ?: @"rot0", order.receiverDeadline, settled);
+    NSString *turn = plan[@"rotation"] ?: @"rot0";
+    if (plan[@"alert"]) {
+      Position point = points[0].positions[0];
+      id button = matchingDialogButton(plan, screen, point);
+      // The final receiver window includes the live hit, not the dialog tree walk.
+      double expiry = nowMs() + kFrontReadLimitMs;
+      if (!order.receiverDeadline || expiry < order.receiverDeadline) order.receiverDeadline = expiry;
+      if (button && [button isEqual:receiverAtPoint(CGPointMake(point.x, point.y))])
+        turn = plan[@"choice"][@"observation"][@"rotation"];
+      else turn = nil;
+    }
+    if (!turn) outcome.failure = fail(@"alert-changed", @"the alert or its button changed before dispatch");
+    else if (ready) outcome = perform(client, points, count, screen, turn, order.receiverDeadline, settled);
     else outcome.failure = fail(@"app-unresponsive", @"the app cannot be observed for scrolling; nothing was sent");
   }
   @synchronized (observer) {
@@ -769,6 +787,11 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
     if ([outcome.delivery isEqual:@"none"] && nowMs() >= deadline)
       outcome.failure = fail(@"receiver-expired", @"the field check expired; nothing was sent");
     *ready = !outcome.failure.reason;
+    return reportLine(outcome);
+  }
+  if ([plan isKindOfClass:NSDictionary.class] && [plan[@"alert"] isKindOfClass:NSString.class] && !plan[@"choice"]) {
+    *ready = YES;
+    outcome.alert = readDialog(plan[@"alert"], screen, nil) ?: @{};
     return reportLine(outcome);
   }
   // Pin the turn before both processes build their cancellation frames.
