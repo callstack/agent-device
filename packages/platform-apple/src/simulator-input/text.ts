@@ -44,11 +44,7 @@ type TextContext = {
     node: RawSnapshotNode;
     press(ms: number): Promise<void>;
   }>;
-  send(
-    pid: number,
-    plan: TextPlan,
-    beforeDispatch: (signal: AbortSignal) => Promise<void>,
-  ): Promise<void>;
+  send(pid: number, plan: TextPlan, field: RawSnapshotNode, generation: string): Promise<void>;
 };
 
 function validateText(text: string, delayMs: number, field: AppField, fill: boolean) {
@@ -111,14 +107,14 @@ export function bindNativeText({
     if (!app || app === 'com.apple.springboard' || surface === 'springboard')
       refuse('an app session is required');
     const prior = await readOwner(app, signal);
-    const send = (plan: TextPlan) =>
-      dispatch(prior.pid, plan, async (checkSignal) => {
-        const current = await readOwner(app, checkSignal);
-        if (current.pid !== prior.pid || current.generation !== prior.generation)
-          refuse('the foreground app changed before dispatch');
-        const field = 'field' in plan ? plan.field : 'fill' in plan ? plan.fill : plan.focus;
-        verifySameFocus(prior.snapshot, current.snapshot, prior.pid, field);
-      });
+    const send = async (plan: TextPlan) => {
+      const current = await readOwner(app, signal);
+      if (current.pid !== prior.pid || current.generation !== prior.generation)
+        refuse('the foreground app changed before dispatch');
+      const field = 'field' in plan ? plan.field : 'fill' in plan ? plan.fill : plan.focus;
+      const node = verifySameFocus(prior.snapshot, current.snapshot, prior.pid, field);
+      await dispatch(prior.pid, plan, node, current.generation);
+    };
     return { ...prior, app, send };
   }
 

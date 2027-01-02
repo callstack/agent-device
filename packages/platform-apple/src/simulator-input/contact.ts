@@ -110,7 +110,7 @@ export async function sendSimulatorEdit(
     JSON.stringify({ ...plan, expectedPid: target.expectedPid }),
     durationMs,
     'text' in plan ? 'complete' : 'sent',
-    secure,
+    { secure },
   );
 }
 
@@ -119,7 +119,7 @@ async function sendPlan(
   plan: string,
   durationMs: number,
   expected: Delivery = 'complete',
-  secure = false,
+  edit?: { secure: boolean },
 ): Promise<Report> {
   const { signal } = contact;
   if (hasScopedAppleToolProvider()) {
@@ -140,11 +140,15 @@ async function sendPlan(
   } catch (error) {
     throw error instanceof AppError ? notSent(error) : error;
   }
-  const report = await runHelper(contact, { binary, toolchain, plan, durationMs });
+  const report = await runHelper(contact, { binary, toolchain, plan, durationMs, field: !!edit });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
   if (report.ok && report.delivery === expected) return report;
+  throw deliveryError(report, edit?.secure ?? false);
+}
+
+function deliveryError(report: Report, secure: boolean): AppError {
   if (secure && report.delivery === 'none' && report.reason === INPUT_REASONS.ambiguousClear.reason)
-    throw notSent(
+    return notSent(
       new AppError(
         'COMMAND_FAILED',
         'Cannot distinguish an empty field from text matching its placeholder.',
@@ -156,7 +160,7 @@ async function sendPlan(
       ),
     );
   const message = secure ? 'Secure text input failed.' : report.message;
-  throw failureOf(
+  return failureOf(
     report,
     new AppError('COMMAND_FAILED', message ?? 'the simulator input failed', {
       reason: secure
@@ -278,6 +282,7 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined
 }
 
 type Helper = Readonly<{
+  field?: boolean;
   binary: string;
   toolchain: DisplayToolchain;
   plan: string;
@@ -480,7 +485,9 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
   scope?.addEventListener('abort', stop, { once: true });
   try {
     if (contact.beforeDispatch) {
-      child.stdin?.write('{"prepare":true,"receiver":true}\n');
+      child.stdin?.write(
+        helper.field ? '{"prepare":true,"field":true}\n' : '{"prepare":true,"receiver":true}\n',
+      );
       await supervisor.waitForReply(line);
       const ack = readReport(output);
       if (!ack.ok || ack.delivery !== 'none') {

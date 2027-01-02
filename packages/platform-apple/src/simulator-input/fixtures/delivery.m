@@ -16,9 +16,23 @@ static CFTypeRef recordedFrame(const RunnerHIDFunctions *functions, uint64_t sen
 
 static dispatch_semaphore_t reading, resumeRead;
 
+@interface TestField : NSObject
+@property int pid;
+@property uint64_t traits;
+@property(copy) NSString *axIdentifier;
+@property(copy) NSString *value;
+@property NSRange selectedTextRange;
+@end
+@implementation TestField
+- (id)uiElement { return self; }
+- (CFTypeRef)axElement { return NULL; }
+@end
+
+static TestField *responder;
 @interface AXElement : NSObject
 @end
 @implementation AXElement
++ (id)firstResponder { return responder; }
 + (int)pid { return 42; }
 + (id)primaryApp {
   if (!reading) return self;
@@ -71,8 +85,36 @@ static CFTypeRef registryID(CFTypeRef service) {
 
 #include "dispatch.h"
 
+static void verifyFieldIdentity(void) {
+  NSDictionary *identity = @{@"identifier": @"name", @"secure": @NO};
+  TestField *field = [TestField new];
+  field.pid = 42;
+  field.axIdentifier = @"name";
+  field.traits = 1ULL << 21;
+  field.value = @"Text input field";
+  responder = field;
+  assert(focusedField(42, identity) == field);
+  assert(!focusedField(43, identity));
+  NSDictionary *clear = @{@"expectedPid": @42, @"fill": identity, @"text": @""};
+  Outcome result = sendFieldText(clear, nowMs() + 100);
+  assert([result.delivery isEqual:@"none"]);
+  assert([result.failure.reason isEqual:@"clear-placeholder-ambiguous"]);
+  field.pid = 43;
+  assert(!focusedField(42, identity));
+  field.pid = 42;
+  field.traits |= 1ULL << 24;
+  assert(!focusedField(42, identity));
+  responder = [TestField new];
+  responder.pid = 42;
+  responder.axIdentifier = @"name";
+  responder.traits = 1ULL << 21;
+  assert(!stillFocused(field, 42, identity));
+  responder = nil;
+}
+
 int main(void) {
   @autoreleasepool {
+    verifyFieldIdentity();
     verifyDispatch();
     TestDisplay *display = [TestDisplay new];
     TestDisplay *secondary = [TestDisplay new];

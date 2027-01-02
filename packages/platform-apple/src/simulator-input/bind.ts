@@ -1,5 +1,4 @@
 import { bindNativeText, type NativeTextOperations } from './text.ts';
-import { sendSimulatorEdit } from './contact.ts';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { classifyTouchReceiverReading } from '../touch-receiver-reading.ts';
 import { scrollOnSimulator } from '../simulator-scroll.ts';
@@ -13,7 +12,12 @@ import type { AppleSnapshotRoute } from '../snapshot-route.ts';
 import type { NativeAxHit } from '../snapshot-source/hit-test.ts';
 import { simulatorAddressFor } from '../core/simctl.ts';
 import { displayOwner, inside, refuse } from './owner.ts';
-import { prewarmSimulatorInput, sendSimulatorContact, MAX_CONTACT_DURATION_MS } from './contact.ts';
+import {
+  sendSimulatorEdit,
+  prewarmSimulatorInput,
+  sendSimulatorContact,
+  MAX_CONTACT_DURATION_MS,
+} from './contact.ts';
 
 // Match the sender's foreground read limit. Preparation and app launch are outside this window.
 const FINAL_HIT_LIMIT_MS = 100;
@@ -218,9 +222,26 @@ export function bindNativeInput(
         const proof = await receiver(app, point, signal, snapshot);
         return { node: proof.matched, press: (ms) => dispatchPress(proof, ms) };
       },
-      send: (expectedPid, plan, beforeDispatch) =>
+      send: (expectedPid, plan, field, generation) =>
         sendSimulatorEdit(
-          { address: simulator, signal, runtimeLifetime, expectedPid, beforeDispatch },
+          {
+            address: simulator,
+            signal,
+            runtimeLifetime,
+            expectedPid,
+            beforeDispatch: async (checkSignal) => {
+              const rect = field.rect;
+              if (!rect) refuse('missing field bounds');
+              const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+              const hit = await liveHit(expectedPid, generation, point, checkSignal);
+              if (
+                (hit.node.pid !== undefined && hit.node.pid !== expectedPid) ||
+                hit.touchMatch !== 'element' ||
+                !isSameElement(field, hit.node)
+              )
+                refuse('the focused field changed before editing');
+            },
+          },
           plan,
         ),
     }),

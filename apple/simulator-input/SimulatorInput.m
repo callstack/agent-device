@@ -735,12 +735,20 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
   const double deadline = worker->receiverDeadline;
   worker->receiverDeadline = 0;
+  if ([plan isEqual:@{@"prepare": @YES, @"field": @YES}]) {
+    // The supervisor edits fields itself. Open its AX connection before the host
+    // starts checking the receiver, without retaining any foreground evidence.
+    @autoreleasepool { (void)ask(NSClassFromString(@"AXElement"), "primaryApp"); }
+    *ready = YES;
+    worker->receiverDeadline = nowMs() + kFrontReadLimitMs;
+    return reportLine(outcome);
+  }
   BOOL receiver = [plan isEqual:@{@"prepare": @YES, @"receiver": @YES}];
   if (receiver || [plan isEqual:@{@"prepare": @YES}]) {
     if (!worker->pid) worker->pid = spawnSender(&worker->link);
     *ready = worker->pid > 0;
     // The host reads the receiver only after this acknowledgement. Both processes share uptime.
-    if (*ready && receiver) worker->receiverDeadline = nowMs() + 100;
+    if (*ready && receiver) worker->receiverDeadline = nowMs() + kFrontReadLimitMs;
     if (!*ready) outcome.failure = fail(@"unavailable", @"touch sender did not start");
     return reportLine(outcome);
   }

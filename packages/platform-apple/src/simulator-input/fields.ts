@@ -48,6 +48,7 @@ export function verifySameFocus(
   const original = fieldTree(before).find((node) => node.identifier === field.identifier);
   const current = fieldTree(after).find((node) => node.focused);
   if (
+    !current?.rect ||
     focus.identifier !== field.identifier ||
     focus.secure !== field.secure ||
     focus.multiline !== field.multiline ||
@@ -55,4 +56,5 @@ export function verifySameFocus(
     !areCapturedRectsAtSamePosition(original?.rect, current?.rect)
   )
     refuse('the focused field changed before dispatch');
+  return current;
 }

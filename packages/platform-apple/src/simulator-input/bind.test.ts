@@ -11,6 +11,10 @@ vi.mock('./contact.ts', () => ({
   SWIPE_TRAVEL_MS: 100,
   MAX_CONTACT_DURATION_MS: 10000,
   prewarmSimulatorInput: vi.fn(async () => {}),
+  sendSimulatorEdit: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
+    await contact.beforeDispatch?.(new AbortController().signal);
+    delivered();
+  }),
   sendSimulatorContact: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
     await contact.beforeDispatch?.(new AbortController().signal);
     delivered();
@@ -499,4 +503,17 @@ test('launch preparation has no target and failed preparation does not authorize
     details: { reason: 'simulator_press_unproven', dispatched: 'no' },
   });
   expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+test('edits recheck the field at its center after the sender is ready', async () => {
+  const field = { ...node, type: 'TextField', focused: true };
+  const b = setup({ nodes: [field] }, { ...matchedHit, node: { ...field, pid: undefined } });
+  const edit = () => b.text.typeText({ options: { appBundleId }, text: 'abc', delayMs: 0 });
+  await edit();
+  expect(b.hitTest).toHaveBeenCalledWith(
+    expect.objectContaining({ pid: 13, generation: 'app-1', point: { x: 195, y: 125 } }),
+  );
+  b.hitTest.mockResolvedValueOnce(matchedHit);
+  await expect(edit()).rejects.toMatchObject(refused);
+  expect(delivered).toHaveBeenCalledOnce();
 });

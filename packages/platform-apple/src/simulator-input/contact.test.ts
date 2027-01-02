@@ -797,7 +797,7 @@ test('a refused field recheck never releases secure text to the prepared sender'
   await run.started;
   run.reply({ ok: true, delivery: 'none' });
   assert.equal((await result).details?.dispatched, 'no');
-  assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
+  assert.equal(run.sent().trim(), '{"prepare":true,"field":true}');
   run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
 });
 

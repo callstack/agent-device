@@ -80,8 +80,7 @@ function setup(changes: Partial<RawSnapshotNode> = {}, generation = 'app-1') {
   const operations = bindNativeText({
     capture,
     receiver,
-    send: async (pid, plan, check) => {
-      await check(new AbortController().signal);
+    send: async (pid, plan) => {
       await send(pid, plan);
     },
     signal: new AbortController().signal,
