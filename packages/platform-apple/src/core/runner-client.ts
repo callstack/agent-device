@@ -30,14 +30,38 @@ export async function prewarmAppleRunnerCache(
 }
 
 /**
- * Sends `command` to the runner. A command that resolves a screen names the lit panel for a
- * multi-panel device. The panel probe loads on first use, because this module is in the eager closure
- * of the Apple façades (ADR 0019).
+ * Sends `command` to the runner and records the foreground repair its answer is stamped with, for
+ * the command that runs it. Most commands project the answer to a shape with no room for the stamp.
  */
 export async function runAppleRunnerCommand(
   device: DeviceInfo,
   command: RunnerCommand,
   options: AppleRunnerCommandOptions = {},
+): Promise<Record<string, unknown>> {
+  const result = await sendAppleRunnerCommand(device, command, options);
+  if (result.targetActivation !== undefined) await recordRunnerRepair(result.targetActivation);
+  return result;
+}
+
+/** Loads on the first repair, because this module is in the eager closure of the Apple façades. */
+async function recordRunnerRepair(stamp: unknown): Promise<void> {
+  const [{ logUnmappedPriorState, readTargetActivationFact }, { recordTargetActivation }] =
+    await Promise.all([
+      import('../target-activation.ts'),
+      import('@agent-device/host-kit/target-activation-scope'),
+    ]);
+  const fact = readTargetActivationFact(stamp, logUnmappedPriorState);
+  if (fact) recordTargetActivation(fact);
+}
+
+/**
+ * A command that resolves a screen names the lit panel for a multi-panel device. The panel probe
+ * loads on first use, because this module is in the eager closure of the Apple façades (ADR 0019).
+ */
+async function sendAppleRunnerCommand(
+  device: DeviceInfo,
+  command: RunnerCommand,
+  options: AppleRunnerCommandOptions,
 ): Promise<Record<string, unknown>> {
   switch (runnerCommandSurfacePolicy(command)) {
     case 'none':

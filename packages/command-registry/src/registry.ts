@@ -762,6 +762,10 @@ export function commandSyncsPlugins(command: string): boolean {
   return descriptor !== undefined && descriptor.pluginSync !== false;
 }
 
+export function commandDisclosesForegroundRepair(command: string): boolean {
+  return COMMAND_DESCRIPTOR_BY_NAME.get(command)?.disclosesForegroundRepair !== false;
+}
+
 export function resolveCommandCompositeResourceTrait(
   command: string,
 ): CompositeResourceTrait | undefined {

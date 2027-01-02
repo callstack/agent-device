@@ -30,8 +30,17 @@ function earlierSubject(fact: IosTargetActivation): string {
  * disagreement it answers cannot be repaired retroactively, so it names both routes: re-capture now
  * that the session app answers, or drive the other app in its own session. Rebinding a session to
  * whatever came forward is a non-goal of #2682.
+ *
+ * A stopped app gets its own sentence: no other app was involved, and activating it was a launch.
  */
 export function iosTargetActivationDisclosure(fact: IosTargetActivation): string {
+  if (fact.priorState === 'notRunning') {
+    return (
+      'The session app was not running when this command arrived, so the runner launched it before ' +
+      `answering (reason ${fact.reason}). The app may have crashed or been closed. Earlier captures ` +
+      'and refs are out of date. Re-capture before the next step.'
+    );
+  }
   return (
     `The session app was not foreground when this command arrived (prior state ` +
     `${fact.priorState}), so the runner activated it before answering (reason ${fact.reason}). ` +

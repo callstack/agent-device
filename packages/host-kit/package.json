@@ -52,6 +52,10 @@
       "types": "./src/display-density-scope.ts",
       "default": "./src/display-density-scope.ts"
     },
+    "./target-activation-scope": {
+      "types": "./src/target-activation-scope.ts",
+      "default": "./src/target-activation-scope.ts"
+    },
     "./environment": {
       "types": "./src/environment.ts",
       "default": "./src/environment.ts"

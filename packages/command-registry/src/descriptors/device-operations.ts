@@ -127,6 +127,7 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
     },
     {
       name: 'settings',
+      disclosesForegroundRepair: false,
       deviceClaimPolicy: 'require-owner',
       ...(ownerFilesEnabled
         ? { ownerFiles: ['packages/command-surface/src/capture/settings.ts'] as const }

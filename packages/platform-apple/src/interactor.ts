@@ -383,7 +383,7 @@ async function captureAppleRunnerSnapshot(
   options: SnapshotOptions | undefined,
   runnerOpts: RunnerCallOptions,
 ) {
-  const result = readAppleSnapshotResult(
+  const captured = readAppleSnapshotResult(
     await withDiagnosticTimer(
       'snapshot_capture',
       async () =>
@@ -396,8 +396,9 @@ async function captureAppleRunnerSnapshot(
     ),
     device,
   );
-  assertSnapshotObservationResponse(options, result);
-  assertReportedRunnerSnapshotNodes(device, options, result);
+  assertSnapshotObservationResponse(options, captured);
+  assertReportedRunnerSnapshotNodes(device, options, captured);
+  const result = await withFirstRequestRepair(captured);
   const warnings = runnerSnapshotWarnings(result);
   const presentation = presentRunnerSnapshotForDevice(device, options, result);
   return stampSnapshotIdentity(
@@ -416,6 +417,15 @@ async function captureAppleRunnerSnapshot(
     },
     { backend: 'xctest', producer: 'apple-runner' },
   );
+}
+
+/** A later capture of one request can repair the app again; the answer names the first repair only. */
+async function withFirstRequestRepair(
+  result: AppleRunnerSnapshotResult,
+): Promise<AppleRunnerSnapshotResult> {
+  if (!result.targetActivation) return result;
+  const { firstTargetActivation } = await import('@agent-device/host-kit/target-activation-scope');
+  return { ...result, targetActivation: firstTargetActivation() ?? result.targetActivation };
 }
 
 function runnerSnapshotCommand(options: SnapshotOptions | undefined): RunnerCommand {

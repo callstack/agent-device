@@ -459,10 +459,13 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
 
   async function executeLockedRequest(params: Parameters<typeof routeLockedRequest>[0]) {
     const { runInCoordinateUnit } = await import('./coordinate-unit.ts');
+    const { withRequestRepairDisclosure } = await import('../core/capture-disclosure.ts');
     return await runInCoordinateUnit(params.lockedScope, (lockedScope) =>
       withSessionScriptPublication(sessionStore, lockedScope, (req) =>
         discloseRequestDispatch(req, lockedScope.dispatchLedger, () =>
-          routeLockedRequest({ ...params, lockedScope: { ...lockedScope, req } }),
+          withRequestRepairDisclosure(req.command, () =>
+            routeLockedRequest({ ...params, lockedScope: { ...lockedScope, req } }),
+          ),
         ),
       ),
     );

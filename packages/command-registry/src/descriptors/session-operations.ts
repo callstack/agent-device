@@ -188,6 +188,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'replay',
+    disclosesForegroundRepair: false,
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/replay/index.ts'] as const }
@@ -211,6 +212,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'test',
+    disclosesForegroundRepair: false,
     deviceClaimPolicy: 'none',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/replay/index.ts'] as const }
@@ -457,6 +459,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'open',
+    disclosesForegroundRepair: false,
     carriesScreenGeometry: true,
     deviceClaimPolicy: 'acquire-session',
     ...(ownerFilesEnabled
@@ -482,6 +485,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'prepare',
+    disclosesForegroundRepair: false,
     deviceClaimPolicy: 'transient-exclusive',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/management/prepare.ts'] as const }
@@ -503,6 +507,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   },
   {
     name: 'batch',
+    disclosesForegroundRepair: false,
     deviceClaimPolicy: 'none',
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/batch/index.ts'] as const }

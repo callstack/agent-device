@@ -116,6 +116,26 @@ test(
           settled.json?.data?.warnings,
         )}`,
       );
+
+      // A press on a point captures no tree, so only its own runner answer can carry the repair. The
+      // app is stopped instead of covered: after a handoff the runner can still read it as foreground
+      // (#2696), and the press would then land in Safari.
+      const relaunching = await pressStoppedApp(context);
+      assert.equal(
+        activationFactFrom(relaunching.json?.data?.warnings ?? [])?.priorState,
+        'notRunning',
+        `the press that launched the app did not say so: ${JSON.stringify(relaunching.json)}`,
+      );
+      const quiet = await runStep(context, 'press a point in the running app', [
+        'press',
+        '10',
+        '10',
+      ]);
+      assert.equal(
+        activationFactFrom(quiet.json?.data?.warnings ?? []),
+        undefined,
+        `a press that repaired nothing disclosed a repair: ${JSON.stringify(quiet.json)}`,
+      );
     } catch (error) {
       throw await withRunnerLogEvidence(context, error);
     } finally {
@@ -144,6 +164,28 @@ async function withRunnerLogEvidence(context: LiveContext, error: unknown): Prom
   // A test reporter prints the stack, whose first line is the original error's own message, so a note
   // carried only on a copied stack never reaches a CI log. Both halves belong in the new message.
   return new Error(`${message}\n${note}`, { cause: error });
+}
+
+/**
+ * Stop the app and press a point, until one press succeeds. On a loaded host the press can give up
+ * before the launched app has a window, and a failed command does not disclose its repair.
+ */
+async function pressStoppedApp(context: LiveContext) {
+  for (let attempt = 1; ; attempt += 1) {
+    // On a retry the app can be stopped already, which simctl may report as a failure.
+    await runCmd('xcrun', ['simctl', 'terminate', context.udid, context.appId], {
+      allowFailure: true,
+    });
+    const press = await runStep(
+      context,
+      'press a point after the app stopped',
+      ['press', '10', '10'],
+      {
+        allowFailure: attempt < 3,
+      },
+    );
+    if (press.status === 0) return press;
+  }
 }
 
 /** Poll `snapshot -i` until the runner discloses the repair, or fail with the last response. */
