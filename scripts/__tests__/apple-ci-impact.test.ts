@@ -672,9 +672,7 @@ test('the PR workflow applies the impact decision to the XCTest step', () => {
 });
 
 test('macOS clean-install proof follows live UI replay', () => {
-  // Ordered by what each step runs, not by its title: the clean-install proof must not fire
-  // before the replay that can raise local-network permission UI, and a step renamed for scope
-  // reasons is not a sequencing regression.
+  // The replay can raise local-network permission UI. Run the clean-install proof after it.
   const workflow = fs.readFileSync(
     path.join(repoRoot, '.github/actions/smoke-macos/action.yml'),
     'utf8',
@@ -682,7 +680,9 @@ test('macOS clean-install proof follows live UI replay', () => {
   const replay = workflowStepIndex(workflow, (step) => step.with?.gate === 'replay-macos');
   const proof = workflowStepIndex(
     workflow,
-    (step) => step.run?.includes('--verify-snapshot-bridge-preparation') ?? false,
+    (step) =>
+      !!step.run?.includes('--verify-snapshot-bridge-preparation') &&
+      step.run.includes('simulator-input/supervisor-native.test.ts'),
   );
   expect(replay).toBeGreaterThan(-1);
   expect(proof).toBeGreaterThan(replay);
