@@ -1,45 +1,19 @@
 import type { NetworkEntry } from '@agent-device/contracts/observability';
-import {
-  parseEmbeddedNetworkJson,
-  parseNetworkStatusCode,
-  parseNetworkTimestamp,
-} from './network-traffic-value.ts';
+import { parseNetworkStatusCode, parseNetworkTimestamp } from './network-traffic-value.ts';
 
 const NEARBY_LINE_RADIUS = 5;
 const PACKET_SCAN_RADIUS = 12;
-
-// Adjacent requests share up to ten lines. Keep only one neighborhood of decoded
-// records per scan, including misses, so large bodies leave as the scan advances.
-export function createAndroidJsonReader() {
-  const size = 2 * NEARBY_LINE_RADIUS + 1;
-  const slots: { index: number; value: ReturnType<typeof parseEmbeddedNetworkJson> }[] = [];
-  return (line: string, index: number) => {
-    if (!line.includes('{')) return null;
-    const slot = index % size;
-    const cached = slots[slot];
-    if (cached?.index === index) return cached.value;
-    const value = parseEmbeddedNetworkJson(line);
-    slots[slot] = { index, value };
-    return value;
-  };
-}
 
 export function enrichNetworkEntryFromAndroidLines(
   result: NetworkEntry,
   lines: readonly string[],
   lineIndex: number,
-  readUrl: (line: string, index: number) => string | undefined,
+  readUrl: (line: string) => string | undefined,
 ): void {
-  const nearby: string[] = [];
-  if (!result.packetId) {
-    const end = Math.min(lines.length, lineIndex + NEARBY_LINE_RADIUS + 1);
-    for (let i = Math.max(0, lineIndex - NEARBY_LINE_RADIUS); i < end; i++) {
-      const line = lines[i]?.trim();
-      if (!line) continue;
-      const url = readUrl(line, i);
-      if (url === undefined || url === result.url) nearby.push(line);
-    }
-  }
+  const nearby = collectNearbyLines(lines, lineIndex, NEARBY_LINE_RADIUS).filter((line) => {
+    const url = readUrl(line);
+    return url === undefined || url === result.url;
+  });
   const packetId =
     result.packetId ??
     nearby
