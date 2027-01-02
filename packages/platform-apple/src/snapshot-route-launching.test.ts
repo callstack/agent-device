@@ -12,6 +12,7 @@ import {
 } from './snapshot-route.fixtures.ts';
 
 test.for([
+  [-1, 1, 'used XCTest for this app generation.'],
   [4_999, 2, 'used XCTest for this capture while the app was still launching.'],
   [5_000, 1, 'used XCTest for this app generation.'],
 ] as const)(
@@ -22,7 +23,7 @@ test.for([
       stage: 'failed',
       failure: { kind: 'transport-failure', code },
     });
-    const now = new Date(2027, 0, 1, 12).getTime() + ageMs;
+    const now = Date.UTC(2027, 0, 1, 12) + ageMs;
     const route = createAppleSnapshotRoute(
       { ...platformRuntimeHostFixture(), clock: { now: () => now, sleep: async () => {} } },
       {

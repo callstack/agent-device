@@ -151,9 +151,10 @@ export function isSimulatorTargetDiscoveryPending(error: unknown): boolean {
   );
 }
 
-/** Whether the target's process started within the launch window; an unreadable start time is not proof. */
+/** Whether the target's process started within the launch window; an unreadable or future start time is not proof. */
 export function isSimulatorTargetLaunching(target: SimulatorSnapshotTarget, now: number): boolean {
-  return now - Date.parse(target.processStartTime) < TARGET_LAUNCH_WINDOW_MS;
+  const startedAt = Date.parse(`${target.processStartTime} UTC`);
+  return startedAt <= now && now - startedAt < TARGET_LAUNCH_WINDOW_MS;
 }
 
 /** Whether a resolver failure says the app has no running process, not that discovery failed. */
