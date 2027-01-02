@@ -486,7 +486,7 @@ Rejected: setting the value through accessibility (#5351). It skips UIKit's edit
 
 A daemon started with `AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS=1` can edit a focused simulator field through private accessibility APIs.
 `RUNNER_PROTOCOL.md` owns the conditions. The runner checks all of them before the first edit and keeps the normal route if one is missing. After the first edit the route never changes.
-It selects the old text, and the first inserted character replaces it, as when a person types over a selection. The app's edit callbacks run for the whole range.
+It selects the old text, and the first inserted character replaces it, as when a person types over a selection. The app's edit callbacks run for the whole range. No read proves that the old text is gone before the rest is typed, so the result is judged against the old text: if some of it can be left, the fill fails.
 Rejected: a HID Delete of the selection. It reaches whichever input has the focus and not the bound field, it needs the keyboard service that a viewer can occupy, and it leaves the field empty, where an app can put in text of its own, such as `$0.00`.
 It inserts one composed character at a time, because a delegate can refuse a longer insertion.
 It waits longer than one frame after each character. SwiftUI drops `onChange(of:)` calls when two edits share a frame, so a verified fill could leave the app with a stale value.

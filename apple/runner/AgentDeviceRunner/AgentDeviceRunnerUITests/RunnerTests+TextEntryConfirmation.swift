@@ -87,12 +87,14 @@ extension RunnerTests {
   struct ReplacementTextEntryConfirmation {
     private let requested: String
     private let baseline: TextEntryObservation?
+    private let replacesSelection: Bool
     private var deadline: Date
     private var latest: TextEntryObservation?
     private var stableSince: Date
 
-    init(requested: String, baseline: TextEntryObservation?, startedAt: Date) {
+    init(requested: String, baseline: TextEntryObservation?, startedAt: Date, replacesSelection: Bool = false) {
       self.requested = requested
+      self.replacesSelection = replacesSelection
       self.baseline = baseline
       deadline = startedAt.addingTimeInterval(TextEntryTiming.replacementSettleCeiling)
       stableSince = startedAt
@@ -106,7 +108,9 @@ extension RunnerTests {
       }
       if latest.map({ observed.isSettled(with: $0) }) != true { stableSince = sampledAt }
       latest = observed
-      let result = RunnerTests.replacementTextEntryResult(requested: requested, baseline: baseline, observed: observed)
+      let result = RunnerTests.replacementTextEntryResult(
+        requested: requested, baseline: baseline, observed: observed, replacesSelection: replacesSelection
+      )
       let settled = sampledAt.timeIntervalSince(stableSince) >= TextEntryTiming.verificationStabilityWindow
       if settled && (result.verified != false || sampledAt >= deadline) {
         return result
@@ -122,10 +126,13 @@ extension RunnerTests {
   }
 
   /// Literal read-back policy; a mismatch does not establish why the app changed the text.
+  /// Without a clear (`replacesSelection`), `baseline` holds the old text, which can contain the separators
+  /// that the field adds to the request. Only then, the request's own letters and digits are no mismatch.
   static func replacementTextEntryResult(
     requested: String,
     baseline: TextEntryObservation?,
-    observed: TextEntryObservation?
+    observed: TextEntryObservation?,
+    replacesSelection: Bool = false
   ) -> TextEntryResult {
     func result(_ verified: Bool?) -> TextEntryResult {
       TextEntryResult(
@@ -146,7 +153,10 @@ extension RunnerTests {
     // Any non-matching single-line submit result remains unverified, even a partial value.
     if request != requested { return result(nil) }
     guard !request.isEmpty, let baseline else { return result(false) }
-    if isOrderedSubsequence(observed.value, of: baseline.value + request) { return result(false) }
+    func lettersAndDigits(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber } }
+    let onlyFormatted = replacesSelection && !lettersAndDigits(baseline.value).isEmpty
+      && lettersAndDigits(observed.value) == lettersAndDigits(request)
+    if !onlyFormatted, isOrderedSubsequence(observed.value, of: baseline.value + request) { return result(false) }
     return TextEntryResult(
       verified: nil,
       repaired: false,

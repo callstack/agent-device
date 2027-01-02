@@ -357,6 +357,9 @@ extension RunnerTests {
     private(set) var target: TextEntryTarget
 #if os(iOS) && targetEnvironment(simulator)
     var simulatorField: RunnerSimulatorField?
+    var replacesSelection: Bool { simulatorField != nil }
+#else
+    let replacesSelection = false
 #endif
     var focusedClear: (keyName: String, passes: Int)?
     private var lastRead: ResolvedTextEntryInput?
@@ -520,17 +523,6 @@ extension RunnerTests {
   ) throws -> TextEntryFailure? {
     // Skip the clear only for confirmed empty text. A masked or unknown value still needs it.
     guard let clear = try reader.inputForClear(using: self), clear.value != .empty else { return nil }
-#if os(iOS) && targetEnvironment(simulator)
-    if let field = reader.simulatorField {
-      // No clear key: the first inserted character replaces the selection.
-      if case .text(let value) = clear.value, reader.dispatch({ field.select(value) }) { return nil }
-      // Nothing is edited yet, but selecting can move the focus: no key goes out before a fresh read.
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits outcome=unavailable reason=the text could not be selected")
-      reader.simulatorField = nil
-      guard let snapshot = try reader.input()?.snapshot, snapshotHasKeyboardFocus(snapshot) else { return .clearNotObserved }
-      return try clearBoundInput(app: app, reader: &reader, endsEntry: endsEntry)
-    }
-#endif
     let input = clear.input
     let defersCaretTap = reader.target.clearPreparation != .positionCaret
     var valueLength = input.attributes.shownText.trimmingCharacters(in: .whitespacesAndNewlines).count

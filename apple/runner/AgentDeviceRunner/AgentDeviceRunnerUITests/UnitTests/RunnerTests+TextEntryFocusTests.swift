@@ -17,6 +17,21 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testFieldEditsFailWhenTheAppRestoresTheOldTextAndPassWhenItAnswersWithTheSameValue() throws {
+    guard #available(iOS 27.1, *) else { throw XCTSkip("Requires iOS 27.1") }
+    for (behavior, text, value, ok) in [("restores-old-text", "+48", "seedvalue48", false), ("price", "$12.34", "$12.34", true)] {
+      let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-\(behavior)"])
+      defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+      field.tap()
+      let response = try executeWitnessEntry(field, text: text, fieldEdits: true)
+      XCTAssertEqual(response.ok, ok, String(describing: response.error))
+      XCTAssertEqual(response.error?.code, ok ? nil : "TEXT_ENTRY_MISMATCH")
+      XCTAssertEqual(field.value as? String, value)
+      XCTAssertEqual(try textEntryWitnessCounts().selections, 0)
+    }
+  }
+
+  @MainActor
   func testFieldThatMovesTheFocusWhenSelectedLeavesTheOtherFieldAlone() throws {
     guard #available(iOS 27.1, *) else { throw XCTSkip("Requires iOS 27.1") }
     let field = try launchTextEntryWitness(extra: [
@@ -51,8 +66,8 @@ extension RunnerTests {
       let counts = try textEntryWitnessCounts()
       XCTAssertEqual(counts.selections, 0)
       if refuse {
-        XCTAssertEqual(response.error?.code, prefilled ? "TEXT_INPUT_CLEAR_NOT_OBSERVED" : "TEXT_ENTRY_MISMATCH")
-        XCTAssertEqual(counts.rejected, prefilled ? 1 : "café🍏".count)
+        XCTAssertEqual(response.error?.code, "TEXT_ENTRY_MISMATCH")
+        XCTAssertEqual(counts.rejected, "café🍏".count)
       } else {
         XCTAssertEqual(counts.rejected, 0)
       }

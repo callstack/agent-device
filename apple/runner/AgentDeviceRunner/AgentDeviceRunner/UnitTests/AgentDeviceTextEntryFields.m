@@ -107,7 +107,7 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
     tap.delegate = self;
     [self addGestureRecognizer:tap];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-prefill"]) {
-      self.text = @"seedvalue";
+      self.text = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-price"] ? @"$0.00" : @"seedvalue";
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-placeholder"]) {
       self.placeholder = @"seedvalue";
@@ -167,6 +167,17 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
         [textField resignFirstResponder];
       });
     }
+    return NO;
+  }
+  NSString *typed = [textField.text stringByReplacingCharactersInRange:range withString:string];
+  if ([arguments containsObject:@"--agent-device-text-entry-witness-restores-old-text"] && [typed isEqualToString:@"+"]) {
+    textField.text = @"seedvalue";
+    return NO;
+  }
+  if ([arguments containsObject:@"--agent-device-text-entry-witness-price"]) {
+    NSCharacterSet *other = NSCharacterSet.decimalDigitCharacterSet.invertedSet;
+    NSInteger cents = [[typed componentsSeparatedByCharactersInSet:other] componentsJoinedByString:@""].integerValue;
+    textField.text = [NSString stringWithFormat:@"$%ld.%02ld", (long)(cents / 100), (long)(cents % 100)];
     return NO;
   }
   if ((range.length > 0 && range.length == textField.text.length && string.length == 0 &&

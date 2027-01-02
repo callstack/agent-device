@@ -157,17 +157,28 @@ extension RunnerTests {
          text.rangeOfCharacter(from: .controlCharacters) == nil,
          let snapshot = initialTarget?.snapshot, snapshot.elementType == .textField,
          !snapshot.identifier.isEmpty, snapshotHasKeyboardFocus(snapshot),
+         !Self.textMatchesPlaceholder(text, placeholder: snapshot.placeholderValue),
+         let oldValue = editableTextValue(for: snapshot, treatingPlaceholderAsEmpty: true),
+         [.empty, .text(oldValue)].contains(textValueForClear(snapshot)),
          let pid = Self.processIdentifier(of: app) {
-        switch textValueForClear(snapshot) {
-        case .empty, .text:
-          reader.simulatorField = RunnerSimulatorField.bind(snapshot, pid: pid_t(pid))
-          NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits%@",
-                reader.simulatorField == nil ? " outcome=unavailable reason=the focused field could not be bound" : "")
-        case .placeholder, .unreadable: break
+        let field = RunnerSimulatorField.bind(snapshot, pid: pid_t(pid))
+        if let field, field.prepareToReplace(oldValue) {
+          reader.simulatorField = field
+          NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits")
+        } else {
+          NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits outcome=unavailable reason=%@",
+                field == nil ? "the focused field could not be bound" : "the text could not be selected")
+          // Nothing is edited yet, but selecting can move the focus: no key goes out before a fresh read.
+          reader.dispatch {}
+          guard let current = try reader.input()?.snapshot, snapshotHasKeyboardFocus(current) else {
+            return TextEntryResult(
+              verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .clearNotObserved
+            )
+          }
         }
       }
 #endif
-      if textValueForClear(initialTarget?.attributes) != .empty {
+      if !reader.replacesSelection, textValueForClear(try reader.input()?.attributes) != .empty {
         let clearStartedAt = Date()
         let clearFailure = try clearTextInput(app: app, reader: &reader, endsEntry: false)
         logTextEntryPhase(
@@ -187,12 +198,6 @@ extension RunnerTests {
         try requireKeyboardFocus(&reader)
       }
       entryBaseline = textEntryObservation(for: try reader.input())
-#if os(iOS) && targetEnvironment(simulator)
-      if reader.simulatorField != nil {
-        // The first insertion proves that it replaced the old text, so the text is judged as after a clear.
-        entryBaseline = entryBaseline.map { TextEntryObservation(value: "", identity: $0.identity, isFocused: $0.isFocused) }
-      }
-#endif
     }
 
     // The shape this command posts, decided once: a spaced per-character plan, a peeled warmup plus
@@ -229,6 +234,12 @@ extension RunnerTests {
 
     func typeIntoCurrentTarget(_ value: String) throws -> TextEntryFailure? {
       let interrupted: TextEntryFailure = textEntryRoute == nil ? .clearNotObserved : .commitNotObserved
+#if os(iOS) && targetEnvironment(simulator)
+      if let field = reader.simulatorField {
+        textEntryRoute = "simulator-field-edits"
+        return reader.dispatch { field.insert(value) } ? nil : interrupted
+      }
+#endif
       let currentTarget: ResolvedTextEntryInput?
       do {
         currentTarget = try inputForTextPost(&reader)
@@ -236,13 +247,6 @@ extension RunnerTests {
         return interrupted
       }
       if currentTarget == nil && reader.focusedClear != nil { return interrupted }
-#if os(iOS) && targetEnvironment(simulator)
-      if let field = reader.simulatorField {
-        guard let snapshot = currentTarget?.snapshot, snapshotHasKeyboardFocus(snapshot) else { return interrupted }
-        textEntryRoute = "simulator-field-edits"
-        return reader.dispatch { field.insert(value) } ? nil : interrupted
-      }
-#endif
 #if os(iOS)
       if shouldUseSynthesizedFirstResponderType {
         guard currentTarget != nil else {
@@ -467,7 +471,9 @@ extension RunnerTests {
     requested: String,
     baseline: TextEntryObservation?
   ) throws -> TextEntryResult {
-    var confirmation = ReplacementTextEntryConfirmation(requested: requested, baseline: baseline, startedAt: Date())
+    var confirmation = ReplacementTextEntryConfirmation(
+      requested: requested, baseline: baseline, startedAt: Date(), replacesSelection: reader.replacesSelection
+    )
     while true {
       guard let input = try reader.input() else {
         let target = reader.target

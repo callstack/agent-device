@@ -212,8 +212,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Binds one fill to the original XC element across selection and insertion.
 @interface RunnerSimulatorField : NSObject
 + (nullable instancetype)bindSnapshot:(id)snapshot pid:(pid_t)pid NS_SWIFT_NAME(bind(_:pid:));
-/// Selects all of `value`, which the next insertion then replaces.
-- (BOOL)selectValue:(NSString *)value NS_SWIFT_NAME(select(_:));
+/// Selects the field's whole `value`, empty or not, for the first insertion to replace. Edits nothing.
+- (BOOL)prepareToReplace:(NSString *)value NS_SWIFT_NAME(prepareToReplace(_:));
 - (BOOL)insertText:(NSString *)text NS_SWIFT_NAME(insert(_:));
 @end
 NS_ASSUME_NONNULL_END

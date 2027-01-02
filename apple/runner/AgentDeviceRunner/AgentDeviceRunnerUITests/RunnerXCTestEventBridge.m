@@ -660,7 +660,7 @@ typedef struct { uint64_t hash, identifier; } RunnerElementID;
   pid_t _pid;
   RunnerElementID _key;
   RunnerElementID (*_identity)(id);
-  NSString *_selectedValue;
+  NSString *_oldValue, *_placeholder;
 }
 
 + (instancetype)bindSnapshot:(id)snapshot pid:(pid_t)pid {
@@ -670,6 +670,7 @@ typedef struct { uint64_t hash, identifier; } RunnerElementID;
     id<RunnerXCField> target = [RunnerAXSnapshotBridge accessibilityElementForSnapshot:snapshot];
     if (pid <= 0 || target.processIdentifier != pid || !target.elementID) return;
     binding->_pid = pid;
+    binding->_placeholder = [snapshot placeholderValue];
     binding->_key = (RunnerElementID){target.elementOrHash, target.elementID};
     RunnerForegroundElementClass();
     binding->_identity = dlsym(RTLD_DEFAULT, "_AXUIElementIDForElement");
@@ -691,21 +692,27 @@ typedef struct { uint64_t hash, identifier; } RunnerElementID;
   return key.identifier == _key.identifier && key.hash == _key.hash ? field : nil;
 }
 
-- (BOOL)selectValue:(NSString *)value {
-  __block BOOL selected = NO;
+- (BOOL)prepareToReplace:(NSString *)value {
+  __block BOOL ready = NO;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
+    _oldValue = [value copy];
     id<RunnerEditableElement> field = [self focusedField];
-    if (!value.length || ![field.value isEqualToString:value]) return;
-    [field setSelectedTextRange:NSMakeRange(0, value.length)];
-    _selectedValue = [value copy];
-    selected = [self field:[self focusedField] showsSelectedValueAt:NSMakeRange(0, value.length)];
+    if (![self showsOldValue:field]) return;
+    if (value.length) [field setSelectedTextRange:NSMakeRange(0, value.length)];
+    ready = [self isReady:[self focusedField]];
   }];
-  return !exception && selected;
+  return !exception && ready;
+}
+
+// An empty field answers with its placeholder.
+- (BOOL)showsOldValue:(id<RunnerEditableElement>)field {
+  NSString *value = field.value ?: @"";
+  return field && ([value isEqualToString:_oldValue] || (!_oldValue.length && [value isEqualToString:_placeholder]));
 }
 
 // AXElement caches attributes, so `field` must be newly read.
-- (BOOL)field:(id<RunnerEditableElement>)field showsSelectedValueAt:(NSRange)range {
-  return [field.value isEqualToString:_selectedValue] && NSEqualRanges(field.selectedTextRange, range);
+- (BOOL)isReady:(id<RunnerEditableElement>)field {
+  return [self showsOldValue:field] && NSEqualRanges(field.selectedTextRange, NSMakeRange(0, _oldValue.length));
 }
 
 - (BOOL)insertText:(NSString *)text {
@@ -714,20 +721,11 @@ typedef struct { uint64_t hash, identifier; } RunnerElementID;
     [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
       usingBlock:^(NSString *character, NSRange range, NSRange enclosingRange, BOOL *stop) {
         id<RunnerEditableElement> current = [self focusedField];
-        NSUInteger length = _selectedValue.length;
-        if (!current || (length && ![self field:current showsSelectedValueAt:NSMakeRange(0, length)])) { *stop = YES; return; }
+        if (!current || (_oldValue && ![self isReady:current])) { *stop = YES; return; }
+        _oldValue = nil;
         [current insertText:character];
         // Longer than one 60 Hz frame: SwiftUI drops onChange(of:) calls when two edits share a frame.
         usleep(20 * 1000);
-        if (length) {
-          // An app can answer an accepted edit with the same value, such as $0.00. Only a refused one leaves the caret elsewhere.
-          id<RunnerEditableElement> edited = [self focusedField];
-          if ([edited.value isEqualToString:_selectedValue] && ![self field:edited showsSelectedValueAt:NSMakeRange(length, 0)]) {
-            *stop = YES;
-            return;
-          }
-          _selectedValue = nil;
-        }
         done = NSMaxRange(range) == text.length;
       }];
   }];
