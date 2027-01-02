@@ -1,5 +1,6 @@
 // Owns the process that sends a contact, free of any simulator API.
 //
+// Before spawning, ignore SIGPIPE on closed links and restore SIGCHLD to SIG_DFL for waitpid.
 // The sender is a direct child that only this file reaps. The system cannot give its process id to another
 // process before that, so a signal can reach nothing else. A cancel is sent only after the sender is gone:
 // a sender that was held up can then not go on with its moves.

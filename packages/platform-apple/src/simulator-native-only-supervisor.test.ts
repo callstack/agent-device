@@ -3,15 +3,15 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
-import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
+import { mkdtempForTest } from './__tests__/tmp-dir.ts';
 
-const ROOT = path.resolve(import.meta.dirname, '../../../../apple/simulator-input');
+const ROOT = path.resolve(import.meta.dirname, '../../../apple/simulator-input');
 
 describe.skipIf(process.platform !== 'darwin')('simulator contact supervisor', () => {
   let dir: string;
   beforeAll(async () => {
     dir = await mkdtempForTest('simulator-supervisor-');
-    const source = path.join(import.meta.dirname, 'fixtures', 'supervisor.c');
+    const source = path.join(import.meta.dirname, 'simulator-input', 'fixtures', 'supervisor.c');
     await runCmd(
       'xcrun',
       [

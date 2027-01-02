@@ -682,7 +682,7 @@ test('macOS clean-install proof follows live UI replay', () => {
     workflow,
     (step) =>
       !!step.run?.includes('--verify-snapshot-bridge-preparation') &&
-      step.run.includes('simulator-input/supervisor-native.test.ts'),
+      step.run.includes('simulator-native-only-supervisor.test.ts'),
   );
   expect(replay).toBeGreaterThan(-1);
   expect(proof).toBeGreaterThan(replay);
