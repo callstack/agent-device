@@ -482,6 +482,19 @@ The reason: each XCTest key record waits for its own round trip, and the HID Del
 Rejected: a HID Command-A. After any XCTest key record with a modifier runs on a simulator boot, a HID Command-A no longer reaches `selectAll:` in apps launched later, while plain keys and Shift still do.
 Rejected: setting the value through accessibility (#5351). It skips UIKit's edit pipeline, so formatters, refusals, and the delivery budget did not run.
 
+#### Opt-in simulator field edits (experiment, 2027-01)
+
+A daemon started with `AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS=1` can request field edits on iOS simulators from 27.1.
+Only a focused, readable `textField` with an identifier and an unambiguous initial value qualifies.
+The replacement must be nonempty, at most 64 UTF-16 units, without control characters or a delay.
+Other requests retain the existing plan.
+The experiment verifies the selection on the original responder and sends one HID Delete for nonempty fields.
+It stops if the clear cannot be confirmed.
+It sends one composed character per `insertText:` call, checking the same responder each time, and keeps the existing warmup and final value observation.
+A single insertion can fail on a delegate that accepts only one character per edit.
+This route avoids the keyboard dismissal caused by XCTest key records and never touches the clipboard.
+It remains opt-in because range selection can bypass an app's `selectAll:` override and text edits do not produce physical key events.
+
 #### No XCUICoordinate fallback (amendment, 2026-12)
 
 This amendment withdraws a permission: a synthesized tap, long press, drag, `sequence` step, or one-contact `gesture` plan may no longer fall back to an `XCUICoordinate` gesture when its XCTest event record is refused.

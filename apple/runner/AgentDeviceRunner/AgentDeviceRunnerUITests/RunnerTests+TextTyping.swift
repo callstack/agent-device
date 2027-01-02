@@ -148,6 +148,24 @@ extension RunnerTests {
         logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: text.count, mode: repairMode)
         return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil)
       }
+#if os(iOS) && targetEnvironment(simulator)
+      if #available(iOS 27.1, *), command?.simulatorFieldEdits == true,
+         delaySeconds == 0, text.utf16.count <= 64,
+         text.rangeOfCharacter(from: .controlCharacters) == nil,
+         let snapshot = initialTarget?.snapshot, snapshot.elementType == .textField,
+         !snapshot.identifier.isEmpty, snapshotHasKeyboardFocus(snapshot),
+         let pid = Self.processIdentifier(of: app) {
+        switch textValueForClear(snapshot) {
+        case .empty, .text:
+          guard let field = RunnerSimulatorField.bind(snapshot, pid: pid_t(pid)) else {
+            return TextEntryResult(verified: nil, repaired: false, expectedText: text, observedText: nil, failure: .notFocused)
+          }
+          reader.simulatorField = field
+          NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits")
+        case .placeholder, .unreadable: break
+        }
+      }
+#endif
       if textValueForClear(initialTarget?.attributes) != .empty {
         let clearStartedAt = Date()
         let clearFailure = try clearTextInput(app: app, reader: &reader, endsEntry: false)
@@ -211,6 +229,14 @@ extension RunnerTests {
         return interrupted
       }
       if currentTarget == nil && reader.focusedClear != nil { return interrupted }
+#if os(iOS) && targetEnvironment(simulator)
+      if let field = reader.simulatorField {
+        guard let snapshot = currentTarget?.snapshot, snapshot.elementType == .textField,
+              snapshotHasKeyboardFocus(snapshot) else { return interrupted }
+        textEntryRoute = "simulator-field-edits"
+        return reader.dispatch { field.insert(value) } ? nil : .commitNotObserved
+      }
+#endif
 #if os(iOS)
       if shouldUseSynthesizedFirstResponderType {
         guard currentTarget != nil else {

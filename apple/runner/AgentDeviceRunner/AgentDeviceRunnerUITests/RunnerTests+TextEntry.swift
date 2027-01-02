@@ -355,6 +355,9 @@ extension RunnerTests {
   /// pause between reads goes through `dispatch`; the pause a typing plan takes itself follows a post.
   struct TextEntryReader {
     private(set) var target: TextEntryTarget
+#if os(iOS) && targetEnvironment(simulator)
+    var simulatorField: RunnerSimulatorField?
+#endif
     var focusedClear: (keys: ClearKeys, passes: Int)?
     private var lastRead: ResolvedTextEntryInput?
     private let resolve: (TextEntryTarget) throws -> ResolvedTextEntryInput?
@@ -517,6 +520,12 @@ extension RunnerTests {
   ) throws -> TextEntryFailure? {
     // Skip the clear only for confirmed empty text. A masked or unknown value still needs it.
     guard let clear = try reader.inputForClear(using: self), clear.value != .empty else { return nil }
+#if os(iOS) && targetEnvironment(simulator)
+    if let field = reader.simulatorField {
+      guard case .text(let value) = clear.value else { return .clearNotObserved }
+      return try clearSimulatorField(field, value: value, reader: &reader)
+    }
+#endif
     let input = clear.input
     let defersCaretTap = reader.target.clearPreparation != .positionCaret
     var valueLength = input.attributes.shownText.trimmingCharacters(in: .whitespacesAndNewlines).count
@@ -702,6 +711,27 @@ extension RunnerTests {
   }
 
 #if os(iOS) && targetEnvironment(simulator)
+  private func clearSimulatorField(
+    _ field: RunnerSimulatorField, value: String, reader: inout TextEntryReader
+  ) throws -> TextEntryFailure? {
+    var failure: NSString?
+    guard let keyboard = RunnerSimulatorKeyboard.prepare(failure: &failure) else {
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=simulator-field-edits unavailable=%@", failure ?? "unknown")
+      return .clearNotObserved
+    }
+    reader.focusedClear = (.simulatorHIDDelete(keyboard.pressDelete), 1)
+    guard reader.dispatch({ field.select(value) && keyboard.pressDelete() == nil }) else {
+      return .clearNotObserved
+    }
+    let first = textValueRead(for: try inputForTextPost(&reader)?.attributes)
+    let observed = try awaitHIDClearRead(first: first, baseline: .text(value)) {
+      reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
+      return textValueRead(for: try inputForTextPost(&reader)?.attributes)
+    }
+    guard case .text("") = observed else { return .clearNotObserved }
+    return nil
+  }
+
   /// Command-A hides the software keyboard. Before iOS 27 the next XCTest key record brings it back,
   /// but a HID Delete leaves it hidden for about 1 s. Typed text is such a record; an entry that ends
   /// with the clear sends its Delete as one.
