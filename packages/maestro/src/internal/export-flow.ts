@@ -4,7 +4,12 @@ import { AppError } from '@agent-device/kernel/errors';
 import { selectorContainsKey } from '@agent-device/selectors';
 import { formatMaestroPoint } from './export-points.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
-import type { ConvertedAction, MaestroExportCommand, MaestroExportConfig } from './export-types.ts';
+import type {
+  ConvertedAction,
+  ConvertedWarning,
+  MaestroExportCommand,
+  MaestroExportConfig,
+} from './export-types.ts';
 import { NAVIGATION_ACTION_CONVERTERS } from './export-navigation.ts';
 import { maestroPatternForLiteralId } from './selector-regex.ts';
 import { stringifyMaestroYamlDocuments } from './export-yaml.ts';
@@ -235,6 +240,14 @@ function readIgnoredRepeatedTapOptionWarnings(
   return warnings;
 }
 
+function readIgnoredTypingDelayWarnings(action: SessionAction): ConvertedWarning[] {
+  const { delayMs } = action.flags;
+  if (delayMs === undefined || delayMs <= 0) return [];
+  // Keep typed text out of the delay diagnostic.
+  const option = `${action.command} --delay-ms ${delayMs}`;
+  return [{ action: option, message: `Maestro export cannot preserve ${option}` }];
+}
+
 function convertFillAction(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
@@ -267,6 +280,7 @@ function convertFillAction(
     warnings: [
       ...readLabelSelectorWarnings(target),
       'fill exports as tapOn + inputText; Maestro may append text instead of replacing existing field contents',
+      ...readIgnoredTypingDelayWarnings(action),
     ],
   };
 }
@@ -277,8 +291,11 @@ function convertTypeAction(action: SessionAction): ConvertedAction {
   }
   const text = action.positionals.join(' ');
   const eraseCount = readBackspaceCount(text);
-  if (eraseCount !== null) return { kind: 'commands', commands: [{ eraseText: eraseCount }] };
-  return { kind: 'commands', commands: [{ inputText: text }] };
+  return {
+    kind: 'commands',
+    commands: [eraseCount !== null ? { eraseText: eraseCount } : { inputText: text }],
+    warnings: readIgnoredTypingDelayWarnings(action),
+  };
 }
 
 // The `wait` keyword forms follow `@agent-device/command-registry/wait-positionals`. That module
@@ -541,16 +558,16 @@ function readBackspaceCount(text: string): number | null {
 
 function appendWarnings(
   context: ExportContext,
-  warnings: string[] | undefined,
+  warnings: ConvertedWarning[] | undefined,
   action: SessionAction,
   line: number,
 ): void {
-  for (const message of warnings ?? []) {
-    context.warnings.push({
-      line,
-      action: formatActionForMessage(action),
-      message,
-    });
+  for (const warning of warnings ?? []) {
+    context.warnings.push(
+      typeof warning === 'string'
+        ? { line, action: formatActionForMessage(action), message: warning }
+        : { line, ...warning },
+    );
   }
 }
 
