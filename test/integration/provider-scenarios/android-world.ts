@@ -8,6 +8,7 @@ import type {
   AndroidAdbProcess,
   AndroidAdbProvider,
 } from '@agent-device/platform-android/mechanics';
+import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import type { DeviceInventoryRequest } from '@agent-device/device-selection/dispatch-resolve';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
@@ -68,6 +69,12 @@ export async function createAndroidSettingsWorld(options?: {
   snapshotXml?: () => string;
   dumpsysWindow?: () => string;
   onAdbExec?: (args: readonly string[]) => void | AndroidAdbResult;
+  /**
+   * The command surface the daemon builds per request. A scenario that must price a wait under a
+   * virtual clock injects one that carries it, the way `android-find.test.ts` does; without it the
+   * daemon composes the production surface on real time.
+   */
+  createCommandSurface?: CreateDaemonCommandSurface;
 }): Promise<AndroidSettingsWorld> {
   // The world's helper version probe always reports no helper, so no install may be remembered
   // from an earlier world on the same serial.
@@ -161,6 +168,9 @@ export async function createAndroidSettingsWorld(options?: {
         'demo://agent-device/event?name={event}&payload={payload}&platform={platform}',
     },
     androidAdbProvider: () => adbProvider,
+    ...(options?.createCommandSurface
+      ? { createCommandSurface: options.createCommandSurface }
+      : {}),
     deviceInventoryProvider: async (request) => {
       inventoryRequests.push({ ...request });
       return [device];
