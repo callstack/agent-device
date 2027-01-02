@@ -157,6 +157,7 @@ export default defineConfig({
             'scripts/fuzz/envelope.test.ts',
             // The tooling send over real loopback daemons: in-process, no device.
             'scripts/lib/recorded-daemon.test.ts',
+            'scripts/lib/cli-startup-chunks.test.ts',
             'scripts/__tests__/vitest-slow-test-reporter.test.ts',
             'scripts/__tests__/auth-session-lane.test.ts',
             // Artifact guards assert on Swift sources, package.json, workflows, docs and examples rather

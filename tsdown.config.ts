@@ -1,8 +1,9 @@
 import { buildEntries } from './scripts/build-entries.ts';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defineConfig } from 'tsdown';
+import { CLI_STARTUP_ROOTS, createCliStartupChunkNamer } from './scripts/lib/cli-startup-chunks.ts';
 import { bundledLicenseNotices } from './scripts/lib/bundled-license-notices.ts';
 import { jpegDecoderOnly } from './scripts/lib/jpeg-decoder-only.ts';
 
@@ -62,6 +63,27 @@ const publicSdkChunkGroups = [
   ],
 ] as const;
 
+const sourcePath = (file: string) => fileURLToPath(new URL(file, import.meta.url));
+
+// Every way into the build, and the informational commands that skip the full CLI.
+const cliStartupConsumers = [
+  ...Object.values(buildEntries),
+  'src/cli/help-output.ts',
+  'src/cli/process-entry.ts',
+  'src/cli/resolve-cli-options.ts',
+  'src/commands/schema/cli-help-overview.ts',
+  'src/commands/schema/cli-help.ts',
+  'packages/host-kit/src/version.ts',
+];
+
+// The package check finds these chunks by name when it traces the informational commands.
+const tracedStartupChunks = new Map([
+  [sourcePath('src/cli.ts'), 'cli'],
+  [sourcePath('src/cli/resolve-cli-options.ts'), 'resolve-cli-options'],
+  [sourcePath('packages/host-kit/src/internal/host-process.ts'), 'host-process'],
+  [sourcePath('packages/host-kit/src/internal/exec.ts'), 'exec'],
+]);
+
 export default defineConfig({
   entry: buildEntries,
   deps: {
@@ -120,7 +142,7 @@ export default defineConfig({
       // The startup trace, JPEG decoder test and platform checks locate these chunks by name.
       if (/^(process-entry|resolve-cli-options|cli|host-process|exec|screenshot-image)$/.test(name))
         return '[name].js';
-      if (/^(sdk|agent-browser|vega)-/.test(name)) return '[name].js';
+      if (/^(sdk|agent-browser|vega|cli-shared)-/.test(name)) return '[name].js';
       const owner = moduleIds[0]?.match(/[\\/]packages[\\/]([^\\/]+)[\\/]src[\\/]/)?.[1] ?? '';
       let group = groups.get(owner);
       if (!group) {
@@ -142,6 +164,16 @@ export default defineConfig({
         {
           test: /packages[\\/](?:contracts[\\/]src[\\/](?:provider-connection|replay-backend)|plugins[\\/]src[\\/](?:contract|host|replay-backend))\.d\.[cm]?ts$/,
           name: 'sdk-replay-backend.d',
+        },
+        // Dependencies get their own name. Pulled in here, they would join the first consumer's chunk.
+        {
+          test: /(?<!\.d)\.ts$/,
+          name: createCliStartupChunkNamer(
+            CLI_STARTUP_ROOTS.map(sourcePath),
+            cliStartupConsumers.map(sourcePath),
+            tracedStartupChunks,
+          ),
+          includeDependenciesRecursively: false,
         },
       ],
     };
