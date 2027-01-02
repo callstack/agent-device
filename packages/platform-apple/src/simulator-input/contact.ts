@@ -57,7 +57,7 @@ const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'com
 const MAX_POINTS = 2_000;
 export const MAX_CONTACT_DURATION_MS = 10_000;
 // RunnerSwipePointerPath adds travel to the requested hold before interpolating the endpoints.
-export const SWIPE_TRAVEL_MS = 100;
+const SWIPE_TRAVEL_MS = 100;
 const MAX_TIMELINE_MS = MAX_CONTACT_DURATION_MS + SWIPE_TRAVEL_MS;
 const MAX_REPORT_CHARS = 16_384;
 /** Above every limit of the helper itself: its start, its preparation, a contact and its last report. */
@@ -352,6 +352,20 @@ function reusableReply(report: Report, scope?: AbortSignal, signal?: AbortSignal
     !signal?.aborted
   );
 }
+async function verifyBeforeDispatch(
+  check: () => Promise<void>,
+  signal?: AbortSignal,
+  scope?: AbortSignal,
+) {
+  const checkSignal = scope && signal ? AbortSignal.any([signal, scope]) : (signal ?? scope);
+  try {
+    await untilAborted(check(), checkSignal);
+  } catch (error) {
+    if (checkSignal?.aborted) throw notSent(canceled());
+    throw error;
+  }
+}
+
 async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Report> {
   const { signal, runtimeLifetime: scope } = contact;
   if (signal?.aborted || scope?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
@@ -379,13 +393,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
       }
       output = '';
       line = Promise.withResolvers<void>();
-      const checkSignal = scope && signal ? AbortSignal.any([signal, scope]) : (signal ?? scope);
-      try {
-        await untilAborted(contact.beforeDispatch(), checkSignal);
-      } catch (error) {
-        if (checkSignal?.aborted) throw notSent(canceled());
-        throw error;
-      }
+      await verifyBeforeDispatch(contact.beforeDispatch, signal, scope);
       if (!child.stdin?.writable || signal?.aborted || scope?.aborted) {
         stop();
         return { ok: false, delivery: 'none', reason: 'stopped' };

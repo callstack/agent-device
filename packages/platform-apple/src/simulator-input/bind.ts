@@ -135,6 +135,30 @@ export function bindNativePress(
     }
   }
 
+  async function recheckReceiver(proof: Proof) {
+    const {
+      pid,
+      hit: { node, landscape },
+    } = proof;
+    const started = performance.now();
+    let current: NativeAxHit;
+    try {
+      current = await liveHit(pid, proof.generation, proof.point, signal);
+    } catch (error) {
+      if (error instanceof AppError) throw discloseDispatch(error, 'no');
+      signal.throwIfAborted();
+      refuse('unable to recheck the receiver');
+    }
+    if (performance.now() - started > FINAL_HIT_LIMIT_MS)
+      refuse('the final receiver read took too long');
+    if (
+      current.touchMatch !== proof.hit.touchMatch ||
+      !samePanelPoint(landscape, current.landscape) ||
+      !isSameElement(node, current.node)
+    )
+      refuse('receiver changed before dispatch');
+  }
+
   return {
     readTouchReceiver: async (input) => {
       pending = undefined;
@@ -198,25 +222,7 @@ export function bindNativePress(
           { ms, x, y },
         ],
         rotation: landscape?.rotation,
-        beforeDispatch: async () => {
-          const started = performance.now();
-          let current: NativeAxHit;
-          try {
-            current = await liveHit(pid, proof.generation, proof.point, signal);
-          } catch (error) {
-            if (error instanceof AppError) throw discloseDispatch(error, 'no');
-            signal.throwIfAborted();
-            refuse('unable to recheck the receiver');
-          }
-          if (performance.now() - started > FINAL_HIT_LIMIT_MS)
-            refuse('the final receiver read took too long');
-          if (
-            current.touchMatch !== proof.hit.touchMatch ||
-            !samePanelPoint(landscape, current.landscape) ||
-            !isSameElement(node, current.node)
-          )
-            refuse('receiver changed before dispatch');
-        },
+        beforeDispatch: () => recheckReceiver(proof),
       });
     },
   };

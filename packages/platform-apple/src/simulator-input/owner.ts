@@ -1,4 +1,4 @@
-import { readSnapshotViewportEvidence } from '@agent-device/contracts/snapshot-private-evidence';
+import { readSnapshotViewportEvidence } from '@agent-device/contracts/capture';
 import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
