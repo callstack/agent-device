@@ -62,8 +62,10 @@ import {
 import { appendResponseWarning } from './session-open-warnings.ts';
 import {
   closeCleanupError,
+  decidePlatformClose,
   runSessionCloseTeardown,
   type ImplicitShutdownWithheldReason,
+  type PlatformCloseDecision,
 } from './session-close-lifecycle-teardown.ts';
 import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
@@ -100,26 +102,6 @@ type RepairClosePreparation =
   | { repairArmed: boolean; healedScriptPath?: string; aborted?: boolean }
   | { response: DaemonResponse };
 
-/**
- * The positionals the platform close receives. A close without an app closes the session app,
- * the way `close <app>` does (#4684). A web session always dispatches, with no app. A native
- * session that never opened an app has nothing to close.
- */
-function platformCloseTarget(
-  req: DaemonRequest,
-  session: SessionState,
-  parentNamesSessionApp: boolean,
-): string[] | undefined {
-  if (req.positionals && req.positionals.length > 0) return req.positionals;
-  if (isWebSession(session)) return [];
-  // An attached app was running before the session bound it, so a bare close leaves it running.
-  if (session.appProvenance === 'attached') return undefined;
-  // #5774: a verified live parent on this device still names this session's app, so a bare close
-  // leaves it running for the parent's record, the way an attached app stays running.
-  if (parentNamesSessionApp) return undefined;
-  return session.appBundleId ? [session.appBundleId] : undefined;
-}
-
 async function prepareRepairClose(params: {
   req: DaemonRequest;
   ref: SessionRef;
@@ -132,8 +114,9 @@ async function prepareRepairClose(params: {
   const repairArmed = isRepairArmedSession(session);
   // #5774: one resolution feeds the receipt and the dispatch, so both carry the same target.
   const parentNamesSessionApp = verifiedParentNamesSessionApp({ req, ref, session, sessionStore });
+  const platformClose = decidePlatformClose(req, session, parentNamesSessionApp);
   const closeReceipt = JSON.stringify(
-    platformCloseTarget(req, session, parentNamesSessionApp) ?? [],
+    platformClose.action === 'close' ? platformClose.positionals : [],
   );
   if (repairArmed && !hasRepairPlatformCloseReceipt(session, closeReceipt)) {
     const platformCloseError = await dispatchTargetedPlatformClose({
@@ -141,7 +124,7 @@ async function prepareRepairClose(params: {
       session,
       logPath,
       lifecycle,
-      parentNamesSessionApp,
+      platformClose,
     });
     if (platformCloseError) {
       // Platform-close failure leaves the transaction state unchanged: no receipt is recorded,
@@ -250,15 +233,11 @@ async function dispatchTargetedPlatformClose(params: {
   session: SessionState;
   logPath: string;
   lifecycle: CloseRuntime;
-  /**
-   * #5774: the verified live parent still names this session's app on this device. Only the
-   * bare-close target consults it; a close carrying explicit positionals never does.
-   */
-  parentNamesSessionApp: boolean;
+  platformClose: PlatformCloseDecision;
 }): Promise<unknown> {
-  const { req, session, logPath, lifecycle, parentNamesSessionApp } = params;
-  const positionals = platformCloseTarget(req, session, parentNamesSessionApp);
-  if (!positionals) return undefined;
+  const { req, session, logPath, lifecycle, platformClose } = params;
+  if (platformClose.action === 'keep') return undefined;
+  const { positionals } = platformClose;
   try {
     await lifecycle.operations.closeApplication({
       positionals,
@@ -341,6 +320,17 @@ export async function handleSessionCloseCommands(
   params: SessionCloseCommandInput,
 ): Promise<DaemonResponse> {
   const { req, sessionName, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider } = params;
+  if (req.flags?.keepApp === true) {
+    if (req.positionals && req.positionals.length > 0) {
+      return errorResponse(
+        'INVALID_ARGS',
+        'close --keep-app cannot be combined with an app target.',
+      );
+    }
+    if (req.flags?.shutdown === true) {
+      return errorResponse('INVALID_ARGS', 'close --keep-app cannot be combined with --shutdown.');
+    }
+  }
   const ref = params.sessionRef ?? sessionStore.lookup(sessionName);
   if (!ref) {
     const released = await releaseAbandonedClaimsOfSession({ ...params, env: params.host.env });
@@ -356,6 +346,9 @@ export async function handleSessionCloseCommands(
     });
   }
   let session = sessionStore.requireCurrent(ref);
+  if (req.flags?.keepApp === true && isWebSession(session)) {
+    return errorResponse('INVALID_ARGS', 'close --keep-app is not supported for web sessions.');
+  }
   assertTerminalRecordingCloseAllowed(req, session);
   const app = req.positionals?.[0];
   const outsideAppDevice = await refuseCloseOutsideAppDevice({
@@ -709,6 +702,9 @@ const IMPLICIT_SHUTDOWN_WITHHELD_WARNINGS: Readonly<
   // Close could not verify the claim the stop would run under, so it asked for nothing.
   'claim-lost': () =>
     "This session's open booted this device, but close could not verify its device claim and did not request a stop.",
+  // --keep-app keeps the app running, so a device this session booted stays running with it.
+  'keep-app': () =>
+    "This session's open booted this device, but --keep-app keeps the app and device running.",
   // #4585: the stop was owed to the process this open launched; it is gone, so whatever answers
   // the serial now is somebody else's device and stopping it would stop a boot this session never caused.
   'launched-process-gone': () =>
@@ -793,9 +789,7 @@ async function closeAppWithoutEndingSession(params: {
     session,
     logPath,
     lifecycle,
-    // The app-only close always carries an explicit app positional, which the hold never
-    // consults, so it answers the required field with the bare-close default: no hold.
-    parentNamesSessionApp: false,
+    platformClose: { action: 'close', positionals: [app] },
   });
   if (platformCloseError) throw platformCloseError;
   return {

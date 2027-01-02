@@ -344,6 +344,32 @@ test('daemon-shutdown finalization dismisses alerts and defers the runner releas
   expect(dismissCloseAlerts).toHaveBeenCalled();
 });
 
+test('close finalization skips dismissing close alerts when keepsApp is true', async () => {
+  const signal = new AbortController().signal;
+  const baseHost = platformRuntimeHostFixture();
+  const releaseRunnerOnClose = vi.fn(async () => {});
+  const dismissCloseAlerts = vi.fn(async () => {});
+  const host = {
+    ...baseHost,
+    appleApplications: {
+      ...baseHost.appleApplications,
+      releaseRunnerOnClose,
+      dismissCloseAlerts,
+    },
+  } as unknown as PlatformRuntimeHost;
+  const lifecycle = bindAppleApplicationLifecycle({ host, device, signal });
+
+  await lifecycle.finalizeApplicationClose({
+    surface: 'app',
+    retainRunner: true,
+    stateDir: '/tmp',
+    keepsApp: true,
+  });
+
+  expect(releaseRunnerOnClose).toHaveBeenCalledWith(device.id, { retain: true });
+  expect(dismissCloseAlerts).not.toHaveBeenCalled();
+});
+
 test('prepare shares one startup budget across the Simulator boot and the runner preparation', async () => {
   vi.useFakeTimers();
   try {

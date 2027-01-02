@@ -432,6 +432,11 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: ['snapshot'],
     },
     {
+      name: 'session close app-keep opt-out',
+      owner: 'daemon session-close keep-app unit tests',
+      keys: ['keepApp'],
+    },
+    {
       // Contention is this daemon's session store and this host's device-claim files. A
       // provider scenario allocates a device of its own, so no provider-backed flow can be
       // refused as busy and there is nothing for a scenario lane to observe.

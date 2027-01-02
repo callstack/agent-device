@@ -165,6 +165,7 @@ type AppOpenResultBase = {
 export type AppCloseOptions = AgentDeviceRequestOverrides & {
   app?: string;
   shutdown?: boolean;
+  keepApp?: boolean;
   saveScript?: boolean | string;
   /** #1258: overwrite an existing --save-script target instead of refusing. Alias: --overwrite. */
   force?: boolean;

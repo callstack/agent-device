@@ -352,7 +352,7 @@ const SAFE_ACTION_FLAG_SPECS: Record<string, SafeFlagSpec> = {
     enums: [{ source: 'pick', values: BOOT_PICK_POLICIES }],
   },
   [PUBLIC_COMMANDS.close]: {
-    booleans: [{ source: 'shutdown' }],
+    booleans: [{ source: 'shutdown' }, { source: 'keepApp' }],
   },
 };
 
