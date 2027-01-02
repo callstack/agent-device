@@ -65,7 +65,7 @@ static void sender(const char *kind, int link) {
     moveForever();
   }
   if (!strcmp(kind, "hangs-before-touch")) pause();
-  if (!strcmp(kind, "stops") || !strcmp(kind, "stops-by-signal")) {
+  if (!strcmp(kind, "stops") || !strcmp(kind, "stops-by-signal") || !strcmp(kind, "stops-with-data")) {
     sayTo(link, "D");
     superviseAwaitStop(link, getppid(), &stop);
     sayTo(link, "E{\"delivery\":\"cancelled\"}\n");
@@ -129,10 +129,20 @@ int main(int argc, char **argv) {
   close(link[1]);
   if (!strcmp(kind, "stops") || !strcmp(kind, "grant-closed")) close(host[1]);
   if (!strcmp(kind, "stops-by-signal") || !strcmp(kind, "grant-stopped")) atomic_store(&stop, true);
+  const bool pending = !strcmp(kind, "stops-with-data");
+  if (pending) {
+    if (write(host[1], "N", 1) != 1) return 9;
+    atomic_store(&stop, true);
+  }
   const double began = nowMs();
   const Supervision plan = {.sender = child, .link = link[0], .host = host[0], .prepareMs = 300, .contactMs = 300,
                             .stopMs = 300, .stop = &stop, .cancel = cancelTouch};
   Supervised result = supervise(&plan);
+  if (pending) {
+    close(host[1]);
+    char next;
+    if (read(host[0], &next, 1) != 1 || next != 'N') return 10;
+  }
   if (!strncmp(kind, "second-", 7)) {
     if (!result.reusable || result.fenced || !result.ended || !result.reported) return 7;
     sayTo(link[0], "N");
