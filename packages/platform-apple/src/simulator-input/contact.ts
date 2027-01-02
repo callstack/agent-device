@@ -42,6 +42,7 @@ export type SimulatorContact = InputTarget &
       ms: number;
       additional?: readonly Point[];
     }>[];
+    settledScroll?: boolean;
     viewport?: Readonly<{ width: number; height: number }>;
     rotation?: 'rot90' | 'rot270';
   }>;
@@ -158,6 +159,13 @@ function contactPlan(contact: SimulatorContact): string {
     points.length <= MAX_POINTS &&
     first?.ms === 0 &&
     last !== undefined &&
+    (!contact.settledScroll ||
+      (contact.viewport &&
+        !extra &&
+        points.length === 2 &&
+        last.ms >= 16 &&
+        last.ms <= MAX_CONTACT_DURATION_MS &&
+        (first.x !== last.x || first.y !== last.y))) &&
     last.ms > 0 &&
     last.ms <= MAX_TIMELINE_MS &&
     points.every(
@@ -185,6 +193,7 @@ function contactPlan(contact: SimulatorContact): string {
   return JSON.stringify({
     expectedPid,
     rotation: contact.rotation,
+    settled: contact.settledScroll || undefined,
     viewport: contact.viewport && [contact.viewport.width, contact.viewport.height],
     points: points.map(({ x, y, ms, additional }) => {
       const row = [ms, x, y];

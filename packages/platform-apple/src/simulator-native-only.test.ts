@@ -116,6 +116,7 @@ test('operations that need the runner are refused at admission and left unbound'
   for (const served of [
     'tapPoint',
     'readTouchReceiver',
+    'scrollDirection',
     'gestureViewport',
     'performMultiTouchGesturePlan',
     'performGesturePlan',
@@ -207,6 +208,7 @@ test('iPad stays read-only even when the iPhone can press', async () => {
   for (const key of [
     'tapPoint',
     'readTouchReceiver',
+    'scrollDirection',
     'gestureViewport',
     'performMultiTouchGesturePlan',
     'performGesturePlan',

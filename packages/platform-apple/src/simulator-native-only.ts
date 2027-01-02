@@ -82,6 +82,7 @@ export function assertLocalRunnerPermitted(device: DeviceInfo): void {
 const PHONE_INPUT = new Set<RuntimeOperationName>([
   'tapPoint',
   'readTouchReceiver',
+  'scrollDirection',
   'gestureViewport',
   'performMultiTouchGesturePlan',
   'performGesturePlan',

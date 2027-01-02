@@ -1,4 +1,5 @@
 import { classifyTouchReceiverReading } from '../touch-receiver-reading.ts';
+import { scrollOnSimulator } from '../simulator-scroll.ts';
 import { bindNativeGestures } from './gestures.ts';
 import { areCapturedRectsAtSamePosition } from '@agent-device/kernel/rect-center';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
@@ -83,7 +84,7 @@ export function bindNativeInput(
   runtimeLifetime: AbortSignal,
 ): Pick<
   PlatformRuntimeOperations,
-  'readTouchReceiver' | 'tapPoint' | 'gestureViewport' | 'performGesturePlan'
+  'readTouchReceiver' | 'tapPoint' | 'scrollDirection' | 'gestureViewport' | 'performGesturePlan'
 > & { prewarmInput(device: DeviceInfo): void } {
   const simulator = simulatorAddressFor(device);
   let pending: Proof | undefined;
@@ -184,6 +185,10 @@ export function bindNativeInput(
     prewarmInput: (readyDevice) => {
       void route.prepareNativeReader?.(readyDevice, signal).catch(() => {});
       void prewarmSimulatorInput(simulatorAddressFor(readyDevice), runtimeLifetime).catch(() => {});
+    },
+    scrollDirection: (input) => {
+      pending = undefined;
+      return scrollOnSimulator(input, { address: simulator, signal, runtimeLifetime }, capture);
     },
     ...bindNativeGestures({ address: simulator, signal, runtimeLifetime }, capture),
     readTouchReceiver: async (input) => {

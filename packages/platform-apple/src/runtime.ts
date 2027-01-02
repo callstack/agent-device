@@ -425,11 +425,13 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               resolveInteractor: host.localInteractors.resolve,
             })),
         ...whenAdmitted(facts.operations.scrollDirection, () =>
-          bindLocalScrollInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-          }),
+          nativeInput
+            ? { scrollDirection: nativeInput.scrollDirection }
+            : bindLocalScrollInteractor({
+                device: request.device,
+                signal: request.scope.signal,
+                resolveInteractor: host.localInteractors.resolve,
+              }),
         ),
         ...whenAdmitted(facts.operations.typeText, () =>
           bindLocalTypeTextInteractor({
