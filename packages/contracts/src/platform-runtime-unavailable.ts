@@ -214,6 +214,7 @@ export function createUnavailablePlatformRuntimeFacts(
       // the same reason: an owner without it refuses on its bulk-tree verdict unchanged.
       findText: frozen.snapshot,
       querySelector: frozen.snapshot,
+      readTouchReceiver: frozen.snapshot,
       setViewport: frozen.viewport,
       focusPoint: frozen.focus,
       performGesturePlan: frozen.gesture,

@@ -112,6 +112,7 @@ const EXPECTED_CELLS = {
   readClipboard: 'mode',
   readSetting: 'mode',
   readTextAtPoint: 'mode',
+  readTouchReceiver: 'mode',
   screenRecordingCleanup: 'mode',
   screenRecordingReattach: 'mode',
   screenRecordingStart: 'mode',
@@ -153,6 +154,7 @@ test('every operation cell reports the verdict its matrix row promises', () => {
     'available' | 'subjects' | 'mode' | 'kind',
   ][]) {
     const fact = operations[cell];
+    assert.ok(fact, cell);
     if (expected === 'available') {
       assert.deepEqual(fact, { available: true }, cell);
       continue;

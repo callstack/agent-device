@@ -86,6 +86,7 @@ export const RUNTIME_OPERATION_NAMES = [
   'readDisplayDensity',
   'readSetting',
   'readTextAtPoint',
+  'readTouchReceiver',
   'resolveOpenTarget',
   'screenRecordingCleanup',
   'screenRecordingReattach',
