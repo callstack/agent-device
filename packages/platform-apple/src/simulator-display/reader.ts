@@ -3,6 +3,7 @@ import { hasPngSignature } from '@agent-device/capture-kit/png';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
 
+import type { SimulatorAddress } from '../core/simctl.ts';
 import { panelContentRotation } from '../core/display-inventory.ts';
 
 const MAGIC = Buffer.from('ADP1');
@@ -53,15 +54,23 @@ function acceptFrame(
 
 export type DisplayReader = ReturnType<typeof startDisplayReader>;
 
-export function startDisplayReader(binary: string, developerDir: string, udid: string) {
+export function startDisplayReader(
+  binary: string,
+  developerDir: string,
+  { udid, simulatorSetPath }: SimulatorAddress,
+) {
   const lifetime = new AbortController();
-  const { child, wait } = runCmdBackground(binary, [developerDir, udid], {
-    stdio: ['pipe', 'pipe', 'ignore'],
-    captureOutput: false,
-    allowFailure: true,
-    signal: lifetime.signal,
-    kill: { signal: 'SIGTERM', graceMs: 200 },
-  });
+  const { child, wait } = runCmdBackground(
+    binary,
+    simulatorSetPath ? [developerDir, udid, simulatorSetPath] : [developerDir, udid],
+    {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      captureOutput: false,
+      allowFailure: true,
+      signal: lifetime.signal,
+      kill: { signal: 'SIGTERM', graceMs: 200 },
+    },
+  );
   const input = child.stdin;
   const output = child.stdout;
   let sequence = 0;

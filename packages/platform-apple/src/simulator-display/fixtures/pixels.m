@@ -34,6 +34,9 @@ static SimServiceContext *context;
 @implementation SimServiceContext
 + (id)sharedServiceContextForDeveloperDir:(NSString *)dir error:(NSError **)error { return context; }
 - (id)defaultDeviceSetWithError:(NSError **)error { return self; }
+- (id)deviceSetWithPath:(NSString *)path error:(NSError **)error {
+  return [path isEqualToString:@"/set one"] ? self : nil;
+}
 - (NSArray *)availableDevices { return @[self]; }
 - (NSUUID *)UDID { return self.deviceUDID; }
 - (NSUInteger)state { return 3; }
@@ -56,10 +59,12 @@ static BOOL checkInventory(void) {
   external.screenType = 4;
   context.deviceIOPorts = @[original];
   DisplayReader *(^bind)(void) = ^{
-    return [[DisplayReader alloc] initWithDeveloperDir:@"/xcode" udid:context.deviceUDID];
+    return [[DisplayReader alloc] initWithDeveloperDir:@"/xcode" udid:context.deviceUDID setPath:nil];
   };
   if (bind()) return NO;
   context.bootGeneration = 1;
+  if (![[DisplayReader alloc] initWithDeveloperDir:@"/xcode" udid:context.deviceUDID setPath:@"/set one"]) return NO;
+  if ([[DisplayReader alloc] initWithDeveloperDir:@"/xcode" udid:context.deviceUDID setPath:@"/missing"]) return NO;
   context.replacement = @[integrated, external];
   DisplayReader *reader = bind();
   id facts;

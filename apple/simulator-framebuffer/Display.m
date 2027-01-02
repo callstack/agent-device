@@ -10,6 +10,7 @@
 
 @interface NSObject (SimulatorDisplay)
 + (id)sharedServiceContextForDeveloperDir:(NSString *)dir error:(NSError **)error;
+- (id)deviceSetWithPath:(NSString *)path error:(NSError **)error;
 - (id)defaultDeviceSetWithError:(NSError **)error;
 - (NSArray *)availableDevices;
 - (NSUUID *)UDID;
@@ -71,10 +72,11 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
 @end
 
 @implementation DisplayReader
-- (instancetype)initWithDeveloperDir:(NSString *)dir udid:(NSUUID *)udid {
+- (instancetype)initWithDeveloperDir:(NSString *)dir udid:(NSUUID *)udid setPath:(NSString *)path {
   if (!(self = [super init])) return nil;
   id service = [NSClassFromString(@"SimServiceContext") sharedServiceContextForDeveloperDir:dir error:NULL];
-  id set = [service defaultDeviceSetWithError:NULL];
+  if (path && ![service respondsToSelector:@selector(deviceSetWithPath:error:)]) return nil;
+  id set = path ? [service deviceSetWithPath:path error:NULL] : [service defaultDeviceSetWithError:NULL];
   for (id device in [set availableDevices]) {
     if ([[device UDID] isEqual:udid]) _device = device;
   }
@@ -189,11 +191,13 @@ static BOOL readRequest(uint32_t *request) {
 
 int main(int argc, char **argv) {
   @autoreleasepool {
-    if (argc != 3 || !dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator",
+    if ((argc != 3 && argc != 4) || !dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator",
                              RTLD_NOW)) return 1;
     NSUUID *udid = [[NSUUID alloc] initWithUUIDString:@(argv[2])];
     if (!udid) return 2;
-    DisplayReader *reader = [[DisplayReader alloc] initWithDeveloperDir:@(argv[1]) udid:udid];
+    NSString *path = argc == 4 ? @(argv[3]) : nil;
+    if (argc == 4 && !path.length) return 2;
+    DisplayReader *reader = [[DisplayReader alloc] initWithDeveloperDir:@(argv[1]) udid:udid setPath:path];
     uint32_t request[3];
     while (readRequest(request)) {
       @autoreleasepool {

@@ -1,3 +1,5 @@
+import { simulatorAddressFor } from '../core/simctl.ts';
+import { IOS_TEST_SIMULATOR } from '../core/__tests__/apple-core-stub-helpers.ts';
 import assert from 'node:assert/strict';
 import { ChildProcess } from 'node:child_process';
 import { PassThrough } from 'node:stream';
@@ -23,20 +25,28 @@ function reply(sequence: number) {
   return Buffer.concat([header, png]);
 }
 
-function pipes(spawned = true) {
+function pipes(spawned = true, simulatorSetPath?: string) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const child = Object.assign(new ChildProcess(), { stdin, stdout, pid: spawned ? 42 : undefined });
   const stopped = Promise.withResolvers<void>();
   vi.mocked(runCmdBackground).mockImplementationOnce((_, args, options) => {
-    assert.deepEqual(args, ['/xcode', 'target']);
+    assert.deepEqual(args, ['/xcode', 'target', ...(simulatorSetPath ? [simulatorSetPath] : [])]);
     assert.equal(options?.captureOutput, false);
     options?.signal?.addEventListener('abort', () => stopped.resolve(), { once: true });
     return { child, wait: stopped.promise.then(() => ({ stdout: '', stderr: '', exitCode: 0 })) };
   });
-  const reader = startDisplayReader('/binary', '/xcode', 'target');
+  const reader = startDisplayReader(
+    '/binary',
+    '/xcode',
+    simulatorAddressFor({ ...IOS_TEST_SIMULATOR, id: 'target', simulatorSetPath }),
+  );
   return { reader, stdin, stdout, stopped };
 }
+
+test('a custom device set is passed as one reader argument', async () => {
+  await pipes(true, '/path with spaces').reader.close();
+});
 
 test('binary replies survive fragmentation and an unsupported density leaves the next frame eligible', async () => {
   const { reader, stdin, stdout } = pipes();
