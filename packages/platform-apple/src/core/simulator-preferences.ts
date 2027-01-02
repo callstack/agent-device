@@ -26,6 +26,28 @@ export async function readHostSimulatorPreferences(
 }
 
 /**
+ * Reads one preferences domain through the simulator's own `defaults`, which also answers a write
+ * that has not reached the host's copy yet (5-9 s on iOS 18.6) and puts it there. `null` means the
+ * guest did not answer within `timeoutMs`.
+ */
+export async function readGuestSimulatorPreferences(
+  device: DeviceInfo,
+  domain: string,
+  options: { timeoutMs: number; signal?: AbortSignal },
+): Promise<Record<string, unknown> | null> {
+  try {
+    const { stdout } = await runXcrun(
+      buildSimctlArgsForDevice(device, ['spawn', device.id, 'defaults', 'export', domain, '-']),
+      options,
+    );
+    return parseApplePlist(Buffer.from(stdout));
+  } catch {
+    options.signal?.throwIfAborted();
+    return null;
+  }
+}
+
+/**
  * Sets a boolean preference to YES inside the simulator through `defaults`. Rejects when the write
  * fails, times out, or exits non-zero, on a local or a scoped (remote) tool provider.
  */

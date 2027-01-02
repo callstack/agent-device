@@ -14,6 +14,7 @@ import {
   hasSimulatorBridge,
   isProvenNotRunning,
   type LaunchObservation,
+  type LaunchObservationOptions,
   type LaunchObservationPort,
 } from './snapshot-observability.ts';
 import type { LaunchConfirmationAttempt } from './launch-confirmation.ts';
@@ -125,7 +126,8 @@ export function releaseSpeculativeRunner(
  * A launch the bridge cannot read as up may be a launch URL SpringBoard holds behind a
  * confirmation, so any verdict short of `observable` — including a target discovery that failed on
  * its own deadline — reads the sheet. Only a verdict that proves the app up skips the read, and a
- * sheet that is not there costs one 3-second presentation window.
+ * sheet that is not there costs one 3-second presentation window. While iOS still owes a confirmation
+ * for the URL, an app in front proves that only once the sheet has had that window to cover it.
  *
  * An accept is the only answer that changes the device, so only its outcome is re-observed: the URL
  * is in flight and this open is the only one that knows whether it landed. When the app is then
@@ -150,15 +152,17 @@ export async function settleAppleOpen(
     observation?: LaunchObservationPort;
     answerConfirmation?: () => Promise<LaunchConfirmationAttempt>;
     redispatchLaunchUrl?: () => Promise<void>;
+    /** Present when iOS may hold the launch URL behind a confirmation. */
+    confirmationExpected?: () => Promise<boolean>;
     /** The device may hold this launch behind a confirmation that nothing here can read. */
     confirmationUnreadable?: boolean;
   }>,
   timing: MutableOpenTiming,
 ): Promise<LaunchConfirmationOutcome | LaunchConfirmationAbsent | undefined> {
   const startedAtMs = Date.now();
-  const observe = async () =>
-    await observeLaunchedApp(binding, input, localIosSimulator, launch.observation);
-  let observed = await observe();
+  const observe = async (options?: LaunchObservationOptions) =>
+    await observeLaunchedApp(binding, input, localIosSimulator, launch.observation, options);
+  let observed = await observe({ confirmationExpected: launch.confirmationExpected });
   let report: LaunchConfirmationOutcome | undefined;
   let probeFailure: LaunchConfirmationProbeFailure | undefined;
   const answer = launch.answerConfirmation;
@@ -362,8 +366,14 @@ async function observeLaunchedApp(
   input: OpenApplicationInput,
   localIosSimulator: boolean,
   observation: LaunchObservationPort | undefined,
+  options: LaunchObservationOptions | undefined,
 ): Promise<LaunchObservation | undefined> {
   if (!localIosSimulator || !hasSimulatorBridge(binding.device)) return undefined;
   if (!observation || !input.appBundleId) return undefined;
-  return await observation.awaitObservable(binding.device, input.appBundleId, binding.signal);
+  return await observation.awaitObservable(
+    binding.device,
+    input.appBundleId,
+    binding.signal,
+    options,
+  );
 }

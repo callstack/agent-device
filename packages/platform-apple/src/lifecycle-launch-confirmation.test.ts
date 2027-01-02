@@ -2,10 +2,12 @@ import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { AppError } from '@agent-device/kernel/errors';
 
+import { simulatorAddressFor } from './core/simctl.ts';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
-import type { LaunchObservation } from './snapshot-observability.ts';
-import { alertNotFound, CONFIRMATION } from './launch-confirmation.fixtures.ts';
+import { createLaunchObservationProbe, type LaunchObservation } from './snapshot-observability.ts';
+import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
+import { alertNotFound, CONFIRMATION, simulatorApproving } from './launch-confirmation.fixtures.ts';
 import {
   COMING_UP,
   LAUNCH_URL,
@@ -26,6 +28,11 @@ import {
  * and failing it. The host-AX settle around it lives here too because every confirmation case is
  * reached through an unobservable launch verdict.
  */
+
+vi.mock('./core/simulator-preferences.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./core/simulator-preferences.ts')>()),
+  readGuestSimulatorPreferences: vi.fn(async () => null),
+}));
 
 vi.mock('./core/app-resolution.ts', async () => {
   const fixtures = await import('./lifecycle.fixtures.ts');
@@ -51,6 +58,72 @@ test('a launch URL the bridge sees land in the app never reaches the runner', as
   expect(prewarmRunnerSession).not.toHaveBeenCalled();
   expect(interactor.awaitAlert).not.toHaveBeenCalled();
   expect(events).toEqual(['release', `open ${LAUNCH_URL}`, 'observe observable']);
+});
+
+type BridgeOutcome = Awaited<ReturnType<SimulatorSnapshotSource['acquire']>>;
+
+/** The real observation of an app in front whose sheet takes the foreground after two reads. */
+function lateSheet() {
+  let now = 0;
+  let answered = false;
+  const acquire = vi.fn(async (): Promise<BridgeOutcome> => {
+    const covered = acquire.mock.calls.length > 2 && !answered;
+    return covered
+      ? { stage: 'failed', failure: { kind: 'unsupported', code: 'foreground-owner-unverified' } }
+      : ({ stage: 'acquired', acquisition: {} } as unknown as BridgeOutcome);
+  });
+  const observation = createLaunchObservationProbe({
+    source: { acquire, close: async () => {} },
+    resolveTarget: async () => ({
+      simulator: simulatorAddressFor(simulator),
+      runtime: 'iOS 27.1',
+      pid: 42,
+      generation: '42:launch-a',
+      targetId: 'simulator:com.example.app',
+    }),
+    clock: {
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+    },
+    isBridgeDisabled: () => false,
+  });
+  return {
+    acquire,
+    observation,
+    acceptAlert: async () => {
+      answered = true;
+    },
+  };
+}
+
+test('a sheet that covers the app after the bridge first saw it is still answered', async () => {
+  const { observation, acceptAlert } = lateSheet();
+  const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    device: simulatorApproving(simulator, []),
+    observation,
+    acceptAlert,
+  });
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome.launchConfirmation).toBe('accepted');
+  expect(interactor.acceptAlert).toHaveBeenCalledOnce();
+  expect(outcome.timing.postOpenObservation).toBe('observable');
+});
+
+test('an approved scheme settles on the first bridge read', async () => {
+  const { observation, acquire } = lateSheet();
+  const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    device: simulatorApproving(simulator, ['example']),
+    observation,
+  });
+
+  await lifecycle.openApplication(launchUrlInput());
+
+  expect(acquire).toHaveBeenCalledOnce();
+  expect(interactor.awaitAlert).not.toHaveBeenCalled();
 });
 
 /** Verdicts that prove nothing about whether the app came up, so the sheet is still read. */
