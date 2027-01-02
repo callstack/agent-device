@@ -836,6 +836,20 @@ These reasons can come from more than one command.
 | `signing_auth_key_incomplete` | The App Store Connect API key variables are set only in part; xcodebuild takes all three or none. |
 | `signing_auth_key_invalid_path` | The App Store Connect API key path names no readable regular file; the build refuses before it starts. |
 | `runner_cache_uncertifiable` | The runner build products cannot be certified for cache reuse; `details.refusalReason` says why. |
+| `runner_reply_lost` | A mutation's reply was lost and status recovery found no result, so it may have run; observe the screen before acting again. |
+| `runner_forwarding_unavailable` | The HTTP forwarder in front of the runner answered 502, 503 or 504. |
+| `bundle_identifier_already_registered` | The runner's bundle identifier is taken; set AGENT_DEVICE_IOS_BUNDLE_ID to a unique value. |
+| `signing_no_development_team` | The runner build needs a development team for signing. |
+| `signing_provisioning_profile_missing` | No installed provisioning profile covers the runner, or the one found is unusable. |
+| `signing_unspecified` | The runner build failed on code signing for a cause the output does not name. |
+| `devtools_security_developer_mode_disabled` | DevToolsSecurity is disabled on the host, so the UI test runner cannot be attached. |
+| `simulator_service_hub_unavailable` | macOS refused to load this Xcode's simulator service; select an Xcode that supports this macOS. |
+| `simulator_set_destination_not_found` | xcodebuild found no simulator with this id in the requested simulator set. |
+| `device_developer_mode_disabled` | Developer Mode is off on the physical device, so it refuses the runner. |
+| `device_developer_disk_image_unavailable` | The physical device reports no developer disk image, and the runner build named no other cause. |
+| `runner_listener_port_in_use` | The runner's listener failed to bind its assigned port because that port was already in use. |
+| `runner_automation_mode_stalled` | Physical iPhone or iPad stalled while enabling UI Automation or initiating the testmanagerd control session. |
+| `build_failed_unclassified` | The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps. |
 | `runner_busy` | The runner was still busy with an earlier command and refused this one; retry it. |
 | `runner_main_thread_timeout` | The command's work on the app's main thread did not finish in time, so it may have run. |
 | `no_text_input_at_point` | A coordinate `fill` point identified no text input, so nothing was tapped or typed. |
@@ -857,20 +871,6 @@ These reasons can come from more than one command.
 | `runner_token_unsupported` | The runner build does not require a listener token; rebuild it with this agent-device version. |
 | `runner_sequence_invalid` | The daemon refused a runner action sequence before sending it, so nothing reached the device. |
 | `runner_session_ownership_changed` | Another request took over the Apple runner session before this command was sent. |
-| `runner_reply_lost` | A mutation's reply was lost and status recovery found no result, so it may have run; observe the screen before acting again. |
-| `runner_forwarding_unavailable` | The HTTP forwarder in front of the runner answered 502, 503 or 504. |
-| `bundle_identifier_already_registered` | The runner's bundle identifier is taken; set AGENT_DEVICE_IOS_BUNDLE_ID to a unique value. |
-| `signing_no_development_team` | The runner build needs a development team for signing. |
-| `signing_provisioning_profile_missing` | No installed provisioning profile covers the runner, or the one found is unusable. |
-| `signing_unspecified` | The runner build failed on code signing for a cause the output does not name. |
-| `devtools_security_developer_mode_disabled` | DevToolsSecurity is disabled on the host, so the UI test runner cannot be attached. |
-| `simulator_service_hub_unavailable` | macOS refused to load this Xcode's simulator service; select an Xcode that supports this macOS. |
-| `simulator_set_destination_not_found` | xcodebuild found no simulator with this id in the requested simulator set. |
-| `device_developer_mode_disabled` | Developer Mode is off on the physical device, so it refuses the runner. |
-| `device_developer_disk_image_unavailable` | The physical device reports no developer disk image, and the runner build named no other cause. |
-| `runner_listener_port_in_use` | The runner's listener failed to bind its assigned port because that port was already in use. |
-| `runner_automation_mode_stalled` | Physical iPhone or iPad stalled while enabling UI Automation or initiating the testmanagerd control session. |
-| `build_failed_unclassified` | The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps. |
 | `runner_process_exited` | The runner launcher exited before the runner accepted a connection. |
 | `runner_termination_failed` | The runner launcher could not stop its runner process. |
 | `runner_output_failed` | Reading the runner's output failed while it was starting, so the runner was stopped. |

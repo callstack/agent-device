@@ -465,7 +465,7 @@ declaration for the current rules.
 - **Runner error codes** (for example `RUNNER_BUSY`, `RUNNER_WEDGED`, `MAIN_THREAD_TIMEOUT`). On the runner
   side, `RunnerWireErrorCode` and `RunnerPassThroughErrorCode` ([`RunnerErrorCodes.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerErrorCodes.swift))
   hold the wire codes. `pnpm generate:runner-error-codes` writes that file from `RUNNER_ERROR_CODES` and
-  `RUNNER_PASS_THROUGH_CODES` in [`runner-contract.ts`](../../packages/apple-runner/src/runner-contract.ts). To add a code, edit the TypeScript declaration and run the generator.
+  `RUNNER_PASS_THROUGH_CODES` in [`runner-error-codes.ts`](../../packages/apple-runner/src/runner-error-codes.ts). To add a code, edit the TypeScript declaration and run the generator.
   `RUNNER_BUSY` and `RUNNER_WEDGED` come from the busy gate in
   [`RunnerTests+CommandDispatch.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandDispatch.swift), and `MAIN_THREAD_TIMEOUT` from
   the main-thread watchdog in [`RunnerTests+Transport.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Transport.swift). The daemon

@@ -165,7 +165,7 @@ export const CHECK_CATALOG: readonly CheckSpec[] = [
   // file; no Xcode.
   gate(
     'runner-error-codes',
-    'Generated runner error-code enums match runner-contract.ts',
+    'Generated runner error-code enums match runner-error-codes.ts',
     'check:runner-error-codes',
   ),
   // Line parity needs no toolchain; the `swiftc -parse` half reports itself skipped on a host
