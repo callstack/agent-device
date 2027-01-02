@@ -129,6 +129,11 @@ type RevylRequest = Readonly<{
   retryServerError?: boolean;
   /** A device-proxy action carries the agent header; an execution-API call does not. */
   workerAction?: boolean;
+  /**
+   * A device-proxy action that only reads the device, so its failure never hints that an action may
+   * have landed. `install_status` is not one: the install it asks about may still finish.
+   */
+  deviceRead?: boolean;
   /** Defaults to `general`, which never reads a 404 or 410 as a gone session. */
   route?: RevylRoute;
   /** Who a transport failure names: Revyl, or DeviceRouter for its routes. Defaults to Revyl. */
@@ -150,7 +155,12 @@ export type RevylClient = Readonly<{
     signal?: AbortSignal,
   ): Promise<RevylStartDeviceResponse>;
   getWorkerConnection(workflowRunId: string, signal?: AbortSignal): Promise<RevylWorkerConnection>;
-  getWorkerHealth(workflowRunId: string, signal?: AbortSignal): Promise<RevylWorkerHealth>;
+  /** Replayed like any other read, unless the caller polls `health` itself and passes `retry: false`. */
+  getWorkerHealth(
+    workflowRunId: string,
+    signal?: AbortSignal,
+    options?: Readonly<{ retry?: boolean }>,
+  ): Promise<RevylWorkerHealth>;
   getWorkerHierarchy(workflowRunId: string, signal?: AbortSignal): Promise<string>;
   captureWorkerScreenshot(workflowRunId: string, signal?: AbortSignal): Promise<Uint8Array>;
   workerAction(
@@ -282,11 +292,13 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
     action: string,
     signal?: AbortSignal,
   ): RevylRequest {
+    const deviceRead = DEVICE_PROXY_GET_ACTIONS.has(action);
     return {
-      method: DEVICE_PROXY_GET_ACTIONS.has(action) ? 'GET' : 'POST',
+      method: deviceRead ? 'GET' : 'POST',
       // An attached session's action base names its own session, so it carries no run id.
       path: `${attached?.actionBase ?? `/api/v1/execution/device-proxy/${encodeURIComponent(workflowRunId)}`}/${action}`,
       workerAction: true,
+      deviceRead,
       route: 'session',
       ...(signal === undefined ? {} : { signal }),
     };
@@ -325,12 +337,10 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
         ...(signal === undefined ? {} : { signal }),
       });
     },
-    getWorkerHealth(workflowRunId, signal) {
+    getWorkerHealth(workflowRunId, signal, options) {
       return json<RevylWorkerHealth>({
         ...workerRequest(workflowRunId, 'health', signal),
-        // Revyl answers this with 503 until the worker attaches, which is the not-ready the loop below
-        // polls on. A transport replay would hide that answer for two seconds per poll.
-        retry: false,
+        ...(options?.retry === undefined ? {} : { retry: options.retry }),
       });
     },
     async getWorkerHierarchy(workflowRunId, signal) {
@@ -546,7 +556,11 @@ function requestTimedOut(request: RevylRequest, cause: unknown): AppError {
     {
       reason: REVYL_HTTP_REASONS.requestTimeout.reason,
       path: request.path,
-      hint: `${request.service ?? 'Revyl'} may have carried out the request. Check the session before retrying it.`,
+      ...(request.deviceRead
+        ? {}
+        : {
+            hint: `${request.service ?? 'Revyl'} may have carried out the request. Check the session before retrying it.`,
+          }),
     },
     cause,
   );
@@ -570,7 +584,7 @@ function assertSuccess(
     providerStatus: response.status,
   };
   if (detail !== undefined) details.providerDetail = detail;
-  if (failure.uncertain) {
+  if (failure.uncertain && !request.deviceRead) {
     details.hint = `Revyl did not confirm ${request.method} ${request.path}; the action may have landed.`;
   }
   throw new AppError(

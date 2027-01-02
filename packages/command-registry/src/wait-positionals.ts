@@ -22,6 +22,7 @@ export type WaitParsed =
   | { kind: 'ref'; rawRef: string; timeoutMs: number | null }
   | { kind: 'selector'; selectorExpression: string; timeoutMs: number | null }
   | { kind: 'absent'; selectorExpression: string; timeoutMs: number | null }
+  | { kind: 'absent-text'; text: string; timeoutMs: number | null }
   | { kind: 'text'; text: string; timeoutMs: number | null }
   | { kind: 'stable'; quietMs: number | null; timeoutMs: number | null }
   | { kind: 'invalid'; reason: WaitInvalidReason; message: string };
@@ -107,6 +108,16 @@ function parseStableKeyword(args: string[]): WaitParsed {
 }
 
 function parseAbsentKeyword(args: string[], timeoutMs: number | null): WaitParsed {
+  if (args[1] === 'text') {
+    const textTimeout = args.length > 3 ? parseTimeout(args.at(-1)) : null;
+    const text = (textTimeout !== null ? args.slice(2, -1) : args.slice(2)).join(' ').trim();
+    if (text.length > 0) return { kind: 'absent-text', text, timeoutMs: textTimeout };
+    return {
+      kind: 'invalid',
+      reason: 'absent-selector-required',
+      message: formatAbsentSelectorMessage(args.slice(1)),
+    };
+  }
   const selectorArgs = timeoutMs !== null ? args.slice(1, -1) : args.slice(1);
   const split = splitSelectorFromArgs(selectorArgs);
   if (
@@ -130,11 +141,11 @@ function parseAbsentKeyword(args: string[], timeoutMs: number | null): WaitParse
 function formatAbsentSelectorMessage(selectorArgs: string[]): string {
   const raw = selectorArgs.join(' ');
   if (/^text(?:\s|$)/.test(raw)) {
-    return `wait absent requires a selector. To wait for exact text to disappear, use a text= selector, for example wait absent 'text="Refreshing content"'. The wait text command matches a substring.`;
+    return `wait absent requires a selector or text. Use wait absent text "<text>" [timeoutMs] for a substring, or wait absent 'text="Refreshing content"' for an exact selector.`;
   }
   return raw.length > 0
-    ? `wait absent requires one valid selector; received "${raw}". Use wait absent '<selector>' [timeoutMs].`
-    : 'wait absent requires <selector> [timeoutMs].';
+    ? `wait absent requires one valid selector; received "${raw}". Use wait absent '<selector>' [timeoutMs] or wait absent text "<text>" [timeoutMs].`
+    : 'wait absent requires <selector> [timeoutMs] or text <text> [timeoutMs].';
 }
 
 /**

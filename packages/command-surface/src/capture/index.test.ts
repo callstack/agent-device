@@ -294,6 +294,18 @@ describe('capture command interface', () => {
       absent: 'label="Removed"',
       timeoutMs: 5000,
     });
+    const absentTextInput = waitCliReader(
+      ['absent', 'text', 'Loading'],
+      flags({ timeoutMs: 5000 }),
+    );
+    expect(absentTextInput).toMatchObject({
+      absentText: 'Loading',
+      timeoutMs: 5000,
+    });
+    expect(waitDaemonWriter(absentTextInput)).toMatchObject({
+      command: 'wait',
+      positionals: ['absent', 'text', 'Loading', '5000'],
+    });
     expectInvalidArgs(
       () => waitCliReader(['text', 'OTP', '5000'], flags({ timeoutMs: 20_000 })),
       'Conflicting wait timeout',

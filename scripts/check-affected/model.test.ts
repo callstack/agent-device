@@ -168,6 +168,7 @@ test('each input of the generated runner error-code enums selects the drift chec
   for (const file of [
     'apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerErrorCodes.swift',
     'packages/apple-runner/src/runner-contract.ts',
+    'packages/apple-runner/src/runner-error-codes.ts',
     'scripts/generate-runner-error-codes.ts',
   ]) {
     assert.ok(ids([file]).includes('runner-error-codes'), file);

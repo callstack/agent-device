@@ -70,10 +70,10 @@ function linuxPlatformPlugin() {
             family: 'linux',
             inventoryModule,
             runtimeModule,
-            createInteractor: async () => {
+            createInteractor: async (_device, runnerContext) => {
               const { createLinuxInteractor } = await import('./interactor.ts');
               const { toolbox, provider } = await bind();
-              return createLinuxInteractor(toolbox, provider);
+              return createLinuxInteractor(toolbox, provider, runnerContext);
             },
             operations: {
               toolchainCheck: async (signal) => {

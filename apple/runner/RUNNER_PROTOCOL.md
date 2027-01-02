@@ -393,6 +393,13 @@ button, it returns `ALERT_BUTTON_NOT_FOUND` and sends no event. After a tap with
 alert is a success; changed content returns `ALERT_CONFIRMATION_UNAVAILABLE`. The host retries a
 labeled `accept` or `dismiss` only while no alert is found, never after `ALERT_UNRESOLVED`.
 
+A pre-activation failure such as an exhausted deadline, an unreadable presentation, or an
+unsupported activation reports `ALERT_NOT_ACTIVATED`; no button was pressed.
+`ALERT_BUTTON_NOT_FOUND` and `ALERT_BUTTON_AMBIGUOUS` also end before the press and keep their own
+codes. After the one activation, an exhausted deadline reports `ALERT_DEADLINE_EXCEEDED` and an
+unreadable presentation reports `ALERT_CONFIRMATION_UNAVAILABLE`; both codes come with
+`dispatched: unknown` and `details.reason: alert-window-expired`.
+
 An `alert` `get` marks the system-modal host's `Open in “<App>”?` launch confirmation with
 `launchConfirmationPrompt: true`, and marks it only when the alert's title and both buttons are
 exactly one language's open and cancel wording — an app alert that only resembles it is never
@@ -458,7 +465,7 @@ declaration for the current rules.
 - **Runner error codes** (for example `RUNNER_BUSY`, `RUNNER_WEDGED`, `MAIN_THREAD_TIMEOUT`). On the runner
   side, `RunnerWireErrorCode` and `RunnerPassThroughErrorCode` ([`RunnerErrorCodes.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerErrorCodes.swift))
   hold the wire codes. `pnpm generate:runner-error-codes` writes that file from `RUNNER_ERROR_CODES` and
-  `RUNNER_PASS_THROUGH_CODES` in [`runner-contract.ts`](../../packages/apple-runner/src/runner-contract.ts). To add a code, edit the TypeScript declaration and run the generator.
+  `RUNNER_PASS_THROUGH_CODES` in [`runner-error-codes.ts`](../../packages/apple-runner/src/runner-error-codes.ts). To add a code, edit the TypeScript declaration and run the generator.
   `RUNNER_BUSY` and `RUNNER_WEDGED` come from the busy gate in
   [`RunnerTests+CommandDispatch.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandDispatch.swift), and `MAIN_THREAD_TIMEOUT` from
   the main-thread watchdog in [`RunnerTests+Transport.swift`](AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Transport.swift). The daemon

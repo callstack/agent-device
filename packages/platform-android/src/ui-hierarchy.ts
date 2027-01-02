@@ -62,6 +62,8 @@ export type AndroidUiNodeMetadata = {
   scrollable?: boolean;
   canScrollForward?: boolean;
   canScrollBackward?: boolean;
+  canScrollUp?: boolean;
+  canScrollDown?: boolean;
   scrollAxis?: AndroidScrollAxis;
   windowIndex?: number;
   windowType?: number;
@@ -168,6 +170,8 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
   setOptional('scrollable', boolAttr('scrollable'));
   setOptional('canScrollForward', boolAttr('can-scroll-forward'));
   setOptional('canScrollBackward', boolAttr('can-scroll-backward'));
+  setOptional('canScrollUp', boolAttr('can-scroll-up'));
+  setOptional('canScrollDown', boolAttr('can-scroll-down'));
   setOptional('windowIndex', numberAttr('window-index'));
   setOptional('windowType', numberAttr('window-type'));
   setOptional('windowLayer', numberAttr('window-layer'));
@@ -344,6 +348,8 @@ function normalizeAndroidUiHierarchyNode(
       scrollable: attrs.scrollable,
       canScrollForward: attrs.canScrollForward,
       canScrollBackward: attrs.canScrollBackward,
+      canScrollUp: attrs.canScrollUp,
+      canScrollDown: attrs.canScrollDown,
       scrollAxis: attrs.scrollAxis,
       webContent: hostsWebContent(parent),
       windowIndex: attrs.windowIndex,

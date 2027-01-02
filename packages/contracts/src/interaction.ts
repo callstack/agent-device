@@ -229,9 +229,10 @@ export type PostActionSurfaceChange = {
 
 /**
  * `--verify` captures once after a mutation using the same view as before, interactive by default.
- * `changedFromBefore` compares digests on the same surface or reports a surface transition. An
- * omitted value means there was no baseline. A value of `false` means the digest stayed the same
- * and the command succeeded.
+ * `changedFromBefore` reports a surface transition. On the same surface it compares the digest,
+ * control states (checked, selected, enabled) and values outside text fields. The digest covers
+ * only node types, labels and identifiers, so it can stay equal when a control changes.
+ * Without a baseline the field is omitted. A value of `false` means no change was observed.
  */
 export type InteractionEvidence = {
   foregroundApp?: string;

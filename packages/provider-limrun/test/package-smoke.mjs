@@ -11,7 +11,6 @@ export const additionalExports = { './package.json': './package.json' };
 export const dependencies = {
   '@limrun/xdelta3-wasm': '0.2.0',
   'eventsource-client': '^1.2.0',
-  'https-proxy-agent': '7.0.6',
   ignore: '^7.0.5',
   'proxy-from-env': '^2.1.0',
   undici: '7.30.1',

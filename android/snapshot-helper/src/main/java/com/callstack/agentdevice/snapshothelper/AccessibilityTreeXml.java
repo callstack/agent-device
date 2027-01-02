@@ -95,11 +95,14 @@ final class AccessibilityTreeXml {
           "can-scroll-backward",
           Boolean.toString(
               hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_BACKWARD)));
+      boolean up = hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_UP);
+      boolean down = hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_DOWN);
+      appendTrueAttribute(xml, "can-scroll-up", up);
+      appendTrueAttribute(xml, "can-scroll-down", down);
       appendScrollAxisAttribute(
           xml,
           mayPageVertically(node),
-          hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_UP)
-              || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_DOWN),
+          up || down,
           hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_LEFT)
               || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_RIGHT));
     }
