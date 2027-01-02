@@ -45,13 +45,17 @@ extension RunnerTests {
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     XCTAssertNil(Self.litPanelQuery(app, litDisplayID: nil))
     let query = try XCTUnwrap(Self.litPanelQuery(app, litDisplayID: 1))
-    let root = try XCTUnwrap(Self.applicationRoot(from: query))
+    let root = try Self.applicationRoot(from: query)
     XCTAssertEqual(root.elementType, .application)
     let identifier = field.identifier
     let window = try XCTUnwrap(root.children.first { window in
       window.elementType == .window && Self.snapshotDescendants(of: window).contains { $0.identifier == identifier }
     })
     XCTAssertNotNil(Self.snapshotDisplayID(window))
+    XCTAssertThrowsError(try Self.applicationRoot(from: app.buttons)) { error in
+      let failure = error as? SnapshotCaptureFailure
+      XCTAssertEqual(failure?.code, RunnerWireErrorCode.observationUnavailable)
+    }
   }
 #endif
 

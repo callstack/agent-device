@@ -132,35 +132,43 @@ extension RunnerTests {
     return element.value(forKey: "query") as? XCUIElementQuery
   }
 
-  static func applicationRoot(from query: XCUIElementQuery) -> XCUIElementSnapshot? {
+  static func applicationRoot(from query: XCUIElementQuery) throws -> XCUIElementSnapshot {
     var application: XCUIElementSnapshot?
     let matches = query.matching(NSPredicate { object, _ in
       guard let root = object as? XCUIElementSnapshot, root.elementType == .application else { return false }
       application = root
       return true
     }).allElementsBoundByIndex
-    return matches.count == 1 ? application : nil
+    guard matches.count == 1, let application else {
+      throw SnapshotCaptureFailure(
+        code: RunnerWireErrorCode.observationUnavailable,
+        message: "Expected one application root for the lit display. XCTest returned \(matches.count).",
+        hint: "Check that the app is visible on the lit display and retry the snapshot."
+      )
+    }
+    return application
   }
 
   private func captureSnapshotRoot(_ element: XCUIElement, litDisplayID: UInt?) throws -> XCUIElementSnapshot? {
     var rootSnapshot: XCUIElementSnapshot?
-    var swiftErrorMessage: String?
+    var swiftError: Error?
     let exceptionMessage = RunnerObjCExceptionCatcher.catchException({
       do {
         if let query = Self.litPanelQuery(element, litDisplayID: litDisplayID) {
-          rootSnapshot = Self.applicationRoot(from: query)
+          rootSnapshot = try Self.applicationRoot(from: query)
         } else {
           rootSnapshot = try element.snapshot()
         }
       } catch {
-        swiftErrorMessage = describeSnapshotError(error)
+        swiftError = error
       }
     })
 
     if let rootSnapshot {
       return rootSnapshot
     }
-    let message = exceptionMessage ?? swiftErrorMessage ?? "snapshot returned no root"
+    if let failure = swiftError as? SnapshotCaptureFailure { throw failure }
+    let message = exceptionMessage ?? swiftError.map(describeSnapshotError) ?? "snapshot returned no root"
     if Self.isAxIllegalArgument(message) {
       throw axSnapshotFailure(message)
     }
