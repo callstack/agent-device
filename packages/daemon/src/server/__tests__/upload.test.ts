@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import type { IncomingMessage } from 'node:http';
+import { encodeArtifactFilenameHeader } from '@agent-device/contracts/daemon-http';
 import { receiveUpload } from '../upload.ts';
 import { validateArtifactContentLength } from '../artifact-download.ts';
 import { AppError } from '@agent-device/kernel/errors';
@@ -209,6 +210,43 @@ test('receiveUpload extracts gzip-compressed app bundle archives', async () => {
     }
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  'Screenshot 2027-01-01 at 9.10.18\u202fAM.png',
+  '写真.png',
+  '写真.apk',
+  'photo.png',
+  '100%.png',
+  'file%20name.png',
+])('receiveUpload keeps the original filename %s', async (fileName) => {
+  const body = Buffer.from('upload-bytes');
+  const upload = await receiveUpload(
+    makeUploadRequest(body, {
+      'x-artifact-type': 'file',
+      'x-artifact-filename': encodeArtifactFilenameHeader(fileName),
+    }),
+  );
+  try {
+    assert.equal(path.basename(upload.artifactPath), fileName);
+    assert.equal(fs.readFileSync(upload.artifactPath, 'utf8'), 'upload-bytes');
+  } finally {
+    fs.rmSync(upload.tempDir, { recursive: true, force: true });
+  }
+});
+
+test('receiveUpload keeps a raw percent filename from an older client', async () => {
+  const upload = await receiveUpload(
+    makeUploadRequest(Buffer.from('legacy-bytes'), {
+      'x-artifact-type': 'file',
+      'x-artifact-filename': 'file%20name.png',
+    }),
+  );
+  try {
+    assert.equal(path.basename(upload.artifactPath), 'file%20name.png');
+  } finally {
+    fs.rmSync(upload.tempDir, { recursive: true, force: true });
   }
 });
 

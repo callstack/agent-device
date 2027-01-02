@@ -1,5 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import { AppError } from '@agent-device/kernel/errors';
 import {
   buildDaemonHealthPayload,
   buildDaemonHttpAuthHeaders,
@@ -10,6 +11,8 @@ import {
   buildRemoteTempArtifactDirPath,
   buildRemoteTempArtifactPath,
   DAEMON_RPC_PROTOCOL_VERSION,
+  decodeArtifactFilenameHeader,
+  encodeArtifactFilenameHeader,
   isRemoteTempArtifactPath,
   isTenantOwnedSessionName,
   normalizeTenantId,
@@ -123,4 +126,36 @@ test('isTenantOwnedSessionName accepts only names beneath the tenant prefix', ()
   assert.equal(isTenantOwnedSessionName('alice', 'alice'), false);
   assert.equal(isTenantOwnedSessionName('alice', 'alice-2:default'), false);
   assert.equal(isTenantOwnedSessionName('alice', 'bob:alice:default'), false);
+});
+
+test('artifact filename headers keep printable ASCII and round-trip other names', () => {
+  const screenshot = 'Screenshot 2027-01-01 at 9.10.18\u202fAM.png';
+  assert.equal(encodeArtifactFilenameHeader('photo.png'), 'photo.png');
+  assert.equal(encodeArtifactFilenameHeader('100%.png'), '100%.png');
+  assert.equal(encodeArtifactFilenameHeader('file%20name.png'), 'file%20name.png');
+  assert.equal(
+    encodeArtifactFilenameHeader(screenshot),
+    "UTF-8''Screenshot%202027-01-01%20at%209.10.18%E2%80%AFAM.png",
+  );
+  assert.equal(encodeArtifactFilenameHeader('写真.png'), "UTF-8''%E5%86%99%E7%9C%9F.png");
+  assert.equal(encodeArtifactFilenameHeader('写真.apk'), "UTF-8''%E5%86%99%E7%9C%9F.apk");
+
+  for (const fileName of [
+    'photo.png',
+    '100%.png',
+    'file%20name.png',
+    screenshot,
+    '写真.png',
+    '写真.apk',
+  ]) {
+    assert.equal(decodeArtifactFilenameHeader(encodeArtifactFilenameHeader(fileName)), fileName);
+  }
+
+  assert.equal(decodeArtifactFilenameHeader('photo.png'), 'photo.png');
+  assert.equal(decodeArtifactFilenameHeader('100%.png'), '100%.png');
+  assert.equal(decodeArtifactFilenameHeader('file%20name.png'), 'file%20name.png');
+  assert.throws(
+    () => decodeArtifactFilenameHeader("UTF-8''%E5%86%99%ZZ.png"),
+    (error: unknown) => error instanceof AppError && error.code === 'INVALID_ARGS',
+  );
 });

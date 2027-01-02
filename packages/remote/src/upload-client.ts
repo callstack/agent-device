@@ -8,6 +8,7 @@ import {
   buildDaemonHttpAuthHeaders,
   buildDaemonHttpLeaseHeaders,
   buildDaemonHttpTenantHeaders,
+  encodeArtifactFilenameHeader,
 } from '@agent-device/contracts/daemon-http';
 import type { RemoteDaemonArtifactEndpoint } from './daemon-artifacts.ts';
 import { prepareUploadArtifact, type PreparedUploadArtifact } from './upload-client-artifact.ts';
@@ -296,7 +297,7 @@ async function uploadLegacyArtifact(options: {
   const headers: Record<string, string> = {
     'content-type': artifact.contentType,
     'x-artifact-type': artifact.artifactType,
-    'x-artifact-filename': artifact.fileName,
+    'x-artifact-filename': encodeArtifactFilenameHeader(artifact.fileName),
     'x-artifact-hash': artifact.sha256,
     'x-artifact-hash-algorithm': ARTIFACT_HASH_ALGORITHM,
     'transfer-encoding': 'chunked',
