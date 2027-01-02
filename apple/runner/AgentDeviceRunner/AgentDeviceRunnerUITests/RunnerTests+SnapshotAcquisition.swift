@@ -42,7 +42,7 @@ extension RunnerTests {
     let treeSliceBudget = treeCaptureSliceBudgetOverride ?? treeCaptureSliceBudget
     let slice = min(treeSliceBudget, max(0.5, captureDeadline.timeIntervalSinceNow))
     let rootReadStartedAt = Date()
-    guard let rootSnapshot = try captureSnapshotRootBounded(app, sliceSeconds: slice) else {
+    guard let rootSnapshot = try captureSnapshotRootBounded(app, panel: litPanelSurface?.geometry, sliceSeconds: slice) else {
       return nil
     }
     let rootReadDuration = Date().timeIntervalSince(rootReadStartedAt)
@@ -88,17 +88,18 @@ extension RunnerTests {
   /// (#1105/#1122).
   private func captureSnapshotRootBounded(
     _ element: XCUIElement,
+    panel: SurfaceGeometry?,
     sliceSeconds: TimeInterval
   ) throws -> XCUIElementSnapshot? {
     if Thread.isMainThread {
-      return try captureSnapshotRoot(element)
+      return try captureSnapshotRoot(element, panel: panel)
     }
     return try runMainThreadWork(
       "tree_capture",
       timeout: sliceSeconds,
       timeoutError: treeCaptureTimeoutError(sliceSeconds: sliceSeconds)
     ) {
-      try self.captureSnapshotRoot(element)
+      try self.captureSnapshotRoot(element, panel: panel)
     }
   }
 
@@ -122,12 +123,34 @@ extension RunnerTests {
     }
   }
 
-  private func captureSnapshotRoot(_ element: XCUIElement) throws -> XCUIElementSnapshot? {
+  // On a scaled panel, snapshot() can stop at empty wrappers. The application
+  // query materializes the live window subtrees with display IDs and screen frames.
+  static func windowedPanelQuery(_ element: XCUIElement, panel: SurfaceGeometry?) -> XCUIElementQuery? {
+    guard let panel, panel.windowOnScreen.rect != panel.digitizerBasis.rect,
+          element.responds(to: NSSelectorFromString("query")) else { return nil }
+    return element.value(forKey: "query") as? XCUIElementQuery
+  }
+
+  static func applicationRoot(from query: XCUIElementQuery) -> XCUIElementSnapshot? {
+    var application: XCUIElementSnapshot?
+    let matches = query.matching(NSPredicate { object, _ in
+      guard let root = object as? XCUIElementSnapshot, root.elementType == .application else { return false }
+      application = root
+      return true
+    }).allElementsBoundByIndex
+    return matches.count == 1 ? application : nil
+  }
+
+  private func captureSnapshotRoot(_ element: XCUIElement, panel: SurfaceGeometry?) throws -> XCUIElementSnapshot? {
     var rootSnapshot: XCUIElementSnapshot?
     var swiftErrorMessage: String?
     let exceptionMessage = RunnerObjCExceptionCatcher.catchException({
       do {
-        rootSnapshot = try element.snapshot()
+        if let query = Self.windowedPanelQuery(element, panel: panel) {
+          rootSnapshot = Self.applicationRoot(from: query)
+        } else {
+          rootSnapshot = try element.snapshot()
+        }
       } catch {
         swiftErrorMessage = describeSnapshotError(error)
       }

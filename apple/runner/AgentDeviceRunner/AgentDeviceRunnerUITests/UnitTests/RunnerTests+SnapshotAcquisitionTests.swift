@@ -38,6 +38,29 @@ final class ElementAttributesFixture: NSObject, XCUIElementSnapshot {
 }
 
 extension RunnerTests {
+#if os(iOS) && targetEnvironment(simulator)
+  @MainActor
+  func testWindowedPanelQueryPreservesTheApplicationTreeAndWindowDisplay() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let size = CGSize(width: 466, height: 678)
+    func panel(width: CGFloat) -> SurfaceGeometry {
+      SurfaceGeometry(windowOnScreen: SurfaceRect(CGRect(x: 0, y: 0, width: width, height: size.height)),
+                      panelNativeSize: size, orientation: 1)
+    }
+    XCTAssertNil(Self.windowedPanelQuery(app, panel: nil))
+    XCTAssertNil(Self.windowedPanelQuery(app, panel: panel(width: size.width)))
+    let query = try XCTUnwrap(Self.windowedPanelQuery(app, panel: panel(width: 381)))
+    let root = try XCTUnwrap(Self.applicationRoot(from: query))
+    XCTAssertEqual(root.elementType, .application)
+    let identifier = field.identifier
+    let window = try XCTUnwrap(root.children.first { window in
+      window.elementType == .window && Self.snapshotDescendants(of: window).contains { $0.identifier == identifier }
+    })
+    XCTAssertNotNil(Self.snapshotDisplayID(window))
+  }
+#endif
+
   private static let containerFrame = CGRect(x: 20, y: 800, width: 360, height: 31)
 
   /// A snapshot frame is in window content space, so only a full-screen window at the origin may stand
