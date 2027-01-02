@@ -250,12 +250,7 @@ async function executeScreenshot(
         cropOn: params.cropOn,
         captureSnapshot: runtime.captureSnapshot,
         screenshotPath: captured.path,
-        displayDensity:
-          captured.simulatorCaptureSource === 'simctl' ||
-          captured.simulatorCaptureSource === 'display'
-            ? resolveScreenshotPixelDensity(flags?.screenshotPixelDensity) *
-              (flags?.screenshotScale ?? 1)
-            : undefined,
+        displayDensity: simulatorOverlayDensity(captured.simulatorCaptureSource, flags),
         logPath: params.logPath,
         dispatchContext: params.dispatchContext,
       })),
@@ -277,6 +272,16 @@ async function executeScreenshot(
     reservation?.discard();
     throw error;
   }
+}
+
+function simulatorOverlayDensity(
+  source: SimulatorCaptureSource | undefined,
+  flags: CommandFlags | undefined,
+): number | undefined {
+  if (source !== 'simctl' && source !== 'display') return undefined;
+  return (
+    resolveScreenshotPixelDensity(flags?.screenshotPixelDensity) * (flags?.screenshotScale ?? 1)
+  );
 }
 
 function screenshotProducerTenant(req: DaemonRequest, session: SessionState): string | undefined {
