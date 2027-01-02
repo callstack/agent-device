@@ -75,6 +75,16 @@ export async function annotateScreenshotWithRefs(params: {
   return overlayRefs;
 }
 
+function displayBounds(display: OverlayDisplay, width: number, height: number): Rect {
+  const source = display.beforeResize ?? { width, height };
+  return {
+    x: 0,
+    y: 0,
+    width: source.width / display.density,
+    height: source.height / display.density,
+  };
+}
+
 export function buildScreenshotOverlayRefs(
   snapshot: SnapshotState,
   screenshotWidth: number,
@@ -82,14 +92,8 @@ export function buildScreenshotOverlayRefs(
   options: { maxRefs?: number; display?: OverlayDisplay } = {},
 ): ScreenshotOverlayRef[] {
   // A simulator display capture includes the space outside a windowed app.
-  const display = options.display;
-  const snapshotBounds = display
-    ? {
-        x: 0,
-        y: 0,
-        width: (display.beforeResize?.width ?? screenshotWidth) / display.density,
-        height: (display.beforeResize?.height ?? screenshotHeight) / display.density,
-      }
+  const snapshotBounds = options.display
+    ? displayBounds(options.display, screenshotWidth, screenshotHeight)
     : resolveSnapshotBounds(snapshot.nodes);
 
   const nodeByIndex = buildSnapshotNodeMap(snapshot.nodes);
