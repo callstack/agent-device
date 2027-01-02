@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 
@@ -24,12 +26,12 @@ const mockIdentities = vi.mocked(readProcessIdentities);
 
 const BOOTED_AT = Date.UTC(2024, 0, 15, 10, 20, 30);
 const LAUNCHD = '/usr/bin/coresimd/launchd_sim';
-const BOOTSTRAP = `/data/users/*/library/developer/core simulator/devices/${IOS_SIMULATOR.id}/data/var/run/launchd_bootstrap.plist`;
+const DEFAULT_SET = path.join(hostHomeDirectory(), 'Library/Developer/CoreSimulator/Devices');
 
 type IdentityRow = readonly [pid: number, facts: HostProcessIdentityFacts];
 
-function launchd(pid: number, bootedAtMs: number, udid: string): IdentityRow {
-  const command = `${LAUNCHD} -c ${BOOTSTRAP.replace(IOS_SIMULATOR.id, udid)}`;
+function launchd(pid: number, bootedAtMs: number, udid: string, set = DEFAULT_SET): IdentityRow {
+  const command = `${LAUNCHD} -c ${path.join(set, udid, 'data/var/run/launchd_bootstrap.plist')}`;
   return [pid, { startTime: `posix:${bootedAtMs}`, command, zombie: false }];
 }
 
@@ -82,6 +84,21 @@ test('the newest boot wins when a device appears in more than one row', async ()
 });
 
 const UNOBSERVED = { observed: false, reason: 'unobserved' };
+
+test('a newer boot of the same UDID in another set cannot prove a reboot', async () => {
+  const scoped = { ...IOS_SIMULATOR, simulatorSetPath: '/private/device sets/one' };
+  const first = launchd(42, BOOTED_AT, scoped.id, scoped.simulatorSetPath);
+  const second = launchd(43, BOOTED_AT + 1000, scoped.id, '/private/device sets/two');
+  simulatorsRun(first, second, launchd(44, BOOTED_AT + 2000, scoped.id));
+  assert.deepEqual(await observeSimulatorBootTimeMs(scoped), {
+    observed: true,
+    bootedAtMs: BOOTED_AT,
+  });
+  simulatorsRun(second);
+  assert.deepEqual(await observeSimulatorBootTimeMs(scoped), UNOBSERVED);
+  simulatorsRun(first);
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
+});
 
 test('another device launchd_sim answers nothing about this one', async () => {
   simulatorsRun(launchd(4242, BOOTED_AT, 'OTHER-UDID'));

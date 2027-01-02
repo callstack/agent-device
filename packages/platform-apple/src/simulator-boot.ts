@@ -1,6 +1,9 @@
+import path from 'node:path';
 import type { DeviceBootObservation } from '@agent-device/contracts/device-boot';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { runCmd } from '@agent-device/host-kit/command';
+import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
+import { simulatorAddressFor } from './core/simctl.ts';
 
 /**
  * CoreSimulator runs exactly one `launchd_sim` per booted device, naming that device's
@@ -21,7 +24,11 @@ export async function observeSimulatorBootTimeMs(
   }
   const pids = await readLaunchdSimPids();
   if (pids.length === 0) return { observed: false, reason: 'unobserved' };
-  const bootedAtMs = await readNewestBootMs(pids, device.id);
+  const { udid, simulatorSetPath } = simulatorAddressFor(device);
+  const setPath =
+    simulatorSetPath ?? path.join(hostHomeDirectory(), 'Library/Developer/CoreSimulator/Devices');
+  const bootstrap = path.join(setPath, udid, 'data/var/run/launchd_bootstrap.plist');
+  const bootedAtMs = await readNewestBootMs(pids, bootstrap);
   return bootedAtMs === undefined
     ? { observed: false, reason: 'unobserved' }
     : { observed: true, bootedAtMs };
@@ -46,7 +53,7 @@ async function readLaunchdSimPids(): Promise<number[]> {
 /** The newest boot among the processes naming this device's Simulator bootstrap. */
 async function readNewestBootMs(
   pids: readonly number[],
-  udid: string,
+  bootstrap: string,
 ): Promise<number | undefined> {
   const { posixStartTimeMs, readProcessIdentities } =
     await import('@agent-device/host-kit/process');
@@ -54,7 +61,7 @@ async function readNewestBootMs(
   const nowMs = Date.now();
   let newest: number | undefined;
   for (const { command, startTime } of identities.values()) {
-    if (!command || !startTime || !isLaunchdSimForDevice(command, udid)) continue;
+    if (!command || !startTime || !isLaunchdSimForDevice(command, bootstrap)) continue;
     const startedAtMs = posixStartTimeMs(startTime);
     // A boot that begins after this instant is a host clock that moved underneath the probe, which
     // proves nothing about the device; the caller stays as cautious as it was before the probe.
@@ -64,11 +71,11 @@ async function readNewestBootMs(
   return newest;
 }
 
-function isLaunchdSimForDevice(command: string, udid: string): boolean {
-  const [executable, ...args] = command.trim().split(/\s+/);
+function isLaunchdSimForDevice(command: string, bootstrap: string): boolean {
+  const [executable] = command.trim().split(/\s+/, 1);
   return (
     executable !== undefined &&
     executable.split('/').pop() === SIMULATOR_LAUNCHD_PROCESS &&
-    args.some((arg) => arg.includes(udid))
+    command.trimEnd().endsWith(` ${bootstrap}`)
   );
 }
