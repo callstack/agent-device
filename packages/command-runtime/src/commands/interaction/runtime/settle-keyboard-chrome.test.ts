@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { makeSnapshotState } from '@agent-device/capture-kit/snapshot-state-fixtures';
 import { iosInteractiveKeyboardCaptureNodes } from '@agent-device/capture-kit/snapshot-chrome-fixtures';
 import { selector } from './selector-read-utils.ts';
-import { createSettleDevice } from './__tests__/settle-device-fixtures.ts';
+import { createFakeClock, createSettleDevice } from './__tests__/settle-device-fixtures.ts';
 
 // #3469: `--settle` on iOS captured with `interactiveOnly: true`, whose
 // projection flattened the keyboard beside app content, so
@@ -55,4 +55,39 @@ test('the settled diff after a fill shows the keyboard as one line, not one per 
   // is a marker and claims no subtree, so nothing under it is subtree-claimed).
   assert.equal(diff.summary.additions, 3);
   assert.equal(diff.summary.removals, 0);
+});
+
+test('fill --settle does not report keyboard removal when a missing window returns', async () => {
+  const keyboardUp = makeSnapshotState(iosInteractiveKeyboardCaptureNodes(), {
+    backend: 'xctest',
+    snapshotQuality: { state: 'healthy', backend: 'tree' },
+  });
+  const missingKeyboard = makeSnapshotState(appOnlyNodes(), {
+    backend: 'xctest',
+    snapshotQuality: { state: 'healthy', backend: 'tree' },
+    keyboard: { kind: 'absent', treeBound: true },
+  });
+  const clock = createFakeClock();
+  let captures = 0;
+  const device = createSettleDevice({
+    stored: keyboardUp,
+    clock,
+    captureSnapshot: () => {
+      captures += 1;
+      return { snapshot: captures === 1 || clock.now() >= 900 ? keyboardUp : missingKeyboard };
+    },
+  });
+
+  const result = await device.interactions.fill(selector('id=catalog-search'), 'kit', {
+    session: 'default',
+    settle: {},
+  });
+
+  assert.equal(result.settle?.settled, true);
+  assert.ok((result.settle?.waitedMs ?? 0) >= 900);
+  assert.ok(
+    !result.settle?.diff?.lines.some(
+      (line) => line.kind === 'removed' && /\[keyboard\]|\[scroll-area\]/.test(line.text),
+    ),
+  );
 });
