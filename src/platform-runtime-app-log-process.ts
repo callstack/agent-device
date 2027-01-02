@@ -461,7 +461,19 @@ function requireManagedMarkerPath(root: string, markerPath: string): string {
 }
 
 function markerIdentity(marker: AppLogProcessMarker): ProcessStopIdentity {
-  return { startTime: marker.startTime, matches: (command) => command === marker.command };
+  const recorded = execStableCommand(marker.command);
+  return {
+    startTime: marker.startTime,
+    matches: (command) => execStableCommand(command) === recorded,
+  };
+}
+
+/**
+ * `xcrun` and the simctl wrapper exec their tool after the marker is written. That changes the
+ * command line up to the tool name and keeps the tool's arguments.
+ */
+function execStableCommand(command: string): string {
+  return /(?:^|[\s/])((?:simctl|devicectl)\s.*)$/s.exec(command)?.[1] ?? command;
 }
 
 /** Judged by the same identity rule the stop applies, so inspect and terminate agree. */
