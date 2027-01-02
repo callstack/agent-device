@@ -66,6 +66,7 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     launchArgs: options.launchArgs,
     relaunch: options.relaunch,
     shutdown: options.shutdown,
+    keepApp: options.keepApp,
     saveScript: options.saveScript,
     metroReverse: options.metroReverse,
     testIme: options.testIme,

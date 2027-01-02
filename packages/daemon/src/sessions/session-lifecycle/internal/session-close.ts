@@ -111,6 +111,7 @@ function platformCloseTarget(
   parentNamesSessionApp: boolean,
 ): string[] | undefined {
   if (req.positionals && req.positionals.length > 0) return req.positionals;
+  if (req.flags?.keepApp) return undefined;
   if (isWebSession(session)) return [];
   // An attached app was running before the session bound it, so a bare close leaves it running.
   if (session.appProvenance === 'attached') return undefined;
@@ -341,6 +342,9 @@ export async function handleSessionCloseCommands(
   params: SessionCloseCommandInput,
 ): Promise<DaemonResponse> {
   const { req, sessionName, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider } = params;
+  if (req.flags?.keepApp === true && req.positionals && req.positionals.length > 0) {
+    return errorResponse('INVALID_ARGS', 'close --keep-app cannot be combined with an app target.');
+  }
   const ref = params.sessionRef ?? sessionStore.lookup(sessionName);
   if (!ref) {
     const released = await releaseAbandonedClaimsOfSession({ ...params, env: params.host.env });

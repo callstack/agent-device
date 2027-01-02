@@ -424,6 +424,15 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'keepApp',
+    names: ['--keep-app'],
+    type: 'boolean',
+    usageLabel: '--keep-app',
+    usageDescription: 'close: end the session without stopping the app',
+    projectConfig: true,
+    recorded: false,
+  },
+  {
     key: 'relaunch',
     names: ['--relaunch'],
     type: 'boolean',
