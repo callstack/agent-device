@@ -10,14 +10,21 @@ import type { AndroidCaptureFailureReason } from '@agent-device/contracts/androi
  * merely reads like a timeout is not classified as one.
  */
 const HELPER_TIMEOUT_ERROR_TYPE = 'java.util.concurrent.TimeoutException';
+const HELPER_HELD_ERROR_TYPE = 'com.callstack.agentdevice.snapshothelper.UiAutomationHeldException';
 
 /** `am instrument` killed mid-run (128 + SIGKILL): the helper never got to report anything. */
 const INSTRUMENTATION_KILLED_EXIT_CODE = 137;
+
+/** Whether the helper failed because Android refused it UiAutomation, before it did anything. */
+export function isUiAutomationHeldErrorType(errorType: unknown): boolean {
+  return errorType === HELPER_HELD_ERROR_TYPE;
+}
 
 /** The reason a helper result's structured `errorType` names, if any. */
 export function androidCaptureFailureReasonFromHelperResult(
   helper: Readonly<Record<string, string | undefined>>,
 ): AndroidCaptureFailureReason | undefined {
+  if (isUiAutomationHeldErrorType(helper.errorType)) return 'ui-automation-held';
   return helper.errorType === HELPER_TIMEOUT_ERROR_TYPE ? 'accessibility-timeout' : undefined;
 }
 

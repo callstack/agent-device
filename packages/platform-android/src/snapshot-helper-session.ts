@@ -5,6 +5,7 @@
 import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
 import { isAdbHostRefusal } from './adb-failure.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { isUiAutomationHeldErrorType } from './snapshot-capture-failure-reason.ts';
 import { readAndroidCaptureFailureReason } from '@agent-device/contracts/android-snapshot-quality';
 import type {
   AndroidSnapshotHelperCaptureOptions,
@@ -141,8 +142,9 @@ export type AndroidTouchHelperAction =
 
 /**
  * Gestures and input commands mutate the app, so their failures disclose whether input reached it. A
- * mutation failure is `unknown` unless the host adb refused the launch: an `ok=false` result carries the
- * thrown `errorType` but no count of events injected before the throw, so a parse refusal and a
+ * mutation failure is `unknown` unless the host adb refused the launch, or Android refused the helper
+ * its UiAutomation connection, which it needs before any input. Any other `ok=false` result carries
+ * the thrown `errorType` but no count of events injected before the throw, so a parse refusal and a
  * mid-injection failure read alike.
  */
 export function discloseHelperTouchDispatch(
@@ -150,7 +152,10 @@ export function discloseHelperTouchDispatch(
   error: unknown,
 ): unknown {
   if ((action !== 'gesture' && action !== 'input') || !(error instanceof AppError)) return error;
-  const neverSent = isAdbHostRefusal(error) || error.details?.dispatched === 'no';
+  const neverSent =
+    isAdbHostRefusal(error) ||
+    error.details?.dispatched === 'no' ||
+    isUiAutomationHeldErrorType(error.details?.errorType);
   return discloseDispatch(error, neverSent ? 'no' : 'unknown');
 }
 

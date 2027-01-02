@@ -760,6 +760,16 @@ const SESSION_DISPATCH_DRIVERS: Record<string, () => Promise<void>> = {
         refusedEvent: 'DOWN',
       }),
     ),
+  'android-helper.gesture-session.ui-automation-held': () =>
+    sessionGestureFailure((requestId) =>
+      sessionHeaderResponse({
+        agentDeviceProtocol: 'android-snapshot-helper-v1',
+        requestId,
+        ok: 'false',
+        errorType: 'com.callstack.agentdevice.snapshothelper.UiAutomationHeldException',
+        message: 'Another client is connected to Android UiAutomation',
+      }),
+    ),
   'android-helper.gesture-session.transport-failure': () =>
     sessionGestureFailure(() => 'not a session response'),
 };

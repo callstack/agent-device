@@ -522,7 +522,8 @@ async function captureAndroidUiHierarchyFromHelper(params: {
         if (!signal?.aborted && !installCheck.failed() && !isAndroidHelperAdmissionRevoked(error)) {
           await reset();
         }
-        throw error;
+        const { nameAndroidUiAutomationHolder } = await import('./ui-automation-holder.ts');
+        throw await nameAndroidUiAutomationHolder(adb, error, signal);
       }
     },
   );

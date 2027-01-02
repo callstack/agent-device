@@ -13,7 +13,7 @@ import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diag
 import { runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
 import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import {
-  parseInstrumentationRecords,
+  findFinalHelperRecord,
   readInstrumentationResultNumber,
 } from './instrumentation-helper.ts';
 import {
@@ -321,7 +321,14 @@ async function runOneShotTouchHelper<Result>(
       ...(options.replacing ? { replacing: options.replacing } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     },
-    async (checkAdmission) => await runOneShotTouchHelperOnRoute(options, checkAdmission),
+    async (checkAdmission) => {
+      try {
+        return await runOneShotTouchHelperOnRoute(options, checkAdmission);
+      } catch (error) {
+        const { nameAndroidUiAutomationHolder } = await import('./ui-automation-holder.ts');
+        throw await nameAndroidUiAutomationHolder(options.adb, error, options.signal);
+      }
+    },
   );
 }
 
@@ -386,9 +393,7 @@ async function runOneShotTouchHelperOnRoute<Result>(
 }
 
 export function readAndroidTouchHelperFinalRecord(output: string): Record<string, string> {
-  const finalResult = parseInstrumentationRecords(output).results.find(
-    (record) => record.agentDeviceProtocol === ANDROID_SNAPSHOT_HELPER_PROTOCOL,
-  );
+  const finalResult = findFinalHelperRecord(output, ANDROID_SNAPSHOT_HELPER_PROTOCOL);
   if (!finalResult) {
     throw new AppError(
       HELPER_NO_FINAL_RESULT,

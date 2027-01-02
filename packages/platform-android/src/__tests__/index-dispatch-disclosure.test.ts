@@ -205,6 +205,16 @@ const HELPER_INJECTION_REFUSED = resultRecord({
   injectedEvents: '2',
   refusedEvent: 'DOWN',
 });
+// A refused helper cannot finish with a result; it reports a status and its process ends.
+const HELPER_HELD = [
+  'INSTRUMENTATION_STATUS: agentDeviceProtocol=android-snapshot-helper-v1',
+  'INSTRUMENTATION_STATUS: ok=false',
+  'INSTRUMENTATION_STATUS: errorType=com.callstack.agentdevice.snapshothelper.UiAutomationHeldException',
+  'INSTRUMENTATION_STATUS: message=Another client is connected to Android UiAutomation',
+  'INSTRUMENTATION_STATUS_CODE: 1',
+  'INSTRUMENTATION_RESULT: shortMsg=Process crashed.',
+  'INSTRUMENTATION_CODE: 0',
+].join('\n');
 const HELPER_RESULT = resultRecord({ ok: 'true', kind: 'swipe', injectedEvents: '4' });
 
 /** The host adb's stderr for each refusal the classifier marks `hostRefusal`, keyed by row suffix. */
@@ -274,6 +284,9 @@ const DRIVERS: Record<string, { drive: () => Promise<unknown>; dispatchedSteps?:
   'android-helper.gesture.injection-refused': {
     drive: () =>
       oneShotGesture(async () => ({ exitCode: 0, stdout: HELPER_INJECTION_REFUSED, stderr: '' })),
+  },
+  'android-helper.gesture.ui-automation-held': {
+    drive: () => oneShotGesture(async () => ({ exitCode: 0, stdout: HELPER_HELD, stderr: '' })),
   },
   'android-helper.gesture.failed-after-result': {
     drive: () => oneShotGesture(async () => ({ exitCode: 1, stdout: HELPER_RESULT, stderr: '' })),
