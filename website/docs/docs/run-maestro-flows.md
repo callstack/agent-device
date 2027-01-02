@@ -89,7 +89,7 @@ Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can sw
 
 Deep links, including schemes without `//` such as `tel:` and `mailto:`, export as `openLink`. A standalone `open tel:+15551234567` emits only the link command; `open com.example.app mailto:agent@example.test` emits the app launch followed by the link.
 
-`scroll down 0.25` and `scroll down --pixels 120` each export as one Maestro `scroll`. The exporter warns when it omits a distance, an `--until` condition or a `--max-passes` limit. Use native `.ad` replay if the next step depends on where the scroll stops.
+`scroll down 0.25` and `scroll down --pixels 120` each export as one Maestro `scroll`. The exporter warns when it omits a scroll distance or an `--until` condition and its `--max-passes` limit. Use native `.ad` replay if the next step depends on where the scroll stops.
 
 On the native iOS runner, use `tapOn` on a visible dismissal control. If the app supports drag dismissal, use a `swipe` that stays above the keyboard.
 
