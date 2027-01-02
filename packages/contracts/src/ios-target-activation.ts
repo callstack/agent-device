@@ -38,7 +38,7 @@ export function iosTargetActivationDisclosure(fact: IosTargetActivation): string
     return (
       'The session app was not running when this command arrived, so the runner launched it before ' +
       `answering (reason ${fact.reason}). The app may have crashed or been closed. Earlier captures ` +
-      'and refs describe the run that ended. Re-capture before the next step.'
+      'and refs are out of date. Re-capture before the next step.'
     );
   }
   return (

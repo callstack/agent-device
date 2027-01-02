@@ -48,6 +48,7 @@ test('target activation disclosure says a stopped app was launched and blames no
     otherActiveApplicationPid: 4562,
   });
   assert.match(disclosure, /was not running when this command arrived, so the runner launched it/);
+  assert.match(disclosure, /answering \(reason stale_target\)/);
   assert.match(disclosure, /may have crashed or been closed/);
   assert.match(disclosure, /Re-capture before the next step/);
   assert.equal(/other app|4562/.test(disclosure), false, disclosure);

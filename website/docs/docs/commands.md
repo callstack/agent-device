@@ -2317,8 +2317,8 @@ The `snapshot` response carries `targetActivation` and a warning:
 ```
 
 - Anything captured earlier in the session described the other app. Capture again, or drive the other app in its own session.
-- A command that succeeds after it brought the app back says so, including a coordinate `press`, `scroll`, and `home`. A `batch` says so on the step. A command that fails can bring the app back without saying so. After a failure, run `snapshot -i`.
-- `"priorState": "notRunning"` means that the app had stopped, for example after a crash, and the command launched it again. Captures and refs from before describe the run that ended.
+- A command that succeeds after it brought the app back says so, including a coordinate `press`, `scroll`, and `home`. A `batch` says so on the step. `open`, `prepare`, and `settings` do not, because they change the app in front on purpose. A command that fails can bring the app back without saying so. After a failure, run `snapshot -i`.
+- `"priorState": "notRunning"` means that the app had stopped, for example after a crash, and the command launched it again. Captures and refs from before are out of date.
 - A coordinate `press` on a system surface, such as a notification banner or Control Center, runs in place and does not bring the app back.
 - No read starts a stopped app, because a launch could drop a URL waiting behind an "Open in …?" prompt. Reads fail with `APP_NOT_RUNNING` instead. Read the prompt's buttons with `alert get`, then answer it with `alert accept --label "<open button>"`, or relaunch with `open`.
 

@@ -19,7 +19,7 @@ export type UnmappedPriorStateDetail = Readonly<{
   rawPriorState: number;
 }>;
 
-/** Names an unmapped prior state in the request log, for both readers of the stamp. */
+/** Names an unmapped prior state in the request log. The runner client does it once per answer. */
 export function logUnmappedPriorState(detail: UnmappedPriorStateDetail): void {
   emitDiagnostic({
     level: 'debug',
