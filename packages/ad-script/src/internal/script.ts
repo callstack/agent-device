@@ -17,6 +17,7 @@ import {
 import { parseReplayOpenFlags } from './open-script.ts';
 import type { SessionAction } from '@agent-device/contracts/session';
 import {
+  commandWithoutQuotedText,
   isClickLikeCommand,
   parseNonNegativeIntToken,
   parseReplayCommandFlags,
@@ -646,7 +647,7 @@ function formatQuotedTokenFailure(
   step: { lineNumber: number; command: string | undefined },
   problem: string,
 ): string {
-  const command = step.command === undefined ? '' : ` (${step.command})`;
+  const command = step.command === undefined ? '' : ` (${commandWithoutQuotedText(step.command)})`;
   return `Invalid replay script line ${step.lineNumber}${command}: ${problem}.`;
 }
 

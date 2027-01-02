@@ -278,21 +278,28 @@ type ActionLabelInput = {
  * still shows so the caller can see WHICH field failed.
  */
 export function formatDivergenceActionLabel(action: ActionLabelInput): string {
+  const command = commandWithoutQuotedText(action.command);
   const shown = positionalsWithoutTypedText(action);
-  const hidesText = isTypingCommand(action.command) || shown.length < action.positionals.length;
+  const hidesText = isTypingCommand(command) || shown.length < action.positionals.length;
   const values = shown.map((value) => formatScriptArg(value));
-  return [action.command, ...values, ...(hidesText ? ['<text>'] : [])].join(' ');
+  return [command, ...values, ...(hidesText ? ['<text>'] : [])].join(' ');
+}
+
+/** A missing space joins the text to the command: `type"hunter2"` is one token. */
+export function commandWithoutQuotedText(command: string): string {
+  return command.replace(/["'].*$/s, '');
 }
 
 /**
  * The positionals a diagnostic may show. A `fill` shows its target only when a text follows it:
- * in a malformed step any value can be the text. A `find` ends at its first `fill` or `type`.
+ * in a malformed step any value can be the text, such as `y` in `fill 10 "136849"`. A `find` ends
+ * at its first `fill` or `type`.
  */
 export function positionalsWithoutTypedText({
   command,
   positionals,
 }: ActionLabelInput): readonly string[] {
-  if (command === 'type') return [];
+  if (command === 'type' || command !== commandWithoutQuotedText(command)) return [];
   if (command === 'fill') return fillTargetPositionals(positionals);
   if (command !== 'find') return positionals;
   const typing = positionals.findIndex((value) => isTypingCommand(value.toLowerCase()));
@@ -301,9 +308,8 @@ export function positionalsWithoutTypedText({
 
 function fillTargetPositionals(positionals: readonly string[]): readonly string[] {
   const [first = '', second = ''] = positionals;
-  const targetLength = isCoordinate(first) && isCoordinate(second) ? 2 : 1;
-  const hasTargetAndText = first.trim() !== '' && positionals.length > targetLength;
-  return hasTargetAndText ? positionals.slice(0, targetLength) : [];
+  if (isCoordinate(first) && isCoordinate(second)) return positionals[2] ? [first, second] : [];
+  return first.trim() !== '' && positionals.length > 1 ? [first] : [];
 }
 
 function isCoordinate(value: string): boolean {

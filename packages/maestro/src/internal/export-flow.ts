@@ -1,4 +1,4 @@
-import { positionalsWithoutTypedText } from '@agent-device/ad-script';
+import { commandWithoutQuotedText, positionalsWithoutTypedText } from '@agent-device/ad-script';
 import type { SessionAction } from '@agent-device/contracts/session';
 import { GESTURE_FLING_DURATION_MS } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
@@ -138,7 +138,7 @@ function convertAction(
   return (
     ACTION_CONVERTERS[action.command]?.(action, resolveSelector) ?? {
       kind: 'unsupported',
-      message: `${action.command} has no Maestro equivalent`,
+      message: `${commandWithoutQuotedText(action.command)} has no Maestro equivalent`,
     }
   );
 }
@@ -588,7 +588,9 @@ function formatUnsupportedList(entries: MaestroExportWarning[]): string {
 }
 
 function formatActionForMessage(action: SessionAction): string {
-  return [action.command, ...positionalsWithoutTypedText(action)].join(' ').trim();
+  return [commandWithoutQuotedText(action.command), ...positionalsWithoutTypedText(action)]
+    .join(' ')
+    .trim();
 }
 
 function isNumber(value: string | undefined): value is string {
