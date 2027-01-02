@@ -1,3 +1,4 @@
+import { setTimeout as abortableSleep } from 'node:timers/promises';
 import type { DeviceRotation, HardwareButton } from '@agent-device/contracts/device';
 import type { BackMode } from '@agent-device/contracts/back-mode';
 import type {
@@ -20,7 +21,12 @@ import {
 import type { TvRemoteButton } from '@agent-device/contracts/tv-remote';
 import type { SettingOptions } from '@agent-device/contracts/settings';
 import { snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  discloseDispatchAfterSteps,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import {
   capabilitySupported,
   unsupportedCapabilityMessage,
@@ -102,6 +108,8 @@ export type WebDriverInteractorOptions = {
   backend: Extract<SnapshotResult['backend'], 'android' | 'xctest'>;
   capabilities: CloudWebDriverProviderCapabilities;
   targetId?: string;
+  /** Cancels paced text entry with the command that asked for it. */
+  signal?: AbortSignal;
 };
 
 /** The Android keyevents for the system buttons, as the local Android owner sends them. */
@@ -111,12 +119,7 @@ const ANDROID_SYSTEM_BUTTON_KEYCODES = { home: 3, appSwitcher: 187 } as const;
 const DISPLAY_DENSITY_READ_BUDGET_MS = 5_000;
 
 export function createWebDriverInteractor(options: WebDriverInteractorOptions): Interactor {
-  return new WebDriverInteractor(
-    options.client,
-    options.backend,
-    options.capabilities,
-    options.targetId,
-  );
+  return new WebDriverInteractor(options);
 }
 
 class WebDriverInteractor implements Interactor {
@@ -124,17 +127,14 @@ class WebDriverInteractor implements Interactor {
   private readonly backend: Extract<SnapshotResult['backend'], 'android' | 'xctest'>;
   private readonly capabilities: CloudWebDriverProviderCapabilities;
   private readonly targetId: string | undefined;
+  private readonly signal: AbortSignal | undefined;
 
-  constructor(
-    client: WebDriverClient,
-    backend: Extract<SnapshotResult['backend'], 'android' | 'xctest'>,
-    capabilities: CloudWebDriverProviderCapabilities,
-    targetId?: string,
-  ) {
-    this.client = client;
-    this.backend = backend;
-    this.capabilities = capabilities;
-    this.targetId = targetId;
+  constructor(options: WebDriverInteractorOptions) {
+    this.client = options.client;
+    this.backend = options.backend;
+    this.capabilities = options.capabilities;
+    this.targetId = options.targetId;
+    this.signal = options.signal;
   }
 
   async open(
@@ -224,28 +224,78 @@ class WebDriverInteractor implements Interactor {
     return await this.tap(x, y);
   }
 
-  async type(text: string): Promise<void> {
+  async type(text: string, delayMs = 0): Promise<void> {
     this.requireSupport('type');
-    await this.client.sendKeys(text);
+    await this.sendPacedText(text, delayMs, (chunk) => this.client.sendKeys(chunk));
   }
 
-  async fill(
-    x: number,
-    y: number,
-    text: string,
-    _delayMs?: number,
-  ): Promise<Record<string, unknown>> {
+  async fill(x: number, y: number, text: string, delayMs = 0): Promise<Record<string, unknown>> {
     this.requireSupport('fill');
     // Capture identity before the tap so post-tap geometry can distinguish a
     // re-fill from a missed tap that left the previous field focused.
     const active = await this.client.activeElementReference(TEXT_ENTRY_PROBE_TIMEOUT_MS);
     if (active === 'unsupported') throw textEntryClearTargetUnavailableError();
     const focusedBeforeTap = active === 'none' ? undefined : active.id;
-    await this.tap(x, y);
-    const focusedElementId = await this.awaitTextEntryReadiness(focusedBeforeTap, x, y);
-    await this.client.clearElement(focusedElementId);
-    if (text.length > 0) await this.client.sendElementKeys(focusedElementId, text);
+    let dispatchedSteps = 0;
+    try {
+      this.throwIfCanceled();
+      await this.tap(x, y);
+      dispatchedSteps += 1;
+      const focusedElementId = await this.awaitTextEntryReadiness(focusedBeforeTap, x, y);
+      this.throwIfCanceled();
+      await this.client.clearElement(focusedElementId);
+      dispatchedSteps += 1;
+      if (text.length > 0) {
+        await this.sendPacedText(text, delayMs, (chunk) =>
+          this.client.sendElementKeys(focusedElementId, chunk),
+        );
+      }
+    } catch (error) {
+      throw discloseDispatchAfterSteps(error, dispatchedSteps);
+    }
     return { backend: 'webdriver', x, y, text, textEntryReadiness: 'focused-element' };
+  }
+
+  private async sendPacedText(
+    text: string,
+    delayMs: number,
+    sendFirst: (chunk: string) => Promise<void>,
+  ): Promise<void> {
+    // Appium on Android rewrites the whole field from its read-back text, which is bullets in a
+    // password field, so a second request would corrupt the value.
+    const paced = delayMs > 0 && this.backend === 'xctest';
+    // A Windows line ending stays together, as without a delay: sent apart, it can press Return twice.
+    const chunks = paced ? (text.match(/\r\n|[\s\S]/gu) ?? []) : [text];
+    let dispatchedSteps = 0;
+    try {
+      for (const [index, chunk] of chunks.entries()) {
+        if (index > 0) await abortableSleep(delayMs, undefined, { signal: this.signal });
+        else this.throwIfCanceled();
+        // Later characters follow the focus: WebDriverAgent taps an element that lost it, which
+        // would undo the move to the next box of a one-time code.
+        await (index === 0 ? sendFirst(chunk) : this.client.sendKeys(chunk));
+        dispatchedSteps += 1;
+      }
+    } catch (error) {
+      const failure =
+        !(error instanceof AppError) && this.signal?.aborted
+          ? this.canceledTextEntry(error)
+          : error;
+      throw discloseDispatchAfterSteps(failure, dispatchedSteps);
+    }
+  }
+
+  private throwIfCanceled(): void {
+    if (this.signal?.aborted) throw this.canceledTextEntry(this.signal.reason);
+  }
+
+  /** A new error each time: the signal's reason is shared, so the step count cannot go on it. */
+  private canceledTextEntry(cause: unknown): AppError {
+    const reason: unknown = this.signal?.reason;
+    return createRequestCanceledError(
+      reason instanceof AppError ? reason.details : undefined,
+      cause,
+    );
   }
 
   async scroll(

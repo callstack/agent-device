@@ -12,7 +12,7 @@ import type {
   ProviderDeviceInstallResult,
   ProviderDeviceRuntime,
 } from '@agent-device/contracts/device';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import type {
   PlatformRuntimeHost,
   PlatformRuntimeOwner,
@@ -182,7 +182,7 @@ class CloudWebDriverRuntimeImplementation implements CloudWebDriverRuntime {
       capabilities: this.capabilities,
       snapshotAvailable: this.capabilities.operations.snapshot.support !== 'unsupported',
       screenshotAvailable: this.capabilities.operations.screenshot.support !== 'unsupported',
-      getInteractor: (device) => this.getInteractor(device),
+      getInteractor: (device, runner) => this.getInteractor(device, runner),
     });
   }
 
@@ -190,8 +190,8 @@ class CloudWebDriverRuntimeImplementation implements CloudWebDriverRuntime {
     return this.sessions.ownsDevice(device);
   }
 
-  getInteractor(device: DeviceInfo): Interactor | undefined {
-    return this.sessions.getInteractor(device);
+  getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor | undefined {
+    return this.sessions.getInteractor(device, runner);
   }
 
   async installApp(
