@@ -151,14 +151,23 @@ export function createAppleSnapshotRoute(
     },
     takeLaunchBaseline: async (device, app, signal) => {
       const sample = launch;
-      clearLaunch();
-      if (!sample || sample.target.simulator.udid !== device.id) return;
+      if (!sample || sample.target.simulator.udid !== device.id || !hasSimulatorBridge(device))
+        return;
       const current = await targets.resolveTarget(device, app, signal).catch(() => {
         signal.throwIfAborted();
         return undefined;
       });
-      if (current === sample.target && performance.now() - sample.at < maxAgeMs)
-        return sample.result;
+      // This observation is only the earlier half of a comparison. The live half
+      // still goes through the router, including its system-surface probe.
+      if (
+        launch !== sample ||
+        current !== sample.target ||
+        router.isBridgeDisabled(current) ||
+        performance.now() - sample.at >= maxAgeMs
+      )
+        return;
+      clearLaunch();
+      return sample.result;
     },
     capture: router.capture,
     hitTest: source.hitTest,

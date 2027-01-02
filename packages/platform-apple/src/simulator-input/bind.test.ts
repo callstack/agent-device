@@ -489,12 +489,14 @@ test('launch preparation has no target and failed preparation does not authorize
   const ready = { ...ios, simulatorSetPath: '/tmp/isolated-simulators' };
   vi.mocked(prewarmSimulatorInput).mockRejectedValueOnce(new Error('not ready'));
   b.prewarmInput(ready);
-  expect(prepareNativeReader).toHaveBeenCalledWith(ready, request);
+  expect(prepareNativeReader).toHaveBeenCalledWith(ready, lifetime);
   expect(prewarmSimulatorInput).toHaveBeenCalledWith(
     { udid: ready.id, simulatorSetPath: ready.simulatorSetPath },
     lifetime,
   );
   expect(captureForegroundOwner).not.toHaveBeenCalled();
-  await expect(b.tapPoint(tap)).rejects.toMatchObject({ details: { dispatched: 'no' } });
+  await expect(b.tapPoint(tap)).rejects.toMatchObject({
+    details: { reason: 'simulator_press_unproven', dispatched: 'no' },
+  });
   expect(sendSimulatorContact).not.toHaveBeenCalled();
 });
