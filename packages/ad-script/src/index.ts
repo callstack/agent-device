@@ -5,13 +5,12 @@ export { resolveDeclaredScriptPlatform } from './internal/open-script.ts';
 
 export {
   appendScriptSeriesFlags,
-  commandWithoutQuotedText,
+  formatCommandName,
   formatDivergenceActionLabel,
   formatScriptArg,
   formatScriptStringLiteral,
   isClickLikeCommand,
   isTouchTargetCommand,
-  positionalsWithoutTypedText,
   SCRIPT_FLAG_COMMANDS,
   scriptFlagEntries,
   stripRecordedRefGeneration,

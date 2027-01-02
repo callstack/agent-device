@@ -265,7 +265,14 @@ function isBareScriptToken(value: string): boolean {
   return BARE_SCRIPT_TOKEN_RE.test(value);
 }
 
-type ActionLabelInput = {
+/** The part of a command token that is safe to show: `type"hunter2"` is one token. */
+export function formatCommandName(command: string): string {
+  return /^[a-z-]+/i.exec(command)?.[0] ?? 'unknown command';
+}
+
+const TYPED_TEXT_COMMANDS = new Set(['fill', 'type']);
+
+type DivergenceActionLabelInput = {
   command: string;
   positionals: readonly string[];
 };
@@ -277,43 +284,35 @@ type ActionLabelInput = {
  * merely redacted-if-secret-shaped. The target (selector / @ref / point)
  * still shows so the caller can see WHICH field failed.
  */
-export function formatDivergenceActionLabel(action: ActionLabelInput): string {
-  const command = commandWithoutQuotedText(action.command);
-  const shown = positionalsWithoutTypedText(action);
-  const hidesText = isTypingCommand(command) || shown.length < action.positionals.length;
-  const values = shown.map((value) => formatScriptArg(value));
-  return [command, ...values, ...(hidesText ? ['<text>'] : [])].join(' ');
-}
-
-/** A missing space joins the text to the command: `type"hunter2"` is one token. */
-export function commandWithoutQuotedText(command: string): string {
-  return command.replace(/["'].*$/s, '');
+export function formatDivergenceActionLabel(action: DivergenceActionLabelInput): string {
+  if (!TYPED_TEXT_COMMANDS.has(action.command)) {
+    const values = action.positionals.map((value) => formatScriptArg(value));
+    return [action.command, ...values].join(' ');
+  }
+  const targetTokens = divergenceTypingTargetTokens(action);
+  const targetLabel = targetTokens.map((value) => formatScriptArg(value)).join(' ');
+  return [action.command, targetLabel, '<text>'].filter((part) => part.length > 0).join(' ');
 }
 
 /**
- * The positionals a diagnostic may show. A `fill` shows its target only when a text follows it:
- * in a malformed step any value can be the text, such as `y` in `fill 10 "136849"`. A `find` ends
- * at its first `fill` or `type`.
+ * The identifying (non-text) positional tokens of a typing action:
+ * `@ref`, a two-token point (`x y`), or a single selector. Everything after
+ * is the typed value and is excluded.
  */
-export function positionalsWithoutTypedText({
-  command,
-  positionals,
-}: ActionLabelInput): readonly string[] {
-  if (command === 'type' || command !== commandWithoutQuotedText(command)) return [];
-  if (command === 'fill') return fillTargetPositionals(positionals);
-  if (command !== 'find') return positionals;
-  const typing = positionals.findIndex((value) => isTypingCommand(value.toLowerCase()));
-  return typing === -1 ? positionals : positionals.slice(0, typing + 1);
-}
-
-function fillTargetPositionals(positionals: readonly string[]): readonly string[] {
-  const [first = '', second = ''] = positionals;
-  if (isCoordinate(first) && isCoordinate(second)) return positionals[2] ? [first, second] : [];
-  return first.trim() !== '' && positionals.length > 1 ? [first] : [];
-}
-
-function isCoordinate(value: string): boolean {
-  return value.trim() !== '' && Number.isFinite(Number(value));
+function divergenceTypingTargetTokens(action: DivergenceActionLabelInput): string[] {
+  if (action.command === 'type') return [];
+  const positionals = action.positionals;
+  const first = positionals[0];
+  if (first === undefined) return [];
+  if (first.startsWith('@')) return [first];
+  if (
+    positionals.length >= 3 &&
+    NUMERIC_ARG_RE.test(first) &&
+    NUMERIC_ARG_RE.test(positionals[1] ?? '')
+  ) {
+    return [first, positionals[1]!];
+  }
+  return [first];
 }
 
 // fallow-ignore-next-line complexity

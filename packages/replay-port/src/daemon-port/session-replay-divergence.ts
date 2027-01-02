@@ -16,11 +16,7 @@ import {
 } from '@agent-device/selectors';
 import { collectSettleChromeRefs } from '@agent-device/capture-kit/snapshot-chrome';
 import { buildAndPersistReplayDivergenceResume } from '@agent-device/replay-port/session-replay-resume';
-import {
-  buildIndexMap,
-  formatDivergenceActionLabel,
-  isTouchTargetCommand,
-} from '@agent-device/ad-script';
+import { buildIndexMap, isTouchTargetCommand } from '@agent-device/ad-script';
 import { isInScrollRegion } from '@agent-device/selectors/target-evidence';
 import {
   computeReplayRepairHint,
@@ -35,7 +31,10 @@ import type {
 
 import type { ReplayObservationEvidence } from '@agent-device/contracts/replay';
 import { boundReplayDivergenceForSession } from './session-replay-divergence-publication.ts';
-import type { ReplayReportAction } from '@agent-device/replay-port/session-replay-report-action';
+import {
+  formatReplayReportActionLabel,
+  type ReplayReportAction,
+} from '@agent-device/replay-port/session-replay-report-action';
 import { rankAndDedupeReplaySuggestions } from '@agent-device/replay-port/session-replay-suggestion-ranking';
 
 import {
@@ -164,7 +163,7 @@ export async function buildReplayFailureDivergence(params: {
       index: index + 1,
       source: { path: sanitize(sourcePath), line: sourceLine },
     },
-    action: sanitize(formatDivergenceActionLabel(action)),
+    action: sanitize(formatReplayReportActionLabel(action)),
     cause,
     screen,
     suggestions: suggestions.slice(0, REPLAY_DIVERGENCE_SUGGESTION_LIMIT),

@@ -82,34 +82,36 @@ fill id="city" "New York" --delay-ms 90
   });
 
   test.each([
-    ['fill id="pin" "136849"', 'fill id="pin"'],
-    ['fill Pin "136849"', 'fill Pin'],
-    ['fill 10 20 "136849"', 'fill 10 20'],
-    ['type "136849" --delay-ms 50', 'type --delay-ms 50'],
-    ['fill @e3 "136849"', 'line 1 (fill @e3):'],
-    ['fill @e3 "Pin" "136849"', 'line 1 (fill @e3):'],
-    ['fill "136849"', 'line 1 (fill):'],
-    ['fill "@136849"', 'line 1 (fill):'],
-    ['fill "visible=136849"', 'line 1 (fill):'],
-    ['fill "" "136849"', 'line 1 (fill):'],
-    ['fill 10 "136849"', 'fill "" exports as tapOn + eraseText'],
-    ['fill id="pin" ""', 'fill id="pin"'],
-    ['type"136849"', 'line 1 (type): type has no Maestro equivalent'],
-    ['type"my 136849"', 'line 1 (type):'],
-    ['fill"@e3" 136849 x', 'line 1 (fill):'],
-    ['type"136849 "x', 'line 1 (type): unclosed'],
-    ['fill 10 "" "136849"', 'line 1 (fill):'],
-    ['find text "Pin" fill "136849"', 'line 1 (find text Pin fill):'],
-    ['find "Pin" TYPE "136849"', 'line 1 (find Pin TYPE):'],
-    ['find text Sign In fill "136849"', 'line 1 (find text Sign In fill):'],
-    ['find text fill "136849"', 'line 1 (find text fill):'],
-    ['fill id=pin "136849', 'line 1 (fill):'],
-    [String.raw`type "136849\s"`, 'line 1 (type):'],
-  ])('names the step of %s without its typed text', (step, label) => {
-    const diagnostics = JSON.stringify(readExportDiagnostics(step));
+    'fill @e3 "136849"',
+    'fill @e3"136849 code"',
+    'fill "visible=136849"',
+    'fill 10 "" "136849"',
+    'TYPE "136849"',
+    'type"my 136849"',
+    'find text Pin fill"136849"',
+    'find text Pin ${OP} "136849"',
+    'find text fill "136849"',
+    'clipboard write "136849"',
+    'keyboard "136849"',
+    'scroll "136849"',
+  ])('names only the command of %s in the error', (step) => {
+    let failure: unknown;
+    try {
+      exportReplayScriptToMaestro(step);
+    } catch (error) {
+      failure = error;
+    }
 
-    expect(diagnostics).toContain(JSON.stringify(label).slice(1, -1));
-    expect(diagnostics).not.toContain('136849');
+    expect(failure).toBeInstanceOf(AppError);
+    const { message, details } = failure as AppError;
+    const command = /^[a-z]+/i.exec(step)?.[0];
+    expect(message).toContain(`line 1 (${command}): `);
+    expect(JSON.stringify({ message, details })).not.toContain('136849');
+  });
+
+  test('warns on a fill by point with its target only', () => {
+    const result = exportReplayScriptToMaestro('fill 10 20 "136849"\nfill 10 "136849"\n');
+    expect(result.warnings.map(({ action }) => action)).toEqual(['fill 10 20', 'fill']);
   });
 
   test('adds no timing warning for a zero delay or an empty fill', () => {
@@ -290,15 +292,13 @@ wait stable 500 junk
 wait visible label="Save" 25000
 `);
     expect(run).toThrowError(AppError);
-    expect(run).toThrowError('line 2 (wait @e3): wait @ref names a session-local ref');
-    expect(run).toThrowError('line 3 (wait text): wait text requires the text to wait for');
+    expect(run).toThrowError('line 2 (wait): wait @ref names a session-local ref');
+    expect(run).toThrowError('line 3 (wait): wait text requires the text to wait for');
     expect(run).toThrowError(
-      'line 4 (wait stable 500 junk): wait stable takes at most a numeric quietMs and timeoutMs',
+      'line 4 (wait): wait stable takes at most a numeric quietMs and timeoutMs',
     );
     // The whole selector reaches the projection, which refuses `visible`; it never exports as text.
-    expect(run).toThrowError(
-      'line 5 (wait visible label="Save" 25000): wait selector is not Maestro-compatible',
-    );
+    expect(run).toThrowError('line 5 (wait): wait selector is not Maestro-compatible');
   });
 
   test('warns when wait scope cannot be exported and preserves the timeout', () => {
@@ -487,13 +487,11 @@ wait stable ""
 swipe "" "" "" ""
 `);
     expect(run).toThrowError(AppError);
-    expect(run).toThrowError(
-      'line 2 (longpress id="save" visible 800): longpress target is not Maestro-compatible',
-    );
-    expect(run).toThrowError('line 3 (longpress     800): longpress requires a target');
+    expect(run).toThrowError('line 2 (longpress): longpress target is not Maestro-compatible');
+    expect(run).toThrowError('line 3 (longpress): longpress requires a target');
     expect(run).toThrowError('line 4 (wait): wait selector is not Maestro-compatible');
     expect(run).toThrowError(
-      'line 5 (wait stable): wait stable takes at most a numeric quietMs and timeoutMs',
+      'line 5 (wait): wait stable takes at most a numeric quietMs and timeoutMs',
     );
     expect(run).toThrowError('line 6 (swipe): only coordinate swipe exports to Maestro');
   });
@@ -567,13 +565,13 @@ screenshot checkout.png --crop-on @e3
       expect.objectContaining({
         code: 'INVALID_ARGS',
         message: expect.stringContaining(
-          'line 2 (screenshot checkout.png): screenshot --crop-on target is not Maestro-compatible',
+          'line 2 (screenshot): screenshot --crop-on target is not Maestro-compatible',
         ),
         details: {
           unsupported: [
             {
               line: 2,
-              action: 'screenshot checkout.png',
+              action: 'screenshot',
               message: 'screenshot --crop-on target is not Maestro-compatible',
             },
           ],
@@ -597,7 +595,7 @@ get text id="status"
     } catch (error) {
       expect(error).toBeInstanceOf(AppError);
       expect((error as AppError).message).toContain('line 2 (snapshot)');
-      expect((error as AppError).message).toContain('line 3 (get text id="status")');
+      expect((error as AppError).message).toContain('line 3 (get)');
     }
   });
 });
@@ -610,15 +608,6 @@ function exportReplayScriptToMaestro(script: string) {
     resolveSelector: (expression) =>
       projectSelectorExpression(expression, MAESTRO_SELECTOR_PROJECTION),
   });
-}
-
-function readExportDiagnostics(script: string) {
-  try {
-    return exportReplayScriptToMaestro(script).warnings;
-  } catch (error) {
-    if (!(error instanceof AppError)) throw error;
-    return { message: error.message, details: error.details };
-  }
 }
 
 function parseYamlDocs(script: string): unknown[] {

@@ -6,10 +6,10 @@ import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapsh
 import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import {
   annotationLocalIdentity,
-  formatDivergenceActionLabel,
   readNodeStructuralDenotation,
   type LocalIdentity,
 } from '@agent-device/ad-script';
+import { formatReplayReportActionLabel } from '@agent-device/replay-port/session-replay-report-action';
 import type { ReplayObservationEvidence, TargetAnnotationV1 } from '@agent-device/contracts/replay';
 import type {
   AdReplayScrubValue,
@@ -196,7 +196,7 @@ function buildTargetBindingDivergenceResponse(
     version: 1,
     kind: built.kind,
     step: { index: step, source: { path: sanitize(sourcePath), line: sourceLine } },
-    action: sanitize(formatDivergenceActionLabel(action)),
+    action: sanitize(formatReplayReportActionLabel(action)),
     cause: {
       code: built.causeCode,
       message: sanitize(built.causeMessage),

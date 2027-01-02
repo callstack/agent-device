@@ -1,4 +1,4 @@
-import { commandWithoutQuotedText, positionalsWithoutTypedText } from '@agent-device/ad-script';
+import { formatCommandName } from '@agent-device/ad-script';
 import type { SessionAction } from '@agent-device/contracts/session';
 import { GESTURE_FLING_DURATION_MS } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
@@ -90,7 +90,7 @@ export function exportReplayActionsToMaestro(
       case 'unsupported':
         context.unsupported.push({
           line,
-          action: formatActionForMessage(action),
+          action: formatCommandName(action.command),
           message: converted.message,
         });
         break;
@@ -138,7 +138,7 @@ function convertAction(
   return (
     ACTION_CONVERTERS[action.command]?.(action, resolveSelector) ?? {
       kind: 'unsupported',
-      message: `${commandWithoutQuotedText(action.command)} has no Maestro equivalent`,
+      message: `${formatCommandName(action.command)} has no Maestro equivalent`,
     }
   );
 }
@@ -261,6 +261,11 @@ function convertFillAction(
   }
   const tapTarget = readTapTarget(target, isPoint ? second : undefined, resolveSelector);
   if (!tapTarget) return { kind: 'unsupported', message: 'fill target is not Maestro-compatible' };
+  const withoutText = (message: string): ConvertedWarning => ({
+    // A point with an empty text is ambiguous: `y` is the text in `fill 10 "136849"`.
+    action: isPoint ? (text ? `fill ${target} ${second}` : 'fill') : `fill ${target}`,
+    message,
+  });
   if (text.length === 0) {
     // The clear request (#2063): `inputText: ""` types nothing in Maestro, so the recorded
     // clear would silently become a no-op. `eraseText` is Maestro's clear verb; without a
@@ -272,15 +277,17 @@ function convertFillAction(
       warnings: [
         ...readLabelSelectorWarnings(target),
         'fill "" exports as tapOn + eraseText; Maestro erases at most its 50-character default',
-      ],
+      ].map(withoutText),
     };
   }
   return {
     kind: 'commands',
     commands: [{ tapOn: tapTarget }, { inputText: text }],
     warnings: [
-      ...readLabelSelectorWarnings(target),
-      'fill exports as tapOn + inputText; Maestro may append text instead of replacing existing field contents',
+      ...[
+        ...readLabelSelectorWarnings(target),
+        'fill exports as tapOn + inputText; Maestro may append text instead of replacing existing field contents',
+      ].map(withoutText),
       ...readIgnoredTypingDelayWarnings(action),
     ],
   };
@@ -419,7 +426,10 @@ function convertFindAction(action: SessionAction): ConvertedAction {
   if (assertion === 'missing' || assertion === 'not-exists') {
     return { kind: 'commands', commands: [{ assertNotVisible: query }] };
   }
-  return { kind: 'unsupported', message: 'find text assertion is unsupported' };
+  return {
+    kind: 'unsupported',
+    message: 'only find text <query> exists|missing exports to Maestro',
+  };
 }
 
 function convertScreenshotAction(
@@ -447,7 +457,7 @@ function convertScreenshotAction(
 function convertScrollAction(action: SessionAction): ConvertedAction {
   const [direction, amount] = action.positionals;
   if (direction && direction !== 'down') {
-    return { kind: 'unsupported', message: `scroll ${direction} is not exported yet` };
+    return { kind: 'unsupported', message: 'only scroll down exports to Maestro' };
   }
   const { pixels, until, maxPasses } = action.flags;
   const omitted: string[] = [];
@@ -588,9 +598,7 @@ function formatUnsupportedList(entries: MaestroExportWarning[]): string {
 }
 
 function formatActionForMessage(action: SessionAction): string {
-  return [commandWithoutQuotedText(action.command), ...positionalsWithoutTypedText(action)]
-    .join(' ')
-    .trim();
+  return [action.command, ...action.positionals].join(' ').trim();
 }
 
 function isNumber(value: string | undefined): value is string {
