@@ -1509,6 +1509,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `clear-placeholder-ambiguous` | AX could not distinguish a placeholder from a real value. |
 | `secure-edit-failed` | A secure edit failed. Do not copy any helper diagnostics into the error. |
 | `simulator-contact-not-local` | The contact requires a local simulator. |
 | `no-report` | The input helper did not return a valid delivery report. |
