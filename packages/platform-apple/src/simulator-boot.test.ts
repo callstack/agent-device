@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import os from 'node:os';
+import { hostAccountHomeDirectory } from '@agent-device/host-kit/host-file';
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 
@@ -28,7 +28,9 @@ const mockIdentities = vi.mocked(readProcessIdentities);
 
 const BOOTED_AT = Date.UTC(2024, 0, 15, 10, 20, 30);
 const LAUNCHD = '/usr/bin/coresimd/launchd_sim';
-const DEFAULT_SET = path.join(os.userInfo().homedir, 'Library/Developer/CoreSimulator/Devices');
+const accountHome = hostAccountHomeDirectory();
+assert.ok(accountHome);
+const DEFAULT_SET = path.join(accountHome, 'Library/Developer/CoreSimulator/Devices');
 
 type IdentityRow = readonly [pid: number, facts: HostProcessIdentityFacts];
 
