@@ -80,7 +80,7 @@ import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import {
   applyNativeOnlyOperationFacts,
   isNativeOnlyIosSimulator,
-  supportsNativePress,
+  supportsNativeInput,
   NATIVE_ONLY_SCREENSHOT_BACKENDS,
 } from './simulator-native-only.ts';
 
@@ -272,16 +272,14 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
     bind: async (request) => {
       const logs = await appLogs.bind(request);
       const facts = await inspectFacts(request.device);
-      const nativePress =
-        supportsNativePress(request.device) &&
-        (facts.operations.tapPoint.available || facts.operations.readTouchReceiver?.available)
-          ? (await import('./simulator-input/bind.ts')).bindNativePress(
-              request.device,
-              request.scope.signal,
-              snapshotRoute,
-              inputLifetime.signal,
-            )
-          : undefined;
+      const nativeInput = supportsNativeInput(request.device)
+        ? (await import('./simulator-input/bind.ts')).bindNativeInput(
+            request.device,
+            request.scope.signal,
+            snapshotRoute,
+            inputLifetime.signal,
+          )
+        : undefined;
       const recordingFacts = facts.operations.screenRecordingStart;
       // Typed on its own so the operations literal below stays within what tsc can represent.
       const appStateOperations: Partial<AppStateRuntimeOperations> = whenAdmitted(
@@ -309,8 +307,8 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
       const touchReceiverOperations: Partial<SelectorObservationRuntimeOperations> = whenAdmitted(
         facts.operations.readTouchReceiver,
         () =>
-          nativePress
-            ? { readTouchReceiver: nativePress.readTouchReceiver }
+          nativeInput
+            ? { readTouchReceiver: nativeInput.readTouchReceiver }
             : bindAppleReadTouchReceiverRuntime({
                 device: request.device,
                 signal: request.scope.signal,
@@ -410,12 +408,21 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             resolveInteractor: host.localInteractors.resolve,
           }),
         ),
-        ...bindLocalGestureInteractor({
-          device: request.device,
-          signal: request.scope.signal,
-          facts: facts.operations,
-          resolveInteractor: host.localInteractors.resolve,
-        }),
+        ...(nativeInput
+          ? {
+              ...whenAdmitted(facts.operations.gestureViewport, () => ({
+                gestureViewport: nativeInput.gestureViewport,
+              })),
+              ...whenAdmitted(facts.operations.performMultiTouchGesturePlan, () => ({
+                performMultiTouchGesturePlan: nativeInput.performMultiTouchGesturePlan,
+              })),
+            }
+          : bindLocalGestureInteractor({
+              device: request.device,
+              signal: request.scope.signal,
+              facts: facts.operations,
+              resolveInteractor: host.localInteractors.resolve,
+            })),
         ...whenAdmitted(facts.operations.scrollDirection, () =>
           bindLocalScrollInteractor({
             device: request.device,
@@ -431,8 +438,8 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           }),
         ),
         ...whenAdmitted(facts.operations.tapPoint, () =>
-          nativePress
-            ? { tapPoint: nativePress.tapPoint }
+          nativeInput
+            ? { tapPoint: nativeInput.tapPoint }
             : bindLocalTouchInteractor({
                 device: request.device,
                 signal: request.scope.signal,

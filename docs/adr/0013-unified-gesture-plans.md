@@ -152,11 +152,14 @@ Platform adapters consume the canonical plan:
   That profile reaches the endpoint in 100 ms, then holds there for the planned duration before it lifts.
   This matches Maestro's XCTest driver.
   An endpoint-hold plan is linear and therefore carries only its start and end samples, with the authored duration between them.
-  Two-contact plans convert every planned point to native orientation and send the exact arrays to the private XCTest event bridge.
+  The XCTest runner converts every planned point in a two-contact plan to native orientation and sends the exact arrays to the private XCTest event bridge.
   macOS lowers a one-contact plan to its drag executor.
   tvOS lowers a one-contact plan to remote direction.
   Core admission and the Apple adapter both consume the same shared multi-touch support policy.
-  Multi-touch is capability-gated to iOS and iPadOS, on simulators and physical devices, through the XCTest runner.
+  Multi-touch remains capability-gated to iOS and iPadOS on simulators and physical devices.
+  The opt-in native-only local iPhone simulator is an exception to XCTest execution.
+  It sends all fingers in one supervised HID frame per sample time so that an interruption can cancel them together.
+  It requires a verified foreground app and a hidden keyboard. The default route still uses XCTest.
 
   iOS uses the private XCTest event bridge and simulator touchscreen HID for one-contact gestures.
   Apple's public drag API models the phases independently as an [initial hold, movement velocity, and destination hold](https://developer.apple.com/documentation/xcuiautomation/xcuicoordinate/press%28forduration%3Athendragto%3Awithvelocity%3Athenholdforduration%3A%29).

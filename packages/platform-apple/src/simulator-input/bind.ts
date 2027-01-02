@@ -1,4 +1,5 @@
 import { classifyTouchReceiverReading } from '../touch-receiver-reading.ts';
+import { bindMultiTouch } from './multi-touch.ts';
 import { areCapturedRectsAtSamePosition } from '@agent-device/kernel/rect-center';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -75,14 +76,19 @@ function requirePrimaryTap({
     refuse('use one primary app tap without jitter');
 }
 
-export function bindNativePress(
+export function bindNativeInput(
   device: DeviceInfo,
   signal: AbortSignal,
   route: Pick<AppleSnapshotRoute, 'captureForegroundOwner' | 'hitTest'>,
   runtimeLifetime: AbortSignal,
-): Pick<PlatformRuntimeOperations, 'readTouchReceiver' | 'tapPoint'> {
+): Pick<
+  PlatformRuntimeOperations,
+  'readTouchReceiver' | 'tapPoint' | 'gestureViewport' | 'performMultiTouchGesturePlan'
+> {
   const simulator = simulatorAddressFor(device);
   let pending: Proof | undefined;
+  const capture = (appBundleId: string, readSignal = signal) =>
+    route.captureForegroundOwner(device, { options: { appBundleId, raw: true } }, readSignal);
 
   async function liveHit(pid: number, generation: string, point: Point, readSignal: AbortSignal) {
     readSignal.throwIfAborted();
@@ -107,11 +113,7 @@ export function bindNativePress(
 
   async function receiver(app: string, point: Point, readSignal: AbortSignal): Promise<Proof> {
     void prewarmSimulatorInput(simulator, runtimeLifetime).catch(() => {});
-    const snapshot = await route.captureForegroundOwner(
-      device,
-      { options: { appBundleId: app, raw: true } },
-      readSignal,
-    );
+    const snapshot = await capture(app, readSignal);
     const owner = displayOwner(snapshot, app);
     const generation = snapshot.comparisonIdentity?.lineage.generation;
     if (!owner || !generation || !snapshot.nodes) refuse('no complete app capture');
@@ -179,6 +181,7 @@ export function bindNativePress(
   }
 
   return {
+    ...bindMultiTouch({ address: simulator, signal, runtimeLifetime }, capture),
     readTouchReceiver: async (input) => {
       pending = undefined;
       if (input.execution?.surface === 'springboard') refuse('an app session is required');

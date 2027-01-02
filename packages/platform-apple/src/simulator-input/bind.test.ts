@@ -3,7 +3,7 @@ import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { attachSnapshotViewportEvidence } from '@agent-device/contracts/snapshot-private-evidence';
 import { ios } from '../snapshot-route.fixtures.ts';
-import { bindNativePress } from './bind.ts';
+import { bindNativeInput } from './bind.ts';
 import { sendSimulatorContact } from './contact.ts';
 import type { NativeAxHit } from '../snapshot-source/hit-test.ts';
 
@@ -44,7 +44,10 @@ beforeEach(() => {
 });
 function setup(
   changes: Partial<
-    Pick<SnapshotResult, 'nodes' | 'foregroundOwnerApp' | 'truncated' | 'comparisonIdentity'>
+    Pick<
+      SnapshotResult,
+      'nodes' | 'foregroundOwnerApp' | 'truncated' | 'comparisonIdentity' | 'keyboard'
+    >
   > = {},
   hit: NativeAxHit = matchedHit,
   viewport: typeof rect | null = { x: 0, y: 0, width: 390, height: 844 },
@@ -76,8 +79,8 @@ function setup(
       rect: viewport,
     });
   const hitTest = vi.fn(async (): Promise<NativeAxHit | null> => hit);
-  const captureForegroundOwner = vi.fn(async () => snapshot);
-  const binding = bindNativePress(
+  const captureForegroundOwner = vi.fn(async (): Promise<SnapshotResult> => snapshot);
+  const binding = bindNativeInput(
     ios,
     new AbortController().signal,
     { hitTest, captureForegroundOwner },
@@ -258,5 +261,106 @@ test.each([
 ])('an inner switch requires an identified Toggle owner (%j)', async (owner) => {
   const b = setup({ nodes: [owner] }, { ...matchedHit, node: owner, touchMatch: 'innerSwitch' });
   await expect(b.readTouchReceiver(probe)).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+const keyboardHidden = { keyboard: { kind: 'absent', treeBound: true } } as const;
+const viewport = { x: 0, y: 0, width: 390, height: 844 };
+const options = { appBundleId };
+const fingers = {
+  topology: 'multi',
+  intent: 'pan',
+  viewport,
+  durationMs: 300,
+  pointers: [
+    {
+      pointerId: 0,
+      samples: [
+        { point, offsetMs: 0 },
+        { point: { x: 80, y: 200 }, offsetMs: 300 },
+      ],
+    },
+    {
+      pointerId: 1,
+      samples: [
+        { point: { x: 120, y: 120 }, offsetMs: 0 },
+        { point: { x: 180, y: 200 }, offsetMs: 300 },
+      ],
+    },
+  ],
+} as const;
+const gestureRefused = { details: { dispatched: 'no', reason: 'simulator_gesture_unproven' } };
+
+test('multi-touch dispatches a single synchronized plan after a fresh owner read', async () => {
+  const b = setup(keyboardHidden);
+  expect(await b.gestureViewport({ options })).toEqual(viewport);
+  await b.performMultiTouchGesturePlan({ plan: fingers, options });
+  expect(b.captureForegroundOwner).toHaveBeenCalledTimes(2);
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      expectedPid: 13,
+      viewport,
+      points: [
+        { ms: 0, ...point, additional: [{ x: 120, y: 120 }] },
+        { ms: 300, x: 80, y: 200, additional: [{ x: 180, y: 200 }] },
+      ],
+    }),
+  );
+  expect(delivered).toHaveBeenCalledOnce();
+});
+
+test('rejects a changed foreground, process generation, viewport or keyboard after preparing the sender', async () => {
+  for (const change of [
+    (s: SnapshotResult) => ({ ...s, foregroundOwnerApp: { bundleId: 'other' } }),
+    (s: SnapshotResult) => ({
+      ...s,
+      nodes: attachSnapshotViewportEvidence([{ ...node, pid: 14 }], {
+        kind: 'reported',
+        rect: viewport,
+      }),
+    }),
+    (s: SnapshotResult) => ({
+      ...s,
+      comparisonIdentity: { ...s.comparisonIdentity!, lineage: { generation: 'app-2' } },
+    }),
+    (s: SnapshotResult) => ({ ...s, keyboard: undefined }),
+    (s: SnapshotResult) => ({
+      ...s,
+      nodes: attachSnapshotViewportEvidence([node], {
+        kind: 'reported',
+        rect: { ...viewport, width: 844, height: 390 },
+      }),
+    }),
+  ]) {
+    const b = setup(keyboardHidden);
+    await b.gestureViewport({ options });
+    const first = await b.captureForegroundOwner.mock.results[0]!.value;
+    b.captureForegroundOwner.mockResolvedValueOnce(change(first));
+    await expect(b.performMultiTouchGesturePlan({ plan: fingers, options })).rejects.toMatchObject(
+      gestureRefused,
+    );
+  }
+  expect(delivered).not.toHaveBeenCalled();
+});
+
+test('multi-touch refuses system surfaces, unmeasured keyboards and displaced fingers before sender startup', async () => {
+  const b = setup(keyboardHidden);
+  await expect(b.gestureViewport({ options, scope: 'display' })).rejects.toMatchObject(
+    gestureRefused,
+  );
+  await expect(setup().gestureViewport({ options })).rejects.toMatchObject(gestureRefused);
+  const [left, right] = fingers.pointers;
+  for (const samples of [
+    right.samples.slice(1),
+    [right.samples[0], { ...right.samples[1], offsetMs: 299 }],
+    [right.samples[0], { ...right.samples[1], point: { x: 390, y: 200 } }],
+  ]) {
+    await expect(
+      b.performMultiTouchGesturePlan({
+        options,
+        plan: { ...fingers, pointers: [left, { ...right, samples }] },
+      }),
+    ).rejects.toMatchObject(gestureRefused);
+  }
   expect(sendSimulatorContact).not.toHaveBeenCalled();
 });
