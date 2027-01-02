@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
-import { runCmd, runCmdBackground } from '@agent-device/host-kit/command';
+import { runCmd } from '@agent-device/host-kit/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
 import { signalProcessGroupBestEffort } from '@agent-device/host-kit/process';
@@ -12,6 +12,7 @@ import { snapshotSourceError } from './errors.ts';
 import type { SnapshotSourceHost, SnapshotSourceProcess, SnapshotSourceSocket } from './types.ts';
 import { readSnapshotTargetProcessStartTime } from '../snapshot-process.ts';
 import { buildSimctlArgsForAddress, type SimulatorAddress } from '../core/simctl.ts';
+import { startLocalSimctl } from '../core/tool-provider.ts';
 
 const BRIDGE_IDLE_TIMEOUT_SECONDS = 60;
 const MAX_PROCESS_LOG_BYTES = 64 * 1024;
@@ -37,20 +38,19 @@ export function createSnapshotSourceHost(host: HostEnvironment): SnapshotSourceH
   };
 }
 
-function startSnapshotBridge(
+async function startSnapshotBridge(
   host: HostEnvironment,
   simulator: SimulatorAddress,
   bridgePath: string,
   socketPath: string,
   options: { signal?: AbortSignal } = {},
-): SnapshotSourceProcess {
+): Promise<SnapshotSourceProcess> {
   if (options.signal?.aborted) {
     throw snapshotSourceError('cancelled', 'abort-signal');
   }
   // The bridge outlives this call, so it gets its environment and directory as plain values.
   const { env, cwd } = host;
-  const started = runCmdBackground(
-    'xcrun',
+  const started = await startLocalSimctl(
     buildSimctlArgsForAddress(simulator, [
       'spawn',
       simulator.udid,

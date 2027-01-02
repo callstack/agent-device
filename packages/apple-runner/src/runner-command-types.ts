@@ -91,6 +91,7 @@ export type RunnerCommand = {
   allowNonHittableCoordinateFallback?: boolean;
   delayMs?: number;
   textEntryMode?: 'append' | 'replace';
+  simulatorFieldEdits?: boolean;
   action?: 'get' | 'accept' | 'dismiss';
   /** `alert accept` only: tap nothing unless the resolved alert is the marked launch confirmation. */
   launchConfirmationOnly?: boolean;

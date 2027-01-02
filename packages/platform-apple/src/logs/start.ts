@@ -4,6 +4,7 @@ import type {
   AppLogBackgroundProcess,
   AppLogLiveSnapshot,
   AppLogOutputSink,
+  AppLogProcessCommand,
   AppLogRuntimeHost,
   AppLogStartInput,
   AppLogStartResult,
@@ -127,7 +128,7 @@ function assertAppleLogStartSupported(device: DeviceInfo): void {
 async function startCheckedAppleProcess(
   host: AppLogRuntimeHost,
   device: DeviceInfo,
-  command: { executable: string; args: readonly string[]; allowFailure: true },
+  command: AppLogProcessCommand,
   output: AppLogOutputSink,
   pidPath: string | undefined,
   signal?: AbortSignal,
@@ -148,7 +149,7 @@ async function startCheckedAppleProcess(
   }
   signal?.throwIfAborted();
   return await host.processes.start({
-    command: { kind: 'host', request: command },
+    command,
     output,
     ...(pidPath ? { markerPath: pidPath } : {}),
   });
@@ -159,20 +160,26 @@ async function commandForAppleAppLogs(
   device: DeviceInfo,
   appBundleId: string,
   signal?: AbortSignal,
-) {
+): Promise<AppLogProcessCommand> {
   if (isMacOs(device)) {
     return {
-      executable: 'log',
-      args: ['stream', '--style', 'compact', '--predicate', buildAppleLogPredicate(appBundleId)],
-      allowFailure: true,
-    } as const;
+      kind: 'host',
+      request: {
+        executable: 'log',
+        args: ['stream', '--style', 'compact', '--predicate', buildAppleLogPredicate(appBundleId)],
+        allowFailure: true,
+      },
+    };
   }
   if (device.kind === 'device') {
     return {
-      executable: 'xcrun',
-      args: buildIosDeviceConsoleLaunchArgs(device.id, appBundleId),
-      allowFailure: true,
-    } as const;
+      kind: 'host',
+      request: {
+        executable: 'xcrun',
+        args: buildIosDeviceConsoleLaunchArgs(device.id, appBundleId),
+        allowFailure: true,
+      },
+    };
   }
   // The live stream is scoped by the install path alone, as history is: a bundle id or an
   // executable name is shared by other apps, and an unreadable path refuses the stream instead
@@ -191,10 +198,9 @@ async function commandForAppleAppLogs(
     );
   }
   return {
-    executable: 'xcrun',
-    args: buildIosSimulatorLogStreamArgs(device, buildSimulatorAppHistoryPredicate(appPath)),
-    allowFailure: true,
-  } as const;
+    kind: 'apple-simctl',
+    command: buildIosSimulatorLogStreamArgs(device, buildSimulatorAppHistoryPredicate(appPath)),
+  };
 }
 
 function observeFirstWrite(output: AppLogOutputSink): {

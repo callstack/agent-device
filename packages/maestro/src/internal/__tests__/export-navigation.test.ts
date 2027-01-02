@@ -207,7 +207,11 @@ test('preserves launch options, deep links, back, and keyboard exports', () => {
 
 test.each([
   { command: 'close', positionals: [], message: 'close has no Maestro equivalent' },
-  { command: 'keyboard', positionals: ['status'], message: 'keyboard status' },
+  {
+    command: 'keyboard',
+    positionals: ['status'],
+    message: 'only keyboard dismiss, enter and return export to Maestro',
+  },
   { command: 'open', positionals: [], message: 'open requires an app id or URL' },
   {
     command: 'open',

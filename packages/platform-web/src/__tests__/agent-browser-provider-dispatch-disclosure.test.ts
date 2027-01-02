@@ -129,6 +129,16 @@ async function scrollRefusedOnThirdStep(): Promise<void> {
   );
 }
 
+/** `type --delay-ms`: two characters landed, the third was refused. */
+async function pacedTypeRefusedOnThirdCharacter(): Promise<void> {
+  await withScriptedBackend(
+    (_cliArgs, stdin) => agentBrowserBatchResult(stdin, 'keyboard type c'),
+    async (provider) => {
+      await provider.typeText('abc', { delayMs: 1 });
+    },
+  );
+}
+
 /** The managed backend is not installed, so the CLI is never spawned. */
 async function openWithMissingBackend(): Promise<void> {
   const provider = createAgentBrowserWebProvider({
@@ -161,6 +171,10 @@ const DRIVERS: Record<string, { drive: () => Promise<unknown>; dispatchedSteps?:
   },
   'web-agent-browser.scroll-third-step-refused': {
     drive: scrollRefusedOnThirdStep,
+    dispatchedSteps: 2,
+  },
+  'web-agent-browser.paced-type-third-character-refused': {
+    drive: pacedTypeRefusedOnThirdCharacter,
     dispatchedSteps: 2,
   },
   'web-agent-browser.fill-selection-refused': {

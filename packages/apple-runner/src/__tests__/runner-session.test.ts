@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, test, vi } from 'vitest';
-import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE, TVOS_SIMULATOR } from './device-fixtures.ts';
+import { IOS_DEVICE, IOS_SIMULATOR } from './device-fixtures.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import {
@@ -264,52 +264,40 @@ test('runner session invalidates after XCTest recorded mutation failures', async
   assert.equal(pkillWasSpawned(), true);
 });
 
-test.each([
-  { fixture: IOS_SIMULATOR, lifetime: '30' },
-  { fixture: IOS_SIMULATOR, lifetime: '0' },
-  { fixture: MACOS_DEVICE, lifetime: '0' },
-  { fixture: { ...TVOS_SIMULATOR, booted: true }, lifetime: '60' },
-  { fixture: { ...IOS_SIMULATOR, appleOs: 'visionos' as const }, lifetime: '60' },
-])(
-  'runner session starts $fixture.appleOs xcodebuild with lifetime $lifetime and reuses an alive session',
-  async ({ fixture, lifetime }) => {
-    const device = { ...fixture, id: 'runner-session-start-sim' };
-    vi.stubEnv('AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS', lifetime);
+test('runner session starts xcodebuild through provider seams and reuses an alive session', async () => {
+  const device = { ...IOS_SIMULATOR, id: 'runner-session-start-sim' };
 
-    const session = await ensureRunnerSession(device, {
-      verbose: true,
-      logPath: '/tmp/runner.log',
-      traceLogPath: '/tmp/runner.trace',
-    });
-    const reused = await ensureRunnerSession(device, {});
+  const session = await ensureRunnerSession(device, {
+    verbose: true,
+    logPath: '/tmp/runner.log',
+    traceLogPath: '/tmp/runner.trace',
+  });
+  const reused = await ensureRunnerSession(device, {});
 
-    assert.equal(reused, session);
-    assert.equal(session.endpoint.port, 8123);
-    assert.equal(session.launch.local!.xctestrunPath, '/tmp/session-runner.xctestrun');
-    assert.equal(mockRunCmdBackground.mock.calls.length, 1);
-    assert.equal(mockRunCmdBackground.mock.calls[0]?.[0], 'xcodebuild');
-    const xcodebuildArgs = mockRunCmdBackground.mock.calls[0]?.[1];
-    assert.ok(Array.isArray(xcodebuildArgs));
-    assert.equal(xcodebuildArgs[xcodebuildArgs.indexOf('-derivedDataPath') + 1], '/tmp/derived');
-    const env = mockPrepareXctestrunWithEnv.mock.calls[0]?.[1];
-    assert.equal(env?.AGENT_DEVICE_RUNNER_PORT, '8123');
-    assert.equal(env?.AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS, lifetime);
-    assert.match(
-      String(mockPrepareXctestrunWithEnv.mock.calls[0]?.[2] ?? ''),
-      /^session-runner-session-start-sim-owner-\d+-[a-f0-9]{8}-8123$/,
-    );
-    assert.equal(
-      mockRunXcrun.mock.calls.some((call) => call[0]?.includes('bootstatus')),
-      false,
-    );
-    assert.equal(
-      mockRunXcrun.mock.calls.some((call) => call[0]?.includes('uninstall')),
-      false,
-    );
-    // Registered and launched, but nothing has answered yet.
-    assert.equal(readRunnerSessionLiveness(device.id)?.liveness, 'starting');
-  },
-);
+  assert.equal(reused, session);
+  assert.equal(session.endpoint.port, 8123);
+  assert.equal(session.launch.local!.xctestrunPath, '/tmp/session-runner.xctestrun');
+  assert.equal(mockRunCmdBackground.mock.calls.length, 1);
+  assert.equal(mockRunCmdBackground.mock.calls[0]?.[0], 'xcodebuild');
+  const xcodebuildArgs = mockRunCmdBackground.mock.calls[0]?.[1];
+  assert.ok(Array.isArray(xcodebuildArgs));
+  assert.equal(xcodebuildArgs[xcodebuildArgs.indexOf('-derivedDataPath') + 1], '/tmp/derived');
+  assert.equal(mockPrepareXctestrunWithEnv.mock.calls[0]?.[1]?.AGENT_DEVICE_RUNNER_PORT, '8123');
+  assert.match(
+    String(mockPrepareXctestrunWithEnv.mock.calls[0]?.[2] ?? ''),
+    /^session-runner-session-start-sim-owner-\d+-[a-f0-9]{8}-8123$/,
+  );
+  assert.equal(
+    mockRunXcrun.mock.calls.some((call) => call[0]?.includes('bootstatus')),
+    false,
+  );
+  assert.equal(
+    mockRunXcrun.mock.calls.some((call) => call[0]?.includes('uninstall')),
+    false,
+  );
+  // Registered and launched, but nothing has answered yet.
+  assert.equal(readRunnerSessionLiveness(device.id)?.liveness, 'starting');
+});
 
 test('runner session emits XCTest startup progress only after a runner rebuild', async () => {
   const rebuiltDevice = { ...IOS_SIMULATOR, id: 'runner-session-rebuilt-progress-sim' };

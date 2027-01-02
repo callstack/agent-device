@@ -109,12 +109,18 @@ static NSDictionary *handleRequest(NSDictionary *request)
   BOOL validPid = [pid isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)pid) != CFBooleanGetTypeID() &&
       pid.doubleValue == floor(pid.doubleValue) && pid.doubleValue >= 1 && pid.doubleValue <= INT_MAX;
   NSString *startTime = validPid ? SnapshotBridgeProcessStartTime(pid.intValue) : nil;
-  if (!startTime) return SnapshotBridgeHandleRequest(request);
+  BOOL readingHit = [request[@"verb"] isEqual:@"hitTest"];
+  if (!startTime) {
+    if (!readingHit) return SnapshotBridgeHandleRequest(request);
+    if (!validPid) return failureResponse([request[kRequestIdKey] isKindOfClass:NSString.class] ? request[kRequestIdKey] : @"",
+        @"bad_request", @"pid-required", @"hitTest requires a positive target pid");
+    return staleTarget(request, @"target-process-changed", @"the target process is unavailable");
+  }
   id expected = request[@"expectedProcessStartTime"];
   if ([expected isKindOfClass:NSString.class] && ![expected isEqualToString:startTime]) {
     return staleTarget(request, @"target-process-changed", @"the target pid names a new process");
   }
-  NSDictionary *response = SnapshotBridgeHandleRequest(request);
+  NSDictionary *response = readingHit ? SnapshotBridgeHandleHitTest(request, pid) : SnapshotBridgeHandleRequest(request);
   if (![SnapshotBridgeProcessStartTime(pid.intValue) isEqualToString:startTime]) {
     return staleTarget(request, @"target-process-changed", @"the target process changed while its tree was read");
   }

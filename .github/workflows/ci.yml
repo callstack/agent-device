@@ -256,7 +256,7 @@ jobs:
         uses: ./.github/actions/run-gate
         with: { gate: xctest-selection }
 
-      # The Swift runner's error-code enums are generated from runner-contract.ts. The gate
+      # The Swift runner's error-code enums are generated from runner-error-codes.ts. The gate
       # renders them again and fails when the checked-in file differs. No Xcode.
       - name: Check the generated runner error-code enums
         uses: ./.github/actions/run-gate

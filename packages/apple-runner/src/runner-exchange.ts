@@ -2,6 +2,9 @@ import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { Deadline, emitDiagnostic, withDiagnosticTimer } from './host.ts';
 import {
+  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
+  RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS,
+  isPhysicalAppleRunnerDevice,
   waitForRunner,
   resolveDefaultRunnerStartupTimeoutMs,
   type RunnerConnectionSession,
@@ -12,7 +15,6 @@ import {
   decodeRunnerResponseBody,
   isRunnerResponseOk,
   readRunnerResponseData,
-  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
   withRunnerCommandId,
   type RunnerCommand,
 } from './runner-contract.ts';
@@ -463,6 +465,10 @@ async function runRunnerReadinessPreflight(params: {
     session.state === 'ready'
       ? Math.min(RUNNER_READY_PREFLIGHT_TIMEOUT_MS, deadline.remainingMs())
       : Math.min(readRunnerStartupTimeoutMs(session), deadline.remainingMs());
+  const tunnelPreflightDeadline =
+    session.state === 'ready' && isPhysicalAppleRunnerDevice(device) && !session.endpoint.http
+      ? Deadline.fromTimeoutMs(Math.min(RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS, deadline.remainingMs()))
+      : undefined;
   try {
     const readinessResponse = await withDiagnosticTimer(
       'ios_runner_readiness_preflight',
@@ -475,6 +481,7 @@ async function runRunnerReadinessPreflight(params: {
           readinessTimeoutMs,
           session,
           signal,
+          tunnelPreflightDeadline,
         ),
       {
         command: runnerCommand.command,
@@ -483,6 +490,7 @@ async function runRunnerReadinessPreflight(params: {
         lastHealthyMutationAgeMs: decision.lastHealthyMutationAgeMs,
         sessionReady: session.state === 'ready',
         timeoutMs: readinessTimeoutMs,
+        tunnelTimeoutMs: tunnelPreflightDeadline?.remainingMs(),
       },
     );
     const readinessData = await parseRunnerResponse(readinessResponse, session, logAttempt);

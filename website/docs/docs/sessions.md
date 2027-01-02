@@ -176,7 +176,7 @@ A local Apple XCTest runner has a 24-hour maximum lifetime from startup, separat
 Set `AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS` on the daemon to a nonnegative whole number of seconds
 up to 4294967295 for newly launched iOS, macOS, tvOS and visionOS runners.
 Set it to `0` to disable the limit (the runner waits for UInt32.max seconds).
-An unset value uses the 24-hour default. An invalid value emits a warning and uses the default.
+An unset value uses the 24-hour default. An invalid value uses the default and warns with `--debug`.
 A running runner keeps the lifetime set at launch, including when a new daemon adopts it.
 
 ## Wait for a slow or busy device

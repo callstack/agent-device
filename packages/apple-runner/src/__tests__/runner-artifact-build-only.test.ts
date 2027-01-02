@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, onTestFinished, test, vi } from 'vitest';
 import { resetAllProcessMemosForTests } from '@agent-device/kernel/ttl-memo';
 import type { ExecResult } from '@agent-device/host-kit/command';
 import { appleRunnerTestHost } from '../test-host.ts';
@@ -15,6 +15,17 @@ import {
 import { IOS_SIMULATOR } from './device-fixtures.ts';
 import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
+
+// The release download needs an unset override, and the default path is the real home directory.
+const defaultDerived = vi.hoisted(() => ({ path: undefined as string | undefined }));
+vi.mock('../runner-cache-metadata.ts', async (importActual) => {
+  const actual = await importActual<typeof import('../runner-cache-metadata.ts')>();
+  return {
+    ...actual,
+    resolveRunnerDerivedPath: (...args: Parameters<typeof actual.resolveRunnerDerivedPath>) =>
+      defaultDerived.path ?? actual.resolveRunnerDerivedPath(...args),
+  };
+});
 
 const XCTESTRUN_NAME =
   'AgentDeviceRunner_AgentDeviceRunnerUITests_iphonesimulator27.0-x86_64.xctestrun';
@@ -106,6 +117,31 @@ test('a cache build waiting behind another caller stops on its own deadline', as
   }
   assert.equal(runCmdStreaming.mock.calls.length, 1);
 });
+
+test.each([
+  { timeoutMs: 15_000, downloads: 0 },
+  { timeoutMs: 240_000, downloads: 1 },
+])(
+  'a build with $timeoutMs ms on Xcode 26 tries $downloads downloads and compiles',
+  async ({ timeoutMs, downloads }) => {
+    defaultDerived.path = derived;
+    delete process.env.AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH;
+    appleRunnerTestHost.update({ readVersion: () => '1.2.3', readHostCpuArchSync: () => 'arm64' });
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    onTestFinished(() => {
+      defaultDerived.path = undefined;
+      vi.unstubAllGlobals();
+    });
+
+    const built = await buildAppleRunnerCacheWithoutDevice({ timeoutMs });
+
+    assert.equal(built.artifact, 'rebuilt');
+    assert.equal(runCmdStreaming.mock.calls.length, 1);
+    assert.equal(fetch.mock.calls.length, downloads);
+    assert.ok(built.xctestrunPath.startsWith(derived));
+  },
+);
 
 /**
  * Stands in for `xcodebuild build-for-testing -destination generic/platform=iOS Simulator`: with no

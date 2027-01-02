@@ -39,7 +39,6 @@
   "dependencies": {
     "@limrun/xdelta3-wasm": "0.2.0",
     "eventsource-client": "^1.2.0",
-    "https-proxy-agent": "7.0.6",
     "ignore": "^7.0.5",
     "proxy-from-env": "^2.1.0",
     "undici": "7.30.1",
@@ -55,9 +54,8 @@
     "@agent-device/platform-apple": "workspace:*",
     "@agent-device/test-kit": "workspace:*",
     "@agent-device/xml": "workspace:*",
-    "@limrun/api": "0.105.0",
-    "agent-device": "workspace:*",
-    "tar-stream": "^3.1.7"
+    "@limrun/api": "0.110.3",
+    "agent-device": "workspace:*"
   },
   "publishConfig": {
     "exports": {

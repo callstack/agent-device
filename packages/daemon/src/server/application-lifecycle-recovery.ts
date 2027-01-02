@@ -50,6 +50,7 @@ async function finalizeSessionApplicationLifecycle(params: SessionFinalization):
     required.every((key) => {
       const fact = facts.operations[key];
       return (
+        fact !== undefined &&
         !fact.available &&
         fact.reason === PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason
       );

@@ -341,3 +341,13 @@ function parseTimeout(value: string | undefined): number | null {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
+
+/** Whether the positionals are a complete `find` whose action types nothing. */
+export function isNonTypingFind(positionals: readonly string[]): boolean {
+  try {
+    const { action } = parseFindArgs([...positionals]);
+    return action !== 'fill' && action !== 'type';
+  } catch {
+    return false;
+  }
+}

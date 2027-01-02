@@ -40,7 +40,7 @@ screenshot "./artifacts/checkout"
     expect(result.warnings).toEqual([
       {
         line: 5,
-        action: 'fill id="email" ada@example.com',
+        action: 'fill id="email"',
         message:
           'fill exports as tapOn + inputText; Maestro may append text instead of replacing existing field contents',
       },
@@ -55,6 +55,71 @@ type "New York" "City  Hall"
     expect(parseYamlDocs(result.yaml)).toEqual([
       [{ inputText: 'Buy oat milk' }, { inputText: 'New York City  Hall' }],
     ]);
+  });
+
+  test('warns on each lost typing delay without repeating the input in the warning', () => {
+    const script = `# Sign in
+type 428193 --delay-ms 50
+fill id="city" "New York" --delay-ms 90
+`;
+    const result = exportReplayScriptToMaestro(script);
+    const plain = exportReplayScriptToMaestro(script.replaceAll(/ --delay-ms \d+/g, ''));
+
+    expect(result.yaml).toBe(plain.yaml);
+    expect(result.warnings).toEqual([
+      {
+        line: 2,
+        action: 'type --delay-ms 50',
+        message: 'Maestro export cannot preserve type --delay-ms 50',
+      },
+      ...plain.warnings,
+      {
+        line: 3,
+        action: 'fill --delay-ms 90',
+        message: 'Maestro export cannot preserve fill --delay-ms 90',
+      },
+    ]);
+  });
+
+  test.each([
+    'fill @e3 "136849"',
+    'fill @e3"136849 code"',
+    'fill "visible=136849"',
+    'fill 10 "" "136849"',
+    'TYPE "136849"',
+    'type"my 136849"',
+    'find text Pin fill"136849"',
+    'find text Pin ${OP} "136849"',
+    'find text fill "136849"',
+    'clipboard write "136849"',
+    'keyboard "136849"',
+    'scroll "136849"',
+  ])('names only the command of %s in the error', (step) => {
+    let failure: unknown;
+    try {
+      exportReplayScriptToMaestro(step);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(AppError);
+    const { message, details } = failure as AppError;
+    const command = /^[a-z]+/i.exec(step)?.[0];
+    expect(message).toContain(`line 1 (${command}): `);
+    expect(JSON.stringify({ message, details })).not.toContain('136849');
+  });
+
+  test('warns on a fill by point with its target only', () => {
+    const result = exportReplayScriptToMaestro('fill 10 20 "136849"\nfill 10 "136849"\n');
+    expect(result.warnings.map(({ action }) => action)).toEqual(['fill 10 20', 'fill']);
+  });
+
+  test('adds no timing warning for a zero delay or an empty fill', () => {
+    const result = exportReplayScriptToMaestro(`type hello --delay-ms 0
+fill 10 20 "" --delay-ms 50
+`);
+    const plain = exportReplayScriptToMaestro('type hello\nfill 10 20 ""\n');
+    expect(result).toEqual(plain);
   });
 
   test('rejects a type step without text', () => {
@@ -227,15 +292,38 @@ wait stable 500 junk
 wait visible label="Save" 25000
 `);
     expect(run).toThrowError(AppError);
-    expect(run).toThrowError('line 2 (wait @e3): wait @ref names a session-local ref');
-    expect(run).toThrowError('line 3 (wait text): wait text requires the text to wait for');
+    expect(run).toThrowError('line 2 (wait): wait @ref names a session-local ref');
+    expect(run).toThrowError('line 3 (wait): wait text requires the text to wait for');
     expect(run).toThrowError(
-      'line 4 (wait stable 500 junk): wait stable takes at most a numeric quietMs and timeoutMs',
+      'line 4 (wait): wait stable takes at most a numeric quietMs and timeoutMs',
     );
     // The whole selector reaches the projection, which refuses `visible`; it never exports as text.
-    expect(run).toThrowError(
-      'line 5 (wait visible label="Save" 25000): wait selector is not Maestro-compatible',
-    );
+    expect(run).toThrowError('line 5 (wait): wait selector is not Maestro-compatible');
+  });
+
+  test('warns when wait scope cannot be exported and preserves the timeout', () => {
+    const result = exportReplayScriptToMaestro(`open com.example.app
+wait text "Saved" 3000 --scope Cart
+wait 'id="save"' 4000 --scope Cart
+`);
+
+    expect(parseYamlDocs(result.yaml)[1]).toEqual([
+      { launchApp: { appId: 'com.example.app' } },
+      { extendedWaitUntil: { visible: 'Saved', timeout: 3000 } },
+      { extendedWaitUntil: { visible: { id: 'save' }, timeout: 4000 } },
+    ]);
+    expect(result.warnings).toEqual([
+      {
+        line: 2,
+        action: 'wait text Saved 3000',
+        message: 'wait --scope Cart is not represented by Maestro wait',
+      },
+      {
+        line: 3,
+        action: 'wait id="save" 4000',
+        message: 'wait --scope Cart is not represented by Maestro wait',
+      },
+    ]);
   });
 
   // #3197: `scroll --until` became part of a scroll action, so the export names
@@ -255,6 +343,33 @@ scroll down --until 'id="far-button"'
         // The action label names positionals only, so the flag shows in the message.
         action: 'scroll down',
         message: 'scroll --until id="far-button" is not represented by Maestro scroll',
+      },
+    ]);
+  });
+
+  test('warns for each lost scroll distance and keeps the search limit with the stop condition', () => {
+    const result = exportReplayScriptToMaestro(`# Checkout
+scroll down
+scroll down 0.25
+scroll down --pixels 120 --until id=checkout --max-passes 3
+`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([['scroll', 'scroll', 'scroll']]);
+    expect(result.warnings).toEqual([
+      {
+        line: 3,
+        action: 'scroll down 0.25',
+        message: 'scroll amount 0.25 is not represented by Maestro scroll',
+      },
+      {
+        line: 4,
+        action: 'scroll down',
+        message: 'scroll --pixels 120 is not represented by Maestro scroll',
+      },
+      {
+        line: 4,
+        action: 'scroll down',
+        message: 'scroll --until id=checkout --max-passes 3 is not represented by Maestro scroll',
       },
     ]);
   });
@@ -372,13 +487,11 @@ wait stable ""
 swipe "" "" "" ""
 `);
     expect(run).toThrowError(AppError);
-    expect(run).toThrowError(
-      'line 2 (longpress id="save" visible 800): longpress target is not Maestro-compatible',
-    );
-    expect(run).toThrowError('line 3 (longpress     800): longpress requires a target');
+    expect(run).toThrowError('line 2 (longpress): longpress target is not Maestro-compatible');
+    expect(run).toThrowError('line 3 (longpress): longpress requires a target');
     expect(run).toThrowError('line 4 (wait): wait selector is not Maestro-compatible');
     expect(run).toThrowError(
-      'line 5 (wait stable): wait stable takes at most a numeric quietMs and timeoutMs',
+      'line 5 (wait): wait stable takes at most a numeric quietMs and timeoutMs',
     );
     expect(run).toThrowError('line 6 (swipe): only coordinate swipe exports to Maestro');
   });
@@ -452,13 +565,13 @@ screenshot checkout.png --crop-on @e3
       expect.objectContaining({
         code: 'INVALID_ARGS',
         message: expect.stringContaining(
-          'line 2 (screenshot checkout.png): screenshot --crop-on target is not Maestro-compatible',
+          'line 2 (screenshot): screenshot --crop-on target is not Maestro-compatible',
         ),
         details: {
           unsupported: [
             {
               line: 2,
-              action: 'screenshot checkout.png',
+              action: 'screenshot',
               message: 'screenshot --crop-on target is not Maestro-compatible',
             },
           ],
@@ -482,7 +595,7 @@ get text id="status"
     } catch (error) {
       expect(error).toBeInstanceOf(AppError);
       expect((error as AppError).message).toContain('line 2 (snapshot)');
-      expect((error as AppError).message).toContain('line 3 (get text id="status")');
+      expect((error as AppError).message).toContain('line 3 (get)');
     }
   });
 });

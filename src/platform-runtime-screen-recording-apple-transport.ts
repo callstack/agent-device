@@ -25,16 +25,16 @@ const localTransport: AppleSimulatorScreenRecordingTransport = Object.freeze({
   available: true,
   mode: 'local',
   async start({ device, outputPath, signal }) {
-    const [{ buildAppleSimulatorRecordVideoArgs }, { runCmdBackground }] = await Promise.all([
+    const [{ buildAppleSimulatorRecordVideoArgs }, { startLocalSimctl }] = await Promise.all([
       import('@agent-device/platform-apple/simctl'),
-      import('@agent-device/host-kit/command'),
+      import('@agent-device/platform-apple/tool-provider'),
     ]);
     signal?.throwIfAborted();
     // The Apple package names the panel the device currently lights; simctl's implicit
     // display default is the highest screen ID, i.e. the dark panel of a foldable.
     const args = await buildAppleSimulatorRecordVideoArgs(device, outputPath, { signal });
     signal?.throwIfAborted();
-    return runCmdBackground('xcrun', args, { allowFailure: true });
+    return await startLocalSimctl(args, { allowFailure: true });
   },
 });
 

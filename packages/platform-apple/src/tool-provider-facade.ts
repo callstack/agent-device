@@ -5,6 +5,7 @@ export {
   resolveAppleToolProvider,
   runAppleToolCommand,
   runXcrun,
+  startLocalSimctl,
   withAppleToolProvider,
 } from './core/tool-provider.ts';
 

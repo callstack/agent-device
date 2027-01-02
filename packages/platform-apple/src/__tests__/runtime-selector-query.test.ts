@@ -13,7 +13,10 @@ vi.mock('../core/runner-selector-query.ts', () => ({
   readAppleRunnerTouchReceiver,
 }));
 
-import { bindAppleQuerySelectorRuntime } from '../runtime-selector-query.ts';
+import {
+  bindAppleQuerySelectorRuntime,
+  bindAppleReadTouchReceiverRuntime,
+} from '../runtime-selector-query.ts';
 
 beforeEach(() => {
   queryAppleRunnerSelector.mockReset();
@@ -164,18 +167,20 @@ test('a node without a usable rect answers found without a node (the rescue stay
 });
 
 const TARGET_RECT = { x: 24, y: 210, width: 354, height: 44 };
+const TARGET_NODE = { identifier: 'increment', label: 'Increment', rect: TARGET_RECT };
 
-function readTouchReceiver(data: Record<string, unknown>) {
+function readTouchReceiver(data: Record<string, unknown>, node: typeof TARGET_NODE = TARGET_NODE) {
   readAppleRunnerTouchReceiver.mockResolvedValue(data);
-  return bind().querySelector({
-    probe: 'touchReceiver',
-    point: { x: 201, y: 232 },
-    targetRect: TARGET_RECT,
+  return bindAppleReadTouchReceiverRuntime({
+    device: IOS_SIMULATOR,
+    signal: new AbortController().signal,
+  }).readTouchReceiver({
+    target: { node, point: { x: 201, y: 232 } },
     options: { appBundleId: APP },
   });
 }
 
-test('the touch receiver probe forwards the point and target, and projects a measured chain', async () => {
+test('the touch receiver operation forwards the point and target, and classifies a measured chain', async () => {
   const virtualContainer = {
     identifier: 'photos_layout',
     rect: { x: 0, y: 154, width: 440, height: 621 },
@@ -200,48 +205,34 @@ test('the touch receiver probe forwards the point and target, and projects a mea
     expect.anything(),
   );
   expect(queryAppleRunnerSelector).not.toHaveBeenCalled();
-  expect(result).toEqual({
-    found: false,
-    touchReceiver: {
-      kind: 'measured',
-      chain: [
-        { identifier: 'increment', label: 'Increment', rect: TARGET_RECT },
-        { rect: { x: 0, y: 0, width: 402, height: 874 }, virtualContainer },
-        { rect: { x: 0, y: 72, width: 440, height: 884 } },
-      ],
-    },
-  });
+  expect(result).toEqual({ kind: 'target' });
 });
 
-test('the touch receiver probe projects the parent run past an unnamed cover apart from the chain', async () => {
-  const result = await readTouchReceiver({
-    receiverRead: 'measured',
-    receiverChain: [{ rect: TARGET_RECT, isElement: false, type: 'Other' }],
-    receiverPastCover: [{ identifier: 'terms', rect: TARGET_RECT, isElement: true }],
-  });
-
-  expect(result).toEqual({
-    found: false,
-    touchReceiver: {
-      kind: 'measured',
-      chain: [{ rect: TARGET_RECT, isElement: false, type: 'Other' }],
-      pastCover: [{ identifier: 'terms', rect: TARGET_RECT, isElement: true }],
-    },
-  });
-  // An empty run carries no evidence: the reading stays the chain alone.
-  await expect(
-    readTouchReceiver({
+test('the touch receiver operation classifies the parent run past an unnamed cover', async () => {
+  const target = { identifier: 'terms', label: 'Terms', rect: TARGET_RECT };
+  const result = await readTouchReceiver(
+    {
       receiverRead: 'measured',
-      receiverChain: [{ rect: TARGET_RECT }],
-      receiverPastCover: [],
-    }),
-  ).resolves.toEqual({
-    found: false,
-    touchReceiver: { kind: 'measured', chain: [{ rect: TARGET_RECT }] },
-  });
+      receiverChain: [{ rect: TARGET_RECT, isElement: false, type: 'Other' }],
+      receiverPastCover: [{ identifier: 'terms', rect: TARGET_RECT, isElement: true }],
+    },
+    target,
+  );
+  expect(result).toEqual({ kind: 'target' });
+  // An empty run carries no evidence: the unnamed cover stays the receiver.
+  await expect(
+    readTouchReceiver(
+      {
+        receiverRead: 'measured',
+        receiverChain: [{ rect: TARGET_RECT }],
+        receiverPastCover: [],
+      },
+      target,
+    ),
+  ).resolves.toEqual({ kind: 'other', receiver: { rect: TARGET_RECT } });
 });
 
-test('an unreadable parent run answers failed', async () => {
+test('an unreadable parent run answers unknown', async () => {
   for (const receiverPastCover of [
     'not-an-array',
     [{ rect: TARGET_RECT }, { label: 'No frame' }],
@@ -252,26 +243,65 @@ test('an unreadable parent run answers failed', async () => {
         receiverChain: [{ rect: TARGET_RECT }],
         receiverPastCover,
       }),
-    ).resolves.toEqual({ found: false, touchReceiver: { kind: 'failed' } });
+    ).resolves.toEqual({ kind: 'unknown' });
   }
 });
 
-test('the touch receiver probe keeps a windowed answer apart from a failed one', async () => {
+test('the touch receiver operation keeps a windowed answer apart from a failed one', async () => {
   await expect(readTouchReceiver({ receiverRead: 'windowed' })).resolves.toEqual({
-    found: false,
-    touchReceiver: { kind: 'windowed' },
+    kind: 'inapplicable',
   });
   await expect(readTouchReceiver({ receiverRead: 'failed' })).resolves.toEqual({
-    found: false,
-    touchReceiver: { kind: 'failed' },
+    kind: 'unknown',
   });
 });
 
-test('a measured touch receiver chain with any unreadable element answers failed', async () => {
+test('a measured touch receiver chain with any unreadable element answers unknown', async () => {
   for (const receiverChain of [[], [{ rect: TARGET_RECT }, { label: 'No frame' }], undefined]) {
     await expect(readTouchReceiver({ receiverRead: 'measured', receiverChain })).resolves.toEqual({
-      found: false,
-      touchReceiver: { kind: 'failed' },
+      kind: 'unknown',
     });
   }
+});
+
+test('the touch receiver operation forwards execution context and surface override', async () => {
+  readAppleRunnerTouchReceiver.mockResolvedValue({ receiverRead: 'windowed' });
+  const execution = { logPath: '/tmp/runner.log', surface: 'app' as const, traceId: 'tr-1' };
+  await bindAppleReadTouchReceiverRuntime({
+    device: IOS_SIMULATOR,
+    signal: new AbortController().signal,
+  }).readTouchReceiver({
+    target: { node: TARGET_NODE, point: { x: 201, y: 232 } },
+    options: { appBundleId: APP, surface: 'frontmost-app' },
+    execution,
+  });
+
+  expect(readAppleRunnerTouchReceiver).toHaveBeenCalledWith(
+    IOS_SIMULATOR,
+    { x: 201, y: 232 },
+    TARGET_RECT,
+    APP,
+    expect.objectContaining({
+      logPath: '/tmp/runner.log',
+      traceId: 'tr-1',
+      surface: 'frontmost-app',
+    }),
+  );
+});
+
+test('the touch receiver operation refuses an already-aborted signal before calling the runner', async () => {
+  const controller = new AbortController();
+  controller.abort(new Error('cancelled'));
+
+  await expect(
+    bindAppleReadTouchReceiverRuntime({
+      device: IOS_SIMULATOR,
+      signal: controller.signal,
+    }).readTouchReceiver({
+      target: { node: TARGET_NODE, point: { x: 201, y: 232 } },
+      options: { appBundleId: APP },
+    }),
+  ).rejects.toThrow('cancelled');
+
+  expect(readAppleRunnerTouchReceiver).not.toHaveBeenCalled();
 });

@@ -814,8 +814,12 @@ The standard path still resolves other panels and handles unavailable host featu
 
 This amendment adds a narrow exception to the single reader of panel tables.
 `packages/platform-apple/src/core/display-inventory.ts` still owns host panel selection and identity.
-The Simulator snapshot bridge can measure the built-in panels in its own process, but only when the app's frame differs from the system app's frame.
+For a tree read, the Simulator snapshot bridge measures built-in panels only when the app's frame differs from the system app's frame.
 It uses the measurement only to accept or refuse that capture. It does not select, cache, or report a panel.
+
+A local AX point read always checks for a single built-in display and a known orientation before and after the read.
+The app and system frames can match even when a second panel makes the point ambiguous.
+The point read refuses that case. It does not select a panel.
 
 The bridge accepts a secondary panel only when that panel is the sole lit panel and both frames prove the geometry.
 A read that it accepts on a secondary panel, or a read that requires the full-screen proof, proves the same panel again, by display ID and quarter turn, before each continuation and before it returns the tree.

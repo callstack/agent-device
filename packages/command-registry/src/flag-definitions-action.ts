@@ -107,7 +107,8 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     min: 0,
     max: 10_000,
     usageLabel: '--delay-ms <ms>',
-    usageDescription: 'Delay between typed characters',
+    usageDescription:
+      'Delay between typed characters. Android sends text in bulk; for a one-time code split into boxes, type from the first box with 50.',
     projectConfig: true,
     recorded: true,
   },
