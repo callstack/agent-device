@@ -149,7 +149,7 @@ Platform adapters consume the canonical plan:
   Without a live session, the same helper runs one-shot.
   Gestures do not stop or restart the snapshot session (amended 2026-07, issue #1275).
 - **Apple.** iOS lowers one-contact endpoint-hold plans to the established fast-swipe synthesis profile.
-  That profile reaches the endpoint in 100 ms, then holds there for the planned duration before it lifts.
+  The runner requests a move to the endpoint at 100 ms and a lift after the additional planned duration.
   This matches Maestro's XCTest driver.
   An endpoint-hold plan is linear and therefore carries only its start and end samples, with the authored duration between them.
   The XCTest runner converts every planned point in a two-contact plan to native orientation and sends the exact arrays to the private XCTest event bridge.
@@ -172,7 +172,10 @@ Platform adapters consume the canonical plan:
 
   Each schedule shapes that velocity differently.
 
-  - `endpoint-hold` moves quickly for 100 ms and becomes stationary before lift.
+  - `endpoint-hold` specifies event offsets. The app can observe motion until lift.
+    On an iPhone 17 simulator with iOS 27.0, a UIKit fixture recorded a stock XCTest swipe from x=300 to x=100 at y=500.
+    The contact passed x=253 at 50 ms, x=196.7 at 99 ms and x=141.3 at 150 ms. It reached x=100 at 200 ms.
+    The native sender reached x=194.7 at 105 ms and x=100 at 202 ms.
   - `timed-pan` and target-authored drag submit the authored samples unchanged.
     They preserve piecewise-linear movement plus explicit source and destination holds.
   - The runner's fused `scroll` reuses `endpoint-hold` for inertial release.

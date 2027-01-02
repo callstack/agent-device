@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import { withAppleRunnerProvider } from '@agent-device/apple-runner';
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -133,22 +134,12 @@ test('every gesture tier refuses an unbound app through the native owner check',
   const { operations } = await bindRuntime(ios);
   const refusal = { details: { reason: 'simulator_gesture_unproven', dispatched: 'no' } };
   await expect(operations.gestureViewport!({})).rejects.toMatchObject(refusal);
-  const plan = {
-    topology: 'single',
-    intent: 'pan',
-    executionProfile: 'timed-pan',
-    durationMs: 200,
-    viewport: { x: 0, y: 0, width: 390, height: 844 },
-    pointers: [
-      {
-        pointerId: 0,
-        samples: [
-          { point: { x: 100, y: 200 }, offsetMs: 0 },
-          { point: { x: 100, y: 100 }, offsetMs: 200 },
-        ],
-      },
-    ],
-  } as const;
+  const viewport = { x: 0, y: 0, width: 390, height: 844 };
+  const plan = buildGesturePlan(
+    { intent: 'pan', origin: { x: 120, y: 300 }, delta: { x: 0, y: -100 }, durationMs: 300 },
+    viewport,
+    'ios',
+  );
   for (const key of [
     'performGesturePlan',
     'performDirectionalFlingPlan',
