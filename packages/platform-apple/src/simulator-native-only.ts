@@ -84,6 +84,9 @@ const PHONE_INPUT = new Set<RuntimeOperationName>([
   'readTouchReceiver',
   'gestureViewport',
   'performMultiTouchGesturePlan',
+  'performGesturePlan',
+  'performDirectionalFlingPlan',
+  'performTargetAuthoredDrag',
 ]);
 
 export function supportsNativeInput(device: DeviceInfo): boolean {

@@ -59,7 +59,7 @@ const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'com
 const MAX_POINTS = 2_000;
 export const MAX_CONTACT_DURATION_MS = 10_000;
 // RunnerSwipePointerPath adds travel to the requested hold before interpolating the endpoints.
-const SWIPE_TRAVEL_MS = 100;
+export const SWIPE_TRAVEL_MS = 100;
 const MAX_TIMELINE_MS = MAX_CONTACT_DURATION_MS + SWIPE_TRAVEL_MS;
 const MAX_REPORT_CHARS = 16_384;
 /** Above every limit of the helper itself: its start, its preparation, a contact and its last report. */

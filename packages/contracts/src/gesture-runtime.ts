@@ -115,6 +115,24 @@ export function gestureRuntimeOperationFacts(
   });
 }
 
+export function bindGesturePlanTiers(
+  facts: GestureRuntimeOperationFacts,
+  performPlan: GestureRuntimeOperations['performGesturePlan'],
+) {
+  return {
+    ...(facts.performGesturePlan.available ? { performGesturePlan: performPlan } : {}),
+    ...(facts.performDirectionalFlingPlan.available
+      ? { performDirectionalFlingPlan: performPlan }
+      : {}),
+    ...(facts.performMultiTouchGesturePlan.available
+      ? { performMultiTouchGesturePlan: performPlan }
+      : {}),
+    ...(facts.performTargetAuthoredDrag.available
+      ? { performTargetAuthoredDrag: performPlan }
+      : {}),
+  };
+}
+
 /**
  * Captures one selected owner's interactor authority for the lifetime of a request binding, and
  * exposes only the tiers that owner's own facts admitted.
@@ -141,16 +159,7 @@ function bindGestureOperations(
     return await interactor.performGesture(input.plan);
   };
   return Object.freeze({
-    ...(facts.performGesturePlan.available ? { performGesturePlan: performPlan } : {}),
-    ...(facts.performDirectionalFlingPlan.available
-      ? { performDirectionalFlingPlan: performPlan }
-      : {}),
-    ...(facts.performMultiTouchGesturePlan.available
-      ? { performMultiTouchGesturePlan: performPlan }
-      : {}),
-    ...(facts.performTargetAuthoredDrag.available
-      ? { performTargetAuthoredDrag: performPlan }
-      : {}),
+    ...bindGesturePlanTiers(facts, performPlan),
     ...(facts.gestureViewport.available
       ? {
           gestureViewport: async (input: GestureViewportInput) => {

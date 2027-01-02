@@ -31,7 +31,10 @@ import {
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import { bindElementTextRuntime } from '@agent-device/contracts/element-text-runtime';
 import { bindLocalFocusInteractor } from '@agent-device/contracts/focus-runtime';
-import { bindLocalGestureInteractor } from '@agent-device/contracts/gesture-runtime';
+import {
+  bindGesturePlanTiers,
+  bindLocalGestureInteractor,
+} from '@agent-device/contracts/gesture-runtime';
 import { bindLocalScrollInteractor } from '@agent-device/contracts/scroll-runtime';
 import {
   bindLocalScreenshotInteractor,
@@ -413,9 +416,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               ...whenAdmitted(facts.operations.gestureViewport, () => ({
                 gestureViewport: nativeInput.gestureViewport,
               })),
-              ...whenAdmitted(facts.operations.performMultiTouchGesturePlan, () => ({
-                performMultiTouchGesturePlan: nativeInput.performMultiTouchGesturePlan,
-              })),
+              ...bindGesturePlanTiers(facts.operations, nativeInput.performGesturePlan),
             }
           : bindLocalGestureInteractor({
               device: request.device,

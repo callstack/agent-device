@@ -91,7 +91,6 @@ test('operations that need the runner are refused at admission and left unbound'
   for (const refused of [
     'querySelector',
     'typeText',
-    'performGesturePlan',
     'readTextAtPoint',
     'readAlert',
     'keyboardStatus',
@@ -113,6 +112,9 @@ test('operations that need the runner are refused at admission and left unbound'
     'readTouchReceiver',
     'gestureViewport',
     'performMultiTouchGesturePlan',
+    'performGesturePlan',
+    'performDirectionalFlingPlan',
+    'performTargetAuthoredDrag',
     'openApplication',
     'closeApplication',
     'captureSnapshot',
@@ -134,6 +136,9 @@ test('iPad stays read-only even when the iPhone can press', async () => {
     'readTouchReceiver',
     'gestureViewport',
     'performMultiTouchGesturePlan',
+    'performGesturePlan',
+    'performDirectionalFlingPlan',
+    'performTargetAuthoredDrag',
   ] as const) {
     expect(facts.operations[key]).toMatchObject({ available: false });
     expect(operations[key]).toBeUndefined();

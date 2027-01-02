@@ -1,5 +1,5 @@
 import { classifyTouchReceiverReading } from '../touch-receiver-reading.ts';
-import { bindMultiTouch } from './multi-touch.ts';
+import { bindNativeGestures } from './gestures.ts';
 import { areCapturedRectsAtSamePosition } from '@agent-device/kernel/rect-center';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -83,7 +83,7 @@ export function bindNativeInput(
   runtimeLifetime: AbortSignal,
 ): Pick<
   PlatformRuntimeOperations,
-  'readTouchReceiver' | 'tapPoint' | 'gestureViewport' | 'performMultiTouchGesturePlan'
+  'readTouchReceiver' | 'tapPoint' | 'gestureViewport' | 'performGesturePlan'
 > {
   const simulator = simulatorAddressFor(device);
   let pending: Proof | undefined;
@@ -181,7 +181,7 @@ export function bindNativeInput(
   }
 
   return {
-    ...bindMultiTouch({ address: simulator, signal, runtimeLifetime }, capture),
+    ...bindNativeGestures({ address: simulator, signal, runtimeLifetime }, capture),
     readTouchReceiver: async (input) => {
       pending = undefined;
       if (input.execution?.surface === 'springboard') refuse('an app session is required');

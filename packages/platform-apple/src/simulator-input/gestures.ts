@@ -2,7 +2,7 @@ import {
   GESTURE_DURATION_MIN_MS,
   GESTURE_DURATION_MAX_MS,
   GESTURE_MAX_CONTACTS,
-  type MultiTouchGesturePlan,
+  type GesturePlan,
 } from '@agent-device/contracts/gesture-plan-types';
 import type {
   GestureRuntimeOperations,
@@ -11,7 +11,7 @@ import type {
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { type ReasonTable, AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { displayOwner, inside } from './owner.ts';
-import { sendSimulatorContact, type SimulatorContact } from './contact.ts';
+import { SWIPE_TRAVEL_MS, sendSimulatorContact, type SimulatorContact } from './contact.ts';
 
 const INPUT_REASONS = {
   // The simulator could not verify the gesture before dispatch.
@@ -25,20 +25,24 @@ function refuse(message: string): never {
   );
 }
 
-function frames({ pointers, viewport, durationMs }: MultiTouchGesturePlan) {
+function frames(plan: GesturePlan) {
+  const { pointers, viewport, durationMs } = plan;
+  const swipe = plan.topology === 'single' && plan.executionProfile === 'endpoint-hold';
   const [first, ...others] = pointers;
   const { samples } = first;
   if (
     durationMs < GESTURE_DURATION_MIN_MS ||
     durationMs > GESTURE_DURATION_MAX_MS ||
     samples.at(-1)?.offsetMs !== durationMs ||
-    pointers.length < 2 ||
+    (swipe && samples.length !== 2) ||
+    (plan.topology === 'multi' ? pointers.length < 2 : pointers.length !== 1) ||
     pointers.length > GESTURE_MAX_CONTACTS ||
     pointers.some((p, index) => p.pointerId !== index || p.samples.length !== samples.length)
   )
     refuse('The gesture timeline is invalid.');
   return samples.map(({ point, offsetMs: ms }, index) => {
     if (!inside(viewport, point.x, point.y)) refuse('The gesture leaves the app viewport.');
+    if (!others.length) return { ...point, ms: swipe && index === 1 ? ms + SWIPE_TRAVEL_MS : ms };
     const additional = others.map((pointer) => {
       const sample = pointer.samples[index];
       if (!sample || sample.offsetMs !== ms || !inside(viewport, sample.point.x, sample.point.y))
@@ -49,11 +53,11 @@ function frames({ pointers, viewport, durationMs }: MultiTouchGesturePlan) {
   });
 }
 
-export function bindMultiTouch(
+export function bindNativeGestures(
   target: Pick<SimulatorContact, 'address' | 'runtimeLifetime' | 'signal'>,
-  capture: (app: string) => Promise<SnapshotResult>,
-): Pick<GestureRuntimeOperations, 'gestureViewport' | 'performMultiTouchGesturePlan'> {
-  async function owner({ options, execution, scope }: GestureViewportInput) {
+  capture: (app: string, signal?: AbortSignal) => Promise<SnapshotResult>,
+): Pick<GestureRuntimeOperations, 'gestureViewport' | 'performGesturePlan'> {
+  async function owner({ options, execution, scope }: GestureViewportInput, signal?: AbortSignal) {
     const app = options?.appBundleId;
     if (
       !app ||
@@ -62,7 +66,7 @@ export function bindMultiTouch(
       scope === 'display'
     )
       refuse('A gesture requires a foreground app session.');
-    const snapshot = await capture(app).catch((error: unknown) => {
+    const snapshot = await capture(app, signal).catch((error: unknown) => {
       if (error instanceof AppError) throw discloseDispatch(error, 'no');
       throw error;
     });
@@ -85,11 +89,12 @@ export function bindMultiTouch(
       measured = await owner(input);
       return measured.viewport;
     },
-    performMultiTouchGesturePlan: async (input) => {
+    performGesturePlan: async (input) => {
       const previous = measured;
       measured = undefined;
       const { plan } = input;
-      if (plan.topology !== 'multi') refuse('A multi-touch plan is required.');
+      if (plan.topology === 'single' && plan.contactOrigin)
+        refuse('Only in-app gestures are supported.');
       const current = previous ?? (await owner(input));
       const { viewport, pid, generation, app } = current;
       if (
@@ -106,8 +111,8 @@ export function bindMultiTouch(
         expectedPid: pid,
         viewport,
         points: frames(plan),
-        beforeDispatch: async () => {
-          const fresh = await owner(input);
+        beforeDispatch: async (signal) => {
+          const fresh = await owner(input, signal);
           if (
             pid !== fresh.pid ||
             generation !== fresh.generation ||

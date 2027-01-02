@@ -158,6 +158,9 @@ Platform adapters consume the canonical plan:
   Core admission and the Apple adapter both consume the same shared multi-touch support policy.
   Multi-touch remains capability-gated to iOS and iPadOS on simulators and physical devices.
   The opt-in native-only local iPhone simulator is an exception to XCTest execution.
+  It preserves timed path samples, including holds at either end of a drag.
+  For an endpoint-hold swipe it interpolates over the full travel plus hold interval, matching observed XCTest touch samples.
+  It refuses system edge contacts.
   It sends all fingers in one supervised HID frame per sample time so that an interruption can cancel them together.
   It requires a verified foreground app and a hidden keyboard. The default route still uses XCTest.
 

@@ -8,6 +8,7 @@ import { sendSimulatorContact } from './contact.ts';
 import type { NativeAxHit } from '../snapshot-source/hit-test.ts';
 
 vi.mock('./contact.ts', () => ({
+  SWIPE_TRAVEL_MS: 100,
   MAX_CONTACT_DURATION_MS: 10000,
   prewarmSimulatorInput: vi.fn(async () => {}),
   sendSimulatorContact: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
@@ -294,7 +295,7 @@ const gestureRefused = { details: { dispatched: 'no', reason: 'simulator_gesture
 test('multi-touch dispatches a single synchronized plan after a fresh owner read', async () => {
   const b = setup(keyboardHidden);
   expect(await b.gestureViewport({ options })).toEqual(viewport);
-  await b.performMultiTouchGesturePlan({ plan: fingers, options });
+  await b.performGesturePlan({ plan: fingers, options });
   expect(b.captureForegroundOwner).toHaveBeenCalledTimes(2);
   expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
@@ -336,7 +337,7 @@ test('rejects a changed foreground, process generation, viewport or keyboard aft
     await b.gestureViewport({ options });
     const first = await b.captureForegroundOwner.mock.results[0]!.value;
     b.captureForegroundOwner.mockResolvedValueOnce(change(first));
-    await expect(b.performMultiTouchGesturePlan({ plan: fingers, options })).rejects.toMatchObject(
+    await expect(b.performGesturePlan({ plan: fingers, options })).rejects.toMatchObject(
       gestureRefused,
     );
   }
@@ -356,11 +357,55 @@ test('multi-touch refuses system surfaces, unmeasured keyboards and displaced fi
     [right.samples[0], { ...right.samples[1], point: { x: 390, y: 200 } }],
   ]) {
     await expect(
-      b.performMultiTouchGesturePlan({
+      b.performGesturePlan({
         options,
         plan: { ...fingers, pointers: [left, { ...right, samples }] },
       }),
     ).rejects.toMatchObject(gestureRefused);
   }
   expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+const single = {
+  topology: 'single',
+  intent: 'pan',
+  executionProfile: 'timed-pan',
+  viewport,
+  durationMs: 300,
+  pointers: [fingers.pointers[0]],
+} as const;
+
+test('a timed path preserves the source and destination holds in one contact', async () => {
+  const b = setup(keyboardHidden);
+  const [start, end] = single.pointers[0].samples;
+  const samples = [start, { ...start, offsetMs: 80 }, { ...end, offsetMs: 250 }, end] as const;
+  await b.performGesturePlan({
+    options,
+    plan: { ...single, pointers: [{ pointerId: 0, samples }] },
+  });
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      points: samples.map(({ point, offsetMs }) => ({ ...point, ms: offsetMs })),
+    }),
+  );
+  expect(delivered).toHaveBeenCalledOnce();
+});
+
+test('swipes include the stock travel time and never start system edge contacts', async () => {
+  const b = setup(keyboardHidden);
+  for (const contactOrigin of ['screen-edge', 'split-view-divider', 'split-view-edge'] as const) {
+    await expect(
+      b.performGesturePlan({ options, plan: { ...single, contactOrigin } }),
+    ).rejects.toMatchObject(gestureRefused);
+  }
+  await b.performGesturePlan({ options, plan: { ...single, executionProfile: 'endpoint-hold' } });
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      points: [
+        { ...point, ms: 0 },
+        { x: 80, y: 200, ms: 400 },
+      ],
+    }),
+  );
+  expect(delivered).toHaveBeenCalledOnce();
 });
