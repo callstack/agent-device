@@ -1515,6 +1515,7 @@ These reasons can come from more than one command.
 | `invalid-plan` | The contact plan failed validation before dispatch. |
 | `simulator_gesture_unproven` | The simulator could not verify the gesture before dispatch. |
 | `simulator_press_unproven` | The simulator could not verify the press target. |
+| `simulator_scroll_unproven` | The simulator could not verify a safe scroll path. |
 
 ### Snapshot capture
 
